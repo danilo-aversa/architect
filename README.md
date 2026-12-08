@@ -8,6 +8,7 @@ Architect reads and describes source code; it never writes, executes, tests, app
 
 ## Start here
 - [Current direction and checkpoint](https://github.com/danilo-aversa/architect/issues/1) — then open only the relevant issue.
+- [First usable increment](docs/ROADMAP.md#first-increments-not-a-sequential-approval-process) — actual application, not a new planning or approval phase.
 - [Development rules](AGENTS.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Context contract](docs/CONTEXT.md)

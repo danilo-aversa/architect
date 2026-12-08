@@ -5,18 +5,18 @@ Revised 2026-12-08. Specification only; no application has been built. Checkpoin
 | Checkpoint | Observable result | Issues |
 |---|---|---|
 | C1 — usable foundation | Windows build launches; create/open project; Knowledge CRUD/search; restart preserves data; local export | #3 #6 #14 |
-| C2 — shared project memory | Bounded search/get/change feed; two chats coordinate/handoff; register row/cell update; real local MCP client reads/writes same database | #7 #10 #11 #13 |
+| C2 — shared project memory | Bounded search/get/change feed; two chats coordinate/handoff on persistent slots; register row/cell update; real local MCP client reads/writes same database, personal Desktop plugin attempt | #7 #10 #11 #13 |
 | C3 — intelligent repository | Rust indexes real local repo; file/symbol previews, references, incremental update; bounded context includes code evidence | #4 #5 #7 |
-| C4 — project encyclopedia | Navigate architecture, relationships, decisions, chronology, documents and roadmap; import existing Markdown/CSV and relevant exported project records | #6 #8 #9 #10 #12 |
+| C4 — project encyclopedia | Navigate architecture, entities/contracts, decisions, chronology, hierarchical documents and roadmap; import exported documents and multi-sheet registers | #6 #8 #9 #10 #12 |
 | C5 — integrated product | GitHub read-only incremental sync; supported ChatGPT/AI integration actually exercised; backup/restore, performance improvements and distributable builds | #12 #13 #14 |
 
 ## First increments (not a sequential approval process)
-1. Minimal Rust core + SQLite + Electron UI, using a single data location. Project and note CRUD, search, Windows package/smoke; publish increment to main.
-2. Expose bounded project/search/get + note update through the same core from a real MCP client. Test a supported client/transport early. In parallel add minimal chat and register records; do not delay Chat Coordinator until the full repository engine is complete.
+1. Minimal Rust core + bundled SQLite + Electron UI, using a single data location. Project and note CRUD, search, portable export, Windows package/smoke; publish increment to main. Start with one `apps/desktop` and one `crates/core` workspace; shared wire types/schema in one place. No scaffolding for all future subsystems, custom runner, or full feature UI before this works.
+2. Expose bounded project/search/get + note update through the same core from a real MCP client. Exercise a local personal/repo-marketplace plugin with ChatGPT Desktop as early as account/client availability allows; do not assume public directory approval is required for private testing. In parallel add minimal chat and register records, including compact handoff and a single-cell edit. Do not delay collaboration until the full repository engine is complete.
 3. Attach one real repository, scan and preview files read-only, then add symbol parsing and incremental indexing. Integrate every functioning piece.
-4. Expand relationship views, decisions, documents, external import and GitHub cache in independent increments.
+4. Expand relationship views, decisions, documents, external import and GitHub cache in independent increments. Ship usable register/document import separately from advanced graph, formulas or semantic features.
 
-MCP transport availability is an integration concern, not a blocker for desktop, knowledge or repository work. Use local MCP with a supported client; exercise ChatGPT Desktop plugin where supported, and remote ChatGPT where the account/workspace supports it. Manual compact context/handoff export remains useful without MCP. No claim that a local test proves web ChatGPT integration.
+MCP transport availability is an integration concern, not a blocker for desktop, knowledge or repository work. Local stdio client, personal ChatGPT Desktop plugin, and supported remote ChatGPT are separate use cases. Test the actual client early; manual compact context/handoff export and import remain useful without MCP. No claim that a local test proves web ChatGPT integration. See [integration](DESIGN.md#integration).
 
 ## Issue index
 - #1 A00 Direction and checkpoints
