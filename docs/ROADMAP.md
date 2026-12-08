@@ -16,9 +16,11 @@ Revised 2026-12-08. Specification only; no application has been built. Checkpoin
 3. Attach one real repository, scan and preview files read-only, then add symbol parsing and incremental indexing. Integrate every functioning piece.
 4. Expand relationship views, decisions, documents, external import and GitHub cache in independent increments. Ship usable register/document import separately from advanced graph, formulas or semantic features.
 
-MCP transport availability is an integration concern, not a blocker for desktop, knowledge or repository work. Local stdio client, personal ChatGPT Desktop plugin, and supported remote ChatGPT are separate use cases. Test the actual client early; manual compact context/handoff export and import remain useful without MCP. No claim that a local test proves web ChatGPT integration. See [integration](DESIGN.md#integration).
+MCP transport availability is an integration concern, not a blocker for desktop, knowledge or repository work. Local stdio client, personal ChatGPT Desktop plugin, and supported remote ChatGPT are separate use cases. Test the actual client early; manual compact context/handoff export and import remain useful without MCP. No claim that a local test proves web ChatGPT integration. See [integration](INTEGRATION.md#integration).
 
 ## Issue index
+Open the relevant issue and linked feature spec only. The core design is not required reading for unrelated features.
+
 - #1 A00 Direction and checkpoints
 - #2 A01 Recovery (within each implementation)
 - #3 A02 Desktop/workspace/persistence

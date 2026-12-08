@@ -12,7 +12,7 @@ Architect reads and describes source code; it never writes, executes, tests, app
 - [Development rules](AGENTS.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Context contract](docs/CONTEXT.md)
-- [System design](docs/DESIGN.md)
+- [Core system design and focused feature specs](docs/DESIGN.md)
 - [Recovery map](docs/RECOVERY.md)
 
 Do not load all documents or issue threads by default. Functional-first, main-first, context-on-demand.
