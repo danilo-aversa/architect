@@ -13,7 +13,7 @@ Budgets are configurable operational defaults, not qualifications. Estimate toke
 ## Core operations
 For domain operations see [collaboration](COLLABORATION.md), [knowledge](KNOWLEDGE.md), and [MCP transport](INTEGRATION.md). These are shared API shapes, not a requirement for separate MCP tools per operation.
 - project.list(limit,cursor), project.overview(projectId,budget)
-- context.forTask(projectId,workId or slotId,query?,since?,budget): explicit compact startup/handoff packet; return only relevant active rules, current assignment and latest delivery, decisions, references and change cursor. Never implicitly call it before other tools.
+- context.forTask(projectId,workId or slotId,query?,since?,budget): explicit compact startup/handoff packet; return only relevant active rules, current assignment and latest delivery, decisions, references and change cursor where present. Minimal C2 uses WorkItem, Knowledge and Chat records; never require later architecture/GitHub/semantic modules. Never implicitly call it before other tools.
 - search(projectId,query,types?,scope?,limit?,budget?,cursor?)
 - get(projectId,id,section?,range?,revision?,budget?,cursor?)
 - related(projectId,id,types?,limit?,budget?,cursor?)
