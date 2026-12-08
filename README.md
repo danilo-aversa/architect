@@ -1,19 +1,19 @@
 # Architect
 
-Project Knowledge & Architecture — local-first, AI-accessible project memory.
+Local-first project memory for software development: architecture, code intelligence, knowledge, decisions, chronology, documents, registers and chat handoffs.
 
-Architect organizes architecture, repository intelligence, knowledge, decisions, chronology, documents, structured registers and chat handoffs. It does not write, execute, test, approve or publish source code. GitHub and external development tools remain responsible for execution.
+Architect reads and describes source code; it never writes, executes, tests, approves or publishes it. GitHub and external tools own development execution.
 
-**Status:** planning/bootstrap; application not yet implemented.
+**Current state:** specification/bootstrap only. Next: C1, a packaged Windows desktop application with persistent projects and Knowledge.
 
 ## Start here
-- [Direction and checkpoints](https://github.com/danilo-aversa/architect/issues/1)
+- [Current direction and checkpoint](https://github.com/danilo-aversa/architect/issues/1) — then open only the relevant issue.
 - [Development rules](AGENTS.md)
-- [Roadmap and issue index](docs/ROADMAP.md)
-- [Selective context contract](docs/CONTEXT.md)
-- [Recovery from Workbench](docs/RECOVERY.md)
-- [Data and system design](docs/DESIGN.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Context contract](docs/CONTEXT.md)
+- [System design](docs/DESIGN.md)
+- [Recovery map](docs/RECOVERY.md)
 
-Read only the section/issue relevant to the task. Avoid loading entire histories. Functional-first, main-first; no preventive certification.
+Do not load all documents or issue threads by default. Functional-first, main-first, context-on-demand.
 
-License: MIT (see LICENSE). Reuse of proprietary legacy source is subject to rights and dependency review.
+The repository is currently public and MIT for development/standard GitHub-hosted CI; this is not a permanent distribution decision. Published material remains public in existing copies/forks. See LICENSE; do not expose private project data or legacy source not intended for public MIT distribution.
