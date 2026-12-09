@@ -550,8 +550,8 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("component.collection-header","CollectionHeader","Component","Collection label and icon-only creation action.","collection","create","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.record-toolbar","RecordToolbar","Component","Revision/status and record actions outside scrolling body.","editor","edit","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.workspace-empty","WorkspaceEmpty","Component","Consistent empty collection or unselected editor.","workspace","empty","apps/desktop/renderer/ui/Workspace.tsx"),
-      ("component.accordion","AccordionSection","Component","Progressive disclosure of optional detail.","editor","expand","apps/desktop/renderer/ui/Surfaces.tsx"),
-      ("component.modal","ModalWindow","Component","Short contextual interaction, not persistent module navigation.","dialog","confirm","apps/desktop/renderer/ui/Surfaces.tsx"),
+      ("component.accordion","AccordionSection","Component","Progressive disclosure of optional detail.","editor","expand","apps/desktop/renderer/ui/Collections.tsx"),
+      ("component.modal","ModalWindow","Component","Short contextual interaction, not persistent module navigation.","dialog","confirm","apps/desktop/renderer/ui/Feedback.tsx"),
       ("token.action-padding","Action spacing","Foundation token","Standard action padding uses --wb-button-padding; compact navigation is independent.","editor","action","apps/desktop/renderer/styles/architect-layout.css"),
       ("pattern.compact-navigation","Compact navigation","Pattern","Icon-only default, explicit expansion, independent spacing and current route.","sidebar","navigate","apps/desktop/renderer/styles/architect-layout.css"),
       ("layout.knowledge","Knowledge workspace","Layout","Collection and detail editor; Records and Documents are views of one destination.","workspace","edit","apps/desktop/renderer/main.tsx"),
@@ -566,8 +566,8 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       tx.execute(&format!("INSERT INTO architecture_entities(id,project_id,name,kind,status,description,updated_at,model_json) VALUES(?,?,?,'UI pattern','Implemented',?,{NOW},?)"),params![i,p,name,usage,model])?;
       snapshot_record(&tx,p,&i,"entity","architecture.entity.created")?;created+=1;entities.insert(key,(i,true));
     }
-    let (root,root_new)=&entities["system.architect"];
-    if *root_new{
+    let (root,_)=&entities["system.architect"];
+    if entity(&tx,p,root)?["archived"]==false{
       for (key,(target,new)) in &entities{
         if *key=="system.architect"||!*new{continue;}
         let i=Uuid::new_v4().to_string();

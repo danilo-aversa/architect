@@ -427,6 +427,10 @@
     "WorkPanel",
     "WorkerGrants",
     "UiDesignEditor",
-    "UiPrototypePreview"
+    "UiPrototypePreview",
+    "SelectField",
+    "ShortField",
+    "LongField",
+    "PreviewControl"
   ]
 }

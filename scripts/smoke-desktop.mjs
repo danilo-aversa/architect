@@ -326,9 +326,16 @@ try{
  await page.getByText("r1 · Configuration",{exact:true}).waitFor();
  await assertSharedUi(page,"documents",{snapshot:true,app});
  await page.getByRole("textbox",{name:"Section Markdown",exact:true}).fill("Discardable document draft");
- page.once("dialog",dialog=>dialog.dismiss());await page.getByRole("button",{name:"Records",exact:true}).click();
+ // Native message boxes were stubbed earlier for file import; exercise the
+ // actual renderer guard with deterministic confirm responses, not a second
+ // competing CDP dialog handler.
+ await page.evaluate(()=>{window.__originalConfirm=window.confirm;window.__guardPrompts=[];window.confirm=m=>{window.__guardPrompts.push(m);return false;};});
+ await page.getByRole("button",{name:"Records",exact:true}).click();
  assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Discardable document draft");
- page.once("dialog",dialog=>dialog.accept());await page.getByRole("button",{name:"Records",exact:true}).click();
+ assert.ok((await page.evaluate(()=>window.__guardPrompts)).some(m=>m.includes("unsaved document")));
+ await page.evaluate(()=>{window.confirm=m=>{window.__guardPrompts.push(m);return true;};});
+ await page.getByRole("button",{name:"Records",exact:true}).click();
+ await page.evaluate(()=>{window.confirm=window.__originalConfirm;delete window.__originalConfirm;delete window.__guardPrompts;});
  await page.getByRole("button",{name:"Documents",exact:true}).click();
  await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual r1/}).click();
  await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r2/}).click();
