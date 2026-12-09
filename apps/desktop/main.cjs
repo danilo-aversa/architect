@@ -17,8 +17,8 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   const bridge=app.isPackaged?join(process.resourcesPath,"core","architect-mcp.exe"):join(__dirname,"../../target/release","architect-mcp"+(process.platform==="win32"?".exe":""));
   const notify=status=>{if(win&&!win.isDestroyed())win.webContents.send("architect:mcp-status",status);};
   const mutate=change=>{if(win&&!win.isDestroyed())win.webContents.send(change.type==="architecture"?"architect:architecture-changed":change.type==="register"?"architect:register-changed":change.type==="collaboration"?"architect:collaboration-changed":"architect:knowledge-changed",change);};
-  local=new LocalAccess(core,mcpData,bridge,notify,mutate,"local");
-  remote=new LocalAccess(core,mcpData,bridge,notify,mutate,"remote");
+  local=new LocalAccess(core,mcpData,bridge,notify,mutate,"local",null,paths.temp);
+  remote=new LocalAccess(core,mcpData,bridge,notify,mutate,"remote",null,paths.temp);
   function connection(mode){if(mode==="remote")return remote;if(mode==="local"||mode==null)return local;throw Error("Invalid connection mode");}
   ipcMain.handle("architect:mcp-status",(e,mode)=>{if(!trusted(e))throw Error("Operation not available.");return connection(mode).status();});
   ipcMain.handle("architect:mcp-enable",(e,p,w,scope,mode)=>{if(!trusted(e))throw Error("Operation not available.");if(mode==="remote"&&scope?.remoteAcknowledged!==true)throw Error("Explicit remote authorization required");return connection(mode).enable(p,w,scope);});
