@@ -20,6 +20,7 @@ try{
  const launch=(windowed=true)=>electron.launch({executablePath:join(applicationDir,"Architect.exe"),env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator,ARCHITECT_TEST_WINDOWED:windowed?"1":"0"}});
 
  app=await launch(false);let page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Online",{exact:true}).waitFor({timeout:30000});
+ let startupJanitor;for(let i=0;i<80;i++){startupJanitor=await page.evaluate(()=>window.architect.janitorStatus());if(startupJanitor.last)break;await new Promise(r=>setTimeout(r,100));}assert.equal(startupJanitor.last?.reason,"startup");await assert.rejects(access(staleLog));await access(keepFile);console.log("JANITOR STARTUP PASS automatic cleanup before any manual action");
  const nativeState=()=>app.evaluate(({BrowserWindow,Menu})=>{const w=BrowserWindow.getAllWindows()[0];return{fullscreen:w.isFullScreen(),maximized:w.isMaximized(),minimized:w.isMinimized(),menu:Menu.getApplicationMenu()!==null};});
  async function waitNative(test,label){for(let i=0;i<80;i++){if(test(await nativeState()))return;await new Promise(r=>setTimeout(r,50));}throw Error(label+" "+JSON.stringify(await nativeState()));}
  await waitNative(v=>v.fullscreen&&!v.menu,"First launch fullscreen without application menu");
@@ -624,8 +625,9 @@ try{
  // IPC and the subsequent launch of the copied workspace are real.
  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},backupFile);
  await page.getByRole("button",{name:"Settings",exact:true}).click();
+ const manualLog=join(initialStorage.paths.logs,"architect.log.2");await writeFile(manualLog,"manual cleanup fixture");await utimes(manualLog,oldDate,oldDate);
  await page.getByRole("button",{name:"Clean now",exact:true}).click();
- const janitor=await page.evaluate(()=>window.architect.janitorRun());assert.ok(janitor.last);assert.ok(janitor.activeTemp.startsWith(initialStorage.paths.temp));await assert.rejects(access(staleLog));await access(keepFile);assert.ok(janitor.categories.data.bytes>0);console.log("JANITOR PASS installed executable automatic cleanup, manual cleanup, protected unknown file and storage inventory");
+ const janitor=await page.evaluate(()=>window.architect.janitorRun());assert.ok(janitor.last);assert.ok(janitor.activeTemp.startsWith(initialStorage.paths.temp));await assert.rejects(access(staleLog));await assert.rejects(access(manualLog));await access(keepFile);assert.ok(janitor.categories.data.bytes>0);console.log("JANITOR PASS installed executable automatic cleanup, manual cleanup, protected unknown file and storage inventory");
  await assertSharedUi(page,"settings",{snapshot:true,app});
  await page.getByRole("button",{name:"Back up database",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Backup saved"}).waitFor();

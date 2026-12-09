@@ -1,1 +1,1 @@
-PRIORITY: publish Windows installer with automatic Architect Janitor, scoped cleanup and installed smoke. 2026-12-09.
+PRIORITY Janitor Windows: normalize native paths, register maintenance panel, independently prove startup and manual cleanup in installed exe. 2026-12-09.
