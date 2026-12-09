@@ -1,0 +1,328 @@
+//! Local authored documents. Stable section identity and independent revisions.
+use super::*;
+use sha2::{Digest,Sha256};
+const DOC:&str="id,project_id,title,summary,revision,archived,updated_at,origin";
+const SECTION:&str="id,document_id,parent_id,position,title,body,revision,archived,updated_at";
+const MAX_SECTIONS:i64=1000;
+const MAX_DEPTH:i64=6;
+const MAX_BODY:usize=256*1024;
+const MAX_IMPORT:u64=1024*1024;
+
+pub(super) fn migrate(c:&mut Connection)->Result<()>{
+    let tx=c.transaction()?;
+    tx.execute_batch(r#"
+CREATE TABLE documents(
+ id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),title TEXT NOT NULL,summary TEXT NOT NULL,
+ revision INTEGER NOT NULL DEFAULT 1,archived INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL,
+ origin TEXT,import_digest TEXT,UNIQUE(project_id,id)
+);
+CREATE INDEX documents_project ON documents(project_id,archived,title,id);
+CREATE UNIQUE INDEX documents_import_unique ON documents(project_id,import_digest) WHERE import_digest IS NOT NULL;
+CREATE TABLE document_sections(
+ id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id),parent_id TEXT,
+ position INTEGER NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,
+ revision INTEGER NOT NULL DEFAULT 1,archived INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL,
+ UNIQUE(document_id,id),UNIQUE(document_id,position),
+ FOREIGN KEY(document_id,parent_id) REFERENCES document_sections(document_id,id)
+);
+CREATE INDEX document_sections_parent ON document_sections(document_id,parent_id,archived,position);
+CREATE TABLE document_history(
+ project_id TEXT NOT NULL REFERENCES projects(id),document_id TEXT NOT NULL REFERENCES documents(id),
+ record_id TEXT NOT NULL,record_kind TEXT NOT NULL,revision INTEGER NOT NULL,snapshot TEXT NOT NULL,
+ PRIMARY KEY(document_id,record_kind,record_id,revision)
+);
+PRAGMA user_version=6;
+"#)?;tx.commit()?;Ok(())
+}
+fn doc_row(r:&Row<'_>)->rusqlite::Result<Value>{
+    Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,
+        "revision":r.get::<_,i64>(4)?.to_string(),"archived":r.get::<_,bool>(5)?,"updatedAt":r.get::<_,String>(6)?,"origin":r.get::<_,Option<String>>(7)?}))
+}
+fn section_row(r:&Row<'_>)->rusqlite::Result<Value>{
+    Ok(json!({"id":r.get::<_,String>(0)?,"documentId":r.get::<_,String>(1)?,"parentId":r.get::<_,Option<String>>(2)?,"position":r.get::<_,i64>(3)?,
+        "title":r.get::<_,String>(4)?,"body":r.get::<_,String>(5)?,"revision":r.get::<_,i64>(6)?.to_string(),"archived":r.get::<_,bool>(7)?,"updatedAt":r.get::<_,String>(8)?}))
+}
+fn doc(c:&Connection,p:&str,d:&str)->Result<Value>{
+    c.query_row(&format!("SELECT {DOC} FROM documents WHERE project_id=? AND id=?"),params![p,d],doc_row).optional()?.ok_or_else(||anyhow!("Document not found in this project"))
+}
+fn section(c:&Connection,d:&str,i:&str)->Result<Value>{
+    c.query_row(&format!("SELECT {SECTION} FROM document_sections WHERE document_id=? AND id=?"),params![d,i],section_row).optional()?.ok_or_else(||anyhow!("Section not found in this document"))
+}
+fn active(v:&Value)->Result<()>{ensure!(v["archived"]==false,"Document or section is archived");Ok(())}
+fn optional_id<'a>(a:&'a Value,k:&str)->Result<Option<&'a str>>{
+    match a.get(k){None|Some(Value::Null)=>Ok(None),_=>Ok(Some(id(a,k)?))}
+}
+fn history(tx:&Transaction<'_>,p:&str,d:&str,i:&str,typ:&str,action:&str)->Result<Value>{
+    let value=if typ=="document"{doc(tx,p,d)?}else{section(tx,d,i)?};let revision=s(&value,"revision")?;
+    tx.execute("INSERT INTO document_history VALUES(?,?,?,?,?,?)",params![p,d,i,typ,revision.parse::<i64>()?,value.to_string()])?;
+    log(tx,p,i,action,revision)?;Ok(value)
+}
+fn touch_doc(tx:&Transaction<'_>,d:&str)->Result<()>{
+    tx.execute(&format!("UPDATE documents SET updated_at={NOW} WHERE id=?"),[d])?;Ok(())
+}
+fn save_doc(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let d=id(a,"id")?;let title=field(a,"title",256,true)?.trim();let summary=field(a,"summary",4096,false)?;
+    let tx=c.transaction()?;get_project(&tx,p)?;
+    let action=if a.get("revision").map_or(true,Value::is_null){
+        tx.execute(&format!("INSERT INTO documents(id,project_id,title,summary,updated_at) VALUES(?,?,?,?,{NOW})"),params![d,p,title,summary])?;
+        "document.created"
+    }else{
+        ensure!(tx.execute(&format!("UPDATE documents SET title=?,summary=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived=0"),params![title,summary,p,d,rev(a)?])?==1,"Document changed or archived; reload");
+        "document.updated"
+    };
+    let v=history(&tx,p,d,d,"document",action)?;tx.commit()?;Ok(v)
+}
+fn depth(c:&Connection,d:&str,parent:Option<&str>)->Result<i64>{
+    let mut at=parent.map(str::to_owned);let mut depth=0;
+    while let Some(i)=at{
+        depth+=1;ensure!(depth<=MAX_DEPTH,"Section hierarchy too deep");
+        let v=section(c,d,&i)?;active(&v)?;at=v["parentId"].as_str().map(str::to_owned);
+    }
+    Ok(depth)
+}
+fn subtree_height(c:&Connection,d:&str,i:&str,parent:Option<&str>)->Result<i64>{
+    let mut st=c.prepare("WITH RECURSIVE sub(id,level) AS (SELECT ?1,1 UNION ALL SELECT s.id,sub.level+1 FROM document_sections s JOIN sub ON s.parent_id=sub.id WHERE s.document_id=?2 AND sub.level<=?3) SELECT max(level),max(CASE WHEN id=?4 THEN 1 ELSE 0 END) FROM sub")?;
+    let (height,cycle):(i64,i64)=st.query_row(params![i,d,MAX_DEPTH,parent],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    ensure!(cycle==0,"Section cannot be placed inside its own subtree");Ok(height)
+}
+fn next_position(c:&Connection,d:&str)->Result<i64>{
+    let n:i64=c.query_row("SELECT COALESCE(max(position),0)+1 FROM document_sections WHERE document_id=?",[d],|r|r.get(0))?;ensure!(n>0,"Invalid section position");Ok(n)
+}
+fn save_section(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let d=id(a,"documentId")?;let i=id(a,"id")?;let title=field(a,"title",256,true)?.trim();let body=field(a,"body",MAX_BODY,false)?;
+    let tx=c.transaction()?;active(&doc(&tx,p,d)?)?;
+    let action=if a.get("revision").map_or(true,Value::is_null){
+        let parent=optional_id(a,"parentId")?;
+        ensure!(depth(&tx,d,parent)?<MAX_DEPTH,"Maximum section depth reached");
+        let count:i64=tx.query_row("SELECT count(*) FROM document_sections WHERE document_id=?",[d],|r|r.get(0))?;
+        ensure!(count<MAX_SECTIONS,"Document section limit reached");
+        let pos=next_position(&tx,d)?;
+        tx.execute(&format!("INSERT INTO document_sections(id,document_id,parent_id,position,title,body,updated_at) VALUES(?,?,?,?,?,?,{NOW})"),params![i,d,parent,pos,title,body])?;
+        "document.section.created"
+    }else{
+        let existing=section(&tx,d,i)?;
+        if a.get("parentId").is_some(){ensure!(optional_id(a,"parentId")?==existing["parentId"].as_str(),"Use section move to change parent");}
+        ensure!(tx.execute(&format!("UPDATE document_sections SET title=?,body=?,revision=revision+1,updated_at={NOW} WHERE document_id=? AND id=? AND revision=? AND archived=0"),params![title,body,d,i,rev(a)?])?==1,"Section changed or archived; reload");
+        "document.section.updated"
+    };
+    touch_doc(&tx,d)?;let v=history(&tx,p,d,i,"section",action)?;tx.commit()?;Ok(v)
+}
+fn move_section(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let d=id(a,"documentId")?;let i=id(a,"id")?;let expected=rev(a)?;let mode=s(a,"mode")?;
+    let tx=c.transaction()?;active(&doc(&tx,p,d)?)?;let old=section(&tx,d,i)?;active(&old)?;
+    ensure!(s(&old,"revision")?.parse::<i64>()?==expected,"Section changed; reload");
+    if mode=="parent"{
+        let parent=optional_id(a,"parentId")?;ensure!(parent!=Some(i),"Section cannot contain itself");
+        if old["parentId"].as_str()==parent{return Ok(old);}
+        ensure!(depth(&tx,d,parent)?+subtree_height(&tx,d,i,parent)?<=MAX_DEPTH,"Maximum section depth reached");
+        let pos=next_position(&tx,d)?;
+        tx.execute(&format!("UPDATE document_sections SET parent_id=?,position=?,revision=revision+1,updated_at={NOW} WHERE id=?"),params![parent,pos,i])?;
+    }else{
+        ensure!(["up","down"].contains(&mode),"Unknown move operation");
+        let pos=old["position"].as_i64().unwrap();let parent=old["parentId"].as_str();
+        let cmp=if mode=="up"{"<"}else{">"};let order=if mode=="up"{"DESC"}else{"ASC"};
+        let neighbor:Option<(String,i64)>=tx.query_row(&format!("SELECT id,position FROM document_sections WHERE document_id=? AND parent_id IS ? AND archived=0 AND position {cmp} ? ORDER BY position {order} LIMIT 1"),params![d,parent,pos],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        let Some((other,other_pos))=neighbor else{return Ok(old);};
+        // Unique position across the document; temporary zero is never committed.
+        tx.execute("UPDATE document_sections SET position=0 WHERE id=?",[i])?;
+        tx.execute(&format!("UPDATE document_sections SET position=?,revision=revision+1,updated_at={NOW} WHERE id=?"),params![pos,other])?;
+        tx.execute(&format!("UPDATE document_sections SET position=?,revision=revision+1,updated_at={NOW} WHERE id=?"),params![other_pos,i])?;
+        history(&tx,p,d,&other,"section","document.section.reordered")?;
+    }
+    touch_doc(&tx,d)?;let v=history(&tx,p,d,i,"section","document.section.moved")?;tx.commit()?;Ok(v)
+}
+fn archive_doc(c:&mut Connection,p:&str,a:&Value,archive:bool)->Result<Value>{
+    let d=id(a,"id")?;let tx=c.transaction()?;
+    ensure!(tx.execute(&format!("UPDATE documents SET archived=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived<>?"),params![archive,p,d,rev(a)?,archive])?==1,"Document changed or already in that state; reload");
+    let v=history(&tx,p,d,d,"document",if archive{"document.archived"}else{"document.restored"})?;tx.commit()?;Ok(v)
+}
+fn archive_section(c:&mut Connection,p:&str,a:&Value,archive:bool)->Result<Value>{
+    let d=id(a,"documentId")?;let i=id(a,"id")?;let tx=c.transaction()?;active(&doc(&tx,p,d)?)?;let old=section(&tx,d,i)?;
+    if archive{
+        let child:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM document_sections WHERE document_id=? AND parent_id=? AND archived=0)",params![d,i],|r|r.get(0))?;
+        ensure!(!child,"Archive or move active child sections first");
+    }else{depth(&tx,d,old["parentId"].as_str())?;}
+    ensure!(tx.execute(&format!("UPDATE document_sections SET archived=?,revision=revision+1,updated_at={NOW} WHERE document_id=? AND id=? AND revision=? AND archived<>?"),params![archive,d,i,rev(a)?,archive])?==1,"Section changed or already in that state; reload");
+    touch_doc(&tx,d)?;let v=history(&tx,p,d,i,"section",if archive{"document.section.archived"}else{"document.section.restored"})?;tx.commit()?;Ok(v)
+}
+const TREE:&str="WITH RECURSIVE tree(id,depth,sort_key) AS (
+ SELECT id,1,printf('%016d',position) FROM document_sections WHERE document_id=?1 AND parent_id IS NULL
+ UNION ALL SELECT s.id,t.depth+1,t.sort_key||'/'||printf('%016d',s.position)
+ FROM document_sections s JOIN tree t ON s.parent_id=t.id WHERE s.document_id=?1 AND t.depth<6
+)";
+fn sections(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let d=id(a,"documentId")?;let meta=doc(c,p,d)?;let(l,o)=page(a);
+    let include_archived=a.get("includeArchived").and_then(Value::as_bool).unwrap_or(false);
+    let query=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(query.len()<=512,"Search too long");
+    let sql=format!("{TREE} SELECT s.id,s.parent_id,s.title,s.revision,s.archived,t.depth,length(CAST(s.body AS BLOB))
+       FROM tree t JOIN document_sections s ON t.id=s.id WHERE (?2 OR s.archived=0)
+       AND (?3='' OR instr(lower(s.title||' '||s.body),lower(?3))>0) ORDER BY t.sort_key LIMIT ?4 OFFSET ?5");
+    let mut st=c.prepare(&sql)?;
+    let items=st.query_map(params![d,include_archived,query,l+1,o],|r|Ok(json!({"id":r.get::<_,String>(0)?,"parentId":r.get::<_,Option<String>>(1)?,"title":r.get::<_,String>(2)?,"revision":r.get::<_,i64>(3)?.to_string(),"archived":r.get::<_,bool>(4)?,"depth":r.get::<_,i64>(5)?,"bodyBytes":r.get::<_,i64>(6)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut result=paged(items,l,o);result["document"]=meta;Ok(result)
+}
+#[derive(Debug)]
+struct Imported{title:String,level:usize,parent:Option<usize>,body:String}
+fn heading(line:&str)->Option<(usize,String)>{
+    let stripped=line.trim_start_matches(' ');if line.len()-stripped.len()>3{return None;}
+    let n=stripped.bytes().take_while(|b|*b==b'#').count();
+    if !(1..=6).contains(&n){return None;}
+    let rest=&stripped[n..];if !rest.is_empty()&&!rest.starts_with([' ','\t']){return None;}
+    let trimmed=rest.trim();
+    let no_hash=trimmed.trim_end_matches('#');
+    let title=if no_hash.len()<trimmed.len()&&(no_hash.is_empty()||no_hash.ends_with([' ','\t'])){no_hash.trim_end()}else{trimmed};
+    Some((n,if title.is_empty(){"Untitled section".to_owned()}else{title.to_owned()}))
+}
+fn fence(line:&str)->Option<(u8,usize,&str)>{
+    let stripped=line.trim_start_matches(' ');if line.len()-stripped.len()>3{return None;}
+    let first=*stripped.as_bytes().first()?;if !matches!(first,b'\x60'|b'~'){return None;}
+    let n=stripped.bytes().take_while(|b|*b==first).count();if n<3{return None;}
+    Some((first,n,&stripped[n..]))
+}
+fn parse_markdown(text:&str)->Result<Vec<Imported>>{
+    ensure!(!text.contains('\0'),"Markdown contains NUL bytes");
+    let mut items:Vec<Imported>=Vec::new();let mut stack:Vec<usize>=Vec::new();let mut preamble=String::new();
+    let mut fenced:Option<(u8,usize)>=None;
+    for raw in text.split_inclusive('\n'){
+        let line=raw.trim_end_matches(['\r','\n']);
+        let was_fenced=fenced.is_some();
+        if let Some((ch,n,rest))=fence(line){
+            if let Some((open,min))=fenced{if ch==open&&n>=min&&rest.trim().is_empty(){fenced=None;}}
+            else if ch!=b'\x60'||!rest.contains('\x60'){fenced=Some((ch,n));}
+        }
+        let h=if was_fenced||fenced.is_some(){None}else{heading(line)};
+        if let Some((level,title))=h{
+            if items.is_empty()&&!preamble.is_empty(){
+                items.push(Imported{title:"Introduction".into(),level:1,parent:None,body:std::mem::take(&mut preamble)});
+            }
+            ensure!(title.len()<=256,"Markdown heading too long");
+            while stack.last().is_some_and(|i|items[*i].level>=level){stack.pop();}
+            let parent=stack.last().copied();let index=items.len();
+            items.push(Imported{title,level,parent,body:String::new()});stack.push(index);
+            ensure!(items.len()<=MAX_SECTIONS as usize,"Too many Markdown sections");
+        }else if let Some(last)=items.last_mut(){last.body.push_str(raw);ensure!(last.body.len()<=MAX_BODY,"Markdown section too large");}
+        else{preamble.push_str(raw);ensure!(preamble.len()<=MAX_BODY,"Markdown introduction too large");}
+    }
+    if items.is_empty(){items.push(Imported{title:"Introduction".into(),level:1,parent:None,body:preamble});}
+    Ok(items)
+}
+fn import_markdown(c:&mut Connection,p:&str,path:&Path)->Result<Value>{
+    let file=fs::File::open(path)?;ensure!(file.metadata()?.is_file(),"Choose a regular Markdown file");
+    let mut bytes=Vec::new();file.take(MAX_IMPORT+1).read_to_end(&mut bytes)?;ensure!(bytes.len() as u64<=MAX_IMPORT,"Markdown import is limited to 1 MiB");
+    let hash=format!("{:x}",Sha256::digest(&bytes));
+    let text=std::str::from_utf8(&bytes).context("Markdown must be UTF-8")?.trim_start_matches('\u{feff}');
+    let title=path.file_stem().and_then(|v|v.to_str()).ok_or_else(||anyhow!("Invalid filename"))?.trim();
+    ensure!(!title.is_empty()&&title.len()<=256,"Invalid document title");
+    let origin=path.file_name().and_then(|v|v.to_str()).ok_or_else(||anyhow!("Invalid filename"))?;
+    let items=parse_markdown(text)?;
+    let tx=c.transaction()?;get_project(&tx,p)?;
+    let existing:Option<String>=tx.query_row("SELECT id FROM documents WHERE project_id=? AND import_digest=?",params![p,hash],|r|r.get(0)).optional()?;
+    if let Some(id)=existing{let v=doc(&tx,p,&id)?;return Ok(json!({"document":v,"alreadyImported":true}));}
+    let d=Uuid::new_v4().to_string();
+    tx.execute(&format!("INSERT INTO documents(id,project_id,title,summary,origin,import_digest,updated_at) VALUES(?,?,?,'',?,?,{NOW})"),params![d,p,title,origin,hash])?;
+    history(&tx,p,&d,&d,"document","document.imported")?;
+    let ids:Vec<String>=items.iter().map(|_|Uuid::new_v4().to_string()).collect();
+    for (index,item) in items.iter().enumerate(){
+        let id=&ids[index];let parent=item.parent.map(|i|ids[i].as_str());
+        tx.execute(&format!("INSERT INTO document_sections(id,document_id,parent_id,position,title,body,updated_at) VALUES(?,?,?,?,?,?,{NOW})"),params![id,d,parent,index as i64+1,item.title,item.body])?;
+        history(&tx,p,&d,id,"section","document.section.imported")?;
+    }
+    let v=doc(&tx,p,&d)?;tx.commit()?;
+    Ok(json!({"document":v,"alreadyImported":false,"sections":items.len()}))
+}
+fn export_markdown(c:&Connection,p:&str,d:&str,path:&Path)->Result<Value>{
+    doc(c,p,d)?;
+    let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new export filename; existing files are never overwritten")?;
+    let result=(||->Result<()>{
+        let mut out=BufWriter::new(file);
+        let mut st=c.prepare(&format!("{TREE} SELECT s.title,s.body,t.depth FROM tree t JOIN document_sections s ON t.id=s.id WHERE s.archived=0 ORDER BY t.sort_key"))?;
+        let mut rows=st.query([d])?;
+        while let Some(row)=rows.next()?{
+            let title:String=row.get(0)?;let body:String=row.get(1)?;let depth:i64=row.get(2)?;
+            // Heading titles are one line; normalize user-entered line breaks.
+            let title=title.replace(['\r','\n']," ");
+            writeln!(out,"{} {}", "#".repeat(depth as usize),title)?;
+            write!(out,"{body}")?;if !body.ends_with('\n'){writeln!(out)?;}writeln!(out)?;
+        }
+        out.flush()?;out.get_ref().sync_all()?;Ok(())
+    })();
+    if let Err(e)=result{let _=fs::remove_file(path);return Err(e);}
+    Ok(json!({"exported":true}))
+}
+pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
+    let p=id(a,"projectId")?;
+    match m{
+        "document.list"=>{
+            get_project(c,p)?;let(l,o)=page(a);let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
+            let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);
+            let mut st=c.prepare(&format!("SELECT {DOC} FROM documents WHERE project_id=? AND archived=? AND (?='' OR instr(lower(title||' '||summary),lower(?))>0) ORDER BY title COLLATE NOCASE,id LIMIT ? OFFSET ?"))?;
+            let items=st.query_map(params![p,archived,q,q,l+1,o],doc_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(items,l,o))
+        },
+        "document.get"=>doc(c,p,id(a,"id")?),
+        "document.save"=>save_doc(c,p,a),
+        "document.archive"=>archive_doc(c,p,a,true),
+        "document.restore"=>archive_doc(c,p,a,false),
+        "document.sections"=>sections(c,p,a),
+        "document.section.get"=>{let d=id(a,"documentId")?;doc(c,p,d)?;section(c,d,id(a,"id")?)},
+        "document.section.save"=>save_section(c,p,a),
+        "document.section.move"=>move_section(c,p,a),
+        "document.section.archive"=>archive_section(c,p,a,true),
+        "document.section.restore"=>archive_section(c,p,a,false),
+        "document.import"=>import_markdown(c,p,Path::new(field(a,"path",16384,true)?)),
+        "document.export"=>export_markdown(c,p,id(a,"documentId")?,Path::new(field(a,"path",16384,true)?)),
+        "document.history"=>{
+            let d=id(a,"documentId")?;doc(c,p,d)?;let i=id(a,"id")?;let kind=s(a,"recordKind")?;
+            if kind=="document"{ensure!(i==d,"Invalid document identity");}else{ensure!(kind=="section","Invalid record kind");section(c,d,i)?;}
+            let(l,o)=page(a);let l=l.min(5);
+            let mut st=c.prepare("SELECT snapshot FROM document_history WHERE project_id=? AND document_id=? AND record_id=? AND record_kind=? ORDER BY revision DESC LIMIT ? OFFSET ?")?;
+            let items=st.query_map(params![p,d,i,kind,l+1,o],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().map(|s|serde_json::from_str::<Value>(&s).map_err(Into::into)).collect::<Result<Vec<_>>>()?;
+            Ok(paged(items,l,o))
+        },
+        _=>bail!("Unknown document operation")
+    }
+}
+pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
+    write!(out,",\"documents\":{{")?;
+    for (idx,(key,sql)) in [
+        ("records",format!("SELECT {DOC} FROM documents WHERE project_id=? ORDER BY id")),
+        ("sections",format!("SELECT {} FROM document_sections s JOIN documents d ON d.id=s.document_id WHERE d.project_id=? ORDER BY s.document_id,s.position",SECTION.split(',').map(|v|format!("s.{v}")).collect::<Vec<_>>().join(","))),
+        ("history","SELECT snapshot FROM document_history WHERE project_id=? ORDER BY document_id,record_kind,record_id,revision".into())
+    ].into_iter().enumerate(){
+        if idx>0{write!(out,",")?;}write!(out,"\"{key}\":[")?;
+        let mut st=c.prepare(&sql)?;let mut rows=st.query([p])?;let mut first=true;
+        while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;let value=match idx{0=>doc_row(r)?,1=>section_row(r)?,_=>serde_json::from_str(&r.get::<_,String>(0)?)?};serde_json::to_writer(&mut *out,&value)?;}
+        write!(out,"]")?;
+    }
+    write!(out,"}}")?;Ok(())
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn uid()->String{Uuid::new_v4().to_string()}
+    fn project(c:&mut Connection)->String{super::super::dispatch(c,"project.create",&json!({"name":"Document fixture"})).unwrap()["id"].as_str().unwrap().to_owned()}
+    fn create(c:&mut Connection,p:&str,d:&str,title:&str,parent:Option<&str>)->Value{
+        dispatch(c,"document.section.save",&json!({"projectId":p,"documentId":d,"id":uid(),"title":title,"parentId":parent,"body":"Body 🌊"})).unwrap()
+    }
+    #[test]fn hierarchy_scoped_reorder_archive_and_history(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);let d=uid();
+        dispatch(&mut c,"document.save",&json!({"projectId":p,"id":d,"title":"Manual","summary":""})).unwrap();
+        let a=create(&mut c,&p,&d,"A",None);let b=create(&mut c,&p,&d,"B",None);let child=create(&mut c,&p,&d,"Child",a["id"].as_str());
+        assert!(dispatch(&mut c,"document.section.move",&json!({"projectId":p,"documentId":d,"id":a["id"],"revision":"1","mode":"parent","parentId":child["id"]})).is_err());
+        assert!(dispatch(&mut c,"document.section.archive",&json!({"projectId":p,"documentId":d,"id":a["id"],"revision":"1"})).is_err());
+        dispatch(&mut c,"document.section.move",&json!({"projectId":p,"documentId":d,"id":b["id"],"revision":"1","mode":"up"})).unwrap();
+        let tree=dispatch(&mut c,"document.sections",&json!({"projectId":p,"documentId":d})).unwrap();assert_eq!(tree["items"][0]["id"],b["id"]);assert_eq!(tree["items"][2]["depth"],2);assert!(tree["items"][2].get("body").is_none());
+        let mut edit=child.clone();edit["projectId"]=json!(p);edit["body"]=json!("Revised");assert_eq!(dispatch(&mut c,"document.section.save",&edit).unwrap()["revision"],"2");assert!(dispatch(&mut c,"document.section.save",&edit).is_err());
+        assert!(dispatch(&mut c,"document.section.get",&json!({"projectId":q,"documentId":d,"id":child["id"]})).is_err());
+        let history=dispatch(&mut c,"document.history",&json!({"projectId":p,"documentId":d,"id":child["id"],"recordKind":"section"})).unwrap();assert_eq!(history["items"][1]["body"],"Body 🌊");
+    }
+    #[test]fn markdown_fences_import_dedupe_and_export(){
+        let input="Intro\r\n# A\r\nText\r\n~~~rust\r\n# Not heading\r\n~~~\r\n### Child ###\r\nChild body\r\n# B\r\nLast";
+        let parsed=parse_markdown(input).unwrap();assert_eq!(parsed.len(),4);assert_eq!(parsed[2].parent,Some(1));assert!(parsed[1].body.contains("# Not heading"));assert_eq!(parsed[2].title,"Child");
+        let dir=std::env::temp_dir().join(format!("architect-docs-{}",uid()));fs::create_dir(&dir).unwrap();let path=dir.join("Guide.md");fs::write(&path,input).unwrap();
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let first=import_markdown(&mut c,&p,&path).unwrap();assert_eq!(first["sections"],4);
+        let again=import_markdown(&mut c,&p,&path).unwrap();assert_eq!(again["document"]["id"],first["document"]["id"]);assert_eq!(again["alreadyImported"],true);
+        let out=dir.join("out.md");export_markdown(&c,&p,first["document"]["id"].as_str().unwrap(),&out).unwrap();
+        let exported=fs::read_to_string(&out).unwrap();assert!(exported.contains("## Child"));assert!(exported.contains("# Not heading"));assert!(export_markdown(&c,&p,first["document"]["id"].as_str().unwrap(),&out).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

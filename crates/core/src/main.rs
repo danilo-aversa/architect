@@ -15,6 +15,7 @@ mod semantic;
 mod shared;
 mod backup;
 mod architecture;
+mod documents;
 
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
@@ -27,7 +28,7 @@ fn init(mut c: Connection) -> Result<Connection> {
     c.busy_timeout(Duration::from_secs(3))?;
     c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
     let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    ensure!(version <= 5, "Database belongs to a newer Architect version");
+    ensure!(version <= 6, "Database belongs to a newer Architect version");
     if version == 0 {
         let tx = c.transaction()?;
         tx.execute_batch(r#"
@@ -58,6 +59,7 @@ PRAGMA user_version=1;
     if version < 3 { collaboration::migrate(&mut c)?; }
     if version < 4 { registers::migrate(&mut c)?; }
     if version < 5 { architecture::migrate(&mut c)?; }
+    if version < 6 { documents::migrate(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
@@ -123,14 +125,14 @@ fn export_project(c:&Connection,p:&str,path:&Path)->Result<Value>{
     let mut project=get_project(c,p)?;project.as_object_mut().unwrap().remove("root");
     let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new filename; existing files are never overwritten")?;
     let result=(||->Result<()>{
-        let mut out=BufWriter::new(file);write!(out,"{{\"format\":\"architect-project\",\"version\":4,\"project\":")?;serde_json::to_writer(&mut out,&project)?;
+        let mut out=BufWriter::new(file);write!(out,"{{\"format\":\"architect-project\",\"version\":5,\"project\":")?;serde_json::to_writer(&mut out,&project)?;
         write!(out,",\"notes\":[")?;let mut st=c.prepare(&format!("SELECT {NOTE} FROM notes WHERE project_id=? ORDER BY id"))?;
         let mut rows=st.query([p])?;let mut first=true;
         while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;serde_json::to_writer(&mut out,&note_row(r)?)?;}
         write!(out,"],\"history\":[")?;let mut st=c.prepare("SELECT snapshot FROM note_history WHERE project_id=? ORDER BY note_id,revision")?;
         let mut rows=st.query([p])?;let mut first=true;
         while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;let value:Value=serde_json::from_str(&r.get::<_,String>(0)?)?;serde_json::to_writer(&mut out,&value)?;}
-        write!(out,"]")?;collaboration::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;out.get_ref().sync_all()?;Ok(())
+        write!(out,"]")?;collaboration::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;documents::export(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;out.get_ref().sync_all()?;Ok(())
     })();if let Err(e)=result{let _=fs::remove_file(path);return Err(e);}Ok(json!({"exported":true}))
 }
 fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
@@ -143,6 +145,7 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
       m if m.starts_with("repository.") => repository::dispatch(c,m,a),
       m if m.starts_with("shared.") => shared::dispatch(c,m,a),
       m if m.starts_with("architecture.") => architecture::dispatch(c,m,a),
+      m if m.starts_with("document.") => documents::dispatch(c,m,a),
       "project.list"=>{let (l,o)=page(a);let mut st=c.prepare(&format!("SELECT {PROJECT} FROM projects ORDER BY updated_at DESC,id LIMIT ? OFFSET ?"))?;
         let v=st.query_map(params![l+1,o],project_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(v,l,o))},
       "project.create"=>{let name=field(a,"name",512,true)?.trim();let r=root(a)?;let p=Uuid::new_v4().to_string();let tx=c.transaction()?;
