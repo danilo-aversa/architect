@@ -4,13 +4,12 @@ use super::*;
 use std::collections::{BTreeMap,HashMap,VecDeque};
 use std::hash::{Hash,Hasher};
 
-#[derive(Debug,Hash,serde::Serialize)]
+#[derive(Debug,Hash)]
 struct MapNode {
     id:String,name:String,kind:String,status:String,revision:i64,
     x:i64,y:i64,width:i64,height:i64,
 }
-#[derive(Debug,Hash,serde::Serialize)]
-#[serde(rename_all="camelCase")]
+#[derive(Debug,Hash)]
 struct MapEdge { id:String,from_id:String,target_id:String,relation:String,revision:i64 }
 
 fn place(nodes:&mut [MapNode],edges:&[MapEdge]){
@@ -75,8 +74,8 @@ pub(super) fn read(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let end=offset.saturating_add(limit);
     let next=if end<total{Some(end)}else{None};
     Ok(json!({"projectId":p,"revision":revision,"nodeCount":nodes.len(),"edgeCount":edges.len(),
-        "nodes":&nodes[offset.min(nodes.len())..end.min(nodes.len())],
-        "edges":&edges[offset.min(edges.len())..end.min(edges.len())],"nextOffset":next}))
+        "nodes":nodes[offset.min(nodes.len())..end.min(nodes.len())].iter().map(|n|json!({"id":n.id,"name":n.name,"kind":n.kind,"status":n.status,"revision":n.revision.to_string(),"x":n.x,"y":n.y,"width":n.width,"height":n.height})).collect::<Vec<_>>(),
+        "edges":edges[offset.min(edges.len())..end.min(edges.len())].iter().map(|e|json!({"id":e.id,"fromId":e.from_id,"targetId":e.target_id,"relation":e.relation,"revision":e.revision.to_string()})).collect::<Vec<_>>(),"nextOffset":next}))
 }
 
 #[cfg(test)]
