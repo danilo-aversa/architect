@@ -43,3 +43,7 @@ Cloud setup distribution uses a separate, explicitly requested archive; the bind
 ## Authored Architecture write scope
 
 Architecture sharing is read-only unless the user independently enables entity/relationship writes in a local, remote or conversation grant. Eight mutation tools use stable UUIDs and exact revision checks; no automatic deletion, source code execution or access to non-shared targets. Reconnect after changing the grant; refresh the registered cloud MCP tool catalogue after upgrading the bridge.
+
+## UI/UX Lab
+
+The existing local and remote MCP expose eight scoped native visual Lab tools. Enable the synthetic-data-only Lab on the existing general grant; re-enable after an installer upgrade and refresh the connected client tool catalogue. Architecture write sharing is independently required to attach a capture to a Prototype. No second tunnel or app is needed. See [UI/UX Lab](UI-UX-LAB.md).
