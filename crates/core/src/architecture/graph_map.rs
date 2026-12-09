@@ -3,6 +3,7 @@
 use super::*;
 use std::collections::{BTreeMap,HashMap,VecDeque};
 use std::hash::{Hash,Hasher};
+use std::cell::RefCell;
 
 #[derive(Debug,Hash)]
 struct MapNode {
@@ -11,6 +12,10 @@ struct MapNode {
 }
 #[derive(Debug,Hash)]
 struct MapEdge { id:String,from_id:String,target_id:String,relation:String,revision:i64 }
+struct Snapshot { project:String,seq:i64,revision:String,nodes:Vec<MapNode>,edges:Vec<MapEdge> }
+// Only the latest project projection is cached in the Core thread. The existing
+// project change sequence fences it; nothing is duplicated on disk.
+thread_local!{static MAP_CACHE:RefCell<Option<Snapshot>>=const{RefCell::new(None)};}
 
 fn place(nodes:&mut [MapNode],edges:&[MapEdge]){
     let lookup:HashMap<&str,usize>=nodes.iter().enumerate().map(|(i,n)|(n.id.as_str(),i)).collect();
@@ -46,7 +51,7 @@ fn place(nodes:&mut [MapNode],edges:&[MapEdge]){
         levels.entry(level).or_default().push(i);
     }
     drop(lookup);
-    let per_column=((nodes.len() as f64).sqrt().ceil() as usize).clamp(4,20);
+    let per_column=((nodes.len() as f64).sqrt().ceil() as usize).max(4);
     let mut column=0i64;
     for (_,members) in levels{
         for (row,&i) in members.iter().enumerate(){
@@ -57,10 +62,7 @@ fn place(nodes:&mut [MapNode],edges:&[MapEdge]){
     }
 }
 
-pub(super) fn read(c:&Connection,p:&str,a:&Value)->Result<Value>{
-    get_project(c,p)?;
-    let limit=a.get("limit").and_then(Value::as_u64).unwrap_or(256).clamp(1,512) as usize;
-    let offset=usize::try_from(a.get("offset").and_then(Value::as_u64).unwrap_or(0))?;
+fn snapshot(c:&Connection,p:&str,seq:i64)->Result<Snapshot>{
     let mut ns=c.prepare("SELECT id,name,kind,status,revision FROM architecture_entities WHERE project_id=? AND archived=0 AND kind<>'UI pattern' ORDER BY kind,name COLLATE NOCASE,id")?;
     let mut nodes=ns.query_map([p],|r|Ok(MapNode{id:r.get(0)?,name:r.get(1)?,kind:r.get(2)?,status:r.get(3)?,revision:r.get(4)?,x:0,y:0,width:224,height:86}))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut es=c.prepare("SELECT e.id,e.from_id,e.target_id,e.relation,e.revision FROM architecture_edges e JOIN architecture_entities a ON a.project_id=e.project_id AND a.id=e.from_id JOIN architecture_entities b ON b.project_id=e.project_id AND b.id=e.target_id WHERE e.project_id=? AND e.archived=0 AND e.target_kind='entity' AND a.archived=0 AND b.archived=0 AND a.kind<>'UI pattern' AND b.kind<>'UI pattern' ORDER BY e.id")?;
@@ -69,13 +71,25 @@ pub(super) fn read(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let mut hash=std::collections::hash_map::DefaultHasher::new();
     p.hash(&mut hash);nodes.hash(&mut hash);edges.hash(&mut hash);
     let revision=format!("{:016x}",hash.finish());
-    if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(expected==revision,"Architecture map changed; reload graph");}
+    Ok(Snapshot{project:p.into(),seq,revision,nodes,edges})
+}
+pub(super) fn read(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let seq:i64=c.query_row("SELECT seq FROM projects WHERE id=?",[p],|r|r.get(0)).optional()?.ok_or_else(||anyhow!("Project not found"))?;
+    let limit=a.get("limit").and_then(Value::as_u64).unwrap_or(256).clamp(1,512) as usize;
+    let offset=usize::try_from(a.get("offset").and_then(Value::as_u64).unwrap_or(0))?;
+    MAP_CACHE.with(|cell|->Result<Value>{
+    let mut cached=cell.borrow_mut();
+    if cached.as_ref().is_none_or(|s|s.project!=p||s.seq!=seq){*cached=Some(snapshot(c,p,seq)?);}
+    let Snapshot{revision,nodes,edges,..}=cached.as_ref().unwrap();
+    if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(expected==revision.as_str(),"Architecture map changed; reload graph");}
+    else{ensure!(offset==0,"Graph continuation requires revision");}
     let total=nodes.len().max(edges.len());ensure!(offset<=total,"Invalid graph offset");
     let end=offset.saturating_add(limit);
     let next=if end<total{Some(end)}else{None};
     Ok(json!({"projectId":p,"revision":revision,"nodeCount":nodes.len(),"edgeCount":edges.len(),
         "nodes":nodes[offset.min(nodes.len())..end.min(nodes.len())].iter().map(|n|json!({"id":n.id,"name":n.name,"kind":n.kind,"status":n.status,"revision":n.revision.to_string(),"x":n.x,"y":n.y,"width":n.width,"height":n.height})).collect::<Vec<_>>(),
         "edges":edges[offset.min(edges.len())..end.min(edges.len())].iter().map(|e|json!({"id":e.id,"fromId":e.from_id,"targetId":e.target_id,"relation":e.relation,"revision":e.revision.to_string()})).collect::<Vec<_>>(),"nextOffset":next}))
+    })
 }
 
 #[cfg(test)]
@@ -101,5 +115,18 @@ mod tests{
         let mut positions=std::collections::HashSet::new();for n in nodes{assert!(positions.insert((n["x"].as_i64(),n["y"].as_i64())));}
         let second=read(&c,&p,&json!({"limit":1,"offset":1,"revision":first["revision"]})).unwrap();assert_eq!(second["nextOffset"],2);
         entity(&mut c,&p,"New","Component");assert!(read(&c,&p,&json!({"limit":1,"offset":1,"revision":first["revision"]})).is_err());
+        let other=read(&c,&q,&json!({})).unwrap();assert_eq!(other["nodeCount"],1);assert_eq!(other["nodes"][0]["name"],"Private");
+    }
+    #[test]fn native_layout_large_graph_measurement(){
+        for n in [100usize,1_000,10_000]{
+            let mut nodes:Vec<_>=(0..n).map(|i|MapNode{id:format!("n{i}"),name:format!("Component {i}"),kind:"Component".into(),status:"Implemented".into(),revision:1,x:0,y:0,width:224,height:86}).collect();
+            let edges:Vec<_>=(1..n).flat_map(|i|[
+                MapEdge{id:format!("c{i}"),from_id:format!("n{}",(i-1)/5),target_id:format!("n{i}"),relation:"contains".into(),revision:1},
+                MapEdge{id:format!("d{i}"),from_id:format!("n{i}"),target_id:format!("n{}",(i+17)%n),relation:"depends-on".into(),revision:1}
+            ]).collect();
+            let start=std::time::Instant::now();place(&mut nodes,&edges);let elapsed=start.elapsed().as_secs_f64()*1000.0;
+            let unique:std::collections::HashSet<_>=nodes.iter().map(|n|(n.x,n.y)).collect();assert_eq!(unique.len(),n);
+            println!("GRAPH_LAYOUT nodes={} edges={} elapsed_ms={:.3}",n,edges.len(),elapsed);
+        }
     }
 }

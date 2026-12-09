@@ -51,4 +51,4 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-1.100.1-
       - name: Core tests
-        run: cargo +1.100.1 test --locked --workspace
+        run: cargo +1.100.1 test --locked --workspace -- --show-output
