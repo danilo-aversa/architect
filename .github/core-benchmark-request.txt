@@ -1,0 +1,1 @@
+Explicit operational performance measurement: actual Architect checkout and 10000 generated files. 2026-12-09.

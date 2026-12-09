@@ -33,3 +33,7 @@ Link cached issues, PRs and commits to Work Items in either direction. A durable
 ### Explicit desktop build requests
 
 Desktop remains manual (integration, release or diagnostics), with automatic installer builds for version tags. Updating `.github/desktop-build-request.txt` is an alternative explicit installer request for clients without workflow dispatch. Every other ordinary main push runs only path-scoped checks. The installer remains an unsigned Windows x64 package.
+
+### Isolated core diagnostics
+
+The explicit `.github/core-benchmark-request.txt` path (or manual Core diagnostics dispatch) runs only the release Core benchmark and a real public GitHub API read. It does not create an installer, gate development, or upload private data. `ARCHITECT_BENCHMARK_FILES` allows 2,000–10,000 generated TypeScript modules; the benchmark also scans the actual checkout. Report measured timings, semantic completeness, delta and peak working set. Larger repositories may reach the documented bounded-index limits; no claim of unbounded inventory or user-machine performance.

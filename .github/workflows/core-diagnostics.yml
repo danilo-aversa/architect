@@ -1,0 +1,57 @@
+name: Core diagnostics
+on:
+  push:
+    branches: [main]
+    paths: [".github/core-benchmark-request.txt"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact source (SHA-1 or SHA-256)
+        shell: pwsh
+        run: |
+          $expected = $env:GITHUB_SHA
+          if ($expected -match '^[0-9a-f]{64}$') { $format = 'sha256' }
+          elseif ($expected -match '^[0-9a-f]{40}$') { $format = 'sha1' }
+          else { throw 'Invalid source commit identifier' }
+          git init --object-format=$format .
+          if ($LASTEXITCODE -ne 0) { throw 'Git init failed' }
+          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          git -c protocol.version=2 fetch --no-tags --depth=1 origin $expected
+          if ($LASTEXITCODE -ne 0) { throw 'Git fetch failed' }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $expected) { throw 'Exact source checkout failed' }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+      - name: Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-1.100.1-
+      - name: Build release Core
+        run: cargo +1.100.1 build --locked --release --workspace
+      - name: Real checkout and 10,000-file benchmark
+        env:
+          ARCHITECT_BENCHMARK_FILES: "10000"
+        run: node scripts/benchmark-core.mjs
+      - name: Live public GitHub API read
+        continue-on-error: true
+        run: node scripts/smoke-github-public.cjs
+      - name: Upload measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Architect-core-benchmark
+          path: benchmark-results.json
+          if-no-files-found: warn
+          retention-days: 7

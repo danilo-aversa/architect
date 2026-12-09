@@ -66,7 +66,9 @@ try{
  const actualSymbols=await queries(actual.id,first.generation,"symbols",["dispatch","migrate","context","repository","architecture","document"],"repository.semantic.search");
  const unchanged=await scan(actual.id);result.realRepository={initial:first,unchanged,paths:actualFiles,symbols:actualSymbols,memory:memory()};
  const corpus=join(directory,"synthetic");await mkdir(corpus);
- const count=2000;
+ const count=Number(process.env.ARCHITECT_BENCHMARK_FILES??2000);
+ if(!Number.isInteger(count)||count<2000||count>10000)throw Error("ARCHITECT_BENCHMARK_FILES must be between 2000 and 10000");
+ const last=String(count-1).padStart(4,"0"),middle=String(Math.floor(count/2)).padStart(4,"0");
  for(let start=0;start<count;start+=64){
   await Promise.all(Array.from({length:Math.min(64,count-start)},(_,k)=>{
    const i=start+k,n=String(i).padStart(4,"0"),dep=String(Math.max(0,i-1)).padStart(4,"0");
@@ -75,11 +77,11 @@ try{
   }));
  }
  const synthetic=await call("project.create",{name:"Synthetic benchmark",root:corpus});
- const initial=await scan(synthetic.id,true);assert.equal(initial.files,count);assert.ok(initial.syntaxFacts>=count*8);assert.equal(initial.partial,false);
- const symbols=await queries(synthetic.id,initial.generation,"symbols",["marker_0001","marker_1000","marker_1999","marker_"],"repository.semantic.search");
- const files=await queries(synthetic.id,initial.generation,"files",["module000","module100","module199"],"repository.list");
+ const initial=await scan(synthetic.id,true);assert.equal(initial.files,count);assert.ok(initial.syntaxFacts>=count*8);assert.equal(initial.partial,false);assert.equal(initial.incompleteSyntaxFiles,0);
+ const symbols=await queries(synthetic.id,initial.generation,"symbols",["marker_0001","marker_"+middle,"marker_"+last,"marker_"],"repository.semantic.search");
+ const files=await queries(synthetic.id,initial.generation,"files",["module000","module"+middle.slice(0,3),"module"+last.slice(0,3)],"repository.list");
  const idle=await scan(synthetic.id);assert.equal(idle.changed,0);
- await writeFile(join(corpus,"module1999.ts"),"export function benchmark_updated_marker() { return 2000; }\n");
+ await writeFile(join(corpus,"module"+last+".ts"),"export function benchmark_updated_marker() { return 2000; }\n");
  const delta=await scan(synthetic.id);
  const updated=await call("repository.semantic.search",{projectId:synthetic.id,kind:"symbols",query:"benchmark_updated_marker",generation:delta.generation,limit:5});
  assert.equal(updated.items[0]?.name,"benchmark_updated_marker");assert.equal(delta.changed,1);
