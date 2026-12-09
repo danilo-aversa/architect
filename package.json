@@ -1,6 +1,6 @@
 {
   "name": "architect",
-  "version": "0.24.1",
+  "version": "0.24.2",
   "description": "Local-first software project memory",
   "private": true,
   "license": "MIT",
@@ -10,7 +10,7 @@
     "build": "vite build --config apps/desktop/vite.config.mjs",
     "dev": "npm run build && electron .",
     "core:build": "cargo +1.100.1 build --locked --release --workspace",
-    "package:win": "npm run core:build && npm run build && electron-builder --win nsis --x64 --publish never",
+    "package:win": "npm run core:build && npm run build && npm run prototype:pack && electron-builder --win nsis --x64 --publish never",
     "smoke:win": "node scripts/smoke-desktop.mjs",
     "smoke:release": "node scripts/smoke-release.mjs",
     "benchmark:core": "node scripts/benchmark-core.mjs",
@@ -27,7 +27,8 @@
     "review:ui": "node scripts/ux-browser.mjs --deep",
     "test:ux:desktop": "node scripts/ux-desktop.mjs",
     "test:tunnel": "node --test scripts/tunnel-manager.test.cjs",
-    "test:janitor": "node --test scripts/janitor.test.cjs"
+    "test:janitor": "node --test scripts/janitor.test.cjs",
+    "prototype:pack": "node scripts/ux-browser.mjs --prototype-pack"
   },
   "dependencies": {
     "react": "19.1.1",
@@ -71,7 +72,8 @@
       "apps/desktop/ux-lab-preload.cjs",
       "apps/desktop/ux-dom.cjs",
       "apps/desktop/tunnel-manager.cjs",
-      "apps/desktop/janitor.cjs"
+      "apps/desktop/janitor.cjs",
+      "apps/desktop/ux-design-pack.cjs"
     ],
     "extraResources": [
       {
