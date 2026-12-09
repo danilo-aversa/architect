@@ -1,0 +1,21 @@
+// Public renderer presentation API. Do not export Gallery, AppearancePreview, or icon implementation details.
+export { ApplicationFrame, ApplicationTitlebar, type WindowControls } from "./ApplicationFrame.js";
+export { ShellSurface, type ShellTheme, type ShellDensity, type ShellAccent, type ShellScale, type ShellAppearance } from "./ShellSurface.js";
+export { Button, ButtonGroup, ToggleButton, SplitButton, type ButtonVariant, type ButtonSize } from "./Buttons.js";
+export { Icon, IconButton, type IconName } from "./Icon.js";
+export { TextField, Checkbox, RadioGroup, Switch, Slider, Dropdown, SearchField, NumberField, TextArea, ReadOnlyValue, SettingRow, type SelectOption } from "./Controls.js";
+export { PasswordField, FieldCounter } from "./FieldExtras.js";
+export { ListRow, Accordion, Divider, FilterChip, Pagination, type AccordionItem } from "./Collections.js";
+export { Panel, SelectableCard, EmptyState, SplitPane, ScrollRegion } from "./Surfaces.js";
+export { Tooltip, RichTooltip, type RichTooltipField, type RichTooltipSection, type RichTooltipData } from "./Tooltip.js";
+export { ContextMenu, type ContextMenuItem } from "./ContextMenu.js";
+export { statusTone, StatusBadge, Tag, ProgressBar, relativeDateText, RelativeDate, TreeView, SeriesBars, DataTable, type StatusTone, type TreeNode } from "./DataDisplay.js";
+export { NavigationFrame, BrowserTabs, ActionMenu, OverflowToolbar, Breadcrumb, CommandPalette, SecondaryNavigation, type NavSubsection, type NavItem, type SidebarLayout, type TabItem, type NavAction, type BreadcrumbItem, type Command } from "./Navigation.js";
+export { useNotifications, ToastStack, NotificationCenter, Banner, ArmedAction, ModalWindow, InteractivePopover, LoadingBadge, LoadingState, ActivityPanel, ActivityStatus, type FeedbackTone, type Notice, type Activity } from "./Feedback.js";
+export { MarkdownView, MarkdownBlocks } from "./MarkdownView.js";
+export { SourceEditor } from "./SourceEditor.js";
+export { copyViewConfig, selectRows, filterSort, nextSort, moveColumn, virtualWindow, type Scalar, type SortKey, type DataRow, type DataColumn, type ViewConfig } from "./data-model.js";
+export { nextOptionIndex, stepActiveIndex, normalizeNumberStep, isNumberValueInvalid, tabAfterClose, advanceActivityProgress, isPaletteShortcut } from "./interaction-model.js";
+export { defaultSectionLayout, builtInLayouts, resolveLayout, clampInspector, type PanelMode, type SectionLayout, type LayoutPreset } from "./layout-model.js";
+export { Autocomplete, TokenInput, type SuggestionOption } from "./AdvancedInputs.js";
+export { GraphNodeCard, GraphNodeGlyph, type GraphNodeState, type GraphNodePorts } from "./GraphPresentation.js";
