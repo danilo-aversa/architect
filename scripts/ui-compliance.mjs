@@ -60,6 +60,7 @@ export function checkSource(path,source,{resolveImport=resolveModule,knownCompos
   if(ts.isJsxOpeningElement(node)||ts.isJsxSelfClosingElement(node)){
    const tag=node.tagName.getText(sf),component=bindings.get(tag);
    if(["Disclosure","DisclosureTitle"].includes(component))report(node,"legacy-disclosure","Use the shared Accordion or AccordionSection");
+   if(component==="WorkspacePage"&&node.attributes.properties.some(a=>ts.isJsxAttribute(a)&&a.name.getText(sf)==="closeLabel"))report(node,"page-close","Workspace pages use navigation, never a close button");
    if(/^[a-z]/.test(tag)||!ts.isIdentifier(node.tagName)||!component&&!locals.has(tag))report(node,"element","Only public library components or registered audited feature compositions: "+tag);
    for(const attr of node.attributes.properties){
     if(ts.isJsxSpreadAttribute(attr)){report(attr,"prop-spread","Explicit props are required at UI boundaries");continue;}

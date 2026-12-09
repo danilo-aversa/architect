@@ -65,12 +65,12 @@ export function installFixture({empty=false,theme="dark",variant="normal"}={}){
    case"chat.history":v=page([{id:uid(612),conversationId:slot.conversationId,kind:"Delivery",at:stamp,payload:{outcome:"Partial",result:"Updated renderer",nextAction:"Review screenshots"}}],a);break;
    case"repository.status":v={watchEnabled:true,watchPending:false,watchFaulted:false,attached:true,status:"ready",hasSnapshot:true,generation,snapshotAtMs:Date.parse(stamp),files:files.length,semanticFacts:2,semanticPartialFiles:0,callSites:1,callPartialFiles:0,parserVersion:"fixture",partial:false,errors:0,changed:0,removed:0,readBytes:8032,elapsedMs:30,visited:2,found:2};break;
    case"repository.share.info":v={ready:true,root,scopeId:uid(702)};break;
-   case"repository.list":v={...page(filter(files,a),a),generation};break;
+   case"repository.list":v={...page(variant==="empty-project"?[]:filter(files,a),a),generation};break;
    case"repository.semantic.search":v={...page([{path:files[0].path,hash,name:"FixtureComponent",kind:"function",range:{startByte:0,endByte:16,line:1,byteColumn:0},declarationRange:{startByte:0,endByte:55,line:1,byteColumn:0},language:"typescript",parseStatus:"complete",syntaxErrors:false}],a),generation};break;
    case"repository.preview":v={path:a.path,hash,size:100,offset:0,firstLine:1,text:"export function FixtureComponent() {\n  const name = 'long path fixture';\n  return name;\n}\n"+"// "+long.repeat(4),nextOffset:null,changedSinceScan:false,generation};break;
    case"repository.semantic.file":v={path:a.path,hash,generation,language:"typescript",parseStatus:"complete",syntaxErrors:false,symbols:2,imports:1,calls:1,callsPartial:false};break;
    case"github.status":v={link:github,pages:[],counts:{issues:1,commits:1}};break;
-   case"github.list":v=page([issue],a);break;
+   case"github.list":v=page(variant==="empty-project"?[]:[issue],a);break;
    case"github.record.get":v=issue;break;
    case"github.work.links":case"github.record.links":v=page();break;
    case"context.overview":v={projectId:p,name:projects[0].name,changeCursor:"23",counts:{notes:notes.length}};break;

@@ -1,1 +1,1 @@
-0.23.1 — final explicit browser audit of exact release commit, including long titles and grid keyboard probe. Release workflow independently audits real desktop.
+Explicit unified-workspace milestone: all pages, both themes, empty project, full native window chrome. Browser and focused Electron window probe only; no installer.

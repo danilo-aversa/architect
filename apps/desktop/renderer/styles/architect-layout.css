@@ -411,3 +411,7 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .mcp-section>.ar-metrics{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 .mcp-section>.ar-metrics .ar-metric>strong{font-size:15px}
 @media(max-height:700px){.sidebar.sidebar-compact{gap:4px;padding-block:4px}.sidebar.sidebar-compact .ar-nav-button{min-height:27px;padding-block:3px}.sidebar.sidebar-compact .nav-group{gap:1px;padding-top:4px}.sidebar.sidebar-compact .nav-footer{gap:1px;padding-top:4px;margin-top:auto}.sidebar.sidebar-compact .project-list{max-height:54px}.sidebar.sidebar-compact .project-section>.section-heading{min-height:28px}}
+
+/* Ensure checkbox targets remain usable even when the editor uses native labels. */
+.wb-shell .ar-field-label:has(>.wb-choice-mark){min-block-size:30px;align-items:center}
+.wb-shell .ar-field-label:has(>.wb-choice-mark)>.wb-choice-mark{margin-block:4px}

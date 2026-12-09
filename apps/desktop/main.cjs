@@ -173,10 +173,9 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     return r.canceled||!r.filePaths[0]?{opened:false}:openWorkspace(r.filePaths[0]);
   });
   ipcMain.handle("architect:data-path",e=>{if(!trusted(e))throw Error("Operation not available.");return data;});
-  Menu.setApplicationMenu(null);
-  win=new BrowserWindow({width:1320,height:850,minWidth:850,minHeight:580,frame:false,autoHideMenuBar:true,fullscreen:process.env.ARCHITECT_TEST_WINDOWED!=="1",title:"Architect",backgroundColor:"#15181e",webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
-  ipcMain.handle("architect:window-action",(e,action)=>{if(!trusted(e))throw Error("Operation not available.");switch(action){case "minimize":win.minimize();break;case "maximize":if(win.isFullScreen()){win.setFullScreen(false);win.once("leave-full-screen",()=>{if(win&&!win.isDestroyed())win.maximize();});}else if(win.isMaximized())win.unmaximize();else win.maximize();break;case "fullscreen":win.setFullScreen(!win.isFullScreen());break;case "close":win.close();break;default:throw Error("Unknown window action");}});
-  win.webContents.on("before-input-event",(event,input)=>{if(input.type==="keyDown"&&input.key==="F11"){event.preventDefault();win.setFullScreen(!win.isFullScreen());}});
+  const {createArchitectWindow,applyWindowAction}=require("./window-chrome.cjs");
+  win=createArchitectWindow(BrowserWindow,Menu,{width:1320,height:850,minWidth:850,minHeight:580,title:"Architect",backgroundColor:"#15181e",webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}},{windowed:process.env.ARCHITECT_TEST_WINDOWED==="1"});
+  ipcMain.handle("architect:window-action",(e,action)=>{if(!trusted(e))throw Error("Operation not available.");applyWindowAction(win,action);});
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",e=>e.preventDefault());win.webContents.on("will-attach-webview",e=>e.preventDefault());
   win.on("closed",()=>{win=null;});core.on("unavailable",()=>{local?.disable();remote?.disable();stopWorkers();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
   return win.loadFile(join(__dirname,"../../build/renderer/index.html"));

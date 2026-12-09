@@ -59,7 +59,8 @@
       "apps/desktop/local-access.cjs",
       "apps/desktop/github-client.cjs",
       "apps/desktop/xlsx-import.cjs",
-      "apps/desktop/storage.cjs"
+      "apps/desktop/storage.cjs",
+      "apps/desktop/window-chrome.cjs"
     ],
     "extraResources": [
       {

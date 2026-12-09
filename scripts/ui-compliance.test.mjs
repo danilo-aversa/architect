@@ -40,3 +40,5 @@ test("reject direct DOM, raw control, SVG, alias, private import and parallel st
  ];
  for(const [source,rule] of bad)assert.ok(check(source).some(e=>e.rule===rule),source+" should fail "+rule);
 });
+
+test("reject obsolete native disclosure and page-close API",()=>{assert.ok(check('import {Disclosure} from "./ui/index.js";<Disclosure/>').some(e=>e.rule==="legacy-disclosure"));assert.ok(check('import {WorkspacePage} from "./ui/index.js";<WorkspacePage title="Documents" closeLabel="Close documents"/>').some(e=>e.rule==="page-close"));});

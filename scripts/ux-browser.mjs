@@ -147,25 +147,28 @@ async function compositionAudit(){
  const {context,p,errors}=await contextFor({width:1320,height:850},"dark",false,"empty-project");
  try{
   await boot(p);
-  const pages=["Knowledge","Documents","Architecture","Registers","Work items","Chat Coordinator"];
+  const pages=["Knowledge","Documents","Architecture","Registers","Work items","Chat Coordinator","Repository","GitHub"];
   let canonical;
   for(const name of pages){
    if(name!=="Knowledge")await click(p,name);
    const pane=p.locator(".ar-workspace-page:visible");await pane.getByRole("heading",{level:1,name,exact:true}).waitFor();await settle(p);
    const result=await p.evaluate(()=>{
-    const page=document.querySelector(".ar-workspace-page:not([hidden])"),header=page.querySelector(".ar-page-header"),h=header.querySelector("h1"),rail=page.querySelector(".collection,.docs-list,.arch-list,.register-list,.collab-list"),collection=rail?.querySelector(".ar-collection-header"),empty=page.querySelector(".ar-workspace-empty"),sidebar=document.querySelector(".sidebar"),bottom=document.querySelector(".status");
+    const page=document.querySelector(".ar-workspace-page:not([hidden])"),header=page.querySelector(".ar-page-header"),h=header.querySelector("h1"),rail=page.querySelector(".collection,.docs-list,.arch-list,.register-list,.collab-list,.repository-list"),collection=rail?.querySelector(".ar-collection-header"),empty=page.querySelector(".ar-workspace-empty"),sidebar=document.querySelector(".sidebar"),bottom=document.querySelector(".status");
     const box=e=>{const b=e.getBoundingClientRect();return{x:Math.round(b.x),y:Math.round(b.y),w:Math.round(b.width),h:Math.round(b.height)};};
     const style=e=>{const s=getComputedStyle(e);return[s.fontSize,s.fontWeight,s.lineHeight];};
     return{header:box(header),heading:box(h),headingStyle:style(h),rail:box(rail),collection:box(collection),collectionStyle:style(collection.querySelector(".ar-collection-label")),add:!!collection.querySelector('button[aria-label^="New"] svg[data-icon-name="add"]'),addText:collection.querySelector('button[aria-label^="New"]')?.textContent?.trim()||"",closeButtons:header.querySelectorAll("button").length,empty:!!empty,emptyStyle:empty?style(empty.querySelector("strong")):null,sidebarWidth:box(sidebar).w,compact:sidebar.classList.contains("sidebar-compact"),bottomControls:!!bottom.querySelector('[role=switch]')&&!!bottom.querySelector('[aria-label="Minimize window"]')&&!!bottom.querySelector('[aria-label="Maximize or restore window"]')&&!!bottom.querySelector('[aria-label="Close application"]'),legacyDisclosure:page.querySelectorAll("details.ar-disclosure").length};
    });
-   assert.equal(result.closeButtons,0,name+": page close action");assert.ok(result.add&&!result.addText,name+": creation must be icon-only");assert.ok(result.empty,name+": common empty state missing");assert.ok(result.compact&&result.sidebarWidth<=64,name+": default compact navigation");assert.ok(result.bottomControls,name+": missing bottom controls");assert.equal(result.legacyDisclosure,0,name+": legacy disclosure");
+   assert.equal(result.closeButtons,0,name+": page close action");if(!["Repository","GitHub"].includes(name))assert.ok(result.add&&!result.addText,name+": creation must be icon-only");assert.ok(result.empty,name+": common empty state missing");assert.ok(result.compact&&result.sidebarWidth<=64,name+": default compact navigation");assert.ok(result.bottomControls,name+": missing bottom controls");assert.equal(result.legacyDisclosure,0,name+": legacy disclosure");
    const invariant={header:result.header,heading:[result.heading.x,result.heading.y,result.heading.h],headingStyle:result.headingStyle,rail:[result.rail.x,result.rail.y,result.rail.w],collection:[result.collection.x,result.collection.y,result.collection.h],collectionStyle:result.collectionStyle,emptyStyle:result.emptyStyle};
    if(!canonical)canonical=invariant;else assert.deepEqual(invariant,canonical,name+": shared page composition diverges from Knowledge");
-   if(deep)await capture(p,"composition-empty-"+name.toLowerCase().replaceAll(" ","-"));
+   if(deep||["Documents","Architecture"].includes(name))await capture(p,"composition-empty-"+name.toLowerCase().replaceAll(" ","-"));
   }
-  await click(p,"Expand sidebar");assert.ok(await p.locator(".sidebar-expanded").isVisible());assert.ok(await p.locator(".sidebar-expanded .nav-item-label").first().isVisible());await click(p,"Collapse sidebar");assert.ok(await p.locator(".sidebar-compact").isVisible());
+  await click(p,"Expand sidebar");assert.ok(await p.locator(".sidebar-expanded").isVisible());assert.ok(await p.locator(".sidebar-expanded .nav-item-label").first().isVisible());await capture(p,"composition-expanded-sidebar");await click(p,"Collapse sidebar");assert.ok(await p.locator(".sidebar-compact").isVisible());
   await click(p,"GitHub");assert.ok(await p.locator(".wb-accordion").first().isVisible());assert.equal(await p.locator("details.ar-disclosure:visible").count(),0);
   await click(p,"Repository");assert.ok(await p.getByRole("group",{name:"Repository index",exact:true}).isVisible());
+  const secondary=await p.evaluate(()=>[...document.querySelectorAll(".ar-workspace-page:not([hidden]) button[data-variant=secondary]:not(.wb-list-row,.wb-accordion-trigger)")].filter(e=>e.getClientRects().length&&!e.disabled).map(e=>({label:e.textContent.trim()||e.getAttribute("aria-label"),background:getComputedStyle(e).backgroundColor})));assert.ok(secondary.length>0&&secondary.every(x=>x.background!=="rgba(0, 0, 0, 0)"&&x.background!=="transparent"),"Operational secondary buttons must not be ghost buttons: "+JSON.stringify(secondary));
+  for(const name of ["Minimize window","Maximize or restore window"])await click(p,name);
+  assert.deepEqual(await p.evaluate(()=>window.__uxFixture.calls.filter(x=>x.startsWith("window:"))),["window:minimize","window:maximize"]);
   report.journeys.push({name:"Cross-page composition compared to Knowledge, empty project, icon-only creation, rail toggle, bottom controls, canonical Accordion and metric cards",status:"PASS",source:"renderer-fixture",pages});
   for(const error of [...new Set(errors)])report.errors.push({state:"composition",stage:"renderer",message:error.slice(0,1000)});
  }catch(e){report.errors.push({state:"composition",stage:"interaction",message:String(e).slice(0,2200)});}

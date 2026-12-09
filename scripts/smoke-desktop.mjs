@@ -15,9 +15,18 @@ try{
  const initialStorage=storageApi.ensureDirs(storageApi.defaults(storageRoot));
  storageApi.saveConfig(locator,initialStorage,{create:true});
  const mcpData=initialStorage.paths.mcp;
- const launch=()=>electron.launch({executablePath:resolve("dist/win-unpacked/Architect.exe"),env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator,ARCHITECT_TEST_WINDOWED:"1"}});
+ const launch=(windowed=true)=>electron.launch({executablePath:resolve("dist/win-unpacked/Architect.exe"),env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator,ARCHITECT_TEST_WINDOWED:windowed?"1":"0"}});
 
- app=await launch();let page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Online",{exact:true}).waitFor({timeout:30000});
+ app=await launch(false);let page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Online",{exact:true}).waitFor({timeout:30000});
+ const nativeState=()=>app.evaluate(({BrowserWindow,Menu})=>{const w=BrowserWindow.getAllWindows()[0];return{fullscreen:w.isFullScreen(),maximized:w.isMaximized(),minimized:w.isMinimized(),menu:Menu.getApplicationMenu()!==null};});
+ async function waitNative(test,label){for(let i=0;i<80;i++){if(test(await nativeState()))return;await new Promise(r=>setTimeout(r,50));}throw Error(label+" "+JSON.stringify(await nativeState()));}
+ await waitNative(v=>v.fullscreen&&!v.menu,"First launch fullscreen without application menu");
+ await page.keyboard.press("F11");await waitNative(v=>!v.fullscreen,"F11 exits fullscreen");
+ await page.getByRole("button",{name:"Maximize or restore window",exact:true}).click();await waitNative(v=>v.maximized,"Maximize control");
+ await page.getByRole("button",{name:"Maximize or restore window",exact:true}).click();await waitNative(v=>!v.maximized,"Restore control");
+ await page.getByRole("button",{name:"Minimize window",exact:true}).click();await waitNative(v=>v.minimized,"Minimize control");
+ await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];w.restore();w.setSize(1320,850);});await waitNative(v=>!v.minimized,"Restore native window");
+ console.log("NATIVE_CHROME PASS default fullscreen, no menu, F11, maximize/restore and minimize");
  await page.getByRole("button",{name:"New project",exact:true}).first().click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Smoke project");await page.getByRole("button",{name:"Create project",exact:true}).click();
  await page.getByRole("button",{name:"New record",exact:true}).click();await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Repository decision");
  await page.getByRole("textbox",{name:"Summary",exact:true}).fill("Use incremental scanning");await page.getByRole("combobox",{name:"Visibility",exact:true}).selectOption("AI");await page.getByRole("textbox",{name:"Content",exact:true}).fill("A persistent delta and UTF-8 🌊");
