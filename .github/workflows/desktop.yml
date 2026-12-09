@@ -24,6 +24,17 @@ jobs:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Identify checked out source
+        shell: pwsh
+        run: |
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to identify source' }
+          Write-Host "Checked out $actual (event $env:GITHUB_SHA)"
+          if (!(Test-Path crates/core/src/main.rs) -or !(Test-Path apps/desktop/renderer/main.tsx)) { throw 'Architect application source missing' }
+          $actual | Out-File -Encoding utf8 source-commit.txt
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -50,6 +61,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Architect-Windows-x64
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            source-commit.txt
           if-no-files-found: error
           retention-days: 7
