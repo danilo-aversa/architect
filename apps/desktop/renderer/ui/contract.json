@@ -363,7 +363,7 @@
     "RegisterPanel",
     "CellEditor",
     "RepositoryPanel",
-    "SourceCode",
+    "SourceLines",
     "WorkerGrants"
   ]
 }

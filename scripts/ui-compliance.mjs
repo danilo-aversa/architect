@@ -11,7 +11,7 @@ const libraryFiles=new Set(contract.libraryFiles.map(name=>join(root,"ui",name))
 const styles=new Set(contract.styles.map(name=>join(root,name)));
 const code=/\.(tsx?|jsx?|mjs|cjs)$/;
 const hooks=new Set(["useState","useEffect","useLayoutEffect","useRef","useMemo","useCallback","useId","useReducer","useTransition","useDeferredValue","useSyncExternalStore","useContext","useImperativeHandle","useDebugValue","useActionState","useOptimistic","use","startTransition","type"]);
-const forbiddenFactory=new Set(["createElement","createElementNS","cloneElement","createPortal","jsx","jsxs","jsxDEV","insertAdjacentHTML","appendChild","insertBefore","replaceChild","replaceChildren","setAttribute","innerHTML","outerHTML","adoptNode","importNode","write","writeln"]);
+const forbiddenFactory=new Set(["createElement","createElementNS","cloneElement","createPortal","jsx","jsxs","jsxDEV","insertAdjacentHTML","appendChild","insertBefore","replaceChild","replaceChildren","setAttribute","innerHTML","outerHTML","adoptNode","importNode","createTextNode","insertAdjacentElement","insertAdjacentText","setAttributeNS","attachShadow","replaceWith","setProperty","write","writeln"]);
 const structural=new Set(["Layout","Text","ConnectionDot","GridHead","GridBody","GridRow","GridHeader","GridCell","EditableGrid"]);
 const structuralRoles=new Set(["status","alert","group","region","separator","log","presentation","none"]);
 function walk(dir){return readdirSync(dir).flatMap(name=>{const p=join(dir,name);return statSync(p).isDirectory()?walk(p):[p];});}
@@ -79,6 +79,9 @@ export function checkSource(path,source,{resolveImport=resolveModule,knownCompos
     }
    }
   }
+  if(ts.isNewExpression(node)&&ts.isIdentifier(node.expression)&&node.expression.text==="Function")report(node,"dynamic-import","Dynamic functions are forbidden");
+  if(ts.isBindingElement(node)&&forbiddenFactory.has((node.propertyName||node.name).getText(sf)))report(node,"dom-factory","Do not alias DOM/React factories");
+  if(ts.isPropertyAccessExpression(node)&&["style","classList"].includes(node.name.text))report(node,"visual-override","Direct DOM styling belongs to the library");
   if(ts.isCallExpression(node)){
    const e=node.expression;
    if(e.kind===ts.SyntaxKind.ImportKeyword||ts.isIdentifier(e)&&["require","eval","Function"].includes(e.text))report(node,"dynamic-import","Dynamic UI factories/imports are forbidden");

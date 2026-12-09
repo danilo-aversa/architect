@@ -14,3 +14,7 @@
 - Verify the user-visible feature on a real fixture or project as it lands, keep limitations truthful, fix actual defects. Do not introduce generic gates to prove unrelated functionality.
 
 Development startup: work on #3 and the C1 slice now; #2 recovery happens within implementation. Start #7/#13's thin integration and #10/#11's minimal collaboration flow as soon as the shared record API exists. Roadmap: docs/ROADMAP.md.
+
+## Renderer UI contract
+
+The recovered Workbench UI library at `apps/desktop/renderer/ui/index.ts` is the exclusive production renderer presentation API. Read `docs/UI-LIBRARY.md` before changing UI. No raw JSX DOM, local control implementations, alternate icon catalogue, private CSS imports, inline styles, visual overrides or prop-spread bypass in feature code. Compose the public components; missing variants belong to the shared library and explicit catalog. `npm run test:ui` scans every renderer source without a legacy baseline and tests prohibited patterns. Packaged smoke checks actual rendered controls and shared token propagation. These are normal source/functional tests, not Architect execution authorization.

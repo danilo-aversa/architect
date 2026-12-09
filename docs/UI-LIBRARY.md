@@ -1,0 +1,17 @@
+# Architect UI — Workbench recovery
+
+Source: Workbench main at `75f4c06c2093be5e10ae0cfdab8a5db31af6fbe0`. Recovered the actual React primitives/compositions, interaction/layout/data helpers, Font Awesome catalogue, Foundation CSS and original canvas texture. The Workbench Markdown parser is copied under the library with its import path changed. Execution/consent/review/authority-specific domain compositions are deliberately excluded. No Workbench runtime or data is imported. The UI library is local, independent of MCP and core behavior.
+
+## Consumer contract
+
+Import named presentation components only from `apps/desktop/renderer/ui/index.ts` (relative `./ui/index.js` in feature modules). Use Button/Icon/IconButton/ListRow, GraphNodeCard, StatusBadge, ShellSurface, ModalWindow and the existing shared layout/control components. Use the smallest matching public component. Architect extensions in Structure.tsx provide shared semantic Layout/Text, field groups and labels, native form variants with Workbench wb-input/wb-choice styling (browser date, native select, validation, exact label and event contracts), and an editable table projection. These preserve Architect's existing forms and cell-level revisions while the original Workbench custom Dropdown/TextField/DataTable remain available. No feature CSS. All layout roles live in the central architect-layout.css using Foundation semantic tokens. A standard Button's visual treatment is owned by the shared Button and Foundation; no per-feature override. Use the shared library to add any missing reusable variant; do not make a local replica.
+
+The native OS window chrome, trusted Electron file picker/message boxes and index.html bootstrap are not React renderer surfaces. Feature compositions may supply domain data, state and callbacks, but cannot emit raw DOM or import private UI modules. Structural layouts are registered names; a new reusable layout or component changes the explicit library contract, not a local stylesheet.
+
+## Automated checks
+
+- `npm run lint:ui`: TypeScript AST analysis of all renderer TS/TSX/JS/JSX/MJS/CJS files, with exact library-module and stylesheet allowlists, public export inventory, import boundary, explicit feature compositions, no intrinsic JSX or inline SVG, no unapproved dependency, visual prop overrides, interactive structural markup, raw factories or dynamic imports. No debt baseline, no general exemption for new files.
+- `npm run test:ui`: current production source must have zero findings, positive and negative examples. New components and public exports must be registered in ui/contract.json, with actual implementation.
+- `npm run smoke:win`: existing packaged functionality plus DOM inspection of shared controls on actual screens, both themes, central Button padding token mutation (restored after test), screenshots of populated representative surfaces. The CI artifact is Architect-UI-snapshots.
+
+Static checks prevent ordinary source-level bypasses, not every possible semantically equivalent program. Runtime probes complement, not replace, visual/accessibility review or real user-machine validation. The tests do not introduce approval, certification or execution governance inside Architect.

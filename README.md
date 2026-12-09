@@ -43,3 +43,7 @@ MCP supports an explicitly selected read-only document and cross-domain `search_
 Conversation-bound worker grants can coexist independently of a Direction grant. Workers read their own assignment, start and deliver/release it; Direction saves Work Items and reserves free slots. A handoff rejects subsequent calls from the old grant. This is configured identity, not automatic detection of ChatGPT tabs. See [Collaboration](docs/COLLABORATION.md).
 
 GitHub integration reads repository metadata, issues/PRs and commits into a persistent local cache, with conditional refresh and session-only optional authentication. No GitHub writes. See [Integrations](docs/INTEGRATION.md).
+
+## UI library
+
+Architect uses the original Workbench shared React component library and Foundation design tokens. All production renderer features must use the public shared components. `npm run test:ui` verifies the entire renderer with zero legacy baseline; packaged smoke checks runtime controls and shared token propagation. See [UI library](docs/UI-LIBRARY.md).

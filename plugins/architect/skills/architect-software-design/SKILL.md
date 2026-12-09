@@ -14,3 +14,7 @@ Start from the user problem and actual existing architecture, not a speculative 
 - If asked to implement, use the authorized development tools outside Architect and integrate/test actual behavior. Architect records only significant results.
 
 Use the Design or Decision template in architect-communication; for a small change, include only relevant fields. For delegation use architect-coordination. Never claim an implementation exists solely because it was specified.
+
+## Existing UI libraries
+
+If the project declares a canonical UI library, inspect its public component API and tokens before writing renderer code. Reuse primitives and composed elements; put missing reusable variants in that library, not local CSS or copied controls. For Architect itself, use the recovered Workbench React/Foundation library via `apps/desktop/renderer/ui/index.ts`, follow `docs/UI-LIBRARY.md`, and run `npm run test:ui` and relevant packaged functional smoke. The tests reject raw DOM in feature JSX, private imports and styling bypasses without a legacy baseline. Do not treat UI compliance as authorization to develop.
