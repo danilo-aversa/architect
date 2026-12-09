@@ -165,7 +165,7 @@ fn validate_ui(model:&Value)->Result<Value>{
     record["contractFields"]=json!(contract_fields);
     if let Some(token)=ui.get("token"){ensure!(subtype=="Foundation token"&&token.is_object(),"Token metadata requires Foundation token subtype");record["token"]=json!({"category":ui_choice(token,"category",&["Color","Typography","Spacing","Radius","Elevation","Motion","Density","Breakpoint","Other"])?,"name":ui_text(token,"name",128)?,"light":ui_text(token,"light",256)?,"dark":ui_text(token,"dark",256)?,"unit":ui_text(token,"unit",64)?,"alias":ui_text(token,"alias",128)?});}
     let mut frames=Vec::new();let mut frame_names=std::collections::HashSet::new();
-    for frame in model_list(ui,"frames",16)?{
+    for frame in model_list(ui,"frames",24)?{
         ensure!(subtype=="Prototype","Frames require a Prototype");
         let name=field(frame,"name",64,true)?;ensure!(frame_names.insert(name),"Duplicate screen name");
         let width=studio_int(frame,"width",320,2560)?;let height=studio_int(frame,"height",240,1600)?;
