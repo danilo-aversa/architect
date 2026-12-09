@@ -1,4 +1,4 @@
-import { AccordionSection, Button, CollectionHeader, FieldGroup, FieldInput, FieldLabel, FieldOption, FieldSelect, FieldTextArea, Icon, Layout, Text, ListRow, PrototypeCanvas, PrototypeImage, PrototypeComparison, StudioEditor, StudioPlayer, StudioWindow, NativeComponentPreview, hasNativeSpecimen, normalizeStudio, studioFrames, type StudioDocument, type StudioNode, type StudioCatalogueItem } from "./ui/index.js";
+import { AccordionSection, Button, CollectionHeader, FieldGroup, FieldInput, FieldLabel, FieldOption, FieldSelect, FieldTextArea, Icon, Layout, Text, ListRow, PrototypeCanvas, PrototypeImage, PrototypeComparison, StudioEditor, StudioPlayer, StudioWindow, NativeComponentPreview, hasNativeSpecimen, normalizeStudio, studioFrames, studioNativeKind, type StudioDocument, type StudioNode, type StudioCatalogueItem } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 
 export const uiTypes=["Design system","Foundation token","Primitive","Component","Pattern","Layout","Screen/flow","Study","Prototype","Guideline"];
@@ -70,8 +70,7 @@ function StudioLaunch({projectId,value,onChange}:{projectId:string;value:UiDesig
      const page:{items:Array<{uiKey?:string;uiSubtype?:string;name:string;revision:string;status:string}>;nextOffset:number|null}=await window.architect.call("architecture.list",{projectId,domain:"ui",query:"",limit:30,offset});
      for(const v of page.items){
       if(!v.uiKey||!["Primitive","Component","Pattern","Layout"].includes(v.uiSubtype||"")||v.status==="Retired")continue;
-      const label=(v.uiKey+" "+v.name).toLowerCase();
-      const kind=label.includes("button")?"Button":label.includes("checkbox")?"Checkbox":/input|text field|search/.test(label)?"Input":label.includes("accordion")?"Accordion":/table|grid/.test(label)?"Table":label.includes("sidebar")?"Sidebar":/navigation|tabs|menu/.test(label)?"Navigation":/modal|dialog/.test(label)?"Modal":/card|panel/.test(label)?"Card":"Frame";
+      const kind=studioNativeKind(v.uiKey);if(!kind)continue;
       all.push({key:v.uiKey,name:v.name,revision:v.revision,kind});
      }
      if(page.nextOffset!==null&&page.nextOffset<=offset)throw Error("Invalid catalogue pagination");offset=page.nextOffset;if(!active)return;

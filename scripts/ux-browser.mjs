@@ -228,6 +228,19 @@ async function nativeCatalogueAudit(){
    if(key==="component.modal"){await specimen.getByRole("button",{name:"Open modal specimen",exact:true}).click();await p.getByRole("dialog",{name:"Edit record",exact:true}).waitFor();await p.keyboard.press("Escape");await p.getByRole("dialog",{name:"Edit record",exact:true}).waitFor({state:"hidden"});}
    if(key==="component.checkbox"){const ck=specimen.getByRole("checkbox",{name:"Checked",exact:true});assert.equal(await ck.isChecked(),true);await ck.uncheck();assert.equal(await ck.isChecked(),false);}
   }
+  // Insert the actual FieldSelect from the catalogue rather than a generic text input.
+  await click(p,"New entity");await field(p,"Architecture name").fill("Native control concept");
+  await p.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await click(p,"Concept");await click(p,"Open Prototype Studio");
+  const editor=p.getByRole("dialog",{name:"Prototype Studio",exact:true});await editor.waitFor();
+  await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.field-select");
+  await editor.getByRole("button",{name:"FieldSelect",exact:true}).click();
+  const bound=editor.locator('[data-native-binding="component.field-select"]');await bound.locator("select").waitFor();
+  assert.equal(await bound.locator('input[type=text]').count(),0,"Catalogue select must not be a generic input");
+  await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();const player=p.getByRole("dialog",{name:"Full screen prototype",exact:true});
+  await player.getByRole("combobox",{name:"FieldSelect",exact:true}).selectOption("1");
+  assert.equal(await player.getByRole("combobox",{name:"FieldSelect",exact:true}).inputValue(),"1");
+  await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
+  await editor.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
   assert.deepEqual(errors,[],"Native component specimen console errors");
   assert.deepEqual(await p.evaluate(()=>window.__uxFixture.errors.slice()),[],"Native component specimen fixture errors");
   report.journeys.push({name:"All active source-defined native component specimens, actual Button variants, themes, interaction and metadata isolation",status:"PASS",source:"renderer-fixture",components:specimens.length});

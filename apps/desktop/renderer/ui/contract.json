@@ -160,7 +160,8 @@
     "studioKinds",
     "NativeComponentPreview",
     "hasNativeSpecimen",
-    "nativeSpecimenKeys"
+    "nativeSpecimenKeys",
+    "studioNativeKind"
   ],
   "components": [
     "Accordion",
