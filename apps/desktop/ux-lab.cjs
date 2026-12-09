@@ -58,7 +58,7 @@ async function wait(w,fn,arg,label,deadline){
  throw Error("Preview did not reach "+label);
 }
 function button({name,partial,act}){
- const els=[...document.querySelectorAll("button,[role=button]")].filter(e=>e.getClientRects().length&&!e.disabled&&e.getAttribute("aria-disabled")!=="true");
+ const els=[...document.querySelectorAll("button,[role=button],summary")].filter(e=>e.getClientRects().length&&!e.disabled&&e.getAttribute("aria-disabled")!=="true");
  const target=els.find(e=>{
   const label=(e.getAttribute("aria-label")||e.textContent||e.title||"").trim();
   return partial?label.includes(name):label===name;
@@ -93,7 +93,7 @@ async function render(owner,{scenario,theme,viewport}){
   }
   if(READY[scenario])await wait(w,selector=>{const el=document.querySelector(selector);return !!el&&el.getClientRects().length>0;},READY[scenario],"expected "+scenario+" screen",deadline);
   if(scenario==="architecture")await press(w,"Show map",false,deadline);
-  if(scenario==="chronology")await press(w,"Chronology",false,deadline);
+  if(scenario==="chronology"){await press(w,"Chronology",false,deadline);await wait(w,button,{name:"Fixture decision",partial:true,act:false},"chronology results",deadline);}
   if(scenario==="github")await wait(w,button,{name:"Copy GitHub link",partial:false,act:false},"GitHub observation",deadline);
   if(scenario==="settings"){await press(w,"Advanced storage locations",false,deadline);await wait(w,()=>!!document.querySelector('[aria-label="MCP directory"]')?.getClientRects().length,null,"advanced settings",deadline);}
   // Wait for real rendered UI and fonts; two animation frames settle layout.
@@ -172,7 +172,7 @@ class VisualLab{
   if(method==="ui.cancel"){if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();return {cancelled:true};}
   if(method==="ui.attach")return this.attach(a);
   const v=this.get(a.id);
-  if(method==="ui.inspect")return {...meta(v),coverage:v.inspection.coverage,findings:v.inspection.findings.slice(0,30),truncated:v.inspection.findings.length>30};
+  if(method==="ui.inspect")return {...meta(v),coverage:v.inspection.coverage,activePage:v.inspection.activePage,regions:v.inspection.metrics.regions.slice(0,12),findings:v.inspection.findings.slice(0,30),truncated:v.inspection.findings.length>30};
   if(method==="ui.screenshot")return {...meta(v),imageBase64:v.bytes.toString("base64")};
   if(method==="ui.compare"){
    const prior=this.get(a.baselineId),x=v.imageSize,y=prior.imageSize;
