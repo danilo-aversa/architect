@@ -9,6 +9,7 @@ on:
       - "scripts/xlsx-import.test.cjs"
       - "scripts/xlsx-fixture.cjs"
       - "scripts/storage.test.cjs"
+      - "scripts/tunnel-manager.test.cjs"
       - "scripts/plugin-package.test.mjs"
       - "plugins/package.mjs"
       - "plugins/architect/plugin.json"
@@ -68,3 +69,6 @@ jobs:
 
       - name: Explicit storage tests
         run: npm run test:storage
+
+      - name: Managed tunnel lifecycle tests
+        run: npm run test:tunnel

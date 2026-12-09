@@ -1,1 +1,1 @@
-Publish architecture MCP write grants and revisioned entity/relationship mutations; actual Windows installer smoke. 2026-12-09.
+Publish native Windows managed OpenAI tunnel lifecycle and Architecture MCP writes; 2026-12-09.

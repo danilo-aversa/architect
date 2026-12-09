@@ -24,7 +24,8 @@
     "test:ux:evidence": "node --test scripts/ux-evidence.test.cjs",
     "ux:lab": "node scripts/ux-lab-mcp.mjs",
     "review:ui": "node scripts/ux-browser.mjs --deep",
-    "test:ux:desktop": "node scripts/ux-desktop.mjs"
+    "test:ux:desktop": "node scripts/ux-desktop.mjs",
+    "test:tunnel": "node --test scripts/tunnel-manager.test.cjs"
   },
   "dependencies": {
     "react": "19.1.1",
@@ -63,7 +64,8 @@
       "apps/desktop/xlsx-import.cjs",
       "apps/desktop/storage.cjs",
       "apps/desktop/window-chrome.cjs",
-      "apps/desktop/ux-evidence.cjs"
+      "apps/desktop/ux-evidence.cjs",
+      "apps/desktop/tunnel-manager.cjs"
     ],
     "extraResources": [
       {
