@@ -11,6 +11,7 @@ export const RULES={
  "target-size":["warning","Use a usable target of at least 24 × 24 CSS px, or document a justified compact exception."],
  "control-overlap":["error","Separate overlapping hit targets; verify the topmost target is the intended control."],
  "covered-control":["error","Remove the overlay or clipping that prevents this visible control from receiving pointer input."],
+ "sticky-occlusion":["review","A sticky table header intentionally covers scrolled rows. Verify scrolling and keyboard navigation can reveal the target."],
  "horizontal-clipping":["error","Allow wrapping, shrink the item, or make the horizontal scrolling region explicit."],
  "text-clipping":["warning","Make the complete text available; use a purposeful ellipsis only with an accessible full label."],
  "text-contrast":["error","Increase text/background contrast to 4.5:1 (3:1 for large text)."],
@@ -122,7 +123,11 @@ export function analyzeDom({deep=false,maxNodes=5000,maxFindings=250}={}){
   if(v.width>=8&&v.height>=8&&s.pointerEvents!=="none"){
    const points=[[.5,.5],[.2,.25],[.8,.75]];
    const hits=points.map(([x,y])=>document.elementFromPoint(v.x+v.width*x,v.y+v.height*y));
-   if(hits.every(hit=>hit&&!e.contains(hit)&&!hit.contains(e)&&!hit.closest("label")?.contains(e)))finding("covered-control",e,"None of three visible hit-test points reaches the control.",v,{top: hits.map(h=>h?selector(h):null)});
+   if(hits.every(hit=>hit&&!e.contains(hit)&&!hit.contains(e)&&!hit.closest("label")?.contains(e))){
+    const table=e.closest("table"),scroll=e.closest(".register-scroll");
+    const sameStickyHeader=table&&scroll&&scroll.scrollTop>0&&hits.every(hit=>{const th=hit?.closest("thead th");return th&&th.closest("table")===table&&css(th).position==="sticky";});
+    finding(sameStickyHeader?"sticky-occlusion":"covered-control",e,sameStickyHeader?"A sticky header occupies all sampled points at this intentional scroll position. Keyboard reachability is checked separately.":"None of three visible hit-test points reaches the control.",v,{top:hits.map(h=>h?selector(h):null)});
+   }
   }
   if((e.matches("button,summary")||e.matches("[role=button],[role=tab]"))&&e.scrollWidth>e.clientWidth+4&&!e.querySelector(".excerpt"))finding("horizontal-clipping",e,"Action content exceeds its horizontal box.",r,{client:e.clientWidth,scroll:e.scrollWidth});
  }

@@ -131,6 +131,10 @@ async function journeys(){
   await click(p,"Architecture");await p.locator(".ar-workspace-page[aria-label=Architecture]").waitFor();
   await click(p,"Knowledge");assert.equal(await title.inputValue(),before+" — draft");
   report.journeys.push({name:"Edit → switch module → return with draft → reject destructive record switch → save → navigate → return",status:"PASS",source:"renderer-fixture",actions:8});
+  await click(p,"History");await p.getByText("REVISION HISTORY",{exact:true}).waitFor();
+  const history=await capture(p,"knowledge-history-guard-dark-1320x850",{keyboard:deep,axe:deep});
+  assert.ok(!history.findings.some(f=>["covered-control","control-overlap","focus-obscured"].includes(f.rule)),"Revision panel must not cover editor controls or obscure focus");
+  await click(p,"Close history");
   if(deep){
    await boot(p);await field(p,"Search knowledge").fill("not-a-matching-record");await p.getByText("No matching records",{exact:true}).waitFor();await capture(p,"knowledge-no-results-dark-1320x850",{axe:true});
    await field(p,"Search knowledge").fill("");await pick(p,/Fixture decision/);await click(p,"History");await p.getByText("REVISION HISTORY",{exact:true}).waitFor();await capture(p,"knowledge-history-dark-1320x850",{keyboard:true,axe:true});
