@@ -139,8 +139,8 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
       "project.create"=>{let name=field(a,"name",512,true)?.trim();let r=root(a)?;let p=Uuid::new_v4().to_string();let tx=c.transaction()?;
         tx.execute(&format!("INSERT INTO projects(id,name,root,updated_at) VALUES(?,?,?,{NOW})"),params![p,name,r])?;log(&tx,&p,&p,"project.created","1")?;
         let v=get_project(&tx,&p)?;tx.commit()?;Ok(v)},
-      "project.update"=>{let p=id(a,"projectId")?;let name=field(a,"name",512,true)?.trim();let r=root(a)?;let tx=c.transaction()?;
-        ensure!(tx.execute("UPDATE projects SET name=?,root=? WHERE id=?",params![name,r,p])?==1,"Project not found");log(&tx,p,p,"project.updated","")?;let v=get_project(&tx,p)?;tx.commit()?;Ok(v)},
+      "project.update"=>{let p=id(a,"projectId")?;let name=field(a,"name",512,true)?.trim();let r=root(a)?;let tx=c.transaction()?;let before=get_project(&tx,p)?;let changed=before["root"].as_str()!=r;
+        ensure!(tx.execute("UPDATE projects SET name=?,root=? WHERE id=?",params![name,r,p])?==1,"Project not found");log(&tx,p,p,"project.updated","")?;let v=get_project(&tx,p)?;tx.commit()?;if changed{repository::invalidate(p);}Ok(v)},
       "note.list"=>list_notes(c,a),
       "note.get"=>get_note(c,id(a,"projectId")?,id(a,"id")?),
       "note.save"=>save_note(c,a),

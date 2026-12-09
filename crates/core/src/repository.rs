@@ -62,7 +62,7 @@ fn read_source(root:&Path,relative:&str)->Result<(Vec<u8>,fs::Metadata)>{
     Ok((data,meta))
 }
 fn hash(data:&[u8])->String{format!("{:x}",Sha256::digest(data))}
-fn scan(root:&Path,old:Option<&Snapshot>,job:&Job)->Result<Snapshot>{
+fn scan(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool)->Result<Snapshot>{
     let start=Instant::now();let previous:BTreeMap<&str,&Entry>=old.map(|v|v.files.iter().map(|e|(e.path.as_str(),e)).collect()).unwrap_or_default();
     let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut path_bytes=0usize;
     let mut builder=WalkBuilder::new(root);
@@ -73,16 +73,20 @@ fn scan(root:&Path,old:Option<&Snapshot>,job:&Job)->Result<Snapshot>{
         let visited=job.visited.fetch_add(1,Ordering::Relaxed)+1;
         if visited>MAX_ENTRIES||start.elapsed()>Duration::from_secs(90)||files.len()>=MAX_FILES{partial=true;break;}
         let entry=match item{Ok(e)=>e,Err(_)=>{errors+=1;continue;}};
+        if entry.error().is_some(){errors+=1;}
+        if entry.depth()==64&&entry.file_type().is_some_and(|t|t.is_dir()){partial=true;}
         if !entry.file_type().is_some_and(|t|t.is_file()){continue;}
         let rel=match entry.path().strip_prefix(root){Ok(v)=>v,Err(_)=>{errors+=1;continue;}};
-        let Some(rel)=rel.to_str()else{errors+=1;continue;};let rel=rel.replace('\\',"/");
+        let Some(rel)=rel.to_str()else{errors+=1;continue;};
+        #[cfg(not(windows))] if rel.contains('\\'){errors+=1;continue;}
+        let rel=rel.replace('\\',"/");
         if rel.len()>4096||path_bytes+rel.len()>MAX_PATH_BYTES{partial=true;continue;}path_bytes+=rel.len();
         let meta=match entry.metadata(){Ok(m)=>m,Err(_)=>{errors+=1;continue;}};
         if linked(&meta){continue;}
         let modified=meta.modified().ok();let size=meta.len();
         let old_entry=previous.get(rel.as_str()).copied();
         let (kind,digest)=if size>MAX_FILE{("large",None)}
-          else if let Some(old)=old_entry.filter(|o|modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()){(old.kind,old.hash.clone())}
+          else if let Some(old)=old_entry.filter(|o|!full&&modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()){(old.kind,old.hash.clone())}
           else if read_bytes+size>MAX_SCAN_BYTES{partial=true;("uninspected",None)}
           else{match read_source(root,&rel){
             Ok((data,read_meta))=>{read_bytes+=data.len() as u64;
@@ -123,7 +127,7 @@ fn start(p:&str,root:PathBuf,full:bool)->Result<Value>{
     let result=status(all.get(p),true);drop(all);
     let p=p.to_owned();let worker=job.clone();let project=p.clone();
     let spawn=std::thread::Builder::new().name("architect-repository-scan".into()).spawn(move||{
-        let output=std::panic::catch_unwind(||scan(&root,if full{None}else{previous.as_deref()},&worker));
+        let output=std::panic::catch_unwind(||scan(&root,previous.as_deref(),&worker,full));
         if let Ok(mut all)=lock(){if let Some(s)=all.get_mut(&project){if s.job.as_ref().is_some_and(|j|Arc::ptr_eq(&j.cancel,&worker.cancel)){
             s.job=None;s.last_used=Instant::now();
             if worker.cancel.load(Ordering::Relaxed){s.status="cancelled";s.error=None;}
@@ -134,6 +138,7 @@ fn start(p:&str,root:PathBuf,full:bool)->Result<Value>{
     if spawn.is_err(){let mut all=lock()?;if let Some(s)=all.get_mut(&p){s.job=None;s.status="failed";}bail!("Unable to start repository scan");}
     Ok(result)
 }
+pub(super) fn invalidate(p:&str){if let Ok(mut all)=lock(){if let Some(s)=all.remove(p){if let Some(j)=s.job{j.cancel.store(true,Ordering::Relaxed);}}}}
 fn snapshot(p:&str,root:&Path)->Result<Arc<Snapshot>>{
     let mut all=lock()?;let s=all.get_mut(p).filter(|s|s.root==root).ok_or_else(||anyhow!("Scan this repository first"))?;s.last_used=Instant::now();
     s.snapshot.clone().ok_or_else(||anyhow!("No completed repository scan"))
@@ -186,15 +191,16 @@ mod tests{
         fs::write(root.join(".gitignore"),"ignored.txt\n").unwrap();fs::write(root.join("ignored.txt"),"no").unwrap();fs::write(root.join(".env"),"secret").unwrap();
         fs::create_dir(root.join("node_modules")).unwrap();fs::write(root.join("node_modules/x.js"),"no").unwrap();
         fs::write(root.join("src/main.rs"),"fn main() { /* 🌊 */ }\n").unwrap();fs::write(root.join("src/bin.dat"),[0,1,2]).unwrap();
-        let first=scan(&root,None,&job()).unwrap();
+        let first=scan(&root,None,&job(),false).unwrap();
         assert!(first.files.iter().any(|e|e.path=="src/main.rs"&&e.kind=="text"));
         assert!(first.files.iter().any(|e|e.path=="src/bin.dat"&&e.kind=="binary"));
         for blocked in ["ignored.txt",".env","node_modules/x.js"]{assert!(!first.files.iter().any(|e|e.path==blocked),"{blocked}");}
         assert!(checked_path(&root,"../outside").is_err());assert!(checked_path(&root,".env").is_err());assert!(checked_path(&root,"src/main.rs").is_ok());
-        let next=scan(&root,Some(&first),&job()).unwrap();assert_eq!(next.changed,0);assert_eq!(next.read_bytes,0);
+        let next=scan(&root,Some(&first),&job(),false).unwrap();assert_eq!(next.changed,0);assert_eq!(next.read_bytes,0);
+        let full=scan(&root,Some(&next),&job(),true).unwrap();assert_eq!(full.changed,0);assert!(full.read_bytes>0);
         fs::write(root.join("src/main.rs"),"fn updated() {}\n// new length").unwrap();fs::remove_file(root.join("src/bin.dat")).unwrap();
-        let updated=scan(&root,Some(&next),&job()).unwrap();assert_eq!(updated.changed,1);assert_eq!(updated.removed,1);
-        let cancelled=job();cancelled.cancel.store(true,Ordering::Relaxed);assert!(scan(&root,None,&cancelled).is_err());
+        let updated=scan(&root,Some(&next),&job(),false).unwrap();assert_eq!(updated.changed,1);assert_eq!(updated.removed,1);
+        let cancelled=job();cancelled.cancel.store(true,Ordering::Relaxed);assert!(scan(&root,None,&cancelled,false).is_err());
         fs::remove_dir_all(temp).unwrap();
     }
     #[test]fn symlink_excluded(){
@@ -202,7 +208,7 @@ mod tests{
             use std::os::unix::fs::symlink;
             let temp=std::env::temp_dir().join(format!("architect-link-{}",Uuid::new_v4()));fs::create_dir_all(temp.join("root")).unwrap();
             fs::write(temp.join("secret.txt"),"secret").unwrap();symlink(temp.join("secret.txt"),temp.join("root/link.txt")).unwrap();
-            let root=temp.join("root").canonicalize().unwrap();assert!(checked_path(&root,"link.txt").is_err());assert!(scan(&root,None,&job()).unwrap().files.is_empty());fs::remove_dir_all(temp).unwrap();
+            let root=temp.join("root").canonicalize().unwrap();assert!(checked_path(&root,"link.txt").is_err());assert!(scan(&root,None,&job(),false).unwrap().files.is_empty());fs::remove_dir_all(temp).unwrap();
         }
     }
 }
