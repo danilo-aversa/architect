@@ -284,3 +284,15 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .collab-detail>.ar-field-group>p,.collab-record>p{max-inline-size:78ch}
 .wb-shell .ar-workspace-page>.ar-page-body>.wb-list-row{max-inline-size:1050px}
 @media(max-width:880px){.sidebar .project-section>.section-heading{font-size:0}.sidebar .nav-group>.section-heading{display:none}}
+
+/* Readable long names and proportional model editors. */
+.wb-shell textarea.wb-input.record-title{
+ field-sizing:content;resize:none;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.25;
+ min-block-size:40px;max-block-size:180px;padding:4px 2px;overflow:auto;box-sizing:border-box;
+}
+.wb-shell textarea.wb-input.record-title:not(:focus):not(:hover){background:transparent}
+.arch-edge>.ar-layout:first-child,.context-hit>.ar-layout:first-child,.worker-grant>.ar-layout:first-child{flex:1;min-width:0}
+.arch-edge>.ar-layout:first-child:has(.ar-field-label){max-width:100%}
+.context-hit p{max-inline-size:68ch}
+.context-hit>.wb-button{flex:none}
+.register-scroll :is(input,textarea,select,button){scroll-margin-block-start:60px;scroll-margin-block-end:8px}

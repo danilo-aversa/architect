@@ -22,6 +22,6 @@ export { defaultSectionLayout, builtInLayouts, resolveLayout, clampInspector, ty
 export { Autocomplete, TokenInput, type SuggestionOption } from "./AdvancedInputs.js";
 export { GraphNodeCard, GraphNodeGlyph, type GraphNodeState, type GraphNodePorts } from "./GraphPresentation.js";
 
-export { Layout, Text, ScrollableContent, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, NavButton, ConnectionDot, EditableGrid, GridHead, GridBody, GridRow, GridHeader, GridCell } from "./Structure.js";
+export { Layout, Text, ScrollableContent, RecordTitleInput, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, NavButton, ConnectionDot, EditableGrid, GridHead, GridBody, GridRow, GridHeader, GridCell } from "./Structure.js";
 
 export { WorkspaceNavigation, WorkspacePage, useWorkspaceNavigation } from "./Workspace.js";

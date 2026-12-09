@@ -128,8 +128,13 @@ async function themeAndMenus(){
   await click(p,"Registers");await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();
   await click(p,"Export register");await p.getByRole("menuitem",{name:"Export entire CSV",exact:true}).waitFor();
   await p.keyboard.press("Escape");assert.equal(await p.getByRole("button",{name:"Export register",exact:true}).getAttribute("aria-expanded"),"false");
+  // Exercise actual keyboard traversal in the horizontally and vertically scrollable grid.
+  const grid=p.locator(".register-scroll");await grid.evaluate(e=>{e.scrollTop=Math.min(170,e.scrollHeight-e.clientHeight);e.scrollLeft=0;});
+  const firstCell=grid.getByRole("textbox",{name:"Name row 1",exact:true});await firstCell.focus();await p.keyboard.press("Tab");
+  const focus=await p.evaluate(()=>{const e=document.activeElement,r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,hit=document.elementFromPoint(x,y);return{label:e.getAttribute("aria-label"),insideGrid:!!e.closest(".register-scroll"),visible:!!hit&&(hit===e||e.contains(hit)||hit.contains(e))};});
+  assert.ok(focus.insideGrid&&focus.visible,"Register keyboard target must be visible past the sticky header: "+JSON.stringify(focus));
   await click(p,"Collaboration");await click(p,"Chat Coordinator");await pick(p,/Fixture development slot/);
-  await click(p,"Slot actions");await p.getByRole("menuitem",{name:"Edit slot",exact:true}).waitFor();
+  await click(p,"Slot actions");await p.getByRole("menuitem",{name:"Suspend",exact:true}).waitFor();await p.getByRole("menuitem",{name:"Edit slot",exact:true}).waitFor();
   await p.getByRole("menuitem",{name:"Edit slot",exact:true}).click();await field(p,"Slot label").waitFor();
   report.journeys.push({name:"Actual theme transitions, register export menu keyboard dismissal, slot action menu",status:"PASS",source:"renderer-fixture"});
   for(const error of [...new Set(errors)])report.errors.push({state:"theme-and-menus",stage:"renderer",message:error.slice(0,1000)});
@@ -143,6 +148,7 @@ async function journeys(){
  try{
   await boot(p);await pick(p,/Fixture decision/);
   const title=field(p,"Record title");await title.waitFor();const before=await title.inputValue();
+  const wraps=await title.evaluate(e=>({h:e.clientHeight,scroll:e.scrollHeight,overflow:e.scrollWidth-e.clientWidth}));assert.ok(wraps.overflow<=2&&wraps.scroll<=wraps.h+3,"Long record title must wrap rather than clip: "+JSON.stringify(wraps));
   await title.fill(before+" — draft");
   // Knowledge intentionally stays mounted while a different module is open.
   // Check that the draft survives, then check the destructive record switch guard.

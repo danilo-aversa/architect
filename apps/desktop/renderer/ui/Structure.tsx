@@ -34,6 +34,9 @@ export function FieldInput({className="",type="text",...props}:Omit<ComponentPro
 }
 export function FieldSelect({className="",children,...props}:Omit<ComponentPropsWithoutRef<"select">,"style"|"dangerouslySetInnerHTML">){return <select {...props} className={"wb-input ar-native-select "+className}>{children}</select>;}
 export function FieldOption(props:ComponentPropsWithoutRef<"option">){return <option {...props}/>;}
+export function RecordTitleInput({label,value,onChange,maxLength,placeholder}:{label:string;value:string;onChange:(value:string)=>void;maxLength:number;placeholder?:string}){
+ return <textarea className="wb-input ar-native-textarea record-title" aria-label={label} title={value} rows={1} value={value} maxLength={maxLength} placeholder={placeholder} onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing)e.preventDefault();}} onChange={e=>onChange(e.target.value.replace(/[\r\n]+/g," "))}/>;
+}
 export function FieldTextArea({className="",...props}:Omit<ComponentPropsWithoutRef<"textarea">,"style"|"dangerouslySetInnerHTML">){return <textarea {...props} className={"wb-input ar-native-textarea "+className}/>;}
 export function Disclosure(props:Omit<ComponentPropsWithoutRef<"details">,"style"|"dangerouslySetInnerHTML">){return <details {...props} className="ar-disclosure"/>;}
 export function DisclosureTitle(props:Omit<ComponentPropsWithoutRef<"summary">,"style"|"dangerouslySetInnerHTML">){return <summary {...props} className="wb-summary"/>;}
