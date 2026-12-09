@@ -1,1 +1,1 @@
-Retest native-window milestone with Electron native sendInputEvent rather than CDP-only keyboard injection, and explicit renderer F11 fallback probe.
+Full workspace consistency audit after independent record scrolling and native window verification.

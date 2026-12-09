@@ -108,7 +108,7 @@ export function analyzeDom({deep=false,maxNodes=5000,maxFindings=250}={}){
   if(!inView(v))continue;
   // A native checkbox/radio label is itself a pointer target, unlike a bare icon.
   const labels=e.matches("input[type=checkbox],input[type=radio]")?[...(e.labels||[])].filter(l=>visible(l)&&l.control===e&&l.querySelectorAll("input,button,select,textarea,a[href]").length<=1):[];
-  const target=labels.map(l=>clipped(l)).find(b=>b.width>=24&&b.height>=24)||r;
+  const target=labels.map(l=>l.getBoundingClientRect()).find(b=>b.width>=24&&b.height>=24)||r;
   if(target.width<23.5||target.height<23.5)finding("target-size",e,"Hit target "+Math.round(target.width)+" × "+Math.round(target.height)+" px.",target,{width:target.width,height:target.height,labelTarget:labels.length>0});
   // Intentional scrolling is not clipping: only non-scrollable ancestors are diagnosed.
   for(let p=e.parentElement;p&&p!==root.parentElement;p=p.parentElement){

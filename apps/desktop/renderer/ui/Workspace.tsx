@@ -42,3 +42,6 @@ export function Metrics({label,items}:{label:string;items:readonly {label:string
 export function RecordToolbar({label,children}:{label:ReactNode;children?:ReactNode}){
  return <div className="editor-toolbar ar-record-toolbar"><span className="eyebrow">{label}</span><div className="actions">{children}</div></div>;
 }
+
+/** Keep record actions outside the scrolling content, as in Knowledge. */
+export function RecordBody({children}:{children:ReactNode}){return <div className="ar-record-body">{children}</div>;}

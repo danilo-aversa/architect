@@ -1,4 +1,4 @@
-import { RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar } from "./ui/index.js";
+import { RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 import {ArchitectureBacklinks} from "./architecture-backlinks";
 
@@ -96,7 +96,7 @@ export function DocumentsPanel({projectId,onClose,initialDocumentId,initialSecti
  </Layout><Layout as="section" className="docs-detail">
  {doc?<><RecordToolbar label={(doc.archived?"Archived":doc.revision?"Revision "+doc.revision:"New document")+(docDirty?" · Unsaved":"")}>
  {doc.revision&&<><Button presentation="icon" aria-label="Document history" title="Document history" disabled={busy} onClick={()=>showHistory("document")}><Icon name="clock"/></Button><Button presentation="icon" title={doc.archived?"Restore document":"Archive document"} aria-label={doc.archived?"Restore document":"Archive document"} disabled={busy} onClick={toggleDoc}><Icon name="folder"/></Button><Button presentation="icon" aria-label="Export Markdown" title="Export Markdown" disabled={busy||docDirty||sectionDirty} onClick={exportMarkdown}><Icon name="copy"/></Button></>}
- {!doc.archived&&<Button variant="primary" disabled={busy||!doc.title.trim()||(!docDirty&&!!doc.revision)} onClick={saveDoc}><Icon name="save"/>Save document</Button>}</RecordToolbar>
+ {!doc.archived&&<Button variant="primary" disabled={busy||!doc.title.trim()||(!docDirty&&!!doc.revision)} onClick={saveDoc}><Icon name="save"/>Save document</Button>}</RecordToolbar><RecordBody>
  <FieldGroup className="record-editor" disabled={busy||doc.archived}><RecordTitleInput label="Document title" value={doc.title} onChange={v=>docField("title",v)} maxLength={256}/><FieldLabel className="edit-label">Summary<FieldTextArea aria-label="Document summary" value={doc.summary} onChange={e=>docField("summary",e.target.value)} maxLength={4096}/></FieldLabel></FieldGroup>
  {section&&<Layout className="arch-block"><Layout className="context-tools"><Text as="h2">{section.revision?"Section · r"+section.revision:"New section"}</Text>
  {section.revision&&<><Button disabled={busy} onClick={()=>showHistory("section")}>Section history</Button><Button disabled={busy||doc.archived} onClick={toggleSection}>{section.archived?"Restore section":"Archive section"}</Button></>}
@@ -106,8 +106,8 @@ export function DocumentsPanel({projectId,onClose,initialDocumentId,initialSecti
  </Layout>}
  {history&&<Layout className="arch-block"><Layout className="context-tools"><Text as="h2">{history.kind==="section"?"Section":"Document"} history</Text><Button onClick={()=>setHistory(null)}>Close history</Button></Layout>{history.items.map(v=><AccordionSection key={v.revision} label={`r${v.revision} · ${v.title}`}><Text as="pre" className="arch-source">{"body" in v?v.body:v.summary}</Text></AccordionSection>)}{history.nextOffset!==null&&<Button onClick={()=>showHistory(history.kind,history.nextOffset!)}>More revisions</Button>}</Layout>}
  {!section&&doc.revision&&<WorkspaceEmpty icon="file" message="Select a section"/>}
- </>:<WorkspaceEmpty icon="file" message={docs.length?"Select a document":"No documents"}/>}
  {doc?.revision&&<ArchitectureBacklinks key={doc.id} projectId={projectId} targetKind="document" targetId={doc.id} onOpen={(id,archived)=>{if(confirmDoc())onOpenArchitecture(id,archived);}}/>}
  {section?.revision&&<ArchitectureBacklinks key={section.id} projectId={projectId} targetKind="section" targetId={section.id} onOpen={(id,archived)=>{if(confirmDoc())onOpenArchitecture(id,archived);}}/>}
+ </RecordBody></>:<WorkspaceEmpty icon="file" message={docs.length?"Select a document":"No documents"}/>}
  {message&&<Text as="p" role="status">{message}</Text>}{error&&<Text as="p" role="alert">{error}</Text>}</Layout></Layout></WorkspacePage>
 }

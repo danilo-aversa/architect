@@ -81,7 +81,7 @@ async function capture(p,label,options={}){
 async function scrollStates(p,label,scenario,viewport,theme){
  // Sample nested scroll panes independently, not only the first screenful.
  // No artificial scrolling of hidden/collapsed controls.
- const selectors=[".editor-scroll",".notes-list",".arch-detail",".docs-detail",".register-main",".register-scroll",".collab-detail",".repository-preview",".source-code",".ar-page-body"];
+ const selectors=[".editor-scroll",".ar-record-body",".notes-list",".arch-detail",".docs-detail",".register-main",".register-scroll",".collab-detail",".repository-preview",".source-code",".ar-page-body"];
  const candidates=await p.evaluate(selectors=>selectors.flatMap(selector=>[...document.querySelectorAll(selector)].map((e,index)=>({selector,index,top:e.scrollTop,left:e.scrollLeft,maxY:e.scrollHeight-e.clientHeight,maxX:e.scrollWidth-e.clientWidth,visible:e.getBoundingClientRect().width>80&&e.getBoundingClientRect().height>40&&!e.closest("[hidden]"),scrollY:["auto","scroll"].includes(getComputedStyle(e).overflowY),scrollX:["auto","scroll"].includes(getComputedStyle(e).overflowX)}))).filter(v=>v.visible&&(v.scrollY&&v.maxY>80||v.scrollX&&v.maxX>80)),selectors);
  for(const c of candidates.slice(0,3)){
   const loc=p.locator(c.selector).nth(c.index);

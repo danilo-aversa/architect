@@ -384,7 +384,7 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .ar-record-toolbar>.actions{margin-left:auto;justify-content:flex-end;flex:0 1 auto}
 .editor-scroll{padding:18px var(--ar-editor-inset)}
 .arch-detail,.docs-detail,.collab-detail,.register-main,.repository-preview{padding:0 0 16px}
-.wb-shell :is(.arch-detail,.docs-detail,.collab-detail,.register-main,.repository-preview)>.ar-record-toolbar{position:sticky;top:0;z-index:2;margin:0 0 16px}
+.wb-shell :is(.arch-detail,.docs-detail,.collab-detail,.register-main,.repository-preview)>.ar-record-toolbar{position:static;margin:0 0 16px}
 .wb-shell :is(.arch-detail,.docs-detail,.collab-detail,.register-main,.repository-preview)>:not(.ar-record-toolbar,.ar-workspace-empty){margin-inline:var(--ar-editor-inset)}
 .wb-shell :is(.arch-detail,.docs-detail,.collab-detail,.register-main,.repository-preview)>.record-editor{padding-top:2px;max-width:1000px;display:flex;flex-direction:column;gap:12px}
 .wb-shell .record-editor>.arch-fields,.wb-shell .record-editor>.metadata{margin:0;gap:12px}
@@ -415,3 +415,10 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 /* Ensure checkbox targets remain usable even when the editor uses native labels. */
 .wb-shell .ar-field-label:has(>.wb-choice-mark){min-block-size:30px;align-items:center}
 .wb-shell .ar-field-label:has(>.wb-choice-mark)>.wb-choice-mark{margin-block:4px}
+
+/* Record toolbars stay outside their independent scroll viewport. */
+.wb-shell :is(.arch-detail,.docs-detail,.collab-detail):has(>.ar-record-body){display:flex;flex-direction:column;overflow:hidden;padding:0;min-height:0}
+.wb-shell :is(.arch-detail,.docs-detail,.collab-detail)>.ar-record-toolbar{margin:0}
+.wb-shell :is(.arch-detail,.docs-detail,.collab-detail)>.ar-record-body{flex:1;min-height:0;min-width:0;overflow:auto;margin:0;padding:18px var(--ar-editor-inset);scroll-padding:12px;}
+.ar-record-body>.record-editor{display:flex;flex-direction:column;gap:12px;max-width:1000px}
+.ar-record-body>.ar-workspace-empty{min-height:160px;height:auto}
