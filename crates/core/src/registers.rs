@@ -202,13 +202,12 @@ fn import_preview(c:&Connection,p:&str,a:&Value)->Result<Value>{
     Ok(json!({"digest":digest,"name":name,"columns":rows[0],"rows":rows.len()-1,
       "sample":rows.iter().skip(1).take(3).map(|row|row.iter().map(|v|context::clip(v,80)).collect::<Vec<_>>()).collect::<Vec<_>>()}))
 }
-fn import_commit(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
-    let(digest,name,rows)=import_input(a)?;ensure!(s(a,"digest")?==digest,"File changed since preview; select it again");
-    let t=Uuid::new_v4().to_string();let tx=c.transaction()?;get_project(&tx,p)?;
+fn import_rows(tx:&Transaction<'_>,p:&str,name:&str,rows:&[Vec<String>])->Result<Value>{
+    let t=Uuid::new_v4().to_string();
     tx.execute(&format!("INSERT INTO registers(id,project_id,name,updated_at) VALUES(?,?,?,{NOW})"),params![t,p,name])?;
     let mut col_ids=Vec::new();
     for header in &rows[0]{
-        let id=Uuid::new_v4().to_string();add_column(&tx,&t,&json!({"columnId":id,"name":header,"kind":"Long text"}))?;col_ids.push(id);
+        let id=Uuid::new_v4().to_string();add_column(tx,&t,&json!({"columnId":id,"name":header,"kind":"Long text"}))?;col_ids.push(id);
     }
     {
         let mut row_insert=tx.prepare("INSERT INTO register_rows VALUES(?,?,?)")?;
@@ -218,8 +217,33 @@ fn import_commit(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
             for (col,value) in col_ids.iter().zip(row){cell_insert.execute(params![t,id,col,serde_json::to_string(value)?])?;}
         }
     }
-    log(&tx,p,&t,"register.imported","1")?;let v=detail(&tx,p,&t)?;tx.commit()?;
+    log(tx,p,&t,"register.imported","1")?;detail(tx,p,&t)
+}
+fn import_commit(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let(digest,name,rows)=import_input(a)?;ensure!(s(a,"digest")?==digest,"File changed since preview; select it again");
+    let tx=c.transaction()?;get_project(&tx,p)?;let v=import_rows(&tx,p,&name,&rows)?;tx.commit()?;
     Ok(json!({"register":v,"rows":rows.len()-1,"imported":true}))
+}
+fn import_workbook(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let sheets=a["sheets"].as_array().ok_or_else(||anyhow!("Workbook sheets required"))?;
+    ensure!(!sheets.is_empty()&&sheets.len()<=16&&serde_json::to_vec(sheets)?.len()<=1024*1024,"Workbook exceeds import limits");
+    let mut total=0;let mut parsed=Vec::new();let mut names=HashSet::new();
+    for sheet in sheets{
+        let name=field(sheet,"name",128,true)?.trim().to_owned();
+        ensure!(!name.contains(['\r','\n','\0'])&&names.insert(name.to_ascii_lowercase()),"Invalid or duplicate worksheet name");
+        let mut rows:Vec<Vec<String>>=serde_json::from_value(sheet["rows"].clone()).context("Workbook cells must be text")?;
+        ensure!(!rows.is_empty()&&rows.len()<=MAX_IMPORT_ROWS+1,"Invalid worksheet row count");
+        let width=rows[0].len();ensure!(width>0&&width<=MAX_COLS as usize,"Invalid column count");
+        total+=rows.len()-1;ensure!(total<=MAX_IMPORT_ROWS,"Workbook exceeds 5000 data rows");
+        for row in &rows{ensure!(row.len()==width&&row.iter().all(|v|v.len()<=MAX_CELL_BYTES&&!v.contains('\0')),"Invalid workbook cell or row width");}
+        let mut headers=HashSet::new();
+        for v in &mut rows[0]{*v=v.trim().to_owned();ensure!(!v.is_empty()&&v.len()<=128&&!v.contains(['\r','\n'])&&headers.insert(v.to_ascii_lowercase()),"Invalid or duplicate column name");}
+        parsed.push((name,rows));
+    }
+    let tx=c.transaction()?;get_project(&tx,p)?;let mut created=Vec::new();
+    for (name,rows) in &parsed{created.push(import_rows(&tx,p,name,rows)?);}
+    let first=created[0].clone();tx.commit()?;
+    Ok(json!({"register":first,"registers":created,"rows":total,"imported":true}))
 }
 fn csv_field(out:&mut impl Write,v:&Value)->Result<()>{
     let mut text=match v{Value::Null=>String::new(),Value::String(s)=>s.clone(),_=>v.to_string()};
@@ -258,6 +282,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     if m=="register.import.preview"{return import_preview(c,p,a);}
     if m=="register.import.commit"{return import_commit(c,p,a);}
+    if m=="register.import.workbook"{return import_workbook(c,p,a);}
     if m=="register.list"{get_project(c,p)?;let(l,o)=page(a);let mut st=c.prepare(&format!("SELECT {TABLE} FROM registers WHERE project_id=? ORDER BY name,id LIMIT ? OFFSET ?"))?;
         let v=st.query_map(params![p,l+1,o],table_row)?.collect::<rusqlite::Result<Vec<_>>>()?;return Ok(paged(v,l,o));}
     let t=id(a,"registerId")?;
@@ -301,6 +326,19 @@ pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
 }
 #[cfg(test)]
 mod tests{
+    #[test]fn workbook_import_is_atomic_and_preserves_inert_text(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"Workbook"})).unwrap()["id"].as_str().unwrap().to_string();
+        let mut a=json!({"projectId":p,"sheets":[{"name":"First","rows":[["ID","Formula"],["007","=1+2"]]},{"name":"Second","rows":[["Name"],["Test"]]}]});
+        a["sheets"][1]["rows"][0][0]=json!("");
+        assert!(dispatch(&mut c,"register.import.workbook",&a).is_err());assert_eq!(dispatch(&mut c,"register.list",&json!({"projectId":p})).unwrap()["items"],json!([]));
+        a["sheets"][1]["rows"][0][0]=json!("Name");
+        let v=dispatch(&mut c,"register.import.workbook",&a).unwrap();assert_eq!(v["registers"].as_array().unwrap().len(),2);
+        let id=v["register"]["id"].clone();let rows=dispatch(&mut c,"register.query",&json!({"projectId":p,"registerId":id})).unwrap();
+        let col=v["register"]["columns"][0]["id"].as_str().unwrap();let formula=v["register"]["columns"][1]["id"].as_str().unwrap();
+        assert_eq!(rows["items"][0]["cells"][col]["value"],"007");assert_eq!(rows["items"][0]["cells"][formula]["value"],"=1+2");
+    }
+
     use super::*;
     fn uid()->String{Uuid::new_v4().to_string()}
     fn project(c:&mut Connection)->String{super::super::dispatch(c,"project.create",&json!({"name":"Test"})).unwrap()["id"].as_str().unwrap().to_string()}

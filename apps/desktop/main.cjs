@@ -66,7 +66,16 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
   ipcMain.handle("architect:call",(e,m,p)=>{if(!trusted(e)||!allowed.has(m))throw Error("Operation not available.");return core.call(m,p);});
   ipcMain.handle("architect:root",async e=>{if(!trusted(e))throw Error("Operation not available.");const r=await dialog.showOpenDialog(win,{properties:["openDirectory"]});return r.canceled?null:r.filePaths[0];});
   ipcMain.handle("architect:register-import",async(e,projectId,delimiter)=>{
-    if(!trusted(e)||!["comma","semicolon","tab"].includes(delimiter))throw Error("Invalid import request");
+    if(!trusted(e)||!["comma","semicolon","tab","xlsx"].includes(delimiter))throw Error("Invalid import request");
+    if(delimiter==="xlsx"){
+      const selection=await dialog.showOpenDialog(win,{title:"Import Excel workbook",properties:["openFile"],filters:[{name:"Excel workbook",extensions:["xlsx"]}]});
+      if(selection.canceled||!selection.filePaths[0])return null;
+      const {readWorkbook}=require("./xlsx-import.cjs");const preview=await readWorkbook(selection.filePaths[0]);
+      const answer=await dialog.showMessageBox(win,{type:"question",buttons:["Cancel","Import workbook"],defaultId:0,cancelId:0,title:"Preview workbook import",message:preview.sheets.length+" worksheets · "+preview.rows+" data rows",detail:preview.sheets.map(s=>s.name+(s.hidden?" (hidden)":"")+": "+(s.rows.length-1)+" rows, "+s.rows[0].length+" columns").join("\n")+"\n\nOne new register per sheet. Cells are imported as text; formulas are inert and no existing register is overwritten."});
+      if(answer.response!==1)return null;
+      const actual=await readWorkbook(selection.filePaths[0]);if(actual.digest!==preview.digest)throw Error("Workbook changed since preview; select it again");
+      return core.call("register.import.workbook",{projectId,sheets:actual.sheets});
+    }
     const selection=await dialog.showOpenDialog(win,{title:"Import CSV or TSV as a new register",properties:["openFile"],filters:[{name:"Delimited UTF-8",extensions:["csv","tsv","txt"]}]});
     if(selection.canceled||!selection.filePaths[0])return null;
     const args={projectId,path:selection.filePaths[0],delimiter};

@@ -67,6 +67,8 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: GitHub transport tests
         run: npm run test:github
+      - name: Workbook import tests
+        run: npm run test:xlsx
       - name: Strict shared UI compliance and negative tests
         run: npm run test:ui
       - name: Renderer typecheck

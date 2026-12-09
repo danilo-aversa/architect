@@ -25,7 +25,7 @@ pub(super) fn migrate_rules(c:&mut Connection)->Result<()> {
     tx.commit()?;Ok(())
 }
 pub(super) fn rule_area(a:&Value)->Result<&str>{
-    match a.get("ruleArea"){None|Some(Value::Null)=>Ok(""),Some(_)=>Ok(field(a,"ruleArea",128,false)?.trim())}
+    match a.get("ruleArea"){None|Some(Value::Null)=>Ok(""),Some(_)=>Ok(field(a,"ruleArea",256,false)?.trim())}
 }
 // Explicitly authored, active rules only. Global rules always apply;
 // area rules match the Work Item area exactly (case-insensitive ASCII).

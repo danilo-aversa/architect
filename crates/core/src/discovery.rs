@@ -120,19 +120,21 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
         if !context::fits(&result,b)?{result.as_object_mut().unwrap().remove("chat");}
     }
     let area=work["area"].as_str().unwrap_or("");
-    let area=context::clip(area,128).trim();
+    let area=area.trim();
     // Rules are prioritized over optional architecture and lexical hits. A
     // separate rules call with this area always provides full pagination.
     let rule_page=context::rules(c,&json!({"projectId":p,"ruleArea":area,"budgetBytes":32768,"limit":30}))?;
     result["ruleArea"]=json!(area);
+    if !context::fits(&result,b.saturating_sub(12))?{result.as_object_mut().unwrap().remove("chat");result["work"].as_object_mut().unwrap().remove("objectiveExcerpt");result["work"].as_object_mut().unwrap().remove("nextActionExcerpt");}
+    if !context::fits(&result,b.saturating_sub(12))?{result["ruleArea"]=json!(context::clip(area,64));result["ruleAreaTruncated"]=json!(true);}
     let rule_items=rule_page["items"].as_array().unwrap();
     for v in rule_items{
         result["rules"].as_array_mut().unwrap().push(v.clone());
-        if !context::fits(&result,b)?{
+        if !context::fits(&result,b.saturating_sub(12))?{
             result["rules"].as_array_mut().unwrap().pop();
             let pointer=json!({"id":v["id"],"revision":v["revision"],"detailOnRequest":true});
             result["rules"].as_array_mut().unwrap().push(pointer);
-            if !context::fits(&result,b)?{result["rules"].as_array_mut().unwrap().pop();break;}
+            if !context::fits(&result,b.saturating_sub(12))?{result["rules"].as_array_mut().unwrap().pop();break;}
         }
     }
     let complete=result["rules"].as_array().unwrap().len()==rule_items.len()&&rule_page["nextCursor"].is_null();
