@@ -1,3 +1,4 @@
+import { Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, Button } from "./ui/index.js";
 import React,{useEffect,useState} from "react";
 import type {McpStatus} from "./local-mcp";
 type Slot={id:string;label:string;role:string;availability:string;conversationId:string};
@@ -28,24 +29,24 @@ export function WorkerGrants({projectId,mode,documents,registers,repo,moreDocume
  async function copy(s:McpStatus){
   try{const command={command:s.bridge,args:["--config",s.configPath]};await api.copyText(JSON.stringify(remote?command:{mcpServers:{["architect-worker-"+s.grantId!.slice(0,8)]:command}},null,2));setMessage("Worker configuration copied (no token)");}catch(e){setMessage(String(e));}
  }
- return <section className="mcp-section worker-grants">
- <div className="context-tools"><strong>Conversation grants ({grants.length})</strong><button disabled={busy} onClick={()=>refresh()}>Refresh worker grants</button><button disabled={busy} onClick={()=>setOpen(v=>!v)}>{open?"Cancel worker grant":"New worker grant"}</button></div>
- <p className="muted">AI-visible Knowledge is included read-only unless writes are enabled. Each grant belongs to one current conversation. Connect only that chat's client to its configuration. Handoff invalidates the old conversation's calls; this is a configured capability, not automatic detection of ChatGPT tabs.</p>
- {grants.map(s=><div className="worker-grant" key={s.grantId}><div><strong>{s.workerLabel}</strong><small>{s.workerConversationId}</small><small>{s.lastSuccess?"Last request "+new Date(s.lastSuccess).toLocaleString():"No successful request yet"}</small></div><div className="context-tools"><button onClick={()=>copy(s)}>Copy worker configuration</button><button disabled={busy} onClick={()=>revoke(s.grantId!)}>Revoke worker grant</button></div></div>)}
- {open&&<fieldset disabled={busy} className="worker-form">
- <label className="edit-label">Conversation<select aria-label="Worker chat slot" value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select a chat slot</option>{slots.map(s=><option key={s.id} value={s.id}>{s.label} · {s.role} · {s.availability}</option>)}</select></label>
- {more!==null&&<button onClick={()=>refresh(more)}>More chat slots</button>}
- {chosen&&<p className="muted">Bound to {chosen.conversationId}. Current assignment, assigned work, start and delivery are included.</p>}
- <label className="mcp-checkbox"><input type="checkbox" checked={write} onChange={e=>setWrite(e.target.checked)}/> Worker can update AI-visible Knowledge</label>
- <label className="mcp-checkbox"><input type="checkbox" checked={collab} onChange={e=>setCollab(e.target.checked)}/> Worker can read other chat slots and Work Items</label>
- <label className="mcp-checkbox"><input type="checkbox" checked={architecture} onChange={e=>setArchitecture(e.target.checked)}/> Worker can read authored architecture</label>
- <label className="mcp-checkbox"><input type="checkbox" checked={source} disabled={!repo?.ready} onChange={e=>setSource(e.target.checked)}/> Worker can read indexed repository source</label>
- {repo?.ready?<small className="muted">{repo.root}</small>:<button onClick={refreshRepository}>Refresh worker repository scope</button>}
- <label className="edit-label">Worker document<select aria-label="Worker shared document" value={doc} onChange={e=>setDoc(e.target.value)}><option value="">None</option>{documents.map(d=><option value={d.id} key={d.id}>{d.title}</option>)}</select></label>{hasMoreDocuments&&<button onClick={moreDocuments}>More worker documents</button>}
- <label className="edit-label">Worker register<select aria-label="Worker shared register" value={reg} onChange={e=>{setReg(e.target.value);setRegWrite(false);}}><option value="">None</option>{registers.map(r=><option value={r.id} key={r.id}>{r.name}</option>)}</select></label>{hasMoreRegisters&&<button onClick={moreRegisters}>More worker registers</button>}
- {reg&&<label className="mcp-checkbox"><input type="checkbox" checked={regWrite} onChange={e=>setRegWrite(e.target.checked)}/> Worker can update cells of selected register</label>}
- {remote&&<label className="mcp-checkbox"><input type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/> Authorize this worker's data for private remote access</label>}
- <button className="primary" disabled={!chosen||busy||remote&&!ack} onClick={create}>Create worker grant</button></fieldset>}
- {message&&<p role="status">{message}</p>}
- </section>
+ return <Layout as="section" className="mcp-section worker-grants">
+ <Layout className="context-tools"><Text as="strong">Conversation grants ({grants.length})</Text><Button disabled={busy} onClick={()=>refresh()}>Refresh worker grants</Button><Button disabled={busy} onClick={()=>setOpen(v=>!v)}>{open?"Cancel worker grant":"New worker grant"}</Button></Layout>
+ <Text as="p" className="muted">AI-visible Knowledge is included read-only unless writes are enabled. Each grant belongs to one current conversation. Connect only that chat's client to its configuration. Handoff invalidates the old conversation's calls; this is a configured capability, not automatic detection of ChatGPT tabs.</Text>
+ {grants.map(s=><Layout className="worker-grant" key={s.grantId}><Layout><Text as="strong">{s.workerLabel}</Text><Text as="small">{s.workerConversationId}</Text><Text as="small">{s.lastSuccess?"Last request "+new Date(s.lastSuccess).toLocaleString():"No successful request yet"}</Text></Layout><Layout className="context-tools"><Button onClick={()=>copy(s)}>Copy worker configuration</Button><Button disabled={busy} onClick={()=>revoke(s.grantId!)}>Revoke worker grant</Button></Layout></Layout>)}
+ {open&&<FieldGroup disabled={busy} className="worker-form">
+ <FieldLabel className="edit-label">Conversation<FieldSelect aria-label="Worker chat slot" value={selected} onChange={e=>setSelected(e.target.value)}><FieldOption value="">Select a chat slot</FieldOption>{slots.map(s=><FieldOption key={s.id} value={s.id}>{s.label} · {s.role} · {s.availability}</FieldOption>)}</FieldSelect></FieldLabel>
+ {more!==null&&<Button onClick={()=>refresh(more)}>More chat slots</Button>}
+ {chosen&&<Text as="p" className="muted">Bound to {chosen.conversationId}. Current assignment, assigned work, start and delivery are included.</Text>}
+ <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={write} onChange={e=>setWrite(e.target.checked)}/> Worker can update AI-visible Knowledge</FieldLabel>
+ <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={collab} onChange={e=>setCollab(e.target.checked)}/> Worker can read other chat slots and Work Items</FieldLabel>
+ <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={architecture} onChange={e=>setArchitecture(e.target.checked)}/> Worker can read authored architecture</FieldLabel>
+ <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={source} disabled={!repo?.ready} onChange={e=>setSource(e.target.checked)}/> Worker can read indexed repository source</FieldLabel>
+ {repo?.ready?<Text as="small" className="muted">{repo.root}</Text>:<Button onClick={refreshRepository}>Refresh worker repository scope</Button>}
+ <FieldLabel className="edit-label">Worker document<FieldSelect aria-label="Worker shared document" value={doc} onChange={e=>setDoc(e.target.value)}><FieldOption value="">None</FieldOption>{documents.map(d=><FieldOption value={d.id} key={d.id}>{d.title}</FieldOption>)}</FieldSelect></FieldLabel>{hasMoreDocuments&&<Button onClick={moreDocuments}>More worker documents</Button>}
+ <FieldLabel className="edit-label">Worker register<FieldSelect aria-label="Worker shared register" value={reg} onChange={e=>{setReg(e.target.value);setRegWrite(false);}}><FieldOption value="">None</FieldOption>{registers.map(r=><FieldOption value={r.id} key={r.id}>{r.name}</FieldOption>)}</FieldSelect></FieldLabel>{hasMoreRegisters&&<Button onClick={moreRegisters}>More worker registers</Button>}
+ {reg&&<FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={regWrite} onChange={e=>setRegWrite(e.target.checked)}/> Worker can update cells of selected register</FieldLabel>}
+ {remote&&<FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/> Authorize this worker's data for private remote access</FieldLabel>}
+ <Button variant="primary" disabled={!chosen||busy||remote&&!ack} onClick={create}>Create worker grant</Button></FieldGroup>}
+ {message&&<Text as="p" role="status">{message}</Text>}
+ </Layout>
 }
