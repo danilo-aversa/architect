@@ -76,5 +76,5 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
   win.on("closed",()=>{win=null;});core.on("unavailable",()=>{local?.disable();remote?.disable();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
   return win.loadFile(join(__dirname,"../../build/renderer/index.html"));
  }).catch(e=>{dialog.showErrorBox("Architect could not start",e.message);app.quit();});
- app.on("window-all-closed",()=>app.quit());app.on("before-quit",()=>{local?.disable();remote?.disable();core?.stop();});
+ app.on("window-all-closed",()=>app.quit());app.on("will-quit",()=>{local?.disable();remote?.disable();core?.stop();});
 }

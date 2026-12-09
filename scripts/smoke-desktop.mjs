@@ -254,4 +254,32 @@ try{
  client.stdin.end();client.kill();config=join(data,"mcp-local.json");connect();await initialize();assert.equal((await tool("project_overview",{})).isError,false);
  await page.getByRole("button",{name:"Local connection",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
  console.log("Separate tunnel-facing stdio grant: explicit opt-in, read-only default, distinct tokens, independent revocation PASS (no external tunnel)");
+ await page.getByRole("button",{name:"Close AI context"}).click();
+ const backupFile=join(data,"smoke-backup.sqlite"),restoreDirectory=join(data,"restored-workspace");await mkdir(restoreDirectory);
+ // Stub native file selection only. All SQLite backup/restore operations,
+ // IPC and the subsequent launch of the copied workspace are real.
+ await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},backupFile);
+ await page.getByRole("button",{name:"Settings",exact:true}).click();
+ await page.getByRole("button",{name:"Back up database",exact:true}).click();
+ await page.getByRole("status").filter({hasText:"Backup saved"}).waitFor();
+ await app.evaluate(({dialog},paths)=>{let i=0;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths[i++]]});},[backupFile,restoreDirectory]);
+ await page.getByRole("button",{name:"Restore backup to new directory",exact:true}).click();
+ await page.getByRole("status").filter({hasText:"Restored copy created"}).waitFor();
+ assert.equal((await readFile(join(restoreDirectory,"architect.sqlite"))).subarray(0,16).toString(),"SQLite format 3\0");
+ await page.evaluate(async p=>window.architect.call("project.update",{projectId:p,name:"Changed after backup",root:null}),project.id);
+ client.stdin.end();client.kill();client=undefined;
+ await app.close();app=undefined;
+ app=await electron.launch({executablePath:resolve("dist/win-unpacked/Architect.exe"),args:["--architect-data-dir="+restoreDirectory],env:{...process.env,ARCHITECT_DATA_DIR:data}});
+ page=await app.firstWindow();page.setDefaultTimeout(20000);
+ await page.getByRole("button",{name:"Smoke project",exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>window.architect.dataPath()),restoreDirectory);
+ await page.getByRole("button",{name:"Documents",exact:true}).click();
+ await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual r1/}).click();
+ await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r2/}).click();
+ await page.getByRole("textbox",{name:"Section Markdown",exact:true}).waitFor();
+ assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
+ await page.getByRole("button",{name:"Close documents",exact:true}).click();
+ await app.close();app=undefined;app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
+ await page.getByRole("button",{name:"Changed after backup",exact:true}).waitFor();
+ console.log("Backup restoration: real IPC, verified copy, restored workspace launch, document persistence and original workspace unchanged PASS (native picker stubbed)");
 }finally{if(client){client.stdin.end();client.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}
