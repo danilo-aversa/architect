@@ -10,10 +10,15 @@ CREATE INDEX github_records_order ON github_records(project_id,kind,updated_at D
 PRAGMA user_version=7;
 "#)?;tx.commit()?;Ok(())
 }
+pub(super) fn migrate_scope(c:&mut Connection)->Result<()> {
+    let tx=c.transaction()?;
+    tx.execute_batch("ALTER TABLE github_links ADD COLUMN scope_id TEXT; UPDATE github_links SET scope_id=lower(hex(randomblob(16))); PRAGMA user_version=10;")?;
+    tx.commit()?;Ok(())
+}
 fn link(c:&Connection,p:&str)->Result<Option<Value>>{
-    Ok(c.query_row("SELECT provider_id,full_name,default_branch,private,revision,checked_at FROM github_links WHERE project_id=?",[p],|r|Ok(json!({
+    Ok(c.query_row("SELECT provider_id,full_name,default_branch,private,revision,checked_at,scope_id FROM github_links WHERE project_id=?",[p],|r|Ok(json!({
         "providerId":r.get::<_,String>(0)?,"fullName":r.get::<_,String>(1)?,"defaultBranch":r.get::<_,String>(2)?,"private":r.get::<_,bool>(3)?,
-        "revision":r.get::<_,i64>(4)?.to_string(),"checkedAt":r.get::<_,String>(5)?
+        "revision":r.get::<_,i64>(4)?.to_string(),"checkedAt":r.get::<_,String>(5)?,"scopeId":r.get::<_,String>(6)?
     }))).optional()?)
 }
 fn status(c:&Connection,p:&str)->Result<Value>{
@@ -49,11 +54,11 @@ fn apply(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     if replacement{ensure!(a["replace"]==true&&page==1&&!not_modified,"Confirm replacing the GitHub attachment");tx.execute("DELETE FROM github_links WHERE project_id=?",[p])?;}
     if previous.is_none()||replacement{
         ensure!(page==1&&!not_modified,"Start at the first page");
-        tx.execute(&format!("INSERT INTO github_links(project_id,provider_id,full_name,default_branch,private,checked_at) VALUES(?,?,?,?,?,{NOW})"),params![p,provider,name,branch,private])?;
+        tx.execute(&format!("INSERT INTO github_links(project_id,provider_id,full_name,default_branch,private,checked_at,scope_id) VALUES(?,?,?,?,?,{NOW},?)"),params![p,provider,name,branch,private,Uuid::new_v4().simple().to_string()])?;
     }else{
         let old=previous.as_ref().unwrap();
         if old["defaultBranch"]!=branch{ensure!(kind!="commits"||page==1&&!not_modified,"Default branch changed; refresh commits from page one");tx.execute("DELETE FROM github_records WHERE project_id=? AND kind='commits'",[p])?;tx.execute("DELETE FROM github_pages WHERE project_id=? AND kind='commits'",[p])?;}
-        tx.execute(&format!("UPDATE github_links SET full_name=?,default_branch=?,private=?,revision=revision+1,checked_at={NOW} WHERE project_id=?"),params![name,branch,private,p])?;
+        tx.execute(&format!("UPDATE github_links SET full_name=?,default_branch=?,private=?,scope_id=CASE WHEN private<>? THEN ? ELSE scope_id END,revision=revision+1,checked_at={NOW} WHERE project_id=?"),params![name,branch,private,private,Uuid::new_v4().simple().to_string(),p])?;
     }
     if page>1{
         ensure!(tx.query_row("SELECT EXISTS(SELECT 1 FROM github_pages WHERE project_id=? AND kind=? AND page=? AND has_more=1)",params![p,kind,page-1],|r|r.get::<_,bool>(0))?,"Fetch preceding pages first");
@@ -91,10 +96,47 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let items=rows.into_iter().map(|r|with_url(serde_json::from_str(&r)?,s(&meta,"fullName")?)).collect::<Result<Vec<_>>>()?;
     let mut v=paged(items,l,o);v["repository"]=meta;v["coverage"]=json!("Cached observed pages; not a complete repository inventory");Ok(v)
 }
+fn shared_scope(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let expected=s(a,"githubScope")?;let v=link(c,p)?.ok_or_else(||anyhow!("GitHub attachment unavailable"))?;
+    ensure!(v["scopeId"]==expected,"GitHub attachment changed; reconnect with a new grant");Ok(v)
+}
+fn shared_status(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let v=shared_scope(c,p,a)?;
+    let mut result=json!({"repositoryId":v["providerId"],"fullName":v["fullName"],"defaultBranch":v["defaultBranch"],"private":v["private"],"checkedAt":v["checkedAt"],"revision":v["revision"],"coverage":"Cached observations, not live or complete inventory"});
+    let mut st=c.prepare("SELECT kind,MAX(checked_at),count(*) FROM github_pages WHERE project_id=? GROUP BY kind ORDER BY kind")?;
+    let pages=st.query_map([p],|r|Ok(json!({"kind":r.get::<_,String>(0)?,"lastCheckedAt":r.get::<_,String>(1)?,"cachedPages":r.get::<_,i64>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    result["observations"]=json!(pages);context::bounded(result,context::budget(a))
+}
+fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let meta=shared_scope(c,p,a)?;let mut req=a.clone();let(l,o)=page(a);let l=l.min(20);req["limit"]=json!(l);
+    if o>0||a.get("revision").is_some_and(|v|!v.is_null()){ensure!(a["revision"]==meta["revision"],"GitHub cache changed; restart search");}
+    let r=list(c,p,&req)?;let source=r["items"].as_array().unwrap();let b=context::budget(a);
+    let mut result=json!({"repositoryId":meta["providerId"],"revision":meta["revision"],"coverage":"Cached observations only","items":[],"nextOffset":1000000});
+    for v in source{
+        let item=json!({"key":v["key"],"kind":v["kind"],"title":context::clip(s(v,"title")?,160),"state":v["state"],"updatedAt":v["updatedAt"],"url":v["url"],"provenance":"Observed"});
+        result["items"].as_array_mut().unwrap().push(item);
+        if !context::fits(&result,b)?{result["items"].as_array_mut().unwrap().pop();ensure!(!result["items"].as_array().unwrap().is_empty(),"Budget too small");break;}
+    }
+    let count=result["items"].as_array().unwrap().len();
+    result["nextOffset"]=json!(if count<source.len()||r["nextOffset"].is_number(){Some(o+count as i64)}else{None});
+    context::bounded(result,b)
+}
+fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let meta=shared_scope(c,p,a)?;let kind=valid_kind(a)?;let key=field(a,"key",64,true)?;
+    let raw:String=c.query_row("SELECT record FROM github_records WHERE project_id=? AND kind=? AND key=?",params![p,kind,key],|r|r.get(0)).optional()?.ok_or_else(||anyhow!("Observation is not in the current cache"))?;
+    let v=with_url(serde_json::from_str(&raw)?,s(&meta,"fullName")?)?;
+    let mut result=json!({"repositoryId":meta["providerId"],"revision":meta["revision"],"key":v["key"],"kind":v["kind"],"title":context::clip(s(&v,"title")?,160),"state":v["state"],"updatedAt":v["updatedAt"],"url":v["url"],"provenance":"Observed","coverage":"Cached observation; no live fetch"});
+    let excerpt=s(&v,"excerpt")?;let b=context::budget(a);let mut n=excerpt.len().min(1024);
+    loop{result["excerpt"]=json!(context::clip(excerpt,n));result["excerptTruncated"]=json!(context::clip(excerpt,n).len()<excerpt.len());if context::fits(&result,b)?{break;}if n==0{bail!("Budget too small");}n/=2;}
+    context::bounded(result,b)
+}
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     match m{
         "github.status"=>status(c,p),
+        "github.shared.status"=>shared_status(c,p,a),
+        "github.shared.search"=>shared_search(c,p,a),
+        "github.shared.get"=>shared_get(c,p,a),
         "github.list"=>list(c,p,a),
         "github.apply"=>apply(c,p,a),
         "github.detach"=>{let tx=c.transaction()?;ensure!(tx.execute("DELETE FROM github_links WHERE project_id=? AND revision=?",params![p,rev(a)?])?==1,"GitHub attachment changed");tx.commit()?;Ok(json!({"detached":true}))},
@@ -108,13 +150,19 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_owned();
         let mut a=json!({"projectId":p,"repository":{"providerId":"123","fullName":"owner/repo","defaultBranch":"main","private":false},"kind":"issues","page":1,"etag":"tag","hasMore":true,"records":[{"key":"1","externalId":"345","kind":"Issue","title":"Issue one","state":"open","updatedAt":"2026-01-01","excerpt":"Test","author":"owner"}]});
         let v=dispatch(&mut c,"github.apply",&a).unwrap();assert_eq!(v["counts"]["issues"],1);
+        let scope=v["link"]["scopeId"].clone();let args=json!({"projectId":p,"kind":"issues","githubScope":scope,"budgetBytes":1024});
+        assert_eq!(dispatch(&mut c,"github.shared.search",&args).unwrap()["items"][0]["key"],"1");
+        assert!(dispatch(&mut c,"github.shared.search",&json!({"projectId":p,"kind":"issues","githubScope":"wrong"})).is_err());
         assert!(dispatch(&mut c,"github.apply",&a).is_err());
         a["expectedRevision"]=v["link"]["revision"].clone();a["notModified"]=json!(true);a["repository"]["fullName"]=json!("owner/renamed");
         let v=dispatch(&mut c,"github.apply",&a).unwrap();assert_eq!(v["counts"]["issues"],1);
+        assert_eq!(v["link"]["scopeId"],scope);
+        assert!(dispatch(&mut c,"github.shared.status",&args).is_ok());
         let list=dispatch(&mut c,"github.list",&json!({"projectId":p,"kind":"issues"})).unwrap();assert_eq!(list["items"][0]["url"],"https://github.com/owner/renamed/issues/1");
         a["expectedRevision"]=v["link"]["revision"].clone();a["repository"]["providerId"]=json!("456");a["notModified"]=json!(false);a["records"]=json!([]);a["hasMore"]=json!(false);
         assert!(dispatch(&mut c,"github.apply",&a).is_err());assert_eq!(status(&c,&p).unwrap()["counts"]["issues"],1);
         a["replace"]=json!(true);let v=dispatch(&mut c,"github.apply",&a).unwrap();assert_eq!(v["counts"]["issues"],0);
+        assert!(dispatch(&mut c,"github.shared.status",&args).is_err());
         dispatch(&mut c,"github.detach",&json!({"projectId":p,"revision":v["link"]["revision"]})).unwrap();assert!(status(&c,&p).unwrap()["link"].is_null());
     }
 }

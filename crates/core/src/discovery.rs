@@ -2,7 +2,7 @@
 //! bridge, never inferred from query text or provided by the MCP caller.
 use super::*;
 use std::collections::HashSet;
-const DOMAINS:[&str;8]=["knowledge","architecture","documents","work","files","symbols","imports","register"];
+const DOMAINS:[&str;10]=["knowledge","architecture","documents","work","files","symbols","imports","register","githubIssues","githubCommits"];
 fn enabled(scope:&Value,domain:&str)->bool{
     match domain{
         "knowledge"=>true,
@@ -11,6 +11,7 @@ fn enabled(scope:&Value,domain:&str)->bool{
         "work"=>scope["collaboration"].as_bool()==Some(true),
         "files"|"symbols"|"imports"=>scope["repositoryScope"].is_string(),
         "register"=>scope["registerId"].is_string(),
+        "githubIssues"|"githubCommits"=>scope["githubScope"].is_string(),
         _=>false
     }
 }
@@ -24,6 +25,7 @@ fn hit(domain:&str,v:&Value,r:&Value,scope:&Value)->Value{
         "files"=>json!({"domain":domain,"path":v["path"],"hash":v["hash"],"generation":r["generation"],"kind":v["kind"]}),
         "symbols"|"imports"=>json!({"domain":domain,"title":title("name"),"kind":v["kind"],"path":v["path"],"hash":v["hash"],"generation":r["generation"],"range":v["declarationRange"],"parseStatus":v["parseStatus"]}),
         "register"=>json!({"domain":domain,"registerId":scope["registerId"],"rowId":v["id"],"position":v["position"]}),
+        "githubIssues"|"githubCommits"=>json!({"domain":domain,"repositoryId":r["repositoryId"],"key":v["key"],"title":title("title"),"kind":v["kind"],"state":v["state"],"url":v["url"],"provenance":"Observed"}),
         _=>Value::Null
     }
 }
@@ -38,6 +40,7 @@ fn query_domain(c:&mut Connection,p:&str,q:&str,domain:&str,scope:&Value,n:i64)-
             a["repositoryScope"]=scope["repositoryScope"].clone();a["kind"]=json!(domain);
             repository::dispatch(c,"repository.shared.search",&a)?
         },
+        "githubIssues"|"githubCommits"=>{a["githubScope"]=scope["githubScope"].clone();a["kind"]=json!(if domain=="githubIssues"{"issues"}else{"commits"});github_cache::dispatch(c,"github.shared.search",&a)?},
         "register"=>{
             // A row pointer is enough for discovery. Do not copy cell values.
             a["registerId"]=scope["registerId"].clone();

@@ -446,6 +446,16 @@ try{
  await app.evaluate(()=>{globalThis.fetch=globalThis.__architectOriginalFetch;delete globalThis.__architectOriginalFetch;});
  await assertSharedUi(page,"github",{snapshot:true});await page.getByRole("button",{name:"Close GitHub",exact:true}).click();
  console.log("GitHub: real IPC and persistent cache, pagination, conditional 304, commit view and rate-limit preservation PASS (HTTP fixture)");
+ await page.getByRole("button",{name:"AI context",exact:true}).click();
+ await page.getByRole("checkbox",{name:"Share cached GitHub observations (read only)",exact:true}).check();
+ await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
+ client.stdin.end();client.kill();connect();await initialize();
+ const cachedGitHub=JSON.parse((await tool("github_cache_status",{})).content[0].text);assert.equal(cachedGitHub.fullName,"fixture/project");
+ const issues=JSON.parse((await tool("search_github_cache",{kind:"issues",query:"smoke issue",budgetBytes:1024})).content[0].text);assert.equal(issues.items[0].key,"1");
+ const observation=JSON.parse((await tool("get_github_observation",{kind:"issues",key:"1"})).content[0].text);assert.equal(observation.excerpt,"Issue excerpt");
+ const ghDiscovery=JSON.parse((await tool("search_project",{query:"smoke issue",domains:["githubIssues"]})).content[0].text);assert.equal(ghDiscovery.items[0].key,"1");
+ await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await page.getByRole("button",{name:"Close AI context",exact:true}).click();
+ console.log("GitHub MCP: explicit cache grant, bounded observations and cross-domain search PASS");
  const backupFile=join(data,"smoke-backup.sqlite"),restoreDirectory=join(data,"restored-workspace");await mkdir(restoreDirectory);
  // Stub native file selection only. All SQLite backup/restore operations,
  // IPC and the subsequent launch of the copied workspace are real.

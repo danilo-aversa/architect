@@ -177,7 +177,7 @@ struct DocumentSection {document_id:String,id:String,revision:Option<String>,bod
 #[serde(rename_all="camelCase")]
 struct UnifiedSearch {
     query:String,
-    /// Optional subset: knowledge, architecture, documents, work, files, symbols, imports, register. Omit to search enabled domains.
+    /// Optional subset: knowledge, architecture, documents, work, files, symbols, imports, register, githubIssues, githubCommits. Omit to search enabled domains.
     domains:Option<Vec<String>>,
     per_domain:Option<u32>,
     budget_bytes:Option<u32>
@@ -186,6 +186,12 @@ struct UnifiedSearch {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct TaskContext {id:String,query:Option<String>,budget_bytes:Option<u32>}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct GithubSearch {kind:String,query:Option<String>,revision:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct GithubDetail {kind:String,key:String,budget_bytes:Option<u32>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct CurrentChat {revision:Option<String>,field:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>}
@@ -256,6 +262,12 @@ impl Architect {
     async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
     #[tool(description="Discover relevant pointers across the explicitly shared project domains using one total response budget. Returns compact results, not full bodies. If a domain has more results, use its dedicated search tool; unavailable or partial domains are not proof of absence.")]
     async fn search_project(&self, Parameters(a):Parameters<UnifiedSearch>)->CallToolResult {self.call("context.unified",a).await}
+    #[tool(description="Read scope and freshness of the explicitly shared GitHub cache. No live network access or GitHub mutation.")]
+    async fn github_cache_status(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("github.shared.status",a).await}
+    #[tool(description="Search cached GitHub observations in kind issues (includes PRs) or commits. Cached results may be stale or incomplete. Continue with revision and nextOffset.")]
+    async fn search_github_cache(&self, Parameters(a):Parameters<GithubSearch>)->CallToolResult {self.call("github.shared.search",a).await}
+    #[tool(description="Read one cached GitHub observation by kind and key. Returns a bounded excerpt, not the full issue, comments or diff.")]
+    async fn get_github_observation(&self, Parameters(a):Parameters<GithubDetail>)->CallToolResult {self.call("github.shared.get",a).await}
     #[tool(description="Build a bounded read-only packet for an explicit Work Item UUID: current record, linked architecture, optional lexical discovery, and the bound worker slot if any. Requires collaboration sharing or the worker's own active assignment. Not an execution prerequisite.")]
     async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}
     #[tool(description="Retrieve the current assignment and availability of the conversation explicitly bound to this worker grant. No automatic chat identity detection.")]

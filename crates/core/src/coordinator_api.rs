@@ -60,7 +60,7 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
         "shared.register.info"|"shared.register.column"|"shared.register.query"|"shared.register.cell"|"shared.register.set"|
         "repository.shared.status"|"repository.shared.search"|"repository.shared.read"|
         "architecture.shared.search"|"architecture.shared.get"|"architecture.shared.relations"|
-        "document.shared.outline"|"document.shared.get"=>super::dispatch(c,method,params),
+        "document.shared.outline"|"document.shared.get"|"github.shared.status"|"github.shared.search"|"github.shared.get"=>super::dispatch(c,method,params),
         _=>bail!("Operation not available to worker grants")
     }
 }

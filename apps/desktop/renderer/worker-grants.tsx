@@ -2,12 +2,14 @@ import { Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOpt
 import {useEffect,useState} from "react";
 import type {McpStatus} from "./local-mcp";
 type Slot={id:string;label:string;role:string;availability:string;conversationId:string};
-type Props={projectId:string;mode:"local"|"remote";documents:Array<{id:string;title:string}>;registers:Array<{id:string;name:string}>;repo:{root:string|null;scopeId:string|null;ready:boolean}|null;moreDocuments:()=>void;moreRegisters:()=>void;refreshRepository:()=>void;hasMoreDocuments:boolean;hasMoreRegisters:boolean};
+type Props={projectId:string;mode:"local"|"remote";documents:Array<{id:string;title:string}>;registers:Array<{id:string;name:string}>;repo:{root:string|null;scopeId:string|null;ready:boolean}|null;moreDocuments:()=>void;moreRegisters:()=>void;refreshRepository:()=>void;hasMoreDocuments:boolean;hasMoreRegisters:boolean;github:{scopeId:string;fullName:string;private:boolean}|null};
 const api=window.architect;
-export function WorkerGrants({projectId,mode,documents,registers,repo,moreDocuments,moreRegisters,refreshRepository,hasMoreDocuments,hasMoreRegisters}:Props){
+export function WorkerGrants({projectId,mode,documents,registers,repo,github,moreDocuments,moreRegisters,refreshRepository,hasMoreDocuments,hasMoreRegisters}:Props){
  const [grants,setGrants]=useState<McpStatus[]>([]),[slots,setSlots]=useState<Slot[]>([]),[more,setMore]=useState<number|null>(null);
  const [open,setOpen]=useState(false),[selected,setSelected]=useState(""),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
  const [write,setWrite]=useState(false),[collab,setCollab]=useState(false),[architecture,setArchitecture]=useState(false),[source,setSource]=useState(false);
+ const [shareGithub,setShareGithub]=useState(false);
+ useEffect(()=>{setShareGithub(false);},[github?.scopeId]);
  const [doc,setDoc]=useState(""),[reg,setReg]=useState(""),[regWrite,setRegWrite]=useState(false),[ack,setAck]=useState(false);
  const chosen=slots.find(v=>v.id===selected),remote=mode==="remote";
  async function refresh(offset=0){
@@ -19,8 +21,8 @@ export function WorkerGrants({projectId,mode,documents,registers,repo,moreDocume
  useEffect(()=>{setSource(false);},[repo?.scopeId]);
  async function create(){
   if(!chosen||busy||remote&&!ack)return;setBusy(true);setMessage("");
-  try{await api.workerEnable(projectId,{workerSlotId:chosen.id,workerConversationId:chosen.conversationId,allowWrite:write,collaboration:collab,architectureShared:architecture,repositoryScope:source?repo?.scopeId:null,documentId:doc||null,registerId:reg||null,registerWrite:regWrite,remoteAcknowledged:ack},mode);
-   setOpen(false);setSelected("");setAck(false);setWrite(false);setCollab(false);setArchitecture(false);setSource(false);setDoc("");setReg("");setRegWrite(false);await refresh();setMessage("Worker grant created");
+  try{await api.workerEnable(projectId,{workerSlotId:chosen.id,workerConversationId:chosen.conversationId,allowWrite:write,collaboration:collab,architectureShared:architecture,repositoryScope:source?repo?.scopeId:null,documentId:doc||null,registerId:reg||null,registerWrite:regWrite,remoteAcknowledged:ack,githubScope:shareGithub?github?.scopeId:null},mode);
+   setOpen(false);setSelected("");setAck(false);setWrite(false);setCollab(false);setArchitecture(false);setSource(false);setShareGithub(false);setDoc("");setReg("");setRegWrite(false);await refresh();setMessage("Worker grant created");
   }catch(e){setMessage(String(e));}finally{setBusy(false);}
  }
  async function revoke(id:string){
@@ -42,6 +44,7 @@ export function WorkerGrants({projectId,mode,documents,registers,repo,moreDocume
  <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={architecture} onChange={e=>setArchitecture(e.target.checked)}/> Worker can read authored architecture</FieldLabel>
  <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={source} disabled={!repo?.ready} onChange={e=>setSource(e.target.checked)}/> Worker can read indexed repository source</FieldLabel>
  {repo?.ready?<Text as="small" className="muted">{repo.root}</Text>:<Button onClick={refreshRepository}>Refresh worker repository scope</Button>}
+ <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={shareGithub} disabled={!github} onChange={e=>setShareGithub(e.target.checked)}/> Worker can read cached GitHub observations</FieldLabel>{github&&<Text as="small" className="muted">{github.fullName}{github.private?" · private":""}</Text>}
  <FieldLabel className="edit-label">Worker document<FieldSelect aria-label="Worker shared document" value={doc} onChange={e=>setDoc(e.target.value)}><FieldOption value="">None</FieldOption>{documents.map(d=><FieldOption value={d.id} key={d.id}>{d.title}</FieldOption>)}</FieldSelect></FieldLabel>{hasMoreDocuments&&<Button onClick={moreDocuments}>More worker documents</Button>}
  <FieldLabel className="edit-label">Worker register<FieldSelect aria-label="Worker shared register" value={reg} onChange={e=>{setReg(e.target.value);setRegWrite(false);}}><FieldOption value="">None</FieldOption>{registers.map(r=><FieldOption value={r.id} key={r.id}>{r.name}</FieldOption>)}</FieldSelect></FieldLabel>{hasMoreRegisters&&<Button onClick={moreRegisters}>More worker registers</Button>}
  {reg&&<FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={regWrite} onChange={e=>setRegWrite(e.target.checked)}/> Worker can update cells of selected register</FieldLabel>}
