@@ -25,7 +25,8 @@
     "interaction-model.ts",
     "layout-model.ts",
     "markdown.ts",
-    "PrototypeStudio.tsx"
+    "PrototypeStudio.tsx",
+    "NativeSpecimens.tsx"
   ],
   "styles": [
     "styles/foundation.css",
@@ -156,7 +157,10 @@
     "StudioWindow",
     "normalizeStudio",
     "studioFrames",
-    "studioKinds"
+    "studioKinds",
+    "NativeComponentPreview",
+    "hasNativeSpecimen",
+    "nativeSpecimenKeys"
   ],
   "components": [
     "Accordion",
@@ -259,7 +263,8 @@
     "WorkspacePage",
     "StudioEditor",
     "StudioPlayer",
-    "StudioWindow"
+    "StudioWindow",
+    "NativeComponentPreview"
   ],
   "layoutClasses": [
     "actions",
