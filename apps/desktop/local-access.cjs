@@ -8,13 +8,15 @@ const writes=new Set(["context.create","context.update"]);
 const collaborationReads=new Set(["shared.work.list","shared.work.get","shared.chat.list","shared.chat.get"]);
 const registerReads=new Set(["shared.register.info","shared.register.column","shared.register.query","shared.register.cell"]);
 const registerWrite="shared.register.set";
+const workerMethods=new Set(["coordinator.current","coordinator.assigned","coordinator.start","coordinator.deliver"]);
+const directionMethods=new Set(["coordinator.reserve","coordinator.work.save"]);
 const documentReads=new Set(["document.shared.outline","document.shared.get"]);
 const architectureReads=new Set(["architecture.shared.search","architecture.shared.get","architecture.shared.relations"]);
 const repositoryReads=new Set(["repository.shared.status","repository.shared.search","repository.shared.read"]);
 const MAX=1024*1024;
 class LocalAccess {
- constructor(core,data,bridge,changed,mutated=()=>{},mode="local"){this.mode=mode;this.mutated=mutated;this.core=core;this.path=join(data,mode==="remote"?"mcp-remote.json":"mcp-local.json");this.bridge=bridge;this.changed=changed;this.session=null;this.starting=false;rmSync(this.path,{force:true});}
- status(){const s=this.session;return {mode:this.mode,active:!!s,lastSuccess:s?.lastSuccess??null,projectId:s?.projectId??null,allowWrite:s?.allowWrite??false,collaboration:s?.collaboration??false,registerId:s?.registerId??null,registerName:s?.registerName??null,registerWrite:s?.registerWrite??false,documentId:s?.documentId??null,documentTitle:s?.documentTitle??null,architectureShared:s?.architectureShared??false,repositoryShared:!!s?.repositoryScope,repositoryRoot:s?.repositoryRoot??null,configPath:this.path,bridge:this.bridge};}
+ constructor(core,data,bridge,changed,mutated=()=>{},mode="local",grantId=null){this.mode=mode;this.grantId=grantId;this.mutated=mutated;this.core=core;this.path=join(data,grantId?"mcp-chat-"+grantId+".json":mode==="remote"?"mcp-remote.json":"mcp-local.json");this.bridge=bridge;this.changed=changed;this.session=null;this.starting=false;rmSync(this.path,{force:true});}
+ status(){const s=this.session;return {mode:this.mode,grantId:this.grantId,direction:s?.direction??false,workerSlotId:s?.workerSlotId??null,workerConversationId:s?.workerConversationId??null,workerLabel:s?.workerLabel??null,active:!!s,lastSuccess:s?.lastSuccess??null,projectId:s?.projectId??null,allowWrite:s?.allowWrite??false,collaboration:s?.collaboration??false,registerId:s?.registerId??null,registerName:s?.registerName??null,registerWrite:s?.registerWrite??false,documentId:s?.documentId??null,documentTitle:s?.documentTitle??null,architectureShared:s?.architectureShared??false,repositoryShared:!!s?.repositoryScope,repositoryRoot:s?.repositoryRoot??null,configPath:this.path,bridge:this.bridge};}
  async enable(projectId,allowWrite,scope={}){
   if(this.starting)throw Error("Connection is starting");
   if(typeof projectId!=="string"||typeof allowWrite!=="boolean")throw Error("Invalid connection settings");
@@ -27,8 +29,10 @@ class LocalAccess {
    let repositoryScope=null,repositoryRoot=null;if(scope.repositoryScope!=null){const info=await this.core.call("repository.share.info",{projectId});if(!info.ready||info.scopeId!==scope.repositoryScope)throw Error("Repository attachment changed; refresh the sharing panel");repositoryScope=info.scopeId;repositoryRoot=info.root;}
    const documentId=typeof scope.documentId==="string"&&scope.documentId?scope.documentId:null;let documentTitle=null;
    if(documentId){const doc=await this.core.call("document.get",{projectId,id:documentId});if(doc.archived)throw Error("Document archived");documentTitle=doc.title;}
+   const direction=!this.grantId&&collaboration&&scope.direction===true;let workerSlotId=null,workerConversationId=null,workerLabel=null;
+   if(this.grantId){const slot=await this.core.call("chat.get",{projectId,id:scope.workerSlotId});if(slot.conversationId!==scope.workerConversationId)throw Error("Conversation changed; refresh the chat list");workerSlotId=slot.id;workerConversationId=slot.conversationId;workerLabel=slot.label;}
    this.disable();
-   const s={projectId,allowWrite,documentId,documentTitle,architectureShared,repositoryScope,repositoryRoot,collaboration,registerId,registerName,registerWrite,lastSuccess:null,token:randomBytes(32).toString("hex"),server:null,sockets:new Set()};
+   const s={projectId,allowWrite,direction,workerSlotId,workerConversationId,workerLabel,documentId,documentTitle,architectureShared,repositoryScope,repositoryRoot,collaboration,registerId,registerName,registerWrite,lastSuccess:null,token:randomBytes(32).toString("hex"),server:null,sockets:new Set()};
    s.server=createServer(socket=>this.accept(s,socket));
    try{
     await new Promise((ok,fail)=>{s.server.once("error",fail);s.server.listen(0,"127.0.0.1",()=>{s.server.removeListener("error",fail);ok();});});
@@ -59,11 +63,12 @@ class LocalAccess {
     if(this.session!==s||typeof r.token!=="string"||!/^[0-9a-f]{64}$/.test(r.token)||!timingSafeEqual(Buffer.from(r.token,"utf8"),Buffer.from(s.token,"utf8")))return reject("Connection not authorized");
     if(!r.params||typeof r.params!=="object"||Array.isArray(r.params)||r.params.projectId!==s.projectId)return reject("Project scope mismatch");
     const isRegister=registerReads.has(r.method)||r.method===registerWrite,isRepository=repositoryReads.has(r.method),isArchitecture=architectureReads.has(r.method),isDocument=documentReads.has(r.method);
-    if(!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&isArchitecture)&&!(s.documentId&&isDocument))return reject("Operation not enabled for this connection");
+    if(!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&isArchitecture)&&!(s.documentId&&isDocument)&&!(s.workerSlotId&&workerMethods.has(r.method))&&!(s.direction&&directionMethods.has(r.method)))return reject("Operation not enabled for this connection");
     if(isRegister&&r.params.registerId!=null&&r.params.registerId!==s.registerId)return reject("Register scope mismatch");
     if(isDocument&&r.params.documentId!=null&&r.params.documentId!==s.documentId)return reject("Document scope mismatch");
     const supplied=r.method==="context.unified"?{query:r.params.query,domains:r.params.domains,perDomain:r.params.perDomain,budgetBytes:r.params.budgetBytes,grant:{architecture:s.architectureShared,documentId:s.documentId,collaboration:s.collaboration,repositoryScope:s.repositoryScope,registerId:s.registerId}}:r.params;
-    const result=await this.core.call(r.method,{...supplied,projectId:s.projectId,...(isRegister?{registerId:s.registerId}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{})});
+    const params={...supplied,projectId:s.projectId,...(isRegister?{registerId:s.registerId}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{})};
+    const result=s.workerSlotId?await this.core.call("coordinator.worker",{projectId:s.projectId,slotId:s.workerSlotId,conversationId:s.workerConversationId,method:r.method,params}):await this.core.call(r.method,params);
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});
     if(r.method===registerWrite)this.mutated({type:"register",projectId:s.projectId,registerId:s.registerId,rowId:result.rowId,columnId:result.columnId,revision:result.revision});
     if(this.session!==s)return reject("Connection disabled");

@@ -41,7 +41,7 @@ fn lock()->Result<std::sync::MutexGuard<'static,Cache>>{cache().lock().map_err(|
 fn denied(name:&str)->bool{
     let n=name.to_ascii_lowercase();
     [".git",".svn",".hg","node_modules","target","dist","build","out","vendor",".next",".nuxt",".cache","coverage",".venv","venv","__pycache__",".idea",".terraform",".ssh",".aws",".gnupg",".npmrc",".pypirc","credentials","credentials.json","secrets","secrets.json","id_rsa","id_ed25519"].contains(&n.as_str())
-      ||n=="mcp-local.json"||n.starts_with("mcp-local.json.")||n=="mcp-remote.json"||n.starts_with("mcp-remote.json.")||n==".env"||n.starts_with(".env.")||n.ends_with(".pem")||n.ends_with(".pfx")||n.ends_with(".p12")||n.ends_with(".key")||n.ends_with(".sqlite")||n.ends_with(".sqlite-wal")||n.ends_with(".sqlite-shm")
+      ||n.starts_with("mcp-chat-")||n=="mcp-local.json"||n.starts_with("mcp-local.json.")||n=="mcp-remote.json"||n.starts_with("mcp-remote.json.")||n==".env"||n.starts_with(".env.")||n.ends_with(".pem")||n.ends_with(".pfx")||n.ends_with(".p12")||n.ends_with(".key")||n.ends_with(".sqlite")||n.ends_with(".sqlite-wal")||n.ends_with(".sqlite-shm")
 }
 fn linked(meta:&fs::Metadata)->bool{
     if meta.file_type().is_symlink(){return true;}

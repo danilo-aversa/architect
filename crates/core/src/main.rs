@@ -17,6 +17,7 @@ mod backup;
 mod architecture;
 mod documents;
 mod discovery;
+mod coordinator_api;
 
 const SCHEMA_VERSION:i64=6;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
@@ -145,6 +146,8 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
       "data.inspect"=>backup::inspect(Path::new(field(a,"path",16384,true)?)),
       "data.restore"=>backup::restore(Path::new(field(a,"source",16384,true)?),Path::new(field(a,"destination",16384,true)?)),
       "ping"=>Ok(json!({"protocol":1,"version":env!("CARGO_PKG_VERSION")})),
+      "coordinator.worker"=>coordinator_api::worker(c,a),
+      m if m.starts_with("coordinator.")=>coordinator_api::direction(c,m,a),
       "context.unified"=>discovery::search(c,a),
       m if m.starts_with("context.") => context::dispatch(c,m,a),
       m if m.starts_with("work.") || m.starts_with("chat.") => collaboration::dispatch(c,m,a),

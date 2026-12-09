@@ -70,6 +70,11 @@ fn current(c:&Connection,p:&str,n:&str)->Result<Value>{
     }
     v["conversation"]=data;v["currentAssignment"]=assignment;v["latestDelivery"]=delivery;v["linkedWorkItems"]=json!(linked);Ok(v)
 }
+pub(super) fn bound_slot(c:&Connection,p:&str,n:&str,conv:&str)->Result<Value>{
+    let v=slot(c,p,n)?;
+    ensure!(v["conversationId"]==conv,"Worker conversation replaced; revoke this grant and create one for the successor");
+    current(c,p,n)
+}
 fn add_event(tx:&Transaction<'_>,p:&str,n:&str,conv:&str,kind:&str,payload:Value)->Result<String>{
     let e=Uuid::new_v4().to_string();
     tx.execute(&format!("INSERT INTO chat_events VALUES(?,?,?,?,?,?,{NOW})"),params![e,p,n,conv,kind,payload.to_string()])?;

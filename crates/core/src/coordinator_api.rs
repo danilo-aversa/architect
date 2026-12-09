@@ -1,0 +1,89 @@
+//! Informational coordination mutations. The desktop grants a configured
+//! actor capability, not a cryptographically verified ChatGPT conversation.
+//! A worker call checks the live slot/conversation in the same core request.
+use super::*;
+
+fn receipt(v:&Value)->Value{
+    json!({"saved":true,"id":v["id"],"revision":v["revision"],"conversationId":v["conversationId"],
+      "availability":v["availability"],"assignmentId":v["assignmentId"],"deliveryId":v["deliveryId"]})
+}
+fn copy(a:&Value,out:&mut Value,keys:&[&str]){
+    for key in keys{if let Some(v)=a.get(*key){out[*key]=v.clone();}}
+}
+pub(super) fn direction(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
+    let p=id(a,"projectId")?;
+    let mut args=json!({"projectId":p,"requestId":id(a,"requestId")?,"id":id(a,"id")?});
+    match m{
+        "coordinator.reserve"=>{
+            copy(a,&mut args,&["conversationId","revision","workIds","brief"]);
+            let v=collaboration::dispatch(c,"chat.reserve",&args)?;Ok(receipt(&v))
+        },
+        "coordinator.work.save"=>{
+            copy(a,&mut args,&["revision","title","objective","status","nextAction","owner","area","priority","links"]);
+            let v=collaboration::dispatch(c,"work.save",&args)?;
+            Ok(json!({"saved":true,"id":v["id"],"workId":v["workId"],"revision":v["revision"],"status":v["status"]}))
+        },
+        _=>bail!("Unknown direction operation")
+    }
+}
+pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
+    let p=id(a,"projectId")?;let slot=id(a,"slotId")?;let conv=id(a,"conversationId")?;
+    let current=collaboration::bound_slot(c,p,slot,conv)?;
+    let method=s(a,"method")?;let params=a.get("params").ok_or_else(||anyhow!("Missing call parameters"))?;
+    ensure!(params["projectId"]==p,"Project scope mismatch");
+    match method{
+        "coordinator.current"=>{
+            let mut args=json!({"projectId":p,"id":slot});copy(params,&mut args,&["revision","field","bodyOffset","budgetBytes"]);
+            shared::dispatch(c,"shared.chat.get",&args)
+        },
+        "coordinator.assigned"=>{
+            let work=id(params,"id")?;
+            let active=current["currentAssignment"]["payload"]["workIds"].as_array().is_some_and(|ids|ids.iter().any(|id|id==work));
+            ensure!(active,"Work item is not in this chat's current assignment");
+            shared::dispatch(c,"shared.work.get",params)
+        },
+        "coordinator.start"|"coordinator.deliver"=>{
+            let mut args=json!({"projectId":p,"id":slot,"conversationId":conv,"requestId":id(params,"requestId")?});
+            copy(params,&mut args,&["revision"]);
+            if method=="coordinator.deliver"{copy(params,&mut args,&["outcome","result","nextAction","links"]);}
+            let v=collaboration::dispatch(c,if method=="coordinator.start"{"chat.start"}else{"chat.finish"},&args)?;
+            Ok(receipt(&v))
+        },
+        // Existing scopes have already been checked by LocalAccess. This
+        // narrow allowlist prevents using the wrapper as a general core proxy.
+        "context.overview"|"context.search"|"context.get"|"context.changes"|"context.create"|"context.update"|"context.unified"|
+        "shared.work.list"|"shared.work.get"|"shared.chat.list"|"shared.chat.get"|
+        "shared.register.info"|"shared.register.column"|"shared.register.query"|"shared.register.cell"|"shared.register.set"|
+        "repository.shared.status"|"repository.shared.search"|"repository.shared.read"|
+        "architecture.shared.search"|"architecture.shared.get"|"architecture.shared.relations"|
+        "document.shared.outline"|"document.shared.get"=>super::dispatch(c,method,params),
+        _=>bail!("Operation not available to worker grants")
+    }
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn uid()->String{Uuid::new_v4().to_string()}
+    #[test]fn direction_reserve_worker_delivery_idempotency_and_handoff_revocation(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_owned();
+        let work=uid();let w=direction(&mut c,"coordinator.work.save",&json!({"projectId":p,"requestId":uid(),"id":work,"title":"Work","objective":"Implement","status":"Open","nextAction":"","owner":"","area":"","priority":"Normal","links":""})).unwrap();
+        assert_eq!(w["workId"],"W-0001");
+        let slot=uid();let initial=collaboration::dispatch(&mut c,"chat.create",&json!({"projectId":p,"requestId":uid(),"id":slot,"label":"01","role":"Development","area":"","provider":"","link":""})).unwrap();let conv=initial["conversationId"].as_str().unwrap().to_owned();
+        let reserve=json!({"projectId":p,"id":slot,"conversationId":conv,"requestId":uid(),"revision":"1","workIds":[work],"brief":"Implement"});
+        let reserved=direction(&mut c,"coordinator.reserve",&reserve).unwrap();assert_eq!(reserved["availability"],"Reserved");
+        assert_eq!(direction(&mut c,"coordinator.reserve",&reserve).unwrap(),reserved);
+        let wrap=|method:&str,mut params:Value|{params["projectId"]=json!(p);json!({"projectId":p,"slotId":slot,"conversationId":conv,"method":method,"params":params})};
+        let current=worker(&mut c,&wrap("coordinator.current",json!({}))).unwrap();assert_eq!(current["record"]["availability"],"Reserved");
+        assert!(worker(&mut c,&wrap("coordinator.assigned",json!({"id":uid()}))).is_err());
+        assert_eq!(worker(&mut c,&wrap("coordinator.assigned",json!({"id":work}))).unwrap()["record"]["title"],"Work");
+        let start=wrap("coordinator.start",json!({"requestId":uid(),"revision":"2"}));
+        let started=worker(&mut c,&start).unwrap();assert_eq!(started["availability"],"Busy");assert_eq!(worker(&mut c,&start).unwrap(),started);
+        let finish=wrap("coordinator.deliver",json!({"requestId":uid(),"revision":"3","outcome":"Partial","result":"One part complete","nextAction":"Finish later","links":""}));
+        let finished=worker(&mut c,&finish).unwrap();assert_eq!(finished["availability"],"Free");assert_eq!(worker(&mut c,&finish).unwrap(),finished);
+        assert!(worker(&mut c,&wrap("coordinator.reserve",json!({}))).is_err());
+        collaboration::dispatch(&mut c,"chat.handoff",&json!({"projectId":p,"id":slot,"conversationId":conv,"revision":"4","requestId":uid(),"provider":"","link":"","note":"Successor"})).unwrap();
+        assert!(worker(&mut c,&wrap("context.overview",json!({}))).is_err());
+        assert!(worker(&mut c,&finish).is_err());
+    }
+}

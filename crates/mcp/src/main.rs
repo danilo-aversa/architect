@@ -174,6 +174,22 @@ struct UnifiedSearch {
     per_domain:Option<u32>,
     budget_bytes:Option<u32>
 }
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct CurrentChat {revision:Option<String>,field:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct StartAssignment {request_id:String,revision:String}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct Delivery {request_id:String,revision:String,outcome:String,result:String,next_action:String,links:String}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct Reserve {request_id:String,id:String,conversation_id:String,revision:String,work_ids:Vec<String>,brief:String}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct SaveWork {request_id:String,id:String,revision:Option<String>,title:String,objective:String,status:String,next_action:String,owner:String,area:String,priority:String,links:String}
 #[tool_router(server_handler)]
 impl Architect {
     #[tool(description="Identify the explicitly connected project and its AI-visible change cursor. Never returns local roots or the whole project.")]
@@ -227,6 +243,18 @@ impl Architect {
     async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
     #[tool(description="Discover relevant pointers across the explicitly shared project domains using one total response budget. Returns compact results, not full bodies. If a domain has more results, use its dedicated search tool; unavailable or partial domains are not proof of absence.")]
     async fn search_project(&self, Parameters(a):Parameters<UnifiedSearch>)->CallToolResult {self.call("context.unified",a).await}
+    #[tool(description="Retrieve the current assignment and availability of the conversation explicitly bound to this worker grant. No automatic chat identity detection.")]
+    async fn current_chat(&self, Parameters(a):Parameters<CurrentChat>)->CallToolResult {self.call("coordinator.current",a).await}
+    #[tool(description="Read a work item linked to this worker's active assignment, using its ID and optional bounded detail field.")]
+    async fn assigned_work(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("coordinator.assigned",a).await}
+    #[tool(description="Mark the bound worker slot Busy from Reserved. Use current slot revision and a unique requestId. Records availability; does not authorize code execution.")]
+    async fn start_assignment(&self, Parameters(a):Parameters<StartAssignment>)->CallToolResult {self.call("coordinator.start",a).await}
+    #[tool(description="Record the bound worker's delivery and release the slot atomically. Outcome Completed, Partial, Failed or Interrupted. Supply current revision and unique requestId; retry identical requests only.")]
+    async fn deliver_assignment(&self, Parameters(a):Parameters<Delivery>)->CallToolResult {self.call("coordinator.deliver",a).await}
+    #[tool(description="Direction grant only: reserve a Free chat slot for one to sixteen existing work items and a brief, with exact conversationId/revision and requestId.")]
+    async fn reserve_chat(&self, Parameters(a):Parameters<Reserve>)->CallToolResult {self.call("coordinator.reserve",a).await}
+    #[tool(description="Direction grant only: create or edit an informational work item using explicit full fields, UUID and requestId. Omit revision only for a new record; edits require exact revision.")]
+    async fn save_work_item(&self, Parameters(a):Parameters<SaveWork>)->CallToolResult {self.call("coordinator.work.save",a).await}
 }
 #[tokio::main]
 async fn main()->Result<()>{
