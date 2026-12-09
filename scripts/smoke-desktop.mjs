@@ -1,5 +1,5 @@
 import {_electron as electron} from "playwright";
-import {mkdtemp,rm,readFile} from "node:fs/promises";
+import {mkdtemp,rm,readFile,mkdir,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {resolve,join} from "node:path";
 import assert from "node:assert/strict";
@@ -88,4 +88,19 @@ try{
  await page.getByRole("textbox",{name:"Technology row 1",exact:true}).waitFor();
  assert.equal(await page.getByRole("textbox",{name:"Technology row 1",exact:true}).inputValue(),"Rust");
  console.log("Registers: create table, add typed column/row, edit cell, reopen PASS");
+ await page.getByRole("button",{name:"Close registers"}).click();
+ const source=join(data,"source-fixture");await mkdir(source);await writeFile(join(source,"example.rs"),"fn smoke() {}\n");
+ await writeFile(join(source,".env"),"DO_NOT_INDEX=1");
+ // Use the real Electron IPC contract to attach the fixture; the native folder picker is not automated.
+ const project=await page.evaluate(async()=>{const r=await window.architect.call("project.list",{});return r.items[0];});
+ await page.evaluate(async({project,source})=>{await window.architect.call("project.update",{projectId:project.id,name:project.name,root:source});},{project,source});
+ await page.getByRole("button",{name:"Repository",exact:true}).click();
+ await page.getByRole("button",{name:"Scan repository",exact:true}).click();
+ await page.getByRole("button",{name:/example.rs/}).click();
+ await page.locator(".source-code").filter({hasText:"fn smoke()"}).waitFor();
+ assert.equal(await page.getByRole("button",{name:/\.env/}).count(),0);
+ await writeFile(join(source,"example.rs"),"fn changed_smoke() {}\n");
+ await page.getByRole("button",{name:"Reload file",exact:true}).click();
+ await page.locator(".source-code").filter({hasText:"fn changed_smoke()"}).waitFor();
+ console.log("Repository: background scan, excluded secret, read-only UTF-8 preview, changed file PASS");
 }finally{if(client){client.stdin.end();client.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}

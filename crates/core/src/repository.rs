@@ -1,0 +1,208 @@
+//! Read-only repository inventory. Disposable, bounded in-memory cache.
+use super::*;
+use ignore::WalkBuilder;
+use sha2::{Digest,Sha256};
+use std::collections::{BTreeMap,HashMap};
+use std::path::{Component,PathBuf};
+use std::sync::{Arc,Mutex,OnceLock,atomic::{AtomicBool,AtomicU64,Ordering}};
+use std::time::{Instant,SystemTime};
+
+const MAX_FILES:usize=30_000;
+const MAX_ENTRIES:u64=100_000;
+const MAX_PATH_BYTES:usize=12*1024*1024;
+const MAX_FILE:u64=1024*1024;
+const MAX_SCAN_BYTES:u64=128*1024*1024;
+const MAX_CACHE:usize=4;
+const PREVIEW_BYTES:usize=24*1024;
+#[derive(Clone,Debug)]
+struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>}
+struct Snapshot{files:Vec<Entry>,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64}
+#[derive(Clone)]
+struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
+struct State{root:PathBuf,snapshot:Option<Arc<Snapshot>>,job:Option<Job>,status:&'static str,error:Option<String>,last_used:Instant}
+type Cache=HashMap<String,State>;
+static CACHE:OnceLock<Mutex<Cache>>=OnceLock::new();
+fn cache()->&'static Mutex<Cache>{CACHE.get_or_init(||Mutex::new(HashMap::new()))}
+fn lock()->Result<std::sync::MutexGuard<'static,Cache>>{cache().lock().map_err(|_|anyhow!("Repository cache unavailable"))}
+fn denied(name:&str)->bool{
+    let n=name.to_ascii_lowercase();
+    [".git",".svn",".hg","node_modules","target","dist","build","out","vendor",".next",".nuxt",".cache","coverage",".venv","venv","__pycache__",".idea",".terraform",".ssh",".aws",".gnupg",".npmrc",".pypirc","credentials","credentials.json","secrets","secrets.json","id_rsa","id_ed25519"].contains(&n.as_str())
+      ||n==".env"||n.starts_with(".env.")||n.ends_with(".pem")||n.ends_with(".pfx")||n.ends_with(".p12")||n.ends_with(".key")||n.ends_with(".sqlite")||n.ends_with(".sqlite-wal")||n.ends_with(".sqlite-shm")
+}
+fn linked(meta:&fs::Metadata)->bool{
+    if meta.file_type().is_symlink(){return true;}
+    #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return true;}}
+    false
+}
+fn checked_path(root:&Path,relative:&str)->Result<PathBuf>{
+    let rel=Path::new(relative);ensure!(!relative.is_empty()&&relative.len()<=4096,"Invalid relative path");
+    let mut full=root.to_path_buf();
+    for comp in rel.components(){
+        let name=match comp{Component::Normal(n)=>n,_=>bail!("Invalid relative path")};
+        let name_utf=name.to_str().ok_or_else(||anyhow!("Unsupported filename encoding"))?;
+        ensure!(!denied(name_utf)&&!name_utf.contains(':')&&!name_utf.contains('\\'),"Excluded source path");
+        full.push(name);
+        let meta=fs::symlink_metadata(&full)?;ensure!(!linked(&meta),"Symbolic links and junctions are excluded");
+    }
+    let canonical=full.canonicalize()?;ensure!(canonical.starts_with(root),"Source is outside attached root");
+    let meta=fs::symlink_metadata(&canonical)?;ensure!(meta.is_file()&&!linked(&meta),"Source is not a regular file");Ok(canonical)
+}
+fn attached(c:&Connection,p:&str)->Result<Option<PathBuf>>{
+    let project=get_project(c,p)?;let Some(root)=project["root"].as_str()else{return Ok(None);};
+    let path=Path::new(root).canonicalize().context("Attached root is unavailable")?;
+    ensure!(path.is_dir(),"Attached root is not a directory");
+    Ok(Some(path))
+}
+fn read_source(root:&Path,relative:&str)->Result<(Vec<u8>,fs::Metadata)>{
+    let path=checked_path(root,relative)?;
+    let f=fs::File::open(path)?;let meta=f.metadata()?;
+    ensure!(meta.is_file()&&!linked(&meta)&&meta.len()<=MAX_FILE,"File is unavailable, linked or larger than 1 MiB");
+    let mut data=Vec::with_capacity(meta.len() as usize);f.take(MAX_FILE+1).read_to_end(&mut data)?;
+    ensure!(data.len() as u64<=MAX_FILE,"File grew beyond preview limit");
+    Ok((data,meta))
+}
+fn hash(data:&[u8])->String{format!("{:x}",Sha256::digest(data))}
+fn scan(root:&Path,old:Option<&Snapshot>,job:&Job)->Result<Snapshot>{
+    let start=Instant::now();let previous:BTreeMap<&str,&Entry>=old.map(|v|v.files.iter().map(|e|(e.path.as_str(),e)).collect()).unwrap_or_default();
+    let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut path_bytes=0usize;
+    let mut builder=WalkBuilder::new(root);
+    builder.hidden(false).follow_links(false).require_git(false).git_global(false).git_exclude(true).git_ignore(true).ignore(true).parents(false).max_depth(Some(64));
+    builder.filter_entry(|e|e.depth()==0||(!denied(e.file_name().to_str().unwrap_or(""))&&e.metadata().map(|m|!linked(&m)).unwrap_or(false)));
+    for item in builder.build(){
+        if job.cancel.load(Ordering::Relaxed){bail!("Scan cancelled");}
+        let visited=job.visited.fetch_add(1,Ordering::Relaxed)+1;
+        if visited>MAX_ENTRIES||start.elapsed()>Duration::from_secs(90)||files.len()>=MAX_FILES{partial=true;break;}
+        let entry=match item{Ok(e)=>e,Err(_)=>{errors+=1;continue;}};
+        if !entry.file_type().is_some_and(|t|t.is_file()){continue;}
+        let rel=match entry.path().strip_prefix(root){Ok(v)=>v,Err(_)=>{errors+=1;continue;}};
+        let Some(rel)=rel.to_str()else{errors+=1;continue;};let rel=rel.replace('\\',"/");
+        if rel.len()>4096||path_bytes+rel.len()>MAX_PATH_BYTES{partial=true;continue;}path_bytes+=rel.len();
+        let meta=match entry.metadata(){Ok(m)=>m,Err(_)=>{errors+=1;continue;}};
+        if linked(&meta){continue;}
+        let modified=meta.modified().ok();let size=meta.len();
+        let old_entry=previous.get(rel.as_str()).copied();
+        let (kind,digest)=if size>MAX_FILE{("large",None)}
+          else if let Some(old)=old_entry.filter(|o|modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()){(old.kind,old.hash.clone())}
+          else if read_bytes+size>MAX_SCAN_BYTES{partial=true;("uninspected",None)}
+          else{match read_source(root,&rel){
+            Ok((data,read_meta))=>{read_bytes+=data.len() as u64;
+                if read_meta.len()!=size||read_meta.modified().ok()!=modified||data.len() as u64!=size{partial=true;("changed",None)}
+                else{let kind=if data.contains(&0)||std::str::from_utf8(&data).is_err(){"binary"}else{"text"};(kind,Some(hash(&data)))}
+            },
+            Err(_)=>{errors+=1;("unreadable",None)}
+          }};
+        let e=Entry{path:rel,size,modified,kind,hash:digest};
+        if old_entry.map_or(true,|o|o.size!=e.size||o.modified!=e.modified||o.hash!=e.hash||o.kind!=e.kind){changed+=1;}
+        files.push(e);job.found.store(files.len() as u64,Ordering::Relaxed);
+    }
+    if job.cancel.load(Ordering::Relaxed){bail!("Scan cancelled");}
+    files.sort_by(|a,b|a.path.cmp(&b.path));
+    let removed=if partial||errors>0{0}else{previous.keys().filter(|p|files.binary_search_by(|e|e.path.as_str().cmp(p)).is_err()).count() as u64};
+    Ok(Snapshot{files,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64})
+}
+fn status(state:Option<&State>,attached:bool)->Value{
+    let s=state.and_then(|s|s.snapshot.as_ref());
+    let j=state.and_then(|s|s.job.as_ref());
+    json!({"attached":attached,"status":state.map(|s|s.status).unwrap_or("idle"),"error":state.and_then(|s|s.error.as_deref()),
+       "hasSnapshot":s.is_some(),"files":s.map(|s|s.files.len()).unwrap_or(0),"partial":s.is_some_and(|s|s.partial),
+       "errors":s.map(|s|s.errors).unwrap_or(0),"changed":s.map(|s|s.changed).unwrap_or(0),"removed":s.map(|s|s.removed).unwrap_or(0),
+       "readBytes":s.map(|s|s.read_bytes).unwrap_or(0),"elapsedMs":s.map(|s|s.elapsed).unwrap_or(0),
+       "visited":j.map(|j|j.visited.load(Ordering::Relaxed)).unwrap_or(0),"found":j.map(|j|j.found.load(Ordering::Relaxed)).unwrap_or(0)})
+}
+fn start(p:&str,root:PathBuf,full:bool)->Result<Value>{
+    let mut all=lock()?;
+    if let Some(existing)=all.get(p){if existing.job.is_some(){bail!("A scan is already running for this project");}}
+    ensure!(all.values().filter(|s|s.job.is_some()).count()<2,"At most two repository scans can run concurrently");
+    if !all.contains_key(p)&&all.len()>=MAX_CACHE{
+        let victim=all.iter().filter(|(_,s)|s.job.is_none()).min_by_key(|(_,s)|s.last_used).map(|(k,_)|k.clone()).ok_or_else(||anyhow!("Repository cache is busy"))?;
+        all.remove(&victim);
+    }
+    let previous=all.get(p).filter(|s|s.root==root).and_then(|s|s.snapshot.clone());
+    let job=Job{cancel:Arc::new(AtomicBool::new(false)),visited:Arc::new(AtomicU64::new(0)),found:Arc::new(AtomicU64::new(0))};
+    all.insert(p.to_owned(),State{root:root.clone(),snapshot:previous.clone(),job:Some(job.clone()),status:"scanning",error:None,last_used:Instant::now()});
+    let result=status(all.get(p),true);drop(all);
+    let p=p.to_owned();let worker=job.clone();let project=p.clone();
+    let spawn=std::thread::Builder::new().name("architect-repository-scan".into()).spawn(move||{
+        let output=std::panic::catch_unwind(||scan(&root,if full{None}else{previous.as_deref()},&worker));
+        if let Ok(mut all)=lock(){if let Some(s)=all.get_mut(&project){if s.job.as_ref().is_some_and(|j|Arc::ptr_eq(&j.cancel,&worker.cancel)){
+            s.job=None;s.last_used=Instant::now();
+            if worker.cancel.load(Ordering::Relaxed){s.status="cancelled";s.error=None;}
+            else{match output{Ok(Ok(v))=>{s.status="ready";s.snapshot=Some(Arc::new(v));s.error=None;},
+                Ok(Err(_))|Err(_)=>{s.status="failed";s.error=Some("Repository scan failed; refresh to retry".into());}}}
+        }}}
+    });
+    if spawn.is_err(){let mut all=lock()?;if let Some(s)=all.get_mut(&p){s.job=None;s.status="failed";}bail!("Unable to start repository scan");}
+    Ok(result)
+}
+fn snapshot(p:&str,root:&Path)->Result<Arc<Snapshot>>{
+    let mut all=lock()?;let s=all.get_mut(p).filter(|s|s.root==root).ok_or_else(||anyhow!("Scan this repository first"))?;s.last_used=Instant::now();
+    s.snapshot.clone().ok_or_else(||anyhow!("No completed repository scan"))
+}
+fn list(p:&str,root:&Path,a:&Value)->Result<Value>{
+    let s=snapshot(p,root)?;let q=a.get("query").and_then(Value::as_str).unwrap_or("").to_lowercase();
+    ensure!(q.len()<=512,"Search too long");
+    let (l,o)=page(a);let matching=s.files.iter().filter(|e|q.is_empty()||e.path.to_lowercase().contains(&q));
+    let mut items:Vec<_>=matching.skip(o as usize).take((l+1) as usize).map(|e|json!({"path":e.path,"size":e.size,"kind":e.kind})).collect();
+    let more=items.len()>l as usize;items.truncate(l as usize);
+    Ok(json!({"items":items,"nextOffset":if more{Some(o+l)}else{None},"partial":s.partial}))
+}
+fn preview(p:&str,root:&Path,a:&Value)->Result<Value>{
+    let path=field(a,"path",4096,true)?;
+    let s=snapshot(p,root)?;
+    let e=s.files.binary_search_by(|e|e.path.as_str().cmp(path)).ok().map(|i|&s.files[i]).ok_or_else(||anyhow!("File not in current repository snapshot"))?;
+    let (bytes,meta)=read_source(root,path)?;
+    ensure!(!bytes.contains(&0),"Binary file cannot be previewed");
+    let text=std::str::from_utf8(&bytes).context("Unsupported text encoding")?;
+    let current_hash=hash(&bytes);
+    let offset=a.get("offset").and_then(Value::as_u64).unwrap_or(0);
+    ensure!(offset<=bytes.len() as u64&&text.is_char_boundary(offset as usize),"Invalid UTF-8 byte offset");
+    if let Some(expected)=a.get("hash").and_then(Value::as_str){ensure!(expected==current_hash,"File changed; reopen preview");}
+    let start=offset as usize;let mut end=(start+PREVIEW_BYTES).min(bytes.len());while !text.is_char_boundary(end){end-=1;}
+    // Count from byte zero so every preview has a reliable human-facing line number.
+    let first_line=1+bytes[..start].iter().filter(|b|**b==b'\n').count();
+    Ok(json!({"path":path,"size":bytes.len(),"hash":current_hash,"offset":start,"firstLine":first_line,
+       "text":&text[start..end],"nextOffset":if end<bytes.len(){Some(end)}else{None},
+       "changedSinceScan":e.hash.as_deref()!=Some(&current_hash)||meta.modified().ok()!=e.modified}))
+}
+pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
+    let p=id(a,"projectId")?;
+    let root=attached(c,p)?;
+    if m=="repository.status"{let all=lock()?;return Ok(status(all.get(p).filter(|s|Some(&s.root)==root.as_ref()),root.is_some()));}
+    let root=root.ok_or_else(||anyhow!("Attach a local source root in project settings first"))?;
+    match m{
+        "repository.scan"=>start(p,root,a.get("full").and_then(Value::as_bool).unwrap_or(false)),
+        "repository.cancel"=>{let all=lock()?;if let Some(s)=all.get(p).filter(|s|s.root==root){if let Some(j)=&s.job{j.cancel.store(true,Ordering::Relaxed);}}Ok(json!({"cancelRequested":true}))},
+        "repository.list"=>list(p,&root,a),
+        "repository.preview"=>preview(p,&root,a),
+        _=>bail!("Unknown repository operation")
+    }
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn job()->Job{Job{cancel:Arc::new(AtomicBool::new(false)),visited:Arc::new(AtomicU64::new(0)),found:Arc::new(AtomicU64::new(0))}}
+    #[test]fn ignored_files_safe_preview_incremental(){
+        let temp=std::env::temp_dir().join(format!("architect-repo-{}",Uuid::new_v4()));fs::create_dir_all(temp.join("src")).unwrap();let root=temp.canonicalize().unwrap();
+        fs::write(root.join(".gitignore"),"ignored.txt\n").unwrap();fs::write(root.join("ignored.txt"),"no").unwrap();fs::write(root.join(".env"),"secret").unwrap();
+        fs::create_dir(root.join("node_modules")).unwrap();fs::write(root.join("node_modules/x.js"),"no").unwrap();
+        fs::write(root.join("src/main.rs"),"fn main() { /* 🌊 */ }\n").unwrap();fs::write(root.join("src/bin.dat"),[0,1,2]).unwrap();
+        let first=scan(&root,None,&job()).unwrap();
+        assert!(first.files.iter().any(|e|e.path=="src/main.rs"&&e.kind=="text"));
+        assert!(first.files.iter().any(|e|e.path=="src/bin.dat"&&e.kind=="binary"));
+        for blocked in ["ignored.txt",".env","node_modules/x.js"]{assert!(!first.files.iter().any(|e|e.path==blocked),"{blocked}");}
+        assert!(checked_path(&root,"../outside").is_err());assert!(checked_path(&root,".env").is_err());assert!(checked_path(&root,"src/main.rs").is_ok());
+        let next=scan(&root,Some(&first),&job()).unwrap();assert_eq!(next.changed,0);assert_eq!(next.read_bytes,0);
+        fs::write(root.join("src/main.rs"),"fn updated() {}\n// new length").unwrap();fs::remove_file(root.join("src/bin.dat")).unwrap();
+        let updated=scan(&root,Some(&next),&job()).unwrap();assert_eq!(updated.changed,1);assert_eq!(updated.removed,1);
+        let cancelled=job();cancelled.cancel.store(true,Ordering::Relaxed);assert!(scan(&root,None,&cancelled).is_err());
+        fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]fn symlink_excluded(){
+        #[cfg(unix)]{
+            use std::os::unix::fs::symlink;
+            let temp=std::env::temp_dir().join(format!("architect-link-{}",Uuid::new_v4()));fs::create_dir_all(temp.join("root")).unwrap();
+            fs::write(temp.join("secret.txt"),"secret").unwrap();symlink(temp.join("secret.txt"),temp.join("root/link.txt")).unwrap();
+            let root=temp.join("root").canonicalize().unwrap();assert!(checked_path(&root,"link.txt").is_err());assert!(scan(&root,None,&job()).unwrap().files.is_empty());fs::remove_dir_all(temp).unwrap();
+        }
+    }
+}

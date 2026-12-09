@@ -9,6 +9,7 @@ use uuid::Uuid;
 mod context;
 mod collaboration;
 mod registers;
+mod repository;
 
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
@@ -132,6 +133,7 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
       m if m.starts_with("context.") => context::dispatch(c,m,a),
       m if m.starts_with("work.") || m.starts_with("chat.") => collaboration::dispatch(c,m,a),
       m if m.starts_with("register.") => registers::dispatch(c,m,a),
+      m if m.starts_with("repository.") => repository::dispatch(c,m,a),
       "project.list"=>{let (l,o)=page(a);let mut st=c.prepare(&format!("SELECT {PROJECT} FROM projects ORDER BY updated_at DESC,id LIMIT ? OFFSET ?"))?;
         let v=st.query_map(params![l+1,o],project_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(v,l,o))},
       "project.create"=>{let name=field(a,"name",512,true)?.trim();let r=root(a)?;let p=Uuid::new_v4().to_string();let tx=c.transaction()?;
