@@ -21,3 +21,7 @@ Connect owner/repository (or its GitHub HTTPS URL) in the GitHub panel. The only
 ## Cached GitHub observations through MCP
 
 A separate opt-in pins the exact attachment scope. Replacing, detaching or changing public/private visibility invalidates that scope even if the repository ID is reused later; ordinary refresh and rename preserve it. General and worker grants may share the cached repository independently. Tools github_cache_status, search_github_cache and get_github_observation read only cached observations, with bounded excerpts and cache revision for continuation. Cross-domain discovery supports githubIssues and githubCommits when granted. No token, live network call, comment thread or GitHub mutation is exposed. Cached results can be stale or incomplete.
+
+## CI execution levels
+
+Ordinary pushes to main trigger independent, path-scoped Rust, renderer and desktop-host checks. No full build or installer, external network test, benchmark, or repeated lockfile artifact upload runs on normal commits. Documentation-only changes trigger none. Run Desktop manually with profile integration for real unpacked Windows smoke after a substantial functional batch, release for installer and smoke (also on v* tags), or diagnostics for integration plus live public GitHub API and benchmark. Deliberate runs pin the triggering SHA and are not canceled by subsequent main pushes. The CI policy is development tooling, not an Architect authorization mechanism. See AGENTS.md.

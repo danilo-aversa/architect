@@ -1,12 +1,20 @@
 name: Rust Core
 on:
-  workflow_dispatch:
   push:
     branches: [main]
     paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "rust-toolchain*"
       - ".github/workflows/rust-core.yml"
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: rust-core-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: windows-latest
@@ -23,17 +31,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Git init failed' }
           git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
           if ($LASTEXITCODE -ne 0) { throw 'Git remote failed' }
-          git -c protocol.version=2 fetch --no-tags --depth=1 origin "$env:GITHUB_REF"
+          git -c protocol.version=2 fetch --no-tags --depth=1 origin $expected
           if ($LASTEXITCODE -ne 0) { throw 'Git fetch failed' }
           git checkout --detach FETCH_HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Git checkout failed' }
           $actual = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Source changed: expected $expected, checked out $actual" }
+          Write-Host "Checked out $actual ($format)"
+          if (!(Test-Path crates/core/src/main.rs) -or !(Test-Path apps/desktop/renderer/main.tsx)) { throw 'Architect application source missing' }
+          $actual | Out-File -Encoding utf8 source-commit.txt
       - name: Rust toolchain
         run: rustup toolchain install 1.100.1 --profile minimal
-      - name: Toolchain versions
-        run: |
-          rustc +1.100.1 --version
-          cargo +1.100.1 --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-1.100.1-
       - name: Core tests
         run: cargo +1.100.1 test --locked --workspace

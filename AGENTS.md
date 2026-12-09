@@ -18,3 +18,10 @@ Development startup: read issue #1 for the current checkpoint, then only the rel
 ## Renderer UI contract
 
 The recovered Workbench UI library at `apps/desktop/renderer/ui/index.ts` is the exclusive production renderer presentation API. Read `docs/UI-LIBRARY.md` before changing UI. No raw JSX DOM, local control implementations, alternate icon catalogue, private CSS imports, inline styles, visual overrides or prop-spread bypass in feature code. Compose the public components; missing variants belong to the shared library and explicit catalog. `npm run test:ui` scans every renderer source without a legacy baseline and tests prohibited patterns. Packaged smoke checks actual rendered controls and shared token propagation. These are normal source/functional tests, not Architect execution authorization.
+
+## CI tiers (mandatory development policy)
+
+- Ordinary pushes run only path-scoped fast checks: Rust core/MCP, renderer, or desktop host. Documentation/skills-only edits require no application CI. These independent workflows do not gate main.
+- Desktop `integration` is an explicit manual workflow: use for cross-process/database/IPC/MCP changes and substantial functional batches, not each intermediate commit. It compiles the real unpacked Windows executable and exercises smoke without producing NSIS installers.
+- Desktop `release` is manual or triggered by a `v*` tag: build installer, smoke packaged app, upload installer. Do not tag every commit. Desktop `diagnostics` is manual for benchmark and live GitHub transport checks. No extra publication gates.
+- Never wait on unrelated slow checks before continuing independent development. Do not cancel deliberately started integration/release checks when main advances; pin the exact tested commit. Use targeted tests to verify the changed surface and report actual failures rather than rerunning the whole system indiscriminately.

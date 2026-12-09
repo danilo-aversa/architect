@@ -1,0 +1,56 @@
+name: Renderer
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/desktop/renderer/**"
+      - "apps/desktop/vite.config.*"
+      - "package*.json"
+      - "tsconfig*.json"
+      - "scripts/ui-compliance*"
+      - ".github/workflows/renderer.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: renderer-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+    steps:
+      - name: Checkout exact source (SHA-1 or SHA-256)
+        shell: pwsh
+        run: |
+          $expected = $env:GITHUB_SHA
+          if ($expected -match '^[0-9a-f]{64}$') { $format = 'sha256' }
+          elseif ($expected -match '^[0-9a-f]{40}$') { $format = 'sha1' }
+          else { throw 'Invalid source commit identifier' }
+          git init --object-format=$format .
+          if ($LASTEXITCODE -ne 0) { throw 'Git init failed' }
+          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          if ($LASTEXITCODE -ne 0) { throw 'Git remote failed' }
+          git -c protocol.version=2 fetch --no-tags --depth=1 origin $expected
+          if ($LASTEXITCODE -ne 0) { throw 'Git fetch failed' }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Git checkout failed' }
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Source changed: expected $expected, checked out $actual" }
+          Write-Host "Checked out $actual ($format)"
+          if (!(Test-Path crates/core/src/main.rs) -or !(Test-Path apps/desktop/renderer/main.tsx)) { throw 'Architect application source missing' }
+          $actual | Out-File -Encoding utf8 source-commit.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+          cache: npm
+      - name: Install dependencies without Electron binary or packaging scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Strict shared UI compliance and negative tests
+        run: npm run test:ui
+      - name: Renderer typecheck
+        run: npm run typecheck
+      - name: Renderer bundle
+        run: npm run build

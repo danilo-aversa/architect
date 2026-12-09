@@ -1,21 +1,24 @@
 name: Desktop
 on:
   push:
-    branches: [main]
-    paths:
-      - "apps/**"
-      - "crates/**"
-      - "scripts/**"
-      - "Cargo.*"
-      - "package*.json"
-      - "tsconfig.json"
-      - ".github/workflows/desktop.yml"
+    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      profile:
+        description: "Integration (unpacked smoke), release (installer), or diagnostics (smoke + benchmark + live API)"
+        required: true
+        type: choice
+        default: integration
+        options:
+          - integration
+          - release
+          - diagnostics
 permissions:
   contents: read
+# Never cancel an intentional integration/release run because main advances.
 concurrency:
-  group: desktop-main
-  cancel-in-progress: true
+  group: desktop-${{ github.run_id }}
+  cancel-in-progress: false
 jobs:
   windows:
     runs-on: windows-latest
@@ -35,7 +38,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Git init failed' }
           git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
           if ($LASTEXITCODE -ne 0) { throw 'Git remote failed' }
-          git -c protocol.version=2 fetch --no-tags --depth=1 origin refs/heads/main
+          git -c protocol.version=2 fetch --no-tags --depth=1 origin $expected
           if ($LASTEXITCODE -ne 0) { throw 'Git fetch failed' }
           git checkout --detach FETCH_HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Git checkout failed' }
@@ -47,31 +50,32 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24.22.3"
+          cache: npm
       - name: Rust toolchain
         run: rustup toolchain install 1.100.1 --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-1.100.1-
       - name: Core tests
         run: cargo +1.100.1 test --locked --workspace
       - name: Install desktop dependencies
         run: npm ci --no-audit --no-fund
-      - name: Upload dependency lockfiles
-        uses: actions/upload-artifact@v4
-        with:
-          name: Architect-lockfiles
-          path: |
-            Cargo.lock
-            package-lock.json
-          if-no-files-found: error
-          retention-days: 7
       - name: GitHub transport tests
         run: npm run test:github
-      - name: GitHub live public API (network-dependent)
-        continue-on-error: true
-        run: node scripts/smoke-github-public.cjs
       - name: Strict shared UI compliance and negative tests
         run: npm run test:ui
       - name: Renderer typecheck
         run: npm run typecheck
-      - name: Build Windows desktop
+      - name: Build unpacked Windows application
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
+        run: npm run core:build && npm run build && npx --no-install electron-builder --win --dir --x64 --publish never
+      - name: Build Windows installer
+        if: github.event_name == 'push' || inputs.profile == 'release'
         run: npm run package:win
       - name: Packaged application smoke
         run: npm run smoke:win
@@ -83,11 +87,15 @@ jobs:
           path: artifacts/ui/*.png
           if-no-files-found: ignore
           retention-days: 7
-      - name: Measure release core
+      - name: GitHub live public API (network-dependent)
+        if: github.event_name == 'workflow_dispatch' && inputs.profile == 'diagnostics'
         continue-on-error: true
+        run: node scripts/smoke-github-public.cjs
+      - name: Measure release core
+        if: github.event_name == 'workflow_dispatch' && inputs.profile == 'diagnostics'
         run: npm run benchmark:core
       - name: Upload benchmark measurements
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.profile == 'diagnostics'
         uses: actions/upload-artifact@v4
         with:
           name: Architect-core-benchmark
@@ -95,6 +103,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Upload Windows installer
+        if: github.event_name == 'push' || inputs.profile == 'release'
         uses: actions/upload-artifact@v4
         with:
           name: Architect-Windows-x64
