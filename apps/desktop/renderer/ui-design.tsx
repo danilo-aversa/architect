@@ -66,7 +66,7 @@ function StudioLaunch({projectId,value,onChange}:{projectId:string;value:UiDesig
   void (async()=>{
    try{
     const all:StudioCatalogueItem[]=[];let offset:number|null=0;
-    for(let i=0;i<10&&offset!==null;i++){
+    while(offset!==null){
      const page:{items:Array<{uiKey?:string;uiSubtype?:string;name:string;revision:string;status:string}>;nextOffset:number|null}=await window.architect.call("architecture.list",{projectId,domain:"ui",query:"",limit:30,offset});
      for(const v of page.items){
       if(!v.uiKey||!["Primitive","Component","Pattern","Layout"].includes(v.uiSubtype||"")||v.status==="Retired")continue;
@@ -74,7 +74,7 @@ function StudioLaunch({projectId,value,onChange}:{projectId:string;value:UiDesig
       const kind=label.includes("button")?"Button":label.includes("checkbox")?"Checkbox":/input|text field|search/.test(label)?"Input":label.includes("accordion")?"Accordion":/table|grid/.test(label)?"Table":label.includes("sidebar")?"Sidebar":/navigation|tabs|menu/.test(label)?"Navigation":/modal|dialog/.test(label)?"Modal":/card|panel/.test(label)?"Card":"Frame";
       all.push({key:v.uiKey,name:v.name,revision:v.revision,kind});
      }
-     offset=page.nextOffset;if(!active)return;
+     if(page.nextOffset!==null&&page.nextOffset<=offset)throw Error("Invalid catalogue pagination");offset=page.nextOffset;if(!active)return;
     }
     if(active)setCatalogue(all);
    }catch(e){if(active)setError(String(e));}
@@ -97,6 +97,7 @@ function installedBinding(value:UiDesign):{kind:"screen"|"library";names:string[
  }
  return null;
 }
+export function defaultUiView(value:UiDesign|undefined):"preview"|"concept"{return value?.subtype==="Prototype"&&!installedBinding(value)&&!(value.assets||[]).length?"concept":"preview";}
 type ScreenCapture={scenario:string;version:string;mime:string;hex:string;imageSize:{width:number;height:number};theme?:string;source?:string};
 function NativeScreenPreview({screen,theme,viewport}:{screen:string;theme:"dark"|"light";viewport:string}){
  const [capture,setCapture]=useState<ScreenCapture|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(false),[full,setFull]=useState(false),[attempt,setAttempt]=useState(0),[opening,setOpening]=useState(false);
