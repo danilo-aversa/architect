@@ -1,0 +1,16 @@
+---
+name: architect-naming
+description: Maintain consistent terminology, identifiers, naming conventions, code and API vocabulary, record titles and UI language across Architect-managed software projects.
+---
+# Naming and terminology
+
+Retrieve the project's current naming/language conventions or glossary entries only for the affected domain. Follow existing canonical terminology rather than inventing synonyms. If no convention exists, use the baseline below and propose a reusable decision when the choice has broad impact.
+
+- Canonical project records and UI/API labels default to English; respond to the user in their language. Explicit project locale/style and user instructions take precedence. Do not translate stable identifiers, file paths, code symbols, enum keys, API names or official product names.
+- Use singular nouns for domain entities; clear verb + object for actions; unambiguous responsibility names for modules. Follow existing language/framework conventions for source names (Rust snake_case functions, PascalCase types; TypeScript camelCase functions/variables, PascalCase types/components; kebab-case package/skill IDs); do not mechanically rename established APIs.
+- Keep immutable machine IDs separate from readable labels. Use existing Work IDs, component IDs, decision IDs, slot IDs and conversation IDs; only the authoritative data service allocates IDs, or a supported client-generated ID when required. Display names are not identity.
+- Use one canonical term per concept, distinguish concepts that have different semantics, record aliases and deprecated terminology as mappings rather than duplicate records.
+- Availability: Free / Reserved / Busy / Suspended. Work status: Open / In Progress / Done / Archived. Delivery outcome: Completed / Partial / Blocked / Failed. Do not conflate these axes. Translate display labels consistently if the project locale requires it; never change the underlying enum by translating it.
+- Titles: concise and descriptive, no vague 'final', 'new', 'latest', 'certified', or version suffix unless part of an actual release. Respect established identifiers and historical wording. No mass rename without request.
+
+For a new convention, return the proposed canonical name, meaning, affected scope, rationale and aliases using the Decision template. For an existing convention, just apply it.

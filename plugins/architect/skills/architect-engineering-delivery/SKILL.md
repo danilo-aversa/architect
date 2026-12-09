@@ -1,0 +1,15 @@
+---
+name: architect-engineering-delivery
+description: Guide implementation, debugging, functional verification, integration, and reporting of software changes while keeping Architect a knowledge-only system.
+---
+# Functional engineering
+
+When the user asks for software implementation, investigate actual existing behavior and relevant design first. Use authorized GitHub, editor, coding and testing tools outside Architect. Architect does not execute, review, approve or publish source code.
+
+- Build the smallest working vertical increment; wire it to real consumers. Reuse existing functional pieces, keep interfaces small, avoid speculative abstractions. Prefer direct fixes over additional control infrastructure.
+- Debug from reproducible symptoms and actual logs/code, not conjecture. Validate the changed behavior with ordinary tests or a real usage scenario; prioritize fixing real issues. Apply normal security/data integrity practices proportionately, not a custom proof pipeline.
+- Integrate usable compatible changes promptly according to project policy. For Architect's own development use MAIN-FIRST: do not leave working increments unintegrated while waiting for unrelated work. Respect user-defined branch boundaries and active production use.
+- Measure performance before claiming improvements; use incremental background work, bounded data and appropriate native hot paths when justified. State exact limitations of testing, platform and environment.
+- Record only material changes, decisions and next actions in Architect, referencing actual commits/PRs/paths. Do not create parallel reports, certification records or administrative blockers. If independent work remains possible, continue it within the current task.
+
+Use Delivery for work performed, Defect for a discovered issue, Status for a recap. Never claim a build, release, test or update that did not occur. If Architect is offline, continue permissible work and clearly identify the knowledge update that remains unsaved.

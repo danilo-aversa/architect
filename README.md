@@ -4,7 +4,7 @@ Local-first project memory for software development: architecture, code intellig
 
 Architect reads and describes source code; it never writes, executes, tests, approves or publishes it. GitHub and external tools own development execution.
 
-**Current state:** specification/bootstrap only. Next: C1, a packaged Windows desktop application with persistent projects and Knowledge.
+**Current state:** specification/bootstrap and initial plugin skills; no desktop runtime yet. Next: C1, a packaged Windows desktop application with persistent projects and Knowledge.
 
 ## Start here
 - [Current direction and checkpoint](https://github.com/danilo-aversa/architect/issues/1) — then open only the relevant issue.
@@ -14,6 +14,7 @@ Architect reads and describes source code; it never writes, executes, tests, app
 - [Context contract](docs/CONTEXT.md)
 - [Core system design and focused feature specs](docs/DESIGN.md)
 - [Recovery map](docs/RECOVERY.md)
+- [AI plugins and skills](docs/PLUGIN.md) — shared guidance, required local and remote MCP variants.
 
 Do not load all documents or issue threads by default. Functional-first, main-first, context-on-demand.
 

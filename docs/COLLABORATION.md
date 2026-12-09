@@ -1,6 +1,6 @@
 # Collaboration and registers
 
-Issues #10 and #11. Both views use the same local core and scoped record API. No source-execution control.
+Issues #10 and #11. Both views use the same local core and scoped record API. No source-execution control. The shared [coordination and communication skills](PLUGIN.md) guide work decomposition, delegation, handoffs and uniform record formats.
 
 ## Minimal WorkItems (issue #12, C2)
 A WorkItem is a record, not an execution job: stable internal ID and human Work ID, title, compact objective, status (open/in progress/done/archived), next action, optional current owner, area, priority and links to external issue/branch/commit/knowledge. Assignment links one or more work items without copying their content. Availability and work status remain separate. Use the same records for Work Queue, Chat Coordinator and later roadmap views; no gate fields or required proof. C2 creates/edits and queries one work item, C4 adds planning views/relations. GitHub connection is optional.

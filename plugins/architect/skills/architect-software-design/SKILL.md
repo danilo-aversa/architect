@@ -1,0 +1,16 @@
+---
+name: architect-software-design
+description: Design software features, architecture, data models, interfaces, technical decisions, migrations and project roadmaps with proportionate engineering and reusable components.
+---
+# Software design
+
+Start from the user problem and actual existing architecture, not a speculative subsystem inventory. Apply functional-first and main-first unless the project has an explicit different integration strategy.
+
+- Establish goal, user workflow, scope, constraints, existing behavior and important unknowns. Read only related Architecture, Knowledge, decisions and source evidence.
+- Challenge assumptions and compare meaningful alternatives when the choice affects maintainability, performance, cost or security. Prefer the simplest design that delivers the required behavior. Reuse existing code/components and established libraries; do not invent frameworks, parallel stores or approval layers without a concrete reason.
+- Specify responsibilities and boundaries, data ownership, interfaces, dependencies, state/failure behavior and migration/backward compatibility only where relevant. Identify source-of-truth and consistency needs. Keep declared design separate from observed implementation.
+- Address performance, security, accessibility, persistence and recovery proportionately. Distinguish goals from measured results. Record a decision with rationale and alternatives when it changes the project's direction; link it to affected components and WorkItems.
+- Break the design into usable vertical increments with concrete user-visible outcomes; identify real dependencies and parallel work. No preventive certification, compulsory readiness paperwork or blanket hardening before functionality.
+- If asked to implement, use the authorized development tools outside Architect and integrate/test actual behavior. Architect records only significant results.
+
+Use the Design or Decision template in architect-communication; for a small change, include only relevant fields. For delegation use architect-coordination. Never claim an implementation exists solely because it was specified.

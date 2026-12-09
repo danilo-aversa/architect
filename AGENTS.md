@@ -1,6 +1,7 @@
 # Development rules
 
 - Architect is a project encyclopedia. Never introduce source apply, execution admission, test/build/publication gates, certification workflows or mandatory AI orchestration.
+- Use the relevant [Architect skill](plugins/architect/skills/) for design, coordination, naming, communication, knowledge and implementation. Apply the fixed project-facing response formats; direct replies use the user's language. Do not load all skills at once. Skills guide work, never gate source execution.
 - Read README, the relevant current issue and only the applicable spec section. Do not fetch every issue/comment/document. A handoff is a short result, next action, actual blocker (if any), and links to changed files; do not create a second handoff document.
 - Deliver working vertical slices; integrate compatible increments into main in the same work cycle. Ordinary GitHub tests/CI build the application; Architect itself does not control code execution. No approval gates, separate qualification reports, bespoke proof pipelines, synthetic readiness states or mandatory sequential checkpoints.
 - Checkpoints describe observable functionality. Work in parallel if independent. A failed component does not prevent other features from functioning or being integrated.

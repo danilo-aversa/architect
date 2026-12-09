@@ -1,0 +1,36 @@
+# Architect AI plugins
+
+Issue #13. Skills are a first-class product deliverable, available from the first development cycle. A skill is guidance, not an execution gate. The MCP service owns data access, scope and record mutation; it does not write or execute code. Follow the [context contract](CONTEXT.md).
+
+## Shared skill library
+
+[Canonical skills](../plugins/architect/skills/) — all distributions use the same files:
+- architect-context: selective reading, task startup, delta, scoped updates and offline fallback.
+- architect-software-design: requirements, architecture, data models, interfaces, alternatives, decisions and vertical increments.
+- architect-coordination: work division, stable responsibilities, assignment, check-in, delivery, dependencies, succession.
+- architect-naming: canonical terminology, identifiers and language conventions.
+- architect-communication: fixed project-facing schemas for Design, Decision, Assignment, Delivery, Handoff, Status, Defect, Knowledge; short lookups/mutations stay short.
+- architect-knowledge: maintain linked records, provenance, decisions and chronology without duplication.
+- architect-engineering-delivery: functional-first implementation guidance, actual verification, prompt integration and truthful outcome reporting through external tools.
+
+The default project-facing language is English (as used in Workbench); direct conversation uses the user's language. A project may specify a different language and naming conventions. Skills activate by task/explicit invocation and load only relevant references. They cannot guarantee perfect model compliance on every response: typed writes use narrow schemas for data integrity; do not enforce prose format by blocking work. No hook that executes or publishes source code.
+
+## Required distributions
+
+| | Local | Remote |
+|---|---|---|
+| Plugin ID | architect-local | architect-remote |
+| Transport | stdio bridge, private local hop | authenticated Streamable HTTP / supported secure tunnel |
+| Host | supported local Desktop/Codex clients | supported ChatGPT/AI remote clients |
+| Data | same local Architect core | same local Architect core |
+| Skills | shared version | shared version |
+
+Local installation is independent of remote availability. Remote is a required implementation target, not a discarded optional feature; actual activation depends on the client/account and a real registered connection. User enables remote access explicitly. No public unauthenticated endpoint, private source mirror or new database. Per-project scoped read/write, model-visible data only, credentials outside manifests/repository. Distinct connections and revocation; no assumption that local client success proves remote success. Registered ChatGPT mapping must be created for Architect, not copied from Workbench; alternative supported remote HTTPS configuration uses actual endpoint/auth. No fake URL, registration or credential.
+
+## Delivery
+
+Skills source is present now, with a portable skills-only manifest and a packaging helper for both variants. C1: use skills during Architect development. C2: implement shared MCP tools, local bridge and early remote endpoint/connection attempt in parallel; exercise real reads/writes against the same core, including task context, chat handoff and a single-cell update as features arrive. C5: both packages distributable, independently tested against supported clients; explicitly report a platform/account limitation without blocking the other package or app. A local fixture is not a remote test.
+
+Test representative prompts for activation and format (design, assignment, partial delivery, successor, narrow retrieval, unavailable MCP, ordinary unrelated question) and refine the skills. Check that generated packages include identical skill contents and distinct connection configs. This is normal feature verification, not a qualification checkpoint. The package helper requires actual connection inputs; do not publish generated private configuration.
+
+References: [OpenAI skills](https://developers.openai.com/plugins/build/skills), [packaging](https://developers.openai.com/plugins/build/plugins), [desktop-only](https://developers.openai.com/plugins/deploy/desktop-only).
