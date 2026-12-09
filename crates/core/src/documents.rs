@@ -61,7 +61,7 @@ fn touch_doc(tx:&Transaction<'_>,d:&str)->Result<()>{
     tx.execute(&format!("UPDATE documents SET updated_at={NOW} WHERE id=?"),[d])?;Ok(())
 }
 fn save_doc(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
-    let d=id(a,"id")?;let title=field(a,"title",256,true)?.trim();let summary=field(a,"summary",4096,false)?;
+    let d=id(a,"id")?;let title=field(a,"title",256,true)?.trim();ensure!(!title.contains(['\r','\n']),"Document title must be one line");let summary=field(a,"summary",4096,false)?;
     let tx=c.transaction()?;get_project(&tx,p)?;
     let action=if a.get("revision").map_or(true,Value::is_null){
         tx.execute(&format!("INSERT INTO documents(id,project_id,title,summary,updated_at) VALUES(?,?,?,?,{NOW})"),params![d,p,title,summary])?;
@@ -89,7 +89,7 @@ fn next_position(c:&Connection,d:&str)->Result<i64>{
     let n:i64=c.query_row("SELECT COALESCE(max(position),0)+1 FROM document_sections WHERE document_id=?",[d],|r|r.get(0))?;ensure!(n>0,"Invalid section position");Ok(n)
 }
 fn save_section(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
-    let d=id(a,"documentId")?;let i=id(a,"id")?;let title=field(a,"title",256,true)?.trim();let body=field(a,"body",MAX_BODY,false)?;
+    let d=id(a,"documentId")?;let i=id(a,"id")?;let title=field(a,"title",256,true)?.trim();ensure!(!title.contains(['\r','\n']),"Section title must be one line");let body=field(a,"body",MAX_BODY,false)?;
     let tx=c.transaction()?;active(&doc(&tx,p,d)?)?;
     let action=if a.get("revision").map_or(true,Value::is_null){
         let parent=optional_id(a,"parentId")?;
@@ -273,7 +273,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "document.history"=>{
             let d=id(a,"documentId")?;doc(c,p,d)?;let i=id(a,"id")?;let kind=s(a,"recordKind")?;
             if kind=="document"{ensure!(i==d,"Invalid document identity");}else{ensure!(kind=="section","Invalid record kind");section(c,d,i)?;}
-            let(l,o)=page(a);let l=l.min(5);
+            let(l,o)=page(a);let l=l.min(3);
             let mut st=c.prepare("SELECT snapshot FROM document_history WHERE project_id=? AND document_id=? AND record_id=? AND record_kind=? ORDER BY revision DESC LIMIT ? OFFSET ?")?;
             let items=st.query_map(params![p,d,i,kind,l+1,o],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().map(|s|serde_json::from_str::<Value>(&s).map_err(Into::into)).collect::<Result<Vec<_>>>()?;
             Ok(paged(items,l,o))

@@ -33,3 +33,5 @@ npm run dev
 Run `cargo +stable test --workspace` for the core, `npm run package:win` for the Windows installer and `npm run smoke:win` for the packaged app. [Desktop Actions](https://github.com/danilo-aversa/architect/actions) builds and tests main. Data stays in Electron's userData directory; set ARCHITECT_DATA_DIR before launch to use another directory. Export writes a new JSON file, excluding the local root path; imports and in-app restore are not implemented yet. Settings → Back up database creates a consistent SQLite copy of all projects; this backup includes private records and source root paths and should be kept private.
 
 Architecture now stores declared components, interfaces, contracts and their revisioned relationships with Knowledge and fingerprint-bound source evidence. See [Architecture](docs/ARCHITECTURE.md).
+
+Documents provide stable hierarchical sections, section revision history, reordering and non-destructive Markdown import/export. See [Documents](docs/DOCUMENTS.md).
