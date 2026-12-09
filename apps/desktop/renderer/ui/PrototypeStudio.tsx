@@ -13,7 +13,7 @@ export type StudioFrame={name:string;width:number;height:number;background:strin
 export type StudioDocument={frames?:StudioFrame[];nodes:StudioNode[];initialScreen?:string};
 export type StudioCatalogueItem={key:string;name:string;revision:string;kind:string};
 export const studioKinds=["Heading","Text","Button","Input","Checkbox","Accordion","Frame","Card","Sidebar","Navigation","Table","Modal"];
-const MAX_NODES=96,MAX_FRAMES=16;
+const MAX_NODES=96,MAX_FRAMES=24;
 const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,Math.round(v)));
 const color=(v:string|undefined)=>v&&/^#[0-9a-f]{6}$/i.test(v)?v:undefined;
 const blankFrame=(name:string,width=1440,height=900):StudioFrame=>({name,width,height,background:""});
@@ -133,10 +133,10 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  function updateActive(p:Partial<StudioNode>){if(active)commit({nodes:doc.nodes.map(n=>n.id===active.id?{...n,...p}:n)});}
  function select(id:string,multi:boolean){const n=local.find(x=>x.id===id);if(!n)return;const ids=n.group?local.filter(x=>x.group===n.group).map(x=>x.id):[id];setSelected(v=>multi?(ids.every(i=>v.includes(i))?v.filter(i=>!ids.includes(i)):[...new Set([...v,...ids])]):v.includes(id)?v:ids);}
  function changeScreen(name:string){setScreen(name);setSelected([]);setRename("");}
- function unique(base:string){let name=base,i=2;while(frames.some(f=>f.name===name))name=base.slice(0,56)+" "+i++;return name;}
+ function unique(base:string){let name=base.slice(0,64),i=2;while(frames.some(f=>f.name===name))name=base.slice(0,56)+" "+i++;return name;}
  function addFrame(duplicate=false){
   if(frames.length>=MAX_FRAMES)return;const name=unique(duplicate?frame.name+" copy":"Screen "+(frames.length+1)).slice(0,64);
-  const copied=duplicate?local.map(n=>({...n,id:crypto.randomUUID(),screen:name,group:n.group?name+":"+n.group.slice(-24):"",targetScreen:n.targetScreen===frame.name?name:n.targetScreen})):[];
+  const copied=duplicate?local.map(n=>({...n,id:crypto.randomUUID(),screen:name,group:n.group?crypto.randomUUID()+":"+n.group.slice(-24):"",targetScreen:n.targetScreen===frame.name?name:n.targetScreen})):[];
   if(doc.nodes.length+copied.length>MAX_NODES)return;
   commit({frames:[...frames,duplicate?{...frame,name}:blankFrame(name)],nodes:[...doc.nodes,...copied]});changeScreen(name);
  }
