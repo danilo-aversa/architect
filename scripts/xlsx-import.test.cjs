@@ -11,3 +11,13 @@ test("rejects external relationships, DTD, invalid headers and out of range valu
  const c=fixture();c["xl/worksheets/sheet2.xml"]=sheet('<row r="1">'+inline("B1","Name")+'</row>');await assert.rejects(parseWorkbook(zip(c)),/Headers/);
  const d=fixture();d["xl/worksheets/sheet2.xml"]=sheet('<row r="1">'+inline("AG1","Name")+'</row>');await assert.rejects(parseWorkbook(zip(d)),/32 columns/);
 });
+test("imports implicit worksheet coordinates around explicit and formatting-only cells",async()=>{
+ const parts=fixture();
+ parts["xl/worksheets/sheet2.xml"]=sheet(
+  '<row>'+inline("A1","First").replace(' r="A1"','')+inline("B1","Second")+inline("C1","Third").replace(' r="C1"','')+'</row>'+
+  '<row><c r="A2" s="1"/>'+inline("B2","After style").replace(' r="B2"','')+inline("C2","Last").replace(' r="C2"','')+'</row>'+
+  '<row><c s="1"/>'+inline("B3","After implicit style").replace(' r="B3"','')+'<c r="XFD3" s="1"/></row>'
+ );
+ const result=await parseWorkbook(zip(parts));
+ assert.deepEqual(result.sheets[1].rows,[["First","Second","Third"],["","After style","Last"],["","After implicit style",""]]);
+});
