@@ -1,6 +1,7 @@
 //! Authored architecture. Source observations are linked, never promoted to
 //! authoritative design. Every record and relationship has its own revision.
 use super::*;
+mod ui_transfer;
 
 const ENTITY:&str="id,project_id,name,kind,status,description,revision,archived,updated_at,model_json";
 const KINDS:[&str;8]=["Component","Interface","Contract","Data entity","State machine","Event","Technology","UI pattern"];
@@ -185,6 +186,11 @@ fn validate_ui(model:&Value)->Result<Value>{
     let chosen=ui.get("chosenAlternative").and_then(Value::as_str).unwrap_or("");
     ensure!(chosen.is_empty()||alternative_ids.contains(chosen),"Chosen alternative is not in this study");
     record["alternatives"]=json!(alternatives);record["chosenAlternative"]=json!(chosen);
+    if let Some(origin)=ui.get("origin"){
+        let source_project=id(origin,"projectId")?;let source_id=id(origin,"id")?;let revision=s(origin,"revision")?;
+        ensure!(revision.parse::<i64>().is_ok_and(|r|r>0),"Invalid catalogue origin revision");
+        record["origin"]=json!({"projectId":source_project,"id":source_id,"revision":revision,"status":ui_choice(origin,"status",&["Planned","Implemented","Retired"])?});
+    }
     result["ui"]=record;
     Ok(result)
 }
@@ -623,6 +629,8 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
         "architecture.list"=>list(c,p,a),
         "architecture.ui.seed"=>seed_ui(c,p),
+        "architecture.ui.bundle.export"=>ui_transfer::export_bundle(c,p,a),
+        "architecture.ui.bundle.import"=>ui_transfer::import_bundle(c,p,a),
         "architecture.ui.asset.import"=>ui_assets::import(c,p,a),
         "architecture.ui.asset.get"=>ui_assets::get(c,p,s(a,"hash")?),
         "architecture.ui.asset.count"=>Ok(json!({"count":ui_assets::count(c,p)?})),

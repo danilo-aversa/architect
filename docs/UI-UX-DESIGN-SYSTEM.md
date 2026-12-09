@@ -1,6 +1,6 @@
 # Architecture — UI/UX Design System and Prototype Studio
 
-Status: proposed design, 2026-12-09. Native catalogue and studio are not implemented yet.
+Status: native catalogue/studio implemented in incremental MAIN commits, 2026-12-09; see verification and limits below.
 Decision: keep UI/UX as a specialized view of the existing authored Architecture graph, not a second encyclopedia, separate application or new execution authority. Reuse the recovered Workbench UI library as Architect's first concrete catalogue; the design model must also support other frameworks and projects.
 
 ## 1. User workflow and scope
@@ -102,3 +102,8 @@ E — AI navigation and reusable export/import: scoped filters, usage retrieval,
 5. Export/restore the project and any included assets without relying on temporary paths or external services; checksum failures are explicit.
 6. AI retrieves a bounded, relevant usage contract under the selected project grant, never another project's private prototype. AI can continue external development if Architect is offline.
 7. Actual source change does not rewrite the authored specification. A stale evidence link is marked stale; user can update the catalogue deliberately.
+
+
+## Implementation status and limits
+
+The existing graph stores all ten UI subtypes and revisioned metadata/scenarios. Renderer Architecture → UI/UX supports filtering, editing, import of the canonical library, safe interactive previews with multi-screen transitions, theme/width controls, reference images/annotations, and study comparison pinned to saved revisions. Raster bytes (PNG/JPEG/WebP, 2 MiB each, at most 4096 pixels per side, 16 MP; no animated WebP) are content-addressed in project-scoped SQLite schema 14; metadata refers to hashes, backups preserve historical assets, project export offers explicit inclusion. Catalogue snapshots transfer across projects with optional images, remapped IDs, exact structured history, and non-overwriting origin checks; current internal links are copied, not raw source bytes or historic edge states. The bounded composer supports heading, text, button, input, checkbox and accordion nodes; actual arbitrary React code is linked as an external reference, not executed. The source fingerprint inspection and relationship graph are reused. MCP architecture search accepts context facets and explicit historical model reads under the existing read-only grant. The prototype renderer is a simulation, not a real browser viewport emulator or evidence of source implementation. Native image previews are decoded by the renderer; invalid images report a display error. Full arbitrary framework/component rendering, automatic screenshot diffs, full project JSON restore, and model-facing architecture writes are intentionally outside this increment. Live ChatGPT client installation and visual review on a user machine remain separate checks.

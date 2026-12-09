@@ -12,6 +12,7 @@ Issue #13. Skills are a first-class product deliverable, available from the firs
 - architect-communication: fixed project-facing schemas for Design, Decision, Assignment, Delivery, Handoff, Status, Defect, Knowledge; short lookups/mutations stay short.
 - architect-knowledge: maintain linked records, provenance, decisions and chronology without duplication.
 - architect-engineering-delivery: functional-first implementation guidance, actual verification, prompt integration and truthful outcome reporting through external tools.
+- architect-ui-ux: context-specific UI component selection, usage scenarios, reusable patterns, studies, prototype revisions and implementation evidence.
 
 The default project-facing language is English (as used in Workbench); direct conversation uses the user's language. A project may specify a different language and naming conventions. Skills activate by task/explicit invocation and load only relevant references. They cannot guarantee perfect model compliance on every response: typed writes use narrow schemas for data integrity; do not enforce prose format by blocking work. No hook that executes or publishes source code.
 
@@ -37,4 +38,4 @@ References: [OpenAI skills](https://developers.openai.com/plugins/build/skills),
 
 Local package generation requires `--config` pointing to the exact configuration file displayed by Architect in AI context. The bridge never searches AppData or guesses a connection file. Store generated packages in the configured Plugins directory (or another explicitly selected output). After changing the MCP directory, regenerate or update the client configuration and re-enable the grant.
 
-Cloud setup distribution uses a separate, explicitly requested archive; the binder validates the actual registered connection ID format and generates the portable `extensions.com.openai.apps` mapping. The seven canonical skills are shared with Local. Account/workspace upload availability and actual MCP authorization must be verified separately. Do not upload a setup archive as though it were a ready connected plugin.
+Cloud setup distribution uses a separate, explicitly requested archive; the binder validates the actual registered connection ID format and generates the portable `extensions.com.openai.apps` mapping. The eight canonical skills are shared with Local. Account/workspace upload availability and actual MCP authorization must be verified separately. Do not upload a setup archive as though it were a ready connected plugin.

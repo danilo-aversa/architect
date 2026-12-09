@@ -102,6 +102,20 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     if(r.canceled||!r.filePath)return {exported:false};
     return core.call("document.export",{projectId,documentId,path:r.filePath});
   });
+  ipcMain.handle("architect:ui-bundle-import",async(e,projectId)=>{
+    if(!trusted(e))throw Error("Operation not available.");
+    const r=await dialog.showOpenDialog(win,{title:"Import UI/UX catalogue",properties:["openFile"],filters:[{name:"Architect catalogue",extensions:["json"]}]});
+    if(r.canceled||!r.filePaths[0])return null;
+    return core.call("architecture.ui.bundle.import",{projectId,path:r.filePaths[0]});
+  });
+  ipcMain.handle("architect:ui-bundle-export",async(e,projectId)=>{
+    if(!trusted(e))throw Error("Operation not available.");
+    const r=await dialog.showSaveDialog(win,{title:"Export UI/UX catalogue",defaultPath:join(paths.exports,"architect-ui-catalogue.json"),filters:[{name:"Architect catalogue",extensions:["json"]}]});
+    if(r.canceled||!r.filePath)return null;
+    const choice=await dialog.showMessageBox(win,{type:"question",message:"Include reference image bytes?",detail:"Only import/export between projects you intend to share. Source code and private credentials are not included.",buttons:["Metadata only","Include images","Cancel"],defaultId:0,cancelId:2});
+    if(choice.response===2)return null;
+    return core.call("architecture.ui.bundle.export",{projectId,path:r.filePath,includeAssets:choice.response===1});
+  });
   ipcMain.handle("architect:ui-image-import",async(e,projectId)=>{
     if(!trusted(e))throw Error("Operation not available.");
     const r=await dialog.showOpenDialog(win,{title:"Import UI/UX reference image",properties:["openFile"],filters:[{name:"Reference image",extensions:["png","jpg","jpeg","webp"]}]});

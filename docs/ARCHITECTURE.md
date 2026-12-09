@@ -22,3 +22,8 @@ The authored graph supports eight kinds: Component, Interface, Contract, Data en
 ## UI/UX design system (proposed)
 
 [UI/UX Design System and Prototype Studio](UI-UX-DESIGN-SYSTEM.md) specifies the specialized Architecture catalogue, structured usage contracts, studies, prototype revisions and implementation links. Existing UI patterns remain the compatibility baseline; native catalogue/studio implementation is planned, not present.
+
+
+## Native UI/UX catalogue
+
+Architecture → UI/UX stores structured UI entities in the authored graph, including context-specific usage scenarios, bounded declarative prototype compositions and multi-screen flow transitions, studies with pinned historical prototype revisions, image annotations and source evidence. The opt-in catalogue seed uses the actual Workbench-derived UI library. The catalogue transfer exports current structured UI entities, retained structured history, internal active links and optional visual assets; import maps stable source IDs to new project IDs, preserves revisions, marks imported lifecycle Planned (Retired remains Retired), and rejects conflicts atomically without overwriting local edits. Project backup includes immutable raster bytes in SQLite schema 14. See [UI/UX design](UI-UX-DESIGN-SYSTEM.md) for implementation status and limits.
