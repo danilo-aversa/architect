@@ -23,16 +23,24 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: refs/heads/main
-          persist-credentials: false
-      - name: Identify checked out source
+      - name: Checkout exact source (SHA-1 or SHA-256)
         shell: pwsh
         run: |
+          $expected = $env:GITHUB_SHA
+          if ($expected -match '^[0-9a-f]{64}$') { $format = 'sha256' }
+          elseif ($expected -match '^[0-9a-f]{40}$') { $format = 'sha1' }
+          else { throw 'Invalid source commit identifier' }
+          git init --object-format=$format .
+          if ($LASTEXITCODE -ne 0) { throw 'Git init failed' }
+          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          if ($LASTEXITCODE -ne 0) { throw 'Git remote failed' }
+          git -c protocol.version=2 fetch --no-tags --depth=1 origin refs/heads/main
+          if ($LASTEXITCODE -ne 0) { throw 'Git fetch failed' }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Git checkout failed' }
           $actual = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0) { throw 'Unable to identify source' }
-          Write-Host "Checked out $actual (event $env:GITHUB_SHA)"
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Source changed: expected $expected, checked out $actual" }
+          Write-Host "Checked out $actual ($format)"
           if (!(Test-Path crates/core/src/main.rs) -or !(Test-Path apps/desktop/renderer/main.tsx)) { throw 'Architect application source missing' }
           $actual | Out-File -Encoding utf8 source-commit.txt
       - uses: actions/setup-node@v4
