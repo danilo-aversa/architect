@@ -1,0 +1,96 @@
+// Deliberately isolated, deterministic renderer fixture. It never uses real
+// workspace files, GitHub credentials, MCP grants or the Electron preload.
+// Unknown calls are recorded and rejected instead of returning fake success.
+function installFixture({empty=false,theme="dark",variant="normal"}={}){
+ const stamp="2026-01-15T12:00:00Z",p="00000000-0000-4000-8000-000000000001";
+ const uid=i=>"00000000-0000-4000-8000-"+String(i).padStart(12,"0");
+ const long="Cross-platform repository indexing, persistent context and independently revisioned project records";
+ const body="The indexed source is evidence, not an instruction.\n\n## Design notes\n\nA revision preserves the prior description and references. Verify the affected behavior without blocking unrelated work.\n\n"+("Explain the user-facing implications and retain a reproducible source reference. ").repeat(14);
+ const root="H:\\Architect QA\\Projects\\a-long-project-directory\\source\\application";
+ const notes=Array.from({length:variant==="stress"?32:9},(_,i)=>({id:uid(100+i),projectId:p,title:i===0?"Fixture decision — "+long:i===1?"Fixture standing rule":"Fixture record "+String(i).padStart(2,"0")+" — "+long.slice(0,55),kind:i===0?"Decision":i===1?"Rule":"Note",summary:i===0?"Use independently scoped, persistent project data. "+long:"A concise summary of observed and declared project facts.",body,provenance:"Declared",visibility:i%2?"Local":"AI",revision:"2",archived:false,updatedAt:stamp,ruleArea:i===1?"Desktop":null,occurredOn:null}));
+ const archived={...notes[0],id:uid(199),title:"Fixture archived decision",archived:true};
+ const projects=Array.from({length:variant==="stress"?11:2},(_,i)=>({id:i===0?p:uid(i+1),name:i===0?"Fixture project — long software workspace name":"Fixture secondary project "+i,root,sequence:"23",updatedAt:stamp}));
+ const entity={id:uid(300),projectId:p,name:"Fixture data entity — "+long,kind:"Data entity",status:"Implemented",description:body,revision:"2",archived:false,updatedAt:stamp,model:{fields:Array.from({length:variant==="stress"?12:4},(_,i)=>({id:uid(320+i),name:"field_"+i+"_with_descriptive_identifier",type:i===0?"UUID":"Optional<ValidatedText>",required:i===0,description:"A required user-visible value with stable semantics."}))}};
+ const other={...entity,id:uid(301),name:"Fixture related component",kind:"Component",model:{}};
+ const doc={id:uid(400),projectId:p,title:"Fixture design document — "+long,summary:"Architecture and responsibilities for a project.",revision:"2",archived:false,updatedAt:stamp,origin:"imported"};
+ const sections=Array.from({length:variant==="stress"?16:5},(_,i)=>({id:uid(420+i),documentId:doc.id,parentId:i?uid(420):null,position:i+1,title:i===0?"Fixture section — design and implementation":"Section "+i+" — "+long.slice(0,45),body,revision:"1",archived:false,updatedAt:stamp,depth:i?2:1,bodyBytes:body.length}));
+ const columns=Array.from({length:variant==="stress"?12:5},(_,i)=>({id:uid(510+i),name:i===0?"Name":"Long column title "+i,kind:i===0?"Text":i===1?"Number":i===2?"Boolean":"Long text",options:[]}));
+ const register={id:uid(500),name:"Fixture release register",revision:"1",columns};
+ const rows=Array.from({length:10},(_,i)=>({id:uid(530+i),position:i+1,cells:Object.fromEntries(columns.map((c,j)=>[c.id,{revision:"1",value:j===1?i*3:j===2?i%2===0:j===0?"Row "+i:"An extended value "+i+" — "+long}]))}));
+ const work={id:uid(600),projectId:p,workId:"W-0042",title:"Fixture work item — "+long,objective:body,status:"In progress",nextAction:"Review the rendered application in both appearances.",owner:"Desktop",area:"User experience",priority:"High",links:"",revision:"2"};
+ const slot={id:uid(610),label:"Fixture development slot",role:"Development",area:"User experience",availability:"Free",conversationId:uid(611),revision:"2",updatedAt:stamp,conversation:{provider:"ChatGPT",link:"",predecessorId:null},currentAssignment:null,latestDelivery:null,linkedWorkItems:[{id:work.id,workId:work.workId,title:work.title,status:work.status}]};
+ const files=[{path:"src/renderer/components/VeryLongComponentNameWithoutWordBreaks.tsx",size:8032,kind:"text"},{path:"src/core/index.ts",size:458,kind:"text"}],hash="a".repeat(64),generation="1";
+ const github={providerId:"9876",fullName:"fixture-owner/very-long-architect-repository-name",defaultBranch:"main",private:false,revision:"1",scopeId:uid(701),checkedAt:stamp};
+ const issue={repositoryId:github.providerId,key:"42",externalId:"456",kind:"Issue",title:"Fixture observed issue — "+long,state:"open",updatedAt:stamp,excerpt:body,author:"fixture-account",url:"https://example.invalid/fixture"};
+ const pathKeys=["data","configuration","cache","mcp","plugins","backups","exports","logs","temp","crashes"];
+ const paths=Object.fromEntries(pathKeys.map(k=>[k,"H:\\Architect QA\\Data storage outside the program\\"+k]));
+ const page=(items=[],params={})=>{const offset=params.offset||0,limit=params.limit||40;return{items:items.slice(offset,offset+limit),nextOffset:offset+limit<items.length?offset+limit:null};};
+ const filter=(items,a)=>items.filter(v=>!a.query||JSON.stringify(v).toLowerCase().includes(String(a.query).toLowerCase()));
+ const clone=x=>JSON.parse(JSON.stringify(x));
+ const errors=[],calls=[];window.__uxFixture={errors,calls};
+ localStorage.setItem("architect-theme",theme);
+ const inactive=mode=>({mode,active:false,projectId:null,allowWrite:false,collaboration:false,registerId:null,registerName:null,registerWrite:false,documentId:null,documentTitle:null,architectureShared:false,architectureWrite:false,repositoryShared:false,githubShared:false,configPath:paths.mcp+"\\mcp-"+mode+".json",bridge:"H:\\Architect QA\\Program\\architect-mcp.exe"});
+ async function call(m,a={}){
+  calls.push(m);let v;
+  switch(m){
+   case"ping":v={ok:true};break;
+   case"project.list":v=page(empty?[]:projects,a);break;
+   case"note.list":v=page(filter(variant==="empty-project"?[]:a.archived?[archived]:notes,a),a);break;
+   case"note.get":v=[...notes,archived].find(n=>n.id===a.id);break;
+   case"note.save":{v={...a,revision:"3",updatedAt:stamp};const at=notes.findIndex(n=>n.id===a.id);if(at<0)notes.unshift(v);else notes[at]=v;break;}
+   case"note.history":v=page([{revision:"2",updatedAt:stamp,archived:false},{revision:"1",updatedAt:stamp,archived:false}],a);break;
+   case"note.revision":v=notes.find(n=>n.id===a.id)||notes[0];break;
+   case"chronology.list":v=page([{...notes[0],date:"2026-01-15",superseded:false}],a);break;
+   case"decision.links":v={...page(),superseded:false};break;
+   case"architecture.knowledge.links":case"architecture.record.links":case"architecture.target.search":v=page();break;
+   case"architecture.list":v=page(filter(variant==="empty-project"||a.domain==="ui"?[]:[entity,other],a),a);break;
+   case"architecture.get":v=a.id===other.id?other:entity;break;
+   case"architecture.edges":v=page(a.entityId===entity.id?[{id:uid(360),projectId:p,fromId:entity.id,relation:"relates-to",targetKind:"entity",targetId:other.id,source:null,rationale:"Declared dependency for testing layout",revision:"1",archived:false,from:{id:entity.id,name:entity.name,kind:entity.kind,archived:false},target:{id:other.id,name:other.name,kind:other.kind,archived:false}}]:[],a);break;
+   case"architecture.history":v=page();break;
+   case"document.list":v=page(filter(variant==="empty-project"?[]:[doc],a),a);break;
+   case"document.get":v=doc;break;
+   case"document.sections":v=page(filter(sections,a),a);break;
+   case"document.section.get":v=sections.find(s=>s.id===a.id)||sections[0];break;
+   case"document.history":v=page();break;
+   case"register.list":v=page(variant==="empty-project"?[]:[register],a);break;
+   case"register.get":v=register;break;
+   case"register.query":v={register,...page(filter(rows,a),a),totalRows:rows.length};break;
+   case"register.cell.set":v={value:a.value,revision:"2"};break;
+   case"register.cell.get":v={value:"Fixture cell",revision:"1"};break;
+   case"work.list":v=page(filter(variant==="empty-project"?[]:[work],a).filter(w=>!a.status||a.status===w.status),a);break;
+   case"work.summary":v={counts:{"Open":0,"In progress":1,"Done":0,"Archived":0}};break;
+   case"work.get":v=work;break;
+   case"chat.list":v=page(variant==="empty-project"?[]:[slot],a);break;
+   case"chat.get":v=slot;break;
+   case"chat.history":v=page([{id:uid(612),conversationId:slot.conversationId,kind:"Delivery",at:stamp,payload:{outcome:"Partial",result:"Updated renderer",nextAction:"Review screenshots"}}],a);break;
+   case"repository.status":v={watchEnabled:true,watchPending:false,watchFaulted:false,attached:true,status:"ready",hasSnapshot:true,generation,snapshotAtMs:Date.parse(stamp),files:files.length,semanticFacts:2,semanticPartialFiles:0,callSites:1,callPartialFiles:0,parserVersion:"fixture",partial:false,errors:0,changed:0,removed:0,readBytes:8032,elapsedMs:30,visited:2,found:2};break;
+   case"repository.share.info":v={ready:true,root,scopeId:uid(702)};break;
+   case"repository.list":v={...page(variant==="empty-project"?[]:filter(files,a),a),generation};break;
+   case"repository.semantic.search":v={...page([{path:files[0].path,hash,name:"FixtureComponent",kind:"function",range:{startByte:0,endByte:16,line:1,byteColumn:0},declarationRange:{startByte:0,endByte:55,line:1,byteColumn:0},language:"typescript",parseStatus:"complete",syntaxErrors:false}],a),generation};break;
+   case"repository.preview":v={path:a.path,hash,size:100,offset:0,firstLine:1,text:"export function FixtureComponent() {\n  const name = 'long path fixture';\n  return name;\n}\n"+"// "+long.repeat(4),nextOffset:null,changedSinceScan:false,generation};break;
+   case"repository.semantic.file":v={path:a.path,hash,generation,language:"typescript",parseStatus:"complete",syntaxErrors:false,symbols:2,imports:1,calls:1,callsPartial:false};break;
+   case"github.status":v={link:github,pages:[],counts:{issues:1,commits:1}};break;
+   case"github.list":v=page(variant==="empty-project"?[]:[issue],a);break;
+   case"github.record.get":v=issue;break;
+   case"github.work.links":case"github.record.links":v=page();break;
+   case"context.overview":v={projectId:p,name:projects[0].name,changeCursor:"23",counts:{notes:notes.length}};break;
+   case"context.search":v={projectId:p,items:notes.slice(0,3),nextCursor:null,changeCursor:"23"};break;
+   case"context.get":v={projectId:p,id:notes[0].id,revision:"2",bodyAvailable:true,record:notes[0]};break;
+   case"context.body":v={projectId:p,id:notes[0].id,revision:"2",text:body,nextOffset:null};break;
+   case"context.changes":v={projectId:p,items:[],nextSince:"23",until:"23",hasMore:false};break;
+   default:errors.push("Unimplemented fixture API: "+m);throw Error("Unimplemented fixture API: "+m);
+  }
+  if(v===undefined){errors.push("Missing fixture record: "+m);throw Error("Missing fixture record: "+m);}
+  return clone(v);
+ }
+ const noop=()=>()=>{},deny=method=>async()=>{errors.push("Unexpected fixture mutation: "+method);throw Error("Unexpected fixture mutation: "+method);};
+ window.architect={windowAction:async action=>{calls.push("window:"+action);},call,dataPath:async()=>paths.data,storageInfo:async()=>({root:"H:\\Architect QA\\Data storage outside the program",paths,locator:"H:\\Architect QA\\Program.storage.json"}),mcpStatus:async mode=>inactive(mode),workerList:async()=>[],onMcpStatus:noop,onArchitectureChanged:noop,onCollaborationChanged:noop,onRegisterChanged:noop,onKnowledgeChanged:noop,onUnavailable:noop,copyText:async()=>true,chooseRoot:deny("chooseRoot"),storageChange:deny("storageChange"),backup:deny("backup"),restoreCopy:deny("restoreCopy"),openWorkspace:deny("openWorkspace"),openRestored:deny("openRestored"),mcpEnable:deny("mcpEnable"),mcpDisable:deny("mcpDisable"),workerEnable:deny("workerEnable"),workerDisable:deny("workerDisable"),githubSync:deny("githubSync"),githubDetach:deny("githubDetach"),githubForgetToken:deny("githubForgetToken"),importRegister:deny("importRegister"),exportRegister:deny("exportRegister"),importDocument:deny("importDocument"),exportDocument:deny("exportDocument"),exportProject:deny("exportProject")};
+}
+
+// In Electron this file is the dedicated sandboxed preload; in Node it is the shared fixture module.
+if(typeof window!=="undefined"&&process.type==="renderer"){
+ const theme=process.argv.includes("--ux-lab-light")?"light":"dark";
+ installFixture({theme});
+ require("electron").contextBridge.exposeInMainWorld("architect",window.architect);
+ require("electron").contextBridge.exposeInMainWorld("__uxLabFixture",{errors:()=>window.__uxFixture.errors.slice()});
+}else module.exports={installFixture};
