@@ -117,6 +117,17 @@ export function ArchitecturePanel({projectId,onClose,onOpenNote,onOpenExternal,i
    try{const r=await api.call<Entity>("architecture.get",{projectId,id});if(t===detailTicket.current){setDraft(r);const nextDomain=r.kind==="UI pattern"?"ui":"model";if(nextDomain!==domain){setDomain(nextDomain);setSubtype("");setSurface("");setTask("");setScenarioState("");setViewport("");setModality("");}await loadEdges(id,0,false);}}catch(e){if(t===detailTicket.current)setError(err(e));}
  }
  useEffect(()=>{if(initialEntityId)void select(initialEntityId);return()=>{detailTicket.current++;edgeTicket.current++;inspectTicket.current++;};},[projectId,initialEntityId]);
+ useEffect(()=>{
+   let active=true;const unsubscribe=api.onArchitectureChanged(change=>{
+     if(change.projectId!==projectId)return;void load();
+     if(!draft?.revision)return;
+     if(dirty||busy||adding){setMessage("Architecture changed through MCP. Your draft is preserved; reload before saving if it conflicts.");return;}
+     if(change.id===draft.id){
+       const t=++detailTicket.current;void api.call<Entity>("architecture.get",{projectId,id:draft.id}).then(r=>{if(active&&t===detailTicket.current){setDraft(r);setHistory(null);void loadEdges(r.id);}}).catch(e=>{if(active&&t===detailTicket.current)setError(err(e));});
+     }else{void loadEdges(draft.id);}
+   });
+   return()=>{active=false;unsubscribe();};
+ },[projectId,query,archived,domain,subtype,surface,task,scenarioState,viewport,modality,draft?.id,draft?.revision,dirty,busy,adding,oldEdges]);
  function create(){if(!canLeave())return;clean();setArchived(false);setDraft(domain==="ui"?{...fresh(projectId),kind:"UI pattern",model:{ui:newUiDesign(subtype||"Component")}}:fresh(projectId));setMessage("");setError("");}
  function switchDomain(v:"model"|"ui"){if(v===domain||!canLeave())return;clean();setDomain(v);setQuery("");setSubtype("");setSurface("");setTask("");setScenarioState("");setViewport("");setModality("");setArchived(false);setItems([]);setMore(null);}
  function field<K extends keyof Entity>(k:K,v:Entity[K]){setDraft(d=>d?{...d,[k]:v}:d);setDirty(true);setMessage("");}

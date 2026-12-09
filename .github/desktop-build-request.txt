@@ -1,1 +1,1 @@
-Release completed UI/UX catalogue and studio from MAIN; require actual NSIS installation and installed app smoke; 2026-12-09.
+Publish architecture MCP write grants and revisioned entity/relationship mutations; actual Windows installer smoke. 2026-12-09.

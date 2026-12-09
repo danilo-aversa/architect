@@ -158,13 +158,33 @@ struct SourceRead {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct ArchitectureSearch { query:String,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>,domain:Option<String>,subtype:Option<String>,surface:Option<String>,task:Option<String>,state:Option<String>,viewport:Option<String>,modality:Option<String> }
+struct ArchitectureSearch { query:String,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>,domain:Option<String>,subtype:Option<String>,surface:Option<String>,task:Option<String>,state:Option<String>,viewport:Option<String>,modality:Option<String>,archived:Option<bool> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct ArchitectureGet { id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>,field:Option<String>,historical:Option<bool> }
+struct ArchitectureGet { id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>,field:Option<String>,historical:Option<bool>,archived:Option<bool> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct ArchitectureRelations { id:String,target_kind:Option<String>,generation:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+struct ArchitectureRelations { id:String,target_kind:Option<String>,generation:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>,archived:Option<bool> }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct ArchitectureCreate { id:String,name:String,kind:String,status:String,description:String,model:Value }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct ArchitecturePatch { #[serde(skip_serializing_if="Option::is_none")] name:Option<String>,#[serde(skip_serializing_if="Option::is_none")] kind:Option<String>,#[serde(skip_serializing_if="Option::is_none")] status:Option<String>,#[serde(skip_serializing_if="Option::is_none")] description:Option<String>,#[serde(skip_serializing_if="Option::is_none")] model:Option<Value> }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct ArchitectureUpdate { id:String,revision:String,patch:ArchitecturePatch }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct ArchitectureRevision { id:String,revision:String }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct ArchitectureSource { path:String,hash:String,generation:String,start_byte:Option<u64>,end_byte:Option<u64> }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct ArchitectureCardinality { from:String,to:String }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct ArchitectureEdgeCreate { id:String,from_id:String,relation:String,target_kind:String,target_id:Option<String>,source:Option<ArchitectureSource>,rationale:String,cardinality:Option<ArchitectureCardinality> }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct ArchitectureEdgeUpdate { id:String,revision:String,rationale:String,cardinality:Option<ArchitectureCardinality> }
 
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -260,6 +280,22 @@ impl Architect {
     async fn get_architecture_entity(&self, Parameters(a):Parameters<ArchitectureGet>)->CallToolResult {self.call("architecture.shared.get",a).await}
     #[tool(description="Get compact incoming/outgoing architecture relations and AI-visible Knowledge pointers. For source links request targetKind=source; requires separate repository grant and original generation for continuation. Request targetKind=document or section only with a shared document, or work with collaboration sharing. Source pointers are indexed evidence, not proof of implementation.")]
     async fn architecture_relationships(&self, Parameters(a):Parameters<ArchitectureRelations>)->CallToolResult {self.call("architecture.shared.relations",a).await}
+    #[tool(description="Architecture write grant: Create an authored entity with client UUID and full validated model; UI pattern includes structured UI/UX. Read back before retrying.")]
+    async fn create_architecture_entity(&self, Parameters(a):Parameters<ArchitectureCreate>)->CallToolResult {self.call("architecture.shared.create",a).await}
+    #[tool(description="Architecture write grant: Patch selected fields using exact revision. A supplied model replaces the complete model; retrieve it first.")]
+    async fn update_architecture_entity(&self, Parameters(a):Parameters<ArchitectureUpdate>)->CallToolResult {self.call("architecture.shared.update",a).await}
+    #[tool(description="Architecture write grant: Archive entity using exact revision; retain history and relationships.")]
+    async fn archive_architecture_entity(&self, Parameters(a):Parameters<ArchitectureRevision>)->CallToolResult {self.call("architecture.shared.archive",a).await}
+    #[tool(description="Architecture write grant: Restore archived entity with exact revision.")]
+    async fn restore_architecture_entity(&self, Parameters(a):Parameters<ArchitectureRevision>)->CallToolResult {self.call("architecture.shared.restore",a).await}
+    #[tool(description="Architecture write grant: Create relationship with UUID to a shared entity, AI-visible note, shared document/section/work or permitted indexed source. Source requires current generation and fingerprint.")]
+    async fn create_architecture_relationship(&self, Parameters(a):Parameters<ArchitectureEdgeCreate>)->CallToolResult {self.call("architecture.shared.edge.create",a).await}
+    #[tool(description="Architecture write grant: Update rationale and optional cardinality with exact revision; endpoints and relation immutable.")]
+    async fn update_architecture_relationship(&self, Parameters(a):Parameters<ArchitectureEdgeUpdate>)->CallToolResult {self.call("architecture.shared.edge.update",a).await}
+    #[tool(description="Architecture write grant: Archive visible relationship with exact revision.")]
+    async fn archive_architecture_relationship(&self, Parameters(a):Parameters<ArchitectureRevision>)->CallToolResult {self.call("architecture.shared.edge.archive",a).await}
+    #[tool(description="Architecture write grant: Restore visible archived relationship with exact revision.")]
+    async fn restore_architecture_relationship(&self, Parameters(a):Parameters<ArchitectureRevision>)->CallToolResult {self.call("architecture.shared.edge.restore",a).await}
 
     #[tool(description="Browse or search the outline of the one explicitly shared active document. Returns section IDs, hierarchy and revisions, not bodies. Continue with outlineRevision and nextOffset.")]
     async fn document_outline(&self, Parameters(a):Parameters<DocumentOutline>)->CallToolResult {self.call("document.shared.outline",a).await}

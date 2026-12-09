@@ -7,7 +7,7 @@ const api=window.architect;
 export function WorkerGrants({projectId,mode,documents,registers,repo,github,moreDocuments,moreRegisters,refreshRepository,hasMoreDocuments,hasMoreRegisters}:Props){
  const [grants,setGrants]=useState<McpStatus[]>([]),[slots,setSlots]=useState<Slot[]>([]),[more,setMore]=useState<number|null>(null);
  const [open,setOpen]=useState(false),[selected,setSelected]=useState(""),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
- const [write,setWrite]=useState(false),[collab,setCollab]=useState(false),[architecture,setArchitecture]=useState(false),[source,setSource]=useState(false);
+ const [write,setWrite]=useState(false),[collab,setCollab]=useState(false),[architecture,setArchitecture]=useState(false),[architectureWrite,setArchitectureWrite]=useState(false),[source,setSource]=useState(false);
  const [shareGithub,setShareGithub]=useState(false);
  useEffect(()=>{setShareGithub(false);},[github?.scopeId]);
  const [doc,setDoc]=useState(""),[reg,setReg]=useState(""),[regWrite,setRegWrite]=useState(false),[ack,setAck]=useState(false);
@@ -21,8 +21,8 @@ export function WorkerGrants({projectId,mode,documents,registers,repo,github,mor
  useEffect(()=>{setSource(false);},[repo?.scopeId]);
  async function create(){
   if(!chosen||busy||remote&&!ack)return;setBusy(true);setMessage("");
-  try{await api.workerEnable(projectId,{workerSlotId:chosen.id,workerConversationId:chosen.conversationId,allowWrite:write,collaboration:collab,architectureShared:architecture,repositoryScope:source?repo?.scopeId:null,documentId:doc||null,registerId:reg||null,registerWrite:regWrite,remoteAcknowledged:ack,githubScope:shareGithub?github?.scopeId:null},mode);
-   setOpen(false);setSelected("");setAck(false);setWrite(false);setCollab(false);setArchitecture(false);setSource(false);setShareGithub(false);setDoc("");setReg("");setRegWrite(false);await refresh();setMessage("Worker grant created");
+  try{await api.workerEnable(projectId,{workerSlotId:chosen.id,workerConversationId:chosen.conversationId,allowWrite:write,collaboration:collab,architectureShared:architecture,architectureWrite:architecture&&architectureWrite,repositoryScope:source?repo?.scopeId:null,documentId:doc||null,registerId:reg||null,registerWrite:regWrite,remoteAcknowledged:ack,githubScope:shareGithub?github?.scopeId:null},mode);
+   setOpen(false);setSelected("");setAck(false);setWrite(false);setCollab(false);setArchitecture(false);setArchitectureWrite(false);setSource(false);setShareGithub(false);setDoc("");setReg("");setRegWrite(false);await refresh();setMessage("Worker grant created");
   }catch(e){setMessage(String(e));}finally{setBusy(false);}
  }
  async function revoke(id:string){
@@ -34,14 +34,15 @@ export function WorkerGrants({projectId,mode,documents,registers,repo,github,mor
  return <Layout as="section" className="mcp-section worker-grants">
  <Layout className="context-tools"><Text as="strong">Conversation grants ({grants.length})</Text><Button disabled={busy} onClick={()=>refresh()}>Refresh worker grants</Button><Button variant={open?"secondary":"primary"} presentation="icon" aria-label={open?"Cancel worker grant":"New worker grant"} title={open?"Cancel worker grant":"New worker grant"} disabled={busy} onClick={()=>setOpen(v=>!v)}><Icon name={open?"close":"add"}/></Button></Layout>
  
- {grants.map(s=><Layout className="worker-grant" key={s.grantId}><Layout><Text as="strong">{s.workerLabel}</Text><Text as="small">{s.workerConversationId}</Text><Text as="small">{s.lastSuccess?"Last request "+new Date(s.lastSuccess).toLocaleString():"No successful request yet"}</Text></Layout><Layout className="context-tools"><Button onClick={()=>copy(s)}>Copy worker configuration</Button><Button disabled={busy} onClick={()=>revoke(s.grantId!)}>Revoke worker grant</Button></Layout></Layout>)}
+ {grants.map(s=><Layout className="worker-grant" key={s.grantId}><Layout><Text as="strong">{s.workerLabel}</Text><Text as="small">{s.workerConversationId}</Text><Text as="small">Architecture: {s.architectureShared?(s.architectureWrite?"Read / write":"Read only"):"Private"}</Text><Text as="small">{s.lastSuccess?"Last request "+new Date(s.lastSuccess).toLocaleString():"No successful request yet"}</Text></Layout><Layout className="context-tools"><Button onClick={()=>copy(s)}>Copy worker configuration</Button><Button disabled={busy} onClick={()=>revoke(s.grantId!)}>Revoke worker grant</Button></Layout></Layout>)}
  {open&&<FieldGroup disabled={busy} className="worker-form">
  <FieldLabel className="edit-label">Conversation<FieldSelect aria-label="Worker chat slot" value={selected} onChange={e=>setSelected(e.target.value)}><FieldOption value="">Select a chat slot</FieldOption>{slots.map(s=><FieldOption key={s.id} value={s.id}>{s.label} · {s.role} · {s.availability}</FieldOption>)}</FieldSelect></FieldLabel>
  {more!==null&&<Button onClick={()=>refresh(more)}>More chat slots</Button>}
  {chosen&&<Text as="p" className="muted">Bound to {chosen.conversationId}. Current assignment, assigned work, start and delivery are included.</Text>}
  <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={write} onChange={e=>setWrite(e.target.checked)}/> Worker can update AI-visible Knowledge</FieldLabel>
  <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={collab} onChange={e=>setCollab(e.target.checked)}/> Worker can read other chat slots and Work Items</FieldLabel>
- <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={architecture} onChange={e=>setArchitecture(e.target.checked)}/> Worker can read authored architecture</FieldLabel>
+ <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={architecture} onChange={e=>{setArchitecture(e.target.checked);if(!e.target.checked)setArchitectureWrite(false);}}/> Worker can read authored architecture</FieldLabel>
+ {architecture&&<FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={architectureWrite} onChange={e=>setArchitectureWrite(e.target.checked)}/> Worker can update architecture entities and relationships</FieldLabel>}
  <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={source} disabled={!repo?.ready} onChange={e=>setSource(e.target.checked)}/> Worker can read indexed repository source</FieldLabel>
  {repo?.ready?<Text as="small" className="muted">{repo.root}</Text>:<Button onClick={refreshRepository}>Refresh worker repository scope</Button>}
  <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={shareGithub} disabled={!github} onChange={e=>setShareGithub(e.target.checked)}/> Worker can read cached GitHub observations</FieldLabel>{github&&<Text as="small" className="muted">{github.fullName}{github.private?" · private":""}</Text>}

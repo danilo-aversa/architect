@@ -39,3 +39,7 @@ References: [OpenAI skills](https://developers.openai.com/plugins/build/skills),
 Local package generation requires `--config` pointing to the exact configuration file displayed by Architect in AI context. The bridge never searches AppData or guesses a connection file. Store generated packages in the configured Plugins directory (or another explicitly selected output). After changing the MCP directory, regenerate or update the client configuration and re-enable the grant.
 
 Cloud setup distribution uses a separate, explicitly requested archive; the binder validates the actual registered connection ID format and generates the portable `extensions.com.openai.apps` mapping. The eight canonical skills are shared with Local. Account/workspace upload availability and actual MCP authorization must be verified separately. Do not upload a setup archive as though it were a ready connected plugin.
+
+## Authored Architecture write scope
+
+Architecture sharing is read-only unless the user independently enables entity/relationship writes in a local, remote or conversation grant. Eight mutation tools use stable UUIDs and exact revision checks; no automatic deletion, source code execution or access to non-shared targets. Reconnect after changing the grant; refresh the registered cloud MCP tool catalogue after upgrading the bridge.

@@ -475,13 +475,13 @@ fn shared_page(a:&Value,items:Vec<Value>,more:bool,offset:i64,meta:Value)->Resul
 }
 fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let q=field(a,"query",512,false)?;ensure!(!q.trim().is_empty()||["subtype","surface","task","state","viewport","modality"].iter().any(|k|a.get(*k).and_then(Value::as_str).is_some_and(|v|!v.is_empty())),"Use a targeted architecture query or UI/UX facet");
-    let mut req=a.clone();req["archived"]=json!(false);req["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20));
+    let mut req=a.clone();let archived=a["archived"].as_bool().unwrap_or(false);ensure!(!archived||a["architectureWrite"]==true,"Archived records require architecture write sharing");req["archived"]=json!(archived);req["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20));
     let r=list(c,p,&req)?;let(_,offset)=page(&req);
     let items=r["items"].as_array().unwrap().iter().map(compact_entity).collect::<Vec<_>>();
     shared_page(a,items,r["nextOffset"].is_number(),offset,json!({"projectId":p,"provenance":"Declared"}))
 }
 fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
-    let current=entity(c,p,id(a,"id")?)?;active(&current)?;
+    let current=entity(c,p,id(a,"id")?)?;if current["archived"]==true{ensure!(a["architectureWrite"]==true&&a["archived"]==true,"Record is archived; restore it first");}
     let e=if a["historical"].as_bool().unwrap_or(false){historical_entity(c,p,id(a,"id")?,s(a,"revision")?)?}else{current};
     if let Some(rev)=a.get("revision").and_then(Value::as_str){ensure!(e["revision"]==rev,"Architecture entity changed; reload");}
     if a.get("field").and_then(Value::as_str)==Some("model"){
@@ -504,11 +504,76 @@ fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
     ensure!(remain.is_empty()||v["value"].as_str().is_some_and(|s|!s.is_empty()),"Budget too small");
     Ok(v)
 }
+// Architecture write access never expands the independently authorized target scopes.
+fn shared_edge_scope(c:&Connection,p:&str,a:&Value,e:&Value)->Result<()>{
+    let kind=s(e,"targetKind")?;
+    match kind{
+        "entity"=>{entity(c,p,id(e,"targetId")?)?;},
+        "note"=>{
+            let visible:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM notes WHERE project_id=? AND id=? AND visibility='AI' AND archived=0)",params![p,id(e,"targetId")?],|r|r.get(0))?;
+            ensure!(visible,"Relationship target outside shared scope");
+        },
+        "document"|"section"=>{
+            let doc=a["sharedDocumentId"].as_str().ok_or_else(||anyhow!("Document sharing not enabled"))?;
+            let target=id(e,"targetId")?;
+            let visible:bool=if kind=="document"{c.query_row("SELECT EXISTS(SELECT 1 FROM documents WHERE project_id=? AND id=? AND id=? AND archived=0)",params![p,target,doc],|r|r.get(0))?}else{c.query_row("SELECT EXISTS(SELECT 1 FROM document_sections s JOIN documents d ON d.id=s.document_id WHERE d.project_id=? AND s.id=? AND d.id=? AND d.archived=0 AND s.archived=0)",params![p,target,doc],|r|r.get(0))?};
+            ensure!(visible,"Relationship target outside shared scope");
+        },
+        "work"=>{ensure!(a["collaborationShared"]==true,"Work sharing not enabled");active(&external_target(c,p,kind,id(e,"targetId")?)?)?;},
+        "source"=>{
+            let source=e.get("source").ok_or_else(||anyhow!("Source required"))?;
+            let mut req=a.clone();if let Some(g)=source.get("generation"){req["generation"]=g.clone();}
+            let index=repository::shared_reference_index(c,p,&req)?;
+            ensure!(index.contains(s(source,"path")?,s(source,"hash")?),"Source outside shared scope or fingerprint changed");
+            if let Some(root)=source.get("rootRevision"){ensure!(root.as_str()==Some(root_revision(c,p)?.as_str()),"Source attachment changed");}
+        },
+        _=>bail!("Invalid relationship target kind")
+    }
+    Ok(())
+}
+fn shared_write(c:&mut Connection,p:&str,m:&str,a:&Value)->Result<Value>{
+    ensure!(a["architectureWrite"]==true,"Architecture write sharing not enabled");
+    let i=id(a,"id")?;
+    let v=match m{
+        "architecture.shared.create"=>{ensure!(a.get("revision").is_none(),"Create does not accept a revision");save_entity(c,p,a)?},
+        "architecture.shared.update"=>{
+            let old=entity(c,p,i)?;active(&old)?;
+            ensure!(old["revision"]==s(a,"revision")?,"Entity changed; reload");
+            let patch=a.get("patch").and_then(Value::as_object).ok_or_else(||anyhow!("Patch required"))?;
+            ensure!(!patch.is_empty(),"Patch required");
+            let mut merged=old;
+            for (key,value) in patch{ensure!(["name","kind","status","description","model"].contains(&key.as_str())&&!value.is_null(),"Invalid architecture patch field");merged[key]=value.clone();}
+            save_entity(c,p,&merged)?
+        },
+        "architecture.shared.archive"|"architecture.shared.restore"=>archive(c,p,a,"entity",m.ends_with(".archive"))?,
+        "architecture.shared.edge.create"=>{shared_edge_scope(c,p,a,a)?;create_edge(c,p,a)?},
+        "architecture.shared.edge.update"|"architecture.shared.edge.archive"|"architecture.shared.edge.restore"=>{
+            let e=edge(c,p,i)?;shared_edge_scope(c,p,a,&e)?;
+            if m.ends_with(".update"){edit_edge(c,p,a)?}else{archive(c,p,a,"edge",m.ends_with(".archive"))?}
+        },
+        _=>bail!("Invalid architecture write operation")
+    };
+    Ok(json!({"saved":true,"id":v["id"],"projectId":v["projectId"],"revision":v["revision"],"archived":v["archived"],"name":v.get("name"),"kind":v.get("kind"),"fromId":v.get("fromId"),"relation":v.get("relation"),"targetKind":v.get("targetKind")}))
+}
+fn shared_archived_relations(c:&Connection,p:&str,i:&str,a:&Value,kind:&str,limit:i64,offset:i64)->Result<Value>{
+    ensure!(a["architectureWrite"]==true,"Archived relationships require architecture write sharing");
+    let mut st=c.prepare(&format!("SELECT {EDGE} FROM architecture_edges WHERE project_id=?1 AND archived=1 AND (from_id=?2 OR (target_kind='entity' AND target_id=?2)) AND (?3='all' OR target_kind=?3) ORDER BY relation,id"))?;
+    let mut rows=st.query(params![p,i,kind])?;let mut skipped=0;let mut items=Vec::new();let mut more=false;
+    while let Some(row)=rows.next()?{
+        let e=edge_row(row)?;
+        if shared_edge_scope(c,p,a,&e).is_err(){continue;}
+        if skipped<offset{skipped+=1;continue;}
+        if items.len()>=limit as usize{more=true;break;}
+        items.push(json!({"id":e["id"],"revision":e["revision"],"archived":true,"fromId":e["fromId"],"relation":e["relation"],"targetKind":e["targetKind"],"targetId":e["targetId"]}));
+    }
+    shared_page(a,items,more,offset,json!({"entityId":i,"targetKind":kind,"archived":true}))
+}
 fn shared_relations(c:&Connection,p:&str,a:&Value)->Result<Value>{
-    let i=id(a,"id")?;let v=entity(c,p,i)?;active(&v)?;
+    let i=id(a,"id")?;let v=entity(c,p,i)?;if a["archived"]!=true{active(&v)?;}
     let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20);let(_,offset)=page(a);
     let kind=a.get("targetKind").and_then(Value::as_str).unwrap_or("all");
     ensure!(["all","entity","note","source","document","section","work"].contains(&kind),"Invalid target kind");
+    if a["archived"]==true{return shared_archived_relations(c,p,i,a,kind,limit,offset);}
     if ["document","section","work"].contains(&kind){return shared_external_relations(c,p,i,a,kind,limit,offset);}
     if kind=="source"{
         // Source links are a distinct query, requiring both architecture and
@@ -791,6 +856,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "architecture.shared.search"=>shared_search(c,p,a),
         "architecture.shared.get"=>shared_get(c,p,a),
         "architecture.shared.relations"=>shared_relations(c,p,a),
+        "architecture.shared.create"|"architecture.shared.update"|"architecture.shared.archive"|"architecture.shared.restore"|"architecture.shared.edge.create"|"architecture.shared.edge.update"|"architecture.shared.edge.archive"|"architecture.shared.edge.restore"=>shared_write(c,p,m,a),
         "architecture.get"=>entity(c,p,id(a,"id")?),
         "architecture.revision"=>historical_entity(c,p,id(a,"id")?,s(a,"revision")?),
         "architecture.save"=>save_entity(c,p,a),
@@ -833,6 +899,33 @@ pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
 mod tests{
     use super::*;
     fn uid()->String{Uuid::new_v4().to_string()}
+    #[test]fn shared_write_is_revisioned_and_scope_bound(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);
+        let x=uid();let y=uid();let edge_id=uid();
+        let mut create=json!({"projectId":p,"id":x,"name":"Prototype","kind":"UI pattern","status":"Planned","description":"First","model":{"ui":{"subtype":"Prototype","key":"prototype.cloud","provenance":"Declared","nodes":[]}}});
+        assert!(dispatch(&mut c,"architecture.shared.create",&create).is_err());
+        create["architectureWrite"]=json!(true);assert_eq!(dispatch(&mut c,"architecture.shared.create",&create).unwrap()["revision"],"1");
+        assert!(dispatch(&mut c,"architecture.shared.create",&create).is_err());
+        let update=json!({"projectId":p,"architectureWrite":true,"id":x,"revision":"1","patch":{"description":"Second"}});
+        assert_eq!(dispatch(&mut c,"architecture.shared.update",&update).unwrap()["revision"],"2");
+        assert!(dispatch(&mut c,"architecture.shared.update",&update).is_err());
+        assert_eq!(entity(&c,&p,&x).unwrap()["model"]["ui"]["key"],"prototype.cloud");
+        let mut foreign=update.clone();foreign["projectId"]=json!(q);assert!(dispatch(&mut c,"architecture.shared.update",&foreign).is_err());
+        dispatch(&mut c,"architecture.shared.create",&json!({"projectId":p,"architectureWrite":true,"id":y,"name":"Screen","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Screen/flow","key":"screen.cloud","provenance":"Declared"}}})).unwrap();
+        let mut relation=json!({"projectId":p,"architectureWrite":true,"id":edge_id,"fromId":x,"targetKind":"entity","targetId":y,"relation":"illustrates","rationale":"Reference"});
+        dispatch(&mut c,"architecture.shared.edge.create",&relation).unwrap();
+        relation["revision"]=json!("1");relation["rationale"]=json!("Revised");
+        assert_eq!(dispatch(&mut c,"architecture.shared.edge.update",&relation).unwrap()["revision"],"2");
+        relation["revision"]=json!("2");assert_eq!(dispatch(&mut c,"architecture.shared.edge.archive",&relation).unwrap()["archived"],true);
+        assert_eq!(dispatch(&mut c,"architecture.shared.relations",&json!({"projectId":p,"architectureWrite":true,"id":x,"archived":true})).unwrap()["items"][0]["id"],edge_id);
+        relation["revision"]=json!("3");assert_eq!(dispatch(&mut c,"architecture.shared.edge.restore",&relation).unwrap()["archived"],false);
+        let n=uid();save_note(&mut c,&json!({"projectId":p,"id":n,"title":"Private","kind":"Decision","summary":"","body":"","provenance":"Declared","visibility":"Local"})).unwrap();
+        assert!(dispatch(&mut c,"architecture.shared.edge.create",&json!({"projectId":p,"architectureWrite":true,"id":uid(),"fromId":x,"targetKind":"note","targetId":n,"relation":"justified-by","rationale":""})).is_err());
+        assert_eq!(dispatch(&mut c,"architecture.shared.archive",&json!({"projectId":p,"architectureWrite":true,"id":x,"revision":"2"})).unwrap()["revision"],"3");
+        assert!(dispatch(&mut c,"architecture.shared.search",&json!({"projectId":p,"query":"prototype.cloud","archived":true})).is_err());
+        assert_eq!(dispatch(&mut c,"architecture.shared.search",&json!({"projectId":p,"architectureWrite":true,"query":"prototype.cloud","archived":true})).unwrap()["items"][0]["id"],x);
+        assert_eq!(dispatch(&mut c,"architecture.shared.restore",&json!({"projectId":p,"architectureWrite":true,"id":x,"revision":"3"})).unwrap()["revision"],"4");
+    }
     #[test]fn ui_catalogue_revision_scope_and_validation(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
