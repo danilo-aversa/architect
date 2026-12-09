@@ -46,7 +46,7 @@ const scenarios=[
  {id:"knowledge",nav:"Knowledge",prepare:async p=>{await pick(p,/Fixture decision/);await field(p,"Record title").waitFor();}},
  {id:"documents",nav:"Documents",prepare:async p=>{await pick(p,/Fixture design document/);await pick(p,/Fixture section/);await field(p,"Section Markdown").waitFor();}},
  {id:"architecture",nav:"Architecture",prepare:async p=>{await pick(p,/Fixture data entity/);await field(p,"Architecture name").waitFor();await click(p,"Show map");}},
- {id:"ui-ux",nav:"UI/UX",prepare:async p=>{await p.getByRole("combobox",{name:"UI/UX subtype filter"}).selectOption("Prototype");await click(p,"New entity");await p.getByRole("button",{name:"Import implementation capture",exact:true}).waitFor();}},
+ {id:"ui-ux",nav:"UI/UX",prepare:async p=>{await pick(p,/Native Button/);await p.locator("[data-native-component=\"component.button\"]").waitFor();}},
  {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();}},
  {id:"repository",nav:"Repository",prepare:async p=>{await pick(p,/VeryLongComponentNameWithoutWordBreaks/);await p.locator(".source-code").waitFor();}},
  {id:"work-items",nav:"Work items",prepare:async p=>{await pick(p,/Fixture work item/);await field(p,"Work title").waitFor();}},
@@ -169,7 +169,7 @@ async function compositionAudit(){
    if(!canonical)canonical=invariant;else assert.deepEqual(invariant,canonical,name+": shared page composition diverges from Knowledge");
    if(deep||["Documents","Architecture"].includes(name))await capture(p,"composition-empty-"+name.toLowerCase().replaceAll(" ","-"));
   }
-  await click(p,"UI/UX");await p.getByRole("combobox",{name:"UI/UX subtype filter"}).waitFor();await click(p,"New entity");await field(p,"Canonical key").waitFor();await p.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await click(p,"Add prototype element");await p.getByText("Interactive prototype",{exact:true}).waitFor();await click(p,"Action");await p.getByText("Action: Action",{exact:true}).waitFor();await p.getByRole("combobox",{name:"Preview theme",exact:true}).selectOption("Light");await p.getByRole("combobox",{name:"Preview width",exact:true}).selectOption("Compact");assert.equal(await p.locator(".ar-prototype-canvas").getAttribute("data-preview-theme"),"light");assert.equal(await p.locator(".ar-prototype-canvas").getAttribute("data-preview-width"),"compact");await click(p,"Open Prototype Studio");const studio=p.getByRole("dialog",{name:"Prototype Studio",exact:true});await studio.waitFor();
+  await click(p,"UI/UX");await p.getByRole("combobox",{name:"UI/UX subtype filter"}).waitFor();await click(p,"New entity");await field(p,"Canonical key").waitFor();await p.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await click(p,"Add prototype element");await click(p,"Concept");await p.getByText("Concept simulation",{exact:true}).waitFor();await click(p,"Action");await p.getByText("Action: Action",{exact:true}).waitFor();await p.getByRole("combobox",{name:"Preview theme",exact:true}).selectOption("Light");await p.getByRole("combobox",{name:"Preview width",exact:true}).selectOption("Compact");assert.equal(await p.locator(".ar-prototype-canvas").getAttribute("data-preview-theme"),"light");assert.equal(await p.locator(".ar-prototype-canvas").getAttribute("data-preview-width"),"compact");await click(p,"Open Prototype Studio");const studio=p.getByRole("dialog",{name:"Prototype Studio",exact:true});await studio.waitFor();
   await studio.getByRole("button",{name:"Select Action",exact:true}).click();
   const first=await studio.getByRole("button",{name:"Select Action",exact:true}).boundingBox();assert.ok(first);
   await p.mouse.move(first.x+first.width/2,first.y+first.height/2);await p.mouse.down();await p.mouse.move(first.x+first.width/2+30,first.y+first.height/2+25,{steps:5});await p.mouse.up();
@@ -197,6 +197,43 @@ async function compositionAudit(){
  finally{await context.close();}
 }
 
+async function nativeCatalogueAudit(){
+ const source=await readFile("crates/core/src/architecture.rs","utf8");
+ const start=source.indexOf('("system.architect"'),end=source.indexOf("    ];",start);
+ const rows=[...source.slice(start,end).matchAll(/\("([^"]*)","([^"]*)","([^"]*)","([^"]*)","([^"]*)","([^"]*)","([^"]*)"\)/g)].map(m=>m.slice(1));
+ const specimens=rows.filter(([key,name])=>(key.startsWith("component.")||key==="layout.workspace-page")&&!["Disclosure","DisclosureTitle"].includes(name));
+ assert.ok(specimens.length>=98,"Expected full native component inventory");
+ const records=specimens.map(([key,name,subtype,description])=>({name,uiKey:key,uiSubtype:subtype,description,model:{ui:{key,subtype,provenance:"Declared",nodes:[],scenarios:[]}}}));
+ const {context,p,errors}=await contextFor({width:1320,height:850},"dark");
+ try{
+  await boot(p);await p.evaluate(records=>window.__uxFixture.setCatalogue(records),records);await click(p,"UI/UX");
+  for(const [key,name] of specimens){
+   await field(p,"Search UI/UX").fill(key);
+   const item=p.locator(".arch-list").getByRole("button").filter({hasText:name}).first();
+   await item.waitFor();await item.click();
+   const specimen=p.locator('[data-native-component="'+key+'"]');await specimen.waitFor();
+   assert.ok(await specimen.evaluate(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0&&e.childElementCount>0),"Empty native specimen "+key);
+   assert.equal(await field(p,"Canonical key").count(),0,key+" exposed metadata by default");
+   assert.equal(await p.getByRole("button",{name:"Visual",exact:true}).getAttribute("aria-pressed"),"true");
+   if(key==="component.button"){
+    const primary=specimen.locator('button[data-variant=primary]').filter({hasText:/^Button$/}).first();
+    await primary.click();await specimen.getByText("Action: primary",{exact:true}).waitFor();
+    assert.equal(await specimen.locator('button[data-variant=primary][disabled]').count(),1);
+    assert.ok(await specimen.locator('button[data-variant=primary][aria-busy=true]').count()>=1);
+    await capture(p,"native-button-dark");
+    await p.getByRole("combobox",{name:"Visual theme",exact:true}).selectOption("Light");
+    await p.locator('.native-specimen-canvas[data-preview-theme=light]').waitFor();await capture(p,"native-button-light");
+    await click(p,"Details");assert.equal(await field(p,"Canonical key").inputValue(),key);await click(p,"Visual");await specimen.waitFor();
+   }
+   if(key==="component.modal"){await specimen.getByRole("button",{name:"Open modal specimen",exact:true}).click();await p.getByRole("dialog",{name:"Edit record",exact:true}).waitFor();await p.keyboard.press("Escape");await p.getByRole("dialog",{name:"Edit record",exact:true}).waitFor({state:"hidden"});}
+   if(key==="component.checkbox"){const ck=specimen.getByRole("checkbox",{name:"Checked",exact:true});assert.equal(await ck.isChecked(),true);await ck.uncheck();assert.equal(await ck.isChecked(),false);}
+  }
+  assert.deepEqual(errors,[],"Native component specimen console errors");
+  assert.deepEqual(await p.evaluate(()=>window.__uxFixture.errors.slice()),[],"Native component specimen fixture errors");
+  report.journeys.push({name:"All active source-defined native component specimens, actual Button variants, themes, interaction and metadata isolation",status:"PASS",source:"renderer-fixture",components:specimens.length});
+ }catch(e){report.errors.push({state:"native-catalogue",stage:"interaction",message:String(e).slice(0,2000)});}
+ finally{await context.close();}
+}
 async function journeys(){
  // Separate bounded keyboard/data-interaction scenarios on fixtures.
  const {context,p,errors}=await contextFor({width:1320,height:850},"dark");
@@ -243,7 +280,7 @@ async function journeys(){
 try{
  const channel=process.env.UX_BROWSER_CHANNEL||(process.platform==="win32"?"msedge":undefined);
  browser=await chromium.launch({headless:true,...(channel?{channel}:{}),...(process.env.UX_BROWSER_EXECUTABLE?{executablePath:process.env.UX_BROWSER_EXECUTABLE}:{})});
- if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await compositionAudit();}
+ if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await compositionAudit();await nativeCatalogueAudit();}
  if(baseline)await compareBaseline(report,browser,resolve(baseline));
 }catch(e){report.errors.push({state:"harness",stage:"execution",message:String(e).slice(0,2000)});}
 finally{if(browser)await browser.close();await new Promise(ok=>server.close(ok));const summary=await report.write();console.log("UX_SUMMARY "+JSON.stringify(summary));if(report.errors.length){for(const e of report.errors)console.error("UX_EXECUTION_ERROR "+JSON.stringify(e));}if(report.errors.length||!report.states.length||strict&&summary.findings.error)process.exitCode=1;}
