@@ -20,7 +20,7 @@ async function boundedFile(file,max){
 const clean=(value,max)=>typeof value==="string"?value.replace(/[\x00-\x1f\x7f]/g," ").slice(0,max):"";
 async function readEvidence(file){
   const e=JSON.parse((await boundedFile(file,64*1024)).toString("utf8"));
-  if(e?.format!=="architect.ux.capture.v1"||!["renderer-fixture","desktop-real","desktop","real-desktop","fixture"].includes(e.source)&&!/^desktop[-\w]*$/.test(e.source||""))throw Error("Unsupported UX capture");
+  if(e?.format!=="architect.ux.capture.v1"||typeof e.source!=="string"||!/^[a-zA-Z0-9._-]{1,80}$/.test(e.source))throw Error("Unsupported UX capture");
   if(typeof e.screenshot!=="string"||!/^[a-zA-Z0-9._-]+\.png$/.test(e.screenshot)||path.basename(file)!==e.screenshot.replace(/\.png$/,".evidence.json"))throw Error("Invalid capture filename");
   if(!/^[a-f0-9]{64}$/.test(e.sha256||""))throw Error("Missing image fingerprint");
   const directory=await fs.realpath(path.dirname(file)),imagePath=path.join(directory,e.screenshot);
