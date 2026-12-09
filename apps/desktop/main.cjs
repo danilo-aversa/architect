@@ -10,9 +10,9 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
   const exe="architect-core"+(process.platform==="win32"?".exe":"");
   core=new CoreClient(app.isPackaged?join(process.resourcesPath,"core",exe):join(__dirname,"../../target/release",exe),join(data,"architect.sqlite"));
   const bridge=app.isPackaged?join(process.resourcesPath,"core","architect-mcp.exe"):join(__dirname,"../../target/release","architect-mcp"+(process.platform==="win32"?".exe":""));
-  local=new LocalAccess(core,data,bridge,status=>{if(win&&!win.isDestroyed())win.webContents.send("architect:mcp-status",status);},change=>{if(win&&!win.isDestroyed())win.webContents.send("architect:knowledge-changed",change);});
+  local=new LocalAccess(core,data,bridge,status=>{if(win&&!win.isDestroyed())win.webContents.send("architect:mcp-status",status);},change=>{if(win&&!win.isDestroyed())win.webContents.send(change.type==="register"?"architect:register-changed":"architect:knowledge-changed",change);});
   ipcMain.handle("architect:mcp-status",e=>{if(!trusted(e))throw Error("Operation not available.");return local.status();});
-  ipcMain.handle("architect:mcp-enable",(e,p,w)=>{if(!trusted(e))throw Error("Operation not available.");return local.enable(p,w);});
+  ipcMain.handle("architect:mcp-enable",(e,p,w,scope)=>{if(!trusted(e))throw Error("Operation not available.");return local.enable(p,w,scope);});
   ipcMain.handle("architect:mcp-disable",e=>{if(!trusted(e))throw Error("Operation not available.");return local.disable();});
   ipcMain.handle("architect:call",(e,m,p)=>{if(!trusted(e)||!allowed.has(m))throw Error("Operation not available.");return core.call(m,p);});
   ipcMain.handle("architect:root",async e=>{if(!trusted(e))throw Error("Operation not available.");const r=await dialog.showOpenDialog(win,{properties:["openDirectory"]});return r.canceled?null:r.filePaths[0];});

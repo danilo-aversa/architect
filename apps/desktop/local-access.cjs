@@ -5,18 +5,24 @@ const {writeFileSync,renameSync,rmSync}=require("node:fs");
 const {join}=require("node:path");
 const reads=new Set(["context.overview","context.search","context.get","context.changes"]);
 const writes=new Set(["context.create","context.update"]);
+const collaborationReads=new Set(["shared.work.list","shared.work.get","shared.chat.list","shared.chat.get"]);
+const registerReads=new Set(["shared.register.info","shared.register.column","shared.register.query","shared.register.cell"]);
+const registerWrite="shared.register.set";
 const MAX=1024*1024;
 class LocalAccess {
  constructor(core,data,bridge,changed,mutated=()=>{}){this.mutated=mutated;this.core=core;this.path=join(data,"mcp-local.json");this.bridge=bridge;this.changed=changed;this.session=null;this.starting=false;rmSync(this.path,{force:true});}
- status(){const s=this.session;return {active:!!s,projectId:s?.projectId??null,allowWrite:s?.allowWrite??false,configPath:this.path,bridge:this.bridge};}
- async enable(projectId,allowWrite){
+ status(){const s=this.session;return {active:!!s,projectId:s?.projectId??null,allowWrite:s?.allowWrite??false,collaboration:s?.collaboration??false,registerId:s?.registerId??null,registerName:s?.registerName??null,registerWrite:s?.registerWrite??false,configPath:this.path,bridge:this.bridge};}
+ async enable(projectId,allowWrite,scope={}){
   if(this.starting)throw Error("Connection is starting");
   if(typeof projectId!=="string"||typeof allowWrite!=="boolean")throw Error("Invalid connection settings");
+  if(!scope||typeof scope!=="object"||Array.isArray(scope))throw Error("Invalid sharing scope");
+  const collaboration=scope.collaboration===true,registerId=typeof scope.registerId==="string"&&scope.registerId?scope.registerId:null,registerWrite=!!registerId&&scope.registerWrite===true;
   this.starting=true;
   try{
    await this.core.call("context.overview",{projectId});
+   let registerName=null;if(registerId){const info=await this.core.call("register.get",{projectId,registerId});registerName=info.name;}
    this.disable();
-   const s={projectId,allowWrite,token:randomBytes(32).toString("hex"),server:null,sockets:new Set()};
+   const s={projectId,allowWrite,collaboration,registerId,registerName,registerWrite,token:randomBytes(32).toString("hex"),server:null,sockets:new Set()};
    s.server=createServer(socket=>this.accept(s,socket));
    try{
     await new Promise((ok,fail)=>{s.server.once("error",fail);s.server.listen(0,"127.0.0.1",()=>{s.server.removeListener("error",fail);ok();});});
@@ -44,11 +50,14 @@ class LocalAccess {
     const frame=Buffer.concat(chunks);chunks=[];
     const newline=frame.indexOf(10);if(newline!==frame.length-1)throw Error("Invalid request");
     const r=JSON.parse(frame.subarray(0,newline).toString("utf8"));
-    if(this.session!==s||typeof r.token!=="string"||r.token.length!==64||!timingSafeEqual(Buffer.from(r.token,"utf8"),Buffer.from(s.token,"utf8")))return reject("Connection not authorized");
-    if(!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method)))return reject("Operation not enabled for this connection");
+    if(this.session!==s||typeof r.token!=="string"||!/^[0-9a-f]{64}$/.test(r.token)||!timingSafeEqual(Buffer.from(r.token,"utf8"),Buffer.from(s.token,"utf8")))return reject("Connection not authorized");
     if(!r.params||typeof r.params!=="object"||Array.isArray(r.params)||r.params.projectId!==s.projectId)return reject("Project scope mismatch");
-    const result=await this.core.call(r.method,{...r.params,projectId:s.projectId});
-    if(writes.has(r.method))this.mutated({projectId:s.projectId,id:result.id,revision:result.revision});
+    const isRegister=registerReads.has(r.method)||r.method===registerWrite;
+    if(!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite))))return reject("Operation not enabled for this connection");
+    if(isRegister&&r.params.registerId!=null&&r.params.registerId!==s.registerId)return reject("Register scope mismatch");
+    const result=await this.core.call(r.method,{...r.params,projectId:s.projectId,...(isRegister?{registerId:s.registerId}:{})});
+    if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});
+    if(r.method===registerWrite)this.mutated({type:"register",projectId:s.projectId,registerId:s.registerId,rowId:result.rowId,columnId:result.columnId,revision:result.revision});
     if(this.session!==s)return reject("Connection disabled");
     reply({ok:true,result});
    }catch(e){reject(String(e?.message||"Request rejected").slice(0,512));}

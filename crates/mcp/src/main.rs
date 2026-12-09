@@ -6,22 +6,18 @@ use serde_json::{json, Value};
 use std::{io::Read, path::PathBuf, time::Duration};
 use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, net::TcpStream, time::timeout};
 
-#[derive(Deserialize)]
+#[derive(Clone,Deserialize)]
 #[serde(rename_all="camelCase")]
 struct Config { port:u16, token:String, project_id:String }
 
 #[derive(Clone)]
-struct Architect { config: PathBuf }
+struct Architect { config: Config }
 
 impl Architect {
     async fn request(&self, method:&str, mut params:Value) -> Result<Value> {
-        let config:Config = {
-            let file=std::fs::File::open(&self.config).context("Enable local MCP in Architect first")?;
-            let mut raw=Vec::new(); file.take(8193).read_to_end(&mut raw)?;
-            ensure!(raw.len()<=8192,"Invalid connection configuration");
-            serde_json::from_slice(&raw).context("Invalid connection configuration")?
-        };
+        let config=&self.config;
         ensure!(config.port>0 && config.token.len()==64,"Invalid connection configuration");
+        if let Some(obj)=params.as_object_mut(){obj.retain(|k,v|k=="value"||!v.is_null());}
         params["projectId"]=json!(config.project_id);
         let mut frame=serde_json::to_vec(&json!({"token":config.token,"method":method,"params":params}))?;
         ensure!(frame.len()<=1024*1024,"Request too large"); frame.push(b'\n');
@@ -95,6 +91,35 @@ struct Patch {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct Update { id:String, revision:String, patch:Patch }
 
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct WorkList { query:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct ChatList { availability:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct SharedDetail { id:String,revision:Option<String>,field:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32> }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct RegisterInfo { limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct RegisterColumn { register_id:String,column_id:String,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct RegisterQuery { register_id:String,column_ids:Vec<String>,query:Option<String>,sort_column_id:Option<String>,direction:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct RegisterCell { register_id:String,row_id:String,column_id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32> }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+enum Scalar { String(String),Number(f64),Boolean(bool),Null(()) }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct RegisterSet { register_id:String,row_id:String,column_id:String,revision:String,value:Scalar }
+
 #[tool_router(server_handler)]
 impl Architect {
     #[tool(description="Identify the explicitly connected project and its AI-visible change cursor. Never returns local roots or the whole project.")]
@@ -109,6 +134,25 @@ impl Architect {
     async fn create_knowledge(&self, Parameters(a):Parameters<Create>)->CallToolResult {self.call("context.create",a).await}
     #[tool(description="Patch named fields of an existing AI-visible record at its exact revision, only when writes are enabled. Returns a saved receipt or conflict.")]
     async fn update_knowledge(&self, Parameters(a):Parameters<Update>)->CallToolResult {self.call("context.update",a).await}
+    #[tool(description="List compact work items only when collaboration sharing is enabled. Query or paginate; retrieve one detail separately.")]
+    async fn list_work_items(&self, Parameters(a):Parameters<WorkList>)->CallToolResult {self.call("shared.work.list",a).await}
+    #[tool(description="Get a work item summary or one field (objective, nextAction, links) in bounded UTF-8 windows. Use returned revision for continuation.")]
+    async fn get_work_item(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("shared.work.get",a).await}
+    #[tool(description="List current chat slots, optionally filtered by Free, Reserved, Busy or Suspended. Requires collaboration sharing. No full history.")]
+    async fn list_chat_slots(&self, Parameters(a):Parameters<ChatList>)->CallToolResult {self.call("shared.chat.list",a).await}
+    #[tool(description="Read one current chat slot and compact assignment/delivery. Optional field: assignmentBrief, deliveryResult, deliveryNextAction, deliveryLinks, conversationLink. Read-only.")]
+    async fn get_chat_slot(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("shared.chat.get",a).await}
+    #[tool(description="Describe the single explicitly shared register, with paginated column IDs and types. No cell values.")]
+    async fn shared_register_info(&self, Parameters(a):Parameters<RegisterInfo>)->CallToolResult {self.call("shared.register.info",a).await}
+    #[tool(description="Read one shared register column's metadata and paginated select options.")]
+    async fn get_register_column(&self, Parameters(a):Parameters<RegisterColumn>)->CallToolResult {self.call("shared.register.column",a).await}
+    #[tool(description="Query a shared register with explicit 1–8 column IDs, optional query and typed sort. Compact paginated cell previews; get one cell for exact value.")]
+    async fn query_register(&self, Parameters(a):Parameters<RegisterQuery>)->CallToolResult {self.call("shared.register.query",a).await}
+    #[tool(description="Get one shared register cell and revision. Strings may be returned in bounded UTF-8 windows; null, false and zero remain distinct.")]
+    async fn get_register_cell(&self, Parameters(a):Parameters<RegisterCell>)->CallToolResult {self.call("shared.register.cell",a).await}
+    #[tool(description="Update one cell in the explicitly shared register, only if register writes are enabled. Pass exact cell revision (0 for an untouched cell) and typed value or null. Returns a saved receipt.")]
+    async fn set_register_cell(&self, Parameters(a):Parameters<RegisterSet>)->CallToolResult {self.call("shared.register.set",a).await}
+
 }
 #[tokio::main]
 async fn main()->Result<()>{
@@ -119,6 +163,10 @@ async fn main()->Result<()>{
         _=>return Err(anyhow!("Usage: architect-mcp --config <path>"))
     };
     ensure!(args.next().is_none(),"Unexpected argument");
+    let file=std::fs::File::open(&config).context("Enable local MCP in Architect, then reconnect the client")?;
+    let mut raw=Vec::new();file.take(8193).read_to_end(&mut raw)?;
+    ensure!(raw.len()<=8192,"Invalid connection configuration");
+    let config:Config=serde_json::from_slice(&raw).context("Invalid connection configuration")?;
     let service=Architect{config}.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())

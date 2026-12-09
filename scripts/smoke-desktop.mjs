@@ -24,15 +24,18 @@ try{
  await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
  const config=join(data,"mcp-local.json"),cfg=JSON.parse(await readFile(config,"utf8"));
  assert.equal(cfg.token.length,64);
- client=spawn(resolve("dist/win-unpacked/resources/core/architect-mcp.exe"),["--config",config],{stdio:["pipe","pipe","pipe"],windowsHide:true});
+ let lines,seq=0;const pending=new Map();
+ function connect(){client=spawn(resolve("dist/win-unpacked/resources/core/architect-mcp.exe"),["--config",config],{stdio:["pipe","pipe","pipe"],windowsHide:true});
  client.stderr.on("data",()=>{});
- const lines=createInterface({input:client.stdout});let seq=0;const pending=new Map();
- lines.on("line",line=>{const v=JSON.parse(line),p=pending.get(v.id);if(p){clearTimeout(p.timer);pending.delete(v.id);p.resolve(v);}});
+ lines=createInterface({input:client.stdout});
+ lines.on("line",line=>{const v=JSON.parse(line),p=pending.get(v.id);if(p){clearTimeout(p.timer);pending.delete(v.id);p.resolve(v);}});}
+ connect();
  function request(method,params={}){return new Promise((resolve,reject)=>{const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error("MCP timeout: "+method));},25000);pending.set(id,{timer,resolve});client.stdin.write(JSON.stringify({jsonrpc:"2.0",id,method,params})+"\n");});}
- const initialized=await request("initialize",{protocolVersion:"2025-11-25",capabilities:{},clientInfo:{name:"architect-smoke",version:"1"}});
- assert.ok(initialized.result,JSON.stringify(initialized));client.stdin.write(JSON.stringify({jsonrpc:"2.0",method:"notifications/initialized"})+"\n");
+ async function initialize(){const initialized=await request("initialize",{protocolVersion:"2025-11-25",capabilities:{},clientInfo:{name:"architect-smoke",version:"1"}});assert.ok(initialized.result,JSON.stringify(initialized));client.stdin.write(JSON.stringify({jsonrpc:"2.0",method:"notifications/initialized"})+"\n");}
+ await initialize();
  const list=await request("tools/list");assert.ok(list.result?.tools.some(t=>t.name==="search_knowledge"),JSON.stringify(list));
  async function tool(name,args){const v=await request("tools/call",{name,arguments:args});assert.ok(v.result,JSON.stringify(v));return v.result;}
+ assert.equal((await tool("list_work_items",{})).isError,true);assert.equal((await tool("shared_register_info",{})).isError,true);
  const overview=await tool("project_overview",{});assert.equal(JSON.parse(overview.content[0].text).projectId,cfg.projectId);
  const search=await tool("search_knowledge",{query:"delta",budgetBytes:1024});assert.equal(JSON.parse(search.content[0].text).items.length,1);
  const id=randomUUID(),create={id,title:"MCP record",kind:"Note",summary:"Shared",body:"Persisted through the real stdio client",provenance:"Declared"};
@@ -41,6 +44,7 @@ try{
  assert.equal((await tool("project_overview",{})).isError,true);
  await page.getByRole("checkbox",{name:"Allow creating and updating AI-visible records"}).check();
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
+ assert.equal((await tool("project_overview",{})).isError,true);client.stdin.end();client.kill();connect();await initialize();
  const created=await tool("create_knowledge",create);assert.equal(JSON.parse(created.content[0].text).saved,true);
  const update=await tool("update_knowledge",{id,revision:"1",patch:{summary:"Updated via MCP"}});assert.equal(JSON.parse(update.content[0].text).revision,"2");
  assert.equal((await tool("update_knowledge",{id,revision:"1",patch:{summary:"stale"}})).isError,true);
@@ -103,4 +107,24 @@ try{
  await page.getByRole("button",{name:"Reload file",exact:true}).click();
  await page.locator(".source-code").filter({hasText:"fn changed_smoke()"}).waitFor();
  console.log("Repository: background scan, excluded secret, read-only UTF-8 preview, changed file PASS");
+ await page.getByRole("button",{name:"Close repository"}).click();
+ await page.getByRole("button",{name:"AI context",exact:true}).click();
+ await page.getByRole("checkbox",{name:"Share Work Items and current chat coordination (read only)"}).check();
+ await page.getByRole("combobox",{name:"Shared register"}).selectOption({label:"Technology register"});
+ await page.getByRole("checkbox",{name:"Allow updating cells in this register"}).check();
+ await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
+ assert.equal((await tool("project_overview",{})).isError,true);client.stdin.end();client.kill();connect();await initialize();
+ const work=JSON.parse((await tool("list_work_items",{})).content[0].text);assert.equal(work.items[0].title,"Smoke implementation");
+ const chat=JSON.parse((await tool("list_chat_slots",{})).content[0].text);assert.equal(chat.items[0].availability,"Free");
+ const reg=JSON.parse((await tool("shared_register_info",{})).content[0].text);const columnId=reg.items[0].id;
+ const rows=JSON.parse((await tool("query_register",{registerId:reg.registerId,columnIds:[columnId]})).content[0].text);const rowId=rows.items[0].rowId;
+ assert.equal(rows.items[0].cells[columnId].value,"Rust");
+ const denied=await tool("query_register",{registerId:randomUUID(),columnIds:[columnId]});assert.equal(denied.isError,true);
+ const cell=JSON.parse((await tool("set_register_cell",{registerId:reg.registerId,rowId,columnId,revision:rows.items[0].cells[columnId].revision,value:"Rust + SQLite"})).content[0].text);assert.equal(cell.saved,true);
+ const read=JSON.parse((await tool("get_register_cell",{registerId:reg.registerId,rowId,columnId})).content[0].text);assert.equal(read.value,"Rust + SQLite");
+ await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await page.getByRole("button",{name:"Close AI context"}).click();
+ await page.getByRole("button",{name:"Registers",exact:true}).click();await page.getByRole("button",{name:"Technology register",exact:true}).click();
+ await page.getByRole("textbox",{name:"Technology row 1",exact:true}).waitFor();
+ assert.equal(await page.getByRole("textbox",{name:"Technology row 1",exact:true}).inputValue(),"Rust + SQLite");
+ console.log("MCP sharing: default denial, pinned connection, collaboration read, register scope, cell write and UI persistence PASS");
 }finally{if(client){client.stdin.end();client.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}

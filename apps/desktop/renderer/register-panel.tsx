@@ -36,6 +36,7 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
  async function load(id=active,o=offset){if(!id)return;const n=++ticket.current;try{const r=await api.call<Result>("register.query",{projectId,registerId:id,query,sortColumnId:sort,direction,limit:10,offset:o});if(n===ticket.current)setResult(r);}catch(e){if(n===ticket.current)setMessage(String(e));}}
  useEffect(()=>{void list().catch(e=>setMessage(String(e)));},[projectId]);
  useEffect(()=>{void load();return()=>{ticket.current++;};},[active,query,sort,direction,offset]);
+ useEffect(()=>api.onRegisterChanged(change=>{if(change.projectId===projectId&&change.registerId===active){void load();setMessage("Register updated by AI");}}),[projectId,active,query,sort,direction,offset]);
  function canLeave(){return !document.querySelector('.register-dialog [data-dirty="true"]')||confirm("Discard unsaved cell edits?");}
  function choose(id:string){if(writeLock.current||!canLeave())return;setResult(null);setMode("");setQuery("");setSort("");setOffset(0);setActive(id);}
  function form(m:string){if(!canLeave())return;setMode(m);setName(m==="rename"?result?.register.name||"":"");setKind("Text");setOptions("");setMessage("");}

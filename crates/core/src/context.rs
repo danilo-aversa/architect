@@ -34,11 +34,11 @@ pub(super) fn record_change(tx:&Transaction<'_>,p:&str,n:&str,record:&Value)->Re
 fn sequence(c:&Connection,p:&str)->Result<i64>{
     c.query_row("SELECT ai_seq FROM projects WHERE id=?",[p],|r|r.get(0)).optional()?.ok_or_else(||anyhow!("Project not found"))
 }
-fn budget(a:&Value)->usize{a.get("budgetBytes").and_then(Value::as_u64).unwrap_or(6144).clamp(1024,32768) as usize}
+pub(super) fn budget(a:&Value)->usize{a.get("budgetBytes").and_then(Value::as_u64).unwrap_or(6144).clamp(1024,32768) as usize}
 fn wire_size(v:&Value)->Result<usize>{Ok(serde_json::to_vec(&json!({"content":[{"type":"text","text":serde_json::to_string(v)?}]}))?.len())}
-fn fits(v:&Value,b:usize)->Result<bool>{Ok(wire_size(v)?<=b)}
-fn bounded(v:Value,b:usize)->Result<Value>{ensure!(fits(&v,b)?,"Response exceeds budget; request a larger budget or smaller scope");Ok(v)}
-fn clip(v:&str,max:usize)->&str{let mut n=v.len().min(max);while !v.is_char_boundary(n){n-=1;}&v[..n]}
+pub(super) fn fits(v:&Value,b:usize)->Result<bool>{Ok(wire_size(v)?<=b)}
+pub(super) fn bounded(v:Value,b:usize)->Result<Value>{ensure!(fits(&v,b)?,"Response exceeds budget; request a larger budget or smaller scope");Ok(v)}
+pub(super) fn clip(v:&str,max:usize)->&str{let mut n=v.len().min(max);while !v.is_char_boundary(n){n-=1;}&v[..n]}
 fn cursor(p:&str,q:&str,seq:i64,offset:i64)->String{
     let mut h=DefaultHasher::new();p.hash(&mut h);q.hash(&mut h);seq.hash(&mut h);offset.hash(&mut h);
     format!("{offset}:{:016x}",h.finish())
