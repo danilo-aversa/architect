@@ -164,6 +164,16 @@ struct DocumentOutline {document_id:Option<String>,query:Option<String>,limit:Op
 #[serde(rename_all="camelCase")]
 struct DocumentSection {document_id:String,id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>}
 
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct UnifiedSearch {
+    query:String,
+    /// Optional subset: knowledge, architecture, documents, work, files, symbols, imports, register. Omit to search enabled domains.
+    domains:Option<Vec<String>>,
+    per_domain:Option<u32>,
+    budget_bytes:Option<u32>
+}
 #[tool_router(server_handler)]
 impl Architect {
     #[tool(description="Identify the explicitly connected project and its AI-visible change cursor. Never returns local roots or the whole project.")]
@@ -215,6 +225,8 @@ impl Architect {
     async fn document_outline(&self, Parameters(a):Parameters<DocumentOutline>)->CallToolResult {self.call("document.shared.outline",a).await}
     #[tool(description="Read one active section of the explicitly shared document. Metadata by default; supply its revision and bodyOffset=0 to read bounded UTF-8 body windows, then nextOffset.")]
     async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
+    #[tool(description="Discover relevant pointers across the explicitly shared project domains using one total response budget. Returns compact results, not full bodies. If a domain has more results, use its dedicated search tool; unavailable or partial domains are not proof of absence.")]
+    async fn search_project(&self, Parameters(a):Parameters<UnifiedSearch>)->CallToolResult {self.call("context.unified",a).await}
 }
 #[tokio::main]
 async fn main()->Result<()>{

@@ -36,6 +36,7 @@ try{
  const list=await request("tools/list");assert.ok(list.result?.tools.some(t=>t.name==="search_knowledge"),JSON.stringify(list));
  async function tool(name,args){const v=await request("tools/call",{name,arguments:args});assert.ok(v.result,JSON.stringify(v));return v.result;}
  assert.equal((await tool("document_outline",{})).isError,true);
+ assert.equal((await tool("search_project",{query:"Smoke",domains:["architecture"]})).isError,true);
  assert.equal((await tool("repository_overview",{})).isError,true);assert.equal((await tool("search_architecture",{query:"Smoke"})).isError,true);
  assert.equal((await tool("list_work_items",{})).isError,true);assert.equal((await tool("shared_register_info",{})).isError,true);
  const overview=await tool("project_overview",{});assert.equal(JSON.parse(overview.content[0].text).projectId,cfg.projectId);
@@ -211,6 +212,10 @@ try{
  assert.equal(sectionBody.value,"Revised configuration.");
  assert.equal((await tool("document_outline",{documentId:randomUUID()})).isError,true);
  console.log("Documents MCP: scoped outline, exact revision body window and foreign-document denial PASS");
+ const unified=JSON.parse((await tool("search_project",{query:"Smoke",domains:["architecture","work"],budgetBytes:2048})).content[0].text);
+ assert.ok(unified.items.some(v=>v.domain==="architecture"&&v.title==="Smoke API"));
+ assert.ok(unified.items.some(v=>v.domain==="work"&&v.title==="Smoke implementation"));
+ console.log("Unified context: grant-filtered multi-domain discovery and single response budget PASS");
  const index=JSON.parse((await tool("repository_overview",{})).content[0].text);assert.ok(index.generation);
  const arch=JSON.parse((await tool("search_architecture",{query:"Smoke API"})).content[0].text);assert.equal(arch.items[0].name,"Smoke API");
  const archId=arch.items[0].id;

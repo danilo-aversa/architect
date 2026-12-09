@@ -3,7 +3,7 @@ const {createServer}=require("node:net");
 const {randomBytes,timingSafeEqual}=require("node:crypto");
 const {writeFileSync,renameSync,rmSync}=require("node:fs");
 const {join}=require("node:path");
-const reads=new Set(["context.overview","context.search","context.get","context.changes"]);
+const reads=new Set(["context.overview","context.search","context.get","context.changes","context.unified"]);
 const writes=new Set(["context.create","context.update"]);
 const collaborationReads=new Set(["shared.work.list","shared.work.get","shared.chat.list","shared.chat.get"]);
 const registerReads=new Set(["shared.register.info","shared.register.column","shared.register.query","shared.register.cell"]);
@@ -62,7 +62,8 @@ class LocalAccess {
     if(!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&isArchitecture)&&!(s.documentId&&isDocument))return reject("Operation not enabled for this connection");
     if(isRegister&&r.params.registerId!=null&&r.params.registerId!==s.registerId)return reject("Register scope mismatch");
     if(isDocument&&r.params.documentId!=null&&r.params.documentId!==s.documentId)return reject("Document scope mismatch");
-    const result=await this.core.call(r.method,{...r.params,projectId:s.projectId,...(isRegister?{registerId:s.registerId}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{})});
+    const supplied=r.method==="context.unified"?{query:r.params.query,domains:r.params.domains,perDomain:r.params.perDomain,budgetBytes:r.params.budgetBytes,grant:{architecture:s.architectureShared,documentId:s.documentId,collaboration:s.collaboration,repositoryScope:s.repositoryScope,registerId:s.registerId}}:r.params;
+    const result=await this.core.call(r.method,{...supplied,projectId:s.projectId,...(isRegister?{registerId:s.registerId}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{})});
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});
     if(r.method===registerWrite)this.mutated({type:"register",projectId:s.projectId,registerId:s.registerId,rowId:result.rowId,columnId:result.columnId,revision:result.revision});
     if(this.session!==s)return reject("Connection disabled");
