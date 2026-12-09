@@ -407,7 +407,8 @@
     "worker-grants",
     "workspace",
     "architecture-map-view",
-    "architecture-map-toolbar"
+    "architecture-map-toolbar",
+    "architecture-map-selection"
   ],
   "classNameComponents": [
     "ConnectionDot",

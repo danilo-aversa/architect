@@ -38,10 +38,14 @@ export function GraphNodeGlyph({x,y,width=144,label,detail,selected,onSelect,mut
 }
 
 
-export type MapNode={id:string;name:string;kind:string;status:string;x:number;y:number;width:number;height:number};
-export type MapEdge={id:string;fromId:string;targetId:string;relation:string};
+
+export type MapNode={id:string;name:string;kind:string;status:string;revision:string;x:number;y:number;width:number;height:number;manual?:boolean;collapsed?:boolean;hiddenCount?:number};
+export type MapEdge={id:string;fromId:string;targetId:string;relation:string;revision:string;synthetic?:boolean;count?:number};
+export type MapPosition={id:string;x:number;y:number};
 type Camera={x:number;y:number;scale:number};
 type Bounds={x:number;y:number;width:number;height:number};
+type Point={x:number;y:number};
+type EdgeGeometry={e:MapEdge;a:MapNode;b:MapNode;start:Point;c1:Point;c2:Point;end:Point;bounds:Bounds};
 function intersects(n:Bounds,v:Bounds){return n.x+n.width>=v.x&&n.x<=v.x+v.width&&n.y+n.height>=v.y&&n.y<=v.y+v.height;}
 function boundsOf(nodes:readonly MapNode[]):Bounds{
  if(!nodes.length)return{x:0,y:0,width:1,height:1};
@@ -58,79 +62,163 @@ function clippedLabel(ctx:CanvasRenderingContext2D,label:string,width:number){
  let lo=0,hi=label.length;while(lo<hi){const m=Math.ceil((lo+hi)/2);if(ctx.measureText(label.slice(0,m)+"…").width<=width)lo=m;else hi=m-1;}
  return label.slice(0,lo)+"…";
 }
-/** Generic visual graph surface, recovered Workbench card/port semantics. The
- * caller owns graph data; camera and hit testing never invoke the Core. */
-export function ArchitectureGraph({nodes,edges,selected,onSelect,onOpen}:{nodes:readonly MapNode[];edges:readonly MapEdge[];selected:string|null;onSelect:(id:string|null)=>void;onOpen:(id:string)=>void}){
+function rect(a:Point,b:Point):Bounds{return{x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(a.x-b.x),height:Math.abs(a.y-b.y)};}
+function edgeGeometry(e:MapEdge,a:MapNode,b:MapNode,lane:number):EdgeGeometry{
+ const start={x:a.x+a.width,y:a.y+a.height/2},end={x:b.x,y:b.y+b.height/2};
+ const bend=Math.max(32,Math.abs(end.x-start.x)*.44),c1={x:start.x+bend,y:start.y+lane},c2={x:end.x-bend,y:end.y+lane};
+ const xs=[start.x,c1.x,c2.x,end.x],ys=[start.y,c1.y,c2.y,end.y],x=Math.min(...xs),y=Math.min(...ys);
+ return{e,a,b,start,c1,c2,end,bounds:{x,y,width:Math.max(...xs)-x,height:Math.max(...ys)-y}};
+}
+function cubic(g:EdgeGeometry,t:number):Point{const s=1-t;return{x:s*s*s*g.start.x+3*s*s*t*g.c1.x+3*s*t*t*g.c2.x+t*t*t*g.end.x,y:s*s*s*g.start.y+3*s*s*t*g.c1.y+3*s*t*t*g.c2.y+t*t*t*g.end.y};}
+function distanceToSegment(p:Point,a:Point,b:Point){const dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy);}
+function fitWithin(n:Bounds,v:Bounds){return n.x>=v.x&&n.y>=v.y&&n.x+n.width<=v.x+v.width&&n.y+n.height<=v.y+v.height;}
+/** Grid indexing is a renderer-only projection. Large views can visit the
+ * source array directly instead of enumerating millions of empty cells. */
+function spatialIndex(nodes:readonly MapNode[]){
+ const cell=512,buckets=new Map<string,MapNode[]>();
+ for(const n of nodes)for(let y=Math.floor(n.y/cell);y<=Math.floor((n.y+n.height)/cell);y++)for(let x=Math.floor(n.x/cell);x<=Math.floor((n.x+n.width)/cell);x++){
+  const key=x+":"+y;const b=buckets.get(key);if(b)b.push(n);else buckets.set(key,[n]);
+ }
+ return(v:Bounds)=>{
+  const x1=Math.floor(v.x/cell),x2=Math.floor((v.x+v.width)/cell),y1=Math.floor(v.y/cell),y2=Math.floor((v.y+v.height)/cell);
+  if((x2-x1+1)*(y2-y1+1)>buckets.size*2)return nodes.filter(n=>intersects(n,v));
+  const result=new Set<MapNode>();for(let y=y1;y<=y2;y++)for(let x=x1;x<=x2;x++)for(const n of buckets.get(x+":"+y)||[])if(intersects(n,v))result.add(n);
+  return [...result];
+ };
+}
+type Gesture={id:number;start:Point;camera:Camera;kind:"pan"|"move"|"box"|"select";node?:string;ids:string[];append:boolean;moved:boolean};
+type GraphProps={nodes:readonly MapNode[];edges:readonly MapEdge[];selectedIds:readonly string[];selectedEdgeId:string|null;onSelection:(ids:string[])=>void;onEdgeSelect:(id:string|null)=>void;onOpen:(id:string)=>void;onMove:(positions:MapPosition[])=>void;busy?:boolean;snap?:boolean;viewKey?:string};
+/** Workbench-derived card UI. Canvas handles edges and compact node glyphs;
+ * all camera and drag previews are local. Only the completed move is saved. */
+export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSelection,onEdgeSelect,onOpen,onMove,busy=false,snap=false,viewKey=""}:GraphProps){
  const host=useRef<HTMLDivElement>(null),surface=useRef<HTMLCanvasElement>(null),mini=useRef<HTMLCanvasElement>(null);
  const [size,setSize]=useState({w:0,h:0}),[camera,setCamera]=useState<Camera>({x:0,y:0,scale:1}),[moving,setMoving]=useState(false),[themeEpoch,setThemeEpoch]=useState(0);
- const drag=useRef<{id:number;x:number;y:number;camera:Camera;moved:boolean}|null>(null);
- const bounds=useMemo(()=>boundsOf(nodes),[nodes]),byId=useMemo(()=>new Map(nodes.map(n=>[n.id,n])),[nodes]);
+ const [preview,setPreview]=useState<{ids:string[];dx:number;dy:number}|null>(null),[marquee,setMarquee]=useState<Bounds|null>(null);
+ const gesture=useRef<Gesture|null>(null),lastClick=useRef<{id:string;time:number}|null>(null),frame=useRef(0);
+ const selected=useMemo(()=>new Set(selectedIds),[selectedIds]);
+ const rendered=useMemo(()=>{if(!preview)return nodes;const ids=new Set(preview.ids);return nodes.map(n=>ids.has(n.id)?{...n,x:n.x+preview.dx,y:n.y+preview.dy}:n);},[nodes,preview]);
+ const bounds=useMemo(()=>boundsOf(nodes),[nodes]),byId=useMemo(()=>new Map(rendered.map(n=>[n.id,n])),[rendered]);
+ const query=useMemo(()=>spatialIndex(rendered),[rendered]);
  const topology=useMemo(()=>{
-  const list=edges.flatMap(e=>{const a=byId.get(e.fromId),b=byId.get(e.targetId);return a&&b?[{e,a,b}]:[]});
-  const input=new Set(list.map(v=>v.b.id)),output=new Set(list.map(v=>v.a.id));
-  return{list,input,output};
+  const pairs=new Map<string,MapEdge[]>();for(const e of edges){const key=e.fromId+":"+e.targetId;const pair=pairs.get(key);if(pair)pair.push(e);else pairs.set(key,[e]);}
+  const list:EdgeGeometry[]=[];
+  for(const pair of pairs.values())for(const [i,e] of pair.entries()){const a=byId.get(e.fromId),b=byId.get(e.targetId);if(a&&b)list.push(edgeGeometry(e,a,b,(i-(pair.length-1)/2)*28));}
+  return{list,input:new Set(list.map(v=>v.b.id)),output:new Set(list.map(v=>v.a.id))};
  },[edges,byId]);
  const minScale=Math.min(.06,fitCamera(bounds,size.w,size.h).scale/2);
  function fit(){if(size.w&&size.h)setCamera(fitCamera(bounds,size.w,size.h));}
  function zoom(factor:number,x=size.w/2,y=size.h/2){setCamera(c=>{const scale=Math.max(minScale,Math.min(3,c.scale*factor));return{x:x-(x-c.x)*scale/c.scale,y:y-(y-c.y)*scale/c.scale,scale};});}
  useLayoutEffect(()=>{const el=host.current;if(!el)return;const measure=()=>setSize({w:el.clientWidth,h:el.clientHeight});measure();const observer=new ResizeObserver(measure);observer.observe(el);return()=>observer.disconnect();},[]);
- const lastFit=useRef("");
- useLayoutEffect(()=>{if(!size.w||!size.h)return;const key=[bounds.x,bounds.y,bounds.width,bounds.height].join(":");if(lastFit.current!==key){lastFit.current=key;fit();}},[size.w,size.h,bounds]);
+ const lastFit=useRef<string|null>(null);
+ useLayoutEffect(()=>{if(!size.w||!size.h)return;if(lastFit.current!==viewKey){lastFit.current=viewKey;fit();}},[size.w,size.h,viewKey,bounds]);
  useEffect(()=>{const root=host.current?.closest(".wb-shell");if(!root)return;const observer=new MutationObserver(()=>setThemeEpoch(v=>v+1));observer.observe(root,{attributes:true,attributeFilter:["class","data-theme"]});return()=>observer.disconnect();},[]);
- useEffect(()=>{const el=host.current;if(!el)return;const wheel=(e:WheelEvent)=>{e.preventDefault();const r=el.getBoundingClientRect();zoom(Math.exp(-e.deltaY*.0015),e.clientX-r.left,e.clientY-r.top);};el.addEventListener("wheel",wheel,{passive:false});return()=>el.removeEventListener("wheel",wheel);},[size,minScale]);
+ useEffect(()=>{const el=host.current;if(!el)return;const wheel=(e:WheelEvent)=>{e.preventDefault();if(gesture.current)return;const r=el.getBoundingClientRect();zoom(Math.exp(-e.deltaY*.0015),e.clientX-r.left,e.clientY-r.top);};el.addEventListener("wheel",wheel,{passive:false});return()=>el.removeEventListener("wheel",wheel);},[size,minScale]);
  const view={x:-camera.x/camera.scale,y:-camera.y/camera.scale,width:size.w/camera.scale,height:size.h/camera.scale};
- const visible=useMemo(()=>nodes.filter(n=>intersects(n,view)),[nodes,view.x,view.y,view.width,view.height]);
+ const visible=useMemo(()=>query(view),[query,view.x,view.y,view.width,view.height]);
  const detailed=camera.scale>=.52;
  useLayoutEffect(()=>{
   const canvas=surface.current,el=host.current;if(!canvas||!el||!size.w||!size.h)return;
-  const frame=requestAnimationFrame(()=>{
-   const dpr=Math.min(window.devicePixelRatio||1,2);
-   canvas.width=Math.max(1,Math.round(size.w*dpr));canvas.height=Math.max(1,Math.round(size.h*dpr));
+  const token=requestAnimationFrame(()=>{
+   const startTime=performance.now(),dpr=Math.min(window.devicePixelRatio||1,2),cw=Math.max(1,Math.round(size.w*dpr)),ch=Math.max(1,Math.round(size.h*dpr));
+   if(canvas.width!==cw)canvas.width=cw;if(canvas.height!==ch)canvas.height=ch;
    const ctx=canvas.getContext("2d");if(!ctx)return;
+   ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cw,ch);
    const css=getComputedStyle(el),color=(key:string,fallback:string)=>css.getPropertyValue(key).trim()||fallback;
    const border=color("--wb-border","#697386"),accent=color("--wb-accent","#6594fc"),fg=color("--wb-fg","#dce2ed"),muted=color("--wb-muted","#9098a5"),raised=color("--wb-raised","#20242a"),selection=color("--wb-selection","#304b78");
    ctx.setTransform(dpr*camera.scale,0,0,dpr*camera.scale,dpr*camera.x,dpr*camera.y);
-   ctx.lineWidth=1.5/camera.scale;
-   for(const {e,a,b} of topology.list){
-    const highlighted=selected===a.id||selected===b.id;
-    const ax=a.x+a.width,ay=a.y+a.height/2,bx=b.x,by=b.y+b.height/2, bend=Math.max(25,Math.abs(bx-ax)*.44);
-    if(!intersects({x:Math.min(ax,bx)-bend,y:Math.min(ay,by)-16,width:Math.abs(bx-ax)+2*bend,height:Math.abs(by-ay)+32},view))continue;
-    ctx.strokeStyle=highlighted?accent:border;ctx.globalAlpha=highlighted?1:.65;ctx.lineWidth=(highlighted?2.3:1.15)/camera.scale;
-    ctx.setLineDash(e.relation==="contains"?[]:[6/camera.scale,4/camera.scale]);
-    ctx.beginPath();ctx.moveTo(ax,ay);ctx.bezierCurveTo(ax+bend,ay,bx-bend,by,bx,by);ctx.stroke();ctx.setLineDash([]);
-    if(camera.scale>=.25){const arrow=5/camera.scale;ctx.fillStyle=highlighted?accent:border;ctx.beginPath();ctx.moveTo(bx,by);ctx.lineTo(bx-arrow*2,by-arrow);ctx.lineTo(bx-arrow*2,by+arrow);ctx.closePath();ctx.fill();}
-    if(highlighted&&camera.scale>=.65){ctx.globalAlpha=1;ctx.font="11px system-ui";ctx.fillStyle=fg;ctx.textAlign="center";ctx.fillText(e.relation,(ax+bx)/2,(ay+by)/2-7);ctx.textAlign="start";}
+   const padding=8/camera.scale,clip={x:view.x-padding,y:view.y-padding,width:view.width+2*padding,height:view.height+2*padding};
+   const visibleEdges=topology.list.filter(g=>intersects(g.bounds,clip));
+   const highlighted=(g:EdgeGeometry)=>g.e.id===selectedEdgeId||selected.has(g.a.id)||selected.has(g.b.id);
+   // Batch strokes; at distant overview scale, straight subpixel paths are
+   // sufficient and labels/arrows are deferred to semantic zoom.
+   const coarse=camera.scale<.12;
+   const groups:EdgeGeometry[][]=[[],[],[]];for(const g of visibleEdges)groups[highlighted(g)?2:g.e.relation==="contains"?0:1].push(g);
+   for(const [i,group] of groups.entries()){
+    if(!group.length)continue;
+    ctx.strokeStyle=i===2?accent:border;ctx.globalAlpha=i===2?1:.6;ctx.lineWidth=(i===2?2.3:1.05)/camera.scale;ctx.setLineDash(i===1&&!coarse?[5/camera.scale,4/camera.scale]:[]);
+    ctx.beginPath();for(const g of group){ctx.moveTo(g.start.x,g.start.y);if(coarse)ctx.lineTo(g.end.x,g.end.y);else ctx.bezierCurveTo(g.c1.x,g.c1.y,g.c2.x,g.c2.y,g.end.x,g.end.y);}ctx.stroke();
    }
-   ctx.globalAlpha=1;
-   if(!detailed)for(const n of visible){
-    ctx.fillStyle=n.id===selected?selection:raised;ctx.strokeStyle=n.id===selected?accent:border;ctx.lineWidth=(n.id===selected?2:1)/camera.scale;
-    ctx.fillRect(n.x,n.y,n.width,n.height);ctx.strokeRect(n.x,n.y,n.width,n.height);
-    ctx.fillStyle=n.id===selected?accent:muted;ctx.fillRect(n.x,n.y,4,n.height);
-    if(camera.scale>=.19){ctx.font="12px system-ui";ctx.fillStyle=muted;ctx.fillText(clippedLabel(ctx,n.kind,n.width-22),n.x+11,n.y+22);ctx.font="600 15px system-ui";ctx.fillStyle=fg;ctx.fillText(clippedLabel(ctx,n.name,n.width-22),n.x+11,n.y+48);}
+   ctx.setLineDash([]);ctx.globalAlpha=1;
+   if(camera.scale>=.25)for(const g of visibleEdges){
+    const active=highlighted(g),arrow=4/camera.scale,angle=Math.atan2(g.end.y-g.c2.y,g.end.x-g.c2.x),vx=Math.cos(angle),vy=Math.sin(angle),x=g.end.x,y=g.end.y;
+    ctx.fillStyle=active?accent:border;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-vx*arrow*2-vy*arrow,y-vy*arrow*2+vx*arrow);ctx.lineTo(x-vx*arrow*2+vy*arrow,y-vy*arrow*2-vx*arrow);ctx.closePath();ctx.fill();
+    if(active&&camera.scale>=.65){const mid=cubic(g,.5);ctx.font="11px system-ui";ctx.fillStyle=fg;ctx.textAlign="center";ctx.fillText(g.e.relation+(g.e.count?" ×"+g.e.count:""),mid.x,mid.y-7);ctx.textAlign="start";}
    }
-   const minimap=mini.current;if(minimap){const mw=minimap.clientWidth,mh=minimap.clientHeight;if(!mw||!mh)return;minimap.width=Math.round(mw*dpr);minimap.height=Math.round(mh*dpr);const m=minimap.getContext("2d");if(!m)return;const z=Math.min((mw-12)/bounds.width,(mh-12)/bounds.height),ox=(mw-bounds.width*z)/2-bounds.x*z,oy=(mh-bounds.height*z)/2-bounds.y*z;m.setTransform(dpr*z,0,0,dpr*z,dpr*ox,dpr*oy);m.fillStyle=muted;for(const n of nodes){m.fillStyle=n.id===selected?accent:muted;m.fillRect(n.x,n.y,n.width,n.height);}m.strokeStyle=accent;m.lineWidth=1.5/z;m.strokeRect(view.x,view.y,view.width,view.height);}
+   if(!detailed){
+    // Fill each group in a single path at overview scale.
+    for(const active of [false,true]){ctx.beginPath();for(const n of visible)if(selected.has(n.id)===active)ctx.rect(n.x,n.y,n.width,n.height);ctx.fillStyle=active?selection:raised;ctx.strokeStyle=active?accent:border;ctx.lineWidth=(active?2:1)/camera.scale;ctx.fill();ctx.stroke();}
+    if(camera.scale>=.19)for(const n of visible){
+     ctx.fillStyle=selected.has(n.id)?accent:muted;ctx.fillRect(n.x,n.y,4,n.height);ctx.font="12px system-ui";ctx.fillStyle=muted;ctx.fillText(clippedLabel(ctx,n.kind,n.width-22),n.x+11,n.y+22);ctx.font="600 15px system-ui";ctx.fillStyle=fg;ctx.fillText(clippedLabel(ctx,n.name,n.width-22),n.x+11,n.y+48);
+     if(n.hiddenCount){ctx.font="12px system-ui";ctx.fillStyle=muted;ctx.fillText("+"+n.hiddenCount+" hidden",n.x+11,n.y+70);}
+    }
+   }
+   const minimap=mini.current;if(minimap){const mw=minimap.clientWidth,mh=minimap.clientHeight;if(mw>12&&mh>12){
+    const w=Math.round(mw*dpr),h=Math.round(mh*dpr);if(minimap.width!==w)minimap.width=w;if(minimap.height!==h)minimap.height=h;
+    const m=minimap.getContext("2d");if(m){m.setTransform(1,0,0,1,0,0);m.clearRect(0,0,w,h);const z=Math.min((mw-12)/bounds.width,(mh-12)/bounds.height),ox=(mw-bounds.width*z)/2-bounds.x*z,oy=(mh-bounds.height*z)/2-bounds.y*z;m.setTransform(dpr*z,0,0,dpr*z,dpr*ox,dpr*oy);
+    for(const active of [false,true]){m.beginPath();for(const n of rendered)if(selected.has(n.id)===active)m.rect(n.x,n.y,n.width,n.height);m.fillStyle=active?accent:muted;m.fill();}
+    m.strokeStyle=accent;m.lineWidth=1.5/z;m.strokeRect(view.x,view.y,view.width,view.height);}
+   }}
+   el.dataset.graphRenderMs=(performance.now()-startTime).toFixed(3);
+   el.dataset.graphPaintCount=String(++frame.current);el.dataset.graphVisibleNodes=String(visible.length);el.dataset.graphVisibleEdges=String(visibleEdges.length);
   });
-  return()=>cancelAnimationFrame(frame);
- },[size,camera,topology,visible,selected,detailed,bounds,nodes,themeEpoch]);
+  return()=>cancelAnimationFrame(token);
+ },[size,camera,topology,visible,selected,selectedEdgeId,detailed,bounds,rendered,themeEpoch]);
  function local(e:PointerEvent<HTMLDivElement>){const r=e.currentTarget.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
- function down(e:PointerEvent<HTMLDivElement>){
-  if(e.button!==0&&e.button!==1)return;
-  if(e.button===0&&(e.target as HTMLElement).closest("button"))return;
-  e.preventDefault();e.currentTarget.focus({preventScroll:true});const pt=local(e);
-  drag.current={id:e.pointerId,x:pt.x,y:pt.y,camera,moved:false};e.currentTarget.setPointerCapture(e.pointerId);
+ function world(p:Point,c=camera){return{x:(p.x-c.x)/c.scale,y:(p.y-c.y)/c.scale};}
+ function nodeAt(pt:Point){const p=world(pt);return query({x:p.x,y:p.y,width:0,height:0}).at(-1);}
+ function edgeAt(pt:Point){
+  if(camera.scale<.12)return null;
+  const p=world(pt),tolerance=7/camera.scale;let best=tolerance,id:string|null=null;
+  for(const g of topology.list){if(g.e.synthetic||!intersects(g.bounds,{x:p.x-tolerance,y:p.y-tolerance,width:tolerance*2,height:tolerance*2}))continue;
+   let a=g.start;for(let i=1;i<=16;i++){const b=cubic(g,i/16),d=distanceToSegment(p,a,b);if(d<best){best=d;id=g.e.id;}a=b;}
+  }return id;
  }
- function move(e:PointerEvent<HTMLDivElement>){const d=drag.current;if(!d||d.id!==e.pointerId)return;const pt=local(e),dx=pt.x-d.x,dy=pt.y-d.y;if(!d.moved&&Math.hypot(dx,dy)<3)return;d.moved=true;setMoving(true);setCamera({...d.camera,x:d.camera.x+dx,y:d.camera.y+dy});}
- function end(e:PointerEvent<HTMLDivElement>){const d=drag.current;if(!d||d.id!==e.pointerId)return;drag.current=null;setMoving(false);if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);if(!d.moved&&e.button===0){const pt=local(e),x=(pt.x-camera.x)/camera.scale,y=(pt.y-camera.y)/camera.scale,n=nodes.find(n=>x>=n.x&&x<=n.x+n.width&&y>=n.y&&y<=n.y+n.height);onSelect(n?.id??null);}}
- function cancel(){drag.current=null;setMoving(false);}
+ function choose(id:string|null,append=false){
+  onEdgeSelect(null);if(!id){if(!append)onSelection([]);return;}
+  onSelection(append?(selected.has(id)?selectedIds.filter(v=>v!==id):[...selectedIds,id]):[id]);
+ }
+ function movePositions(ids:string[],dx:number,dy:number){
+  const wanted=new Set(ids);return nodes.filter(n=>wanted.has(n.id)).map(n=>({id:n.id,x:Math.round(snap?Math.round((n.x+dx)/16)*16:n.x+dx),y:Math.round(snap?Math.round((n.y+dy)/16)*16:n.y+dy)}));
+ }
+ function down(e:PointerEvent<HTMLDivElement>){
+  if(gesture.current||e.button!==0&&e.button!==1)return;
+  const pt=local(e),n=e.button===0?nodeAt(pt):undefined,append=e.shiftKey||e.ctrlKey||e.metaKey;
+  if(e.button===0&&busy&&n)return;
+  const ids=n?(selected.has(n.id)&&!append?[...selectedIds]:[n.id]):[];
+  const kind=e.button===1?"pan":n?(append?"select":"move"):e.shiftKey?"box":"pan";
+  e.preventDefault();e.currentTarget.focus({preventScroll:true});
+  gesture.current={id:e.pointerId,start:pt,camera,kind,node:n?.id,ids,append,moved:false};e.currentTarget.setPointerCapture(e.pointerId);
+ }
+ function move(e:PointerEvent<HTMLDivElement>){const d=gesture.current;if(!d||d.id!==e.pointerId)return;const pt=local(e),dx=pt.x-d.start.x,dy=pt.y-d.start.y;if(!d.moved&&Math.hypot(dx,dy)<3)return;d.moved=true;
+  if(d.kind==="pan"){setMoving(true);setCamera({...d.camera,x:d.camera.x+dx,y:d.camera.y+dy});}
+  else if(d.kind==="move"){setMoving(true);setPreview({ids:d.ids,dx:dx/d.camera.scale,dy:dy/d.camera.scale});}
+  else if(d.kind==="box")setMarquee(rect(d.start,pt));
+ }
+ function end(e:PointerEvent<HTMLDivElement>){
+  const d=gesture.current;if(!d||d.id!==e.pointerId)return;gesture.current=null;const pt=local(e);setMoving(false);setPreview(null);setMarquee(null);
+  if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
+  if(d.moved){
+   lastClick.current=null;
+   if(d.kind==="move"){onEdgeSelect(null);onSelection(d.ids);onMove(movePositions(d.ids,(pt.x-d.start.x)/d.camera.scale,(pt.y-d.start.y)/d.camera.scale));}
+   else if(d.kind==="box"){const box=rect(world(d.start,d.camera),world(pt,d.camera)),ids=query(box).map(n=>n.id);onEdgeSelect(null);onSelection([...new Set(d.append?[...selectedIds,...ids]:ids)]);}
+   return;
+  }
+  if(e.button!==0)return;
+  if(d.node){const prev=lastClick.current,now=performance.now();choose(d.node,d.append);if(!d.append&&prev?.id===d.node&&now-prev.time<350){lastClick.current=null;onOpen(d.node);}else lastClick.current={id:d.node,time:now};}
+  else{lastClick.current=null;const id=edgeAt(pt);if(id){onSelection([]);onEdgeSelect(id);}else choose(null,d.append);}
+ }
+ function cancel(){gesture.current=null;setMoving(false);setPreview(null);setMarquee(null);}
+ function reveal(n:MapNode){if(fitWithin(n,view))return;setCamera(c=>({...c,x:size.w/2-(n.x+n.width/2)*c.scale,y:size.h/2-(n.y+n.height/2)*c.scale}));}
  return <div className="ar-graph">
   <div className="ar-graph-controls"><ButtonGroup label="Architecture map navigation"><Button size="small" aria-label="Zoom out" onClick={()=>zoom(1/1.25)}>−</Button><span aria-live="off">{Math.round(camera.scale*100)}%</span><Button size="small" aria-label="Zoom in" onClick={()=>zoom(1.25)}>+</Button><Button size="small" onClick={fit}>Fit to view</Button></ButtonGroup></div>
   <div ref={host} className="ar-graph-viewport" role="region" aria-label="Architecture graph canvas" tabIndex={0} data-panning={moving||undefined}
    onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={cancel} onLostPointerCapture={cancel}
-   onKeyDown={e=>{if(e.target!==e.currentTarget)return;const delta=40;if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();setCamera(c=>({...c,x:c.x+(e.key==="ArrowLeft"?delta:e.key==="ArrowRight"?-delta:0),y:c.y+(e.key==="ArrowUp"?delta:e.key==="ArrowDown"?-delta:0)}));}else if(e.key==="+"||e.key==="="||e.key==="-"){e.preventDefault();zoom(e.key==="-"?.8:1.25);}else if(e.key==="Home"){e.preventDefault();fit();}}}>
+   onKeyDown={e=>{if(e.target!==e.currentTarget)return;const delta=40;if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();setCamera(c=>({...c,x:c.x+(e.key==="ArrowLeft"?delta:e.key==="ArrowRight"?-delta:0),y:c.y+(e.key==="ArrowUp"?delta:e.key==="ArrowDown"?-delta:0)}));}else if(e.key==="+"||e.key==="="||e.key==="-"){e.preventDefault();zoom(e.key==="-"?.8:1.25);}else if(e.key==="Home"){e.preventDefault();fit();}else if(e.key==="Escape"){choose(null);}}}>
    <canvas ref={surface} className="ar-graph-edges" aria-hidden="true"/>
    {detailed&&visible.map(n=><div key={n.id} className="ar-graph-card" style={{left:camera.x+n.x*camera.scale,top:camera.y+n.y*camera.scale,width:n.width,height:n.height,transform:"scale("+camera.scale+")"}}>
-     <GraphNodeCard label={n.name} kind={n.kind} selected={selected===n.id} state={{label:n.status,tone:n.status==="Implemented"?"success":n.status==="Retired"?"neutral":"info"}} ports={{input:topology.input.has(n.id),output:topology.output.has(n.id)}} onClick={()=>onSelect(n.id)} onDoubleClick={()=>onOpen(n.id)} aria-label={n.name+" · "+n.kind}/>
+     <GraphNodeCard label={n.name} kind={n.kind} selected={selected.has(n.id)} state={{label:n.hiddenCount?"+"+n.hiddenCount+" hidden":n.status,tone:n.status==="Implemented"?"success":n.status==="Retired"?"neutral":"info"}} ports={{input:topology.input.has(n.id),output:topology.output.has(n.id)}} onClick={e=>{if(e.detail===0)choose(n.id,e.shiftKey||e.ctrlKey||e.metaKey);}} onFocus={e=>{if(e.currentTarget.matches(":focus-visible"))reveal(n);}} onKeyDown={e=>{if(e.key==="Enter"&&e.ctrlKey){e.preventDefault();onOpen(n.id);}else if(!busy&&["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();const step=snap?16:8,ids=selected.has(n.id)?[...selectedIds]:[n.id];onSelection(ids);onMove(movePositions(ids,e.key==="ArrowLeft"?-step:e.key==="ArrowRight"?step:0,e.key==="ArrowUp"?-step:e.key==="ArrowDown"?step:0));}}} aria-label={n.name+" · "+n.kind+(n.hiddenCount?" · "+n.hiddenCount+" hidden":"")}/>
    </div>)}
+   {marquee&&<div className="ar-graph-marquee" style={{left:marquee.x,top:marquee.y,width:marquee.width,height:marquee.height}}/>}
    <canvas ref={mini} className="ar-graph-minimap" aria-hidden="true" onPointerDown={e=>{e.stopPropagation();e.preventDefault();const box=e.currentTarget.getBoundingClientRect(),mw=e.currentTarget.clientWidth,mh=e.currentTarget.clientHeight,z=Math.min((mw-12)/bounds.width,(mh-12)/bounds.height),ox=(mw-bounds.width*z)/2-bounds.x*z,oy=(mh-bounds.height*z)/2-bounds.y*z;if(z<=0)return;const x=(e.clientX-box.left-e.currentTarget.clientLeft-ox)/z,y=(e.clientY-box.top-e.currentTarget.clientTop-oy)/z;setCamera(c=>({...c,x:size.w/2-x*c.scale,y:size.h/2-y*c.scale}));}}/>
   </div>
  </div>;

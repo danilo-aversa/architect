@@ -498,3 +498,13 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .ar-graph-card>.wb-graph-node .wb-graph-node-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .ar-graph-minimap{position:absolute;right:10px;bottom:10px;width:144px;height:92px;border:1px solid var(--wb-border-subtle);border-radius:5px;background:var(--wb-surface);cursor:crosshair;touch-action:none}
 @media(max-width:850px){.ar-graph-minimap{width:100px;height:64px}}
+
+.ar-graph-marquee{position:absolute;border:1px solid var(--wb-accent);background:color-mix(in srgb,var(--wb-accent) 15%,transparent);pointer-events:none}
+.ar-graph-card>.wb-graph-node{cursor:move}
+.architecture-map-toolbar .ar-field-select,.architecture-map-toolbar select{max-inline-size:min(100%,210px);min-inline-size:0}
+.architecture-map-selection{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.architecture-map-selection>small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 160px}
+.architecture-map-selection .wb-button{flex:none}
+.architecture-map-view .ar-record-toolbar{margin:0}
+.architecture-map-view .ar-graph{min-height:180px}
+.architecture-map-view .ar-graph-viewport{min-height:120px}
