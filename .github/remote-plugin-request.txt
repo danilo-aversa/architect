@@ -1,0 +1,1 @@
+0.22.1 — private cloud setup archive, canonical skills and binding helper; no local executor, no fake app registration.

@@ -28,7 +28,7 @@ Use one template per substantive artifact. Required fields in bold; fields marke
 
 ## Delivery
 **Slot / Work ID:** stable IDs where relevant.
-**Outcome:** Completed / Partial / Blocked / Failed.
+**Outcome:** Completed / Partial / Failed / Interrupted.
 **Delivered:** concrete usable changes; distinguish planned from actual.
 **Verification:** actual tests/use and limitations (optional if no test relevant).
 **References:** commit/PR/path/record IDs where available.

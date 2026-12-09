@@ -36,3 +36,5 @@ Test representative prompts for activation and format (design, assignment, parti
 References: [OpenAI skills](https://developers.openai.com/plugins/build/skills), [packaging](https://developers.openai.com/plugins/build/plugins), [desktop-only](https://developers.openai.com/plugins/deploy/desktop-only).
 
 Local package generation requires `--config` pointing to the exact configuration file displayed by Architect in AI context. The bridge never searches AppData or guesses a connection file. Store generated packages in the configured Plugins directory (or another explicitly selected output). After changing the MCP directory, regenerate or update the client configuration and re-enable the grant.
+
+Cloud setup distribution uses a separate, explicitly requested archive; the binder validates the actual registered connection ID format and generates the portable `extensions.com.openai.apps` mapping. The seven canonical skills are shared with Local. Account/workspace upload availability and actual MCP authorization must be verified separately. Do not upload a setup archive as though it were a ready connected plugin.

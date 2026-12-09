@@ -13,3 +13,7 @@ When the user asks for software implementation, investigate actual existing beha
 - Record only material changes, decisions and next actions in Architect, referencing actual commits/PRs/paths. Do not create parallel reports, certification records or administrative blockers. If independent work remains possible, continue it within the current task.
 
 Use Delivery for work performed, Defect for a discovered issue, Status for a recap. Never claim a build, release, test or update that did not occur. If Architect is offline, continue permissible work and clearly identify the knowledge update that remains unsaved.
+
+## Proportionate verification and mandatory requirements
+
+Use path-scoped checks for ordinary commits; integrated desktop smoke after meaningful cross-layer changes; installers for releases; benchmarks/network diagnostics only when useful. Continue independent work rather than waiting on unrelated jobs. Preserve explicit project requirements, especially user-configured storage and data ownership. A requirement is not satisfied by documenting it or exposing a setting that does not actually persist. Verify the actual behavior and identify remaining limitations.

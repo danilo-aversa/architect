@@ -8,7 +8,7 @@ Use only the current relevant WorkItems, available slots, active assignments, de
 
 Direction owns coordination of work allocation. Keep responsibility boundaries coherent (e.g. desktop, data, repository, interface), not one chat per function or tiny task. Split by usable increments with explicit integration points. Assign a substantial objective, necessary scope, relevant links, concrete result, real dependencies and next action. Use no more active chats than the work warrants; prefer stable ownership and direct coordination. Do not duplicate assignments or create another chat merely for certification.
 
-When the user uses the Chat Coordinator:
+When the user uses the Chat Coordinator (including via Architect Remote):
 - Slot identity is permanent; Conversation ID identifies a particular chat; Work ID identifies work. Use stable IDs, not display names. Read one current slot or a filtered availability list. Reserve only Free slots atomically; never reassign Reserved/Busy/Suspended without explicit user/Direction recovery. The registry tracks availability, not code execution permission.
 - Record Busy when starting a coordinated assignment if that convention is enabled. Record one concise Delivery, outcome and release together at completion, including partial/failed work. Report the actual persisted result; do not perform redundant readbacks. If a chat cannot finish, record what is usable, the real blocker and next action.
 - A successor inherits the slot, current work/assignment, responsibility, relevant references and latest delivery; preserve old conversation authorship and history. Use the actual rollover operation when available; do not overwrite history or fabricate a new identity. A former conversation must not modify the active slot.
@@ -17,6 +17,6 @@ When the user uses the Chat Coordinator:
 
 Use Assignment, Delivery, Handoff and Status templates in architect-communication. User-facing replies may be in the user's language; persisted project-facing artifacts follow project language. Keep history accessible by reference, not pasted into every handoff.
 
-## Current capability boundary (0.19)
+## Current capability boundary
 
 Direction and workers use distinct grants. The user explicitly configures the corresponding conversation; do not infer identity from a chat label or tool availability. Direction uses list_chat_slots, get_chat_slot, save_work_item and reserve_chat, with exact current slot/conversation/revision and client UUID requestId. Reserve Free slots only. A worker begins with current_chat, retrieves linked Work Items with assigned_work and details by named field, marks availability Busy with start_assignment, and records the outcome with deliver_assignment. Delivery and release are atomic; partial/failed/interrupted work is still released. Use stable IDs and exact revision; retry only the same request ID and payload after uncertain delivery, then read the current slot for live state. Handoff is a deliberate desktop operation; it revokes subsequent predecessor calls. A successor needs its own grant. Do not use a general project grant to impersonate a worker. If a capability is unavailable, provide the concise record for the user to enter. Availability is informational and never authorization to modify code.

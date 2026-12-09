@@ -1,0 +1,64 @@
+name: Architect Remote package
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/remote-plugin.yml"
+      - ".github/remote-plugin-request.txt"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact source (SHA-1 or SHA-256)
+        shell: pwsh
+        run: |
+          $expected = $env:GITHUB_SHA
+          if ($expected -match '^[0-9a-f]{64}$') { $format = 'sha256' }
+          elseif ($expected -match '^[0-9a-f]{40}$') { $format = 'sha1' }
+          else { throw 'Invalid source commit identifier' }
+          git init --object-format=$format .
+          if ($LASTEXITCODE -ne 0) { throw 'Git init failed' }
+          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          if ($LASTEXITCODE -ne 0) { throw 'Git remote failed' }
+          git -c protocol.version=2 fetch --no-tags --depth=1 origin $expected
+          if ($LASTEXITCODE -ne 0) { throw 'Git fetch failed' }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Git checkout failed' }
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Source changed: expected $expected, checked out $actual" }
+          Write-Host "Checked out $actual ($format)"
+          if (!(Test-Path crates/core/src/main.rs) -or !(Test-Path apps/desktop/renderer/main.tsx)) { throw 'Architect application source missing' }
+          $actual | Out-File -Encoding utf8 source-commit.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+      - name: Prepare canonical skills and cloud binding helper
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          node scripts/prepare-remote-plugin.mjs artifacts/architect-remote-setup
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
+      - name: Verify registered mapping archive using isolated format fixture
+        shell: powershell
+        run: |
+          $testZip = Join-Path $env:RUNNER_TEMP 'architect-remote-format-test.zip'
+          & ./artifacts/architect-remote-setup/Bind-ArchitectRemote.ps1 -AppId 'plugin_asdk_app_FORMAT_TEST_ONLY' -OutputZip $testZip
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $z = [IO.Compression.ZipFile]::OpenRead($testZip)
+          try {
+            $entry = $z.GetEntry('.app.json')
+            $reader = New-Object IO.StreamReader($entry.Open())
+            try { $mapping = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            if ($mapping.apps.architect.id -ne 'plugin_asdk_app_FORMAT_TEST_ONLY') { throw 'Incorrect mapping' }
+          } finally { $z.Dispose(); Remove-Item -LiteralPath $testZip -Force }
+      - name: Upload private connection setup bundle (no app ID)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Architect-Remote-Setup-0.22.1
+          path: artifacts/architect-remote-setup/
+          if-no-files-found: error
+          retention-days: 7
