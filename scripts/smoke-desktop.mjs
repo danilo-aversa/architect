@@ -8,9 +8,15 @@ import {createInterface} from "node:readline";
 import {randomUUID} from "node:crypto";
 import workbookFixture from "./xlsx-fixture.cjs";
 import {assertSharedUi,assertTokenPropagation} from "./ui-runtime.mjs";
-const data=await mkdtemp(join(tmpdir(),"architect-smoke-"));let app,client;
+const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-smoke-"));let app,client;
 try{
- const launch=()=>electron.launch({executablePath:resolve("dist/win-unpacked/Architect.exe"),env:{...process.env,ARCHITECT_DATA_DIR:data}});
+ const storageRoot=join(data,"Storage"),locator=join(data,"Architect.storage.json");
+ const storageApi=(await import("../apps/desktop/storage.cjs")).default;
+ const initialStorage=storageApi.ensureDirs(storageApi.defaults(storageRoot));
+ storageApi.saveConfig(locator,initialStorage,{create:true});
+ const mcpData=initialStorage.paths.mcp;
+ const launch=()=>electron.launch({executablePath:resolve("dist/win-unpacked/Architect.exe"),env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator}});
+
  app=await launch();let page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Local core",{exact:true}).waitFor({timeout:30000});
  await page.getByRole("button",{name:"New project",exact:true}).first().click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Smoke project");await page.getByRole("button",{name:"Create project",exact:true}).click();
  await page.getByRole("button",{name:"New record",exact:true}).click();await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Repository decision");
@@ -28,7 +34,7 @@ try{
  console.log("Packaged desktop: create, save, search, restart, history, bounded AI context PASS");
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();
  await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
- let config=join(data,"mcp-local.json");const cfg=JSON.parse(await readFile(config,"utf8"));
+ let config=join(mcpData,"mcp-local.json");const cfg=JSON.parse(await readFile(config,"utf8"));
  assert.equal(cfg.token.length,64);
  let lines,seq=0;const pending=new Map();
  function connect(){client=spawn(resolve("dist/win-unpacked/resources/core/architect-mcp.exe"),["--config",config],{stdio:["pipe","pipe","pipe"],windowsHide:true});
@@ -382,21 +388,21 @@ try{
  await assertSharedUi(page,"registers",{snapshot:true});await page.getByRole("button",{name:"Close registers"}).click();
  await page.getByRole("button",{name:"AI context",exact:true}).click();
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
- const localConfig=JSON.parse(await readFile(join(data,"mcp-local.json"),"utf8"));
+ const localConfig=JSON.parse(await readFile(join(mcpData,"mcp-local.json"),"utf8"));
  await page.getByRole("button",{name:"Remote connection",exact:true}).click();
  assert.equal(await page.getByRole("button",{name:"Enable remote grant",exact:true}).isEnabled(),false);
  assert.equal(await page.evaluate(async p=>{try{await window.architect.mcpEnable(p,false,{},"remote");return false;}catch{return true;}},project.id),true);
  await page.getByRole("checkbox",{name:"I authorize the selected data for the private remote connection"}).check();
  await page.getByRole("button",{name:"Enable remote grant",exact:true}).click();await page.getByRole("button",{name:"Disable remote grant",exact:true}).waitFor();
- const remoteConfig=JSON.parse(await readFile(join(data,"mcp-remote.json"),"utf8"));
+ const remoteConfig=JSON.parse(await readFile(join(mcpData,"mcp-remote.json"),"utf8"));
  assert.notEqual(remoteConfig.token,localConfig.token);assert.notEqual(remoteConfig.port,localConfig.port);
- client.stdin.end();client.kill();config=join(data,"mcp-remote.json");connect();await initialize();
+ client.stdin.end();client.kill();config=join(mcpData,"mcp-remote.json");connect();await initialize();
  assert.equal(JSON.parse((await tool("project_overview",{})).content[0].text).projectId,remoteConfig.projectId);
  assert.equal((await tool("create_knowledge",create)).isError,true);
  await page.getByRole("button",{name:"Disable remote grant",exact:true}).click();
  assert.equal((await tool("project_overview",{})).isError,true);
- const localStill=JSON.parse(await readFile(join(data,"mcp-local.json"),"utf8"));assert.equal(localStill.token,localConfig.token);
- client.stdin.end();client.kill();config=join(data,"mcp-local.json");connect();await initialize();assert.equal((await tool("project_overview",{})).isError,false);
+ const localStill=JSON.parse(await readFile(join(mcpData,"mcp-local.json"),"utf8"));assert.equal(localStill.token,localConfig.token);
+ client.stdin.end();client.kill();config=join(mcpData,"mcp-local.json");connect();await initialize();assert.equal((await tool("project_overview",{})).isError,false);
  await page.getByRole("button",{name:"Local connection",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
  console.log("Separate tunnel-facing stdio grant: explicit opt-in, read-only default, distinct tokens, independent revocation PASS (no external tunnel)");
  await page.getByRole("checkbox",{name:"Share Work Items and current chat coordination (read only)"}).check();
@@ -418,7 +424,7 @@ try{
  await page.getByRole("status").filter({hasText:"Worker grant created"}).waitFor();
  const workerGrants=await page.evaluate(p=>window.architect.workerList(p,"local"),project.id);
  assert.equal(workerGrants.length,1);const workerGrant=workerGrants[0];assert.equal(workerGrant.workerConversationId,target.conversationId);
- const workerCfg=JSON.parse(await readFile(workerGrant.configPath,"utf8"));const directionCfg=JSON.parse(await readFile(join(data,"mcp-local.json"),"utf8"));
+ const workerCfg=JSON.parse(await readFile(workerGrant.configPath,"utf8"));const directionCfg=JSON.parse(await readFile(join(mcpData,"mcp-local.json"),"utf8"));
  assert.notEqual(workerCfg.token,directionCfg.token);
  const second=await page.evaluate(async({p,id,req})=>window.architect.call("chat.create",{projectId:p,id,requestId:req,label:"Smoke worker 2",role:"QA",area:"Verification",provider:"ChatGPT",link:""}),{p:project.id,id:randomUUID(),req:randomUUID()});
  const secondGrant=await page.evaluate(({p,s})=>window.architect.workerEnable(p,{workerSlotId:s.id,workerConversationId:s.conversationId},"local"),{p:project.id,s:second});
@@ -443,7 +449,7 @@ try{
  assert.equal((await tool("assigned_work",{id:coordinatorWorkId})).isError,true);
  await page.getByRole("button",{name:"Revoke worker grant",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Worker grant revoked"}).waitFor();
- client.stdin.end();client.kill();config=join(data,"mcp-local.json");connect();await initialize();assert.equal((await tool("project_overview",{})).isError,false);
+ client.stdin.end();client.kill();config=join(mcpData,"mcp-local.json");connect();await initialize();assert.equal((await tool("project_overview",{})).isError,false);
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
  console.log("Coordinator MCP: Direction work/reserve, independent concurrent worker grants, scoped start/delivery, replay, successor revocation PASS");
  await assertSharedUi(page,"ai-context",{snapshot:true});await page.getByRole("button",{name:"Close AI context"}).click();
@@ -520,7 +526,8 @@ try{
  await page.evaluate(async p=>window.architect.call("project.update",{projectId:p,name:"Changed after backup",root:null}),project.id);
  client.stdin.end();client.kill();client=undefined;
  await app.close();app=undefined;
- app=await electron.launch({executablePath:resolve("dist/win-unpacked/Architect.exe"),args:["--architect-data-dir="+restoreDirectory],env:{...process.env,ARCHITECT_DATA_DIR:data}});
+ storageApi.saveConfig(locator,{...initialStorage,paths:{...initialStorage.paths,data:restoreDirectory}});
+ app=await launch();
  page=await app.firstWindow();page.setDefaultTimeout(20000);
  await page.getByRole("button",{name:"Smoke project",exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>window.architect.dataPath()),restoreDirectory);
@@ -530,7 +537,22 @@ try{
  await page.getByRole("textbox",{name:"Section Markdown",exact:true}).waitFor();
  assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
  await assertSharedUi(page,"documents",{snapshot:true});await page.getByRole("button",{name:"Close documents",exact:true}).click();
- await app.close();app=undefined;app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
+ await app.close();app=undefined;storageApi.saveConfig(locator,initialStorage);app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
  await page.getByRole("button",{name:"Changed after backup",exact:true}).waitFor();
  console.log("Backup restoration: real IPC, verified copy, restored workspace launch, document persistence and original workspace unchanged PASS (native picker stubbed)");
+ const configured=await page.evaluate(()=>window.architect.storageInfo());assert.equal(configured.locator,locator);assert.deepEqual(configured.paths,initialStorage.paths);
+ const effective=await app.evaluate(({app})=>({userData:app.getPath("userData"),sessionData:app.getPath("sessionData"),temp:app.getPath("temp"),crashes:app.getPath("crashDumps"),logs:app.getPath("logs")}));
+ assert.deepEqual(effective,{userData:initialStorage.paths.configuration,sessionData:initialStorage.paths.cache,temp:initialStorage.paths.temp,crashes:initialStorage.paths.crashes,logs:initialStorage.paths.logs});
+ // Exercise actual relocation; stub only picker/confirmation/relaunch.
+ const moved=join(data,"Moved Database");await mkdir(moved);
+ await app.evaluate(({app,dialog},directory)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[directory]});dialog.showMessageBox=async()=>({response:1});app.relaunch=()=>{};globalThis.__originalArchitectQuit=app.quit.bind(app);app.quit=()=>{};},moved);
+ await page.evaluate(()=>window.architect.storageChange("data"));
+ await app.evaluate(({app})=>{app.quit=globalThis.__originalArchitectQuit;});
+ await app.close().catch(()=>{});app=undefined;
+ const saved=JSON.parse(await readFile(locator,"utf8"));assert.equal(saved.paths.data,moved);
+ app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
+ await page.getByRole("button",{name:"Changed after backup",exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>window.architect.dataPath()),moved);
+ assert.ok((await readFile(join(initialStorage.paths.data,"architect.sqlite"))).length>0);
+ console.log("Storage: configured Electron paths, persisted locator, SQLite copy, normal relaunch and original preservation PASS");
 }finally{if(client){client.stdin.end();client.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}

@@ -295,7 +295,7 @@ async fn main()->Result<()>{
     let mut args=std::env::args_os().skip(1);
     let config=match args.next(){
         Some(flag) if flag=="--config"=>PathBuf::from(args.next().context("--config requires a path")?),
-        None=>PathBuf::from(std::env::var_os("APPDATA").context("Pass --config with the Architect connection file")?).join("Architect").join("mcp-local.json"),
+        None=>return Err(anyhow!("Pass --config with the explicit Architect connection file shown in AI context; no AppData fallback")),
         _=>return Err(anyhow!("Usage: architect-mcp --config <path>"))
     };
     ensure!(args.next().is_none(),"Unexpected argument");

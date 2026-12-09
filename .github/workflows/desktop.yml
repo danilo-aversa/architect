@@ -71,6 +71,8 @@ jobs:
         run: npm run test:github
       - name: Workbook import tests
         run: npm run test:xlsx
+      - name: Explicit storage tests
+        run: npm run test:storage
       - name: Strict shared UI compliance and negative tests
         run: npm run test:ui
       - name: Renderer typecheck

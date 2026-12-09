@@ -10,7 +10,7 @@ for (let i=0; i<rest.length; i+=2) {
   if (!["--bridge","--config","--url","--registered-app","--out"].includes(key) || !value || value.startsWith("--") || opts.has(key)) throw Error("Invalid option");
   opts.set(key,value);
 }
-if (!["local","remote"].includes(mode) || !opts.has("--out")) throw Error("Usage: package.mjs local --bridge PATH --out DIR | remote (--url HTTPS | --registered-app FILE) --out DIR");
+if (!["local","remote"].includes(mode) || !opts.has("--out")) throw Error("Usage: package.mjs local --bridge PATH --config PATH --out DIR | remote (--url HTTPS | --registered-app FILE) --out DIR");
 const out=resolve(opts.get("--out"));
 const manifest=JSON.parse(await readFile(resolve(root,"architect/plugin.json"),"utf8"));
 const meta=manifest.extensions["com.openai"];
@@ -18,11 +18,11 @@ manifest.name="architect-"+mode;
 meta.interface.displayName=mode==="local"?"Architect Local":"Architect Remote";
 let mcp, mapping;
 if (mode==="local") {
-  if (!opts.has("--bridge") || opts.has("--url") || opts.has("--registered-app")) throw Error("Local requires only --bridge and --out");
+  if (!opts.has("--bridge") || !opts.has("--config") || opts.has("--url") || opts.has("--registered-app")) throw Error("Local requires --bridge, --config and --out");
   const bridge=resolve(opts.get("--bridge"));
   if (!(await stat(bridge)).isFile()) throw Error("Bridge must be an existing executable file");
   meta.requires_local_executor=true;
-  mcp={type:"stdio",command:bridge,...(opts.has("--config")?{args:["--config",resolve(opts.get("--config"))]}:{})};
+  mcp={type:"stdio",command:bridge,args:["--config",resolve(opts.get("--config"))]};
 } else {
   if (opts.has("--bridge") || opts.has("--config") || (opts.has("--url")===opts.has("--registered-app"))) throw Error("Remote requires exactly one connection option");
   if (opts.has("--url")) {

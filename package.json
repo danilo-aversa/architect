@@ -17,7 +17,8 @@
     "test:github": "node --test scripts/github-client.test.cjs",
     "lint:ui": "node scripts/ui-compliance.mjs",
     "test:ui": "node --test scripts/ui-compliance.test.mjs",
-    "test:xlsx": "node --test scripts/xlsx-import.test.cjs"
+    "test:xlsx": "node --test scripts/xlsx-import.test.cjs",
+    "test:storage": "node --test scripts/storage.test.cjs"
   },
   "dependencies": {
     "react": "19.1.1",
@@ -53,7 +54,8 @@
       "package.json",
       "apps/desktop/local-access.cjs",
       "apps/desktop/github-client.cjs",
-      "apps/desktop/xlsx-import.cjs"
+      "apps/desktop/xlsx-import.cjs",
+      "apps/desktop/storage.cjs"
     ],
     "extraResources": [
       {
@@ -74,7 +76,9 @@
     "nsis": {
       "oneClick": false,
       "perMachine": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "runAfterFinish": false,
+      "deleteAppDataOnUninstall": false
     }
   }
 }

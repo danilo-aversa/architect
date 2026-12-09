@@ -8,6 +8,7 @@ on:
       - "scripts/github-client.test.cjs"
       - "scripts/xlsx-import.test.cjs"
       - "scripts/xlsx-fixture.cjs"
+      - "scripts/storage.test.cjs"
       - "scripts/plugin-package.test.mjs"
       - "plugins/package.mjs"
       - "plugins/architect/plugin.json"
@@ -64,3 +65,6 @@ jobs:
 
       - name: Plugin distribution format test
         run: node --test scripts/plugin-package.test.mjs
+
+      - name: Explicit storage tests
+        run: npm run test:storage
