@@ -7,7 +7,7 @@ const [mode, ...rest] = process.argv.slice(2);
 const opts = new Map();
 for (let i=0; i<rest.length; i+=2) {
   const key=rest[i], value=rest[i+1];
-  if (!["--bridge","--url","--registered-app","--out"].includes(key) || !value || value.startsWith("--") || opts.has(key)) throw Error("Invalid option");
+  if (!["--bridge","--config","--url","--registered-app","--out"].includes(key) || !value || value.startsWith("--") || opts.has(key)) throw Error("Invalid option");
   opts.set(key,value);
 }
 if (!["local","remote"].includes(mode) || !opts.has("--out")) throw Error("Usage: package.mjs local --bridge PATH --out DIR | remote (--url HTTPS | --registered-app FILE) --out DIR");
@@ -22,9 +22,9 @@ if (mode==="local") {
   const bridge=resolve(opts.get("--bridge"));
   if (!(await stat(bridge)).isFile()) throw Error("Bridge must be an existing executable file");
   meta.requires_local_executor=true;
-  mcp={type:"stdio",command:bridge};
+  mcp={type:"stdio",command:bridge,...(opts.has("--config")?{args:["--config",resolve(opts.get("--config"))]}:{})};
 } else {
-  if (opts.has("--bridge") || (opts.has("--url")===opts.has("--registered-app"))) throw Error("Remote requires exactly one connection option");
+  if (opts.has("--bridge") || opts.has("--config") || (opts.has("--url")===opts.has("--registered-app"))) throw Error("Remote requires exactly one connection option");
   if (opts.has("--url")) {
     const url=new URL(opts.get("--url"));
     if(url.protocol!=="https:" || url.username || url.password || url.search || url.hash) throw Error("Use an HTTPS MCP endpoint without credentials, query or fragment");

@@ -4,7 +4,7 @@ Local-first project memory for software development: architecture, code intellig
 
 Architect reads and describes source code; it never writes, executes, tests, approves or publishes it. GitHub and external tools own development execution.
 
-**Current state:** [C1 v0.1.0 Windows build and smoke passed](https://github.com/danilo-aversa/architect/actions/runs/48239585433); C2 context operations and UI in development. Initial desktop app, Rust SQLite core, project and Knowledge CRUD, scoped search, revisions, archive/restore and JSON export. Initial C2 adds scoped AI-visible search, explicit body windows, visible delta stream and compact context export. Repository indexing, Chat Coordinator and MCP transport are not yet available.
+**Current state:** [C1 v0.1.0 Windows build and smoke passed](https://github.com/danilo-aversa/architect/actions/runs/48239585433); C2 context operations and local MCP implementation on main; packaged smoke pending. Initial desktop app, Rust SQLite core, project and Knowledge CRUD, scoped search, revisions, archive/restore and JSON export. Initial C2 adds scoped AI-visible search, explicit body windows, visible delta stream and compact context export. The local MCP bridge uses the running desktop, an explicitly selected project, and read-only access by default. Repository indexing, Chat Coordinator and remote MCP are not yet available.
 
 ## Start here
 - [Current direction and checkpoint](https://github.com/danilo-aversa/architect/issues/1) — then open only the relevant issue.

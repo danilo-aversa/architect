@@ -1,20 +1,51 @@
 import {_electron as electron} from "playwright";
-import {mkdtemp,rm} from "node:fs/promises";
+import {mkdtemp,rm,readFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {resolve,join} from "node:path";
 import assert from "node:assert/strict";
-const data=await mkdtemp(join(tmpdir(),"architect-smoke-"));let app;
+import {spawn} from "node:child_process";
+import {createInterface} from "node:readline";
+import {randomUUID} from "node:crypto";
+const data=await mkdtemp(join(tmpdir(),"architect-smoke-"));let app,client;
 try{
  const launch=()=>electron.launch({executablePath:resolve("dist/win-unpacked/Architect.exe"),env:{...process.env,ARCHITECT_DATA_DIR:data}});
- app=await launch();let page=await app.firstWindow();await page.getByText("Local core",{exact:true}).waitFor({timeout:30000});
+ app=await launch();let page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Local core",{exact:true}).waitFor({timeout:30000});
  await page.getByRole("button",{name:"New project",exact:true}).first().click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Smoke project");await page.getByRole("button",{name:"Create project",exact:true}).click();
  await page.getByRole("button",{name:"New record",exact:true}).click();await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Repository decision");
- await page.getByRole("textbox",{name:"Summary",exact:true}).fill("Use incremental scanning");await page.getByText("Visibility",{exact:true}).locator("select").selectOption("AI");await page.getByRole("textbox",{name:"Content",exact:true}).fill("A persistent delta and UTF-8 🌊");
+ await page.getByRole("textbox",{name:"Summary",exact:true}).fill("Use incremental scanning");await page.getByRole("combobox",{name:"Visibility",exact:true}).selectOption("AI");await page.getByRole("textbox",{name:"Content",exact:true}).fill("A persistent delta and UTF-8 🌊");
  await page.getByRole("button",{name:"Save",exact:true}).click();await page.getByText("Saved locally",{exact:true}).waitFor();
  await page.getByRole("textbox",{name:"Search knowledge",exact:true}).fill("delta");await page.getByRole("button",{name:/Repository decision/}).waitFor();
- await app.close();app=undefined;app=await launch();page=await app.firstWindow();await page.getByRole("button",{name:/Repository decision/}).click();
+ await app.close();app=undefined;app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByRole("button",{name:/Repository decision/}).click();
  assert.equal(await page.getByRole("textbox",{name:"Content",exact:true}).inputValue(),"A persistent delta and UTF-8 🌊");
  await page.getByRole("button",{name:"History",exact:true}).click();await page.getByRole("button",{name:/Revision 1/}).waitFor();
  await page.getByRole("button",{name:"AI context",exact:true}).click();await page.getByRole("textbox",{name:"Context query",exact:true}).fill("delta");await page.getByRole("button",{name:"Search",exact:true}).click();await page.getByRole("button",{name:"Details",exact:true}).click();await page.getByRole("button",{name:"Read content",exact:true}).click();await page.locator(".context-output").filter({hasText:"persistent delta"}).waitFor();
  console.log("Packaged desktop: create, save, search, restart, history, bounded AI context PASS");
-}finally{if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}
+ await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();
+ await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
+ const config=join(data,"mcp-local.json"),cfg=JSON.parse(await readFile(config,"utf8"));
+ assert.equal(cfg.token.length,64);
+ client=spawn(resolve("dist/win-unpacked/resources/core/architect-mcp.exe"),["--config",config],{stdio:["pipe","pipe","pipe"],windowsHide:true});
+ client.stderr.on("data",()=>{});
+ const lines=createInterface({input:client.stdout});let seq=0;const pending=new Map();
+ lines.on("line",line=>{const v=JSON.parse(line),p=pending.get(v.id);if(p){clearTimeout(p.timer);pending.delete(v.id);p.resolve(v);}});
+ function request(method,params={}){return new Promise((resolve,reject)=>{const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error("MCP timeout: "+method));},25000);pending.set(id,{timer,resolve});client.stdin.write(JSON.stringify({jsonrpc:"2.0",id,method,params})+"\n");});}
+ const initialized=await request("initialize",{protocolVersion:"2025-11-25",capabilities:{},clientInfo:{name:"architect-smoke",version:"1"}});
+ assert.ok(initialized.result,JSON.stringify(initialized));client.stdin.write(JSON.stringify({jsonrpc:"2.0",method:"notifications/initialized"})+"\n");
+ const list=await request("tools/list");assert.ok(list.result?.tools.some(t=>t.name==="search_knowledge"),JSON.stringify(list));
+ async function tool(name,args){const v=await request("tools/call",{name,arguments:args});assert.ok(v.result,JSON.stringify(v));return v.result;}
+ const overview=await tool("project_overview",{});assert.equal(JSON.parse(overview.content[0].text).projectId,cfg.projectId);
+ const search=await tool("search_knowledge",{query:"delta",budgetBytes:1024});assert.equal(JSON.parse(search.content[0].text).items.length,1);
+ const id=randomUUID(),create={id,title:"MCP record",kind:"Note",summary:"Shared",body:"Persisted through the real stdio client",provenance:"Declared"};
+ assert.equal((await tool("create_knowledge",create)).isError,true);
+ await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await page.getByRole("button",{name:"Enable local MCP",exact:true}).waitFor();
+ assert.equal((await tool("project_overview",{})).isError,true);
+ await page.getByRole("checkbox",{name:"Allow creating and updating AI-visible records"}).check();
+ await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
+ const created=await tool("create_knowledge",create);assert.equal(JSON.parse(created.content[0].text).saved,true);
+ const update=await tool("update_knowledge",{id,revision:"1",patch:{summary:"Updated via MCP"}});assert.equal(JSON.parse(update.content[0].text).revision,"2");
+ assert.equal((await tool("update_knowledge",{id,revision:"1",patch:{summary:"stale"}})).isError,true);
+ await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await page.getByRole("button",{name:"Close AI context"}).click();
+ await page.getByRole("textbox",{name:"Search knowledge",exact:true}).fill("MCP record");
+ await page.getByRole("button",{name:/MCP record/}).click();assert.equal(await page.getByRole("textbox",{name:"Summary",exact:true}).inputValue(),"Updated via MCP");
+ console.log("Local MCP real stdio: scope, compact reads, read-only denial, revocation, create/update, conflict, desktop visibility PASS");
+}finally{if(client){client.stdin.end();client.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}

@@ -2,10 +2,11 @@ import React,{useEffect,useRef,useState} from "react";
 import {createRoot} from "react-dom/client";
 import "./style.css";
 import {ContextPanel} from "./context-panel";
+import type {McpStatus} from "./local-mcp";
 type Project={id:string;name:string;root:string|null;sequence:string;updatedAt:string};
 type Note={id:string;projectId:string;title:string;kind:string;summary:string;body:string;provenance:string;visibility:string;revision:string|null;archived:boolean;updatedAt?:string};
 type Summary=Omit<Note,"body">;type Page<T>={items:T[];nextOffset:number|null};type History={revision:string;updatedAt:string;archived:boolean};
-declare global{interface Window{architect:{call:<T=any>(m:string,p?:Record<string,unknown>)=>Promise<T>;chooseRoot:()=>Promise<string|null>;exportProject:(id:string)=>Promise<{exported:boolean}>;dataPath:()=>Promise<string>;copyText:(text:string)=>Promise<boolean>;onUnavailable:(fn:()=>void)=>()=>void}}}
+declare global{interface Window{architect:{call:<T=any>(m:string,p?:Record<string,unknown>)=>Promise<T>;chooseRoot:()=>Promise<string|null>;exportProject:(id:string)=>Promise<{exported:boolean}>;dataPath:()=>Promise<string>;copyText:(text:string)=>Promise<boolean>;mcpStatus:()=>Promise<McpStatus>;mcpEnable:(p:string,w:boolean)=>Promise<McpStatus>;mcpDisable:()=>Promise<McpStatus>;onMcpStatus:(fn:(s:McpStatus)=>void)=>()=>void;onUnavailable:(fn:()=>void)=>()=>void}}}
 const api=window.architect,kinds=["Note","Requirement","Feature","Decision","Problem","Solution","Glossary"];
 const fresh=(p:string):Note=>({id:crypto.randomUUID(),projectId:p,title:"",kind:"Note",summary:"",body:"",provenance:"Declared",visibility:"Local",revision:null,archived:false});
 const date=(v?:string)=>v?new Date(v).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Not saved";
@@ -14,7 +15,8 @@ function App(){
  const [projects,setProjects]=useState<Project[]>([]),[project,setProject]=useState<Project|null>(null),[projectMore,setProjectMore]=useState<number|null>(null);
  const [notes,setNotes]=useState<Summary[]>([]),[more,setMore]=useState<number|null>(null),[query,setQuery]=useState(""),[archive,setArchive]=useState(false);
  const [note,setNote]=useState<Note|null>(null),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState(""),[ready,setReady]=useState(false);
- const [contextOpen,setContextOpen]=useState(false);
+ const [contextOpen,setContextOpen]=useState(false),[mcpActive,setMcpActive]=useState(false);
+ useEffect(()=>{void api.mcpStatus().then(s=>setMcpActive(s.active)).catch(()=>{});return api.onMcpStatus(s=>setMcpActive(s.active));},[]);
  const [modal,setModal]=useState<"new"|"edit"|"settings"|null>(null),[name,setName]=useState(""),[root,setRoot]=useState<string|null>(null),[dataPath,setDataPath]=useState("");
  const [theme,setTheme]=useState(()=>localStorage.getItem("architect-theme")||"dark"),[history,setHistory]=useState<History[]|null>(null),[historyMore,setHistoryMore]=useState<number|null>(null),[old,setOld]=useState<Note|null>(null);
  const listReq=useRef(0),detailReq=useRef(0);
@@ -41,7 +43,7 @@ function App(){
  async function showRevision(revision:string){if(!note)return;const token=detailReq.current;try{const r=await api.call<Note>("note.revision",{projectId:note.projectId,id:note.id,revision});if(token===detailReq.current)setOld(r);}catch(e){fail(e);}}
  function copyRevision(){if(!old||!note||note.archived||!discard())return;const {title,kind,summary,body,provenance,visibility}=old;setNote({...note,title,kind,summary,body,provenance,visibility});setOld(null);setDirty(true);}
  useEffect(()=>{const f=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"&&note&&!note.archived){e.preventDefault();void save();}};window.addEventListener("keydown",f);return()=>window.removeEventListener("keydown",f);});
- return <div className="app"><header className="top"><div className="brand"><Icon name="logo"/><b>ARCHITECT</b><span>0.2</span></div><div className="top-title">{project?.name||"Project workspace"}</div><div className="top-actions"><span className={"connection "+(ready?"online":"")}><i/>{ready?"Local core":"Disconnected"}</span><button className="icon-btn" title="Toggle theme" onClick={()=>setTheme(theme==="dark"?"light":"dark")}><Icon name="sun"/></button><button className="icon-btn" title="Settings" onClick={()=>setModal("settings")}><Icon name="settings"/></button></div></header>
+ return <div className="app"><header className="top"><div className="brand"><Icon name="logo"/><b>ARCHITECT</b><span>0.3</span></div><div className="top-title">{project?.name||"Project workspace"}</div><div className="top-actions">{mcpActive&&<span className="connection online"><i/>MCP local</span>}<span className={"connection "+(ready?"online":"")}><i/>{ready?"Local core":"Disconnected"}</span><button className="icon-btn" title="Toggle theme" onClick={()=>setTheme(theme==="dark"?"light":"dark")}><Icon name="sun"/></button><button className="icon-btn" title="Settings" onClick={()=>setModal("settings")}><Icon name="settings"/></button></div></header>
  <div className="workspace"><aside className="sidebar"><div className="section-heading">PROJECTS<button className="icon-btn" aria-label="New project" title="New project" disabled={busy||!ready} onClick={()=>openProjectDialog(false)}><Icon name="plus"/></button></div>
  <div className="project-list">{projects.map(p=><button key={p.id} className={"nav "+(p.id===project?.id?"active":"")} onClick={()=>switchProject(p)} disabled={busy}><Icon name="folder"/><span>{p.name}</span></button>)}{projectMore!==null&&<button className="text-btn" onClick={async()=>{try{const r=await api.call<Page<Project>>("project.list",{offset:projectMore,limit:40});setProjects(v=>[...v,...r.items]);setProjectMore(r.nextOffset);}catch(e){fail(e);}}}>More projects</button>}</div>
  {project&&<><div className="section-heading spaced">LIBRARY</div><button className={"nav "+(!archive?"active":"")} onClick={()=>{if(!discard()||busy)return;clear();setArchive(false);}}><Icon name="book"/>Knowledge</button><button className={"nav "+(archive?"active":"")} onClick={()=>{if(!discard()||busy)return;clear();setArchive(true);}}><Icon name="archive"/>Archive</button></>}

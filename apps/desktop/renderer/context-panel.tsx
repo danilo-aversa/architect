@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from "react";
+import {LocalMcp} from "./local-mcp";
 type Result={projectId:string;items?:Array<{id:string;title:string;kind:string;revision:string;summary?:string;excerpt?:string}>;nextCursor?:string|null;nextOffset?:number|null;changeCursor?:string;nextSince?:string;until?:string;hasMore?:boolean;id?:string;revision?:string;bodyAvailable?:boolean};
 export function ContextPanel({projectId,onClose}:{projectId:string;onClose:()=>void}){
  const [query,setQuery]=useState(""),[budget,setBudget]=useState(6144),[result,setResult]=useState<Result|null>(null),[mode,setMode]=useState("Search"),[status,setStatus]=useState(""),[since,setSince]=useState("0"),[active,setActive]=useState<{id:string;revision:string}|null>(null),[lastQuery,setLastQuery]=useState("");
@@ -18,5 +19,5 @@ export function ContextPanel({projectId,onClose}:{projectId:string;onClose:()=>v
  <form className="context-search" onSubmit={e=>{e.preventDefault();void search();}}><input aria-label="Context query" placeholder="Find relevant knowledge" value={query} onChange={e=>setQuery(e.target.value)}/><button className="primary" type="submit">Search</button></form>
  {mode==="Search"&&result?.items?.map(item=><div key={item.id} className="context-hit"><div><strong>{item.title}</strong><p>{item.summary||item.excerpt||item.kind}</p></div><button onClick={()=>detail(item)}>Details</button></div>)}
  <div className="context-tools"><span>{mode} · {result?new TextEncoder().encode(JSON.stringify({content:[{type:"text",text:JSON.stringify(result)}]})).length.toLocaleString()+" bytes":"—"}</span>{mode==="Search"&&result?.nextCursor&&<button onClick={()=>search(result.nextCursor!)}>Next results</button>}{mode==="Detail"&&result?.bodyAvailable&&<button onClick={()=>expand(0)}>Read content</button>}{mode==="Body"&&result?.nextOffset!=null&&<button onClick={()=>expand(result.nextOffset!)}>Next content</button>}{mode==="Changes"&&result?.hasMore&&<button onClick={()=>changes(true)}>Next changes</button>}<button disabled={!result} onClick={async()=>{try{await api.copyText(JSON.stringify(result));setStatus("Copied compact context");}catch(e){setStatus(String(e));}}}>Copy JSON</button></div>
- <pre className="context-output">{output}</pre><p className="muted" role="status">{status}</p></div></div>
+ <pre className="context-output">{output}</pre><p className="muted" role="status">{status}</p><LocalMcp projectId={projectId}/></div></div>
 }
