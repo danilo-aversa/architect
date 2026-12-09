@@ -1,4 +1,4 @@
-import { RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty } from "./ui/index.js";
+import { RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 import {ArchitectureBacklinks} from "./architecture-backlinks";
 
@@ -94,10 +94,10 @@ export function DocumentsPanel({projectId,onClose,initialDocumentId,initialSecti
  {sections.map(s=><ListRow key={s.id} selected={section?.id===s.id} className="docs-section" depth={s.depth-1} disabled={busy} onClick={()=>selectSection(s.id)}><Text as="strong">{s.title}</Text><Text as="small">{s.archived?"Archived · ":""}r{s.revision}</Text></ListRow>)}
  {sectionMore!==null&&<Button onClick={()=>loadTree(doc.id,sectionMore)}>More sections</Button>}{!sections.length&&<Text as="p" className="muted">No matching sections.</Text>}</Layout>}
  </Layout><Layout as="section" className="docs-detail">
- {doc?<><Layout className="context-tools"><Text>{doc.archived?"Archived document":doc.revision?"Document · r"+doc.revision:"New document"}</Text>
+ {doc?<><RecordToolbar label={(doc.archived?"Archived":doc.revision?"Revision "+doc.revision:"New document")+(docDirty?" · Unsaved":"")}>
  {doc.revision&&<><Button presentation="icon" aria-label="Document history" title="Document history" disabled={busy} onClick={()=>showHistory("document")}><Icon name="clock"/></Button><Button presentation="icon" title={doc.archived?"Restore document":"Archive document"} aria-label={doc.archived?"Restore document":"Archive document"} disabled={busy} onClick={toggleDoc}><Icon name="folder"/></Button><Button presentation="icon" aria-label="Export Markdown" title="Export Markdown" disabled={busy||docDirty||sectionDirty} onClick={exportMarkdown}><Icon name="copy"/></Button></>}
- {!doc.archived&&<Button variant="primary" disabled={busy||!doc.title.trim()||(!docDirty&&!!doc.revision)} onClick={saveDoc}>Save document</Button>}</Layout>
- <FieldGroup disabled={busy||doc.archived}><FieldLabel className="edit-label">Document title<RecordTitleInput label="Document title" value={doc.title} onChange={v=>docField("title",v)} maxLength={256}/></FieldLabel><FieldLabel className="edit-label">Summary<FieldTextArea aria-label="Document summary" value={doc.summary} onChange={e=>docField("summary",e.target.value)} maxLength={4096}/></FieldLabel></FieldGroup>
+ {!doc.archived&&<Button variant="primary" disabled={busy||!doc.title.trim()||(!docDirty&&!!doc.revision)} onClick={saveDoc}><Icon name="save"/>Save document</Button>}</RecordToolbar>
+ <FieldGroup className="record-editor" disabled={busy||doc.archived}><RecordTitleInput label="Document title" value={doc.title} onChange={v=>docField("title",v)} maxLength={256}/><FieldLabel className="edit-label">Summary<FieldTextArea aria-label="Document summary" value={doc.summary} onChange={e=>docField("summary",e.target.value)} maxLength={4096}/></FieldLabel></FieldGroup>
  {section&&<Layout className="arch-block"><Layout className="context-tools"><Text as="h2">{section.revision?"Section · r"+section.revision:"New section"}</Text>
  {section.revision&&<><Button disabled={busy} onClick={()=>showHistory("section")}>Section history</Button><Button disabled={busy||doc.archived} onClick={toggleSection}>{section.archived?"Restore section":"Archive section"}</Button></>}
  {!doc.archived&&!section.archived&&<Button variant="primary" disabled={busy||!section.title.trim()||(!sectionDirty&&!!section.revision)} onClick={saveSection}>Save section</Button>}</Layout>

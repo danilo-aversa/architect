@@ -24,4 +24,4 @@ export { GraphNodeCard, GraphNodeGlyph, type GraphNodeState, type GraphNodePorts
 
 export { Layout, Text, ScrollableContent, RecordTitleInput, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, NavButton, ConnectionDot, EditableGrid, GridHead, GridBody, GridRow, GridHeader, GridCell } from "./Structure.js";
 
-export { WorkspaceNavigation, WorkspacePage, CollectionHeader, WorkspaceEmpty, Metrics, useWorkspaceNavigation } from "./Workspace.js";
+export { WorkspaceNavigation, WorkspacePage, CollectionHeader, WorkspaceEmpty, Metrics, RecordToolbar, useWorkspaceNavigation } from "./Workspace.js";

@@ -37,3 +37,8 @@ export function WorkspaceEmpty({icon,message}:{icon:IconName;message:string}){
 export function Metrics({label,items}:{label:string;items:readonly {label:string;value:string|number}[]}){
  return <div className="ar-metrics" role="group" aria-label={label}>{items.map(item=><div className="ar-metric" key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}</div>;
 }
+
+/** Revision/status occupies the start, record actions the end, in every editor. */
+export function RecordToolbar({label,children}:{label:ReactNode;children?:ReactNode}){
+ return <div className="editor-toolbar ar-record-toolbar"><span className="eyebrow">{label}</span><div className="actions">{children}</div></div>;
+}

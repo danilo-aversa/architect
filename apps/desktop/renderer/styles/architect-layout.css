@@ -372,3 +372,31 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .ar-page-body>.knowledge-workspace{margin:0}.collection-head{padding-bottom:8px;gap:8px}
 .wb-shell .wb-list-row:not(.ar-nav-button){font-size:var(--wb-control)}
 .ar-page-body>.ar-workspace-empty{flex:1;margin:0}
+
+/* Canonical record/editor layout: page → collection → record toolbar → content. */
+.wb-shell[data-wb-full-layout=true]{--ar-editor-inset:clamp(20px,2.4vw,36px)}
+.sidebar.sidebar-compact .project-list .ar-nav-button>.wb-icon{display:block}
+.sidebar.sidebar-compact .project-list .ar-nav-button{min-height:34px}
+.context-connection,.context-inspector{width:auto;min-width:0;max-width:1180px;align-self:stretch}
+.ar-page-body>.context-connection,.ar-page-body>.context-inspector{margin-inline:var(--ar-page-padding)}
+.ar-record-toolbar{height:auto;min-height:58px;flex-shrink:0;padding:10px var(--ar-page-padding);justify-content:space-between;gap:8px;background:var(--wb-canvas)}
+.ar-record-toolbar>.eyebrow{flex:1;min-width:0;overflow-wrap:anywhere}
+.ar-record-toolbar>.actions{margin-left:auto;justify-content:flex-end;flex:0 1 auto}
+.editor-scroll{padding:18px var(--ar-editor-inset)}
+.arch-detail,.docs-detail,.collab-detail,.register-main,.repository-preview{padding:0 0 16px}
+.wb-shell :is(.arch-detail,.docs-detail,.collab-detail,.register-main,.repository-preview)>.ar-record-toolbar{position:sticky;top:0;z-index:2;margin:0 0 16px}
+.wb-shell :is(.arch-detail,.docs-detail,.collab-detail,.register-main,.repository-preview)>:not(.ar-record-toolbar,.ar-workspace-empty){margin-inline:var(--ar-editor-inset)}
+.wb-shell :is(.arch-detail,.docs-detail,.collab-detail,.register-main,.repository-preview)>.record-editor{padding-top:2px;max-width:1000px;display:flex;flex-direction:column;gap:12px}
+.wb-shell .record-editor>.arch-fields,.wb-shell .record-editor>.metadata{margin:0;gap:12px}
+.wb-shell .record-editor .edit-label{margin-bottom:4px}
+.wb-shell .record-editor .ar-native-textarea:not(.record-title){min-height:76px}
+.wb-shell .record-editor .record-title{font-size:clamp(22px,2.1vw,30px)}
+.collection-modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:6px 0 10px}
+.collection-modes>.wb-button{min-width:0;padding-inline:4px}
+.collection-modes>.wb-button[aria-pressed=true]{background:var(--wb-selection);border-color:var(--wb-accent)}
+.repository-dialog .repository-preview>.source-code{min-height:180px;margin-inline:var(--ar-editor-inset)}
+.repository-dialog .repository-preview>.ar-record-toolbar~.ar-record-toolbar{position:static;min-height:48px}
+.github-dialog .repository-preview>.wb-accordion{margin-top:16px}
+.github-dialog .repository-preview>.ar-metrics{margin-bottom:8px}
+.wb-shell .ar-workspace-empty:only-child{min-height:0}
+@media(max-width:980px){.wb-shell[data-wb-full-layout=true]{--ar-editor-inset:16px}.ar-record-toolbar{min-height:52px;padding-inline:12px}.ar-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
