@@ -59,9 +59,9 @@ GitHub integration reads repository metadata, issues/PRs and commits into a pers
 Architect uses the original Workbench shared React component library and Foundation design tokens. All production renderer features must use the public shared components. `npm run test:ui` verifies the entire renderer with zero legacy baseline; packaged smoke checks runtime controls and shared token propagation. See [UI library](docs/UI-LIBRARY.md).
 
 
-## Architecture UI/UX domain
+## UI/UX workspace
 
-[Design system and prototype studio](docs/UI-UX-DESIGN-SYSTEM.md) specifies a native catalogue of reusable UI elements, context-specific usage contracts, studies, versioned prototype references and implementation evidence within Architecture. Architecture → UI/UX provides the native catalogue, contextual usage filters, revisioned studies, safe prototype playback, reference images and explicit cross-project catalogue transfer. It is not a code execution environment.
+[Design system and prototype studio](docs/UI-UX-DESIGN-SYSTEM.md) specifies a native catalogue of reusable UI elements, context-specific usage contracts, studies, versioned prototype references and implementation evidence backed by the shared Architecture graph. The independent UI/UX sidebar page provides the native catalogue, contextual usage filters, revisioned studies, safe prototype playback, reference images and explicit cross-project catalogue transfer. It is not a code execution environment.
 
 
 [UI/UX Lab](docs/UI-UX-LAB.md) connects external fixture and desktop audit captures to revisioned UI/UX prototypes. The separately configured stdio MCP supports image retrieval and optional predefined fixture audits; the Architect knowledge MCP remains unchanged.

@@ -1,6 +1,6 @@
 ---
 name: architect-ui-ux
-description: Study and design software interfaces using Architect's Architecture UI/UX catalogue; find applicable components, patterns, layouts, usage scenarios, prototype references and implementation evidence.
+description: Study and design software interfaces using Architect's dedicated UI/UX catalogue; find applicable components, patterns, layouts, usage scenarios, prototype references and implementation evidence.
 ---
 # UI/UX design and preservation
 
@@ -19,3 +19,5 @@ Use Design format: goal / context / applicable catalogue IDs + revisions / direc
 ## Native implementation review
 
 When the existing Architect connection exposes ui_list, discover scenarios and captures there. With the independently enabled UI/UX Lab grant, use ui_capture for an actual isolated Electron screen and ui_screenshot for its PNG. Inspect diagnostics with ui_inspect; compare matching captures using ui_compare. For multiple pages start ui_run_tests and poll ui_list; cancel via ui_cancel when needed. This uses synthetic fixture data, not the live project or desktop, and tests the currently installed build. Keep fixture provenance separate from real project observations and external Playwright audit reports. Compare visible implementation against applicable catalogue directives, fix defects externally and repeat on the new build. When independently authorized for Architecture writes, use ui_attach_capture to persist selected evidence into an existing Prototype with its exact revision, then verify the saved revision. Never claim to have seen pixels if the client did not return image content. If tools are missing, refresh the existing app connection after the updated installer is installed; do not require a separate MCP. The optional external developer harness is described in docs/UI-UX-LAB.md.
+
+The UI/UX catalogue is an independent main-sidebar page named UI/UX. Architecture contains structural models; the existing architecture MCP tools still address the shared underlying graph. Follow links between the two pages without duplicating records.
