@@ -65,6 +65,9 @@
       "apps/desktop/storage.cjs",
       "apps/desktop/window-chrome.cjs",
       "apps/desktop/ux-evidence.cjs",
+      "apps/desktop/ux-lab.cjs",
+      "apps/desktop/ux-lab-preload.cjs",
+      "apps/desktop/ux-dom.cjs",
       "apps/desktop/tunnel-manager.cjs"
     ],
     "extraResources": [

@@ -17,8 +17,8 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   const bridge=app.isPackaged?join(process.resourcesPath,"core","architect-mcp.exe"):join(__dirname,"../../target/release","architect-mcp"+(process.platform==="win32"?".exe":""));
   const notify=status=>{if(win&&!win.isDestroyed())win.webContents.send("architect:mcp-status",status);};
   const mutate=change=>{if(win&&!win.isDestroyed())win.webContents.send(change.type==="architecture"?"architect:architecture-changed":change.type==="register"?"architect:register-changed":change.type==="collaboration"?"architect:collaboration-changed":"architect:knowledge-changed",change);};
-  local=new LocalAccess(core,mcpData,bridge,notify,mutate,"local");
-  remote=new LocalAccess(core,mcpData,bridge,notify,mutate,"remote");
+  local=new LocalAccess(core,mcpData,bridge,notify,mutate,"local",null,paths.temp);
+  remote=new LocalAccess(core,mcpData,bridge,notify,mutate,"remote",null,paths.temp);
   const {TunnelManager}=require("./tunnel-manager.cjs");
   tunnel=new TunnelManager({directory:mcpData,workspace:realpathSync(data),remote,crypto:safeStorage,notify:s=>{if(win&&!win.isDestroyed())win.webContents.send("architect:tunnel-status",s);}});
   ipcMain.handle("architect:tunnel-status",e=>{if(!trusted(e))throw Error("Operation not available.");return tunnel.status();});

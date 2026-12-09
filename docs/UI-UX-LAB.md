@@ -1,6 +1,27 @@
 # UI/UX Lab — implementation evidence
 
-The Lab runs outside the Architect application and its knowledge-only MCP. It uses the existing Playwright fixture audit, and can read completed desktop audit reports. It does not inspect a user's open application or personal database. No arbitrary commands, selectors, URLs or project files are accepted over the Lab MCP.
+## Native Architect connection
+
+The packaged desktop application includes an isolated native Electron visual Lab. It uses the actual installed renderer with deterministic synthetic fixture data, a separate sandboxed preload and non-persistent Chromium session. The Lab cannot read the user's live desktop, project data, repository, credentials or arbitrary URLs; it does not execute imported application code. The same fixture and DOM diagnostics engine are reused by the external Playwright harness.
+
+Open **AI context → Local connection** or **Remote connection** and select **Enable UI/UX Lab (synthetic data only)** when enabling the existing grant. The existing MCP executable, configuration path and remote tunnel/app identity remain unchanged. After installing an updated desktop build, re-enable the grant and reconnect/refresh the existing client tool catalogue so it discovers the new methods. No second MCP registration is required. Conversation-specific worker grants do not currently expose the native Lab. Captures are scoped to a grant and cleared on revocation. They can be saved to the project catalogue only with independent Architecture write sharing.
+
+| Tool | Purpose |
+| --- | --- |
+| ui_list | Discover available scenarios, themes, viewport sizes, capture IDs and current audit progress |
+| ui_capture | Render one actual native fixture screen at the selected theme and viewport |
+| ui_screenshot | Return the selected PNG as MCP image content, with provenance and fingerprint |
+| ui_inspect | Read observed layout, accessibility and DOM diagnostic findings |
+| ui_compare | Compare two matching captures by actual pixel differences |
+| ui_run_tests | Start a quick or deep fixture-screen sweep |
+| ui_cancel | Cancel the running capture or sweep |
+| ui_attach_capture | Attach a managed PNG and observed diagnostics to an existing Prototype at its exact revision |
+
+Use ui_list first; then ui_capture and ui_screenshot to view the actual rendered application. Use ui_inspect for diagnosis and ui_compare for matching captures. Poll ui_list during a sweep. A sweep inspects screenshots and DOM; it is not the full external Playwright interaction suite or aesthetic certification. Capture provenance identifies the installed application version, fixture scenario, dimensions, theme and date; it is not proof of a particular source commit. The user must install the desired build before using its renderer. Capture IDs are temporary; attach important evidence to a revisioned Prototype via ui_attach_capture. That operation checks the current project, independent write grant and exact revision, preserves authored model fields and emits the existing Architecture change event.
+
+## Development and external audits
+
+The optional external developer harness remains usable independently of the native Lab. It uses the existing Playwright fixture audit, and can read completed desktop audit reports. It does not inspect a user's open application or personal database. No arbitrary commands, selectors, URLs or project files are accepted over the Lab MCP.
 
 ## Capture and review
 
