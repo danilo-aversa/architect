@@ -165,15 +165,16 @@ fn validate_ui(model:&Value)->Result<Value>{
     record["contractFields"]=json!(contract_fields);
     if let Some(token)=ui.get("token"){ensure!(subtype=="Foundation token"&&token.is_object(),"Token metadata requires Foundation token subtype");record["token"]=json!({"category":ui_choice(token,"category",&["Color","Typography","Spacing","Radius","Elevation","Motion","Density","Breakpoint","Other"])?,"name":ui_text(token,"name",128)?,"light":ui_text(token,"light",256)?,"dark":ui_text(token,"dark",256)?,"unit":ui_text(token,"unit",64)?,"alias":ui_text(token,"alias",128)?});}
     let mut frames=Vec::new();let mut frame_names=std::collections::HashSet::new();
-    for frame in model_list(ui,"frames",24)?{
+    for frame in model_list(ui,"frames",usize::MAX)?{
         ensure!(subtype=="Prototype","Frames require a Prototype");
         let name=field(frame,"name",64,true)?;ensure!(frame_names.insert(name),"Duplicate screen name");
-        let width=studio_int(frame,"width",320,2560)?;let height=studio_int(frame,"height",240,1600)?;
+        let width=studio_int(frame,"width",320,i64::from(i32::MAX))?;let height=studio_int(frame,"height",240,i64::from(i32::MAX))?;
         frames.push(json!({"name":name,"width":width,"height":height,"background":studio_color(frame,"background")?}));
     }
     let spatial=!frames.is_empty();
+    let frame_index:std::collections::HashMap<&str,&Value>=frames.iter().map(|f|(f["name"].as_str().unwrap(),f)).collect();
     let mut nodes=Vec::new();ids.clear();
-    for row in model_list(ui,"nodes",if spatial{96}else{24})?{
+    for row in model_list(ui,"nodes",usize::MAX)?{
         ensure!(subtype=="Prototype","Composition nodes require a Prototype");
         let i=id(row,"id")?;ensure!(ids.insert(i),"Duplicate prototype node ID");
         let k=ui_choice(row,"kind",&["Heading","Text","Button","Input","Checkbox","Accordion","Frame","Card","Sidebar","Navigation","Table","Modal"])?;
@@ -182,7 +183,7 @@ fn validate_ui(model:&Value)->Result<Value>{
         let target=ui_text(row,"targetScreen",64)?;ensure!(["Button","Sidebar","Navigation","Modal"].contains(&k)||target=="","This element cannot navigate a simulated flow");
         let mut node=json!({"id":i,"kind":k,"label":field(row,"label",512,true)?,"value":ui_text(row,"value",512)?,"variant":ui_choice(row,"variant",&["primary","secondary","outline","danger","link"])?, "state":ui_choice(row,"state",&["Default","Disabled","Loading"])?, "screen":screen,"targetScreen":target});
         if spatial {
-            let frame=frames.iter().find(|f|f["name"]==screen).ok_or_else(||anyhow!("Unknown prototype screen"))?;
+            let frame=frame_index.get(screen).ok_or_else(||anyhow!("Unknown prototype screen"))?;
             let w=frame["width"].as_i64().unwrap();let h=frame["height"].as_i64().unwrap();
             let rect=row.get("rect").ok_or_else(||anyhow!("Spatial element requires bounds"))?;
             let width=studio_int(rect,"width",16,w)?;let height=studio_int(rect,"height",16,h)?;
@@ -239,8 +240,8 @@ fn validate_ui(model:&Value)->Result<Value>{
 }
 fn validate_model(kind:&str,a:&Value)->Result<Value>{
     let empty=json!({});let model=a.get("model").filter(|v|!v.is_null()).unwrap_or(&empty);
-    let model_limit=if kind=="UI pattern"&&model["ui"]["subtype"]=="Prototype"{96*1024}else{16*1024};
-    ensure!(model.is_object()&&serde_json::to_vec(model)?.len()<=model_limit,"Invalid or oversized architecture model");
+    let prototype=kind=="UI pattern"&&model["ui"]["subtype"]=="Prototype";
+    ensure!(model.is_object()&&(prototype||serde_json::to_vec(model)?.len()<=16*1024),"Invalid or oversized architecture model");
     let result=match kind{
         "Data entity"|"Event"=>json!({"fields":model_items(model,"fields",64,&["type"],&["description"],Some("required"))?}),
         "Interface"|"Contract"=>json!({"operations":model_items(model,"operations",32,&[],&["protocol","input","output","errors"],None)?}),
@@ -263,7 +264,7 @@ fn validate_model(kind:&str,a:&Value)->Result<Value>{
         "Component"=>json!({}),
         _=>bail!("Invalid architecture kind")
     };
-    ensure!(serde_json::to_vec(&result)?.len()<=model_limit,"Architecture model exceeds its byte limit");Ok(result)
+    ensure!(prototype||serde_json::to_vec(&result)?.len()<=16*1024,"Architecture model exceeds its byte limit");Ok(result)
 }
 fn entity_row(r:&Row<'_>)->rusqlite::Result<Value>{
     Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,
@@ -519,6 +520,74 @@ fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let r=list(c,p,&req)?;let(_,offset)=page(&req);
     let items=r["items"].as_array().unwrap().iter().map(compact_entity).collect::<Vec<_>>();
     shared_page(a,items,r["nextOffset"].is_number(),offset,json!({"projectId":p,"provenance":"Declared"}))
+}
+// Page through screens or elements without sending the entire prototype.
+fn prototype_read(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let i=id(a,"id")?;let current=entity(c,p,i)?;active(&current)?;
+    let v=if a["historical"]==true{historical_entity(c,p,i,s(a,"revision")?)?}else{current};
+    if let Some(revision)=a["revision"].as_str(){ensure!(v["revision"]==revision,"Prototype changed; reload");}
+    ensure!(v["model"]["ui"]["subtype"]=="Prototype","Choose a Prototype");
+    let ui=&v["model"]["ui"];let section=a["section"].as_str().unwrap_or("frames");let (_,offset)=page(a);
+    ensure!(offset==0||a["revision"]==v["revision"],"Supply exact revision for continuation");
+    let nodes=ui["nodes"].as_array().ok_or_else(||anyhow!("Invalid prototype nodes"))?;
+    let frames=ui["frames"].as_array();
+    let mut legacy_names=Vec::new();let mut seen=std::collections::HashSet::new();
+    if frames.is_none(){for n in nodes{let name=n["screen"].as_str().unwrap_or("Main");if seen.insert(name){legacy_names.push(name);}}if legacy_names.is_empty(){legacy_names.push("Main");}}
+    let items:Vec<Value>=match section{
+        "frames"=>if let Some(frames)=frames{frames.clone()}else{legacy_names.iter().map(|name|json!({"name":name,"legacy":true})).collect()},
+        "nodes"=>{let screen=s(a,"screen")?;ensure!(frames.is_some_and(|f|f.iter().any(|f|f["name"]==screen))||legacy_names.contains(&screen),"Unknown screen");nodes.iter().filter(|n|n["screen"].as_str().unwrap_or("Main")==screen).cloned().collect()},
+        _=>bail!("Choose frames or nodes")
+    };
+    let limit=a["limit"].as_u64().unwrap_or(20).clamp(1,100) as usize;
+    let total=items.len();let start=(offset as usize).min(total);let end=(start+limit).min(total);
+    shared_page(a,items[start..end].to_vec(),end<total,offset,json!({"id":i,"revision":v["revision"],"section":section,"initialScreen":ui["initialScreen"],"total":total,"spatial":frames.is_some()}))
+}
+// Atomic, exact-revision changes; the regular validator still checks geometry and links.
+fn prototype_edit(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    ensure!(a["architectureWrite"]==true,"Architecture write sharing not enabled");
+    let i=id(a,"id")?;let mut v=entity(c,p,i)?;active(&v)?;ensure!(v["revision"]==s(a,"revision")?,"Prototype changed; reload");
+    let ui=&mut v["model"]["ui"];ensure!(ui["subtype"]=="Prototype","Choose a Prototype");
+    let ops=a["operations"].as_array().ok_or_else(||anyhow!("Operations must be an array"))?;ensure!(!ops.is_empty(),"No operations");
+    if ui["frames"].as_array().is_none(){
+        ensure!(ui["nodes"].as_array().is_some_and(|n|n.is_empty()),"Convert legacy prototype in Studio before incremental editing");
+        ui["frames"]=json!([]);ui["initialScreen"]=json!("");
+    }
+    for op in ops{
+        match s(op,"op")?{
+            "putFrame"=>{
+                let frame=op.get("frame").ok_or_else(||anyhow!("Frame required"))?;let name=s(frame,"name")?;
+                let frames=ui["frames"].as_array_mut().unwrap();
+                if let Some(slot)=frames.iter_mut().find(|f|f["name"]==name){*slot=frame.clone();}else{frames.push(frame.clone());}
+                if ui["initialScreen"].as_str().unwrap_or("").is_empty(){ui["initialScreen"]=json!(name);}
+            },
+            "renameFrame"=>{
+                let from=s(op,"name")?;let to=s(op,"newName")?;let frames=ui["frames"].as_array_mut().unwrap();
+                ensure!(!frames.iter().any(|f|f["name"]==to),"Screen already exists");
+                let f=frames.iter_mut().find(|f|f["name"]==from).ok_or_else(||anyhow!("Unknown screen"))?;f["name"]=json!(to);
+                for n in ui["nodes"].as_array_mut().unwrap(){if n["screen"]==from{n["screen"]=json!(to);}if n["targetScreen"]==from{n["targetScreen"]=json!(to);}}
+                if ui["initialScreen"]==from{ui["initialScreen"]=json!(to);}
+            },
+            "removeFrame"=>{
+                let name=s(op,"name")?;let frames=ui["frames"].as_array_mut().unwrap();
+                ensure!(frames.iter().any(|f|f["name"]==name),"Unknown screen");
+                frames.retain(|f|f["name"]!=name);
+                let next=frames.first().map(|f|f["name"].clone()).unwrap_or(json!(""));
+                let nodes=ui["nodes"].as_array_mut().unwrap();nodes.retain(|n|n["screen"]!=name);
+                for n in nodes{if n["targetScreen"]==name{n["targetScreen"]=json!("");}}
+                if ui["initialScreen"]==name{ui["initialScreen"]=next;}
+            },
+            "putNode"=>{
+                let node=op.get("node").ok_or_else(||anyhow!("Node required"))?;let node_id=id(node,"id")?;
+                let nodes=ui["nodes"].as_array_mut().unwrap();if let Some(slot)=nodes.iter_mut().find(|n|n["id"]==node_id){*slot=node.clone();}else{nodes.push(node.clone());}
+            },
+            "removeNode"=>{let node_id=id(op,"nodeId")?;let nodes=ui["nodes"].as_array_mut().unwrap();let len=nodes.len();nodes.retain(|n|n["id"]!=node_id);ensure!(nodes.len()<len,"Unknown element");},
+            "setInitial"=>{ui["initialScreen"]=json!(s(op,"name")?);},
+            _=>bail!("Unknown prototype edit operation")
+        }
+    }
+    ensure!(ui["frames"].as_array().is_some_and(|f|!f.is_empty()),"A spatial prototype needs at least one screen");
+    let saved=save_entity(c,p,&v)?;
+    Ok(json!({"saved":true,"id":saved["id"],"revision":saved["revision"],"projectId":p,"kind":"UI pattern"}))
 }
 fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let current=entity(c,p,id(a,"id")?)?;if current["archived"]==true{ensure!(a["architectureWrite"]==true&&a["archived"]==true,"Record is archived; restore it first");}
@@ -898,6 +967,8 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "architecture.target.search"=>external_candidates(c,p,a),
         "architecture.shared.search"=>shared_search(c,p,a),
         "architecture.shared.get"=>shared_get(c,p,a),
+        "architecture.shared.prototype.read"=>prototype_read(c,p,a),
+        "architecture.shared.prototype.edit"=>prototype_edit(c,p,a),
         "architecture.shared.relations"=>shared_relations(c,p,a),
         "architecture.shared.create"|"architecture.shared.update"|"architecture.shared.archive"|"architecture.shared.restore"|"architecture.shared.edge.create"|"architecture.shared.edge.update"|"architecture.shared.edge.archive"|"architecture.shared.edge.restore"=>shared_write(c,p,m,a),
         "architecture.get"=>entity(c,p,id(a,"id")?),
@@ -988,6 +1059,23 @@ mod tests{
         req["model"]["ui"]["nodes"][0]["kind"]=json!("Text");assert_eq!(dispatch(&mut c,"architecture.save",&req).unwrap()["revision"],"2");
         req["id"]=json!(uid());req["revision"]=Value::Null;assert!(dispatch(&mut c,"architecture.save",&req).is_err());
         let hist=dispatch(&mut c,"architecture.history",&json!({"projectId":p,"id":i,"entityType":"entity"})).unwrap();assert_eq!(hist["items"][1]["model"]["ui"]["nodes"][0]["kind"],"Button");
+    }
+    #[test]fn large_prototype_has_no_content_quota_and_supports_incremental_mcp(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let other=project(&mut c);let proto=uid();
+        let frames=(0..128).map(|i|json!({"name":format!("Screen {i}"),"width":3840,"height":2160,"background":""})).collect::<Vec<_>>();
+        let nodes=(0..4096).map(|i|json!({"id":uid(),"kind":"Text","label":format!("Element {i}"),"value":"x".repeat(480),"variant":"primary","state":"Default","screen":format!("Screen {}",i%128),"rect":{"x":16,"y":16,"width":200,"height":48}})).collect::<Vec<_>>();
+        let mut req=json!({"projectId":p,"id":proto,"name":"Large","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.large","provenance":"Declared","frames":frames,"nodes":nodes,"initialScreen":"Screen 0"}}});
+        assert!(req.to_string().len()>2*1024*1024);
+        let saved=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(saved["model"]["ui"]["frames"].as_array().unwrap().len(),128);assert_eq!(saved["model"]["ui"]["nodes"].as_array().unwrap().len(),4096);
+        let read=json!({"projectId":p,"id":proto,"section":"frames","revision":"1","limit":10,"budgetBytes":4096});
+        let first=dispatch(&mut c,"architecture.shared.prototype.read",&read).unwrap();assert_eq!(first["total"],128);assert_eq!(first["nextOffset"],10);
+        let mut edit=json!({"projectId":p,"id":proto,"revision":"1","architectureWrite":true,"operations":[{"op":"putFrame","frame":{"name":"Extra","width":5120,"height":2880,"background":""}},{"op":"putNode","node":{"id":uid(),"kind":"Heading","label":"Extra heading","variant":"primary","state":"Default","screen":"Extra","rect":{"x":0,"y":0,"width":400,"height":64}}}]});
+        let receipt=dispatch(&mut c,"architecture.shared.prototype.edit",&edit).unwrap();assert_eq!(receipt["revision"],"2");
+        assert!(dispatch(&mut c,"architecture.shared.prototype.edit",&edit).is_err());
+        edit["revision"]=json!("2");edit["architectureWrite"]=json!(false);assert!(dispatch(&mut c,"architecture.shared.prototype.edit",&edit).is_err());
+        req["projectId"]=json!(other);let mut denied=read.clone();denied["projectId"]=req["projectId"].clone();assert!(dispatch(&mut c,"architecture.shared.prototype.read",&denied).is_err());
+        let again=dispatch(&mut c,"architecture.get",&json!({"projectId":p,"id":proto})).unwrap();assert_eq!(again["model"]["ui"]["nodes"].as_array().unwrap().len(),4097);
+        let prior=dispatch(&mut c,"architecture.revision",&json!({"projectId":p,"id":proto,"revision":"1"})).unwrap();assert_eq!(prior["model"]["ui"]["nodes"].as_array().unwrap().len(),4096);
     }
     #[test]fn spatial_prototype_bounds_roundtrip_and_revision(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);

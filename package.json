@@ -1,6 +1,6 @@
 {
   "name": "architect",
-  "version": "0.24.0",
+  "version": "0.24.1",
   "description": "Local-first software project memory",
   "private": true,
   "license": "MIT",

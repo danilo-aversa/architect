@@ -178,6 +178,11 @@ struct ArchitectureUpdate { id:String,revision:String,patch:ArchitecturePatch }
 struct ArchitectureRevision { id:String,revision:String }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
+struct PrototypeRead {id:String,revision:Option<String>,historical:Option<bool>,section:String,screen:Option<String>,offset:Option<u32>,limit:Option<u32>,budget_bytes:Option<u32>}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct PrototypeEdit {id:String,revision:String,operations:Vec<Value>}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
 struct ArchitectureSource { path:String,hash:String,generation:String,start_byte:Option<u64>,end_byte:Option<u64> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct ArchitectureCardinality { from:String,to:String }
@@ -329,6 +334,10 @@ impl Architect {
     async fn create_architecture_entity(&self, Parameters(a):Parameters<ArchitectureCreate>)->CallToolResult {self.call("architecture.shared.create",a).await}
     #[tool(description="Architecture write grant: Patch selected fields using exact revision. A supplied model replaces the complete model; retrieve it first.")]
     async fn update_architecture_entity(&self, Parameters(a):Parameters<ArchitectureUpdate>)->CallToolResult {self.call("architecture.shared.update",a).await}
+    #[tool(description="Page through a prototype's frames or a selected screen's nodes. Supply exact revision on continuation. No total screen/element limit.")]
+    async fn read_prototype(&self, Parameters(a):Parameters<PrototypeRead>)->CallToolResult {self.call("architecture.shared.prototype.read",a).await}
+    #[tool(description="Architecture write grant. Edit a spatial prototype incrementally at its exact revision, preserving other content. Operations: putFrame {frame}, renameFrame {name,newName}, removeFrame {name}, putNode {node}, removeNode {nodeId}, setInitial {name}; each includes op. Put accepts a complete frame or node. Atomic validation; use bounded batches, read returned revision before next batch.")]
+    async fn edit_prototype(&self, Parameters(a):Parameters<PrototypeEdit>)->CallToolResult {self.call("architecture.shared.prototype.edit",a).await}
     #[tool(description="Architecture write grant: Archive entity using exact revision; retain history and relationships.")]
     async fn archive_architecture_entity(&self, Parameters(a):Parameters<ArchitectureRevision>)->CallToolResult {self.call("architecture.shared.archive",a).await}
     #[tool(description="Architecture write grant: Restore archived entity with exact revision.")]

@@ -204,11 +204,10 @@ fn main()->Result<()>{
     workspace_lock.try_lock().context("Workspace already open in another Architect process")?;
     let mut c=open(Path::new(&path))?;let mut input=BufReader::new(io::stdin().lock());let mut output=BufWriter::new(io::stdout().lock());
     loop{
-        let mut line=Vec::new();let size=(&mut input).take(MAX_REQUEST+1).read_until(b'\n',&mut line)?;if size==0{break;}
-        ensure!(size as u64<=MAX_REQUEST,"Request too large");
+        let mut line=Vec::new();let size=input.read_until(b'\n',&mut line)?;if size==0{break;}
         let v=match serde_json::from_slice::<Value>(&line){Ok(v)=>v,Err(_)=>{writeln!(output,"{{\"id\":null,\"ok\":false,\"error\":\"Invalid JSON\"}}")?;output.flush()?;continue;}};
         let call_id=v.get("id").cloned().unwrap_or(Value::Null);
-        let response=match s(&v,"method").and_then(|m|dispatch(&mut c,m,v.get("params").unwrap_or(&Value::Null))){
+        let response=match s(&v,"method").and_then(|m|{let a=v.get("params").unwrap_or(&Value::Null);ensure!(size as u64<=MAX_REQUEST||m=="architecture.save"&&a["kind"]=="UI pattern"&&a["model"]["ui"]["subtype"]=="Prototype","Request too large");dispatch(&mut c,m,a)}){
             Ok(v)=>json!({"id":call_id,"ok":true,"result":v}),Err(e)=>json!({"id":call_id,"ok":false,"error":e.to_string()})};
         serde_json::to_writer(&mut output,&response)?;writeln!(output)?;output.flush()?;
     }Ok(())

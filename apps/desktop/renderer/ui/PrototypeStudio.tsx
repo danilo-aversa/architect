@@ -13,7 +13,7 @@ export type StudioFrame={name:string;width:number;height:number;background:strin
 export type StudioDocument={frames?:StudioFrame[];nodes:StudioNode[];initialScreen?:string};
 export type StudioCatalogueItem={key:string;name:string;revision:string;kind:string};
 export const studioKinds=["Heading","Text","Button","Input","Checkbox","Accordion","Frame","Card","Sidebar","Navigation","Table","Modal"];
-const MAX_NODES=96,MAX_FRAMES=24;
+
 const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,Math.round(v)));
 const color=(v:string|undefined)=>v&&/^#[0-9a-f]{6}$/i.test(v)?v:undefined;
 const blankFrame=(name:string,width=1440,height=900):StudioFrame=>({name,width,height,background:""});
@@ -21,7 +21,7 @@ const nodeScreen=(n:StudioNode)=>n.screen||"Main";
 export function studioFrames(value:StudioDocument):StudioFrame[]{
  if(value.frames?.length)return value.frames;
  const names=[...new Set(value.nodes.map(nodeScreen))];
- return (names.length?names:["Main"]).map(name=>blankFrame(name,1440,Math.min(1600,Math.max(900,100+value.nodes.filter(n=>nodeScreen(n)===name).length*62))));
+ return (names.length?names:["Main"]).map(name=>blankFrame(name,1440,Math.max(900,100+value.nodes.filter(n=>nodeScreen(n)===name).length*62)));
 }
 function defaultRect(n:StudioNode,i:number,frame:StudioFrame):StudioRect{
  const width=n.kind==="Heading"||n.kind==="Text"?Math.min(480,frame.width-32):n.kind==="Table"?Math.min(560,frame.width-32):n.kind==="Sidebar"?180:n.kind==="Frame"||n.kind==="Card"||n.kind==="Modal"?Math.min(340,frame.width-32):Math.min(220,frame.width-32);
@@ -33,15 +33,15 @@ function fitRect(rect:StudioRect,frame:StudioFrame):StudioRect{
  return {width,height,x:clamp(rect.x,0,frame.width-width),y:clamp(rect.y,0,frame.height-height)};
 }
 export function normalizeStudio(value:StudioDocument):StudioDocument{
- const frames=studioFrames(value);
+ const frames=studioFrames(value),byName=new Map(frames.map(f=>[f.name,f])),counts=new Map<string,number>();
  return {frames,initialScreen:frames.some(f=>f.name===value.initialScreen)?value.initialScreen:frames[0].name,nodes:value.nodes.map(n=>{
-  const frame=frames.find(f=>f.name===nodeScreen(n))||frames[0];
-  return {...n,screen:frame.name,rect:fitRect(n.rect||defaultRect(n,value.nodes.filter(x=>nodeScreen(x)===frame.name).indexOf(n),frame),frame)};
+  const frame=byName.get(nodeScreen(n))||frames[0],index=counts.get(frame.name)||0;counts.set(frame.name,index+1);
+  return {...n,screen:frame.name,rect:fitRect(n.rect||defaultRect(n,index,frame),frame)};
  })};
 }
 function StudioNodeContent({node:n,onAction}:{node:StudioNode;onAction:(label:string,target?:string)=>void}){
  const [value,setValue]=useState(n.value),[checked,setChecked]=useState(n.value==="true");
- const items=n.value.split("\n").filter(Boolean).slice(0,12);
+ const items=n.value.split("\n").filter(Boolean);
  const disabled=n.state==="Disabled";
  if(n.kind==="Button")return <Button variant={n.variant} disabled={disabled} loading={n.state==="Loading"} onClick={()=>onAction(n.label,n.targetScreen)}>{n.label}</Button>;
  if(n.kind==="Heading")return <h2>{n.label}</h2>;
@@ -50,7 +50,7 @@ function StudioNodeContent({node:n,onAction}:{node:StudioNode;onAction:(label:st
  if(n.kind==="Checkbox")return <FieldLabel><FieldInput type="checkbox" checked={checked} disabled={disabled} onChange={e=>setChecked(e.target.checked)}/>{n.label}</FieldLabel>;
  if(n.kind==="Accordion")return <AccordionSection label={n.label}><p>{n.value}</p></AccordionSection>;
  if(n.kind==="Navigation"||n.kind==="Sidebar")return <div className={"studio-structure studio-"+n.kind.toLowerCase()}><strong>{n.label}</strong>{items.map((item,i)=><Button key={i} size="small" variant="secondary" disabled={disabled} onClick={()=>onAction(item,i===0?n.targetScreen:undefined)}>{item}</Button>)}</div>;
- if(n.kind==="Table")return <div className="studio-structure"><strong>{n.label}</strong><table><tbody>{items.map((row,i)=><tr key={i}>{row.split("|").slice(0,8).map((cell,j)=>i===0?<th key={j}>{cell.trim()}</th>:<td key={j}>{cell.trim()}</td>)}</tr>)}</tbody></table></div>;
+ if(n.kind==="Table")return <div className="studio-structure"><strong>{n.label}</strong><table><tbody>{items.map((row,i)=><tr key={i}>{row.split("|").map((cell,j)=>i===0?<th key={j}>{cell.trim()}</th>:<td key={j}>{cell.trim()}</td>)}</tr>)}</tbody></table></div>;
  if(n.kind==="Frame")return <div className="studio-structure">{n.label}</div>;
  return <div className="studio-structure"><strong>{n.label}</strong><p>{n.value}</p>{n.kind==="Modal"&&<Button size="small" onClick={()=>onAction(n.label,n.targetScreen)}>Continue</Button>}</div>;
 }
@@ -60,7 +60,7 @@ function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,onSelect,o
  const host=useRef<HTMLDivElement>(null),[size,setSize]=useState({width:800,height:540}),[moving,setMoving]=useState<Transform[]>([]);
  const drag=useRef<{pointer:number;startX:number;startY:number;scale:number;rects:Transform[];resize:boolean;limits:{x0:number;x1:number;y0:number;y1:number}}|null>(null);
  useLayoutEffect(()=>{const el=host.current;if(!el)return;const update=()=>setSize({width:el.clientWidth,height:el.clientHeight});const observer=new ResizeObserver(update);observer.observe(el);update();return()=>observer.disconnect();},[]);
- const scale=zoom||Math.max(.05,Math.min(1,(size.width-24)/frame.width,(size.height-24)/frame.height));
+ const scale=zoom||Math.max(Number.EPSILON,Math.min(1,(size.width-24)/frame.width,(size.height-24)/frame.height));
  const local=nodes.filter(n=>nodeScreen(n)===frame.name);
  function begin(e:ReactPointerEvent<HTMLButtonElement>,n:StudioNode,resize:boolean){
   if(e.button!==0)return;e.preventDefault();e.stopPropagation();e.currentTarget.focus();e.currentTarget.setPointerCapture(e.pointerId);
@@ -126,27 +126,26 @@ function ColorProperty({label,value,onChange}:{label:string;value:string;onChang
 }
 export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current"}:{value:StudioDocument;onChange:(v:StudioDocument)=>void;onClose:()=>void;catalogue?:StudioCatalogueItem[];theme?:string}){
  const [screen,setScreen]=useState(value.initialScreen||studioFrames(value)[0].name),[selected,setSelected]=useState<string[]>([]),[zoom,setZoom]=useState(0),[preview,setPreview]=useState(false),[previewTheme,setPreviewTheme]=useState(theme),[query,setQuery]=useState(""),[rename,setRename]=useState("");
- const doc=normalizeStudio(value),frames=doc.frames!,frame=frames.find(f=>f.name===screen)||frames[0],local=doc.nodes.filter(n=>nodeScreen(n)===frame.name),active=local.find(n=>n.id===selected.at(-1)),selection=local.filter(n=>selected.includes(n.id));
+ const doc=value.frames?.length?value:normalizeStudio(value),frames=doc.frames!,frame=frames.find(f=>f.name===screen)||frames[0],local=doc.nodes.filter(n=>nodeScreen(n)===frame.name),active=local.find(n=>n.id===selected.at(-1)),selection=local.filter(n=>selected.includes(n.id));
  const [history,setHistory]=useState<StudioDocument[]>([]),[future,setFuture]=useState<StudioDocument[]>([]);
- function commit(p:Partial<StudioDocument>){setHistory(h=>[...h.slice(-29),doc]);setFuture([]);onChange({...doc,...p});}
+ function commit(p:Partial<StudioDocument>){setHistory(h=>[...h,doc]);setFuture([]);onChange({...doc,...p});}
  function undo(){if(!history.length)return;setFuture(f=>[doc,...f]);onChange(history.at(-1)!);setHistory(h=>h.slice(0,-1));setSelected([]);}
- function redo(){if(!future.length)return;setHistory(h=>[...h.slice(-29),doc]);onChange(future[0]);setFuture(f=>f.slice(1));setSelected([]);}
- function updateNodes(changes:Transform[]){commit({nodes:doc.nodes.map(n=>{const c=changes.find(x=>x.id===n.id);return c?{...n,rect:c.rect}:n;})});}
+ function redo(){if(!future.length)return;setHistory(h=>[...h,doc]);onChange(future[0]);setFuture(f=>f.slice(1));setSelected([]);}
+ function updateNodes(changes:Transform[]){const byId=new Map(changes.map(c=>[c.id,c]));commit({nodes:doc.nodes.map(n=>{const c=byId.get(n.id);return c?{...n,rect:c.rect}:n;})});}
  function updateActive(p:Partial<StudioNode>){if(active)commit({nodes:doc.nodes.map(n=>n.id===active.id?{...n,...p}:n)});}
  function select(id:string,multi:boolean){const n=local.find(x=>x.id===id);if(!n)return;const ids=n.group?local.filter(x=>x.group===n.group).map(x=>x.id):[id];setSelected(v=>multi?(ids.every(i=>v.includes(i))?v.filter(i=>!ids.includes(i)):[...new Set([...v,...ids])]):v.includes(id)?v:ids);}
  function changeScreen(name:string){setScreen(name);setSelected([]);setRename("");}
  function unique(base:string){let name=base.slice(0,64),i=2;while(frames.some(f=>f.name===name))name=base.slice(0,56)+" "+i++;return name;}
  function addFrame(duplicate=false){
-  if(frames.length>=MAX_FRAMES)return;const name=unique(duplicate?frame.name+" copy":"Screen "+(frames.length+1)).slice(0,64);
+  const name=unique(duplicate?frame.name+" copy":"Screen "+(frames.length+1)).slice(0,64);
   const groups=new Map<string,string>();for(const n of local)if(n.group&&!groups.has(n.group))groups.set(n.group,crypto.randomUUID());
   const copied=duplicate?local.map(n=>({...n,id:crypto.randomUUID(),screen:name,group:n.group?groups.get(n.group):"",targetScreen:n.targetScreen===frame.name?name:n.targetScreen})):[];
-  if(doc.nodes.length+copied.length>MAX_NODES)return;
   commit({frames:[...frames,duplicate?{...frame,name}:blankFrame(name)],nodes:[...doc.nodes,...copied]});changeScreen(name);
  }
  function renameFrame(){const name=rename.trim();if(!name||name===frame.name||name.length>64||frames.some(f=>f.name===name))return;commit({frames:frames.map(f=>f.name===frame.name?{...f,name}:f),nodes:doc.nodes.map(n=>({...n,screen:nodeScreen(n)===frame.name?name:nodeScreen(n),targetScreen:n.targetScreen===frame.name?name:n.targetScreen})),initialScreen:doc.initialScreen===frame.name?name:doc.initialScreen});changeScreen(name);}
  function removeFrame(){if(frames.length<2||!confirm("Remove this screen and its elements?"))return;const next=frames.filter(f=>f.name!==frame.name);commit({frames:next,nodes:doc.nodes.filter(n=>nodeScreen(n)!==frame.name).map(n=>n.targetScreen===frame.name?{...n,targetScreen:""}:n),initialScreen:doc.initialScreen===frame.name?next[0].name:doc.initialScreen});changeScreen(next[0].name);}
  function updateFrame(p:Partial<StudioFrame>){const next={...frame,...p};commit({frames:frames.map(f=>f.name===frame.name?next:f),nodes:doc.nodes.map(n=>nodeScreen(n)===frame.name?{...n,rect:fitRect(n.rect!,next)}:n)});}
- function addNode(kind:string,item?:StudioCatalogueItem){if(doc.nodes.length>=MAX_NODES)return;const n:StudioNode={id:crypto.randomUUID(),kind,label:item?.name|| (kind==="Button"?"Action":kind),value:kind==="Table"?"Name | Status\nExample | Ready":kind==="Sidebar"||kind==="Navigation"?"Home\nSettings":"",variant:"primary",state:"Default",screen:frame.name,targetScreen:"",...(item?{componentKey:item.key,componentRevision:item.revision}:{})};n.rect=defaultRect(n,local.length,frame);commit({nodes:[...doc.nodes,n]});setSelected([n.id]);}
+ function addNode(kind:string,item?:StudioCatalogueItem){const n:StudioNode={id:crypto.randomUUID(),kind,label:item?.name|| (kind==="Button"?"Action":kind),value:kind==="Table"?"Name | Status\nExample | Ready":kind==="Sidebar"||kind==="Navigation"?"Home\nSettings":"",variant:"primary",state:"Default",screen:frame.name,targetScreen:"",...(item?{componentKey:item.key,componentRevision:item.revision}:{})};n.rect=defaultRect(n,local.length,frame);commit({nodes:[...doc.nodes,n]});setSelected([n.id]);}
  function removeNodes(){if(!selection.length)return;commit({nodes:doc.nodes.filter(n=>!selected.includes(n.id))});setSelected([]);}
  function group(ungroup=false){if(!selection.length)return;const group=ungroup?"":crypto.randomUUID();commit({nodes:doc.nodes.map(n=>selected.includes(n.id)?{...n,group}:n)});}
  function align(axis:"x"|"y"){if(selection.length<2)return;const at=Math.min(...selection.map(n=>n.rect![axis]));updateNodes(selection.map(n=>({id:n.id,rect:fitRect({...n.rect!,[axis]:at},frame)})));}
@@ -166,21 +165,21 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
   </div>
   <div className="studio-editor">
    <aside className="studio-rail">
-    <div className="studio-section-heading"><strong>Screens</strong><Button presentation="icon" aria-label="Add screen" title="Add screen" disabled={frames.length>=MAX_FRAMES} onClick={()=>addFrame()}><Icon name="add"/></Button></div>
+    <div className="studio-section-heading"><strong>Screens</strong><Button presentation="icon" aria-label="Add screen" title="Add screen" onClick={()=>addFrame()}><Icon name="add"/></Button></div>
     {frames.map(f=><Button key={f.name} aria-pressed={f.name===frame.name} onClick={()=>changeScreen(f.name)}>{f.name}{f.name===doc.initialScreen?" · Start":""}</Button>)}
-    <div className="studio-toolbar"><Button size="small" disabled={frames.length>=MAX_FRAMES||doc.nodes.length+local.length>MAX_NODES} onClick={()=>addFrame(true)}>Duplicate</Button><Button size="small" disabled={frames.length<2} onClick={removeFrame}>Remove</Button></div>
+    <div className="studio-toolbar"><Button size="small" onClick={()=>addFrame(true)}>Duplicate</Button><Button size="small" disabled={frames.length<2} onClick={removeFrame}>Remove</Button></div>
     <div className="studio-section-heading"><strong>Components</strong></div>
-    <div className="studio-palette">{studioKinds.map(kind=><Button size="small" key={kind} aria-label={"Insert "+kind} disabled={doc.nodes.length>=MAX_NODES} onClick={()=>addNode(kind)}>{kind}</Button>)}</div>
+    <div className="studio-palette">{studioKinds.map(kind=><Button size="small" key={kind} aria-label={"Insert "+kind} onClick={()=>addNode(kind)}>{kind}</Button>)}</div>
     <div className="studio-section-heading"><strong>Catalogue</strong></div>
     <FieldInput aria-label="Find catalogue component" placeholder="Find component" value={query} onChange={e=>setQuery(e.target.value)}/>
-    {filtered.map(item=><Button key={item.key} size="small" disabled={doc.nodes.length>=MAX_NODES} onClick={()=>addNode(item.kind,item)} title={item.key+" · r"+item.revision}>{item.name}</Button>)}
+    {filtered.map(item=><Button key={item.key} size="small" onClick={()=>addNode(item.kind,item)} title={item.key+" · r"+item.revision}>{item.name}</Button>)}
     {!filtered.length&&<small>No matching catalogue entries</small>}
    </aside>
    <main className="studio-workspace"><div className="studio-frame-label">{frame.name} · {frame.width} × {frame.height}</div><StudioStage frame={frame} nodes={doc.nodes} theme={previewTheme} zoom={zoom} edit selected={selected} onSelect={select} onTransform={updateNodes}/></main>
    <aside className="studio-inspector">
     <div className="studio-section-heading"><strong>Screen</strong></div>
     <FieldLabel>Name<FieldInput aria-label="Screen name" placeholder={frame.name} value={rename} maxLength={64} onChange={e=>setRename(e.target.value)}/></FieldLabel><Button size="small" disabled={!rename.trim()||frames.some(f=>f.name===rename.trim())} onClick={renameFrame}>Rename screen</Button>
-    <div className="studio-property-grid"><NumberProperty label="Screen width" value={frame.width} min={320} max={2560} onChange={width=>updateFrame({width})}/><NumberProperty label="Screen height" value={frame.height} min={240} max={1600} onChange={height=>updateFrame({height})}/></div>
+    <div className="studio-property-grid"><NumberProperty label="Screen width" value={frame.width} min={320} max={2147483647} onChange={width=>updateFrame({width})}/><NumberProperty label="Screen height" value={frame.height} min={240} max={2147483647} onChange={height=>updateFrame({height})}/></div>
     <div className="studio-toolbar">{[["Desktop",1440,900],["Tablet",768,1024],["Mobile",390,844]].map(([label,width,height])=><Button key={label} size="small" onClick={()=>updateFrame({width:Number(width),height:Number(height)})}>{label}</Button>)}</div>
     <ColorProperty label="Screen background" value={frame.background} onChange={background=>updateFrame({background})}/>
     <Button size="small" disabled={doc.initialScreen===frame.name} onClick={()=>commit({initialScreen:frame.name})}>Set as start screen</Button>

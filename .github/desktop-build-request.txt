@@ -1,1 +1,1 @@
-Release Prototype Studio with nested Escape handling fixed and verify actual installed preview interaction. 2026-12-09.
+Release 0.24.1 — remove prototype screen, element and model quotas; incremental MCP authoring and private local large-model transport. 2026-12-09.
