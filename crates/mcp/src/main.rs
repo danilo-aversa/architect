@@ -76,12 +76,17 @@ struct Changes {
     #[serde(skip_serializing_if="Option::is_none")] budget_bytes:Option<u32>
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
 struct Create {
     /// Client-generated UUID; use the same ID and fields when retrying.
-    id:String, title:String, kind:String, summary:String, body:String, provenance:String
+    id:String, title:String, kind:String, summary:String, body:String, provenance:String,
+    /// Required for Event records: YYYY-MM-DD.
+    #[serde(skip_serializing_if="Option::is_none")] occurred_on:Option<String>
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
 struct Patch {
+    #[serde(skip_serializing_if="Option::is_none")] occurred_on:Option<String>,
     #[serde(skip_serializing_if="Option::is_none")] title:Option<String>,
     #[serde(skip_serializing_if="Option::is_none")] kind:Option<String>,
     #[serde(skip_serializing_if="Option::is_none")] summary:Option<String>,
@@ -90,6 +95,9 @@ struct Patch {
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct Update { id:String, revision:String, patch:Patch }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct DecisionLinks { id:String,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
 
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -200,7 +208,9 @@ impl Architect {
     async fn get_knowledge(&self, Parameters(a):Parameters<Detail>)->CallToolResult {self.call("context.get",a).await}
     #[tool(description="Read compact changes to AI-visible knowledge since a saved change cursor; use until and nextSince for a stable continuation.")]
     async fn knowledge_changes(&self, Parameters(a):Parameters<Changes>)->CallToolResult {self.call("context.changes",a).await}
-    #[tool(description="Create an AI-visible record when the user has enabled writes. Kinds: Note, Requirement, Feature, Decision, Problem, Solution, Glossary. Provenance: Declared, Observed, Inferred.")]
+    #[tool(description="Read paginated supersession links between AI-visible active decisions only. Private rationale and unshared endpoints are omitted. Absence of visible links does not prove a decision is current.")]
+    async fn decision_links(&self, Parameters(a):Parameters<DecisionLinks>)->CallToolResult {self.call("context.decision.links",a).await}
+    #[tool(description="Create an AI-visible record when the user has enabled writes. Kinds: Note, Requirement, Feature, Decision, Problem, Solution, Glossary, Event. Event requires occurredOn YYYY-MM-DD. Provenance: Declared, Observed, Inferred.")]
     async fn create_knowledge(&self, Parameters(a):Parameters<Create>)->CallToolResult {self.call("context.create",a).await}
     #[tool(description="Patch named fields of an existing AI-visible record at its exact revision, only when writes are enabled. Returns a saved receipt or conflict.")]
     async fn update_knowledge(&self, Parameters(a):Parameters<Update>)->CallToolResult {self.call("context.update",a).await}

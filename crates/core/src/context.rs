@@ -129,11 +129,12 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "context.search"=>search(c,a),
         "context.get"=>get(c,a),
         "context.changes"=>changes(c,a),
+        "context.decision.links"=>chronology::shared_links(c,a),
         "context.create"=>{
             let p=id(a,"projectId")?;let n=id(a,"id")?;
             let mut v=a.clone();v["visibility"]=json!("AI");v["revision"]=Value::Null;
             if let Ok(existing)=visible_note(c,p,n){
-                ensure!(["title","kind","summary","body","provenance"].iter().all(|k|existing[*k]==v[*k]),"Record ID already used; retrieve current record");
+                ensure!(["title","kind","summary","body","provenance","occurredOn"].iter().all(|k|existing[*k]==v[*k]),"Record ID already used; retrieve current record");
                 return Ok(receipt(&existing));
             }
             Ok(receipt(&save_note(c,&v)?))
@@ -142,7 +143,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             let p=id(a,"projectId")?;let n=id(a,"id")?;let mut v=visible_note(c,p,n)?;
             ensure!(v["revision"]==a["revision"],"Revision conflict; retrieve current record");
             let patch=a.get("patch").and_then(Value::as_object).ok_or_else(||anyhow!("Patch required"))?;
-            ensure!(!patch.is_empty()&&patch.keys().all(|k|["title","kind","summary","body","provenance"].contains(&k.as_str())),"Invalid patch field");
+            ensure!(!patch.is_empty()&&patch.keys().all(|k|["title","kind","summary","body","provenance","occurredOn"].contains(&k.as_str())),"Invalid patch field");
             for(k,value)in patch{v[k.as_str()]=value.clone();}
             Ok(receipt(&save_note(c,&v)?))
         },
@@ -155,6 +156,14 @@ mod tests{
     fn project(c:&mut Connection,name:&str)->String{super::super::dispatch(c,"project.create",&json!({"name":name})).unwrap()["id"].as_str().unwrap().to_string()}
     fn add(c:&mut Connection,p:&str,name:&str,visibility:&str,body:&str)->Value{
         let n=Uuid::new_v4().to_string();save_note(c,&json!({"id":n,"projectId":p,"title":name,"kind":"Note","summary":"Summary","body":body,"visibility":visibility,"provenance":"Declared","revision":null})).unwrap()
+    }
+    #[test]fn create_and_update_event_dates(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c,"Timeline");let n=Uuid::new_v4().to_string();
+        let mut a=json!({"projectId":p,"id":n,"title":"Event","kind":"Event","summary":"","body":"","provenance":"Declared","occurredOn":"2026-01-15"});
+        let receipt=dispatch(&mut c,"context.create",&a).unwrap();assert_eq!(dispatch(&mut c,"context.create",&a).unwrap(),receipt);
+        a["occurredOn"]=json!("2026-01-16");assert!(dispatch(&mut c,"context.create",&a).is_err());
+        let next=dispatch(&mut c,"context.update",&json!({"projectId":p,"id":n,"revision":"1","patch":{"occurredOn":"2026-01-17"}})).unwrap();
+        assert_eq!(next["revision"],"2");assert_eq!(dispatch(&mut c,"context.get",&json!({"projectId":p,"id":n})).unwrap()["occurredOn"],"2026-01-17");
     }
     #[test]fn bounded_scoped_context_and_utf8(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c,"One");let q=project(&mut c,"Other");

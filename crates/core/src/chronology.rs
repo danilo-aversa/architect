@@ -57,6 +57,27 @@ fn links(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let superseded:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM decision_links WHERE project_id=? AND predecessor_id=? AND corrected_at IS NULL)",params![p,n],|r|r.get(0))?;
     let mut result=paged(items,l,o);result["superseded"]=json!(superseded);Ok(result)
 }
+// This projection filters both endpoints before paging. Local-only or archived
+// records, their IDs, and the private rationale are never sent to MCP.
+pub(super) fn shared_links(c:&Connection,a:&Value)->Result<Value>{
+    let p=id(a,"projectId")?;let n=id(a,"id")?;let current=decision(c,p,n)?;
+    ensure!(current["visibility"]=="AI"&&current["archived"]==false,"Visible decision not found");
+    let (limit,offset)=page(a);let limit=limit.min(20);
+    let mut st=c.prepare("SELECT d.id,d.predecessor_id,d.successor_id,d.created_at,d.corrected_at,o.id,o.title,o.revision
+        FROM decision_links d JOIN notes o ON o.project_id=d.project_id AND o.id=CASE WHEN d.predecessor_id=?2 THEN d.successor_id ELSE d.predecessor_id END
+        WHERE d.project_id=?1 AND (d.predecessor_id=?2 OR d.successor_id=?2)
+        AND o.visibility='AI' AND o.archived=0 AND o.kind='Decision'
+        ORDER BY d.corrected_at IS NOT NULL,d.created_at DESC,d.id LIMIT ?3 OFFSET ?4")?;
+    let rows=st.query_map(params![p,n,limit+1,offset],|r|{
+        let predecessor:String=r.get(1)?;let title:String=r.get(6)?;
+        Ok(json!({"id":r.get::<_,String>(0)?,"direction":if predecessor==n{"superseded-by"}else{"supersedes"},
+            "createdAt":r.get::<_,String>(3)?,"correctedAt":r.get::<_,Option<String>>(4)?,
+            "other":{"id":r.get::<_,String>(5)?,"title":context::clip(&title,160),"revision":r.get::<_,i64>(7)?.to_string()}}))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let budget=context::budget(a);let envelope=|items:&Vec<Value>|json!({"projectId":p,"id":n,"items":items,"nextOffset":if items.len()<rows.len(){Some(offset+items.len() as i64)}else{None}});
+    let mut out=Vec::new();for row in rows.iter().take(limit as usize){out.push(row.clone());if !context::fits(&envelope(&out),budget)?{out.pop();ensure!(!out.is_empty(),"Budget too small");break;}}
+    context::bounded(envelope(&out),budget)
+}
 fn candidates(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let n=id(a,"id")?;decision(c,p,n)?;let q=field(a,"query",1024,false)?;let(l,o)=page(a);let l=l.min(30);
     let mut st=c.prepare("SELECT id,title,revision FROM notes WHERE project_id=? AND id<>? AND kind='Decision' AND archived=0 AND (?='' OR instr(lower(title||' '||summary),lower(?))>0) ORDER BY title,id LIMIT ? OFFSET ?")?;
@@ -141,6 +162,21 @@ mod tests{
         dispatch(&mut c,"decision.correct",&json!({"projectId":p,"linkId":link["id"],"correction":"Wrong link"})).unwrap();
         let result=dispatch(&mut c,"decision.links",&json!({"projectId":p,"id":a["id"]})).unwrap();assert_eq!(result["superseded"],false);assert!(!result["items"][0]["correctedAt"].is_null());
         assert_eq!(get_note(&c,&p,a["id"].as_str().unwrap()).unwrap()["body"],"Original rationale");
+    }
+    #[test]fn shared_decision_links_filter_private_endpoints_and_rationale(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);
+        let mut a=record(&mut c,&p,"Decision",Value::Null);let mut b=record(&mut c,&p,"Decision",Value::Null);
+        a["visibility"]=json!("AI");a=save_note(&mut c,&a).unwrap();
+        let req=json!({"projectId":p,"id":a["id"],"successorId":b["id"],"revision":"2","successorRevision":"1","linkId":uid(),"rationale":"PRIVATE_RATIONALE"});
+        dispatch(&mut c,"decision.supersede",&req).unwrap();
+        let args=json!({"projectId":p,"id":a["id"],"budgetBytes":1024});
+        assert_eq!(shared_links(&c,&args).unwrap()["items"],json!([]));
+        assert!(shared_links(&c,&json!({"projectId":p,"id":b["id"]})).is_err());
+        b=get_note(&c,&p,b["id"].as_str().unwrap()).unwrap();b["visibility"]=json!("AI");save_note(&mut c,&b).unwrap();
+        let result=shared_links(&c,&args).unwrap();assert_eq!(result["items"][0]["other"]["id"],b["id"]);assert!(!result.to_string().contains("PRIVATE_RATIONALE"));
+        let latest=get_note(&c,&p,b["id"].as_str().unwrap()).unwrap();
+        archive_note(&mut c,&json!({"projectId":p,"id":b["id"],"revision":latest["revision"]}),true).unwrap();
+        assert_eq!(shared_links(&c,&args).unwrap()["items"],json!([]));
     }
     #[test]fn event_dates_and_editorial_timeline(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);

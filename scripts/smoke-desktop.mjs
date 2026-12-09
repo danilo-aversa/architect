@@ -225,6 +225,12 @@ try{
  await page.getByText("Decision relationship saved",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Decision links",exact:true}).click();
  await page.getByText("Superseded decision",{exact:true}).waitFor();
+ await page.getByRole("button",{name:"Correct link",exact:true}).click();
+ await page.getByRole("textbox",{name:"Correction reason",exact:true}).fill("Correction preserves history");
+ await page.getByRole("button",{name:"Save correction",exact:true}).click();
+ await page.getByRole("button",{name:"Decision links",exact:true}).click();
+ await page.getByText("Current decision",{exact:true}).waitFor();
+ await page.getByText("Correction preserves history",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Chronology",exact:true}).click();
  await page.getByRole("button",{name:"New event",exact:true}).click();
  await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Editorial milestone");
