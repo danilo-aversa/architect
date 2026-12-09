@@ -185,6 +185,9 @@ struct UnifiedSearch {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
+struct TaskContext {id:String,query:Option<String>,budget_bytes:Option<u32>}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
 struct CurrentChat {revision:Option<String>,field:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
@@ -253,6 +256,8 @@ impl Architect {
     async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
     #[tool(description="Discover relevant pointers across the explicitly shared project domains using one total response budget. Returns compact results, not full bodies. If a domain has more results, use its dedicated search tool; unavailable or partial domains are not proof of absence.")]
     async fn search_project(&self, Parameters(a):Parameters<UnifiedSearch>)->CallToolResult {self.call("context.unified",a).await}
+    #[tool(description="Build a bounded read-only packet for an explicit Work Item UUID: current record, linked architecture, optional lexical discovery, and the bound worker slot if any. Requires collaboration sharing or the worker's own active assignment. Not an execution prerequisite.")]
+    async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}
     #[tool(description="Retrieve the current assignment and availability of the conversation explicitly bound to this worker grant. No automatic chat identity detection.")]
     async fn current_chat(&self, Parameters(a):Parameters<CurrentChat>)->CallToolResult {self.call("coordinator.current",a).await}
     #[tool(description="Read a work item linked to this worker's active assignment, using its ID and optional bounded detail field.")]

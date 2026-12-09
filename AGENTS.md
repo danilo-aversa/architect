@@ -13,7 +13,7 @@
 - Bounded reads, incremental indexes, cancellable background work. No mandatory embeddings or external AI service. Data validation, authentication, backup and normal application security are not execution governance.
 - Verify the user-visible feature on a real fixture or project as it lands, keep limitations truthful, fix actual defects. Do not introduce generic gates to prove unrelated functionality.
 
-Development startup: work on #3 and the C1 slice now; #2 recovery happens within implementation. Start #7/#13's thin integration and #10/#11's minimal collaboration flow as soon as the shared record API exists. Roadmap: docs/ROADMAP.md.
+Development startup: read issue #1 for the current checkpoint, then only the relevant feature issue/spec. Continue usable increments without restarting completed foundations. Roadmap: docs/ROADMAP.md.
 
 ## Renderer UI contract
 

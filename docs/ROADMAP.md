@@ -1,6 +1,6 @@
 # Functional roadmap
 
-Revised 2026-12-08. C1 v0.1.0 [built and smoke-tested](https://github.com/danilo-aversa/architect/actions/runs/48239585433). C2 partial: v0.13.0 verified scoped local MCP (21 tools), bounded context, Work Items/chat read access, typed registers and separate tunnel-facing grant. C3 verified initial syntax/index/source access and watcher on fixtures; full type resolution, large-project optimization and persistent cache remain. C4 partial: v0.13.0 verified authored architecture and source links; v0.14 documents and v0.15 restore are separate increments. Actual remote ChatGPT registration remains unverified. Checkpoints are observable outcomes, not dependency gates. Keep their status in issue #1, with links to the relevant issues only.
+Revised 2026-12-09. C1 is complete. [0.21.0 packaged Windows/UI smoke PASS](https://github.com/danilo-aversa/architect/actions/runs/48277961840); [bidirectional Knowledge/Architecture PASS](https://github.com/danilo-aversa/architect/actions/runs/48279955324). C2–C5 have functional increments in main; check [issue #1](https://github.com/danilo-aversa/architect/issues/1) and the [exact build](https://github.com/danilo-aversa/architect/actions) for current scope and remaining limitations. Actual remote ChatGPT registration remains unverified. Checkpoints are observable outcomes, not dependency gates.
 
 | Checkpoint | Observable result | Issues |
 |---|---|---|

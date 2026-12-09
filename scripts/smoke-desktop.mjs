@@ -266,6 +266,29 @@ try{
  assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
  await assertSharedUi(page,"documents",{snapshot:true});await page.getByRole("button",{name:"Close documents",exact:true}).click();
  console.log("Documents: hierarchy, section editing, revisions and reopen PASS");
+ await page.getByRole("button",{name:"Architecture",exact:true}).click();
+ await page.locator(".arch-list").getByRole("button",{name:/^Smoke core Component/}).click();
+ for(const [kind,query,relation] of [["document","Smoke manual","documents"],["section","Configuration","documents"],["work","Smoke implementation","implements"]]){
+   await page.getByRole("button",{name:"Add relationship",exact:true}).click();
+   await page.getByRole("combobox",{name:"Relationship target type"}).selectOption(kind);
+   await page.getByRole("combobox",{name:"Relationship type"}).selectOption(relation);
+   await page.getByRole("textbox",{name:"Find relationship target"}).fill(query);
+   await page.locator(".arch-picker").getByRole("button",{name:new RegExp("^"+query)}).click();
+   await page.getByRole("button",{name:"Save relationship",exact:true}).click();
+   await page.locator(".arch-edge").filter({hasText:query}).waitFor();
+ }
+ await page.getByRole("button",{name:"Open section",exact:true}).click();
+ await page.getByRole("textbox",{name:"Section Markdown",exact:true}).waitFor();
+ assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
+ await page.getByRole("button",{name:"Show architecture links",exact:true}).last().click();
+ await page.getByRole("button",{name:/Smoke core.*documents/}).click();
+ await page.getByRole("button",{name:"Open work item",exact:true}).click();
+ await page.getByRole("textbox",{name:"Work title",exact:true}).waitFor();
+ assert.equal(await page.getByRole("textbox",{name:"Work title",exact:true}).inputValue(),"Smoke implementation");
+ await page.getByRole("button",{name:"Show architecture links",exact:true}).click();
+ await page.getByRole("button",{name:/Smoke core.*implements/}).click();
+ await page.getByRole("button",{name:"Close architecture",exact:true}).click();
+ console.log("Architecture: actual section and Work Item navigation in both directions PASS");
  await page.getByRole("button",{name:"AI context",exact:true}).click();
  await page.getByRole("checkbox",{name:"Share Work Items and current chat coordination (read only)"}).check();
  await page.getByRole("checkbox",{name:"Share indexed repository source (read only)"}).check();
@@ -306,6 +329,10 @@ try{
  assert.equal((await tool("repository_overview",{})).isError,true);
  console.log("MCP source scope: opt-in, bounded syntax search, exact source range, excluded/stale source denial, attachment revocation PASS");
  const work=JSON.parse((await tool("list_work_items",{})).content[0].text);assert.equal(work.items[0].title,"Smoke implementation");
+ const coreArch=JSON.parse((await tool("search_architecture",{query:"Smoke core"})).content[0].text).items[0].id;
+ const sectionLinks=JSON.parse((await tool("architecture_relationships",{id:coreArch,targetKind:"section"})).content[0].text);assert.equal(sectionLinks.items[0].target.id,section.id);
+ const workLinks=JSON.parse((await tool("architecture_relationships",{id:coreArch,targetKind:"work"})).content[0].text);assert.equal(workLinks.items[0].target.id,work.items[0].id);
+ const task=JSON.parse((await tool("context_for_task",{id:work.items[0].id,budgetBytes:2048})).content[0].text);assert.equal(task.work.id,work.items[0].id);assert.equal(task.linkedArchitecture[0].id,coreArch);
  const chat=JSON.parse((await tool("list_chat_slots",{})).content[0].text);assert.equal(chat.items[0].availability,"Free");
  const reg=JSON.parse((await tool("shared_register_info",{})).content[0].text);const columnId=reg.items[0].id;
  const rows=JSON.parse((await tool("query_register",{registerId:reg.registerId,columnIds:[columnId]})).content[0].text);const rowId=rows.items[0].rowId;
@@ -366,6 +393,8 @@ try{
  assert.equal((await tool("reserve_chat",reserveArgs)).isError,true);
  const own=JSON.parse((await tool("current_chat",{})).content[0].text);assert.equal(own.record.availability,"Reserved");
  assert.equal((await tool("assigned_work",{id:randomUUID()})).isError,true);
+ assert.equal((await tool("context_for_task",{id:randomUUID()})).isError,true);
+ const workerTask=JSON.parse((await tool("context_for_task",{id:coordinatorWorkId,budgetBytes:2048})).content[0].text);assert.equal(workerTask.work.id,coordinatorWorkId);assert.equal(workerTask.chat.slotId,own.record.id);
  assert.equal(JSON.parse((await tool("assigned_work",{id:coordinatorWorkId})).content[0].text).record.title,"Coordinator smoke task");
  const startArgs={requestId:randomUUID(),revision:reservation.revision};
  const started=JSON.parse((await tool("start_assignment",startArgs)).content[0].text);assert.equal(started.availability,"Busy");

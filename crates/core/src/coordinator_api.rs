@@ -36,6 +36,10 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
             let mut args=json!({"projectId":p,"id":slot});copy(params,&mut args,&["revision","field","bodyOffset","budgetBytes"]);
             shared::dispatch(c,"shared.chat.get",&args)
         },
+        "context.task"=>{
+            let w=id(params,"id")?;ensure!(collaboration::assigned(c,p,slot,w)?,"Work item is not in this chat\x27s current assignment");
+            let mut args=params.clone();args["boundSlotId"]=json!(slot);discovery::task(c,&args)
+        },
         "coordinator.assigned"=>{
             let work=id(params,"id")?;
             let active=collaboration::assigned(c,p,slot,work)?;
@@ -51,7 +55,7 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
         },
         // Existing scopes have already been checked by LocalAccess. This
         // narrow allowlist prevents using the wrapper as a general core proxy.
-        "context.overview"|"context.search"|"context.get"|"context.changes"|"context.create"|"context.update"|"context.unified"|
+        "context.overview"|"context.search"|"context.get"|"context.changes"|"context.create"|"context.update"|"context.unified"|"context.decision.links"|
         "shared.work.list"|"shared.work.get"|"shared.chat.list"|"shared.chat.get"|
         "shared.register.info"|"shared.register.column"|"shared.register.query"|"shared.register.cell"|"shared.register.set"|
         "repository.shared.status"|"repository.shared.search"|"repository.shared.read"|
@@ -76,6 +80,8 @@ mod tests{
         let wrap=|method:&str,mut params:Value|{params["projectId"]=json!(p);json!({"projectId":p,"slotId":slot,"conversationId":conv,"method":method,"params":params})};
         let current=worker(&mut c,&wrap("coordinator.current",json!({}))).unwrap();assert_eq!(current["record"]["availability"],"Reserved");
         assert!(worker(&mut c,&wrap("coordinator.assigned",json!({"id":uid()}))).is_err());
+        assert!(worker(&mut c,&wrap("context.task",json!({"id":uid(),"grant":{}}))).is_err());
+        assert_eq!(worker(&mut c,&wrap("context.task",json!({"id":work,"grant":{},"budgetBytes":2048}))).unwrap()["chat"]["slotId"],slot);
         assert_eq!(worker(&mut c,&wrap("coordinator.assigned",json!({"id":work}))).unwrap()["record"]["title"],"Work");
         let start=wrap("coordinator.start",json!({"requestId":uid(),"revision":"2"}));
         let started=worker(&mut c,&start).unwrap();assert_eq!(started["availability"],"Busy");assert_eq!(worker(&mut c,&start).unwrap(),started);

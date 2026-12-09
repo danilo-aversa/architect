@@ -157,6 +157,7 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
       "coordinator.worker"=>coordinator_api::worker(c,a),
       m if m.starts_with("coordinator.")=>coordinator_api::direction(c,m,a),
       "context.unified"=>discovery::search(c,a),
+      "context.task"=>discovery::task(c,a),
       m if m.starts_with("context.") => context::dispatch(c,m,a),
       m if m.starts_with("work.") || m.starts_with("chat.") => collaboration::dispatch(c,m,a),
       m if m.starts_with("register.") => registers::dispatch(c,m,a),

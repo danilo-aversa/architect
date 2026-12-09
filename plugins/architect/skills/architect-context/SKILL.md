@@ -37,3 +37,7 @@ Use search_project for a targeted question that spans multiple shared domains. P
 For a conversation-bound worker, current_chat is the preferred first call; retrieve only its active linked work and named detail fields. Direction may use explicit save_work_item/reserve_chat tools. A grant is a configured capability, not automatic conversation identity.
 
 For a decision, use decision_links when available to follow visible supersession pointers; the absence of a shared successor does not establish current status. Event reads include occurredOn, an authored date distinct from updatedAt.
+
+## Task packets
+
+Use context_for_task with the exact Work Item UUID for a compact startup packet when useful; optionally supply a focused query. It prioritizes authored Architecture links and then lexical hits in enabled domains, under one aggregate budget. A bound worker can request only an assigned Work Item. Use current_chat for assignment/delivery excerpts and named field windows, and follow stable references rather than treating the packet as exhaustive. rulesStatus explicitly reports the absence of a dedicated standing-rule index; do not assume all applicable rules have been retrieved.

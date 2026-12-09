@@ -59,7 +59,7 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
     ensure!(!q.is_empty(),"Use a targeted project query");
     let scope=a.get("grant").ok_or_else(||anyhow!("Discovery requires a connection grant"))?;
     let domains=match a.get("domains"){
-        Some(v)=>{
+        Some(v) if !v.is_null()=>{
             let arr=v.as_array().ok_or_else(||anyhow!("Domains must be an array"))?;
             ensure!(!arr.is_empty()&&arr.len()<=DOMAINS.len(),"Invalid domain selection");
             let mut seen=HashSet::new();let mut result=Vec::new();
@@ -68,7 +68,7 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
                 ensure!(enabled(scope,d),"Requested domain is not shared");result.push(d);}
             result
         },
-        None=>DOMAINS.iter().copied().filter(|d|*d!="imports"&&enabled(scope,d)).collect()
+        _=>DOMAINS.iter().copied().filter(|d|*d!="imports"&&enabled(scope,d)).collect()
     };
     let n=a.get("perDomain").and_then(Value::as_i64).unwrap_or(3).clamp(1,5);
     let b=context::budget(a);let mut groups=Vec::new();let mut status=Vec::new();let mut upstream=Vec::new();
@@ -96,9 +96,69 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
     for (i,group) in groups.iter().enumerate(){result["domains"][i]["more"]=json!(upstream[i]||consumed[i]<group.len());}
     context::bounded(result,b)
 }
+// Explicit task context: authoritative Work Item plus direct authored links,
+// then optional lexical discovery. One response budget, no execution gate.
+pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
+    let p=id(a,"projectId")?;let w=id(a,"id")?;let b=context::budget(a);
+    let scope=a.get("grant").ok_or_else(||anyhow!("Task context requires a connection grant"))?;
+    let worker=a.get("boundSlotId").and_then(Value::as_str);
+    ensure!(scope["collaboration"]==true||worker.is_some(),"Work sharing not enabled");
+    if let Some(slot)=worker{ensure!(collaboration::assigned(c,p,slot,w)?,"Work item is not in this chat's current assignment");}
+    let work=collaboration::dispatch(c,"work.get",&json!({"projectId":p,"id":w}))?;
+    let clip=|k:&str,n:usize|context::clip(work[k].as_str().unwrap_or(""),n).to_owned();
+    let overview=context::dispatch(c,"context.overview",&json!({"projectId":p}))?;
+    let mut result=json!({"projectId":p,"changeCursor":overview["changeCursor"],"work":{"id":w,"workId":work["workId"],"revision":work["revision"],"title":clip("title",120),"status":work["status"],"objectiveExcerpt":clip("objective",200),"nextActionExcerpt":clip("nextAction",120)},
+        "linkedArchitecture":[],"linkedMore":false,"searchHits":[],"searchDomains":[],"searchOmitted":false,"rulesStatus":"not separately indexed"});
+    if !context::fits(&result,b)?{result["work"].as_object_mut().unwrap().remove("objectiveExcerpt");result["work"].as_object_mut().unwrap().remove("nextActionExcerpt");}
+    ensure!(context::fits(&result,b)?,"Budget too small for task identity");
+    if let Some(slot)=worker{
+        let chat=collaboration::dispatch(c,"chat.get",&json!({"projectId":p,"id":slot}))?;
+        result["chat"]=json!({"slotId":slot,"conversationId":chat["conversationId"],"revision":chat["revision"],"availability":chat["availability"],"assignmentId":chat["assignmentId"],"deliveryId":chat["deliveryId"]});
+        if !context::fits(&result,b)?{result.as_object_mut().unwrap().remove("chat");}
+    }
+    if scope["architecture"]==true{
+        let mut st=c.prepare("SELECT a.id,a.name,a.kind,a.status,a.revision,e.relation FROM architecture_edges e JOIN architecture_entities a ON a.project_id=e.project_id AND a.id=e.from_id WHERE e.project_id=? AND e.target_kind='work' AND e.target_id=? AND e.archived=0 AND a.archived=0 ORDER BY a.name,a.id,e.id LIMIT 9")?;
+        let rows=st.query_map(params![p,w],|r|{let title:String=r.get(1)?;Ok(json!({"id":r.get::<_,String>(0)?,"title":context::clip(&title,120),"kind":r.get::<_,String>(2)?,"status":r.get::<_,String>(3)?,"revision":r.get::<_,i64>(4)?.to_string(),"relation":r.get::<_,String>(5)?}))})?.collect::<rusqlite::Result<Vec<_>>>()?;
+        result["linkedMore"]=json!(!rows.is_empty());
+        for v in rows.iter().take(8){
+            result["linkedArchitecture"].as_array_mut().unwrap().push(v.clone());
+            if !context::fits(&result,b)?{result["linkedArchitecture"].as_array_mut().unwrap().pop();break;}
+        }
+        result["linkedMore"]=json!(result["linkedArchitecture"].as_array().unwrap().len()<rows.len());
+    }
+    let query=match a.get("query"){None|Some(Value::Null)=>clip("title",512),Some(_)=>field(a,"query",512,true)?.trim().to_owned()};
+    if !query.trim().is_empty(){
+        let found=search(c,&json!({"projectId":p,"query":query,"grant":scope,"perDomain":2,"budgetBytes":32768}))?;
+        result["searchDomains"]=found["domains"].clone();
+        if !context::fits(&result,b)?{result["searchDomains"]=json!([]);result["searchOmitted"]=json!(true);}
+        else{
+            for v in found["items"].as_array().unwrap(){
+                if v["domain"]=="work"&&v["id"]==w{continue;}
+                result["searchHits"].as_array_mut().unwrap().push(v.clone());
+                if !context::fits(&result,b)?{result["searchHits"].as_array_mut().unwrap().pop();result["searchOmitted"]=json!(true);}
+            }
+        }
+    }
+    context::bounded(result,b)
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn task_packet_prefers_exact_links_and_respects_grants(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_string();
+        let w=Uuid::new_v4().to_string();let e=Uuid::new_v4().to_string();
+        super::super::dispatch(&mut c,"work.save",&json!({"projectId":p,"id":w,"requestId":Uuid::new_v4().to_string(),"title":"Needle","objective":"Implement","status":"Open","nextAction":"","owner":"","area":"","priority":"Normal","links":""})).unwrap();
+        architecture::dispatch(&mut c,"architecture.save",&json!({"projectId":p,"id":e,"name":"Different title","kind":"Component","status":"Planned","description":""})).unwrap();
+        architecture::dispatch(&mut c,"architecture.edge.create",&json!({"projectId":p,"id":Uuid::new_v4().to_string(),"fromId":e,"targetKind":"work","targetId":w,"relation":"implements","rationale":"PRIVATE_RATIONALE"})).unwrap();
+        let mut a=json!({"projectId":p,"id":w,"grant":{},"budgetBytes":2048});
+        assert!(task(&mut c,&a).is_err());
+        a["grant"]=json!({"collaboration":true});let r=task(&mut c,&a).unwrap();assert_eq!(r["linkedArchitecture"],json!([]));
+        a["grant"]=json!({"collaboration":true,"architecture":true});let r=task(&mut c,&a).unwrap();
+        assert_eq!(r["work"]["id"],w);assert_eq!(r["linkedArchitecture"][0]["id"],e);assert!(context::fits(&r,2048).unwrap());assert!(!r.to_string().contains("PRIVATE_RATIONALE"));
+        a["budgetBytes"]=json!(1024);assert!(context::fits(&task(&mut c,&a).unwrap(),1024).unwrap());
+    }
     #[test]fn unified_search_respects_grants_and_single_budget(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_owned();
