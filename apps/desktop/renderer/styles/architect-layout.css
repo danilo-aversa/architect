@@ -514,3 +514,8 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .wb-shell .arch-detail:has(>.arch-visual-body){display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:0}
 .wb-shell .arch-detail>.arch-visual-body{margin:0}
 @media(max-width:850px){.arch-visual-body{padding:10px;gap:8px}.native-specimen-canvas.ar-prototype-canvas{padding:12px}.native-specimen-row{gap:6px}.native-specimen-row>span:first-child{min-width:72px}.arch-visual-controls select{max-width:180px}}
+
+.arch-visual-image.arch-visual-full{height:100%;width:100%;padding:0;box-sizing:border-box;background:var(--wb-canvas)}
+.arch-visual-image.arch-visual-full .ar-prototype-image-stage img{max-height:calc(100vh - 32px);max-width:100vw}
+.arch-visual-image.arch-visual-full figcaption{font-size:var(--wb-detail);text-align:center;min-height:22px}
+.studio-window[data-presentation=true]>.native-specimen-canvas{height:100%;border:0;border-radius:0}
