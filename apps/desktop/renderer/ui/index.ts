@@ -27,3 +27,5 @@ export { Layout, Text, ScrollableContent, RecordTitleInput, Form, FieldGroup, Fi
 export { WorkspaceNavigation, WorkspacePage, CollectionHeader, WorkspaceEmpty, Metrics, RecordToolbar, RecordBody, PrototypeCanvas, PrototypeImage, PrototypeComparison, useWorkspaceNavigation } from "./Workspace.js";
 
 export {StudioEditor,StudioPlayer,StudioWindow,normalizeStudio,studioFrames,studioKinds,type StudioDocument,type StudioNode,type StudioFrame,type StudioCatalogueItem} from "./PrototypeStudio.js";
+
+export {NativeComponentPreview,hasNativeSpecimen,nativeSpecimenKeys} from "./NativeSpecimens.js";

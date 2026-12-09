@@ -12,7 +12,7 @@ const VIEWS={
  knowledge:["Knowledge",["Fixture decision"]],
  documents:["Documents",["Fixture design document","Fixture section"]],
  architecture:["Architecture",["Fixture data entity"]],
- "ui-ux":["UI/UX",[],"prototype"],
+ "ui-ux":["UI/UX",["Native Button"]],
  registers:["Registers",["Fixture release register"]],
  repository:["Repository",["VeryLongComponentNameWithoutWordBreaks"]],
  "work-items":["Work items",["Fixture work item"]],
@@ -26,18 +26,19 @@ const VIEWS={
  archive:["Archive",["Fixture archived decision"]]
 };
 const SIZES=["850x580","1024x640","1320x850","1920x1080"],THEMES=["dark","light"];
-const READY={knowledge:'[aria-label="Record title"]',documents:'[aria-label="Section Markdown"]',architecture:'[aria-label="Architecture name"]',registers:".ar-editable-grid",repository:".source-code","work-items":'[aria-label="Work title"]',"chat-coordinator":".collab-record","ai-local":'[aria-label="Shared register"]',"ai-remote":'[aria-label="Shared document"]',"ai-inspector":'[aria-label="Context query"]',settings:'[aria-label="Storage root directory"]',archive:'[aria-label="Record title"]'};
+const READY={"ui-ux":'[data-native-component="component.button"]',knowledge:'[aria-label="Record title"]',documents:'[aria-label="Section Markdown"]',architecture:'[aria-label="Architecture name"]',registers:".ar-editable-grid",repository:".source-code","work-items":'[aria-label="Work title"]',"chat-coordinator":".collab-record","ai-local":'[aria-label="Shared register"]',"ai-remote":'[aria-label="Shared document"]',"ai-inspector":'[aria-label="Context query"]',settings:'[aria-label="Storage root directory"]',archive:'[aria-label="Record title"]'};
 const QUICK=["knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"];
 const CAP=16; // per grant; retain useful captures, not a second project store
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-let isolated,activeWindow=null;
-function previewSession(){
- if(isolated)return isolated;
- isolated=session.fromPartition("architect-ux-lab",{cache:false});
- isolated.setPermissionRequestHandler((_w,_p,callback)=>callback(false));
- isolated.setPermissionCheckHandler(()=>false);
- isolated.on("will-download",e=>e.preventDefault());
- isolated.webRequest.onBeforeRequest((d,cb)=>{
+const isolated=new Map();let activeWindow=null,liveReference=null;
+function previewSession(interactive=false){
+ const partition=interactive?"architect-ui-reference":"architect-ux-lab";
+ if(isolated.has(partition))return isolated.get(partition);
+ const isolatedSession=session.fromPartition(partition,{cache:false});
+ isolatedSession.setPermissionRequestHandler((_w,_p,callback)=>callback(false));
+ isolatedSession.setPermissionCheckHandler(()=>false);
+ isolatedSession.on("will-download",e=>e.preventDefault());
+ isolatedSession.webRequest.onBeforeRequest((d,cb)=>{
   try{
    const u=new URL(d.url);
    if(u.protocol==="data:"||u.protocol==="blob:")return cb({cancel:false});
@@ -46,7 +47,7 @@ function previewSession(){
    cb({cancel:!rel||rel===".."||rel.startsWith(".."+require("node:path").sep)||isAbsolute(rel)});
   }catch{cb({cancel:true});}
  });
- return isolated;
+ isolated.set(partition,isolatedSession);return isolatedSession;
 }
 const expression=(fn,arg)=>"("+fn.toString()+")("+JSON.stringify(arg)+")";
 async function evaluate(w,fn,arg){if(w.isDestroyed())throw Error("Preview closed");return w.webContents.executeJavaScript(expression(fn,arg),true);}
@@ -67,16 +68,16 @@ function button({name,partial,act}){
  if(act)target.click();return true;
 }
 async function press(w,name,partial,deadline){await wait(w,button,{name,partial,act:true},name,deadline);}
-async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revision,screen}){
+async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revision,screen},interactive=false){
  if(!prototype&&!Object.hasOwn(VIEWS,scenario)||!THEMES.includes(theme)||!SIZES.includes(viewport))throw Error("Unknown fixture scenario, theme or viewport");
  if(activeWindow)throw Error("Another visual capture is running");
  const [width,height]=viewport.split("x").map(Number);
- const w=new BrowserWindow({show:false,useContentSize:true,width,height,frame:false,paintWhenInitiallyHidden:true,webPreferences:{
-  session:previewSession(),preload:PRELOAD,contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,additionalArguments:theme==="light"?["--ux-lab-light"]:[]
+ const w=new BrowserWindow({show:false,useContentSize:true,width,height,frame:interactive,autoHideMenuBar:true,paintWhenInitiallyHidden:true,webPreferences:{
+  session:previewSession(interactive),preload:PRELOAD,contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,additionalArguments:theme==="light"?["--ux-lab-light"]:[]
  }});
  activeWindow=w;owner.window=w;
  const deadline=Date.now()+14000;
- let timer;
+ let timer,keep=false;
  const work=async()=>{
   w.webContents.setWindowOpenHandler(()=>({action:"deny"}));
   w.webContents.on("will-navigate",e=>e.preventDefault());
@@ -87,6 +88,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
    await evaluate(w,record=>{window.__uxLabFixture.setPrototype(record);return true;},prototype);
    await press(w,"UI/UX",false,deadline);
    await press(w,"Prototype capture",true,deadline);
+   await press(w,"Concept",false,deadline);
    await press(w,"Full screen preview",false,deadline);
    await wait(w,name=>[...document.querySelectorAll(".studio-window[data-presentation=true][open] .studio-frame")].some(el=>el.getAttribute("aria-label")==="Prototype screen "+name&&el.getBoundingClientRect().width>0),screen,"saved prototype presentation",deadline);
    await w.webContents.insertCSS(".studio-window[data-presentation=true] .studio-exit,.studio-window[data-presentation=true] .studio-monitor{display:none!important}");
@@ -115,6 +117,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   // Verify the visible workspace rather than the mounted hidden Knowledge page.
   const expectedPage=prototype?"UI/UX":({"documents":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","archive":"Archive"})[scenario]||VIEWS[scenario][0];
   if(inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
+  if(interactive){if(liveReference&&!liveReference.isDestroyed())liveReference.destroy();liveReference=w;w.once("closed",()=>{if(liveReference===w)liveReference=null;});w.setTitle("Architect — Live reference (synthetic data)");w.show();keep=true;return {opened:true,scenario,version:app.getVersion()};}
   let crop;
   if(prototype)crop=await evaluate(w,()=>{const el=document.querySelector(".studio-window[data-presentation=true][open] .studio-frame");const r=el.getBoundingClientRect(),x=Math.max(0,Math.ceil(r.left)),y=Math.max(0,Math.ceil(r.top));return{x,y,width:Math.floor(Math.min(innerWidth,r.right))-x,height:Math.floor(Math.min(innerHeight,r.bottom))-y};},null);
   if(crop&&(!crop.width||!crop.height))throw Error("Prototype frame is not visible");
@@ -131,7 +134,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   return {id,scenario,theme,viewport:inspection.viewport,imageSize:size,source:prototype?"electron-declarative-prototype":"electron-renderer-fixture",...(prototype?{prototypeId,revision,screen}:{}),version:app.getVersion(),createdAt:new Date().toISOString(),sha256:createHash("sha256").update(bytes).digest("hex"),inspection,bytes};
  };
  try{return await Promise.race([work(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Visual capture timed out")),16000);})]);}
- finally{clearTimeout(timer);if(!w.isDestroyed())w.destroy();if(activeWindow===w)activeWindow=null;if(owner.window===w)owner.window=null;}
+ finally{clearTimeout(timer);if(!keep&&!w.isDestroyed())w.destroy();if(activeWindow===w)activeWindow=null;if(owner.window===w)owner.window=null;}
 }
 function meta(v){return {id:v.id,scenario:v.scenario,theme:v.theme,viewport:v.viewport,imageSize:v.imageSize,source:v.source,...(v.prototypeId?{prototypeId:v.prototypeId,revision:v.revision,screen:v.screen}:{}),version:v.version,createdAt:v.createdAt,sha256:v.sha256,findings:v.inspection.findings.length};}
 class VisualLab{
@@ -215,4 +218,16 @@ class VisualLab{
   throw Error("Unknown Visual Lab operation");
  }
 }
-module.exports={VisualLab,VIEWS,SIZES,THEMES};
+// Trusted local renderer API: fixed scenarios only; no project or arbitrary code input.
+let localTail=Promise.resolve();
+function installedScreen(args,interactive=false){
+ // One local renderer request at a time; remote grants remain independent.
+ const job=localTail.then(()=>renderInstalledScreen(args,interactive));localTail=job.catch(()=>{});return job;
+}
+async function renderInstalledScreen({scenario,theme,viewport},interactive=false){
+ if(!Object.hasOwn(VIEWS,scenario)||!THEMES.includes(theme)||!SIZES.includes(viewport))throw Error("Unknown installed screen, theme or viewport");
+ const v=await render({window:null},{scenario,theme,viewport},interactive);
+ if(interactive)return v;
+ return {...meta(v),mime:"image/png",hex:v.bytes.toString("hex")};
+}
+module.exports={VisualLab,VIEWS,SIZES,THEMES,installedScreen};

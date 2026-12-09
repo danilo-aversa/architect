@@ -773,6 +773,7 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
     let tx=c.transaction()?;get_project(&tx,p)?;
     let rows=[
       ("system.architect","Architect UI library","Design system","Shared React/Foundation primitives and semantic tokens.","workspace","design","apps/desktop/renderer/ui/index.ts"),
+      ("component.native-component-preview","NativeComponentPreview","Component","Render trusted compiled shared UI specimens and their variants; distinguish from concept simulation.","workspace","inspect","apps/desktop/renderer/ui/NativeSpecimens.tsx"),
       ("component.button","Button","Primitive","Use for discrete user actions; avoid substituting for navigation or list selection.","editor","action","apps/desktop/renderer/ui/Buttons.tsx"),
       ("component.nav-button","NavButton","Component","Persistent route navigation with current-state semantics.","sidebar","navigate","apps/desktop/renderer/ui/Structure.tsx"),
       ("component.list-row","ListRow","Component","Select a record from a collection; preserve selection semantics.","collection","select","apps/desktop/renderer/ui/Collections.tsx"),
@@ -888,7 +889,7 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("pattern.record-actions","Record actions","Pattern","Place revision and actions in RecordToolbar outside the editor body scroll region.","editor","edit","apps/desktop/renderer/ui/Workspace.tsx"),
       ("pattern.progressive-disclosure","Progressive disclosure","Pattern","Use AccordionSection for optional detail while leaving primary task controls accessible.","detail","expand","apps/desktop/renderer/ui/Collections.tsx"),
       ("layout.collection-detail","Collection and detail","Layout","Use a consistent collection rail, detail editor, shared title and action toolbar.","workspace","edit","apps/desktop/renderer/styles/architect-layout.css"),
-      ("screen.architecture-ui","Architecture UI/UX","Screen/flow","Study and catalogue design knowledge in Architecture with Model and UI/UX views.","workspace","design","apps/desktop/renderer/architecture-panel.tsx")
+      ("screen.architecture-ui","Architecture UI/UX","Screen/flow","Inspect native components and current implementation in the independent UI/UX workspace; edit concepts and metadata separately.","workspace","design","apps/desktop/renderer/architecture-panel.tsx")
     ];
     let mut created=0;let mut entities=std::collections::HashMap::new();
     for (key,name,subtype,usage,surface,task,source) in rows{
@@ -1044,7 +1045,7 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
         let seed=json!({"projectId":p});
-        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],117);
+        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],118);
         let contract:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/contract.json")).unwrap();
         for name in contract["components"].as_array().unwrap(){let found:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND kind='UI pattern' AND name=?2)",params![p,name.as_str().unwrap()],|r|r.get(0)).unwrap();assert!(found,"Missing UI catalogue component {}",name);}
         assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);

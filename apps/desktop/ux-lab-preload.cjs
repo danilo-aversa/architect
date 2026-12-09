@@ -27,7 +27,8 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
  const page=(items=[],params={})=>{const offset=params.offset||0,limit=params.limit||40;return{items:items.slice(offset,offset+limit),nextOffset:offset+limit<items.length?offset+limit:null};};
  const filter=(items,a)=>items.filter(v=>!a.query||JSON.stringify(v).toLowerCase().includes(String(a.query).toLowerCase()));
  const clone=x=>JSON.parse(JSON.stringify(x));
- let previewPrototype=null;const errors=[],calls=[];window.__uxFixture={errors,calls,setPrototype(record){previewPrototype={...record,projectId:p,id:uid(777),name:"Prototype capture",archived:false,kind:"UI pattern",status:"Planned",description:"",uiSubtype:"Prototype",uiKey:record.model.ui.key};}};
+ const nativeButton={id:uid(776),projectId:p,name:"Native Button",kind:"UI pattern",status:"Implemented",description:"Shared Button component specimen",revision:"1",archived:false,uiSubtype:"Primitive",uiKey:"component.button",model:{ui:{subtype:"Primitive",key:"component.button",provenance:"Declared",sourceReference:"apps/desktop/renderer/ui/Buttons.tsx",scenarios:[],nodes:[]}}};
+ let previewCatalogue=[nativeButton],previewPrototype=null;const errors=[],calls=[];window.__uxFixture={errors,calls,setCatalogue(records){previewCatalogue=records.map((record,i)=>({...nativeButton,...record,id:uid(1000+i),projectId:p}));},setPrototype(record){previewPrototype={...record,projectId:p,id:uid(777),name:"Prototype capture",archived:false,kind:"UI pattern",status:"Planned",description:"",uiSubtype:"Prototype",uiKey:record.model.ui.key};}};
  localStorage.setItem("architect-theme",theme);
  const inactive=mode=>({mode,active:false,projectId:null,allowWrite:false,collaboration:false,registerId:null,registerName:null,registerWrite:false,documentId:null,documentTitle:null,architectureShared:false,architectureWrite:false,repositoryShared:false,githubShared:false,configPath:paths.mcp+"\\mcp-"+mode+".json",bridge:"H:\\Architect QA\\Program\\architect-mcp.exe"});
  async function call(m,a={}){
@@ -43,8 +44,8 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
    case"chronology.list":v=page([{...notes[0],date:"2026-01-15",superseded:false}],a);break;
    case"decision.links":v={...page(),superseded:false};break;
    case"architecture.knowledge.links":case"architecture.record.links":case"architecture.target.search":v=page();break;
-   case"architecture.list":v=page(filter(variant==="empty-project"?[]:a.domain==="ui"?previewPrototype?[previewPrototype]:[]:[entity,other],a),a);break;
-   case"architecture.get":v=previewPrototype&&a.id===previewPrototype.id?previewPrototype:a.id===other.id?other:entity;break;
+   case"architecture.list":v=page(filter(variant==="empty-project"?[]:a.domain==="ui"?filter(previewPrototype?[previewPrototype,...previewCatalogue]:previewCatalogue,a).filter(v=>!a.subtype||v.uiSubtype===a.subtype):[entity,other],a),a);break;
+   case"architecture.get":v=previewPrototype&&a.id===previewPrototype.id?previewPrototype:previewCatalogue.find(v=>v.id===a.id)|| (a.id===other.id?other:entity);break;
    case"architecture.edges":v=page(a.entityId===entity.id?[{id:uid(360),projectId:p,fromId:entity.id,relation:"relates-to",targetKind:"entity",targetId:other.id,source:null,rationale:"Declared dependency for testing layout",revision:"1",archived:false,from:{id:entity.id,name:entity.name,kind:entity.kind,archived:false},target:{id:other.id,name:other.name,kind:other.kind,archived:false}}]:[],a);break;
    case"architecture.history":v=page();break;
    case"document.list":v=page(filter(variant==="empty-project"?[]:[doc],a),a);break;
