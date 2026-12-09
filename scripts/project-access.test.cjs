@@ -17,7 +17,7 @@ test("one descriptor, independent persisted project permissions, no old scope or
  const {access,local,remote,options,calls}=setup(t);
  await access.select("one");await access.enable("one",true,{},"local");await access.enable("one",false,{remoteAcknowledged:true},"remote");
  const old=config(local),fixed=local.path;assert.equal((await request(old,"context.create")).ok,true);
- assert.equal((await request(config(remote),"context.create")).ok,false);
+ assert.deepEqual(await request(config(remote),"context.create"),{ok:false,error:"Operation not enabled for this connection",errorCode:"ACCESS_DENIED"});
  await access.select("two");assert.equal(local.status().active,false);assert.equal(remote.status().active,false);assert.equal(fs.existsSync(fixed),false);
  await assert.rejects(request(old,"context.overview"));
  await access.enable("two",false,{},"local");assert.equal(local.path,fixed);
