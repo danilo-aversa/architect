@@ -4,7 +4,7 @@ use semantic::{Analysis,Grammar,MAX_FACTS_TOTAL,MAX_CALLS_TOTAL};
 use repository_watch::{DirtyPaths,RepoWatch};
 use ignore::WalkBuilder;
 use sha2::{Digest,Sha256};
-use std::collections::{BTreeMap,HashMap};
+use std::collections::HashMap;
 use std::path::{Component,PathBuf};
 use std::sync::{Arc,Mutex,OnceLock,atomic::{AtomicBool,AtomicU64,AtomicUsize,Ordering}};
 use std::time::{Instant,SystemTime};
@@ -81,7 +81,7 @@ fn hash(data:&[u8])->String{format!("{:x}",Sha256::digest(data))}
 fn scan(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool)->Result<Snapshot>{scan_dirty(root,old,job,full,&DirtyPaths::default())}
 fn scan_dirty(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPaths)->Result<Snapshot>{
     let full=full||dirty.full;
-    let start=Instant::now();let previous:BTreeMap<&str,&Entry>=old.map(|v|v.files.iter().map(|e|(e.path.as_str(),e)).collect()).unwrap_or_default();
+    let start=Instant::now();let mut previous:HashMap<&str,&Entry>=old.map(|v|v.files.iter().map(|e|(e.path.as_str(),e)).collect()).unwrap_or_default();
     let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut path_bytes=0usize;let mut semantic_count=0usize;let mut semantic_partial=0usize;let mut call_count=0usize;let mut call_partial=0usize;
     let mut builder=WalkBuilder::new(root);
     builder.hidden(false).follow_links(false).require_git(false).git_global(false).git_exclude(true).git_ignore(true).ignore(true).parents(false).max_depth(Some(64));
@@ -102,7 +102,7 @@ fn scan_dirty(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPa
         let meta=match entry.metadata(){Ok(m)=>m,Err(_)=>{errors+=1;continue;}};
         if linked(&meta){continue;}
         let modified=meta.modified().ok();let size=meta.len();
-        let old_entry=previous.get(rel.as_str()).copied();
+        let old_entry=previous.remove(rel.as_str());
         let grammar=Grammar::for_path(&rel);
         let mut analysis=None;
         let (kind,digest)=if size>MAX_FILE{("large",None)}
@@ -131,7 +131,7 @@ fn scan_dirty(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPa
     }
     if job.cancel.load(Ordering::Relaxed){bail!("Scan cancelled");}
     files.sort_by(|a,b|a.path.cmp(&b.path));
-    let removed=if partial||errors>0{0}else{previous.keys().filter(|p|files.binary_search_by(|e|e.path.as_str().cmp(p)).is_err()).count() as u64};
+    let removed=if partial||errors>0{0}else{previous.len() as u64};
     Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,semantic_count,semantic_partial,call_count,call_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64})
 }
 fn status(state:Option<&State>,attached:bool)->Value{
