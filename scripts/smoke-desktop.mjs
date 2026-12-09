@@ -22,7 +22,7 @@ try{
  console.log("Packaged desktop: create, save, search, restart, history, bounded AI context PASS");
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();
  await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
- const config=join(data,"mcp-local.json"),cfg=JSON.parse(await readFile(config,"utf8"));
+ let config=join(data,"mcp-local.json");const cfg=JSON.parse(await readFile(config,"utf8"));
  assert.equal(cfg.token.length,64);
  let lines,seq=0;const pending=new Map();
  function connect(){client=spawn(resolve("dist/win-unpacked/resources/core/architect-mcp.exe"),["--config",config],{stdio:["pipe","pipe","pipe"],windowsHide:true});
@@ -127,4 +127,23 @@ try{
  await page.getByRole("textbox",{name:"Technology row 1",exact:true}).waitFor();
  assert.equal(await page.getByRole("textbox",{name:"Technology row 1",exact:true}).inputValue(),"Rust + SQLite");
  console.log("MCP sharing: default denial, pinned connection, collaboration read, register scope, cell write and UI persistence PASS");
+ await page.getByRole("button",{name:"Close registers"}).click();
+ await page.getByRole("button",{name:"AI context",exact:true}).click();
+ await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
+ const localConfig=JSON.parse(await readFile(join(data,"mcp-local.json"),"utf8"));
+ await page.getByRole("button",{name:"Remote connection",exact:true}).click();
+ assert.equal(await page.getByRole("button",{name:"Enable remote grant",exact:true}).isEnabled(),false);
+ await page.getByRole("checkbox",{name:"I authorize the selected data for the private remote connection"}).check();
+ await page.getByRole("button",{name:"Enable remote grant",exact:true}).click();await page.getByRole("button",{name:"Disable remote grant",exact:true}).waitFor();
+ const remoteConfig=JSON.parse(await readFile(join(data,"mcp-remote.json"),"utf8"));
+ assert.notEqual(remoteConfig.token,localConfig.token);assert.notEqual(remoteConfig.port,localConfig.port);
+ client.stdin.end();client.kill();config=join(data,"mcp-remote.json");connect();await initialize();
+ assert.equal(JSON.parse((await tool("project_overview",{})).content[0].text).projectId,remoteConfig.projectId);
+ assert.equal((await tool("create_knowledge",create)).isError,true);
+ await page.getByRole("button",{name:"Disable remote grant",exact:true}).click();
+ assert.equal((await tool("project_overview",{})).isError,true);
+ const localStill=JSON.parse(await readFile(join(data,"mcp-local.json"),"utf8"));assert.equal(localStill.token,localConfig.token);
+ client.stdin.end();client.kill();config=join(data,"mcp-local.json");connect();await initialize();assert.equal((await tool("project_overview",{})).isError,false);
+ await page.getByRole("button",{name:"Local connection",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
+ console.log("Separate tunnel-facing stdio grant: explicit opt-in, read-only default, distinct tokens, independent revocation PASS (no external tunnel)");
 }finally{if(client){client.stdin.end();client.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}

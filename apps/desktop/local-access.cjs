@@ -10,8 +10,8 @@ const registerReads=new Set(["shared.register.info","shared.register.column","sh
 const registerWrite="shared.register.set";
 const MAX=1024*1024;
 class LocalAccess {
- constructor(core,data,bridge,changed,mutated=()=>{}){this.mutated=mutated;this.core=core;this.path=join(data,"mcp-local.json");this.bridge=bridge;this.changed=changed;this.session=null;this.starting=false;rmSync(this.path,{force:true});}
- status(){const s=this.session;return {active:!!s,projectId:s?.projectId??null,allowWrite:s?.allowWrite??false,collaboration:s?.collaboration??false,registerId:s?.registerId??null,registerName:s?.registerName??null,registerWrite:s?.registerWrite??false,configPath:this.path,bridge:this.bridge};}
+ constructor(core,data,bridge,changed,mutated=()=>{},mode="local"){this.mode=mode;this.mutated=mutated;this.core=core;this.path=join(data,mode==="remote"?"mcp-remote.json":"mcp-local.json");this.bridge=bridge;this.changed=changed;this.session=null;this.starting=false;rmSync(this.path,{force:true});}
+ status(){const s=this.session;return {mode:this.mode,active:!!s,lastSuccess:s?.lastSuccess??null,projectId:s?.projectId??null,allowWrite:s?.allowWrite??false,collaboration:s?.collaboration??false,registerId:s?.registerId??null,registerName:s?.registerName??null,registerWrite:s?.registerWrite??false,configPath:this.path,bridge:this.bridge};}
  async enable(projectId,allowWrite,scope={}){
   if(this.starting)throw Error("Connection is starting");
   if(typeof projectId!=="string"||typeof allowWrite!=="boolean")throw Error("Invalid connection settings");
@@ -22,7 +22,7 @@ class LocalAccess {
    await this.core.call("context.overview",{projectId});
    let registerName=null;if(registerId){const info=await this.core.call("register.get",{projectId,registerId});registerName=info.name;}
    this.disable();
-   const s={projectId,allowWrite,collaboration,registerId,registerName,registerWrite,token:randomBytes(32).toString("hex"),server:null,sockets:new Set()};
+   const s={projectId,allowWrite,collaboration,registerId,registerName,registerWrite,lastSuccess:null,token:randomBytes(32).toString("hex"),server:null,sockets:new Set()};
    s.server=createServer(socket=>this.accept(s,socket));
    try{
     await new Promise((ok,fail)=>{s.server.once("error",fail);s.server.listen(0,"127.0.0.1",()=>{s.server.removeListener("error",fail);ok();});});
@@ -59,7 +59,7 @@ class LocalAccess {
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});
     if(r.method===registerWrite)this.mutated({type:"register",projectId:s.projectId,registerId:s.registerId,rowId:result.rowId,columnId:result.columnId,revision:result.revision});
     if(this.session!==s)return reject("Connection disabled");
-    reply({ok:true,result});
+    s.lastSuccess=new Date().toISOString();this.changed(this.status());reply({ok:true,result});
    }catch(e){reject(String(e?.message||"Request rejected").slice(0,512));}
   });
  }
