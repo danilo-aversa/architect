@@ -412,3 +412,41 @@ async fn main()->Result<()>{
     service.waiting().await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod selected_project_tests {
+    use super::*;
+    use tokio::net::TcpListener;
+    #[tokio::test]
+    async fn one_bridge_follows_selected_grant_without_reinitialization() -> Result<()> {
+        let path=std::env::temp_dir().join(format!("architect-mcp-switch-{}-{}.json",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
+        let server=TcpListener::bind(("127.0.0.1",0)).await?;
+        let port=server.local_addr()?.port();
+        let host=tokio::spawn(async move {
+            for _ in 0..4 {
+                let (stream,_)=server.accept().await.unwrap();
+                let mut reader=BufReader::new(stream);
+                let mut frame=String::new();reader.read_line(&mut frame).await.unwrap();
+                let request:Value=serde_json::from_str(&frame).unwrap();
+                let project=request["params"]["projectId"].as_str().unwrap();
+                assert_eq!(request["token"].as_str().unwrap(),if project=="one" {"a".repeat(64)} else {"b".repeat(64)});
+                let reply=json!({"ok":true,"result":{"projectId":project}}).to_string()+"\n";
+                reader.get_mut().write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let bridge=Architect{config_path:path.clone(),project:Arc::new(Mutex::new(None))};
+        let set=|project:&str,token:&str|std::fs::write(&path,json!({"port":port,"token":token.repeat(64),"projectId":project}).to_string());
+        assert!(bridge.request("context.overview",json!({})).await.is_err());
+        set("one","a")?;
+        assert_eq!(bridge.request("context.overview",json!({})).await?["projectId"],"one");
+        assert_eq!(bridge.request("context.search",json!({})).await?["projectId"],"one");
+        set("two","b")?;
+        assert!(bridge.request("context.create",json!({})).await.unwrap_err().to_string().contains("Selected project changed"));
+        assert_eq!(bridge.request("context.overview",json!({})).await?["projectId"],"two");
+        assert_eq!(bridge.request("context.search",json!({})).await?["projectId"],"two");
+        std::fs::remove_file(&path)?;
+        assert!(bridge.request("context.overview",json!({})).await.is_err());
+        host.await?;
+        Ok(())
+    }
+}

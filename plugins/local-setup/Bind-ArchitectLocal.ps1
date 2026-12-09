@@ -15,7 +15,7 @@ if ($ClientConfigPath) {
     if ($sourceInfo.PSIsContainer -or $sourceInfo.Length -gt 16384) { throw 'Invalid copied client configuration file.' }
     $raw = Get-Content -LiteralPath $ClientConfigPath -Raw
 } else { $raw = Get-Clipboard -Raw }
-if (-not $raw -or $raw.Length -gt 16384) { throw 'Copy client configuration from the enabled Architect Local connection.' }
+if (-not $raw -or $raw.Length -gt 16384) { throw 'Copy client configuration from Architect Local.' }
 $inputConfig = $raw | ConvertFrom-Json
 function ExactProperties($object,[string[]]$expected) {
     if ($null -eq $object) { return $false }
@@ -28,7 +28,7 @@ if (-not (ExactProperties $server @('command','args')) -or $server.command -isno
 $bridge = $server.command
 $config = $server.args[1]
 if (-not [IO.Path]::IsPathRooted($bridge) -or -not [IO.Path]::IsPathRooted($config) -or [IO.Path]::GetFileName($bridge) -ine 'architect-mcp.exe' -or [IO.Path]::GetFileName($config) -ine 'mcp-local.json') { throw 'Select the actual Architect Local bridge and configuration paths.' }
-if (-not (Test-Path -LiteralPath $bridge -PathType Leaf) -or -not (Test-Path -LiteralPath $config -PathType Leaf)) { throw 'The bridge or local grant file is missing. Enable Architect Local first.' }
+if (-not (Test-Path -LiteralPath $bridge -PathType Leaf) -or -not (Test-Path -LiteralPath ([IO.Path]::GetDirectoryName($config)) -PathType Container)) { throw 'The bridge or configured MCP directory is missing. Open Architect first.' }
 $source = Join-Path $PSScriptRoot 'plugin'
 $manifest = Get-Content -LiteralPath (Join-Path $source 'plugin.json') -Raw | ConvertFrom-Json
 if ($manifest.name -ne 'architect-local' -or -not $manifest.extensions.'com.openai'.requires_local_executor -or $manifest.extensions.'com.openai'.apps) { throw 'Unexpected Local plugin identity.' }

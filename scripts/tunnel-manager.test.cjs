@@ -21,9 +21,9 @@ test("stable tunnel, encrypted preferences, project changes and reconnect",async
  m.close();assert.equal(x.killed.length,1);
  const restored=new TunnelManager(x.options);await restored.restore();assert.equal(x.remote.session,null);assert.equal(x.children.length,3);restored.close();
 });
-test("manual stop cancels restart and disables persisted automatic grant",async t=>{
+test("manual stop disables transport auto-start without revoking project permission",async t=>{
  const x=setup(t),m=new TunnelManager(x.options);await x.remote.enable("p",true,{});m.configure(x.settings);
- x.children[0].child.emit("exit",1);m.stop();assert.equal(x.timers[0].cancelled,true);assert.equal(m.status().autoStart,false);assert.equal(m.status().savedProjectId,null);assert.equal(m.status().state,"Stopped");
+ x.children[0].child.emit("exit",1);m.stop();assert.equal(x.timers[0].cancelled,true);assert.equal(m.status().autoStart,false);assert.equal(m.status().savedProjectId,"p");assert.equal(x.remote.session.projectId,"p");assert.equal(m.status().state,"Stopped");
  m.start();assert.equal(x.children.length,2);m.close();
 });
 test("workspace mismatch and unavailable encryption fail closed",async t=>{

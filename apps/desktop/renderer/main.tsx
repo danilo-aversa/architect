@@ -65,12 +65,13 @@ function App(){
   }catch(e){if(t===linkReq.current)fail(e);}finally{if(t===linkReq.current)setLinksBusy(false);}
  }
  useEffect(()=>{localStorage.setItem("architect-theme",theme)},[theme]);
+ useEffect(()=>{if(project)localStorage.setItem("architect-selected-project",project.id);},[project?.id]);
  useEffect(()=>{const clean=api.onUnavailable(()=>{setReady(false);setError("Core disconnected. Reconnect before retrying a write.");});void boot();void api.dataPath().then(setDataPath).catch(()=>{});void api.storageInfo().then(setStorageInfo).catch(e=>setError(String(e)));return clean;},[]);
  useEffect(()=>{const f=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue="";}};window.addEventListener("beforeunload",f);return()=>window.removeEventListener("beforeunload",f);},[dirty]);
  useEffect(()=>{const t=setTimeout(()=>void loadNotes(project,query,archive,0),180);return()=>{clearTimeout(t);listReq.current++;}},[project?.id,query,archive]);
  useEffect(()=>api.onKnowledgeChanged(change=>{if(change.projectId!==project?.id)return;void loadNotes(project,query,archive,0);if(note?.id===change.id){if(dirty||busy){setMessage("AI updated this record. Reload before saving; your draft is preserved.");}else{void selectNote(change.id);}}}),[project?.id,query,archive,note?.id,dirty,busy]);
  function fail(e:unknown){setError(e instanceof Error?e.message:String(e));}
- async function boot(){setError("");try{await api.call("ping");setReady(true);const p=await api.call<Page<Project>>("project.list",{limit:40});setProjects(p.items);setProjectMore(p.nextOffset);const selected=p.items[0]||null;const scope=await api.mcpSelectProject(selected?.id??null);setProject(selected);if(scope.errors.length)setMessage(scope.errors.join("; "));}catch(e){setReady(false);fail(e);}}
+ async function boot(){setError("");try{await api.call("ping");const p=await api.call<Page<Project>>("project.list",{limit:40});setProjects(p.items);setProjectMore(p.nextOffset);const selected=p.items.find(x=>x.id===localStorage.getItem("architect-selected-project"))||p.items[0]||null;const scope=await api.mcpSelectProject(selected?.id??null);setProject(selected);setReady(true);if(scope.errors.length)setMessage(scope.errors.join("; "));}catch(e){setReady(false);fail(e);}}
  async function refreshProjects(){const p=await api.call<Page<Project>>("project.list",{limit:40});setProjects(p.items);setProjectMore(p.nextOffset);}
  async function loadNotes(p:Project|null,q:string,a:boolean,offset:number){const token=++listReq.current;if(!p){setNotes([]);setMore(null);return;}try{const r=await api.call<Page<Summary>>("note.list",{projectId:p.id,query:q,archived:a,limit:40,offset});if(token===listReq.current){setNotes(v=>offset?[...v,...r.items]:r.items);setMore(r.nextOffset);}}catch(e){if(token===listReq.current)fail(e);}}
  function discard(){return !dirty||window.confirm("Discard unsaved changes?");}

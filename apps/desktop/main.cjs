@@ -29,7 +29,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   tunnel=new TunnelManager({directory:mcpData,workspace:realpathSync(data),remote,crypto:safeStorage,notify:s=>{if(win&&!win.isDestroyed())win.webContents.send("architect:tunnel-status",s);}});
   projectAccess=new ProjectAccess({local,remote,directory:mcpData,workspace:realpathSync(data),crypto:safeStorage});
   if(tunnel.settings?.grant){try{projectAccess.migrateRemote(tunnel.settings.grant);tunnel.persist({...tunnel.settings,grant:null});}catch{tunnel.failClosed("Could not migrate project authorization");}}
-  ipcMain.handle("architect:mcp-select-project",(e,p)=>{if(!trusted(e))throw Error("Operation not available.");return projectAccess.select(p);});
+  ipcMain.handle("architect:mcp-select-project",(e,p)=>{if(!trusted(e))throw Error("Operation not available.");return projectAccess.select(p).then(result=>{tunnel.publish();return result;});});
   ipcMain.handle("architect:tunnel-status",e=>{if(!trusted(e))throw Error("Operation not available.");return tunnel.status();});
   ipcMain.handle("architect:tunnel-choose",async e=>{if(!trusted(e))throw Error("Operation not available.");const r=await dialog.showOpenDialog(win,{title:"Choose OpenAI tunnel-client.exe",properties:["openFile"],filters:[{name:"Executable",extensions:["exe"]}]});return r.canceled?null:r.filePaths[0];});
   ipcMain.handle("architect:tunnel-configure",(e,input)=>{if(!trusted(e)||process.platform!=="win32")throw Error("Windows secure tunnel configuration unavailable");const old=tunnel.settings;if(old&&(String(input?.tunnelId||"").trim()!==old.tunnelId||(typeof input?.apiKey==="string"&&input.apiKey.trim()&&input.apiKey.trim()!==old.key)))projectAccess.clear("remote");return tunnel.configure(input);});
@@ -37,7 +37,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   function connection(mode){if(mode==="remote")return remote;if(mode==="local"||mode==null)return local;throw Error("Invalid connection mode");}
   ipcMain.handle("architect:mcp-status",(e,mode)=>{if(!trusted(e))throw Error("Operation not available.");return connection(mode).status();});
   ipcMain.handle("architect:mcp-enable",(e,p,w,scope,mode)=>{if(!trusted(e))throw Error("Operation not available.");if(mode==="remote"&&scope?.remoteAcknowledged!==true)throw Error("Explicit remote authorization required");return projectAccess.enable(p,w,scope,mode||"local").then(status=>{if(mode==="remote")tunnel.grantEnabled();return status;});});
-  ipcMain.handle("architect:mcp-disable",(e,mode)=>{if(!trusted(e))throw Error("Operation not available.");return projectAccess.revoke(mode||"local");});
+  ipcMain.handle("architect:mcp-disable",(e,mode)=>{if(!trusted(e))throw Error("Operation not available.");const status=projectAccess.revoke(mode||"local");if(mode==="remote")tunnel.publish();return status;});
   ipcMain.handle("architect:worker-list",(e,p,mode)=>{
     if(!trusted(e)||!["local","remote"].includes(mode))throw Error("Invalid worker grant request");
     for(const [id,w] of workers){if(!w.session&&!w.starting)workers.delete(id);}
