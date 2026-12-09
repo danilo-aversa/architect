@@ -103,7 +103,7 @@ jobs:
           Write-Host "Checked out $actual ($format)"
           if (!(Test-Path crates/core/src/main.rs) -or !(Test-Path apps/desktop/renderer/main.tsx)) { throw 'Architect application source missing' }
           $actual | Out-File -Encoding utf8 source-commit.txt
-- uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: "24.22.3"
           cache: npm

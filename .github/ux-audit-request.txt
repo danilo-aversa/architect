@@ -1,1 +1,1 @@
-Initial explicit UI/UX quality-engine audit; run both browser and real desktop independently. No installer.
+Initial explicit deep audit; fix second job checkout indentation and run browser and desktop independently.
