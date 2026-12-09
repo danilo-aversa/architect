@@ -295,13 +295,16 @@ try{
  const image=page.getByRole("img",{name:/Installed renderer · Architect/});
  await image.waitFor({timeout:30000});
  await image.evaluate(e=>e.decode());
- assert.ok(await image.evaluate(e=>e.complete&&e.naturalWidth>1000&&e.naturalHeight>500));
+ assert.ok(await image.evaluate(e=>e.complete&&e.naturalWidth===1320&&e.naturalHeight===850),"Native viewport must match 1320x850");
+ const fullyVisible=locator=>locator.evaluate(e=>{const r=e.getBoundingClientRect(),p=e.closest(".arch-visual-image").getBoundingClientRect();return r.top>=p.top-1&&r.left>=p.left-1&&r.bottom<=p.bottom+1&&r.right<=p.right+1&&Math.abs(r.width/r.height-e.naturalWidth/e.naturalHeight)<.02;});
+ assert.ok(await fullyVisible(image),"Embedded native image must fit without clipping or distortion");
  assert.equal(await page.getByRole("textbox",{name:"Canonical key",exact:true}).count(),0);
  await page.screenshot({path:"artifacts/ui/visual-first-native-screen.png"});
  await page.getByRole("button",{name:"Full screen reference",exact:true}).click();
  const reference=page.getByRole("dialog",{name:"Full screen native reference",exact:true});
  await reference.getByRole("img").waitFor();
  await reference.getByRole("img").evaluate(e=>e.decode());
+ assert.ok(await fullyVisible(reference.getByRole("img")),"Full screen native image must fit without clipping or distortion");
  await page.screenshot({path:"artifacts/ui/visual-first-native-fullscreen.png"});
  await page.keyboard.press("Escape");await reference.waitFor({state:"detached"});
  const newWindow=app.waitForEvent("window",{timeout:30000});
@@ -312,9 +315,11 @@ try{
  assert.ok(fixtureProjects.items.every(p=>p.name.startsWith("Fixture")));
  await refWindow.getByRole("button",{name:"Documents",exact:true}).click();
  await refWindow.getByRole("textbox",{name:"Search documents",exact:true}).waitFor();
+ const referenceHandle=await app.browserWindow(refWindow);
+ const nativeRef=await referenceHandle.evaluate(w=>({id:w.id,parent:!!w.getParentWindow(),title:w.getTitle()}));
+ assert.ok(nativeRef.parent&&nativeRef.title.includes("Live reference"),"Reference must be an owned and clearly identified window");
  const closed=refWindow.waitForEvent("close",{timeout:10000});
- await app.evaluate(({BrowserWindow})=>{for(const w of BrowserWindow.getAllWindows())if(w.getTitle().includes("Live reference (synthetic data)"))w.destroy();});
- await closed;
+ await referenceHandle.evaluate(w=>w.close());await closed;await referenceHandle.dispose();
  const scenarios=["knowledge","documents","architecture","ui-ux","registers","repository","work-items","chat-coordinator","github","chronology","ai-local","ai-remote","ai-inspector","settings","archive"];
  for(const scenario of scenarios){
    const installed=await page.evaluate(scenario=>window.architect.captureUiScreen({scenario,theme:"dark",viewport:"1320x850"}),scenario);

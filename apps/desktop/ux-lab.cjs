@@ -72,17 +72,29 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
  if(!prototype&&!Object.hasOwn(VIEWS,scenario)||!THEMES.includes(theme)||!SIZES.includes(viewport))throw Error("Unknown fixture scenario, theme or viewport");
  if(activeWindow)throw Error("Another visual capture is running");
  const [width,height]=viewport.split("x").map(Number);
- const w=new BrowserWindow({show:false,useContentSize:true,width,height,frame:interactive,...(parent&&!parent.isDestroyed()?{parent}:{}),autoHideMenuBar:true,paintWhenInitiallyHidden:true,webPreferences:{
-  session:previewSession(interactive),preload:PRELOAD,contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,additionalArguments:theme==="light"?["--ux-lab-light"]:[]
+ const w=new BrowserWindow({show:false,useContentSize:true,width,height,frame:interactive,...(interactive&&parent&&!parent.isDestroyed()?{parent}:{}),autoHideMenuBar:true,paintWhenInitiallyHidden:true,webPreferences:{
+  session:previewSession(interactive),preload:PRELOAD,contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,...(!interactive?{offscreen:{deviceScaleFactor:1}}:{}),additionalArguments:theme==="light"?["--ux-lab-light"]:[]
  }});
  activeWindow=w;owner.window=w;
  const deadline=Date.now()+14000;
- let timer,keep=false;
+ let timer,keep=false,debuggerOwned=false;
+ const closeWithParent=()=>{if(!w.isDestroyed())w.destroy();};parent?.once("closed",closeWithParent);
  const work=async()=>{
+  if(interactive)w.on("page-title-updated",e=>e.preventDefault());
   w.webContents.setWindowOpenHandler(()=>({action:"deny"}));
   w.webContents.on("will-navigate",e=>e.preventDefault());
   w.webContents.on("will-attach-webview",e=>e.preventDefault());
   await w.loadFile(join(ROOT,"index.html"));w.webContents.setZoomFactor(1);
+  if(!interactive){
+   // The monitor work area must not silently change the requested renderer viewport.
+   w.setContentSize(width,height);
+   const actual=await evaluate(w,()=>({width:innerWidth,height:innerHeight}),null);
+   if(actual.width!==width||actual.height!==height){
+    const dbg=w.webContents.debugger;dbg.attach("1.3");debuggerOwned=true;
+    await dbg.sendCommand("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false,screenWidth:width,screenHeight:height});
+    await wait(w,expected=>innerWidth===expected.width&&innerHeight===expected.height,{width,height},"exact requested renderer viewport",deadline);
+   }
+  }
   await wait(w,()=>!!window.__uxLabFixture&&document.body?.innerText.includes("Online"),null,"fixture startup",deadline);
   if(prototype){
    await evaluate(w,record=>{window.__uxLabFixture.setPrototype(record);return true;},prototype);
@@ -114,6 +126,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   const inspection=await evaluate(w,analyzeDom,{deep:true,maxNodes:3500,maxFindings:80});
   inspection.findings=inspection.findings.map(normalizeFinding);
   if(inspection.theme!==theme)throw Error("Fixture theme did not match requested theme");
+  if(!interactive&&(inspection.viewport.width!==width||inspection.viewport.height!==height))throw Error("Renderer did not reach requested viewport "+viewport);
   // Verify the visible workspace rather than the mounted hidden Knowledge page.
   const expectedPage=prototype?"UI/UX":({"documents":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","archive":"Archive"})[scenario]||VIEWS[scenario][0];
   if(inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
@@ -121,9 +134,15 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   let crop;
   if(prototype)crop=await evaluate(w,()=>{const el=document.querySelector(".studio-window[data-presentation=true][open] .studio-frame");const r=el.getBoundingClientRect(),x=Math.max(0,Math.ceil(r.left)),y=Math.max(0,Math.ceil(r.top));return{x,y,width:Math.floor(Math.min(innerWidth,r.right))-x,height:Math.floor(Math.min(innerHeight,r.bottom))-y};},null);
   if(crop&&(!crop.width||!crop.height))throw Error("Prototype frame is not visible");
-  let image=await w.webContents.capturePage(crop,{stayHidden:true});
+  let image;
+  if(debuggerOwned){
+   const bounds=crop||{x:0,y:0,width,height};
+   const shot=await w.webContents.debugger.sendCommand("Page.captureScreenshot",{format:"png",fromSurface:true,captureBeyondViewport:true,clip:{...bounds,scale:1}});
+   image=nativeImage.createFromBuffer(Buffer.from(shot.data,"base64"));
+  }else image=await w.webContents.capturePage(crop,{stayHidden:true});
   if(image.isEmpty())throw Error("Empty Electron capture");
   let bytes=image.toPNG();
+  const expected=crop||{width,height};if(bytes.readUInt32BE(16)!==expected.width||bytes.readUInt32BE(20)!==expected.height)throw Error("Capture does not match rendered viewport");
   // Preserve actual rendered pixels whenever within the evidence limit.
   // If downscaling is necessary, record the true output dimensions.
   while(bytes.length>2*1024*1024||image.getSize().width>4096||image.getSize().height>4096){
@@ -134,7 +153,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   return {id,scenario,theme,viewport:inspection.viewport,imageSize:size,source:prototype?"electron-declarative-prototype":"electron-renderer-fixture",...(prototype?{prototypeId,revision,screen}:{}),version:app.getVersion(),createdAt:new Date().toISOString(),sha256:createHash("sha256").update(bytes).digest("hex"),inspection,bytes};
  };
  try{return await Promise.race([work(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Visual capture timed out")),16000);})]);}
- finally{clearTimeout(timer);if(!keep&&!w.isDestroyed())w.destroy();if(activeWindow===w)activeWindow=null;if(owner.window===w)owner.window=null;}
+ finally{clearTimeout(timer);if(!keep)parent?.removeListener("closed",closeWithParent);if(debuggerOwned&&!w.isDestroyed()&&w.webContents.debugger.isAttached())w.webContents.debugger.detach();if(!keep&&!w.isDestroyed())w.destroy();if(activeWindow===w)activeWindow=null;if(owner.window===w)owner.window=null;}
 }
 function meta(v){return {id:v.id,scenario:v.scenario,theme:v.theme,viewport:v.viewport,imageSize:v.imageSize,source:v.source,...(v.prototypeId?{prototypeId:v.prototypeId,revision:v.revision,screen:v.screen}:{}),version:v.version,createdAt:v.createdAt,sha256:v.sha256,findings:v.inspection.findings.length};}
 class VisualLab{
