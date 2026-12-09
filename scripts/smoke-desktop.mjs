@@ -35,6 +35,7 @@ try{
  await initialize();
  const list=await request("tools/list");assert.ok(list.result?.tools.some(t=>t.name==="search_knowledge"),JSON.stringify(list));
  async function tool(name,args){const v=await request("tools/call",{name,arguments:args});assert.ok(v.result,JSON.stringify(v));return v.result;}
+ assert.equal((await tool("repository_overview",{})).isError,true);
  assert.equal((await tool("list_work_items",{})).isError,true);assert.equal((await tool("shared_register_info",{})).isError,true);
  const overview=await tool("project_overview",{});assert.equal(JSON.parse(overview.content[0].text).projectId,cfg.projectId);
  const search=await tool("search_knowledge",{query:"delta",budgetBytes:1024});assert.equal(JSON.parse(search.content[0].text).items.length,1);
@@ -124,10 +125,23 @@ try{
  await page.getByRole("button",{name:"Close repository"}).click();
  await page.getByRole("button",{name:"AI context",exact:true}).click();
  await page.getByRole("checkbox",{name:"Share Work Items and current chat coordination (read only)"}).check();
+ await page.getByRole("checkbox",{name:"Share indexed repository source (read only)"}).check();
  await page.getByRole("combobox",{name:"Shared register"}).selectOption({label:"Technology register"});
  await page.getByRole("checkbox",{name:"Allow updating cells in this register"}).check();
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
  assert.equal((await tool("project_overview",{})).isError,true);client.stdin.end();client.kill();connect();await initialize();
+ const index=JSON.parse((await tool("repository_overview",{})).content[0].text);assert.ok(index.generation);
+ const symbols=JSON.parse((await tool("search_repository",{query:"changed_smoke",kind:"symbols",budgetBytes:1024})).content[0].text);assert.equal(symbols.items[0].name,"changed_smoke");
+ const fact=symbols.items[0],sourceArgs={path:fact.path,hash:fact.hash,generation:symbols.generation,startByte:fact.declarationRange.startByte,endByte:fact.declarationRange.endByte,budgetBytes:1024};
+ const evidence=JSON.parse((await tool("read_source",sourceArgs)).content[0].text);assert.equal(evidence.text,"fn changed_smoke() {}");
+ assert.equal((await tool("read_source",{...sourceArgs,path:".env"})).isError,true);
+ await writeFile(join(source,"example.rs"),"fn stale_smoke() {}\n");
+ assert.equal((await tool("read_source",sourceArgs)).isError,true);
+ // Reattaching the same path after a different root cannot resurrect a grant.
+ const otherRoot=join(data,"different-root");await mkdir(otherRoot);
+ await page.evaluate(async({project,otherRoot,source})=>{await window.architect.call("project.update",{projectId:project.id,name:project.name,root:otherRoot});await window.architect.call("project.update",{projectId:project.id,name:project.name,root:source});},{project,otherRoot,source});
+ assert.equal((await tool("repository_overview",{})).isError,true);
+ console.log("MCP source scope: opt-in, bounded syntax search, exact source range, excluded/stale source denial, attachment revocation PASS");
  const work=JSON.parse((await tool("list_work_items",{})).content[0].text);assert.equal(work.items[0].title,"Smoke implementation");
  const chat=JSON.parse((await tool("list_chat_slots",{})).content[0].text);assert.equal(chat.items[0].availability,"Free");
  const reg=JSON.parse((await tool("shared_register_info",{})).content[0].text);const columnId=reg.items[0].id;

@@ -20,7 +20,7 @@ struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,
 struct Snapshot{generation:String,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64}
 #[derive(Clone)]
 struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
-struct State{root:PathBuf,snapshot:Option<Arc<Snapshot>>,job:Option<Job>,status:&'static str,error:Option<String>,last_used:Instant}
+struct State{scope_id:String,root:PathBuf,snapshot:Option<Arc<Snapshot>>,job:Option<Job>,status:&'static str,error:Option<String>,last_used:Instant}
 type Cache=HashMap<String,State>;
 static CACHE:OnceLock<Mutex<Cache>>=OnceLock::new();
 fn cache()->&'static Mutex<Cache>{CACHE.get_or_init(||Mutex::new(HashMap::new()))}
@@ -135,8 +135,9 @@ fn start(p:&str,root:PathBuf,full:bool)->Result<Value>{
         all.remove(&victim);
     }
     let previous=all.get(p).filter(|s|s.root==root).and_then(|s|s.snapshot.clone());
+    let scope_id=all.get(p).filter(|s|s.root==root).map(|s|s.scope_id.clone()).unwrap_or_else(||Uuid::new_v4().to_string());
     let job=Job{cancel:Arc::new(AtomicBool::new(false)),visited:Arc::new(AtomicU64::new(0)),found:Arc::new(AtomicU64::new(0))};
-    all.insert(p.to_owned(),State{root:root.clone(),snapshot:previous.clone(),job:Some(job.clone()),status:"scanning",error:None,last_used:Instant::now()});
+    all.insert(p.to_owned(),State{scope_id,root:root.clone(),snapshot:previous.clone(),job:Some(job.clone()),status:"scanning",error:None,last_used:Instant::now()});
     let result=status(all.get(p),true);drop(all);
     let p=p.to_owned();let worker=job.clone();let project=p.clone();
     let spawn=std::thread::Builder::new().name("architect-repository-scan".into()).spawn(move||{
@@ -160,7 +161,7 @@ fn list(p:&str,root:&Path,a:&Value)->Result<Value>{
     let s=snapshot(p,root)?;check_generation(a,&s)?;let q=a.get("query").and_then(Value::as_str).unwrap_or("").to_lowercase();
     ensure!(q.len()<=512,"Search too long");
     let (l,o)=page(a);let matching=s.files.iter().filter(|e|q.is_empty()||e.path.to_lowercase().contains(&q));
-    let mut items:Vec<_>=matching.skip(o as usize).take((l+1) as usize).map(|e|json!({"path":e.path,"size":e.size,"kind":e.kind})).collect();
+    let mut items:Vec<_>=matching.skip(o as usize).take((l+1) as usize).map(|e|json!({"path":e.path,"size":e.size,"kind":e.kind,"hash":e.hash})).collect();
     let more=items.len()>l as usize;items.truncate(l as usize);
     Ok(json!({"items":items,"nextOffset":if more{Some(o+l)}else{None},"partial":s.partial,"generation":s.generation}))
 }
@@ -214,7 +215,7 @@ fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     ensure!(q.len()<=512,"Search too long");
     let path=a.get("path").and_then(Value::as_str);if let Some(path)=path{ensure!(path.len()<=4096,"Path too long");}
     let kind=a.get("kind").and_then(Value::as_str).unwrap_or("symbols");ensure!(["symbols","imports"].contains(&kind),"Invalid semantic kind");
-    let (l,o)=page(a);let l=l.min(30);let mut items=Vec::new();let mut skipped=0i64;let mut more=false;
+    let (l,o)=page(a);let l=l.min(30);let mut items=Vec::new();let mut skipped=0i64;let mut more=false;let mut response_bytes=0usize;
     // Search in stable path and source order. No unbounded sort or full JSON construction.
     'files:for e in &s.files{
         if path.is_some_and(|path|path!=e.path){continue;}
@@ -230,8 +231,8 @@ fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
             item["parseStatus"]=json!(analysis.status);item["syntaxErrors"]=json!(analysis.syntax_errors);
             if fact.is_import{item["resolution"]=resolution(&s,&e.path,fact);}
             let cost=serde_json::to_vec(&item)?.len();
-            if !items.is_empty()&&items.iter().map(|v|serde_json::to_vec(v).map(|b|b.len()).unwrap_or(0)).sum::<usize>()+cost>512*1024{more=true;break 'files;}
-            items.push(item);
+            if !items.is_empty()&&response_bytes+cost>512*1024{more=true;break 'files;}
+            response_bytes+=cost;items.push(item);
         }
     }
     Ok(json!({"items":items,"nextOffset":if more{Some(o+items.len() as i64)}else{None},"generation":s.generation,
@@ -247,8 +248,99 @@ fn file_semantics(p:&str,root:&Path,a:&Value)->Result<Value>{
       "imports":analysis.map(|a|a.facts.iter().filter(|f|f.is_import).count()).unwrap_or(0),"parserVersion":semantic::VERSION}))
 }
 
+
+// The scope ID belongs to an attached root's cache lifetime, NOT to a scan
+// generation. It is not exposed to MCP. Changing the attachment or evicting
+// its cache invalidates a prior grant, even if a path is later reattached.
+fn share_info(c:&Connection,p:&str)->Result<Value>{
+    let project=get_project(c,p)?;
+    let root=attached(c,p)?;
+    let all=lock()?;
+    let state=all.get(p).filter(|s|Some(&s.root)==root.as_ref()&&s.snapshot.is_some());
+    Ok(json!({"root":project["root"],"scopeId":state.map(|s|&s.scope_id),"ready":state.is_some()}))
+}
+fn authorized_snapshot(p:&str,root:&Path,a:&Value)->Result<Arc<Snapshot>>{
+    let granted=id(a,"repositoryScope")?;
+    let mut all=lock()?;
+    let state=all.get_mut(p).filter(|s|s.root==root&&s.scope_id==granted).ok_or_else(||anyhow!("Repository grant expired; enable it again in Architect"))?;
+    state.last_used=Instant::now();
+    state.snapshot.clone().ok_or_else(||anyhow!("Repository snapshot unavailable"))
+}
+fn shared_status(p:&str,root:&Path,a:&Value)->Result<Value>{
+    let snapshot=authorized_snapshot(p,root,a)?;
+    let all=lock()?;let state=all.get(p).filter(|s|s.scope_id==a["repositoryScope"].as_str().unwrap_or(""));
+    context::bounded(json!({"generation":snapshot.generation,"files":snapshot.files.len(),"syntaxFacts":snapshot.semantic_count,
+      "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,
+      "status":state.map(|s|s.status).unwrap_or("unavailable"),"parserVersion":semantic::VERSION,
+      "evidence":"syntax and path heuristics; no compiler resolution","refresh":"Use the Architect desktop to scan."}),context::budget(a))
+}
+fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
+    let snapshot=authorized_snapshot(p,root,a)?;
+    check_generation(a,&snapshot)?;
+    let (limit,offset)=page(a);
+    ensure!(offset==0||a.get("generation").and_then(Value::as_str).is_some(),"Continue with the original snapshot generation");
+    let kind=a.get("kind").and_then(Value::as_str).unwrap_or("files");
+    ensure!(["files","symbols","imports"].contains(&kind),"Invalid repository search kind");
+    let query=field(a,"query",512,true)?;
+    ensure!(!query.trim().is_empty(),"Use a targeted repository search");
+    let mut request=a.clone();request["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20).min(limit));
+    request["generation"]=json!(snapshot.generation);
+    let response=if kind=="files"{list(p,root,&request)?}else{semantic_search(p,root,&request)?};
+    let items=response["items"].as_array().ok_or_else(||anyhow!("Invalid search response"))?;
+    let b=context::budget(a);
+    let envelope=|included:&Vec<Value>|json!({"generation":snapshot.generation,"kind":kind,"items":included,
+      "nextOffset":if included.len()<items.len()||response["nextOffset"].is_number(){Some(offset+included.len() as i64)}else{None},
+      "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,"parserVersion":semantic::VERSION});
+    let mut out=Vec::new();
+    for item in items{
+        out.push(item.clone());
+        if !context::fits(&envelope(&out),b)?{
+            out.pop();
+            ensure!(!out.is_empty(),"Search result cannot fit budget; increase it or use a shorter path query");
+            break;
+        }
+    }
+    context::bounded(envelope(&out),b)
+}
+fn shared_read(p:&str,root:&Path,a:&Value)->Result<Value>{
+    let snapshot=authorized_snapshot(p,root,a)?;
+    let generation=id(a,"generation")?;ensure!(snapshot.generation==generation,"Repository snapshot changed; restart query");
+    let path=field(a,"path",4096,true)?;
+    let expected=field(a,"hash",64,true)?;
+    ensure!(expected.len()==64&&expected.bytes().all(|b|b.is_ascii_hexdigit()),"Invalid source fingerprint");
+    let entry=snapshot.files.binary_search_by(|e|e.path.as_str().cmp(path)).ok().map(|i|&snapshot.files[i]).ok_or_else(||anyhow!("File not in shared inventory"))?;
+    // Only indexed UTF-8 bytes may be returned. Supplying a new hash obtained
+    // elsewhere cannot authorize unindexed content. An ordinary local preview
+    // is intentionally more permissive and is not exposed to the bridge.
+    ensure!(entry.kind=="text"&&entry.hash.as_deref()==Some(expected),"File or fingerprint not in shared text inventory");
+    let (bytes,_)=read_source(root,path).map_err(|_|anyhow!("Indexed source is unavailable; rescan locally"))?;
+    ensure!(hash(&bytes)==expected,"Indexed source changed; rescan locally before reading");
+    ensure!(!bytes.contains(&0),"Binary content is not shared");
+    let text=std::str::from_utf8(&bytes).context("Unsupported source encoding")?;
+    let start=a.get("startByte").and_then(Value::as_u64).ok_or_else(||anyhow!("Explicit startByte required"))?;
+    let requested_end=a.get("endByte").and_then(Value::as_u64).unwrap_or(bytes.len() as u64);
+    ensure!(start<=requested_end&&requested_end<=bytes.len() as u64,"Invalid source range");
+    let start=start as usize;let requested_end=requested_end as usize;
+    ensure!(text.is_char_boundary(start)&&text.is_char_boundary(requested_end),"Range must use UTF-8 byte boundaries");
+    let line=1+bytes[..start].iter().filter(|b|**b==b'\n').count();
+    let line_start=bytes[..start].iter().rposition(|b|*b==b'\n').map(|i|i+1).unwrap_or(0);
+    let remain=&text[start..requested_end];let b=context::budget(a);
+    let make=|part:&str|json!({"path":path,"hash":expected,"generation":generation,"startByte":start,
+      "endByte":start+part.len(),"requestedEndByte":requested_end,"firstLine":line,"firstByteColumn":start-line_start+1,
+      "text":part,"nextOffset":if start+part.len()<requested_end{Some(start+part.len())}else{None},"evidence":"indexed source bytes"});
+    let mut low=0usize;let mut high=remain.len().min(b);let mut best=None;
+    while low<=high{
+        let mid=low+(high-low)/2;let part=context::clip(remain,mid);let candidate=make(part);
+        if context::fits(&candidate,b)?{best=Some(candidate);low=mid+1;}else{if mid==0{break;}high=mid-1;}
+    }
+    let v=best.ok_or_else(||anyhow!("Budget too small for source metadata"))?;
+    ensure!(remain.is_empty()||v["text"].as_str().is_some_and(|s|!s.is_empty()),"Budget too small for source content");
+    Ok(v)
+}
+
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
+    if m=="repository.share.info"{return share_info(c,p);}
     let root=attached(c,p)?;
     if m=="repository.status"{let all=lock()?;return Ok(status(all.get(p).filter(|s|Some(&s.root)==root.as_ref()),root.is_some()));}
     let root=root.ok_or_else(||anyhow!("Attach a local source root in project settings first"))?;
@@ -259,6 +351,9 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "repository.preview"=>preview(p,&root,a),
         "repository.semantic.search"=>semantic_search(p,&root,a),
         "repository.semantic.file"=>file_semantics(p,&root,a),
+        "repository.shared.status"=>shared_status(p,&root,a),
+        "repository.shared.search"=>shared_search(p,&root,a),
+        "repository.shared.read"=>shared_read(p,&root,a),
         _=>bail!("Unknown repository operation")
     }
 }
@@ -296,6 +391,22 @@ mod tests{
         fs::remove_file(root.join("dep.ts")).unwrap();fs::remove_file(root.join("dep.js")).unwrap();
         let third=scan(&root,Some(&second),&job(),false).unwrap();assert_eq!(resolution(&third,"main.ts",dep)["status"],"unresolved");assert_eq!(third.removed,2);
         assert!(check_generation(&json!({"generation":first.generation}),&third).is_err());fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]fn shared_source_scope_budget_and_invalidation(){
+        let dir=std::env::temp_dir().join(format!("architect-shared-repo-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();
+        let body=format!("fn target() {{}}\n// {}", "🌊 \"\\".repeat(800));fs::write(root.join("source.rs"),&body).unwrap();fs::write(root.join(".env"),"NO").unwrap();
+        let project=Uuid::new_v4().to_string();let scope=Uuid::new_v4().to_string();let snap=Arc::new(scan(&root,None,&job(),false).unwrap());let generation=snap.generation.clone();let h=hash(body.as_bytes());
+        lock().unwrap().insert(project.clone(),State{scope_id:scope.clone(),root:root.clone(),snapshot:Some(snap),job:None,status:"ready",error:None,last_used:Instant::now()});
+        let mut a=json!({"repositoryScope":scope,"generation":generation,"query":"target","kind":"symbols","budgetBytes":1024});
+        let hit=shared_search(&project,&root,&a).unwrap();assert!(context::fits(&hit,1024).unwrap());assert_eq!(hit["items"][0]["name"],"target");
+        a["path"]=json!("source.rs");a["hash"]=json!(h);a["startByte"]=json!(0);a["endByte"]=json!(body.len());
+        let mut all=String::new();loop{let page=shared_read(&project,&root,&a).unwrap();assert!(context::fits(&page,1024).unwrap());all.push_str(page["text"].as_str().unwrap());
+            if let Some(next)=page["nextOffset"].as_u64(){assert!(next>a["startByte"].as_u64().unwrap());a["startByte"]=json!(next);}else{break;}}
+        assert_eq!(all,body);
+        a["startByte"]=json!(0);a["path"]=json!(".env");assert!(shared_read(&project,&root,&a).is_err());
+        a["path"]=json!("source.rs");fs::write(root.join("source.rs"),"fn changed() {}").unwrap();assert!(shared_read(&project,&root,&a).is_err());
+        a["hash"]=json!(hash(b"fn changed() {}"));a["endByte"]=json!(15);assert!(shared_read(&project,&root,&a).is_err());
+        invalidate(&project);assert!(shared_status(&project,&root,&a).is_err());fs::remove_dir_all(dir).unwrap();
     }
     #[test]fn symlink_excluded(){
         #[cfg(unix)]{

@@ -120,6 +120,31 @@ enum Scalar { String(String),Number(f64),Boolean(bool),Null(()) }
 #[serde(rename_all="camelCase")]
 struct RegisterSet { register_id:String,row_id:String,column_id:String,revision:String,value:Scalar }
 
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct RepositorySearch {
+    /// Targeted path or syntax name; never enumerate an entire project by default.
+    query:String,
+    /// files, symbols or imports
+    kind:Option<String>,
+    path:Option<String>,
+    limit:Option<u32>,
+    offset:Option<u32>,
+    generation:Option<String>,
+    budget_bytes:Option<u32>
+}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct SourceRead {
+    path:String,
+    hash:String,
+    generation:String,
+    start_byte:u64,
+    end_byte:Option<u64>,
+    budget_bytes:Option<u32>
+}
+
 #[tool_router(server_handler)]
 impl Architect {
     #[tool(description="Identify the explicitly connected project and its AI-visible change cursor. Never returns local roots or the whole project.")]
@@ -152,6 +177,13 @@ impl Architect {
     async fn get_register_cell(&self, Parameters(a):Parameters<RegisterCell>)->CallToolResult {self.call("shared.register.cell",a).await}
     #[tool(description="Update one cell in the explicitly shared register, only if register writes are enabled. Pass exact cell revision (0 for an untouched cell) and typed value or null. Returns a saved receipt.")]
     async fn set_register_cell(&self, Parameters(a):Parameters<RegisterSet>)->CallToolResult {self.call("shared.register.set",a).await}
+
+    #[tool(description="Inspect availability and completeness of the explicitly shared repository snapshot. Returns no absolute paths or source contents.")]
+    async fn repository_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("repository.shared.status",a).await}
+    #[tool(description="Search the explicitly shared repository by path, symbol or static import. Returns syntax observations and path candidates, not compiler resolution. Follow a returned snapshot generation and offset only when needed.")]
+    async fn search_repository(&self, Parameters(a):Parameters<RepositorySearch>)->CallToolResult {self.call("repository.shared.search",a).await}
+    #[tool(description="Read a requested UTF-8 byte range from an indexed text file using its exact path, fingerprint and snapshot generation. Bounded response; continue only at nextOffset. Refuses changed or unindexed content. Read-only.")]
+    async fn read_source(&self, Parameters(a):Parameters<SourceRead>)->CallToolResult {self.call("repository.shared.read",a).await}
 
 }
 #[tokio::main]
