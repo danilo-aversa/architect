@@ -14,5 +14,5 @@ await writeFile(join(plugin,'plugin.json'),JSON.stringify(manifest,null,2)+'\n',
 for(const name of ['README.md','Bind-ArchitectRemote.ps1'])await cp(join('plugins/remote-setup',name),join(out,name),{errorOnExist:true,force:false});
 const skills=await readdir(join(plugin,'skills'));
 if(skills.length!==7)throw Error('Expected seven canonical skills');
-for(const name of skills){const skill=await readFile(join(plugin,'skills',name,'SKILL.md'),'utf8');if(!skill.startsWith('---\nname: '+name+'\n'))throw Error('Invalid skill '+name);}
+for(const name of skills){const skill=await readFile(join(plugin,'skills',name,'SKILL.md'),'utf8');if(!skill.replace(/^\uFEFF/,'').replace(/\r\n/g,'\n').startsWith('---\nname: '+name+'\n'))throw Error('Invalid skill '+name);}
 console.log('Cloud setup bundle prepared. No registered app, credentials or endpoint included.');
