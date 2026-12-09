@@ -1,7 +1,7 @@
-const {app,BrowserWindow,ipcMain,dialog}=require("electron");
+const {app,BrowserWindow,ipcMain,dialog,clipboard}=require("electron");
 const {join,resolve}=require("node:path");const {mkdirSync}=require("node:fs");const {CoreClient}=require("./core-client.cjs");
 if(process.env.ARCHITECT_DATA_DIR){const dir=resolve(process.env.ARCHITECT_DATA_DIR);mkdirSync(dir,{recursive:true});app.setPath("userData",dir);}
-const allowed=new Set(["ping","project.list","project.create","project.update","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision"]);let win,core;
+const allowed=new Set(["ping","project.list","project.create","project.update","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision","context.overview","context.search","context.get","context.changes"]);let win,core;
 function trusted(e){return win&&!win.isDestroyed()&&e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame;}
 if(!app.requestSingleInstanceLock()){app.quit();}else{
  app.on("second-instance",()=>{if(win){if(win.isMinimized())win.restore();win.focus();}});
@@ -12,6 +12,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
   ipcMain.handle("architect:call",(e,m,p)=>{if(!trusted(e)||!allowed.has(m))throw Error("Operation not available.");return core.call(m,p);});
   ipcMain.handle("architect:root",async e=>{if(!trusted(e))throw Error("Operation not available.");const r=await dialog.showOpenDialog(win,{properties:["openDirectory"]});return r.canceled?null:r.filePaths[0];});
   ipcMain.handle("architect:export",async(e,projectId)=>{if(!trusted(e))throw Error("Operation not available.");const r=await dialog.showSaveDialog(win,{title:"Export project",defaultPath:"architect-project.json",filters:[{name:"Architect JSON",extensions:["json"]}]});return r.canceled||!r.filePath?{exported:false}:core.call("project.export",{projectId,path:r.filePath});});
+  ipcMain.handle("architect:copy",(e,text)=>{if(!trusted(e)||typeof text!=="string"||Buffer.byteLength(text)>65536)throw Error("Invalid copy request");clipboard.writeText(text);return true;});
   ipcMain.handle("architect:data-path",e=>{if(!trusted(e))throw Error("Operation not available.");return data;});
   win=new BrowserWindow({width:1320,height:850,minWidth:850,minHeight:580,title:"Architect",backgroundColor:"#15181e",webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",e=>e.preventDefault());win.webContents.on("will-attach-webview",e=>e.preventDefault());

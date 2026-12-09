@@ -1,6 +1,6 @@
 # Functional roadmap
 
-Revised 2026-12-08. Specification and initial plugin skills; no desktop application has been built. Checkpoints are observable outcomes, not dependency gates. Keep their status in issue #1, with links to the relevant issues only.
+Revised 2026-12-08. C1 v0.1.0 [built and smoke-tested](https://github.com/danilo-aversa/architect/actions/runs/48239585433). C2 in implementation; initial context API and preview. Checkpoints are observable outcomes, not dependency gates. Keep their status in issue #1, with links to the relevant issues only.
 
 | Checkpoint | Observable result | Issues |
 |---|---|---|

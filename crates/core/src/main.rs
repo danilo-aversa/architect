@@ -6,6 +6,7 @@ use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 use std::time::Duration;
 use uuid::Uuid;
+mod context;
 
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
@@ -18,7 +19,7 @@ fn init(mut c: Connection) -> Result<Connection> {
     c.busy_timeout(Duration::from_secs(3))?;
     c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
     let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    ensure!(version <= 1, "Database belongs to a newer Architect version");
+    ensure!(version <= 2, "Database belongs to a newer Architect version");
     if version == 0 {
         let tx = c.transaction()?;
         tx.execute_batch(r#"
@@ -45,6 +46,7 @@ PRAGMA user_version=1;
 "#)?;
         tx.commit()?;
     }
+    if version < 2 { context::migrate(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
@@ -69,7 +71,7 @@ fn log(tx:&Transaction<'_>,p:&str,n:&str,action:&str,r:&str)->Result<()>{
 fn snapshot(tx:&Transaction<'_>,p:&str,n:&str,action:&str)->Result<Value>{
     let record=get_note(tx,p,n)?;let r=s(&record,"revision")?;
     tx.execute("INSERT INTO note_history VALUES(?,?,?,?)",params![n,p,r.parse::<i64>()?,serde_json::to_string(&record)?])?;
-    log(tx,p,n,action,r)?;Ok(record)
+    log(tx,p,n,action,r)?;context::record_change(tx,p,n,&record)?;Ok(record)
 }
 fn save_note(c:&mut Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let n=id(a,"id")?;let title=field(a,"title",512,true)?.trim();
@@ -123,6 +125,7 @@ fn export_project(c:&Connection,p:&str,path:&Path)->Result<Value>{
 fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m {
       "ping"=>Ok(json!({"protocol":1,"version":env!("CARGO_PKG_VERSION")})),
+      m if m.starts_with("context.") => context::dispatch(c,m,a),
       "project.list"=>{let (l,o)=page(a);let mut st=c.prepare(&format!("SELECT {PROJECT} FROM projects ORDER BY updated_at DESC,id LIMIT ? OFFSET ?"))?;
         let v=st.query_map(params![l+1,o],project_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(v,l,o))},
       "project.create"=>{let name=field(a,"name",512,true)?.trim();let r=root(a)?;let p=Uuid::new_v4().to_string();let tx=c.transaction()?;
