@@ -130,6 +130,16 @@ fn ui_text(v:&Value,k:&str,max:usize)->Result<Value>{
 fn ui_choice<'a>(v:&'a Value,k:&str,choices:&[&str])->Result<&'a str>{
     let value=s(v,k)?;ensure!(choices.contains(&value),"Invalid UI/UX {k}");Ok(value)
 }
+fn studio_int(v:&Value,key:&str,min:i64,max:i64)->Result<i64>{
+    let n=v[key].as_i64().ok_or_else(||anyhow!("Invalid prototype {key}"))?;
+    ensure!((min..=max).contains(&n),"Prototype {key} outside limits");Ok(n)
+}
+fn studio_color(v:&Value,key:&str)->Result<Value>{
+    let value=ui_text(v,key,7)?;
+    let color=value.as_str().unwrap_or("");
+    ensure!(color.is_empty()||color.len()==7&&color.starts_with('#')&&color.as_bytes()[1..].iter().all(|b|b.is_ascii_hexdigit()),"Invalid prototype color");
+    Ok(value)
+}
 fn validate_ui(model:&Value)->Result<Value>{
     let mut result=json!({"tokens":ui_text(model,"tokens",2048)?,"usage":ui_text(model,"usage",2048)?});
     let Some(ui)=model.get("ui")else{return Ok(result)};
@@ -154,20 +164,49 @@ fn validate_ui(model:&Value)->Result<Value>{
     for row in model_list(ui,"contractFields",24)?{let i=id(row,"id")?;ensure!(field_ids.insert(i),"Duplicate UI contract field");contract_fields.push(json!({"id":i,"name":field(row,"name",128,true)?,"kind":ui_choice(row,"kind",&["Prop","Event","Slot","Variant","State"])?,"valueType":ui_text(row,"valueType",256)?,"defaultValue":ui_text(row,"defaultValue",256)?,"required":row["required"].as_bool().ok_or_else(||anyhow!("Invalid required flag"))?,"description":ui_text(row,"description",512)?}));}
     record["contractFields"]=json!(contract_fields);
     if let Some(token)=ui.get("token"){ensure!(subtype=="Foundation token"&&token.is_object(),"Token metadata requires Foundation token subtype");record["token"]=json!({"category":ui_choice(token,"category",&["Color","Typography","Spacing","Radius","Elevation","Motion","Density","Breakpoint","Other"])?,"name":ui_text(token,"name",128)?,"light":ui_text(token,"light",256)?,"dark":ui_text(token,"dark",256)?,"unit":ui_text(token,"unit",64)?,"alias":ui_text(token,"alias",128)?});}
+    let mut frames=Vec::new();let mut frame_names=std::collections::HashSet::new();
+    for frame in model_list(ui,"frames",24)?{
+        ensure!(subtype=="Prototype","Frames require a Prototype");
+        let name=field(frame,"name",64,true)?;ensure!(frame_names.insert(name),"Duplicate screen name");
+        let width=studio_int(frame,"width",320,2560)?;let height=studio_int(frame,"height",240,1600)?;
+        frames.push(json!({"name":name,"width":width,"height":height,"background":studio_color(frame,"background")?}));
+    }
+    let spatial=!frames.is_empty();
     let mut nodes=Vec::new();ids.clear();
-    for row in model_list(ui,"nodes",24)?{
+    for row in model_list(ui,"nodes",if spatial{96}else{24})?{
         ensure!(subtype=="Prototype","Composition nodes require a Prototype");
         let i=id(row,"id")?;ensure!(ids.insert(i),"Duplicate prototype node ID");
-        let k=ui_choice(row,"kind",&["Heading","Text","Button","Input","Checkbox","Accordion"])?;
+        let k=ui_choice(row,"kind",&["Heading","Text","Button","Input","Checkbox","Accordion","Frame","Card","Sidebar","Navigation","Table","Modal"])?;
+        ensure!(spatial||["Heading","Text","Button","Input","Checkbox","Accordion"].contains(&k),"Spatial component requires explicit screens");
         let screen=row.get("screen").and_then(Value::as_str).unwrap_or("Main").trim();ensure!(!screen.is_empty()&&screen.len()<=64,"Invalid prototype screen");
-        let target=ui_text(row,"targetScreen",64)?;ensure!(k=="Button"||target=="","Only a Button can navigate a simulated flow");
-        nodes.push(json!({"id":i,"kind":k,"label":field(row,"label",512,true)?,"value":ui_text(row,"value",512)?,"variant":ui_choice(row,"variant",&["primary","secondary","outline","danger","link"])?,"state":ui_choice(row,"state",&["Default","Disabled","Loading"])?,"screen":screen,"targetScreen":target}));
+        let target=ui_text(row,"targetScreen",64)?;ensure!(["Button","Sidebar","Navigation","Modal"].contains(&k)||target=="","This element cannot navigate a simulated flow");
+        let mut node=json!({"id":i,"kind":k,"label":field(row,"label",512,true)?,"value":ui_text(row,"value",512)?,"variant":ui_choice(row,"variant",&["primary","secondary","outline","danger","link"])?, "state":ui_choice(row,"state",&["Default","Disabled","Loading"])?, "screen":screen,"targetScreen":target});
+        if spatial {
+            let frame=frames.iter().find(|f|f["name"]==screen).ok_or_else(||anyhow!("Unknown prototype screen"))?;
+            let w=frame["width"].as_i64().unwrap();let h=frame["height"].as_i64().unwrap();
+            let rect=row.get("rect").ok_or_else(||anyhow!("Spatial element requires bounds"))?;
+            let width=studio_int(rect,"width",16,w)?;let height=studio_int(rect,"height",16,h)?;
+            node["rect"]=json!({"x":studio_int(rect,"x",0,w-width)?,"y":studio_int(rect,"y",0,h-height)?,"width":width,"height":height});
+            if let Some(appearance)=row.get("appearance"){
+                ensure!(appearance.is_object(),"Invalid element appearance");
+                let mut style=json!({"background":studio_color(appearance,"background")?,"color":studio_color(appearance,"color")?});
+                if appearance.get("fontSize").is_some(){style["fontSize"]=json!(studio_int(appearance,"fontSize",8,96)?);}
+                if appearance.get("radius").is_some(){style["radius"]=json!(studio_int(appearance,"radius",0,64)?);}
+                node["appearance"]=style;
+            }
+            node["group"]=ui_text(row,"group",128)?;
+            let component=ui_text(row,"componentKey",128)?;let revision=ui_text(row,"componentRevision",32)?;
+            ensure!(component==""&&revision==""||component.as_str().is_some_and(|k|!k.is_empty()&&k.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'.'||b==b'-'||b==b'_'))&&revision.as_str().is_some_and(|r|r.parse::<u64>().is_ok_and(|n|n>0)),"Invalid catalogue component reference");
+            node["componentKey"]=component;node["componentRevision"]=revision;
+        }
+        nodes.push(node);
     }
-    let screens=nodes.iter().filter_map(|n|n["screen"].as_str()).collect::<std::collections::HashSet<_>>();
+    let screens:std::collections::HashSet<&str>=if spatial{frames.iter().filter_map(|f|f["name"].as_str()).collect()}else{nodes.iter().filter_map(|n|n["screen"].as_str()).collect()};
     for node in &nodes{let target=node["targetScreen"].as_str().unwrap_or("");ensure!(target.is_empty()||screens.contains(target),"Prototype transition references an unknown screen");}
-    let initial=ui.get("initialScreen").and_then(Value::as_str).filter(|s|!s.is_empty()).or_else(||nodes.first().and_then(|n|n["screen"].as_str())).unwrap_or("");
+    let initial=ui.get("initialScreen").and_then(Value::as_str).filter(|s|!s.is_empty()).or_else(||if spatial{frames.first().and_then(|f|f["name"].as_str())}else{nodes.first().and_then(|n|n["screen"].as_str())}).unwrap_or("");
     ensure!(initial.is_empty()||screens.contains(initial),"Invalid initial prototype screen");record["initialScreen"]=json!(initial);
     record["nodes"]=json!(nodes);
+    if spatial{record["frames"]=json!(frames);}
     let mut assets=Vec::new();let mut hashes=std::collections::HashSet::new();
     for row in model_list(ui,"assets",12)?{
         let hash=s(row,"hash")?;ensure!(ui_assets::valid_hash(hash)&&hashes.insert(hash),"Invalid or duplicate image reference");
@@ -200,7 +239,8 @@ fn validate_ui(model:&Value)->Result<Value>{
 }
 fn validate_model(kind:&str,a:&Value)->Result<Value>{
     let empty=json!({});let model=a.get("model").filter(|v|!v.is_null()).unwrap_or(&empty);
-    ensure!(model.is_object()&&serde_json::to_vec(model)?.len()<=16*1024,"Invalid or oversized architecture model");
+    let model_limit=if kind=="UI pattern"&&model["ui"]["subtype"]=="Prototype"{96*1024}else{16*1024};
+    ensure!(model.is_object()&&serde_json::to_vec(model)?.len()<=model_limit,"Invalid or oversized architecture model");
     let result=match kind{
         "Data entity"|"Event"=>json!({"fields":model_items(model,"fields",64,&["type"],&["description"],Some("required"))?}),
         "Interface"|"Contract"=>json!({"operations":model_items(model,"operations",32,&[],&["protocol","input","output","errors"],None)?}),
@@ -223,7 +263,7 @@ fn validate_model(kind:&str,a:&Value)->Result<Value>{
         "Component"=>json!({}),
         _=>bail!("Invalid architecture kind")
     };
-    ensure!(serde_json::to_vec(&result)?.len()<=16*1024,"Architecture model exceeds 16 KiB");Ok(result)
+    ensure!(serde_json::to_vec(&result)?.len()<=model_limit,"Architecture model exceeds its byte limit");Ok(result)
 }
 fn entity_row(r:&Row<'_>)->rusqlite::Result<Value>{
     Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,
@@ -733,6 +773,9 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("component.panel","Panel","Layout","Group a distinct functional section with optional title and actions.","detail","group","apps/desktop/renderer/ui/Surfaces.tsx"),
       ("component.password-field","PasswordField","Primitive","Collect secret input using obscured text and controlled reveal; never preserve secrets in design metadata.","form","authenticate","apps/desktop/renderer/ui/FieldExtras.tsx"),
       ("component.progress-bar","ProgressBar","Component","Show a measured bounded progress value, not invented certainty.","detail","progress","apps/desktop/renderer/ui/DataDisplay.tsx"),
+      ("component.studio-editor","StudioEditor","Component","Edit bounded screen layouts, positions, appearance and interactive transitions.","studio","design","apps/desktop/renderer/ui/PrototypeStudio.tsx"),
+      ("component.studio-player","StudioPlayer","Component","Play a revisioned declarative prototype without executing project code.","studio","prototype","apps/desktop/renderer/ui/PrototypeStudio.tsx"),
+      ("component.studio-window","StudioWindow","Layout","Dedicated full-window visual editor or uncluttered presentation, with keyboard exit.","studio","prototype","apps/desktop/renderer/ui/PrototypeStudio.tsx"),
       ("component.prototype-canvas","PrototypeCanvas","Layout","Preview bounded declarative UI with explicit theme and width.","studio","prototype","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.prototype-comparison","PrototypeComparison","Layout","Compare saved prototype references under matching preview settings.","studio","compare","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.prototype-image","PrototypeImage","Component","Render validated local raster bytes with optional annotations.","studio","inspect","apps/desktop/renderer/ui/Workspace.tsx"),
@@ -930,7 +973,7 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
         let seed=json!({"projectId":p});
-        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],114);
+        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],117);
         let contract:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/contract.json")).unwrap();
         for name in contract["components"].as_array().unwrap(){let found:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND kind='UI pattern' AND name=?2)",params![p,name.as_str().unwrap()],|r|r.get(0)).unwrap();assert!(found,"Missing UI catalogue component {}",name);}
         assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);
@@ -945,6 +988,18 @@ mod tests{
         req["model"]["ui"]["nodes"][0]["kind"]=json!("Text");assert_eq!(dispatch(&mut c,"architecture.save",&req).unwrap()["revision"],"2");
         req["id"]=json!(uid());req["revision"]=Value::Null;assert!(dispatch(&mut c,"architecture.save",&req).is_err());
         let hist=dispatch(&mut c,"architecture.history",&json!({"projectId":p,"id":i,"entityType":"entity"})).unwrap();assert_eq!(hist["items"][1]["model"]["ui"]["nodes"][0]["kind"],"Button");
+    }
+    #[test]fn spatial_prototype_bounds_roundtrip_and_revision(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);
+        let id=uid();let node=uid();
+        let mut req=json!({"projectId":p,"id":id,"name":"Spatial Studio","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.spatial","provenance":"Declared","initialScreen":"Main","frames":[{"name":"Main","width":1440,"height":900,"background":"#202020"},{"name":"Next","width":390,"height":844,"background":""}],"nodes":[{"id":node,"kind":"Button","label":"Open","variant":"primary","state":"Default","screen":"Main","targetScreen":"Next","rect":{"x":120,"y":96,"width":200,"height":48},"appearance":{"background":"#003399","fontSize":18,"radius":6},"componentKey":"component.button","componentRevision":"1"}]}}});
+        let saved=dispatch(&mut c,"architecture.save",&req).unwrap();
+        assert_eq!(saved["model"]["ui"]["frames"][1]["name"],"Next");assert_eq!(saved["model"]["ui"]["nodes"][0]["rect"]["x"],120);
+        assert_eq!(saved["model"]["ui"]["nodes"][0]["componentRevision"],"1");
+        req["revision"]=json!("1");req["model"]["ui"]["nodes"][0]["rect"]["x"]=json!(1300);assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+        req["model"]["ui"]["nodes"][0]["rect"]["x"]=json!(150);req["model"]["ui"]["nodes"][0]["appearance"]["background"]=json!("url(example.com)");assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+        req["model"]["ui"]["nodes"][0]["appearance"]["background"]=json!("#004499");let updated=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(updated["revision"],"2");
+        let prior=dispatch(&mut c,"architecture.revision",&json!({"projectId":p,"id":id,"revision":"1"})).unwrap();assert_eq!(prior["model"]["ui"]["nodes"][0]["rect"]["x"],120);
     }
     #[test]fn prototype_flow_and_study_pin_exact_revision(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);

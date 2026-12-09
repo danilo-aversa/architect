@@ -1,1 +1,1 @@
-Release operational fixes and maintenance panel verified against live Lab fixture: 2026-12-09.
+Release 0.24.0 — spatial Prototype Studio, full-window interactive presentation, validated revisions and same-MCP prototype screenshot. Verify installed application and actual PNG transport. 2026-12-09.

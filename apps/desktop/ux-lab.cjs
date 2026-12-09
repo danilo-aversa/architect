@@ -67,8 +67,8 @@ function button({name,partial,act}){
  if(act)target.click();return true;
 }
 async function press(w,name,partial,deadline){await wait(w,button,{name,partial,act:true},name,deadline);}
-async function render(owner,{scenario,theme,viewport}){
- if(!Object.hasOwn(VIEWS,scenario)||!THEMES.includes(theme)||!SIZES.includes(viewport))throw Error("Unknown fixture scenario, theme or viewport");
+async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revision,screen}){
+ if(!prototype&&!Object.hasOwn(VIEWS,scenario)||!THEMES.includes(theme)||!SIZES.includes(viewport))throw Error("Unknown fixture scenario, theme or viewport");
  if(activeWindow)throw Error("Another visual capture is running");
  const [width,height]=viewport.split("x").map(Number);
  const w=new BrowserWindow({show:false,useContentSize:true,width,height,frame:false,paintWhenInitiallyHidden:true,webPreferences:{
@@ -83,6 +83,14 @@ async function render(owner,{scenario,theme,viewport}){
   w.webContents.on("will-attach-webview",e=>e.preventDefault());
   await w.loadFile(join(ROOT,"index.html"));w.webContents.setZoomFactor(1);
   await wait(w,()=>!!window.__uxLabFixture&&document.body?.innerText.includes("Online"),null,"fixture startup",deadline);
+  if(prototype){
+   await evaluate(w,record=>{window.__uxLabFixture.setPrototype(record);return true;},prototype);
+   await press(w,"UI/UX",false,deadline);
+   await press(w,"Prototype capture",true,deadline);
+   await press(w,"Full screen preview",false,deadline);
+   await wait(w,name=>[...document.querySelectorAll(".studio-window[data-presentation=true][open] .studio-frame")].some(el=>el.getAttribute("aria-label")==="Prototype screen "+name&&el.getBoundingClientRect().width>0),screen,"saved prototype presentation",deadline);
+   await w.webContents.insertCSS(".studio-window[data-presentation=true] .studio-exit,.studio-window[data-presentation=true] .studio-monitor{display:none!important}");
+  }else{
   const [nav,steps,mode]=VIEWS[scenario];
   if(nav!=="Knowledge")await press(w,nav,false,deadline);
   for(const name of steps)await press(w,name,!["UI/UX","Chat history","Local connection","Remote connection","Context inspector"].includes(name),deadline);
@@ -96,6 +104,7 @@ async function render(owner,{scenario,theme,viewport}){
   if(scenario==="chronology"){await press(w,"Chronology",false,deadline);await wait(w,button,{name:"Fixture decision",partial:true,act:false},"chronology results",deadline);}
   if(scenario==="github")await wait(w,button,{name:"Copy GitHub link",partial:false,act:false},"GitHub observation",deadline);
   if(scenario==="settings"){await press(w,"Advanced storage locations",false,deadline);await wait(w,()=>!!document.querySelector('[aria-label="MCP directory"]')?.getClientRects().length,null,"advanced settings",deadline);}
+  }
   // Wait for real rendered UI and fonts; two animation frames settle layout.
   await evaluate(w,async()=>{if(document.fonts)await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return true;},null);
   const errors=await evaluate(w,()=>window.__uxLabFixture.errors(),null);
@@ -103,11 +112,13 @@ async function render(owner,{scenario,theme,viewport}){
   const inspection=await evaluate(w,analyzeDom,{deep:true,maxNodes:3500,maxFindings:80});
   inspection.findings=inspection.findings.map(normalizeFinding);
   if(inspection.theme!==theme)throw Error("Fixture theme did not match requested theme");
-  // The Knowledge page stays mounted but hidden when navigating. A capture
-  // is valid only when the intended visible workspace is actually active.
-  const expectedPage=({"documents":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","archive":"Archive"})[scenario]||nav;
+  // Verify the visible workspace rather than the mounted hidden Knowledge page.
+  const expectedPage=prototype?"UI/UX":({"documents":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","archive":"Archive"})[scenario]||VIEWS[scenario][0];
   if(inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
-  let image=await w.webContents.capturePage(undefined,{stayHidden:true});
+  let crop;
+  if(prototype)crop=await evaluate(w,()=>{const el=document.querySelector(".studio-window[data-presentation=true][open] .studio-frame");const r=el.getBoundingClientRect(),x=Math.max(0,Math.ceil(r.left)),y=Math.max(0,Math.ceil(r.top));return{x,y,width:Math.floor(Math.min(innerWidth,r.right))-x,height:Math.floor(Math.min(innerHeight,r.bottom))-y};},null);
+  if(crop&&(!crop.width||!crop.height))throw Error("Prototype frame is not visible");
+  let image=await w.webContents.capturePage(crop,{stayHidden:true});
   if(image.isEmpty())throw Error("Empty Electron capture");
   let bytes=image.toPNG();
   // Preserve actual rendered pixels whenever within the evidence limit.
@@ -117,14 +128,14 @@ async function render(owner,{scenario,theme,viewport}){
    image=image.resize({width:Math.floor(size.width*.8)});bytes=image.toPNG();
   }
   const id=randomUUID(),size={width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)};if(size.width*size.height>16000000)throw Error("Capture dimensions exceed image limit");
-  return {id,scenario,theme,viewport:inspection.viewport,imageSize:size,source:"electron-renderer-fixture",version:app.getVersion(),createdAt:new Date().toISOString(),sha256:createHash("sha256").update(bytes).digest("hex"),inspection,bytes};
+  return {id,scenario,theme,viewport:inspection.viewport,imageSize:size,source:prototype?"electron-declarative-prototype":"electron-renderer-fixture",...(prototype?{prototypeId,revision,screen}:{}),version:app.getVersion(),createdAt:new Date().toISOString(),sha256:createHash("sha256").update(bytes).digest("hex"),inspection,bytes};
  };
  try{return await Promise.race([work(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Visual capture timed out")),16000);})]);}
  finally{clearTimeout(timer);if(!w.isDestroyed())w.destroy();if(activeWindow===w)activeWindow=null;if(owner.window===w)owner.window=null;}
 }
-function meta(v){return {id:v.id,scenario:v.scenario,theme:v.theme,viewport:v.viewport,imageSize:v.imageSize,source:v.source,version:v.version,createdAt:v.createdAt,sha256:v.sha256,findings:v.inspection.findings.length};}
+function meta(v){return {id:v.id,scenario:v.scenario,theme:v.theme,viewport:v.viewport,imageSize:v.imageSize,source:v.source,...(v.prototypeId?{prototypeId:v.prototypeId,revision:v.revision,screen:v.screen}:{}),version:v.version,createdAt:v.createdAt,sha256:v.sha256,findings:v.inspection.findings.length};}
 class VisualLab{
- constructor({core,projectId,temp,architectureWrite,mutated,isActive}){Object.assign(this,{core,projectId,temp,architectureWrite,mutated,isActive});this.captures=new Map();this.window=null;this.job=null;this.closed=false;this.running=false;}
+ constructor({core,projectId,temp,architectureShared,architectureWrite,mutated,isActive}){Object.assign(this,{core,projectId,temp,architectureShared,architectureWrite,mutated,isActive});this.captures=new Map();this.window=null;this.job=null;this.closed=false;this.running=false;}
  ensure(){if(this.closed||!this.isActive())throw Error("Visual Lab grant revoked");}
  get(id){this.ensure();if(typeof id!=="string"||!this.captures.has(id))throw Error("Capture not available in this grant");return this.captures.get(id);}
  dispose(){this.closed=true;if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();this.captures.clear();}
@@ -133,6 +144,21 @@ class VisualLab{
   this.running=true;
   try{const v=await render(this,a);this.ensure();this.captures.set(v.id,v);while(this.captures.size>CAP)this.captures.delete(this.captures.keys().next().value);return meta(v);}
   finally{this.running=false;}
+ }
+ async capturePrototype(a){
+  this.ensure();if(!this.architectureShared)throw Error("Architecture read sharing is required for saved prototypes");
+  if(typeof a.id!=="string"||typeof a.revision!=="string"||typeof a.screen!=="string"||!THEMES.includes(a.theme)||!SIZES.includes(a.viewport))throw Error("Choose an exact prototype revision, screen, theme and viewport");
+  const current=await this.core.call("architecture.get",{projectId:this.projectId,id:a.id});this.ensure();
+  if(current.archived)throw Error("Restore archived prototype before rendering");
+  const record=current.revision===a.revision?current:await this.core.call("architecture.revision",{projectId:this.projectId,id:a.id,revision:a.revision});this.ensure();
+  const ui=record.model?.ui;if(record.archived||ui?.subtype!=="Prototype"||record.revision!==a.revision)throw Error("Invalid prototype revision");
+  const names=ui.frames?.length?ui.frames.map(f=>f.name):[...new Set((ui.nodes||[]).map(n=>n.screen||"Main"))];
+  if(!names.length)names.push("Main");
+  if(!names.includes(a.screen))throw Error("Unknown prototype screen");
+  // Only the chosen validated declarative model goes into the isolated renderer.
+  // Never send source files, images, other records, credentials or application code.
+  const prototype={revision:record.revision,model:{ui:{key:ui.key,subtype:"Prototype",provenance:"Declared",scenarios:[],nodes:ui.nodes||[],frames:ui.frames,initialScreen:a.screen,theme:"Current"}}};
+  return this.capture({scenario:"prototype:"+a.id+":"+a.screen,prototype,prototypeId:a.id,revision:a.revision,screen:a.screen,theme:a.theme,viewport:a.viewport});
  }
  start(a){
   this.ensure();if(this.running||this.job?.status==="running")throw Error("Visual audit already running");
@@ -155,7 +181,7 @@ class VisualLab{
   const ui=current.model.ui,assets=ui.assets||[];
   if(assets.some(x=>x.hash===v.sha256))return {saved:false,alreadyAttached:true,id:a.id,revision:current.revision,sha256:v.sha256};
   if(assets.length>=12)throw Error("Prototype already contains twelve images");
-  const caption="Observed Electron fixture: "+v.scenario+" | "+v.theme+" | "+v.viewport.width+"×"+v.viewport.height+" | Architect "+v.version;
+  const caption=(v.prototypeId?"Rendered prototype r"+v.revision+" (simulation): ":"Observed Electron fixture: ")+v.scenario+" | "+v.theme+" | "+v.viewport.width+"×"+v.viewport.height+" | Architect "+v.version;
   const lines=[caption,v.createdAt,"SHA-256 "+v.sha256,...v.inspection.findings.slice(0,5).map(f=>f.severity+" "+f.rule+": "+String(f.message).slice(0,120))];
   const observations=[ui.observations,lines.join("\n")].filter(Boolean).join("\n\n");
   if(Buffer.byteLength(observations)>2048)throw Error("Observations are full; choose another prototype");
@@ -172,6 +198,7 @@ class VisualLab{
   this.ensure();
   if(method==="ui.list")return {scenarios:Object.keys(VIEWS),themes:THEMES,viewports:SIZES,captures:[...this.captures.values()].map(meta),job:this.job,note:"Synthetic fixture data only; no access to the user's live project or desktop."};
   if(method==="ui.capture")return this.capture(a);
+  if(method==="ui.capture_prototype")return this.capturePrototype(a);
   if(method==="ui.run_tests")return this.start(a);
   if(method==="ui.cancel"){if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();return {cancelled:true};}
   if(method==="ui.attach")return this.attach(a);

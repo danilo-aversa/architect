@@ -236,6 +236,8 @@ struct SaveWork {request_id:String,id:String,revision:Option<String>,title:Strin
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct UiCapture {scenario:String,theme:String,viewport:String}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct UiPrototypeCapture {id:String,revision:String,screen:String,theme:String,viewport:String}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct UiId {id:String}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
@@ -251,6 +253,8 @@ impl Architect {
     async fn ui_list(&self)->CallToolResult {self.call("ui.list",json!({})).await}
     #[tool(description="Render an actual isolated Architect Electron screen using synthetic data, not the live project. Choose a scenario, theme and viewport from ui_list. Returns capture ID for ui_screenshot.")]
     async fn ui_capture(&self, Parameters(a):Parameters<UiCapture>)->CallToolResult {self.call("ui.capture",a).await}
+    #[tool(description="Render a saved declarative prototype at an exact revision and screen using the installed isolated player. Requires UI/UX Lab and Architecture read sharing. Returns capture ID for ui_screenshot and ui_compare; this is a simulation, not implementation evidence.")]
+    async fn ui_capture_prototype(&self, Parameters(a):Parameters<UiPrototypeCapture>)->CallToolResult {self.call("ui.capture_prototype",a).await}
     #[tool(description="Inspect observed DOM layout and accessibility diagnostics for a Lab capture. Findings are not design approval.")]
     async fn ui_inspect(&self, Parameters(a):Parameters<UiId>)->CallToolResult {self.call("ui.inspect",a).await}
     #[tool(description="Return the actual captured screenshot as MCP PNG image content, with capture metadata. Does not read the user's desktop.")]

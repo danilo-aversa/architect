@@ -15,7 +15,7 @@ const githubReads=new Set(["github.shared.status","github.shared.search","github
 const architectureReads=new Set(["architecture.shared.search","architecture.shared.get","architecture.shared.relations"]);
 const architectureWrites=new Set(["architecture.shared.create","architecture.shared.update","architecture.shared.archive","architecture.shared.restore","architecture.shared.edge.create","architecture.shared.edge.update","architecture.shared.edge.archive","architecture.shared.edge.restore"]);
 const repositoryReads=new Set(["repository.shared.status","repository.shared.search","repository.shared.read"]);
-const uiLabMethods=new Set(["ui.list","ui.capture","ui.inspect","ui.screenshot","ui.compare","ui.run_tests","ui.cancel","ui.attach"]);
+const uiLabMethods=new Set(["ui.list","ui.capture","ui.capture_prototype","ui.inspect","ui.screenshot","ui.compare","ui.run_tests","ui.cancel","ui.attach"]);
 const MAX=1024*1024;
 class LocalAccess {
  constructor(core,data,bridge,changed,mutated=()=>{},mode="local",grantId=null,labTemp=null){this.labTemp=labTemp;this.mode=mode;this.grantId=grantId;this.mutated=mutated;this.core=core;this.path=join(data,grantId?"mcp-chat-"+grantId+".json":mode==="remote"?"mcp-remote.json":"mcp-local.json");this.bridge=bridge;this.changed=changed;this.session=null;this.starting=false;this.generation=0;rmSync(this.path,{force:true});}
@@ -37,7 +37,7 @@ class LocalAccess {
    if(this.grantId){const slot=await this.core.call("chat.get",{projectId,id:scope.workerSlotId});if(slot.conversationId!==scope.workerConversationId)throw Error("Conversation changed; refresh the chat list");workerSlotId=slot.id;workerConversationId=slot.conversationId;workerLabel=slot.label;}
    if(generation!==this.generation)throw Error("Connection setup cancelled");this.disable();generation=this.generation;
    const s={projectId,allowWrite,lab:null,direction,workerSlotId,workerConversationId,workerLabel,documentId,documentTitle,architectureShared,architectureWrite,repositoryScope,repositoryRoot,githubScope,githubName,collaboration,registerId,registerName,registerWrite,lastSuccess:null,token:randomBytes(32).toString("hex"),server:null,sockets:new Set()};
-   if(!this.grantId&&scope.uiLab===true&&this.labTemp){const {VisualLab}=require("./ux-lab.cjs");s.lab=new VisualLab({core:this.core,projectId,temp:this.labTemp,architectureWrite,mutated:this.mutated,isActive:()=>this.session===s});}
+   if(!this.grantId&&scope.uiLab===true&&this.labTemp){const {VisualLab}=require("./ux-lab.cjs");s.lab=new VisualLab({core:this.core,projectId,temp:this.labTemp,architectureShared,architectureWrite,mutated:this.mutated,isActive:()=>this.session===s});}
    s.server=createServer(socket=>this.accept(s,socket));
    try{
     await new Promise((ok,fail)=>{s.server.once("error",fail);s.server.listen(0,"127.0.0.1",()=>{s.server.removeListener("error",fail);ok();});});
