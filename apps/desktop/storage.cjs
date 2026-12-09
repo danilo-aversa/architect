@@ -80,7 +80,7 @@ function boot({argv,env,executable,packaged,choose=chooseWindowsRoot}){
 }
 function apply(app,config){
  const p=config.paths;
- app.setPath("userData",p.configuration);app.setPath("sessionData",p.cache);
+ app.setPath("appData",p.configuration);app.setPath("userData",p.configuration);app.setPath("sessionData",p.cache);
  app.setPath("temp",p.temp);app.setPath("crashDumps",p.crashes);app.setAppLogsPath(p.logs);
  app.commandLine.appendSwitch("disk-cache-dir",p.cache);
  process.env.TEMP=p.temp;process.env.TMP=p.temp;process.env.TMPDIR=p.temp;

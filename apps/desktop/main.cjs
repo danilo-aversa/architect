@@ -3,10 +3,10 @@ const {join,resolve}=require("node:path");const {randomUUID}=require("node:crypt
 const {mkdirSync,readdirSync,realpathSync,existsSync,rmSync}=require("node:fs");const {CoreClient}=require("./core-client.cjs");const {LocalAccess}=require("./local-access.cjs");
 const storageApi=require("./storage.cjs");let storage;
 try{storage=storageApi.boot({argv:process.argv,env:process.env,executable:process.execPath,packaged:app.isPackaged});if(storage)storageApi.apply(app,storage.config);}
-catch(e){dialog.showErrorBox("Architect storage unavailable",String(e.message||e));app.exit(1);}
-const allowed=new Set(["ping","project.list","project.create","project.update","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision","decision.links","decision.candidates","decision.supersede","decision.correct","chronology.list","context.overview","context.search","context.get","context.changes","work.list","work.get","work.save","work.summary","chat.list","chat.get","chat.history","chat.create","chat.update","chat.reserve","chat.start","chat.finish","chat.interrupt","chat.handoff","chat.suspend","chat.resume","register.list","register.get","register.create","register.rename","register.column.add","register.row.add","register.query","register.cell.get","register.cell.set","register.cells.set","repository.status","repository.scan","repository.cancel","repository.list","repository.preview","repository.semantic.search","repository.semantic.file","repository.share.info","repository.watch","architecture.list","architecture.knowledge.links","architecture.record.links","architecture.target.search","architecture.get","architecture.save","architecture.archive","architecture.restore","architecture.edges","architecture.edge.create","architecture.edge.update","architecture.edge.archive","architecture.edge.restore","architecture.source.inspect","architecture.history","document.list","document.get","document.save","document.archive","document.restore","document.sections","document.section.get","document.section.save","document.section.move","document.section.archive","document.section.restore","document.history","github.status","github.list","github.record.get","github.work.links","github.record.links","github.work.link","github.work.unlink"]);let win,core,local,remote;const workers=new Map();
+catch(e){storage=null;dialog.showErrorBox("Architect storage unavailable",String(e.message||e));app.exit(1);}
+const allowed=new Set(["ping","project.list","project.create","project.update","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision","decision.links","decision.candidates","decision.supersede","decision.correct","chronology.list","context.overview","context.search","context.get","context.changes","work.list","work.get","work.save","work.summary","chat.list","chat.get","chat.history","chat.create","chat.update","chat.reserve","chat.start","chat.finish","chat.interrupt","chat.handoff","chat.suspend","chat.resume","register.list","register.get","register.create","register.rename","register.column.add","register.row.add","register.query","register.cell.get","register.cell.set","register.cells.set","repository.status","repository.scan","repository.cancel","repository.list","repository.preview","repository.semantic.search","repository.semantic.file","repository.share.info","repository.watch","architecture.list","architecture.knowledge.links","architecture.record.links","architecture.target.search","architecture.get","architecture.save","architecture.archive","architecture.restore","architecture.edges","architecture.edge.create","architecture.edge.update","architecture.edge.archive","architecture.edge.restore","architecture.source.inspect","architecture.history","document.list","document.get","document.save","document.archive","document.restore","document.sections","document.section.get","document.section.save","document.section.move","document.section.archive","document.section.restore","document.history","github.status","github.list","github.record.get","github.work.links","github.record.links","github.work.link","github.work.unlink"]);let win,core,local,remote,storageChanging=false;const workers=new Map();
 function stopWorkers(){for(const worker of workers.values())worker.disable();workers.clear();}
-function trusted(e){return win&&!win.isDestroyed()&&e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame;}
+function trusted(e){return !storageChanging&&win&&!win.isDestroyed()&&e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame;}
 if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}else{
  app.on("second-instance",()=>{if(win){if(win.isMinimized())win.restore();win.focus();}});
  app.whenReady().then(()=>{
@@ -118,18 +118,30 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     const dest=await dialog.showOpenDialog(win,{title:"Choose an empty directory for the restored copy",properties:["openDirectory","createDirectory"]});
     if(dest.canceled||!dest.filePaths[0])return null;
     const directory=storageApi.outside(realpathSync(dest.filePaths[0]),storage.forbidden);
+    storageApi.validate({...storage.config,paths:{...paths,data:directory}},storage.forbidden);
     if(directory===realpathSync(data)||readdirSync(directory).length!==0)throw Error("Choose a different empty directory. Existing data is not overwritten.");
     const receipt=await core.call("data.restore",{source:source.filePaths[0],destination:join(directory,"architect.sqlite")});
     lastRestored=directory;return {...receipt,directory};
   });
   async function openWorkspace(directory){
     const target=storageApi.outside(realpathSync(directory),storage.forbidden);if(target===realpathSync(data))return {opened:false};
+    storageApi.validate({...storage.config,paths:{...paths,data:target}},storage.forbidden);
     const db=join(target,"architect.sqlite");if(!existsSync(db))throw Error("The selected directory does not contain architect.sqlite.");
     const info=await core.call("data.inspect",{path:db});
     const answer=await dialog.showMessageBox(win,{type:"question",buttons:["Cancel","Open workspace"],defaultId:0,cancelId:0,
       title:"Switch Architect workspace",message:"Open the selected workspace?",detail:target+"\n"+info.projects+" projects. Current workspace stays on disk. AI connections will be disabled; save any unsaved changes before continuing."});
     if(answer.response!==1)return {opened:false};
-    return restartWithStorage({...storage.config,paths:{...paths,data:target}});
+    return changeStorage({...storage.config,paths:{...paths,data:target}},false);
+  }
+  async function changeStorage(next,copy){
+    if(storageChanging)throw Error("Storage change in progress");
+    storageChanging=true;
+    try{
+      local.disable();remote.disable();stopWorkers();
+      const checked=storageApi.ensureDirs(next,storage.forbidden);
+      if(copy){const db=join(checked.paths.data,"architect.sqlite");await core.call("data.backup",{path:db});await core.call("data.inspect",{path:db});}
+      return restartWithStorage(checked);
+    }catch(e){storageChanging=false;throw e;}
   }
   function restartWithStorage(next){
     const checked=storageApi.ensureDirs(next,storage.forbidden);
@@ -152,9 +164,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     if(dbChanged&&existsSync(db))throw Error("Destination contains an existing workspace. Use Open existing workspace; no database was overwritten.");
     const answer=await dialog.showMessageBox(win,{type:"question",buttons:["Cancel","Apply and restart"],defaultId:0,cancelId:0,title:"Change Architect storage",message:"Apply the selected storage directories?",detail:(dbChanged?"The database will be copied using a consistent SQLite backup. The original remains intact.\n":"The database stays in its current directory.\n")+"Existing backups, exports, plugins and logs remain at their old locations. Cache and temporary data can be regenerated; appearance may reset if its directory changes. MCP grants are revoked. Save all drafts before continuing."});
     if(answer.response!==1)return {opened:false};
-    storageApi.ensureDirs(next,storage.forbidden);
-    if(dbChanged){await core.call("data.backup",{path:db});await core.call("data.inspect",{path:db});}
-    return restartWithStorage(next);
+    return changeStorage(next,dbChanged);
   });
   ipcMain.handle("architect:open-restored",async e=>{if(!trusted(e)||!lastRestored)throw Error("No restored workspace in this session.");return openWorkspace(lastRestored);});
   ipcMain.handle("architect:open-workspace",async e=>{

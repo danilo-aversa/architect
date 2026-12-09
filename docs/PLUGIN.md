@@ -34,3 +34,5 @@ Skills source is present now, with a portable skills-only manifest and a packagi
 Test representative prompts for activation and format (design, assignment, partial delivery, successor, narrow retrieval, unavailable MCP, ordinary unrelated question) and refine the skills. Check that generated packages include identical skill contents and distinct connection configs. This is normal feature verification, not a qualification checkpoint. The package helper requires actual connection inputs; do not publish generated private configuration.
 
 References: [OpenAI skills](https://developers.openai.com/plugins/build/skills), [packaging](https://developers.openai.com/plugins/build/plugins), [desktop-only](https://developers.openai.com/plugins/deploy/desktop-only).
+
+Local package generation requires `--config` pointing to the exact configuration file displayed by Architect in AI context. The bridge never searches AppData or guesses a connection file. Store generated packages in the configured Plugins directory (or another explicitly selected output). After changing the MCP directory, regenerate or update the client configuration and re-enable the grant.

@@ -27,3 +27,5 @@ The recovered Workbench UI library at `apps/desktop/renderer/ui/index.ts` is the
 - Never wait on unrelated slow checks before continuing independent development. Do not cancel deliberately started integration/release checks when main advances; pin the exact tested commit. Use targeted tests to verify the changed surface and report actual failures rather than rerunning the whole system indiscriminately.
 
 - A deliberate edit of `.github/desktop-build-request.txt` can request the installer build when the GitHub client cannot dispatch workflows. Only this specific path triggers Desktop on a normal main push; ordinary code changes never do. Keep manual integration/diagnostics profiles available.
+
+- Mandatory storage requirement: Architect must never choose AppData or an implicit user-profile application directory for runtime data. Configure all managed storage paths before Electron ready, persist the user's choice outside the installation tree, fail closed when unavailable, keep database migration non-destructive, and require explicit MCP configuration paths. No regression to a default AppData fallback.

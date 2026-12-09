@@ -195,6 +195,11 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
 fn main()->Result<()>{
     let mut args=std::env::args_os().skip(1);ensure!(args.next().as_deref()==Some(std::ffi::OsStr::new("--db")),"Usage: architect-core --db PATH");
     let path=args.next().ok_or_else(||anyhow!("Missing database path"))?;ensure!(args.next().is_none(),"Unexpected argument");
+    // The UI profile can be moved independently of the database. Prevent a second
+    // core from writing the same workspace even with different Electron profiles.
+    let mut lock_path=path.clone();lock_path.push(".lock");
+    let workspace_lock=OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path).context("Open workspace lock")?;
+    workspace_lock.try_lock().context("Workspace already open in another Architect process")?;
     let mut c=open(Path::new(&path))?;let mut input=BufReader::new(io::stdin().lock());let mut output=BufWriter::new(io::stdout().lock());
     loop{
         let mut line=Vec::new();let size=(&mut input).take(MAX_REQUEST+1).read_until(b'\n',&mut line)?;if size==0{break;}

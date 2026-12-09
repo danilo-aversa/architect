@@ -32,3 +32,5 @@ The native bridge is tested locally as a tunnel-facing stdio process. A real Ope
 ## Verify package generation
 
 `node --test scripts/plugin-package.test.mjs` verifies local/remote identities, canonical skill equality, version, private configuration exclusion and rejection of unsafe endpoint inputs. This is a package-format test only; a supported real client and endpoint/registered mapping are still required for actual remote activation.
+
+Local package generation requires `--config` pointing to the exact configuration file displayed by Architect in AI context. The bridge never searches AppData or guesses a connection file. Store generated packages in the configured Plugins directory (or another explicitly selected output). After changing the MCP directory, regenerate or update the client configuration and re-enable the grant.

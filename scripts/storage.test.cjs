@@ -16,7 +16,7 @@ test("cancel creates no data; first launch and ordinary restart persist explicit
  const c=boot({...x,choose:()=>{throw Error("Must not prompt again");}});assert.equal(c.config.paths.mcp,next.paths.mcp);
  const calls=[],fake={setPath:(k,v)=>calls.push([k,v]),setAppLogsPath:v=>calls.push(["logs",v]),commandLine:{appendSwitch:(k,v)=>calls.push([k,v])}};
  const old={TEMP:process.env.TEMP,TMP:process.env.TMP,TMPDIR:process.env.TMPDIR};
- try{apply(fake,c.config);assert.deepEqual(Object.fromEntries(calls),{userData:c.config.paths.configuration,sessionData:c.config.paths.cache,temp:c.config.paths.temp,crashDumps:c.config.paths.crashes,logs:c.config.paths.logs,"disk-cache-dir":c.config.paths.cache});assert.equal(process.env.TEMP,c.config.paths.temp);}
+ try{apply(fake,c.config);assert.deepEqual(Object.fromEntries(calls),{appData:c.config.paths.configuration,userData:c.config.paths.configuration,sessionData:c.config.paths.cache,temp:c.config.paths.temp,crashDumps:c.config.paths.crashes,logs:c.config.paths.logs,"disk-cache-dir":c.config.paths.cache});assert.equal(process.env.TEMP,c.config.paths.temp);}
  finally{for(const [k,v] of Object.entries(old)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
  assert.deepEqual(fs.readdirSync(x.env.APPDATA),[]);assert.deepEqual(fs.readdirSync(x.env.LOCALAPPDATA),[]);
 }));

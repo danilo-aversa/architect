@@ -541,8 +541,8 @@ try{
  await page.getByRole("button",{name:"Changed after backup",exact:true}).waitFor();
  console.log("Backup restoration: real IPC, verified copy, restored workspace launch, document persistence and original workspace unchanged PASS (native picker stubbed)");
  const configured=await page.evaluate(()=>window.architect.storageInfo());assert.equal(configured.locator,locator);assert.deepEqual(configured.paths,initialStorage.paths);
- const effective=await app.evaluate(({app})=>({userData:app.getPath("userData"),sessionData:app.getPath("sessionData"),temp:app.getPath("temp"),crashes:app.getPath("crashDumps"),logs:app.getPath("logs")}));
- assert.deepEqual(effective,{userData:initialStorage.paths.configuration,sessionData:initialStorage.paths.cache,temp:initialStorage.paths.temp,crashes:initialStorage.paths.crashes,logs:initialStorage.paths.logs});
+ const effective=await app.evaluate(({app})=>({appData:app.getPath("appData"),userData:app.getPath("userData"),sessionData:app.getPath("sessionData"),temp:app.getPath("temp"),crashes:app.getPath("crashDumps"),logs:app.getPath("logs")}));
+ assert.deepEqual(effective,{appData:initialStorage.paths.configuration,userData:initialStorage.paths.configuration,sessionData:initialStorage.paths.cache,temp:initialStorage.paths.temp,crashes:initialStorage.paths.crashes,logs:initialStorage.paths.logs});
  // Exercise actual relocation; stub only picker/confirmation/relaunch.
  const moved=join(data,"Moved Database");await mkdir(moved);
  await app.evaluate(({app,dialog},directory)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[directory]});dialog.showMessageBox=async()=>({response:1});app.relaunch=()=>{};globalThis.__originalArchitectQuit=app.quit.bind(app);app.quit=()=>{};},moved);
