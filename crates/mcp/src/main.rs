@@ -3,7 +3,7 @@ use anyhow::{anyhow, ensure, Context, Result};
 use rmcp::{handler::server::wrapper::Parameters, model::{CallToolResult, ContentBlock}, schemars, tool, tool_router, ServiceExt, transport::stdio};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{io::Read, path::PathBuf, time::Duration};
+use std::{io::Read, path::{Path,PathBuf}, sync::{Arc,Mutex}, time::Duration};
 use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, net::TcpStream, time::timeout};
 
 #[derive(Clone,Deserialize)]
@@ -11,12 +11,26 @@ use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, net::
 struct Config { port:u16, token:String, project_id:String }
 
 #[derive(Clone)]
-struct Architect { config: Config }
+struct Architect { config_path: PathBuf, project: Arc<Mutex<Option<String>>> }
+fn read_config(path:&Path)->Result<Config>{
+    let file=std::fs::File::open(path).context("No grant for the selected project; enable project access in Architect")?;
+    let mut raw=Vec::new();file.take(8193).read_to_end(&mut raw)?;
+    ensure!(raw.len()<=8192,"Invalid connection configuration");
+    let config:Config=serde_json::from_slice(&raw).context("Invalid connection configuration")?;
+    ensure!(config.port>0 && config.token.len()==64,"Invalid connection configuration");
+    Ok(config)
+}
 
 impl Architect {
     async fn request(&self, method:&str, mut params:Value) -> Result<Value> {
-        let config=&self.config;
-        ensure!(config.port>0 && config.token.len()==64,"Invalid connection configuration");
+        let config=read_config(&self.config_path)?;
+        {
+            let mut observed=self.project.lock().map_err(|_|anyhow!("Project context unavailable"))?;
+            if method!="context.overview" {
+                ensure!(observed.as_ref().map_or(true,|p|p==&config.project_id),"Selected project changed; call project_overview before continuing");
+                if observed.is_none(){*observed=Some(config.project_id.clone());}
+            }
+        }
         if let Some(obj)=params.as_object_mut(){obj.retain(|k,v|k=="value"||!v.is_null());}
         params["projectId"]=json!(config.project_id);
         let mut frame=serde_json::to_vec(&json!({"token":config.token,"method":method,"params":params}))?;
@@ -32,6 +46,9 @@ impl Architect {
             if value["ok"]==true {Ok(value["result"].clone())}
             else {Err(anyhow!("{}",value["error"].as_str().unwrap_or("Architect rejected the request")))}
         }).await.context("Architect request timed out; retrieve the record before retrying a write")??;
+        if method=="context.overview" {
+            *self.project.lock().map_err(|_|anyhow!("Project context unavailable"))?=Some(config.project_id);
+        }
         Ok(response)
     }
     async fn call(&self, method:&str, args:impl Serialize)->CallToolResult{
@@ -389,11 +406,9 @@ async fn main()->Result<()>{
         _=>return Err(anyhow!("Usage: architect-mcp --config <path>"))
     };
     ensure!(args.next().is_none(),"Unexpected argument");
-    let file=std::fs::File::open(&config).context("Enable local MCP in Architect, then reconnect the client")?;
-    let mut raw=Vec::new();file.take(8193).read_to_end(&mut raw)?;
-    ensure!(raw.len()<=8192,"Invalid connection configuration");
-    let config:Config=serde_json::from_slice(&raw).context("Invalid connection configuration")?;
-    let service=Architect{config}.serve(stdio()).await?;
+    ensure!(config.is_absolute(),"Use the explicit absolute Architect connection path");
+    let project=read_config(&config).ok().map(|c|c.project_id);
+    let service=Architect{config_path:config,project:Arc::new(Mutex::new(project))}.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
 }

@@ -1,7 +1,7 @@
 // Explicit, revocable local MCP connection to the existing single-writer core.
 const {createServer}=require("node:net");
 const {randomBytes,timingSafeEqual}=require("node:crypto");
-const {writeFileSync,renameSync,rmSync}=require("node:fs");
+const {writeFileSync,renameSync,rmSync,existsSync,statSync,readFileSync}=require("node:fs");
 const {join}=require("node:path");
 const reads=new Set(["context.overview","context.search","context.get","context.changes","context.unified","context.decision.links","context.rules"]);
 const writes=new Set(["context.create","context.update"]);
@@ -92,4 +92,84 @@ class LocalAccess {
  }
  disable(){this.generation++;const s=this.session;this.session=null;if(s){s.lab?.dispose();for(const socket of s.sockets)socket.destroy();s.server.close();}try{rmSync(this.path,{force:true});}catch{}this.changed(this.status());return this.status();}
 }
-module.exports={LocalAccess};
+// The general transport descriptor stays fixed. Only the selected project's
+// independently authorized profile is active. No port or token is persisted.
+class ProjectAccess {
+ constructor({local,remote,directory,workspace,crypto}){
+  this.connections={local,remote};this.workspace=workspace;this.crypto=crypto;
+  this.file=join(directory,"mcp-project-grants.enc");this.selected=null;this.epoch=0;
+  this.versions={local:0,remote:0};this.queue=Promise.resolve();
+  this.grants={local:new Map(),remote:new Map()};this.loaded=existsSync(this.file);
+  if(this.loaded)try{
+   if(!crypto.isEncryptionAvailable()||statSync(this.file).size>1024*1024)throw Error("Invalid saved grants");
+   const saved=JSON.parse(crypto.decryptString(readFileSync(this.file)));
+   if(saved.version!==1||saved.workspace!==workspace)throw Error("Different workspace");
+   for(const mode of ["local","remote"])for(const entry of saved[mode]||[]){
+    if(typeof entry.projectId!=="string"||typeof entry.allowWrite!=="boolean"||!entry.scope||typeof entry.scope!=="object")throw Error("Invalid saved scope");
+    if(mode==="remote"&&entry.scope.remoteAcknowledged!==true)throw Error("Invalid remote authorization");
+    this.grants[mode].set(entry.projectId,entry);
+   }
+  }catch{this.grants.local.clear();this.grants.remote.clear();}
+ }
+ save(){
+  const temp=this.file+"."+randomBytes(8).toString("hex");
+  try{
+   if(!this.crypto.isEncryptionAvailable())throw Error("Secure project permission storage unavailable");
+   const content={version:1,workspace:this.workspace,local:[...this.grants.local.values()],remote:[...this.grants.remote.values()]};
+   const bytes=this.crypto.encryptString(JSON.stringify(content));if(bytes.length>1024*1024)throw Error("Saved project permissions too large");
+   writeFileSync(temp,bytes,{mode:0o600,flag:"wx"});renameSync(temp,this.file);
+  }catch(e){
+   this.epoch++;this.grants.local.clear();this.grants.remote.clear();
+   this.connections.local.disable();this.connections.remote.disable();
+   try{rmSync(this.file,{force:true});}catch{}
+   throw e;
+  }finally{rmSync(temp,{force:true});}
+ }
+ migrateRemote(grant){
+  if(!this.loaded&&grant?.projectId&&typeof grant.allowWrite==="boolean"&&grant.scope?.remoteAcknowledged===true){
+   this.grants.remote.set(grant.projectId,grant);this.save();
+  }
+ }
+ run(fn){const next=this.queue.then(fn);this.queue=next.catch(()=>{});return next;}
+ select(projectId){
+  if(projectId!==null&&typeof projectId!=="string")throw Error("Invalid selected project");
+  if(this.selected===projectId)return this.queue.then(()=>({errors:[]}));
+  this.selected=projectId;const epoch=++this.epoch;
+  this.connections.local.disable();this.connections.remote.disable();
+  const versions={...this.versions};
+  return this.run(async()=>{
+   const errors=[];
+   for(const mode of ["local","remote"]){
+    if(epoch!==this.epoch||versions[mode]!==this.versions[mode])continue;
+    const grant=this.grants[mode].get(projectId);if(!grant)continue;
+    try{await this.connections[mode].enable(projectId,grant.allowWrite,grant.scope);}
+    catch(e){if(epoch===this.epoch&&versions[mode]===this.versions[mode]){this.connections[mode].disable();errors.push(mode+": "+String(e.message||e));}}
+   }
+   return {errors};
+  });
+ }
+ enable(projectId,allowWrite,scope,mode){
+  const c=this.connections[mode];if(!c||projectId!==this.selected)throw Error("Authorize only the selected project");
+  if(mode==="remote"&&scope?.remoteAcknowledged!==true)throw Error("Explicit remote authorization required");
+  const epoch=this.epoch,version=++this.versions[mode];
+  return this.run(async()=>{
+   if(epoch!==this.epoch||version!==this.versions[mode])throw Error("Project authorization changed");
+   const status=await c.enable(projectId,allowWrite,scope);
+   if(epoch!==this.epoch||version!==this.versions[mode]){c.disable();throw Error("Project authorization changed");}
+   const s=c.session;
+   this.grants[mode].set(projectId,{projectId,allowWrite:s.allowWrite,scope:{remoteAcknowledged:mode==="remote",collaboration:s.collaboration,direction:s.direction,architectureShared:s.architectureShared,architectureWrite:s.architectureWrite,uiLab:!!s.lab,registerId:s.registerId,registerWrite:s.registerWrite,documentId:s.documentId,repositoryScope:s.repositoryScope,githubScope:s.githubScope}});
+   this.save();return status;
+  });
+ }
+ revoke(mode){
+  const c=this.connections[mode];if(!c)throw Error("Invalid connection mode");
+  this.versions[mode]++;const status=c.disable();this.grants[mode].delete(this.selected);this.save();return status;
+ }
+ clear(mode){
+  for(const name of mode?[mode]:["local","remote"]){
+   this.versions[name]++;this.connections[name].disable();this.grants[name].clear();
+  }
+  this.save();
+ }
+}
+module.exports={LocalAccess,ProjectAccess};

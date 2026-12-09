@@ -40,7 +40,7 @@ class TunnelManager{
     this.settings=s;
   }}catch{this.error="Saved tunnel settings cannot be restored; configure again.";this.state="Error";}
  }
- status(){const s=this.settings;return {configured:!!s,executable:s?.executable??"",tunnelId:s?.tunnelId??"",hasKey:!!s?.key,autoStart:bool(s?.autoStart),autoReconnect:bool(s?.autoReconnect),savedProjectId:s?.grant?.projectId??null,state:this.state,error:this.error,profile:this.profile};}
+ status(){const s=this.settings;return {configured:!!s,executable:s?.executable??"",tunnelId:s?.tunnelId??"",hasKey:!!s?.key,autoStart:bool(s?.autoStart),autoReconnect:bool(s?.autoReconnect),savedProjectId:this.remote.session?.projectId??null,state:this.state,error:this.error,profile:this.profile};}
  publish(){this.notify(this.status());return this.status();}
  persist(s){
   if(!this.crypto.isEncryptionAvailable())throw Error("Windows secure credential storage unavailable");
@@ -54,16 +54,13 @@ class TunnelManager{
   if(!key||key.length>4096||/[\r\n\0]/.test(key))throw Error("Enter the OpenAI tunnel API key");
   const text=profileText(id,this.remote.bridge,this.remote.path);
   // Only persist the actual live, authorized session, never renderer-supplied scope.
-  const next={version:1,workspace:this.workspace,executable:exe,tunnelId:id,key,autoStart:bool(input.autoStart),autoReconnect:bool(input.autoReconnect),grant:bool(input.autoStart)?scopeOf(this.remote.session):null};
+  const next={version:1,workspace:this.workspace,executable:exe,tunnelId:id,key,autoStart:bool(input.autoStart),autoReconnect:bool(input.autoReconnect),grant:null};
   this.stopProcess();atomic(this.profile,text);this.persist(next);this.error="";
-  if(next.autoStart&&this.remote.session)this.start();else this.publish();
+  if(next.autoStart)this.start();else this.publish();
   return this.status();
  }
  grantEnabled(){
-  if(!this.settings)return;
-  this.stopProcess();
-  const s=this.settings;
-  if(s.autoStart){try{this.persist({...s,grant:scopeOf(this.remote.session)});this.start();}catch{this.failClosed("Cannot save or start authorized tunnel");}}
+  if(this.settings?.autoStart&&!this.wanted){try{this.start();}catch{this.failClosed("Cannot start tunnel");}}
   else this.publish();
  }
  revoke(){
@@ -76,23 +73,17 @@ class TunnelManager{
   this.error=message;this.state="Error";this.publish();
  }
  async restore(){
-  const s=this.settings;
-  if(this.closed||!s?.autoStart||!s.grant)return this.status();
-  try{
-   executable(s.executable);profileText(s.tunnelId,this.remote.bridge,this.remote.path);
-   await this.remote.enable(s.grant.projectId,s.grant.allowWrite,s.grant.scope);
-   if(this.closed||this.settings!==s){this.remote.disable();return this.status();}
-   this.start();
-  }catch{this.remote.disable();this.revoke();this.error="Saved grant could not be restored; authorize it again.";this.state="Error";this.publish();}
+  if(this.closed||!this.settings?.autoStart)return this.status();
+  try{this.start();}catch{this.error="Saved tunnel could not start.";this.state="Error";this.publish();}
   return this.status();
  }
  start(){
-  if(this.closed||!this.settings||!this.remote.session)throw Error("Configure the tunnel and enable the remote grant first");
+  if(this.closed||!this.settings)throw Error("Configure the tunnel first");
   if(this.child||this.timer)return this.status();
   this.wanted=true;this.retry=0;this.error="";return this.spawnChild();
  }
  spawnChild(){
-  if(!this.wanted||this.closed||!this.remote.session||!this.settings)return this.status();
+  if(!this.wanted||this.closed||!this.settings)return this.status();
   const s=this.settings;
   try{
    const exe=executable(s.executable);atomic(this.profile,profileText(s.tunnelId,this.remote.bridge,this.remote.path));
@@ -108,7 +99,7 @@ class TunnelManager{
  exited(child,message){
   if(this.child!==child)return;
   this.child=null;this.error=message;
-  if(this.wanted&&!this.closed&&this.remote.session&&this.settings?.autoReconnect){
+  if(this.wanted&&!this.closed&&this.settings?.autoReconnect){
    this.state="Reconnecting";const delay=Math.min(60000,1000*2**Math.min(this.retry++,6));
    this.timer=this.schedule(()=>{this.timer=null;this.spawnChild();},delay);this.timer?.unref?.();
   }else{this.wanted=false;this.state="Stopped";}
