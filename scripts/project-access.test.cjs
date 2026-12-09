@@ -1,0 +1,37 @@
+const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),net=require("node:net");
+const {LocalAccess,ProjectAccess}=require("../apps/desktop/local-access.cjs");
+function setup(t){
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),"architect-project-access-"));
+ const crypto={isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from(s).map(b=>b^0x9a),decryptString:b=>Buffer.from(b).map(x=>x^0x9a).toString()};
+ const calls=[],core={async call(method,params){calls.push({method,params});return {projectId:params.projectId,id:"fixture",revision:"1"};}};
+ const local=new LocalAccess(core,directory,"fixture.exe",()=>{}),remote=new LocalAccess(core,directory,"fixture.exe",()=>{},()=>{},"remote");
+ const options={local,remote,directory,workspace:directory,crypto};const access=new ProjectAccess(options);
+ t.after(()=>{local.disable();remote.disable();fs.rmSync(directory,{recursive:true,force:true});});
+ return {directory,local,remote,access,calls,options};
+}
+async function request(cfg,method,params={}){
+ return new Promise((ok,fail)=>{const s=net.createConnection({host:"127.0.0.1",port:cfg.port},()=>s.write(JSON.stringify({token:cfg.token,method,params:{projectId:cfg.projectId,...params}})+"\n"));let raw="";s.setTimeout(1000,()=>s.destroy(Error("timeout")));s.on("data",c=>raw+=c);s.on("error",fail);s.on("end",()=>{try{ok(JSON.parse(raw));}catch(e){fail(e);}});});
+}
+const config=c=>JSON.parse(fs.readFileSync(c.path,"utf8"));
+test("one descriptor, independent persisted project permissions, no old scope or cross-project calls",async t=>{
+ const {access,local,remote,options,calls}=setup(t);
+ await access.select("one");await access.enable("one",true,{},"local");await access.enable("one",false,{remoteAcknowledged:true},"remote");
+ const old=config(local),fixed=local.path;assert.equal((await request(old,"context.create")).ok,true);
+ assert.equal((await request(config(remote),"context.create")).ok,false);
+ await access.select("two");assert.equal(local.status().active,false);assert.equal(remote.status().active,false);assert.equal(fs.existsSync(fixed),false);
+ await assert.rejects(request(old,"context.overview"));
+ await access.enable("two",false,{},"local");assert.equal(local.path,fixed);
+ const two=config(local);assert.equal((await request(two,"context.overview")).result.projectId,"two");assert.equal((await request(two,"context.create")).ok,false);assert.equal((await request(two,"context.overview",{projectId:"one"})).ok,false);
+ await access.select("one");assert.equal(local.status().allowWrite,true);assert.equal(remote.status().allowWrite,false);assert.equal((await request(config(local),"context.create")).ok,true);
+ access.revoke("local");assert.equal(remote.status().active,true);await access.select("two");assert.equal(local.status().active,true);await access.select("one");assert.equal(local.status().active,false);
+ local.disable();remote.disable();const restored=new ProjectAccess(options);await restored.select("two");assert.equal(local.status().allowWrite,false);assert.equal(remote.status().active,false);
+ assert.equal(calls.filter(c=>c.method==="context.create"&&c.params.projectId==="two").length,0);
+});
+test("rapid selection and revoked queued authorization fail closed",async t=>{
+ const {access,local}=setup(t);await access.select("one");const pending=access.enable("one",true,{},"local");const rejected=assert.rejects(pending,/changed/);await access.select("two");await rejected;assert.equal(local.status().active,false);
+ await access.enable("two",false,{},"local");const queued=access.enable("two",true,{},"local");const denied=assert.rejects(queued,/changed/);access.revoke("local");await denied;assert.equal(local.status().active,false);
+});
+test("legacy remote auto-start grant migrates only its original project",async t=>{
+ const {access,remote}=setup(t);access.migrateRemote({projectId:"one",allowWrite:true,scope:{remoteAcknowledged:true}});
+ await access.select("two");assert.equal(remote.status().active,false);await access.select("one");assert.equal(remote.status().allowWrite,true);
+});

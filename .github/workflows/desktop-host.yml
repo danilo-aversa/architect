@@ -11,6 +11,7 @@ on:
       - "scripts/storage.test.cjs"
       - "scripts/janitor.test.cjs"
       - "scripts/tunnel-manager.test.cjs"
+      - "scripts/project-access.test.cjs"
       - "scripts/plugin-package.test.mjs"
       - "plugins/package.mjs"
       - "plugins/architect/plugin.json"
@@ -73,6 +74,9 @@ jobs:
 
       - name: Managed tunnel lifecycle tests
         run: npm run test:tunnel
+
+      - name: Selected project permission isolation
+        run: node --test scripts/project-access.test.cjs
 
       - name: Janitor safety and cleanup tests
         run: npm run test:janitor

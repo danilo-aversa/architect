@@ -10,15 +10,16 @@ function setup(t){
  const settings={executable:exe,tunnelId:"tunnel_12345678901234567890123456789012",apiKey:key,autoStart:true,autoReconnect:true};
  return {directory,remote,options,settings,key,children,timers,killed};
 }
-test("explicit grant, encrypted persistence, generated profile and reconnect",async t=>{
- const x=setup(t),m=new TunnelManager(x.options);m.configure(x.settings);assert.equal(x.children.length,0);
- await x.remote.enable("project-one",false,{architectureShared:true,architectureWrite:true});m.grantEnabled();
- assert.equal(x.children.length,1);const c=x.children[0];assert.equal(c.opts.shell,false);assert.equal(c.opts.windowsHide,true);assert.equal(c.opts.env.CONTROL_PLANE_API_KEY,x.key);assert.equal(c.args[0],"run");
+test("stable tunnel, encrypted preferences, project changes and reconnect",async t=>{
+ const x=setup(t),m=new TunnelManager(x.options);m.configure(x.settings);assert.equal(x.children.length,1);
+ const c=x.children[0];assert.equal(c.opts.shell,false);assert.equal(c.opts.windowsHide,true);assert.equal(c.opts.env.CONTROL_PLANE_API_KEY,x.key);assert.equal(c.args[0],"run");
  assert.ok(!fs.readFileSync(m.file).includes(x.key));assert.ok(!fs.readFileSync(m.profile,"utf8").includes(x.key));assert.ok(!JSON.stringify(m.status()).includes(x.key));
- c.child.emit("spawn");assert.equal(m.status().state,"Running");c.child.emit("exit",1);assert.equal(m.status().state,"Reconnecting");assert.equal(x.timers[0].delay,1000);x.timers[0].fn();assert.equal(x.children.length,2);
+ c.child.emit("spawn");assert.equal(m.status().state,"Running");
+ await x.remote.enable("project-one",false,{architectureShared:true});m.grantEnabled();assert.equal(x.children.length,1);
+ x.remote.disable();await x.remote.enable("project-two",true,{});m.grantEnabled();assert.equal(x.children.length,1);assert.equal(x.killed.length,0);
+ x.remote.disable();c.child.emit("exit",1);assert.equal(m.status().state,"Reconnecting");assert.equal(x.timers[0].delay,1000);x.timers[0].fn();assert.equal(x.children.length,2);
  m.close();assert.equal(x.killed.length,1);
- x.remote.disable();const restored=new TunnelManager(x.options);await restored.restore();assert.equal(x.remote.session.projectId,"project-one");assert.equal(x.remote.session.architectureWrite,true);assert.equal(x.remote.session.allowWrite,false);assert.equal(x.children.length,3);
- restored.revoke();x.remote.disable();const revoked=new TunnelManager(x.options);await revoked.restore();assert.equal(x.children.length,3);assert.equal(x.remote.session,null);
+ const restored=new TunnelManager(x.options);await restored.restore();assert.equal(x.remote.session,null);assert.equal(x.children.length,3);restored.close();
 });
 test("manual stop cancels restart and disables persisted automatic grant",async t=>{
  const x=setup(t),m=new TunnelManager(x.options);await x.remote.enable("p",true,{});m.configure(x.settings);

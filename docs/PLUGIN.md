@@ -42,7 +42,7 @@ Cloud setup distribution uses a separate, explicitly requested archive; the bind
 
 ## Authored Architecture write scope
 
-Architecture sharing is read-only unless the user independently enables entity/relationship writes in a local, remote or conversation grant. Eight mutation tools use stable UUIDs and exact revision checks; no automatic deletion, source code execution or access to non-shared targets. Reconnect after changing the grant; refresh the registered cloud MCP tool catalogue after upgrading the bridge.
+Architecture sharing is read-only unless the user independently enables entity/relationship writes in a local, remote or conversation grant. Eight mutation tools use stable UUIDs and exact revision checks; no automatic deletion, source code execution or access to non-shared targets. Project selection and permission changes do not require a client or tunnel restart; refresh the registered cloud MCP tool catalogue only when the bridge tool definitions change.
 
 ## Managed OpenAI secure tunnel (Windows)
 
@@ -51,3 +51,7 @@ AI Context → Remote connection → Tunnel manager accepts the installed tunnel
 ## UI/UX Lab
 
 The existing local and remote MCP expose eight scoped native visual Lab tools. Enable the synthetic-data-only Lab on the existing general grant; re-enable after an installer upgrade and refresh the connected client tool catalogue. Architecture write sharing is independently required to attach a capture to a Prototype. No second tunnel or app is needed. The managed tunnel preserves the explicitly authorized Lab setting when automatic startup is enabled. See [UI/UX Lab](UI-UX-LAB.md).
+
+## Stable connection and selected project
+
+Configure each transport once: the local stdio path and remote tunnel command remain fixed. Authorize each project independently (read/write and optional domains); Architect stores the permission profiles encrypted in the configured MCP directory and activates only the selected project's profile. A new project is private until explicitly authorized. Selecting a different project immediately closes the previous general scope before activating the next; revocation removes the current project's profile without stopping the transport. The bridge can initialize with no grant; requests fail until access is authorized. It reloads the exact active scope for each request and requires project_overview to refresh a changed project context. Local and remote grants remain independent; explicitly bound worker grants retain their separate conversation scope and are not retargeted. A workspace/storage change or replacement remote transport identity revokes affected grants.

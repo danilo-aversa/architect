@@ -87,7 +87,7 @@ try{
  assert.equal((await tool("project_overview",{})).isError,true);
  await page.getByRole("checkbox",{name:"Allow creating and updating AI-visible records"}).check();
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
- assert.equal((await tool("project_overview",{})).isError,true);client.stdin.end();client.kill();connect();await initialize();
+ assert.equal((await tool("project_overview",{})).isError,false); // same client, new active grant
  const created=await tool("create_knowledge",create);assert.equal(JSON.parse(created.content[0].text).saved,true);
  const update=await tool("update_knowledge",{id,revision:"1",patch:{summary:"Updated via MCP"}});assert.equal(JSON.parse(update.content[0].text).revision,"2");
  assert.equal((await tool("update_knowledge",{id,revision:"1",patch:{summary:"stale"}})).isError,true);
@@ -436,7 +436,7 @@ try{
  await page.getByRole("combobox",{name:"Shared register"}).selectOption({label:"Technology register"});
  await page.getByRole("checkbox",{name:"Allow updating cells in this register"}).check();
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
- assert.equal((await tool("project_overview",{})).isError,true);client.stdin.end();client.kill();connect();await initialize();
+ assert.equal((await tool("project_overview",{})).isError,false); // same client, new active grant
  const outline=JSON.parse((await tool("document_outline",{query:"Configuration",budgetBytes:1024})).content[0].text);
  assert.equal(outline.items[0].title,"Configuration");
  const section=outline.items[0];
