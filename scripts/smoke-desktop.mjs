@@ -122,6 +122,18 @@ try{
  await page.locator(".syntax-evidence").getByRole("button",{name:"helper.ts",exact:true}).click();
  await page.locator(".source-code").filter({hasText:"export function helper()"}).waitFor();
  console.log("Semantic repository: real Rust/TS parser, stale source rejection, rescan, symbol navigation, import candidate PASS");
+ await page.getByRole("button",{name:"Enable auto refresh",exact:true}).click();
+ await page.getByRole("button",{name:"Disable auto refresh",exact:true}).waitFor();
+ await writeFile(join(source,"watched.ts"),"export function watchedSymbol() {}\n");
+ await page.getByRole("button",{name:"Symbols",exact:true}).click();
+ await page.getByRole("textbox",{name:"Search syntax observations"}).fill("watchedSymbol");
+ await page.getByRole("button",{name:/^watchedSymbol function/}).waitFor({timeout:30000});
+ const beforeDelete=await page.evaluate(async p=>(await window.architect.call("repository.status",{projectId:p})).generation,project.id);
+ await rm(join(source,"watched.ts"));
+ await page.waitForFunction(async({p,before})=>{const s=await window.architect.call("repository.status",{projectId:p});if(s.generation===before||s.status!=="ready")return false;const list=await window.architect.call("repository.list",{projectId:p,query:"watched.ts",generation:s.generation});return list.items.length===0;},{p:project.id,before:beforeDelete},{timeout:30000});
+ await page.getByRole("button",{name:"Disable auto refresh",exact:true}).click();
+ await page.getByRole("button",{name:"Enable auto refresh",exact:true}).waitFor();
+ console.log("Repository notifications: real file creation, syntax refresh, deletion reconciliation and disable PASS");
  await page.getByRole("button",{name:"Close repository"}).click();
  await page.getByRole("button",{name:"AI context",exact:true}).click();
  await page.getByRole("checkbox",{name:"Share Work Items and current chat coordination (read only)"}).check();

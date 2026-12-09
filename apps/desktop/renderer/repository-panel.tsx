@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from "react";
 
-type Status={attached:boolean;status:string;hasSnapshot:boolean;generation:string|null;files:number;semanticFacts:number;semanticPartialFiles:number;parserVersion:string;partial:boolean;errors:number;changed:number;removed:number;readBytes:number;elapsedMs:number;visited:number;found:number;error?:string};
+type Status={watchEnabled:boolean;watchPending:boolean;watchFaulted:boolean;attached:boolean;status:string;hasSnapshot:boolean;generation:string|null;files:number;semanticFacts:number;semanticPartialFiles:number;parserVersion:string;partial:boolean;errors:number;changed:number;removed:number;readBytes:number;elapsedMs:number;visited:number;found:number;error?:string};
 type FileRef={path:string;size:number;kind:string};
 type Range={startByte:number;endByte:number;line:number;byteColumn:number};
 type Fact={path:string;hash:string;name:string;kind:string;range:Range;declarationRange:Range;language:string;parseStatus:string;syntaxErrors:boolean;resolution?:{status:string;candidates?:string[];reason?:string;partialInventory?:boolean}};
@@ -63,6 +63,7 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
    try{setStatus(await api.call<Status>("repository.scan",{projectId,full}));}catch(e){setMessage(formatError(e));}
    finally{setBusy(false);}
  }
+ async function toggleWatch(){if(!status)return;setBusy(true);setMessage("");statusTicket.current++;try{setStatus(await api.call<Status>("repository.watch",{projectId,enabled:!status.watchEnabled}));}catch(e){setMessage(formatError(e));}finally{setBusy(false);}}
  async function cancel(){try{await api.call("repository.cancel",{projectId});await refresh();}catch(e){setMessage(formatError(e));}}
  async function open(path:string,offset=0,hash?:string,fact:Fact|null=null){
    if(!generation)return;
@@ -78,8 +79,9 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  function inFile(next:Mode){if(!preview)return;setMode(next);setScope(preview.path);setQuery("");}
  return <div className="overlay"><div className="dialog repository-dialog" role="dialog" aria-modal="true" aria-label="Repository"><div className="dialog-head"><h2>Repository</h2><button aria-label="Close repository" onClick={onClose}>Close</button></div>
  {!status?<p className="muted">Loading repository status…</p>:!status.attached?<p className="muted">Attach an existing local directory in Project settings. Architect never executes or modifies source files.</p>:<>
- <div className="context-tools"><button className="primary" disabled={busy||status.status==="scanning"} onClick={()=>scan()}>Scan repository</button><button disabled={busy||status.status==="scanning"} onClick={()=>scan(true)}>Full rescan</button>{status.status==="scanning"&&<button onClick={cancel}>Cancel scan</button>}<span>{status.status} · {status.files.toLocaleString()} files{status.partial?" · partial":""} · {status.semanticFacts.toLocaleString()} syntax observations</span></div>
+ <div className="context-tools"><button className="primary" disabled={busy||status.status==="scanning"} onClick={()=>scan()}>Scan repository</button><button disabled={busy||status.status==="scanning"} onClick={()=>scan(true)}>Full rescan</button><button disabled={busy||!status.hasSnapshot} onClick={toggleWatch}>{status.watchEnabled?"Disable auto refresh":"Enable auto refresh"}</button>{status.status==="scanning"&&<button onClick={cancel}>Cancel scan</button>}<span>{status.status} · {status.files.toLocaleString()} files{status.partial?" · partial":""} · {status.semanticFacts.toLocaleString()} syntax observations</span></div>
  <p className="muted">{status.status==="scanning"?"Visited "+status.visited.toLocaleString()+" entries; found "+status.found.toLocaleString()+" files. Previous snapshot remains readable.":status.hasSnapshot?status.changed+" changed · "+status.removed+" removed · "+status.errors+" read errors · "+(status.elapsedMs/1000).toFixed(2)+" s":"No repository snapshot yet."}</p>
+ {status.watchEnabled&&<p className="muted">{status.watchFaulted?"Auto refresh degraded; disable and re-enable to restore notifications. Periodic reconciliation continues.":status.watchPending?"File changes pending; displayed snapshot may be stale.":"Auto refresh enabled while Architect is running."}</p>}
  {status.partial&&<p className="muted">Inventory is incomplete. Deletion counts are suppressed; missing paths are not proof of deletion.</p>}
  {status.semanticPartialFiles>0&&<p className="muted">{status.semanticPartialFiles} supported files have incomplete syntax evidence (size, parser limits or syntax errors).</p>}
  <div className="repository-grid"><aside className="repository-list">

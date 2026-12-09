@@ -1,11 +1,12 @@
 //! Read-only repository inventory. Disposable, bounded in-memory cache.
 use super::*;
 use semantic::{Analysis,Grammar,MAX_FACTS_TOTAL};
+use repository_watch::{DirtyPaths,RepoWatch};
 use ignore::WalkBuilder;
 use sha2::{Digest,Sha256};
 use std::collections::{BTreeMap,HashMap};
 use std::path::{Component,PathBuf};
-use std::sync::{Arc,Mutex,OnceLock,atomic::{AtomicBool,AtomicU64,Ordering}};
+use std::sync::{Arc,Mutex,OnceLock,atomic::{AtomicBool,AtomicU64,AtomicUsize,Ordering}};
 use std::time::{Instant,SystemTime};
 
 const MAX_FILES:usize=30_000;
@@ -20,15 +21,27 @@ struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,
 struct Snapshot{generation:String,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64}
 #[derive(Clone)]
 struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
-struct State{scope_id:String,root:PathBuf,snapshot:Option<Arc<Snapshot>>,job:Option<Job>,status:&'static str,error:Option<String>,last_used:Instant}
+struct State{scope_id:String,root:PathBuf,watch:Option<RepoWatch>,snapshot:Option<Arc<Snapshot>>,job:Option<Job>,status:&'static str,error:Option<String>,last_used:Instant}
 type Cache=HashMap<String,State>;
 static CACHE:OnceLock<Mutex<Cache>>=OnceLock::new();
+static ACTIVE_WORKERS:AtomicUsize=AtomicUsize::new(0);
+static SCHEDULER:OnceLock<std::result::Result<(),String>>=OnceLock::new();
+struct ScanPermit;
+impl ScanPermit{
+    fn acquire()->Result<Self>{
+        ACTIVE_WORKERS.fetch_update(Ordering::AcqRel,Ordering::Acquire,|n|if n<2{Some(n+1)}else{None})
+          .map_err(|_|anyhow!("At most two repository scans can run concurrently"))?;
+        Ok(Self)
+    }
+}
+impl Drop for ScanPermit{fn drop(&mut self){ACTIVE_WORKERS.fetch_sub(1,Ordering::AcqRel);}}
+
 fn cache()->&'static Mutex<Cache>{CACHE.get_or_init(||Mutex::new(HashMap::new()))}
 fn lock()->Result<std::sync::MutexGuard<'static,Cache>>{cache().lock().map_err(|_|anyhow!("Repository cache unavailable"))}
 fn denied(name:&str)->bool{
     let n=name.to_ascii_lowercase();
     [".git",".svn",".hg","node_modules","target","dist","build","out","vendor",".next",".nuxt",".cache","coverage",".venv","venv","__pycache__",".idea",".terraform",".ssh",".aws",".gnupg",".npmrc",".pypirc","credentials","credentials.json","secrets","secrets.json","id_rsa","id_ed25519"].contains(&n.as_str())
-      ||n==".env"||n.starts_with(".env.")||n.ends_with(".pem")||n.ends_with(".pfx")||n.ends_with(".p12")||n.ends_with(".key")||n.ends_with(".sqlite")||n.ends_with(".sqlite-wal")||n.ends_with(".sqlite-shm")
+      ||n=="mcp-local.json"||n.starts_with("mcp-local.json.")||n=="mcp-remote.json"||n.starts_with("mcp-remote.json.")||n==".env"||n.starts_with(".env.")||n.ends_with(".pem")||n.ends_with(".pfx")||n.ends_with(".p12")||n.ends_with(".key")||n.ends_with(".sqlite")||n.ends_with(".sqlite-wal")||n.ends_with(".sqlite-shm")
 }
 fn linked(meta:&fs::Metadata)->bool{
     if meta.file_type().is_symlink(){return true;}
@@ -64,7 +77,10 @@ fn read_source(root:&Path,relative:&str)->Result<(Vec<u8>,fs::Metadata)>{
     Ok((data,meta))
 }
 fn hash(data:&[u8])->String{format!("{:x}",Sha256::digest(data))}
-fn scan(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool)->Result<Snapshot>{
+#[cfg(test)]
+fn scan(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool)->Result<Snapshot>{scan_dirty(root,old,job,full,&DirtyPaths::default())}
+fn scan_dirty(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPaths)->Result<Snapshot>{
+    let full=full||dirty.full;
     let start=Instant::now();let previous:BTreeMap<&str,&Entry>=old.map(|v|v.files.iter().map(|e|(e.path.as_str(),e)).collect()).unwrap_or_default();
     let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut path_bytes=0usize;let mut semantic_count=0usize;let mut semantic_partial=0usize;
     let mut builder=WalkBuilder::new(root);
@@ -90,7 +106,7 @@ fn scan(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool)->Result<Snapshot>{
         let grammar=Grammar::for_path(&rel);
         let mut analysis=None;
         let (kind,digest)=if size>MAX_FILE{("large",None)}
-          else if let Some(old)=old_entry.filter(|o|!full&&modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()&&(grammar.is_none()||o.kind!="text"||o.analysis.as_ref().is_some_and(|a|a.status=="complete"||a.status=="too-large"))){{analysis=old.analysis.clone();(old.kind,old.hash.clone())}}
+          else if let Some(old)=old_entry.filter(|o|!full&&!dirty.matches(&rel)&&modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()&&(grammar.is_none()||o.kind!="text"||o.analysis.as_ref().is_some_and(|a|a.status=="complete"||a.status=="too-large"))){{analysis=old.analysis.clone();(old.kind,old.hash.clone())}}
           else if read_bytes+size>MAX_SCAN_BYTES{partial=true;("uninspected",None)}
           else{match read_source(root,&rel){
             Ok((data,read_meta))=>{read_bytes+=data.len() as u64;
@@ -120,28 +136,37 @@ fn scan(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool)->Result<Snapshot>{
 fn status(state:Option<&State>,attached:bool)->Value{
     let s=state.and_then(|s|s.snapshot.as_ref());
     let j=state.and_then(|s|s.job.as_ref());
+    let watch=state.and_then(|s|s.watch.as_ref());let (pending,faulted)=watch.map(|w|w.state()).unwrap_or((false,false));
     json!({"attached":attached,"status":state.map(|s|s.status).unwrap_or("idle"),"error":state.and_then(|s|s.error.as_deref()),
-       "hasSnapshot":s.is_some(),"generation":s.map(|s|&s.generation),"semanticFacts":s.map(|s|s.semantic_count).unwrap_or(0),"semanticPartialFiles":s.map(|s|s.semantic_partial).unwrap_or(0),"parserVersion":semantic::VERSION,"files":s.map(|s|s.files.len()).unwrap_or(0),"partial":s.is_some_and(|s|s.partial),
+       "watchEnabled":watch.is_some(),"watchPending":pending,"watchFaulted":faulted,"hasSnapshot":s.is_some(),"generation":s.map(|s|&s.generation),"semanticFacts":s.map(|s|s.semantic_count).unwrap_or(0),"semanticPartialFiles":s.map(|s|s.semantic_partial).unwrap_or(0),"parserVersion":semantic::VERSION,"files":s.map(|s|s.files.len()).unwrap_or(0),"partial":s.is_some_and(|s|s.partial),
        "errors":s.map(|s|s.errors).unwrap_or(0),"changed":s.map(|s|s.changed).unwrap_or(0),"removed":s.map(|s|s.removed).unwrap_or(0),
        "readBytes":s.map(|s|s.read_bytes).unwrap_or(0),"elapsedMs":s.map(|s|s.elapsed).unwrap_or(0),
        "visited":j.map(|j|j.visited.load(Ordering::Relaxed)).unwrap_or(0),"found":j.map(|j|j.found.load(Ordering::Relaxed)).unwrap_or(0)})
 }
-fn start(p:&str,root:PathBuf,full:bool)->Result<Value>{
+fn start(p:&str,root:PathBuf,full:bool)->Result<Value>{start_scan(p,root,full,None)}
+fn start_scan(p:&str,root:PathBuf,full:bool,automatic:Option<&str>)->Result<Value>{
     let mut all=lock()?;
     if let Some(existing)=all.get(p){if existing.job.is_some(){bail!("A scan is already running for this project");}}
-    ensure!(all.values().filter(|s|s.job.is_some()).count()<2,"At most two repository scans can run concurrently");
+    let permit=ScanPermit::acquire()?;
+    let dirty=if let Some(watch_id)=automatic{
+        let state=all.get_mut(p).filter(|s|s.root==root).ok_or_else(||anyhow!("Watch attachment changed"))?;
+        let watch=state.watch.as_mut().filter(|w|w.id==watch_id).ok_or_else(||anyhow!("Watch stopped"))?;
+        watch.take_due(Instant::now()).ok_or_else(||anyhow!("No due repository changes"))?
+    }else{DirtyPaths::default()};
     if !all.contains_key(p)&&all.len()>=MAX_CACHE{
-        let victim=all.iter().filter(|(_,s)|s.job.is_none()).min_by_key(|(_,s)|s.last_used).map(|(k,_)|k.clone()).ok_or_else(||anyhow!("Repository cache is busy"))?;
+        let victim=all.iter().filter(|(_,s)|s.job.is_none()&&s.watch.is_none()).min_by_key(|(_,s)|s.last_used).map(|(k,_)|k.clone()).ok_or_else(||anyhow!("Repository cache is busy"))?;
         all.remove(&victim);
     }
     let previous=all.get(p).filter(|s|s.root==root).and_then(|s|s.snapshot.clone());
     let scope_id=all.get(p).filter(|s|s.root==root).map(|s|s.scope_id.clone()).unwrap_or_else(||Uuid::new_v4().to_string());
     let job=Job{cancel:Arc::new(AtomicBool::new(false)),visited:Arc::new(AtomicU64::new(0)),found:Arc::new(AtomicU64::new(0))};
-    all.insert(p.to_owned(),State{scope_id,root:root.clone(),snapshot:previous.clone(),job:Some(job.clone()),status:"scanning",error:None,last_used:Instant::now()});
+    let watch=all.get_mut(p).filter(|s|s.root==root).and_then(|s|s.watch.take());
+    all.insert(p.to_owned(),State{scope_id,root:root.clone(),watch,snapshot:previous.clone(),job:Some(job.clone()),status:"scanning",error:None,last_used:Instant::now()});
     let result=status(all.get(p),true);drop(all);
     let p=p.to_owned();let worker=job.clone();let project=p.clone();
     let spawn=std::thread::Builder::new().name("architect-repository-scan".into()).spawn(move||{
-        let output=std::panic::catch_unwind(||scan(&root,previous.as_deref(),&worker,full));
+        let _permit=permit;
+        let output=std::panic::catch_unwind(||scan_dirty(&root,previous.as_deref(),&worker,full,&dirty));
         if let Ok(mut all)=lock(){if let Some(s)=all.get_mut(&project){if s.job.as_ref().is_some_and(|j|Arc::ptr_eq(&j.cancel,&worker.cancel)){
             s.job=None;s.last_used=Instant::now();
             if worker.cancel.load(Ordering::Relaxed){s.status="cancelled";s.error=None;}
@@ -153,6 +178,40 @@ fn start(p:&str,root:PathBuf,full:bool)->Result<Value>{
     Ok(result)
 }
 pub(super) fn invalidate(p:&str){if let Ok(mut all)=lock(){if let Some(s)=all.remove(p){if let Some(j)=s.job{j.cancel.store(true,Ordering::Relaxed);}}}}
+fn ensure_scheduler()->Result<()>{
+    let result=SCHEDULER.get_or_init(||std::thread::Builder::new().name("architect-repository-watch".into()).spawn(||loop{
+        std::thread::sleep(Duration::from_millis(400));
+        let due=if let Ok(all)=lock(){
+            let now=Instant::now();
+            all.iter().filter_map(|(p,s)|{
+                let w=s.watch.as_ref()?;
+                if s.job.is_none()&&w.due(now){Some((p.clone(),s.root.clone(),w.id.clone()))}else{None}
+            }).collect::<Vec<_>>()
+        }else{Vec::new()};
+        for (project,root,watch_id) in due{let _=start_scan(&project,root,false,Some(&watch_id));}
+    }).map(|_|()).map_err(|_|"Unable to start repository notification scheduler".to_owned()));
+    result.as_ref().map(|_|()).map_err(|e|anyhow!("{}",e))
+}
+fn set_watch(p:&str,root:&Path,enabled:bool)->Result<Value>{
+    if !enabled{
+        let mut all=lock()?;
+        if let Some(s)=all.get_mut(p).filter(|s|s.root==root){s.watch=None;}
+        return Ok(status(all.get(p).filter(|s|s.root==root),true));
+    }
+    let scope={
+        let all=lock()?;
+        let s=all.get(p).filter(|s|s.root==root&&s.snapshot.is_some()).ok_or_else(||anyhow!("Scan the repository before enabling auto refresh"))?;
+        if s.watch.is_some(){return Ok(status(Some(s),true));}
+        ensure!(all.values().filter(|s|s.watch.is_some()).count()<2,"At most two repositories can be watched");
+        s.scope_id.clone()
+    };
+    ensure_scheduler()?;
+    let watch=RepoWatch::new(root,denied)?;
+    let mut all=lock()?;
+    let s=all.get_mut(p).filter(|s|s.root==root&&s.scope_id==scope).ok_or_else(||anyhow!("Repository attachment changed"))?;
+    s.watch=Some(watch);s.last_used=Instant::now();
+    Ok(status(Some(s),true))
+}
 fn snapshot(p:&str,root:&Path)->Result<Arc<Snapshot>>{
     let mut all=lock()?;let s=all.get_mut(p).filter(|s|s.root==root).ok_or_else(||anyhow!("Scan this repository first"))?;s.last_used=Instant::now();
     s.snapshot.clone().ok_or_else(||anyhow!("No completed repository scan"))
@@ -271,7 +330,7 @@ fn shared_status(p:&str,root:&Path,a:&Value)->Result<Value>{
     let all=lock()?;let state=all.get(p).filter(|s|s.scope_id==a["repositoryScope"].as_str().unwrap_or(""));
     context::bounded(json!({"generation":snapshot.generation,"files":snapshot.files.len(),"syntaxFacts":snapshot.semantic_count,
       "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,
-      "status":state.map(|s|s.status).unwrap_or("unavailable"),"parserVersion":semantic::VERSION,
+      "status":state.map(|s|s.status).unwrap_or("unavailable"),"watchPending":state.and_then(|s|s.watch.as_ref()).is_some_and(|w|w.state().0),"watchFaulted":state.and_then(|s|s.watch.as_ref()).is_some_and(|w|w.state().1),"parserVersion":semantic::VERSION,
       "evidence":"syntax and path heuristics; no compiler resolution","refresh":"Use the Architect desktop to scan."}),context::budget(a))
 }
 fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
@@ -346,6 +405,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let root=root.ok_or_else(||anyhow!("Attach a local source root in project settings first"))?;
     match m{
         "repository.scan"=>start(p,root,a.get("full").and_then(Value::as_bool).unwrap_or(false)),
+        "repository.watch"=>set_watch(p,&root,a.get("enabled").and_then(Value::as_bool).ok_or_else(||anyhow!("Explicit enabled flag required"))?),
         "repository.cancel"=>{let all=lock()?;if let Some(s)=all.get(p).filter(|s|s.root==root){if let Some(j)=&s.job{j.cancel.store(true,Ordering::Relaxed);}}Ok(json!({"cancelRequested":true}))},
         "repository.list"=>list(p,&root,a),
         "repository.preview"=>preview(p,&root,a),
@@ -363,13 +423,13 @@ mod tests{
     fn job()->Job{Job{cancel:Arc::new(AtomicBool::new(false)),visited:Arc::new(AtomicU64::new(0)),found:Arc::new(AtomicU64::new(0))}}
     #[test]fn ignored_files_safe_preview_incremental(){
         let temp=std::env::temp_dir().join(format!("architect-repo-{}",Uuid::new_v4()));fs::create_dir_all(temp.join("src")).unwrap();let root=temp.canonicalize().unwrap();
-        fs::write(root.join(".gitignore"),"ignored.txt\n").unwrap();fs::write(root.join("ignored.txt"),"no").unwrap();fs::write(root.join(".env"),"secret").unwrap();
+        fs::write(root.join(".gitignore"),"ignored.txt\n").unwrap();fs::write(root.join("ignored.txt"),"no").unwrap();fs::write(root.join(".env"),"secret").unwrap();fs::write(root.join("mcp-local.json"),"private grant").unwrap();fs::write(root.join("mcp-remote.json.tmp"),"private grant").unwrap();
         fs::create_dir(root.join("node_modules")).unwrap();fs::write(root.join("node_modules/x.js"),"no").unwrap();
         fs::write(root.join("src/main.rs"),"fn main() { /* 🌊 */ }\n").unwrap();fs::write(root.join("src/bin.dat"),[0,1,2]).unwrap();
         let first=scan(&root,None,&job(),false).unwrap();
         assert!(first.files.iter().any(|e|e.path=="src/main.rs"&&e.kind=="text"));
         assert!(first.files.iter().any(|e|e.path=="src/bin.dat"&&e.kind=="binary"));
-        for blocked in ["ignored.txt",".env","node_modules/x.js"]{assert!(!first.files.iter().any(|e|e.path==blocked),"{blocked}");}
+        for blocked in ["ignored.txt",".env","node_modules/x.js","mcp-local.json","mcp-remote.json.tmp"]{assert!(!first.files.iter().any(|e|e.path==blocked),"{blocked}");}
         assert!(checked_path(&root,"../outside").is_err());assert!(checked_path(&root,".env").is_err());assert!(checked_path(&root,"src/main.rs").is_ok());
         let next=scan(&root,Some(&first),&job(),false).unwrap();assert_eq!(next.changed,0);assert_eq!(next.read_bytes,0);assert_eq!(first.semantic_count,1);assert!(Arc::ptr_eq(first.files.iter().find(|e|e.path=="src/main.rs").unwrap().analysis.as_ref().unwrap(),next.files.iter().find(|e|e.path=="src/main.rs").unwrap().analysis.as_ref().unwrap()));
         let full=scan(&root,Some(&next),&job(),true).unwrap();assert_eq!(full.changed,0);assert!(full.read_bytes>0);
@@ -396,7 +456,7 @@ mod tests{
         let dir=std::env::temp_dir().join(format!("architect-shared-repo-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();
         let body=format!("fn target() {{}}\n// {}", "🌊 \"\\".repeat(800));fs::write(root.join("source.rs"),&body).unwrap();fs::write(root.join(".env"),"NO").unwrap();
         let project=Uuid::new_v4().to_string();let scope=Uuid::new_v4().to_string();let snap=Arc::new(scan(&root,None,&job(),false).unwrap());let generation=snap.generation.clone();let h=hash(body.as_bytes());
-        lock().unwrap().insert(project.clone(),State{scope_id:scope.clone(),root:root.clone(),snapshot:Some(snap),job:None,status:"ready",error:None,last_used:Instant::now()});
+        lock().unwrap().insert(project.clone(),State{scope_id:scope.clone(),root:root.clone(),watch:None,snapshot:Some(snap),job:None,status:"ready",error:None,last_used:Instant::now()});
         let mut a=json!({"repositoryScope":scope,"generation":generation,"query":"target","kind":"symbols","budgetBytes":1024});
         let hit=shared_search(&project,&root,&a).unwrap();assert!(context::fits(&hit,1024).unwrap());assert_eq!(hit["items"][0]["name"],"target");
         a["path"]=json!("source.rs");a["hash"]=json!(h);a["startByte"]=json!(0);a["endByte"]=json!(body.len());
