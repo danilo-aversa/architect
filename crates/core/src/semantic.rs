@@ -10,8 +10,10 @@ pub(crate) const MAX_PARSE_BYTES: usize = 256 * 1024;
 const MAX_NODES: usize = 120_000;
 pub(crate) const MAX_FACTS_PER_FILE: usize = 512;
 pub(crate) const MAX_FACTS_TOTAL: usize = 100_000;
+pub(crate) const MAX_CALLS_TOTAL: usize = 100_000;
+const MAX_CALLS_PER_FILE: usize = 256;
 const MAX_NAME_BYTES: usize = 256;
-pub(crate) const VERSION: &str = "syntax-v1/ts0.25.10-rs0.24.2-js0.23.1-ts0.23.2";
+pub(crate) const VERSION: &str = "syntax-v2/ts0.25.10-rs0.24.2-js0.23.1-ts0.23.2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Grammar { Rust, JavaScript, TypeScript, Tsx }
@@ -67,12 +69,14 @@ impl Fact {
 pub(crate) struct Analysis {
     pub grammar: Grammar,
     pub facts: Vec<Fact>,
+    pub calls: Vec<Fact>,
+    pub calls_partial: bool,
     pub status: &'static str,
     pub syntax_errors: bool,
 }
 impl Analysis {
     fn empty(grammar:Grammar,status:&'static str)->Self {
-        Self{grammar,facts:Vec::new(),status,syntax_errors:false}
+        Self{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:true,status,syntax_errors:false}
     }
 }
 fn text<'a>(n:Node<'_>,source:&'a [u8])->Option<&'a str>{
@@ -138,6 +142,25 @@ fn import(n:Node<'_>,g:Grammar,source:&[u8])->Option<Fact>{
     };
     Some(Fact{kind,name:value,range:Range::of(target),declaration:Range::of(n),is_import:true,relative_literal:relative})
 }
+// The terminal name is observed syntax, not a resolved function identity.
+// Computed, indirect, macro and dynamically selected callees are omitted.
+fn call(n:Node<'_>,source:&[u8])->Option<Fact>{
+    if n.kind()!="call_expression"{return None;}
+    let mut callee=n.child_by_field_name("function")?;
+    for _ in 0..8{
+        match callee.kind(){
+            "identifier"|"field_identifier"|"property_identifier"|"private_property_identifier"=>{
+                return Some(Fact{kind:"call",name:name(callee,source)?,range:Range::of(callee),declaration:Range::of(n),is_import:false,relative_literal:false});
+            }
+            "scoped_identifier"=>callee=callee.child_by_field_name("name")?,
+            "field_expression"=>callee=callee.child_by_field_name("field")?,
+            "member_expression"=>callee=callee.child_by_field_name("property")?,
+            "generic_function"=>callee=callee.child_by_field_name("function")?,
+            _=>return None,
+        }
+    }
+    None
+}
 #[allow(deprecated)]
 pub(crate) fn analyze(grammar:Grammar,source:&[u8],cancel:&AtomicBool,max_facts:usize)->Analysis{
     if source.len()>MAX_PARSE_BYTES{return Analysis::empty(grammar,"too-large");}
@@ -150,13 +173,13 @@ pub(crate) fn analyze(grammar:Grammar,source:&[u8],cancel:&AtomicBool,max_facts:
     parser.set_timeout_micros(150_000);
     let Some(tree)=parser.parse(source,None)else{return Analysis::empty(grammar,"parse-timeout");};
     let root=tree.root_node();let syntax_errors=root.has_error();
-    let mut result=Analysis{grammar,facts:Vec::new(),status:"complete",syntax_errors};
+    let mut result=Analysis{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:syntax_errors,status:"complete",syntax_errors};
     let max=max_facts.min(MAX_FACTS_PER_FILE);
     let start=Instant::now();
     // Iterative cursor traversal: memory use does not depend on nesting depth.
     let mut cursor=root.walk();let mut count=0usize;
     loop {
-        if count>=MAX_NODES||start.elapsed()>Duration::from_millis(150)||cancel.load(Ordering::Relaxed){result.status="partial";break;}
+        if count>=MAX_NODES||start.elapsed()>Duration::from_millis(150)||cancel.load(Ordering::Relaxed){result.status="partial";result.calls_partial=true;break;}
         count+=1;
         let n=cursor.node();
         // Skip error subtrees, comments and literal contents. Recovered valid
@@ -165,9 +188,9 @@ pub(crate) fn analyze(grammar:Grammar,source:&[u8],cancel:&AtomicBool,max_facts:
         if !skip{
             let fact=if !n.has_error(){import(n,grammar,source).or_else(||symbol(n,grammar,source))}else{None};
             if let Some(f)=fact{
-                if result.facts.len()>=max{result.status="partial";break;}
-                result.facts.push(f);
+                if result.facts.len()>=max{result.status="partial";}else{result.facts.push(f);}
             }
+            if !n.has_error(){if let Some(f)=call(n,source){if result.calls.len()<MAX_CALLS_PER_FILE{result.calls.push(f);}else{result.calls_partial=true;}}}
             if cursor.goto_first_child(){continue;}
         }
         loop{
@@ -209,6 +232,16 @@ mod tests{
         assert!(a.facts.iter().any(|f|f.name=="Model"&&f.kind=="interface"));
         assert!(a.facts.iter().any(|f|f.name=="run"&&f.kind=="function"));
         assert_eq!(a.facts.iter().filter(|f|f.is_import).count(),2);
+    }
+    #[test]fn call_sites_are_bounded_observations(){
+        let src="fn run() { api::save(); service.save(); save(); }";
+        let a=parse(Grammar::Rust,src);
+        assert_eq!(a.calls.iter().map(|f|f.name.as_str()).collect::<Vec<_>>(),vec!["save","save","save"]);
+        for f in &a.calls{assert_eq!(&src[f.range.start..f.range.end],"save");}
+        let a=parse(Grammar::TypeScript,"function run(){ api.save(); save(); api['computed'](); }");
+        assert_eq!(a.calls.iter().map(|f|f.name.as_str()).collect::<Vec<_>>(),vec!["save","save"]);
+        let a=parse(Grammar::JavaScript,&format!("{} function later(){{}}","go();".repeat(300)));
+        assert_eq!(a.calls.len(),256);assert!(a.calls_partial);assert!(a.facts.iter().any(|f|f.name=="later"));
     }
     #[test]fn js_tsx_and_recovery_limits(){
         let js=parse(Grammar::JavaScript,"export function launch() { return 1; }");

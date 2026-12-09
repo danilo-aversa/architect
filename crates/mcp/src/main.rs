@@ -134,8 +134,10 @@ struct RegisterSet { register_id:String,row_id:String,column_id:String,revision:
 struct RepositorySearch {
     /// Targeted path or syntax name; never enumerate an entire project by default.
     query:String,
-    /// files, symbols or imports
+    /// files, symbols, imports or calls (observed terminal names, not resolved call targets)
     kind:Option<String>,
+    /// contains (default) or exact (case-sensitive syntax name)
+    match_mode:Option<String>,
     path:Option<String>,
     limit:Option<u32>,
     offset:Option<u32>,
@@ -177,7 +179,7 @@ struct DocumentSection {document_id:String,id:String,revision:Option<String>,bod
 #[serde(rename_all="camelCase")]
 struct UnifiedSearch {
     query:String,
-    /// Optional subset: knowledge, architecture, documents, work, files, symbols, imports, register, githubIssues, githubCommits. Omit to search enabled domains.
+    /// Optional subset: knowledge, architecture, documents, work, files, symbols, imports, calls, register, githubIssues, githubCommits. Omit to search enabled domains.
     domains:Option<Vec<String>>,
     per_domain:Option<u32>,
     budget_bytes:Option<u32>

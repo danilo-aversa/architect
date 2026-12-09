@@ -1,6 +1,6 @@
 //! Read-only repository inventory. Disposable, bounded in-memory cache.
 use super::*;
-use semantic::{Analysis,Grammar,MAX_FACTS_TOTAL};
+use semantic::{Analysis,Grammar,MAX_FACTS_TOTAL,MAX_CALLS_TOTAL};
 use repository_watch::{DirtyPaths,RepoWatch};
 use ignore::WalkBuilder;
 use sha2::{Digest,Sha256};
@@ -18,7 +18,7 @@ const MAX_CACHE:usize=4;
 const PREVIEW_BYTES:usize=24*1024;
 #[derive(Clone,Debug)]
 struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,analysis:Option<Arc<Analysis>>}
-struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64}
+struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64}
 #[derive(Clone)]
 struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
 struct State{scope_id:String,root:PathBuf,watch:Option<RepoWatch>,snapshot:Option<Arc<Snapshot>>,job:Option<Job>,status:&'static str,error:Option<String>,last_used:Instant}
@@ -82,7 +82,7 @@ fn scan(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool)->Result<Snapshot>{s
 fn scan_dirty(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPaths)->Result<Snapshot>{
     let full=full||dirty.full;
     let start=Instant::now();let previous:BTreeMap<&str,&Entry>=old.map(|v|v.files.iter().map(|e|(e.path.as_str(),e)).collect()).unwrap_or_default();
-    let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut path_bytes=0usize;let mut semantic_count=0usize;let mut semantic_partial=0usize;
+    let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut path_bytes=0usize;let mut semantic_count=0usize;let mut semantic_partial=0usize;let mut call_count=0usize;let mut call_partial=0usize;
     let mut builder=WalkBuilder::new(root);
     builder.hidden(false).follow_links(false).require_git(false).git_global(false).git_exclude(true).git_ignore(true).ignore(true).parents(false).max_depth(Some(64));
     builder.filter_entry(|e|e.depth()==0||(!denied(e.file_name().to_str().unwrap_or(""))&&e.metadata().map(|m|!linked(&m)).unwrap_or(false)));
@@ -122,8 +122,9 @@ fn scan_dirty(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPa
         // Reused analyses must fit the current aggregate budget as well. A
         // previously truncated analysis is retried during full reconciliation.
         if analysis.as_ref().is_some_and(|a|a.facts.len()>MAX_FACTS_TOTAL.saturating_sub(semantic_count)){analysis=None;}
-        if let Some(a)=&analysis{semantic_count+=a.facts.len();if a.status!="complete"||a.syntax_errors{semantic_partial+=1;}}
-        else if grammar.is_some()&&kind!="binary"{semantic_partial+=1;}
+        if let Some(a)=&mut analysis{let remaining=MAX_CALLS_TOTAL.saturating_sub(call_count);if a.calls.len()>remaining{let a=Arc::make_mut(a);a.calls.truncate(remaining);a.calls_partial=true;}}
+        if let Some(a)=&analysis{semantic_count+=a.facts.len();call_count+=a.calls.len();if a.status!="complete"||a.syntax_errors{semantic_partial+=1;}if a.calls_partial{call_partial+=1;}}
+        else if grammar.is_some()&&kind!="binary"{semantic_partial+=1;call_partial+=1;}
         let e=Entry{path:rel,size,modified,kind,hash:digest,analysis};
         if old_entry.map_or(true,|o|o.size!=e.size||o.modified!=e.modified||o.hash!=e.hash||o.kind!=e.kind){changed+=1;}
         files.push(e);job.found.store(files.len() as u64,Ordering::Relaxed);
@@ -131,14 +132,14 @@ fn scan_dirty(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPa
     if job.cancel.load(Ordering::Relaxed){bail!("Scan cancelled");}
     files.sort_by(|a,b|a.path.cmp(&b.path));
     let removed=if partial||errors>0{0}else{previous.keys().filter(|p|files.binary_search_by(|e|e.path.as_str().cmp(p)).is_err()).count() as u64};
-    Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,semantic_count,semantic_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64})
+    Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,semantic_count,semantic_partial,call_count,call_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64})
 }
 fn status(state:Option<&State>,attached:bool)->Value{
     let s=state.and_then(|s|s.snapshot.as_ref());
     let j=state.and_then(|s|s.job.as_ref());
     let watch=state.and_then(|s|s.watch.as_ref());let (pending,faulted)=watch.map(|w|w.state()).unwrap_or((false,false));
     json!({"attached":attached,"status":state.map(|s|s.status).unwrap_or("idle"),"error":state.and_then(|s|s.error.as_deref()),
-       "watchEnabled":watch.is_some(),"watchPending":pending,"watchFaulted":faulted,"hasSnapshot":s.is_some(),"generation":s.map(|s|&s.generation),"snapshotAtMs":s.map(|s|s.created_at_ms),"semanticFacts":s.map(|s|s.semantic_count).unwrap_or(0),"semanticPartialFiles":s.map(|s|s.semantic_partial).unwrap_or(0),"parserVersion":semantic::VERSION,"files":s.map(|s|s.files.len()).unwrap_or(0),"partial":s.is_some_and(|s|s.partial),
+       "watchEnabled":watch.is_some(),"watchPending":pending,"watchFaulted":faulted,"hasSnapshot":s.is_some(),"generation":s.map(|s|&s.generation),"snapshotAtMs":s.map(|s|s.created_at_ms),"semanticFacts":s.map(|s|s.semantic_count).unwrap_or(0),"semanticPartialFiles":s.map(|s|s.semantic_partial).unwrap_or(0),"callSites":s.map(|s|s.call_count).unwrap_or(0),"callPartialFiles":s.map(|s|s.call_partial).unwrap_or(0),"parserVersion":semantic::VERSION,"files":s.map(|s|s.files.len()).unwrap_or(0),"partial":s.is_some_and(|s|s.partial),
        "errors":s.map(|s|s.errors).unwrap_or(0),"changed":s.map(|s|s.changed).unwrap_or(0),"removed":s.map(|s|s.removed).unwrap_or(0),
        "readBytes":s.map(|s|s.read_bytes).unwrap_or(0),"elapsedMs":s.map(|s|s.elapsed).unwrap_or(0),
        "visited":j.map(|j|j.visited.load(Ordering::Relaxed)).unwrap_or(0),"found":j.map(|j|j.found.load(Ordering::Relaxed)).unwrap_or(0)})
@@ -273,7 +274,8 @@ fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let q=a.get("query").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
     ensure!(q.len()<=512,"Search too long");
     let path=a.get("path").and_then(Value::as_str);if let Some(path)=path{ensure!(path.len()<=4096,"Path too long");}
-    let kind=a.get("kind").and_then(Value::as_str).unwrap_or("symbols");ensure!(["symbols","imports"].contains(&kind),"Invalid semantic kind");
+    let kind=a.get("kind").and_then(Value::as_str).unwrap_or("symbols");ensure!(["symbols","imports","calls"].contains(&kind),"Invalid semantic kind");
+    let match_mode=a.get("matchMode").and_then(Value::as_str).unwrap_or("contains");ensure!(["contains","exact"].contains(&match_mode),"Invalid match mode");
     let (l,o)=page(a);let l=l.min(30);let mut items=Vec::new();let mut skipped=0i64;let mut more=false;let mut response_bytes=0usize;
     // Search in stable path and source order. No unbounded sort or full JSON construction.
     'files:for e in &s.files{
@@ -281,8 +283,10 @@ fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
         let path_matches=q.is_empty()||e.path.to_lowercase().contains(&q);
         let Some(analysis)=&e.analysis else{continue;};
         let Some(hash)=&e.hash else{continue;};
-        for fact in &analysis.facts{
-            if fact.is_import!=(kind=="imports")||(!path_matches&&!fact.name.to_lowercase().contains(&q)){continue;}
+        let observations=if kind=="calls"{&analysis.calls}else{&analysis.facts};
+        for fact in observations{
+            if fact.is_import!=(kind=="imports"){continue;}
+            let matches=if match_mode=="exact"{fact.name==a["query"].as_str().unwrap_or("").trim()}else{path_matches||fact.name.to_lowercase().contains(&q)};if !matches{continue;}
             if skipped<o{skipped+=1;continue;}
             if items.len()>=l as usize{more=true;break 'files;}
             let mut item=fact.json();
@@ -295,7 +299,7 @@ fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
         }
     }
     Ok(json!({"items":items,"nextOffset":if more{Some(o+items.len() as i64)}else{None},"generation":s.generation,
-        "parserVersion":semantic::VERSION,"partial":s.partial||s.semantic_partial>0,"evidence":"syntax"}))
+        "parserVersion":semantic::VERSION,"partial":s.partial||if kind=="calls"{s.call_partial>0}else{s.semantic_partial>0},"evidence":"syntax"}))
 }
 fn file_semantics(p:&str,root:&Path,a:&Value)->Result<Value>{
     let s=snapshot(p,root)?;check_generation(a,&s)?;let path=field(a,"path",4096,true)?;
@@ -304,7 +308,7 @@ fn file_semantics(p:&str,root:&Path,a:&Value)->Result<Value>{
     Ok(json!({"path":path,"hash":e.hash,"generation":s.generation,"language":Grammar::for_path(path).map(|g|g.label()),
       "parseStatus":analysis.map(|a|a.status).unwrap_or("not-indexed"),"syntaxErrors":analysis.map(|a|a.syntax_errors),
       "symbols":analysis.map(|a|a.facts.iter().filter(|f|!f.is_import).count()).unwrap_or(0),
-      "imports":analysis.map(|a|a.facts.iter().filter(|f|f.is_import).count()).unwrap_or(0),"parserVersion":semantic::VERSION}))
+      "imports":analysis.map(|a|a.facts.iter().filter(|f|f.is_import).count()).unwrap_or(0),"calls":analysis.map(|a|a.calls.len()).unwrap_or(0),"callsPartial":analysis.is_none_or(|a|a.calls_partial),"parserVersion":semantic::VERSION}))
 }
 
 
@@ -344,8 +348,8 @@ pub(super) fn shared_reference_index(c:&Connection,p:&str,a:&Value)->Result<Shar
 fn shared_status(p:&str,root:&Path,a:&Value)->Result<Value>{
     let snapshot=authorized_snapshot(p,root,a)?;
     let all=lock()?;let state=all.get(p).filter(|s|s.scope_id==a["repositoryScope"].as_str().unwrap_or(""));
-    context::bounded(json!({"generation":snapshot.generation,"snapshotAtMs":snapshot.created_at_ms,"watchEnabled":state.is_some_and(|s|s.watch.is_some()),"files":snapshot.files.len(),"syntaxFacts":snapshot.semantic_count,
-      "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,
+    context::bounded(json!({"generation":snapshot.generation,"snapshotAtMs":snapshot.created_at_ms,"watchEnabled":state.is_some_and(|s|s.watch.is_some()),"files":snapshot.files.len(),"syntaxFacts":snapshot.semantic_count,"callSites":snapshot.call_count,
+      "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,"incompleteCallFiles":snapshot.call_partial,
       "status":state.map(|s|s.status).unwrap_or("unavailable"),"watchPending":state.and_then(|s|s.watch.as_ref()).is_some_and(|w|w.state().0),"watchFaulted":state.and_then(|s|s.watch.as_ref()).is_some_and(|w|w.state().1),"parserVersion":semantic::VERSION,
       "evidence":"syntax and path heuristics; no compiler resolution","refresh":"Use the Architect desktop to scan."}),context::budget(a))
 }
@@ -355,7 +359,7 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let (limit,offset)=page(a);
     ensure!(offset==0||a.get("generation").and_then(Value::as_str).is_some(),"Continue with the original snapshot generation");
     let kind=a.get("kind").and_then(Value::as_str).unwrap_or("files");
-    ensure!(["files","symbols","imports"].contains(&kind),"Invalid repository search kind");
+    ensure!(["files","symbols","imports","calls"].contains(&kind),"Invalid repository search kind");
     let query=field(a,"query",512,true)?;
     ensure!(!query.trim().is_empty(),"Use a targeted repository search");
     let mut request=a.clone();request["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20).min(limit));
@@ -366,7 +370,7 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let (scan_status,watch_pending,watch_faulted)={let all=lock()?;let state=all.get(p);let flags=state.and_then(|s|s.watch.as_ref()).map(|w|w.state()).unwrap_or((false,false));(state.map(|s|s.status).unwrap_or("unavailable"),flags.0,flags.1)};
     let envelope=|included:&Vec<Value>|json!({"generation":snapshot.generation,"snapshotAtMs":snapshot.created_at_ms,"scanStatus":scan_status,"watchPending":watch_pending,"watchFaulted":watch_faulted,"kind":kind,"items":included,
       "nextOffset":if included.len()<items.len()||response["nextOffset"].is_number(){Some(offset+included.len() as i64)}else{None},
-      "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,"parserVersion":semantic::VERSION});
+      "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,"incompleteCallFiles":snapshot.call_partial,"parserVersion":semantic::VERSION});
     let mut out=Vec::new();
     for item in items{
         out.push(item.clone());
