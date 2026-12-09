@@ -484,7 +484,7 @@ try{
  const attached=await readTool("ui_attach_capture",{id:cloudEntity.id,revision:"1",captureId:capture.id});assert.equal(attached.revision,"2");
  assert.equal((await tool("ui_attach_capture",{id:cloudEntity.id,revision:"1",captureId:capture.id})).isError,true);
  const attachedRecord=await page.evaluate(({p,id})=>window.architect.call("architecture.get",{projectId:p,id}),{p:project.id,id:cloudEntity.id});assert.equal(attachedRecord.model.ui.assets[0].hash,capture.sha256);
- await mkdir("artifacts/ux/native-lab",{recursive:true});await writeFile("artifacts/ux/native-lab/knowledge.png",pixels);
+ await mkdir("artifacts/ui",{recursive:true});await writeFile("artifacts/ui/ux-lab-knowledge.png",pixels);
  console.log("NATIVE_UI_LAB PASS scoped remote stdio, rendered Electron PNG, DOM audit, pixel comparison, exact-revision managed asset attachment");
  const aUpdated=await readTool("update_architecture_entity",{id:cloudEntity.id,revision:"2",patch:{description:"Changed through MCP"}});
  assert.equal(aUpdated.revision,"3");assert.equal((await tool("update_architecture_entity",{id:cloudEntity.id,revision:"1",patch:{description:"Stale"}})).isError,true);
