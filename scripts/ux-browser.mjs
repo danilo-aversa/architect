@@ -47,7 +47,7 @@ const scenarios=[
  {id:"documents",nav:"Documents",prepare:async p=>{await pick(p,/Fixture design document/);await pick(p,/Fixture section/);await field(p,"Section Markdown").waitFor();}},
  {id:"architecture",nav:"Architecture",prepare:async p=>{await pick(p,/Fixture data entity/);await field(p,"Architecture name").waitFor();await click(p,"Show map");}},
  {id:"ui-ux",nav:"UI/UX",prepare:async p=>{await pick(p,/Native Button/);await p.locator("[data-native-component=\"component.button\"]").waitFor();}},
- {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();}},
+ {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor({timeout:3000});}},
  {id:"repository",nav:"Repository",prepare:async p=>{await pick(p,/VeryLongComponentNameWithoutWordBreaks/);await p.locator(".source-code").waitFor();}},
  {id:"work-items",nav:"Work items",prepare:async p=>{await pick(p,/Fixture work item/);await field(p,"Work title").waitFor();}},
  {id:"chat-coordinator",nav:"Chat Coordinator",prepare:async p=>{await pick(p,/Fixture development slot/);await click(p,"Chat history");await p.locator(".collab-record").first().waitFor();}},
