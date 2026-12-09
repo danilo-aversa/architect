@@ -1,1 +1,1 @@
-Release Architect 0.23.2: independent UI/UX workspace, catalogue and visual Lab; verify actual installed navigation. 2026-12-09.
+PRIORITY: publish Windows installer with automatic Architect Janitor, scoped cleanup and installed smoke. 2026-12-09.

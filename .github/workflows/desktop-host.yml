@@ -9,6 +9,7 @@ on:
       - "scripts/xlsx-import.test.cjs"
       - "scripts/xlsx-fixture.cjs"
       - "scripts/storage.test.cjs"
+      - "scripts/janitor.test.cjs"
       - "scripts/tunnel-manager.test.cjs"
       - "scripts/plugin-package.test.mjs"
       - "plugins/package.mjs"
@@ -72,3 +73,6 @@ jobs:
 
       - name: Managed tunnel lifecycle tests
         run: npm run test:tunnel
+
+      - name: Janitor safety and cleanup tests
+        run: npm run test:janitor

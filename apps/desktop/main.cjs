@@ -1,24 +1,30 @@
-const {app,BrowserWindow,ipcMain,dialog,clipboard,Menu,safeStorage}=require("electron");
+const {app,BrowserWindow,ipcMain,dialog,clipboard,Menu,safeStorage,session}=require("electron");
 const {join,resolve}=require("node:path");const {randomUUID}=require("node:crypto");const github=require("./github-client.cjs");
 const {mkdirSync,readdirSync,realpathSync,existsSync,rmSync}=require("node:fs");const {CoreClient}=require("./core-client.cjs");const {LocalAccess}=require("./local-access.cjs");
 const storageApi=require("./storage.cjs");let storage;
 try{storage=storageApi.boot({argv:process.argv,env:process.env,executable:process.execPath,packaged:app.isPackaged});if(storage)storageApi.apply(app,storage.config);}
 catch(e){storage=null;dialog.showErrorBox("Architect storage unavailable",String(e.message||e));app.exit(1);}
-const allowed=new Set(["ping","project.list","project.create","project.update","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision","decision.links","decision.candidates","decision.supersede","decision.correct","chronology.list","context.overview","context.search","context.get","context.changes","work.list","work.get","work.save","work.summary","chat.list","chat.get","chat.history","chat.create","chat.update","chat.reserve","chat.start","chat.finish","chat.interrupt","chat.handoff","chat.suspend","chat.resume","register.list","register.get","register.create","register.rename","register.column.add","register.row.add","register.query","register.cell.get","register.cell.set","register.cells.set","repository.status","repository.scan","repository.cancel","repository.list","repository.preview","repository.semantic.search","repository.semantic.file","repository.share.info","repository.watch","architecture.list","architecture.ui.seed","architecture.ui.asset.get","architecture.knowledge.links","architecture.record.links","architecture.target.search","architecture.get","architecture.revision","architecture.save","architecture.archive","architecture.restore","architecture.edges","architecture.edge.create","architecture.edge.update","architecture.edge.archive","architecture.edge.restore","architecture.source.inspect","architecture.history","document.list","document.get","document.save","document.archive","document.restore","document.sections","document.section.get","document.section.save","document.section.move","document.section.archive","document.section.restore","document.history","github.status","github.list","github.record.get","github.work.links","github.record.links","github.work.link","github.work.unlink"]);let win,core,local,remote,tunnel,storageChanging=false;const workers=new Map();
+const allowed=new Set(["ping","project.list","project.create","project.update","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision","decision.links","decision.candidates","decision.supersede","decision.correct","chronology.list","context.overview","context.search","context.get","context.changes","work.list","work.get","work.save","work.summary","chat.list","chat.get","chat.history","chat.create","chat.update","chat.reserve","chat.start","chat.finish","chat.interrupt","chat.handoff","chat.suspend","chat.resume","register.list","register.get","register.create","register.rename","register.column.add","register.row.add","register.query","register.cell.get","register.cell.set","register.cells.set","repository.status","repository.scan","repository.cancel","repository.list","repository.preview","repository.semantic.search","repository.semantic.file","repository.share.info","repository.watch","architecture.list","architecture.ui.seed","architecture.ui.asset.get","architecture.knowledge.links","architecture.record.links","architecture.target.search","architecture.get","architecture.revision","architecture.save","architecture.archive","architecture.restore","architecture.edges","architecture.edge.create","architecture.edge.update","architecture.edge.archive","architecture.edge.restore","architecture.source.inspect","architecture.history","document.list","document.get","document.save","document.archive","document.restore","document.sections","document.section.get","document.section.save","document.section.move","document.section.archive","document.section.restore","document.history","github.status","github.list","github.record.get","github.work.links","github.record.links","github.work.link","github.work.unlink"]);let win,core,local,remote,tunnel,janitor,activeTemp,storageChanging=false;const workers=new Map();
 function stopWorkers(){for(const worker of workers.values())worker.disable();workers.clear();}
 function trusted(e){return !storageChanging&&win&&!win.isDestroyed()&&e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame;}
 if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}else{
+ const {Janitor,createSession}=require("./janitor.cjs");
+ try{activeTemp=createSession(storage.config.paths.temp);app.setPath("temp",activeTemp);process.env.TEMP=activeTemp;process.env.TMP=activeTemp;process.env.TMPDIR=activeTemp;}catch(e){dialog.showErrorBox("Architect maintenance storage unavailable",String(e.message||e));app.exit(1);throw e;}
  app.on("second-instance",()=>{if(win){if(win.isMinimized())win.restore();win.focus();}});
  app.whenReady().then(()=>{
   const paths=storage.config.paths,data=paths.data,mcpData=paths.mcp;
+  janitor=new Janitor({paths,activeTemp,cache:session.defaultSession});
+  ipcMain.handle("architect:janitor-status",e=>{if(!trusted(e))throw Error("Operation not available.");return janitor.inventory();});
+  ipcMain.handle("architect:janitor-run",async e=>{if(!trusted(e))throw Error("Operation not available.");await janitor.run("manual");return janitor.inventory();});
+  ipcMain.handle("architect:janitor-policy",(e,value)=>{if(!trusted(e))throw Error("Operation not available.");return janitor.configure(value);});
   for(const name of readdirSync(mcpData)){if(/^mcp-chat-[0-9a-f-]{36}\.json(?:\.[0-9a-f]+)?$/.test(name))rmSync(join(mcpData,name),{force:true});}
   const exe="architect-core"+(process.platform==="win32"?".exe":"");
   core=new CoreClient(app.isPackaged?join(process.resourcesPath,"core",exe):join(__dirname,"../../target/release",exe),join(data,"architect.sqlite"));
   const bridge=app.isPackaged?join(process.resourcesPath,"core","architect-mcp.exe"):join(__dirname,"../../target/release","architect-mcp"+(process.platform==="win32"?".exe":""));
   const notify=status=>{if(win&&!win.isDestroyed())win.webContents.send("architect:mcp-status",status);};
   const mutate=change=>{if(win&&!win.isDestroyed())win.webContents.send(change.type==="architecture"?"architect:architecture-changed":change.type==="register"?"architect:register-changed":change.type==="collaboration"?"architect:collaboration-changed":"architect:knowledge-changed",change);};
-  local=new LocalAccess(core,mcpData,bridge,notify,mutate,"local",null,paths.temp);
-  remote=new LocalAccess(core,mcpData,bridge,notify,mutate,"remote",null,paths.temp);
+  local=new LocalAccess(core,mcpData,bridge,notify,mutate,"local",null,activeTemp);
+  remote=new LocalAccess(core,mcpData,bridge,notify,mutate,"remote",null,activeTemp);
   const {TunnelManager}=require("./tunnel-manager.cjs");
   tunnel=new TunnelManager({directory:mcpData,workspace:realpathSync(data),remote,crypto:safeStorage,notify:s=>{if(win&&!win.isDestroyed())win.webContents.send("architect:tunnel-status",s);}});
   ipcMain.handle("architect:tunnel-status",e=>{if(!trusted(e))throw Error("Operation not available.");return tunnel.status();});
@@ -222,7 +228,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   ipcMain.handle("architect:window-action",(e,action)=>{if(!trusted(e))throw Error("Operation not available.");applyWindowAction(win,action);});
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",e=>e.preventDefault());win.webContents.on("will-attach-webview",e=>e.preventDefault());
   win.on("closed",()=>{win=null;});core.on("unavailable",()=>{tunnel?.revoke();local?.disable();remote?.disable();stopWorkers();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
-  return win.loadFile(join(__dirname,"../../build/renderer/index.html")).then(()=>{void tunnel.restore();});
+  return win.loadFile(join(__dirname,"../../build/renderer/index.html")).then(()=>{janitor.start();void tunnel.restore();});
  }).catch(e=>{dialog.showErrorBox("Architect could not start",e.message);app.quit();});
- app.on("window-all-closed",()=>app.quit());app.on("will-quit",()=>{tunnel?.close();local?.disable();remote?.disable();stopWorkers();core?.stop();});
+ app.on("window-all-closed",()=>app.quit());app.on("will-quit",()=>{janitor?.stop();tunnel?.close();local?.disable();remote?.disable();stopWorkers();core?.stop();});
 }

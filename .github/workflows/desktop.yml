@@ -73,6 +73,8 @@ jobs:
         run: npm run test:xlsx
       - name: Explicit storage tests
         run: npm run test:storage
+      - name: Janitor safety and cleanup tests
+        run: npm run test:janitor
       - name: Managed tunnel lifecycle tests
         run: npm run test:tunnel
       - name: Strict shared UI compliance and negative tests

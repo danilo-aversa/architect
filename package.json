@@ -25,7 +25,8 @@
     "ux:lab": "node scripts/ux-lab-mcp.mjs",
     "review:ui": "node scripts/ux-browser.mjs --deep",
     "test:ux:desktop": "node scripts/ux-desktop.mjs",
-    "test:tunnel": "node --test scripts/tunnel-manager.test.cjs"
+    "test:tunnel": "node --test scripts/tunnel-manager.test.cjs",
+    "test:janitor": "node --test scripts/janitor.test.cjs"
   },
   "dependencies": {
     "react": "19.1.1",
@@ -68,7 +69,8 @@
       "apps/desktop/ux-lab.cjs",
       "apps/desktop/ux-lab-preload.cjs",
       "apps/desktop/ux-dom.cjs",
-      "apps/desktop/tunnel-manager.cjs"
+      "apps/desktop/tunnel-manager.cjs",
+      "apps/desktop/janitor.cjs"
     ],
     "extraResources": [
       {

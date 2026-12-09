@@ -1,5 +1,5 @@
 import {_electron as electron} from "playwright";
-import {mkdtemp,rm,readFile,mkdir,writeFile} from "node:fs/promises";
+import {mkdtemp,rm,readFile,mkdir,writeFile,utimes,access} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {resolve,join} from "node:path";
 import assert from "node:assert/strict";
@@ -16,6 +16,7 @@ try{
  const initialStorage=storageApi.ensureDirs(storageApi.defaults(storageRoot));
  storageApi.saveConfig(locator,initialStorage,{create:true});
  const mcpData=initialStorage.paths.mcp;
+ const staleLog=join(initialStorage.paths.logs,"architect.log.1"),keepFile=join(initialStorage.paths.logs,"personal.txt");await writeFile(staleLog,"old log");await writeFile(keepFile,"keep");const oldDate=new Date(Date.now()-40*86400000);await utimes(staleLog,oldDate,oldDate);await utimes(keepFile,oldDate,oldDate);
  const launch=(windowed=true)=>electron.launch({executablePath:join(applicationDir,"Architect.exe"),env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator,ARCHITECT_TEST_WINDOWED:windowed?"1":"0"}});
 
  app=await launch(false);let page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Online",{exact:true}).waitFor({timeout:30000});
@@ -623,6 +624,8 @@ try{
  // IPC and the subsequent launch of the copied workspace are real.
  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},backupFile);
  await page.getByRole("button",{name:"Settings",exact:true}).click();
+ await page.getByRole("button",{name:"Clean now",exact:true}).click();
+ const janitor=await page.evaluate(()=>window.architect.janitorRun());assert.ok(janitor.last);assert.ok(janitor.activeTemp.startsWith(initialStorage.paths.temp));await assert.rejects(access(staleLog));await access(keepFile);assert.ok(janitor.categories.data.bytes>0);console.log("JANITOR PASS installed executable automatic cleanup, manual cleanup, protected unknown file and storage inventory");
  await assertSharedUi(page,"settings",{snapshot:true,app});
  await page.getByRole("button",{name:"Back up database",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Backup saved"}).waitFor();
@@ -649,7 +652,8 @@ try{
  console.log("Backup restoration: real IPC, verified copy, restored workspace launch, document persistence and original workspace unchanged PASS (native picker stubbed)");
  const configured=await page.evaluate(()=>window.architect.storageInfo());assert.equal(configured.locator,locator);assert.deepEqual(configured.paths,initialStorage.paths);
  const effective=await app.evaluate(({app})=>({appData:app.getPath("appData"),userData:app.getPath("userData"),sessionData:app.getPath("sessionData"),temp:app.getPath("temp"),crashes:app.getPath("crashDumps"),logs:app.getPath("logs")}));
- assert.deepEqual(effective,{appData:initialStorage.paths.configuration,userData:initialStorage.paths.configuration,sessionData:initialStorage.paths.cache,temp:initialStorage.paths.temp,crashes:initialStorage.paths.crashes,logs:initialStorage.paths.logs});
+ const activeJanitor=await page.evaluate(()=>window.architect.janitorStatus());assert.ok(activeJanitor.activeTemp.startsWith(initialStorage.paths.temp));
+ assert.deepEqual(effective,{appData:initialStorage.paths.configuration,userData:initialStorage.paths.configuration,sessionData:initialStorage.paths.cache,temp:activeJanitor.activeTemp,crashes:initialStorage.paths.crashes,logs:initialStorage.paths.logs});
  // Exercise actual relocation; stub only picker/confirmation/relaunch.
  const moved=join(data,"Moved Database");await mkdir(moved);
  await app.evaluate(({app,dialog},directory)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[directory]});dialog.showMessageBox=async()=>({response:1});app.relaunch=()=>{};globalThis.__originalArchitectQuit=app.quit.bind(app);app.quit=()=>{};},moved);
