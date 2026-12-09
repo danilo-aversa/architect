@@ -33,7 +33,7 @@ export function WorkerGrants({projectId,mode,documents,registers,repo,github,mor
  }
  return <Layout as="section" className="mcp-section worker-grants">
  <Layout className="context-tools"><Text as="strong">Conversation grants ({grants.length})</Text><Button disabled={busy} onClick={()=>refresh()}>Refresh worker grants</Button><Button disabled={busy} onClick={()=>setOpen(v=>!v)}>{open?"Cancel worker grant":"New worker grant"}</Button></Layout>
- <Text as="p" className="muted">One grant per conversation. Knowledge is read-only unless enabled. Handoff revokes the old grant; chat identity is configured, not detected automatically.</Text>
+ 
  {grants.map(s=><Layout className="worker-grant" key={s.grantId}><Layout><Text as="strong">{s.workerLabel}</Text><Text as="small">{s.workerConversationId}</Text><Text as="small">{s.lastSuccess?"Last request "+new Date(s.lastSuccess).toLocaleString():"No successful request yet"}</Text></Layout><Layout className="context-tools"><Button onClick={()=>copy(s)}>Copy worker configuration</Button><Button disabled={busy} onClick={()=>revoke(s.grantId!)}>Revoke worker grant</Button></Layout></Layout>)}
  {open&&<FieldGroup disabled={busy} className="worker-form">
  <FieldLabel className="edit-label">Conversation<FieldSelect aria-label="Worker chat slot" value={selected} onChange={e=>setSelected(e.target.value)}><FieldOption value="">Select a chat slot</FieldOption>{slots.map(s=><FieldOption key={s.id} value={s.id}>{s.label} · {s.role} · {s.availability}</FieldOption>)}</FieldSelect></FieldLabel>

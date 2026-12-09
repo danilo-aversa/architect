@@ -357,3 +357,13 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .page-tabs{padding-block:10px;margin-bottom:0}
 @media(max-width:980px){.wb-shell[data-wb-full-layout=true]{--ar-rail:224px;--ar-page-padding:14px}.sidebar.sidebar-expanded{flex-basis:190px}}
 @media(max-height:700px){.sidebar.sidebar-compact,.sidebar.sidebar-expanded{gap:6px;padding-block:6px}.sidebar.sidebar-compact .ar-nav-button,.sidebar.sidebar-expanded .ar-nav-button{min-height:29px;padding-block:4px}.sidebar .nav-group{padding-top:5px}.sidebar .project-list{max-height:90px}}
+
+/* Consistent collection search, filters and editor toolbars. */
+.wb-shell :is(.arch-list,.docs-list,.register-list,.repository-list,.collab-list)>.search{margin:0 0 8px}
+.wb-shell :is(.arch-list,.docs-list,.register-list,.repository-list,.collab-list)>.wb-list-row{margin-block:2px}
+.wb-shell :is(.arch-list,.docs-list,.register-list,.repository-list,.collab-list)>.arch-check{margin:8px 0 12px}
+.wb-shell :is(.arch-detail,.docs-detail,.register-main,.repository-preview,.collab-detail)>.context-tools:first-child{min-height:34px;margin:0 0 12px}
+.ar-page-body>.context-tools:first-child{margin-top:14px}
+.ar-page-body>.wb-accordion:first-child{margin-top:14px}
+.ar-page-body>.wb-list-row{width:auto;margin-block:3px}
+.wb-shell .wb-accordion-content[hidden]{display:none!important}

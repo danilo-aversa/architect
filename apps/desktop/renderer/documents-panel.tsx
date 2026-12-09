@@ -1,4 +1,4 @@
-import { RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, Button, ListRow, WorkspacePage } from "./ui/index.js";
+import { RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 import {ArchitectureBacklinks} from "./architecture-backlinks";
 
@@ -81,15 +81,15 @@ export function DocumentsPanel({projectId,onClose,initialDocumentId,initialSecti
      if(dt===docTicket.current&&st===sectionTicket.current)setHistory(v=>({kind,id:record.id,items:offset&&v?.id===record.id?[...v.items,...r.items]:r.items,nextOffset:r.nextOffset}));
    }catch(e){setError(errorText(e));}
  }
- return <WorkspacePage title="Documents" closeLabel="Close documents" className="documents-dialog" onClose={onClose} canLeave={confirmDoc} closeDisabled={busy}>
+ return <WorkspacePage title="Documents" className="documents-dialog" onClose={onClose} canLeave={confirmDoc} closeDisabled={busy}>
  <Layout className="docs-layout"><Layout as="section" aria-label="Documents and contents" className="docs-list">
- <Layout className="context-tools"><Button variant="primary" disabled={busy} onClick={newDoc}>New document</Button><Button disabled={busy} onClick={importMarkdown}>Import Markdown</Button></Layout>
- <FieldLabel className="search"><FieldInput aria-label="Search documents" placeholder="Search documents" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>
+ <CollectionHeader label="Documents" addLabel="New document" onAdd={newDoc} disabled={busy}><Button presentation="icon" aria-label="Import Markdown" title="Import Markdown" disabled={busy} onClick={importMarkdown}><Icon name="file"/></Button></CollectionHeader>
+ <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label="Search documents" placeholder="Search documents" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>
  <FieldLabel className="arch-check"><FieldInput type="checkbox" checked={archive} onChange={e=>setArchive(e.target.checked)}/> Archived documents</FieldLabel>
  {docs.map(d=><ListRow key={d.id} selected={doc?.id===d.id} disabled={busy} onClick={()=>selectDoc(d.id)}><Text as="strong">{d.title}</Text><Text as="small">r{d.revision}{d.origin?" · imported":""}</Text></ListRow>)}
- {docMore!==null&&<Button onClick={()=>loadDocs(docMore)}>More documents</Button>}{!docs.length&&<Text as="p" className="muted">No matching documents.</Text>}
+ {docMore!==null&&<Button onClick={()=>loadDocs(docMore)}>More documents</Button>}{query&&!docs.length&&<Text as="p" className="muted">No results</Text>}
  {doc?.revision&&<Layout className="docs-contents"><Text as="h2">Contents</Text><Layout className="context-tools"><Button disabled={busy||doc.archived} onClick={()=>newSection(null)}>Add root section</Button><Button disabled={busy||doc.archived||!section?.revision||section.archived} onClick={()=>newSection(section!.id)}>Add child section</Button></Layout>
- <FieldLabel className="search"><FieldInput aria-label="Search document sections" value={sectionQuery} onChange={e=>setSectionQuery(e.target.value)} placeholder="Search sections"/></FieldLabel>
+ <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label="Search document sections" value={sectionQuery} onChange={e=>setSectionQuery(e.target.value)} placeholder="Search sections"/></FieldLabel>
  <FieldLabel className="arch-check"><FieldInput type="checkbox" checked={includeArchived} onChange={e=>setIncludeArchived(e.target.checked)}/> Include archived sections</FieldLabel>
  {sections.map(s=><ListRow key={s.id} selected={section?.id===s.id} className="docs-section" depth={s.depth-1} disabled={busy} onClick={()=>selectSection(s.id)}><Text as="strong">{s.title}</Text><Text as="small">{s.archived?"Archived · ":""}r{s.revision}</Text></ListRow>)}
  {sectionMore!==null&&<Button onClick={()=>loadTree(doc.id,sectionMore)}>More sections</Button>}{!sections.length&&<Text as="p" className="muted">No matching sections.</Text>}</Layout>}
@@ -104,9 +104,9 @@ export function DocumentsPanel({projectId,onClose,initialDocumentId,initialSecti
  <FieldGroup disabled={busy||doc.archived||section.archived}><FieldLabel className="edit-label">Section title<FieldInput aria-label="Section title" value={section.title} onChange={e=>sectionField("title",e.target.value)} maxLength={256}/></FieldLabel><FieldLabel className="edit-label">Markdown body<FieldTextArea className="docs-body" aria-label="Section Markdown" value={section.body} onChange={e=>sectionField("body",e.target.value)}/></FieldLabel></FieldGroup>
  {section.revision&&!section.archived&&!doc.archived&&<Layout className="context-tools"><Button disabled={busy||sectionDirty} onClick={()=>move("up")}>Move up</Button><Button disabled={busy||sectionDirty} onClick={()=>move("down")}>Move down</Button><FieldLabel className="edit-label docs-parent">Parent<FieldSelect aria-label="Section parent" value={parent} onChange={e=>setParent(e.target.value)}><FieldOption value="">Root</FieldOption>{parent&&!sections.some(s=>s.id===parent)&&<FieldOption value={parent}>Current parent</FieldOption>}{sections.filter(s=>!s.archived&&s.id!==section.id).map(s=><FieldOption key={s.id} value={s.id}>{"—".repeat(s.depth-1)} {s.title}</FieldOption>)}</FieldSelect></FieldLabel><Button disabled={busy||sectionDirty||parent===(section.parentId||"")} onClick={()=>move("parent")}>Move to parent</Button></Layout>}
  </Layout>}
- {history&&<Layout className="arch-block"><Layout className="context-tools"><Text as="h2">{history.kind==="section"?"Section":"Document"} history</Text><Button onClick={()=>setHistory(null)}>Close history</Button></Layout>{history.items.map(v=><Disclosure key={v.revision}><DisclosureTitle>r{v.revision} · {v.title}</DisclosureTitle><Text as="pre" className="arch-source">{"body" in v?v.body:v.summary}</Text></Disclosure>)}{history.nextOffset!==null&&<Button onClick={()=>showHistory(history.kind,history.nextOffset!)}>More revisions</Button>}</Layout>}
- {!section&&doc.revision&&<Text as="p" className="muted">Select a section in Contents or add a new one. Only the selected section body is loaded.</Text>}
- </>:<Text as="p" className="muted">Create a document or import a Markdown file.</Text>}
+ {history&&<Layout className="arch-block"><Layout className="context-tools"><Text as="h2">{history.kind==="section"?"Section":"Document"} history</Text><Button onClick={()=>setHistory(null)}>Close history</Button></Layout>{history.items.map(v=><AccordionSection key={v.revision} label={`r${v.revision} · ${v.title}`}><Text as="pre" className="arch-source">{"body" in v?v.body:v.summary}</Text></AccordionSection>)}{history.nextOffset!==null&&<Button onClick={()=>showHistory(history.kind,history.nextOffset!)}>More revisions</Button>}</Layout>}
+ {!section&&doc.revision&&<WorkspaceEmpty icon="file" message="Select a section"/>}
+ </>:<WorkspaceEmpty icon="file" message={docs.length?"Select a document":"No documents"}/>}
  {doc?.revision&&<ArchitectureBacklinks key={doc.id} projectId={projectId} targetKind="document" targetId={doc.id} onOpen={(id,archived)=>{if(confirmDoc())onOpenArchitecture(id,archived);}}/>}
  {section?.revision&&<ArchitectureBacklinks key={section.id} projectId={projectId} targetKind="section" targetId={section.id} onOpen={(id,archived)=>{if(confirmDoc())onOpenArchitecture(id,archived);}}/>}
  {message&&<Text as="p" role="status">{message}</Text>}{error&&<Text as="p" role="alert">{error}</Text>}</Layout></Layout></WorkspacePage>
