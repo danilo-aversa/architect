@@ -5,3 +5,7 @@ Architecture is the declared project model, not an automatically generated call 
 ## Scoped AI navigation (0.13)
 
 Architecture sharing is opt-in per local/remote grant. Names, lifecycle and descriptions of active entities are available with explicit search/get; relationship navigation filters archived endpoints and Local-only Knowledge before pagination. Relationship rationale is kept local in this first MCP view. Source relationships are requested separately and require both architecture and repository grants; only anchors matching the current root revision and allowed indexed path/fingerprint are exposed. A returned source pointer is not a claim that the source is unchanged: read_source verifies actual bytes. No model-facing mutations of architecture yet. No source body or absolute root is disclosed by architecture tools.
+
+## Reverse Knowledge navigation
+
+A saved Knowledge record exposes Architecture links, a paginated local projection of the existing authored edges. Each result identifies the source entity, relation, rationale and archive state; selecting it opens the entity directly (including archived entities). Refresh after changing links. No duplicated record or migration is required. This local API is not exposed to MCP; the existing architecture and Knowledge grants remain unchanged.

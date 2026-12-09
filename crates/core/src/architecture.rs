@@ -272,10 +272,27 @@ fn shared_sources(c:&Connection,p:&str,i:&str,a:&Value,limit:i64,offset:i64)->Re
     shared_page(a,items,more,offset,json!({"entityId":i,"targetKind":"source","generation":allowed.generation()}))
 }
 
+// Reverse navigation is a projection of existing authored relationships, not
+// a duplicated record. This local-only API includes archived endpoints.
+fn knowledge_links(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let n=id(a,"id")?;get_note(c,p,n)?;
+    let (limit,offset)=page(a);let limit=limit.min(30);
+    let mut st=c.prepare("SELECT e.id,e.relation,e.rationale,e.archived,a.id,a.name,a.kind,a.status,a.archived
+        FROM architecture_edges e JOIN architecture_entities a ON a.project_id=e.project_id AND a.id=e.from_id
+        WHERE e.project_id=? AND e.target_kind='note' AND e.target_id=?
+        ORDER BY e.archived,a.archived,a.name,a.id,e.id LIMIT ? OFFSET ?")?;
+    let items=st.query_map(params![p,n,limit+1,offset],|r|Ok(json!({
+        "id":r.get::<_,String>(0)?,"relation":r.get::<_,String>(1)?,"rationale":r.get::<_,String>(2)?,
+        "archived":r.get::<_,bool>(3)?,"entityId":r.get::<_,String>(4)?,"name":r.get::<_,String>(5)?,
+        "kind":r.get::<_,String>(6)?,"status":r.get::<_,String>(7)?,"entityArchived":r.get::<_,bool>(8)?
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(paged(items,limit,offset))
+}
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     match m{
         "architecture.list"=>list(c,p,a),
+        "architecture.knowledge.links"=>knowledge_links(c,p,a),
         "architecture.shared.search"=>shared_search(c,p,a),
         "architecture.shared.get"=>shared_get(c,p,a),
         "architecture.shared.relations"=>shared_relations(c,p,a),
@@ -320,6 +337,30 @@ pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
 mod tests{
     use super::*;
     fn uid()->String{Uuid::new_v4().to_string()}
+    #[test]fn knowledge_backlinks_are_scoped_paginated_and_preserve_archive(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_string();
+        let other=super::super::dispatch(&mut c,"project.create",&json!({"name":"Other"})).unwrap()["id"].as_str().unwrap().to_string();
+        let n=uid();
+        save_note(&mut c,&json!({"projectId":p,"id":n,"title":"Decision","kind":"Decision","summary":"","body":"Private","provenance":"Declared","visibility":"Local"})).unwrap();
+        let e=uid();
+        dispatch(&mut c,"architecture.save",&json!({"projectId":p,"id":e,"name":"Core","kind":"Component","status":"Planned","description":""})).unwrap();
+        let first=uid();let second=uid();
+        for (i,relation) in [(&first,"justified-by"),(&second,"documents")]{
+            dispatch(&mut c,"architecture.edge.create",&json!({"projectId":p,"id":i,"fromId":e,"targetKind":"note","targetId":n,"relation":relation,"rationale":"reason"})).unwrap();
+        }
+        let result=dispatch(&mut c,"architecture.knowledge.links",&json!({"projectId":p,"id":n,"limit":1})).unwrap();
+        assert_eq!(result["items"].as_array().unwrap().len(),1);assert_eq!(result["nextOffset"],1);
+        assert!(result["items"][0].get("body").is_none());
+        let next=dispatch(&mut c,"architecture.knowledge.links",&json!({"projectId":p,"id":n,"limit":1,"offset":1})).unwrap();
+        assert_ne!(result["items"][0]["id"],next["items"][0]["id"]);
+        assert!(dispatch(&mut c,"architecture.knowledge.links",&json!({"projectId":other,"id":n})).is_err());
+        dispatch(&mut c,"architecture.edge.archive",&json!({"projectId":p,"id":first,"revision":"1"})).unwrap();
+        dispatch(&mut c,"architecture.archive",&json!({"projectId":p,"id":e,"revision":"1"})).unwrap();
+        let result=dispatch(&mut c,"architecture.knowledge.links",&json!({"projectId":p,"id":n})).unwrap();
+        assert_eq!(result["items"][0]["id"],second);assert_eq!(result["items"][1]["archived"],true);
+        assert_eq!(result["items"][0]["entityArchived"],true);
+    }
     fn project(c:&mut Connection)->String{super::super::dispatch(c,"project.create",&json!({"name":"Architecture fixture"})).unwrap()["id"].as_str().unwrap().to_owned()}
     fn create(c:&mut Connection,p:&str,n:&str)->Value{
         dispatch(c,"architecture.save",&json!({"projectId":p,"id":uid(),"name":n,"kind":"Component","status":"Planned","description":"Declared design"})).unwrap()

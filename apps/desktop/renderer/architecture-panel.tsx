@@ -59,8 +59,8 @@ function RelationshipForm({projectId,entity,onSaved,onCancel,onBusy}:{projectId:
  <Layout className="context-tools"><Button onClick={()=>{if((!chosen&&!rationale)||confirm("Discard unsaved relationship?"))onCancel();}}>Cancel relationship</Button><Button variant="primary" disabled={!chosen||busy} onClick={save}>Save relationship</Button></Layout></FieldGroup>
  {error&&<Text as="p" role="alert">{error}</Text>}</Layout>
 }
-export function ArchitecturePanel({projectId,onClose,onOpenNote}:{projectId:string;onClose:()=>void;onOpenNote:(id:string,archived:boolean)=>void}){
- const [items,setItems]=useState<Entity[]>([]),[query,setQuery]=useState(""),[archived,setArchived]=useState(false),[more,setMore]=useState<number|null>(null);
+export function ArchitecturePanel({projectId,onClose,onOpenNote,initialEntityId,initialArchived=false}:{projectId:string;onClose:()=>void;onOpenNote:(id:string,archived:boolean)=>void;initialEntityId?:string;initialArchived?:boolean}){
+ const [items,setItems]=useState<Entity[]>([]),[query,setQuery]=useState(""),[archived,setArchived]=useState(initialArchived),[more,setMore]=useState<number|null>(null);
  const [draft,setDraft]=useState<Entity|null>(null),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
  const [edges,setEdges]=useState<Edge[]>([]),[edgeMore,setEdgeMore]=useState<number|null>(null),[oldEdges,setOldEdges]=useState(false),[adding,setAdding]=useState(false);
  const [graph,setGraph]=useState(false);
@@ -81,6 +81,7 @@ export function ArchitecturePanel({projectId,onClose,onOpenNote}:{projectId:stri
    if(!canLeave())return;clean();setError("");setMessage("");const t=++detailTicket.current;setOldEdges(false);
    try{const r=await api.call<Entity>("architecture.get",{projectId,id});if(t===detailTicket.current){setDraft(r);await loadEdges(id,0,false);}}catch(e){if(t===detailTicket.current)setError(err(e));}
  }
+ useEffect(()=>{if(initialEntityId)void select(initialEntityId);return()=>{detailTicket.current++;edgeTicket.current++;inspectTicket.current++;};},[projectId,initialEntityId]);
  function create(){if(!canLeave())return;clean();setArchived(false);setDraft(fresh(projectId));setMessage("");setError("");}
  function field<K extends keyof Entity>(k:K,v:Entity[K]){setDraft(d=>d?{...d,[k]:v}:d);setDirty(true);setMessage("");}
  async function mutate(method:string,args:Record<string,unknown>,apply:(v:any)=>Promise<void>|void){
