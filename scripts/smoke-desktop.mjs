@@ -48,4 +48,25 @@ try{
  await page.getByRole("textbox",{name:"Search knowledge",exact:true}).fill("MCP record");
  await page.getByRole("button",{name:/MCP record/}).click();assert.equal(await page.getByRole("textbox",{name:"Summary",exact:true}).inputValue(),"Updated via MCP");
  console.log("Local MCP real stdio: scope, compact reads, read-only denial, revocation, create/update, conflict, desktop visibility PASS");
+ await page.getByRole("button",{name:"Collaboration",exact:true}).click();
+ await page.getByRole("button",{name:"New work item",exact:true}).click();
+ await page.getByRole("textbox",{name:"Work title",exact:true}).fill("Smoke implementation");
+ await page.getByRole("textbox",{name:"Objective",exact:true}).fill("Implement the UI");
+ await page.getByRole("button",{name:"Save work item",exact:true}).click();await page.getByText("Work item saved",{exact:true}).waitFor();
+ await page.getByRole("button",{name:"Chat Coordinator",exact:true}).click();await page.getByRole("button",{name:"New chat slot",exact:true}).click();
+ await page.getByRole("textbox",{name:"Slot label",exact:true}).fill("UI development");
+ await page.getByRole("textbox",{name:"Role",exact:true}).fill("Development");
+ await page.getByRole("button",{name:"Save chat slot",exact:true}).click();await page.getByText("Chat state saved",{exact:true}).waitFor();
+ await page.getByRole("button",{name:"Reserve slot",exact:true}).click();
+ await page.getByRole("checkbox",{name:/Smoke implementation/}).check();
+ await page.getByRole("textbox",{name:"Assignment brief",exact:true}).fill("Implement selection");
+ await page.getByRole("button",{name:"Confirm assignment",exact:true}).click();
+ await page.getByRole("button",{name:"Start assignment",exact:true}).click();
+ await page.getByRole("button",{name:"Handoff",exact:true}).click();await page.getByRole("textbox",{name:"Handoff note",exact:true}).fill("Continue existing assignment");
+ await page.getByRole("button",{name:"Create successor",exact:true}).click();await page.getByText("Current assignment",{exact:true}).waitFor();
+ await page.getByRole("button",{name:"Finish assignment",exact:true}).click();await page.getByRole("combobox",{name:"Outcome",exact:true}).selectOption("Partial");
+ await page.getByRole("textbox",{name:"Delivery result",exact:true}).fill("UI implemented");
+ await page.getByRole("button",{name:"Save delivery and release",exact:true}).click();await page.getByText("Latest delivery · Partial",{exact:true}).waitFor();
+ await page.getByRole("button",{name:"Chat history",exact:true}).click();await page.getByText(/^Handoff ·/).waitFor();
+ console.log("Collaboration: work item, persistent slot, reserve/start, handoff, partial delivery, history PASS");
 }finally{if(client){client.stdin.end();client.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}

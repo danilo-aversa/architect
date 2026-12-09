@@ -1,7 +1,7 @@
 const {app,BrowserWindow,ipcMain,dialog,clipboard}=require("electron");
 const {join,resolve}=require("node:path");const {mkdirSync}=require("node:fs");const {CoreClient}=require("./core-client.cjs");const {LocalAccess}=require("./local-access.cjs");
 if(process.env.ARCHITECT_DATA_DIR){const dir=resolve(process.env.ARCHITECT_DATA_DIR);mkdirSync(dir,{recursive:true});app.setPath("userData",dir);}
-const allowed=new Set(["ping","project.list","project.create","project.update","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision","context.overview","context.search","context.get","context.changes"]);let win,core,local;
+const allowed=new Set(["ping","project.list","project.create","project.update","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision","context.overview","context.search","context.get","context.changes","work.list","work.get","work.save","chat.list","chat.get","chat.history","chat.create","chat.update","chat.reserve","chat.start","chat.finish","chat.interrupt","chat.handoff","chat.suspend","chat.resume"]);let win,core,local;
 function trusted(e){return win&&!win.isDestroyed()&&e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame;}
 if(!app.requestSingleInstanceLock()){app.quit();}else{
  app.on("second-instance",()=>{if(win){if(win.isMinimized())win.restore();win.focus();}});

@@ -1,0 +1,227 @@
+//! Informational work register and chat continuity, independent of code execution.
+use super::*;
+
+pub(super) fn migrate(c:&mut Connection)->Result<()> {
+    let tx=c.transaction()?;
+    tx.execute_batch(r#"
+CREATE TABLE work_items(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),number INTEGER NOT NULL,
+ title TEXT NOT NULL,objective TEXT NOT NULL,status TEXT NOT NULL,next_action TEXT NOT NULL,owner TEXT NOT NULL,
+ area TEXT NOT NULL,priority TEXT NOT NULL,links TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,updated_at TEXT NOT NULL,
+ UNIQUE(project_id,number));
+CREATE INDEX work_project ON work_items(project_id,number);
+CREATE TABLE chat_slots(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),label TEXT NOT NULL,
+ role TEXT NOT NULL,area TEXT NOT NULL,availability TEXT NOT NULL,conversation_id TEXT NOT NULL,
+ assignment_id TEXT,delivery_id TEXT,revision INTEGER NOT NULL DEFAULT 1,updated_at TEXT NOT NULL);
+CREATE INDEX chat_project ON chat_slots(project_id,label,id);
+CREATE TABLE chat_conversations(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),
+ slot_id TEXT NOT NULL REFERENCES chat_slots(id),provider TEXT NOT NULL,link TEXT NOT NULL,
+ predecessor_id TEXT REFERENCES chat_conversations(id),created_at TEXT NOT NULL,archived_at TEXT);
+CREATE INDEX conversation_slot ON chat_conversations(project_id,slot_id,created_at,id);
+CREATE TABLE chat_events(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),
+ slot_id TEXT NOT NULL REFERENCES chat_slots(id),conversation_id TEXT NOT NULL REFERENCES chat_conversations(id),
+ kind TEXT NOT NULL,payload TEXT NOT NULL,at TEXT NOT NULL);
+CREATE INDEX event_slot ON chat_events(project_id,slot_id,at DESC,id);
+CREATE TABLE collaboration_requests(project_id TEXT NOT NULL REFERENCES projects(id),request_id TEXT NOT NULL,
+ method TEXT NOT NULL,arguments TEXT NOT NULL,response TEXT NOT NULL,PRIMARY KEY(project_id,request_id));
+PRAGMA user_version=3;
+"#)?;
+    tx.commit()?;Ok(())
+}
+const WORK:&str="id,project_id,number,title,objective,status,next_action,owner,area,priority,links,revision,updated_at";
+const SLOT:&str="id,project_id,label,role,area,availability,conversation_id,assignment_id,delivery_id,revision,updated_at";
+fn work_row(r:&Row<'_>)->rusqlite::Result<Value>{
+    let number:i64=r.get(2)?;
+    Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"workId":format!("W-{number:04}"),
+    "title":r.get::<_,String>(3)?,"objective":r.get::<_,String>(4)?,"status":r.get::<_,String>(5)?,
+    "nextAction":r.get::<_,String>(6)?,"owner":r.get::<_,String>(7)?,"area":r.get::<_,String>(8)?,
+    "priority":r.get::<_,String>(9)?,"links":r.get::<_,String>(10)?,"revision":r.get::<_,i64>(11)?.to_string(),"updatedAt":r.get::<_,String>(12)?}))
+}
+fn slot_row(r:&Row<'_>)->rusqlite::Result<Value>{
+    Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"label":r.get::<_,String>(2)?,
+    "role":r.get::<_,String>(3)?,"area":r.get::<_,String>(4)?,"availability":r.get::<_,String>(5)?,
+    "conversationId":r.get::<_,String>(6)?,"assignmentId":r.get::<_,Option<String>>(7)?,
+    "deliveryId":r.get::<_,Option<String>>(8)?,"revision":r.get::<_,i64>(9)?.to_string(),"updatedAt":r.get::<_,String>(10)?}))
+}
+fn work(c:&Connection,p:&str,n:&str)->Result<Value>{
+    c.query_row(&format!("SELECT {WORK} FROM work_items WHERE project_id=? AND id=?"),params![p,n],work_row)
+       .optional()?.ok_or_else(||anyhow!("Work item not found in this project"))
+}
+fn slot(c:&Connection,p:&str,n:&str)->Result<Value>{
+    c.query_row(&format!("SELECT {SLOT} FROM chat_slots WHERE project_id=? AND id=?"),params![p,n],slot_row)
+       .optional()?.ok_or_else(||anyhow!("Chat slot not found in this project"))
+}
+fn event_row(r:&Row<'_>)->rusqlite::Result<Value>{
+    let payload:String=r.get(3)?;
+    let v:Value=serde_json::from_str(&payload).map_err(|e|rusqlite::Error::FromSqlConversionFailure(3,rusqlite::types::Type::Text,Box::new(e)))?;
+    Ok(json!({"id":r.get::<_,String>(0)?,"conversationId":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"payload":v,"at":r.get::<_,String>(4)?}))
+}
+fn event(c:&Connection,p:&str,n:Option<&str>)->Result<Value>{
+    match n{None=>Ok(Value::Null),Some(n)=>Ok(c.query_row("SELECT id,conversation_id,kind,payload,at FROM chat_events WHERE project_id=? AND id=?",params![p,n],event_row)?)}
+}
+fn current(c:&Connection,p:&str,n:&str)->Result<Value>{
+    let mut v=slot(c,p,n)?;
+    let conv=s(&v,"conversationId")?;
+    let data=c.query_row("SELECT provider,link,predecessor_id,created_at FROM chat_conversations WHERE project_id=? AND slot_id=? AND id=?",
+        params![p,n,conv],|r|Ok(json!({"provider":r.get::<_,String>(0)?,"link":r.get::<_,String>(1)?,"predecessorId":r.get::<_,Option<String>>(2)?,"createdAt":r.get::<_,String>(3)?})))?;
+    let assignment=event(c,p,v["assignmentId"].as_str())?;let delivery=event(c,p,v["deliveryId"].as_str())?;
+    v["conversation"]=data;v["currentAssignment"]=assignment;v["latestDelivery"]=delivery;Ok(v)
+}
+fn add_event(tx:&Transaction<'_>,p:&str,n:&str,conv:&str,kind:&str,payload:Value)->Result<String>{
+    let e=Uuid::new_v4().to_string();
+    tx.execute(&format!("INSERT INTO chat_events VALUES(?,?,?,?,?,?,{NOW})"),params![e,p,n,conv,kind,payload.to_string()])?;
+    Ok(e)
+}
+fn add_conversation(tx:&Transaction<'_>,p:&str,n:&str,conv:&str,provider:&str,link:&str,previous:Option<&str>)->Result<()>{
+    tx.execute(&format!("INSERT INTO chat_conversations(id,project_id,slot_id,provider,link,predecessor_id,created_at) VALUES(?,?,?,?,?,?,{NOW})"),
+        params![conv,p,n,provider,link,previous])?;Ok(())
+}
+fn work_save(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
+    let n=id(a,"id")?;let title=field(a,"title",512,true)?.trim();let objective=field(a,"objective",4096,false)?;
+    let status=s(a,"status")?;ensure!(["Open","In progress","Done","Archived"].contains(&status),"Invalid work status");
+    let next=field(a,"nextAction",4096,false)?;let owner=field(a,"owner",256,false)?;let area=field(a,"area",256,false)?;
+    let priority=s(a,"priority")?;ensure!(["Low","Normal","High","Urgent"].contains(&priority),"Invalid priority");
+    let links=field(a,"links",4096,false)?;
+    if a.get("revision").map_or(true,Value::is_null){
+        let number:i64=tx.query_row("SELECT COALESCE(max(number),0)+1 FROM work_items WHERE project_id=?",[p],|r|r.get(0))?;
+        tx.execute(&format!("INSERT INTO work_items(id,project_id,number,title,objective,status,next_action,owner,area,priority,links,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,{NOW})"),
+            params![n,p,number,title,objective,status,next,owner,area,priority,links])?;
+    }else{
+        ensure!(tx.execute(&format!("UPDATE work_items SET title=?,objective=?,status=?,next_action=?,owner=?,area=?,priority=?,links=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=?"),
+        params![title,objective,status,next,owner,area,priority,links,p,n,rev(a)?])?==1,"Work item changed; reload");
+    }
+    let v=work(tx,p,n)?;log(tx,p,n,"work.saved",s(&v,"revision")?)?;Ok(v)
+}
+fn chat_create(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
+    let n=id(a,"id")?;let label=field(a,"label",256,true)?;let role=field(a,"role",256,true)?;let area=field(a,"area",256,false)?;
+    let provider=field(a,"provider",128,false)?;let link=field(a,"link",2048,false)?;
+    let conv=Uuid::new_v4().to_string();
+    tx.execute(&format!("INSERT INTO chat_slots(id,project_id,label,role,area,availability,conversation_id,updated_at) VALUES(?,?,?,?,?,'Free',?,{NOW})"),
+      params![n,p,label,role,area,conv])?;
+    add_conversation(tx,p,n,&conv,provider,link,None)?;
+    add_event(tx,p,n,&conv,"Created",json!({"label":label,"role":role,"area":area}))?;
+    log(tx,p,n,"chat.created","1")?;current(tx,p,n)
+}
+fn chat_action(tx:&Transaction<'_>,p:&str,m:&str,a:&Value)->Result<Value>{
+    let n=id(a,"id")?;let conv=id(a,"conversationId")?;let expected=rev(a)?;
+    let v=slot(tx,p,n)?;
+    ensure!(v["conversationId"]==conv&&s(&v,"revision")?.parse::<i64>()?==expected,"Chat changed or conversation replaced; reload");
+    let state=s(&v,"availability")?;
+    let mut new_state=state.to_string();let mut new_conv=conv.to_string();
+    let mut assignment=v["assignmentId"].as_str().map(str::to_string);
+    let mut delivery=v["deliveryId"].as_str().map(str::to_string);
+    match m {
+      "chat.update"=>{
+        let label=field(a,"label",256,true)?;let role=field(a,"role",256,true)?;let area=field(a,"area",256,false)?;
+        tx.execute("UPDATE chat_slots SET label=?,role=?,area=? WHERE project_id=? AND id=?",params![label,role,area,p,n])?;
+        add_event(tx,p,n,conv,"Updated",json!({"label":label,"role":role,"area":area}))?;
+      },
+      "chat.reserve"=>{
+        ensure!(state=="Free","Only a free slot can be reserved");
+        let ids=a.get("workIds").and_then(Value::as_array).ok_or_else(||anyhow!("Work IDs required"))?;
+        ensure!(!ids.is_empty()&&ids.len()<=16,"Select one to sixteen work items");
+        let mut unique=std::collections::HashSet::new();
+        for x in ids {let w=x.as_str().ok_or_else(||anyhow!("Invalid work ID"))?;
+          ensure!(unique.insert(w),"Duplicate work ID");ensure!(work(tx,p,w)?["status"]!="Archived","Work item is archived");}
+        let brief=field(a,"brief",4096,true)?;
+        assignment=Some(add_event(tx,p,n,conv,"Assignment",json!({"workIds":ids,"brief":brief}))?);new_state="Reserved".into();
+      },
+      "chat.start"=>{
+        ensure!(state=="Reserved","Only a reserved slot can start");
+        add_event(tx,p,n,conv,"Started",json!({"assignmentId":assignment}))?;new_state="Busy".into();
+      },
+      "chat.finish"|"chat.interrupt"=>{
+        ensure!(state=="Reserved"||state=="Busy","No active assignment");
+        let outcome=if m=="chat.interrupt"{"Interrupted"}else{s(a,"outcome")?};
+        ensure!(["Completed","Partial","Failed","Interrupted"].contains(&outcome),"Invalid delivery outcome");
+        let result=field(a,"result",4096,true)?;let next=field(a,"nextAction",4096,false)?;
+        let links=field(a,"links",4096,false)?;
+        delivery=Some(add_event(tx,p,n,conv,"Delivery",json!({"assignmentId":assignment,"outcome":outcome,"result":result,"nextAction":next,"links":links}))?);
+        assignment=None;new_state="Free".into();
+      },
+      "chat.handoff"=>{
+        let provider=field(a,"provider",128,false)?;let link=field(a,"link",2048,false)?;let note=field(a,"note",4096,true)?;
+        new_conv=Uuid::new_v4().to_string();
+        tx.execute(&format!("UPDATE chat_conversations SET archived_at={NOW} WHERE project_id=? AND id=?"),params![p,conv])?;
+        add_conversation(tx,p,n,&new_conv,provider,link,Some(conv))?;
+        add_event(tx,p,n,&new_conv,"Handoff",json!({"predecessorId":conv,"assignmentId":assignment,"deliveryId":delivery,"note":note}))?;
+      },
+      "chat.suspend"=>{ensure!(state=="Free","Finish or interrupt the assignment first");new_state="Suspended".into();add_event(tx,p,n,conv,"Suspended",json!({}))?;},
+      "chat.resume"=>{ensure!(state=="Suspended","Slot is not suspended");new_state="Free".into();add_event(tx,p,n,conv,"Resumed",json!({}))?;},
+      _=>bail!("Unknown chat operation")
+    }
+    ensure!(tx.execute(&format!("UPDATE chat_slots SET availability=?,conversation_id=?,assignment_id=?,delivery_id=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND conversation_id=?"),
+      params![new_state,new_conv,assignment,delivery,p,n,expected,conv])?==1,"Chat changed; reload");
+    let v=current(tx,p,n)?;log(tx,p,n,m,s(&v,"revision")?)?;Ok(v)
+}
+fn mutation(c:&mut Connection,p:&str,m:&str,a:&Value)->Result<Value>{
+    let request=id(a,"requestId")?;let arguments=a.to_string();let tx=c.transaction()?;get_project(&tx,p)?;
+    let previous:Option<(String,String,String)>=tx.query_row("SELECT method,arguments,response FROM collaboration_requests WHERE project_id=? AND request_id=?",
+        params![p,request],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+    if let Some((method,args,response))=previous{ensure!(method==m&&args==arguments,"Request ID already used with different arguments");return Ok(serde_json::from_str(&response)?);}
+    let value=match m{"work.save"=>work_save(&tx,p,a)?,"chat.create"=>chat_create(&tx,p,a)?,_=>chat_action(&tx,p,m,a)?};
+    tx.execute("INSERT INTO collaboration_requests VALUES(?,?,?,?,?)",params![p,request,m,arguments,value.to_string()])?;
+    tx.commit()?;Ok(value)
+}
+pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
+    let p=id(a,"projectId")?;
+    match m{
+      "work.list"=>{get_project(c,p)?;let(l,o)=page(a);let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
+        let mut st=c.prepare(&format!("SELECT {WORK} FROM work_items WHERE project_id=? AND (?='' OR instr(lower(title||' '||objective||' '||area),lower(?))>0) ORDER BY number LIMIT ? OFFSET ?"))?;
+        let rows=st.query_map(params![p,q,q,l+1,o],work_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(rows,l,o))},
+      "work.get"=>work(c,p,id(a,"id")?),
+      "chat.list"=>{get_project(c,p)?;let(l,o)=page(a);let filter=a.get("availability").and_then(Value::as_str).unwrap_or("");
+        ensure!(["","Free","Reserved","Busy","Suspended"].contains(&filter),"Invalid availability");
+        let mut st=c.prepare(&format!("SELECT {SLOT} FROM chat_slots WHERE project_id=? AND (?='' OR availability=?) ORDER BY label,id LIMIT ? OFFSET ?"))?;
+        let rows=st.query_map(params![p,filter,filter,l+1,o],slot_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(rows,l,o))},
+      "chat.get"=>current(c,p,id(a,"id")?),
+      "chat.history"=>{let n=id(a,"id")?;slot(c,p,n)?;let(l,o)=page(a);
+        let mut st=c.prepare("SELECT id,conversation_id,kind,payload,at FROM chat_events WHERE project_id=? AND slot_id=? ORDER BY rowid DESC LIMIT ? OFFSET ?")?;
+        let rows=st.query_map(params![p,n,l+1,o],event_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(rows,l,o))},
+      "work.save"|"chat.create"|"chat.update"|"chat.reserve"|"chat.start"|"chat.finish"|"chat.interrupt"|"chat.handoff"|"chat.suspend"|"chat.resume"=>mutation(c,p,m,a),
+      _=>bail!("Unknown collaboration operation")
+    }
+}
+pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
+    // Stream each collection rather than constructing an unbounded snapshot.
+    fn array(c:&Connection,p:&str,out:&mut impl Write,name:&str,query:&str,row:fn(&Row<'_>)->rusqlite::Result<Value>)->Result<()>{
+        write!(out,",\"{}\":[",name)?;let mut st=c.prepare(query)?;let mut rows=st.query([p])?;let mut first=true;
+        while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;serde_json::to_writer(&mut *out,&row(r)?)?;}write!(out,"]")?;Ok(())
+    }
+    array(c,p,out,"workItems",&format!("SELECT {WORK} FROM work_items WHERE project_id=? ORDER BY number"),work_row)?;
+    array(c,p,out,"chatSlots",&format!("SELECT {SLOT} FROM chat_slots WHERE project_id=? ORDER BY id"),slot_row)?;
+    array(c,p,out,"chatConversations","SELECT id,slot_id,provider,link,predecessor_id,created_at,archived_at FROM chat_conversations WHERE project_id=? ORDER BY id",|r|Ok(json!({"id":r.get::<_,String>(0)?,"slotId":r.get::<_,String>(1)?,"provider":r.get::<_,String>(2)?,"link":r.get::<_,String>(3)?,"predecessorId":r.get::<_,Option<String>>(4)?,"createdAt":r.get::<_,String>(5)?,"archivedAt":r.get::<_,Option<String>>(6)?})))?;
+    array(c,p,out,"chatEvents","SELECT id,conversation_id,kind,payload,at,slot_id FROM chat_events WHERE project_id=? ORDER BY rowid",|r|{let mut v=event_row(r)?;v["slotId"]=json!(r.get::<_,String>(5)?);Ok(v)})?;
+    Ok(())
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn project(c:&mut Connection,name:&str)->String{super::super::dispatch(c,"project.create",&json!({"name":name})).unwrap()["id"].as_str().unwrap().to_string()}
+    fn uid()->String{Uuid::new_v4().to_string()}
+    fn add_work(c:&mut Connection,p:&str)->Value{dispatch(c,"work.save",&json!({"projectId":p,"requestId":uid(),"id":uid(),"title":"Build renderer","objective":"Wire UI","status":"Open","nextAction":"Implement","owner":"","area":"UI","priority":"Normal","links":""})).unwrap()}
+    fn add_chat(c:&mut Connection,p:&str,label:&str)->Value{dispatch(c,"chat.create",&json!({"projectId":p,"requestId":uid(),"id":uid(),"label":label,"role":"Development","area":"UI","provider":"ChatGPT","link":""})).unwrap()}
+    fn args(p:&str,v:&Value)->Value{json!({"projectId":p,"requestId":uid(),"id":v["id"],"conversationId":v["conversationId"],"revision":v["revision"]})}
+    #[test]fn work_and_chat_atomic_continuity(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c,"One");let q=project(&mut c,"Two");
+        let w=add_work(&mut c,&p);let a=add_chat(&mut c,&p,"UI");let b=add_chat(&mut c,&p,"Core");
+        assert_eq!(w["workId"],"W-0001");assert_ne!(a["id"],b["id"]);
+        let mut reserve=args(&p,&a);reserve["workIds"]=json!([w["id"]]);reserve["brief"]=json!("Implement the UI");
+        let reserved=dispatch(&mut c,"chat.reserve",&reserve).unwrap();assert_eq!(reserved["availability"],"Reserved");
+        assert_eq!(dispatch(&mut c,"chat.reserve",&reserve).unwrap(),reserved);
+        reserve["brief"]=json!("different");assert!(dispatch(&mut c,"chat.reserve",&reserve).is_err());
+        let mut stale=args(&p,&a);stale["workIds"]=json!([w["id"]]);stale["brief"]=json!("Stale");assert!(dispatch(&mut c,"chat.reserve",&stale).is_err());
+        let busy=dispatch(&mut c,"chat.start",&args(&p,&reserved)).unwrap();assert_eq!(busy["availability"],"Busy");
+        let mut handoff=args(&p,&busy);handoff["provider"]=json!("ChatGPT");handoff["link"]=json!("");handoff["note"]=json!("Continue same work");
+        let successor=dispatch(&mut c,"chat.handoff",&handoff).unwrap();
+        assert_eq!(successor["id"],a["id"]);assert_ne!(successor["conversationId"],a["conversationId"]);assert_eq!(successor["assignmentId"],busy["assignmentId"]);
+        assert_eq!(successor["currentAssignment"]["payload"]["workIds"][0],w["id"]);
+        let mut finish=args(&p,&successor);finish["outcome"]=json!("Partial");finish["result"]=json!("Implemented editor");finish["nextAction"]=json!("Verify selection");finish["links"]=json!("");
+        let mut old=finish.clone();old["requestId"]=json!(uid());old["conversationId"]=a["conversationId"].clone();
+        assert!(dispatch(&mut c,"chat.finish",&old).is_err());
+        let free=dispatch(&mut c,"chat.finish",&finish).unwrap();assert_eq!(free["availability"],"Free");assert!(free["assignmentId"].is_null());
+        assert_eq!(free["latestDelivery"]["payload"]["outcome"],"Partial");assert_eq!(work(&c,&p,w["id"].as_str().unwrap()).unwrap()["status"],"Open");
+        let history=dispatch(&mut c,"chat.history",&json!({"projectId":p,"id":a["id"],"limit":20})).unwrap();assert_eq!(history["items"].as_array().unwrap().len(),5);
+        assert!(dispatch(&mut c,"chat.get",&json!({"projectId":q,"id":a["id"]})).is_err());
+        assert_eq!(dispatch(&mut c,"chat.list",&json!({"projectId":p,"availability":"Free"})).unwrap()["items"].as_array().unwrap().len(),2);
+    }
+}
