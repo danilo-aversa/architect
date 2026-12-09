@@ -24,9 +24,10 @@ impl Architect {
         let response=timeout(Duration::from_secs(20),async {
             let mut stream=TcpStream::connect(("127.0.0.1",config.port)).await?;
             stream.write_all(&frame).await?;
-            let mut reader=BufReader::new(stream).take(65537);
+            let cap=if method=="ui.screenshot"{3*1024*1024}else{65536};
+            let mut reader=BufReader::new(stream).take((cap+1) as u64);
             let mut reply=Vec::new(); reader.read_until(b'\n',&mut reply).await?;
-            ensure!(!reply.is_empty() && reply.len()<=65536 && reply.ends_with(b"\n"),"Invalid desktop reply");
+            ensure!(!reply.is_empty() && reply.len()<=cap && reply.ends_with(b"\n"),"Invalid desktop reply");
             let value:Value=serde_json::from_slice(&reply)?;
             if value["ok"]==true {Ok(value["result"].clone())}
             else {Err(anyhow!("{}",value["error"].as_str().unwrap_or("Architect rejected the request")))}
@@ -232,8 +233,48 @@ struct Reserve {request_id:String,id:String,conversation_id:String,revision:Stri
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct SaveWork {request_id:String,id:String,revision:Option<String>,title:String,objective:String,status:String,next_action:String,owner:String,area:String,priority:String,links:String}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct UiCapture {scenario:String,theme:String,viewport:String}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct UiId {id:String}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct UiCompare {id:String,baseline_id:String}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct UiRun {profile:String,theme:String,viewport:String}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct UiAttach {id:String,revision:String,capture_id:String}
 #[tool_router(server_handler)]
 impl Architect {
+    #[tool(description="List isolated synthetic Electron UI/UX Lab scenarios, captures and audit progress on the existing connection. Requires the explicit UI/UX Lab option.")]
+    async fn ui_list(&self)->CallToolResult {self.call("ui.list",json!({})).await}
+    #[tool(description="Render an actual isolated Architect Electron screen using synthetic data, not the live project. Choose a scenario, theme and viewport from ui_list. Returns capture ID for ui_screenshot.")]
+    async fn ui_capture(&self, Parameters(a):Parameters<UiCapture>)->CallToolResult {self.call("ui.capture",a).await}
+    #[tool(description="Inspect observed DOM layout and accessibility diagnostics for a Lab capture. Findings are not design approval.")]
+    async fn ui_inspect(&self, Parameters(a):Parameters<UiId>)->CallToolResult {self.call("ui.inspect",a).await}
+    #[tool(description="Return the actual captured screenshot as MCP PNG image content, with capture metadata. Does not read the user's desktop.")]
+    async fn ui_screenshot(&self, Parameters(a):Parameters<UiId>)->CallToolResult {
+        let v=self.request("ui.screenshot",json!({"id":a.id})).await;
+        match v {
+            Ok(mut value)=>{
+                let data=value.as_object_mut().and_then(|o|o.remove("imageBase64")).and_then(|v|v.as_str().map(str::to_owned));
+                match data.and_then(|data|serde_json::from_value::<ContentBlock>(json!({"type":"image","data":data,"mimeType":"image/png"})).ok()){
+                    Some(image)=>CallToolResult::success(vec![ContentBlock::text(value.to_string()),image]),
+                    None=>CallToolResult::error(vec![ContentBlock::text("Invalid screenshot content")])
+                }
+            },
+            Err(e)=>CallToolResult::error(vec![ContentBlock::text(e.to_string())])
+        }
+    }
+    #[tool(description="Compare two captures of the same scenario, theme and viewport; returns actual pixel differences. Differences are not necessarily defects.")]
+    async fn ui_compare(&self, Parameters(a):Parameters<UiCompare>)->CallToolResult {self.call("ui.compare",a).await}
+    #[tool(description="Start a quick or deep isolated Electron fixture audit at the selected theme and viewport. Poll ui_list for progress and capture IDs.")]
+    async fn ui_run_tests(&self, Parameters(a):Parameters<UiRun>)->CallToolResult {self.call("ui.run_tests",a).await}
+    #[tool(description="Cancel an active Lab audit or capture.")]
+    async fn ui_cancel(&self)->CallToolResult {self.call("ui.cancel",json!({})).await}
+    #[tool(description="Attach an observed Lab capture to a saved Prototype in the connected project's UI/UX catalogue. Requires independent Architecture write sharing and exact prototype revision.")]
+    async fn ui_attach_capture(&self, Parameters(a):Parameters<UiAttach>)->CallToolResult {self.call("ui.attach",a).await}
     #[tool(description="Identify the explicitly connected project and its AI-visible change cursor. Never returns local roots or the whole project.")]
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
     #[tool(description="Find relevant AI-visible knowledge in the connected project. Defaults to five compact hits and 6 KiB; follow the cursor only when needed.")]
