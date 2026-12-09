@@ -19,6 +19,44 @@ PRAGMA user_version=2;
 "#)?;
     tx.commit()?;Ok(())
 }
+pub(super) fn migrate_rules(c:&mut Connection)->Result<()> {
+    let tx=c.transaction()?;
+    tx.execute_batch("ALTER TABLE notes ADD COLUMN rule_area TEXT; CREATE INDEX notes_rule_scope ON notes(project_id,kind,visibility,archived,rule_area,id); PRAGMA user_version=11;")?;
+    tx.commit()?;Ok(())
+}
+pub(super) fn rule_area(a:&Value)->Result<&str>{
+    match a.get("ruleArea"){None|Some(Value::Null)=>Ok(""),Some(_)=>Ok(field(a,"ruleArea",128,false)?.trim())}
+}
+// Explicitly authored, active rules only. Global rules always apply;
+// area rules match the Work Item area exactly (case-insensitive ASCII).
+// Model writes cannot create or change rules. The read never exposes local-only
+// rule IDs, counts, text or references.
+pub(super) fn rules(c:&Connection,a:&Value)->Result<Value>{
+    let p=id(a,"projectId")?;let area=rule_area(a)?;let seq=sequence(c,p)?;let b=budget(a);
+    let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(10).clamp(1,30);
+    let key=format!("standing-rules:{}",area.to_ascii_lowercase());
+    let offset=if let Some(token)=a.get("cursor").and_then(Value::as_str){
+        let o=token.split(':').next().unwrap_or("").parse::<i64>().context("Invalid cursor")?;
+        ensure!((0..=1_000_000).contains(&o)&&cursor(p,&key,seq,o)==token,"Rule cursor expired or scope changed; restart");o
+    }else{0};
+    let mut st=c.prepare("SELECT id,title,revision,COALESCE(rule_area,''),body FROM notes WHERE project_id=? AND kind='Rule' AND visibility='AI' AND archived=0 AND (COALESCE(rule_area,'')='' OR lower(rule_area)=lower(?)) ORDER BY CASE WHEN COALESCE(rule_area,'')='' THEN 0 ELSE 1 END,title,id LIMIT ? OFFSET ?")?;
+    let rows=st.query_map(params![p,area,limit+1,offset],|r|{
+        let title:String=r.get(1)?;let area:String=r.get(3)?;let body:String=r.get(4)?;
+        let excerpt=clip(&body,256);
+        Ok(json!({"id":r.get::<_,String>(0)?,"title":clip(&title,120),"revision":r.get::<_,i64>(2)?.to_string(),"ruleArea":area,"excerpt":excerpt,"detailOnRequest":excerpt.len()<body.len()}))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let envelope=|items:&Vec<Value>|json!({"projectId":p,"ruleArea":area,"changeCursor":seq.to_string(),"items":items,"nextCursor":if items.len()<rows.len(){Some(cursor(p,&key,seq,offset+items.len() as i64))}else{None}});
+    let mut list=Vec::new();
+    for row in rows.iter().take(limit as usize){
+        list.push(row.clone());if !fits(&envelope(&list),b)?{
+            list.pop();if list.is_empty(){
+                list.push(json!({"id":row["id"],"revision":row["revision"],"title":clip(row["title"].as_str().unwrap_or(""),64),"detailOnRequest":true}));
+                ensure!(fits(&envelope(&list),b)?,"Budget too small for rule pointer");
+            }break;
+        }
+    }
+    bounded(envelope(&list),b)
+}
 fn visible(v:&Value)->bool{v["visibility"]=="AI"&&v["archived"]==false}
 pub(super) fn record_change(tx:&Transaction<'_>,p:&str,n:&str,record:&Value)->Result<()>{
     let r=s(record,"revision")?.parse::<i64>()?;
@@ -92,6 +130,7 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
     if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(note["revision"]==expected,"Record changed; retrieve current summary");}
     let b=budget(a);let mut base=json!({"projectId":p,"id":n,"kind":note["kind"],"title":clip(s(&note,"title")?,256),
         "summary":clip(s(&note,"summary")?,384),"provenance":note["provenance"],"revision":note["revision"],"updatedAt":note["updatedAt"]});
+    if note["kind"]=="Rule"{base["ruleArea"]=note["ruleArea"].clone();}
     if !fits(&base,b.saturating_sub(256))?{base["title"]=json!(clip(s(&note,"title")?,80));base["summary"]=json!(clip(s(&note,"summary")?,100));}
     if note["kind"]=="Event"{base["occurredOn"]=note["occurredOn"].clone();}
     let body=s(&note,"body")?;
@@ -130,8 +169,10 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "context.get"=>get(c,a),
         "context.changes"=>changes(c,a),
         "context.decision.links"=>chronology::shared_links(c,a),
+        "context.rules"=>rules(c,a),
         "context.create"=>{
             let p=id(a,"projectId")?;let n=id(a,"id")?;
+            ensure!(a["kind"]!="Rule","Standing rules are authored in the desktop app");
             let mut v=a.clone();v["visibility"]=json!("AI");v["revision"]=Value::Null;
             if let Ok(existing)=visible_note(c,p,n){
                 ensure!(["title","kind","summary","body","provenance","occurredOn"].iter().all(|k|existing[*k]==v[*k]),"Record ID already used; retrieve current record");
@@ -141,9 +182,11 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         },
         "context.update"=>{
             let p=id(a,"projectId")?;let n=id(a,"id")?;let mut v=visible_note(c,p,n)?;
+            ensure!(v["kind"]!="Rule","Standing rules are authored in the desktop app");
             ensure!(v["revision"]==a["revision"],"Revision conflict; retrieve current record");
             let patch=a.get("patch").and_then(Value::as_object).ok_or_else(||anyhow!("Patch required"))?;
             ensure!(!patch.is_empty()&&patch.keys().all(|k|["title","kind","summary","body","provenance","occurredOn"].contains(&k.as_str())),"Invalid patch field");
+            ensure!(patch.get("kind").is_none_or(|k|k!="Rule"),"Standing rules are authored in the desktop app");
             for(k,value)in patch{v[k.as_str()]=value.clone();}
             Ok(receipt(&save_note(c,&v)?))
         },
@@ -156,6 +199,22 @@ mod tests{
     fn project(c:&mut Connection,name:&str)->String{super::super::dispatch(c,"project.create",&json!({"name":name})).unwrap()["id"].as_str().unwrap().to_string()}
     fn add(c:&mut Connection,p:&str,name:&str,visibility:&str,body:&str)->Value{
         let n=Uuid::new_v4().to_string();save_note(c,&json!({"id":n,"projectId":p,"title":name,"kind":"Note","summary":"Summary","body":body,"visibility":visibility,"provenance":"Declared","revision":null})).unwrap()
+    }
+    #[test]fn standing_rules_are_scoped_revisioned_and_desktop_authored(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c,"One");let other=project(&mut c,"Other");
+        let mut visible=Vec::new();
+        for (pr,area,visibility,title) in [(&p,"","AI","Global"),(&p,"Core","AI","Core rule"),(&p,"UI","AI","UI rule"),(&p,"Core","Local","PRIVATE_RULE"),(&other,"","AI","OTHER_RULE")]{
+            let record=save_note(&mut c,&json!({"projectId":pr,"id":Uuid::new_v4().to_string(),"kind":"Rule","title":title,"summary":"","body":"Follow rule","provenance":"Declared","visibility":visibility,"ruleArea":area})).unwrap();
+            if visibility=="AI"&&pr==&p{visible.push(record);}
+        }
+        let args=json!({"projectId":p,"ruleArea":"core","budgetBytes":2048});
+        let found=rules(&c,&args).unwrap();assert_eq!(found["items"].as_array().unwrap().len(),2);
+        assert!(!found.to_string().contains("PRIVATE_RULE"));assert!(!found.to_string().contains("OTHER_RULE"));
+        let mut page=args.clone();page["limit"]=json!(1);let first=rules(&c,&page).unwrap();page["cursor"]=first["nextCursor"].clone();assert_eq!(rules(&c,&page).unwrap()["items"][0]["title"],"Core rule");
+        assert!(dispatch(&mut c,"context.update",&json!({"projectId":p,"id":visible[0]["id"],"revision":"1","patch":{"body":"AI change"}})).is_err());
+        assert!(dispatch(&mut c,"context.create",&json!({"projectId":p,"id":Uuid::new_v4().to_string(),"kind":"Rule"})).is_err());
+        archive_note(&mut c,&json!({"projectId":p,"id":visible[0]["id"],"revision":"1"}),true).unwrap();
+        assert!(rules(&c,&page).is_err());assert_eq!(rules(&c,&args).unwrap()["items"].as_array().unwrap().len(),1);
     }
     #[test]fn create_and_update_event_dates(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c,"Timeline");let n=Uuid::new_v4().to_string();

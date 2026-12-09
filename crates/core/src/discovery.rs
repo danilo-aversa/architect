@@ -111,7 +111,7 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
     let clip=|k:&str,n:usize|context::clip(work[k].as_str().unwrap_or(""),n).to_owned();
     let overview=context::dispatch(c,"context.overview",&json!({"projectId":p}))?;
     let mut result=json!({"projectId":p,"changeCursor":overview["changeCursor"],"work":{"id":w,"workId":work["workId"],"revision":work["revision"],"title":clip("title",120),"status":work["status"],"objectiveExcerpt":clip("objective",200),"nextActionExcerpt":clip("nextAction",120)},
-        "linkedArchitecture":[],"linkedMore":false,"searchHits":[],"searchDomains":[],"searchOmitted":false,"rulesStatus":"not separately indexed"});
+        "linkedArchitecture":[],"linkedMore":false,"searchHits":[],"searchDomains":[],"searchOmitted":false,"rules":[],"rulesStatus":"more"});
     if !context::fits(&result,b)?{result["work"].as_object_mut().unwrap().remove("objectiveExcerpt");result["work"].as_object_mut().unwrap().remove("nextActionExcerpt");}
     ensure!(context::fits(&result,b)?,"Budget too small for task identity");
     if let Some(slot)=worker{
@@ -119,6 +119,24 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
         result["chat"]=json!({"slotId":slot,"conversationId":chat["conversationId"],"revision":chat["revision"],"availability":chat["availability"],"assignmentId":chat["assignmentId"],"deliveryId":chat["deliveryId"]});
         if !context::fits(&result,b)?{result.as_object_mut().unwrap().remove("chat");}
     }
+    let area=work["area"].as_str().unwrap_or("");
+    let area=context::clip(area,128).trim();
+    // Rules are prioritized over optional architecture and lexical hits. A
+    // separate rules call with this area always provides full pagination.
+    let rule_page=context::rules(c,&json!({"projectId":p,"ruleArea":area,"budgetBytes":32768,"limit":30}))?;
+    result["ruleArea"]=json!(area);
+    let rule_items=rule_page["items"].as_array().unwrap();
+    for v in rule_items{
+        result["rules"].as_array_mut().unwrap().push(v.clone());
+        if !context::fits(&result,b)?{
+            result["rules"].as_array_mut().unwrap().pop();
+            let pointer=json!({"id":v["id"],"revision":v["revision"],"detailOnRequest":true});
+            result["rules"].as_array_mut().unwrap().push(pointer);
+            if !context::fits(&result,b)?{result["rules"].as_array_mut().unwrap().pop();break;}
+        }
+    }
+    let complete=result["rules"].as_array().unwrap().len()==rule_items.len()&&rule_page["nextCursor"].is_null();
+    result["rulesStatus"]=json!(if complete{"all pointers"}else{"more"});
     if scope["architecture"]==true{
         let mut st=c.prepare("SELECT a.id,a.name,a.kind,a.status,a.revision,e.relation FROM architecture_edges e JOIN architecture_entities a ON a.project_id=e.project_id AND a.id=e.from_id WHERE e.project_id=? AND e.target_kind='work' AND e.target_id=? AND e.archived=0 AND a.archived=0 ORDER BY a.name,a.id,e.id LIMIT 9")?;
         let rows=st.query_map(params![p,w],|r|{let title:String=r.get(1)?;Ok(json!({"id":r.get::<_,String>(0)?,"title":context::clip(&title,120),"kind":r.get::<_,String>(2)?,"status":r.get::<_,String>(3)?,"revision":r.get::<_,i64>(4)?.to_string(),"relation":r.get::<_,String>(5)?}))})?.collect::<rusqlite::Result<Vec<_>>>()?;
