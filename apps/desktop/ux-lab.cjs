@@ -1,8 +1,8 @@
 // Isolated Electron UI/UX Lab. No production preload, project database,
 // repository, credentials, arbitrary commands, URLs or caller-provided selectors.
-const {BrowserWindow,app,session}=require("electron");
+const {BrowserWindow,app,session,nativeImage}=require("electron");
 const {join,resolve,relative,isAbsolute}=require("node:path");
-const {fileURLToPath,pathToFileURL}=require("node:url");
+const {fileURLToPath}=require("node:url");
 const {randomUUID,createHash}=require("node:crypto");
 const {analyzeDom,normalizeFinding}=require("./ux-dom.cjs");
 const {mkdtemp,writeFile,rm}=require("node:fs/promises");
@@ -27,7 +27,7 @@ const VIEWS={
 };
 const SIZES=["850x580","1024x640","1320x850","1920x1080"],THEMES=["dark","light"];
 const QUICK=["knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"];
-const CAP=12; // per grant; retain useful captures, not a second project store
+const CAP=16; // per grant; retain useful captures, not a second project store
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let isolated,activeWindow=null;
 function previewSession(){
@@ -74,7 +74,7 @@ async function render(owner,{scenario,theme,viewport}){
   session:previewSession(),preload:PRELOAD,contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,additionalArguments:theme==="light"?["--ux-lab-light"]:[]
  }});
  activeWindow=w;owner.window=w;
- let deadline=Date.now()+14000;
+ const deadline=Date.now()+14000;
  let timer;
  const work=async()=>{
   w.webContents.setWindowOpenHandler(()=>({action:"deny"}));
@@ -107,7 +107,7 @@ async function render(owner,{scenario,theme,viewport}){
    image=image.resize({width:Math.floor(size.width*.8)});bytes=image.toPNG();
   }
   const id=randomUUID(),size=image.getSize();
-  return {id,scenario,theme,viewport:inspection.viewport,imageSize:size,source:"electron-renderer-fixture",version:app.getVersion(),createdAt:new Date().toISOString(),sha256:createHash("sha256").update(bytes).digest("hex"),inspection,bytes,image};
+  return {id,scenario,theme,viewport:inspection.viewport,imageSize:size,source:"electron-renderer-fixture",version:app.getVersion(),createdAt:new Date().toISOString(),sha256:createHash("sha256").update(bytes).digest("hex"),inspection,bytes};
  };
  try{return await Promise.race([work(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Visual capture timed out")),16000);})]);}
  finally{clearTimeout(timer);if(!w.isDestroyed())w.destroy();if(activeWindow===w)activeWindow=null;if(owner.window===w)owner.window=null;}
@@ -171,7 +171,7 @@ class VisualLab{
   if(method==="ui.compare"){
    const prior=this.get(a.baselineId),x=v.imageSize,y=prior.imageSize;
    if(v.scenario!==prior.scenario||v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height||x.width!==y.width||x.height!==y.height)throw Error("Compare matching scenario, theme and dimensions");
-   const before=prior.image.toBitmap(),after=v.image.toBitmap();let changed=0;
+   const before=nativeImage.createFromBuffer(prior.bytes).toBitmap(),after=nativeImage.createFromBuffer(v.bytes).toBitmap();if(before.length!==after.length||before.length!==x.width*x.height*4)throw Error("Incompatible pixel buffers");let changed=0;
    for(let i=0;i<before.length;i+=4)if(Math.max(Math.abs(before[i]-after[i]),Math.abs(before[i+1]-after[i+1]),Math.abs(before[i+2]-after[i+2]))>16)changed++;
    return {id:v.id,baselineId:prior.id,changedPixels:changed,ratio:changed/(x.width*x.height),note:"Pixel changes are evidence, not design defects or approval."};
   }
