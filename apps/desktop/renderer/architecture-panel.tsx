@@ -1,6 +1,6 @@
 import { RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, GraphNodeCard, EmptyState, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody, ActionMenu } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
-import {UiDesignEditor,UiPrototypePreview,UiVisualView,type UiDesign,uiTypes,newUiDesign} from "./ui-design";
+import {UiDesignEditor,UiPrototypePreview,UiVisualView,defaultUiView,type UiDesign,uiTypes,newUiDesign} from "./ui-design";
 
 type ModelField={id:string;name:string;type:string;required:boolean;description:string};
 type Operation={id:string;name:string;protocol:string;input:string;output:string;errors:string};
@@ -114,7 +114,7 @@ export function ArchitecturePanel({projectId,onClose,onOpenNote,onOpenExternal,i
  }
  async function select(id:string){
    if(!canLeave())return;clean();setError("");setMessage("");const t=++detailTicket.current;setOldEdges(false);
-   try{const r=await api.call<Entity>("architecture.get",{projectId,id});if(t===detailTicket.current){const nextDomain=r.kind==="UI pattern"?"ui":"model";if(nextDomain!==domain){onOpenDomain(nextDomain,r.id,r.archived);return;}setDraft(r);await loadEdges(id,0,false);}}catch(e){if(t===detailTicket.current)setError(err(e));}
+   try{const r=await api.call<Entity>("architecture.get",{projectId,id});if(t===detailTicket.current){const nextDomain=r.kind==="UI pattern"?"ui":"model";if(nextDomain!==domain){onOpenDomain(nextDomain,r.id,r.archived);return;}setDraft(r);if(domain==="ui")setVisualMode(defaultUiView(r.model?.ui));await loadEdges(id,0,false);}}catch(e){if(t===detailTicket.current)setError(err(e));}
  }
  useEffect(()=>{if(initialEntityId)void select(initialEntityId);return()=>{detailTicket.current++;edgeTicket.current++;inspectTicket.current++;};},[projectId,initialEntityId]);
  useEffect(()=>{
@@ -153,7 +153,7 @@ export function ArchitecturePanel({projectId,onClose,onOpenNote,onOpenExternal,i
     await loadEdges(draft.id);setMessage("Source fingerprint linked");
    }catch(e){setError(err(e));}finally{action.current=false;setBusy(false);}
  }
- function save(){if(!draft||!draft.name.trim())return;void mutate("architecture.save",draft,async v=>{setDraft(v);setDirty(false);setHistory(null);setMessage("Architecture saved");await load();await loadEdges(v.id);});}
+ function save(){if(!draft||!draft.name.trim())return;void mutate("architecture.save",draft,async v=>{setDraft(v);setDirty(false);setHistory(null);if(domain==="ui")setVisualMode(defaultUiView(v.model?.ui));setMessage("Architecture saved");await load();await loadEdges(v.id);});}
  function archiveEntity(){if(!draft?.revision||!canLeave())return;if(!draft.archived&&!confirm("Archive this entity? Relationships and history are retained."))return;
    void mutate(draft.archived?"architecture.restore":"architecture.archive",{id:draft.id,revision:draft.revision},async v=>{setDraft(v);setDirty(false);setHistory(null);setMessage(v.archived?"Entity archived":"Entity restored");await load();await loadEdges(v.id);});}
  function archiveEdge(e:Edge){if(!draft||blocked)return;if(!e.archived&&!confirm("Archive this relationship?"))return;void mutate(e.archived?"architecture.edge.restore":"architecture.edge.archive",{id:e.id,revision:e.revision},async()=>{setInspection(null);await loadEdges(draft.id);setMessage("Relationship saved");});}
