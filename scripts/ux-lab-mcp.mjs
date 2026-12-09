@@ -4,7 +4,7 @@ import {createInterface} from "node:readline";
 import {resolve,dirname,join,basename} from "node:path";
 import {fileURLToPath} from "node:url";
 import {spawn} from "node:child_process";
-import {mkdir,realpath} from "node:fs/promises";
+import {mkdir,realpath,unlink} from "node:fs/promises";
 import evidence from "../apps/desktop/ux-evidence.cjs";
 const args=process.argv.slice(2);
 const option=key=>args.find(a=>a.startsWith(key+"="))?.slice(key.length+1);
@@ -12,7 +12,7 @@ const reports=option("--reports");
 if(!reports)throw Error("Specify --reports=<explicit audit directory>");
 const root=resolve(reports),repo=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const allowRun=args.includes("--allow-run"),baseline=option("--baseline");
-const scenarios=["knowledge","documents","architecture","registers","repository","work-items","chat-coordinator","github","chronology","ai-local","ai-remote","ai-inspector","settings","archive"];
+const scenarios=["knowledge","documents","architecture","ui-ux","registers","repository","work-items","chat-coordinator","github","chronology","ai-local","ai-remote","ai-inspector","settings","archive"];
 const themes=["dark","light"],viewports=["850x580","1024x640","1320x850","1920x1080"];
 const schema=(properties={},required=[])=>({type:"object",properties,required,additionalProperties:false});
 const enumSchema=values=>({type:"string",enum:values});
@@ -44,6 +44,8 @@ const meta=r=>({source:cap(r.source,80),profile:cap(r.profile,80),commit:cap(r.c
 const stateMeta=s=>({id:s.id,label:cap(s.label,180),theme:cap(s.theme,64),viewport:s.viewport,findings:Array.isArray(s.findings)?s.findings.length:0});
 async function runAudit(extra){
  await mkdir(root,{recursive:true});
+ // Never return a stale report when a fresh audit fails before capture.
+ await unlink(join(root,"report.json")).catch(e=>{if(e.code!=="ENOENT")throw e;});
  // Only this repository's preconfigured fixture harness is executed. No shell or caller paths.
  const argv=[join(repo,"scripts/ux-browser.mjs"),"--out="+root,...extra,...(baseline?["--baseline="+resolve(baseline)]:[])];
  const child=spawn(process.execPath,argv,{cwd:repo,stdio:["ignore","ignore","inherit"],windowsHide:true});
@@ -80,7 +82,7 @@ async function call(name,a){
   if(s.screenshot!==s.id+".png"||basename(s.screenshot)!==s.screenshot)throw Error("Invalid screenshot reference");
   const directory=await realpath(root);
   const v=await evidence.readEvidence(join(directory,s.id+".evidence.json"));
-  if(v.sha256===undefined||v.imagePath!==join(directory,s.screenshot))throw Error("Invalid capture fingerprint");
+  if(v.sha256===undefined||v.imagePath!==join(directory,s.screenshot)||v.commit!==r.commit||v.createdAt!==r.createdAt||v.source!==r.source||v.label!==s.label)throw Error("Invalid capture fingerprint");
   return {content:[{type:"text",text:JSON.stringify({...meta(r),...stateMeta(s),sha256:v.sha256})},{type:"image",mimeType:"image/png",data:v.bytes.toString("base64")}]};
  }
  throw Error("Unknown tool");
