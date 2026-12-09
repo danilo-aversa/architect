@@ -31,3 +31,8 @@ The UI milestone includes a focused actual Electron native window probe using th
 
 
 Knowledge is a single navigation destination containing Records and Documents views. Both use the same Knowledge heading and the shared ButtonGroup in the page header; the selected view has an accessible pressed state. Document and section dirty guards apply when switching back to Records. The independent record and document storage/API contracts remain unchanged.
+
+
+## Planned design knowledge catalogue
+
+[UI/UX Design System and Prototype Studio](UI-UX-DESIGN-SYSTEM.md) will model this library as revisioned, context-aware Architecture records linked to actual source, usage scenarios, studies and prototype references. The existing public React API and CSS remain implementation truth. No new runtime or mandatory development authority is implied.

@@ -1,0 +1,104 @@
+# Architecture — UI/UX Design System and Prototype Studio
+
+Status: proposed design, 2026-12-09. Native catalogue and studio are not implemented yet.
+Decision: keep UI/UX as a specialized view of the existing authored Architecture graph, not a second encyclopedia, separate application or new execution authority. Reuse the recovered Workbench UI library as Architect's first concrete catalogue; the design model must also support other frameworks and projects.
+
+## 1. User workflow and scope
+
+The user or AI studies a UI problem, discovers the existing reusable patterns and why/when to use them, compares alternatives, saves a prototype and its observations, records a chosen design, and relates it to the real implementation. A developer implements outside Architect, then attaches source evidence. Future designers retrieve the applicable pattern and reference revision instead of reinventing it. Studies, alternatives, rejected approaches and superseded revisions remain recoverable.
+
+Architect manages project knowledge, design metadata, asset references and previews. It must not compile, install dependencies, execute arbitrary React/HTML/JS, modify the target repository or authorize development. Existing external prototyping tools remain usable; a declarative interactive preview may only interpret an allowlisted, bounded local schema, not user scripts. No mandatory external service or AI, no separate approval gate.
+
+## 2. A single authored graph
+
+A Design system is a project-scoped root entity; Architecture's stable UUID, revision, lifecycle, links, project ID, history and archive/restore remain the source of truth. Add a discriminated UI/UX model to the existing entity representation (retain the UI pattern kind and legacy tokens/usage text). UI/UX is a catalogue projection filtered by model type, not a duplicate store. Use an optional framework identifier; React is not required for all projects.
+
+| UI entity subtype | Responsibility |
+| --- | --- |
+| Design system | Library identity, scope, theme strategy, naming, release/source mapping |
+| Foundation token | Semantic color, typography, spacing, radius, elevation, motion, density, breakpoint; type, unit, value by theme, alias/reference |
+| Primitive | Small reusable UI element: button, input, icon, checkbox |
+| Component | Semantic component with variants, slots, props/events, states, accessibility and usage contract |
+| Pattern | Recurring interaction/behavior spanning components: master/detail, navigation, draft guard, destructive confirmation |
+| Layout | Page skeleton, responsive rules, slots and regions |
+| Screen/flow | User goal, route/screen state, action sequence, data and error/empty/loading states |
+| Study | Question, context, requirements, candidate designs, observations and recommendation |
+| Prototype | Versioned representation of an experiment, reference or chosen design; media, viewport, state, provenance |
+| Guideline | Concrete UX rule with context and exceptions (separate from project standing rules) |
+
+Keep only one canonical entity for each logical concept in a project. A pattern may use many components; a component may occur in multiple patterns or screens. Source files remain authoritative for executable implementation, not catalogue metadata. A design token definition must reference its canonical implementation when one exists, not blindly duplicate CSS values. Distinguish authored expected values from observed values; source drift is a warning, not an automatic overwrite or development block.
+
+Use existing relations for contains, uses, depends-on, implements, evidence, documents and justified-by where applicable. Add typed directed UI relations only when needed: applies-to (rule/pattern -> scenario), alternative-to (candidate -> candidate), derived-from (prototype -> design), illustrates (prototype -> pattern or flow), supersedes (new -> old), conforms-to (screen/component -> design/pattern; declaration, not automatic certification). Every edge has stable identity, rationale, project scope, revision/history. For relationships that bind a design decision to a particular historical revision, keep an explicit revision reference; current logical links follow the entity while preserved historical comparisons do not. Allow acyclic containment, reject cross-project relationships unless a deliberate versioned import is performed. Avoid reproducing requirements or decisions; link existing Knowledge records and document sections.
+
+## 3. Metadata and usage contract
+
+Common fields: stable entity ID, canonical key (unique within design system, e.g. component.button), name, subtype, summary, revision, lifecycle, authorship/provenance (Declared / Observed / Inferred), framework and library version where relevant, tags/search terms, scope and related entities. Store source anchors (repo/relative file, export/symbol, revision/fingerprint) using Architecture's existing evidence mechanisms.
+
+A component or pattern has:
+- intent: what user problem it solves, semantics, outcome;
+- inputs/props, outputs/events, slots, supported variants, dependencies;
+- explicit states: default, hover, focus, active, selected, disabled, busy, error, empty; optional states only when relevant;
+- use cases: structured scenario rows with stable IDs, human-readable rationale and context facets (surface, user task, selection cardinality, interaction modality, viewport/density, state, role where relevant, reversibility/risk);
+- usage directive per scenario: preferred, allowed, avoid, or not applicable; never a developer authorization decision;
+- prerequisites, exceptions and replacement/alternative links;
+- keyboard/focus order, accessible name/role/announcements, reduced motion, contrast and minimum target requirements;
+- responsive behavior, alignment and semantic token links; no arbitrary pixel overrides in every consumer;
+- implementation references, compatible versions, known limitations and provenance;
+- reference prototypes and evidence: source revision, viewport, theme, state, dated observations; not a claim of runtime quality simply because a screenshot exists.
+
+A scenario matches selected facets only; unspecified facets mean any, not an invented requirement. Structured facets support exact filters; searchable prose supplies rationale and edge cases. Initial retrieval: lexical ranking with exact canonical key first, then matching scenario facets, tags and descriptions. Contradictions or equal alternatives are surfaced as such, with rationale. No recommendation when data is insufficient; show relevant candidates and missing facts. Do not silently treat an archived or superseded pattern as current.
+
+Example:
+- Component: WorkspacePage. Use for persistent top-level workspaces. Avoid for short contextual decisions; use ModalWindow. Header owns one page title, with optional contextual view selector; no page-close action. Main navigation is permanent. A page may register a dirty/busy departure guard.
+- Component: Button. Use for discrete actions. Primary for the dominant action, secondary for other actions, icon-only for familiar compact commands with an accessible label. Avoid replacing a navigation or collection row with a generic action button.
+- Pattern: Compact navigation. Use for frequent top-level route access when space is constrained; retain explicit expansion and current-state indicator. Own independent spacing token; never assume generic action padding controls this role.
+- Layout: Knowledge workspace. Use for a persistent collection with selectable items and detail editor. Contains collection rail, shared toolbar, detail scroll surface and optional history. Documents and records are two views within the same destination.
+These examples describe the current intended design; exact evidence/variants must be captured from the actual source and verified during seeding.
+
+## 4. Study and prototyping workflow
+
+Study editor: objective, actual UX issue, affected screen/flow, constraints, linked requirements, assumptions, alternatives A/B/C (stable entities), evaluation criteria, observations, chosen option/decision or unresolved result. Keep rejected designs and why. Selection is a documentary choice, not a required approval. A prototype can exist without a Study for fast experiments.
+
+Prototype kinds:
+- image/reference: PNG/JPEG/WebP and optional safe reference links;
+- annotated screen/flow: regions, hotspots, notes and transitions linked to components and patterns;
+- declarative composition: allowlisted component keys, variant/slot parameters, mock data, theme and viewport; no evaluation or scripts; components resolve against a trusted built-in renderer only;
+- external executable prototype: exact repository revision and path, or explicit external URL; opened only with user action in a suitable external environment. Architect never executes or auto-loads it in its trusted renderer.
+
+Prototype revisions preserve asset hashes, referenced component revisions, state, viewport, theme, date, source/author, observations and relation to the study. Comparison supports two selected revisions/alternatives at identical viewport and state, light/dark, narrow/wide; compare visual differences and evaluation criteria. A mockup is not implementation evidence. Observations may be manual or imported from external diagnostic reports; do not generate fake test results. Promote a prototype to a reference by associating it with a chosen pattern/flow revision; preserve history rather than copying the whole record. A real implementation can point to the reference plus exact source evidence and observed diagnostics.
+
+## 5. Storage and safety
+
+Rust owns validation, persistence, search, revisions and scoped links. UI consumes existing core IPC. Extend the model in a backward-compatible fashion: legacy UI pattern tokens/usage remain intact; migrated records receive a subtype and retain their original text and history. Add normalized indexes for catalogue facets only as needed; derive/rebuild indexes from authored records. Keep small metadata in revisioned entities; never embed images or large prototype payloads in the existing 16 KiB model JSON. Store imported media as managed content-addressed blobs with MIME, length, SHA-256, dimensions and explicit project ownership/reference, outside installation/AppData and under the configured workspace data or explicitly configured managed asset location. No unmanaged absolute source path in exports. Validate actual format and size, reject unsafe formats/active content, symlinks/path escape, remote automatic loads and data beyond limits. Preserve historical blob references on archive, restore, revision and export; garbage collection only after explicit safe reference accounting. Backup/restore must include managed assets and manifest checksums atomically/consistently with record references before advertising portable prototype support. Project export has explicit include-assets option and never includes credentials or private source bytes by default.
+
+Initial studio is local and offline. Cross-project reuse: explicit export/import of a chosen catalogue revision, with origin ID/revision and mappings to locally assigned stable IDs; no implicit global project access. Avoid duplicating dependencies on repeated identical imports; conflicts are visible, never overwrite local edits automatically. Shared asset deduplication may be physical only, with project-scoped access.
+
+## 6. Architecture UI
+
+Within Architecture, provide internal views Model and UI/UX. UI/UX presents a collection rail with subtype filters (Foundations, Components, Patterns, Layouts, Screens/Flows, Studies, Prototypes, Guidelines), a single search with contextual facets, and a detail editor/inspector following the existing Knowledge composition. A component detail exposes Overview, Usage, Contract/States, References, Relations/History as progressive views only where useful. Show the most actionable usage guidance first. Study detail supports alternatives and prototype comparison. Prototype viewer preserves safe preview state, original aspect ratio and optional annotation toggle; previews are not executable project code. Use shared primitives and the existing architectural backlinks, deep links, archive/restore and one project-scoped search. No new top-level sidebar destination, no duplicate record editing UI, no placeholder page shipped merely to claim completion.
+
+## 7. AI and plugins
+
+Use the same canonical catalogue for UI and AI (not a static duplicate inside plugin skill files). The local/remote plugins share a guidance skill: before UI design, locate the relevant screen and existing patterns by canonical key or context; retrieve the selected usage contract and referenced variants, dependencies and tokens; prefer a suitable current pattern; if a gap exists, document a proposal/study or new reusable pattern instead of inventing one-off styling. If catalogue unavailable, use available source and state the limitation; no blocking authority.
+- Extend scoped architecture search with subtype/facet filters and bounded summary results, then fetch exact entity/revision and usage scenarios on demand. No large automatic whole-library dump.
+- Expose prototype metadata and links only within the Architecture grant; actual media/content requires explicit access and size limits. No remote asset URL leaks or private data by default.
+- Use existing stable record/reference conventions. When UI authoring via MCP is implemented, explicit write scope + expected revision + validated types; never bypass current read-only architecture grants. Local and remote follow identical semantics. Skills guide design, not authorize coding.
+- Suggested response structure for design: UX goal / relevant existing components + IDs / applicability + exceptions / proposal or alternatives / reference prototype / missing evidence. Delivery: changed implementation references + catalogue revisions + actual verification status.
+
+## 8. Functional implementation slices
+
+A — Catalogue and usage contracts: extend typed UI pattern model with legacy compatibility; add Architecture UI/UX view, search/filter, structured scenarios, relations and history; seed a small real library catalogue from Workbench-derived public API (Button, Icon, NavButton, CollectionHeader, WorkspacePage, RecordToolbar, WorkspaceEmpty, AccordionSection, ModalWindow, semantic tokens). Test create/edit/search/archive, project isolation, existing graph preservation and actual applicable/avoid retrieval. No hard gate.
+B — Study/compare: study and alternative records, link decisions and requirements, versioned static prototype references, compare alternatives by explicit criteria. Managed asset import and backup/restore as one usable vertical increment if assets are included.
+C — Declarative prototype composer: bounded allowlisted compositions, component variants, mock states, responsive/theme preview, annotations and interaction transitions. External prototype links for arbitrary React/HTML code. No code execution inside Architect.
+D — Source evidence and drift: revision-bound symbol/source links, observed vs declared values, link screens and usage; import external UX diagnostics and preserve reference screenshot revisions. Display mismatch warnings, no automated source edits.
+E — AI navigation and reusable export/import: scoped filters, usage retrieval, local/remote skill, versioned project-to-project library transfers with dependency mapping and safe asset sharing. Deliver each functional slice to MAIN after normal focused verification; no speculative infrastructure, duplicate store or mandatory sequential approval.
+
+## 9. Acceptance examples
+
+1. Search for "persistent collection editor"; find the Knowledge layout, its usage constraints, reference screen and constituent components; opening it navigates through real graph edges.
+2. Open Button; distinguish normal action, compact navigation, collection row and icon-only scenarios. Retrieve the applicable variant, token and evidence, not merely a generic component name.
+3. Save two alternatives for a page, compare them, record a decision, then reopen the rejected alternative and exact referenced revision months later.
+4. Archive a superseded prototype; existing decisions and historical links remain resolvable. Restore preserves IDs and revisions.
+5. Export/restore the project and any included assets without relying on temporary paths or external services; checksum failures are explicit.
+6. AI retrieves a bounded, relevant usage contract under the selected project grant, never another project's private prototype. AI can continue external development if Architect is offline.
+7. Actual source change does not rewrite the authored specification. A stale evidence link is marked stale; user can update the catalogue deliberately.

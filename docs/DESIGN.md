@@ -6,6 +6,7 @@ Core architecture and data ownership, issue #3. Read this file only for shared r
 - [Repository and semantic](REPOSITORY.md) — #4, #5
 - [MCP, GitHub and distribution](INTEGRATION.md) — #12, #13, #14
 - [Context selection](CONTEXT.md) — #7
+- [UI/UX design system and prototype studio (proposed)](UI-UX-DESIGN-SYSTEM.md) — Architecture catalogue, usage contracts and reference prototypes
 
 ## Architecture and ownership
 Electron/React/TypeScript renderer, isolated preload, small main process. Reuse Workbench shell and isolated UI primitives, not operation-specific panels. First launch offers create/open project with a name and optional root; no mandatory setup wizard. Default local workspace, configurable data location. Show only available features; do not build empty screens for every future subsystem. Provide global project search, navigable lists, detail inspector, keyboard access, light/dark theme and readable status; expand bodies on demand. Initial choice: one persistent Rust core sidecar per running Architect instance, launched by Electron; a simple versioned length-bounded request/response bridge over private stdio or equivalent private IPC. Do not spawn a process for each query. Correlate requests, handle timeouts/cancellation, crash/restart and clear unavailable state. Keep stdout protocol-only; diagnostics sanitized. A native binding is an alternative only if the initial bridge shows a concrete problem. No privileged host, guardian, supervisor workflow, elevation or custom native runner.

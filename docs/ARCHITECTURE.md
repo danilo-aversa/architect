@@ -17,3 +17,8 @@ Architecture relationships support stable Document, Section and Work Item target
 ## Structured models and cardinality
 
 The authored graph supports eight kinds: Component, Interface, Contract, Data entity, State machine, Event, Technology and UI pattern. Data entities/events have stable field UUIDs, names, types, required flags and descriptions. Interfaces/contracts have named operations with protocol, input, output and error contracts. State machines have stable states, initial state and transitions with trigger/guard; dangling or duplicate transitions are rejected. Technology records capture version/role, UI patterns tokens/usage. All model changes belong to the same entity revision/history/export; existing entities and links are preserved by schema migration. Data entity associations may carry multiplicities at both directed endpoints (0..1, 1, 0..*, 1..*); produces/consumes target an Event. Invalid retyping or archived-link restoration is rejected. Model size is bounded to 16 KiB and shared only under the existing Architecture grant. get_architecture_entity(field=model, bodyOffset=0) returns a JSON text window; continue with exact revision and nextOffset. Model text is included in targeted architecture search. These are declared specifications, not runtime proof.
+
+
+## UI/UX design system (proposed)
+
+[UI/UX Design System and Prototype Studio](UI-UX-DESIGN-SYSTEM.md) specifies the specialized Architecture catalogue, structured usage contracts, studies, prototype revisions and implementation links. Existing UI patterns remain the compatibility baseline; native catalogue/studio implementation is planned, not present.
