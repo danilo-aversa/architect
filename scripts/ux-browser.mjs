@@ -287,8 +287,30 @@ async function graphJourneys(){
   await create.getByRole("button",{name:"Create entity",exact:true}).click();await p.getByText("3/3 entities · 1 links",{exact:true}).waitFor();
   await p.getByRole("button",{name:"Archive map entity",exact:true}).waitFor();p.once("dialog",d=>d.accept());await click(p,"Archive map entity");await status().waitFor();
   await click(p,"Hide entity list");await field(p,"Search architecture").fill("Fixture related");await p.getByText("1/2 entities · 1 links",{exact:true}).waitFor();await field(p,"Search architecture").fill("");await status().waitFor();await click(p,"Show entity list");
+  console.log("GRAPH_JOURNEY marquee and grouped motion");
+  const mapSnapshot=()=>p.evaluate(()=>window.architect.call("architecture.map",{projectId:"00000000-0000-4000-8000-000000000001"}));
+  const moveCount=()=>p.evaluate(()=>window.__uxFixture.calls.filter(m=>m==="architecture.map.layout").length);
+  const waitMove=async prev=>{await p.waitForFunction(n=>window.__uxFixture.calls.filter(m=>m==="architecture.map.layout").length>n,prev);await p.getByRole("button",{name:"Map layout",exact:true}).isEnabled();await settle(p);};
+  const moveCard=async(card,dx,dy)=>{const b=await card.boundingBox();assert.ok(b);const previous=await moveCount();await p.mouse.move(b.x+b.width/2,b.y+b.height/2);await p.mouse.down();await p.mouse.move(b.x+b.width/2+dx,b.y+b.height/2+dy,{steps:10});await p.mouse.up();await waitMove(previous);};
+  const position=(m,name)=>m.nodes.find(n=>n.name===name);
+  const assertTranslated=(a,b)=>{const one="Fixture data entity",two="Fixture related component";const a1=a.nodes.find(n=>n.name.startsWith(one)),a2=position(a,two),b1=b.nodes.find(n=>n.name.startsWith(one)),b2=position(b,two);assert.ok(a1&&a2&&b1&&b2);const d=[b1.x-a1.x,b1.y-a1.y];assert.ok(d[0]||d[1],"Move must translate the group");assert.deepEqual([b2.x-a2.x,b2.y-a2.y],d,"Group must preserve relative geometry");};
+  await click(p,"Fit to view");await settle(p);
+  const viewport=await graph.boundingBox(),pb=await parent.boundingBox(),cb=await child.boundingBox();assert.ok(viewport&&pb&&cb);
+  const x1=Math.max(viewport.x+3,Math.min(pb.x,cb.x)-8),y1=Math.max(viewport.y+3,Math.min(pb.y,cb.y)-8);
+  const x2=Math.min(viewport.x+viewport.width-3,Math.max(pb.x+pb.width,cb.x+cb.width)+8),y2=Math.min(viewport.y+viewport.height-3,Math.max(pb.y+pb.height,cb.y+cb.height)+8);
+  await p.keyboard.down("Shift");await p.mouse.move(x1,y1);await p.mouse.down();await p.mouse.move(x2,y2,{steps:12});await p.mouse.up();await p.keyboard.up("Shift");await p.getByText("2 selected",{exact:true}).waitFor();
+  const multiBefore=await mapSnapshot();await moveCard(parent,30,35);const multiAfter=await mapSnapshot();assertTranslated(multiBefore,multiAfter);
+  await parent.click();await click(p,"Collapse group");await p.getByText("1/2 entities · 1 links · 1 hidden",{exact:true}).waitFor();await click(p,"Fit to view");await settle(p);
+  const collapsedBefore=await mapSnapshot();await moveCard(parent,34,32);const collapsedAfter=await mapSnapshot();assertTranslated(collapsedBefore,collapsedAfter);
+  await click(p,"Expand group");await status().waitFor();await click(p,"Fit to view");await settle(p);
+  console.log("GRAPH_JOURNEY keyboard and pan");
+  await parent.click();const keyboardBefore=await mapSnapshot(),previous=await moveCount();await parent.focus();await p.keyboard.press("ArrowRight");await waitMove(previous);const keyboardAfter=await mapSnapshot();
+  assert.ok(keyboardAfter.nodes.find(n=>n.name.startsWith("Fixture data entity")).x>keyboardBefore.nodes.find(n=>n.name.startsWith("Fixture data entity")).x);
+  await click(p,"Fit to view");await settle(p);const panBefore=await parent.boundingBox(),panViewport=await graph.boundingBox(),savedBeforePan=await moveCount();assert.ok(panBefore&&panViewport);
+  await p.mouse.move(panViewport.x+panViewport.width/2,panViewport.y+panViewport.height/2);await p.mouse.down({button:"middle"});await p.mouse.move(panViewport.x+panViewport.width/2+40,panViewport.y+panViewport.height/2+30,{steps:8});await p.mouse.up({button:"middle"});await settle(p);const panAfter=await parent.boundingBox();assert.ok(panAfter);assert.ok(Math.abs(panAfter.x-panBefore.x-40)<2);assert.ok(Math.abs(panAfter.y-panBefore.y-30)<2);assert.equal(await moveCount(),savedBeforePan);
+  await click(p,"Fit to view");await settle(p);
   await capture(p,"architecture-map-interactions");
-  report.journeys.push({name:"Collapse/expand, two-node link creation, revision edit/archive, snapped drag and saved position",status:"PASS",source:"renderer-fixture"});
+  report.journeys.push({name:"Collapse/expand, links and entities, snapped drag and persistence, marquee, multi-node and collapsed-group movement, keyboard and pan",status:"PASS",source:"renderer-fixture"});
   for(const error of [...new Set(errors)])report.errors.push({state:"architecture-map",stage:"renderer",message:error.slice(0,1000)});
  }catch(e){report.errors.push({state:"architecture-map",stage:"interaction",message:String(e).slice(0,2000)});}finally{await context.close();}
 }
