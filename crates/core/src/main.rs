@@ -21,7 +21,7 @@ mod coordinator_api;
 mod github_cache;
 mod chronology;
 
-const SCHEMA_VERSION:i64=12;
+const SCHEMA_VERSION:i64=13;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const PROJECT: &str = "id,name,root,updated_at,seq";
@@ -73,6 +73,7 @@ PRAGMA user_version=1;
     if version < 10 && target >= 10 { github_cache::migrate_scope(&mut c)?; }
     if version < 11 && target >= 11 { context::migrate_rules(&mut c)?; }
     if version < 12 && target >= 12 { architecture::migrate_models(&mut c)?; }
+    if version < 13 && target >= 13 { github_cache::migrate_work_links(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
@@ -141,14 +142,14 @@ fn export_project(c:&Connection,p:&str,path:&Path)->Result<Value>{
     let mut project=get_project(c,p)?;project.as_object_mut().unwrap().remove("root");
     let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new filename; existing files are never overwritten")?;
     let result=(||->Result<()>{
-        let mut out=BufWriter::new(file);write!(out,"{{\"format\":\"architect-project\",\"version\":8,\"project\":")?;serde_json::to_writer(&mut out,&project)?;
+        let mut out=BufWriter::new(file);write!(out,"{{\"format\":\"architect-project\",\"version\":9,\"project\":")?;serde_json::to_writer(&mut out,&project)?;
         write!(out,",\"notes\":[")?;let mut st=c.prepare(&format!("SELECT {NOTE} FROM notes WHERE project_id=? ORDER BY id"))?;
         let mut rows=st.query([p])?;let mut first=true;
         while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;serde_json::to_writer(&mut out,&note_row(r)?)?;}
         write!(out,"],\"history\":[")?;let mut st=c.prepare("SELECT snapshot FROM note_history WHERE project_id=? ORDER BY note_id,revision")?;
         let mut rows=st.query([p])?;let mut first=true;
         while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;let value:Value=serde_json::from_str(&r.get::<_,String>(0)?)?;serde_json::to_writer(&mut out,&value)?;}
-        write!(out,"]")?;collaboration::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;documents::export(c,p,&mut out)?;chronology::export(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;out.get_ref().sync_all()?;Ok(())
+        write!(out,"]")?;collaboration::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;documents::export(c,p,&mut out)?;chronology::export(c,p,&mut out)?;github_cache::export_work_links(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;out.get_ref().sync_all()?;Ok(())
     })();if let Err(e)=result{let _=fs::remove_file(path);return Err(e);}Ok(json!({"exported":true}))
 }
 fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{

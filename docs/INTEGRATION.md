@@ -25,3 +25,7 @@ A separate opt-in pins the exact attachment scope. Replacing, detaching or chang
 ## CI execution levels
 
 Ordinary pushes to main trigger independent, path-scoped Rust, renderer and desktop-host checks. No full build or installer, external network test, benchmark, or repeated lockfile artifact upload runs on normal commits. Documentation-only changes trigger none. Run Desktop manually with profile integration for real unpacked Windows smoke after a substantial functional batch, release for installer and smoke (also on v* tags), or diagnostics for integration plus live public GitHub API and benchmark. Deliberate runs pin the triggering SHA and are not canceled by subsequent main pushes. The CI policy is development tooling, not an Architect authorization mechanism. See AGENTS.md.
+
+## Authored GitHub Work Item links
+
+Link cached issues, PRs and commits to Work Items in either direction. A durable authored reference stores the stable repository provider ID and observation external ID/key, with archived-link history; cached title/state remain observations, not the Work Item status. A replaced/detached repository leaves local references intact and unavailable until matching observations are cached again. Renames resolve using the current repository identity; stale historical names are never used as active URLs. Project export includes authored references, not private cache excerpts. Task context includes exact matching observations only when the current GitHub cache grant is enabled. No GitHub writes.

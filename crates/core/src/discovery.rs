@@ -126,7 +126,7 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
     let rule_page=context::rules(c,&json!({"projectId":p,"ruleArea":area,"budgetBytes":32768,"limit":30}))?;
     result["ruleArea"]=json!(area);
     if !context::fits(&result,b.saturating_sub(12))?{result.as_object_mut().unwrap().remove("chat");result["work"].as_object_mut().unwrap().remove("objectiveExcerpt");result["work"].as_object_mut().unwrap().remove("nextActionExcerpt");}
-    if !context::fits(&result,b.saturating_sub(12))?{result["ruleArea"]=json!(context::clip(area,64));result["ruleAreaTruncated"]=json!(true);}
+    ensure!(context::fits(&result,b.saturating_sub(12))?,"Task area and identity exceed budget; request a larger budget");
     let rule_items=rule_page["items"].as_array().unwrap();
     for v in rule_items{
         result["rules"].as_array_mut().unwrap().push(v.clone());
@@ -148,6 +148,15 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
             if !context::fits(&result,b)?{result["linkedArchitecture"].as_array_mut().unwrap().pop();break;}
         }
         result["linkedMore"]=json!(result["linkedArchitecture"].as_array().unwrap().len()<rows.len());
+    }
+    if scope["githubScope"].is_string(){
+        result["githubLinks"]=json!([]);result["githubLinksMore"]=json!(true);
+        if context::fits(&result,b)?{
+            if let Ok(links)=github_cache::task_links(c,p,w,scope){
+                for v in links.iter().take(8){result["githubLinks"].as_array_mut().unwrap().push(v.clone());if !context::fits(&result,b)?{result["githubLinks"].as_array_mut().unwrap().pop();break;}}
+                result["githubLinksMore"]=json!(result["githubLinks"].as_array().unwrap().len()<links.len());
+            }
+        }else{result.as_object_mut().unwrap().remove("githubLinks");result.as_object_mut().unwrap().remove("githubLinksMore");}
     }
     let query=match a.get("query"){None|Some(Value::Null)=>clip("title",512),Some(_)=>field(a,"query",512,true)?.trim().to_owned()};
     if !query.trim().is_empty(){

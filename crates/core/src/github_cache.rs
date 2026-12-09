@@ -15,6 +15,102 @@ pub(super) fn migrate_scope(c:&mut Connection)->Result<()> {
     tx.execute_batch("ALTER TABLE github_links ADD COLUMN scope_id TEXT; UPDATE github_links SET scope_id=lower(hex(randomblob(16))); PRAGMA user_version=10;")?;
     tx.commit()?;Ok(())
 }
+pub(super) fn migrate_work_links(c:&mut Connection)->Result<()> {
+    let tx=c.transaction()?;
+    tx.execute_batch(r#"
+CREATE TABLE work_github_links(
+ id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),work_id TEXT NOT NULL REFERENCES work_items(id),
+ provider_id TEXT NOT NULL,repository_name TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('issues','commits')),
+ key TEXT NOT NULL,external_id TEXT NOT NULL,record_kind TEXT NOT NULL,created_at TEXT NOT NULL,archived_at TEXT
+);
+CREATE INDEX work_github_by_work ON work_github_links(project_id,work_id,archived_at,created_at,id);
+CREATE INDEX work_github_by_record ON work_github_links(project_id,provider_id,kind,key,external_id,archived_at,id);
+CREATE UNIQUE INDEX work_github_active_unique ON work_github_links(project_id,work_id,provider_id,kind,key,external_id) WHERE archived_at IS NULL;
+PRAGMA user_version=13;
+"#)?;tx.commit()?;Ok(())
+}
+const WORK_LINK:&str="id,work_id,provider_id,repository_name,kind,key,external_id,record_kind,created_at,archived_at";
+fn work_link_row(r:&Row<'_>)->rusqlite::Result<Value>{
+    Ok(json!({"id":r.get::<_,String>(0)?,"workId":r.get::<_,String>(1)?,"repositoryId":r.get::<_,String>(2)?,"repositoryName":r.get::<_,String>(3)?,
+        "kind":r.get::<_,String>(4)?,"key":r.get::<_,String>(5)?,"externalId":r.get::<_,String>(6)?,"recordKind":r.get::<_,String>(7)?,
+        "createdAt":r.get::<_,String>(8)?,"archivedAt":r.get::<_,Option<String>>(9)?}))
+}
+fn get_work_link(c:&Connection,p:&str,i:&str)->Result<Value>{
+    c.query_row(&format!("SELECT {WORK_LINK} FROM work_github_links WHERE project_id=? AND id=?"),params![p,i],work_link_row).optional()?.ok_or_else(||anyhow!("GitHub work link not found"))
+}
+fn observation(c:&Connection,p:&str,kind:&str,key:&str)->Result<Value>{
+    let meta=link(c,p)?.ok_or_else(||anyhow!("No GitHub repository attached"))?;
+    let raw:String=c.query_row("SELECT record FROM github_records WHERE project_id=? AND kind=? AND key=?",params![p,kind,key],|r|r.get(0)).optional()?.ok_or_else(||anyhow!("Observation is not in the current cache"))?;
+    let mut v=with_url(serde_json::from_str(&raw)?,s(&meta,"fullName")?)?;
+    v["repositoryId"]=meta["providerId"].clone();Ok(v)
+}
+fn local_record(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let v=observation(c,p,valid_kind(a)?,field(a,"key",64,true)?)?;
+    if let Some(expected)=a.get("repositoryId").and_then(Value::as_str){ensure!(v["repositoryId"]==expected,"Repository attachment changed");}
+    if let Some(expected)=a.get("externalId").and_then(Value::as_str){ensure!(v["externalId"]==expected,"External identity changed");}
+    Ok(v)
+}
+fn decorate_work_link(c:&Connection,p:&str,mut v:Value)->Result<Value>{
+    let w=c.query_row("SELECT number,title,status FROM work_items WHERE project_id=? AND id=?",params![p,s(&v,"workId")?],|r|Ok(json!({"id":v["workId"],"workId":format!("W-{:04}",r.get::<_,i64>(0)?),"title":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?})))?;
+    v["work"]=w;
+    let observed=observation(c,p,s(&v,"kind")?,s(&v,"key")?).ok().filter(|o|o["repositoryId"]==v["repositoryId"]&&o["externalId"]==v["externalId"]);
+    v["observation"]=observed.map(|o|json!({"title":o["title"],"state":o["state"],"url":o["url"],"updatedAt":o["updatedAt"]})).unwrap_or(Value::Null);
+    Ok(v)
+}
+fn work_links(c:&Connection,p:&str,a:&Value,by_record:bool)->Result<Value>{
+    get_project(c,p)?;let(l,o)=page(a);let l=l.min(20);
+    let include_archived=a["includeArchived"].as_bool().unwrap_or(false);
+    let rows=if by_record{
+        let record=local_record(c,p,a)?;
+        let mut st=c.prepare(&format!("SELECT {WORK_LINK} FROM work_github_links WHERE project_id=? AND provider_id=? AND kind=? AND key=? AND external_id=? AND (? OR archived_at IS NULL) ORDER BY archived_at IS NOT NULL,created_at,id LIMIT ? OFFSET ?"))?;
+        let rows=st.query_map(params![p,s(&record,"repositoryId")?,valid_kind(a)?,s(&record,"key")?,s(&record,"externalId")?,include_archived,l+1,o],work_link_row)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
+    }else{
+        let work=id(a,"workId")?;
+        ensure!(c.query_row("SELECT EXISTS(SELECT 1 FROM work_items WHERE project_id=? AND id=?)",params![p,work],|r|r.get::<_,bool>(0))?,"Work item not found in this project");
+        let mut st=c.prepare(&format!("SELECT {WORK_LINK} FROM work_github_links WHERE project_id=? AND work_id=? AND (? OR archived_at IS NULL) ORDER BY archived_at IS NOT NULL,created_at,id LIMIT ? OFFSET ?"))?;
+        let rows=st.query_map(params![p,work,include_archived,l+1,o],work_link_row)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
+    };
+    let items=rows.into_iter().map(|v|decorate_work_link(c,p,v)).collect::<Result<Vec<_>>>()?;Ok(paged(items,l,o))
+}
+fn create_work_link(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let i=id(a,"id")?;let w=id(a,"workId")?;let kind=valid_kind(a)?;
+    let tx=c.transaction()?;let record=local_record(&tx,p,a)?;let meta=link(&tx,p)?.unwrap();
+    ensure!(a["repositoryId"]==record["repositoryId"]&&a["externalId"]==record["externalId"],"Reload the current observation before linking");
+    ensure!(tx.query_row("SELECT EXISTS(SELECT 1 FROM work_items WHERE project_id=? AND id=? AND status<>'Archived')",params![p,w],|r|r.get::<_,bool>(0))?,"Active Work item not found in this project");
+    if let Ok(existing)=get_work_link(&tx,p,i){
+        ensure!(existing["workId"]==w&&existing["repositoryId"]==record["repositoryId"]&&existing["kind"]==kind&&existing["externalId"]==record["externalId"]&&existing["archivedAt"].is_null(),"Link ID already used");
+        return decorate_work_link(&tx,p,existing);
+    }
+    tx.execute(&format!("INSERT INTO work_github_links(id,project_id,work_id,provider_id,repository_name,kind,key,external_id,record_kind,created_at) VALUES(?,?,?,?,?,?,?,?,?,{NOW})"),
+        params![i,p,w,s(&record,"repositoryId")?,s(&meta,"fullName")?,kind,s(&record,"key")?,s(&record,"externalId")?,s(&record,"kind")?])?;
+    log(&tx,p,i,"github.work.linked","1")?;let v=decorate_work_link(&tx,p,get_work_link(&tx,p,i)?)?;tx.commit()?;Ok(v)
+}
+fn archive_work_link(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let i=id(a,"id")?;let tx=c.transaction()?;let existing=get_work_link(&tx,p,i)?;
+    if existing["archivedAt"].is_null(){
+        tx.execute(&format!("UPDATE work_github_links SET archived_at={NOW} WHERE project_id=? AND id=? AND archived_at IS NULL"),params![p,i])?;
+        log(&tx,p,i,"github.work.unlinked","2")?;
+    }
+    let v=decorate_work_link(&tx,p,get_work_link(&tx,p,i)?)?;tx.commit()?;Ok(v)
+}
+// Only matching observations in the currently granted cache are returned to AI.
+pub(super) fn task_links(c:&Connection,p:&str,w:&str,scope:&Value)->Result<Vec<Value>>{
+    let meta=shared_scope(c,p,scope)?;
+    let mut st=c.prepare("SELECT l.kind,l.key,g.record FROM work_github_links l JOIN github_records g ON g.project_id=l.project_id AND g.kind=l.kind AND g.key=l.key AND json_extract(g.record,'$.externalId')=l.external_id WHERE l.project_id=? AND l.work_id=? AND l.provider_id=? AND l.archived_at IS NULL ORDER BY l.created_at,l.id LIMIT 9")?;
+    let rows=st.query_map(params![p,w,s(&meta,"providerId")?],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut result=Vec::new();
+    for (kind,key,raw) in rows{
+        let v=with_url(serde_json::from_str(&raw)?,s(&meta,"fullName")?)?;
+        result.push(json!({"kind":kind,"key":key,"repositoryId":meta["providerId"],"recordKind":v["kind"],"title":context::clip(s(&v,"title")?,120),"state":v["state"],"url":v["url"],"provenance":"Observed"}));
+    }
+    Ok(result)
+}
+pub(super) fn export_work_links(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
+    write!(out,",\"githubWorkLinks\":[")?;let mut st=c.prepare(&format!("SELECT {WORK_LINK} FROM work_github_links WHERE project_id=? ORDER BY created_at,id"))?;
+    let mut rows=st.query([p])?;let mut first=true;
+    while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;serde_json::to_writer(&mut *out,&work_link_row(r)?)?;}
+    write!(out,"]")?;Ok(())
+}
 fn link(c:&Connection,p:&str)->Result<Option<Value>>{
     Ok(c.query_row("SELECT provider_id,full_name,default_branch,private,revision,checked_at,scope_id FROM github_links WHERE project_id=?",[p],|r|Ok(json!({
         "providerId":r.get::<_,String>(0)?,"fullName":r.get::<_,String>(1)?,"defaultBranch":r.get::<_,String>(2)?,"private":r.get::<_,bool>(3)?,
@@ -138,6 +234,11 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "github.shared.search"=>shared_search(c,p,a),
         "github.shared.get"=>shared_get(c,p,a),
         "github.list"=>list(c,p,a),
+        "github.record.get"=>local_record(c,p,a),
+        "github.work.links"=>work_links(c,p,a,false),
+        "github.record.links"=>work_links(c,p,a,true),
+        "github.work.link"=>create_work_link(c,p,a),
+        "github.work.unlink"=>archive_work_link(c,p,a),
         "github.apply"=>apply(c,p,a),
         "github.detach"=>{let tx=c.transaction()?;ensure!(tx.execute("DELETE FROM github_links WHERE project_id=? AND revision=?",params![p,rev(a)?])?==1,"GitHub attachment changed");tx.commit()?;Ok(json!({"detached":true}))},
         _=>bail!("Unknown GitHub cache operation")
@@ -150,7 +251,14 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_owned();
         let mut a=json!({"projectId":p,"repository":{"providerId":"123","fullName":"owner/repo","defaultBranch":"main","private":false},"kind":"issues","page":1,"etag":"tag","hasMore":true,"records":[{"key":"1","externalId":"345","kind":"Issue","title":"Issue one","state":"open","updatedAt":"2026-01-01","excerpt":"Test","author":"owner"}]});
         let v=dispatch(&mut c,"github.apply",&a).unwrap();assert_eq!(v["counts"]["issues"],1);
-        let scope=v["link"]["scopeId"].clone();let args=json!({"projectId":p,"kind":"issues","githubScope":scope,"budgetBytes":1024});
+        let scope=v["link"]["scopeId"].clone();
+        let work=Uuid::new_v4().to_string();let link_id=Uuid::new_v4().to_string();
+        collaboration::dispatch(&mut c,"work.save",&json!({"projectId":p,"id":work,"requestId":Uuid::new_v4().to_string(),"title":"Work","objective":"","status":"Open","nextAction":"","owner":"","area":"","priority":"Normal","links":""})).unwrap();
+        let request=json!({"projectId":p,"id":link_id,"workId":work,"kind":"issues","key":"1","repositoryId":"123","externalId":"345"});
+        assert_eq!(dispatch(&mut c,"github.work.link",&request).unwrap()["observation"]["title"],"Issue one");
+        assert_eq!(task_links(&c,&p,&work,&json!({"githubScope":scope})).unwrap().len(),1);
+        assert_eq!(dispatch(&mut c,"github.record.links",&request).unwrap()["items"][0]["work"]["id"],work);
+        let args=json!({"projectId":p,"kind":"issues","githubScope":scope,"budgetBytes":1024});
         assert_eq!(dispatch(&mut c,"github.shared.search",&args).unwrap()["items"][0]["key"],"1");
         assert!(dispatch(&mut c,"github.shared.search",&json!({"projectId":p,"kind":"issues","githubScope":"wrong"})).is_err());
         assert!(dispatch(&mut c,"github.apply",&a).is_err());
@@ -163,6 +271,10 @@ mod tests{
         assert!(dispatch(&mut c,"github.apply",&a).is_err());assert_eq!(status(&c,&p).unwrap()["counts"]["issues"],1);
         a["replace"]=json!(true);let v=dispatch(&mut c,"github.apply",&a).unwrap();assert_eq!(v["counts"]["issues"],0);
         assert!(dispatch(&mut c,"github.shared.status",&args).is_err());
+        let refs=dispatch(&mut c,"github.work.links",&json!({"projectId":p,"workId":work})).unwrap();assert_eq!(refs["items"][0]["id"],link_id);assert!(refs["items"][0]["observation"].is_null());
+        assert!(task_links(&c,&p,&work,&json!({"githubScope":scope})).is_err());
+        dispatch(&mut c,"github.work.unlink",&json!({"projectId":p,"id":link_id})).unwrap();assert_eq!(dispatch(&mut c,"github.work.links",&json!({"projectId":p,"workId":work})).unwrap()["items"],json!([]));
+        assert_eq!(dispatch(&mut c,"github.work.links",&json!({"projectId":p,"workId":work,"includeArchived":true})).unwrap()["items"].as_array().unwrap().len(),1);
         dispatch(&mut c,"github.detach",&json!({"projectId":p,"revision":v["link"]["revision"]})).unwrap();assert!(status(&c,&p).unwrap()["link"].is_null());
     }
 }

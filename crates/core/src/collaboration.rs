@@ -175,9 +175,10 @@ fn mutation(c:&mut Connection,p:&str,m:&str,a:&Value)->Result<Value>{
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     match m{
-      "work.list"=>{get_project(c,p)?;let(l,o)=page(a);let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
-        let mut st=c.prepare(&format!("SELECT {WORK} FROM work_items WHERE project_id=? AND (?='' OR instr(lower(title||' '||objective||' '||area),lower(?))>0) ORDER BY number LIMIT ? OFFSET ?"))?;
-        let rows=st.query_map(params![p,q,q,l+1,o],work_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(rows,l,o))},
+      "work.summary"=>{get_project(c,p)?;let mut counts=json!({"Open":0,"In progress":0,"Done":0,"Archived":0});let mut st=c.prepare("SELECT status,count(*) FROM work_items WHERE project_id=? GROUP BY status")?;let rows=st.query_map([p],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;for (status,n) in rows{counts[&status]=json!(n);}Ok(json!({"counts":counts}))},
+      "work.list"=>{get_project(c,p)?;let(l,o)=page(a);let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");let status=a.get("status").and_then(Value::as_str).unwrap_or("");ensure!(["","Open","In progress","Done","Archived"].contains(&status),"Invalid work status filter");
+        let mut st=c.prepare(&format!("SELECT {WORK} FROM work_items WHERE project_id=? AND (?='' OR status=?) AND (?='' OR instr(lower(title||' '||objective||' '||area||' '||printf('W-%04d',number)),lower(?))>0) ORDER BY number LIMIT ? OFFSET ?"))?;
+        let rows=st.query_map(params![p,status,status,q,q,l+1,o],work_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(rows,l,o))},
       "work.get"=>work(c,p,id(a,"id")?),
       "chat.list"=>{get_project(c,p)?;let(l,o)=page(a);let filter=a.get("availability").and_then(Value::as_str).unwrap_or("");
         ensure!(["","Free","Reserved","Busy","Suspended"].contains(&filter),"Invalid availability");

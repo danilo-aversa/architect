@@ -366,6 +366,7 @@
     "RelationshipForm",
     "RepositoryPanel",
     "SourceLines",
+    "WorkGithubLinks",
     "WorkPanel",
     "WorkerGrants"
   ]
