@@ -24,7 +24,8 @@
     "index.ts",
     "interaction-model.ts",
     "layout-model.ts",
-    "markdown.ts"
+    "markdown.ts",
+    "PrototypeStudio.tsx"
   ],
   "styles": [
     "styles/foundation.css",
@@ -149,7 +150,13 @@
     "tabAfterClose",
     "useNotifications",
     "useWorkspaceNavigation",
-    "virtualWindow"
+    "virtualWindow",
+    "StudioEditor",
+    "StudioPlayer",
+    "StudioWindow",
+    "normalizeStudio",
+    "studioFrames",
+    "studioKinds"
   ],
   "components": [
     "Accordion",
@@ -249,7 +256,10 @@
     "TreeView",
     "WorkspaceEmpty",
     "WorkspaceNavigation",
-    "WorkspacePage"
+    "WorkspacePage",
+    "StudioEditor",
+    "StudioPlayer",
+    "StudioWindow"
   ],
   "layoutClasses": [
     "actions",
@@ -441,6 +451,7 @@
     "AssetPreview",
     "PrototypePlayback",
     "StudyAlternatives",
-    "JanitorPanel"
+    "JanitorPanel",
+    "StudioLaunch"
   ]
 }
