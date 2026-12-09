@@ -1,0 +1,83 @@
+name: Architecture map preview
+on:
+  push:
+    branches: [feature/architecture-map]
+    paths:
+      - ".github/architecture-map-preview-request.txt"
+      - ".github/workflows/architecture-map-preview.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: architecture-map-preview-branch
+  cancel-in-progress: true
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/feature/architecture-map'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+    steps:
+      - name: Checkout exact source (SHA-1 or SHA-256)
+        shell: pwsh
+        run: |
+          $expected = $env:GITHUB_SHA
+          if ($expected -match '^[0-9a-f]{64}$') { $format = 'sha256' }
+          elseif ($expected -match '^[0-9a-f]{40}$') { $format = 'sha1' }
+          else { throw 'Invalid source commit identifier' }
+          git init --object-format=$format .
+          if ($LASTEXITCODE -ne 0) { throw 'Git init failed' }
+          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          if ($LASTEXITCODE -ne 0) { throw 'Git remote failed' }
+          git -c protocol.version=2 fetch --no-tags --depth=1 origin $expected
+          if ($LASTEXITCODE -ne 0) { throw 'Git fetch failed' }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Git checkout failed' }
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Source changed: expected $expected, checked out $actual" }
+          Write-Host "Checked out $actual ($format)"
+          if (!(Test-Path crates/core/src/main.rs) -or !(Test-Path apps/desktop/renderer/main.tsx)) { throw 'Architect application source missing' }
+          $actual | Out-File -Encoding utf8 source-commit.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+          cache: npm
+      - name: Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-1.100.1-
+      - name: Install desktop dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build native Core and renderer
+        run: npm run core:build && npm run build
+      - name: Build isolated unpacked preview
+        run: npx --no-install electron-builder --win --dir --x64 --publish never
+      - name: Exercise actual packaged Electron and native map persistence
+        timeout-minutes: 3
+        run: node scripts/smoke-architecture-map.mjs
+      - name: Upload map preview evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Architect-Map-Evidence
+          path: artifacts/architecture-map/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload isolated unpacked preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: Architect-Map-Preview-Windows-x64
+          path: |
+            dist/win-unpacked/**
+            source-commit.txt
+            docs/ARCHITECTURE-MAP-PREVIEW.md
+          if-no-files-found: error
+          retention-days: 7
