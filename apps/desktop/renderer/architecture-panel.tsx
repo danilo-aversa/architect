@@ -125,12 +125,13 @@ function ArchitectureMapView({projectId,query,onOpen,onBusy,onChanged}:{projectI
  const selected=useMemo(()=>new Set(selectedIds),[selectedIds]),chosen=selectedIds.length===1?allNodes.get(selectedIds[0]):undefined;
  const q=query.trim().toLocaleLowerCase();
  const projected=useMemo(()=>projectGraph(data?.nodes||[],data?.edges||[],Boolean(q)||focus),[data?.nodes,data?.edges,q,focus]);
+ const focusIds=focus?selectedIds:null;
  const filtered=useMemo(()=>{
-  const connected=new Set(selectedIds);if(focus&&selectedIds.length)for(const e of data?.edges||[]){if(selected.has(e.fromId))connected.add(e.targetId);if(selected.has(e.targetId))connected.add(e.fromId);}
-  const nodes=projected.nodes.filter(n=>(!kind||n.kind===kind)&&(!lifecycle||n.status===lifecycle)&&(!q||n.name.toLocaleLowerCase().includes(q)||n.kind.toLocaleLowerCase().includes(q))&&(!focus||!selectedIds.length||connected.has(n.id)));
+  const connected=new Set(focusIds||[]);if(focusIds?.length)for(const e of data?.edges||[]){if(focusIds.includes(e.fromId))connected.add(e.targetId);if(focusIds.includes(e.targetId))connected.add(e.fromId);}
+  const nodes=projected.nodes.filter(n=>(!kind||n.kind===kind)&&(!lifecycle||n.status===lifecycle)&&(!q||n.name.toLocaleLowerCase().includes(q)||n.kind.toLocaleLowerCase().includes(q))&&(!focusIds?.length||connected.has(n.id)));
   const ids=new Set(nodes.map(n=>n.id)),edges=projected.edges.filter(e=>ids.has(e.fromId)&&ids.has(e.targetId)&&(!relation||e.relation===relation));
   return{nodes,edges,ids};
- },[projected,kind,lifecycle,q,focus,selectedIds,selected,data?.edges,relation]);
+ },[projected,kind,lifecycle,q,focusIds,data?.edges,relation]);
  const incident=useMemo(()=>(data?.edges||[]).filter(e=>selected.has(e.fromId)||selected.has(e.targetId)),[data?.edges,selected]);
  const currentEdge=data?.edges.find(e=>e.id===selectedEdge);
  const visibleSelection=selectedIds.filter(id=>filtered.ids.has(id));

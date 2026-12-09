@@ -256,9 +256,9 @@ async function graphJourneys(){
  const status=()=>p.getByText("2/2 entities · 1 links",{exact:true});
  try{
   await boot(p);await click(p,"Architecture");await graph.waitFor();await status().waitFor();
-  await parent.click();await click(p,"Collapse group");await p.getByText("1/2 entities · 1 links · 1 hidden",{exact:true}).waitFor();assert.equal(await child.count(),0);
+  console.log("GRAPH_JOURNEY collapse");await parent.click();await click(p,"Collapse group");await p.getByText("1/2 entities · 1 links · 1 hidden",{exact:true}).waitFor();assert.equal(await child.count(),0);
   await click(p,"Expand group");await status().waitFor();await child.waitFor();
-  await parent.click();await child.click({modifiers:["Control"]});await p.getByText("2 selected",{exact:true}).waitFor();
+  console.log("GRAPH_JOURNEY multiselect");await parent.click();await child.click({modifiers:["Control"]});await p.getByText("2 selected",{exact:true}).waitFor();
   await click(p,"Connect nodes");const dialog=p.getByRole("dialog",{name:"Connect map nodes",exact:true});await dialog.waitFor();
   await dialog.getByRole("combobox",{name:"Map link type"}).selectOption("uses");
   await dialog.getByRole("textbox",{name:"Map link rationale"}).fill("Graph fixture direct creation");
@@ -270,7 +270,7 @@ async function graphJourneys(){
   await edit.getByRole("button",{name:"Save relationship",exact:true}).click();await edit.waitFor({state:"hidden"});
   await click(p,"Edit relationship");await edit.waitFor();assert.equal(await edit.getByRole("combobox",{name:"Map link type"}).inputValue(),"depends-on");
   p.once("dialog",d=>d.accept());await edit.getByRole("button",{name:"Archive relationship",exact:true}).click();await status().waitFor();
-  await click(p,"Clear selection");await child.click();await click(p,"Map layout");await p.getByRole("menuitem",{name:"Snap to grid",exact:true}).click();
+  console.log("GRAPH_JOURNEY drag");await click(p,"Clear selection");await child.click();await click(p,"Map layout");await p.getByRole("menuitem",{name:"Snap to grid",exact:true}).click();
   const before=await child.boundingBox();assert.ok(before);
   await p.mouse.move(before.x+before.width/2,before.y+before.height/2);await p.mouse.down();await p.mouse.move(before.x+before.width/2+40,before.y+before.height/2+65,{steps:8});await p.mouse.up();
   await p.waitForFunction(()=>window.__uxFixture.calls.filter(m=>m==="architecture.map.layout").length>=3);
@@ -281,6 +281,11 @@ async function graphJourneys(){
   const retained=await p.evaluate(async()=>{const v=await window.architect.call("architecture.map",{projectId:"00000000-0000-4000-8000-000000000001"});return v.nodes.find(n=>n.name==="Fixture related component");});
   assert.equal(retained.x,moved.x);assert.equal(retained.y,moved.y);
   await click(p,"Map layout");p.once("dialog",d=>d.accept());await p.getByRole("menuitem",{name:"Reset automatic layout",exact:true}).click();await status().waitFor();
+  console.log("GRAPH_JOURNEY direct entity");await click(p,"New map node");
+  const create=p.getByRole("dialog",{name:"New map entity",exact:true});await create.waitFor();
+  await create.getByRole("textbox",{name:"Map entity name"}).fill("New graph component");
+  await create.getByRole("button",{name:"Create entity",exact:true}).click();await p.getByText("3/3 entities · 1 links",{exact:true}).waitFor();
+  await p.getByRole("button",{name:"Archive map entity",exact:true}).waitFor();p.once("dialog",d=>d.accept());await click(p,"Archive map entity");await status().waitFor();
   await capture(p,"architecture-map-interactions");
   report.journeys.push({name:"Collapse/expand, two-node link creation, revision edit/archive, snapped drag and saved position",status:"PASS",source:"renderer-fixture"});
   for(const error of [...new Set(errors)])report.errors.push({state:"architecture-map",stage:"renderer",message:error.slice(0,1000)});

@@ -94,17 +94,21 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
  const host=useRef<HTMLDivElement>(null),surface=useRef<HTMLCanvasElement>(null),mini=useRef<HTMLCanvasElement>(null);
  const [size,setSize]=useState({w:0,h:0}),[camera,setCamera]=useState<Camera>({x:0,y:0,scale:1}),[moving,setMoving]=useState(false),[themeEpoch,setThemeEpoch]=useState(0);
  const [preview,setPreview]=useState<{ids:string[];dx:number;dy:number}|null>(null),[marquee,setMarquee]=useState<Bounds|null>(null);
- const gesture=useRef<Gesture|null>(null),lastClick=useRef<{id:string;time:number}|null>(null),frame=useRef(0);
+ const gesture=useRef<Gesture|null>(null),frame=useRef(0);
+ const overviewCache=useRef<{key:unknown;theme:string;bitmap:HTMLCanvasElement;bounds:Bounds}|null>(null),miniCache=useRef<{key:unknown;theme:string;bitmap:HTMLCanvasElement;w:number;h:number}|null>(null);
  const selected=useMemo(()=>new Set(selectedIds),[selectedIds]);
  const rendered=useMemo(()=>{if(!preview)return nodes;const ids=new Set(preview.ids);return nodes.map(n=>ids.has(n.id)?{...n,x:n.x+preview.dx,y:n.y+preview.dy}:n);},[nodes,preview]);
  const bounds=useMemo(()=>boundsOf(nodes),[nodes]),byId=useMemo(()=>new Map(rendered.map(n=>[n.id,n])),[rendered]);
  const query=useMemo(()=>spatialIndex(rendered),[rendered]);
- const topology=useMemo(()=>{
+ const layoutEdges=(byId:Map<string,MapNode>)=>{
   const pairs=new Map<string,MapEdge[]>();for(const e of edges){const key=e.fromId+":"+e.targetId;const pair=pairs.get(key);if(pair)pair.push(e);else pairs.set(key,[e]);}
   const list:EdgeGeometry[]=[];
   for(const pair of pairs.values())for(const [i,e] of pair.entries()){const a=byId.get(e.fromId),b=byId.get(e.targetId);if(a&&b)list.push(edgeGeometry(e,a,b,(i-(pair.length-1)/2)*28));}
   return{list,input:new Set(list.map(v=>v.b.id)),output:new Set(list.map(v=>v.a.id))};
- },[edges,byId]);
+ };
+ const baseById=useMemo(()=>new Map(nodes.map(n=>[n.id,n])),[nodes]);
+ const baseTopology=useMemo(()=>layoutEdges(baseById),[edges,baseById]);
+ const topology=useMemo(()=>preview?layoutEdges(byId):baseTopology,[preview,byId,baseTopology]);
  const minScale=Math.min(.06,fitCamera(bounds,size.w,size.h).scale/2);
  function fit(){if(size.w&&size.h)setCamera(fitCamera(bounds,size.w,size.h));}
  function zoom(factor:number,x=size.w/2,y=size.h/2){setCamera(c=>{const scale=Math.max(minScale,Math.min(3,c.scale*factor));return{x:x-(x-c.x)*scale/c.scale,y:y-(y-c.y)*scale/c.scale,scale};});}
@@ -131,8 +135,32 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
    const highlighted=(g:EdgeGeometry)=>g.e.id===selectedEdgeId||selected.has(g.a.id)||selected.has(g.b.id);
    // Batch strokes; at distant overview scale, straight subpixel paths are
    // sufficient and labels/arrows are deferred to semantic zoom.
-   const coarse=camera.scale<.12;
-   const groups:EdgeGeometry[][]=[[],[],[]];for(const g of visibleEdges)groups[highlighted(g)?2:g.e.relation==="contains"?0:1].push(g);
+   const coarse=camera.scale<.12,useAtlas=coarse&&nodes.length>=300;
+   // At distant zoom cache the entire low-detail graph in a bounded raster.
+   // Camera motion reprojects pixels instead of rasterizing tens of thousands
+   // of long overlapping strokes. Selected/moving nodes and links stay live.
+   if(useAtlas){
+    const theme=[border,muted,raised].join("|"),old=overviewCache.current;
+    if(!old||old.key!==baseTopology||old.theme!==theme){
+     const bitmap=document.createElement("canvas"),ratio=Math.min(1,1536/Math.max(bounds.width,bounds.height));
+     bitmap.width=Math.max(1,Math.ceil(bounds.width*ratio));bitmap.height=Math.max(1,Math.ceil(bounds.height*ratio));
+     const b=bitmap.getContext("2d",{alpha:true,willReadFrequently:true});
+     if(b){
+      b.setTransform(ratio,0,0,ratio,-bounds.x*ratio,-bounds.y*ratio);
+      for(const contains of [false,true]){
+       b.beginPath();for(const line of baseTopology.list)if((line.e.relation==="contains")===contains){b.moveTo(line.start.x,line.start.y);b.lineTo(line.end.x,line.end.y);}
+       b.strokeStyle=border;b.lineWidth=(contains?.85:.5)/ratio;b.globalAlpha=contains?.5:.23;b.stroke();
+      }
+      b.globalAlpha=1;b.fillStyle=raised;b.strokeStyle=muted;b.lineWidth=.8/ratio;b.beginPath();for(const n of nodes)b.rect(n.x,n.y,n.width,n.height);b.fill();b.stroke();
+      // Force one software rasterization at cache creation, not during pan.
+      b.getImageData(0,0,1,1);
+     }
+     overviewCache.current={key:baseTopology,theme,bitmap,bounds};
+    }
+    const atlas=overviewCache.current!;
+    ctx.drawImage(atlas.bitmap,atlas.bounds.x,atlas.bounds.y,atlas.bounds.width,atlas.bounds.height);
+   }
+   const groups:EdgeGeometry[][]=[[],[],[]];for(const g of visibleEdges){const active=highlighted(g);if(!useAtlas||active)groups[active?2:g.e.relation==="contains"?0:1].push(g);}
    for(const [i,group] of groups.entries()){
     if(!group.length)continue;
     ctx.strokeStyle=i===2?accent:border;ctx.globalAlpha=i===2?1:.6;ctx.lineWidth=(i===2?2.3:1.05)/camera.scale;ctx.setLineDash(i===1&&!coarse?[5/camera.scale,4/camera.scale]:[]);
@@ -146,7 +174,7 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
    }
    if(!detailed){
     // Fill each group in a single path at overview scale.
-    for(const active of [false,true]){ctx.beginPath();for(const n of visible)if(selected.has(n.id)===active)ctx.rect(n.x,n.y,n.width,n.height);ctx.fillStyle=active?selection:raised;ctx.strokeStyle=active?accent:border;ctx.lineWidth=(active?2:1)/camera.scale;ctx.fill();ctx.stroke();}
+    for(const active of useAtlas?[true]:[false,true]){ctx.beginPath();for(const n of visible)if(selected.has(n.id)===active||useAtlas&&preview?.ids.includes(n.id))ctx.rect(n.x,n.y,n.width,n.height);ctx.fillStyle=active?selection:raised;ctx.strokeStyle=active?accent:border;ctx.lineWidth=(active?2:1)/camera.scale;ctx.fill();ctx.stroke();}
     if(camera.scale>=.19)for(const n of visible){
      ctx.fillStyle=selected.has(n.id)?accent:muted;ctx.fillRect(n.x,n.y,4,n.height);ctx.font="12px system-ui";ctx.fillStyle=muted;ctx.fillText(clippedLabel(ctx,n.kind,n.width-22),n.x+11,n.y+22);ctx.font="600 15px system-ui";ctx.fillStyle=fg;ctx.fillText(clippedLabel(ctx,n.name,n.width-22),n.x+11,n.y+48);
      if(n.hiddenCount){ctx.font="12px system-ui";ctx.fillStyle=muted;ctx.fillText("+"+n.hiddenCount+" hidden",n.x+11,n.y+70);}
@@ -155,14 +183,22 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
    const minimap=mini.current;if(minimap){const mw=minimap.clientWidth,mh=minimap.clientHeight;if(mw>12&&mh>12){
     const w=Math.round(mw*dpr),h=Math.round(mh*dpr);if(minimap.width!==w)minimap.width=w;if(minimap.height!==h)minimap.height=h;
     const m=minimap.getContext("2d");if(m){m.setTransform(1,0,0,1,0,0);m.clearRect(0,0,w,h);const z=Math.min((mw-12)/bounds.width,(mh-12)/bounds.height),ox=(mw-bounds.width*z)/2-bounds.x*z,oy=(mh-bounds.height*z)/2-bounds.y*z;m.setTransform(dpr*z,0,0,dpr*z,dpr*ox,dpr*oy);
-    for(const active of [false,true]){m.beginPath();for(const n of rendered)if(selected.has(n.id)===active)m.rect(n.x,n.y,n.width,n.height);m.fillStyle=active?accent:muted;m.fill();}
+    const cache=miniCache.current;
+    if(!cache||cache.key!==nodes||cache.theme!==muted||cache.w!==w||cache.h!==h){
+     const bitmap=document.createElement("canvas");bitmap.width=w;bitmap.height=h;const b=bitmap.getContext("2d");
+     if(b){b.setTransform(dpr*z,0,0,dpr*z,dpr*ox,dpr*oy);b.fillStyle=muted;b.beginPath();for(const n of nodes)b.rect(n.x,n.y,n.width,n.height);b.fill();}
+     miniCache.current={key:nodes,theme:muted,bitmap,w,h};
+    }
+    m.setTransform(1,0,0,1,0,0);m.drawImage(miniCache.current!.bitmap,0,0);
+    m.setTransform(dpr*z,0,0,dpr*z,dpr*ox,dpr*oy);
+    m.fillStyle=accent;for(const id of selectedIds){const n=byId.get(id);if(n)m.fillRect(n.x,n.y,n.width,n.height);}
     m.strokeStyle=accent;m.lineWidth=1.5/z;m.strokeRect(view.x,view.y,view.width,view.height);}
    }}
    el.dataset.graphRenderMs=(performance.now()-startTime).toFixed(3);
    el.dataset.graphPaintCount=String(++frame.current);el.dataset.graphVisibleNodes=String(visible.length);el.dataset.graphVisibleEdges=String(visibleEdges.length);
   });
   return()=>cancelAnimationFrame(token);
- },[size,camera,topology,visible,selected,selectedEdgeId,detailed,bounds,rendered,themeEpoch]);
+ },[size,camera,topology,visible,selected,selectedEdgeId,detailed,bounds,rendered,themeEpoch,baseTopology,nodes]);
  function local(e:PointerEvent<HTMLDivElement>){const r=e.currentTarget.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
  function world(p:Point,c=camera){return{x:(p.x-c.x)/c.scale,y:(p.y-c.y)/c.scale};}
  function nodeAt(pt:Point){const p=world(pt);return query({x:p.x,y:p.y,width:0,height:0}).at(-1);}
@@ -203,14 +239,13 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
   const d=gesture.current;if(!d||d.id!==e.pointerId)return;gesture.current=null;const pt=local(e);setMoving(false);setPreview(null);setMarquee(null);
   if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
   if(d.moved){
-   lastClick.current=null;
    if(d.kind==="move"){onEdgeSelect(null);onSelection(d.ids);onMove(movePositions(d.ids,(pt.x-d.start.x)/d.camera.scale,(pt.y-d.start.y)/d.camera.scale,d.node));}
    else if(d.kind==="box"){const box=rect(world(d.start,d.camera),world(pt,d.camera)),ids=query(box).map(n=>n.id);onEdgeSelect(null);onSelection([...new Set(d.append?[...selectedIds,...ids]:ids)]);}
    return;
   }
   if(e.button!==0)return;
-  if(d.node){const prev=lastClick.current,now=performance.now();choose(d.node,d.append);if(!d.append&&prev?.id===d.node&&now-prev.time<350){lastClick.current=null;onOpen(d.node);}else lastClick.current={id:d.node,time:now};}
-  else{lastClick.current=null;const id=edgeAt(pt);if(id){onSelection([]);onEdgeSelect(id);}else choose(null,d.append);}
+  if(d.node)choose(d.node,d.append);
+  else{const id=edgeAt(pt);if(id){onSelection([]);onEdgeSelect(id);}else choose(null,d.append);}
  }
  function cancel(){gesture.current=null;setMoving(false);setPreview(null);setMarquee(null);}
  function reveal(n:MapNode){if(fitWithin(n,view))return;setCamera(c=>({...c,x:size.w/2-(n.x+n.width/2)*c.scale,y:size.h/2-(n.y+n.height/2)*c.scale}));}
@@ -218,6 +253,7 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
   <div className="ar-graph-controls"><ButtonGroup label="Architecture map navigation"><Button size="small" aria-label="Zoom out" onClick={()=>zoom(1/1.25)}>−</Button><span aria-live="off">{Math.round(camera.scale*100)}%</span><Button size="small" aria-label="Zoom in" onClick={()=>zoom(1.25)}>+</Button><Button size="small" onClick={fit}>Fit to view</Button><Button size="small" aria-label="New map node" title="New map node" presentation="icon" disabled={busy} onClick={()=>{const point=world({x:size.w/2,y:size.h/2});onCreate({x:Math.round(point.x-112),y:Math.round(point.y-43)});}}><Icon name="add"/></Button></ButtonGroup></div>
   <div ref={host} className="ar-graph-viewport" role="region" aria-label="Architecture graph canvas" tabIndex={0} data-panning={moving||undefined}
    onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={cancel} onLostPointerCapture={cancel}
+   onDoubleClick={e=>{if(busy||e.shiftKey||e.ctrlKey||e.metaKey)return;const box=e.currentTarget.getBoundingClientRect(),n=nodeAt({x:e.clientX-box.left,y:e.clientY-box.top});if(n)onOpen(n.id);}}
    onContextMenu={e=>{e.preventDefault();if(busy)return;const box=e.currentTarget.getBoundingClientRect(),pt={x:e.clientX-box.left,y:e.clientY-box.top};if(nodeAt(pt))return;const p=world(pt);onCreate({x:Math.round(p.x),y:Math.round(p.y)});}}
    onKeyDown={e=>{if(e.target!==e.currentTarget)return;const delta=40;if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();setCamera(c=>({...c,x:c.x+(e.key==="ArrowLeft"?delta:e.key==="ArrowRight"?-delta:0),y:c.y+(e.key==="ArrowUp"?delta:e.key==="ArrowDown"?-delta:0)}));}else if(e.key==="+"||e.key==="="||e.key==="-"){e.preventDefault();zoom(e.key==="-"?.8:1.25);}else if(e.key==="Home"){e.preventDefault();fit();}else if(e.key==="Escape"){choose(null);}}}>
    <canvas ref={surface} className="ar-graph-edges" aria-hidden="true"/>
