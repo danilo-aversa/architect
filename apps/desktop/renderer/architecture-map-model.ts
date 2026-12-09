@@ -1,6 +1,6 @@
 
-import type {MapNode,MapEdge} from "./ui/index.js";
-export type GraphProjection={nodes:MapNode[];edges:MapEdge[];children:Set<string>;hidden:number};
+import type {MapNode,MapEdge,MapPosition} from "./ui/index.js";
+export type GraphProjection={nodes:MapNode[];edges:MapEdge[];children:Set<string>;hidden:number;ownerByHidden:Map<string,string>};
 /** Collapse only containment-owned descendants that have no open path from
  * another parent. Shared descendants remain visible when another path is open.
  * Aggregate boundary links are presentation only, never persisted/editable. */
@@ -11,7 +11,7 @@ export function projectGraph(nodes:readonly MapNode[],edges:readonly MapEdge[],i
   indegree.set(e.targetId,(indegree.get(e.targetId)||0)+1);
  }
  const parents=new Set(children.keys());
- if(ignoreCollapse||!nodes.some(n=>n.collapsed))return{nodes:[...nodes],edges:[...edges],children:parents,hidden:0};
+ if(ignoreCollapse||!nodes.some(n=>n.collapsed))return{nodes:[...nodes],edges:[...edges],children:parents,hidden:0,ownerByHidden:new Map()};
  const visible=new Set<string>(),queue=nodes.filter(n=>!indegree.get(n.id)).map(n=>n.id);
  for(let i=0;i<queue.length;i++){const id=queue[i];if(visible.has(id))continue;visible.add(id);if(!byId.get(id)?.collapsed)for(const child of children.get(id)||[])queue.push(child);}
  // Defensive handling of impossible containment cycles: retain orphaned
@@ -26,5 +26,15 @@ export function projectGraph(nodes:readonly MapNode[],edges:readonly MapEdge[],i
   const key=from+":"+to+":"+e.relation,existing=aggregated.get(key);
   if(existing)existing.count=(existing.count||1)+1;else aggregated.set(key,{id:"group:"+key,fromId:from,targetId:to,relation:e.relation,revision:"",synthetic:true,count:1});
  }
- return{nodes:nodes.filter(n=>visible.has(n.id)).map(n=>({...n,hiddenCount:hiddenCounts.get(n.id)||0})),edges:[...output,...aggregated.values()],children:parents,hidden:representative.size};
+ return{nodes:nodes.filter(n=>visible.has(n.id)).map(n=>({...n,hiddenCount:hiddenCounts.get(n.id)||0})),edges:[...output,...aggregated.values()],children:parents,hidden:representative.size,ownerByHidden:representative};
+}
+
+/** Moving a collapsed representative translates its exclusively hidden
+ * descendants as a unit. Shared visible nodes are never moved implicitly. */
+export function expandGroupMove(positions:MapPosition[],nodes:readonly MapNode[],ownerByHidden:Map<string,string>):MapPosition[]{
+ const byId=new Map(nodes.map(n=>[n.id,n])),moves=new Map(positions.map(p=>[p.id,p]));
+ for(const [id,owner] of ownerByHidden){const p=moves.get(owner),original=byId.get(owner),node=byId.get(id);
+  if(p&&original&&node&&!moves.has(id))moves.set(id,{id,x:node.x+p.x-original.x,y:node.y+p.y-original.y});
+ }
+ return [...moves.values()];
 }

@@ -286,6 +286,7 @@ async function graphJourneys(){
   await create.getByRole("textbox",{name:"Map entity name"}).fill("New graph component");
   await create.getByRole("button",{name:"Create entity",exact:true}).click();await p.getByText("3/3 entities · 1 links",{exact:true}).waitFor();
   await p.getByRole("button",{name:"Archive map entity",exact:true}).waitFor();p.once("dialog",d=>d.accept());await click(p,"Archive map entity");await status().waitFor();
+  await click(p,"Hide entity list");await field(p,"Search architecture").fill("Fixture related");await p.getByText("1/2 entities · 1 links",{exact:true}).waitFor();await field(p,"Search architecture").fill("");await status().waitFor();await click(p,"Show entity list");
   await capture(p,"architecture-map-interactions");
   report.journeys.push({name:"Collapse/expand, two-node link creation, revision edit/archive, snapped drag and saved position",status:"PASS",source:"renderer-fixture"});
   for(const error of [...new Set(errors)])report.errors.push({state:"architecture-map",stage:"renderer",message:error.slice(0,1000)});
@@ -310,7 +311,20 @@ async function graphBenchmark(){
      frames.push(performance.now()-start);paint.push(Number(el.dataset.graphRenderMs));
     }
     const percentile=(a,p)=>[...a].sort((a,b)=>a-b)[Math.min(a.length-1,Math.ceil(a.length*p)-1)];
-    return{samples:frames.length,frameP50:percentile(frames,.5),frameP95:percentile(frames,.95),drawP50:percentile(paint,.5),drawP95:percentile(paint,.95),domCards:el.querySelectorAll(".wb-graph-node").length,visibleNodes:Number(el.dataset.graphVisibleNodes),visibleEdges:Number(el.dataset.graphVisibleEdges)};
+    const summary=()=>({samples:frames.length,frameP50:percentile(frames,.5),frameP95:percentile(frames,.95),drawP50:percentile(paint,.5),drawP95:percentile(paint,.95),domCards:el.querySelectorAll(".wb-graph-node").length,visibleNodes:Number(el.dataset.graphVisibleNodes),visibleEdges:Number(el.dataset.graphVisibleEdges)});
+    const overview=summary();frames.length=0;paint.length=0;
+    const count=Number(el.dataset.graphPaintCount),scale=Number(el.dataset.graphScale);
+    el.dispatchEvent(new WheelEvent("wheel",{deltaY:-Math.log(.8/scale)/.0015,clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2,bubbles:true,cancelable:true}));
+    for(let i=0;i<60&&Number(el.dataset.graphPaintCount)<=count;i++)await new Promise(r=>requestAnimationFrame(r));
+    if(Number(el.dataset.graphScale)<.52)throw Error("Detailed zoom not reached");
+    for(let i=0;i<24;i++){
+     const count=Number(el.dataset.graphPaintCount),start=performance.now();
+     el.dispatchEvent(new WheelEvent("wheel",{deltaY:i%2===0?-65:65,clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2,bubbles:true,cancelable:true}));
+     let spins=0;while(Number(el.dataset.graphPaintCount)<=count&&spins++<40)await new Promise(r=>requestAnimationFrame(r));
+     if(Number(el.dataset.graphPaintCount)<=count)throw Error("No detailed graph repaint");
+     frames.push(performance.now()-start);paint.push(Number(el.dataset.graphRenderMs));
+    }
+    return{...overview,detailed:summary()};
    });
    assert.equal(timing.samples,32);assert.ok(Number.isFinite(timing.drawP95));
    console.log("GRAPH_RENDER_BENCHMARK "+JSON.stringify({nodes:n,edges:2*(n-1),initialMs,...timing,environment:"headless renderer fixture; IPC simulated"}));

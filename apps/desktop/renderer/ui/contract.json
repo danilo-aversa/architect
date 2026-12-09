@@ -408,7 +408,9 @@
     "workspace",
     "architecture-map-view",
     "architecture-map-toolbar",
-    "architecture-map-selection"
+    "architecture-map-selection",
+    "arch-map-wide",
+    "architecture-map-search"
   ],
   "classNameComponents": [
     "ConnectionDot",

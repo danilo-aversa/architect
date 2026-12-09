@@ -509,3 +509,15 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .architecture-map-view .ar-record-toolbar{margin:0}
 .architecture-map-view .ar-graph{min-height:180px}
 .architecture-map-view .ar-graph-viewport{min-height:120px}
+
+/* Compact map toolbar: keep the full canvas usable even at minimum window size. */
+.wb-shell .architecture-map-toolbar>.ar-native-select{inline-size:auto;max-inline-size:min(100%,180px);flex:0 1 152px;min-inline-size:0}
+.wb-shell .architecture-map-toolbar>.architecture-map-search{inline-size:auto;flex:1 1 180px;max-inline-size:260px}
+.wb-shell .architecture-map-selection>.ar-native-select{inline-size:auto;flex:1 1 150px;max-inline-size:min(100%,260px)}
+.ar-page-body>.arch-layout.arch-map-wide{grid-template-columns:minmax(0,1fr)}
+.arch-map-wide>.arch-list[hidden]{display:none}
+.ar-graph-card>.wb-graph-node .wb-graph-node-title{padding-inline:16px;box-sizing:border-box}
+.ar-graph-card>.wb-graph-node .wb-graph-port{inline-size:8px;block-size:8px}
+.ar-graph-card>.wb-graph-node .wb-graph-port[data-side="in"]{inset-inline-start:2px}
+.ar-graph-card>.wb-graph-node .wb-graph-port[data-side="out"]{inset-inline-end:2px}
+.ar-graph-controls .wb-icon-button{min-inline-size:26px;min-block-size:26px}

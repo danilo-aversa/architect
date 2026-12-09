@@ -149,6 +149,31 @@ fn place(nodes:&mut [MapNode],edges:&[MapEdge]){
     }
 }
 
+// Manual coordinates take priority. Pack the remaining automatic rectangles
+// around them without changing any saved position or authored revision.
+fn avoid_manual_overlap(nodes:&mut [MapNode]){
+    if !nodes.iter().any(|n|n.manual){return;}
+    type Rect=(i64,i64,i64,i64);
+    let mut grid:HashMap<(i64,i64),Vec<Rect>>=HashMap::new();
+    fn cells(r:Rect)->impl Iterator<Item=(i64,i64)>{
+        let (x,y,w,h)=r;let x0=x.div_euclid(256);let x1=(x+w+12).div_euclid(256);let y0=y.div_euclid(256);let y1=(y+h+12).div_euclid(256);
+        (x0..=x1).flat_map(move|x|(y0..=y1).map(move|y|(x,y)))
+    }
+    fn insert(grid:&mut HashMap<(i64,i64),Vec<Rect>>,r:Rect){for cell in cells(r){grid.entry(cell).or_default().push(r);}}
+    for n in nodes.iter().filter(|n|n.manual){insert(&mut grid,(n.x,n.y,n.width,n.height));}
+    for n in nodes.iter_mut().filter(|n|!n.manual){
+        loop{
+            let rect=(n.x,n.y,n.width,n.height);
+            let mut bottom=n.y;
+            for cell in cells(rect){if let Some(items)=grid.get(&cell){for &(x,y,w,h) in items{
+                if n.x<x+w+12&&n.x+n.width+12>x&&n.y<y+h+12&&n.y+n.height+12>y{bottom=bottom.max(y+h+12);}
+            }}}
+            if bottom==n.y{insert(&mut grid,rect);break;}
+            n.y=32+(bottom-32).div_euclid(126)*126;
+            if n.y<bottom{n.y+=126;}
+        }
+    }
+}
 fn snapshot(c:&Connection,p:&str,seq:i64,layout_revision:i64)->Result<Snapshot>{
     let mut ns=c.prepare("SELECT id,name,kind,status,revision FROM architecture_entities WHERE project_id=? AND archived=0 AND kind<>'UI pattern' ORDER BY kind,name COLLATE NOCASE,id")?;
     let mut nodes=ns.query_map([p],|r|Ok(MapNode{id:r.get(0)?,name:r.get(1)?,kind:r.get(2)?,status:r.get(3)?,revision:r.get(4)?,x:0,y:0,width:224,height:86,manual:false,collapsed:false}))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -158,6 +183,7 @@ fn snapshot(c:&Connection,p:&str,seq:i64,layout_revision:i64)->Result<Snapshot>{
     let mut st=c.prepare("SELECT entity_id,x,y,collapsed FROM architecture_map_nodes WHERE project_id=?")?;
     let positions=st.query_map([p],|r|Ok((r.get::<_,String>(0)?,(r.get::<_,Option<i64>>(1)?,r.get::<_,Option<i64>>(2)?,r.get::<_,bool>(3)?))))?.collect::<rusqlite::Result<HashMap<_,_>>>()?;
     for n in &mut nodes{if let Some((x,y,collapsed))=positions.get(&n.id){if let (Some(x),Some(y))=(x,y){n.x=*x;n.y=*y;n.manual=true;}n.collapsed=*collapsed;}}
+    avoid_manual_overlap(&mut nodes);
     let mut hash=std::collections::hash_map::DefaultHasher::new();
     p.hash(&mut hash);nodes.hash(&mut hash);edges.hash(&mut hash);
     let revision=format!("{:016x}",hash.finish());
@@ -237,6 +263,12 @@ mod tests{
         assert!(super::super::dispatch(&mut c,"architecture.map.node.create",&a).is_err());assert_eq!(read(&c,&p,&json!({})).unwrap()["nodeCount"],0);
         a["layoutRevision"]=json!("0");let created=super::super::dispatch(&mut c,"architecture.map.node.create",&a).unwrap();assert_eq!(created["revision"],"1");
         let v=read(&c,&p,&json!({})).unwrap();assert_eq!(v["layoutRevision"],"1");assert_eq!(v["nodes"][0]["x"],64);assert_eq!(v["nodes"][0]["manual"],true);
+    }
+    #[test]fn automatic_nodes_avoid_manual_obstacles(){
+        let mut nodes:Vec<_>=(0..4).map(|i|MapNode{id:format!("n{i}"),name:format!("Component {i}"),kind:"Component".into(),status:"Implemented".into(),revision:1,x:32,y:32+i*126,width:224,height:86,manual:false,collapsed:false}).collect();
+        nodes[3].manual=true;nodes[3].y=158;avoid_manual_overlap(&mut nodes);
+        assert_eq!(nodes[3].y,158);
+        for (i,a) in nodes.iter().enumerate(){for b in &nodes[i+1..]{assert!(a.x+a.width<=b.x||b.x+b.width<=a.x||a.y+a.height<=b.y||b.y+b.height<=a.y,"overlap {:?} {:?}",a,b);}}
     }
     #[test]fn native_layout_large_graph_measurement(){
         for n in [100usize,1_000,10_000]{
