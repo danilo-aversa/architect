@@ -115,3 +115,6 @@ The seed covers 98 public renderer components (114 total catalogue entries), wit
 ## External implementation review
 
 The [UI/UX Lab](UI-UX-LAB.md) bridges real renderer captures and this catalogue without adding execution to Architect. The existing external browser and desktop audit produce fingerprinted per-capture manifests. The Prototype editor can import a selected capture and append observed diagnostics while retaining authored design and revision history. Use the existing Study comparisons and evidence links. The standalone Lab MCP can retrieve actual image content and, with explicit operator opt-in, run predefined fixture scenarios. Client connection and live desktop control are separate capabilities; neither is implied by installing Architect.
+
+
+The native Electron Lab is also exposed through the existing Architect connection under its explicit synthetic-data-only grant. It produces actual installed-renderer PNGs and diagnostics; ui_attach_capture uses the independent architecture write grant and exact Prototype revision to retain selected evidence in the existing managed asset store. No arbitrary project execution or desktop capture is introduced.
