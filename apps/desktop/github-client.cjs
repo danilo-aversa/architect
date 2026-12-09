@@ -15,7 +15,7 @@ function clip(value,max){
 function numericId(value){
  if(!Number.isSafeInteger(value)||value<=0)throw Error("Unsupported GitHub record ID");return String(value);
 }
-async function request(path,{token="",etag=null,fetchImpl=globalThis.fetch}={}){
+async function request(path,{token="",etag=null,fetchImpl=globalThis.fetch,emptyCommitPage=false}={}){
  let url=new URL(path,ORIGIN);const signal=AbortSignal.timeout(15000);
  if(token&&(typeof token!=="string"||token.length>512||!/^[\x21-\x7e]+$/.test(token)))throw Error("Invalid GitHub token");
  const headers={Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2026-03-10","User-Agent":"Architect-Desktop"};
@@ -30,13 +30,18 @@ async function request(path,{token="",etag=null,fetchImpl=globalThis.fetch}={}){
   const tag=response.headers.get("etag");const safeTag=tag&&tag.length<=256&&!/[\r\n]/.test(tag)?tag:null;
   if(response.status===304){await response.body?.cancel();return {notModified:true,etag:safeTag||etag};}
   
-  if(!response.ok){await response.body?.cancel();const reset=response.headers.get("x-ratelimit-reset"),retry=response.headers.get("retry-after");const rate=(response.status===429||response.status===403&&response.headers.get("x-ratelimit-remaining")==="0");
+  const emptyConflict=emptyCommitPage&&response.status===409;
+  if(!response.ok&&!emptyConflict){await response.body?.cancel();const reset=response.headers.get("x-ratelimit-reset"),retry=response.headers.get("retry-after");const rate=(response.status===429||response.status===403&&response.headers.get("x-ratelimit-remaining")==="0");
    throw Error(rate?"GitHub rate limit reached"+(retry&&/^\d{1,8}$/.test(retry)?" (retry after "+retry+" seconds)":reset&&/^\d{1,12}$/.test(reset)?" (reset "+new Date(Number(reset)*1000).toISOString()+")":""):"GitHub returned HTTP "+response.status+"; verify repository and access permissions");}
   let bytes=0;const chunks=[];const reader=response.body?.getReader();
   if(!reader)throw Error("GitHub response body missing");
   try{while(true){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>MAX)throw Error("GitHub response exceeds 4 MiB");chunks.push(Buffer.from(value));}}
   catch(e){await reader.cancel().catch(()=>{});throw e;}finally{reader.releaseLock();}
   let data;try{data=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{throw Error("Invalid GitHub JSON response");}
+  if(emptyConflict){
+   if(data?.message!=="Git Repository is empty.")throw Error("GitHub returned HTTP 409; verify repository and access permissions");
+   return {data:[],etag:null,hasMore:false};
+  }
   const link=response.headers.get("link")||"";return {data,etag:safeTag,hasMore:/;\s*rel="next"/.test(link)};
  }
  throw Error("Too many GitHub redirects");
@@ -51,7 +56,7 @@ async function fetchPage(meta,kind,page,options={}){
  const base="/repos/"+repositoryName(meta.fullName);
  const query=new URLSearchParams({per_page:"30",page:String(page)});
  if(kind==="issues"){query.set("state","all");query.set("sort","updated");query.set("direction","desc");}else query.set("sha",meta.defaultBranch);
- const r=await request(base+"/"+kind+"?"+query,options);
+ const r=await request(base+"/"+kind+"?"+query,{...options,emptyCommitPage:kind==="commits"&&page===1});
  if(r.notModified)return r;
  if(!Array.isArray(r.data)||r.data.length>30)throw Error("Unexpected GitHub page");
  const records=r.data.map(v=>{
