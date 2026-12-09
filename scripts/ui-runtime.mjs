@@ -101,18 +101,33 @@ export async function assertSharedUi(page,label,{snapshot=false,app}={}){
 export async function assertTokenPropagation(page){
  const result=await page.evaluate(async()=>{
   const shell=document.querySelector(".wb-shell");
-  const buttons=[...shell.querySelectorAll("button.wb-button[data-size=medium]:not(.wb-icon-button):not(.wb-graph-node)")].filter(e=>e.getClientRects().length>0);
-  const old=shell.style.getPropertyValue("--wb-button-padding");
-  const values=()=>buttons.map(e=>Number.parseFloat(getComputedStyle(e).paddingInlineStart));
-  const baseline=values();
+  const visible=e=>e.getClientRects().length>0;
+  // Compact navigation deliberately has its own spacing token; it is not
+  // a standard action button despite sharing the Button primitive.
+  const buttons=[...shell.querySelectorAll("button.wb-button[data-size=medium]:not(.wb-icon-button):not(.wb-graph-node):not(.sidebar.sidebar-compact .ar-nav-button)")].filter(visible);
+  const nav=[...shell.querySelectorAll(".sidebar.sidebar-compact .ar-nav-button")].filter(visible);
+  const buttonToken="--wb-button-padding",navToken="--ar-compact-nav-padding";
+  const oldButton=shell.style.getPropertyValue(buttonToken),oldNav=shell.style.getPropertyValue(navToken);
+  const values=nodes=>nodes.map(e=>Number.parseFloat(getComputedStyle(e).paddingInlineStart));
+  const baseline=values(buttons),navBaseline=values(nav);
+  const settle=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
   try{
-   shell.style.setProperty("--wb-button-padding","19px");
-   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-   return {count:buttons.length,baseline,changed:values()};
-  }finally{if(old)shell.style.setProperty("--wb-button-padding",old);else shell.style.removeProperty("--wb-button-padding");}
+   shell.style.setProperty(buttonToken,"19px");
+   await settle();
+   const changed=values(buttons),navAfterButton=values(nav);
+   shell.style.setProperty(navToken,"11px");
+   await settle();
+   return {count:buttons.length,baseline,changed,navBaseline,navAfterButton,navChanged:values(nav),buttonAfterNav:values(buttons)};
+  }finally{
+   for(const [key,old] of [[buttonToken,oldButton],[navToken,oldNav]]){if(old)shell.style.setProperty(key,old);else shell.style.removeProperty(key);}
+  }
  });
- assert.ok(result.count>=3,"No representative standard buttons");
+ assert.ok(result.count>=2,"No representative standard buttons");
+ assert.ok(result.navBaseline.length>0,"No representative compact navigation");
  assert.ok(result.baseline.some(v=>Math.abs(v-19)>0.1),"Probe must change original padding");
  assert.ok(result.changed.every(v=>Math.abs(v-19)<0.2),"Central padding did not propagate: "+JSON.stringify(result));
- console.log("UI_TOKEN PASS central standard-button padding propagated to "+result.count+" consumers");
+ assert.deepEqual(result.navAfterButton,result.navBaseline,"Standard action spacing must not resize compact navigation");
+ assert.ok(result.navBaseline.some(v=>Math.abs(v-11)>0.1)&&result.navChanged.every(v=>Math.abs(v-11)<0.2),"Compact navigation padding did not propagate: "+JSON.stringify(result));
+ assert.deepEqual(result.buttonAfterNav,result.changed,"Compact navigation spacing must not change standard actions");
+ console.log("UI_TOKEN PASS independent standard action and compact navigation padding, "+result.count+" + "+result.navBaseline.length+" consumers");
 }

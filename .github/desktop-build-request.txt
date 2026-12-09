@@ -1,1 +1,1 @@
-Publish current MAIN as the first permanent Windows release; 2026-12-09.
+Retry permanent Windows release from current MAIN after correcting compact-navigation token contract; includes unified Knowledge/Documents. 2026-12-09.
