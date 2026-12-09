@@ -40,11 +40,13 @@ try{
  await page.getByRole("button",{name:"New entity",exact:true}).click();
  await page.getByRole("textbox",{name:"Architecture name",exact:true}).fill("Discard guard fixture");
  page.once("dialog",dialog=>dialog.dismiss());
- await page.getByRole("button",{name:"Documents",exact:true}).click();
+ await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  assert.equal(await page.getByRole("textbox",{name:"Architecture name",exact:true}).inputValue(),"Discard guard fixture");
  page.once("dialog",dialog=>dialog.accept());
+ await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  await page.getByRole("button",{name:"Documents",exact:true}).click();
- await page.locator(".ar-workspace-page[aria-label=Documents]").waitFor();
+ await page.locator(".documents-dialog[aria-label=Knowledge]").waitFor();
+ assert.equal(await page.locator(".sidebar").getByRole("button",{name:"Documents",exact:true}).count(),0);
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  assert.equal(await page.getByRole("textbox",{name:"Content",exact:true}).inputValue(),"A persistent delta and UTF-8 🌊");
  console.log("UI_NAVIGATION PASS direct page switch, rejected/accepted draft discard, preserved Knowledge selection");
@@ -322,7 +324,11 @@ try{
  await page.getByRole("status").filter({hasText:"Section saved"}).waitFor();
  await page.getByRole("button",{name:"Section history",exact:true}).click();
  await page.getByText("r1 · Configuration",{exact:true}).waitFor();
- await assertSharedUi(page,"documents",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
+ await assertSharedUi(page,"documents",{snapshot:true,app});
+ await page.getByRole("textbox",{name:"Section Markdown",exact:true}).fill("Discardable document draft");
+ page.once("dialog",dialog=>dialog.dismiss());await page.getByRole("button",{name:"Records",exact:true}).click();
+ assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Discardable document draft");
+ page.once("dialog",dialog=>dialog.accept());await page.getByRole("button",{name:"Records",exact:true}).click();
  await page.getByRole("button",{name:"Documents",exact:true}).click();
  await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual r1/}).click();
  await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r2/}).click();

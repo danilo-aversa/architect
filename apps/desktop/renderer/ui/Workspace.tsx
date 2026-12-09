@@ -16,14 +16,14 @@ export function WorkspaceNavigation({children}:{children:ReactNode}){
  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
 export function useWorkspaceNavigation(){const value=useContext(WorkspaceContext);if(!value)throw Error("Missing workspace navigation");return value.request;}
-export function WorkspacePage({title,onClose,canLeave,closeDisabled=false,children,className="",hidden=false,managed=true}:{title:string;onClose?:()=>void;canLeave?:()=>boolean;closeDisabled?:boolean;children:ReactNode;className?:string;hidden?:boolean;managed?:boolean}){
+export function WorkspacePage({title,onClose,canLeave,closeDisabled=false,children,headerActions,className="",hidden=false,managed=true}:{title:string;headerActions?:ReactNode;onClose?:()=>void;canLeave?:()=>boolean;closeDisabled?:boolean;children:ReactNode;className?:string;hidden?:boolean;managed?:boolean}){
  const navigation=useContext(WorkspaceContext);
  const leave=useRef<Leave>(()=>true);
  leave.current=()=>{if(closeDisabled||canLeave&&!canLeave())return false;onClose?.();return true;};
  const heading=useRef<HTMLHeadingElement>(null);
  useLayoutEffect(()=>{if(!managed||hidden)return;const release=navigation?.register(()=>leave.current());heading.current?.focus({preventScroll:true});return release;},[navigation,managed,hidden]);
  return <section className={"ar-workspace-page "+className} aria-label={title} hidden={hidden}>
-  <header className="ar-page-header"><h1 ref={heading} tabIndex={-1}>{title}</h1></header>
+  <header className="ar-page-header"><h1 ref={heading} tabIndex={-1}>{title}</h1>{headerActions}</header>
   <div className="ar-page-body">{children}</div>
  </section>;
 }

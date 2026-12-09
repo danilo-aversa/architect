@@ -1,5 +1,5 @@
 import { RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody } from "./ui/index.js";
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState,type ReactNode} from "react";
 import {ArchitectureBacklinks} from "./architecture-backlinks";
 
 type Doc={id:string;projectId:string;title:string;summary:string;revision:string|null;archived:boolean;updatedAt?:string;origin?:string|null};
@@ -12,7 +12,7 @@ const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
 const freshDoc=(projectId:string):Doc=>({id:crypto.randomUUID(),projectId,title:"",summary:"",revision:null,archived:false});
 const freshSection=(documentId:string,parentId:string|null):Section=>({id:crypto.randomUUID(),documentId,parentId,title:"",body:"",revision:null,archived:false});
 
-export function DocumentsPanel({projectId,onClose,initialDocumentId,initialSectionId,onOpenArchitecture}:{projectId:string;onClose:()=>void;initialDocumentId?:string;initialSectionId?:string;onOpenArchitecture:(id:string,archived:boolean)=>void}){
+export function DocumentsPanel({projectId,onClose,headerActions,initialDocumentId,initialSectionId,onOpenArchitecture}:{projectId:string;onClose:()=>void;headerActions:ReactNode;initialDocumentId?:string;initialSectionId?:string;onOpenArchitecture:(id:string,archived:boolean)=>void}){
  const [docs,setDocs]=useState<Doc[]>([]),[query,setQuery]=useState(""),[archive,setArchive]=useState(false),[docMore,setDocMore]=useState<number|null>(null);
  const [doc,setDoc]=useState<Doc|null>(null),[docDirty,setDocDirty]=useState(false);
  const [sections,setSections]=useState<SectionMeta[]>([]),[sectionMore,setSectionMore]=useState<number|null>(null),[sectionQuery,setSectionQuery]=useState(""),[includeArchived,setIncludeArchived]=useState(false);
@@ -81,7 +81,7 @@ export function DocumentsPanel({projectId,onClose,initialDocumentId,initialSecti
      if(dt===docTicket.current&&st===sectionTicket.current)setHistory(v=>({kind,id:record.id,items:offset&&v?.id===record.id?[...v.items,...r.items]:r.items,nextOffset:r.nextOffset}));
    }catch(e){setError(errorText(e));}
  }
- return <WorkspacePage title="Documents" className="documents-dialog" onClose={onClose} canLeave={confirmDoc} closeDisabled={busy}>
+ return <WorkspacePage title="Knowledge" headerActions={headerActions} className="documents-dialog" onClose={onClose} canLeave={confirmDoc} closeDisabled={busy}>
  <Layout className="docs-layout"><Layout as="section" aria-label="Documents and contents" className="docs-list">
  <CollectionHeader label="Documents" addLabel="New document" onAdd={newDoc} disabled={busy}><Button presentation="icon" aria-label="Import Markdown" title="Import Markdown" disabled={busy} onClick={importMarkdown}><Icon name="file"/></Button></CollectionHeader>
  <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label="Search documents" placeholder="Search documents" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>

@@ -59,7 +59,7 @@ const scenarios=[
  {id:"archive",nav:"Archive",prepare:async p=>{await pick(p,/Fixture archived decision/);await field(p,"Record title").waitFor();}}
 ];
 const sizes=deep?[{width:850,height:580},{width:1024,height:640},{width:1320,height:850},{width:1920,height:1080}]:[{width:1320,height:850},{width:850,height:580}];
-const quickIds=new Set(["knowledge","architecture","registers","ai-remote","settings"]);
+const quickIds=new Set(["knowledge","documents","architecture","registers","ai-remote","settings"]);
 async function contextFor(viewport,theme,empty=false,variant="normal",motion="reduce"){
  const context=await browser.newContext({viewport,deviceScaleFactor:1,locale:"en-US",timezoneId:"UTC",reducedMotion:motion,bypassCSP:!!axeSource});
  await context.route("**/*",route=>route.request().url().startsWith(url)?route.continue():route.abort());
@@ -151,12 +151,13 @@ async function compositionAudit(){
   let canonical;
   for(const name of pages){
    if(name!=="Knowledge")await click(p,name);
-   const pane=p.locator(".ar-workspace-page:visible");await pane.getByRole("heading",{level:1,name,exact:true}).waitFor();await settle(p);
+   if(name==="Documents"){assert.equal(await p.locator(".sidebar").getByRole("button",{name:"Documents",exact:true}).count(),0);assert.equal(await p.getByRole("group",{name:"Knowledge views"}).getByRole("button",{name:"Documents",exact:true}).getAttribute("aria-pressed"),"true");}
+   const pane=p.locator(".ar-workspace-page:visible");await pane.getByRole("heading",{level:1,name:name==="Documents"?"Knowledge":name,exact:true}).waitFor();await settle(p);
    const result=await p.evaluate(()=>{
     const page=document.querySelector(".ar-workspace-page:not([hidden])"),header=page.querySelector(".ar-page-header"),h=header.querySelector("h1"),rail=page.querySelector(".collection,.docs-list,.arch-list,.register-list,.collab-list,.repository-list"),collection=rail?.querySelector(".ar-collection-header"),empty=page.querySelector(".ar-workspace-empty"),sidebar=document.querySelector(".sidebar"),bottom=document.querySelector(".status");
     const box=e=>{const b=e.getBoundingClientRect();return{x:Math.round(b.x),y:Math.round(b.y),w:Math.round(b.width),h:Math.round(b.height)};};
     const style=e=>{const s=getComputedStyle(e);return[s.fontSize,s.fontWeight,s.lineHeight];};
-    return{header:box(header),heading:box(h),headingStyle:style(h),rail:box(rail),collection:box(collection),collectionStyle:style(collection.querySelector(".ar-collection-label")),add:!!collection.querySelector('button[aria-label^="New"] svg[data-icon-name="add"]'),addText:collection.querySelector('button[aria-label^="New"]')?.textContent?.trim()||"",closeButtons:header.querySelectorAll("button").length,empty:!!empty,emptyStyle:empty?style(empty.querySelector("strong")):null,sidebarWidth:box(sidebar).w,compact:sidebar.classList.contains("sidebar-compact"),bottomControls:!!bottom.querySelector('[role=switch]')&&!!bottom.querySelector('[aria-label="Minimize window"]')&&!!bottom.querySelector('[aria-label="Maximize or restore window"]')&&!!bottom.querySelector('[aria-label="Close application"]'),legacyDisclosure:page.querySelectorAll("details.ar-disclosure").length};
+    return{header:box(header),heading:box(h),headingStyle:style(h),rail:box(rail),collection:box(collection),collectionStyle:style(collection.querySelector(".ar-collection-label")),add:!!collection.querySelector('button[aria-label^="New"] svg[data-icon-name="add"]'),addText:collection.querySelector('button[aria-label^="New"]')?.textContent?.trim()||"",closeButtons:header.querySelectorAll('button[aria-label^="Close"],button[title^="Close"]').length,empty:!!empty,emptyStyle:empty?style(empty.querySelector("strong")):null,sidebarWidth:box(sidebar).w,compact:sidebar.classList.contains("sidebar-compact"),bottomControls:!!bottom.querySelector('[role=switch]')&&!!bottom.querySelector('[aria-label="Minimize window"]')&&!!bottom.querySelector('[aria-label="Maximize or restore window"]')&&!!bottom.querySelector('[aria-label="Close application"]'),legacyDisclosure:page.querySelectorAll("details.ar-disclosure").length};
    });
    assert.equal(result.closeButtons,0,name+": page close action");if(!["Repository","GitHub"].includes(name))assert.ok(result.add&&!result.addText,name+": creation must be icon-only");assert.ok(result.empty,name+": common empty state missing");assert.ok(result.compact&&result.sidebarWidth<=64,name+": default compact navigation");assert.ok(result.bottomControls,name+": missing bottom controls");assert.equal(result.legacyDisclosure,0,name+": legacy disclosure");
    const invariant={header:result.header,heading:[result.heading.x,result.heading.y,result.heading.h],headingStyle:result.headingStyle,rail:[result.rail.x,result.rail.y,result.rail.w],collection:[result.collection.x,result.collection.y,result.collection.h],collectionStyle:result.collectionStyle,emptyStyle:result.emptyStyle};
@@ -198,6 +199,11 @@ async function journeys(){
   const history=await capture(p,"knowledge-history-guard-dark-1320x850",{keyboard:deep,axe:deep});
   assert.ok(!history.findings.some(f=>["covered-control","control-overlap","focus-obscured"].includes(f.rule)),"Revision panel must not cover editor controls or obscure focus");
   await click(p,"Close history");
+  await click(p,"Documents");await p.locator(".documents-dialog[aria-label=Knowledge]").waitFor();await pick(p,/Fixture design document/);await pick(p,/Fixture section/);await field(p,"Section Markdown").fill("Unsaved document draft");
+  p.once("dialog",d=>d.dismiss());await click(p,"Records");assert.equal(await field(p,"Section Markdown").inputValue(),"Unsaved document draft");
+  p.once("dialog",d=>d.accept());await click(p,"Records");assert.equal(await title.inputValue(),before+" — draft");
+  assert.equal(await p.locator(".sidebar").getByRole("button",{name:"Documents",exact:true}).count(),0);
+  report.journeys.push({name:"Unified Knowledge views, document draft guard and preserved record selection",status:"PASS",source:"renderer-fixture"});
   if(deep){
    await boot(p);await field(p,"Search knowledge").fill("not-a-matching-record");await p.getByText("No matching records",{exact:true}).waitFor();await capture(p,"knowledge-no-results-dark-1320x850",{axe:true});
    await field(p,"Search knowledge").fill("");await pick(p,/Fixture decision/);await click(p,"History");await p.getByText("REVISION HISTORY",{exact:true}).waitFor();await capture(p,"knowledge-history-dark-1320x850",{keyboard:true,axe:true});
@@ -207,7 +213,7 @@ async function journeys(){
    await p.getByRole("combobox",{name:"Architecture type"}).selectOption("State machine");
    await click(p,"Add state");await field(p,"State name").first().fill("Initial");await click(p,"Add state");await field(p,"State name").last().fill("Complete");await click(p,"Add transition");
    await capture(p,"architecture-state-machine-draft-dark-1320x850",{axe:true});
-   p.once("dialog",d=>d.accept());await click(p,"Documents");await p.locator(".ar-workspace-page[aria-label=Documents]").waitFor();
+   p.once("dialog",d=>d.accept());await click(p,"Knowledge");await click(p,"Documents");await p.locator(".documents-dialog[aria-label=Knowledge]").waitFor();
    report.journeys.push({name:"Search empty state, history, modal and unsaved state-machine draft",status:"PASS",source:"renderer-fixture"});
   }
   for(const error of [...new Set(errors)])report.errors.push({state:"journeys",stage:"renderer",message:error.slice(0,1000)});

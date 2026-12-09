@@ -28,7 +28,7 @@ export async function assertWorkspaceLayout(page,label){
    "compact application chrome":shown(top)&&t.height<=56&&shown(footer)&&f.height<=42&&t.bottom<=w.top+2&&w.bottom<=f.top+2,
    "no horizontal shell overflow":workspace.scrollWidth<=workspace.clientWidth+2&&shell.scrollWidth<=shell.clientWidth+2,
    "bounded page content":!body||body.scrollWidth<=body.clientWidth+3,
-   "canonical section header":!!pageHeader&&rect(pageHeader).height===52&&!pageHeader.querySelector("button"),
+   "canonical section header":!!pageHeader&&rect(pageHeader).height===52&&!pageHeader.querySelector('button[aria-label^="Close"],button[title^="Close"]'),
    "bottom controls":!!footer.querySelector("[role=switch]")&&!!footer.querySelector("[aria-label=\"Close application\"]")&&!top.querySelector("button"),
    "named navigation":[...sidebar.querySelectorAll("button")].filter(shown).every(e=>e.getAttribute("aria-label")||e.textContent?.trim()||e.title),
    "compact project heading":!sidebar.classList.contains("sidebar-compact")||([...sidebar.querySelectorAll(".project-section>.section-heading")].every(e=>parseFloat(getComputedStyle(e).fontSize)===0&&e.getBoundingClientRect().height<=36)),
