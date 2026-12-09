@@ -1,1 +1,2 @@
-Explicit isolated Architecture Map integration and unpacked preview, 2026-12-09.
+Validated map detail culling and complete native persistence/project-switch journey.
+Source: 260314fac837cb83f1b1805e6b04cb138f0bcc3e790c128622710ab0551d4185
