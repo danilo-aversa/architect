@@ -65,6 +65,17 @@ jobs:
         run: npm run package:win
       - name: Packaged application smoke
         run: npm run smoke:win
+      - name: Measure release core
+        continue-on-error: true
+        run: npm run benchmark:core
+      - name: Upload benchmark measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Architect-core-benchmark
+          path: benchmark-results.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
