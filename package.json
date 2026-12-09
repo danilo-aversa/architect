@@ -21,6 +21,8 @@
     "test:storage": "node --test scripts/storage.test.cjs",
     "test:ux:quick": "node scripts/ux-browser.mjs",
     "test:ux": "node scripts/ux-browser.mjs --deep",
+    "test:ux:evidence": "node --test scripts/ux-evidence.test.cjs",
+    "ux:lab": "node scripts/ux-lab-mcp.mjs",
     "review:ui": "node scripts/ux-browser.mjs --deep",
     "test:ux:desktop": "node scripts/ux-desktop.mjs"
   },
@@ -60,7 +62,8 @@
       "apps/desktop/github-client.cjs",
       "apps/desktop/xlsx-import.cjs",
       "apps/desktop/storage.cjs",
-      "apps/desktop/window-chrome.cjs"
+      "apps/desktop/window-chrome.cjs",
+      "apps/desktop/ux-evidence.cjs"
     ],
     "extraResources": [
       {
