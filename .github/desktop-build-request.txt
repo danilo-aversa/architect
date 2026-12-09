@@ -1,1 +1,1 @@
-0.22.0 — intentional Windows installer and integrated smoke for the completed functional batch.
+0.22.1 — mandatory storage fix: explicit first-run root, persistent independently configurable directories, AppData denial, MCP config, data relocation smoke.

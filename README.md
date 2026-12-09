@@ -4,7 +4,7 @@ Local-first project memory for software development: architecture, code intellig
 
 Architect reads and describes source code; it never writes, executes, tests, approves or publishes it. GitHub and external tools own development execution.
 
-**Current state:** 0.22.0 adds scoped standing rules, transactional Excel workbook import, structured architecture models, durable GitHub–Work Item references, planning summaries and named call-site navigation. [Actions](https://github.com/danilo-aversa/architect/actions) report exact-commit build results; [direction issue](https://github.com/danilo-aversa/architect/issues/1) tracks remaining work. Local and tunnel-facing stdio are tested separately from external ChatGPT client setup.
+**Current state:** 0.22.1 corrects mandatory explicit storage before startup and persists independently configurable paths. 0.22.0 adds scoped standing rules, transactional Excel workbook import, structured architecture models, durable GitHub–Work Item references, planning summaries and named call-site navigation. [Actions](https://github.com/danilo-aversa/architect/actions) report exact-commit build results; [direction issue](https://github.com/danilo-aversa/architect/issues/1) tracks remaining work. Local and tunnel-facing stdio are tested separately from external ChatGPT client setup.
 
 ## Start here
 - [Current direction and checkpoint](https://github.com/danilo-aversa/architect/issues/1) — then open only the relevant issue.
