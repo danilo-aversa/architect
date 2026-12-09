@@ -159,7 +159,7 @@ struct SourceRead {
 struct ArchitectureSearch { query:String,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct ArchitectureGet { id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32> }
+struct ArchitectureGet { id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>,field:Option<String> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct ArchitectureRelations { id:String,target_kind:Option<String>,generation:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }

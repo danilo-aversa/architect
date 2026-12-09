@@ -21,7 +21,7 @@ mod coordinator_api;
 mod github_cache;
 mod chronology;
 
-const SCHEMA_VERSION:i64=11;
+const SCHEMA_VERSION:i64=12;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const PROJECT: &str = "id,name,root,updated_at,seq";
@@ -72,6 +72,7 @@ PRAGMA user_version=1;
     if version < 9 && target >= 9 { architecture::migrate_external_targets(&mut c)?; }
     if version < 10 && target >= 10 { github_cache::migrate_scope(&mut c)?; }
     if version < 11 && target >= 11 { context::migrate_rules(&mut c)?; }
+    if version < 12 && target >= 12 { architecture::migrate_models(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
@@ -140,7 +141,7 @@ fn export_project(c:&Connection,p:&str,path:&Path)->Result<Value>{
     let mut project=get_project(c,p)?;project.as_object_mut().unwrap().remove("root");
     let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new filename; existing files are never overwritten")?;
     let result=(||->Result<()>{
-        let mut out=BufWriter::new(file);write!(out,"{{\"format\":\"architect-project\",\"version\":7,\"project\":")?;serde_json::to_writer(&mut out,&project)?;
+        let mut out=BufWriter::new(file);write!(out,"{{\"format\":\"architect-project\",\"version\":8,\"project\":")?;serde_json::to_writer(&mut out,&project)?;
         write!(out,",\"notes\":[")?;let mut st=c.prepare(&format!("SELECT {NOTE} FROM notes WHERE project_id=? ORDER BY id"))?;
         let mut rows=st.query([p])?;let mut first=true;
         while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;serde_json::to_writer(&mut out,&note_row(r)?)?;}
