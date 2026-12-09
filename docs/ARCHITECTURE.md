@@ -9,3 +9,7 @@ Architecture sharing is opt-in per local/remote grant. Names, lifecycle and desc
 ## Reverse Knowledge navigation
 
 A saved Knowledge record exposes Architecture links, a paginated local projection of the existing authored edges. Each result identifies the source entity, relation, rationale and archive state; selecting it opens the entity directly (including archived entities). Refresh after changing links. No duplicated record or migration is required. This local API is not exposed to MCP; the existing architecture and Knowledge grants remain unchanged.
+
+## Document, section and Work Item relationships
+
+Architecture relationships support stable Document, Section and Work Item targets in the same revisioned edge store. Target search is local and scoped; archival preserves existing links and old revisions. Open the target directly from the Architecture graph or edge list, or open Architecture from the document, section or work item backlinks. MCP supports explicit targetKind=document/section only for the exact shared document and targetKind=work only when collaboration sharing is enabled; no private rationale is exposed. The default all view remains the compact entity/Knowledge graph. Schema 9 preserves existing graph records when expanding the target kinds.

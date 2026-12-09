@@ -1,5 +1,6 @@
 import { Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, Button, ListRow, ModalWindow } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
+import {ArchitectureBacklinks} from "./architecture-backlinks";
 
 type Doc={id:string;projectId:string;title:string;summary:string;revision:string|null;archived:boolean;updatedAt?:string;origin?:string|null};
 type Section={id:string;documentId:string;parentId:string|null;position?:number;title:string;body:string;revision:string|null;archived:boolean;updatedAt?:string};
@@ -11,7 +12,7 @@ const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
 const freshDoc=(projectId:string):Doc=>({id:crypto.randomUUID(),projectId,title:"",summary:"",revision:null,archived:false});
 const freshSection=(documentId:string,parentId:string|null):Section=>({id:crypto.randomUUID(),documentId,parentId,title:"",body:"",revision:null,archived:false});
 
-export function DocumentsPanel({projectId,onClose}:{projectId:string;onClose:()=>void}){
+export function DocumentsPanel({projectId,onClose,initialDocumentId,initialSectionId,onOpenArchitecture}:{projectId:string;onClose:()=>void;initialDocumentId?:string;initialSectionId?:string;onOpenArchitecture:(id:string,archived:boolean)=>void}){
  const [docs,setDocs]=useState<Doc[]>([]),[query,setQuery]=useState(""),[archive,setArchive]=useState(false),[docMore,setDocMore]=useState<number|null>(null);
  const [doc,setDoc]=useState<Doc|null>(null),[docDirty,setDocDirty]=useState(false);
  const [sections,setSections]=useState<SectionMeta[]>([]),[sectionMore,setSectionMore]=useState<number|null>(null),[sectionQuery,setSectionQuery]=useState(""),[includeArchived,setIncludeArchived]=useState(false);
@@ -41,6 +42,15 @@ export function DocumentsPanel({projectId,onClose}:{projectId:string;onClose:()=
    try{const d=await api.call<Doc>("document.get",{projectId,id});if(t===docTicket.current){setDoc(d);}}
    catch(e){if(t===docTicket.current)setError(errorText(e));}
  }
+ useEffect(()=>{
+   if(!initialDocumentId)return;const t=++docTicket.current;
+   void (async()=>{try{const d=await api.call<Doc>("document.get",{projectId,id:initialDocumentId});
+      if(t!==docTicket.current)return;setDoc(d);setArchive(d.archived);
+      if(initialSectionId){const st=++sectionTicket.current;const s=await api.call<Section>("document.section.get",{projectId,documentId:d.id,id:initialSectionId});
+        if(t===docTicket.current&&st===sectionTicket.current){setSection(s);setParent(s.parentId||"");setIncludeArchived(s.archived);}}
+    }catch(e){if(t===docTicket.current)setError(errorText(e));}})();
+   return()=>{docTicket.current++;sectionTicket.current++;};
+ },[projectId,initialDocumentId,initialSectionId]);
  function newDoc(){if(!confirmDoc())return;clearDoc();setArchive(false);setDoc(freshDoc(projectId));setError("");setMessage("");}
  async function selectSection(id:string){
    if(!doc?.revision||!confirmSection())return;clearSection();setError("");setMessage("");const t=++sectionTicket.current;
@@ -97,5 +107,7 @@ export function DocumentsPanel({projectId,onClose}:{projectId:string;onClose:()=
  {history&&<Layout className="arch-block"><Layout className="context-tools"><Text as="h3">{history.kind==="section"?"Section":"Document"} history</Text><Button onClick={()=>setHistory(null)}>Close history</Button></Layout>{history.items.map(v=><Disclosure key={v.revision}><DisclosureTitle>r{v.revision} · {v.title}</DisclosureTitle><Text as="pre" className="arch-source">{"body" in v?v.body:v.summary}</Text></Disclosure>)}{history.nextOffset!==null&&<Button onClick={()=>showHistory(history.kind,history.nextOffset!)}>More revisions</Button>}</Layout>}
  {!section&&doc.revision&&<Text as="p" className="muted">Select a section in Contents or add a new one. Only the selected section body is loaded.</Text>}
  </>:<Text as="p" className="muted">Create a document or import a Markdown file.</Text>}
+ {doc?.revision&&<ArchitectureBacklinks key={doc.id} projectId={projectId} targetKind="document" targetId={doc.id} onOpen={(id,archived)=>{if(confirmDoc())onOpenArchitecture(id,archived);}}/>}
+ {section?.revision&&<ArchitectureBacklinks key={section.id} projectId={projectId} targetKind="section" targetId={section.id} onOpen={(id,archived)=>{if(confirmDoc())onOpenArchitecture(id,archived);}}/>}
  {message&&<Text as="p" role="status">{message}</Text>}{error&&<Text as="p" role="alert">{error}</Text>}</Layout></Layout></ModalWindow>
 }

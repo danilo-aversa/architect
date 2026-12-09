@@ -68,7 +68,7 @@ class LocalAccess {
     if(isRegister&&r.params.registerId!=null&&r.params.registerId!==s.registerId)return reject("Register scope mismatch");
     if(isDocument&&r.params.documentId!=null&&r.params.documentId!==s.documentId)return reject("Document scope mismatch");
     const supplied=r.method==="context.unified"?{query:r.params.query,domains:r.params.domains,perDomain:r.params.perDomain,budgetBytes:r.params.budgetBytes,grant:{architecture:s.architectureShared,documentId:s.documentId,collaboration:s.collaboration,repositoryScope:s.repositoryScope,registerId:s.registerId}}:r.params;
-    const params={...supplied,projectId:s.projectId,...(isRegister?{registerId:s.registerId}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{})};
+    const params={...supplied,projectId:s.projectId,...(isRegister?{registerId:s.registerId}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{}),...(isArchitecture?{sharedDocumentId:s.documentId,collaborationShared:s.collaboration}:{})};
     const result=s.workerSlotId?await this.core.call("coordinator.worker",{projectId:s.projectId,slotId:s.workerSlotId,conversationId:s.workerConversationId,method:r.method,params}):await this.core.call(r.method,params);
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});
     if(["coordinator.reserve","coordinator.work.save","coordinator.start","coordinator.deliver"].includes(r.method))this.mutated({type:"collaboration",kind:r.method==="coordinator.work.save"?"work":"chat",projectId:s.projectId,id:result.id,revision:result.revision});

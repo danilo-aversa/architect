@@ -38,6 +38,31 @@ PRAGMA user_version=5;
 "#)?;
     tx.commit()?;Ok(())
 }
+// Expand the existing authoritative edge table, preserving IDs, revisions,
+// historical snapshots and all source anchors. No new duplicate graph.
+pub(super) fn migrate_external_targets(c:&mut Connection)->Result<()> {
+    let tx=c.transaction()?;
+    tx.execute_batch(r#"
+CREATE TABLE architecture_edges_new(
+ id TEXT PRIMARY KEY,project_id TEXT NOT NULL,from_id TEXT NOT NULL,
+ relation TEXT NOT NULL,target_kind TEXT NOT NULL CHECK(target_kind IN ('entity','note','source','document','section','work')),
+ target_id TEXT,source_json TEXT,rationale TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,
+ archived INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL,
+ FOREIGN KEY(project_id,from_id) REFERENCES architecture_entities(project_id,id),
+ CHECK((target_kind='source' AND target_id IS NULL AND source_json IS NOT NULL)
+ OR (target_kind<>'source' AND target_id IS NOT NULL AND source_json IS NULL))
+);
+INSERT INTO architecture_edges_new SELECT * FROM architecture_edges;
+DROP TABLE architecture_edges;
+ALTER TABLE architecture_edges_new RENAME TO architecture_edges;
+CREATE INDEX architecture_edges_from ON architecture_edges(project_id,from_id,archived,id);
+CREATE INDEX architecture_edges_to ON architecture_edges(project_id,target_kind,target_id,archived,id);
+CREATE UNIQUE INDEX architecture_edge_unique ON architecture_edges(project_id,from_id,relation,target_kind,target_id) WHERE archived=0 AND target_id IS NOT NULL;
+CREATE UNIQUE INDEX architecture_source_unique ON architecture_edges(project_id,from_id,source_json) WHERE archived=0 AND target_kind='source';
+PRAGMA user_version=9;
+"#)?;
+    tx.commit()?;Ok(())
+}
 fn entity_row(r:&Row<'_>)->rusqlite::Result<Value>{
     Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,
         "kind":r.get::<_,String>(3)?,"status":r.get::<_,String>(4)?,"description":r.get::<_,String>(5)?,
@@ -93,6 +118,26 @@ fn cycle(c:&Connection,p:&str,from:&str,to:&str,excluding:&str)->Result<bool>{
         WHERE e.project_id=?2 AND e.target_kind='entity' AND e.relation='contains' AND e.archived=0 AND e.id<>?3
       ) SELECT EXISTS(SELECT 1 FROM descendants WHERE id=?4)",params![to,p,excluding,from],|r|r.get(0))?)
 }
+fn external_target(c:&Connection,p:&str,kind:&str,i:&str)->Result<Value>{
+    let value=match kind{
+        "document"=>c.query_row("SELECT id,title,archived FROM documents WHERE project_id=? AND id=?",params![p,i],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"archived":r.get::<_,bool>(2)?,"kind":"Document"}))).optional()?,
+        "section"=>c.query_row("SELECT s.id,s.title,s.archived OR d.archived,d.id,d.title FROM document_sections s JOIN documents d ON d.id=s.document_id WHERE d.project_id=? AND s.id=?",params![p,i],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"archived":r.get::<_,bool>(2)?,"documentId":r.get::<_,String>(3)?,"documentTitle":r.get::<_,String>(4)?,"kind":"Section"}))).optional()?,
+        "work"=>c.query_row("SELECT id,title,status,number FROM work_items WHERE project_id=? AND id=?",params![p,i],|r|{let status:String=r.get(2)?;Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"archived":status=="Archived","kind":"Work item","status":status,"workId":format!("W-{:04}",r.get::<_,i64>(3)?)}))}).optional()?,
+        _=>bail!("Invalid external target kind")
+    };value.ok_or_else(||anyhow!("Target not found in this project"))
+}
+fn external_candidates(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    get_project(c,p)?;let kind=s(a,"targetKind")?;let q=field(a,"query",512,false)?.trim();let(l,o)=page(a);let l=l.min(30);
+    let sql=match kind{
+        "document"=>"SELECT id,title,'' FROM documents WHERE project_id=?1 AND archived=0 AND (?2='' OR instr(lower(title||' '||summary),lower(?2))>0) ORDER BY title,id LIMIT ?3 OFFSET ?4",
+        "section"=>"SELECT s.id,s.title,d.title FROM document_sections s JOIN documents d ON d.id=s.document_id WHERE d.project_id=?1 AND d.archived=0 AND s.archived=0 AND (?2='' OR instr(lower(s.title||' '||d.title),lower(?2))>0) ORDER BY d.title,s.title,s.id LIMIT ?3 OFFSET ?4",
+        "work"=>"SELECT id,title,status FROM work_items WHERE project_id=?1 AND status<>'Archived' AND (?2='' OR instr(lower(title||' '||objective),lower(?2))>0) ORDER BY number,id LIMIT ?3 OFFSET ?4",
+        _=>bail!("Invalid external target kind")
+    };
+    let mut st=c.prepare(sql)?;
+    let items=st.query_map(params![p,q,l+1,o],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"detail":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(paged(items,l,o))
+}
 fn validate_target(c:&Connection,p:&str,from:&str,relation:&str,kind:&str,target:Option<&str>,excluding:&str)->Result<()>{
     active(&entity(c,p,from)?)?;
     match kind{
@@ -106,6 +151,10 @@ fn validate_target(c:&Connection,p:&str,from:&str,relation:&str,kind:&str,target
         "note"=>{
             ensure!(["documents","justified-by","requires","relates-to"].contains(&relation),"Invalid Knowledge relationship");
             active(&get_note(c,p,target.ok_or_else(||anyhow!("Target required"))?)?)?;
+        },
+        "document"|"section"|"work"=>{
+            ensure!(match kind{"work"=>["implements","requires","relates-to"].contains(&relation),_=>["documents","specifies","relates-to"].contains(&relation)},"Invalid external relationship");
+            active(&external_target(c,p,kind,target.ok_or_else(||anyhow!("Target required"))?)?)?;
         },
         "source"=>ensure!(relation=="evidence"&&target.is_none(),"Invalid source relationship"),
         _=>bail!("Invalid target kind")
@@ -163,6 +212,7 @@ fn decorate(c:&Connection,p:&str,mut e:Value)->Result<Value>{
     match s(&e,"targetKind")?{
         "entity"=>{let v=entity(c,p,s(&e,"targetId")?)?;e["target"]=json!({"id":v["id"],"name":v["name"],"kind":v["kind"],"archived":v["archived"]});},
         "note"=>{let v=c.query_row("SELECT id,title,kind,archived FROM notes WHERE project_id=? AND id=?",params![p,s(&e,"targetId")?],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"archived":r.get::<_,bool>(3)?})))?;e["target"]=v;},
+        "document"|"section"|"work"=>{let v=external_target(c,p,s(&e,"targetKind")?,s(&e,"targetId")?)?;e["target"]=v;},
         "source"=>{e["attachmentChanged"]=json!(e["source"]["rootRevision"]!=root_revision(c,p)?);},
         _=>bail!("Invalid stored relationship")
     }
@@ -227,7 +277,8 @@ fn shared_relations(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let i=id(a,"id")?;let v=entity(c,p,i)?;active(&v)?;
     let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20);let(_,offset)=page(a);
     let kind=a.get("targetKind").and_then(Value::as_str).unwrap_or("all");
-    ensure!(["all","entity","note","source"].contains(&kind),"Invalid target kind");
+    ensure!(["all","entity","note","source","document","section","work"].contains(&kind),"Invalid target kind");
+    if ["document","section","work"].contains(&kind){return shared_external_relations(c,p,i,a,kind,limit,offset);}
     if kind=="source"{
         // Source links are a distinct query, requiring both architecture and
         // repository sharing. The current snapshot is authoritative for allowed paths.
@@ -247,6 +298,28 @@ fn shared_relations(c:&Connection,p:&str,a:&Value)->Result<Value>{
         let endpoint=if incoming{&e["from"]}else{&e["target"]};
         items.push(json!({"id":e["id"],"relation":e["relation"],"direction":if incoming{"incoming"}else{"outgoing"},
            "targetKind":e["targetKind"],"target":endpoint,"revision":e["revision"],"provenance":"Declared"}));
+    }
+    shared_page(a,items,more,offset,json!({"entityId":i,"targetKind":kind}))
+}
+fn shared_external_relations(c:&Connection,p:&str,i:&str,a:&Value,kind:&str,limit:i64,offset:i64)->Result<Value>{
+    let doc=a.get("sharedDocumentId").and_then(Value::as_str).unwrap_or("");
+    if kind=="work"{ensure!(a["collaborationShared"]==true,"Work sharing not enabled");}
+    else{ensure!(!doc.is_empty(),"Document sharing not enabled");}
+    // Restrict targets before pagination. Grant values are injected by Electron.
+    let filter=match kind{
+        "document"=>"EXISTS(SELECT 1 FROM documents d WHERE d.project_id=e.project_id AND d.id=e.target_id AND d.id=?4 AND d.archived=0)",
+        "section"=>"EXISTS(SELECT 1 FROM document_sections s JOIN documents d ON d.id=s.document_id WHERE d.project_id=e.project_id AND s.id=e.target_id AND d.id=?4 AND d.archived=0 AND s.archived=0)",
+        "work"=>"(?4 IS NOT NULL AND EXISTS(SELECT 1 FROM work_items w WHERE w.project_id=e.project_id AND w.id=e.target_id AND w.status<>'Archived'))",
+        _=>bail!("Invalid external relationship")
+    };
+    let mut st=c.prepare(&format!("SELECT {EDGE} FROM architecture_edges e WHERE e.project_id=?1 AND e.from_id=?2 AND e.target_kind=?3 AND e.archived=0 AND {filter} ORDER BY e.relation,e.id LIMIT ?5 OFFSET ?6"))?;
+    let rows=st.query_map(params![p,i,kind,doc,limit+1,offset],edge_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let more=rows.len()>limit as usize;let mut items=Vec::new();
+    for row in rows.into_iter().take(limit as usize){
+        let e=decorate(c,p,row)?;let mut target=e["target"].clone();
+        if let Some(name)=target["name"].as_str(){target["name"]=json!(context::clip(name,160).to_owned());}
+        target.as_object_mut().unwrap().remove("documentTitle");
+        items.push(json!({"id":e["id"],"relation":e["relation"],"direction":"outgoing","targetKind":kind,"target":target,"revision":e["revision"],"provenance":"Declared"}));
     }
     shared_page(a,items,more,offset,json!({"entityId":i,"targetKind":kind}))
 }
@@ -275,13 +348,15 @@ fn shared_sources(c:&Connection,p:&str,i:&str,a:&Value,limit:i64,offset:i64)->Re
 // Reverse navigation is a projection of existing authored relationships, not
 // a duplicated record. This local-only API includes archived endpoints.
 fn knowledge_links(c:&Connection,p:&str,a:&Value)->Result<Value>{
-    let n=id(a,"id")?;get_note(c,p,n)?;
+    let n=id(a,"id")?;
+    let kind=a.get("targetKind").and_then(Value::as_str).unwrap_or("note");
+    if kind=="note"{get_note(c,p,n)?;}else{external_target(c,p,kind,n)?;}
     let (limit,offset)=page(a);let limit=limit.min(30);
     let mut st=c.prepare("SELECT e.id,e.relation,e.rationale,e.archived,a.id,a.name,a.kind,a.status,a.archived
         FROM architecture_edges e JOIN architecture_entities a ON a.project_id=e.project_id AND a.id=e.from_id
-        WHERE e.project_id=? AND e.target_kind='note' AND e.target_id=?
+        WHERE e.project_id=? AND e.target_kind=? AND e.target_id=?
         ORDER BY e.archived,a.archived,a.name,a.id,e.id LIMIT ? OFFSET ?")?;
-    let items=st.query_map(params![p,n,limit+1,offset],|r|Ok(json!({
+    let items=st.query_map(params![p,kind,n,limit+1,offset],|r|Ok(json!({
         "id":r.get::<_,String>(0)?,"relation":r.get::<_,String>(1)?,"rationale":r.get::<_,String>(2)?,
         "archived":r.get::<_,bool>(3)?,"entityId":r.get::<_,String>(4)?,"name":r.get::<_,String>(5)?,
         "kind":r.get::<_,String>(6)?,"status":r.get::<_,String>(7)?,"entityArchived":r.get::<_,bool>(8)?
@@ -292,7 +367,9 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     match m{
         "architecture.list"=>list(c,p,a),
-        "architecture.knowledge.links"=>knowledge_links(c,p,a),
+        "architecture.knowledge.links"=>{let mut req=a.clone();req["targetKind"]=json!("note");knowledge_links(c,p,&req)},
+        "architecture.record.links"=>knowledge_links(c,p,a),
+        "architecture.target.search"=>external_candidates(c,p,a),
         "architecture.shared.search"=>shared_search(c,p,a),
         "architecture.shared.get"=>shared_get(c,p,a),
         "architecture.shared.relations"=>shared_relations(c,p,a),
@@ -337,6 +414,25 @@ pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
 mod tests{
     use super::*;
     fn uid()->String{Uuid::new_v4().to_string()}
+    #[test]fn external_edges_are_project_scoped_and_grant_filtered(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_string();
+        let q=super::super::dispatch(&mut c,"project.create",&json!({"name":"Other"})).unwrap()["id"].as_str().unwrap().to_string();
+        let e=uid();dispatch(&mut c,"architecture.save",&json!({"projectId":p,"id":e,"name":"Core","kind":"Component","status":"Planned","description":""})).unwrap();
+        let doc=uid();let private=uid();let foreign=uid();
+        for (pr,i) in [(&p,&doc),(&p,&private),(&q,&foreign)]{
+            super::super::dispatch(&mut c,"document.save",&json!({"projectId":pr,"id":i,"title":"Manual","summary":""})).unwrap();
+        }
+        let mut request=json!({"projectId":p,"id":uid(),"fromId":e,"targetKind":"document","targetId":foreign,"relation":"documents","rationale":"PRIVATE_RATIONALE"});
+        assert!(dispatch(&mut c,"architecture.edge.create",&request).is_err());
+        for i in [&doc,&private]{request["id"]=json!(uid());request["targetId"]=json!(i);dispatch(&mut c,"architecture.edge.create",&request).unwrap();}
+        let result=dispatch(&mut c,"architecture.record.links",&json!({"projectId":p,"id":doc,"targetKind":"document"})).unwrap();
+        assert_eq!(result["items"][0]["entityId"],e);
+        let mut query=json!({"projectId":p,"id":e,"targetKind":"document","budgetBytes":1024});
+        assert!(dispatch(&mut c,"architecture.shared.relations",&query).is_err());query["sharedDocumentId"]=json!(doc);
+        let result=dispatch(&mut c,"architecture.shared.relations",&query).unwrap();assert_eq!(result["items"].as_array().unwrap().len(),1);assert_eq!(result["items"][0]["target"]["id"],doc);assert!(!result.to_string().contains("PRIVATE_RATIONALE"));assert!(!result.to_string().contains(&private));
+        assert!(dispatch(&mut c,"architecture.record.links",&json!({"projectId":q,"id":doc,"targetKind":"document"})).is_err());
+    }
     #[test]fn knowledge_backlinks_are_scoped_paginated_and_preserve_archive(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_string();

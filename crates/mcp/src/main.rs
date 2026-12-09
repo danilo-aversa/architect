@@ -244,7 +244,7 @@ impl Architect {
     async fn search_architecture(&self, Parameters(a):Parameters<ArchitectureSearch>)->CallToolResult {self.call("architecture.shared.search",a).await}
     #[tool(description="Read one active authored architecture entity; metadata by default, bounded description windows by bodyOffset and revision.")]
     async fn get_architecture_entity(&self, Parameters(a):Parameters<ArchitectureGet>)->CallToolResult {self.call("architecture.shared.get",a).await}
-    #[tool(description="Get compact incoming/outgoing architecture relations and AI-visible Knowledge pointers. For source links request targetKind=source; requires separate repository grant and original generation for continuation. Source pointers are indexed evidence, not proof of implementation.")]
+    #[tool(description="Get compact incoming/outgoing architecture relations and AI-visible Knowledge pointers. For source links request targetKind=source; requires separate repository grant and original generation for continuation. Request targetKind=document or section only with a shared document, or work with collaboration sharing. Source pointers are indexed evidence, not proof of implementation.")]
     async fn architecture_relationships(&self, Parameters(a):Parameters<ArchitectureRelations>)->CallToolResult {self.call("architecture.shared.relations",a).await}
 
     #[tool(description="Browse or search the outline of the one explicitly shared active document. Returns section IDs, hierarchy and revisions, not bodies. Continue with outlineRevision and nextOffset.")]

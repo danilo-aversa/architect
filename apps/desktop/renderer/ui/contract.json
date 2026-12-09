@@ -349,21 +349,22 @@
     "EditableGrid"
   ],
   "featureComposition": [
+    "App",
+    "ArchitectureBacklinks",
     "ArchitecturePanel",
-    "RelationshipForm",
-    "CollaborationPanel",
-    "WorkPanel",
+    "CellEditor",
     "ChatPanel",
-    "Input",
+    "CollaborationPanel",
     "ContextPanel",
     "DocumentsPanel",
     "GithubPanel",
+    "Input",
     "LocalMcp",
-    "App",
     "RegisterPanel",
-    "CellEditor",
+    "RelationshipForm",
     "RepositoryPanel",
     "SourceLines",
+    "WorkPanel",
     "WorkerGrants"
   ]
 }
