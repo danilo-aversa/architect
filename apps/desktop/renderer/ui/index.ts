@@ -23,3 +23,5 @@ export { Autocomplete, TokenInput, type SuggestionOption } from "./AdvancedInput
 export { GraphNodeCard, GraphNodeGlyph, type GraphNodeState, type GraphNodePorts } from "./GraphPresentation.js";
 
 export { Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, NavButton, ConnectionDot, EditableGrid, GridHead, GridBody, GridRow, GridHeader, GridCell } from "./Structure.js";
+
+export { WorkspaceNavigation, WorkspacePage, useWorkspaceNavigation } from "./Workspace.js";

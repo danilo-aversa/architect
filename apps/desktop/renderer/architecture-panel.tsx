@@ -1,4 +1,4 @@
-import { Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, Button, ListRow, ModalWindow, GraphNodeCard, EmptyState } from "./ui/index.js";
+import { Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, Button, ListRow, WorkspacePage, GraphNodeCard, EmptyState } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 
 type ModelField={id:string;name:string;type:string;required:boolean;description:string};
@@ -129,7 +129,7 @@ export function ArchitecturePanel({projectId,onClose,onOpenNote,onOpenExternal,i
  async function inspect(e:Edge,offset?:number){const t=++inspectTicket.current;setNote(null);setError("");try{const result=await api.call<Inspection>("architecture.source.inspect",{projectId,id:e.id,...(offset!==undefined?{offset}:{})});if(t===inspectTicket.current)setInspection({edge:e,result});}catch(e){if(t===inspectTicket.current)setError(err(e));}}
  function openExternal(e:Edge){if(!canLeave()||!e.target)return;const k=e.targetKind;if(k==="document"||k==="section"||k==="work")onOpenExternal(k,e.target.id,e.target.documentId);}
  async function inspectNote(e:Edge){const t=++inspectTicket.current;setInspection(null);setError("");try{const n=await api.call<typeof note>("note.get",{projectId,id:e.targetId});if(t===inspectTicket.current)setNote(n);}catch(e){if(t===inspectTicket.current)setError(err(e));}}
- return <ModalWindow open title="Architecture" closeLabel="Close architecture" size="custom" customWidth={1150} className="architecture-dialog" movable={false} critical onClose={()=>{if(canLeave())onClose();}} closeDisabled={busy}>
+ return <WorkspacePage title="Architecture" closeLabel="Close architecture" className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}>
  <Layout className="arch-layout"><Layout as="aside" className="arch-list">
  <Button variant="primary" disabled={blocked} onClick={create}>New entity</Button>
  <FieldLabel className="search"><FieldInput aria-label="Search architecture" placeholder="Search architecture" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>
@@ -154,5 +154,5 @@ export function ArchitecturePanel({projectId,onClose,onOpenNote,onOpenExternal,i
  {inspection&&<Layout className="arch-block"><Layout className="context-tools"><Text as="strong">{inspection.result.source.path}</Text><Button onClick={()=>setInspection(null)}>Close source</Button></Layout><Text as="p">{inspection.result.state==="verified"?"Fingerprint verified · exact source range":inspection.result.state==="attachment-changed"?"Attachment changed. Relink against the intended source.":inspection.result.state==="changed"?"Source changed. The historical reference is retained; relink after reviewing the new code.":"Source unavailable."}</Text>{inspection.result.text!==undefined&&<Text as="pre" className="arch-source">{inspection.result.text}</Text>}{inspection.result.nextOffset!=null&&<Button onClick={()=>inspect(inspection.edge,inspection.result.nextOffset!)}>Next source window</Button>}</Layout>}
  {note&&<Layout className="arch-block"><Layout className="context-tools"><Text as="strong">{note.title}</Text><Button onClick={()=>{if(canLeave())onOpenNote(note.id,note.archived);}}>Open Knowledge record</Button><Button onClick={()=>setNote(null)}>Close note</Button></Layout><Text as="p">{note.summary}</Text><Text as="pre" className="arch-source">{note.body}</Text></Layout>}
  </>:<EmptyState icon="map" message="No entity selected" description="Create a component, interface or contract, then connect it to existing knowledge or indexed source evidence."/>}
- {message&&<Text as="p" role="status">{message}</Text>}{error&&<Text as="p" role="alert">{error}</Text>}</Layout></Layout></ModalWindow>
+ {message&&<Text as="p" role="status">{message}</Text>}{error&&<Text as="p" role="alert">{error}</Text>}</Layout></Layout></WorkspacePage>
 }

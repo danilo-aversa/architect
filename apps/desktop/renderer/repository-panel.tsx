@@ -1,4 +1,4 @@
-import { Layout, Text, FieldLabel, FieldInput, Button, ListRow, ModalWindow } from "./ui/index.js";
+import { Layout, Text, FieldLabel, FieldInput, Button, ListRow, WorkspacePage } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 
 type Status={watchEnabled:boolean;watchPending:boolean;watchFaulted:boolean;attached:boolean;status:string;hasSnapshot:boolean;generation:string|null;snapshotAtMs:number|null;files:number;semanticFacts:number;semanticPartialFiles:number;callSites:number;callPartialFiles:number;parserVersion:string;partial:boolean;errors:number;changed:number;removed:number;readBytes:number;elapsedMs:number;visited:number;found:number;error?:string};
@@ -78,7 +78,7 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  }
  function chooseMode(next:Mode){setExact(false);setMode(next);setScope(null);setQuery("");}
  function inFile(next:Mode){if(!preview)return;setExact(false);setMode(next);setScope(preview.path);setQuery("");}
- return <ModalWindow open title="Repository" closeLabel="Close repository" size="custom" customWidth={1200} className="repository-dialog" movable={false} critical onClose={onClose}>
+ return <WorkspacePage title="Repository" closeLabel="Close repository" className="repository-dialog" onClose={onClose}>
  {!status?<Text as="p" className="muted">Loading repository status…</Text>:!status.attached?<Text as="p" className="muted">Attach an existing local directory in Project settings. Architect never executes or modifies source files.</Text>:<>
  <Layout className="context-tools"><Button variant="primary" disabled={busy||status.status==="scanning"} onClick={()=>scan()}>Scan repository</Button><Button disabled={busy||status.status==="scanning"} onClick={()=>scan(true)}>Full rescan</Button><Button disabled={busy||!status.hasSnapshot} onClick={toggleWatch}>{status.watchEnabled?"Disable auto refresh":"Enable auto refresh"}</Button>{status.status==="scanning"&&<Button onClick={cancel}>Cancel scan</Button>}<Text>{status.status} · {status.files.toLocaleString()} files{status.partial?" · partial":""} · {status.semanticFacts.toLocaleString()} syntax observations · {status.callSites.toLocaleString()} call sites</Text></Layout>
  <Text as="p" className="muted">{status.status==="scanning"?"Visited "+status.visited.toLocaleString()+" entries; found "+status.found.toLocaleString()+" files. Previous snapshot remains readable.":status.hasSnapshot?status.changed+" changed · "+status.removed+" removed · "+status.errors+" read errors · "+(status.elapsedMs/1000).toFixed(2)+" s":"No repository snapshot yet."}</Text>
@@ -102,5 +102,5 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  {selected.resolution&&<><Text as="p">Module path: {selected.resolution.status}. {selected.resolution.reason||"Candidates from indexed paths only, not type resolution."}</Text>{selected.resolution.partialInventory&&<Text as="p" className="muted">Inventory incomplete.</Text>}{selected.resolution.candidates?.map(path=><ListRow  key={path} onClick={()=>open(path)}>{path}</ListRow>)}</>}
  </Layout>}
  <SourceLines preview={preview} range={selected?.range??null}/><Layout className="context-tools"><Text>Byte {preview.offset.toLocaleString()} · {preview.size.toLocaleString()} bytes total</Text>{preview.nextOffset!==null&&<Button onClick={()=>open(preview.path,preview.nextOffset!,preview.hash)}>Next window</Button>}</Layout></>:<Text as="p" className="muted">Select a file, declaration or import. Source navigation verifies the indexed fingerprint before using a syntax range.</Text>}</Layout></Layout></>}
- <Text as="p" role="status">{message||status?.error}</Text></ModalWindow>
+ <Text as="p" role="status">{message||status?.error}</Text></WorkspacePage>
 }

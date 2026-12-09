@@ -1,4 +1,4 @@
-import { Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, Button, ListRow, ModalWindow } from "./ui/index.js";
+import { Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, Button, ListRow, WorkspacePage } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 import {ArchitectureBacklinks} from "./architecture-backlinks";
 
@@ -81,7 +81,7 @@ export function DocumentsPanel({projectId,onClose,initialDocumentId,initialSecti
      if(dt===docTicket.current&&st===sectionTicket.current)setHistory(v=>({kind,id:record.id,items:offset&&v?.id===record.id?[...v.items,...r.items]:r.items,nextOffset:r.nextOffset}));
    }catch(e){setError(errorText(e));}
  }
- return <ModalWindow open title="Documents" closeLabel="Close documents" size="custom" customWidth={1200} className="documents-dialog" movable={false} critical onClose={()=>{if(confirmDoc())onClose();}} closeDisabled={busy}>
+ return <WorkspacePage title="Documents" closeLabel="Close documents" className="documents-dialog" onClose={onClose} canLeave={confirmDoc} closeDisabled={busy}>
  <Layout className="docs-layout"><Layout as="aside" className="docs-list">
  <Layout className="context-tools"><Button variant="primary" disabled={busy} onClick={newDoc}>New document</Button><Button disabled={busy} onClick={importMarkdown}>Import Markdown</Button></Layout>
  <FieldLabel className="search"><FieldInput aria-label="Search documents" placeholder="Search documents" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>
@@ -109,5 +109,5 @@ export function DocumentsPanel({projectId,onClose,initialDocumentId,initialSecti
  </>:<Text as="p" className="muted">Create a document or import a Markdown file.</Text>}
  {doc?.revision&&<ArchitectureBacklinks key={doc.id} projectId={projectId} targetKind="document" targetId={doc.id} onOpen={(id,archived)=>{if(confirmDoc())onOpenArchitecture(id,archived);}}/>}
  {section?.revision&&<ArchitectureBacklinks key={section.id} projectId={projectId} targetKind="section" targetId={section.id} onOpen={(id,archived)=>{if(confirmDoc())onOpenArchitecture(id,archived);}}/>}
- {message&&<Text as="p" role="status">{message}</Text>}{error&&<Text as="p" role="alert">{error}</Text>}</Layout></Layout></ModalWindow>
+ {message&&<Text as="p" role="status">{message}</Text>}{error&&<Text as="p" role="alert">{error}</Text>}</Layout></Layout></WorkspacePage>
 }
