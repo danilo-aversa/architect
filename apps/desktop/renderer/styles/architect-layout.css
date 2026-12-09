@@ -505,6 +505,7 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .architecture-map-selection{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .architecture-map-selection>small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 160px}
 .architecture-map-selection .wb-button{flex:none}
+.architecture-map-selection select{min-width:0;max-width:min(100%,240px)}
 .architecture-map-view .ar-record-toolbar{margin:0}
 .architecture-map-view .ar-graph{min-height:180px}
 .architecture-map-view .ar-graph-viewport{min-height:120px}

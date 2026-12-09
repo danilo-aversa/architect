@@ -248,10 +248,77 @@ async function journeys(){
  }catch(e){report.errors.push({state:"journeys",stage:"interaction",message:String(e).slice(0,1600)});}finally{await context.close();}
  if(deep){const {context,p}=await contextFor({width:850,height:580},"light",true);try{await boot(p);await capture(p,"empty-workspace-light-850x580",{axe:true});}catch(e){report.errors.push({state:"empty-workspace",stage:"scenario",message:String(e)});}finally{await context.close();}}
 }
+
+async function graphJourneys(){
+ const {context,p,errors}=await contextFor({width:1320,height:850},"dark");
+ const graph=p.getByRole("region",{name:"Architecture graph canvas"});
+ const parent=graph.getByRole("button",{name:/^Fixture data entity/}),child=graph.getByRole("button",{name:/^Fixture related component/});
+ const status=()=>p.getByText("2/2 entities · 1 links",{exact:true});
+ try{
+  await boot(p);await click(p,"Architecture");await graph.waitFor();await status().waitFor();
+  await parent.click();await click(p,"Collapse group");await p.getByText("1/2 entities · 1 links · 1 hidden",{exact:true}).waitFor();assert.equal(await child.count(),0);
+  await click(p,"Expand group");await status().waitFor();await child.waitFor();
+  await parent.click();await child.click({modifiers:["Control"]});await p.getByText("2 selected",{exact:true}).waitFor();
+  await click(p,"Connect nodes");const dialog=p.getByRole("dialog",{name:"Connect map nodes",exact:true});await dialog.waitFor();
+  await dialog.getByRole("combobox",{name:"Map link type"}).selectOption("uses");
+  await dialog.getByRole("textbox",{name:"Map link rationale"}).fill("Graph fixture direct creation");
+  await dialog.getByRole("button",{name:"Save relationship",exact:true}).click();
+  await p.getByText("2/2 entities · 2 links",{exact:true}).waitFor();await click(p,"Edit relationship");
+  const edit=p.getByRole("dialog",{name:"Edit map relationship",exact:true});await edit.waitFor();
+  assert.equal(await edit.getByRole("textbox",{name:"Map link rationale"}).inputValue(),"Graph fixture direct creation");
+  await edit.getByRole("combobox",{name:"Map link type"}).selectOption("depends-on");
+  await edit.getByRole("button",{name:"Save relationship",exact:true}).click();await edit.waitFor({state:"hidden"});
+  await click(p,"Edit relationship");await edit.waitFor();assert.equal(await edit.getByRole("combobox",{name:"Map link type"}).inputValue(),"depends-on");
+  p.once("dialog",d=>d.accept());await edit.getByRole("button",{name:"Archive relationship",exact:true}).click();await status().waitFor();
+  await click(p,"Clear selection");await child.click();await click(p,"Map layout");await p.getByRole("menuitem",{name:"Snap to grid",exact:true}).click();
+  const before=await child.boundingBox();assert.ok(before);
+  await p.mouse.move(before.x+before.width/2,before.y+before.height/2);await p.mouse.down();await p.mouse.move(before.x+before.width/2+40,before.y+before.height/2+65,{steps:8});await p.mouse.up();
+  await p.waitForFunction(()=>window.__uxFixture.calls.filter(m=>m==="architecture.map.layout").length>=3);
+  await status().waitFor();await settle(p);
+  const moved=await p.evaluate(async()=>{const v=await window.architect.call("architecture.map",{projectId:"00000000-0000-4000-8000-000000000001"});return v.nodes.find(n=>n.name==="Fixture related component");});
+  assert.equal(moved.manual,true);assert.equal(moved.x%16,0);assert.equal(moved.y%16,0);
+  await click(p,"Records");await p.getByRole("group",{name:"Architecture views"}).getByRole("button",{name:"Map",exact:true}).click();await status().waitFor();
+  const retained=await p.evaluate(async()=>{const v=await window.architect.call("architecture.map",{projectId:"00000000-0000-4000-8000-000000000001"});return v.nodes.find(n=>n.name==="Fixture related component");});
+  assert.equal(retained.x,moved.x);assert.equal(retained.y,moved.y);
+  await click(p,"Map layout");p.once("dialog",d=>d.accept());await p.getByRole("menuitem",{name:"Reset automatic layout",exact:true}).click();await status().waitFor();
+  await capture(p,"architecture-map-interactions");
+  report.journeys.push({name:"Collapse/expand, two-node link creation, revision edit/archive, snapped drag and saved position",status:"PASS",source:"renderer-fixture"});
+  for(const error of [...new Set(errors)])report.errors.push({state:"architecture-map",stage:"renderer",message:error.slice(0,1000)});
+ }catch(e){report.errors.push({state:"architecture-map",stage:"interaction",message:String(e).slice(0,2000)});}finally{await context.close();}
+}
+async function graphBenchmark(){
+ for(const n of [100,1000,10000]){
+  const {context,p,errors}=await contextFor({width:1320,height:850},"dark",false,"map-"+n);
+  try{
+   await boot(p);const t=performance.now();await click(p,"Architecture");
+   const graph=p.getByRole("region",{name:"Architecture graph canvas"});await graph.waitFor({timeout:30000});
+   await p.getByText(n+"/"+n+" entities · "+(2*(n-1))+" links",{exact:true}).waitFor({timeout:30000});
+   await p.waitForFunction(()=>Number(document.querySelector(".ar-graph-viewport")?.dataset.graphPaintCount)>0);
+   const initialMs=performance.now()-t;
+   const timing=await p.evaluate(async()=>{
+    const el=document.querySelector(".ar-graph-viewport"),rect=el.getBoundingClientRect(),frames=[],paint=[];
+    for(let i=0;i<32;i++){
+     const count=Number(el.dataset.graphPaintCount),start=performance.now();
+     el.dispatchEvent(new WheelEvent("wheel",{deltaY:i%2===0?-90:90,clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2,bubbles:true,cancelable:true}));
+     let spins=0;while(Number(el.dataset.graphPaintCount)<=count&&spins++<40)await new Promise(r=>requestAnimationFrame(r));
+     if(Number(el.dataset.graphPaintCount)<=count)throw Error("No graph repaint after wheel");
+     frames.push(performance.now()-start);paint.push(Number(el.dataset.graphRenderMs));
+    }
+    const percentile=(a,p)=>[...a].sort((a,b)=>a-b)[Math.min(a.length-1,Math.ceil(a.length*p)-1)];
+    return{samples:frames.length,frameP50:percentile(frames,.5),frameP95:percentile(frames,.95),drawP50:percentile(paint,.5),drawP95:percentile(paint,.95),domCards:el.querySelectorAll(".wb-graph-node").length,visibleNodes:Number(el.dataset.graphVisibleNodes),visibleEdges:Number(el.dataset.graphVisibleEdges)};
+   });
+   assert.equal(timing.samples,32);assert.ok(Number.isFinite(timing.drawP95));
+   console.log("GRAPH_RENDER_BENCHMARK "+JSON.stringify({nodes:n,edges:2*(n-1),initialMs,...timing,environment:"headless renderer fixture; IPC simulated"}));
+   if(errors.length)throw Error(errors.join("; "));
+  }catch(e){report.errors.push({state:"graph-benchmark-"+n,stage:"renderer",message:String(e).slice(0,2000)});}
+  finally{await context.close();}
+ }
+}
+
 try{
  const channel=process.env.UX_BROWSER_CHANNEL||(process.platform==="win32"?"msedge":undefined);
  browser=await chromium.launch({headless:true,...(channel?{channel}:{}),...(process.env.UX_BROWSER_EXECUTABLE?{executablePath:process.env.UX_BROWSER_EXECUTABLE}:{})});
- if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await compositionAudit();}
+ if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await compositionAudit();await graphJourneys();if(process.argv.includes("--graph-benchmark"))await graphBenchmark();}
  if(baseline)await compareBaseline(report,browser,resolve(baseline));
 }catch(e){report.errors.push({state:"harness",stage:"execution",message:String(e).slice(0,2000)});}
 finally{if(browser)await browser.close();await new Promise(ok=>server.close(ok));const summary=await report.write();console.log("UX_SUMMARY "+JSON.stringify(summary));if(report.errors.length){for(const e of report.errors)console.error("UX_EXECUTION_ERROR "+JSON.stringify(e));}if(report.errors.length||!report.states.length||strict&&summary.findings.error)process.exitCode=1;}
