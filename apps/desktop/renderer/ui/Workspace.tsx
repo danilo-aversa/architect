@@ -1,4 +1,4 @@
-import {createContext,useContext,useLayoutEffect,useMemo,useRef,type ReactNode} from "react";
+import {createContext,useContext,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import {Icon,type IconName} from "./Icon.js";
 import {Button} from "./Buttons.js";
 import {EmptyState} from "./Surfaces.js";
@@ -45,3 +45,16 @@ export function RecordToolbar({label,children}:{label:ReactNode;children?:ReactN
 
 /** Keep record actions outside the scrolling content, as in Knowledge. */
 export function RecordBody({children}:{children:ReactNode}){return <div className="ar-record-body">{children}</div>;}
+
+// Bounded local-only visual preview. The data URL is constructed solely from a
+// validated raster MIME and hex bytes, never an arbitrary imported URL.
+export function PrototypeCanvas({theme,viewport,children}:{theme:"current"|"light"|"dark";viewport:"compact"|"tablet"|"full";children:ReactNode}){
+ return <section className="ar-prototype-canvas" aria-label="Prototype canvas" data-preview-theme={theme} data-preview-width={viewport}>{children}</section>;
+}
+export function PrototypeImage({mime,hex,alt,markers=[]}:{mime:string;hex:string;alt:string;markers?:readonly {id:string;x:number;y:number;label:string;componentKey?:string}[]}){
+ const [annotated,setAnnotated]=useState(true),[error,setError]=useState(false),[active,setActive]=useState<string|null>(null);
+ const src=useMemo(()=>{if(!["image/png","image/jpeg","image/webp"].includes(mime)||hex.length>4*1024*1024||hex.length%2||!/^[a-f0-9]+$/.test(hex))return "";let bytes="";for(let i=0;i<hex.length;i+=2)bytes+=String.fromCharCode(parseInt(hex.slice(i,i+2),16));return "data:"+mime+";base64,"+btoa(bytes);},[mime,hex]);
+ if(!src||error)return <p role="alert">Reference image cannot be displayed.</p>;
+ const mark=markers.find(m=>m.id===active);
+ return <figure className="ar-prototype-image"><div className="ar-prototype-image-stage"><img src={src} alt={alt} onError={()=>setError(true)}/>{annotated&&markers.map((m,i)=><button type="button" className="wb-button wb-icon-button ar-prototype-marker" data-size="small" data-variant="primary" key={m.id} aria-label={"Annotation "+(i+1)+": "+m.label} aria-pressed={active===m.id} style={{left:Math.max(0,Math.min(100,m.x))+"%",top:Math.max(0,Math.min(100,m.y))+"%"}} onClick={()=>setActive(v=>v===m.id?null:m.id)}>{i+1}</button>)}</div><figcaption>{alt}</figcaption>{markers.length>0&&<Button size="small" onClick={()=>{setAnnotated(v=>!v);setActive(null);}}>{annotated?"Hide annotations":"Show annotations"}</Button>}{annotated&&mark&&<p>{mark.label}{mark.componentKey?" · "+mark.componentKey:""}</p>}</figure>;
+}

@@ -157,6 +157,19 @@ fn validate_ui(model:&Value)->Result<Value>{
         nodes.push(json!({"id":i,"kind":k,"label":field(row,"label",512,true)?,"value":ui_text(row,"value",512)?,"variant":ui_choice(row,"variant",&["primary","secondary","outline","danger","link"])?,"state":ui_choice(row,"state",&["Default","Disabled","Loading"])?}));
     }
     record["nodes"]=json!(nodes);
+    let mut assets=Vec::new();let mut hashes=std::collections::HashSet::new();
+    for row in model_list(ui,"assets",12)?{
+        let hash=s(row,"hash")?;ensure!(ui_assets::valid_hash(hash)&&hashes.insert(hash),"Invalid or duplicate image reference");
+        let mut markers=Vec::new();let mut marker_ids=std::collections::HashSet::new();
+        for mark in model_list(row,"markers",24)?{
+            let i=id(mark,"id")?;ensure!(marker_ids.insert(i),"Duplicate annotation");
+            let x=mark["x"].as_f64().ok_or_else(||anyhow!("Invalid annotation x"))?;let y=mark["y"].as_f64().ok_or_else(||anyhow!("Invalid annotation y"))?;
+            ensure!((0.0..=100.0).contains(&x)&&(0.0..=100.0).contains(&y),"Annotation outside image");
+            markers.push(json!({"id":i,"x":x,"y":y,"label":field(mark,"label",512,true)?,"componentKey":ui_text(mark,"componentKey",128)?}));
+        }
+        assets.push(json!({"hash":hash,"caption":ui_text(row,"caption",512)?,"markers":markers}));
+    }
+    record["assets"]=json!(assets);
     result["ui"]=record;
     Ok(result)
 }
@@ -227,7 +240,9 @@ fn save_entity(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let status=s(a,"status")?;ensure!(["Planned","Implemented","Retired"].contains(&status),"Invalid lifecycle status");
     let description=field(a,"description",16*1024,false)?;
     let tx=c.transaction()?;get_project(&tx,p)?;
-    if let Some(key)=serde_json::from_str::<Value>(&model)?["ui"]["key"].as_str(){
+    let validated:Value=serde_json::from_str(&model)?;
+    for item in model_list(&validated["ui"],"assets",12)?{ensure!(ui_assets::exists(&tx,p,s(item,"hash")?)?,"Reference image not found in this project");}
+    if let Some(key)=validated["ui"]["key"].as_str(){
         let duplicate:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND id<>?2 AND json_extract(model_json,'$.ui.key')=?3)",params![p,i,key],|r|r.get(0))?;
         ensure!(!duplicate,"Canonical UI/UX key already exists in this project");
     }
@@ -582,6 +597,9 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
         "architecture.list"=>list(c,p,a),
         "architecture.ui.seed"=>seed_ui(c,p),
+        "architecture.ui.asset.import"=>ui_assets::import(c,p,a),
+        "architecture.ui.asset.get"=>ui_assets::get(c,p,s(a,"hash")?),
+        "architecture.ui.asset.count"=>Ok(json!({"count":ui_assets::count(c,p)?})),
         "architecture.knowledge.links"=>{let mut req=a.clone();req["targetKind"]=json!("note");knowledge_links(c,p,&req)},
         "architecture.record.links"=>knowledge_links(c,p,a),
         "architecture.target.search"=>external_candidates(c,p,a),

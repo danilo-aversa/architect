@@ -15,13 +15,14 @@ mod semantic;
 mod shared;
 mod backup;
 mod architecture;
+mod ui_assets;
 mod documents;
 mod discovery;
 mod coordinator_api;
 mod github_cache;
 mod chronology;
 
-const SCHEMA_VERSION:i64=13;
+const SCHEMA_VERSION:i64=14;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const PROJECT: &str = "id,name,root,updated_at,seq";
@@ -74,6 +75,7 @@ PRAGMA user_version=1;
     if version < 11 && target >= 11 { context::migrate_rules(&mut c)?; }
     if version < 12 && target >= 12 { architecture::migrate_models(&mut c)?; }
     if version < 13 && target >= 13 { github_cache::migrate_work_links(&mut c)?; }
+    if version < 14 && target >= 14 { ui_assets::migrate(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
@@ -138,7 +140,7 @@ fn list_notes(c:&Connection,a:&Value)->Result<Value>{
         let rows=st.query_map(params![p,archived,q,q,limit+1,offset],summary_row)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
     };Ok(paged(items,limit,offset))
 }
-fn export_project(c:&Connection,p:&str,path:&Path)->Result<Value>{
+fn export_project(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<Value>{
     let mut project=get_project(c,p)?;project.as_object_mut().unwrap().remove("root");
     let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new filename; existing files are never overwritten")?;
     let result=(||->Result<()>{
@@ -149,7 +151,7 @@ fn export_project(c:&Connection,p:&str,path:&Path)->Result<Value>{
         write!(out,"],\"history\":[")?;let mut st=c.prepare("SELECT snapshot FROM note_history WHERE project_id=? ORDER BY note_id,revision")?;
         let mut rows=st.query([p])?;let mut first=true;
         while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;let value:Value=serde_json::from_str(&r.get::<_,String>(0)?)?;serde_json::to_writer(&mut out,&value)?;}
-        write!(out,"]")?;collaboration::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;documents::export(c,p,&mut out)?;chronology::export(c,p,&mut out)?;github_cache::export_work_links(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;out.get_ref().sync_all()?;Ok(())
+        write!(out,"]")?;collaboration::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;ui_assets::export(c,p,&mut out,include_assets)?;documents::export(c,p,&mut out)?;chronology::export(c,p,&mut out)?;github_cache::export_work_links(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;out.get_ref().sync_all()?;Ok(())
     })();if let Err(e)=result{let _=fs::remove_file(path);return Err(e);}Ok(json!({"exported":true}))
 }
 fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
@@ -188,7 +190,7 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         let v=st.query_map(params![p,n,l+1,o],|r|Ok(json!({"revision":r.get::<_,i64>(0)?.to_string(),"updatedAt":r.get::<_,String>(1)?,"archived":r.get::<_,i64>(2)?!=0})))?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(v,l,o))},
       "note.revision"=>{let p=id(a,"projectId")?;let n=id(a,"id")?;let r=rev(a)?;
         let data:String=c.query_row("SELECT snapshot FROM note_history WHERE project_id=? AND note_id=? AND revision=?",params![p,n,r],|r|r.get(0)).optional()?.ok_or_else(||anyhow!("Revision not found"))?;Ok(serde_json::from_str(&data)?)},
-      "project.export"=>export_project(c,id(a,"projectId")?,Path::new(field(a,"path",16384,true)?)),
+      "project.export"=>export_project(c,id(a,"projectId")?,Path::new(field(a,"path",16384,true)?),a["includeAssets"].as_bool().unwrap_or(false)),
       _=>bail!("Unknown operation"),
     }
 }
@@ -231,8 +233,8 @@ mod tests{
         assert_eq!(dispatch(&mut c,"note.list",&json!({"projectId":p,"query":"forest"})).unwrap()["items"],json!([]));
         assert_eq!(dispatch(&mut c,"note.restore",&json!({"projectId":p,"id":n,"revision":"3"})).unwrap()["revision"],"4");
         assert_eq!(dispatch(&mut c,"note.history",&json!({"projectId":p,"id":n})).unwrap()["items"].as_array().unwrap().len(),4);
-        let output=dir.join("export.json");export_project(&c,&p,&output).unwrap();
-        let exp:Value=serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();assert_eq!(exp["notes"].as_array().unwrap().len(),1);assert_eq!(exp["history"].as_array().unwrap().len(),4);assert!(exp["project"].get("root").is_none());assert!(export_project(&c,&p,&output).is_err());
+        let output=dir.join("export.json");export_project(&c,&p,&output,false).unwrap();
+        let exp:Value=serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();assert_eq!(exp["notes"].as_array().unwrap().len(),1);assert_eq!(exp["history"].as_array().unwrap().len(),4);assert!(exp["project"].get("root").is_none());assert!(export_project(&c,&p,&output,false).is_err());
         drop(c);fs::remove_dir_all(dir).unwrap();
     }
     #[test]fn literal_queries_and_paging(){

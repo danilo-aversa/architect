@@ -271,6 +271,29 @@ try{
  assert.equal(await page.getByRole("textbox",{name:"Field type",exact:true}).inputValue(),"UUID");
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  console.log("Architecture model: authored field persisted and reopened PASS");
+ // Use the real Rust store, renderer IPC, and native picker seam for UI/UX.
+ await page.getByRole("button",{name:"Architecture",exact:true}).click();
+ await page.getByRole("button",{name:"UI/UX",exact:true}).click();
+ await page.getByRole("button",{name:"Import Architect UI catalogue",exact:true}).click();
+ await page.getByRole("status").filter({hasText:"Imported 14 catalogue entries"}).waitFor();
+ await page.getByRole("textbox",{name:"Search architecture",exact:true}).fill("component.button");
+ await page.getByRole("button",{name:/^Button Primitive/}).click();
+ assert.equal(await page.getByRole("textbox",{name:"Canonical key",exact:true}).inputValue(),"component.button");
+ await page.getByRole("button",{name:"New entity",exact:true}).click();
+ await page.getByRole("textbox",{name:"Architecture name",exact:true}).fill("Smoke UI prototype");
+ await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");
+ await page.getByRole("textbox",{name:"Canonical key",exact:true}).fill("prototype.smoke");
+ await page.getByRole("button",{name:"Add prototype element",exact:true}).click();
+ await page.getByRole("button",{name:"Action",exact:true}).click();
+ await page.getByText("Action: Action",{exact:true}).waitFor();
+ await page.getByRole("button",{name:"Save entity",exact:true}).click();
+ await page.getByRole("status").filter({hasText:"Architecture saved"}).waitFor();
+ await page.getByRole("textbox",{name:"Search architecture",exact:true}).fill("prototype.smoke");
+ await page.getByRole("button",{name:/^Smoke UI prototype Prototype/}).click();
+ await page.getByRole("button",{name:"Action",exact:true}).click();
+ await page.getByText("Action: Action",{exact:true}).waitFor();
+ console.log("UI/UX: imported catalogue, exact key, native composer and persisted preview PASS");
+
  await page.getByRole("button",{name:"New record",exact:true}).click();
  await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Initial design choice");
  await page.getByRole("combobox",{name:"Type",exact:true}).selectOption("Decision");

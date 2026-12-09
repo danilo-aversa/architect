@@ -1,0 +1,101 @@
+//! Local immutable UI reference images. Bytes are inside the configured SQLite
+//! database so VACUUM INTO backup/restore preserves historical references.
+use super::*;
+use sha2::{Digest,Sha256};
+const MAX_IMAGE:usize=2*1024*1024;
+pub(super) fn migrate(c:&mut Connection)->Result<()> {
+    let tx=c.transaction()?;
+    tx.execute_batch("CREATE TABLE ui_assets(project_id TEXT NOT NULL REFERENCES projects(id),hash TEXT NOT NULL,mime TEXT NOT NULL,width INTEGER NOT NULL,height INTEGER NOT NULL,bytes BLOB NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(project_id,hash)); PRAGMA user_version=14;")?;
+    tx.commit()?;Ok(())
+}
+fn le24(b:&[u8])->u32{u32::from(b[0])|(u32::from(b[1])<<8)|(u32::from(b[2])<<16)}
+fn image_info(b:&[u8])->Result<(&'static str,u32,u32)>{
+    ensure!(b.len()<=MAX_IMAGE&&b.len()>=24,"Image must be 24 bytes–2 MiB");
+    let (mime,w,h)=if b.starts_with(b"\x89PNG\r\n\x1a\n"){
+        ensure!(b.len()>=33&&&b[12..16]==b"IHDR"&&u32::from_be_bytes(b[8..12].try_into()?)==13,"Invalid PNG header");
+        let w=u32::from_be_bytes(b[16..20].try_into()?);let h=u32::from_be_bytes(b[20..24].try_into()?);
+        let mut at=8;let mut data=false;let mut end=false;
+        while at+12<=b.len(){let n=u32::from_be_bytes(b[at..at+4].try_into()?) as usize;let kind=&b[at+4..at+8];ensure!(n<=b.len()-at-12,"Truncated PNG chunk");
+            if kind==b"IDAT"{data=true;}if kind==b"IEND"{ensure!(n==0&&at+12==b.len(),"Invalid PNG end");end=true;break;}at+=12+n;}
+        ensure!(data&&end,"Incomplete PNG");("image/png",w,h)
+    }else if b.starts_with(&[0xff,0xd8]){
+        ensure!(b.ends_with(&[0xff,0xd9]),"Incomplete JPEG");
+        let mut at=2;let mut dims=None;
+        while at<b.len(){ensure!(b[at]==0xff,"Invalid JPEG marker");while at<b.len()&&b[at]==0xff{at+=1;}if at>=b.len(){break;}let marker=b[at];at+=1;
+            if marker==0xda||marker==0xd9{break;}
+            if marker==1||(0xd0..=0xd7).contains(&marker){continue;}
+            ensure!(at+2<=b.len(),"Truncated JPEG segment");let n=u16::from_be_bytes(b[at..at+2].try_into()?) as usize;ensure!(n>=2&&n<=b.len()-at,"Invalid JPEG segment");
+            if [0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].contains(&marker){ensure!(n>=8,"Invalid JPEG frame");dims=Some((u16::from_be_bytes(b[at+5..at+7].try_into()?) as u32,u16::from_be_bytes(b[at+3..at+5].try_into()?) as u32));break;}at+=n;}
+        let (w,h)=dims.ok_or_else(||anyhow!("JPEG dimensions missing"))?;("image/jpeg",w,h)
+    }else if b.starts_with(b"RIFF")&&&b[8..12]==b"WEBP"{
+        ensure!(u32::from_le_bytes(b[4..8].try_into()?) as usize+8==b.len(),"Invalid WebP container");
+        let mut at=12;let mut dims=None;
+        while at+8<=b.len(){let k=&b[at..at+4];let n=u32::from_le_bytes(b[at+4..at+8].try_into()?) as usize;let start=at+8;ensure!(n<=b.len()-start,"Truncated WebP chunk");let data=&b[start..start+n];
+            if k==b"VP8X"&&n>=10{ensure!(data[0]&2==0,"Animated WebP is not supported");dims=Some((le24(&data[4..7])+1,le24(&data[7..10])+1));}
+            else if k==b"VP8 "&&n>=10&&data[3..6]==[0x9d,1,0x2a]&&dims.is_none(){dims=Some(((u16::from_le_bytes(data[6..8].try_into()?)&0x3fff) as u32,(u16::from_le_bytes(data[8..10].try_into()?)&0x3fff) as u32));}
+            else if k==b"VP8L"&&n>=5&&data[0]==0x2f&&dims.is_none(){let bits=u32::from_le_bytes(data[1..5].try_into()?);dims=Some(((bits&0x3fff)+1,((bits>>14)&0x3fff)+1));}
+            at=start+n+(n%2);}
+        let(w,h)=dims.ok_or_else(||anyhow!("WebP dimensions missing"))?;("image/webp",w,h)
+    }else{bail!("Choose a PNG, JPEG or WebP reference image")};
+    ensure!(w>0&&h>0&&w<=4096&&h<=4096&&u64::from(w)*u64::from(h)<=16_000_000,"Image dimensions exceed the reference limit");Ok((mime,w,h))
+}
+pub(super) fn hash_value(b:&[u8])->String{format!("{:x}",Sha256::digest(b))}
+pub(super) fn valid_hash(hash:&str)->bool{hash.len()==64&&hash.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))}
+pub(super) fn encode(b:&[u8])->String{
+    const HEX:&[u8]=b"0123456789abcdef";let mut out=String::with_capacity(b.len()*2);
+    for &v in b{out.push(HEX[(v>>4)as usize] as char);out.push(HEX[(v&15)as usize]as char);}out
+}
+pub(super) fn decode(s:&str)->Result<Vec<u8>>{
+    ensure!(s.len()%2==0&&s.len()<=MAX_IMAGE*2,"Invalid image payload");
+    let nibble=|b:u8|->Result<u8>{match b{b'0'..=b'9'=>Ok(b-b'0'),b'a'..=b'f'=>Ok(b-b'a'+10),_=>bail!("Invalid image hex")}};
+    s.as_bytes().chunks_exact(2).map(|p|Ok((nibble(p[0])?<<4)|nibble(p[1])?)).collect()
+}
+pub(super) fn insert(c:&Connection,p:&str,bytes:&[u8])->Result<Value>{
+    get_project(c,p)?;let(mime,w,h)=image_info(bytes)?;let hash=hash_value(bytes);
+    c.execute(&format!("INSERT OR IGNORE INTO ui_assets(project_id,hash,mime,width,height,bytes,created_at) VALUES(?,?,?,?,?,?,{NOW})"),params![p,hash,mime,w,h,bytes])?;
+    Ok(json!({"hash":hash,"mime":mime,"width":w,"height":h,"size":bytes.len()}))
+}
+pub(super) fn import(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let path=Path::new(field(a,"path",16384,true)?);let meta=fs::symlink_metadata(path)?;
+    ensure!(meta.is_file()&&!meta.file_type().is_symlink()&&meta.len()<=MAX_IMAGE as u64,"Choose a regular image file up to 2 MiB");
+    let mut bytes=Vec::new();fs::File::open(path)?.take(MAX_IMAGE as u64+1).read_to_end(&mut bytes)?;
+    insert(c,p,&bytes)
+}
+pub(super) fn exists(c:&Connection,p:&str,hash:&str)->Result<bool>{
+    ensure!(valid_hash(hash),"Invalid image hash");
+    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM ui_assets WHERE project_id=? AND hash=?)",params![p,hash],|r|r.get(0))?)
+}
+pub(super) fn get(c:&Connection,p:&str,hash:&str)->Result<Value>{
+    ensure!(valid_hash(hash),"Invalid image hash");
+    let(mime,w,h,bytes):(String,u32,u32,Vec<u8>)=c.query_row("SELECT mime,width,height,bytes FROM ui_assets WHERE project_id=? AND hash=?",params![p,hash],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or_else(||anyhow!("Reference image not found in this project"))?;
+    ensure!(hash_value(&bytes)==hash,"Reference image checksum mismatch");
+    let (actual,aw,ah)=image_info(&bytes)?;ensure!(actual==mime&&aw==w&&ah==h,"Reference image metadata mismatch");
+    Ok(json!({"hash":hash,"mime":mime,"width":w,"height":h,"size":bytes.len(),"hex":encode(&bytes)}))
+}
+pub(super) fn count(c:&Connection,p:&str)->Result<i64>{get_project(c,p)?;Ok(c.query_row("SELECT count(*) FROM ui_assets WHERE project_id=?",[p],|r|r.get(0))?)}
+pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write,include:bool)->Result<()>{
+    write!(out,",\"uiAssets\":{{\"included\":{},\"items\":[",include)?;
+    let mut st=c.prepare("SELECT hash,mime,width,height,length(bytes) FROM ui_assets WHERE project_id=? ORDER BY hash")?;
+    let mut rows=st.query([p])?;let mut first=true;
+    while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;let hash:String=r.get(0)?;
+        let item=if include{get(c,p,&hash)?}else{json!({"hash":hash,"mime":r.get::<_,String>(1)?,"width":r.get::<_,u32>(2)?,"height":r.get::<_,u32>(3)?,"size":r.get::<_,i64>(4)?})};
+        serde_json::to_writer(&mut *out,&item)?;
+    }
+    write!(out,"]}}")?;Ok(())
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    pub(crate) const PNG_HEX:&str="89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c020000000b4944415478da6364f80f00010501012718e3660000000049454e44ae426082";
+    #[test]fn immutable_asset_scope_and_backup(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"A"})).unwrap()["id"].as_str().unwrap().to_string();
+        let q=super::super::dispatch(&mut c,"project.create",&json!({"name":"B"})).unwrap()["id"].as_str().unwrap().to_string();
+        let bytes=decode(PNG_HEX).unwrap();let v=insert(&c,&p,&bytes).unwrap();let hash=v["hash"].as_str().unwrap();
+        assert_eq!(insert(&c,&p,&bytes).unwrap(),v);assert_eq!(count(&c,&p).unwrap(),1);assert!(get(&c,&q,hash).is_err());assert_eq!(get(&c,&p,hash).unwrap()["hex"],PNG_HEX);
+        assert!(insert(&c,&p,b"<svg onload='alert(1)'></svg>").is_err());
+        let mut bad=bytes.clone();bad[16..20].copy_from_slice(&u32::MAX.to_be_bytes());assert!(insert(&c,&p,&bad).is_err());
+        let path=std::env::temp_dir().join(format!("architect-assets-{}.sqlite",Uuid::new_v4()));
+        backup::create(&c,&path).unwrap();let restored=open(&path).unwrap();assert_eq!(get(&restored,&p,hash).unwrap()["hex"],PNG_HEX);drop(restored);fs::remove_file(path).unwrap();
+    }
+}

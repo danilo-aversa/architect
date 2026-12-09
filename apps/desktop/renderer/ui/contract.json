@@ -93,6 +93,8 @@
     "Panel",
     "PasswordField",
     "ProgressBar",
+    "PrototypeCanvas",
+    "PrototypeImage",
     "RadioGroup",
     "ReadOnlyValue",
     "RecordBody",
@@ -211,6 +213,8 @@
     "Panel",
     "PasswordField",
     "ProgressBar",
+    "PrototypeCanvas",
+    "PrototypeImage",
     "RadioGroup",
     "ReadOnlyValue",
     "RecordBody",
@@ -431,6 +435,7 @@
     "SelectField",
     "ShortField",
     "LongField",
-    "PreviewControl"
+    "PreviewControl",
+    "AssetPreview"
   ]
 }
