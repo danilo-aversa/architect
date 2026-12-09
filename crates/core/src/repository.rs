@@ -1,5 +1,6 @@
 //! Read-only repository inventory. Disposable, bounded in-memory cache.
 use super::*;
+use semantic::{Analysis,Grammar,MAX_FACTS_TOTAL};
 use ignore::WalkBuilder;
 use sha2::{Digest,Sha256};
 use std::collections::{BTreeMap,HashMap};
@@ -15,8 +16,8 @@ const MAX_SCAN_BYTES:u64=128*1024*1024;
 const MAX_CACHE:usize=4;
 const PREVIEW_BYTES:usize=24*1024;
 #[derive(Clone,Debug)]
-struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>}
-struct Snapshot{files:Vec<Entry>,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64}
+struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,analysis:Option<Arc<Analysis>>}
+struct Snapshot{generation:String,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64}
 #[derive(Clone)]
 struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
 struct State{root:PathBuf,snapshot:Option<Arc<Snapshot>>,job:Option<Job>,status:&'static str,error:Option<String>,last_used:Instant}
@@ -64,7 +65,7 @@ fn read_source(root:&Path,relative:&str)->Result<(Vec<u8>,fs::Metadata)>{
 fn hash(data:&[u8])->String{format!("{:x}",Sha256::digest(data))}
 fn scan(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool)->Result<Snapshot>{
     let start=Instant::now();let previous:BTreeMap<&str,&Entry>=old.map(|v|v.files.iter().map(|e|(e.path.as_str(),e)).collect()).unwrap_or_default();
-    let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut path_bytes=0usize;
+    let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut path_bytes=0usize;let mut semantic_count=0usize;let mut semantic_partial=0usize;
     let mut builder=WalkBuilder::new(root);
     builder.hidden(false).follow_links(false).require_git(false).git_global(false).git_exclude(true).git_ignore(true).ignore(true).parents(false).max_depth(Some(64));
     builder.filter_entry(|e|e.depth()==0||(!denied(e.file_name().to_str().unwrap_or(""))&&e.metadata().map(|m|!linked(&m)).unwrap_or(false)));
@@ -85,30 +86,41 @@ fn scan(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool)->Result<Snapshot>{
         if linked(&meta){continue;}
         let modified=meta.modified().ok();let size=meta.len();
         let old_entry=previous.get(rel.as_str()).copied();
+        let grammar=Grammar::for_path(&rel);
+        let mut analysis=None;
         let (kind,digest)=if size>MAX_FILE{("large",None)}
-          else if let Some(old)=old_entry.filter(|o|!full&&modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()){(old.kind,old.hash.clone())}
+          else if let Some(old)=old_entry.filter(|o|!full&&modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()&&(grammar.is_none()||o.kind!="text"||o.analysis.as_ref().is_some_and(|a|a.status=="complete"||a.status=="too-large"))){{analysis=old.analysis.clone();(old.kind,old.hash.clone())}}
           else if read_bytes+size>MAX_SCAN_BYTES{partial=true;("uninspected",None)}
           else{match read_source(root,&rel){
             Ok((data,read_meta))=>{read_bytes+=data.len() as u64;
                 if read_meta.len()!=size||read_meta.modified().ok()!=modified||data.len() as u64!=size{partial=true;("changed",None)}
-                else{let kind=if data.contains(&0)||std::str::from_utf8(&data).is_err(){"binary"}else{"text"};(kind,Some(hash(&data)))}
+                else{let kind=if data.contains(&0)||std::str::from_utf8(&data).is_err(){"binary"}else{"text"};let digest=hash(&data);
+                    if kind=="text"{if let Some(g)=grammar{
+                        if let Some(prior)=old_entry.filter(|o|!full&&o.hash.as_deref()==Some(&digest)).and_then(|o|o.analysis.clone()).filter(|a|a.status=="complete"){analysis=Some(prior);}
+                        else{analysis=Some(Arc::new(semantic::analyze(g,&data,&job.cancel,MAX_FACTS_TOTAL.saturating_sub(semantic_count))));}
+                    }}(kind,Some(digest))}
             },
             Err(_)=>{errors+=1;("unreadable",None)}
           }};
-        let e=Entry{path:rel,size,modified,kind,hash:digest};
+        // Reused analyses must fit the current aggregate budget as well. A
+        // previously truncated analysis is retried during full reconciliation.
+        if analysis.as_ref().is_some_and(|a|a.facts.len()>MAX_FACTS_TOTAL.saturating_sub(semantic_count)){analysis=None;}
+        if let Some(a)=&analysis{semantic_count+=a.facts.len();if a.status!="complete"||a.syntax_errors{semantic_partial+=1;}}
+        else if grammar.is_some()&&kind=="text"{semantic_partial+=1;}
+        let e=Entry{path:rel,size,modified,kind,hash:digest,analysis};
         if old_entry.map_or(true,|o|o.size!=e.size||o.modified!=e.modified||o.hash!=e.hash||o.kind!=e.kind){changed+=1;}
         files.push(e);job.found.store(files.len() as u64,Ordering::Relaxed);
     }
     if job.cancel.load(Ordering::Relaxed){bail!("Scan cancelled");}
     files.sort_by(|a,b|a.path.cmp(&b.path));
     let removed=if partial||errors>0{0}else{previous.keys().filter(|p|files.binary_search_by(|e|e.path.as_str().cmp(p)).is_err()).count() as u64};
-    Ok(Snapshot{files,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64})
+    Ok(Snapshot{generation:Uuid::new_v4().to_string(),files,semantic_count,semantic_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64})
 }
 fn status(state:Option<&State>,attached:bool)->Value{
     let s=state.and_then(|s|s.snapshot.as_ref());
     let j=state.and_then(|s|s.job.as_ref());
     json!({"attached":attached,"status":state.map(|s|s.status).unwrap_or("idle"),"error":state.and_then(|s|s.error.as_deref()),
-       "hasSnapshot":s.is_some(),"files":s.map(|s|s.files.len()).unwrap_or(0),"partial":s.is_some_and(|s|s.partial),
+       "hasSnapshot":s.is_some(),"generation":s.map(|s|&s.generation),"semanticFacts":s.map(|s|s.semantic_count).unwrap_or(0),"semanticPartialFiles":s.map(|s|s.semantic_partial).unwrap_or(0),"parserVersion":semantic::VERSION,"files":s.map(|s|s.files.len()).unwrap_or(0),"partial":s.is_some_and(|s|s.partial),
        "errors":s.map(|s|s.errors).unwrap_or(0),"changed":s.map(|s|s.changed).unwrap_or(0),"removed":s.map(|s|s.removed).unwrap_or(0),
        "readBytes":s.map(|s|s.read_bytes).unwrap_or(0),"elapsedMs":s.map(|s|s.elapsed).unwrap_or(0),
        "visited":j.map(|j|j.visited.load(Ordering::Relaxed)).unwrap_or(0),"found":j.map(|j|j.found.load(Ordering::Relaxed)).unwrap_or(0)})
@@ -144,17 +156,18 @@ fn snapshot(p:&str,root:&Path)->Result<Arc<Snapshot>>{
     s.snapshot.clone().ok_or_else(||anyhow!("No completed repository scan"))
 }
 fn list(p:&str,root:&Path,a:&Value)->Result<Value>{
-    let s=snapshot(p,root)?;let q=a.get("query").and_then(Value::as_str).unwrap_or("").to_lowercase();
+    let s=snapshot(p,root)?;check_generation(a,&s)?;let q=a.get("query").and_then(Value::as_str).unwrap_or("").to_lowercase();
     ensure!(q.len()<=512,"Search too long");
     let (l,o)=page(a);let matching=s.files.iter().filter(|e|q.is_empty()||e.path.to_lowercase().contains(&q));
     let mut items:Vec<_>=matching.skip(o as usize).take((l+1) as usize).map(|e|json!({"path":e.path,"size":e.size,"kind":e.kind})).collect();
     let more=items.len()>l as usize;items.truncate(l as usize);
-    Ok(json!({"items":items,"nextOffset":if more{Some(o+l)}else{None},"partial":s.partial}))
+    Ok(json!({"items":items,"nextOffset":if more{Some(o+l)}else{None},"partial":s.partial,"generation":s.generation}))
 }
 fn preview(p:&str,root:&Path,a:&Value)->Result<Value>{
     let path=field(a,"path",4096,true)?;
     let s=snapshot(p,root)?;
     let e=s.files.binary_search_by(|e|e.path.as_str().cmp(path)).ok().map(|i|&s.files[i]).ok_or_else(||anyhow!("File not in current repository snapshot"))?;
+    check_generation(a,&s)?;
     let (bytes,meta)=read_source(root,path)?;
     ensure!(!bytes.contains(&0),"Binary file cannot be previewed");
     let text=std::str::from_utf8(&bytes).context("Unsupported text encoding")?;
@@ -167,8 +180,61 @@ fn preview(p:&str,root:&Path,a:&Value)->Result<Value>{
     let first_line=1+bytes[..start].iter().filter(|b|**b==b'\n').count();
     Ok(json!({"path":path,"size":bytes.len(),"hash":current_hash,"offset":start,"firstLine":first_line,
        "text":&text[start..end],"nextOffset":if end<bytes.len(){Some(end)}else{None},
-       "changedSinceScan":e.hash.as_deref()!=Some(&current_hash)||meta.modified().ok()!=e.modified}))
+       "changedSinceScan":e.hash.as_deref()!=Some(&current_hash)||meta.modified().ok()!=e.modified,"generation":s.generation}))
 }
+
+fn check_generation(a:&Value,s:&Snapshot)->Result<()>{
+    if let Some(g)=a.get("generation").and_then(Value::as_str){ensure!(g==s.generation,"Repository snapshot changed; restart query");}Ok(())
+}
+fn resolution(s:&Snapshot,from:&str,f:&semantic::Fact)->Value{
+    if !f.is_import{return Value::Null;}
+    if !f.relative_literal{return json!({"status":"unresolved","reason":"Non-relative, escaped or Rust use; no compiler resolution"});}
+    let Some(base)=semantic::relative_base(from,&f.name)else{return json!({"status":"unresolved","reason":"Unsupported or outside root"});};
+    let mut names=vec![base.clone()];
+    let ext=Path::new(&base).extension().and_then(|x|x.to_str()).unwrap_or("");
+    if ext.is_empty(){for suffix in ["ts","tsx","js","jsx","mts","cts","mjs","cjs"]{names.push(format!("{base}.{suffix}"));names.push(format!("{base}/index.{suffix}"));}}
+    else if matches!(ext,"js"|"mjs"|"cjs"|"jsx"){let stem=&base[..base.len()-ext.len()-1];for suffix in match ext{"mjs"=>&["mts"][..],"cjs"=>&["cts"][..],_=>&["ts","tsx"][..]}{names.push(format!("{stem}.{suffix}"));}}
+    let mut candidates=Vec::new();
+    for name in names{if s.files.binary_search_by(|e|e.path.as_str().cmp(&name)).is_ok()&&!candidates.contains(&name){candidates.push(name);}}
+    let status=match candidates.len(){0=>"unresolved",1=>"candidate",_=>"ambiguous"};
+    json!({"status":status,"candidates":candidates,"evidence":"path heuristic","partialInventory":s.partial})
+}
+fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
+    let s=snapshot(p,root)?;check_generation(a,&s)?;
+    let q=a.get("query").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
+    ensure!(q.len()<=512,"Search too long");
+    let path=a.get("path").and_then(Value::as_str);if let Some(path)=path{ensure!(path.len()<=4096,"Path too long");}
+    let kind=a.get("kind").and_then(Value::as_str).unwrap_or("symbols");ensure!(["symbols","imports"].contains(&kind),"Invalid semantic kind");
+    let (l,o)=page(a);let l=l.min(30);let mut items=Vec::new();let mut skipped=0i64;let mut more=false;
+    // Search in stable path and source order. No unbounded sort or full JSON construction.
+    'files:for e in &s.files{
+        if path.is_some_and(|path|path!=e.path){continue;}
+        let Some(analysis)=&e.analysis else{continue;};
+        let Some(hash)=&e.hash else{continue;};
+        for fact in &analysis.facts{
+            if fact.is_import!=(kind=="imports")||(!q.is_empty()&&!fact.name.to_lowercase().contains(&q)&&!e.path.to_lowercase().contains(&q)){continue;}
+            if skipped<o{skipped+=1;continue;}
+            if items.len()>=l as usize{more=true;break 'files;}
+            let mut item=fact.json();
+            item["path"]=json!(e.path);item["hash"]=json!(hash);item["language"]=json!(analysis.grammar.label());
+            item["parseStatus"]=json!(analysis.status);item["syntaxErrors"]=json!(analysis.syntax_errors);
+            if fact.is_import{item["resolution"]=resolution(&s,&e.path,fact);}
+            items.push(item);
+        }
+    }
+    Ok(json!({"items":items,"nextOffset":if more{Some(o+items.len() as i64)}else{None},"generation":s.generation,
+        "parserVersion":semantic::VERSION,"partial":s.partial||s.semantic_partial>0,"evidence":"syntax"}))
+}
+fn file_semantics(p:&str,root:&Path,a:&Value)->Result<Value>{
+    let s=snapshot(p,root)?;check_generation(a,&s)?;let path=field(a,"path",4096,true)?;
+    let e=s.files.binary_search_by(|e|e.path.as_str().cmp(path)).ok().map(|i|&s.files[i]).ok_or_else(||anyhow!("File not in snapshot"))?;
+    let analysis=e.analysis.as_deref();
+    Ok(json!({"path":path,"hash":e.hash,"generation":s.generation,"language":Grammar::for_path(path).map(|g|g.label()),
+      "parseStatus":analysis.map(|a|a.status).unwrap_or("not-indexed"),"syntaxErrors":analysis.map(|a|a.syntax_errors),
+      "symbols":analysis.map(|a|a.facts.iter().filter(|f|!f.is_import).count()).unwrap_or(0),
+      "imports":analysis.map(|a|a.facts.iter().filter(|f|f.is_import).count()).unwrap_or(0),"parserVersion":semantic::VERSION}))
+}
+
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     let root=attached(c,p)?;
@@ -179,6 +245,8 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "repository.cancel"=>{let all=lock()?;if let Some(s)=all.get(p).filter(|s|s.root==root){if let Some(j)=&s.job{j.cancel.store(true,Ordering::Relaxed);}}Ok(json!({"cancelRequested":true}))},
         "repository.list"=>list(p,&root,a),
         "repository.preview"=>preview(p,&root,a),
+        "repository.semantic.search"=>semantic_search(p,&root,a),
+        "repository.semantic.file"=>file_semantics(p,&root,a),
         _=>bail!("Unknown repository operation")
     }
 }
@@ -196,12 +264,26 @@ mod tests{
         assert!(first.files.iter().any(|e|e.path=="src/bin.dat"&&e.kind=="binary"));
         for blocked in ["ignored.txt",".env","node_modules/x.js"]{assert!(!first.files.iter().any(|e|e.path==blocked),"{blocked}");}
         assert!(checked_path(&root,"../outside").is_err());assert!(checked_path(&root,".env").is_err());assert!(checked_path(&root,"src/main.rs").is_ok());
-        let next=scan(&root,Some(&first),&job(),false).unwrap();assert_eq!(next.changed,0);assert_eq!(next.read_bytes,0);
+        let next=scan(&root,Some(&first),&job(),false).unwrap();assert_eq!(next.changed,0);assert_eq!(next.read_bytes,0);assert_eq!(first.semantic_count,1);assert!(Arc::ptr_eq(first.files.iter().find(|e|e.path=="src/main.rs").unwrap().analysis.as_ref().unwrap(),next.files.iter().find(|e|e.path=="src/main.rs").unwrap().analysis.as_ref().unwrap()));
         let full=scan(&root,Some(&next),&job(),true).unwrap();assert_eq!(full.changed,0);assert!(full.read_bytes>0);
         fs::write(root.join("src/main.rs"),"fn updated() {}\n// new length").unwrap();fs::remove_file(root.join("src/bin.dat")).unwrap();
         let updated=scan(&root,Some(&next),&job(),false).unwrap();assert_eq!(updated.changed,1);assert_eq!(updated.removed,1);
         let cancelled=job();cancelled.cancel.store(true,Ordering::Relaxed);assert!(scan(&root,None,&cancelled,false).is_err());
         fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]fn import_candidates_and_deleted_symbols(){
+        let dir=std::env::temp_dir().join(format!("architect-semantic-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();
+        fs::write(root.join("main.ts"),"import {foo} from './dep';\nimport './missing';\nexport const run=()=>foo();").unwrap();
+        fs::write(root.join("dep.ts"),"export function foo() {}").unwrap();
+        let first=scan(&root,None,&job(),false).unwrap();
+        let main=first.files.iter().find(|e|e.path=="main.ts").unwrap().analysis.as_ref().unwrap();
+        let dep=main.facts.iter().find(|f|f.name=="./dep").unwrap();assert_eq!(resolution(&first,"main.ts",dep)["status"],"candidate");
+        let missing=main.facts.iter().find(|f|f.name=="./missing").unwrap();assert_eq!(resolution(&first,"main.ts",missing)["status"],"unresolved");
+        fs::write(root.join("dep.js"),"export function foo() {}").unwrap();
+        let second=scan(&root,Some(&first),&job(),false).unwrap();assert_eq!(resolution(&second,"main.ts",dep)["status"],"ambiguous");
+        fs::remove_file(root.join("dep.ts")).unwrap();fs::remove_file(root.join("dep.js")).unwrap();
+        let third=scan(&root,Some(&second),&job(),false).unwrap();assert_eq!(resolution(&third,"main.ts",dep)["status"],"unresolved");assert_eq!(third.removed,2);
+        assert!(check_generation(&json!({"generation":first.generation}),&third).is_err());fs::remove_dir_all(dir).unwrap();
     }
     #[test]fn symlink_excluded(){
         #[cfg(unix)]{

@@ -1,0 +1,226 @@
+//! Syntax-derived observations only. No compiler, runtime, configuration execution,
+//! or claims about type resolution. Ranges refer to the exact input fingerprint.
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use tree_sitter::{Language, Node, Parser};
+use serde_json::{json, Value};
+
+pub(crate) const MAX_PARSE_BYTES: usize = 256 * 1024;
+const MAX_NODES: usize = 120_000;
+pub(crate) const MAX_FACTS_PER_FILE: usize = 512;
+pub(crate) const MAX_FACTS_TOTAL: usize = 100_000;
+const MAX_NAME_BYTES: usize = 256;
+pub(crate) const VERSION: &str = "syntax-v1/ts0.25.10-rs0.24.2-js0.23.1-ts0.23.2";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Grammar { Rust, JavaScript, TypeScript, Tsx }
+impl Grammar {
+    pub(crate) fn for_path(path: &str) -> Option<Self> {
+        match Path::new(path).extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "rs" => Some(Self::Rust),
+            "js"|"jsx"|"mjs"|"cjs" => Some(Self::JavaScript),
+            "ts"|"mts"|"cts" => Some(Self::TypeScript),
+            "tsx" => Some(Self::Tsx),
+            _ => None,
+        }
+    }
+    fn language(self) -> Language {
+        match self {
+            Self::Rust => tree_sitter_rust::LANGUAGE.into(),
+            Self::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
+            Self::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+            Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+        }
+    }
+    pub(crate) fn label(self) -> &'static str {
+        match self { Self::Rust=>"Rust",Self::JavaScript=>"JavaScript",Self::TypeScript=>"TypeScript",Self::Tsx=>"TSX" }
+    }
+}
+#[derive(Clone, Debug)]
+pub(crate) struct Range { pub start:usize, pub end:usize, pub line:usize, pub column:usize }
+impl Range {
+    fn of(n:Node<'_>) -> Self {
+        let p=n.start_position();
+        Self{start:n.start_byte(),end:n.end_byte(),line:p.row+1,column:p.column+1}
+    }
+    pub(crate) fn json(&self)->Value {
+        json!({"startByte":self.start,"endByte":self.end,"line":self.line,"byteColumn":self.column})
+    }
+}
+#[derive(Clone, Debug)]
+pub(crate) struct Fact {
+    pub kind: &'static str,
+    pub name: String,
+    pub range: Range,
+    pub declaration: Range,
+    pub is_import: bool,
+    pub relative_literal: bool,
+}
+impl Fact {
+    pub(crate) fn json(&self)->Value {
+        json!({"kind":self.kind,"name":self.name,"range":self.range.json(),"declarationRange":self.declaration.json(),
+            "evidence":"syntax","isImport":self.is_import})
+    }
+}
+#[derive(Clone,Debug)]
+pub(crate) struct Analysis {
+    pub grammar: Grammar,
+    pub facts: Vec<Fact>,
+    pub status: &'static str,
+    pub syntax_errors: bool,
+}
+impl Analysis {
+    fn empty(grammar:Grammar,status:&'static str)->Self {
+        Self{grammar,facts:Vec::new(),status,syntax_errors:false}
+    }
+}
+fn text<'a>(n:Node<'_>,source:&'a [u8])->Option<&'a str>{
+    if n.is_missing()||n.is_error(){return None;}
+    n.utf8_text(source).ok()
+}
+fn name(n:Node<'_>,source:&[u8])->Option<String>{
+    let s=text(n,source)?;
+    if s.is_empty()||s.len()>MAX_NAME_BYTES||s.chars().any(char::is_control){return None;}
+    Some(s.to_owned())
+}
+fn symbol(n:Node<'_>,g:Grammar,source:&[u8])->Option<Fact>{
+    let k=match g {
+        Grammar::Rust=>match n.kind(){
+            "function_item"|"function_signature_item"=>"function","struct_item"=>"struct","enum_item"=>"enum",
+            "union_item"=>"union","trait_item"=>"trait","type_item"|"associated_type"=>"type",
+            "const_item"=>"constant","static_item"=>"static","mod_item"=>"module","macro_definition"=>"macro",
+            _=>return None,
+        },
+        _=>match n.kind(){
+            "function_declaration"|"generator_function_declaration"|"function_signature"=>"function",
+            "class_declaration"|"abstract_class_declaration"=>"class","interface_declaration"=>"interface",
+            "type_alias_declaration"=>"type","enum_declaration"=>"enum","method_definition"|"method_signature"=>"method",
+            "variable_declarator"=>{
+                let value=n.child_by_field_name("value");
+                if value.is_some_and(|v|matches!(v.kind(),"arrow_function"|"function_expression"|"generator_function")){"function"}
+                else{"variable"}
+            },
+            _=>return None,
+        }
+    };
+    let ident=n.child_by_field_name("name")?;
+    // Destructuring and computed properties require a different model. Do not invent names.
+    if !matches!(ident.kind(),"identifier"|"type_identifier"|"property_identifier"|"private_property_identifier"){return None;}
+    Some(Fact{kind:k,name:name(ident,source)?,range:Range::of(ident),declaration:Range::of(n),is_import:false,relative_literal:false})
+}
+fn literal(n:Node<'_>,source:&[u8])->Option<(String,bool)>{
+    if n.kind()!="string"{return None;}
+    let raw=text(n,source)?;
+    let first=raw.as_bytes().first().copied()?;
+    if raw.len()<2||!matches!(first,b'\''|b'"')||raw.as_bytes().last()!=Some(&first){return None;}
+    let content=&raw[1..raw.len()-1];
+    if content.is_empty()||content.len()>MAX_NAME_BYTES||content.chars().any(char::is_control){return None;}
+    // Escapes are deliberately not decoded: retain observed text but never resolve it.
+    let relative=!content.contains('\\')&&(content.starts_with("./")||content.starts_with("../"));
+    Some((content.to_owned(),relative))
+}
+fn import(n:Node<'_>,g:Grammar,source:&[u8])->Option<Fact>{
+    let (kind,target,value,relative)=match g{
+        Grammar::Rust=>{
+            if n.kind()!="use_declaration"{return None;}
+            let target=n.child_by_field_name("argument")?;
+            ("use",target,name(target,source)?,false)
+        },
+        _=>{
+            // ESM import/export-from only. Dynamic import and require may be shadowed
+            // or computed and are deliberately not resolved in this version.
+            let kind=match n.kind(){"import_statement"=>"import","export_statement"=>"re-export",_=>return None};
+            let target=n.child_by_field_name("source")?;
+            let (value,relative)=literal(target,source)?;
+            (kind,target,value,relative)
+        }
+    };
+    Some(Fact{kind,name:value,range:Range::of(target),declaration:Range::of(n),is_import:true,relative_literal:relative})
+}
+#[allow(deprecated)]
+pub(crate) fn analyze(grammar:Grammar,source:&[u8],cancel:&AtomicBool,max_facts:usize)->Analysis{
+    if source.len()>MAX_PARSE_BYTES{return Analysis::empty(grammar,"too-large");}
+    if max_facts==0{return Analysis::empty(grammar,"budget");}
+    if cancel.load(Ordering::Relaxed){return Analysis::empty(grammar,"cancelled");}
+    let mut parser=Parser::new();
+    if parser.set_language(&grammar.language()).is_err(){return Analysis::empty(grammar,"grammar-error");}
+    // Supported in the pinned Tree-sitter version. A fresh parser prevents timeout
+    // state from contaminating the next file. Cancellation is checked between files.
+    parser.set_timeout_micros(150_000);
+    let Some(tree)=parser.parse(source,None)else{return Analysis::empty(grammar,"parse-timeout");};
+    let root=tree.root_node();let syntax_errors=root.has_error();
+    let mut result=Analysis{grammar,facts:Vec::new(),status:"complete",syntax_errors};
+    let max=max_facts.min(MAX_FACTS_PER_FILE);
+    let start=Instant::now();
+    // Iterative cursor traversal: memory use does not depend on nesting depth.
+    let mut cursor=root.walk();let mut count=0usize;
+    loop {
+        if count>=MAX_NODES||start.elapsed()>Duration::from_millis(150)||cancel.load(Ordering::Relaxed){result.status="partial";break;}
+        count+=1;
+        let n=cursor.node();
+        // Skip error subtrees, comments and literal contents. Recovered valid
+        // declarations outside an error subtree are still marked as such at file level.
+        let skip=n.is_error()||n.is_missing()||matches!(n.kind(),"comment"|"line_comment"|"block_comment"|"string"|"string_literal"|"raw_string_literal"|"template_string"|"token_tree");
+        if !skip{
+            let fact=if !n.has_error(){import(n,grammar,source).or_else(||symbol(n,grammar,source))}else{None};
+            if let Some(f)=fact{
+                if result.facts.len()>=max{result.status="partial";break;}
+                result.facts.push(f);
+            }
+            if cursor.goto_first_child(){continue;}
+        }
+        loop{
+            if cursor.goto_next_sibling(){break;}
+            if !cursor.goto_parent(){return result;}
+        }
+    }
+    result
+}
+/// Only a normalized relative literal may produce a candidate. No filesystem
+/// probing or alias/package resolution. Never walk above the attached root.
+pub(crate) fn relative_base(from:&str,specifier:&str)->Option<String>{
+    if !(specifier.starts_with("./")||specifier.starts_with("../"))||specifier.contains(['\\',':','?','#','\0']){return None;}
+    let mut parts:Vec<&str>=from.split('/').collect();parts.pop()?;
+    for part in specifier.split('/'){
+        match part{""|"."=>{},".."=>{parts.pop()?;},v=>parts.push(v)}
+    }
+    if parts.is_empty(){return None;}
+    Some(parts.join("/"))
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn parse(g:Grammar,src:&str)->Analysis{analyze(g,src.as_bytes(),&AtomicBool::new(false),512)}
+    #[test]fn rust_observations_and_utf8_ranges(){
+        let src="// fn fake() {}\nuse crate::core::Thing;\nstruct Real;\nimpl Real { fn actual(&self) {} }\nconst LABEL:&str=\"🌊\";\nfn later() {}";
+        let a=parse(Grammar::Rust,src);assert!(!a.syntax_errors);assert_eq!(a.status,"complete");
+        assert!(a.facts.iter().any(|f|f.name=="Real"&&f.kind=="struct"));
+        assert!(a.facts.iter().any(|f|f.name=="crate::core::Thing"&&f.is_import));
+        assert!(a.facts.iter().any(|f|f.name=="actual"));assert!(!a.facts.iter().any(|f|f.name=="fake"));
+        for f in &a.facts{assert_eq!(&src[f.range.start..f.range.end],f.name);assert!(f.declaration.start<=f.range.start&&f.range.end<=f.declaration.end);}
+        let later=a.facts.iter().find(|f|f.name=="later").unwrap();assert_eq!(later.range.line,6);assert_eq!(later.range.column,4);
+    }
+    #[test]fn typescript_static_imports_and_symbols(){
+        let src="import {x} from './x';\nexport {y} from '../y';\ninterface Model { id: string }\nconst run = () => x();\nconst text = 'import fake from \"bad\"';\nimport('./dynamic');";
+        let a=parse(Grammar::TypeScript,src);assert!(!a.syntax_errors);
+        assert!(a.facts.iter().any(|f|f.name=="./x"&&f.relative_literal));
+        assert!(a.facts.iter().any(|f|f.name=="../y"&&f.kind=="re-export"));
+        assert!(a.facts.iter().any(|f|f.name=="Model"&&f.kind=="interface"));
+        assert!(a.facts.iter().any(|f|f.name=="run"&&f.kind=="function"));
+        assert_eq!(a.facts.iter().filter(|f|f.is_import).count(),2);
+    }
+    #[test]fn js_tsx_and_recovery_limits(){
+        let js=parse(Grammar::JavaScript,"export function launch() { return 1; }");
+        assert!(js.facts.iter().any(|f|f.name=="launch"));
+        let tsx=parse(Grammar::Tsx,"const Card = () => <div>Hello</div>;");
+        assert!(!tsx.syntax_errors);assert!(tsx.facts.iter().any(|f|f.name=="Card"));
+        let broken=parse(Grammar::TypeScript,"function invalid( {");assert!(broken.syntax_errors);
+        let short=analyze(Grammar::Rust,b"fn a() {} fn b() {}",&AtomicBool::new(false),1);
+        assert_eq!(short.status,"partial");assert_eq!(short.facts.len(),1);
+        let big=vec![b' ';MAX_PARSE_BYTES+1];assert_eq!(analyze(Grammar::Rust,&big,&AtomicBool::new(false),2).status,"too-large");
+        assert_eq!(relative_base("src/app.ts","../core/x"),Some("core/x".into()));
+        assert!(relative_base("src/app.ts","../../secret").is_none());
+        assert!(relative_base("src/app.ts","./x?raw").is_none());
+    }
+}

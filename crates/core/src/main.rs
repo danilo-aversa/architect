@@ -10,6 +10,7 @@ mod context;
 mod collaboration;
 mod registers;
 mod repository;
+mod semantic;
 mod shared;
 mod backup;
 
