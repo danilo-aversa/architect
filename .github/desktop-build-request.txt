@@ -1,1 +1,1 @@
-Publish Architect 0.24.2 visual-first UI only after exact candidate passes native component, screen, Core and installed Windows tests. 2026-12-09.
+Build the current Architect Windows release from main (source before build request: 9c43ec289f66bab935ebb3b350511d8af0ba7ae81789e1c2116d322912f68c19).
