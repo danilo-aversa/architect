@@ -3,6 +3,7 @@
 use super::*;
 mod ui_transfer;
 mod graph_map;
+pub(super) fn migrate_map(c:&mut Connection)->Result<()>{graph_map::migrate(c)}
 
 const ENTITY:&str="id,project_id,name,kind,status,description,revision,archived,updated_at,model_json";
 const KINDS:[&str;8]=["Component","Interface","Contract","Data entity","State machine","Event","Technology","UI pattern"];
@@ -960,6 +961,9 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
         "architecture.list"=>list(c,p,a),
         "architecture.map"=>graph_map::read(c,p,a),
+        "architecture.map.layout"=>graph_map::write(c,p,a),
+        "architecture.map.edge.get"=>{let v=edge(c,p,id(a,"id")?)?;ensure!(v["targetKind"]=="entity","Not a structural relationship");Ok(v)},
+        "architecture.map.edge.update"=>graph_map::edit_relationship(c,p,a),
         "architecture.ui.seed"=>seed_ui(c,p),
         "architecture.ui.bundle.export"=>ui_transfer::export_bundle(c,p,a),
         "architecture.ui.bundle.import"=>ui_transfer::import_bundle(c,p,a),
@@ -1011,7 +1015,7 @@ pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
             let value=match idx{0=>entity_row(r)?,1=>edge_row(r)?,_=>serde_json::from_str(&r.get::<_,String>(0)?)?};
             serde_json::to_writer(&mut *out,&value)?;
         }write!(out,"]")?;
-    }write!(out,"}}")?;Ok(())
+    }graph_map::export(c,p,out)?;write!(out,"}}")?;Ok(())
 }
 #[cfg(test)]
 mod tests{
