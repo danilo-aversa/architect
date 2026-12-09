@@ -81,6 +81,14 @@ function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,onSelect,o
  function finish(e:ReactPointerEvent<HTMLButtonElement>,commit:boolean){
   if(drag.current?.pointer!==e.pointerId)return;const changes=calculate(e);drag.current=null;setMoving([]);if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);if(commit&&changes.length)onTransform?.(changes);
  }
+ // One interactive canvas target per element. The corner of the selected
+ // element performs resize; the rest performs move. Screen-space geometry
+ // preserves a usable hot zone even when the frame is scaled to fit.
+ function resizeCorner(e:ReactPointerEvent<HTMLButtonElement>,active:boolean){
+  if(!active)return false;
+  const b=e.currentTarget.getBoundingClientRect();
+  return e.clientX>=b.right-Math.min(24,b.width/3)&&e.clientY>=b.bottom-Math.min(24,b.height/2);
+ }
  const handlers={onPointerMove:move,onPointerUp:(e:ReactPointerEvent<HTMLButtonElement>)=>finish(e,true),onPointerCancel:(e:ReactPointerEvent<HTMLButtonElement>)=>finish(e,false),onLostPointerCapture:(e:ReactPointerEvent<HTMLButtonElement>)=>finish(e,false)};
  return <div className="studio-stage-scroll" ref={host} data-edit={edit}>
   <div className="studio-stage-size" style={{width:frame.width*scale,height:frame.height*scale}}>
@@ -89,7 +97,17 @@ function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,onSelect,o
      const style:CSSProperties={left:rect.x,top:rect.y,width:rect.width,height:rect.height,zIndex:i+1,backgroundColor:color(a.background),color:color(a.color),fontSize:a.fontSize,borderRadius:a.radius};
      return <div key={n.id} data-node-id={n.id} data-kind={n.kind} data-selected={active} className="studio-node" style={style}>
       <div className="studio-node-content" inert={edit}><StudioNodeContent key={n.id+":"+n.kind+":"+n.value} node={n} onAction={(label,target)=>onAction?.(label,target)}/></div>
-      {edit&&<><button type="button" className="studio-node-select" aria-label={"Select "+n.label} aria-pressed={active} onPointerDown={e=>begin(e,n,false)} {...handlers} onClick={e=>{if(e.detail===0)onSelect?.(n.id,e.ctrlKey||e.shiftKey);}} onKeyDown={e=>{if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();const step=e.shiftKey?10:1;const dx=e.key==="ArrowLeft"?-step:e.key==="ArrowRight"?step:0,dy=e.key==="ArrowUp"?-step:e.key==="ArrowDown"?step:0;onTransform?.([{id:n.id,rect:fitRect({...rect,x:rect.x+dx,y:rect.y+dy},frame)}]);}}/><button type="button" className="studio-node-resize" aria-label={"Resize "+n.label} tabIndex={active?0:-1} hidden={!active} onPointerDown={e=>begin(e,n,true)} {...handlers} onKeyDown={e=>{if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();onTransform?.([{id:n.id,rect:fitRect({...rect,width:rect.width+(e.key==="ArrowLeft"?-8:e.key==="ArrowRight"?8:0),height:rect.height+(e.key==="ArrowUp"?-8:e.key==="ArrowDown"?8:0)},frame)}]);}}/></>}
+      {edit&&<button type="button" className="studio-node-select" aria-label={"Select "+n.label} aria-description="Drag to move; drag the bottom-right corner to resize. Arrow keys move; Alt plus arrow keys resize." aria-pressed={active}
+       onPointerDown={e=>{const resize=resizeCorner(e,active);e.currentTarget.style.cursor=resize?"nwse-resize":"move";begin(e,n,resize);}}
+       {...handlers} onPointerMove={e=>{move(e);if(!drag.current)e.currentTarget.style.cursor=resizeCorner(e,active)?"nwse-resize":"move";}}
+       onPointerLeave={e=>{if(!drag.current)e.currentTarget.style.removeProperty("cursor");}}
+       onClick={e=>{if(e.detail===0)onSelect?.(n.id,e.ctrlKey||e.shiftKey);}}
+       onKeyDown={e=>{
+        if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();
+        const step=e.altKey?8:e.shiftKey?10:1;
+        const dx=e.key==="ArrowLeft"?-step:e.key==="ArrowRight"?step:0,dy=e.key==="ArrowUp"?-step:e.key==="ArrowDown"?step:0;
+        onTransform?.([{id:n.id,rect:fitRect(e.altKey?{...rect,width:rect.width+dx,height:rect.height+dy}:{...rect,x:rect.x+dx,y:rect.y+dy},frame)}]);
+       }}/>} 
      </div>;
     })}
    </div>

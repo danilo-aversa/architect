@@ -305,6 +305,9 @@ try{
  await studio.getByRole("button",{name:"Main · Start",exact:true}).click();
  await studio.getByRole("button",{name:"Select Action",exact:true}).click();
  await studio.getByRole("spinbutton",{name:"Element x",exact:true}).fill("120");
+ const initialWidth=Number(await studio.getByRole("spinbutton",{name:"Element width",exact:true}).inputValue());
+ await studio.getByRole("button",{name:"Select Action",exact:true}).focus();await page.keyboard.press("Alt+ArrowRight");
+ assert.ok(Number(await studio.getByRole("spinbutton",{name:"Element width",exact:true}).inputValue())>initialWidth);
  await studio.getByRole("combobox",{name:"Navigate to screen",exact:true}).selectOption("Screen 2");
  await studio.getByRole("button",{name:"Preview full screen",exact:true}).click();
  const presentation=page.getByRole("dialog",{name:"Full screen prototype",exact:true});

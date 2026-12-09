@@ -174,6 +174,11 @@ async function compositionAudit(){
   const first=await studio.getByRole("button",{name:"Select Action",exact:true}).boundingBox();assert.ok(first);
   await p.mouse.move(first.x+first.width/2,first.y+first.height/2);await p.mouse.down();await p.mouse.move(first.x+first.width/2+30,first.y+first.height/2+25,{steps:5});await p.mouse.up();
   assert.ok(Number(await studio.getByRole("spinbutton",{name:"Element x",exact:true}).inputValue())>16);
+  const target=studio.getByRole("button",{name:"Select Action",exact:true}),sizeField=studio.getByRole("spinbutton",{name:"Element width",exact:true}),posField=studio.getByRole("spinbutton",{name:"Element x",exact:true});
+  const beforeWidth=Number(await sizeField.inputValue()),beforeX=await posField.inputValue(),corner=await target.boundingBox();assert.ok(corner);
+  await p.mouse.move(corner.x+corner.width-3,corner.y+corner.height-3);await p.mouse.down();await p.mouse.move(corner.x+corner.width+21,corner.y+corner.height+12,{steps:5});await p.mouse.up();
+  assert.ok(Number(await sizeField.inputValue())>beforeWidth,"Pointer corner must resize");assert.equal(await posField.inputValue(),beforeX,"Resize must not move the element");
+  const widthAfter=Number(await sizeField.inputValue());await target.focus();await p.keyboard.press("Alt+ArrowRight");assert.ok(Number(await sizeField.inputValue())>widthAfter,"Keyboard resize must work");
   await studio.getByRole("button",{name:"Add screen",exact:true}).click();await studio.getByRole("button",{name:"Insert Heading",exact:true}).click();await studio.getByRole("textbox",{name:"Element label",exact:true}).fill("Destination");
   await studio.getByRole("button",{name:"Main · Start",exact:true}).click();await studio.getByRole("button",{name:"Select Action",exact:true}).click();await studio.getByRole("combobox",{name:"Navigate to screen",exact:true}).selectOption("Screen 2");
   await capture(p,"prototype-studio-editor");
