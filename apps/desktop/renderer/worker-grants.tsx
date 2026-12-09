@@ -1,4 +1,4 @@
-import { Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, Button } from "./ui/index.js";
+import { Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, Button, Icon } from "./ui/index.js";
 import {useEffect,useState} from "react";
 import type {McpStatus} from "./local-mcp";
 type Slot={id:string;label:string;role:string;availability:string;conversationId:string};
@@ -32,7 +32,7 @@ export function WorkerGrants({projectId,mode,documents,registers,repo,github,mor
   try{const command={command:s.bridge,args:["--config",s.configPath]};await api.copyText(JSON.stringify(remote?command:{mcpServers:{["architect-worker-"+s.grantId!.slice(0,8)]:command}},null,2));setMessage("Worker configuration copied (no token)");}catch(e){setMessage(String(e));}
  }
  return <Layout as="section" className="mcp-section worker-grants">
- <Layout className="context-tools"><Text as="strong">Conversation grants ({grants.length})</Text><Button disabled={busy} onClick={()=>refresh()}>Refresh worker grants</Button><Button disabled={busy} onClick={()=>setOpen(v=>!v)}>{open?"Cancel worker grant":"New worker grant"}</Button></Layout>
+ <Layout className="context-tools"><Text as="strong">Conversation grants ({grants.length})</Text><Button disabled={busy} onClick={()=>refresh()}>Refresh worker grants</Button><Button variant={open?"secondary":"primary"} presentation="icon" aria-label={open?"Cancel worker grant":"New worker grant"} title={open?"Cancel worker grant":"New worker grant"} disabled={busy} onClick={()=>setOpen(v=>!v)}><Icon name={open?"close":"add"}/></Button></Layout>
  
  {grants.map(s=><Layout className="worker-grant" key={s.grantId}><Layout><Text as="strong">{s.workerLabel}</Text><Text as="small">{s.workerConversationId}</Text><Text as="small">{s.lastSuccess?"Last request "+new Date(s.lastSuccess).toLocaleString():"No successful request yet"}</Text></Layout><Layout className="context-tools"><Button onClick={()=>copy(s)}>Copy worker configuration</Button><Button disabled={busy} onClick={()=>revoke(s.grantId!)}>Revoke worker grant</Button></Layout></Layout>)}
  {open&&<FieldGroup disabled={busy} className="worker-form">

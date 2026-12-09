@@ -5,7 +5,7 @@ import { config } from "@fortawesome/fontawesome-svg-core";
 import "@fortawesome/fontawesome-svg-core/styles.css";
 config.autoAddCss=false;
 import { faFolder, faFile, faCopy, faFloppyDisk, faPenToSquare, faTrashCan, faCircleCheck, faCircleXmark, faCircleQuestion, faBell, faClock, faMap, faEye } from "@fortawesome/free-regular-svg-icons";
-import { faGear, faMagnifyingGlass, faPlus, faXmark, faTriangleExclamation, faCircleInfo, faSpinner, faChevronDown, faCheck, faMinus, faFilter, faChevronRight, faBars, faEllipsis, faCubes, faTableColumns, faCode, faFlask, faBook, faWindowMaximize, faThumbtack } from "@fortawesome/free-solid-svg-icons";
+import { faGear, faMagnifyingGlass, faPlus, faXmark, faTriangleExclamation, faCircleInfo, faSpinner, faChevronDown, faCheck, faMinus, faFilter, faChevronRight, faBars, faEllipsis, faCubes, faTableColumns, faCode, faFlask, faBook, faWindowMaximize, faThumbtack, faCodeBranch, faBoxArchive, faComments, faListCheck, faDiagramProject, faBrain, faBookOpen } from "@fortawesome/free-solid-svg-icons";
 
 // Named, individually imported Free SVGs. Prefer Regular; Solid only for
 // functions lacking an appropriate Free Regular glyph or the activity spinner.
@@ -14,7 +14,7 @@ export const icons = {
   remove: faTrashCan, success: faCircleCheck, error: faCircleXmark, help: faCircleQuestion,
   bell: faBell, clock: faClock, map: faMap, view: faEye,
   settings: faGear, search: faMagnifyingGlass, add: faPlus, close: faXmark,
-  warning: faTriangleExclamation, info: faCircleInfo, busy: faSpinner, expand: faChevronDown, check: faCheck, minus: faMinus, filter: faFilter, next: faChevronRight, menu: faBars, more: faEllipsis, workbench: faCubes, office: faTableColumns, studio: faCode, lab: faFlask, library: faBook, maximize: faWindowMaximize, pin: faThumbtack,
+  warning: faTriangleExclamation, info: faCircleInfo, busy: faSpinner, expand: faChevronDown, check: faCheck, minus: faMinus, filter: faFilter, next: faChevronRight, menu: faBars, more: faEllipsis, workbench: faCubes, office: faTableColumns, studio: faCode, lab: faFlask, library: faBook, maximize: faWindowMaximize, pin: faThumbtack, github:faCodeBranch, archive:faBoxArchive, chat:faComments, tasks:faListCheck, architecture:faDiagramProject, ai:faBrain, document:faBookOpen,
 } as const;
 export type IconName = keyof typeof icons;
 type Tone = "info" | "success" | "warning" | "danger";

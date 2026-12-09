@@ -16,7 +16,7 @@ export function WorkspaceNavigation({children}:{children:ReactNode}){
  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
 export function useWorkspaceNavigation(){const value=useContext(WorkspaceContext);if(!value)throw Error("Missing workspace navigation");return value.request;}
-export function WorkspacePage({title,onClose,canLeave,closeDisabled=false,children,className="",hidden=false,managed=true}:{title:string;onClose?:()=>void;canLeave?:()=>boolean;closeDisabled?:boolean;closeLabel?:string;children:ReactNode;className?:string;hidden?:boolean;managed?:boolean}){
+export function WorkspacePage({title,onClose,canLeave,closeDisabled=false,children,className="",hidden=false,managed=true}:{title:string;onClose?:()=>void;canLeave?:()=>boolean;closeDisabled?:boolean;children:ReactNode;className?:string;hidden?:boolean;managed?:boolean}){
  const navigation=useContext(WorkspaceContext);
  const leave=useRef<Leave>(()=>true);
  leave.current=()=>{if(closeDisabled||canLeave&&!canLeave())return false;onClose?.();return true;};

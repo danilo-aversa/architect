@@ -133,7 +133,7 @@ export function ArchitecturePanel({projectId,onClose,onOpenNote,onOpenExternal,i
  <Layout className="arch-layout"><Layout as="section" aria-label="Architecture records" className="arch-list">
  <CollectionHeader label="Entities" addLabel="New entity" onAdd={create} disabled={blocked}/>
  <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label="Search architecture" placeholder="Search architecture" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>
- <FieldLabel className="arch-check"><FieldInput type="checkbox" checked={archived} onChange={e=>setArchived(e.target.checked)}/> Archived entities</FieldLabel>
+ <FieldSelect className="collection-filter" aria-label="Archived entities" value={archived?"archived":"active"} onChange={e=>setArchived(e.target.value==="archived")}><FieldOption value="active">Active entities</FieldOption><FieldOption value="archived">Archived entities</FieldOption></FieldSelect>
  {items.map(e=><ListRow key={e.id} selected={draft?.id===e.id} disabled={busy} onClick={()=>select(e.id)}><Text as="strong">{e.name}</Text><Text as="small">{e.kind} · {e.status}</Text></ListRow>)}
  {more!==null&&<Button onClick={()=>load(more)}>More entities</Button>}{query&&!items.length&&<Text as="p" className="muted">No results</Text>}</Layout>
  <Layout as="section" className="arch-detail">{draft?<><RecordToolbar label={(draft.archived?"Archived":draft.revision?"Revision "+draft.revision:"New entity")+(dirty?" · Unsaved":"")}>

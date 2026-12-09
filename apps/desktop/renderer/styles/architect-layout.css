@@ -400,3 +400,14 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .github-dialog .repository-preview>.ar-metrics{margin-bottom:8px}
 .wb-shell .ar-workspace-empty:only-child{min-height:0}
 @media(max-width:980px){.wb-shell[data-wb-full-layout=true]{--ar-editor-inset:16px}.ar-record-toolbar{min-height:52px;padding-inline:12px}.ar-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Consistent collection filters and compact rail at the minimum window height. */
+.wb-shell .collection-filter{width:100%;margin-bottom:10px;font-size:var(--wb-control)}
+.wb-shell .ar-field-label:has(>.wb-choice-mark){min-height:28px;padding-block:2px}
+.wb-shell .ar-field-label:has(>.wb-choice-mark)>.wb-choice-mark{flex:none}
+.wb-shell .grant-group .context-tools{gap:6px;align-items:center;margin-block:5px 12px}
+.wb-shell .grant-group .context-tools>small{flex:1;min-width:0;overflow-wrap:anywhere}
+.ar-metric>strong{overflow-wrap:anywhere}
+.mcp-section>.ar-metrics{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.mcp-section>.ar-metrics .ar-metric>strong{font-size:15px}
+@media(max-height:700px){.sidebar.sidebar-compact{gap:4px;padding-block:4px}.sidebar.sidebar-compact .ar-nav-button{min-height:27px;padding-block:3px}.sidebar.sidebar-compact .nav-group{gap:1px;padding-top:4px}.sidebar.sidebar-compact .nav-footer{gap:1px;padding-top:4px;margin-top:auto}.sidebar.sidebar-compact .project-list{max-height:54px}.sidebar.sidebar-compact .project-section>.section-heading{min-height:28px}}
