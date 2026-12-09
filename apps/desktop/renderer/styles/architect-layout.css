@@ -367,3 +367,8 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .ar-page-body>.wb-accordion:first-child{margin-top:14px}
 .ar-page-body>.wb-list-row{width:auto;margin-block:3px}
 .wb-shell .wb-accordion-content[hidden]{display:none!important}
+
+.sidebar.sidebar-compact .project-section>.section-heading{font-size:0}.sidebar.sidebar-expanded .project-section>.section-heading{font-size:11px}
+.ar-page-body>.knowledge-workspace{margin:0}.collection-head{padding-bottom:8px;gap:8px}
+.wb-shell .wb-list-row:not(.ar-nav-button){font-size:var(--wb-control)}
+.ar-page-body>.ar-workspace-empty{flex:1;margin:0}

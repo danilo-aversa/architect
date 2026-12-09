@@ -16,7 +16,7 @@ export async function assertWorkspaceLayout(page,label){
   const shown=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=="hidden";
   const shell=document.querySelector(".wb-shell"),workspace=document.querySelector(".workspace");
   const sidebar=document.querySelector(".sidebar"),top=document.querySelector(".top"),footer=document.querySelector(".status");
-  const panes=[...workspace.children].filter(e=>e.matches(".knowledge-workspace,.ar-workspace-page")&&shown(e));
+  const panes=[...workspace.children].filter(e=>e.matches(".ar-workspace-page")&&shown(e));
   const pane=panes[0],r=rect(pane),s=rect(sidebar),w=rect(workspace),t=rect(top),f=rect(footer),b=rect(shell);
   const pageHeader=pane?.querySelector(".ar-page-header"),body=pane?.querySelector(".ar-page-body");
   const checks={
@@ -25,12 +25,13 @@ export async function assertWorkspaceLayout(page,label){
    "single active page":panes.length===1,
    "adjacent panes":!!r&&r.left>=s.right-2&&Math.abs(r.top-w.top)<=2,
    "full remaining workspace":!!r&&Math.abs(r.right-w.right)<=2&&Math.abs(r.bottom-w.bottom)<=2,
-   "compact application chrome":shown(top)&&t.height<=56&&shown(footer)&&f.height<=34&&t.bottom<=w.top+2&&w.bottom<=f.top+2,
+   "compact application chrome":shown(top)&&t.height<=56&&shown(footer)&&f.height<=42&&t.bottom<=w.top+2&&w.bottom<=f.top+2,
    "no horizontal shell overflow":workspace.scrollWidth<=workspace.clientWidth+2&&shell.scrollWidth<=shell.clientWidth+2,
    "bounded page content":!body||body.scrollWidth<=body.clientWidth+3,
-   "compact section header":!pageHeader||rect(pageHeader).height<=80,
+   "canonical section header":!!pageHeader&&rect(pageHeader).height===52&&!pageHeader.querySelector("button"),
+   "bottom controls":!!footer.querySelector("[role=switch]")&&!!footer.querySelector("[aria-label=\"Close application\"]")&&!top.querySelector("button"),
    "named navigation":[...sidebar.querySelectorAll("button")].filter(shown).every(e=>e.getAttribute("aria-label")||e.textContent?.trim()||e.title),
-   "compact project heading":innerWidth>880||([...sidebar.querySelectorAll(".project-section>.section-heading")].every(e=>parseFloat(getComputedStyle(e).fontSize)===0&&e.getBoundingClientRect().height<=36)),
+   "compact project heading":!sidebar.classList.contains("sidebar-compact")||([...sidebar.querySelectorAll(".project-section>.section-heading")].every(e=>parseFloat(getComputedStyle(e).fontSize)===0&&e.getBoundingClientRect().height<=36)),
    "no module modal":!document.querySelector("dialog[open]")
   };
   return {checks,viewport:[innerWidth,innerHeight],page:pane?.getAttribute("aria-label")||"Knowledge",widths:{workspace:workspace.clientWidth,workspaceScroll:workspace.scrollWidth,body:body?.clientWidth,bodyScroll:body?.scrollWidth},theme:shell?.getAttribute("data-wb-theme")};
@@ -48,12 +49,12 @@ async function captureResponsive(page,app,label){
   await assertWorkspaceLayout(page,label+"-compact");await uxCapture(page,label+"-compact");
   await page.screenshot({animations:"disabled",path:join(directory,label+"-compact.png")});
   if(!label.startsWith("knowledge-")){
-   await page.getByRole("button",{name:"Toggle theme",exact:true}).click();
+   await page.getByRole("switch",{name:"Dark theme",exact:true}).click();
    await page.waitForFunction(theme=>document.querySelector(".wb-shell").getAttribute("data-wb-theme")!==theme,initial.theme);
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
    await assertWorkspaceLayout(page,label+"-compact-other-theme");await uxCapture(page,label+"-compact-other-theme");
    await page.screenshot({animations:"disabled",path:join(directory,label+"-compact-other-theme.png")});
-   await page.getByRole("button",{name:"Toggle theme",exact:true}).click();
+   await page.getByRole("switch",{name:"Dark theme",exact:true}).click();
    await page.waitForFunction(theme=>document.querySelector(".wb-shell").getAttribute("data-wb-theme")===theme,initial.theme);
   }
  }finally{

@@ -48,14 +48,14 @@ const scenarios=[
  {id:"architecture",nav:"Architecture",prepare:async p=>{await pick(p,/Fixture data entity/);await field(p,"Architecture name").waitFor();await click(p,"Show map");}},
  {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();}},
  {id:"repository",nav:"Repository",prepare:async p=>{await pick(p,/VeryLongComponentNameWithoutWordBreaks/);await p.locator(".source-code").waitFor();}},
- {id:"work-items",nav:"Collaboration",prepare:async p=>{await pick(p,/Fixture work item/);await field(p,"Work title").waitFor();}},
- {id:"chat-coordinator",nav:"Collaboration",prepare:async p=>{await click(p,"Chat Coordinator");await pick(p,/Fixture development slot/);await click(p,"Chat history");await p.locator(".collab-record").first().waitFor();}},
+ {id:"work-items",nav:"Work items",prepare:async p=>{await pick(p,/Fixture work item/);await field(p,"Work title").waitFor();}},
+ {id:"chat-coordinator",nav:"Chat Coordinator",prepare:async p=>{await pick(p,/Fixture development slot/);await click(p,"Chat history");await p.locator(".collab-record").first().waitFor();}},
  {id:"github",nav:"GitHub",prepare:async p=>{await pick(p,/Fixture observed issue/);await p.getByRole("button",{name:"Copy GitHub link",exact:true}).waitFor();}},
  {id:"chronology",nav:"Chronology",prepare:async p=>{await pick(p,/Fixture decision/);await field(p,"Record title").waitFor();await click(p,"Chronology");await p.getByRole("button",{name:/Fixture decision/}).waitFor();}},
  {id:"ai-local",nav:"AI context",prepare:async p=>{await click(p,"Local connection");await p.getByRole("combobox",{name:"Shared register"}).waitFor();}},
  {id:"ai-remote",nav:"AI context",prepare:async p=>{await click(p,"Remote connection");await p.getByRole("combobox",{name:"Shared document"}).waitFor();}},
  {id:"ai-inspector",nav:"AI context",prepare:async p=>{await click(p,"Context inspector");await field(p,"Context query").fill("fixture");await click(p,"Search");await p.getByRole("button",{name:"Details",exact:true}).first().waitFor();}},
- {id:"settings",nav:"Settings",prepare:async p=>{await field(p,"Storage root directory").waitFor();await p.getByText("Advanced storage locations",{exact:true}).click();await field(p,"MCP directory").waitFor();}},
+ {id:"settings",nav:"Settings",prepare:async p=>{await field(p,"Storage root directory").waitFor();await p.getByRole("button",{name:"Advanced storage locations",exact:true}).click();await field(p,"MCP directory").waitFor();}},
  {id:"archive",nav:"Archive",prepare:async p=>{await pick(p,/Fixture archived decision/);await field(p,"Record title").waitFor();}}
 ];
 const sizes=deep?[{width:850,height:580},{width:1024,height:640},{width:1320,height:850},{width:1920,height:1080}]:[{width:1320,height:850},{width:850,height:580}];
@@ -120,7 +120,7 @@ async function themeAndMenus(){
  try{
   await boot(p);await click(p,"AI context");await click(p,"Remote connection");await p.getByRole("combobox",{name:"Shared document"}).waitFor();
   for(const theme of ["light","dark"]){
-   await click(p,"Toggle theme");await p.locator('.wb-shell[data-wb-theme="'+theme+'"]').waitFor();
+   await p.getByRole("switch",{name:"Dark theme",exact:true}).click();await p.locator('.wb-shell[data-wb-theme="'+theme+'"]').waitFor();
    const immediate=await inspect(p,{deep:false});
    assert.ok(!immediate.findings.some(f=>f.rule==="text-contrast"),"Theme toggle immediate contrast: "+JSON.stringify(immediate.findings.filter(f=>f.rule==="text-contrast")));
    await capture(p,"theme-switch-remote-"+theme+"-850x580");
@@ -133,12 +133,42 @@ async function themeAndMenus(){
   const firstCell=grid.getByRole("textbox",{name:"Name row 1",exact:true});await firstCell.focus();await p.keyboard.press("Tab");
   const focus=await p.evaluate(()=>{const e=document.activeElement,r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,hit=document.elementFromPoint(x,y);return{label:e.getAttribute("aria-label"),insideGrid:!!e.closest(".register-scroll"),visible:!!hit&&(hit===e||e.contains(hit)||hit.contains(e))};});
   assert.ok(focus.insideGrid&&focus.visible,"Register keyboard target must be visible past the sticky header: "+JSON.stringify(focus));
-  await click(p,"Collaboration");await click(p,"Chat Coordinator");await pick(p,/Fixture development slot/);
+  await click(p,"Work items");await click(p,"Chat Coordinator");await pick(p,/Fixture development slot/);
   await click(p,"Slot actions");await p.getByRole("menuitem",{name:"Suspend",exact:true}).waitFor();await p.getByRole("menuitem",{name:"Edit slot",exact:true}).waitFor();
   await p.getByRole("menuitem",{name:"Edit slot",exact:true}).click();await field(p,"Slot label").waitFor();
   report.journeys.push({name:"Actual theme transitions, register export menu keyboard dismissal, slot action menu",status:"PASS",source:"renderer-fixture"});
   for(const error of [...new Set(errors)])report.errors.push({state:"theme-and-menus",stage:"renderer",message:error.slice(0,1000)});
  }catch(e){report.errors.push({state:"theme-and-menus",stage:"interaction",message:String(e).slice(0,2000)});}
+ finally{await context.close();}
+}
+
+
+async function compositionAudit(){
+ const {context,p,errors}=await contextFor({width:1320,height:850},"dark",false,"empty-project");
+ try{
+  await boot(p);
+  const pages=["Knowledge","Documents","Architecture","Registers","Work items","Chat Coordinator"];
+  let canonical;
+  for(const name of pages){
+   if(name!=="Knowledge")await click(p,name);
+   const pane=p.locator(".ar-workspace-page:visible");await pane.getByRole("heading",{level:1,name,exact:true}).waitFor();await settle(p);
+   const result=await p.evaluate(()=>{
+    const page=document.querySelector(".ar-workspace-page:not([hidden])"),header=page.querySelector(".ar-page-header"),h=header.querySelector("h1"),rail=page.querySelector(".collection,.docs-list,.arch-list,.register-list,.collab-list"),collection=rail?.querySelector(".ar-collection-header"),empty=page.querySelector(".ar-workspace-empty"),sidebar=document.querySelector(".sidebar"),bottom=document.querySelector(".status");
+    const box=e=>{const b=e.getBoundingClientRect();return{x:Math.round(b.x),y:Math.round(b.y),w:Math.round(b.width),h:Math.round(b.height)};};
+    const style=e=>{const s=getComputedStyle(e);return[s.fontSize,s.fontWeight,s.lineHeight];};
+    return{header:box(header),heading:box(h),headingStyle:style(h),rail:box(rail),collection:box(collection),collectionStyle:style(collection.querySelector(".ar-collection-label")),add:!!collection.querySelector('button[aria-label^="New"] svg[data-icon-name="add"]'),addText:collection.querySelector('button[aria-label^="New"]')?.textContent?.trim()||"",closeButtons:header.querySelectorAll("button").length,empty:!!empty,emptyStyle:empty?style(empty.querySelector("strong")):null,sidebarWidth:box(sidebar).w,compact:sidebar.classList.contains("sidebar-compact"),bottomControls:!!bottom.querySelector('[role=switch]')&&!!bottom.querySelector('[aria-label="Minimize window"]')&&!!bottom.querySelector('[aria-label="Maximize or restore window"]')&&!!bottom.querySelector('[aria-label="Close application"]'),legacyDisclosure:page.querySelectorAll("details.ar-disclosure").length};
+   });
+   assert.equal(result.closeButtons,0,name+": page close action");assert.ok(result.add&&!result.addText,name+": creation must be icon-only");assert.ok(result.empty,name+": common empty state missing");assert.ok(result.compact&&result.sidebarWidth<=64,name+": default compact navigation");assert.ok(result.bottomControls,name+": missing bottom controls");assert.equal(result.legacyDisclosure,0,name+": legacy disclosure");
+   const invariant={header:result.header,heading:[result.heading.x,result.heading.y,result.heading.h],headingStyle:result.headingStyle,rail:[result.rail.x,result.rail.y,result.rail.w],collection:[result.collection.x,result.collection.y,result.collection.h],collectionStyle:result.collectionStyle,emptyStyle:result.emptyStyle};
+   if(!canonical)canonical=invariant;else assert.deepEqual(invariant,canonical,name+": shared page composition diverges from Knowledge");
+   if(deep)await capture(p,"composition-empty-"+name.toLowerCase().replaceAll(" ","-"));
+  }
+  await click(p,"Expand sidebar");assert.ok(await p.locator(".sidebar-expanded").isVisible());assert.ok(await p.locator(".sidebar-expanded .nav-item-label").first().isVisible());await click(p,"Collapse sidebar");assert.ok(await p.locator(".sidebar-compact").isVisible());
+  await click(p,"GitHub");assert.ok(await p.locator(".wb-accordion").first().isVisible());assert.equal(await p.locator("details.ar-disclosure:visible").count(),0);
+  await click(p,"Repository");assert.ok(await p.getByRole("group",{name:"Repository index",exact:true}).isVisible());
+  report.journeys.push({name:"Cross-page composition compared to Knowledge, empty project, icon-only creation, rail toggle, bottom controls, canonical Accordion and metric cards",status:"PASS",source:"renderer-fixture",pages});
+  for(const error of [...new Set(errors)])report.errors.push({state:"composition",stage:"renderer",message:error.slice(0,1000)});
+ }catch(e){report.errors.push({state:"composition",stage:"interaction",message:String(e).slice(0,2200)});}
  finally{await context.close();}
 }
 
@@ -183,7 +213,7 @@ async function journeys(){
 try{
  const channel=process.env.UX_BROWSER_CHANNEL||(process.platform==="win32"?"msedge":undefined);
  browser=await chromium.launch({headless:true,...(channel?{channel}:{}),...(process.env.UX_BROWSER_EXECUTABLE?{executablePath:process.env.UX_BROWSER_EXECUTABLE}:{})});
- await selftest();await scanMatrix();await journeys();await themeAndMenus();
+ await selftest();await scanMatrix();await journeys();await themeAndMenus();await compositionAudit();
  if(baseline)await compareBaseline(report,browser,resolve(baseline));
 }catch(e){report.errors.push({state:"harness",stage:"execution",message:String(e).slice(0,2000)});}
 finally{if(browser)await browser.close();await new Promise(ok=>server.close(ok));const summary=await report.write();console.log("UX_SUMMARY "+JSON.stringify(summary));if(report.errors.length||!report.states.length||strict&&summary.findings.error)process.exitCode=1;}

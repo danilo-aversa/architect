@@ -35,7 +35,7 @@ export function installFixture({empty=false,theme="dark",variant="normal"}={}){
   switch(m){
    case"ping":v={ok:true};break;
    case"project.list":v=page(empty?[]:projects,a);break;
-   case"note.list":v=page(filter(a.archived?[archived]:notes,a),a);break;
+   case"note.list":v=page(filter(variant==="empty-project"?[]:a.archived?[archived]:notes,a),a);break;
    case"note.get":v=[...notes,archived].find(n=>n.id===a.id);break;
    case"note.save":{v={...a,revision:"3",updatedAt:stamp};const at=notes.findIndex(n=>n.id===a.id);if(at<0)notes.unshift(v);else notes[at]=v;break;}
    case"note.history":v=page([{revision:"2",updatedAt:stamp,archived:false},{revision:"1",updatedAt:stamp,archived:false}],a);break;
@@ -43,24 +43,24 @@ export function installFixture({empty=false,theme="dark",variant="normal"}={}){
    case"chronology.list":v=page([{...notes[0],date:"2026-01-15",superseded:false}],a);break;
    case"decision.links":v={...page(),superseded:false};break;
    case"architecture.knowledge.links":case"architecture.record.links":case"architecture.target.search":v=page();break;
-   case"architecture.list":v=page(filter([entity,other],a),a);break;
+   case"architecture.list":v=page(filter(variant==="empty-project"?[]:[entity,other],a),a);break;
    case"architecture.get":v=a.id===other.id?other:entity;break;
    case"architecture.edges":v=page(a.entityId===entity.id?[{id:uid(360),projectId:p,fromId:entity.id,relation:"relates-to",targetKind:"entity",targetId:other.id,source:null,rationale:"Declared dependency for testing layout",revision:"1",archived:false,from:{id:entity.id,name:entity.name,kind:entity.kind,archived:false},target:{id:other.id,name:other.name,kind:other.kind,archived:false}}]:[],a);break;
    case"architecture.history":v=page();break;
-   case"document.list":v=page(filter([doc],a),a);break;
+   case"document.list":v=page(filter(variant==="empty-project"?[]:[doc],a),a);break;
    case"document.get":v=doc;break;
    case"document.sections":v=page(filter(sections,a),a);break;
    case"document.section.get":v=sections.find(s=>s.id===a.id)||sections[0];break;
    case"document.history":v=page();break;
-   case"register.list":v=page([register],a);break;
+   case"register.list":v=page(variant==="empty-project"?[]:[register],a);break;
    case"register.get":v=register;break;
    case"register.query":v={register,...page(filter(rows,a),a),totalRows:rows.length};break;
    case"register.cell.set":v={value:a.value,revision:"2"};break;
    case"register.cell.get":v={value:"Fixture cell",revision:"1"};break;
-   case"work.list":v=page(filter([work],a).filter(w=>!a.status||a.status===w.status),a);break;
+   case"work.list":v=page(filter(variant==="empty-project"?[]:[work],a).filter(w=>!a.status||a.status===w.status),a);break;
    case"work.summary":v={counts:{"Open":0,"In progress":1,"Done":0,"Archived":0}};break;
    case"work.get":v=work;break;
-   case"chat.list":v=page([slot],a);break;
+   case"chat.list":v=page(variant==="empty-project"?[]:[slot],a);break;
    case"chat.get":v=slot;break;
    case"chat.history":v=page([{id:uid(612),conversationId:slot.conversationId,kind:"Delivery",at:stamp,payload:{outcome:"Partial",result:"Updated renderer",nextAction:"Review screenshots"}}],a);break;
    case"repository.status":v={watchEnabled:true,watchPending:false,watchFaulted:false,attached:true,status:"ready",hasSnapshot:true,generation,snapshotAtMs:Date.parse(stamp),files:files.length,semanticFacts:2,semanticPartialFiles:0,callSites:1,callPartialFiles:0,parserVersion:"fixture",partial:false,errors:0,changed:0,removed:0,readBytes:8032,elapsedMs:30,visited:2,found:2};break;
@@ -84,5 +84,5 @@ export function installFixture({empty=false,theme="dark",variant="normal"}={}){
   return clone(v);
  }
  const noop=()=>()=>{},deny=method=>async()=>{errors.push("Unexpected fixture mutation: "+method);throw Error("Unexpected fixture mutation: "+method);};
- window.architect={call,dataPath:async()=>paths.data,storageInfo:async()=>({root:"H:\\Architect QA\\Data storage outside the program",paths,locator:"H:\\Architect QA\\Program.storage.json"}),mcpStatus:async mode=>inactive(mode),workerList:async()=>[],onMcpStatus:noop,onCollaborationChanged:noop,onRegisterChanged:noop,onKnowledgeChanged:noop,onUnavailable:noop,copyText:async()=>true,chooseRoot:deny("chooseRoot"),storageChange:deny("storageChange"),backup:deny("backup"),restoreCopy:deny("restoreCopy"),openWorkspace:deny("openWorkspace"),openRestored:deny("openRestored"),mcpEnable:deny("mcpEnable"),mcpDisable:deny("mcpDisable"),workerEnable:deny("workerEnable"),workerDisable:deny("workerDisable"),githubSync:deny("githubSync"),githubDetach:deny("githubDetach"),githubForgetToken:deny("githubForgetToken"),importRegister:deny("importRegister"),exportRegister:deny("exportRegister"),importDocument:deny("importDocument"),exportDocument:deny("exportDocument"),exportProject:deny("exportProject")};
+ window.architect={windowAction:async action=>{calls.push("window:"+action);},call,dataPath:async()=>paths.data,storageInfo:async()=>({root:"H:\\Architect QA\\Data storage outside the program",paths,locator:"H:\\Architect QA\\Program.storage.json"}),mcpStatus:async mode=>inactive(mode),workerList:async()=>[],onMcpStatus:noop,onCollaborationChanged:noop,onRegisterChanged:noop,onKnowledgeChanged:noop,onUnavailable:noop,copyText:async()=>true,chooseRoot:deny("chooseRoot"),storageChange:deny("storageChange"),backup:deny("backup"),restoreCopy:deny("restoreCopy"),openWorkspace:deny("openWorkspace"),openRestored:deny("openRestored"),mcpEnable:deny("mcpEnable"),mcpDisable:deny("mcpDisable"),workerEnable:deny("workerEnable"),workerDisable:deny("workerDisable"),githubSync:deny("githubSync"),githubDetach:deny("githubDetach"),githubForgetToken:deny("githubForgetToken"),importRegister:deny("importRegister"),exportRegister:deny("exportRegister"),importDocument:deny("importDocument"),exportDocument:deny("exportDocument"),exportProject:deny("exportProject")};
 }
