@@ -15,7 +15,7 @@ export function WorkerGrants({projectId,mode,documents,registers,repo,moreDocume
   }catch(e){setMessage(String(e));}
  }
  useEffect(()=>{void refresh();},[projectId,mode]);
- useEffect(()=>{if(!repo?.ready)setSource(false);},[repo?.scopeId]);
+ useEffect(()=>{setSource(false);},[repo?.scopeId]);
  async function create(){
   if(!chosen||busy||remote&&!ack)return;setBusy(true);setMessage("");
   try{await api.workerEnable(projectId,{workerSlotId:chosen.id,workerConversationId:chosen.conversationId,allowWrite:write,collaboration:collab,architectureShared:architecture,repositoryScope:source?repo?.scopeId:null,documentId:doc||null,registerId:reg||null,registerWrite:regWrite,remoteAcknowledged:ack},mode);
@@ -30,7 +30,7 @@ export function WorkerGrants({projectId,mode,documents,registers,repo,moreDocume
  }
  return <section className="mcp-section worker-grants">
  <div className="context-tools"><strong>Conversation grants ({grants.length})</strong><button disabled={busy} onClick={()=>refresh()}>Refresh worker grants</button><button disabled={busy} onClick={()=>setOpen(v=>!v)}>{open?"Cancel worker grant":"New worker grant"}</button></div>
- <p className="muted">Each grant belongs to one current conversation. Connect only that chat's client to its configuration. Handoff invalidates the old conversation's calls; this is a configured capability, not automatic detection of ChatGPT tabs.</p>
+ <p className="muted">AI-visible Knowledge is included read-only unless writes are enabled. Each grant belongs to one current conversation. Connect only that chat's client to its configuration. Handoff invalidates the old conversation's calls; this is a configured capability, not automatic detection of ChatGPT tabs.</p>
  {grants.map(s=><div className="worker-grant" key={s.grantId}><div><strong>{s.workerLabel}</strong><small>{s.workerConversationId}</small><small>{s.lastSuccess?"Last request "+new Date(s.lastSuccess).toLocaleString():"No successful request yet"}</small></div><div className="context-tools"><button onClick={()=>copy(s)}>Copy worker configuration</button><button disabled={busy} onClick={()=>revoke(s.grantId!)}>Revoke worker grant</button></div></div>)}
  {open&&<fieldset disabled={busy} className="worker-form">
  <label className="edit-label">Conversation<select aria-label="Worker chat slot" value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select a chat slot</option>{slots.map(s=><option key={s.id} value={s.id}>{s.label} · {s.role} · {s.availability}</option>)}</select></label>

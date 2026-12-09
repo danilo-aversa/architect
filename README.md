@@ -39,3 +39,5 @@ Documents provide stable hierarchical sections, section revision history, reorde
 Settings supports non-destructive restoration of a verified Architect backup into a separate empty directory and opening another existing workspace. The original workspace remains untouched. Restore currently accepts known Architect SQLite schemas up to 2 GiB; use trusted backups only. A workspace selected through Settings applies to the relaunched instance; a normal launch returns to its default or ARCHITECT_DATA_DIR workspace.
 
 MCP supports an explicitly selected read-only document and cross-domain `search_project` under a single response budget. Registers support atomic CSV/TSV import into a new text register and full CSV export with spreadsheet formula protection. See [Registers](docs/REGISTERS.md).
+
+Conversation-bound worker grants can coexist independently of a Direction grant. Workers read their own assignment, start and deliver/release it; Direction saves Work Items and reserves free slots. A handoff rejects subsequent calls from the old grant. This is configured identity, not automatic detection of ChatGPT tabs. See [Collaboration](docs/COLLABORATION.md).

@@ -301,6 +301,9 @@ try{
  assert.equal(workerGrants.length,1);const workerGrant=workerGrants[0];assert.equal(workerGrant.workerConversationId,target.conversationId);
  const workerCfg=JSON.parse(await readFile(workerGrant.configPath,"utf8"));const directionCfg=JSON.parse(await readFile(join(data,"mcp-local.json"),"utf8"));
  assert.notEqual(workerCfg.token,directionCfg.token);
+ const second=await page.evaluate(async({p,id,req})=>window.architect.call("chat.create",{projectId:p,id,requestId:req,label:"Smoke worker 2",role:"QA",area:"Verification",provider:"ChatGPT",link:""}),{p:project.id,id:randomUUID(),req:randomUUID()});
+ const secondGrant=await page.evaluate(({p,s})=>window.architect.workerEnable(p,{workerSlotId:s.id,workerConversationId:s.conversationId},"local"),{p:project.id,s:second});
+ const secondCfg=JSON.parse(await readFile(secondGrant.configPath,"utf8"));assert.notEqual(secondCfg.token,workerCfg.token);assert.notEqual(secondCfg.port,workerCfg.port);
  client.stdin.end();client.kill();config=workerGrant.configPath;connect();await initialize();
  assert.equal((await tool("reserve_chat",reserveArgs)).isError,true);
  const own=JSON.parse((await tool("current_chat",{})).content[0].text);assert.equal(own.record.availability,"Reserved");
@@ -312,11 +315,16 @@ try{
  const delivered=JSON.parse((await tool("deliver_assignment",{requestId:randomUUID(),revision:started.revision,outcome:"Partial",result:"Finished first increment",nextAction:"Continue later",links:""})).content[0].text);assert.equal(delivered.availability,"Free");
  await page.evaluate(async({p,target,delivered,id})=>window.architect.call("chat.handoff",{projectId:p,id:target.id,conversationId:target.conversationId,revision:delivered.revision,requestId:id,provider:"ChatGPT",link:"",note:"Successor"}),{p:project.id,target,delivered,id:randomUUID()});
  assert.equal((await tool("current_chat",{})).isError,true);assert.equal((await tool("project_overview",{})).isError,true);
+ await page.evaluate(id=>window.architect.workerDisable(id),workerGrant.grantId);
+ await page.getByRole("button",{name:"Refresh worker grants",exact:true}).click();
+ client.stdin.end();client.kill();config=secondGrant.configPath;connect();await initialize();
+ assert.equal(JSON.parse((await tool("current_chat",{})).content[0].text).record.id,second.id);
+ assert.equal((await tool("assigned_work",{id:coordinatorWorkId})).isError,true);
  await page.getByRole("button",{name:"Revoke worker grant",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Worker grant revoked"}).waitFor();
  client.stdin.end();client.kill();config=join(data,"mcp-local.json");connect();await initialize();assert.equal((await tool("project_overview",{})).isError,false);
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
- console.log("Coordinator MCP: Direction work/reserve, independently bound worker start/delivery, replay, successor revocation PASS");
+ console.log("Coordinator MCP: Direction work/reserve, independent concurrent worker grants, scoped start/delivery, replay, successor revocation PASS");
  await page.getByRole("button",{name:"Close AI context"}).click();
  const backupFile=join(data,"smoke-backup.sqlite"),restoreDirectory=join(data,"restored-workspace");await mkdir(restoreDirectory);
  // Stub native file selection only. All SQLite backup/restore operations,
