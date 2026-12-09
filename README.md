@@ -65,3 +65,5 @@ Architect uses the original Workbench shared React component library and Foundat
 
 
 [UI/UX Lab](docs/UI-UX-LAB.md) connects external fixture and desktop audit captures to revisioned UI/UX prototypes. The separately configured stdio MCP supports image retrieval and optional predefined fixture audits; the Architect knowledge MCP remains unchanged.
+
+The existing Architect local and remote connections now support native Electron fixture captures, diagnostics, comparisons and revisioned Prototype evidence attachment. Enable the UI/UX Lab on the existing grant; no additional MCP or tunnel registration is needed. See [UI/UX Lab](docs/UI-UX-LAB.md).
