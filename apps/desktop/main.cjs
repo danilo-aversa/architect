@@ -1,6 +1,8 @@
 const {app,BrowserWindow,ipcMain,dialog,clipboard}=require("electron");
-const {join,resolve}=require("node:path");const {mkdirSync}=require("node:fs");const {CoreClient}=require("./core-client.cjs");const {LocalAccess}=require("./local-access.cjs");
-if(process.env.ARCHITECT_DATA_DIR){const dir=resolve(process.env.ARCHITECT_DATA_DIR);mkdirSync(dir,{recursive:true});app.setPath("userData",dir);}
+const {join,resolve}=require("node:path");const {mkdirSync,readdirSync,realpathSync,existsSync}=require("node:fs");const {CoreClient}=require("./core-client.cjs");const {LocalAccess}=require("./local-access.cjs");
+const dataArg=process.argv.find(arg=>arg.startsWith("--architect-data-dir="));
+const chosenData=dataArg?dataArg.slice("--architect-data-dir=".length):process.env.ARCHITECT_DATA_DIR;
+if(chosenData){const dir=resolve(chosenData);mkdirSync(dir,{recursive:true});app.setPath("userData",dir);}
 const allowed=new Set(["ping","project.list","project.create","project.update","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision","context.overview","context.search","context.get","context.changes","work.list","work.get","work.save","chat.list","chat.get","chat.history","chat.create","chat.update","chat.reserve","chat.start","chat.finish","chat.interrupt","chat.handoff","chat.suspend","chat.resume","register.list","register.get","register.create","register.rename","register.column.add","register.row.add","register.query","register.cell.get","register.cell.set","register.cells.set","repository.status","repository.scan","repository.cancel","repository.list","repository.preview","repository.semantic.search","repository.semantic.file","repository.share.info","repository.watch","architecture.list","architecture.get","architecture.save","architecture.archive","architecture.restore","architecture.edges","architecture.edge.create","architecture.edge.update","architecture.edge.archive","architecture.edge.restore","architecture.source.inspect","architecture.history","document.list","document.get","document.save","document.archive","document.restore","document.sections","document.section.get","document.section.save","document.section.move","document.section.archive","document.section.restore","document.history"]);let win,core,local,remote;
 function trusted(e){return win&&!win.isDestroyed()&&e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame;}
 if(!app.requestSingleInstanceLock()){app.quit();}else{
@@ -38,6 +40,35 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     const r=await dialog.showSaveDialog(win,{title:"Back up all Architect projects",defaultPath:"Architect-backup.sqlite",filters:[{name:"SQLite database",extensions:["sqlite"]}]});
     if(r.canceled||!r.filePath)return {saved:false};
     return core.call("data.backup",{path:r.filePath});
+  });
+  let lastRestored=null;
+  ipcMain.handle("architect:restore-copy",async e=>{
+    if(!trusted(e))throw Error("Operation not available.");
+    const source=await dialog.showOpenDialog(win,{title:"Choose a trusted Architect SQLite backup",properties:["openFile"],filters:[{name:"SQLite database",extensions:["sqlite","db"]}]});
+    if(source.canceled||!source.filePaths[0])return null;
+    if(realpathSync(source.filePaths[0])===realpathSync(join(data,"architect.sqlite")))throw Error("Choose a backup, not the current workspace database.");
+    const dest=await dialog.showOpenDialog(win,{title:"Choose an empty directory for the restored copy",properties:["openDirectory","createDirectory"]});
+    if(dest.canceled||!dest.filePaths[0])return null;
+    const directory=realpathSync(dest.filePaths[0]);
+    if(directory===realpathSync(data)||readdirSync(directory).length!==0)throw Error("Choose a different empty directory. Existing data is not overwritten.");
+    const receipt=await core.call("data.restore",{source:source.filePaths[0],destination:join(directory,"architect.sqlite")});
+    lastRestored=directory;return {...receipt,directory};
+  });
+  async function openWorkspace(directory){
+    const target=realpathSync(directory);if(target===realpathSync(data))return {opened:false};
+    const db=join(target,"architect.sqlite");if(!existsSync(db))throw Error("The selected directory does not contain architect.sqlite.");
+    const info=await core.call("data.inspect",{path:db});
+    const answer=await dialog.showMessageBox(win,{type:"question",buttons:["Cancel","Open workspace"],defaultId:0,cancelId:0,
+      title:"Switch Architect workspace",message:"Open the selected workspace?",detail:target+"\n"+info.projects+" projects. Current workspace stays on disk. AI connections will be disabled; save any unsaved changes before continuing."});
+    if(answer.response!==1)return {opened:false};
+    const args=process.argv.slice(1).filter(arg=>!arg.startsWith("--architect-data-dir="));args.push("--architect-data-dir="+target);
+    app.relaunch({args});app.quit();return {opened:true};
+  }
+  ipcMain.handle("architect:open-restored",async e=>{if(!trusted(e)||!lastRestored)throw Error("No restored workspace in this session.");return openWorkspace(lastRestored);});
+  ipcMain.handle("architect:open-workspace",async e=>{
+    if(!trusted(e))throw Error("Operation not available.");
+    const r=await dialog.showOpenDialog(win,{title:"Open existing Architect workspace directory",properties:["openDirectory"]});
+    return r.canceled||!r.filePaths[0]?{opened:false}:openWorkspace(r.filePaths[0]);
   });
   ipcMain.handle("architect:data-path",e=>{if(!trusted(e))throw Error("Operation not available.");return data;});
   win=new BrowserWindow({width:1320,height:850,minWidth:850,minHeight:580,title:"Architect",backgroundColor:"#15181e",webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});

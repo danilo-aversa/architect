@@ -35,3 +35,5 @@ Run `cargo +stable test --workspace` for the core, `npm run package:win` for the
 Architecture now stores declared components, interfaces, contracts and their revisioned relationships with Knowledge and fingerprint-bound source evidence. See [Architecture](docs/ARCHITECTURE.md).
 
 Documents provide stable hierarchical sections, section revision history, reordering and non-destructive Markdown import/export. See [Documents](docs/DOCUMENTS.md).
+
+Settings supports non-destructive restoration of a verified Architect backup into a separate empty directory and opening another existing workspace. The original workspace remains untouched. Restore currently accepts known Architect SQLite schemas up to 2 GiB; use trusted backups only. A workspace selected through Settings applies to the relaunched instance; a normal launch returns to its default or ARCHITECT_DATA_DIR workspace.

@@ -17,6 +17,7 @@ mod backup;
 mod architecture;
 mod documents;
 
+const SCHEMA_VERSION:i64=6;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const PROJECT: &str = "id,name,root,updated_at,seq";
@@ -24,11 +25,13 @@ const NOTE: &str = "id,project_id,title,kind,summary,body,provenance,visibility,
 const SUMMARY: &str = "id,project_id,title,kind,summary,provenance,visibility,revision,archived,updated_at";
 
 fn open(path: &Path) -> Result<Connection> { init(Connection::open(path)?) }
-fn init(mut c: Connection) -> Result<Connection> {
+fn init(c: Connection) -> Result<Connection> { init_to_version(c,SCHEMA_VERSION) }
+fn init_to_version(mut c:Connection,target:i64)->Result<Connection>{
+    ensure!((1..=SCHEMA_VERSION).contains(&target),"Unsupported schema version");
     c.busy_timeout(Duration::from_secs(3))?;
     c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
     let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    ensure!(version <= 6, "Database belongs to a newer Architect version");
+    ensure!(version >= 0 && version <= target, "Database belongs to a newer or unsupported Architect version");
     if version == 0 {
         let tx = c.transaction()?;
         tx.execute_batch(r#"
@@ -55,11 +58,11 @@ PRAGMA user_version=1;
 "#)?;
         tx.commit()?;
     }
-    if version < 2 { context::migrate(&mut c)?; }
-    if version < 3 { collaboration::migrate(&mut c)?; }
-    if version < 4 { registers::migrate(&mut c)?; }
-    if version < 5 { architecture::migrate(&mut c)?; }
-    if version < 6 { documents::migrate(&mut c)?; }
+    if version < 2 && target >= 2 { context::migrate(&mut c)?; }
+    if version < 3 && target >= 3 { collaboration::migrate(&mut c)?; }
+    if version < 4 && target >= 4 { registers::migrate(&mut c)?; }
+    if version < 5 && target >= 5 { architecture::migrate(&mut c)?; }
+    if version < 6 && target >= 6 { documents::migrate(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
@@ -138,6 +141,8 @@ fn export_project(c:&Connection,p:&str,path:&Path)->Result<Value>{
 fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m {
       "data.backup"=>backup::create(c,Path::new(field(a,"path",16384,true)?)),
+      "data.inspect"=>backup::inspect(Path::new(field(a,"path",16384,true)?)),
+      "data.restore"=>backup::restore(Path::new(field(a,"source",16384,true)?),Path::new(field(a,"destination",16384,true)?)),
       "ping"=>Ok(json!({"protocol":1,"version":env!("CARGO_PKG_VERSION")})),
       m if m.starts_with("context.") => context::dispatch(c,m,a),
       m if m.starts_with("work.") || m.starts_with("chat.") => collaboration::dispatch(c,m,a),
