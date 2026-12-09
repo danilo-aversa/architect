@@ -116,6 +116,17 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     if(choice.response===2)return null;
     return core.call("architecture.ui.bundle.export",{projectId,path:r.filePath,includeAssets:choice.response===1});
   });
+  ipcMain.handle("architect:ui-evidence-import",async(e,projectId)=>{
+    if(!trusted(e))throw Error("Operation not available.");
+    const r=await dialog.showOpenDialog(win,{title:"Import implementation capture",properties:["openFile"],filters:[{name:"UX capture manifest",extensions:["json"]}]});
+    if(r.canceled||!r.filePaths[0])return null;
+    if(!trusted(e))throw Error("Operation not available.");
+    const v=await require("./ux-evidence.cjs").readEvidence(r.filePaths[0]);
+    if(!trusted(e))throw Error("Operation not available.");
+    const asset=await core.call("architecture.ui.asset.import",{projectId,path:v.imagePath});
+    if(asset.hash!==v.sha256)throw Error("Capture image changed during import");
+    return {hash:asset.hash,caption:v.caption,observations:v.observations,theme:v.theme,viewport:v.viewport};
+  });
   ipcMain.handle("architect:ui-image-import",async(e,projectId)=>{
     if(!trusted(e))throw Error("Operation not available.");
     const r=await dialog.showOpenDialog(win,{title:"Import UI/UX reference image",properties:["openFile"],filters:[{name:"Reference image",extensions:["png","jpg","jpeg","webp"]}]});
