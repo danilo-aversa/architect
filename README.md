@@ -62,3 +62,6 @@ Architect uses the original Workbench shared React component library and Foundat
 ## Architecture UI/UX domain
 
 [Design system and prototype studio](docs/UI-UX-DESIGN-SYSTEM.md) specifies a native catalogue of reusable UI elements, context-specific usage contracts, studies, versioned prototype references and implementation evidence within Architecture. Architecture → UI/UX provides the native catalogue, contextual usage filters, revisioned studies, safe prototype playback, reference images and explicit cross-project catalogue transfer. It is not a code execution environment.
+
+
+[UI/UX Lab](docs/UI-UX-LAB.md) connects external fixture and desktop audit captures to revisioned UI/UX prototypes. The separately configured stdio MCP supports image retrieval and optional predefined fixture audits; the Architect knowledge MCP remains unchanged.
