@@ -1,0 +1,181 @@
+// Isolated Electron UI/UX Lab. No production preload, project database,
+// repository, credentials, arbitrary commands, URLs or caller-provided selectors.
+const {BrowserWindow,app,session}=require("electron");
+const {join,resolve,relative,isAbsolute}=require("node:path");
+const {fileURLToPath,pathToFileURL}=require("node:url");
+const {randomUUID,createHash}=require("node:crypto");
+const {analyzeDom,normalizeFinding}=require("./ux-dom.cjs");
+const {mkdtemp,writeFile,rm}=require("node:fs/promises");
+const ROOT=resolve(__dirname,"../../build/renderer");
+const PRELOAD=join(__dirname,"ux-lab-preload.cjs");
+const VIEWS={
+ knowledge:["Knowledge",["Fixture decision"]],
+ documents:["Documents",["Fixture design document","Fixture section"]],
+ architecture:["Architecture",["Fixture data entity"]],
+ "ui-ux":["Architecture",["UI/UX"],"prototype"],
+ registers:["Registers",["Fixture release register"]],
+ repository:["Repository",["VeryLongComponentNameWithoutWordBreaks"]],
+ "work-items":["Work items",["Fixture work item"]],
+ "chat-coordinator":["Chat Coordinator",["Fixture development slot","Chat history"]],
+ github:["GitHub",["Fixture observed issue"]],
+ chronology:["Chronology",[]],
+ "ai-local":["AI context",["Local connection"]],
+ "ai-remote":["AI context",["Remote connection"]],
+ "ai-inspector":["AI context",["Context inspector"]],
+ settings:["Settings",[]],
+ archive:["Archive",["Fixture archived decision"]]
+};
+const SIZES=["850x580","1024x640","1320x850","1920x1080"],THEMES=["dark","light"];
+const QUICK=["knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"];
+const CAP=12; // per grant; retain useful captures, not a second project store
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let isolated,activeWindow=null;
+function previewSession(){
+ if(isolated)return isolated;
+ isolated=session.fromPartition("architect-ux-lab",{cache:false});
+ isolated.setPermissionRequestHandler((_w,_p,callback)=>callback(false));
+ isolated.setPermissionCheckHandler(()=>false);
+ isolated.on("will-download",e=>e.preventDefault());
+ isolated.webRequest.onBeforeRequest((d,cb)=>{
+  try{
+   const u=new URL(d.url);
+   if(u.protocol==="data:"||u.protocol==="blob:")return cb({cancel:false});
+   if(u.protocol!=="file:")return cb({cancel:true});
+   const rel=relative(ROOT,fileURLToPath(u));
+   cb({cancel:!rel||rel===".."||rel.startsWith(".."+require("node:path").sep)||isAbsolute(rel)});
+  }catch{cb({cancel:true});}
+ });
+ return isolated;
+}
+const expression=(fn,arg)=>"("+fn.toString()+")("+JSON.stringify(arg)+")";
+async function evaluate(w,fn,arg){if(w.isDestroyed())throw Error("Preview closed");return w.webContents.executeJavaScript(expression(fn,arg),true);}
+async function wait(w,fn,arg,label,deadline){
+ while(Date.now()<deadline){
+  if(await evaluate(w,fn,arg))return;
+  await sleep(60);
+ }
+ throw Error("Preview did not reach "+label);
+}
+function button({name,partial,act}){
+ const els=[...document.querySelectorAll("button,[role=button]")].filter(e=>e.getClientRects().length&&!e.disabled&&e.getAttribute("aria-disabled")!=="true");
+ const target=els.find(e=>{
+  const label=(e.getAttribute("aria-label")||e.textContent||e.title||"").trim();
+  return partial?label.includes(name):label===name;
+ });
+ if(!target)return false;
+ if(act)target.click();return true;
+}
+async function press(w,name,partial,deadline){await wait(w,button,{name,partial,act:true},name,deadline);}
+async function render(owner,{scenario,theme,viewport}){
+ if(!Object.hasOwn(VIEWS,scenario)||!THEMES.includes(theme)||!SIZES.includes(viewport))throw Error("Unknown fixture scenario, theme or viewport");
+ if(activeWindow)throw Error("Another visual capture is running");
+ const [width,height]=viewport.split("x").map(Number);
+ const w=new BrowserWindow({show:false,useContentSize:true,width,height,frame:false,paintWhenInitiallyHidden:true,webPreferences:{
+  session:previewSession(),preload:PRELOAD,contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,additionalArguments:theme==="light"?["--ux-lab-light"]:[]
+ }});
+ activeWindow=w;owner.window=w;
+ let deadline=Date.now()+14000;
+ let timer;
+ const work=async()=>{
+  w.webContents.setWindowOpenHandler(()=>({action:"deny"}));
+  w.webContents.on("will-navigate",e=>e.preventDefault());
+  w.webContents.on("will-attach-webview",e=>e.preventDefault());
+  await w.loadFile(join(ROOT,"index.html"));w.webContents.setZoomFactor(1);
+  await wait(w,()=>!!window.__uxLabFixture&&document.body?.innerText.includes("Online"),null,"fixture startup",deadline);
+  const [nav,steps,mode]=VIEWS[scenario];
+  if(nav!=="Knowledge")await press(w,nav,false,deadline);
+  for(const name of steps)await press(w,name,!["UI/UX","Chat history","Local connection","Remote connection","Context inspector"].includes(name),deadline);
+  if(mode==="prototype"){
+   await wait(w,()=>{const el=document.querySelector('[aria-label="UI/UX subtype filter"]');if(!el)return false;el.value="Prototype";el.dispatchEvent(new Event("change",{bubbles:true}));return true;},null,"prototype filter",deadline);
+   await press(w,"New entity",false,deadline);
+   await wait(w,button,{name:"Import implementation capture",partial:false,act:false},"prototype editor",deadline);
+  }
+  // Wait for real rendered UI and fonts; two animation frames settle layout.
+  await evaluate(w,async()=>{if(document.fonts)await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return true;},null);
+  const errors=await evaluate(w,()=>window.__uxLabFixture.errors(),null);
+  if(errors.length)throw Error("Fixture rejected renderer calls: "+errors.join("; ").slice(0,350));
+  const inspection=await evaluate(w,analyzeDom,{deep:true,maxNodes:3500,maxFindings:80});
+  inspection.findings=inspection.findings.map(normalizeFinding);
+  if(inspection.theme!==theme)throw Error("Fixture theme did not match requested theme");
+  let image=await w.webContents.capturePage(undefined,{stayHidden:true});
+  if(image.isEmpty())throw Error("Empty Electron capture");
+  let bytes=image.toPNG();
+  // Preserve actual rendered pixels whenever within the evidence limit.
+  // If downscaling is necessary, record the true output dimensions.
+  while(bytes.length>2*1024*1024||image.getSize().width>4096||image.getSize().height>4096){
+   const size=image.getSize();if(size.width<500)throw Error("Capture exceeds image budget");
+   image=image.resize({width:Math.floor(size.width*.8)});bytes=image.toPNG();
+  }
+  const id=randomUUID(),size=image.getSize();
+  return {id,scenario,theme,viewport:inspection.viewport,imageSize:size,source:"electron-renderer-fixture",version:app.getVersion(),createdAt:new Date().toISOString(),sha256:createHash("sha256").update(bytes).digest("hex"),inspection,bytes,image};
+ };
+ try{return await Promise.race([work(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Visual capture timed out")),16000);})]);}
+ finally{clearTimeout(timer);if(!w.isDestroyed())w.destroy();if(activeWindow===w)activeWindow=null;if(owner.window===w)owner.window=null;}
+}
+function meta(v){return {id:v.id,scenario:v.scenario,theme:v.theme,viewport:v.viewport,imageSize:v.imageSize,source:v.source,version:v.version,createdAt:v.createdAt,sha256:v.sha256,findings:v.inspection.findings.length};}
+class VisualLab{
+ constructor({core,projectId,temp,architectureWrite,mutated,isActive}){Object.assign(this,{core,projectId,temp,architectureWrite,mutated,isActive});this.captures=new Map();this.window=null;this.job=null;this.closed=false;this.running=false;}
+ ensure(){if(this.closed||!this.isActive())throw Error("Visual Lab grant revoked");}
+ get(id){this.ensure();if(typeof id!=="string"||!this.captures.has(id))throw Error("Capture not available in this grant");return this.captures.get(id);}
+ dispose(){this.closed=true;if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();this.captures.clear();}
+ async capture(a,internal=false){
+  this.ensure();if(this.running||!internal&&this.job?.status==="running")throw Error("Visual capture already running");
+  this.running=true;
+  try{const v=await render(this,a);this.ensure();this.captures.set(v.id,v);while(this.captures.size>CAP)this.captures.delete(this.captures.keys().next().value);return meta(v);}
+  finally{this.running=false;}
+ }
+ start(a){
+  this.ensure();if(this.running||this.job?.status==="running")throw Error("Visual audit already running");
+  if(!["quick","deep"].includes(a.profile)||!THEMES.includes(a.theme)||!SIZES.includes(a.viewport))throw Error("Invalid audit configuration");
+  const scenarios=a.profile==="quick"?QUICK:Object.keys(VIEWS);
+  const job=this.job={id:randomUUID(),status:"running",total:scenarios.length,completed:0,errors:[],captures:[]};
+  // This is a cancellable ordinary in-app development job, not an AI approval workflow.
+  void (async()=>{for(const scenario of scenarios){
+   if(this.closed||job.status!=="running")break;
+   try{const v=await this.capture({scenario,theme:a.theme,viewport:a.viewport},true);job.captures.push(v.id);}
+   catch(e){if(!this.closed)job.errors.push({scenario,message:String(e.message||e).slice(0,200)});}
+   job.completed++;
+  }if(job.status==="running")job.status=job.errors.length?"completed-with-errors":"completed";})();
+  return {...job,note:"Poll ui_list; each capture is actual fixture-rendered Electron content."};
+ }
+ async attach(a){
+  this.ensure();if(!this.architectureWrite)throw Error("Architecture write sharing is required");
+  const v=this.get(a.captureId),current=await this.core.call("architecture.get",{projectId:this.projectId,id:a.id});
+  if(current.archived||current.revision!==a.revision||current.model?.ui?.subtype!=="Prototype")throw Error("Choose a current Prototype and exact revision");
+  const ui=current.model.ui,assets=ui.assets||[];
+  if(assets.some(x=>x.hash===v.sha256))return {saved:false,alreadyAttached:true,id:a.id,revision:current.revision,sha256:v.sha256};
+  if(assets.length>=12)throw Error("Prototype already contains twelve images");
+  const caption="Observed Electron fixture: "+v.scenario+" | "+v.theme+" | "+v.viewport.width+"×"+v.viewport.height+" | Architect "+v.version;
+  const lines=[caption,v.createdAt,"SHA-256 "+v.sha256,...v.inspection.findings.slice(0,5).map(f=>f.severity+" "+f.rule+": "+String(f.message).slice(0,120))];
+  const observations=[ui.observations,lines.join("\n")].filter(Boolean).join("\n\n");
+  if(Buffer.byteLength(observations)>2048)throw Error("Observations are full; choose another prototype");
+  const dir=await mkdtemp(join(this.temp,"ux-capture-"));
+  try{
+   const path=join(dir,"capture.png");await writeFile(path,v.bytes,{flag:"wx",mode:0o600});this.ensure();
+   const asset=await this.core.call("architecture.ui.asset.import",{projectId:this.projectId,path});
+   if(asset.hash!==v.sha256)throw Error("Unexpected stored image fingerprint");this.ensure();
+   const result=await this.core.call("architecture.shared.update",{projectId:this.projectId,id:a.id,revision:a.revision,architectureWrite:true,patch:{model:{...current.model,ui:{...ui,assets:[...assets,{hash:asset.hash,caption,markers:[]}],observations,theme:ui.theme||v.theme,viewport:ui.viewport||v.viewport.width+"x"+v.viewport.height}}}});
+   this.mutated({type:"architecture",projectId:this.projectId,id:result.id,revision:result.revision});return result;
+  }finally{await rm(dir,{recursive:true,force:true});}
+ }
+ async call(method,a){
+  this.ensure();
+  if(method==="ui.list")return {scenarios:Object.keys(VIEWS),themes:THEMES,viewports:SIZES,captures:[...this.captures.values()].map(meta),job:this.job,note:"Synthetic fixture data only; no access to the user's live project or desktop."};
+  if(method==="ui.capture")return this.capture(a);
+  if(method==="ui.run_tests")return this.start(a);
+  if(method==="ui.cancel"){if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();return {cancelled:true};}
+  if(method==="ui.attach")return this.attach(a);
+  const v=this.get(a.id);
+  if(method==="ui.inspect")return {...meta(v),coverage:v.inspection.coverage,findings:v.inspection.findings.slice(0,30),truncated:v.inspection.findings.length>30};
+  if(method==="ui.screenshot")return {...meta(v),imageBase64:v.bytes.toString("base64")};
+  if(method==="ui.compare"){
+   const prior=this.get(a.baselineId),x=v.imageSize,y=prior.imageSize;
+   if(v.scenario!==prior.scenario||v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height||x.width!==y.width||x.height!==y.height)throw Error("Compare matching scenario, theme and dimensions");
+   const before=prior.image.toBitmap(),after=v.image.toBitmap();let changed=0;
+   for(let i=0;i<before.length;i+=4)if(Math.max(Math.abs(before[i]-after[i]),Math.abs(before[i+1]-after[i+1]),Math.abs(before[i+2]-after[i+2]))>16)changed++;
+   return {id:v.id,baselineId:prior.id,changedPixels:changed,ratio:changed/(x.width*x.height),note:"Pixel changes are evidence, not design defects or approval."};
+  }
+  throw Error("Unknown Visual Lab operation");
+ }
+}
+module.exports={VisualLab,VIEWS,SIZES,THEMES};
