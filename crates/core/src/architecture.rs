@@ -1,0 +1,266 @@
+//! Authored architecture. Source observations are linked, never promoted to
+//! authoritative design. Every record and relationship has its own revision.
+use super::*;
+
+const ENTITY:&str="id,project_id,name,kind,status,description,revision,archived,updated_at";
+const EDGE:&str="id,project_id,from_id,relation,target_kind,target_id,source_json,rationale,revision,archived,updated_at";
+
+pub(super) fn migrate(c:&mut Connection)->Result<()> {
+    let tx=c.transaction()?;
+    tx.execute_batch(r#"
+ALTER TABLE projects ADD COLUMN root_revision INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE architecture_entities(
+ id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),
+ name TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('Component','Interface','Contract')),
+ status TEXT NOT NULL CHECK(status IN ('Planned','Implemented','Retired')),
+ description TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,archived INTEGER NOT NULL DEFAULT 0,
+ updated_at TEXT NOT NULL,UNIQUE(project_id,id)
+);
+CREATE INDEX architecture_entity_project ON architecture_entities(project_id,archived,name,id);
+CREATE TABLE architecture_edges(
+ id TEXT PRIMARY KEY,project_id TEXT NOT NULL,from_id TEXT NOT NULL,
+ relation TEXT NOT NULL,target_kind TEXT NOT NULL CHECK(target_kind IN ('entity','note','source')),
+ target_id TEXT,source_json TEXT,rationale TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,
+ archived INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL,
+ FOREIGN KEY(project_id,from_id) REFERENCES architecture_entities(project_id,id),
+ CHECK((target_kind='source' AND target_id IS NULL AND source_json IS NOT NULL)
+ OR (target_kind<>'source' AND target_id IS NOT NULL AND source_json IS NULL))
+);
+CREATE INDEX architecture_edges_from ON architecture_edges(project_id,from_id,archived,id);
+CREATE INDEX architecture_edges_to ON architecture_edges(project_id,target_kind,target_id,archived,id);
+CREATE UNIQUE INDEX architecture_edge_unique ON architecture_edges(project_id,from_id,relation,target_kind,target_id) WHERE archived=0 AND target_id IS NOT NULL;
+CREATE TABLE architecture_history(
+ project_id TEXT NOT NULL REFERENCES projects(id),entity_type TEXT NOT NULL,id TEXT NOT NULL,
+ revision INTEGER NOT NULL,snapshot TEXT NOT NULL,PRIMARY KEY(project_id,entity_type,id,revision)
+);
+PRAGMA user_version=5;
+"#)?;
+    tx.commit()?;Ok(())
+}
+fn entity_row(r:&Row<'_>)->rusqlite::Result<Value>{
+    Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,
+        "kind":r.get::<_,String>(3)?,"status":r.get::<_,String>(4)?,"description":r.get::<_,String>(5)?,
+        "revision":r.get::<_,i64>(6)?.to_string(),"archived":r.get::<_,bool>(7)?,"updatedAt":r.get::<_,String>(8)?,"provenance":"Declared"}))
+}
+fn edge_row(r:&Row<'_>)->rusqlite::Result<Value>{
+    let source:Option<String>=r.get(6)?;
+    let source=source.map(|s|serde_json::from_str::<Value>(&s).map_err(|e|rusqlite::Error::FromSqlConversionFailure(6,rusqlite::types::Type::Text,Box::new(e)))).transpose()?;
+    Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"fromId":r.get::<_,String>(2)?,
+        "relation":r.get::<_,String>(3)?,"targetKind":r.get::<_,String>(4)?,"targetId":r.get::<_,Option<String>>(5)?,
+        "source":source,"rationale":r.get::<_,String>(7)?,"revision":r.get::<_,i64>(8)?.to_string(),
+        "archived":r.get::<_,bool>(9)?,"updatedAt":r.get::<_,String>(10)?,"provenance":"Declared"}))
+}
+fn entity(c:&Connection,p:&str,i:&str)->Result<Value>{
+    c.query_row(&format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=? AND id=?"),params![p,i],entity_row)
+        .optional()?.ok_or_else(||anyhow!("Architecture entity not found in this project"))
+}
+fn edge(c:&Connection,p:&str,i:&str)->Result<Value>{
+    c.query_row(&format!("SELECT {EDGE} FROM architecture_edges WHERE project_id=? AND id=?"),params![p,i],edge_row)
+        .optional()?.ok_or_else(||anyhow!("Relationship not found in this project"))
+}
+fn active(v:&Value)->Result<()>{
+    ensure!(v["archived"]==false,"Record is archived; restore it first");Ok(())
+}
+fn root_revision(c:&Connection,p:&str)->Result<String>{
+    Ok(c.query_row("SELECT root_revision FROM projects WHERE id=?",[p],|r|r.get::<_,i64>(0))?.to_string())
+}
+fn snapshot_record(tx:&Transaction<'_>,p:&str,i:&str,typ:&str,action:&str)->Result<Value>{
+    let v=if typ=="entity"{entity(tx,p,i)?}else{edge(tx,p,i)?};
+    let revision=s(&v,"revision")?;
+    tx.execute("INSERT INTO architecture_history VALUES(?,?,?,?,?)",params![p,typ,i,revision.parse::<i64>()?,v.to_string()])?;
+    log(tx,p,i,action,revision)?;Ok(v)
+}
+fn save_entity(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let i=id(a,"id")?;let name=field(a,"name",256,true)?.trim();
+    let kind=s(a,"kind")?;ensure!(["Component","Interface","Contract"].contains(&kind),"Invalid architecture kind");
+    let status=s(a,"status")?;ensure!(["Planned","Implemented","Retired"].contains(&status),"Invalid lifecycle status");
+    let description=field(a,"description",16*1024,false)?;
+    let tx=c.transaction()?;get_project(&tx,p)?;
+    let action=if a.get("revision").map_or(true,Value::is_null){
+        tx.execute(&format!("INSERT INTO architecture_entities(id,project_id,name,kind,status,description,updated_at) VALUES(?,?,?,?,?,?,{NOW})"),params![i,p,name,kind,status,description])?;
+        "architecture.entity.created"
+    }else{
+        ensure!(tx.execute(&format!("UPDATE architecture_entities SET name=?,kind=?,status=?,description=?,revision=revision+1,updated_at={NOW} WHERE id=? AND project_id=? AND revision=? AND archived=0"),params![name,kind,status,description,i,p,rev(a)?])?==1,"Entity changed or archived; reload");
+        "architecture.entity.updated"
+    };
+    let v=snapshot_record(&tx,p,i,"entity",action)?;tx.commit()?;Ok(v)
+}
+fn cycle(c:&Connection,p:&str,from:&str,to:&str,excluding:&str)->Result<bool>{
+    // UNION, not UNION ALL: terminate even if an old database contains a cycle.
+    Ok(c.query_row("WITH RECURSIVE descendants(id) AS (
+        SELECT ?1 UNION SELECT e.target_id FROM architecture_edges e JOIN descendants d ON e.from_id=d.id
+        WHERE e.project_id=?2 AND e.target_kind='entity' AND e.relation='contains' AND e.archived=0 AND e.id<>?3
+      ) SELECT EXISTS(SELECT 1 FROM descendants WHERE id=?4)",params![to,p,excluding,from],|r|r.get(0))?)
+}
+fn validate_target(c:&Connection,p:&str,from:&str,relation:&str,kind:&str,target:Option<&str>,excluding:&str)->Result<()>{
+    active(&entity(c,p,from)?)?;
+    match kind{
+        "entity"=>{
+            ensure!(["contains","depends-on","implements","exposes","uses","relates-to"].contains(&relation),"Invalid entity relationship");
+            let to=target.ok_or_else(||anyhow!("Target required"))?;
+            ensure!(from!=to,"Self relationships are not supported");
+            active(&entity(c,p,to)?)?;
+            if relation=="contains"{ensure!(!cycle(c,p,from,to,excluding)?,"Containment would create a cycle");}
+        },
+        "note"=>{
+            ensure!(["documents","justified-by","requires","relates-to"].contains(&relation),"Invalid Knowledge relationship");
+            active(&get_note(c,p,target.ok_or_else(||anyhow!("Target required"))?)?)?;
+        },
+        "source"=>ensure!(relation=="evidence"&&target.is_none(),"Invalid source relationship"),
+        _=>bail!("Invalid target kind")
+    }
+    Ok(())
+}
+fn create_edge(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let i=id(a,"id")?;let from=id(a,"fromId")?;let relation=s(a,"relation")?;
+    let kind=s(a,"targetKind")?;let rationale=field(a,"rationale",2048,false)?;
+    let target=if kind=="source"{None}else{Some(id(a,"targetId")?)};
+    // Source capture reads only the explicitly selected indexed file and checks
+    // its fingerprint. No source body or absolute root is saved in authored data.
+    let mut source=if kind=="source"{Some(repository::capture_reference(c,p,a.get("source").ok_or_else(||anyhow!("Source required"))?)?)}else{None};
+    let tx=c.transaction()?;validate_target(&tx,p,from,relation,kind,target,i)?;
+    if let Some(v)=source.as_mut(){v["rootRevision"]=json!(root_revision(&tx,p)?);}
+    let encoded=source.map(|v|v.to_string());
+    if let Some(src)=&encoded{
+        let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM architecture_edges WHERE project_id=? AND from_id=? AND target_kind='source' AND source_json=? AND archived=0)",params![p,from,src],|r|r.get(0))?;
+        ensure!(!exists,"This source reference already exists");
+    }
+    tx.execute(&format!("INSERT INTO architecture_edges(id,project_id,from_id,relation,target_kind,target_id,source_json,rationale,updated_at) VALUES(?,?,?,?,?,?,?,?,{NOW})"),
+        params![i,p,from,relation,kind,target,encoded,rationale])?;
+    let v=snapshot_record(&tx,p,i,"edge","architecture.edge.created")?;tx.commit()?;Ok(v)
+}
+fn archive(c:&mut Connection,p:&str,a:&Value,typ:&str,archived:bool)->Result<Value>{
+    let i=id(a,"id")?;let expected=rev(a)?;let tx=c.transaction()?;
+    if typ=="edge"&&!archived{
+        let e=edge(&tx,p,i)?;
+        validate_target(&tx,p,s(&e,"fromId")?,s(&e,"relation")?,s(&e,"targetKind")?,e["targetId"].as_str(),i)?;
+    }
+    // Archive never cascades. Related rows retain IDs and history; callers see
+    // inactive endpoints explicitly. A contains edge remains cycle-relevant.
+    let table=if typ=="entity"{"architecture_entities"}else{"architecture_edges"};
+    ensure!(tx.execute(&format!("UPDATE {table} SET archived=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived<>?"),params![archived,p,i,expected,archived])?==1,"Record changed or is already in that state; reload");
+    let action=format!("architecture.{typ}.{}",if archived{"archived"}else{"restored"});
+    let v=snapshot_record(&tx,p,i,typ,&action)?;tx.commit()?;Ok(v)
+}
+fn edit_edge(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let i=id(a,"id")?;let expected=rev(a)?;let rationale=field(a,"rationale",2048,false)?;
+    let tx=c.transaction()?;
+    ensure!(tx.execute(&format!("UPDATE architecture_edges SET rationale=?,revision=revision+1,updated_at={NOW} WHERE id=? AND project_id=? AND revision=? AND archived=0"),params![rationale,i,p,expected])?==1,"Relationship changed or archived; reload");
+    let v=snapshot_record(&tx,p,i,"edge","architecture.edge.updated")?;tx.commit()?;Ok(v)
+}
+fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    get_project(c,p)?;let(l,o)=page(a);let l=l.min(30);
+    let query=a.get("query").and_then(Value::as_str).unwrap_or("").trim();ensure!(query.len()<=512,"Search too long");
+    let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);
+    let mut st=c.prepare(&format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=? AND archived=? AND (?='' OR instr(lower(name||' '||description),lower(?))>0) ORDER BY name COLLATE NOCASE,id LIMIT ? OFFSET ?"))?;
+    let mut rows=st.query_map(params![p,archived,query,query,l+1,o],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for v in &mut rows{let description=v["description"].as_str().unwrap_or("");let short=context::clip(description,320).to_owned();v["description"]=json!(short);}
+    Ok(paged(rows,l,o))
+}
+fn decorate(c:&Connection,p:&str,mut e:Value)->Result<Value>{
+    let from=entity(c,p,s(&e,"fromId")?)?;e["from"]=json!({"id":from["id"],"name":from["name"],"archived":from["archived"]});
+    match s(&e,"targetKind")?{
+        "entity"=>{let v=entity(c,p,s(&e,"targetId")?)?;e["target"]=json!({"id":v["id"],"name":v["name"],"kind":v["kind"],"archived":v["archived"]});},
+        "note"=>{let v=get_note(c,p,s(&e,"targetId")?)?;e["target"]=json!({"id":v["id"],"name":v["title"],"kind":v["kind"],"archived":v["archived"]});},
+        "source"=>{e["attachmentChanged"]=json!(e["source"]["rootRevision"]!=root_revision(c,p)?);},
+        _=>bail!("Invalid stored relationship")
+    }
+    Ok(e)
+}
+fn edges(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let i=id(a,"entityId")?;entity(c,p,i)?;
+    let(l,o)=page(a);let l=l.min(20);let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);
+    let mut st=c.prepare(&format!("SELECT {EDGE} FROM architecture_edges WHERE project_id=? AND archived=? AND (from_id=? OR (target_kind='entity' AND target_id=?)) ORDER BY relation,id LIMIT ? OFFSET ?"))?;
+    let rows=st.query_map(params![p,archived,i,i,l+1,o],edge_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let items=rows.into_iter().map(|e|decorate(c,p,e)).collect::<Result<Vec<_>>>()?;
+    Ok(paged(items,l,o))
+}
+fn inspect_source(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let e=edge(c,p,id(a,"id")?)?;active(&e)?;
+    ensure!(e["targetKind"]=="source","Relationship is not a source reference");
+    if e["source"]["rootRevision"]!=root_revision(c,p)?{return Ok(json!({"state":"attachment-changed","source":e["source"]}));}
+    repository::inspect_reference(c,p,&e["source"],a.get("offset").and_then(Value::as_u64))
+}
+pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
+    let p=id(a,"projectId")?;
+    match m{
+        "architecture.list"=>list(c,p,a),
+        "architecture.get"=>entity(c,p,id(a,"id")?),
+        "architecture.save"=>save_entity(c,p,a),
+        "architecture.archive"=>archive(c,p,a,"entity",true),
+        "architecture.restore"=>archive(c,p,a,"entity",false),
+        "architecture.edges"=>edges(c,p,a),
+        "architecture.edge.create"=>create_edge(c,p,a),
+        "architecture.edge.update"=>edit_edge(c,p,a),
+        "architecture.edge.archive"=>archive(c,p,a,"edge",true),
+        "architecture.edge.restore"=>archive(c,p,a,"edge",false),
+        "architecture.source.inspect"=>inspect_source(c,p,a),
+        "architecture.history"=>{
+            let i=id(a,"id")?;let typ=s(a,"entityType")?;
+            ensure!(["entity","edge"].contains(&typ),"Invalid history kind");
+            if typ=="entity"{entity(c,p,i)?;}else{edge(c,p,i)?;}
+            let(l,o)=page(a);let l=l.min(10);
+            let mut st=c.prepare("SELECT snapshot FROM architecture_history WHERE project_id=? AND entity_type=? AND id=? ORDER BY revision DESC LIMIT ? OFFSET ?")?;
+            let items=st.query_map(params![p,typ,i,l+1,o],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().map(|s|serde_json::from_str::<Value>(&s).map_err(Into::into)).collect::<Result<Vec<_>>>()?;
+            Ok(paged(items,l,o))
+        },
+        _=>bail!("Unknown architecture operation")
+    }
+}
+pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
+    write!(out,",\"architecture\":{{")?;
+    for (idx,(key,sql)) in [
+        ("entities",format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=? ORDER BY id")),
+        ("relationships",format!("SELECT {EDGE} FROM architecture_edges WHERE project_id=? ORDER BY id")),
+        ("history","SELECT snapshot FROM architecture_history WHERE project_id=? ORDER BY entity_type,id,revision".into())
+    ].into_iter().enumerate(){
+        if idx>0{write!(out,",")?;}write!(out,"\"{key}\":[")?;
+        let mut st=c.prepare(&sql)?;let mut rows=st.query([p])?;let mut first=true;
+        while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;
+            let value=match idx{0=>entity_row(r)?,1=>edge_row(r)?,_=>serde_json::from_str(&r.get::<_,String>(0)?)?};
+            serde_json::to_writer(&mut *out,&value)?;
+        }write!(out,"]")?;
+    }write!(out,"}}")?;Ok(())
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn uid()->String{Uuid::new_v4().to_string()}
+    fn project(c:&mut Connection)->String{super::super::dispatch(c,"project.create",&json!({"name":"Architecture fixture"})).unwrap()["id"].as_str().unwrap().to_owned()}
+    fn create(c:&mut Connection,p:&str,n:&str)->Value{
+        dispatch(c,"architecture.save",&json!({"projectId":p,"id":uid(),"name":n,"kind":"Component","status":"Planned","description":"Declared design"})).unwrap()
+    }
+    fn link(c:&mut Connection,p:&str,from:&Value,to:&Value,relation:&str)->Result<Value>{
+        dispatch(c,"architecture.edge.create",&json!({"projectId":p,"id":uid(),"fromId":from["id"],"targetId":to["id"],"targetKind":"entity","relation":relation,"rationale":""}))
+    }
+    #[test]fn relationships_scope_cycles_revision_and_archive(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);
+        let a=create(&mut c,&p,"Core");let b=create(&mut c,&p,"Store");let d=create(&mut c,&p,"Index");let foreign=create(&mut c,&q,"Private");
+        let ab=link(&mut c,&p,&a,&b,"contains").unwrap();link(&mut c,&p,&b,&d,"contains").unwrap();
+        assert!(link(&mut c,&p,&d,&a,"contains").is_err());assert!(link(&mut c,&p,&a,&b,"contains").is_err());
+        assert!(link(&mut c,&p,&a,&foreign,"depends-on").is_err());assert!(link(&mut c,&p,&a,&a,"uses").is_err());
+        link(&mut c,&p,&d,&a,"depends-on").unwrap(); // dependency cycles are observations of design, not containment
+        let mut edit=a.clone();edit["name"]=json!("Core revised");assert_eq!(dispatch(&mut c,"architecture.save",&edit).unwrap()["revision"],"2");
+        assert!(dispatch(&mut c,"architecture.save",&edit).is_err());
+        dispatch(&mut c,"architecture.archive",&json!({"projectId":p,"id":b["id"],"revision":"1"})).unwrap();
+        let es=dispatch(&mut c,"architecture.edges",&json!({"projectId":p,"entityId":a["id"]})).unwrap();
+        assert!(es["items"].as_array().unwrap().iter().any(|e|e["id"]==ab["id"]&&e["target"]["archived"]==true));
+        dispatch(&mut c,"architecture.edge.archive",&json!({"projectId":p,"id":ab["id"],"revision":"1"})).unwrap();
+        assert!(dispatch(&mut c,"architecture.edge.restore",&json!({"projectId":p,"id":ab["id"],"revision":"2"})).is_err());
+        dispatch(&mut c,"architecture.restore",&json!({"projectId":p,"id":b["id"],"revision":"2"})).unwrap();
+        dispatch(&mut c,"architecture.edge.restore",&json!({"projectId":p,"id":ab["id"],"revision":"2"})).unwrap();
+        let history=dispatch(&mut c,"architecture.history",&json!({"projectId":p,"id":a["id"],"entityType":"entity"})).unwrap();
+        assert_eq!(history["items"][1]["name"],"Core");
+        let mut out=Vec::new();export(&c,&p,&mut out).unwrap();let value:Value=serde_json::from_str(&format!("{{\"test\":0{}}}",String::from_utf8(out).unwrap())).unwrap();assert_eq!(value["architecture"]["entities"].as_array().unwrap().len(),3);
+    }
+    #[test]fn knowledge_target_scoped_and_archived(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);let e=create(&mut c,&p,"API");let n=uid();
+        super::super::dispatch(&mut c,"note.save",&json!({"projectId":q,"id":n,"title":"Decision","kind":"Decision","summary":"","body":"","provenance":"Declared","visibility":"Local"})).unwrap();
+        let a=json!({"projectId":p,"id":uid(),"fromId":e["id"],"targetKind":"note","targetId":n,"relation":"justified-by","rationale":""});
+        assert!(dispatch(&mut c,"architecture.edge.create",&a).is_err());
+        let n=uid();super::super::dispatch(&mut c,"note.save",&json!({"projectId":p,"id":n,"title":"Decision","kind":"Decision","summary":"","body":"","provenance":"Declared","visibility":"Local"})).unwrap();
+        let mut a=a;a["targetId"]=json!(n);dispatch(&mut c,"architecture.edge.create",&a).unwrap();
+        super::super::dispatch(&mut c,"note.archive",&json!({"projectId":p,"id":n,"revision":"1"})).unwrap();
+        let v=dispatch(&mut c,"architecture.edges",&json!({"projectId":p,"entityId":e["id"]})).unwrap();assert_eq!(v["items"][0]["target"]["archived"],true);
+    }
+}

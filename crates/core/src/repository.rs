@@ -398,6 +398,42 @@ fn shared_read(p:&str,root:&Path,a:&Value)->Result<Value>{
     Ok(v)
 }
 
+
+/// A local authored source link is captured only from a current indexed text
+/// fingerprint. The reference is independent of the volatile snapshot ID.
+pub(super) fn capture_reference(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let root=attached(c,p)?.ok_or_else(||anyhow!("Attach and scan a repository first"))?;
+    let snapshot=snapshot(p,&root)?;let generation=id(a,"generation")?;
+    ensure!(snapshot.generation==generation,"Repository snapshot changed; select a current source");
+    let path=field(a,"path",4096,true)?;let expected=field(a,"hash",64,true)?;
+    let e=snapshot.files.binary_search_by(|e|e.path.as_str().cmp(path)).ok().map(|i|&snapshot.files[i]).ok_or_else(||anyhow!("File not in snapshot"))?;
+    ensure!(e.kind=="text"&&e.hash.as_deref()==Some(expected),"Indexed text fingerprint required");
+    let (bytes,_)=read_source(&root,path)?;ensure!(hash(&bytes)==expected,"Source changed; rescan before linking");
+    let text=std::str::from_utf8(&bytes).context("Unsupported source encoding")?;
+    let start=a.get("startByte").and_then(Value::as_u64).unwrap_or(0);
+    let end=a.get("endByte").and_then(Value::as_u64).unwrap_or(bytes.len() as u64);
+    ensure!(start<=end&&end<=bytes.len() as u64&&text.is_char_boundary(start as usize)&&text.is_char_boundary(end as usize),"Invalid source byte range");
+    let first_line=1+bytes[..start as usize].iter().filter(|b|**b==b'\n').count();
+    // Name/kind are derived from indexed facts, not user-supplied evidence.
+    let fact=e.analysis.as_ref().and_then(|a|a.facts.iter().find(|f|f.declaration.start==start as usize&&f.declaration.end==end as usize));
+    Ok(json!({"path":path,"hash":expected,"startByte":start,"endByte":end,"firstLine":first_line,
+        "symbol":fact.map(|f|&f.name),"symbolKind":fact.map(|f|f.kind),"parserVersion":fact.map(|_|semantic::VERSION),"evidence":"observed source bytes"}))
+}
+pub(super) fn inspect_reference(c:&Connection,p:&str,source:&Value,offset:Option<u64>)->Result<Value>{
+    let root=match attached(c,p){Ok(Some(root))=>root,_=>return Ok(json!({"state":"unavailable","source":source}))};
+    let path=s(source,"path")?;let expected=s(source,"hash")?;
+    let (bytes,_)=match read_source(&root,path){Ok(v)=>v,Err(_)=>return Ok(json!({"state":"unavailable","source":source}))};
+    if hash(&bytes)!=expected{return Ok(json!({"state":"changed","source":source}));}
+    let text=std::str::from_utf8(&bytes).context("Unsupported source encoding")?;
+    let start=source["startByte"].as_u64().ok_or_else(||anyhow!("Invalid stored reference"))?;
+    let end=source["endByte"].as_u64().ok_or_else(||anyhow!("Invalid stored reference"))?;
+    let at=offset.unwrap_or(start);
+    ensure!(start<=at&&at<=end&&end<=bytes.len() as u64&&text.is_char_boundary(at as usize)&&text.is_char_boundary(end as usize),"Invalid reference window");
+    let at=at as usize;let mut stop=(at+PREVIEW_BYTES).min(end as usize);while !text.is_char_boundary(stop){stop-=1;}
+    let first_line=1+bytes[..at].iter().filter(|b|**b==b'\n').count();
+    Ok(json!({"state":"verified","source":source,"text":&text[at..stop],"firstLine":first_line,"offset":at,"nextOffset":if stop<end as usize{Some(stop)}else{None}}))
+}
+
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     if m=="repository.share.info"{return share_info(c,p);}
