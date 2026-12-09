@@ -29,6 +29,7 @@ CREATE TABLE architecture_edges(
 CREATE INDEX architecture_edges_from ON architecture_edges(project_id,from_id,archived,id);
 CREATE INDEX architecture_edges_to ON architecture_edges(project_id,target_kind,target_id,archived,id);
 CREATE UNIQUE INDEX architecture_edge_unique ON architecture_edges(project_id,from_id,relation,target_kind,target_id) WHERE archived=0 AND target_id IS NOT NULL;
+CREATE UNIQUE INDEX architecture_source_unique ON architecture_edges(project_id,from_id,source_json) WHERE archived=0 AND target_kind='source';
 CREATE TABLE architecture_history(
  project_id TEXT NOT NULL REFERENCES projects(id),entity_type TEXT NOT NULL,id TEXT NOT NULL,
  revision INTEGER NOT NULL,snapshot TEXT NOT NULL,PRIMARY KEY(project_id,entity_type,id,revision)
@@ -252,6 +253,30 @@ mod tests{
         let history=dispatch(&mut c,"architecture.history",&json!({"projectId":p,"id":a["id"],"entityType":"entity"})).unwrap();
         assert_eq!(history["items"][1]["name"],"Core");
         let mut out=Vec::new();export(&c,&p,&mut out).unwrap();let value:Value=serde_json::from_str(&format!("{{\"test\":0{}}}",String::from_utf8(out).unwrap())).unwrap();assert_eq!(value["architecture"]["entities"].as_array().unwrap().len(),3);
+    }
+    #[test]fn source_reference_persists_without_source_bytes_and_detects_changes(){
+        let dir=std::env::temp_dir().join(format!("architect-arch-src-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("api.rs"),"fn api() {}\n").unwrap();
+        let db=dir.join("project.sqlite");let mut c=open(&db).unwrap();
+        let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"Source fixture","root":dir.to_str().unwrap()})).unwrap()["id"].as_str().unwrap().to_owned();
+        let e=create(&mut c,&p,"API");
+        super::super::dispatch(&mut c,"repository.scan",&json!({"projectId":p})).unwrap();
+        let start=std::time::Instant::now();
+        let status=loop{let st=super::super::dispatch(&mut c,"repository.status",&json!({"projectId":p})).unwrap();if st["status"]=="ready"{break st;}assert!(start.elapsed()<Duration::from_secs(10),"Scan timed out: {st}");std::thread::sleep(Duration::from_millis(20));};
+        let hits=super::super::dispatch(&mut c,"repository.semantic.search",&json!({"projectId":p,"query":"api","kind":"symbols","generation":status["generation"]})).unwrap();
+        let fact=&hits["items"][0];
+        let a=json!({"projectId":p,"id":uid(),"fromId":e["id"],"targetKind":"source","relation":"evidence","rationale":"Implements declared component","source":{"path":fact["path"],"hash":fact["hash"],"generation":hits["generation"],"startByte":fact["declarationRange"]["startByte"],"endByte":fact["declarationRange"]["endByte"]}});
+        let edge=dispatch(&mut c,"architecture.edge.create",&a).unwrap();assert_eq!(edge["source"]["symbol"],"api");assert!(edge["source"].get("text").is_none());
+        let mut duplicate=a.clone();duplicate["id"]=json!(uid());assert!(dispatch(&mut c,"architecture.edge.create",&duplicate).is_err());
+        let inspect=json!({"projectId":p,"id":edge["id"]});
+        assert_eq!(dispatch(&mut c,"architecture.source.inspect",&inspect).unwrap()["text"],"fn api() {}");
+        repository::invalidate(&p);drop(c);let mut c=open(&db).unwrap();
+        assert_eq!(dispatch(&mut c,"architecture.source.inspect",&inspect).unwrap()["state"],"verified");
+        fs::write(dir.join("api.rs"),"fn changed() {}").unwrap();
+        assert_eq!(dispatch(&mut c,"architecture.source.inspect",&inspect).unwrap()["state"],"changed");
+        super::super::dispatch(&mut c,"project.update",&json!({"projectId":p,"name":"Source fixture","root":null})).unwrap();
+        assert_eq!(dispatch(&mut c,"architecture.source.inspect",&inspect).unwrap()["state"],"attachment-changed");
+        drop(c);fs::remove_dir_all(dir).unwrap();
     }
     #[test]fn knowledge_target_scoped_and_archived(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);let e=create(&mut c,&p,"API");let n=uid();
