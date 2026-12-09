@@ -42,12 +42,13 @@ async function captureResponsive(page,app,label){
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(850,580));
   await page.waitForFunction(()=>innerWidth<=880&&innerHeight<=610);
   await assertWorkspaceLayout(page,label+"-compact");
-  await page.screenshot({path:join(directory,label+"-compact.png")});
+  await page.screenshot({animations:"disabled",path:join(directory,label+"-compact.png")});
   if(!label.startsWith("knowledge-")){
    await page.getByRole("button",{name:"Toggle theme",exact:true}).click();
    await page.waitForFunction(theme=>document.querySelector(".wb-shell").getAttribute("data-wb-theme")!==theme,initial.theme);
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
    await assertWorkspaceLayout(page,label+"-compact-other-theme");
-   await page.screenshot({path:join(directory,label+"-compact-other-theme.png")});
+   await page.screenshot({animations:"disabled",path:join(directory,label+"-compact-other-theme.png")});
    await page.getByRole("button",{name:"Toggle theme",exact:true}).click();
    await page.waitForFunction(theme=>document.querySelector(".wb-shell").getAttribute("data-wb-theme")===theme,initial.theme);
   }
@@ -85,7 +86,7 @@ export async function assertSharedUi(page,label,{snapshot=false,app}={}){
  await assertWorkspaceLayout(page,label);
  if(snapshot&&!seen.has(label)){
   seen.add(label);await mkdir(directory,{recursive:true});
-  await page.screenshot({path:join(directory,label.replace(/[^a-z0-9-]/gi,"-")+".png")});
+  await page.screenshot({animations:"disabled",path:join(directory,label.replace(/[^a-z0-9-]/gi,"-")+".png")});
   if(app)await captureResponsive(page,app,label);
  }
  console.log("UI_RUNTIME PASS "+label+" · "+result.controls+" controls · "+result.theme);

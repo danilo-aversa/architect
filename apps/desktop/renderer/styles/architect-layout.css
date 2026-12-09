@@ -200,3 +200,40 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .nav-project-initial{display:none}
 @media(max-width:880px){.project-list .nav-project-initial{display:block;color:var(--wb-secondary);font-weight:600;font-size:13px}.project-list .ar-nav-button>.wb-icon{display:none}.project-list .ar-nav-button[aria-current=page] .nav-project-initial{color:var(--wb-accent)}}
 @media(max-width:650px){.ar-page-body>.collab-grid,.ar-page-body>.register-layout,.ar-page-body>.repository-grid,.ar-page-body>.arch-layout,.ar-page-body>.docs-layout{grid-template-rows:auto minmax(0,1fr);overflow:visible}.collab-list,.register-list,.repository-list,.arch-list,.docs-list{max-height:28vh}.collab-detail,.register-main,.repository-preview,.arch-detail,.docs-detail{overflow:visible}}
+
+/* Second visual pass, against actual Windows captures. Preserve accessible
+   control targets while removing excess vertical rhythm at shorter heights. */
+.wb-shell[data-wb-full-layout=true]{--wb-scrollbar-size:4px;--wb-scrollbar-thumb:color-mix(in srgb,var(--wb-muted) 50%,transparent);--wb-scrollbar-hover:var(--wb-muted)}
+.wb-shell[data-wb-full-layout=true] :is(.wb-button,.wb-input,.wb-list-row,.wb-search-control,.wb-choice-mark>input){transition-property:box-shadow,transform,opacity}
+.wb-shell .wb-input:not(.record-title){font-weight:400}
+.wb-shell .record-title{font-weight:650;min-block-size:40px;padding-block:4px}
+.wb-shell .record-title:not(:focus):not(:hover){border-color:transparent!important}
+.wb-shell[data-wb-theme=light] .wb-input:not(:disabled):not(:focus):not(:hover):not([aria-invalid=true]){border-color:var(--wb-border-subtle)}
+.sidebar{gap:10px;padding-block:10px 8px;scrollbar-gutter:auto}
+.sidebar .ar-nav-button{min-block-size:29px;padding-block:5px}
+.section-heading{min-height:20px;margin-block-end:3px}
+.nav-footer{padding-top:6px}
+.editor-scroll{container-type:inline-size}
+.record-editor{gap:10px}
+.record-editor>.record-properties{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:0}
+.record-editor>.edit-label{margin-bottom:4px}
+.wb-shell .summary-input{min-block-size:60px}
+.wb-shell .body-input{min-block-size:clamp(128px,25vh,300px);font-weight:400}
+.wb-shell .docs-body{min-block-size:clamp(112px,20vh,260px);font-weight:400}
+.wb-shell .ar-native-textarea{padding-block:8px}
+.wb-shell .ar-native-textarea:not(.body-input):not(.docs-body):not(.summary-input){min-block-size:60px}
+.grant-form{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 20px;margin-block:10px;align-items:start}
+.grant-group{padding-top:9px}
+.grant-group:last-child{grid-column:2;grid-row:1 / span 2}
+.grant-group .edit-label{margin-bottom:8px}
+.grant-group .mcp-checkbox{margin-block:2px;min-height:25px}
+.grant-group p{margin-block:4px}
+.mcp-section>.wb-button[data-variant=primary]{margin-top:4px}
+.register-main .context-tools:has(>[aria-label="Search rows"])>.wb-input{width:auto;min-width:0;flex:1 1 7rem}
+.arch-map{padding:10px 0;margin:6px 0 14px;align-items:start}
+.arch-map .wb-graph-node{min-width:0;overflow-wrap:anywhere}
+.collab-record>.ar-disclosure{border:0;padding:4px 0}
+@container(max-width:420px){.record-editor>.record-properties{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-height:700px){.sidebar{gap:7px;padding-block:7px}.sidebar .ar-nav-button{min-height:27px;min-block-size:27px;padding-block:4px}.sidebar .section-heading{min-height:17px;font-size:10px}.nav-footer{padding-top:5px}.project-list{max-height:105px}.editor-scroll{padding-block:12px}.ar-page-body{padding-block:12px}.ar-page-header{min-height:48px}}
+@media(max-width:880px){.sidebar .nav-group>.section-heading{display:none}.sidebar .nav-footer{margin-top:6px}.sidebar .project-list{max-height:80px}}
+@media(max-width:730px){.grant-form{grid-template-columns:minmax(0,1fr)}.grant-group:last-child{grid-column:auto;grid-row:auto}}
