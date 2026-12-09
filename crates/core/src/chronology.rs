@@ -1,0 +1,153 @@
+//! Authored decision supersession and editorial chronology. The underlying
+//! Knowledge records remain authoritative, including their revision history.
+use super::*;
+
+pub(super) fn migrate(c:&mut Connection)->Result<()> {
+    let tx=c.transaction()?;
+    tx.execute_batch(r#"
+ALTER TABLE notes ADD COLUMN occurred_on TEXT;
+CREATE INDEX notes_chronology ON notes(project_id,kind,archived,occurred_on,id);
+CREATE TABLE decision_links(
+ id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),
+ predecessor_id TEXT NOT NULL REFERENCES notes(id),successor_id TEXT NOT NULL REFERENCES notes(id),
+ predecessor_revision TEXT NOT NULL,successor_revision TEXT NOT NULL,
+ rationale TEXT NOT NULL,created_at TEXT NOT NULL,corrected_at TEXT,correction TEXT,
+ CHECK(predecessor_id<>successor_id)
+);
+CREATE UNIQUE INDEX decision_current_successor ON decision_links(project_id,predecessor_id) WHERE corrected_at IS NULL;
+CREATE INDEX decision_incoming ON decision_links(project_id,successor_id,created_at,id);
+PRAGMA user_version=8;
+"#)?;
+    tx.commit()?;Ok(())
+}
+pub(super) fn event_date<'a>(a:&'a Value,kind:&str)->Result<Option<&'a str>>{
+    if kind!="Event"{return Ok(None);}
+    let date=field(a,"occurredOn",10,true)?;
+    let b=date.as_bytes();
+    ensure!(b.len()==10&&b[4]==b'-'&&b[7]==b'-'&&b.iter().enumerate().all(|(i,c)|i==4||i==7||c.is_ascii_digit()),"Event date must be YYYY-MM-DD");
+    let y=date[..4].parse::<u32>()?;let m=date[5..7].parse::<u32>()?;let day=date[8..].parse::<u32>()?;
+    let max=match m{1|3|5|7|8|10|12=>31,4|6|9|11=>30,2 if y%4==0&&(y%100!=0||y%400==0)=>29,2=>28,_=>0};
+    ensure!(y>0&&day>0&&day<=max,"Invalid event date");Ok(Some(date))
+}
+pub(super) fn ensure_unlinked(c:&Connection,p:&str,n:&str)->Result<()>{
+    let linked:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM decision_links WHERE project_id=? AND (predecessor_id=? OR successor_id=?))",params![p,n,n],|r|r.get(0))?;
+    ensure!(!linked,"A decision with historical supersession links must retain its Decision type");Ok(())
+}
+fn decision(c:&Connection,p:&str,n:&str)->Result<Value>{
+    let v=get_note(c,p,n)?;ensure!(v["kind"]=="Decision","Record is not a decision");Ok(v)
+}
+fn link_row(r:&Row<'_>)->rusqlite::Result<Value>{
+    Ok(json!({"id":r.get::<_,String>(0)?,"predecessorId":r.get::<_,String>(1)?,"successorId":r.get::<_,String>(2)?,
+        "predecessorRevision":r.get::<_,String>(3)?,"successorRevision":r.get::<_,String>(4)?,"rationale":r.get::<_,String>(5)?,
+        "createdAt":r.get::<_,String>(6)?,"correctedAt":r.get::<_,Option<String>>(7)?,"correction":r.get::<_,Option<String>>(8)?}))
+}
+const LINK:&str="id,predecessor_id,successor_id,predecessor_revision,successor_revision,rationale,created_at,corrected_at,correction";
+fn get_link(c:&Connection,p:&str,i:&str)->Result<Value>{
+    c.query_row(&format!("SELECT {LINK} FROM decision_links WHERE project_id=? AND id=?"),params![p,i],link_row).optional()?.ok_or_else(||anyhow!("Decision link not found"))
+}
+fn links(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let n=id(a,"id")?;decision(c,p,n)?;let(l,o)=page(a);let l=l.min(20);
+    let mut st=c.prepare(&format!("SELECT {LINK} FROM decision_links WHERE project_id=? AND (predecessor_id=? OR successor_id=?) ORDER BY corrected_at IS NOT NULL,created_at DESC,id LIMIT ? OFFSET ?"))?;
+    let mut items=st.query_map(params![p,n,n,l+1,o],link_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for v in &mut items{
+        let other=if v["predecessorId"]==n{v["successorId"].as_str().unwrap()}else{v["predecessorId"].as_str().unwrap()};
+        let target=decision(c,p,other)?;
+        v["other"]=json!({"id":target["id"],"title":target["title"],"revision":target["revision"],"archived":target["archived"]});
+    }
+    let superseded:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM decision_links WHERE project_id=? AND predecessor_id=? AND corrected_at IS NULL)",params![p,n],|r|r.get(0))?;
+    let mut result=paged(items,l,o);result["superseded"]=json!(superseded);Ok(result)
+}
+fn candidates(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let n=id(a,"id")?;decision(c,p,n)?;let q=field(a,"query",1024,false)?;let(l,o)=page(a);let l=l.min(30);
+    let mut st=c.prepare("SELECT id,title,revision FROM notes WHERE project_id=? AND id<>? AND kind='Decision' AND archived=0 AND (?='' OR instr(lower(title||' '||summary),lower(?))>0) ORDER BY title,id LIMIT ? OFFSET ?")?;
+    let items=st.query_map(params![p,n,q,q,l+1,o],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"revision":r.get::<_,i64>(2)?.to_string()})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(paged(items,l,o))
+}
+fn touch(tx:&Transaction<'_>,p:&str,n:&str,action:&str)->Result<()>{
+    tx.execute(&format!("UPDATE notes SET revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=?"),params![p,n])?;
+    snapshot(tx,p,n,action)?;Ok(())
+}
+fn supersede(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let i=id(a,"linkId")?;let predecessor=id(a,"id")?;let successor=id(a,"successorId")?;
+    let rationale=field(a,"rationale",2048,true)?.trim();
+    ensure!(predecessor!=successor,"A decision cannot supersede itself");
+    let tx=c.transaction()?;
+    if let Ok(existing)=get_link(&tx,p,i){
+        ensure!(existing["predecessorId"]==predecessor&&existing["successorId"]==successor&&existing["rationale"]==rationale&&existing["predecessorRevision"]==a["revision"]&&existing["successorRevision"]==a["successorRevision"],"Link ID already used");
+        return Ok(existing);
+    }
+    let before=decision(&tx,p,predecessor)?;let after=decision(&tx,p,successor)?;
+    ensure!(before["archived"]==false&&after["archived"]==false,"Restore archived decisions first");
+    ensure!(before["revision"]==a["revision"]&&after["revision"]==a["successorRevision"],"Decision changed; reload both decisions");
+    let cycle:bool=tx.query_row("WITH RECURSIVE chain(id) AS (SELECT ?1 UNION SELECT l.successor_id FROM decision_links l JOIN chain c ON l.predecessor_id=c.id WHERE l.project_id=?2 AND l.corrected_at IS NULL) SELECT EXISTS(SELECT 1 FROM chain WHERE id=?3)",params![successor,p,predecessor],|r|r.get(0))?;
+    ensure!(!cycle,"Supersession would create a cycle");
+    let already:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM decision_links WHERE project_id=? AND predecessor_id=? AND corrected_at IS NULL)",params![p,predecessor],|r|r.get(0))?;
+    ensure!(!already,"Decision already has a successor; correct that link first");
+    tx.execute(&format!("INSERT INTO decision_links(id,project_id,predecessor_id,successor_id,predecessor_revision,successor_revision,rationale,created_at) VALUES(?,?,?,?,?,?,?,{NOW})"),params![i,p,predecessor,successor,s(&before,"revision")?,s(&after,"revision")?,rationale])?;
+    touch(&tx,p,predecessor,"decision.superseded")?;touch(&tx,p,successor,"decision.successor")?;
+    let v=get_link(&tx,p,i)?;tx.commit()?;Ok(v)
+}
+fn correct(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let i=id(a,"linkId")?;let reason=field(a,"correction",2048,true)?.trim();
+    let tx=c.transaction()?;let link=get_link(&tx,p,i)?;
+    if !link["correctedAt"].is_null(){ensure!(link["correction"]==reason,"Link already corrected");return Ok(link);}
+    let before=s(&link,"predecessorId")?;let after=s(&link,"successorId")?;
+    tx.execute(&format!("UPDATE decision_links SET corrected_at={NOW},correction=? WHERE project_id=? AND id=? AND corrected_at IS NULL"),params![reason,p,i])?;
+    touch(&tx,p,before,"decision.link.corrected")?;touch(&tx,p,after,"decision.link.corrected")?;
+    let v=get_link(&tx,p,i)?;tx.commit()?;Ok(v)
+}
+fn timeline(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    get_project(c,p)?;let(l,o)=page(a);let l=l.min(30);
+    let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);
+    // Event dates are authored; decisions are ordered by their first saved revision.
+    // These are not inferred milestones or raw repository events.
+    let mut st=c.prepare("SELECT n.id,n.title,n.kind,n.summary,n.provenance,n.archived,
+        CASE WHEN n.kind='Event' THEN n.occurred_on ELSE substr(json_extract(h.snapshot,'$.updatedAt'),1,10) END AS event_day,
+        EXISTS(SELECT 1 FROM decision_links d WHERE d.project_id=n.project_id AND d.predecessor_id=n.id AND d.corrected_at IS NULL)
+        FROM notes n LEFT JOIN note_history h ON h.project_id=n.project_id AND h.note_id=n.id AND h.revision=1
+        WHERE n.project_id=? AND n.kind IN ('Decision','Event') AND n.archived=? ORDER BY event_day DESC,n.id LIMIT ? OFFSET ?")?;
+    let items=st.query_map(params![p,archived,l+1,o],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"provenance":r.get::<_,String>(4)?,"archived":r.get::<_,bool>(5)?,"date":r.get::<_,Option<String>>(6)?,"superseded":r.get::<_,bool>(7)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(paged(items,l,o))
+}
+pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
+    let p=id(a,"projectId")?;
+    match m{"decision.links"=>links(c,p,a),"decision.candidates"=>candidates(c,p,a),"decision.supersede"=>supersede(c,p,a),"decision.correct"=>correct(c,p,a),"chronology.list"=>timeline(c,p,a),_=>bail!("Unknown chronology operation")}
+}
+pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
+    write!(out,",\"decisionLinks\":[")?;
+    let mut st=c.prepare(&format!("SELECT {LINK} FROM decision_links WHERE project_id=? ORDER BY created_at,id"))?;
+    let mut rows=st.query([p])?;let mut first=true;
+    while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;serde_json::to_writer(&mut *out,&link_row(r)?)?;}
+    write!(out,"]")?;Ok(())
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn uid()->String{Uuid::new_v4().to_string()}
+    fn project(c:&mut Connection)->String{super::super::dispatch(c,"project.create",&json!({"name":"Project"})).unwrap()["id"].as_str().unwrap().to_string()}
+    fn record(c:&mut Connection,p:&str,kind:&str,date:Value)->Value{
+        save_note(c,&json!({"id":uid(),"projectId":p,"title":kind,"kind":kind,"summary":"Summary","body":"Original rationale","provenance":"Declared","visibility":"Local","occurredOn":date})).unwrap()
+    }
+    #[test]fn supersession_correction_scope_and_cycles(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);
+        let a=record(&mut c,&p,"Decision",Value::Null);let b=record(&mut c,&p,"Decision",Value::Null);let foreign=record(&mut c,&q,"Decision",Value::Null);
+        let mut req=json!({"projectId":p,"id":a["id"],"successorId":foreign["id"],"revision":"1","successorRevision":"1","linkId":uid(),"rationale":"New design"});
+        assert!(dispatch(&mut c,"decision.supersede",&req).is_err());req["successorId"]=b["id"].clone();
+        let link=dispatch(&mut c,"decision.supersede",&req).unwrap();assert_eq!(dispatch(&mut c,"decision.supersede",&req).unwrap(),link);
+        assert_eq!(dispatch(&mut c,"decision.links",&json!({"projectId":p,"id":a["id"]})).unwrap()["superseded"],true);
+        let reverse=json!({"projectId":p,"id":b["id"],"successorId":a["id"],"revision":"2","successorRevision":"2","linkId":uid(),"rationale":"Cycle"});
+        assert!(dispatch(&mut c,"decision.supersede",&reverse).is_err());
+        let mut changed=get_note(&c,&p,a["id"].as_str().unwrap()).unwrap();changed["kind"]=json!("Note");assert!(save_note(&mut c,&changed).is_err());
+        dispatch(&mut c,"decision.correct",&json!({"projectId":p,"linkId":link["id"],"correction":"Wrong link"})).unwrap();
+        let result=dispatch(&mut c,"decision.links",&json!({"projectId":p,"id":a["id"]})).unwrap();assert_eq!(result["superseded"],false);assert!(!result["items"][0]["correctedAt"].is_null());
+        assert_eq!(get_note(&c,&p,a["id"].as_str().unwrap()).unwrap()["body"],"Original rationale");
+    }
+    #[test]fn event_dates_and_editorial_timeline(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);
+        assert!(event_date(&json!({"occurredOn":"2025-02-29"}),"Event").is_err());
+        assert!(event_date(&json!({"occurredOn":"2024-02-29"}),"Event").is_ok());
+        let event=record(&mut c,&p,"Event",json!("2024-02-29"));record(&mut c,&p,"Note",Value::Null);
+        let result=dispatch(&mut c,"chronology.list",&json!({"projectId":p})).unwrap();
+        assert_eq!(result["items"].as_array().unwrap().len(),1);assert_eq!(result["items"][0]["id"],event["id"]);assert_eq!(result["items"][0]["date"],"2024-02-29");
+    }
+}

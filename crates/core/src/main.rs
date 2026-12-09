@@ -19,12 +19,13 @@ mod documents;
 mod discovery;
 mod coordinator_api;
 mod github_cache;
+mod chronology;
 
-const SCHEMA_VERSION:i64=7;
+const SCHEMA_VERSION:i64=8;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const PROJECT: &str = "id,name,root,updated_at,seq";
-const NOTE: &str = "id,project_id,title,kind,summary,body,provenance,visibility,revision,archived,updated_at";
+const NOTE: &str = "id,project_id,title,kind,summary,body,provenance,visibility,revision,archived,updated_at,occurred_on";
 const SUMMARY: &str = "id,project_id,title,kind,summary,provenance,visibility,revision,archived,updated_at";
 
 fn open(path: &Path) -> Result<Connection> { init(Connection::open(path)?) }
@@ -67,6 +68,7 @@ PRAGMA user_version=1;
     if version < 5 && target >= 5 { architecture::migrate(&mut c)?; }
     if version < 6 && target >= 6 { documents::migrate(&mut c)?; }
     if version < 7 && target >= 7 { github_cache::migrate(&mut c)?; }
+    if version < 8 && target >= 8 { chronology::migrate(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
@@ -80,7 +82,7 @@ fn root(a:&Value)->Result<Option<&str>>{match a.get("root"){None|Some(Value::Nul
 fn page(a:&Value)->(i64,i64){(a.get("limit").and_then(Value::as_i64).unwrap_or(40).clamp(1,100),a.get("offset").and_then(Value::as_i64).unwrap_or(0).clamp(0,1_000_000))}
 fn paged(mut items:Vec<Value>,limit:i64,offset:i64)->Value{let more=items.len()>limit as usize;items.truncate(limit as usize);json!({"items":items,"nextOffset":if more{Some(offset+limit)}else{None}})}
 fn project_row(r:&Row<'_>)->rusqlite::Result<Value>{Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"root":r.get::<_,Option<String>>(2)?,"updatedAt":r.get::<_,String>(3)?,"sequence":r.get::<_,i64>(4)?.to_string()}))}
-fn note_row(r:&Row<'_>)->rusqlite::Result<Value>{Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"kind":r.get::<_,String>(3)?,"summary":r.get::<_,String>(4)?,"body":r.get::<_,String>(5)?,"provenance":r.get::<_,String>(6)?,"visibility":r.get::<_,String>(7)?,"revision":r.get::<_,i64>(8)?.to_string(),"archived":r.get::<_,i64>(9)?!=0,"updatedAt":r.get::<_,String>(10)?}))}
+fn note_row(r:&Row<'_>)->rusqlite::Result<Value>{Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"kind":r.get::<_,String>(3)?,"summary":r.get::<_,String>(4)?,"body":r.get::<_,String>(5)?,"provenance":r.get::<_,String>(6)?,"visibility":r.get::<_,String>(7)?,"revision":r.get::<_,i64>(8)?.to_string(),"archived":r.get::<_,i64>(9)?!=0,"updatedAt":r.get::<_,String>(10)?,"occurredOn":r.get::<_,Option<String>>(11)?}))}
 fn summary_row(r:&Row<'_>)->rusqlite::Result<Value>{Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"kind":r.get::<_,String>(3)?,"summary":r.get::<_,String>(4)?,"provenance":r.get::<_,String>(5)?,"visibility":r.get::<_,String>(6)?,"revision":r.get::<_,i64>(7)?.to_string(),"archived":r.get::<_,i64>(8)?!=0,"updatedAt":r.get::<_,String>(9)?}))}
 fn get_project(c:&Connection,p:&str)->Result<Value>{c.query_row(&format!("SELECT {PROJECT} FROM projects WHERE id=?"),[p],project_row).optional()?.ok_or_else(||anyhow!("Project not found"))}
 fn get_note(c:&Connection,p:&str,n:&str)->Result<Value>{c.query_row(&format!("SELECT {NOTE} FROM notes WHERE project_id=? AND id=?"),params![p,n],note_row).optional()?.ok_or_else(||anyhow!("Record not found in this project"))}
@@ -97,16 +99,18 @@ fn save_note(c:&mut Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let n=id(a,"id")?;let title=field(a,"title",512,true)?.trim();
     let kind=field(a,"kind",64,true)?;let summary=field(a,"summary",4096,false)?;let body=field(a,"body",256*1024,false)?;
     let provenance=s(a,"provenance")?;let visibility=s(a,"visibility")?;
-    ensure!(["Note","Requirement","Feature","Decision","Problem","Solution","Glossary"].contains(&kind),"Invalid kind");
+    ensure!(["Note","Requirement","Feature","Decision","Problem","Solution","Glossary","Event"].contains(&kind),"Invalid kind");
     ensure!(["Declared","Observed","Inferred"].contains(&provenance),"Invalid provenance");
     ensure!(["Local","AI"].contains(&visibility),"Invalid visibility");
+    let occurred=chronology::event_date(a,kind)?;
     let tx=c.transaction()?;get_project(&tx,p)?;
+    if kind!="Decision"{chronology::ensure_unlinked(&tx,p,n)?;}
     let action=if a.get("revision").map_or(true,Value::is_null){
         let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM notes WHERE id=?)",[n],|r|r.get(0))?;
         ensure!(!exists,"Record ID already exists; reload before retrying");
-        tx.execute(&format!("INSERT INTO notes(id,project_id,title,kind,summary,body,provenance,visibility,updated_at) VALUES(?,?,?,?,?,?,?,?,{NOW})"),params![n,p,title,kind,summary,body,provenance,visibility])?;"created"
+        tx.execute(&format!("INSERT INTO notes(id,project_id,title,kind,summary,body,provenance,visibility,updated_at,occurred_on) VALUES(?,?,?,?,?,?,?,?,{NOW},?)"),params![n,p,title,kind,summary,body,provenance,visibility,occurred])?;"created"
     }else{
-        ensure!(tx.execute(&format!("UPDATE notes SET title=?,kind=?,summary=?,body=?,provenance=?,visibility=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived=0"),params![title,kind,summary,body,provenance,visibility,p,n,rev(a)?])?==1,"Record changed or is archived; reload before saving");"updated"
+        ensure!(tx.execute(&format!("UPDATE notes SET title=?,kind=?,summary=?,body=?,provenance=?,visibility=?,occurred_on=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived=0"),params![title,kind,summary,body,provenance,visibility,occurred,p,n,rev(a)?])?==1,"Record changed or is archived; reload before saving");"updated"
     };let v=snapshot(&tx,p,n,action)?;tx.commit()?;Ok(v)
 }
 fn archive_note(c:&mut Connection,a:&Value,archive:bool)->Result<Value>{
@@ -132,14 +136,14 @@ fn export_project(c:&Connection,p:&str,path:&Path)->Result<Value>{
     let mut project=get_project(c,p)?;project.as_object_mut().unwrap().remove("root");
     let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new filename; existing files are never overwritten")?;
     let result=(||->Result<()>{
-        let mut out=BufWriter::new(file);write!(out,"{{\"format\":\"architect-project\",\"version\":5,\"project\":")?;serde_json::to_writer(&mut out,&project)?;
+        let mut out=BufWriter::new(file);write!(out,"{{\"format\":\"architect-project\",\"version\":6,\"project\":")?;serde_json::to_writer(&mut out,&project)?;
         write!(out,",\"notes\":[")?;let mut st=c.prepare(&format!("SELECT {NOTE} FROM notes WHERE project_id=? ORDER BY id"))?;
         let mut rows=st.query([p])?;let mut first=true;
         while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;serde_json::to_writer(&mut out,&note_row(r)?)?;}
         write!(out,"],\"history\":[")?;let mut st=c.prepare("SELECT snapshot FROM note_history WHERE project_id=? ORDER BY note_id,revision")?;
         let mut rows=st.query([p])?;let mut first=true;
         while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;let value:Value=serde_json::from_str(&r.get::<_,String>(0)?)?;serde_json::to_writer(&mut out,&value)?;}
-        write!(out,"]")?;collaboration::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;documents::export(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;out.get_ref().sync_all()?;Ok(())
+        write!(out,"]")?;collaboration::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;documents::export(c,p,&mut out)?;chronology::export(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;out.get_ref().sync_all()?;Ok(())
     })();if let Err(e)=result{let _=fs::remove_file(path);return Err(e);}Ok(json!({"exported":true}))
 }
 fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
@@ -166,6 +170,7 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         let v=get_project(&tx,&p)?;tx.commit()?;Ok(v)},
       "project.update"=>{let p=id(a,"projectId")?;let name=field(a,"name",512,true)?.trim();let r=root(a)?;let tx=c.transaction()?;let before=get_project(&tx,p)?;let changed=before["root"].as_str()!=r;
         ensure!(tx.execute("UPDATE projects SET name=?,root=?,root_revision=root_revision+? WHERE id=?",params![name,r,if changed{1}else{0},p])?==1,"Project not found");log(&tx,p,p,"project.updated","")?;let v=get_project(&tx,p)?;tx.commit()?;if changed{repository::invalidate(p);}Ok(v)},
+      m if m.starts_with("chronology.") || m.starts_with("decision.")=>chronology::dispatch(c,m,a),
       "note.list"=>list_notes(c,a),
       "note.get"=>get_note(c,id(a,"projectId")?,id(a,"id")?),
       "note.save"=>save_note(c,a),

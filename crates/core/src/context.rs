@@ -93,6 +93,7 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
     let b=budget(a);let mut base=json!({"projectId":p,"id":n,"kind":note["kind"],"title":clip(s(&note,"title")?,256),
         "summary":clip(s(&note,"summary")?,384),"provenance":note["provenance"],"revision":note["revision"],"updatedAt":note["updatedAt"]});
     if !fits(&base,b.saturating_sub(256))?{base["title"]=json!(clip(s(&note,"title")?,80));base["summary"]=json!(clip(s(&note,"summary")?,100));}
+    if note["kind"]=="Event"{base["occurredOn"]=note["occurredOn"].clone();}
     let body=s(&note,"body")?;
     if let Some(offset)=a.get("bodyOffset"){
         let start=offset.as_u64().ok_or_else(||anyhow!("Invalid body offset"))? as usize;
