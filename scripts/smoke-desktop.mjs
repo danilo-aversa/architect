@@ -163,6 +163,7 @@ try{
  await page.getByRole("button",{name:"Architecture",exact:true}).click();
  await page.locator(".arch-list").getByRole("button",{name:/^Smoke API Interface/}).click();
  await page.locator(".arch-edge").filter({hasText:"Smoke core"}).waitFor();
+ await page.getByRole("button",{name:"Show map",exact:true}).click();await page.locator(".arch-map").getByRole("button",{name:/Smoke core/}).waitFor();
  await page.getByRole("button",{name:"Entity history",exact:true}).click();
  await page.getByText("r1 · Smoke API · Planned",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Close architecture",exact:true}).click();

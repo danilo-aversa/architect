@@ -383,7 +383,7 @@ mod tests{
         let r=dispatch(&mut c,"architecture.shared.relations",&a).unwrap();
         assert_eq!(r["items"][0]["target"]["name"],"AI_VISIBLE_NOTE");assert!(r["nextOffset"].is_null());assert!(!r.to_string().contains("PRIVATE_"));
         let mut hidden=a.clone();hidden["targetKind"]=json!("source");assert!(dispatch(&mut c,"architecture.shared.relations",&hidden).is_err());
-        let mut e=e;e["description"]=json!("🌊 \\"\n".repeat(900));let expected=e["description"].as_str().unwrap().to_owned();dispatch(&mut c,"architecture.save",&e).unwrap();
+        let mut e=e;e["description"]=json!("🌊 \"\\\n".repeat(900));let expected=e["description"].as_str().unwrap().to_owned();dispatch(&mut c,"architecture.save",&e).unwrap();
         let mut req=json!({"projectId":p,"id":e["id"],"revision":"2","bodyOffset":0,"budgetBytes":1024});let mut all=String::new();
         loop{let r=dispatch(&mut c,"architecture.shared.get",&req).unwrap();assert!(context::fits(&r,1024).unwrap());all.push_str(r["value"].as_str().unwrap());if let Some(next)=r["nextOffset"].as_u64(){req["bodyOffset"]=json!(next);}else{break;}}
         assert_eq!(all,expected);
