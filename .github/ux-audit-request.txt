@@ -1,1 +1,1 @@
-Initial explicit deep audit; fix second job checkout indentation and run browser and desktop independently.
+Second explicit deep audit: corrected fixture navigation, hidden disclosure handling, native label targets; both-theme contrast and keyboard scroll controls; expanded nested scroll coverage and grouped triage.

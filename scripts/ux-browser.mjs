@@ -78,6 +78,21 @@ async function capture(p,label,options={}){
  console.log("UX_STATE "+label+" "+state.findings.length+" findings ("+state.durationMs+" ms)");
  return state;
 }
+async function scrollStates(p,label,scenario,viewport,theme){
+ // Sample nested scroll panes independently, not only the first screenful.
+ // No artificial scrolling of hidden/collapsed controls.
+ const selectors=[".editor-scroll",".notes-list",".arch-detail",".docs-detail",".register-main",".register-scroll",".collab-detail",".repository-preview",".source-code",".ar-page-body"];
+ const candidates=await p.evaluate(selectors=>selectors.flatMap(selector=>[...document.querySelectorAll(selector)].map((e,index)=>({selector,index,top:e.scrollTop,left:e.scrollLeft,maxY:e.scrollHeight-e.clientHeight,maxX:e.scrollWidth-e.clientWidth,visible:e.getBoundingClientRect().width>80&&e.getBoundingClientRect().height>40&&!e.closest("[hidden]"),scrollY:["auto","scroll"].includes(getComputedStyle(e).overflowY),scrollX:["auto","scroll"].includes(getComputedStyle(e).overflowX)}))).filter(v=>v.visible&&(v.scrollY&&v.maxY>80||v.scrollX&&v.maxX>80)),selectors);
+ for(const c of candidates.slice(0,3)){
+  const loc=p.locator(c.selector).nth(c.index);
+  try{
+   for(const fraction of [.5,1]){
+    await loc.evaluate((e,{c,fraction})=>{e.scrollTop=c.scrollY?Math.round(c.maxY*fraction):c.top;e.scrollLeft=c.scrollX?Math.round(c.maxX*fraction):c.left;},{c,fraction});
+    await settle(p);await capture(p,label+"-scroll-"+c.selector.slice(1)+"-"+Math.round(fraction*100),{});
+   }
+  }finally{await loc.evaluate((e,c)=>{e.scrollTop=c.top;e.scrollLeft=c.left;},c);}
+ }
+}
 async function scanMatrix(){
  for(const viewport of sizes)for(const theme of deep?["dark","light"]:[viewport.width===850?"light":"dark"]){
   const variant=deep&&viewport.width===850?"stress":"normal";
@@ -92,6 +107,7 @@ async function scanMatrix(){
      await settle(p);
      // Report-only audit observations; scenario execution is asserted separately.
      await capture(p,label,{latencyMs:Math.round(performance.now()-t),keyboard:deep&&viewport.width===1320&&theme==="dark"&&["knowledge","architecture","registers","settings","ai-remote"].includes(scenario.id),axe:deep&&viewport.width===1320});
+     if(deep&&viewport.width===850&&theme==="dark"&&["knowledge","architecture","documents","registers","repository","work-items","ai-remote","settings"].includes(scenario.id))await scrollStates(p,label,scenario,viewport,theme);
     }catch(e){report.errors.push({state:label,stage:"scenario",message:String(e).slice(0,1600)});console.error("UX_SCENARIO_FAILED "+label+" "+String(e).slice(0,300));await report.write();}
    }
    for(const error of [...new Set(errors)])report.errors.push({state:theme+"-"+viewport.width,stage:"renderer",message:error.slice(0,1000)});

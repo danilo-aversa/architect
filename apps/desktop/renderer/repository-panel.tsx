@@ -1,4 +1,4 @@
-import { Icon, Disclosure, DisclosureTitle, Layout, Text, FieldLabel, FieldInput, Button, ListRow, WorkspacePage } from "./ui/index.js";
+import { Icon, Disclosure, DisclosureTitle, Layout, Text, ScrollableContent, FieldLabel, FieldInput, Button, ListRow, WorkspacePage } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 
 type Status={watchEnabled:boolean;watchPending:boolean;watchFaulted:boolean;attached:boolean;status:string;hasSnapshot:boolean;generation:string|null;snapshotAtMs:number|null;files:number;semanticFacts:number;semanticPartialFiles:number;callSites:number;callPartialFiles:number;parserVersion:string;partial:boolean;errors:number;changed:number;removed:number;readBytes:number;elapsedMs:number;visited:number;found:number;error?:string};
@@ -13,11 +13,11 @@ const encoder=new TextEncoder();
 const formatError=(e:unknown)=>e instanceof Error?e.message:String(e);
 function SourceLines({preview,range}:{preview:Preview;range:Range|null}){
  let offset=preview.offset;
- return <Layout className="source-code">{preview.text.split("\n").map((line,i)=>{
+ return <ScrollableContent className="source-code" label="Source preview">{preview.text.split("\n").map((line,i)=>{
    const start=offset;const length=encoder.encode(line).length;offset+=length+1;
    const hit=range!==null&&start<range.endByte&&start+length+1>range.startByte;
    return <Layout className={hit?"source-highlight":""} key={i}><Text>{preview.firstLine+i}</Text><Text as="code">{line||" "}</Text></Layout>;
- })}</Layout>;
+ })}</ScrollableContent>;
 }
 
 export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()=>void}){

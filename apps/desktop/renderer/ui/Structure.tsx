@@ -14,6 +14,11 @@ export function Text({as:Tag="span",className="",children,...props}:StructuralPr
  const semantic=Tag==="h1"?"wb-h1":Tag==="h2"?"wb-h2":Tag==="h3"?"wb-h3":Tag==="small"?"wb-caption":Tag==="pre"||Tag==="code"?"wb-code":"";
  return <Tag {...props} className={semantic+" "+className}>{children}</Tag>;
 }
+/** Read-only source/diagnostic viewport with a native keyboard scroll target.
+ * Features choose a registered layout role, never inject focus/visual props. */
+export function ScrollableContent({as:Tag="div",label,className="",children}:{as?:"div"|"pre";label:string;className?:string;children:ReactNode}){
+ return <Tag role="region" aria-label={label} tabIndex={0} className={(Tag==="pre"?"wb-code":"ar-layout")+" ar-scrollable-content "+className}>{children}</Tag>;
+}
 export function Form(props:Omit<ComponentPropsWithoutRef<"form">,"style"|"dangerouslySetInnerHTML">){return <form {...props} className={"ar-form "+(props.className||"")}/>;}
 export function FieldGroup(props:Omit<ComponentPropsWithoutRef<"fieldset">,"style"|"dangerouslySetInnerHTML">){return <fieldset {...props} className={"ar-field-group "+(props.className||"")}/>;}
 export function FieldLabel({className="",children,...props}:Omit<ComponentPropsWithoutRef<"label">,"style"|"dangerouslySetInnerHTML">){

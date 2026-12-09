@@ -95,6 +95,7 @@
     "RelativeDate",
     "RichTooltip",
     "ScrollRegion",
+    "ScrollableContent",
     "SearchField",
     "SecondaryNavigation",
     "SelectableCard",
@@ -205,6 +206,7 @@
     "RelativeDate",
     "RichTooltip",
     "ScrollRegion",
+    "ScrollableContent",
     "SearchField",
     "SecondaryNavigation",
     "SelectableCard",
@@ -371,6 +373,7 @@
     "Layout",
     "ListRow",
     "ModalWindow",
+    "ScrollableContent",
     "Text",
     "WorkspacePage"
   ],
