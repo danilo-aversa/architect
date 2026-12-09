@@ -58,7 +58,11 @@ const scenarios=[
  {id:"settings",nav:"Settings",prepare:async p=>{await field(p,"Storage root directory").waitFor();await p.getByRole("button",{name:"Advanced storage locations",exact:true}).click();await field(p,"MCP directory").waitFor();}},
  {id:"archive",nav:"Archive",prepare:async p=>{await pick(p,/Fixture archived decision/);await field(p,"Record title").waitFor();}}
 ];
-const sizes=deep?[{width:850,height:580},{width:1024,height:640},{width:1320,height:850},{width:1920,height:1080}]:[{width:1320,height:850},{width:850,height:580}];
+const selected=arg("--scenario"),selectedTheme=arg("--theme"),selectedSize=arg("--viewport");
+if(selected&&!scenarios.some(s=>s.id===selected))throw Error("Unknown UX scenario");
+if(selectedTheme&&!["dark","light"].includes(selectedTheme))throw Error("Unknown UX theme");
+if(selectedSize&&!/^(850x580|1024x640|1320x850|1920x1080)$/.test(selectedSize))throw Error("Unknown UX viewport");
+const sizes=selectedSize?[{width:Number(selectedSize.split("x")[0]),height:Number(selectedSize.split("x")[1])}]:deep?[{width:850,height:580},{width:1024,height:640},{width:1320,height:850},{width:1920,height:1080}]:[{width:1320,height:850},{width:850,height:580}];
 const quickIds=new Set(["knowledge","documents","architecture","registers","ai-remote","settings"]);
 async function contextFor(viewport,theme,empty=false,variant="normal",motion="reduce"){
  const context=await browser.newContext({viewport,deviceScaleFactor:1,locale:"en-US",timezoneId:"UTC",reducedMotion:motion,bypassCSP:!!axeSource});
@@ -94,11 +98,11 @@ async function scrollStates(p,label,scenario,viewport,theme){
  }
 }
 async function scanMatrix(){
- for(const viewport of sizes)for(const theme of deep?["dark","light"]:[viewport.width===850?"light":"dark"]){
+ for(const viewport of sizes)for(const theme of selectedTheme?[selectedTheme]:deep?["dark","light"]:[viewport.width===850?"light":"dark"]){
   const variant=deep&&viewport.width===850?"stress":"normal";
   const {context,p,errors}=await contextFor(viewport,theme,false,variant);
   try{
-   for(const scenario of scenarios.filter(s=>deep||quickIds.has(s.id))){
+   for(const scenario of scenarios.filter(s=>selected?s.id===selected:deep||quickIds.has(s.id))){
     const label=scenario.id+"-"+theme+"-"+viewport.width+"x"+viewport.height;
     try{
      await boot(p);const t=performance.now();
@@ -224,7 +228,7 @@ async function journeys(){
 try{
  const channel=process.env.UX_BROWSER_CHANNEL||(process.platform==="win32"?"msedge":undefined);
  browser=await chromium.launch({headless:true,...(channel?{channel}:{}),...(process.env.UX_BROWSER_EXECUTABLE?{executablePath:process.env.UX_BROWSER_EXECUTABLE}:{})});
- await selftest();await scanMatrix();await journeys();await themeAndMenus();await compositionAudit();
+ if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await compositionAudit();}
  if(baseline)await compareBaseline(report,browser,resolve(baseline));
 }catch(e){report.errors.push({state:"harness",stage:"execution",message:String(e).slice(0,2000)});}
 finally{if(browser)await browser.close();await new Promise(ok=>server.close(ok));const summary=await report.write();console.log("UX_SUMMARY "+JSON.stringify(summary));if(report.errors.length){for(const e of report.errors)console.error("UX_EXECUTION_ERROR "+JSON.stringify(e));}if(report.errors.length||!report.states.length||strict&&summary.findings.error)process.exitCode=1;}
