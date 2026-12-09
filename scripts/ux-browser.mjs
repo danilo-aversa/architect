@@ -36,8 +36,9 @@ async function selftest(){
   await p.setContent('<!doctype html><html lang="en"><style>body{background:white;color:black}button{position:absolute;width:100px;height:30px}#one{left:10px;top:10px}#two{left:30px;top:12px}#bad{left:10px;top:65px;width:10px;height:10px}#clip{width:50px;overflow:hidden;white-space:nowrap}#clip span{display:inline-block;width:300px}#contrast{color:#aaa;font-size:12px}#covered{left:10px;top:220px}#mask{position:absolute;left:8px;top:218px;width:110px;height:35px;background:white;z-index:10}</style><button id="one">First</button><button id="two">Second</button><button id="bad"></button><p id="contrast" style="margin-top:110px">Low contrast</p><div id="clip"><span>Some text that cannot possibly fit</span></div><button id="covered">Covered</button><div id="mask"></div></html>');
   const bad=await inspect(p,{deep:true}),rules=new Set(bad.findings.map(x=>x.rule));
   for(const id of ["control-name","target-size","control-overlap","text-contrast","covered-control"])assert.ok(rules.has(id),"Audit self-test did not detect "+id+": "+[...rules].join(", "));
-  await p.setContent('<!doctype html><html lang="en"><style>body{background:#fff;color:#111;font:16px sans-serif}button,input{min-height:32px;margin:6px;border:1px solid #444;color:#111;background:#fff}</style><label>Project<input></label><button>Save project</button><p>Clear text</p></html>');
+  await p.setContent('<!doctype html><html lang="en"><style>body{background:#fff;color:#111;font:16px sans-serif}button,input{min-height:32px;margin:6px;border:1px solid #444;color:#111;background:#fff}</style><label>Project<input></label><label style="display:inline-flex;align-items:center;min-height:30px"><input type="checkbox" style="min-height:0;width:16px;height:16px"> Larger associated target</label><details><summary>Advanced</summary><button style="width:2px;height:2px"></button><p style="color:#aaa">Hidden low contrast</p></details><button>Save project</button><p>Clear text</p></html>');
   const good=await inspect(p,{deep:true});assert.ok(!good.findings.some(x=>x.severity==="error"),"Clean fixture must not produce error findings: "+JSON.stringify(good.findings));
+  assert.ok(!good.findings.some(x=>x.rule==="target-size"&&x.element.includes("Larger associated target")),"Native checkbox label must count as hit target");
   report.journeys.push({name:"Detector negative and positive browser fixtures",status:"PASS",rules:[...rules]});
  }finally{await p.close();}
 }
@@ -104,12 +105,16 @@ async function journeys(){
   await boot(p);await pick(p,/Fixture decision/);
   const title=field(p,"Record title");await title.waitFor();const before=await title.inputValue();
   await title.fill(before+" — draft");
-  p.once("dialog",d=>d.dismiss());await click(p,"Architecture");
+  // Knowledge intentionally stays mounted while a different module is open.
+  // Check that the draft survives, then check the destructive record switch guard.
+  await click(p,"Architecture");await p.locator(".ar-workspace-page[aria-label=Architecture]").waitFor();
+  await click(p,"Knowledge");assert.equal(await title.inputValue(),before+" — draft");
+  const rejected=p.waitForEvent("dialog");const attempt=pick(p,/Fixture standing rule/);const dialog=await rejected;await dialog.dismiss();await attempt;
   assert.equal(await title.inputValue(),before+" — draft");
   await click(p,"Save");await p.getByText("Saved locally",{exact:true}).waitFor();
   await click(p,"Architecture");await p.locator(".ar-workspace-page[aria-label=Architecture]").waitFor();
   await click(p,"Knowledge");assert.equal(await title.inputValue(),before+" — draft");
-  report.journeys.push({name:"Edit → reject navigation → save → navigate → return",status:"PASS",source:"renderer-fixture",actions:5});
+  report.journeys.push({name:"Edit → switch module → return with draft → reject destructive record switch → save → navigate → return",status:"PASS",source:"renderer-fixture",actions:8});
   if(deep){
    await boot(p);await field(p,"Search knowledge").fill("not-a-matching-record");await p.getByText("No matching records",{exact:true}).waitFor();await capture(p,"knowledge-no-results-dark-1320x850",{axe:true});
    await field(p,"Search knowledge").fill("");await pick(p,/Fixture decision/);await click(p,"History");await p.getByText("REVISION HISTORY",{exact:true}).waitFor();await capture(p,"knowledge-history-dark-1320x850",{keyboard:true,axe:true});

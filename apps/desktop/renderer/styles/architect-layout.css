@@ -17,7 +17,7 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 }
 .wb-shell[data-wb-full-layout="true"][data-wb-theme="light"]{
  --wb-canvas:#ffffff;--wb-surface:#f7f8fa;--wb-raised:#ffffff;--wb-sunken:#f1f3f5;
- --wb-fg:#202630;--wb-secondary:#515b69;--wb-muted:#687384;--wb-border:#a4aebc;
+ --wb-fg:#202630;--wb-secondary:#515b69;--wb-muted:#596575;--wb-border:#a4aebc;
  --wb-border-subtle:#e0e4e9;--wb-border-strong:#8793a3;
  --wb-accent:#315fc6;--wb-accent-hover:#254fae;--wb-inverse:#ffffff;--wb-selection:#e9effb;
  --wb-hover:#edf0f4;--wb-field-bg:#f3f5f7;--wb-overlay:#fff;

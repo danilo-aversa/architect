@@ -48,9 +48,11 @@ export function analyzeDom({deep=false,maxNodes=5000,maxFindings=250}={}){
  const inView=r=>area(intersect(r,vp))>1;
  const round=r=>({x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)});
  const activeDialog=[...root.querySelectorAll("dialog[open]")].at(-1);
- const ignored=e=>!!e.closest("[hidden],[inert],script,style,svg,[aria-hidden=true]")&& !e.matches("button,input,select,textarea");
+ const ignored=e=>!!e.closest("[hidden],[inert],script,style,svg")||!!e.closest("[aria-hidden=true]")&&!e.matches("button,input,select,textarea");
  function visible(e){
   if(!(e instanceof Element)||!e.isConnected||ignored(e)||activeDialog&&!activeDialog.contains(e))return false;
+  // Closed native details have layout boxes for hidden descendants in Chromium. Only the first summary is exposed.
+  for(let n=e.parentElement;n&&n!==root.parentElement;n=n.parentElement)if(n.matches("details:not([open])")){const summary=[...n.children].find(c=>c.localName==="summary");if(!summary?.contains(e))return false;}
   const r=rect(e),s=css(e);if(r.width<1||r.height<1||s.visibility==="hidden"||s.visibility==="collapse"||s.display==="none")return false;
   for(let n=e;n&&n!==root.parentElement;n=n.parentElement)if(Number(css(n).opacity)===0||n.hidden)return false;
   return true;
@@ -100,7 +102,10 @@ export function analyzeDom({deep=false,maxNodes=5000,maxFindings=250}={}){
   if(!n.value)finding("control-name",e,"Interactive element has no accessible name.",r,{placeholder:e.getAttribute("placeholder")||null});
   else if(n.source==="title")finding("title-only",e,"Control is named only by a title tooltip.");
   if(!inView(v))continue;
-  if(r.width<23.5||r.height<23.5)finding("target-size",e,"Hit target "+Math.round(r.width)+" × "+Math.round(r.height)+" px.",r,{width:r.width,height:r.height});
+  // A native checkbox/radio label is itself a pointer target, unlike a bare icon.
+  const labels=e.matches("input[type=checkbox],input[type=radio]")?[...(e.labels||[])].filter(l=>visible(l)&&l.control===e&&l.querySelectorAll("input,button,select,textarea,a[href]").length<=1):[];
+  const target=labels.map(l=>clipped(l)).find(b=>b.width>=24&&b.height>=24)||r;
+  if(target.width<23.5||target.height<23.5)finding("target-size",e,"Hit target "+Math.round(target.width)+" × "+Math.round(target.height)+" px.",target,{width:target.width,height:target.height,labelTarget:labels.length>0});
   // Intentional scrolling is not clipping: only non-scrollable ancestors are diagnosed.
   for(let p=e.parentElement;p&&p!==root.parentElement;p=p.parentElement){
    const ps=css(p),pr=rect(p);
