@@ -18,6 +18,11 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
   ipcMain.handle("architect:root",async e=>{if(!trusted(e))throw Error("Operation not available.");const r=await dialog.showOpenDialog(win,{properties:["openDirectory"]});return r.canceled?null:r.filePaths[0];});
   ipcMain.handle("architect:export",async(e,projectId)=>{if(!trusted(e))throw Error("Operation not available.");const r=await dialog.showSaveDialog(win,{title:"Export project",defaultPath:"architect-project.json",filters:[{name:"Architect JSON",extensions:["json"]}]});return r.canceled||!r.filePath?{exported:false}:core.call("project.export",{projectId,path:r.filePath});});
   ipcMain.handle("architect:copy",(e,text)=>{if(!trusted(e)||typeof text!=="string"||Buffer.byteLength(text)>65536)throw Error("Invalid copy request");clipboard.writeText(text);return true;});
+  ipcMain.handle("architect:backup",async e=>{if(!trusted(e))throw Error("Operation not available.");
+    const r=await dialog.showSaveDialog(win,{title:"Back up all Architect projects",defaultPath:"Architect-backup.sqlite",filters:[{name:"SQLite database",extensions:["sqlite"]}]});
+    if(r.canceled||!r.filePath)return {saved:false};
+    return core.call("data.backup",{path:r.filePath});
+  });
   ipcMain.handle("architect:data-path",e=>{if(!trusted(e))throw Error("Operation not available.");return data;});
   win=new BrowserWindow({width:1320,height:850,minWidth:850,minHeight:580,title:"Architect",backgroundColor:"#15181e",webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",e=>e.preventDefault());win.webContents.on("will-attach-webview",e=>e.preventDefault());

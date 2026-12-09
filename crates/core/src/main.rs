@@ -11,6 +11,7 @@ mod collaboration;
 mod registers;
 mod repository;
 mod shared;
+mod backup;
 
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
@@ -130,6 +131,7 @@ fn export_project(c:&Connection,p:&str,path:&Path)->Result<Value>{
 }
 fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m {
+      "data.backup"=>backup::create(c,Path::new(field(a,"path",16384,true)?)),
       "ping"=>Ok(json!({"protocol":1,"version":env!("CARGO_PKG_VERSION")})),
       m if m.starts_with("context.") => context::dispatch(c,m,a),
       m if m.starts_with("work.") || m.starts_with("chat.") => collaboration::dispatch(c,m,a),
