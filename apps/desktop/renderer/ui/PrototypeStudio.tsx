@@ -149,7 +149,19 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  function commit(p:Partial<StudioDocument>){setHistory(h=>[...h,doc]);setFuture([]);onChange({...doc,...p});}
  function undo(){if(!history.length)return;setFuture(f=>[doc,...f]);onChange(history.at(-1)!);setHistory(h=>h.slice(0,-1));setSelected([]);}
  function redo(){if(!future.length)return;setHistory(h=>[...h,doc]);onChange(future[0]);setFuture(f=>f.slice(1));setSelected([]);}
- function updateNodes(changes:Transform[]){const byId=new Map(changes.map(c=>[c.id,c]));commit({nodes:doc.nodes.map(n=>{const c=byId.get(n.id);return c?{...n,rect:c.rect}:n;})});}
+ function updateNodes(changes:Transform[]){
+  const byId=new Map(changes.map(change=>[change.id,change.rect]));
+  let changed=false;
+  const nodes=doc.nodes.map(n=>{
+   const rect=byId.get(n.id);
+   if(!rect)return n;
+   const before=n.rect||defaultRect(n,local.indexOf(n),frame);
+   if(before.x===rect.x&&before.y===rect.y&&before.width===rect.width&&before.height===rect.height)return n;
+   changed=true;
+   return {...n,rect};
+  });
+  if(changed)commit({nodes});
+ }
  function updateActive(p:Partial<StudioNode>){if(active)commit({nodes:doc.nodes.map(n=>n.id===active.id?{...n,...p}:n)});}
  function select(id:string,multi:boolean){const n=local.find(x=>x.id===id);if(!n)return;const ids=n.group?local.filter(x=>x.group===n.group).map(x=>x.id):[id];setSelected(v=>multi?(ids.every(i=>v.includes(i))?v.filter(i=>!ids.includes(i)):[...new Set([...v,...ids])]):v.includes(id)?v:ids);}
  function changeScreen(name:string){setScreen(name);setSelected([]);setRename("");}
