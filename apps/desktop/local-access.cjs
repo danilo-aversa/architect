@@ -15,14 +15,14 @@ const architectureReads=new Set(["architecture.shared.search","architecture.shar
 const repositoryReads=new Set(["repository.shared.status","repository.shared.search","repository.shared.read"]);
 const MAX=1024*1024;
 class LocalAccess {
- constructor(core,data,bridge,changed,mutated=()=>{},mode="local",grantId=null){this.mode=mode;this.grantId=grantId;this.mutated=mutated;this.core=core;this.path=join(data,grantId?"mcp-chat-"+grantId+".json":mode==="remote"?"mcp-remote.json":"mcp-local.json");this.bridge=bridge;this.changed=changed;this.session=null;this.starting=false;rmSync(this.path,{force:true});}
+ constructor(core,data,bridge,changed,mutated=()=>{},mode="local",grantId=null){this.mode=mode;this.grantId=grantId;this.mutated=mutated;this.core=core;this.path=join(data,grantId?"mcp-chat-"+grantId+".json":mode==="remote"?"mcp-remote.json":"mcp-local.json");this.bridge=bridge;this.changed=changed;this.session=null;this.starting=false;this.generation=0;rmSync(this.path,{force:true});}
  status(){const s=this.session;return {mode:this.mode,grantId:this.grantId,direction:s?.direction??false,workerSlotId:s?.workerSlotId??null,workerConversationId:s?.workerConversationId??null,workerLabel:s?.workerLabel??null,active:!!s,lastSuccess:s?.lastSuccess??null,projectId:s?.projectId??null,allowWrite:s?.allowWrite??false,collaboration:s?.collaboration??false,registerId:s?.registerId??null,registerName:s?.registerName??null,registerWrite:s?.registerWrite??false,documentId:s?.documentId??null,documentTitle:s?.documentTitle??null,architectureShared:s?.architectureShared??false,repositoryShared:!!s?.repositoryScope,repositoryRoot:s?.repositoryRoot??null,configPath:this.path,bridge:this.bridge};}
  async enable(projectId,allowWrite,scope={}){
   if(this.starting)throw Error("Connection is starting");
   if(typeof projectId!=="string"||typeof allowWrite!=="boolean")throw Error("Invalid connection settings");
   if(!scope||typeof scope!=="object"||Array.isArray(scope))throw Error("Invalid sharing scope");
   const architectureShared=scope.architectureShared===true,collaboration=scope.collaboration===true,registerId=typeof scope.registerId==="string"&&scope.registerId?scope.registerId:null,registerWrite=!!registerId&&scope.registerWrite===true;
-  this.starting=true;
+  this.starting=true;let generation=this.generation;
   try{
    await this.core.call("context.overview",{projectId});
    let registerName=null;if(registerId){const info=await this.core.call("register.get",{projectId,registerId});registerName=info.name;}
@@ -31,12 +31,13 @@ class LocalAccess {
    if(documentId){const doc=await this.core.call("document.get",{projectId,id:documentId});if(doc.archived)throw Error("Document archived");documentTitle=doc.title;}
    const direction=!this.grantId&&collaboration&&scope.direction===true;let workerSlotId=null,workerConversationId=null,workerLabel=null;
    if(this.grantId){const slot=await this.core.call("chat.get",{projectId,id:scope.workerSlotId});if(slot.conversationId!==scope.workerConversationId)throw Error("Conversation changed; refresh the chat list");workerSlotId=slot.id;workerConversationId=slot.conversationId;workerLabel=slot.label;}
-   this.disable();
+   if(generation!==this.generation)throw Error("Connection setup cancelled");this.disable();generation=this.generation;
    const s={projectId,allowWrite,direction,workerSlotId,workerConversationId,workerLabel,documentId,documentTitle,architectureShared,repositoryScope,repositoryRoot,collaboration,registerId,registerName,registerWrite,lastSuccess:null,token:randomBytes(32).toString("hex"),server:null,sockets:new Set()};
    s.server=createServer(socket=>this.accept(s,socket));
    try{
     await new Promise((ok,fail)=>{s.server.once("error",fail);s.server.listen(0,"127.0.0.1",()=>{s.server.removeListener("error",fail);ok();});});
     s.server.on("error",()=>{if(this.session===s)this.disable();});
+    if(generation!==this.generation)throw Error("Connection setup cancelled");
     this.session=s;
     const temp=this.path+"."+randomBytes(8).toString("hex");
     try{writeFileSync(temp,JSON.stringify({port:s.server.address().port,token:s.token,projectId}),{mode:0o600,flag:"wx"});renameSync(temp,this.path);}finally{rmSync(temp,{force:true});}
@@ -70,12 +71,13 @@ class LocalAccess {
     const params={...supplied,projectId:s.projectId,...(isRegister?{registerId:s.registerId}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{})};
     const result=s.workerSlotId?await this.core.call("coordinator.worker",{projectId:s.projectId,slotId:s.workerSlotId,conversationId:s.workerConversationId,method:r.method,params}):await this.core.call(r.method,params);
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});
+    if(["coordinator.reserve","coordinator.work.save","coordinator.start","coordinator.deliver"].includes(r.method))this.mutated({type:"collaboration",kind:r.method==="coordinator.work.save"?"work":"chat",projectId:s.projectId,id:result.id,revision:result.revision});
     if(r.method===registerWrite)this.mutated({type:"register",projectId:s.projectId,registerId:s.registerId,rowId:result.rowId,columnId:result.columnId,revision:result.revision});
     if(this.session!==s)return reject("Connection disabled");
     s.lastSuccess=new Date().toISOString();this.changed(this.status());reply({ok:true,result});
    }catch(e){reject(String(e?.message||"Request rejected").slice(0,512));}
   });
  }
- disable(){const s=this.session;this.session=null;if(s){for(const socket of s.sockets)socket.destroy();s.server.close();}try{rmSync(this.path,{force:true});}catch{}this.changed(this.status());return this.status();}
+ disable(){this.generation++;const s=this.session;this.session=null;if(s){for(const socket of s.sockets)socket.destroy();s.server.close();}try{rmSync(this.path,{force:true});}catch{}this.changed(this.status());return this.status();}
 }
 module.exports={LocalAccess};

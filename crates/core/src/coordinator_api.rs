@@ -28,7 +28,7 @@ pub(super) fn direction(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
 }
 pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let slot=id(a,"slotId")?;let conv=id(a,"conversationId")?;
-    let current=collaboration::bound_slot(c,p,slot,conv)?;
+    collaboration::bound_slot(c,p,slot,conv)?;
     let method=s(a,"method")?;let params=a.get("params").ok_or_else(||anyhow!("Missing call parameters"))?;
     ensure!(params["projectId"]==p,"Project scope mismatch");
     match method{
@@ -38,7 +38,7 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
         },
         "coordinator.assigned"=>{
             let work=id(params,"id")?;
-            let active=current["currentAssignment"]["payload"]["workIds"].as_array().is_some_and(|ids|ids.iter().any(|id|id==work));
+            let active=collaboration::assigned(c,p,slot,work)?;
             ensure!(active,"Work item is not in this chat's current assignment");
             shared::dispatch(c,"shared.work.get",params)
         },

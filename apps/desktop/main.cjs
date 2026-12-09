@@ -16,7 +16,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
   core=new CoreClient(app.isPackaged?join(process.resourcesPath,"core",exe):join(__dirname,"../../target/release",exe),join(data,"architect.sqlite"));
   const bridge=app.isPackaged?join(process.resourcesPath,"core","architect-mcp.exe"):join(__dirname,"../../target/release","architect-mcp"+(process.platform==="win32"?".exe":""));
   const notify=status=>{if(win&&!win.isDestroyed())win.webContents.send("architect:mcp-status",status);};
-  const mutate=change=>{if(win&&!win.isDestroyed())win.webContents.send(change.type==="register"?"architect:register-changed":"architect:knowledge-changed",change);};
+  const mutate=change=>{if(win&&!win.isDestroyed())win.webContents.send(change.type==="register"?"architect:register-changed":change.type==="collaboration"?"architect:collaboration-changed":"architect:knowledge-changed",change);};
   local=new LocalAccess(core,data,bridge,notify,mutate,"local");
   remote=new LocalAccess(core,data,bridge,notify,mutate,"remote");
   function connection(mode){if(mode==="remote")return remote;if(mode==="local"||mode==null)return local;throw Error("Invalid connection mode");}
@@ -25,14 +25,17 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
   ipcMain.handle("architect:mcp-disable",(e,mode)=>{if(!trusted(e))throw Error("Operation not available.");return connection(mode).disable();});
   ipcMain.handle("architect:worker-list",(e,p,mode)=>{
     if(!trusted(e)||!["local","remote"].includes(mode))throw Error("Invalid worker grant request");
+    for(const [id,w] of workers){if(!w.session&&!w.starting)workers.delete(id);}
     return [...workers.values()].map(w=>w.status()).filter(s=>s.projectId===p&&s.mode===mode);
   });
   ipcMain.handle("architect:worker-enable",async(e,p,scope,mode)=>{
     if(!trusted(e)||!["local","remote"].includes(mode)||!scope||typeof scope!=="object")throw Error("Invalid worker grant request");
     if(mode==="remote"&&scope.remoteAcknowledged!==true)throw Error("Explicit remote authorization required");
+    for(const [id,w] of workers){if(!w.session&&!w.starting)workers.delete(id);}
+    const key=JSON.stringify([p,mode,scope.workerSlotId,scope.workerConversationId]);if([...workers.values()].some(w=>w.workerKey===key))throw Error("This conversation already has a grant in this mode");
     if(workers.size>=16)throw Error("At most sixteen worker grants; revoke unused grants");
-    const id=randomUUID();const worker=new LocalAccess(core,data,bridge,()=>{},mutate,mode,id);workers.set(id,worker);
-    try{return await worker.enable(p,scope.allowWrite===true,scope);}catch(e){worker.disable();workers.delete(id);throw e;}
+    const id=randomUUID();const worker=new LocalAccess(core,data,bridge,()=>{},mutate,mode,id);worker.workerKey=key;workers.set(id,worker);
+    try{const status=await worker.enable(p,scope.allowWrite===true,scope);if(workers.get(id)!==worker){worker.disable();throw Error("Worker setup cancelled");}return status;}catch(e){worker.disable();workers.delete(id);throw e;}
   });
   ipcMain.handle("architect:worker-disable",(e,id)=>{
     if(!trusted(e)||!workers.has(id))throw Error("Worker grant not found");

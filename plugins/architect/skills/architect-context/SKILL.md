@@ -15,7 +15,7 @@ Architect is project memory, not an execution system. Use this skill whenever st
 
 For project-facing output, follow architect-communication; use the relevant template only. For a simple lookup, answer directly with a source pointer and material uncertainty, not a formal report.
 
-## Runtime operations in Architect 0.18
+## Runtime operations in Architect 0.19
 
 Discover the installed tools; do not assume future APIs exist. In the current native bridge:
 - Start with project_overview, then search_knowledge with a targeted query (usually five hits). Save changeCursor and use knowledge_changes since that cursor later. Follow until/nextSince only if more changes matter.
@@ -33,3 +33,5 @@ When code matters, repository_overview returns snapshot generation, timestamp an
 ## Cross-domain discovery
 
 Use search_project for a targeted question that spans multiple shared domains. Prefer the narrowest domains; the default searches enabled Knowledge, architecture, documents, work, files, symbols and register domains. It returns compact pointers within one budget, not full records. Check each domain state and more flag; an unavailable/partial index is not evidence of absence. Expand with the domain-specific search or exact-ID getter, not by requesting all data. For documents, document_outline returns section IDs and revisions; search the outline, then get_document_section with documentId/id, exact revision and bodyOffset. Continue with nextOffset only if needed. A stale outlineRevision requires restarting the outline search. Archived sections and unshared documents remain unavailable.
+
+For a conversation-bound worker, current_chat is the preferred first call; retrieve only its active linked work and named detail fields. Direction may use explicit save_work_item/reserve_chat tools. A grant is a configured capability, not automatic conversation identity.
