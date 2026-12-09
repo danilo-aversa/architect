@@ -83,6 +83,21 @@ jobs:
       - name: Build Windows installer
         if: github.event_name == 'push' || inputs.profile == 'release'
         run: npm run package:win
+      - name: Install exact Windows distribution
+        if: github.event_name == 'push' || inputs.profile == 'release'
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem dist -File -Filter '*.exe')
+          if ($installers.Count -ne 1) { throw 'Expected exactly one installer' }
+          $destination = Join-Path $env:RUNNER_TEMP 'ArchitectInstalled'
+          if (Test-Path $destination) { throw 'Installer destination already exists' }
+          $process = Start-Process -FilePath $installers[0].FullName -ArgumentList @('/S',"/D=$destination") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exit code $($process.ExitCode)" }
+          foreach ($file in @('Architect.exe','resources/core/architect-core.exe','resources/core/architect-mcp.exe','resources/app.asar')) {
+            if (!(Test-Path (Join-Path $destination $file))) { throw "Installed file missing: $file" }
+          }
+          "ARCHITECT_SMOKE_APP_DIR=$destination" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "INSTALLER PASS $($installers[0].Name) installed into $destination"
       - name: Packaged application smoke
         env:
           ARCHITECT_UX_AUDIT: ${{ (github.event_name == 'push' || inputs.profile == 'release' || inputs.profile == 'diagnostics') && '1' || '0' }}
@@ -174,7 +189,7 @@ jobs:
           (cd release && sha256sum Architect-Windows-x64.exe > SHA256SUMS.txt)
           tag="v${version}-build.${GITHUB_RUN_NUMBER}"
           title="Architect ${version} (build ${GITHUB_RUN_NUMBER})"
-          printf 'Windows x64 installer. Unsigned development build.\n\nSource: %s\n\nBuild and packaged application smoke: passed.\n\nWorkflow: %s/%s/actions/runs/%s\n' \
+          printf 'Windows x64 installer. Unsigned development build.\n\nSource: %s\n\nInstallation and installed application smoke: passed.\n\nWorkflow: %s/%s/actions/runs/%s\n' \
             "$source" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > release-notes.md
 
           # A failed upload leaves a draft, never an incomplete public release.

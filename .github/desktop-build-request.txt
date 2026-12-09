@@ -1,1 +1,1 @@
-Retry permanent Windows release from current MAIN after correcting compact-navigation token contract; includes unified Knowledge/Documents. 2026-12-09.
+Release completed UI/UX catalogue and studio from MAIN; require actual NSIS installation and installed app smoke; 2026-12-09.

@@ -8,6 +8,7 @@ import {createInterface} from "node:readline";
 import {randomUUID} from "node:crypto";
 import workbookFixture from "./xlsx-fixture.cjs";
 import {assertSharedUi,assertTokenPropagation} from "./ui-runtime.mjs";
+const applicationDir=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpacked");
 const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-smoke-"));let app,client;
 try{
  const storageRoot=join(data,"Storage"),locator=join(data,"Architect.storage.json");
@@ -15,7 +16,7 @@ try{
  const initialStorage=storageApi.ensureDirs(storageApi.defaults(storageRoot));
  storageApi.saveConfig(locator,initialStorage,{create:true});
  const mcpData=initialStorage.paths.mcp;
- const launch=(windowed=true)=>electron.launch({executablePath:resolve("dist/win-unpacked/Architect.exe"),env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator,ARCHITECT_TEST_WINDOWED:windowed?"1":"0"}});
+ const launch=(windowed=true)=>electron.launch({executablePath:join(applicationDir,"Architect.exe"),env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator,ARCHITECT_TEST_WINDOWED:windowed?"1":"0"}});
 
  app=await launch(false);let page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Online",{exact:true}).waitFor({timeout:30000});
  const nativeState=()=>app.evaluate(({BrowserWindow,Menu})=>{const w=BrowserWindow.getAllWindows()[0];return{fullscreen:w.isFullScreen(),maximized:w.isMaximized(),minimized:w.isMinimized(),menu:Menu.getApplicationMenu()!==null};});
@@ -62,7 +63,7 @@ try{
  let config=join(mcpData,"mcp-local.json");const cfg=JSON.parse(await readFile(config,"utf8"));
  assert.equal(cfg.token.length,64);
  let lines,seq=0;const pending=new Map();
- function connect(){client=spawn(resolve("dist/win-unpacked/resources/core/architect-mcp.exe"),["--config",config],{stdio:["pipe","pipe","pipe"],windowsHide:true});
+ function connect(){client=spawn(join(applicationDir,"resources","core","architect-mcp.exe"),["--config",config],{stdio:["pipe","pipe","pipe"],windowsHide:true});
  client.stderr.on("data",()=>{});
  lines=createInterface({input:client.stdout});
  lines.on("line",line=>{const v=JSON.parse(line),p=pending.get(v.id);if(p){clearTimeout(p.timer);pending.delete(v.id);p.resolve(v);}});}
@@ -275,7 +276,7 @@ try{
  await page.getByRole("button",{name:"Architecture",exact:true}).click();
  await page.getByRole("button",{name:"UI/UX",exact:true}).click();
  await page.getByRole("button",{name:"Import Architect UI catalogue",exact:true}).click();
- await page.getByRole("status").filter({hasText:"Imported 14 catalogue entries"}).waitFor();
+ await page.getByRole("status").filter({hasText:"Imported 114 catalogue entries"}).waitFor();
  await page.getByRole("textbox",{name:"Search architecture",exact:true}).fill("component.button");
  await page.getByRole("button",{name:/^Button Primitive/}).click();
  assert.equal(await page.getByRole("textbox",{name:"Canonical key",exact:true}).inputValue(),"component.button");
@@ -293,6 +294,7 @@ try{
  await page.getByRole("button",{name:"Action",exact:true}).click();
  await page.getByText("Action: Action",{exact:true}).waitFor();
  console.log("UI/UX: imported catalogue, exact key, native composer and persisted preview PASS");
+ await page.getByRole("button",{name:"Knowledge",exact:true}).click();
 
  await page.getByRole("button",{name:"New record",exact:true}).click();
  await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Initial design choice");

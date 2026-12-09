@@ -71,7 +71,7 @@ pub(super) fn import_bundle(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let mut map=HashMap::<String,(String,bool)>::new();let mut keys=HashSet::new();let mut source_revisions=HashMap::new();
     for e in entities{
         let source_id=id(e,"id")?;ensure!(e["projectId"]==source&&e["kind"]=="UI pattern","Catalogue entity scope/type mismatch");
-        let model=validate_model("UI pattern",e)?;let key=s(&model["ui"],"key")?;ensure!(keys.insert(key),"Duplicate catalogue key");
+        let model=validate_model("UI pattern",e)?;let key=s(&model["ui"],"key")?;ensure!(keys.insert(key.to_owned()),"Duplicate catalogue key");
         let revision=s(e,"revision")?.parse::<i64>()?;ensure!(revision>0,"Invalid entity revision");
         let existing:Option<(String,String)>=tx.query_row("SELECT id,model_json FROM architecture_entities WHERE project_id=?1 AND (json_extract(model_json,'$.ui.key')=?2 OR (json_extract(model_json,'$.ui.origin.projectId')=?3 AND json_extract(model_json,'$.ui.origin.id')=?4)) ORDER BY id LIMIT 1",params![p,key,source,source_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         let mapping=if let Some((id,model))=existing{let model:Value=serde_json::from_str(&model)?;let o=&model["ui"]["origin"];
@@ -122,7 +122,7 @@ pub(super) fn import_bundle(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         let to=&map.get(id(e,"targetId")?).ok_or_else(||anyhow!("Unmapped relationship target"))?.0;
         if entity(&tx,p,from)?["archived"]==true||entity(&tx,p,to)?["archived"]==true{skipped_edges+=1;continue;}
         let relation=s(e,"relation")?;let rationale=field(e,"rationale",2048,false)?;
-        let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM architecture_edges WHERE project_id=?1 AND from_id=?2 AND target_id=?3 AND target_kind='entity' AND relation=?4 AND archived=0)",params![p,from,to,relation],|r|r.get(0))?;
+        let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM architecture_edges WHERE project_id=?1 AND from_id=?2 AND target_id=?3 AND target_kind='entity' AND relation=?4)",params![p,from,to,relation],|r|r.get(0))?;
         if exists{skipped_edges+=1;continue;}
         let i=Uuid::new_v4().to_string();validate_target(&tx,p,from,relation,"entity",Some(to),&i)?;
         tx.execute(&format!("INSERT INTO architecture_edges(id,project_id,from_id,relation,target_kind,target_id,rationale,updated_at) VALUES(?,?,?,?,'entity',?,?,{NOW})"),params![i,p,from,relation,to,rationale])?;

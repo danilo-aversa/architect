@@ -150,6 +150,10 @@ fn validate_ui(model:&Value)->Result<Value>{
         scenarios.push(v);
     }
     record["scenarios"]=json!(scenarios);
+    let mut contract_fields=Vec::new();let mut field_ids=std::collections::HashSet::new();
+    for row in model_list(ui,"contractFields",24)?{let i=id(row,"id")?;ensure!(field_ids.insert(i),"Duplicate UI contract field");contract_fields.push(json!({"id":i,"name":field(row,"name",128,true)?,"kind":ui_choice(row,"kind",&["Prop","Event","Slot","Variant","State"])?,"valueType":ui_text(row,"valueType",256)?,"defaultValue":ui_text(row,"defaultValue",256)?,"required":row["required"].as_bool().ok_or_else(||anyhow!("Invalid required flag"))?,"description":ui_text(row,"description",512)?}));}
+    record["contractFields"]=json!(contract_fields);
+    if let Some(token)=ui.get("token"){ensure!(subtype=="Foundation token"&&token.is_object(),"Token metadata requires Foundation token subtype");record["token"]=json!({"category":ui_choice(token,"category",&["Color","Typography","Spacing","Radius","Elevation","Motion","Density","Breakpoint","Other"])?,"name":ui_text(token,"name",128)?,"light":ui_text(token,"light",256)?,"dark":ui_text(token,"dark",256)?,"unit":ui_text(token,"unit",64)?,"alias":ui_text(token,"alias",128)?});}
     let mut nodes=Vec::new();ids.clear();
     for row in model_list(ui,"nodes",24)?{
         ensure!(subtype=="Prototype","Composition nodes require a Prototype");
@@ -417,7 +421,12 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let mut rows=st.query_map(params![p,archived,query,domain,subtype,surface,task,state,viewport,modality,l+1,o],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     for v in &mut rows{
         let description=v["description"].as_str().unwrap_or("");let short=context::clip(description,320).to_owned();v["description"]=json!(short);
-        if v["kind"]=="UI pattern"{v["uiSubtype"]=json!(v["model"]["ui"]["subtype"].as_str().unwrap_or("Pattern"));v["uiKey"]=v["model"]["ui"]["key"].clone();}
+        if v["kind"]=="UI pattern"{
+            v["uiSubtype"]=json!(v["model"]["ui"]["subtype"].as_str().unwrap_or("Pattern"));v["uiKey"]=v["model"]["ui"]["key"].clone();
+            let supplied=[("surface",surface),("task",task),("state",state),("viewport",viewport),("modality",modality)];
+            let matching=model_list(&v["model"]["ui"],"scenarios",24)?.iter().filter(|r|supplied.iter().all(|(k,f)|{let r=r[*k].as_str().unwrap_or("");f.is_empty()||r.is_empty()||r.eq_ignore_ascii_case(f)})).map(|r|json!({"directive":r["directive"],"context":context::clip(r["context"].as_str().unwrap_or(""),128)})).take(4).collect::<Vec<_>>();
+            v["usageMatches"]=json!(matching);
+        }
         v.as_object_mut().unwrap().remove("model");
     }
     Ok(paged(rows,l,o))
@@ -452,7 +461,7 @@ fn inspect_source(c:&Connection,p:&str,a:&Value)->Result<Value>{
 // sharing does not implicitly grant access to private Knowledge or source paths.
 fn compact_entity(v:&Value)->Value{
     json!({"id":v["id"],"name":v["name"],"kind":v["kind"],"status":v["status"],"revision":v["revision"],
-      "descriptionExcerpt":context::clip(v["description"].as_str().unwrap_or(""),240),"uiSubtype":v.get("uiSubtype").or_else(||v.pointer("/model/ui/subtype")),"uiKey":v.get("uiKey").or_else(||v.pointer("/model/ui/key")),"provenance":"Declared"})
+      "descriptionExcerpt":context::clip(v["description"].as_str().unwrap_or(""),240),"uiSubtype":v.get("uiSubtype").or_else(||v.pointer("/model/ui/subtype")),"uiKey":v.get("uiKey").or_else(||v.pointer("/model/ui/key")),"usageMatches":v.get("usageMatches"),"provenance":"Declared"})
 }
 fn shared_page(a:&Value,items:Vec<Value>,more:bool,offset:i64,meta:Value)->Result<Value>{
     let b=context::budget(a);let total=items.len();
@@ -602,15 +611,129 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("token.action-padding","Action spacing","Foundation token","Standard action padding uses --wb-button-padding; compact navigation is independent.","editor","action","apps/desktop/renderer/styles/architect-layout.css"),
       ("pattern.compact-navigation","Compact navigation","Pattern","Icon-only default, explicit expansion, independent spacing and current route.","sidebar","navigate","apps/desktop/renderer/styles/architect-layout.css"),
       ("layout.knowledge","Knowledge workspace","Layout","Collection and detail editor; Records and Documents are views of one destination.","workspace","edit","apps/desktop/renderer/main.tsx"),
-      ("guideline.shared-ui","Shared UI contract","Guideline","Reuse public components and semantic tokens; avoid one-off styling.","workspace","design","docs/UI-LIBRARY.md")
+      ("guideline.shared-ui","Shared UI contract","Guideline","Reuse public components and semantic tokens; avoid one-off styling.","workspace","design","docs/UI-LIBRARY.md"),
+      ("component.accordion-group","Accordion","Component","Compose related expandable sections with consistent disclosure behavior.","detail","expand","apps/desktop/renderer/ui/Collections.tsx"),
+      ("component.action-menu","ActionMenu","Component","Place less frequent related commands in an accessible compact menu.","toolbar","action","apps/desktop/renderer/ui/Navigation.tsx"),
+      ("component.activity-panel","ActivityPanel","Component","Summarize ongoing operations and their actual states.","detail","progress","apps/desktop/renderer/ui/Feedback.tsx"),
+      ("component.activity-status","ActivityStatus","Component","Present an individual operation's current status.","detail","indicate","apps/desktop/renderer/ui/Feedback.tsx"),
+      ("component.application-frame","ApplicationFrame","Layout","Compose application-level navigation, content and supporting regions.","app-shell","compose","apps/desktop/renderer/ui/ApplicationFrame.tsx"),
+      ("component.application-titlebar","ApplicationTitlebar","Layout","Use for native application chrome and window controls.","app-shell","window","apps/desktop/renderer/ui/ApplicationFrame.tsx"),
+      ("component.armed-action","ArmedAction","Component","Use deliberate confirmation for consequential actions; not routine reversible edits.","toolbar","confirm","apps/desktop/renderer/ui/Feedback.tsx"),
+      ("component.autocomplete","Autocomplete","Component","Find or choose a value from keyboard-accessible suggestions.","form","search","apps/desktop/renderer/ui/AdvancedInputs.tsx"),
+      ("component.banner","Banner","Component","Show persistent context or warning relevant to the task.","workspace","warn","apps/desktop/renderer/ui/Feedback.tsx"),
+      ("component.breadcrumb","Breadcrumb","Component","Show genuine hierarchical ancestry and navigable parents.","workspace","navigate","apps/desktop/renderer/ui/Navigation.tsx"),
+      ("component.browser-tabs","BrowserTabs","Component","Switch parallel open views or tabs without treating them as unrelated commands.","workspace","navigate","apps/desktop/renderer/ui/Navigation.tsx"),
+      ("component.button-group","ButtonGroup","Component","Group related actions; joined treatment only for genuinely related controls.","toolbar","group","apps/desktop/renderer/ui/Buttons.tsx"),
+      ("component.checkbox","Checkbox","Primitive","Represent an independent boolean choice, not mutually exclusive options.","form","select","apps/desktop/renderer/ui/Controls.tsx"),
+      ("component.command-palette","CommandPalette","Component","Provide keyboard-first discovery of known application commands.","workspace","search","apps/desktop/renderer/ui/Navigation.tsx"),
+      ("component.connection-dot","ConnectionDot","Primitive","Show compact connectivity state alongside a text label.","app-shell","indicate","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.context-menu","ContextMenu","Component","Expose actions relevant to a specific target and input context.","canvas","action","apps/desktop/renderer/ui/ContextMenu.tsx"),
+      ("component.data-table","DataTable","Component","Display structured rows and columns, sorting and selection as supported.","collection","inspect","apps/desktop/renderer/ui/DataDisplay.tsx"),
+      ("component.disclosure","Disclosure","Component","Legacy disclosure; use Accordion or AccordionSection in production.","detail","expand","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.disclosure-title","DisclosureTitle","Component","Legacy disclosure summary; use AccordionSection header instead.","detail","expand","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.divider","Divider","Primitive","Separate meaningful regions, not decorative boundaries everywhere.","","separate","apps/desktop/renderer/ui/Collections.tsx"),
+      ("component.dropdown","Dropdown","Component","Choose from finite options using shared keyboard-aware controls.","form","select","apps/desktop/renderer/ui/Controls.tsx"),
+      ("component.editable-grid","EditableGrid","Component","Edit typed tabular cells with explicit revision behavior.","collection","edit","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.empty-state","EmptyState","Component","Show concise useful empty or unselected state; WorkspaceEmpty for whole workspace detail.","detail","empty","apps/desktop/renderer/ui/Surfaces.tsx"),
+      ("component.field-counter","FieldCounter","Component","Show relevant length or limit feedback beside constrained input.","form","inspect","apps/desktop/renderer/ui/FieldExtras.tsx"),
+      ("component.field-group","FieldGroup","Layout","Group related fields and disabled semantics without redundant decoration.","form","edit","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.field-input","FieldInput","Primitive","Use the styled native input when semantic type or exact label contract requires it.","form","edit","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.field-label","FieldLabel","Primitive","Associate visible text with the relevant field.","form","label","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.field-option","FieldOption","Primitive","Compose valid option children of FieldSelect; not a standalone control.","form","select","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.field-select","FieldSelect","Primitive","Use a styled native select for appropriate finite choices.","form","select","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.field-text-area","FieldTextArea","Primitive","Use the styled native multiline input for forms and content editors.","form","edit","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.filter-chip","FilterChip","Component","Represent a compact filter and its selected or removable state.","collection","filter","apps/desktop/renderer/ui/Collections.tsx"),
+      ("component.form","Form","Layout","Group an actual form with its submit behavior.","form","submit","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.graph-node-card","GraphNodeCard","Component","Show a named graph node with status and a navigable target.","architecture","navigate","apps/desktop/renderer/ui/GraphPresentation.tsx"),
+      ("component.graph-node-glyph","GraphNodeGlyph","Component","Use a graph-oriented node glyph within the shared SVG graph presentation.","architecture","navigate","apps/desktop/renderer/ui/GraphPresentation.tsx"),
+      ("component.grid-body","GridBody","Primitive","Compose the semantic body of EditableGrid.","collection","edit","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.grid-cell","GridCell","Primitive","Use for a typed editable-grid cell.","collection","edit","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.grid-head","GridHead","Primitive","Compose the semantic header of EditableGrid.","collection","edit","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.grid-header","GridHeader","Primitive","Use for an editable-grid column header.","collection","label","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.grid-row","GridRow","Primitive","Compose a semantic row inside EditableGrid.","collection","edit","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.icon","Icon","Primitive","Use canonical icon names for recognizable meaning, not as the only accessible label.","","indicate","apps/desktop/renderer/ui/Icon.tsx"),
+      ("component.icon-button","IconButton","Component","Use for compact familiar commands; require an accessible action label.","toolbar","action","apps/desktop/renderer/ui/Icon.tsx"),
+      ("component.interactive-popover","InteractivePopover","Component","Show compact contextual interactive content anchored to a control.","detail","inspect","apps/desktop/renderer/ui/Feedback.tsx"),
+      ("component.layout","Layout","Layout","Use registered semantic structural layouts instead of raw DOM or local CSS.","workspace","compose","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.loading-badge","LoadingBadge","Component","Indicate a specific ongoing small operation.","detail","progress","apps/desktop/renderer/ui/Feedback.tsx"),
+      ("component.loading-state","LoadingState","Component","Replace an unavailable content region while loading, not the entire app unnecessarily.","workspace","progress","apps/desktop/renderer/ui/Feedback.tsx"),
+      ("component.markdown-blocks","MarkdownBlocks","Component","Render parsed Markdown blocks in a larger composed view.","detail","read","apps/desktop/renderer/ui/MarkdownView.tsx"),
+      ("component.markdown-view","MarkdownView","Component","Render safe Markdown using the shared parser; do not execute markup.","detail","read","apps/desktop/renderer/ui/MarkdownView.tsx"),
+      ("component.metrics","Metrics","Component","Show a compact set of actual labelled numeric or status metrics.","detail","inspect","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("component.navigation-frame","NavigationFrame","Layout","Compose persistent navigation around content.","workspace","navigate","apps/desktop/renderer/ui/Navigation.tsx"),
+      ("component.notification-center","NotificationCenter","Component","Collect notifications requiring later inspection.","app-shell","notify","apps/desktop/renderer/ui/Feedback.tsx"),
+      ("component.number-field","NumberField","Primitive","Enter a bounded numeric value with validation.","form","edit","apps/desktop/renderer/ui/Controls.tsx"),
+      ("component.overflow-toolbar","OverflowToolbar","Component","Preserve priority commands as space changes; place remainder in overflow.","toolbar","action","apps/desktop/renderer/ui/Navigation.tsx"),
+      ("component.pagination","Pagination","Component","Navigate a bounded result set when incremental load or page navigation is needed.","collection","navigate","apps/desktop/renderer/ui/Collections.tsx"),
+      ("component.panel","Panel","Layout","Group a distinct functional section with optional title and actions.","detail","group","apps/desktop/renderer/ui/Surfaces.tsx"),
+      ("component.password-field","PasswordField","Primitive","Collect secret input using obscured text and controlled reveal; never preserve secrets in design metadata.","form","authenticate","apps/desktop/renderer/ui/FieldExtras.tsx"),
+      ("component.progress-bar","ProgressBar","Component","Show a measured bounded progress value, not invented certainty.","detail","progress","apps/desktop/renderer/ui/DataDisplay.tsx"),
+      ("component.prototype-canvas","PrototypeCanvas","Layout","Preview bounded declarative UI with explicit theme and width.","studio","prototype","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("component.prototype-comparison","PrototypeComparison","Layout","Compare saved prototype references under matching preview settings.","studio","compare","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("component.prototype-image","PrototypeImage","Component","Render validated local raster bytes with optional annotations.","studio","inspect","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("component.radio-group","RadioGroup","Component","Choose exactly one option from a small explicit group.","form","select","apps/desktop/renderer/ui/Controls.tsx"),
+      ("component.read-only-value","ReadOnlyValue","Component","Display a field value that is not editable.","detail","inspect","apps/desktop/renderer/ui/Controls.tsx"),
+      ("component.record-body","RecordBody","Layout","Keep record body scrolling independent from RecordToolbar.","editor","scroll","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("component.record-title-input","RecordTitleInput","Component","Use the canonical wrapping title field for editable records.","editor","edit","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.relative-date","RelativeDate","Component","Show relative timestamps where useful, preserving exact timestamp context.","detail","inspect","apps/desktop/renderer/ui/DataDisplay.tsx"),
+      ("component.rich-tooltip","RichTooltip","Component","Expose compact structured contextual detail without opening a permanent page.","detail","inspect","apps/desktop/renderer/ui/Tooltip.tsx"),
+      ("component.scroll-region","ScrollRegion","Layout","Bound long content while keeping surrounding actions stable.","detail","scroll","apps/desktop/renderer/ui/Surfaces.tsx"),
+      ("component.scrollable-content","ScrollableContent","Layout","Show bounded long text or preformatted content with scroll access.","detail","scroll","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.search-field","SearchField","Component","Filter or find items with a labelled search input.","collection","search","apps/desktop/renderer/ui/Controls.tsx"),
+      ("component.secondary-navigation","SecondaryNavigation","Component","Switch views within an existing navigation destination.","workspace","navigate","apps/desktop/renderer/ui/Navigation.tsx"),
+      ("component.selectable-card","SelectableCard","Component","Select richer items that need card-scale content, not simple rows.","collection","select","apps/desktop/renderer/ui/Surfaces.tsx"),
+      ("component.series-bars","SeriesBars","Component","Compare small numeric series with consistent scales and labels.","detail","compare","apps/desktop/renderer/ui/DataDisplay.tsx"),
+      ("component.setting-row","SettingRow","Layout","Align a setting label and its actual control in a consistent row.","settings","configure","apps/desktop/renderer/ui/Controls.tsx"),
+      ("component.shell-surface","ShellSurface","Layout","Root appearance boundary; keep one app shell and semantic theme tokens.","app-shell","theme","apps/desktop/renderer/ui/ShellSurface.tsx"),
+      ("component.slider","Slider","Primitive","Adjust a bounded numeric value with step and visible meaning.","form","adjust","apps/desktop/renderer/ui/Controls.tsx"),
+      ("component.source-editor","SourceEditor","Component","Use for source-oriented interactions; Architect remains read-only for source.","repository","inspect","apps/desktop/renderer/ui/SourceEditor.tsx"),
+      ("component.split-button","SplitButton","Component","Expose a frequent default action and nearby alternatives without duplicating actions.","toolbar","action","apps/desktop/renderer/ui/Buttons.tsx"),
+      ("component.split-pane","SplitPane","Layout","Use independently sized adjacent regions when a user needs to adjust their allocation.","workspace","resize","apps/desktop/renderer/ui/Surfaces.tsx"),
+      ("component.status-badge","StatusBadge","Component","Indicate a meaningful lifecycle or status; keep the label readable without relying on color.","detail","indicate","apps/desktop/renderer/ui/DataDisplay.tsx"),
+      ("component.switch","Switch","Primitive","Immediate reversible binary setting; not a command requiring confirmation.","settings","toggle","apps/desktop/renderer/ui/Controls.tsx"),
+      ("component.tag","Tag","Component","Represent neutral classification metadata, not success or failure.","collection","classify","apps/desktop/renderer/ui/DataDisplay.tsx"),
+      ("component.text","Text","Primitive","Use semantic text roles with shared typography, not arbitrary font overrides.","","read","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.text-area","TextArea","Primitive","Edit multi-line free text rather than forcing long content into one line.","form","edit","apps/desktop/renderer/ui/Controls.tsx"),
+      ("component.text-field","TextField","Primitive","Short single-line text input with an accessible label.","form","edit","apps/desktop/renderer/ui/Controls.tsx"),
+      ("component.toast-stack","ToastStack","Component","Present transient non-blocking outcomes without obscuring task content.","app-shell","notify","apps/desktop/renderer/ui/Feedback.tsx"),
+      ("component.toggle-button","ToggleButton","Component","Reversible two-state action with accessible pressed state.","toolbar","toggle","apps/desktop/renderer/ui/Buttons.tsx"),
+      ("component.token-input","TokenInput","Component","Enter a collection of discrete tokens or tags.","form","classify","apps/desktop/renderer/ui/AdvancedInputs.tsx"),
+      ("component.tooltip","Tooltip","Component","Clarify a short label or icon on hover/focus; never hide essential instructions exclusively here.","","inspect","apps/desktop/renderer/ui/Tooltip.tsx"),
+      ("component.tree-view","TreeView","Component","Browse hierarchical parent/child data with expansion and selection.","collection","navigate","apps/desktop/renderer/ui/DataDisplay.tsx"),
+      ("component.workspace-navigation","WorkspaceNavigation","Pattern","Use one provider to route departure through the active dirty/busy guard.","workspace","navigate","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("token.compact-nav-padding","Compact navigation padding","Foundation token","--ar-compact-nav-padding controls icon-rail spacing independently of standard action padding.","sidebar","space","apps/desktop/renderer/styles/architect-layout.css"),
+      ("token.canvas","Canvas color","Foundation token","Use --wb-canvas for workspace background and --wb-surface for secondary surfaces.","","theme","apps/desktop/renderer/styles/architect-layout.css"),
+      ("token.accent","Semantic accent","Foundation token","Use --wb-accent and --wb-selection for meaningful active/selected states.","","theme","apps/desktop/renderer/styles/architect-layout.css"),
+      ("token.typography","Semantic typography","Foundation token","Use --wb-control, --wb-detail and heading tokens for a consistent information hierarchy.","","read","apps/desktop/renderer/styles/foundation.css"),
+      ("token.spacing","Spacing scale","Foundation token","Use the shared --wb-space-* scale for consistent layout gaps and padding.","","compose","apps/desktop/renderer/styles/architect-layout.css"),
+      ("token.radius","Corner radius","Foundation token","Use semantic --wb-radius-sm and --wb-radius-md for consistent control and surface geometry.","","compose","apps/desktop/renderer/styles/architect-layout.css"),
+      ("pattern.draft-guard","Unsaved draft guard","Pattern","Keep current content until user accepts destructive navigation; busy mutations cannot be bypassed.","editor","navigate","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("pattern.record-actions","Record actions","Pattern","Place revision and actions in RecordToolbar outside the editor body scroll region.","editor","edit","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("pattern.progressive-disclosure","Progressive disclosure","Pattern","Use AccordionSection for optional detail while leaving primary task controls accessible.","detail","expand","apps/desktop/renderer/ui/Collections.tsx"),
+      ("layout.collection-detail","Collection and detail","Layout","Use a consistent collection rail, detail editor, shared title and action toolbar.","workspace","edit","apps/desktop/renderer/styles/architect-layout.css"),
+      ("screen.architecture-ui","Architecture UI/UX","Screen/flow","Study and catalogue design knowledge in Architecture with Model and UI/UX views.","workspace","design","apps/desktop/renderer/architecture-panel.tsx")
     ];
     let mut created=0;let mut entities=std::collections::HashMap::new();
     for (key,name,subtype,usage,surface,task,source) in rows{
       let existing:Option<String>=tx.query_row("SELECT id FROM architecture_entities WHERE project_id=?1 AND json_extract(model_json,'$.ui.key')=?2",params![p,key],|r|r.get(0)).optional()?;
       if let Some(i)=existing{entities.insert(key,(i,false));continue;}
       let i=Uuid::new_v4().to_string();
-      let model=validate_model("UI pattern",&json!({"model":{"usage":usage,"ui":{"subtype":subtype,"key":key,"provenance":"Declared","framework":"React","intent":usage,"sourceReference":source,"scenarios":[{"id":Uuid::new_v4().to_string(),"directive":"Preferred","context":usage,"surface":surface,"task":task}]}}}))?.to_string();
-      tx.execute(&format!("INSERT INTO architecture_entities(id,project_id,name,kind,status,description,updated_at,model_json) VALUES(?,?,?,'UI pattern','Implemented',?,{NOW},?)"),params![i,p,name,usage,model])?;
+      let legacy=matches!(name,"Disclosure"|"DisclosureTitle");
+      let mut scenarios=vec![json!({"id":Uuid::new_v4().to_string(),"directive":if legacy{"Avoid"}else{"Preferred"},"context":usage,"surface":surface,"task":task})];
+      let avoid=match name{
+        "Button"=>Some(("sidebar","navigate","Use NavButton for persistent navigation, not a generic action button.")),
+        "WorkspacePage"=>Some(("dialog","confirm","Use ModalWindow for short contextual decisions rather than a full workspace page.")),
+        "ModalWindow"=>Some(("workspace","navigate","Do not use a modal for persistent top-level navigation.")),
+        "Checkbox"=>Some(("form","choose-one","Use RadioGroup for mutually exclusive choices.")),
+        "Tooltip"=>Some(("form","validate","Do not hide essential validation in a tooltip.")),
+        "ProgressBar"=>Some(("detail","unknown-progress","Use an indeterminate activity state when progress cannot be measured.")),
+        "ListRow"=>Some(("toolbar","action","Use Button for a discrete command rather than a record-selection row.")),
+        _=>None};
+      if let Some((surface,task,context))=avoid{scenarios.push(json!({"id":Uuid::new_v4().to_string(),"directive":"Avoid","context":context,"surface":surface,"task":task}));}
+      let mut ui=json!({"subtype":subtype,"key":key,"provenance":"Declared","framework":"React","intent":usage,"sourceReference":source,"scenarios":scenarios});
+      if name=="Button"{ui["contract"]=json!("variant: primary | secondary | danger | outline | link; size: small | medium | large; presentation: standard | icon; disabled, loading; onClick. Accessible name for icon-only buttons.");}
+      let model=validate_model("UI pattern",&json!({"model":{"usage":usage,"ui":ui}}))?.to_string();
+      tx.execute(&format!("INSERT INTO architecture_entities(id,project_id,name,kind,status,description,updated_at,model_json) VALUES(?,?,?,'UI pattern',?,?,{NOW},?)"),params![i,p,name,if legacy{"Retired"}else{"Implemented"},usage,model])?;
       snapshot_record(&tx,p,&i,"entity","architecture.entity.created")?;created+=1;entities.insert(key,(i,true));
     }
     let (root,_)=&entities["system.architect"];
@@ -621,6 +744,34 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
         tx.execute(&format!("INSERT INTO architecture_edges(id,project_id,from_id,relation,target_kind,target_id,rationale,updated_at) VALUES(?,?,?,'contains','entity',?,'Initial declared library catalogue',{NOW})"),params![i,p,root,target])?;
         snapshot_record(&tx,p,&i,"edge","architecture.edge.created")?;
       }
+    }
+    for (from,to,relation) in [
+      ("layout.knowledge","layout.collection-detail","conforms-to"),
+      ("layout.knowledge","layout.workspace-page","uses"),
+      ("layout.collection-detail","component.collection-header","uses"),
+      ("layout.collection-detail","component.list-row","uses"),
+      ("layout.collection-detail","component.record-toolbar","uses"),
+      ("layout.collection-detail","component.record-body","uses"),
+      ("layout.collection-detail","component.workspace-empty","uses"),
+      ("pattern.compact-navigation","component.nav-button","uses"),
+      ("pattern.compact-navigation","token.compact-nav-padding","depends-on"),
+      ("component.button","token.action-padding","depends-on"),
+      ("pattern.record-actions","component.record-toolbar","uses"),
+      ("pattern.record-actions","component.record-body","uses"),
+      ("pattern.progressive-disclosure","component.accordion","uses"),
+      ("pattern.draft-guard","component.workspace-navigation","uses"),
+      ("screen.architecture-ui","layout.workspace-page","uses"),
+      ("screen.architecture-ui","component.prototype-canvas","uses"),
+      ("screen.architecture-ui","component.prototype-image","uses"),
+      ("screen.architecture-ui","component.prototype-comparison","uses")
+    ]{
+        let (from,fnw)=&entities[from];let(to,tnw)=&entities[to];
+        if !(*fnw||*tnw)||entity(&tx,p,from)?["archived"]==true||entity(&tx,p,to)?["archived"]==true{continue;}
+        let existing:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM architecture_edges WHERE project_id=?1 AND from_id=?2 AND target_id=?3 AND relation=?4 AND target_kind='entity')",params![p,from,to,relation],|r|r.get(0))?;
+        if existing{continue;}
+        let i=Uuid::new_v4().to_string();validate_target(&tx,p,from,relation,"entity",Some(to),&i)?;
+        tx.execute(&format!("INSERT INTO architecture_edges(id,project_id,from_id,relation,target_kind,target_id,rationale,updated_at) VALUES(?,?,?,?,'entity',?,'Declared library composition',{NOW})"),params![i,p,from,relation,to])?;
+        snapshot_record(&tx,p,&i,"edge","architecture.edge.created")?;
     }
     tx.commit()?;Ok(json!({"created":created,"total":rows.len()}))
 }
@@ -686,12 +837,14 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
         let seed=json!({"projectId":p});
-        assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],14);
+        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],114);
+        let contract:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/contract.json")).unwrap();
+        for name in contract["components"].as_array().unwrap(){let found:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND kind='UI pattern' AND name=?2)",params![p,name.as_str().unwrap()],|r|r.get(0)).unwrap();assert!(found,"Missing UI catalogue component {}",name);}
         assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);
         let result=dispatch(&mut c,"architecture.list",&json!({"projectId":p,"domain":"ui","query":"component.button"})).unwrap();
         assert_eq!(result["items"][0]["uiKey"],"component.button");
         assert_eq!(dispatch(&mut c,"architecture.list",&json!({"projectId":q,"domain":"ui"})).unwrap()["items"],json!([]));
-        assert_eq!(dispatch(&mut c,"architecture.list",&json!({"projectId":p,"domain":"ui","surface":"sidebar","task":"navigate"})).unwrap()["items"].as_array().unwrap().len(),2);
+        let matched=dispatch(&mut c,"architecture.list",&json!({"projectId":p,"domain":"ui","surface":"sidebar","task":"navigate"})).unwrap();assert!(matched["items"].as_array().unwrap().iter().any(|e|e["uiKey"]=="component.nav-button"));assert!(matched["items"].as_array().unwrap().iter().any(|e|e["uiKey"]=="component.button"));
         let i=uid();
         let mut req=json!({"projectId":p,"id":i,"name":"Prototype","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.test","provenance":"Declared","nodes":[{"id":uid(),"kind":"Button","label":"Save","variant":"primary","state":"Default"}]}}});
         let v=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(v["model"]["ui"]["nodes"][0]["label"],"Save");
