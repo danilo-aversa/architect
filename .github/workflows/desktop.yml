@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: "Integration (unpacked smoke), release (installer), or diagnostics (smoke + benchmark + live API)"
+        description: "Integration (deep unpacked smoke), release (installer + short startup smoke), or diagnostics (deep smoke + benchmark + live API)"
         required: true
         type: choice
         default: integration
@@ -64,22 +64,30 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-1.100.1-
       - name: Core tests
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         run: cargo +1.100.1 test --locked --workspace
       - name: Install desktop dependencies
         run: npm ci --no-audit --no-fund
       - name: GitHub transport tests
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         run: npm run test:github
       - name: Workbook import tests
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         run: npm run test:xlsx
       - name: Explicit storage tests
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         run: npm run test:storage
       - name: Janitor safety and cleanup tests
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         run: npm run test:janitor
       - name: Managed tunnel lifecycle tests
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         run: npm run test:tunnel
       - name: Strict shared UI compliance and negative tests
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         run: npm run test:ui
       - name: Renderer typecheck
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         run: npm run typecheck
       - name: Build unpacked Windows application
         if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
@@ -88,6 +96,7 @@ jobs:
         if: github.event_name == 'push' || inputs.profile == 'release'
         run: npm run package:win
       - name: Install exact Windows distribution
+        timeout-minutes: 2
         if: github.event_name == 'push' || inputs.profile == 'release'
         shell: pwsh
         run: |
@@ -102,20 +111,26 @@ jobs:
           }
           "ARCHITECT_SMOKE_APP_DIR=$destination" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "INSTALLER PASS $($installers[0].Name) installed into $destination"
-      - name: Packaged application smoke
+      - name: Installed application startup smoke (60 seconds maximum)
+        if: github.event_name == 'push' || inputs.profile == 'release'
+        timeout-minutes: 1
+        run: npm run smoke:release
+      - name: Deep desktop integration smoke (explicit request only)
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
+        timeout-minutes: 5
         env:
-          ARCHITECT_UX_AUDIT: ${{ (github.event_name == 'push' || inputs.profile == 'release' || inputs.profile == 'diagnostics') && '1' || '0' }}
+          ARCHITECT_UX_AUDIT: ${{ inputs.profile == 'diagnostics' && '1' || '0' }}
         run: npm run smoke:win
-      - name: Upload real desktop UX report for intentional release or diagnostics
-        if: always() && (github.event_name == 'push' || inputs.profile == 'release' || inputs.profile == 'diagnostics')
+      - name: Upload real desktop UX report for diagnostics
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.profile == 'diagnostics'
         uses: actions/upload-artifact@v4
         with:
           name: Architect-UX-Release-Desktop
           path: artifacts/ux/desktop/
           if-no-files-found: warn
           retention-days: 14
-      - name: Upload UI snapshots
-        if: always()
+      - name: Upload deep integration UI snapshots
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         uses: actions/upload-artifact@v4
         with:
           name: Architect-UI-snapshots
@@ -193,7 +208,7 @@ jobs:
           (cd release && sha256sum Architect-Windows-x64.exe > SHA256SUMS.txt)
           tag="v${version}-build.${GITHUB_RUN_NUMBER}"
           title="Architect ${version} (build ${GITHUB_RUN_NUMBER})"
-          printf 'Windows x64 installer. Unsigned development build.\n\nSource: %s\n\nInstallation and installed application smoke: passed.\n\nWorkflow: %s/%s/actions/runs/%s\n' \
+          printf 'Windows x64 installer. Unsigned development build.\n\nSource: %s\n\nInstallation and short installed application startup/Core smoke: passed. Full integration and diagnostics are separate, on-demand workflows.\n\nWorkflow: %s/%s/actions/runs/%s\n' \
             "$source" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > release-notes.md
 
           # A failed upload leaves a draft, never an incomplete public release.

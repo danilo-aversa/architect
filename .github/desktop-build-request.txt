@@ -1,1 +1,1 @@
-Release Prototype Studio interaction fixes: single drag/resize target, keyboard resize and nested Escape. 2026-12-09.
+Publish current 0.24.1 via short installed startup/Core smoke, no duplicate full suites. User-requested streamlined release. 2026-12-09.

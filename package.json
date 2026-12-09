@@ -12,6 +12,7 @@
     "core:build": "cargo +1.100.1 build --locked --release --workspace",
     "package:win": "npm run core:build && npm run build && electron-builder --win nsis --x64 --publish never",
     "smoke:win": "node scripts/smoke-desktop.mjs",
+    "smoke:release": "node scripts/smoke-release.mjs",
     "benchmark:core": "node scripts/benchmark-core.mjs",
     "typecheck": "tsc --noEmit",
     "test:github": "node --test scripts/github-client.test.cjs",
