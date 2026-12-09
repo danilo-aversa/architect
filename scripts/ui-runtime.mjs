@@ -4,7 +4,59 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 const directory=join("artifacts","ui");
 const seen=new Set();
-export async function assertSharedUi(page,label,{snapshot=false}={}){
+// Observe the geometry of the actual rendered application at its normal and
+// minimum supported window widths. These checks complement visual review;
+// they do not measure taste or claim subjective approval.
+export async function assertWorkspaceLayout(page,label){
+ const result=await page.evaluate(()=>{
+  const rect=e=>e?.getBoundingClientRect();
+  const shown=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=="hidden";
+  const shell=document.querySelector(".wb-shell"),workspace=document.querySelector(".workspace");
+  const sidebar=document.querySelector(".sidebar"),top=document.querySelector(".top"),footer=document.querySelector(".status");
+  const panes=[...workspace.children].filter(e=>e.matches(".knowledge-workspace,.ar-workspace-page")&&shown(e));
+  const pane=panes[0],r=rect(pane),s=rect(sidebar),w=rect(workspace),t=rect(top),f=rect(footer),b=rect(shell);
+  const pageHeader=pane?.querySelector(".ar-page-header"),body=pane?.querySelector(".ar-page-body");
+  const checks={
+   "shell bounded":!!b&&b.left>=-1&&b.top>=-1&&b.right<=innerWidth+2&&b.bottom<=innerHeight+2,
+   "permanent navigation":shown(sidebar)&&s.width>=46&&s.width<=240,
+   "single active page":panes.length===1,
+   "adjacent panes":!!r&&r.left>=s.right-2&&Math.abs(r.top-w.top)<=2,
+   "full remaining workspace":!!r&&Math.abs(r.right-w.right)<=2&&Math.abs(r.bottom-w.bottom)<=2,
+   "compact application chrome":shown(top)&&t.height<=56&&shown(footer)&&f.height<=34&&t.bottom<=w.top+2&&w.bottom<=f.top+2,
+   "no horizontal shell overflow":workspace.scrollWidth<=workspace.clientWidth+2&&shell.scrollWidth<=shell.clientWidth+2,
+   "bounded page content":!body||body.scrollWidth<=body.clientWidth+3,
+   "compact section header":!pageHeader||rect(pageHeader).height<=80,
+   "named navigation":[...sidebar.querySelectorAll("button")].filter(shown).every(e=>e.getAttribute("aria-label")||e.textContent?.trim()||e.title),
+   "no module modal":!document.querySelector("dialog[open]")
+  };
+  return {checks,viewport:[innerWidth,innerHeight],page:pane?.getAttribute("aria-label")||"Knowledge",widths:{workspace:workspace.clientWidth,workspaceScroll:workspace.scrollWidth,body:body?.clientWidth,bodyScroll:body?.scrollWidth},theme:shell?.getAttribute("data-wb-theme")};
+ });
+ assert.deepEqual(Object.entries(result.checks).filter(([,v])=>!v),[],label+" geometry "+JSON.stringify(result));
+ console.log("UI_LAYOUT PASS "+label+" "+JSON.stringify(result));
+ return result;
+}
+async function captureResponsive(page,app,label){
+ const old=await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds());
+ const initial=await page.evaluate(()=>({w:innerWidth,h:innerHeight,theme:document.querySelector(".wb-shell").getAttribute("data-wb-theme")}));
+ try{
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(850,580));
+  await page.waitForFunction(()=>innerWidth<=880&&innerHeight<=610);
+  await assertWorkspaceLayout(page,label+"-compact");
+  await page.screenshot({path:join(directory,label+"-compact.png")});
+  if(!label.startsWith("knowledge-")){
+   await page.getByRole("button",{name:"Toggle theme",exact:true}).click();
+   await page.waitForFunction(theme=>document.querySelector(".wb-shell").getAttribute("data-wb-theme")!==theme,initial.theme);
+   await assertWorkspaceLayout(page,label+"-compact-other-theme");
+   await page.screenshot({path:join(directory,label+"-compact-other-theme.png")});
+   await page.getByRole("button",{name:"Toggle theme",exact:true}).click();
+   await page.waitForFunction(theme=>document.querySelector(".wb-shell").getAttribute("data-wb-theme")===theme,initial.theme);
+  }
+ }finally{
+  await app.evaluate(({BrowserWindow},bounds)=>BrowserWindow.getAllWindows()[0].setBounds(bounds),old);
+  await page.waitForFunction(size=>Math.abs(innerWidth-size.w)<12&&Math.abs(innerHeight-size.h)<12,initial);
+ }
+}
+export async function assertSharedUi(page,label,{snapshot=false,app}={}){
  const result=await page.evaluate(()=>{
   const root=document.querySelector(".wb-shell");
   if(!root)return {violations:["Missing canonical ShellSurface"],controls:0};
@@ -30,9 +82,11 @@ export async function assertSharedUi(page,label,{snapshot=false}={}){
  });
  assert.deepEqual(result.violations,[],label+" contains non-library UI");
  assert.ok(result.controls>0,label+" has no rendered controls");
+ await assertWorkspaceLayout(page,label);
  if(snapshot&&!seen.has(label)){
   seen.add(label);await mkdir(directory,{recursive:true});
   await page.screenshot({path:join(directory,label.replace(/[^a-z0-9-]/gi,"-")+".png")});
+  if(app)await captureResponsive(page,app,label);
  }
  console.log("UI_RUNTIME PASS "+label+" · "+result.controls+" controls · "+result.theme);
  return result;

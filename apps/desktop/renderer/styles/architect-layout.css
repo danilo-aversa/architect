@@ -184,3 +184,19 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .github-dialog .github-connect{margin:10px 0}.github-dialog .github-connect+.muted{margin:0}
 .context-tools>.wb-button[data-variant=primary]{margin-inline-start:2px}
 @media(max-width:900px){.grant-form{grid-template-columns:minmax(0,1fr)}.grant-group:last-child{grid-column:auto}}
+
+/* Stable working columns: only the relevant list/detail scrolls, not the
+   application chrome. The minimum allows optional forms above the split to
+   remain scrollable at reduced window height. */
+.wb-shell[data-wb-full-layout=true]{--wb-focus:var(--wb-accent);--wb-heading-accent:var(--wb-fg);--wb-nav-flyout-bg:var(--wb-overlay);--wb-motion:150ms}
+.ar-page-body>.collab-grid,.ar-page-body>.register-layout,.ar-page-body>.repository-grid,.ar-page-body>.arch-layout,.ar-page-body>.docs-layout{min-height:min(320px,42vh);grid-template-rows:minmax(0,1fr);overflow:hidden}
+.collab-list,.register-list,.repository-list,.arch-list,.docs-list,.collab-detail,.register-main,.repository-preview,.arch-detail,.docs-detail{max-height:none;min-height:0;overflow:auto;scrollbar-gutter:stable}
+.register-cell{display:grid;grid-template-columns:minmax(0,1fr) 24px;align-items:start;gap:4px;box-shadow:none}
+.register-cell>.wb-input{width:100%;min-width:0;max-width:none}
+.register-cell[data-dirty=false]>.cell-actions{position:static;opacity:0;background:transparent;border-radius:0;justify-content:center}
+.register-cell:hover>.cell-actions,.register-cell:focus-within>.cell-actions{opacity:1}
+.register-cell[data-dirty=true]{grid-template-columns:minmax(0,1fr);box-shadow:inset 2px 0 var(--wb-accent)}
+.register-cell>.cell-error{grid-column:1/-1}
+.nav-project-initial{display:none}
+@media(max-width:880px){.project-list .nav-project-initial{display:block;color:var(--wb-secondary);font-weight:600;font-size:13px}.project-list .ar-nav-button>.wb-icon{display:none}.project-list .ar-nav-button[aria-current=page] .nav-project-initial{color:var(--wb-accent)}}
+@media(max-width:650px){.ar-page-body>.collab-grid,.ar-page-body>.register-layout,.ar-page-body>.repository-grid,.ar-page-body>.arch-layout,.ar-page-body>.docs-layout{grid-template-rows:auto minmax(0,1fr);overflow:visible}.collab-list,.register-list,.repository-list,.arch-list,.docs-list{max-height:28vh}.collab-detail,.register-main,.repository-preview,.arch-detail,.docs-detail{overflow:visible}}

@@ -22,15 +22,28 @@ try{
  await page.getByRole("button",{name:"New record",exact:true}).click();await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Repository decision");
  await page.getByRole("textbox",{name:"Summary",exact:true}).fill("Use incremental scanning");await page.getByRole("combobox",{name:"Visibility",exact:true}).selectOption("AI");await page.getByRole("textbox",{name:"Content",exact:true}).fill("A persistent delta and UTF-8 🌊");
  await page.getByRole("button",{name:"Save",exact:true}).click();await page.getByText("Saved locally",{exact:true}).waitFor();
- await assertSharedUi(page,"knowledge-dark",{snapshot:true});await assertTokenPropagation(page);
+ await assertSharedUi(page,"knowledge-dark",{snapshot:true,app});await assertTokenPropagation(page);
  await page.getByRole("button",{name:"Toggle theme",exact:true}).click();
- await page.locator(".wb-shell[data-wb-theme=light]").waitFor();await assertSharedUi(page,"knowledge-light",{snapshot:true});await assertTokenPropagation(page);
+ await page.locator(".wb-shell[data-wb-theme=light]").waitFor();await assertSharedUi(page,"knowledge-light",{snapshot:true,app});await assertTokenPropagation(page);
  await page.getByRole("button",{name:"Toggle theme",exact:true}).click();await page.locator(".wb-shell[data-wb-theme=dark]").waitFor();
+ // Actual direct navigation between full-height pages must honor the original draft guard.
+ await page.getByRole("button",{name:"Architecture",exact:true}).click();
+ await page.getByRole("button",{name:"New entity",exact:true}).click();
+ await page.getByRole("textbox",{name:"Architecture name",exact:true}).fill("Discard guard fixture");
+ page.once("dialog",dialog=>dialog.dismiss());
+ await page.getByRole("button",{name:"Documents",exact:true}).click();
+ assert.equal(await page.getByRole("textbox",{name:"Architecture name",exact:true}).inputValue(),"Discard guard fixture");
+ page.once("dialog",dialog=>dialog.accept());
+ await page.getByRole("button",{name:"Documents",exact:true}).click();
+ await page.locator(".ar-workspace-page[aria-label=Documents]").waitFor();
+ await page.getByRole("button",{name:"Knowledge",exact:true}).click();
+ assert.equal(await page.getByRole("textbox",{name:"Content",exact:true}).inputValue(),"A persistent delta and UTF-8 🌊");
+ console.log("UI_NAVIGATION PASS direct page switch, rejected/accepted draft discard, preserved Knowledge selection");
  await page.getByRole("textbox",{name:"Search knowledge",exact:true}).fill("delta");await page.getByRole("button",{name:/Repository decision/}).waitFor();
  await app.close();app=undefined;app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByRole("button",{name:/Repository decision/}).click();
  assert.equal(await page.getByRole("textbox",{name:"Content",exact:true}).inputValue(),"A persistent delta and UTF-8 🌊");
  await page.getByRole("button",{name:"History",exact:true}).click();await page.getByRole("button",{name:/Revision 1/}).waitFor();
- await page.getByRole("button",{name:"AI context",exact:true}).click();await page.getByRole("button",{name:"Context inspector",exact:true}).click();await page.getByRole("textbox",{name:"Context query",exact:true}).fill("delta");await page.getByRole("button",{name:"Search",exact:true}).click();await page.getByRole("button",{name:"Details",exact:true}).click();await page.getByRole("button",{name:"Read content",exact:true}).click();await page.locator(".context-output").filter({hasText:"persistent delta"}).waitFor();
+ await page.getByRole("button",{name:"AI context",exact:true}).click();await page.getByRole("button",{name:"Context inspector",exact:true}).click();await page.getByRole("textbox",{name:"Context query",exact:true}).fill("delta");await page.getByRole("button",{name:"Search",exact:true}).click();await page.getByRole("button",{name:"Details",exact:true}).click();await page.getByRole("button",{name:"Read content",exact:true}).click();await page.locator(".context-output").filter({hasText:"persistent delta"}).waitFor();await assertSharedUi(page,"context-inspector",{snapshot:true,app});
  console.log("Packaged desktop: create, save, search, restart, history, bounded AI context PASS");
  await page.getByRole("button",{name:"Local connection",exact:true}).click();
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();
@@ -64,7 +77,7 @@ try{
  const created=await tool("create_knowledge",create);assert.equal(JSON.parse(created.content[0].text).saved,true);
  const update=await tool("update_knowledge",{id,revision:"1",patch:{summary:"Updated via MCP"}});assert.equal(JSON.parse(update.content[0].text).revision,"2");
  assert.equal((await tool("update_knowledge",{id,revision:"1",patch:{summary:"stale"}})).isError,true);
- await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await assertSharedUi(page,"ai-context",{snapshot:true});await page.getByRole("button",{name:"Close AI context"}).click();
+ await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await assertSharedUi(page,"ai-context",{snapshot:true,app});await page.getByRole("button",{name:"Close AI context"}).click();
  await page.getByRole("textbox",{name:"Search knowledge",exact:true}).fill("MCP record");
  await page.getByRole("button",{name:/MCP record/}).click();await page.waitForFunction(()=>document.querySelector('[aria-label="Summary"]')?.value==="Updated via MCP",null,{timeout:20000});assert.equal(await page.getByRole("textbox",{name:"Summary",exact:true}).inputValue(),"Updated via MCP");
  console.log("Local MCP real stdio: scope, compact reads, read-only denial, revocation, create/update, conflict, desktop visibility PASS");
@@ -89,7 +102,7 @@ try{
  await page.getByRole("button",{name:"Save delivery and release",exact:true}).click();await page.getByText("Latest delivery · Partial",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Chat history",exact:true}).click();await page.getByText(/^Handoff ·/).waitFor();
  console.log("Collaboration: work item, persistent slot, reserve/start, handoff, partial delivery, history PASS");
- await assertSharedUi(page,"collaboration",{snapshot:true});await page.getByRole("button",{name:"Close collaboration"}).click();
+ await assertSharedUi(page,"collaboration",{snapshot:true,app});await page.getByRole("button",{name:"Close collaboration"}).click();
  await page.getByRole("button",{name:"Registers",exact:true}).click();
  await page.getByRole("button",{name:"New register",exact:true}).click();
  await page.getByRole("textbox",{name:"Register or column name"}).fill("Technology register");
@@ -102,7 +115,7 @@ try{
  await page.getByRole("button",{name:"Save Technology row 1",exact:true}).click();
  await page.getByRole("button",{name:"Save Technology row 1",exact:true}).waitFor({state:"hidden"});
  await page.getByRole("button",{name:"Refresh",exact:true}).click();
- await assertSharedUi(page,"registers",{snapshot:true});await page.getByRole("button",{name:"Close registers"}).click();
+ await assertSharedUi(page,"registers",{snapshot:true,app});await page.getByRole("button",{name:"Close registers"}).click();
  await page.getByRole("button",{name:"Registers",exact:true}).click();
  await page.getByRole("button",{name:"Technology register",exact:true}).click();
  await page.getByRole("textbox",{name:"Technology row 1",exact:true}).waitFor();
@@ -133,7 +146,7 @@ try{
  await page.getByRole("textbox",{name:"Name row 1",exact:true}).waitFor();
  assert.equal(await page.getByRole("textbox",{name:"Name row 1",exact:true}).inputValue(),"R&D");
  console.log("Packaged XLSX: multi-sheet transactional import and literal formula preservation PASS");
- await assertSharedUi(page,"registers",{snapshot:true});await page.getByRole("button",{name:"Close registers"}).click();
+ await assertSharedUi(page,"registers",{snapshot:true,app});await page.getByRole("button",{name:"Close registers"}).click();
  const source=join(data,"source-fixture");await mkdir(source);await writeFile(join(source,"example.rs"),"fn smoke() {}\n");
  await writeFile(join(source,".env"),"DO_NOT_INDEX=1");
  await writeFile(join(source,"main.ts"),"import {helper} from './helper';\nexport const run=()=>helper();\n");await writeFile(join(source,"helper.ts"),"export function helper(){return 1;}\n");
@@ -179,7 +192,7 @@ try{
  await page.getByRole("button",{name:"Disable auto refresh",exact:true}).click();
  await page.getByRole("button",{name:"Enable auto refresh",exact:true}).waitFor();
  console.log("Repository notifications: real file creation, syntax refresh, deletion reconciliation and disable PASS");
- await assertSharedUi(page,"repository",{snapshot:true});await page.getByRole("button",{name:"Close repository"}).click();
+ await assertSharedUi(page,"repository",{snapshot:true,app});await page.getByRole("button",{name:"Close repository"}).click();
  await page.getByRole("button",{name:"Architecture",exact:true}).click();
  await page.getByRole("button",{name:"New entity",exact:true}).click();
  await page.getByRole("textbox",{name:"Architecture name",exact:true}).fill("Smoke core");
@@ -204,15 +217,15 @@ try{
  await page.getByRole("button",{name:"Save relationship",exact:true}).click();
  await page.getByRole("button",{name:"Verify source",exact:true}).click();
  await page.locator(".arch-source").filter({hasText:"fn changed_smoke()"}).waitFor();
- await assertSharedUi(page,"architecture",{snapshot:true});await page.getByRole("button",{name:"Close architecture",exact:true}).click();
+ await assertSharedUi(page,"architecture",{snapshot:true,app});await page.getByRole("button",{name:"Close architecture",exact:true}).click();
  await page.getByRole("button",{name:"Architecture",exact:true}).click();
  await page.locator(".arch-list").getByRole("button",{name:/^Smoke API Interface/}).click();
  await page.locator(".arch-edge").filter({hasText:"Smoke core"}).waitFor();
  await page.getByRole("button",{name:"Show map",exact:true}).click();await page.locator(".arch-map").getByRole("button",{name:/Smoke core/}).waitFor();
- await assertSharedUi(page,"architecture-graph",{snapshot:true});
+ await assertSharedUi(page,"architecture-graph",{snapshot:true,app});
  await page.getByRole("button",{name:"Entity history",exact:true}).click();
  await page.getByText("r1 · Smoke API · Planned",{exact:true}).waitFor();
- await assertSharedUi(page,"architecture",{snapshot:true});await page.getByRole("button",{name:"Close architecture",exact:true}).click();
+ await assertSharedUi(page,"architecture",{snapshot:true,app});await page.getByRole("button",{name:"Close architecture",exact:true}).click();
  await page.getByRole("button",{name:"Architecture",exact:true}).click();
  await page.locator(".arch-list").getByRole("button",{name:/^Smoke core Component/}).click();
  await page.getByRole("button",{name:"Add relationship",exact:true}).click();
@@ -280,7 +293,7 @@ try{
  await page.getByRole("button",{name:"Save",exact:true}).click();await page.getByText("Saved locally",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Chronology",exact:true}).click();
  await page.getByRole("button",{name:/Editorial milestone.*2026-01-15/}).waitFor();
- await page.getByRole("button",{name:"Close chronology",exact:true}).click();
+ await assertSharedUi(page,"chronology",{snapshot:true,app});await page.getByRole("button",{name:"Close chronology",exact:true}).click();
  console.log("Editorial chronology and decision supersession: persisted links, actual navigation and dated event PASS");
  await page.getByRole("button",{name:"Documents",exact:true}).click();
  await page.getByRole("button",{name:"New document",exact:true}).click();
@@ -300,13 +313,13 @@ try{
  await page.getByRole("status").filter({hasText:"Section saved"}).waitFor();
  await page.getByRole("button",{name:"Section history",exact:true}).click();
  await page.getByText("r1 · Configuration",{exact:true}).waitFor();
- await assertSharedUi(page,"documents",{snapshot:true});await page.getByRole("button",{name:"Close documents",exact:true}).click();
+ await assertSharedUi(page,"documents",{snapshot:true,app});await page.getByRole("button",{name:"Close documents",exact:true}).click();
  await page.getByRole("button",{name:"Documents",exact:true}).click();
  await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual r1/}).click();
  await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r2/}).click();
  await page.getByRole("textbox",{name:"Section Markdown",exact:true}).waitFor();
  assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
- await assertSharedUi(page,"documents",{snapshot:true});await page.getByRole("button",{name:"Close documents",exact:true}).click();
+ await assertSharedUi(page,"documents",{snapshot:true,app});await page.getByRole("button",{name:"Close documents",exact:true}).click();
  console.log("Documents: hierarchy, section editing, revisions and reopen PASS");
  await page.getByRole("button",{name:"Architecture",exact:true}).click();
  await page.locator(".arch-list").getByRole("button",{name:/^Smoke core Component/}).click();
@@ -382,18 +395,19 @@ try{
  const denied=await tool("query_register",{registerId:randomUUID(),columnIds:[columnId]});assert.equal(denied.isError,true);
  const cell=JSON.parse((await tool("set_register_cell",{registerId:reg.registerId,rowId,columnId,revision:rows.items[0].cells[columnId].revision,value:"Rust + SQLite"})).content[0].text);assert.equal(cell.saved,true);
  const read=JSON.parse((await tool("get_register_cell",{registerId:reg.registerId,rowId,columnId})).content[0].text);assert.equal(read.value,"Rust + SQLite");
- await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await assertSharedUi(page,"ai-context",{snapshot:true});await page.getByRole("button",{name:"Close AI context"}).click();
+ await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await assertSharedUi(page,"ai-context",{snapshot:true,app});await page.getByRole("button",{name:"Close AI context"}).click();
  await page.getByRole("button",{name:"Registers",exact:true}).click();await page.getByRole("button",{name:"Technology register",exact:true}).click();
  await page.getByRole("textbox",{name:"Technology row 1",exact:true}).waitFor();
  assert.equal(await page.getByRole("textbox",{name:"Technology row 1",exact:true}).inputValue(),"Rust + SQLite");
  console.log("MCP sharing: default denial, pinned connection, collaboration read, register scope, cell write and UI persistence PASS");
- await assertSharedUi(page,"registers",{snapshot:true});await page.getByRole("button",{name:"Close registers"}).click();
+ await assertSharedUi(page,"registers",{snapshot:true,app});await page.getByRole("button",{name:"Close registers"}).click();
  await page.getByRole("button",{name:"AI context",exact:true}).click();
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
  const localConfig=JSON.parse(await readFile(join(mcpData,"mcp-local.json"),"utf8"));
  await page.getByRole("button",{name:"Remote connection",exact:true}).click();
  assert.equal(await page.getByRole("button",{name:"Enable remote grant",exact:true}).isEnabled(),false);
  assert.equal(await page.evaluate(async p=>{try{await window.architect.mcpEnable(p,false,{},"remote");return false;}catch{return true;}},project.id),true);
+ await assertSharedUi(page,"remote-connection",{snapshot:true,app});
  await page.getByRole("checkbox",{name:"I authorize the selected data for the private remote connection"}).check();
  await page.getByRole("button",{name:"Enable remote grant",exact:true}).click();await page.getByRole("button",{name:"Disable remote grant",exact:true}).waitFor();
  const remoteConfig=JSON.parse(await readFile(join(mcpData,"mcp-remote.json"),"utf8"));
@@ -454,7 +468,7 @@ try{
  client.stdin.end();client.kill();config=join(mcpData,"mcp-local.json");connect();await initialize();assert.equal((await tool("project_overview",{})).isError,false);
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
  console.log("Coordinator MCP: Direction work/reserve, independent concurrent worker grants, scoped start/delivery, replay, successor revocation PASS");
- await assertSharedUi(page,"ai-context",{snapshot:true});await page.getByRole("button",{name:"Close AI context"}).click();
+ await assertSharedUi(page,"ai-context",{snapshot:true,app});await page.getByRole("button",{name:"Close AI context"}).click();
  // Stub HTTP responses, not the application transport, cache or IPC.
  await app.evaluate(()=>{const original=globalThis.fetch;globalThis.__architectOriginalFetch=original;globalThis.fetch=async(url,options)=>{
    const u=new URL(String(url));if(u.origin!=="https://api.github.com")return original(url,options);
@@ -493,7 +507,7 @@ try{
  await page.getByRole("button",{name:"Link selected work item",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Work Item linked"}).waitFor();
  await page.locator(".arch-edge").filter({hasText:"Smoke implementation"}).waitFor();
- await assertSharedUi(page,"github",{snapshot:true});await page.getByRole("button",{name:"Close GitHub",exact:true}).click();
+ await assertSharedUi(page,"github",{snapshot:true,app});await page.getByRole("button",{name:"Close GitHub",exact:true}).click();
  console.log("GitHub: real IPC and persistent cache, pagination, conditional 304, commit view, durable Work Item link and rate-limit preservation PASS (HTTP fixture)");
  await page.getByRole("button",{name:"New record",exact:true}).click();
  await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Smoke standing rule");
@@ -518,7 +532,7 @@ try{
  // IPC and the subsequent launch of the copied workspace are real.
  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},backupFile);
  await page.getByRole("button",{name:"Settings",exact:true}).click();
- await assertSharedUi(page,"settings",{snapshot:true});
+ await assertSharedUi(page,"settings",{snapshot:true,app});
  await page.getByRole("button",{name:"Back up database",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Backup saved"}).waitFor();
  await app.evaluate(({dialog},paths)=>{let i=0;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths[i++]]});},[backupFile,restoreDirectory]);
@@ -538,7 +552,7 @@ try{
  await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r2/}).click();
  await page.getByRole("textbox",{name:"Section Markdown",exact:true}).waitFor();
  assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
- await assertSharedUi(page,"documents",{snapshot:true});await page.getByRole("button",{name:"Close documents",exact:true}).click();
+ await assertSharedUi(page,"documents",{snapshot:true,app});await page.getByRole("button",{name:"Close documents",exact:true}).click();
  await app.close();app=undefined;storageApi.saveConfig(locator,initialStorage);app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
  await page.getByRole("button",{name:"Changed after backup",exact:true}).waitFor();
  console.log("Backup restoration: real IPC, verified copy, restored workspace launch, document persistence and original workspace unchanged PASS (native picker stubbed)");

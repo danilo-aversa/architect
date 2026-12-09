@@ -1,1 +1,1 @@
-0.22.1 — mandatory storage fix: explicit first-run root, persistent independently configurable directories, AppData denial, MCP config, data relocation smoke.
+0.23.0 — full workspace UI redesign; one intentional Windows integration and installer build with populated responsive layout checks.
