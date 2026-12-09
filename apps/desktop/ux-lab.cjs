@@ -105,7 +105,7 @@ async function render(owner,{scenario,theme,viewport}){
   if(inspection.theme!==theme)throw Error("Fixture theme did not match requested theme");
   // The Knowledge page stays mounted but hidden when navigating. A capture
   // is valid only when the intended visible workspace is actually active.
-  const expectedPage=({"documents":"Documents","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","archive":"Archive"})[scenario]||nav;
+  const expectedPage=({"documents":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","archive":"Archive"})[scenario]||nav;
   if(inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
   let image=await w.webContents.capturePage(undefined,{stayHidden:true});
   if(image.isEmpty())throw Error("Empty Electron capture");

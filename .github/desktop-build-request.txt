@@ -1,1 +1,1 @@
-Operational hardening: retry interrupted Janitor cleanup, native Lab visible workspace validation, Windows installed smoke. 2026-12-09.
+Operational hardening: Janitor interrupted cleanup recovery; native Lab visible workspace including unified Knowledge/Documents; installed smoke. 2026-12-09.
