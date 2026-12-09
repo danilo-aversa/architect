@@ -1,0 +1,21 @@
+const {spawn}=require("node:child_process");
+const {EventEmitter}=require("node:events");
+const {StringDecoder}=require("node:string_decoder");
+class CoreClient extends EventEmitter{
+ constructor(exe,db){super();this.exe=exe;this.db=db;this.child=null;this.pending=new Map();this.seq=0;}
+ start(){
+  if(this.child)return;
+  const child=spawn(this.exe,["--db",this.db],{stdio:["pipe","pipe","pipe"],windowsHide:true,shell:false});this.child=child;
+  let buffer="",decoder=new StringDecoder("utf8");
+  const fail=err=>{if(this.child!==child)return;this.child=null;for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(err);}this.pending.clear();if(!child.killed)child.kill();this.emit("unavailable");};
+  child.on("error",()=>fail(new Error("Cannot start Architect core.")));child.on("exit",()=>fail(new Error("Architect core stopped.")));child.stdin.on("error",()=>fail(new Error("Core connection closed.")));child.stderr.on("data",()=>{});
+  child.stdout.on("data",chunk=>{buffer+=decoder.write(chunk);if(Buffer.byteLength(buffer)>8*1024*1024){fail(new Error("Core reply too large."));return;}let i;while((i=buffer.indexOf("\n"))>=0){const line=buffer.slice(0,i);buffer=buffer.slice(i+1);let r;try{r=JSON.parse(line);}catch{fail(new Error("Invalid core reply."));return;}const p=this.pending.get(r.id);if(!p)continue;clearTimeout(p.timer);this.pending.delete(r.id);r.ok?p.resolve(r.result):p.reject(new Error(String(r.error||"Core operation failed.")));}});
+ }
+ call(method,params={}){
+  this.start();if(this.pending.size>=32)return Promise.reject(new Error("Too many pending requests."));
+  const id=String(++this.seq),line=JSON.stringify({id,method,params})+"\n";if(Buffer.byteLength(line)>2*1024*1024)return Promise.reject(new Error("Request too large."));
+  return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.pending.delete(id);reject(new Error("Core timed out. Reload before retrying a write."));},method==="project.export"?120000:15000);this.pending.set(id,{resolve,reject,timer});this.child.stdin.write(line,err=>{if(err){clearTimeout(timer);this.pending.delete(id);reject(new Error("Could not send request."));}});});
+ }
+ stop(){const c=this.child;if(!c)return;this.child=null;for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(new Error("Architect closed."));}this.pending.clear();c.stdin.end();const t=setTimeout(()=>{if(c.exitCode===null&&!c.killed)c.kill();},1000);t.unref();}
+}
+module.exports={CoreClient};

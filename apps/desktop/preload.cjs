@@ -1,0 +1,2 @@
+const {contextBridge,ipcRenderer}=require("electron");
+contextBridge.exposeInMainWorld("architect",{call:(m,p={})=>ipcRenderer.invoke("architect:call",m,p),chooseRoot:()=>ipcRenderer.invoke("architect:root"),exportProject:id=>ipcRenderer.invoke("architect:export",id),dataPath:()=>ipcRenderer.invoke("architect:data-path"),onUnavailable:fn=>{const handler=()=>fn();ipcRenderer.on("architect:unavailable",handler);return()=>ipcRenderer.removeListener("architect:unavailable",handler);}});

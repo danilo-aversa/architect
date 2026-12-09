@@ -1,0 +1,191 @@
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use serde_json::{json, Value};
+use std::fs::{self, OpenOptions};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
+use std::path::Path;
+use std::time::Duration;
+use uuid::Uuid;
+
+const MAX_REQUEST: u64 = 2 * 1024 * 1024;
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+const PROJECT: &str = "id,name,root,updated_at,seq";
+const NOTE: &str = "id,project_id,title,kind,summary,body,provenance,visibility,revision,archived,updated_at";
+const SUMMARY: &str = "id,project_id,title,kind,summary,provenance,visibility,revision,archived,updated_at";
+
+fn open(path: &Path) -> Result<Connection> { init(Connection::open(path)?) }
+fn init(mut c: Connection) -> Result<Connection> {
+    c.busy_timeout(Duration::from_secs(3))?;
+    c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
+    let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    ensure!(version <= 1, "Database belongs to a newer Architect version");
+    if version == 0 {
+        let tx = c.transaction()?;
+        tx.execute_batch(r#"
+CREATE TABLE projects(id TEXT PRIMARY KEY, name TEXT NOT NULL, root TEXT, updated_at TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE notes(id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL, kind TEXT NOT NULL,
+ summary TEXT NOT NULL, body TEXT NOT NULL, provenance TEXT NOT NULL, visibility TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
+ archived INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+CREATE INDEX notes_project ON notes(project_id,archived,updated_at DESC,id);
+CREATE TABLE note_history(note_id TEXT NOT NULL REFERENCES notes(id), project_id TEXT NOT NULL REFERENCES projects(id), revision INTEGER NOT NULL,
+ snapshot TEXT NOT NULL, PRIMARY KEY(note_id,revision));
+CREATE INDEX history_project ON note_history(project_id,note_id,revision);
+CREATE TABLE changes(project_id TEXT NOT NULL REFERENCES projects(id),seq INTEGER NOT NULL,entity_id TEXT NOT NULL,action TEXT NOT NULL,
+ revision TEXT NOT NULL,at TEXT NOT NULL,PRIMARY KEY(project_id,seq));
+CREATE VIRTUAL TABLE notes_fts USING fts5(title,summary,body,tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER notes_ai AFTER INSERT ON notes WHEN new.archived=0 BEGIN
+ INSERT INTO notes_fts(rowid,title,summary,body) VALUES(new.rowid,new.title,new.summary,new.body);
+END;
+CREATE TRIGGER notes_au AFTER UPDATE ON notes BEGIN
+ DELETE FROM notes_fts WHERE rowid=old.rowid;
+ INSERT INTO notes_fts(rowid,title,summary,body) SELECT new.rowid,new.title,new.summary,new.body WHERE new.archived=0;
+END;
+CREATE TRIGGER notes_ad AFTER DELETE ON notes BEGIN DELETE FROM notes_fts WHERE rowid=old.rowid; END;
+PRAGMA user_version=1;
+"#)?;
+        tx.commit()?;
+    }
+    Ok(c)
+}
+fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
+fn field<'a>(a:&'a Value,k:&str,max:usize,required:bool)->Result<&'a str>{
+    let v=s(a,k)?;ensure!(v.len()<=max,"{k} is too long");ensure!(!required||!v.trim().is_empty(),"{k} is required");
+    ensure!(!v.contains('\0'),"Invalid {k}");Ok(v)
+}
+fn id<'a>(a:&'a Value,k:&str)->Result<&'a str>{let v=s(a,k)?;ensure!(Uuid::parse_str(v).is_ok(),"Invalid {k}");Ok(v)}
+fn rev(a:&Value)->Result<i64>{let r=s(a,"revision")?.parse::<i64>().context("Invalid revision")?;ensure!(r>0,"Invalid revision");Ok(r)}
+fn root(a:&Value)->Result<Option<&str>>{match a.get("root"){None|Some(Value::Null)=>Ok(None),_=>{let v=field(a,"root",8192,false)?.trim();Ok(if v.is_empty(){None}else{Some(v)})}}}
+fn page(a:&Value)->(i64,i64){(a.get("limit").and_then(Value::as_i64).unwrap_or(40).clamp(1,100),a.get("offset").and_then(Value::as_i64).unwrap_or(0).clamp(0,1_000_000))}
+fn paged(mut items:Vec<Value>,limit:i64,offset:i64)->Value{let more=items.len()>limit as usize;items.truncate(limit as usize);json!({"items":items,"nextOffset":if more{Some(offset+limit)}else{None}})}
+fn project_row(r:&Row<'_>)->rusqlite::Result<Value>{Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"root":r.get::<_,Option<String>>(2)?,"updatedAt":r.get::<_,String>(3)?,"sequence":r.get::<_,i64>(4)?.to_string()}))}
+fn note_row(r:&Row<'_>)->rusqlite::Result<Value>{Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"kind":r.get::<_,String>(3)?,"summary":r.get::<_,String>(4)?,"body":r.get::<_,String>(5)?,"provenance":r.get::<_,String>(6)?,"visibility":r.get::<_,String>(7)?,"revision":r.get::<_,i64>(8)?.to_string(),"archived":r.get::<_,i64>(9)?!=0,"updatedAt":r.get::<_,String>(10)?}))}
+fn summary_row(r:&Row<'_>)->rusqlite::Result<Value>{Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"kind":r.get::<_,String>(3)?,"summary":r.get::<_,String>(4)?,"provenance":r.get::<_,String>(5)?,"visibility":r.get::<_,String>(6)?,"revision":r.get::<_,i64>(7)?.to_string(),"archived":r.get::<_,i64>(8)?!=0,"updatedAt":r.get::<_,String>(9)?}))}
+fn get_project(c:&Connection,p:&str)->Result<Value>{c.query_row(&format!("SELECT {PROJECT} FROM projects WHERE id=?"),[p],project_row).optional()?.ok_or_else(||anyhow!("Project not found"))}
+fn get_note(c:&Connection,p:&str,n:&str)->Result<Value>{c.query_row(&format!("SELECT {NOTE} FROM notes WHERE project_id=? AND id=?"),params![p,n],note_row).optional()?.ok_or_else(||anyhow!("Record not found in this project"))}
+fn log(tx:&Transaction<'_>,p:&str,n:&str,action:&str,r:&str)->Result<()>{
+    tx.execute(&format!("UPDATE projects SET seq=seq+1,updated_at={NOW} WHERE id=?"),[p])?;
+    tx.execute(&format!("INSERT INTO changes SELECT id,seq,?,?,?,{NOW} FROM projects WHERE id=?"),params![n,action,r,p])?;Ok(())
+}
+fn snapshot(tx:&Transaction<'_>,p:&str,n:&str,action:&str)->Result<Value>{
+    let record=get_note(tx,p,n)?;let r=s(&record,"revision")?;
+    tx.execute("INSERT INTO note_history VALUES(?,?,?,?)",params![n,p,r.parse::<i64>()?,serde_json::to_string(&record)?])?;
+    log(tx,p,n,action,r)?;Ok(record)
+}
+fn save_note(c:&mut Connection,a:&Value)->Result<Value>{
+    let p=id(a,"projectId")?;let n=id(a,"id")?;let title=field(a,"title",512,true)?.trim();
+    let kind=field(a,"kind",64,true)?;let summary=field(a,"summary",4096,false)?;let body=field(a,"body",256*1024,false)?;
+    let provenance=s(a,"provenance")?;let visibility=s(a,"visibility")?;
+    ensure!(["Note","Requirement","Feature","Decision","Problem","Solution","Glossary"].contains(&kind),"Invalid kind");
+    ensure!(["Declared","Observed","Inferred"].contains(&provenance),"Invalid provenance");
+    ensure!(["Local","AI"].contains(&visibility),"Invalid visibility");
+    let tx=c.transaction()?;get_project(&tx,p)?;
+    let action=if a.get("revision").map_or(true,Value::is_null){
+        let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM notes WHERE id=?)",[n],|r|r.get(0))?;
+        ensure!(!exists,"Record ID already exists; reload before retrying");
+        tx.execute(&format!("INSERT INTO notes(id,project_id,title,kind,summary,body,provenance,visibility,updated_at) VALUES(?,?,?,?,?,?,?,?,{NOW})"),params![n,p,title,kind,summary,body,provenance,visibility])?;"created"
+    }else{
+        ensure!(tx.execute(&format!("UPDATE notes SET title=?,kind=?,summary=?,body=?,provenance=?,visibility=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived=0"),params![title,kind,summary,body,provenance,visibility,p,n,rev(a)?])?==1,"Record changed or is archived; reload before saving");"updated"
+    };let v=snapshot(&tx,p,n,action)?;tx.commit()?;Ok(v)
+}
+fn archive_note(c:&mut Connection,a:&Value,archive:bool)->Result<Value>{
+    let p=id(a,"projectId")?;let n=id(a,"id")?;let tx=c.transaction()?;
+    ensure!(tx.execute(&format!("UPDATE notes SET archived=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived<>?"),params![archive,p,n,rev(a)?,archive])?==1,"Record changed or is already in that state; reload");
+    let v=snapshot(&tx,p,n,if archive{"archived"}else{"restored"})?;tx.commit()?;Ok(v)
+}
+fn list_notes(c:&Connection,a:&Value)->Result<Value>{
+    let p=id(a,"projectId")?;get_project(c,p)?;let (limit,offset)=page(a);
+    let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);let q=a.get("query").and_then(Value::as_str).unwrap_or("").trim();
+    ensure!(q.len()<=1024,"Search is too long");
+    let terms:Vec<String>=q.split(|ch:char|!ch.is_alphanumeric()).filter(|v|!v.is_empty()).take(16).map(|v|format!("\"{}\"*",v)).collect();
+    let items=if !q.is_empty()&&!archived&&!terms.is_empty(){
+        let fields=SUMMARY.split(',').map(|x|format!("n.{x}")).collect::<Vec<_>>().join(",");
+        let mut st=c.prepare(&format!("SELECT {fields} FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid WHERE notes_fts MATCH ? AND n.project_id=? AND n.archived=0 ORDER BY bm25(notes_fts),n.updated_at DESC,n.id LIMIT ? OFFSET ?"))?;
+        let rows=st.query_map(params![terms.join(" AND "),p,limit+1,offset],summary_row)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
+    }else{
+        let mut st=c.prepare(&format!("SELECT {SUMMARY} FROM notes WHERE project_id=? AND archived=? AND (?='' OR instr(lower(title||' '||summary||' '||body),lower(?))>0) ORDER BY updated_at DESC,id LIMIT ? OFFSET ?"))?;
+        let rows=st.query_map(params![p,archived,q,q,limit+1,offset],summary_row)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
+    };Ok(paged(items,limit,offset))
+}
+fn export_project(c:&Connection,p:&str,path:&Path)->Result<Value>{
+    let mut project=get_project(c,p)?;project.as_object_mut().unwrap().remove("root");
+    let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new filename; existing files are never overwritten")?;
+    let result=(||->Result<()>{
+        let mut out=BufWriter::new(file);write!(out,"{{\"format\":\"architect-project\",\"version\":1,\"project\":")?;serde_json::to_writer(&mut out,&project)?;
+        write!(out,",\"notes\":[")?;let mut st=c.prepare(&format!("SELECT {NOTE} FROM notes WHERE project_id=? ORDER BY id"))?;
+        let mut rows=st.query([p])?;let mut first=true;
+        while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;serde_json::to_writer(&mut out,&note_row(r)?)?;}
+        write!(out,"],\"history\":[")?;let mut st=c.prepare("SELECT snapshot FROM note_history WHERE project_id=? ORDER BY note_id,revision")?;
+        let mut rows=st.query([p])?;let mut first=true;
+        while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;let value:Value=serde_json::from_str(&r.get::<_,String>(0)?)?;serde_json::to_writer(&mut out,&value)?;}
+        writeln!(out,"]}}")?;out.flush()?;out.get_ref().sync_all()?;Ok(())
+    })();if let Err(e)=result{let _=fs::remove_file(path);return Err(e);}Ok(json!({"exported":true}))
+}
+fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
+    match m {
+      "ping"=>Ok(json!({"protocol":1,"version":env!("CARGO_PKG_VERSION")})),
+      "project.list"=>{let (l,o)=page(a);let mut st=c.prepare(&format!("SELECT {PROJECT} FROM projects ORDER BY updated_at DESC,id LIMIT ? OFFSET ?"))?;
+        let v=st.query_map(params![l+1,o],project_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(v,l,o))},
+      "project.create"=>{let name=field(a,"name",512,true)?.trim();let r=root(a)?;let p=Uuid::new_v4().to_string();let tx=c.transaction()?;
+        tx.execute(&format!("INSERT INTO projects(id,name,root,updated_at) VALUES(?,?,?,{NOW})"),params![p,name,r])?;log(&tx,&p,&p,"project.created","1")?;
+        let v=get_project(&tx,&p)?;tx.commit()?;Ok(v)},
+      "project.update"=>{let p=id(a,"projectId")?;let name=field(a,"name",512,true)?.trim();let r=root(a)?;let tx=c.transaction()?;
+        ensure!(tx.execute("UPDATE projects SET name=?,root=? WHERE id=?",params![name,r,p])?==1,"Project not found");log(&tx,p,p,"project.updated","")?;let v=get_project(&tx,p)?;tx.commit()?;Ok(v)},
+      "note.list"=>list_notes(c,a),
+      "note.get"=>get_note(c,id(a,"projectId")?,id(a,"id")?),
+      "note.save"=>save_note(c,a),
+      "note.archive"=>archive_note(c,a,true),
+      "note.restore"=>archive_note(c,a,false),
+      "note.history"=>{let p=id(a,"projectId")?;let n=id(a,"id")?;get_note(c,p,n)?;let (l,o)=page(a);
+        let mut st=c.prepare("SELECT revision,json_extract(snapshot,'$.updatedAt'),json_extract(snapshot,'$.archived') FROM note_history WHERE project_id=? AND note_id=? ORDER BY revision DESC LIMIT ? OFFSET ?")?;
+        let v=st.query_map(params![p,n,l+1,o],|r|Ok(json!({"revision":r.get::<_,i64>(0)?.to_string(),"updatedAt":r.get::<_,String>(1)?,"archived":r.get::<_,i64>(2)?!=0})))?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(v,l,o))},
+      "note.revision"=>{let p=id(a,"projectId")?;let n=id(a,"id")?;let r=rev(a)?;
+        let data:String=c.query_row("SELECT snapshot FROM note_history WHERE project_id=? AND note_id=? AND revision=?",params![p,n,r],|r|r.get(0)).optional()?.ok_or_else(||anyhow!("Revision not found"))?;Ok(serde_json::from_str(&data)?)},
+      "project.export"=>export_project(c,id(a,"projectId")?,Path::new(field(a,"path",16384,true)?)),
+      _=>bail!("Unknown operation"),
+    }
+}
+fn main()->Result<()>{
+    let mut args=std::env::args_os().skip(1);ensure!(args.next().as_deref()==Some(std::ffi::OsStr::new("--db")),"Usage: architect-core --db PATH");
+    let path=args.next().ok_or_else(||anyhow!("Missing database path"))?;ensure!(args.next().is_none(),"Unexpected argument");
+    let mut c=open(Path::new(&path))?;let mut input=BufReader::new(io::stdin().lock());let mut output=BufWriter::new(io::stdout().lock());
+    loop{
+        let mut line=Vec::new();let size=(&mut input).take(MAX_REQUEST+1).read_until(b'\n',&mut line)?;if size==0{break;}
+        ensure!(size as u64<=MAX_REQUEST,"Request too large");
+        let v=match serde_json::from_slice::<Value>(&line){Ok(v)=>v,Err(_)=>{writeln!(output,"{{\"id\":null,\"ok\":false,\"error\":\"Invalid JSON\"}}")?;output.flush()?;continue;}};
+        let call_id=v.get("id").cloned().unwrap_or(Value::Null);
+        let response=match s(&v,"method").and_then(|m|dispatch(&mut c,m,v.get("params").unwrap_or(&Value::Null))){
+            Ok(v)=>json!({"id":call_id,"ok":true,"result":v}),Err(e)=>json!({"id":call_id,"ok":false,"error":e.to_string()})};
+        serde_json::to_writer(&mut output,&response)?;writeln!(output)?;output.flush()?;
+    }Ok(())
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn project(c:&mut Connection,name:&str)->String{dispatch(c,"project.create",&json!({"name":name})).unwrap()["id"].as_str().unwrap().to_string()}
+    fn input(p:&str,n:&str)->Value{json!({"projectId":p,"id":n,"title":"Map renderer","kind":"Note","summary":"Architecture","body":"A searchable river 🌊","provenance":"Declared","visibility":"Local","revision":null})}
+    #[test]fn persistence_search_scope_history(){
+        let dir=std::env::temp_dir().join(format!("architect-test-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();let db=dir.join("test.sqlite");let mut c=open(&db).unwrap();
+        let p=project(&mut c,"One");let q=project(&mut c,"Two");let n=Uuid::new_v4().to_string();let mut a=input(&p,&n);
+        assert_eq!(dispatch(&mut c,"note.save",&a).unwrap()["revision"],"1");
+        assert!(dispatch(&mut c,"note.save",&a).is_err());assert!(dispatch(&mut c,"note.get",&json!({"projectId":q,"id":n})).is_err());
+        let search=dispatch(&mut c,"note.list",&json!({"projectId":p,"query":"river"})).unwrap();assert_eq!(search["items"].as_array().unwrap().len(),1);assert!(search["items"][0].get("body").is_none());
+        assert_eq!(dispatch(&mut c,"note.list",&json!({"projectId":q,"query":"river"})).unwrap()["items"],json!([]));
+        a["revision"]=json!("1");a["body"]=json!("Updated forest");assert_eq!(dispatch(&mut c,"note.save",&a).unwrap()["revision"],"2");assert!(dispatch(&mut c,"note.save",&a).is_err());
+        drop(c);let mut c=open(&db).unwrap();assert_eq!(dispatch(&mut c,"note.get",&json!({"projectId":p,"id":n})).unwrap()["body"],"Updated forest");
+        assert_eq!(dispatch(&mut c,"note.revision",&json!({"projectId":p,"id":n,"revision":"1"})).unwrap()["body"],"A searchable river 🌊");
+        assert_eq!(dispatch(&mut c,"note.list",&json!({"projectId":p,"query":"river"})).unwrap()["items"],json!([]));
+        assert_eq!(dispatch(&mut c,"note.archive",&json!({"projectId":p,"id":n,"revision":"2"})).unwrap()["archived"],true);
+        assert_eq!(dispatch(&mut c,"note.list",&json!({"projectId":p,"query":"forest"})).unwrap()["items"],json!([]));
+        assert_eq!(dispatch(&mut c,"note.restore",&json!({"projectId":p,"id":n,"revision":"3"})).unwrap()["revision"],"4");
+        assert_eq!(dispatch(&mut c,"note.history",&json!({"projectId":p,"id":n})).unwrap()["items"].as_array().unwrap().len(),4);
+        let output=dir.join("export.json");export_project(&c,&p,&output).unwrap();
+        let exp:Value=serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();assert_eq!(exp["notes"].as_array().unwrap().len(),1);assert_eq!(exp["history"].as_array().unwrap().len(),4);assert!(exp["project"].get("root").is_none());assert!(export_project(&c,&p,&output).is_err());
+        drop(c);fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]fn literal_queries_and_paging(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c,"Demo");
+        for _ in 0..3{let n=Uuid::new_v4().to_string();dispatch(&mut c,"note.save",&input(&p,&n)).unwrap();}
+        let page=dispatch(&mut c,"note.list",&json!({"projectId":p,"query":"Map \"renderer\"","limit":2})).unwrap();assert_eq!(page["items"].as_array().unwrap().len(),2);assert_eq!(page["nextOffset"],2);
+        let next=dispatch(&mut c,"note.list",&json!({"projectId":p,"query":"Map \"renderer\"","limit":2,"offset":2})).unwrap();assert_eq!(next["items"].as_array().unwrap().len(),1);
+    }
+}
