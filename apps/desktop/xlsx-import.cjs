@@ -139,9 +139,11 @@ async function readWorkbook(path){
  const f=await open(path,"r");
  try{
   const stat=await f.stat();check(stat.isFile()&&stat.size<=MAX_FILE,"Choose an XLSX file of at most 4 MiB");
-  const bytes=Buffer.alloc(MAX_FILE+1);let size=0;
+  const bytes=Buffer.alloc(stat.size+1);let size=0;
   while(size<bytes.length){const {bytesRead}=await f.read(bytes,size,bytes.length-size,size);if(!bytesRead)break;size+=bytesRead;}
-  check(size<=MAX_FILE,"XLSX input exceeds 4 MiB");return await parseWorkbook(bytes.subarray(0,size));
+  check(size<=MAX_FILE,"XLSX input exceeds 4 MiB");
+  check(size===stat.size,"Workbook changed while it was being read; select it again");
+  return await parseWorkbook(bytes.subarray(0,size));
  }finally{await f.close();}
 }
 module.exports={parseWorkbook,readWorkbook};

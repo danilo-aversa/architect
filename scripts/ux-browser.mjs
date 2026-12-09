@@ -171,6 +171,8 @@ async function compositionAudit(){
   }
   await click(p,"UI/UX");await p.getByRole("combobox",{name:"UI/UX subtype filter"}).waitFor();await click(p,"New entity");await field(p,"Canonical key").waitFor();await p.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await click(p,"Add prototype element");await click(p,"Concept");await p.getByText("Concept simulation",{exact:true}).waitFor();await click(p,"Action");await p.getByText("Action: Action",{exact:true}).waitFor();await p.getByRole("combobox",{name:"Preview theme",exact:true}).selectOption("Light");await p.getByRole("combobox",{name:"Preview width",exact:true}).selectOption("Compact");assert.equal(await p.locator(".ar-prototype-canvas").getAttribute("data-preview-theme"),"light");assert.equal(await p.locator(".ar-prototype-canvas").getAttribute("data-preview-width"),"compact");await click(p,"Open Prototype Studio");const studio=p.getByRole("dialog",{name:"Prototype Studio",exact:true});await studio.waitFor();
   await studio.getByRole("button",{name:"Select Action",exact:true}).click();
+  assert.equal(await studio.getByRole("button",{name:"Select Action",exact:true}).getAttribute("aria-pressed"),"true");
+  assert.ok(await studio.getByRole("button",{name:"Undo studio edit",exact:true}).isDisabled(),"Selecting a canvas element must not create an edit");
   const first=await studio.getByRole("button",{name:"Select Action",exact:true}).boundingBox();assert.ok(first);
   await p.mouse.move(first.x+first.width/2,first.y+first.height/2);await p.mouse.down();await p.mouse.move(first.x+first.width/2+30,first.y+first.height/2+25,{steps:5});await p.mouse.up();
   assert.ok(Number(await studio.getByRole("spinbutton",{name:"Element x",exact:true}).inputValue())>16);

@@ -72,7 +72,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
  if(!prototype&&!Object.hasOwn(VIEWS,scenario)||!THEMES.includes(theme)||!SIZES.includes(viewport))throw Error("Unknown fixture scenario, theme or viewport");
  if(activeWindow)throw Error("Another visual capture is running");
  const [width,height]=viewport.split("x").map(Number);
- const w=new BrowserWindow({show:false,useContentSize:true,width,height,frame:interactive,...(interactive&&parent&&!parent.isDestroyed()?{parent}:{}),autoHideMenuBar:true,paintWhenInitiallyHidden:true,webPreferences:{
+ const w=new BrowserWindow({show:false,useContentSize:true,width,height,title:interactive?"Architect — Live reference (synthetic data)":"Architect UI capture",frame:interactive,...(interactive&&parent&&!parent.isDestroyed()?{parent}:{}),autoHideMenuBar:true,paintWhenInitiallyHidden:true,webPreferences:{
   session:previewSession(interactive),preload:PRELOAD,contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,...(!interactive?{offscreen:{deviceScaleFactor:1}}:{}),additionalArguments:theme==="light"?["--ux-lab-light"]:[]
  }});
  activeWindow=w;owner.window=w;
@@ -80,7 +80,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
  let timer,keep=false,debuggerOwned=false;
  const closeWithParent=()=>{if(!w.isDestroyed())w.destroy();};parent?.once("closed",closeWithParent);
  const work=async()=>{
-  if(interactive)w.on("page-title-updated",e=>e.preventDefault());
+  if(interactive){w.on("page-title-updated",e=>e.preventDefault());if(!parent||parent.isDestroyed())throw Error("Missing live reference owner");w.setParentWindow(parent);}
   w.webContents.setWindowOpenHandler(()=>({action:"deny"}));
   w.webContents.on("will-navigate",e=>e.preventDefault());
   w.webContents.on("will-attach-webview",e=>e.preventDefault());
@@ -130,7 +130,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   // Verify the visible workspace rather than the mounted hidden Knowledge page.
   const expectedPage=prototype?"UI/UX":({"documents":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","archive":"Archive"})[scenario]||VIEWS[scenario][0];
   if(inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
-  if(interactive){if(liveReference&&!liveReference.isDestroyed())liveReference.destroy();liveReference=w;w.once("closed",()=>{if(liveReference===w)liveReference=null;});w.setTitle("Architect — Live reference (synthetic data)");w.show();keep=true;return {opened:true,scenario,version:app.getVersion()};}
+  if(interactive){if(liveReference&&!liveReference.isDestroyed())liveReference.destroy();liveReference=w;w.once("closed",()=>{parent?.removeListener("closed",closeWithParent);if(liveReference===w)liveReference=null;});w.setTitle("Architect — Live reference (synthetic data)");if(w.getParentWindow()?.id!==parent.id)throw Error("Live reference owner mismatch");w.show();keep=true;return {opened:true,scenario,version:app.getVersion(),windowId:w.id};}
   let crop;
   if(prototype)crop=await evaluate(w,()=>{const el=document.querySelector(".studio-window[data-presentation=true][open] .studio-frame");const r=el.getBoundingClientRect(),x=Math.max(0,Math.ceil(r.left)),y=Math.max(0,Math.ceil(r.top));return{x,y,width:Math.floor(Math.min(innerWidth,r.right))-x,height:Math.floor(Math.min(innerHeight,r.bottom))-y};},null);
   if(crop&&(!crop.width||!crop.height))throw Error("Prototype frame is not visible");

@@ -309,15 +309,20 @@ try{
  await page.keyboard.press("Escape");await reference.waitFor({state:"detached"});
  const newWindow=app.waitForEvent("window",{timeout:30000});
  await page.getByRole("button",{name:"Open live reference",exact:true}).click();
- const refWindow=await newWindow;await refWindow.getByRole("heading",{name:"Knowledge",exact:true}).waitFor();
+ const refWindow=await newWindow;
+ // A Playwright window event can precede completion of the native render/open IPC.
+ await page.getByRole("button",{name:"Open live reference",exact:true}).waitFor({state:"visible"});
+ await page.waitForFunction(()=>[...document.querySelectorAll("button")].some(b=>b.textContent.includes("Open live reference")&&!b.disabled));
+ await refWindow.getByRole("heading",{name:"Knowledge",exact:true}).waitFor();
  assert.equal(await refWindow.evaluate(()=>typeof window.architect.captureUiScreen),"undefined");
  const fixtureProjects=await refWindow.evaluate(()=>window.architect.call("project.list",{}));
  assert.ok(fixtureProjects.items.every(p=>p.name.startsWith("Fixture")));
  await refWindow.getByRole("button",{name:"Documents",exact:true}).click();
  await refWindow.getByRole("textbox",{name:"Search documents",exact:true}).waitFor();
  const referenceHandle=await app.browserWindow(refWindow);
- const nativeRef=await referenceHandle.evaluate(w=>({id:w.id,parent:!!w.getParentWindow(),title:w.getTitle()}));
- assert.ok(nativeRef.parent&&nativeRef.title.includes("Live reference"),"Reference must be an owned and clearly identified window");
+ const nativeRef=await referenceHandle.evaluate(w=>({id:w.id,parent:w.getParentWindow()?.id,title:w.getTitle(),visible:w.isVisible()}));
+ const ownerHandle=await app.browserWindow(page);const ownerId=await ownerHandle.evaluate(w=>w.id);await ownerHandle.dispose();
+ assert.ok(nativeRef.parent===ownerId&&nativeRef.visible&&nativeRef.title.includes("Live reference"),"Reference must be owned and visible: "+JSON.stringify({nativeRef,ownerId}));
  const closed=refWindow.waitForEvent("close",{timeout:10000});
  await referenceHandle.evaluate(w=>w.close());await closed;await referenceHandle.dispose();
  const scenarios=["knowledge","documents","architecture","ui-ux","registers","repository","work-items","chat-coordinator","github","chronology","ai-local","ai-remote","ai-inspector","settings","archive"];
