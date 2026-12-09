@@ -112,6 +112,9 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   const inspection=await evaluate(w,analyzeDom,{deep:true,maxNodes:3500,maxFindings:80});
   inspection.findings=inspection.findings.map(normalizeFinding);
   if(inspection.theme!==theme)throw Error("Fixture theme did not match requested theme");
+  // Verify the visible workspace rather than the mounted hidden Knowledge page.
+  const expectedPage=prototype?"UI/UX":({"documents":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","archive":"Archive"})[scenario]||VIEWS[scenario][0];
+  if(inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
   let crop;
   if(prototype)crop=await evaluate(w,()=>{const el=document.querySelector(".studio-window[data-presentation=true][open] .studio-frame");const r=el.getBoundingClientRect(),x=Math.max(0,Math.ceil(r.left)),y=Math.max(0,Math.ceil(r.top));return{x,y,width:Math.floor(Math.min(innerWidth,r.right))-x,height:Math.floor(Math.min(innerHeight,r.bottom))-y};},null);
   if(crop&&(!crop.width||!crop.height))throw Error("Prototype frame is not visible");
