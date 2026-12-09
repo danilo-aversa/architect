@@ -133,6 +133,7 @@ try{
  const localConfig=JSON.parse(await readFile(join(data,"mcp-local.json"),"utf8"));
  await page.getByRole("button",{name:"Remote connection",exact:true}).click();
  assert.equal(await page.getByRole("button",{name:"Enable remote grant",exact:true}).isEnabled(),false);
+ assert.equal(await page.evaluate(async p=>{try{await window.architect.mcpEnable(p,false,{},"remote");return false;}catch{return true;}},project.id),true);
  await page.getByRole("checkbox",{name:"I authorize the selected data for the private remote connection"}).check();
  await page.getByRole("button",{name:"Enable remote grant",exact:true}).click();await page.getByRole("button",{name:"Disable remote grant",exact:true}).waitFor();
  const remoteConfig=JSON.parse(await readFile(join(data,"mcp-remote.json"),"utf8"));

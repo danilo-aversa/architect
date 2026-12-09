@@ -16,7 +16,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
   remote=new LocalAccess(core,data,bridge,notify,mutate,"remote");
   function connection(mode){if(mode==="remote")return remote;if(mode==="local"||mode==null)return local;throw Error("Invalid connection mode");}
   ipcMain.handle("architect:mcp-status",(e,mode)=>{if(!trusted(e))throw Error("Operation not available.");return connection(mode).status();});
-  ipcMain.handle("architect:mcp-enable",(e,p,w,scope,mode)=>{if(!trusted(e))throw Error("Operation not available.");return connection(mode).enable(p,w,scope);});
+  ipcMain.handle("architect:mcp-enable",(e,p,w,scope,mode)=>{if(!trusted(e))throw Error("Operation not available.");if(mode==="remote"&&scope?.remoteAcknowledged!==true)throw Error("Explicit remote authorization required");return connection(mode).enable(p,w,scope);});
   ipcMain.handle("architect:mcp-disable",(e,mode)=>{if(!trusted(e))throw Error("Operation not available.");return connection(mode).disable();});
   ipcMain.handle("architect:call",(e,m,p)=>{if(!trusted(e)||!allowed.has(m))throw Error("Operation not available.");return core.call(m,p);});
   ipcMain.handle("architect:root",async e=>{if(!trusted(e))throw Error("Operation not available.");const r=await dialog.showOpenDialog(win,{properties:["openDirectory"]});return r.canceled?null:r.filePaths[0];});
@@ -33,5 +33,5 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
   win.on("closed",()=>{win=null;});core.on("unavailable",()=>{local?.disable();remote?.disable();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
   return win.loadFile(join(__dirname,"../../build/renderer/index.html"));
  }).catch(e=>{dialog.showErrorBox("Architect could not start",e.message);app.quit();});
- app.on("window-all-closed",()=>app.quit());app.on("before-quit",()=>{local?.disable();core?.stop();});
+ app.on("window-all-closed",()=>app.quit());app.on("before-quit",()=>{local?.disable();remote?.disable();core?.stop();});
 }
