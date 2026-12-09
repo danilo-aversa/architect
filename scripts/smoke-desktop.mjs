@@ -149,7 +149,7 @@ try{
  await page.getByRole("button",{name:"Add relationship",exact:true}).click();
  await page.getByRole("combobox",{name:"Relationship type"}).selectOption("depends-on");
  await page.getByRole("textbox",{name:"Find relationship target"}).fill("Smoke core");
- await page.getByRole("button",{name:/^Smoke core Component/}).click();
+ await page.locator(".arch-picker").getByRole("button",{name:/^Smoke core Component/}).click();
  await page.getByRole("button",{name:"Save relationship",exact:true}).click();
  await page.locator(".arch-edge").filter({hasText:"Smoke core"}).waitFor();
  await page.getByRole("button",{name:"Add relationship",exact:true}).click();
@@ -161,7 +161,7 @@ try{
  await page.locator(".arch-source").filter({hasText:"fn changed_smoke()"}).waitFor();
  await page.getByRole("button",{name:"Close architecture",exact:true}).click();
  await page.getByRole("button",{name:"Architecture",exact:true}).click();
- await page.getByRole("button",{name:/^Smoke API Interface/}).click();
+ await page.locator(".arch-list").getByRole("button",{name:/^Smoke API Interface/}).click();
  await page.locator(".arch-edge").filter({hasText:"Smoke core"}).waitFor();
  await page.getByRole("button",{name:"Entity history",exact:true}).click();
  await page.getByText("r1 · Smoke API · Planned",{exact:true}).waitFor();

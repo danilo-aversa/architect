@@ -15,7 +15,7 @@ const fresh=(p:string):Entity=>({id:crypto.randomUUID(),projectId:p,name:"",kind
 function RelationshipForm({projectId,entity,onSaved,onCancel,onBusy}:{projectId:string;entity:Entity;onSaved:()=>void;onCancel:()=>void;onBusy:(busy:boolean)=>void}){
  const [kind,setKind]=useState<"entity"|"note"|"source">("entity"),[sourceMode,setSourceMode]=useState<"files"|"symbols">("symbols"),[relation,setRelation]=useState("depends-on");
  const [query,setQuery]=useState(""),[items,setItems]=useState<Candidate[]>([]),[more,setMore]=useState<number|null>(null),[chosen,setChosen]=useState<Candidate|null>(null),[rationale,setRationale]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
- const ticket=useRef(0),edgeId=useRef(crypto.randomUUID());
+ const ticket=useRef(0),edgeId=useRef(crypto.randomUUID()),generationRef=useRef<string|null>(null);
  async function search(offset=0){
    const t=++ticket.current;setError("");
    try{
@@ -30,6 +30,7 @@ function RelationshipForm({projectId,entity,onSaved,onCancel,onBusy}:{projectId:
       const status=await api.call<{generation:string|null;hasSnapshot:boolean}>("repository.status",{projectId});
       if(!status.hasSnapshot||!status.generation)throw Error("Scan the repository first.");
       const generation=status.generation;
+      if(offset&&generationRef.current!==generation)throw Error("Repository snapshot changed; search again.");generationRef.current=generation;
       if(sourceMode==="files"){
         const r=await api.call<Page<{path:string;hash:string|null;kind:string}>>("repository.list",{projectId,query,limit:20,offset,generation});
         next=r.items.filter(v=>v.kind==="text"&&v.hash!==null).map(v=>({id:v.path,name:v.path,detail:"Indexed text file",source:{path:v.path,hash:v.hash!,generation}}));nextOffset=r.nextOffset;
@@ -41,7 +42,7 @@ function RelationshipForm({projectId,entity,onSaved,onCancel,onBusy}:{projectId:
     if(t===ticket.current){setItems(v=>offset?[...v,...next]:next);setMore(nextOffset);}
    }catch(e){if(t===ticket.current)setError(err(e));}
  }
- useEffect(()=>{setItems([]);setMore(null);setChosen(null);const timer=setTimeout(()=>void search(),180);return()=>{clearTimeout(timer);ticket.current++;};},[kind,sourceMode,query]);
+ useEffect(()=>{setItems([]);setMore(null);setChosen(null);generationRef.current=null;const timer=setTimeout(()=>void search(),180);return()=>{clearTimeout(timer);ticket.current++;};},[kind,sourceMode,query]);
  async function save(){
    if(!chosen||busy)return;setBusy(true);onBusy(true);setError("");
    try{await api.call("architecture.edge.create",{projectId,id:edgeId.current,fromId:entity.id,targetKind:kind,relation,rationale,...(kind==="source"?{source:chosen.source}:{targetId:chosen.id})});onSaved();}
@@ -54,7 +55,7 @@ function RelationshipForm({projectId,entity,onSaved,onCancel,onBusy}:{projectId:
  <label className="edit-label">Find target<input aria-label="Find relationship target" value={query} onChange={e=>setQuery(e.target.value)}/></label>
  <div className="arch-picker">{items.map(v=><button key={v.id} className={"note-row "+(chosen?.id===v.id?"selected":"")} onClick={()=>setChosen(v)}><strong>{v.name}</strong><small>{v.detail}</small></button>)}{more!==null&&<button onClick={()=>search(more)}>More targets</button>}{!items.length&&<p className="muted">No matching targets.</p>}</div>
  <label className="edit-label">Rationale<textarea aria-label="Relationship rationale" value={rationale} onChange={e=>setRationale(e.target.value)} maxLength={2048}/></label>
- <div className="context-tools"><button onClick={onCancel}>Cancel relationship</button><button className="primary" disabled={!chosen||busy} onClick={save}>Save relationship</button></div></fieldset>
+ <div className="context-tools"><button onClick={()=>{if((!chosen&&!rationale)||confirm("Discard unsaved relationship?"))onCancel();}}>Cancel relationship</button><button className="primary" disabled={!chosen||busy} onClick={save}>Save relationship</button></div></fieldset>
  {error&&<p role="alert">{error}</p>}</div>
 }
 export function ArchitecturePanel({projectId,onClose,onOpenNote}:{projectId:string;onClose:()=>void;onOpenNote:(id:string,archived:boolean)=>void}){

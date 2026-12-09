@@ -162,7 +162,7 @@ fn decorate(c:&Connection,p:&str,mut e:Value)->Result<Value>{
     let from=entity(c,p,s(&e,"fromId")?)?;e["from"]=json!({"id":from["id"],"name":from["name"],"archived":from["archived"]});
     match s(&e,"targetKind")?{
         "entity"=>{let v=entity(c,p,s(&e,"targetId")?)?;e["target"]=json!({"id":v["id"],"name":v["name"],"kind":v["kind"],"archived":v["archived"]});},
-        "note"=>{let v=get_note(c,p,s(&e,"targetId")?)?;e["target"]=json!({"id":v["id"],"name":v["title"],"kind":v["kind"],"archived":v["archived"]});},
+        "note"=>{let v=c.query_row("SELECT id,title,kind,archived FROM notes WHERE project_id=? AND id=?",params![p,s(&e,"targetId")?],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"archived":r.get::<_,bool>(3)?})))?;e["target"]=v;},
         "source"=>{e["attachmentChanged"]=json!(e["source"]["rootRevision"]!=root_revision(c,p)?);},
         _=>bail!("Invalid stored relationship")
     }
