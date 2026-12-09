@@ -7,16 +7,16 @@ export type ButtonVariant = "primary" | "secondary" | "danger" | "outline" | "li
 export type ButtonSize = "small" | "medium" | "large";
 type ButtonProps = Omit<ComponentPropsWithoutRef<"button">, "children" | "size"> & {
   children: ReactNode; variant?: ButtonVariant; size?: ButtonSize; icon?: IconName;
-  loading?: boolean; disabledReason?: string;
+  loading?: boolean; disabledReason?: string; presentation?: "standard"|"icon";
 };
 
-export function Button({ children, variant = "secondary", size = "medium", icon, loading = false, disabled = false, disabledReason, className = "", type = "button", onClick, ...props }: ButtonProps) {
+export function Button({ children, variant = "secondary", size = "medium", icon, presentation = "standard", loading = false, disabled = false, disabledReason, className = "", type = "button", onClick, ...props }: ButtonProps) {
   const id = useId();
   const reason = disabled && !loading && disabledReason;
   const unavailable = loading || props["aria-disabled"] === true || props["aria-disabled"] === "true";
   const button = <button {...props} type={type} disabled={disabled} aria-disabled={unavailable || undefined}
     aria-busy={loading || undefined} data-variant={variant} data-size={size}
-    className={`wb-button wb-button-with-icon ${className}`}
+    className={`wb-button wb-button-with-icon ${presentation==="icon"?"wb-icon-button":""} ${className}`}
     onClick={event => { if (unavailable) { event.preventDefault(); event.stopPropagation(); return; } onClick?.(event); }}>
     {loading ? <Icon name="busy" busy /> : icon ? <Icon name={icon} /> : null}{children}
   </button>;

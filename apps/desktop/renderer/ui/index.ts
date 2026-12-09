@@ -1,3 +1,5 @@
+import "../styles/foundation.css";
+import "../styles/architect-layout.css";
 // Public renderer presentation API. Do not export Gallery, AppearancePreview, or icon implementation details.
 export { ApplicationFrame, ApplicationTitlebar, type WindowControls } from "./ApplicationFrame.js";
 export { ShellSurface, type ShellTheme, type ShellDensity, type ShellAccent, type ShellScale, type ShellAppearance } from "./ShellSurface.js";
@@ -19,3 +21,5 @@ export { nextOptionIndex, stepActiveIndex, normalizeNumberStep, isNumberValueInv
 export { defaultSectionLayout, builtInLayouts, resolveLayout, clampInspector, type PanelMode, type SectionLayout, type LayoutPreset } from "./layout-model.js";
 export { Autocomplete, TokenInput, type SuggestionOption } from "./AdvancedInputs.js";
 export { GraphNodeCard, GraphNodeGlyph, type GraphNodeState, type GraphNodePorts } from "./GraphPresentation.js";
+
+export { Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, NavButton, ConnectionDot, EditableGrid, GridHead, GridBody, GridRow, GridHeader, GridCell } from "./Structure.js";

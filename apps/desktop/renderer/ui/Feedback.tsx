@@ -78,12 +78,12 @@ export function ArmedAction({label,onConfirm,disabled=false,timeout=5000}:{label
   </div>;
 }
 type ModalSize="small"|"medium"|"large"|"custom";
-export function ModalWindow({open,onClose,title,children,footer,size="medium",customWidth=520,customHeight,critical=false,movable=true,resizable=false}:{open:boolean;onClose:()=>void;title:string;children:ReactNode;footer?:ReactNode;size?:ModalSize;customWidth?:number;customHeight?:number;critical?:boolean;movable?:boolean;resizable?:boolean}){
+export function ModalWindow({open,onClose,title,children,footer,size="medium",customWidth=520,customHeight,critical=false,movable=true,resizable=false,className="",closeLabel,closeDisabled=false}:{open:boolean;onClose:()=>void;title:string;children:ReactNode;footer?:ReactNode;size?:ModalSize;customWidth?:number;customHeight?:number;critical?:boolean;movable?:boolean;resizable?:boolean;className?:string;closeLabel?:string;closeDisabled?:boolean}){
   const dialog=useRef<HTMLDialogElement>(null),opener=useRef<HTMLElement|null>(null),id=useId();
   const [position,setPosition]=useState<{x:number;y:number}|null>(null);
   const drag=useRef<{id:number;x:number;y:number;left:number;top:number}|null>(null);
   const backdropDown=useRef(false);
-  const closeRef=useRef(onClose);closeRef.current=onClose;
+  const closeRef=useRef(onClose);closeRef.current=()=>{if(!closeDisabled)onClose();};
   useLayoutEffect(()=>{
     const d=dialog.current;if(!d)return;
     if(open&&!d.open){
@@ -98,7 +98,7 @@ export function ModalWindow({open,onClose,title,children,footer,size="medium",cu
   function move(e:ReactPointerEvent<HTMLElement>){const a=drag.current;if(a?.id===e.pointerId)setPosition(clamp(a.left+e.clientX-a.x,a.top+e.clientY-a.y));}
   function finish(e:ReactPointerEvent<HTMLElement>){if(drag.current?.id!==e.pointerId)return;drag.current=null;if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}
   const style:CSSProperties={...(size==="custom"?{inlineSize:Math.max(240,customWidth),...(customHeight?{blockSize:Math.max(160,customHeight)}:{})}:{}),...(position?{position:"fixed",right:"auto",bottom:"auto",margin:0,left:position.x,top:position.y,transform:"none"}:{})};
-  return <dialog ref={dialog} className="wb-dialog wb-modal-window" data-size={size} data-resizable={resizable} style={style} aria-labelledby={id}
+  return <dialog ref={dialog} className={"wb-dialog wb-modal-window "+className} aria-modal="true" data-size={size} data-resizable={resizable} style={style} aria-labelledby={id}
     onCancel={e=>{e.preventDefault();closeRef.current();}}
     onClose={()=>{opener.current?.focus();if(open)closeRef.current();}}
     onPointerDown={e=>{backdropDown.current=e.target===e.currentTarget&&!(e.clientX>=e.currentTarget.getBoundingClientRect().left&&e.clientX<=e.currentTarget.getBoundingClientRect().right&&e.clientY>=e.currentTarget.getBoundingClientRect().top&&e.clientY<=e.currentTarget.getBoundingClientRect().bottom);}}
@@ -107,7 +107,7 @@ export function ModalWindow({open,onClose,title,children,footer,size="medium",cu
       onPointerDown={e=>{if(!movable||e.button!==0||(e.target instanceof Element&&e.target.closest("button")))return;const rect=dialog.current?.getBoundingClientRect();if(!rect)return;drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:rect.left,top:rect.top};e.currentTarget.setPointerCapture(e.pointerId);}}
       onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
       onKeyDown={e=>{if(!movable||e.target!==e.currentTarget||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;const r=dialog.current?.getBoundingClientRect();if(!r)return;e.preventDefault();setPosition(clamp(r.left+(e.key==="ArrowLeft"?-10:e.key==="ArrowRight"?10:0),r.top+(e.key==="ArrowUp"?-10:e.key==="ArrowDown"?10:0)));}}>
-      <h3 id={id} className="wb-h3">{title}</h3><IconButton name="close" label={"Close "+title} onClick={onClose}/>
+      <h3 id={id} className="wb-h3">{title}</h3><IconButton name="close" label={closeLabel??"Close "+title} disabled={closeDisabled} onClick={()=>closeRef.current()}/>
     </header><div className="wb-modal-body">{children}</div>{footer&&<footer className="wb-modal-footer">{footer}</footer>}
   </dialog>;
 }

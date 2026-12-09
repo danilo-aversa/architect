@@ -1,13 +1,15 @@
-import { useId, type ReactNode } from "react";
+import { useId, type ReactNode, type ComponentPropsWithoutRef } from "react";
 import { Button } from "./Buttons.js";
 import { Icon, IconButton, type IconName } from "./Icon.js";
 
 /** Record row. label and extra must be non-interactive; put independent actions beside the row. */
-export function ListRow({label,detail,icon,selected,onClick,extra,className=""}:{
-  label:ReactNode;detail?:string;icon?:IconName;selected?:boolean;onClick?:()=>void;extra?:ReactNode;className?:string;
-}){
-  const contents=<>{icon&&<Icon name={icon}/>}<span className="wb-list-row-text"><strong title={typeof label==="string"?label:undefined}>{label}</strong>{detail&&<span className="wb-caption">{detail}</span>}</span>{extra}</>;
-  return onClick?<Button className={"wb-list-row "+className} aria-pressed={selected} onClick={onClick}>{contents}</Button>:<div className={"wb-list-row "+className} data-selected={!!selected}>{contents}</div>;
+export function ListRow({label,detail,icon,selected,onClick,extra,className="",children,depth=0,disabled=false,...props}:{
+  label?:ReactNode;detail?:string;icon?:IconName;selected?:boolean;onClick?:()=>void;extra?:ReactNode;className?:string;
+  children?:ReactNode;depth?:number;disabled?:boolean;
+} & Omit<ComponentPropsWithoutRef<"button">,"children"|"onClick"|"disabled"|"style">){
+  const level=Math.max(0,Math.min(5,Math.floor(depth)));
+  const contents=<>{icon&&<Icon name={icon}/>}<span className="wb-list-row-text">{children??<><strong title={typeof label==="string"?label:undefined}>{label}</strong>{detail&&<span className="wb-caption">{detail}</span>}</>}</span>{extra}</>;
+  return onClick?<Button {...props} className={"wb-list-row ar-record-row "+className} data-depth={level} aria-pressed={selected} disabled={disabled} onClick={onClick}>{contents}</Button>:<div className={"wb-list-row ar-record-row "+className} data-depth={level} data-selected={!!selected}>{contents}</div>;
 }
 
 export type AccordionItem={id:string;label:string;content:ReactNode;disabled?:boolean};
