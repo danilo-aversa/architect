@@ -9,7 +9,7 @@ function repositoryName(input){
  return n;
 }
 function clip(value,max){
- const s=typeof value==="string"?value.replace(/\0/g,""):"";if(Buffer.byteLength(s)<=max)return s;
+ const s=typeof value==="string"?value.replace(/\0/g,""):"";if(s.length<=max&&Buffer.byteLength(s)<=max)return s;
  let out="",size=0;for(const c of s){const n=Buffer.byteLength(c);if(size+n>max)break;out+=c;size+=n;}return out;
 }
 function numericId(value){
