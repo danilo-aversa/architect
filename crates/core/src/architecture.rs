@@ -819,6 +819,7 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("component.field-text-area","FieldTextArea","Primitive","Use the styled native multiline input for forms and content editors.","form","edit","apps/desktop/renderer/ui/Structure.tsx"),
       ("component.filter-chip","FilterChip","Component","Represent a compact filter and its selected or removable state.","collection","filter","apps/desktop/renderer/ui/Collections.tsx"),
       ("component.form","Form","Layout","Group an actual form with its submit behavior.","form","submit","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.architecture-graph","ArchitectureGraph","Component","Navigate a project graph with viewport-cropped cards, Canvas connections and semantic zoom. Keep camera local and the record list available.","architecture","navigate","apps/desktop/renderer/ui/GraphPresentation.tsx"),
       ("component.graph-node-card","GraphNodeCard","Component","Show a named graph node with status and a navigable target.","architecture","navigate","apps/desktop/renderer/ui/GraphPresentation.tsx"),
       ("component.graph-node-glyph","GraphNodeGlyph","Component","Use a graph-oriented node glyph within the shared SVG graph presentation.","architecture","navigate","apps/desktop/renderer/ui/GraphPresentation.tsx"),
       ("component.grid-body","GridBody","Primitive","Compose the semantic body of EditableGrid.","collection","edit","apps/desktop/renderer/ui/Structure.tsx"),
@@ -924,6 +925,7 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       }
     }
     for (from,to,relation) in [
+      ("component.architecture-graph","component.graph-node-card","uses"),
       ("layout.knowledge","layout.collection-detail","conforms-to"),
       ("layout.knowledge","layout.workspace-page","uses"),
       ("layout.collection-detail","component.collection-header","uses"),
@@ -1046,7 +1048,7 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
         let seed=json!({"projectId":p});
-        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],117);
+        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],118);
         let contract:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/contract.json")).unwrap();
         for name in contract["components"].as_array().unwrap(){let found:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND kind='UI pattern' AND name=?2)",params![p,name.as_str().unwrap()],|r|r.get(0)).unwrap();assert!(found,"Missing UI catalogue component {}",name);}
         assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);

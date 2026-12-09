@@ -131,7 +131,7 @@ export function ArchitectureGraph({nodes,edges,selected,onSelect,onOpen}:{nodes:
    {detailed&&visible.map(n=><div key={n.id} className="ar-graph-card" style={{left:camera.x+n.x*camera.scale,top:camera.y+n.y*camera.scale,width:n.width,height:n.height,transform:"scale("+camera.scale+")"}}>
      <GraphNodeCard label={n.name} kind={n.kind} selected={selected===n.id} state={{label:n.status,tone:n.status==="Implemented"?"success":n.status==="Retired"?"neutral":"info"}} ports={{input:topology.input.has(n.id),output:topology.output.has(n.id)}} onClick={()=>onSelect(n.id)} onDoubleClick={()=>onOpen(n.id)} aria-label={n.name+" · "+n.kind}/>
    </div>)}
-   <canvas ref={mini} className="ar-graph-minimap" aria-hidden="true"/>
+   <canvas ref={mini} className="ar-graph-minimap" aria-hidden="true" onPointerDown={e=>{e.stopPropagation();e.preventDefault();const box=e.currentTarget.getBoundingClientRect(),mw=e.currentTarget.clientWidth,mh=e.currentTarget.clientHeight,z=Math.min((mw-12)/bounds.width,(mh-12)/bounds.height),ox=(mw-bounds.width*z)/2-bounds.x*z,oy=(mh-bounds.height*z)/2-bounds.y*z;if(z<=0)return;const x=(e.clientX-box.left-e.currentTarget.clientLeft-ox)/z,y=(e.clientY-box.top-e.currentTarget.clientTop-oy)/z;setCamera(c=>({...c,x:size.w/2-x*c.scale,y:size.h/2-y*c.scale}));}}/>
   </div>
  </div>;
 }
