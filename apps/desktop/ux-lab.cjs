@@ -26,7 +26,7 @@ const VIEWS={
  archive:["Archive",["Fixture archived decision"]]
 };
 const SIZES=["850x580","1024x640","1320x850","1920x1080"],THEMES=["dark","light"];
-const READY={knowledge:'[aria-label="Record title"]',documents:'[aria-label="Section Markdown"]',architecture:'[aria-label="Architecture name"]',registers:".ar-editable-grid",repository:".source-code","work-items":'[aria-label="Work title"]',"chat-coordinator":".collab-record","ai-local":'[aria-label="Shared register"]',"ai-remote":'[aria-label="Shared document"]',"ai-inspector":'[aria-label="Context query"]',settings:'[aria-label="Storage root directory"]',archive:'[aria-label="Record title"]'};
+const READY={"ui-ux":'[data-native-component="component.button"]',knowledge:'[aria-label="Record title"]',documents:'[aria-label="Section Markdown"]',architecture:'[aria-label="Architecture name"]',registers:".ar-editable-grid",repository:".source-code","work-items":'[aria-label="Work title"]',"chat-coordinator":".collab-record","ai-local":'[aria-label="Shared register"]',"ai-remote":'[aria-label="Shared document"]',"ai-inspector":'[aria-label="Context query"]',settings:'[aria-label="Storage root directory"]',archive:'[aria-label="Record title"]'};
 const QUICK=["knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"];
 const CAP=16; // per grant; retain useful captures, not a second project store
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -219,7 +219,12 @@ class VisualLab{
  }
 }
 // Trusted local renderer API: fixed scenarios only; no project or arbitrary code input.
-async function installedScreen({scenario,theme,viewport},interactive=false){
+let localTail=Promise.resolve();
+function installedScreen(args,interactive=false){
+ // One local renderer request at a time; remote grants remain independent.
+ const job=localTail.then(()=>renderInstalledScreen(args,interactive));localTail=job.catch(()=>{});return job;
+}
+async function renderInstalledScreen({scenario,theme,viewport},interactive=false){
  if(!Object.hasOwn(VIEWS,scenario)||!THEMES.includes(theme)||!SIZES.includes(viewport))throw Error("Unknown installed screen, theme or viewport");
  const v=await render({window:null},{scenario,theme,viewport},interactive);
  if(interactive)return v;
