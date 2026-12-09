@@ -122,6 +122,44 @@ fn model_items(model:&Value,key:&str,max:usize,required:&[&str],optional:&[&str]
     }
     Ok(result)
 }
+const UI_TYPES:[&str;10]=["Design system","Foundation token","Primitive","Component","Pattern","Layout","Screen/flow","Study","Prototype","Guideline"];
+fn ui_text(v:&Value,k:&str,max:usize)->Result<Value>{
+    Ok(json!(match v.get(k){None=>"",Some(_)=>field(v,k,max,false)?}))
+}
+fn ui_choice<'a>(v:&'a Value,k:&str,choices:&[&str])->Result<&'a str>{
+    let value=s(v,k)?;ensure!(choices.contains(&value),"Invalid UI/UX {k}");Ok(value)
+}
+fn validate_ui(model:&Value)->Result<Value>{
+    let mut result=json!({"tokens":ui_text(model,"tokens",2048)?,"usage":ui_text(model,"usage",2048)?});
+    let Some(ui)=model.get("ui")else{return Ok(result)};
+    ensure!(ui.is_object(),"UI/UX metadata must be an object");
+    let subtype=ui_choice(ui,"subtype",&UI_TYPES)?;
+    let key=field(ui,"key",128,true)?;
+    ensure!(!key.is_empty()&&key.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'.'||b==b'-'||b==b'_'),"Use a lowercase canonical key");
+    let mut record=json!({"subtype":subtype,"key":key,"provenance":ui_choice(ui,"provenance",&["Declared","Observed","Inferred"])?});
+    for k in ["framework","libraryVersion","tags","intent","contract","accessibility","responsive","sourceReference","observations","question","criteria","decision","reference","theme","viewport"]{
+        record[k]=ui_text(ui,k,if ["framework","libraryVersion","theme","viewport"].contains(&k){128}else{2048})?;
+    }
+    let mut ids=std::collections::HashSet::new();
+    let mut scenarios=Vec::new();
+    for row in model_list(ui,"scenarios",24)?{
+        let i=id(row,"id")?;ensure!(ids.insert(i),"Duplicate scenario ID");
+        let mut v=json!({"id":i,"directive":ui_choice(row,"directive",&["Preferred","Allowed","Avoid","Not applicable"])?,"context":field(row,"context",512,true)?});
+        for k in ["surface","task","state","viewport","modality","rationale","exception"]{v[k]=ui_text(row,k,512)?;}
+        scenarios.push(v);
+    }
+    record["scenarios"]=json!(scenarios);
+    let mut nodes=Vec::new();ids.clear();
+    for row in model_list(ui,"nodes",24)?{
+        ensure!(subtype=="Prototype","Composition nodes require a Prototype");
+        let i=id(row,"id")?;ensure!(ids.insert(i),"Duplicate prototype node ID");
+        let k=ui_choice(row,"kind",&["Heading","Text","Button","Input","Checkbox","Accordion"])?;
+        nodes.push(json!({"id":i,"kind":k,"label":field(row,"label",512,true)?,"value":ui_text(row,"value",512)?,"variant":ui_choice(row,"variant",&["primary","secondary","outline","danger","link"])?,"state":ui_choice(row,"state",&["Default","Disabled","Loading"])?}));
+    }
+    record["nodes"]=json!(nodes);
+    result["ui"]=record;
+    Ok(result)
+}
 fn validate_model(kind:&str,a:&Value)->Result<Value>{
     let empty=json!({});let model=a.get("model").filter(|v|!v.is_null()).unwrap_or(&empty);
     ensure!(model.is_object()&&serde_json::to_vec(model)?.len()<=16*1024,"Invalid or oversized architecture model");
@@ -143,7 +181,7 @@ fn validate_model(kind:&str,a:&Value)->Result<Value>{
             json!({"states":states,"initialState":initial,"transitions":transitions})
         },
         "Technology"=>json!({"version":match model.get("version"){None=>"",Some(_)=>field(model,"version",128,false)?},"role":match model.get("role"){None=>"",Some(_)=>field(model,"role",1024,false)?}}),
-        "UI pattern"=>json!({"tokens":match model.get("tokens"){None=>"",Some(_)=>field(model,"tokens",2048,false)?},"usage":match model.get("usage"){None=>"",Some(_)=>field(model,"usage",2048,false)?}}),
+        "UI pattern"=>validate_ui(model)?,
         "Component"=>json!({}),
         _=>bail!("Invalid architecture kind")
     };
@@ -189,6 +227,10 @@ fn save_entity(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let status=s(a,"status")?;ensure!(["Planned","Implemented","Retired"].contains(&status),"Invalid lifecycle status");
     let description=field(a,"description",16*1024,false)?;
     let tx=c.transaction()?;get_project(&tx,p)?;
+    if let Some(key)=serde_json::from_str::<Value>(&model)?["ui"]["key"].as_str(){
+        let duplicate:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND id<>?2 AND json_extract(model_json,'$.ui.key')=?3)",params![p,i,key],|r|r.get(0))?;
+        ensure!(!duplicate,"Canonical UI/UX key already exists in this project");
+    }
     let action=if a.get("revision").map_or(true,Value::is_null){
         tx.execute(&format!("INSERT INTO architecture_entities(id,project_id,name,kind,status,description,updated_at,model_json) VALUES(?,?,?,?,?,?,{NOW},?)"),params![i,p,name,kind,status,description,model])?;
         "architecture.entity.created"
@@ -234,10 +276,11 @@ fn validate_target(c:&Connection,p:&str,from:&str,relation:&str,kind:&str,target
     active(&entity(c,p,from)?)?;
     match kind{
         "entity"=>{
-            ensure!(["contains","depends-on","implements","exposes","uses","relates-to","produces","consumes"].contains(&relation),"Invalid entity relationship");
+            ensure!(["contains","depends-on","implements","exposes","uses","relates-to","produces","consumes","applies-to","alternative-to","derived-from","illustrates","supersedes","conforms-to"].contains(&relation),"Invalid entity relationship");
             let to=target.ok_or_else(||anyhow!("Target required"))?;
             ensure!(from!=to,"Self relationships are not supported");
             let target=entity(c,p,to)?;active(&target)?;
+            if ["applies-to","alternative-to","derived-from","illustrates","supersedes","conforms-to"].contains(&relation){ensure!(entity(c,p,from)?["kind"]=="UI pattern"&&target["kind"]=="UI pattern","UI/UX relationship requires UI pattern endpoints");}
             if ["produces","consumes"].contains(&relation){ensure!(target["kind"]=="Event","Producer/consumer target must be an Event");}
             if relation=="contains"{ensure!(!cycle(c,p,from,to,excluding)?,"Containment would create a cycle");}
         },
@@ -310,9 +353,27 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
     get_project(c,p)?;let(l,o)=page(a);let l=l.min(30);
     let query=a.get("query").and_then(Value::as_str).unwrap_or("").trim();ensure!(query.len()<=512,"Search too long");
     let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);
-    let mut st=c.prepare(&format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=? AND archived=? AND (?='' OR instr(lower(name||' '||description||' '||model_json),lower(?))>0) ORDER BY name COLLATE NOCASE,id LIMIT ? OFFSET ?"))?;
-    let mut rows=st.query_map(params![p,archived,query,query,l+1,o],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-    for v in &mut rows{let description=v["description"].as_str().unwrap_or("");let short=context::clip(description,320).to_owned();v["description"]=json!(short);v.as_object_mut().unwrap().remove("model");}
+    let domain=a.get("domain").and_then(Value::as_str).unwrap_or("all");ensure!(["all","model","ui"].contains(&domain),"Invalid architecture domain");
+    let subtype=a.get("subtype").and_then(Value::as_str).unwrap_or("");ensure!(subtype.is_empty()||UI_TYPES.contains(&subtype),"Invalid UI/UX subtype");
+    let facet=|key:&str|a.get(key).and_then(Value::as_str).unwrap_or("");
+    let (surface,task,state,viewport,modality)=(facet("surface"),facet("task"),facet("state"),facet("viewport"),facet("modality"));
+    ensure!([surface,task,state,viewport,modality].iter().all(|s|s.len()<=512),"Facet too long");
+    let mut st=c.prepare(&format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=?1 AND archived=?2 AND (?3='' OR instr(lower(name||' '||description||' '||model_json),lower(?3))>0)
+      AND (?4='all' OR (?4='ui' AND kind='UI pattern') OR (?4='model' AND kind<>'UI pattern'))
+      AND (?5='' OR (kind='UI pattern' AND COALESCE(json_extract(model_json,'$.ui.subtype'),'Pattern')=?5))
+      AND ((?6='' AND ?7='' AND ?8='' AND ?9='' AND ?10='') OR (kind='UI pattern' AND EXISTS(SELECT 1 FROM json_each(model_json,'$.ui.scenarios') s WHERE
+      (?6='' OR COALESCE(json_extract(s.value,'$.surface'),'')='' OR lower(json_extract(s.value,'$.surface'))=lower(?6))
+      AND (?7='' OR COALESCE(json_extract(s.value,'$.task'),'')='' OR lower(json_extract(s.value,'$.task'))=lower(?7))
+      AND (?8='' OR COALESCE(json_extract(s.value,'$.state'),'')='' OR lower(json_extract(s.value,'$.state'))=lower(?8))
+      AND (?9='' OR COALESCE(json_extract(s.value,'$.viewport'),'')='' OR lower(json_extract(s.value,'$.viewport'))=lower(?9))
+      AND (?10='' OR COALESCE(json_extract(s.value,'$.modality'),'')='' OR lower(json_extract(s.value,'$.modality'))=lower(?10)))))
+      ORDER BY CASE WHEN ?3<>'' AND json_extract(model_json,'$.ui.key')=?3 THEN 0 ELSE 1 END,name COLLATE NOCASE,id LIMIT ?11 OFFSET ?12"))?;
+    let mut rows=st.query_map(params![p,archived,query,domain,subtype,surface,task,state,viewport,modality,l+1,o],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for v in &mut rows{
+        let description=v["description"].as_str().unwrap_or("");let short=context::clip(description,320).to_owned();v["description"]=json!(short);
+        if v["kind"]=="UI pattern"{v["uiSubtype"]=json!(v["model"]["ui"]["subtype"].as_str().unwrap_or("Pattern"));v["uiKey"]=v["model"]["ui"]["key"].clone();}
+        v.as_object_mut().unwrap().remove("model");
+    }
     Ok(paged(rows,l,o))
 }
 fn decorate(c:&Connection,p:&str,mut e:Value)->Result<Value>{
@@ -345,7 +406,7 @@ fn inspect_source(c:&Connection,p:&str,a:&Value)->Result<Value>{
 // sharing does not implicitly grant access to private Knowledge or source paths.
 fn compact_entity(v:&Value)->Value{
     json!({"id":v["id"],"name":v["name"],"kind":v["kind"],"status":v["status"],"revision":v["revision"],
-      "descriptionExcerpt":context::clip(v["description"].as_str().unwrap_or(""),240),"provenance":"Declared"})
+      "descriptionExcerpt":context::clip(v["description"].as_str().unwrap_or(""),240),"uiSubtype":v.get("uiSubtype").or_else(||v.pointer("/model/ui/subtype")),"uiKey":v.get("uiKey").or_else(||v.pointer("/model/ui/key")),"provenance":"Declared"})
 }
 fn shared_page(a:&Value,items:Vec<Value>,more:bool,offset:i64,meta:Value)->Result<Value>{
     let b=context::budget(a);let total=items.len();
@@ -358,7 +419,7 @@ fn shared_page(a:&Value,items:Vec<Value>,more:bool,offset:i64,meta:Value)->Resul
     context::bounded(envelope(&out),b)
 }
 fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
-    let q=field(a,"query",512,true)?;ensure!(!q.trim().is_empty(),"Use a targeted architecture query");
+    let q=field(a,"query",512,false)?;ensure!(!q.trim().is_empty()||["subtype","surface","task","state","viewport","modality"].iter().any(|k|a.get(*k).and_then(Value::as_str).is_some_and(|v|!v.is_empty())),"Use a targeted architecture query or UI/UX facet");
     let mut req=a.clone();req["archived"]=json!(false);req["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20));
     let r=list(c,p,&req)?;let(_,offset)=page(&req);
     let items=r["items"].as_array().unwrap().iter().map(compact_entity).collect::<Vec<_>>();
@@ -477,10 +538,50 @@ fn knowledge_links(c:&Connection,p:&str,a:&Value)->Result<Value>{
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(paged(items,limit,offset))
 }
+fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
+    // Deliberately opt-in; never overwrite existing authored keys or history.
+    let tx=c.transaction()?;get_project(&tx,p)?;
+    let rows=[
+      ("system.architect","Architect UI library","Design system","Shared React/Foundation primitives and semantic tokens.","workspace","design","apps/desktop/renderer/ui/index.ts"),
+      ("component.button","Button","Primitive","Use for discrete user actions; avoid substituting for navigation or list selection.","editor","action","apps/desktop/renderer/ui/Buttons.tsx"),
+      ("component.nav-button","NavButton","Component","Persistent route navigation with current-state semantics.","sidebar","navigate","apps/desktop/renderer/ui/Structure.tsx"),
+      ("component.list-row","ListRow","Component","Select a record from a collection; preserve selection semantics.","collection","select","apps/desktop/renderer/ui/Collections.tsx"),
+      ("layout.workspace-page","WorkspacePage","Layout","Permanent full-height workspace, one title, contextual header actions; no page close.","workspace","navigate","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("component.collection-header","CollectionHeader","Component","Collection label and icon-only creation action.","collection","create","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("component.record-toolbar","RecordToolbar","Component","Revision/status and record actions outside scrolling body.","editor","edit","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("component.workspace-empty","WorkspaceEmpty","Component","Consistent empty collection or unselected editor.","workspace","empty","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("component.accordion","AccordionSection","Component","Progressive disclosure of optional detail.","editor","expand","apps/desktop/renderer/ui/Surfaces.tsx"),
+      ("component.modal","ModalWindow","Component","Short contextual interaction, not persistent module navigation.","dialog","confirm","apps/desktop/renderer/ui/Surfaces.tsx"),
+      ("token.action-padding","Action spacing","Foundation token","Standard action padding uses --wb-button-padding; compact navigation is independent.","editor","action","apps/desktop/renderer/styles/architect-layout.css"),
+      ("pattern.compact-navigation","Compact navigation","Pattern","Icon-only default, explicit expansion, independent spacing and current route.","sidebar","navigate","apps/desktop/renderer/styles/architect-layout.css"),
+      ("layout.knowledge","Knowledge workspace","Layout","Collection and detail editor; Records and Documents are views of one destination.","workspace","edit","apps/desktop/renderer/main.tsx"),
+      ("guideline.shared-ui","Shared UI contract","Guideline","Reuse public components and semantic tokens; avoid one-off styling.","workspace","design","docs/UI-LIBRARY.md")
+    ];
+    let mut created=0;let mut entities=std::collections::HashMap::new();
+    for (key,name,subtype,usage,surface,task,source) in rows{
+      let existing:Option<String>=tx.query_row("SELECT id FROM architecture_entities WHERE project_id=?1 AND json_extract(model_json,'$.ui.key')=?2",params![p,key],|r|r.get(0)).optional()?;
+      if let Some(i)=existing{entities.insert(key,(i,false));continue;}
+      let i=Uuid::new_v4().to_string();
+      let model=validate_model("UI pattern",&json!({"model":{"usage":usage,"ui":{"subtype":subtype,"key":key,"provenance":"Declared","framework":"React","intent":usage,"sourceReference":source,"scenarios":[{"id":Uuid::new_v4().to_string(),"directive":"Preferred","context":usage,"surface":surface,"task":task}]}}}))?.to_string();
+      tx.execute(&format!("INSERT INTO architecture_entities(id,project_id,name,kind,status,description,updated_at,model_json) VALUES(?,?,?,'UI pattern','Implemented',?,{NOW},?)"),params![i,p,name,usage,model])?;
+      snapshot_record(&tx,p,&i,"entity","architecture.entity.created")?;created+=1;entities.insert(key,(i,true));
+    }
+    let (root,root_new)=&entities["system.architect"];
+    if *root_new{
+      for (key,(target,new)) in &entities{
+        if *key=="system.architect"||!*new{continue;}
+        let i=Uuid::new_v4().to_string();
+        tx.execute(&format!("INSERT INTO architecture_edges(id,project_id,from_id,relation,target_kind,target_id,rationale,updated_at) VALUES(?,?,?,'contains','entity',?,'Initial declared library catalogue',{NOW})"),params![i,p,root,target])?;
+        snapshot_record(&tx,p,&i,"edge","architecture.edge.created")?;
+      }
+    }
+    tx.commit()?;Ok(json!({"created":created,"total":rows.len()}))
+}
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     match m{
         "architecture.list"=>list(c,p,a),
+        "architecture.ui.seed"=>seed_ui(c,p),
         "architecture.knowledge.links"=>{let mut req=a.clone();req["targetKind"]=json!("note");knowledge_links(c,p,&req)},
         "architecture.record.links"=>knowledge_links(c,p,a),
         "architecture.target.search"=>external_candidates(c,p,a),
@@ -528,6 +629,24 @@ pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
 mod tests{
     use super::*;
     fn uid()->String{Uuid::new_v4().to_string()}
+    #[test]fn ui_catalogue_revision_scope_and_validation(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=project(&mut c);let q=project(&mut c);
+        let seed=json!({"projectId":p});
+        assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],14);
+        assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);
+        let result=dispatch(&mut c,"architecture.list",&json!({"projectId":p,"domain":"ui","query":"component.button"})).unwrap();
+        assert_eq!(result["items"][0]["uiKey"],"component.button");
+        assert_eq!(dispatch(&mut c,"architecture.list",&json!({"projectId":q,"domain":"ui"})).unwrap()["items"],json!([]));
+        assert_eq!(dispatch(&mut c,"architecture.list",&json!({"projectId":p,"domain":"ui","surface":"sidebar","task":"navigate"})).unwrap()["items"].as_array().unwrap().len(),2);
+        let i=uid();
+        let mut req=json!({"projectId":p,"id":i,"name":"Prototype","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.test","provenance":"Declared","nodes":[{"id":uid(),"kind":"Button","label":"Save","variant":"primary","state":"Default"}]}}});
+        let v=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(v["model"]["ui"]["nodes"][0]["label"],"Save");
+        req["revision"]=json!("1");req["model"]["ui"]["nodes"][0]["kind"]=json!("Script");assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+        req["model"]["ui"]["nodes"][0]["kind"]=json!("Text");assert_eq!(dispatch(&mut c,"architecture.save",&req).unwrap()["revision"],"2");
+        req["id"]=json!(uid());req["revision"]=Value::Null;assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+        let hist=dispatch(&mut c,"architecture.history",&json!({"projectId":p,"id":i,"entityType":"entity"})).unwrap();assert_eq!(hist["items"][1]["model"]["ui"]["nodes"][0]["kind"],"Button");
+    }
     #[test]fn typed_models_and_cardinality_are_revisioned_and_validated(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"Models"})).unwrap()["id"].as_str().unwrap().to_string();

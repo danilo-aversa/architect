@@ -43,7 +43,7 @@ export function installFixture({empty=false,theme="dark",variant="normal"}={}){
    case"chronology.list":v=page([{...notes[0],date:"2026-01-15",superseded:false}],a);break;
    case"decision.links":v={...page(),superseded:false};break;
    case"architecture.knowledge.links":case"architecture.record.links":case"architecture.target.search":v=page();break;
-   case"architecture.list":v=page(filter(variant==="empty-project"?[]:[entity,other],a),a);break;
+   case"architecture.list":v=page(filter(variant==="empty-project"||a.domain==="ui"?[]:[entity,other],a),a);break;
    case"architecture.get":v=a.id===other.id?other:entity;break;
    case"architecture.edges":v=page(a.entityId===entity.id?[{id:uid(360),projectId:p,fromId:entity.id,relation:"relates-to",targetKind:"entity",targetId:other.id,source:null,rationale:"Declared dependency for testing layout",revision:"1",archived:false,from:{id:entity.id,name:entity.name,kind:entity.kind,archived:false},target:{id:other.id,name:other.name,kind:other.kind,archived:false}}]:[],a);break;
    case"architecture.history":v=page();break;

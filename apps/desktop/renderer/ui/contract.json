@@ -425,6 +425,8 @@
     "SourceLines",
     "WorkGithubLinks",
     "WorkPanel",
-    "WorkerGrants"
+    "WorkerGrants",
+    "UiDesignEditor",
+    "UiPrototypePreview"
   ]
 }

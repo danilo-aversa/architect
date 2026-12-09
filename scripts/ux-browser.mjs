@@ -164,6 +164,7 @@ async function compositionAudit(){
    if(!canonical)canonical=invariant;else assert.deepEqual(invariant,canonical,name+": shared page composition diverges from Knowledge");
    if(deep||["Documents","Architecture"].includes(name))await capture(p,"composition-empty-"+name.toLowerCase().replaceAll(" ","-"));
   }
+  await click(p,"Architecture");await click(p,"UI/UX");await p.getByRole("combobox",{name:"UI/UX subtype filter"}).waitFor();await click(p,"New entity");await field(p,"Canonical key").waitFor();await p.getByRole("combobox",{name:"UI/UX subtype"}).selectOption("Prototype");await click(p,"Add prototype element");await p.getByText("Interactive prototype",{exact:true}).waitFor();await click(p,"Action");await p.getByText("Action: Action",{exact:true}).waitFor();p.once("dialog",d=>d.accept());await click(p,"Model");
   await click(p,"Expand sidebar");assert.ok(await p.locator(".sidebar-expanded").isVisible());assert.ok(await p.locator(".sidebar-expanded .nav-item-label").first().isVisible());await capture(p,"composition-expanded-sidebar");await click(p,"Collapse sidebar");assert.ok(await p.locator(".sidebar-compact").isVisible());
   await click(p,"GitHub");assert.ok(await p.locator(".wb-accordion").first().isVisible());assert.equal(await p.locator("details.ar-disclosure:visible").count(),0);
   await click(p,"Repository");assert.ok(await p.getByRole("group",{name:"Repository index",exact:true}).isVisible());
