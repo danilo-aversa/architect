@@ -45,7 +45,15 @@ async function selftest(){
 const scenarios=[
  {id:"knowledge",nav:"Knowledge",prepare:async p=>{await pick(p,/Fixture decision/);await field(p,"Record title").waitFor();}},
  {id:"documents",nav:"Documents",prepare:async p=>{await pick(p,/Fixture design document/);await pick(p,/Fixture section/);await field(p,"Section Markdown").waitFor();}},
- {id:"architecture",nav:"Architecture",prepare:async p=>{await pick(p,/Fixture data entity/);await field(p,"Architecture name").waitFor();await click(p,"Show map");}},
+ {id:"architecture",nav:"Architecture",prepare:async p=>{
+   const graph=p.getByRole("region",{name:"Architecture graph canvas"});await graph.waitFor();
+   await graph.getByRole("button",{name:"Fixture related component · Component",exact:true}).click();
+   await p.getByRole("button",{name:"Open entity",exact:true}).waitFor();
+   await click(p,"Zoom in");await click(p,"Fit to view");
+   await click(p,"Open entity");await field(p,"Architecture name").waitFor();await click(p,"Show map");
+   await p.getByLabel("Current relationship neighborhood").waitFor();
+   await p.getByRole("group",{name:"Architecture views"}).getByRole("button",{name:"Map",exact:true}).click();await graph.waitFor();
+ }},
  {id:"ui-ux",nav:"UI/UX",prepare:async p=>{await p.getByRole("combobox",{name:"UI/UX subtype filter"}).selectOption("Prototype");await click(p,"New entity");await p.getByRole("button",{name:"Import implementation capture",exact:true}).waitFor();}},
  {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();}},
  {id:"repository",nav:"Repository",prepare:async p=>{await pick(p,/VeryLongComponentNameWithoutWordBreaks/);await p.locator(".source-code").waitFor();}},

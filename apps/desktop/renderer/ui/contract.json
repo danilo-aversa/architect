@@ -457,6 +457,7 @@
     "StudyAlternatives",
     "JanitorPanel",
     "StudioLaunch",
-    "LegacyPrototypePlayback"
+    "LegacyPrototypePlayback",
+    "ArchitectureMapView"
   ]
 }
