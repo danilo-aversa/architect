@@ -6,10 +6,10 @@ class CoreClient extends EventEmitter{
  start(){
   if(this.child)return;
   const child=spawn(this.exe,["--db",this.db],{stdio:["pipe","pipe","pipe"],windowsHide:true,shell:false});this.child=child;
-  let parts=[],decoder=new StringDecoder("utf8");
+  let parts=[];const decoder=new StringDecoder("utf8");
   const fail=err=>{if(this.child!==child)return;this.child=null;for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(err);}this.pending.clear();if(!child.killed)child.kill();this.emit("unavailable");};
   child.on("error",()=>fail(new Error("Cannot start Architect core.")));child.on("exit",()=>fail(new Error("Architect core stopped.")));child.stdin.on("error",()=>fail(new Error("Core connection closed.")));child.stderr.on("data",()=>{});
-  child.stdout.on("data",chunk=>{const fragments=decoder.write(chunk).split("\n");for(let i=0;i<fragments.length;i++){parts.push(fragments[i]);if(i===fragments.length-1)break;const line=parts.join("");parts=[];let r;try{r=JSON.parse(line);}catch{fail(new Error("Invalid core reply."));return;}const p=this.pending.get(r.id);if(!p)continue;clearTimeout(p.timer);this.pending.delete(r.id);r.ok?p.resolve(r.result):p.reject(new Error(String(r.error||"Core operation failed.")));}});
+  child.stdout.on("data",chunk=>{if(this.child!==child)return;const fragments=decoder.write(chunk).split("\n");for(let i=0;i<fragments.length;i++){parts.push(fragments[i]);if(i===fragments.length-1)break;const line=parts.join("");parts=[];let r;try{r=JSON.parse(line);if(!r||typeof r.id!=="string"||typeof r.ok!=="boolean")throw new Error("Invalid core reply.");}catch{fail(new Error("Invalid core reply."));return;}const p=this.pending.get(r.id);if(!p)continue;clearTimeout(p.timer);this.pending.delete(r.id);r.ok?p.resolve(r.result):p.reject(new Error(String(r.error||"Core operation failed.")));}});
  }
  call(method,params={}){
   this.start();if(this.pending.size>=32)return Promise.reject(new Error("Too many pending requests."));
