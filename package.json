@@ -9,7 +9,7 @@
   "scripts": {
     "build": "vite build --config apps/desktop/vite.config.mjs",
     "dev": "npm run build && electron .",
-    "core:build": "cargo +stable build --release --workspace",
+    "core:build": "cargo +1.100.1 build --locked --release --workspace",
     "package:win": "npm run core:build && npm run build && electron-builder --win nsis --x64 --publish never",
     "smoke:win": "node scripts/smoke-desktop.mjs"
   },

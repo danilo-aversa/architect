@@ -45,15 +45,13 @@ jobs:
           $actual | Out-File -Encoding utf8 source-commit.txt
       - uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          node-version: "24.22.3"
       - name: Rust toolchain
-        run: rustup toolchain install stable --profile minimal
+        run: rustup toolchain install 1.100.1 --profile minimal
       - name: Core tests
-        run: cargo +stable test --workspace
+        run: cargo +1.100.1 test --locked --workspace
       - name: Install desktop dependencies
-        run: npm install --no-audit --no-fund
-      - name: Transfer initial public lockfiles
-        run: node scripts/emit-lockfiles.mjs
+        run: npm ci --no-audit --no-fund
       - name: Upload dependency lockfiles
         uses: actions/upload-artifact@v4
         with:

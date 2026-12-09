@@ -30,10 +30,10 @@ jobs:
           $actual = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Source changed: expected $expected, checked out $actual" }
       - name: Rust toolchain
-        run: rustup toolchain install stable --profile minimal
+        run: rustup toolchain install 1.100.1 --profile minimal
       - name: Toolchain versions
         run: |
-          rustc +stable --version
-          cargo +stable --version
+          rustc +1.100.1 --version
+          cargo +1.100.1 --version
       - name: Core tests
-        run: cargo +stable test --workspace
+        run: cargo +1.100.1 test --locked --workspace
