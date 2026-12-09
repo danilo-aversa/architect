@@ -1,7 +1,10 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {parseWorkbook}=require("../apps/desktop/xlsx-import.cjs");
+const {parseWorkbook,readWorkbook}=require("../apps/desktop/xlsx-import.cjs");
 const {zip,fixture,inline,sheet}=require("./xlsx-fixture.cjs");
+const {mkdtemp,writeFile,rm,truncate}=require("node:fs/promises");
+const {join}=require("node:path");
+const {tmpdir}=require("node:os");
 test("multi-sheet workbook preserves strings, sparse cells, hidden sheet and inert formulas",async()=>{
  const p=await parseWorkbook(zip(fixture()));assert.equal(p.rows,4);assert.deepEqual(p.sheets[0].rows,[["ID","Expression"],["007","=1+2"],["",""],["","TRUE"]]);assert.equal(p.sheets[1].hidden,true);assert.equal(p.sheets[1].rows[1][0],"R&D");
 });
@@ -20,4 +23,14 @@ test("imports implicit worksheet coordinates around explicit and formatting-only
  );
  const result=await parseWorkbook(zip(parts));
  assert.deepEqual(result.sheets[1].rows,[["First","Second","Third"],["","After style","Last"],["","After implicit style",""]]);
+});
+test("reads an XLSX from disk and enforces the file size limit",async t=>{
+ const directory=await mkdtemp(join(tmpdir(),"architect-xlsx-"));
+ t.after(()=>rm(directory,{recursive:true,force:true}));
+ const file=join(directory,"small.xlsx");
+ const source=zip(fixture());
+ await writeFile(file,source);
+ assert.deepEqual(await readWorkbook(file),await parseWorkbook(source));
+ await truncate(file,4*1024*1024+1);
+ await assert.rejects(readWorkbook(file),/at most 4 MiB/);
 });
