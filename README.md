@@ -4,7 +4,7 @@ Local-first project memory for software development: architecture, code intellig
 
 Architect reads and describes source code; it never writes, executes, tests, approves or publishes it. GitHub and external tools own development execution.
 
-**Current state:** specification/bootstrap and initial plugin skills; no desktop runtime yet. Next: C1, a packaged Windows desktop application with persistent projects and Knowledge.
+**Current state:** C1 implementation on main; Windows build verification pending. Initial desktop app, Rust SQLite core, project and Knowledge CRUD, scoped search, revisions, archive/restore and JSON export. Repository indexing, Chat Coordinator and MCP are not yet available.
 
 ## Start here
 - [Current direction and checkpoint](https://github.com/danilo-aversa/architect/issues/1) — then open only the relevant issue.
@@ -19,3 +19,15 @@ Architect reads and describes source code; it never writes, executes, tests, app
 Do not load all documents or issue threads by default. Functional-first, main-first, context-on-demand.
 
 The repository is currently public and MIT for development/standard GitHub-hosted CI; this is not a permanent distribution decision. Published material remains public in existing copies/forks. See LICENSE; do not expose private project data or legacy source not intended for public MIT distribution.
+
+## Development
+
+Windows (Node 24, current stable Rust):
+
+```powershell
+npm install
+npm run core:build
+npm run dev
+```
+
+Run `cargo +stable test --workspace` for the core, `npm run package:win` for the Windows installer and `npm run smoke:win` for the packaged app. [Desktop Actions](https://github.com/danilo-aversa/architect/actions) builds and tests main. Data stays in Electron's userData directory; set ARCHITECT_DATA_DIR before launch to use another directory. Export writes a new JSON file, excluding the local root path; imports and full restore are not implemented yet.

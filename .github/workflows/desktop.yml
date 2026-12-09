@@ -1,0 +1,55 @@
+name: Desktop
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - "crates/**"
+      - "scripts/**"
+      - "Cargo.*"
+      - "package*.json"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-main
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+      - name: Core tests
+        run: cargo +stable test --workspace
+      - name: Install desktop dependencies
+        run: npm install --no-audit --no-fund
+      - name: Upload dependency lockfiles
+        uses: actions/upload-artifact@v4
+        with:
+          name: Architect-lockfiles
+          path: |
+            Cargo.lock
+            package-lock.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build Windows desktop
+        run: npm run package:win
+      - name: Packaged application smoke
+        run: npm run smoke:win
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Architect-Windows-x64
+          path: dist/*.exe
+          if-no-files-found: error
+          retention-days: 7
