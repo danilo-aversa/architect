@@ -60,8 +60,8 @@ const scenarios=[
 ];
 const sizes=deep?[{width:850,height:580},{width:1024,height:640},{width:1320,height:850},{width:1920,height:1080}]:[{width:1320,height:850},{width:850,height:580}];
 const quickIds=new Set(["knowledge","architecture","registers","ai-remote","settings"]);
-async function contextFor(viewport,theme,empty=false,variant="normal"){
- const context=await browser.newContext({viewport,deviceScaleFactor:1,locale:"en-US",timezoneId:"UTC",reducedMotion:"reduce",bypassCSP:!!axeSource});
+async function contextFor(viewport,theme,empty=false,variant="normal",motion="reduce"){
+ const context=await browser.newContext({viewport,deviceScaleFactor:1,locale:"en-US",timezoneId:"UTC",reducedMotion:motion,bypassCSP:!!axeSource});
  await context.route("**/*",route=>route.request().url().startsWith(url)?route.continue():route.abort());
  await context.addInitScript(installFixture,{empty,theme,variant});
  const p=await context.newPage();p.setDefaultTimeout(7500);const errors=[];
@@ -114,6 +114,29 @@ async function scanMatrix(){
   }finally{await context.close();}
  }
 }
+
+async function themeAndMenus(){
+ const {context,p,errors}=await contextFor({width:850,height:580},"dark",false,"normal","no-preference");
+ try{
+  await boot(p);await click(p,"AI context");await click(p,"Remote connection");await p.getByRole("combobox",{name:"Shared document"}).waitFor();
+  for(const theme of ["light","dark"]){
+   await click(p,"Toggle theme");await p.locator('.wb-shell[data-wb-theme="'+theme+'"]').waitFor();
+   const immediate=await inspect(p,{deep:false});
+   assert.ok(!immediate.findings.some(f=>f.rule==="text-contrast"),"Theme toggle immediate contrast: "+JSON.stringify(immediate.findings.filter(f=>f.rule==="text-contrast")));
+   await capture(p,"theme-switch-remote-"+theme+"-850x580");
+  }
+  await click(p,"Registers");await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();
+  await click(p,"Export register");await p.getByRole("menuitem",{name:"Export entire CSV",exact:true}).waitFor();
+  await p.keyboard.press("Escape");assert.equal(await p.getByRole("button",{name:"Export register",exact:true}).getAttribute("aria-expanded"),"false");
+  await click(p,"Collaboration");await click(p,"Chat Coordinator");await pick(p,/Fixture development slot/);
+  await click(p,"Slot actions");await p.getByRole("menuitem",{name:"Edit slot",exact:true}).waitFor();
+  await p.getByRole("menuitem",{name:"Edit slot",exact:true}).click();await field(p,"Slot label").waitFor();
+  report.journeys.push({name:"Actual theme transitions, register export menu keyboard dismissal, slot action menu",status:"PASS",source:"renderer-fixture"});
+  for(const error of [...new Set(errors)])report.errors.push({state:"theme-and-menus",stage:"renderer",message:error.slice(0,1000)});
+ }catch(e){report.errors.push({state:"theme-and-menus",stage:"interaction",message:String(e).slice(0,2000)});}
+ finally{await context.close();}
+}
+
 async function journeys(){
  // Separate bounded keyboard/data-interaction scenarios on fixtures.
  const {context,p,errors}=await contextFor({width:1320,height:850},"dark");
@@ -154,7 +177,7 @@ async function journeys(){
 try{
  const channel=process.env.UX_BROWSER_CHANNEL||(process.platform==="win32"?"msedge":undefined);
  browser=await chromium.launch({headless:true,...(channel?{channel}:{}),...(process.env.UX_BROWSER_EXECUTABLE?{executablePath:process.env.UX_BROWSER_EXECUTABLE}:{})});
- await selftest();await scanMatrix();await journeys();
+ await selftest();await scanMatrix();await journeys();await themeAndMenus();
  if(baseline)await compareBaseline(report,browser,resolve(baseline));
 }catch(e){report.errors.push({state:"harness",stage:"execution",message:String(e).slice(0,2000)});}
 finally{if(browser)await browser.close();await new Promise(ok=>server.close(ok));const summary=await report.write();console.log("UX_SUMMARY "+JSON.stringify(summary));if(report.errors.length||!report.states.length||strict&&summary.findings.error)process.exitCode=1;}

@@ -171,7 +171,7 @@ export function analyzeDom({deep=false,maxNodes=5000,maxFindings=250}={}){
   if(font<11)finding("small-text",e,"Text size "+font+" px.",b,{fontSize:font});
   if(deep&&e.matches("p")&&visibleBoxes.some(r=>r.width>font*65)&&clean(node.textContent).length>85)finding("long-line",e,"Long prose line; review reading measure.",b,{fontSize:font,lineWidth:Math.round(b.width)});
  }
- const heading=[...root.querySelectorAll("h1,h2,h3,h4,h5,h6")].filter(e=>visible(e)&&inView(clipped(e)));let previous=0;
+ const heading=[...root.querySelectorAll("h1,h2,h3,h4,h5,h6")].filter(e=>visible(e));let previous=0;
  for(const e of heading){const level=+e.localName[1];if(previous&&level>previous+1)finding("heading-order",e,"Heading level jumps from "+previous+" to "+level+".");previous=level;}
  const toolbars=[...root.querySelectorAll(".actions,.editor-toolbar,.context-tools,.context-controls,.page-tabs,.top-actions,.github-connect,.cell-actions")].filter(e=>visible(e)&&inView(clipped(e)));
  const regions=[];
@@ -194,7 +194,7 @@ export function analyzeDom({deep=false,maxNodes=5000,maxFindings=250}={}){
  }
  if(deep)for(const e of displayed.filter(e=>e.matches(".editor-scroll,.ar-page-body,.arch-detail,.docs-detail,.collab-detail,.repository-preview,.register-main,.context-connection,.settings-section,.notes-list,.arch-list,.docs-list,.collab-list,.register-scroll"))){
   const r=clipped(e),s=css(e);if(r.width<90||r.height<40)continue;
-  const populated=[...e.querySelectorAll("button,input,textarea,select,p,h1,h2,h3,pre,table")].filter(v=>visible(v)&&area(clipped(v))>4);
+  const populated=[...e.querySelectorAll("button,input,textarea,select,p,h1,h2,h3,pre,table,.source-code")].filter(v=>visible(v)&&area(clipped(v))>4);
   const candidates=populated.map(v=>intersect(rect(v),r)).filter(v=>area(v)>0);
   let covered=0,total=0;
   // Coarse union occupancy, not sum of nested rectangles. Transparent text
@@ -225,7 +225,7 @@ export async function keyboardAudit(page,{max=45}={}){
    const id=e.id?"#"+CSS.escape(e.id):e.localName+"["+Array.from(e.classList).join(".")+"]";
    const label=(e.getAttribute("aria-label")||e.labels?.[0]?.innerText||e.innerText||e.title||e.localName).slice(0,120);
    const identity=[id,label,Math.round(r.x),Math.round(r.y)].join("|");
-   return{selector:id,element:label,identity,rect:{x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)},obscured:r.bottom<1||r.right<1||r.y>=innerHeight||r.x>=innerWidth||!top||(!e.contains(top)&&!top.contains(e)),indicator:s.outlineStyle!=="none"&&parseFloat(s.outlineWidth)>0||s.boxShadow!=="none"||s.borderColor!==getComputedStyle(e.parentElement||e).borderColor,focusVisible:e.matches(":focus-visible")};
+   return{selector:id,element:label,identity,rect:{x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)},obscured:r.bottom<1||r.right<1||r.y>=innerHeight||r.x>=innerWidth||!top||(!e.contains(top)&&!top.contains(e)),indicator:s.outlineStyle!=="none"&&parseFloat(s.outlineWidth)>0||s.boxShadow!=="none"||!!e.closest(".wb-search-control:focus-within")&&getComputedStyle(e.closest(".wb-search-control")).boxShadow!=="none",focusVisible:e.matches(":focus-visible")};
   });
   if(!x)continue;steps.push(x);
   if(x.obscured)findings.push(normalizeFinding({rule:"focus-obscured",selector:x.selector,element:x.element,rect:x.rect,message:"Tab focus is obscured or outside viewport."}));
