@@ -1,1 +1,1 @@
-Release 0.24.0 — spatial Prototype Studio, full-window interactive presentation, validated revisions and same-MCP prototype screenshot. Verify installed application and actual PNG transport. 2026-12-09.
+Release Prototype Studio with nested Escape handling fixed and verify actual installed preview interaction. 2026-12-09.
