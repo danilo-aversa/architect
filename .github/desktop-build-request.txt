@@ -1,1 +1,1 @@
-Operational hardening: Janitor interrupted cleanup recovery; native Lab visible workspace including unified Knowledge/Documents; installed smoke. 2026-12-09.
+Release operational fixes and maintenance panel verified against live Lab fixture: 2026-12-09.
