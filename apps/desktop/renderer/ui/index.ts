@@ -7,7 +7,7 @@ export { Button, ButtonGroup, ToggleButton, SplitButton, type ButtonVariant, typ
 export { Icon, IconButton, type IconName } from "./Icon.js";
 export { TextField, Checkbox, RadioGroup, Switch, Slider, Dropdown, SearchField, NumberField, TextArea, ReadOnlyValue, SettingRow, type SelectOption } from "./Controls.js";
 export { PasswordField, FieldCounter } from "./FieldExtras.js";
-export { ListRow, Accordion, Divider, FilterChip, Pagination, type AccordionItem } from "./Collections.js";
+export { ListRow, Accordion, AccordionSection, Divider, FilterChip, Pagination, type AccordionItem } from "./Collections.js";
 export { Panel, SelectableCard, EmptyState, SplitPane, ScrollRegion } from "./Surfaces.js";
 export { Tooltip, RichTooltip, type RichTooltipField, type RichTooltipSection, type RichTooltipData } from "./Tooltip.js";
 export { ContextMenu, type ContextMenuItem } from "./ContextMenu.js";
@@ -24,4 +24,4 @@ export { GraphNodeCard, GraphNodeGlyph, type GraphNodeState, type GraphNodePorts
 
 export { Layout, Text, ScrollableContent, RecordTitleInput, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, NavButton, ConnectionDot, EditableGrid, GridHead, GridBody, GridRow, GridHeader, GridCell } from "./Structure.js";
 
-export { WorkspaceNavigation, WorkspacePage, useWorkspaceNavigation } from "./Workspace.js";
+export { WorkspaceNavigation, WorkspacePage, CollectionHeader, WorkspaceEmpty, Metrics, useWorkspaceNavigation } from "./Workspace.js";

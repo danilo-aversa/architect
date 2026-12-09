@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type ComponentPropsWithoutRef } from "react";
+import { useId, useState, type ReactNode, type ComponentPropsWithoutRef } from "react";
 import { Button } from "./Buttons.js";
 import { Icon, IconButton, type IconName } from "./Icon.js";
 
@@ -46,4 +46,10 @@ export function Pagination({label="Pagination",page,pageCount,onPage,disabled=fa
     <span role="status" className="wb-detail">{!valid?"Page unavailable":pageCount===0?"No pages":"Page "+page+" of "+pageCount}</span>
     <Button size="small" disabled={disabled||!valid||pageCount===0||page>=pageCount} onClick={()=>onPage(page+1)}>Next</Button>
   </nav>;
+}
+
+/** A single section uses the canonical Accordion, retaining mounted content. */
+export function AccordionSection({label,defaultOpen=false,children}:{label:string;defaultOpen?:boolean;children:ReactNode}){
+ const [opened,setOpened]=useState<string[]>(()=>defaultOpen?["section"]:[]);
+ return <Accordion label={label} items={[{id:"section",label,content:children}]} opened={opened} onChange={setOpened}/>;
 }

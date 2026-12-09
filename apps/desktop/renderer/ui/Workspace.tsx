@@ -1,5 +1,7 @@
 import {createContext,useContext,useLayoutEffect,useMemo,useRef,type ReactNode} from "react";
-import {IconButton} from "./Icon.js";
+import {Icon,type IconName} from "./Icon.js";
+import {Button} from "./Buttons.js";
+import {EmptyState} from "./Surfaces.js";
 type Leave=()=>boolean;
 type Navigation={register:(leave:Leave)=>()=>void;request:()=>boolean};
 const WorkspaceContext=createContext<Navigation|null>(null);
@@ -14,14 +16,24 @@ export function WorkspaceNavigation({children}:{children:ReactNode}){
  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
 export function useWorkspaceNavigation(){const value=useContext(WorkspaceContext);if(!value)throw Error("Missing workspace navigation");return value.request;}
-export function WorkspacePage({title,onClose,canLeave,closeDisabled=false,closeLabel,children,className=""}:{title:string;onClose:()=>void;canLeave?:()=>boolean;closeDisabled?:boolean;closeLabel?:string;children:ReactNode;className?:string}){
+export function WorkspacePage({title,onClose,canLeave,closeDisabled=false,children,className="",hidden=false,managed=true}:{title:string;onClose?:()=>void;canLeave?:()=>boolean;closeDisabled?:boolean;closeLabel?:string;children:ReactNode;className?:string;hidden?:boolean;managed?:boolean}){
  const navigation=useContext(WorkspaceContext);
  const leave=useRef<Leave>(()=>true);
- leave.current=()=>{if(closeDisabled||canLeave&&!canLeave())return false;onClose();return true;};
+ leave.current=()=>{if(closeDisabled||canLeave&&!canLeave())return false;onClose?.();return true;};
  const heading=useRef<HTMLHeadingElement>(null);
- useLayoutEffect(()=>{const release=navigation?.register(()=>leave.current());heading.current?.focus({preventScroll:true});return release;},[navigation]);
- return <section className={"ar-workspace-page "+className} aria-label={title}>
-  <header className="ar-page-header"><h1 ref={heading} tabIndex={-1}>{title}</h1><IconButton name="close" label={closeLabel||"Close "+title} onClick={()=>leave.current()} disabled={closeDisabled}/></header>
+ useLayoutEffect(()=>{if(!managed||hidden)return;const release=navigation?.register(()=>leave.current());heading.current?.focus({preventScroll:true});return release;},[navigation,managed,hidden]);
+ return <section className={"ar-workspace-page "+className} aria-label={title} hidden={hidden}>
+  <header className="ar-page-header"><h1 ref={heading} tabIndex={-1}>{title}</h1></header>
   <div className="ar-page-body">{children}</div>
  </section>;
+}
+
+export function CollectionHeader({label,addLabel,onAdd,disabled=false,children}:{label:string;addLabel?:string;onAdd?:()=>void;disabled?:boolean;children?:ReactNode}){
+ return <div className="ar-collection-header"><span className="ar-collection-label">{label}</span><div className="ar-collection-actions">{children}{onAdd&&<Button variant="primary" presentation="icon" aria-label={addLabel} title={addLabel} disabled={disabled} onClick={onAdd}><Icon name="add"/></Button>}</div></div>;
+}
+export function WorkspaceEmpty({icon,message}:{icon:IconName;message:string}){
+ return <div className="ar-workspace-empty"><EmptyState icon={icon} message={message}/></div>;
+}
+export function Metrics({label,items}:{label:string;items:readonly {label:string;value:string|number}[]}){
+ return <div className="ar-metrics" role="group" aria-label={label}>{items.map(item=><div className="ar-metric" key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}</div>;
 }
