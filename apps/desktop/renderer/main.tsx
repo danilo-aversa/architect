@@ -1,5 +1,5 @@
 import { Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, NavButton, ConnectionDot, Button, ListRow, Icon, ShellSurface, ModalWindow } from "./ui/index.js";
-import React,{useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {createRoot} from "react-dom/client";
 import {ContextPanel} from "./context-panel";
 import type {McpStatus} from "./local-mcp";
@@ -27,7 +27,7 @@ function App(){
  const [backupBusy,setBackupBusy]=useState(false),[backupResult,setBackupResult]=useState(""),[restored,setRestored]=useState<{directory:string;projects:number}|null>(null);
  const [theme,setTheme]=useState(()=>localStorage.getItem("architect-theme")||"dark"),[history,setHistory]=useState<History[]|null>(null),[historyMore,setHistoryMore]=useState<number|null>(null),[old,setOld]=useState<Note|null>(null);
  const listReq=useRef(0),detailReq=useRef(0);
- useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem("architect-theme",theme)},[theme]);
+ useEffect(()=>{localStorage.setItem("architect-theme",theme)},[theme]);
  useEffect(()=>{const clean=api.onUnavailable(()=>{setReady(false);setError("Core disconnected. Reconnect before retrying a write.");});void boot();void api.dataPath().then(setDataPath).catch(()=>{});return clean;},[]);
  useEffect(()=>{const f=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue="";}};window.addEventListener("beforeunload",f);return()=>window.removeEventListener("beforeunload",f);},[dirty]);
  useEffect(()=>{const t=setTimeout(()=>void loadNotes(project,query,archive,0),180);return()=>{clearTimeout(t);listReq.current++;}},[project?.id,query,archive]);

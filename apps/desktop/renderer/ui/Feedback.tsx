@@ -93,6 +93,7 @@ export function ModalWindow({open,onClose,title,children,footer,size="medium",cu
       d.showModal();
     }else if(!open&&d.open)d.close();
   },[open]);
+  useLayoutEffect(()=>()=>{const d=dialog.current;if(d?.open)d.close();opener.current?.focus();},[]);
   function clamp(x:number,y:number){const d=dialog.current;if(!d)return {x,y};return{x:Math.max(0,Math.min(window.innerWidth-d.offsetWidth,x)),y:Math.max(0,Math.min(window.innerHeight-d.offsetHeight,y))};}
   useEffect(()=>{if(!open)return;const resize=()=>setPosition(p=>p?clamp(p.x,p.y):p);window.addEventListener("resize",resize);return()=>window.removeEventListener("resize",resize);},[open]);
   function move(e:ReactPointerEvent<HTMLElement>){const a=drag.current;if(a?.id===e.pointerId)setPosition(clamp(a.left+e.clientX-a.x,a.top+e.clientY-a.y));}

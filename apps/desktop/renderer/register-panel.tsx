@@ -1,5 +1,5 @@
 import { Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, EditableGrid, GridHead, GridBody, GridRow, GridHeader, GridCell, Button, ListRow, ModalWindow } from "./ui/index.js";
-import React,{useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 type Scalar=string|number|boolean|null;
 type Cell={value:Scalar;revision:string};
 type Column={id:string;name:string;kind:string;options:string[]};

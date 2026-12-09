@@ -1,5 +1,5 @@
 import { Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, Button, ListRow, ModalWindow } from "./ui/index.js";
-import React,{useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 
 type Doc={id:string;projectId:string;title:string;summary:string;revision:string|null;archived:boolean;updatedAt?:string;origin?:string|null};
 type Section={id:string;documentId:string;parentId:string|null;position?:number;title:string;body:string;revision:string|null;archived:boolean;updatedAt?:string};

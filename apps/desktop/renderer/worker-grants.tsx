@@ -1,5 +1,5 @@
 import { Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, Button } from "./ui/index.js";
-import React,{useEffect,useState} from "react";
+import {useEffect,useState} from "react";
 import type {McpStatus} from "./local-mcp";
 type Slot={id:string;label:string;role:string;availability:string;conversationId:string};
 type Props={projectId:string;mode:"local"|"remote";documents:Array<{id:string;title:string}>;registers:Array<{id:string;name:string}>;repo:{root:string|null;scopeId:string|null;ready:boolean}|null;moreDocuments:()=>void;moreRegisters:()=>void;refreshRepository:()=>void;hasMoreDocuments:boolean;hasMoreRegisters:boolean};

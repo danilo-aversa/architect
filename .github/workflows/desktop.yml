@@ -67,6 +67,8 @@ jobs:
       - name: GitHub live public API (network-dependent)
         continue-on-error: true
         run: node scripts/smoke-github-public.cjs
+      - name: Strict shared UI compliance and negative tests
+        run: npm run test:ui
       - name: Renderer typecheck
         run: npm run typecheck
       - name: Build Windows desktop

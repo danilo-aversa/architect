@@ -1,5 +1,5 @@
 import { Layout, Text, Form, FieldLabel, FieldInput, FieldSelect, FieldOption, Button, ModalWindow } from "./ui/index.js";
-import React,{useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {LocalMcp} from "./local-mcp";
 type Result={projectId:string;items?:Array<{id:string;title:string;kind:string;revision:string;summary?:string;excerpt?:string}>;nextCursor?:string|null;nextOffset?:number|null;changeCursor?:string;nextSince?:string;until?:string;hasMore?:boolean;id?:string;revision?:string;bodyAvailable?:boolean};
 export function ContextPanel({projectId,onClose}:{projectId:string;onClose:()=>void}){

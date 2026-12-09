@@ -1,5 +1,5 @@
 import { Layout, Text, FieldLabel, FieldInput, Button, ListRow, ModalWindow } from "./ui/index.js";
-import React,{useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 
 type Status={watchEnabled:boolean;watchPending:boolean;watchFaulted:boolean;attached:boolean;status:string;hasSnapshot:boolean;generation:string|null;snapshotAtMs:number|null;files:number;semanticFacts:number;semanticPartialFiles:number;parserVersion:string;partial:boolean;errors:number;changed:number;removed:number;readBytes:number;elapsedMs:number;visited:number;found:number;error?:string};
 type FileRef={path:string;size:number;kind:string};

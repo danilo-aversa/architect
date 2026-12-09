@@ -1,5 +1,5 @@
 import { Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, ModalWindow, StatusBadge } from "./ui/index.js";
-import React,{useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 type Page<T>={items:T[];nextOffset:number|null};
 type Work={id:string;projectId:string;workId?:string;title:string;objective:string;status:string;nextAction:string;owner:string;area:string;priority:string;links:string;revision:string|null};
 type Event={id:string;conversationId:string;kind:string;at:string;payload:Record<string,any>};

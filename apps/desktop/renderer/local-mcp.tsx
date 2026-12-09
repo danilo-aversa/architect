@@ -1,5 +1,5 @@
 import { Layout, Text, FieldLabel, FieldInput, FieldSelect, FieldOption, Button } from "./ui/index.js";
-import React,{useEffect,useState} from "react";
+import {useEffect,useState} from "react";
 import {WorkerGrants} from "./worker-grants";
 export type McpStatus={mode:"local"|"remote";grantId:string|null;direction:boolean;workerSlotId:string|null;workerConversationId:string|null;workerLabel:string|null;lastSuccess:string|null;active:boolean;projectId:string|null;allowWrite:boolean;collaboration:boolean;registerId:string|null;registerName:string|null;registerWrite:boolean;documentId:string|null;documentTitle:string|null;architectureShared:boolean;repositoryShared:boolean;repositoryRoot:string|null;configPath:string;bridge:string};
 export function LocalMcp({projectId,mode="local"}:{projectId:string;mode?:"local"|"remote"}){

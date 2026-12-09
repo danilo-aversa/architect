@@ -1,6 +1,6 @@
 {
   "name": "architect",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "Local-first software project memory",
   "private": true,
   "license": "MIT",
@@ -14,7 +14,9 @@
     "smoke:win": "node scripts/smoke-desktop.mjs",
     "benchmark:core": "node scripts/benchmark-core.mjs",
     "typecheck": "tsc --noEmit",
-    "test:github": "node --test scripts/github-client.test.cjs"
+    "test:github": "node --test scripts/github-client.test.cjs",
+    "lint:ui": "node scripts/ui-compliance.mjs",
+    "test:ui": "node --test scripts/ui-compliance.test.mjs"
   },
   "dependencies": {
     "react": "19.1.1",

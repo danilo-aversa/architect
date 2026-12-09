@@ -1,6 +1,9 @@
 import { type ComponentPropsWithoutRef } from "react";
 import { Tooltip } from "./Tooltip.js";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { config } from "@fortawesome/fontawesome-svg-core";
+import "@fortawesome/fontawesome-svg-core/styles.css";
+config.autoAddCss=false;
 import { faFolder, faFile, faCopy, faFloppyDisk, faPenToSquare, faTrashCan, faCircleCheck, faCircleXmark, faCircleQuestion, faBell, faClock, faMap, faEye } from "@fortawesome/free-regular-svg-icons";
 import { faGear, faMagnifyingGlass, faPlus, faXmark, faTriangleExclamation, faCircleInfo, faSpinner, faChevronDown, faCheck, faMinus, faFilter, faChevronRight, faBars, faEllipsis, faCubes, faTableColumns, faCode, faFlask, faBook, faWindowMaximize, faThumbtack } from "@fortawesome/free-solid-svg-icons";
 
