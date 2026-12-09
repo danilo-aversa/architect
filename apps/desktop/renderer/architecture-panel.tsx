@@ -1,4 +1,4 @@
-import { RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, GraphNodeCard, EmptyState, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody, ActionMenu } from "./ui/index.js";
+import { ArchitectureGraph, type MapNode, type MapEdge, ButtonGroup, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, GraphNodeCard, EmptyState, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody, ActionMenu } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 import {UiDesignEditor,UiPrototypePreview,type UiDesign,uiTypes,newUiDesign} from "./ui-design";
 
@@ -93,12 +93,50 @@ function RelationshipForm({projectId,entity,onSaved,onCancel,onBusy}:{projectId:
  <Layout className="context-tools"><Button onClick={()=>{if((!chosen&&!rationale)||confirm("Discard unsaved relationship?"))onCancel();}}>Cancel relationship</Button><Button variant="primary" disabled={!chosen||busy} onClick={save}>Save relationship</Button></Layout></FieldGroup>
  {error&&<Text as="p" role="alert">{error}</Text>}</Layout>
 }
+
+type MapPage={projectId:string;revision:string;nodes:MapNode[];edges:MapEdge[];nodeCount:number;edgeCount:number;nextOffset:number|null};
+function ArchitectureMapView({projectId,query,onOpen}:{projectId:string;query:string;onOpen:(id:string)=>void}){
+ const [data,setData]=useState<{nodes:MapNode[];edges:MapEdge[]}|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(true),[reload,setReload]=useState(0);
+ const [selected,setSelected]=useState<string|null>(null),[kind,setKind]=useState(""),[relation,setRelation]=useState(""),[focus,setFocus]=useState(false);
+ useEffect(()=>{let active=true;setLoading(true);setError("");(async()=>{
+  try{
+   const nodes:MapNode[]=[],edges:MapEdge[]=[];let offset:number|null=0,revision:string|undefined,counts:{nodes:number;edges:number}|undefined;
+   do{
+    const p:MapPage=await api.call<MapPage>("architecture.map",{projectId,offset,limit:256,...(revision?{revision}:{})});
+    if(!active)return;
+    if(p.projectId!==projectId||revision&&revision!==p.revision||p.nextOffset!==null&&p.nextOffset<=offset)throw Error("Architecture map changed; reload");
+    revision=p.revision;counts={nodes:p.nodeCount,edges:p.edgeCount};nodes.push(...p.nodes);edges.push(...p.edges);offset=p.nextOffset;
+   }while(offset!==null);
+   if(!counts||nodes.length!==counts.nodes||edges.length!==counts.edges)throw Error("Incomplete architecture map; reload");
+   setData({nodes,edges});setSelected(id=>nodes.some(n=>n.id===id)?id:null);
+  }catch(e){if(active){setData(null);setError(err(e));}}finally{if(active)setLoading(false);}
+ })();return()=>{active=false;};},[projectId,reload]);
+ useEffect(()=>{let timer:ReturnType<typeof setTimeout>|undefined;const off=api.onArchitectureChanged(change=>{if(change.projectId===projectId){clearTimeout(timer);timer=setTimeout(()=>setReload(v=>v+1),180);}});return()=>{clearTimeout(timer);off();};},[projectId]);
+ const chosen=data?.nodes.find(n=>n.id===selected);
+ const q=query.trim().toLocaleLowerCase();
+ const connected=new Set<string>();if(focus&&selected){connected.add(selected);for(const e of data?.edges||[]){if(e.fromId===selected)connected.add(e.targetId);if(e.targetId===selected)connected.add(e.fromId);}}
+ const nodes=(data?.nodes||[]).filter(n=>(!kind||n.kind===kind)&&(!q||n.name.toLocaleLowerCase().includes(q)||n.kind.toLocaleLowerCase().includes(q))&&(!focus||!selected||connected.has(n.id)));
+ const ids=new Set(nodes.map(n=>n.id)),edges=(data?.edges||[]).filter(e=>ids.has(e.fromId)&&ids.has(e.targetId)&&(!relation||e.relation===relation));
+ if(error)return <Layout className="architecture-map-view"><Text role="alert">{error}</Text><Button onClick={()=>setReload(v=>v+1)}>Reload map</Button></Layout>;
+ if(!data||!data.nodes.length)return <WorkspaceEmpty icon="map" message={loading?"Loading architecture map":"No entities"}/>;
+ return <Layout className="architecture-map-view">
+  <Layout className="architecture-map-toolbar"><FieldSelect aria-label="Map entity type" value={kind} onChange={e=>setKind(e.target.value)}><FieldOption value="">All entity types</FieldOption>{types.filter(t=>t!=="UI pattern").map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>
+   <FieldSelect aria-label="Map relationship type" value={relation} onChange={e=>setRelation(e.target.value)}><FieldOption value="">All relationships</FieldOption>{relations.entity.map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>
+   <Button size="small" aria-pressed={focus} disabled={!selected} onClick={()=>setFocus(v=>!v)}>Focus</Button>
+   <Button size="small" disabled={!selected} onClick={()=>{setSelected(null);setFocus(false);}}>Clear selection</Button>
+   <Text as="small">{nodes.length}/{data.nodes.length} entities · {edges.length}/{data.edges.length} links{loading?" · Refreshing":""}</Text>
+  </Layout>
+  {nodes.length?<ArchitectureGraph nodes={nodes} edges={edges} selected={selected} onSelect={id=>{setSelected(id);if(!id)setFocus(false);}} onOpen={onOpen}/>:<WorkspaceEmpty icon="map" message="No matching entities"/>}
+  {chosen&&<RecordToolbar label={chosen.name+" · "+chosen.kind+" · "+chosen.status}><Button onClick={()=>onOpen(chosen.id)}>Open entity</Button></RecordToolbar>}
+ </Layout>;
+}
+
 export function ArchitecturePanel({projectId,onClose,onOpenNote,onOpenExternal,initialEntityId,initialArchived=false,domain,onOpenDomain}:{projectId:string;domain:"model"|"ui";onOpenDomain:(domain:"model"|"ui",id:string,archived:boolean)=>void;onClose:()=>void;onOpenNote:(id:string,archived:boolean)=>void;onOpenExternal:(kind:ExternalKind,id:string,documentId?:string)=>void;initialEntityId?:string;initialArchived?:boolean}){
  const [subtype,setSubtype]=useState(""),[surface,setSurface]=useState(""),[task,setTask]=useState(""),[scenarioState,setScenarioState]=useState(""),[viewport,setViewport]=useState(""),[modality,setModality]=useState("");
  const [items,setItems]=useState<Entity[]>([]),[query,setQuery]=useState(""),[archived,setArchived]=useState(initialArchived),[more,setMore]=useState<number|null>(null);
  const [draft,setDraft]=useState<Entity|null>(null),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
  const [edges,setEdges]=useState<Edge[]>([]),[edgeMore,setEdgeMore]=useState<number|null>(null),[oldEdges,setOldEdges]=useState(false),[adding,setAdding]=useState(false);
- const [graph,setGraph]=useState(false);
+ const [graph,setGraph]=useState(false),[mapMode,setMapMode]=useState(domain==="model"&&!initialEntityId&&!initialArchived);
  const [history,setHistory]=useState<{items:Entity[];nextOffset:number|null}|null>(null),[inspection,setInspection]=useState<{edge:Edge;result:Inspection}|null>(null),[note,setNote]=useState<{id:string;title:string;body:string;summary:string;archived:boolean}|null>(null);
  const listTicket=useRef(0),detailTicket=useRef(0),edgeTicket=useRef(0),inspectTicket=useRef(0),action=useRef(false);
  const blocked=busy||adding;
@@ -113,7 +151,7 @@ export function ArchitecturePanel({projectId,onClose,onOpenNote,onOpenExternal,i
    const t=++edgeTicket.current;try{const p=await api.call<Page<Edge>>("architecture.edges",{projectId,entityId:id,archived:includeOld,limit:20,offset});if(t===edgeTicket.current){setEdges(v=>offset?[...v,...p.items]:p.items);setEdgeMore(p.nextOffset);}}catch(e){if(t===edgeTicket.current)setError(err(e));}
  }
  async function select(id:string){
-   if(!canLeave())return;clean();setError("");setMessage("");const t=++detailTicket.current;setOldEdges(false);
+   if(!canLeave())return;setMapMode(false);clean();setError("");setMessage("");const t=++detailTicket.current;setOldEdges(false);
    try{const r=await api.call<Entity>("architecture.get",{projectId,id});if(t===detailTicket.current){const nextDomain=r.kind==="UI pattern"?"ui":"model";if(nextDomain!==domain){onOpenDomain(nextDomain,r.id,r.archived);return;}setDraft(r);await loadEdges(id,0,false);}}catch(e){if(t===detailTicket.current)setError(err(e));}
  }
  useEffect(()=>{if(initialEntityId)void select(initialEntityId);return()=>{detailTicket.current++;edgeTicket.current++;inspectTicket.current++;};},[projectId,initialEntityId]);
@@ -128,7 +166,7 @@ export function ArchitecturePanel({projectId,onClose,onOpenNote,onOpenExternal,i
    });
    return()=>{active=false;unsubscribe();};
  },[projectId,query,archived,domain,subtype,surface,task,scenarioState,viewport,modality,draft?.id,draft?.revision,dirty,busy,adding,oldEdges]);
- function create(){if(!canLeave())return;clean();setArchived(false);setDraft(domain==="ui"?{...fresh(projectId),kind:"UI pattern",model:{ui:newUiDesign(subtype||"Component")}}:fresh(projectId));setMessage("");setError("");}
+ function create(){if(!canLeave())return;setMapMode(false);clean();setArchived(false);setDraft(domain==="ui"?{...fresh(projectId),kind:"UI pattern",model:{ui:newUiDesign(subtype||"Component")}}:fresh(projectId));setMessage("");setError("");}
  function field<K extends keyof Entity>(k:K,v:Entity[K]){setDraft(d=>d?{...d,[k]:v}:d);setDirty(true);setMessage("");}
  async function mutate(method:string,args:Record<string,unknown>,apply:(v:any)=>Promise<void>|void){
    if(action.current)return;action.current=true;setBusy(true);setError("");setMessage("");
@@ -161,15 +199,15 @@ export function ArchitecturePanel({projectId,onClose,onOpenNote,onOpenExternal,i
  async function inspect(e:Edge,offset?:number){const t=++inspectTicket.current;setNote(null);setError("");try{const result=await api.call<Inspection>("architecture.source.inspect",{projectId,id:e.id,...(offset!==undefined?{offset}:{})});if(t===inspectTicket.current)setInspection({edge:e,result});}catch(e){if(t===inspectTicket.current)setError(err(e));}}
  function openExternal(e:Edge){if(!canLeave()||!e.target)return;const k=e.targetKind;if(k==="document"||k==="section"||k==="work")onOpenExternal(k,e.target.id,e.target.documentId);}
  async function inspectNote(e:Edge){const t=++inspectTicket.current;setInspection(null);setError("");try{const n=await api.call<typeof note>("note.get",{projectId,id:e.targetId});if(t===inspectTicket.current)setNote(n);}catch(e){if(t===inspectTicket.current)setError(err(e));}}
- return <WorkspacePage title={domain==="ui"?"UI/UX":"Architecture"} className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}>
+ return <WorkspacePage title={domain==="ui"?"UI/UX":"Architecture"} className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy} headerActions={domain==="model"&&<ButtonGroup label="Architecture views"><Button aria-pressed={mapMode} onClick={()=>{if(!mapMode&&canLeave()){clean();setArchived(false);setMapMode(true);}}}>Map</Button><Button aria-pressed={!mapMode} onClick={()=>setMapMode(false)}>Records</Button></ButtonGroup>}>
  <Layout className="arch-layout"><Layout as="section" aria-label="Architecture records" className="arch-list">
  <CollectionHeader label={domain==="ui"?"UI/UX catalogue":"Entities"} addLabel="New entity" onAdd={create} disabled={blocked}>{domain==="ui"&&<Button presentation="icon" title="Import Architect UI catalogue" aria-label="Import Architect UI catalogue" disabled={blocked||dirty} onClick={()=>void mutate("architecture.ui.seed",{},async v=>{setMessage("Imported "+v.created+" catalogue entries");await load();})}><Icon name="library"/></Button>}{domain==="ui"&&<ActionMenu label="Catalogue transfer" disabled={blocked||dirty} actions={[{id:"import",label:"Import catalogue bundle",icon:"file",run:()=>void transferCatalogue("import")},{id:"export",label:"Export catalogue bundle",icon:"copy",run:()=>void transferCatalogue("export")}]}/>}</CollectionHeader>
  <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label={domain==="ui"?"Search UI/UX":"Search architecture"} placeholder={domain==="ui"?"Search UI/UX":"Search architecture"} value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>
- <FieldSelect className="collection-filter" aria-label="Archived entities" value={archived?"archived":"active"} onChange={e=>setArchived(e.target.value==="archived")}><FieldOption value="active">Active entities</FieldOption><FieldOption value="archived">Archived entities</FieldOption></FieldSelect>
+ <FieldSelect className="collection-filter" aria-label="Archived entities" value={archived?"archived":"active"} onChange={e=>{setArchived(e.target.value==="archived");if(e.target.value==="archived")setMapMode(false);}}><FieldOption value="active">Active entities</FieldOption><FieldOption value="archived">Archived entities</FieldOption></FieldSelect>
  {domain==="ui"&&<><FieldSelect aria-label="UI/UX subtype filter" value={subtype} onChange={e=>setSubtype(e.target.value)}><FieldOption value="">All UI/UX types</FieldOption>{uiTypes.map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect><AccordionSection label="Usage filters"><FieldLabel>Surface<FieldInput aria-label="Usage surface filter" value={surface} onChange={e=>setSurface(e.target.value)}/></FieldLabel><FieldLabel>Task<FieldInput aria-label="Usage task filter" value={task} onChange={e=>setTask(e.target.value)}/></FieldLabel><FieldLabel>State<FieldInput aria-label="Usage state filter" value={scenarioState} onChange={e=>setScenarioState(e.target.value)}/></FieldLabel><FieldLabel>Viewport<FieldInput aria-label="Usage viewport filter" value={viewport} onChange={e=>setViewport(e.target.value)}/></FieldLabel><FieldLabel>Modality<FieldInput aria-label="Usage modality filter" value={modality} onChange={e=>setModality(e.target.value)}/></FieldLabel></AccordionSection></>}
  {items.map(e=><ListRow key={e.id} selected={draft?.id===e.id} disabled={busy} onClick={()=>select(e.id)}><Text as="strong">{e.name}</Text><Text as="small">{e.uiSubtype||e.kind} · {e.status}{e.uiKey?" · "+e.uiKey:""}</Text>{domain==="ui"&&(surface||task||scenarioState||viewport||modality)&&e.usageMatches?.map((m,i)=><Text as="small" key={i}>{m.directive}: {m.context}</Text>)}</ListRow>)}
  {more!==null&&<Button onClick={()=>load(more)}>More entities</Button>}{query&&!items.length&&<Text as="p" className="muted">No results</Text>}</Layout>
- <Layout as="section" className="arch-detail">{draft?<><RecordToolbar label={(draft.archived?"Archived":draft.revision?"Revision "+draft.revision:"New entity")+(dirty?" · Unsaved":"")}>
+ <Layout as="section" className="arch-detail">{domain==="model"&&mapMode?<ArchitectureMapView projectId={projectId} query={query} onOpen={id=>void select(id)}/>:draft?<><RecordToolbar label={(draft.archived?"Archived":draft.revision?"Revision "+draft.revision:"New entity")+(dirty?" · Unsaved":"")}>
  {draft.revision&&<><Button onClick={()=>setGraph(v=>!v)}>{graph?"Hide map":"Show map"}</Button><Button presentation="icon" aria-label="Entity history" title="Entity history" disabled={blocked} onClick={()=>history?setHistory(null):showHistory()}><Icon name="clock"/></Button><Button presentation="icon" title={draft.archived?"Restore entity":"Archive entity"} aria-label={draft.archived?"Restore entity":"Archive entity"} disabled={blocked} onClick={archiveEntity}><Icon name="folder"/></Button></>}
  {!draft.archived&&<Button variant="primary" disabled={blocked||!draft.name.trim()||(!dirty&&!!draft.revision)} onClick={save}><Icon name="save"/>Save entity</Button>}</RecordToolbar><RecordBody>
 

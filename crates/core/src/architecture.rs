@@ -2,6 +2,7 @@
 //! authoritative design. Every record and relationship has its own revision.
 use super::*;
 mod ui_transfer;
+mod graph_map;
 
 const ENTITY:&str="id,project_id,name,kind,status,description,revision,archived,updated_at,model_json";
 const KINDS:[&str;8]=["Component","Interface","Contract","Data entity","State machine","Event","Technology","UI pattern"];
@@ -956,6 +957,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     match m{
         "architecture.list"=>list(c,p,a),
+        "architecture.map"=>graph_map::read(c,p,a),
         "architecture.ui.seed"=>seed_ui(c,p),
         "architecture.ui.bundle.export"=>ui_transfer::export_bundle(c,p,a),
         "architecture.ui.bundle.import"=>ui_transfer::import_bundle(c,p,a),

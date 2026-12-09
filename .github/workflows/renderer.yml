@@ -1,7 +1,7 @@
 name: Renderer
 on:
   push:
-    branches: [main]
+    branches: [main, feature/architecture-map]
     paths:
       - "apps/desktop/renderer/**"
       - "apps/desktop/vite.config.*"

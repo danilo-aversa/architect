@@ -43,6 +43,7 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
    case"chronology.list":v=page([{...notes[0],date:"2026-01-15",superseded:false}],a);break;
    case"decision.links":v={...page(),superseded:false};break;
    case"architecture.knowledge.links":case"architecture.record.links":case"architecture.target.search":v=page();break;
+   case"architecture.map":{const nodes=variant==="empty-project"?[]:[{...entity,x:32,y:32,width:224,height:86},{...other,x:332,y:32,width:224,height:86}].map(n=>({id:n.id,name:n.name,kind:n.kind,status:n.status,x:n.x,y:n.y,width:n.width,height:n.height}));const edges=nodes.length?[{id:uid(360),fromId:entity.id,targetId:other.id,relation:"relates-to"}]:[];v={projectId:p,revision:"fixture-map",nodes,edges,nodeCount:nodes.length,edgeCount:edges.length,nextOffset:null};break;}
    case"architecture.list":v=page(filter(variant==="empty-project"?[]:a.domain==="ui"?previewPrototype?[previewPrototype]:[]:[entity,other],a),a);break;
    case"architecture.get":v=previewPrototype&&a.id===previewPrototype.id?previewPrototype:a.id===other.id?other:entity;break;
    case"architecture.edges":v=page(a.entityId===entity.id?[{id:uid(360),projectId:p,fromId:entity.id,relation:"relates-to",targetKind:"entity",targetId:other.id,source:null,rationale:"Declared dependency for testing layout",revision:"1",archived:false,from:{id:entity.id,name:entity.name,kind:entity.kind,archived:false},target:{id:other.id,name:other.name,kind:other.kind,archived:false}}]:[],a);break;

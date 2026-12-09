@@ -478,3 +478,21 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 @media(max-width:850px){.studio-editor{grid-template-columns:150px minmax(0,1fr) 205px}.studio-rail,.studio-inspector{padding:8px}}
 
 .studio-monitor{position:absolute!important;z-index:100;right:52px;top:12px;opacity:.2}.studio-monitor:hover,.studio-monitor:focus-visible{opacity:1}
+
+
+/* Architecture graph: canonical Workbench node cards over a local drawing surface. */
+.architecture-map-view{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;height:100%;gap:8px;padding:12px 0}
+.architecture-map-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.architecture-map-toolbar .wb-button{flex:none}
+.ar-graph{display:flex;flex:1;flex-direction:column;min-height:220px;min-width:0;border:1px solid var(--wb-border-subtle);border-radius:8px;overflow:hidden}
+.ar-graph-controls{flex:none;padding:7px 10px;background:var(--wb-surface);border-bottom:1px solid var(--wb-border-subtle)}
+.ar-graph-controls .wb-button-row{align-items:center}
+.ar-graph-controls span{font-variant-numeric:tabular-nums;min-width:45px;text-align:center;color:var(--wb-secondary)}
+.ar-graph-viewport{flex:1;position:relative;min-height:180px;overflow:hidden;touch-action:none;cursor:grab;background-color:var(--wb-sunken);background-image:radial-gradient(var(--wb-border-subtle) 1px,transparent 1px);background-size:18px 18px;outline-offset:-2px}
+.ar-graph-viewport[data-panning]{cursor:grabbing}
+.ar-graph-edges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.ar-graph-card{position:absolute;transform-origin:top left;pointer-events:auto}
+.ar-graph-card>.wb-graph-node{width:100%;height:100%;min-width:0;overflow:hidden}
+.ar-graph-card>.wb-graph-node .wb-graph-node-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.ar-graph-minimap{position:absolute;right:10px;bottom:10px;width:144px;height:92px;border:1px solid var(--wb-border-subtle);border-radius:5px;background:var(--wb-surface);pointer-events:none}
+@media(max-width:850px){.ar-graph-minimap{width:100px;height:64px}}

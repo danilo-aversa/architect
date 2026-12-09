@@ -156,7 +156,8 @@
     "StudioWindow",
     "normalizeStudio",
     "studioFrames",
-    "studioKinds"
+    "studioKinds",
+    "ArchitectureGraph"
   ],
   "components": [
     "Accordion",
@@ -259,7 +260,8 @@
     "WorkspacePage",
     "StudioEditor",
     "StudioPlayer",
-    "StudioWindow"
+    "StudioWindow",
+    "ArchitectureGraph"
   ],
   "layoutClasses": [
     "actions",
@@ -403,7 +405,9 @@
     "worker-form",
     "worker-grant",
     "worker-grants",
-    "workspace"
+    "workspace",
+    "architecture-map-view",
+    "architecture-map-toolbar"
   ],
   "classNameComponents": [
     "ConnectionDot",
