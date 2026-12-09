@@ -36,4 +36,6 @@ Open the relevant issue and linked feature spec only. The core design is not req
 - #13 A12 MCP and shared AI plugins ([spec](PLUGIN.md))
 - #14 A13 Performance and distribution
 
-Normal CI is enough: build, targeted tests and smoke for changed behavior; package Windows from C1. Use standard hosted runners, short artifact retention, cancel superseded jobs; avoid unnecessary jobs, large artifacts and privileged workflows. Measure real baseline and optimize bottlenecks as they appear. No separate certification issues.
+Normal CI is enough: build, targeted tests and smoke for changed behavior; package Windows from C1. Use standard hosted runners, short artifact retention, cancel superseded fast-check jobs, never deliberate integration/installer runs; avoid unnecessary jobs, large artifacts and privileged workflows. Measure real baseline and optimize bottlenecks as they appear. No separate certification issues.
+
+0.22.0 brings scoped standing rules, transactional multi-sheet import, typed architecture models, named call sites, durable GitHub/Work Item links and derived planning summaries. See issue #1 for exact test outcomes and outstanding work. The baseline intentionally does not promise full compiler-level resolution.

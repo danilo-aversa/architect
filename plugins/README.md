@@ -28,3 +28,7 @@ Use the official [Secure MCP Tunnel guide](https://developers.openai.com/api/doc
 5. The local and remote grants can coexist and are independently revocable. Disable the remote grant and stop the tunnel when not in use. After changing scope or re-enabling, restart/reconnect the stdio process to pick up the new token. The app shows grant state and last successful tool request, not tunnel health or ChatGPT availability.
 
 The native bridge is tested locally as a tunnel-facing stdio process. A real OpenAI tunnel and registered ChatGPT tool call require the user's account, network and permissions and must be verified separately. Do not configure a public unauthenticated endpoint.
+
+## Verify package generation
+
+`node --test scripts/plugin-package.test.mjs` verifies local/remote identities, canonical skill equality, version, private configuration exclusion and rejection of unsafe endpoint inputs. This is a package-format test only; a supported real client and endpoint/registered mapping are still required for actual remote activation.

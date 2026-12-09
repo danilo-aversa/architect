@@ -7,6 +7,10 @@ on:
       - "apps/desktop/*.js"
       - "scripts/github-client.test.cjs"
       - "scripts/xlsx-import.test.cjs"
+      - "scripts/xlsx-fixture.cjs"
+      - "scripts/plugin-package.test.mjs"
+      - "plugins/package.mjs"
+      - "plugins/architect/plugin.json"
       - "package*.json"
       - ".github/workflows/desktop-host.yml"
   workflow_dispatch:
@@ -57,3 +61,6 @@ jobs:
         run: npm run test:github
       - name: Workbook import tests
         run: npm run test:xlsx
+
+      - name: Plugin distribution format test
+        run: node --test scripts/plugin-package.test.mjs
