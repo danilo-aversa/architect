@@ -127,6 +127,12 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
  const view={x:-camera.x/camera.scale,y:-camera.y/camera.scale,width:size.w/camera.scale,height:size.h/camera.scale};
  const visible=useMemo(()=>query(view),[query,view.x,view.y,view.width,view.height]);
  const detailed=camera.scale>=.52;
+ const visibleIds=useMemo(()=>new Set(visible.map(n=>n.id)),[visible]);
+ const near=camera.scale>=.12&&nodes.length>=300;
+ // A detail viewport is not a map of unrelated remote-to-remote crossings.
+ // Keep all actual links incident to a visible endpoint (and an explicitly
+ // selected link), with the entire topology still represented at overview.
+ const relevantEdges=useMemo(()=>near?topology.list.filter(g=>visibleIds.has(g.a.id)||visibleIds.has(g.b.id)||g.e.id===selectedEdgeId):topology.list,[near,topology,visibleIds,selectedEdgeId]);
  useLayoutEffect(()=>{
   const canvas=surface.current,el=host.current;if(!canvas||!el||!size.w||!size.h)return;
   const token=requestAnimationFrame(()=>{
@@ -138,7 +144,7 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
    const border=color("--wb-border","#697386"),accent=color("--wb-accent","#6594fc"),fg=color("--wb-fg","#dce2ed"),muted=color("--wb-muted","#9098a5"),raised=color("--wb-raised","#20242a"),selection=color("--wb-selection","#304b78");
    ctx.setTransform(dpr*camera.scale,0,0,dpr*camera.scale,dpr*camera.x,dpr*camera.y);
    const padding=8/camera.scale,clip={x:view.x-padding,y:view.y-padding,width:view.width+2*padding,height:view.height+2*padding};
-   const visibleEdges=topology.list.filter(g=>intersects(g.bounds,clip));
+   const visibleEdges=relevantEdges.filter(g=>intersects(g.bounds,clip));
    const highlighted=(g:EdgeGeometry)=>g.e.id===selectedEdgeId||selected.has(g.a.id)||selected.has(g.b.id);
    // Batch strokes; at distant overview scale, straight subpixel paths are
    // sufficient and labels/arrows are deferred to semantic zoom.
@@ -175,6 +181,7 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
    }
    ctx.setLineDash([]);ctx.globalAlpha=1;
    if(camera.scale>=.25)for(const g of visibleEdges){
+    if(!visibleIds.has(g.b.id)&&!highlighted(g))continue;
     const active=highlighted(g),arrow=4/camera.scale,angle=Math.atan2(g.end.y-g.c2.y,g.end.x-g.c2.x),vx=Math.cos(angle),vy=Math.sin(angle),x=g.end.x,y=g.end.y;
     ctx.fillStyle=active?accent:border;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-vx*arrow*2-vy*arrow,y-vy*arrow*2+vx*arrow);ctx.lineTo(x-vx*arrow*2+vy*arrow,y-vy*arrow*2-vx*arrow);ctx.closePath();ctx.fill();
     if(active&&camera.scale>=.65){const mid=cubic(g,.5);ctx.font="11px system-ui";ctx.fillStyle=fg;ctx.textAlign="center";ctx.fillText(g.e.relation+(g.e.count?" ×"+g.e.count:""),mid.x,mid.y-7);ctx.textAlign="start";}
@@ -206,14 +213,14 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
    el.dataset.graphPaintCount=String(++frame.current);el.dataset.graphVisibleNodes=String(visible.length);el.dataset.graphVisibleEdges=String(visibleEdges.length);
   });
   return()=>cancelAnimationFrame(token);
- },[size,camera,topology,visible,selected,selectedEdgeId,detailed,bounds,rendered,themeEpoch,baseTopology,nodes,showMini]);
+ },[size,camera,topology,visible,selected,selectedEdgeId,detailed,bounds,rendered,themeEpoch,baseTopology,nodes,showMini,relevantEdges,visibleIds]);
  function local(e:PointerEvent<HTMLDivElement>){const r=e.currentTarget.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
  function world(p:Point,c=camera){return{x:(p.x-c.x)/c.scale,y:(p.y-c.y)/c.scale};}
  function nodeAt(pt:Point){const p=world(pt);return query({x:p.x,y:p.y,width:0,height:0}).at(-1);}
  function edgeAt(pt:Point){
   if(camera.scale<.12)return null;
   const p=world(pt),tolerance=7/camera.scale;let best=tolerance,id:string|null=null;
-  for(const g of topology.list){if(g.e.synthetic||!intersects(g.bounds,{x:p.x-tolerance,y:p.y-tolerance,width:tolerance*2,height:tolerance*2}))continue;
+  for(const g of relevantEdges){if(g.e.synthetic||!intersects(g.bounds,{x:p.x-tolerance,y:p.y-tolerance,width:tolerance*2,height:tolerance*2}))continue;
    let a=g.start;for(let i=1;i<=16;i++){const b=cubic(g,i/16),d=distanceToSegment(p,a,b);if(d<best){best=d;id=g.e.id;}a=b;}
   }return id;
  }

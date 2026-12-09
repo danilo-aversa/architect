@@ -100,7 +100,7 @@ try{
  passed("real local MCP mutation refreshes mounted architecture map");
  await click("Knowledge");const other=await project("Other map fixture");await call("architecture.save",{projectId:other,id:randomUUID(),name:"Other private component",kind:"Component",status:"Planned",description:"",model:{}});
  await click("Architecture");await count(1,0);assert.equal((await readMap(other)).nodes[0].name,"Other private component");
- await click("Map integration fixture");await count(3,1);assert.equal((await readMap(p)).nodes.some(n=>n.name==="Other private component"),false);
+ await click("Map integration fixture");await click("Architecture");await count(3,1);assert.equal((await readMap(p)).nodes.some(n=>n.name==="Other private component"),false);
  passed("project switching isolates map data and saved layout");
  await click("Map layout");page.once("dialog",d=>d.accept());await page.getByRole("menuitem",{name:"Reset automatic layout",exact:true}).click();await count(3,1);await waitStable();assert.ok((await readMap(p)).nodes.every(n=>!n.manual));
  if(await page.locator(".wb-shell[data-wb-theme=dark]").count())await page.getByRole("switch",{name:"Dark theme",exact:true}).click();
