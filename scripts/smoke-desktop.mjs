@@ -488,7 +488,8 @@ try{
  assert.ok(capture.imageSize.width>800&&capture.imageSize.height>500);
  const screen=await tool("ui_screenshot",{id:capture.id});assert.equal(screen.isError,false,JSON.stringify(screen).slice(0,300));assert.equal(screen.content[1].type,"image");assert.equal(screen.content[1].mimeType,"image/png");
  const pixels=Buffer.from(screen.content[1].data,"base64");assert.ok(pixels.length>10000);assert.equal(pixels.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
- const inspected=await readTool("ui_inspect",{id:capture.id});assert.ok(inspected.coverage.inspectedNodes>10);
+ const inspected=await readTool("ui_inspect",{id:capture.id});assert.ok(inspected.coverage.inspectedNodes>10);assert.equal(inspected.activePage,"Knowledge");
+ const chatCapture=await readTool("ui_capture",{scenario:"chat-coordinator",theme:"dark",viewport:"1320x850"});const chatInspection=await readTool("ui_inspect",{id:chatCapture.id});assert.equal(chatInspection.activePage,"Chat Coordinator");console.log("LAB ACTIVE PAGE PASS hidden Knowledge is not reported as the visible workspace");
  const same=await readTool("ui_compare",{id:capture.id,baselineId:capture.id});assert.equal(same.changedPixels,0);
  const attached=await readTool("ui_attach_capture",{id:cloudEntity.id,revision:"1",captureId:capture.id});assert.equal(attached.revision,"2");
  assert.equal((await tool("ui_attach_capture",{id:cloudEntity.id,revision:"1",captureId:capture.id})).isError,true);

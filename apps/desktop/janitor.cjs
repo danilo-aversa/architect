@@ -73,8 +73,37 @@ class Janitor{
     try{realDir(dir);const marker=sessionMarker(dir);const pid=Number(match[1]);if(!marker||marker.version!==1||marker.name!==name||marker.pid!==pid||!Number.isSafeInteger(pid)||pid<=0||this.isAlive(pid))continue;
      const st=await fsp.stat(dir);if(cutoff-st.mtimeMs<DAY)continue;
      const info=await scan(dir,100000);if(info.partial){r.skipped++;continue;}
-     const remove=async(at)=>{if(this.closed)throw Error("stopped");realDir(at);for(const n of await fsp.readdir(at)){const p=safeChild(at,n),s=fs.lstatSync(p);if(s.isSymbolicLink()||!same(fs.realpathSync.native(p),p))throw Error("unsafe");if(s.isDirectory())await remove(p);else if(s.isFile()){fs.unlinkSync(p);r.removedBytes+=s.size;r.removedFiles++;}else throw Error("unsafe");}fs.rmdirSync(at);};
-     await remove(dir);
+     // Preserve the ownership marker until all other entries are removed.
+     // A locked file, cancellation or partial cleanup must remain recoverable.
+     const remove=async(at,root=false)=>{
+      if(this.closed)throw Error("stopped");realDir(at);
+      for(const n of await fsp.readdir(at)){
+       if(this.closed)throw Error("stopped");
+       if(root&&n===".architect-session.json")continue;
+       const p=safeChild(at,n),s=fs.lstatSync(p);
+       if(s.isSymbolicLink()||!same(fs.realpathSync.native(p),p))throw Error("unsafe");
+       if(s.isDirectory())await remove(p);
+       else if(s.isFile()){fs.unlinkSync(p);r.removedBytes+=s.size;r.removedFiles++;}
+       else throw Error("unsafe");
+      }
+      if(!root)fs.rmdirSync(at);
+     };
+     await remove(dir,true);
+     if(this.closed)throw Error("stopped");
+     realDir(dir);
+     const finalMarker=safeChild(dir,".architect-session.json");
+     const remaining=fs.readdirSync(dir);
+     if(remaining.length!==1||remaining[0]!==".architect-session.json")throw Error("session changed during maintenance");
+     const markerStat=fs.lstatSync(finalMarker);
+     if(!markerStat.isFile()||markerStat.isSymbolicLink()||!same(fs.realpathSync.native(finalMarker),finalMarker))throw Error("unsafe marker");
+     fs.unlinkSync(finalMarker);
+     try{fs.rmdirSync(dir);}catch(e){
+      // A late entry or Windows sharing violation must not orphan the session.
+      realDir(dir);
+      fs.writeFileSync(finalMarker,JSON.stringify(marker),{flag:"wx",mode:0o600});
+      throw e;
+     }
+     r.removedBytes+=markerStat.size;r.removedFiles++;
     }catch{r.skipped++;}
    }
   }catch{r.skipped++;}

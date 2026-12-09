@@ -1,1 +1,1 @@
-PRIORITY Janitor Windows: normalize native paths, register maintenance panel, independently prove startup and manual cleanup in installed exe. 2026-12-09.
+Operational hardening: retry interrupted Janitor cleanup, native Lab visible workspace validation, Windows installed smoke. 2026-12-09.
