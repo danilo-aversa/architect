@@ -408,7 +408,14 @@
     "worker-form",
     "worker-grant",
     "worker-grants",
-    "workspace"
+    "workspace",
+    "arch-visual-body",
+    "arch-visual-heading",
+    "arch-visual-controls",
+    "arch-visual-surface",
+    "arch-visual-image",
+    "arch-visual-full",
+    "arch-visual-identity"
   ],
   "classNameComponents": [
     "ConnectionDot",
@@ -458,6 +465,8 @@
     "StudyAlternatives",
     "JanitorPanel",
     "StudioLaunch",
-    "LegacyPrototypePlayback"
+    "LegacyPrototypePlayback",
+    "UiVisualView",
+    "NativeScreenPreview"
   ]
 }
