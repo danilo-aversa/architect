@@ -273,11 +273,12 @@ try{
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  console.log("Architecture model: authored field persisted and reopened PASS");
  // Use the real Rust store, renderer IPC, and native picker seam for UI/UX.
- await page.getByRole("button",{name:"Architecture",exact:true}).click();
  await page.getByRole("button",{name:"UI/UX",exact:true}).click();
+ await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
+ assert.equal(await page.getByRole("group",{name:"Architecture views"}).count(),0);
  await page.getByRole("button",{name:"Import Architect UI catalogue",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Imported 114 catalogue entries"}).waitFor();
- await page.getByRole("textbox",{name:"Search architecture",exact:true}).fill("component.button");
+ await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("component.button");
  await page.getByRole("button",{name:/^Button Primitive/}).click();
  assert.equal(await page.getByRole("textbox",{name:"Canonical key",exact:true}).inputValue(),"component.button");
  await page.getByRole("button",{name:"New entity",exact:true}).click();
@@ -289,11 +290,17 @@ try{
  await page.getByText("Action: Action",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Save entity",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Architecture saved"}).waitFor();
- await page.getByRole("textbox",{name:"Search architecture",exact:true}).fill("prototype.smoke");
+ await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.smoke");
  await page.getByRole("button",{name:/^Smoke UI prototype Prototype/}).click();
  await page.getByRole("button",{name:"Action",exact:true}).click();
  await page.getByText("Action: Action",{exact:true}).waitFor();
- console.log("UI/UX: imported catalogue, exact key, native composer and persisted preview PASS");
+ await page.getByRole("button",{name:"Architecture",exact:true}).click();
+ await page.getByRole("heading",{name:"Architecture",exact:true}).waitFor();
+ assert.equal(await page.getByRole("combobox",{name:"UI/UX subtype filter"}).count(),0);
+ await page.getByRole("button",{name:"UI/UX",exact:true}).click();
+ await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.smoke");
+ await page.getByRole("button",{name:/^Smoke UI prototype Prototype/}).waitFor();
+ console.log("UI/UX: independent navigation, imported catalogue, exact key, native composer and persisted preview PASS");
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
 
  await page.getByRole("button",{name:"New record",exact:true}).click();

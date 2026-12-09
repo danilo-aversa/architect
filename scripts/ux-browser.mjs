@@ -46,7 +46,7 @@ const scenarios=[
  {id:"knowledge",nav:"Knowledge",prepare:async p=>{await pick(p,/Fixture decision/);await field(p,"Record title").waitFor();}},
  {id:"documents",nav:"Documents",prepare:async p=>{await pick(p,/Fixture design document/);await pick(p,/Fixture section/);await field(p,"Section Markdown").waitFor();}},
  {id:"architecture",nav:"Architecture",prepare:async p=>{await pick(p,/Fixture data entity/);await field(p,"Architecture name").waitFor();await click(p,"Show map");}},
- {id:"ui-ux",nav:"Architecture",prepare:async p=>{await click(p,"UI/UX");await p.getByRole("combobox",{name:"UI/UX subtype filter"}).selectOption("Prototype");await click(p,"New entity");await p.getByRole("button",{name:"Import implementation capture",exact:true}).waitFor();}},
+ {id:"ui-ux",nav:"UI/UX",prepare:async p=>{await p.getByRole("combobox",{name:"UI/UX subtype filter"}).selectOption("Prototype");await click(p,"New entity");await p.getByRole("button",{name:"Import implementation capture",exact:true}).waitFor();}},
  {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();}},
  {id:"repository",nav:"Repository",prepare:async p=>{await pick(p,/VeryLongComponentNameWithoutWordBreaks/);await p.locator(".source-code").waitFor();}},
  {id:"work-items",nav:"Work items",prepare:async p=>{await pick(p,/Fixture work item/);await field(p,"Work title").waitFor();}},
@@ -152,7 +152,7 @@ async function compositionAudit(){
  const {context,p,errors}=await contextFor({width:1320,height:850},"dark",false,"empty-project");
  try{
   await boot(p);
-  const pages=["Knowledge","Documents","Architecture","Registers","Work items","Chat Coordinator","Repository","GitHub"];
+  const pages=["Knowledge","Documents","Architecture","UI/UX","Registers","Work items","Chat Coordinator","Repository","GitHub"];
   let canonical;
   for(const name of pages){
    if(name!=="Knowledge")await click(p,name);
@@ -169,7 +169,7 @@ async function compositionAudit(){
    if(!canonical)canonical=invariant;else assert.deepEqual(invariant,canonical,name+": shared page composition diverges from Knowledge");
    if(deep||["Documents","Architecture"].includes(name))await capture(p,"composition-empty-"+name.toLowerCase().replaceAll(" ","-"));
   }
-  await click(p,"Architecture");await click(p,"UI/UX");await p.getByRole("combobox",{name:"UI/UX subtype filter"}).waitFor();await click(p,"New entity");await field(p,"Canonical key").waitFor();await p.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await click(p,"Add prototype element");await p.getByText("Interactive prototype",{exact:true}).waitFor();await click(p,"Action");await p.getByText("Action: Action",{exact:true}).waitFor();await p.getByRole("combobox",{name:"Preview theme",exact:true}).selectOption("Light");await p.getByRole("combobox",{name:"Preview width",exact:true}).selectOption("Compact");assert.equal(await p.locator(".ar-prototype-canvas").getAttribute("data-preview-theme"),"light");assert.equal(await p.locator(".ar-prototype-canvas").getAttribute("data-preview-width"),"compact");p.once("dialog",d=>d.accept());await click(p,"Model");
+  await click(p,"UI/UX");await p.getByRole("combobox",{name:"UI/UX subtype filter"}).waitFor();await click(p,"New entity");await field(p,"Canonical key").waitFor();await p.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await click(p,"Add prototype element");await p.getByText("Interactive prototype",{exact:true}).waitFor();await click(p,"Action");await p.getByText("Action: Action",{exact:true}).waitFor();await p.getByRole("combobox",{name:"Preview theme",exact:true}).selectOption("Light");await p.getByRole("combobox",{name:"Preview width",exact:true}).selectOption("Compact");assert.equal(await p.locator(".ar-prototype-canvas").getAttribute("data-preview-theme"),"light");assert.equal(await p.locator(".ar-prototype-canvas").getAttribute("data-preview-width"),"compact");p.once("dialog",d=>d.accept());await click(p,"Architecture");
   await click(p,"Expand sidebar");assert.ok(await p.locator(".sidebar-expanded").isVisible());assert.ok(await p.locator(".sidebar-expanded .nav-item-label").first().isVisible());await capture(p,"composition-expanded-sidebar");await click(p,"Collapse sidebar");assert.ok(await p.locator(".sidebar-compact").isVisible());
   await click(p,"GitHub");assert.ok(await p.locator(".wb-accordion").first().isVisible());assert.equal(await p.locator("details.ar-disclosure:visible").count(),0);
   await click(p,"Repository");assert.ok(await p.getByRole("group",{name:"Repository index",exact:true}).isVisible());

@@ -1,1 +1,1 @@
-Publish native UI/UX Lab on the existing managed OpenAI tunnel and Architect MCP; includes typed grant bridge, packaged fixture rendering, screenshot image transport and catalogue attachment. 2026-12-09.
+Release Architect 0.23.2: independent UI/UX workspace, catalogue and visual Lab; verify actual installed navigation. 2026-12-09.

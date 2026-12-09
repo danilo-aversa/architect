@@ -12,7 +12,7 @@ const VIEWS={
  knowledge:["Knowledge",["Fixture decision"]],
  documents:["Documents",["Fixture design document","Fixture section"]],
  architecture:["Architecture",["Fixture data entity"]],
- "ui-ux":["Architecture",["UI/UX"],"prototype"],
+ "ui-ux":["UI/UX",[],"prototype"],
  registers:["Registers",["Fixture release register"]],
  repository:["Repository",["VeryLongComponentNameWithoutWordBreaks"]],
  "work-items":["Work items",["Fixture work item"]],
