@@ -18,7 +18,7 @@ const VIEWS={
  "work-items":["Work items",["Fixture work item"]],
  "chat-coordinator":["Chat Coordinator",["Fixture development slot","Chat history"]],
  github:["GitHub",["Fixture observed issue"]],
- chronology:["Chronology",[]],
+ chronology:["Chronology",["Fixture decision"]],
  "ai-local":["AI context",["Local connection"]],
  "ai-remote":["AI context",["Remote connection"]],
  "ai-inspector":["AI context",["Context inspector"]],
@@ -26,6 +26,7 @@ const VIEWS={
  archive:["Archive",["Fixture archived decision"]]
 };
 const SIZES=["850x580","1024x640","1320x850","1920x1080"],THEMES=["dark","light"];
+const READY={knowledge:'[aria-label="Record title"]',documents:'[aria-label="Section Markdown"]',architecture:'[aria-label="Architecture name"]',registers:".ar-editable-grid",repository:".source-code","work-items":'[aria-label="Work title"]',"chat-coordinator":".collab-record","ai-local":'[aria-label="Shared register"]',"ai-remote":'[aria-label="Shared document"]',"ai-inspector":'[aria-label="Context query"]',settings:'[aria-label="Storage root directory"]',archive:'[aria-label="Record title"]'};
 const QUICK=["knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"];
 const CAP=16; // per grant; retain useful captures, not a second project store
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -90,6 +91,11 @@ async function render(owner,{scenario,theme,viewport}){
    await press(w,"New entity",false,deadline);
    await wait(w,button,{name:"Import implementation capture",partial:false,act:false},"prototype editor",deadline);
   }
+  if(READY[scenario])await wait(w,selector=>{const el=document.querySelector(selector);return !!el&&el.getClientRects().length>0;},READY[scenario],"expected "+scenario+" screen",deadline);
+  if(scenario==="architecture")await press(w,"Show map",false,deadline);
+  if(scenario==="chronology")await press(w,"Chronology",false,deadline);
+  if(scenario==="github")await wait(w,button,{name:"Copy GitHub link",partial:false,act:false},"GitHub observation",deadline);
+  if(scenario==="settings"){await press(w,"Advanced storage locations",false,deadline);await wait(w,()=>!!document.querySelector('[aria-label="MCP directory"]')?.getClientRects().length,null,"advanced settings",deadline);}
   // Wait for real rendered UI and fonts; two animation frames settle layout.
   await evaluate(w,async()=>{if(document.fonts)await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return true;},null);
   const errors=await evaluate(w,()=>window.__uxLabFixture.errors(),null);
@@ -106,7 +112,7 @@ async function render(owner,{scenario,theme,viewport}){
    const size=image.getSize();if(size.width<500)throw Error("Capture exceeds image budget");
    image=image.resize({width:Math.floor(size.width*.8)});bytes=image.toPNG();
   }
-  const id=randomUUID(),size=image.getSize();
+  const id=randomUUID(),size={width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)};if(size.width*size.height>16000000)throw Error("Capture dimensions exceed image limit");
   return {id,scenario,theme,viewport:inspection.viewport,imageSize:size,source:"electron-renderer-fixture",version:app.getVersion(),createdAt:new Date().toISOString(),sha256:createHash("sha256").update(bytes).digest("hex"),inspection,bytes};
  };
  try{return await Promise.race([work(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Visual capture timed out")),16000);})]);}
