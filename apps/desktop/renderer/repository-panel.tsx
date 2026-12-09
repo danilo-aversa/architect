@@ -57,7 +57,8 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
    const timer=setTimeout(()=>void load(),180);return()=>{clearTimeout(timer);listTicket.current++;};
  },[generation,mode,query,scope,exact]);
  useEffect(()=>{
-   if(preview&&generation!==preview.generation){previewTicket.current++;setPreview(null);setInfo(null);setSelected(null);setMessage("Repository snapshot changed. Select a current result.");}
+   previewTicket.current++;
+   if(preview&&generation!==preview.generation){setPreview(null);setInfo(null);setSelected(null);setMessage("Repository snapshot changed. Select a current result.");}
  },[generation]);
  async function scan(full=false){
    setBusy(true);setMessage("");statusTicket.current++;

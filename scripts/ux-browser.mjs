@@ -224,6 +224,37 @@ async function journeys(){
   p.once("dialog",d=>d.accept());await click(p,"Records");assert.equal(await title.inputValue(),before+" — draft");
   assert.equal(await p.locator(".sidebar").getByRole("button",{name:"Documents",exact:true}).count(),0);
   report.journeys.push({name:"Unified Knowledge views, document draft guard and preserved record selection",status:"PASS",source:"renderer-fixture"});
+  await click(p,"Repository");
+  const sourceRow=p.getByRole("button",{name:/VeryLongComponentNameWithoutWordBreaks/}).first();
+  await sourceRow.waitFor();
+  await p.evaluate(()=>{
+   const call=window.architect.call;
+   let generation;
+   let delayPreview=true;
+   window.architect.call=async(method,args)=>{
+    const result=await call(method,args);
+    if(method==="repository.status"||method==="repository.list"){
+     return generation?{...result,generation}:result;
+    }
+    if(method==="repository.preview"){
+     if(delayPreview){
+      delayPreview=false;
+      await new Promise(resolve=>{window.__releaseRepositoryPreview=resolve;generation="updated-snapshot";});
+     }else return {...result,generation,text:"Current source"};
+    }
+    return result;
+   };
+  });
+  await sourceRow.click();
+  await p.waitForFunction(()=>window.__releaseRepositoryPreview);
+  await p.waitForFunction(()=>!document.querySelector('[aria-label="Indexed files and symbols"] strong'));
+  await sourceRow.waitFor();
+  await p.evaluate(()=>window.__releaseRepositoryPreview());
+  await settle(p);
+  assert.equal(await p.locator(".source-code").count(),0,"A delayed preview must not reopen an obsolete snapshot");
+  await sourceRow.click();
+  await p.getByText("Current source",{exact:true}).waitFor();
+  report.journeys.push({name:"Discard delayed source preview after repository snapshot changes",status:"PASS",source:"renderer-fixture"});
   if(deep){
    await boot(p);await field(p,"Search knowledge").fill("not-a-matching-record");await p.getByText("No matching records",{exact:true}).waitFor();await capture(p,"knowledge-no-results-dark-1320x850",{axe:true});
    await field(p,"Search knowledge").fill("");await pick(p,/Fixture decision/);await click(p,"History");await p.getByText("REVISION HISTORY",{exact:true}).waitFor();await capture(p,"knowledge-history-dark-1320x850",{keyboard:true,axe:true});
