@@ -452,6 +452,7 @@
     "PrototypePlayback",
     "StudyAlternatives",
     "JanitorPanel",
-    "StudioLaunch"
+    "StudioLaunch",
+    "LegacyPrototypePlayback"
   ]
 }
