@@ -87,10 +87,10 @@ function spatialIndex(nodes:readonly MapNode[]){
  };
 }
 type Gesture={id:number;start:Point;camera:Camera;kind:"pan"|"move"|"box"|"select";node?:string;ids:string[];append:boolean;moved:boolean};
-type GraphProps={nodes:readonly MapNode[];edges:readonly MapEdge[];selectedIds:readonly string[];selectedEdgeId:string|null;onSelection:(ids:string[])=>void;onEdgeSelect:(id:string|null)=>void;onOpen:(id:string)=>void;onMove:(positions:MapPosition[])=>void;busy?:boolean;snap?:boolean;viewKey?:string};
+type GraphProps={nodes:readonly MapNode[];edges:readonly MapEdge[];selectedIds:readonly string[];selectedEdgeId:string|null;onSelection:(ids:string[])=>void;onEdgeSelect:(id:string|null)=>void;onOpen:(id:string)=>void;onMove:(positions:MapPosition[])=>void;onCreate:(point:Point)=>void;busy?:boolean;snap?:boolean;viewKey?:string};
 /** Workbench-derived card UI. Canvas handles edges and compact node glyphs;
  * all camera and drag previews are local. Only the completed move is saved. */
-export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSelection,onEdgeSelect,onOpen,onMove,busy=false,snap=false,viewKey=""}:GraphProps){
+export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSelection,onEdgeSelect,onOpen,onMove,onCreate,busy=false,snap=false,viewKey=""}:GraphProps){
  const host=useRef<HTMLDivElement>(null),surface=useRef<HTMLCanvasElement>(null),mini=useRef<HTMLCanvasElement>(null);
  const [size,setSize]=useState({w:0,h:0}),[camera,setCamera]=useState<Camera>({x:0,y:0,scale:1}),[moving,setMoving]=useState(false),[themeEpoch,setThemeEpoch]=useState(0);
  const [preview,setPreview]=useState<{ids:string[];dx:number;dy:number}|null>(null),[marquee,setMarquee]=useState<Bounds|null>(null);
@@ -215,9 +215,10 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
  function cancel(){gesture.current=null;setMoving(false);setPreview(null);setMarquee(null);}
  function reveal(n:MapNode){if(fitWithin(n,view))return;setCamera(c=>({...c,x:size.w/2-(n.x+n.width/2)*c.scale,y:size.h/2-(n.y+n.height/2)*c.scale}));}
  return <div className="ar-graph">
-  <div className="ar-graph-controls"><ButtonGroup label="Architecture map navigation"><Button size="small" aria-label="Zoom out" onClick={()=>zoom(1/1.25)}>−</Button><span aria-live="off">{Math.round(camera.scale*100)}%</span><Button size="small" aria-label="Zoom in" onClick={()=>zoom(1.25)}>+</Button><Button size="small" onClick={fit}>Fit to view</Button></ButtonGroup></div>
+  <div className="ar-graph-controls"><ButtonGroup label="Architecture map navigation"><Button size="small" aria-label="Zoom out" onClick={()=>zoom(1/1.25)}>−</Button><span aria-live="off">{Math.round(camera.scale*100)}%</span><Button size="small" aria-label="Zoom in" onClick={()=>zoom(1.25)}>+</Button><Button size="small" onClick={fit}>Fit to view</Button><Button size="small" aria-label="New map node" title="New map node" presentation="icon" disabled={busy} onClick={()=>{const point=world({x:size.w/2,y:size.h/2});onCreate({x:Math.round(point.x-112),y:Math.round(point.y-43)});}}><Icon name="add"/></Button></ButtonGroup></div>
   <div ref={host} className="ar-graph-viewport" role="region" aria-label="Architecture graph canvas" tabIndex={0} data-panning={moving||undefined}
    onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={cancel} onLostPointerCapture={cancel}
+   onContextMenu={e=>{e.preventDefault();if(busy)return;const box=e.currentTarget.getBoundingClientRect(),pt={x:e.clientX-box.left,y:e.clientY-box.top};if(nodeAt(pt))return;const p=world(pt);onCreate({x:Math.round(p.x),y:Math.round(p.y)});}}
    onKeyDown={e=>{if(e.target!==e.currentTarget)return;const delta=40;if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();setCamera(c=>({...c,x:c.x+(e.key==="ArrowLeft"?delta:e.key==="ArrowRight"?-delta:0),y:c.y+(e.key==="ArrowUp"?delta:e.key==="ArrowDown"?-delta:0)}));}else if(e.key==="+"||e.key==="="||e.key==="-"){e.preventDefault();zoom(e.key==="-"?.8:1.25);}else if(e.key==="Home"){e.preventDefault();fit();}else if(e.key==="Escape"){choose(null);}}}>
    <canvas ref={surface} className="ar-graph-edges" aria-hidden="true"/>
    {detailed&&visible.map(n=><div key={n.id} className="ar-graph-card" style={{left:camera.x+n.x*camera.scale,top:camera.y+n.y*camera.scale,width:n.width,height:n.height,transform:"scale("+camera.scale+")"}}>

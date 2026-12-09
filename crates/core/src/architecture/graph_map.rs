@@ -32,6 +32,17 @@ fn ensure_node(c:&Connection,p:&str,n:&str)->Result<()>{
     let exists:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=? AND id=? AND archived=0 AND kind<>'UI pattern')",params![p,n],|r|r.get(0))?;
     ensure!(exists,"Map node not active in this project");Ok(())
 }
+pub(super) fn insert_position(tx:&Transaction<'_>,p:&str,n:&str,a:&Value)->Result<()>{
+    let expected=s(a,"layoutRevision")?.parse::<i64>().context("Invalid layout revision")?;
+    ensure!(layout_revision(tx,p)?==expected,"Map layout changed; reload before creating");
+    let x=a.get("x").and_then(Value::as_i64).ok_or_else(||anyhow!("Invalid x coordinate"))?;
+    let y=a.get("y").and_then(Value::as_i64).ok_or_else(||anyhow!("Invalid y coordinate"))?;
+    ensure!(x.abs_diff(0)<=1_000_000_000&&y.abs_diff(0)<=1_000_000_000,"Coordinate outside supported extent");
+    ensure_node(tx,p,n)?;
+    tx.execute("INSERT INTO architecture_map_nodes(project_id,entity_id,x,y) VALUES(?,?,?,?)",params![p,n,x,y])?;
+    tx.execute("INSERT INTO architecture_map_layout(project_id,revision) VALUES(?,1) ON CONFLICT(project_id) DO UPDATE SET revision=revision+1",[p])?;
+    Ok(())
+}
 /// One atomic layout gesture; never writes authored entity/edge revisions.
 pub(super) fn write(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let expected=s(a,"layoutRevision")?.parse::<i64>().context("Invalid layout revision")?;
@@ -219,6 +230,13 @@ mod tests{
         let v=write(&mut c,&p,&json!({"layoutRevision":"1","resetPositions":true,"expandAll":true})).unwrap();assert_eq!(v["layoutRevision"],"2");
         assert!(read(&c,&p,&json!({})).unwrap()["nodes"].as_array().unwrap().iter().all(|n|n["manual"]==false&&n["collapsed"]==false));
         drop(c);fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]fn create_at_position_is_atomic(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c,"Map");
+        let id=Uuid::new_v4().to_string();let mut a=json!({"projectId":p,"id":id,"name":"New map component","kind":"Component","status":"Planned","description":"","model":{},"x":64,"y":128,"layoutRevision":"9"});
+        assert!(super::super::dispatch(&mut c,"architecture.map.node.create",&a).is_err());assert_eq!(read(&c,&p,&json!({})).unwrap()["nodeCount"],0);
+        a["layoutRevision"]=json!("0");let created=super::super::dispatch(&mut c,"architecture.map.node.create",&a).unwrap();assert_eq!(created["revision"],"1");
+        let v=read(&c,&p,&json!({})).unwrap();assert_eq!(v["layoutRevision"],"1");assert_eq!(v["nodes"][0]["x"],64);assert_eq!(v["nodes"][0]["manual"],true);
     }
     #[test]fn native_layout_large_graph_measurement(){
         for n in [100usize,1_000,10_000]{

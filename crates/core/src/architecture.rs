@@ -306,7 +306,8 @@ fn snapshot_record(tx:&Transaction<'_>,p:&str,i:&str,typ:&str,action:&str)->Resu
     tx.execute("INSERT INTO architecture_history VALUES(?,?,?,?,?)",params![p,typ,i,revision.parse::<i64>()?,v.to_string()])?;
     log(tx,p,i,action,revision)?;Ok(v)
 }
-fn save_entity(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+fn save_entity(c:&mut Connection,p:&str,a:&Value)->Result<Value>{save_entity_at(c,p,a,false)}
+fn save_entity_at(c:&mut Connection,p:&str,a:&Value,map_position:bool)->Result<Value>{
     let i=id(a,"id")?;let name=field(a,"name",256,true)?.trim();
     let kind=s(a,"kind")?;ensure!(KINDS.contains(&kind),"Invalid architecture kind");
     let model=validate_model(kind,a)?.to_string();
@@ -336,6 +337,7 @@ fn save_entity(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         ensure!(tx.execute(&format!("UPDATE architecture_entities SET name=?,kind=?,status=?,description=?,model_json=?,revision=revision+1,updated_at={NOW} WHERE id=? AND project_id=? AND revision=? AND archived=0"),params![name,kind,status,description,model,i,p,rev(a)?])?==1,"Entity changed or archived; reload");
         "architecture.entity.updated"
     };
+    if map_position{ensure!(kind!="UI pattern"&&action=="architecture.entity.created","Map creation requires a new structural entity");graph_map::insert_position(&tx,p,i,a)?;}
     let v=snapshot_record(&tx,p,i,"entity",action)?;tx.commit()?;Ok(v)
 }
 fn cycle(c:&Connection,p:&str,from:&str,to:&str,excluding:&str)->Result<bool>{
@@ -961,6 +963,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
         "architecture.list"=>list(c,p,a),
         "architecture.map"=>graph_map::read(c,p,a),
+        "architecture.map.node.create"=>save_entity_at(c,p,a,true),
         "architecture.map.layout"=>graph_map::write(c,p,a),
         "architecture.map.edge.get"=>{let v=edge(c,p,id(a,"id")?)?;ensure!(v["targetKind"]=="entity","Not a structural relationship");Ok(v)},
         "architecture.map.edge.update"=>graph_map::edit_relationship(c,p,a),
