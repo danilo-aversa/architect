@@ -1,10 +1,10 @@
 const {app,BrowserWindow,ipcMain,dialog,clipboard}=require("electron");
-const {join,resolve}=require("node:path");const {randomUUID}=require("node:crypto");
+const {join,resolve}=require("node:path");const {randomUUID}=require("node:crypto");const github=require("./github-client.cjs");
 const {mkdirSync,readdirSync,realpathSync,existsSync,rmSync}=require("node:fs");const {CoreClient}=require("./core-client.cjs");const {LocalAccess}=require("./local-access.cjs");
 const dataArg=process.argv.find(arg=>arg.startsWith("--architect-data-dir="));
 const chosenData=dataArg?dataArg.slice("--architect-data-dir=".length):process.env.ARCHITECT_DATA_DIR;
 if(chosenData){const dir=resolve(chosenData);mkdirSync(dir,{recursive:true});app.setPath("userData",dir);}
-const allowed=new Set(["ping","project.list","project.create","project.update","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision","context.overview","context.search","context.get","context.changes","work.list","work.get","work.save","chat.list","chat.get","chat.history","chat.create","chat.update","chat.reserve","chat.start","chat.finish","chat.interrupt","chat.handoff","chat.suspend","chat.resume","register.list","register.get","register.create","register.rename","register.column.add","register.row.add","register.query","register.cell.get","register.cell.set","register.cells.set","repository.status","repository.scan","repository.cancel","repository.list","repository.preview","repository.semantic.search","repository.semantic.file","repository.share.info","repository.watch","architecture.list","architecture.get","architecture.save","architecture.archive","architecture.restore","architecture.edges","architecture.edge.create","architecture.edge.update","architecture.edge.archive","architecture.edge.restore","architecture.source.inspect","architecture.history","document.list","document.get","document.save","document.archive","document.restore","document.sections","document.section.get","document.section.save","document.section.move","document.section.archive","document.section.restore","document.history"]);let win,core,local,remote;const workers=new Map();
+const allowed=new Set(["ping","project.list","project.create","project.update","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision","context.overview","context.search","context.get","context.changes","work.list","work.get","work.save","chat.list","chat.get","chat.history","chat.create","chat.update","chat.reserve","chat.start","chat.finish","chat.interrupt","chat.handoff","chat.suspend","chat.resume","register.list","register.get","register.create","register.rename","register.column.add","register.row.add","register.query","register.cell.get","register.cell.set","register.cells.set","repository.status","repository.scan","repository.cancel","repository.list","repository.preview","repository.semantic.search","repository.semantic.file","repository.share.info","repository.watch","architecture.list","architecture.get","architecture.save","architecture.archive","architecture.restore","architecture.edges","architecture.edge.create","architecture.edge.update","architecture.edge.archive","architecture.edge.restore","architecture.source.inspect","architecture.history","document.list","document.get","document.save","document.archive","document.restore","document.sections","document.section.get","document.section.save","document.section.move","document.section.archive","document.section.restore","document.history","github.status","github.list"]);let win,core,local,remote;const workers=new Map();
 function stopWorkers(){for(const worker of workers.values())worker.disable();workers.clear();}
 function trusted(e){return win&&!win.isDestroyed()&&e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame;}
 if(!app.requestSingleInstanceLock()){app.quit();}else{
@@ -41,6 +41,28 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     if(!trusted(e)||!workers.has(id))throw Error("Worker grant not found");
     const worker=workers.get(id);worker.disable();workers.delete(id);return true;
   });
+  const githubTokens=new Map(),githubBusy=new Set();
+  ipcMain.handle("architect:github-sync",async(e,p,request)=>{
+    if(!trusted(e)||!request||typeof request!=="object")throw Error("Invalid GitHub request");
+    if(githubBusy.has(p))throw Error("GitHub sync already running");
+    githubBusy.add(p);
+    try{
+      const cached=await core.call("github.status",{projectId:p}),old=cached.link;
+      const name=github.repositoryName(request.name),kind=request.kind,page=request.page;
+      const existingToken=githubTokens.get(p);const token=request.token||(existingToken?.name.toLowerCase()===name.toLowerCase()?existingToken.token:"");
+      const repository=await github.metadata(name,{token});
+      const replacement=old&&old.providerId!==repository.providerId;
+      if(replacement&&request.replace!==true)throw Error("Repository identity changed; explicitly connect the replacement");
+      const current=old&&!replacement&&old.defaultBranch===repository.defaultBranch;
+      const previous=current?cached.pages.find(v=>v.kind===kind&&v.page===page):null;
+      const result=await github.fetchPage(repository,kind,page,{token,etag:previous?.etag});
+      const applied=await core.call("github.apply",{projectId:p,repository,kind,page,expectedRevision:old?.revision??null,replace:!!replacement,...result});
+      if(token)githubTokens.set(p,{name:repository.fullName,token});else githubTokens.delete(p);
+      return applied;
+    }finally{githubBusy.delete(p);}
+  });
+  ipcMain.handle("architect:github-forget-token",(e,p)=>{if(!trusted(e)||githubBusy.has(p))throw Error("GitHub operation unavailable");githubTokens.delete(p);return true;});
+  ipcMain.handle("architect:github-detach",async(e,p,revision)=>{if(!trusted(e)||githubBusy.has(p))throw Error("GitHub operation unavailable");const v=await core.call("github.detach",{projectId:p,revision});githubTokens.delete(p);return v;});
   ipcMain.handle("architect:call",(e,m,p)=>{if(!trusted(e)||!allowed.has(m))throw Error("Operation not available.");return core.call(m,p);});
   ipcMain.handle("architect:root",async e=>{if(!trusted(e))throw Error("Operation not available.");const r=await dialog.showOpenDialog(win,{properties:["openDirectory"]});return r.canceled?null:r.filePaths[0];});
   ipcMain.handle("architect:register-import",async(e,projectId,delimiter)=>{

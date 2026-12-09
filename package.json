@@ -1,6 +1,6 @@
 {
   "name": "architect",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "Local-first software project memory",
   "private": true,
   "license": "MIT",
@@ -13,7 +13,8 @@
     "package:win": "npm run core:build && npm run build && electron-builder --win nsis --x64 --publish never",
     "smoke:win": "node scripts/smoke-desktop.mjs",
     "benchmark:core": "node scripts/benchmark-core.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:github": "node --test scripts/github-client.test.cjs"
   },
   "dependencies": {
     "react": "19.1.1",
@@ -41,7 +42,8 @@
       "apps/desktop/core-client.cjs",
       "build/renderer/**/*",
       "package.json",
-      "apps/desktop/local-access.cjs"
+      "apps/desktop/local-access.cjs",
+      "apps/desktop/github-client.cjs"
     ],
     "extraResources": [
       {

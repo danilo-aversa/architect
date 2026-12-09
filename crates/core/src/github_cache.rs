@@ -1,0 +1,117 @@
+//! Cached external observations. No token, network or source execution in Rust.
+use super::*;
+pub(super) fn migrate(c:&mut Connection)->Result<()>{
+    let tx=c.transaction()?;
+    tx.execute_batch(r#"
+CREATE TABLE github_links(project_id TEXT PRIMARY KEY REFERENCES projects(id),provider_id TEXT NOT NULL,full_name TEXT NOT NULL,default_branch TEXT NOT NULL,private INTEGER NOT NULL,revision INTEGER NOT NULL DEFAULT 1,checked_at TEXT NOT NULL);
+CREATE TABLE github_pages(project_id TEXT NOT NULL REFERENCES github_links(project_id) ON DELETE CASCADE,kind TEXT NOT NULL,page INTEGER NOT NULL,etag TEXT,has_more INTEGER NOT NULL,checked_at TEXT NOT NULL,PRIMARY KEY(project_id,kind,page));
+CREATE TABLE github_records(project_id TEXT NOT NULL REFERENCES github_links(project_id) ON DELETE CASCADE,kind TEXT NOT NULL,key TEXT NOT NULL,updated_at TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(project_id,kind,key));
+CREATE INDEX github_records_order ON github_records(project_id,kind,updated_at DESC,key);
+PRAGMA user_version=7;
+"#)?;tx.commit()?;Ok(())
+}
+fn link(c:&Connection,p:&str)->Result<Option<Value>>{
+    Ok(c.query_row("SELECT provider_id,full_name,default_branch,private,revision,checked_at FROM github_links WHERE project_id=?",[p],|r|Ok(json!({
+        "providerId":r.get::<_,String>(0)?,"fullName":r.get::<_,String>(1)?,"defaultBranch":r.get::<_,String>(2)?,"private":r.get::<_,bool>(3)?,
+        "revision":r.get::<_,i64>(4)?.to_string(),"checkedAt":r.get::<_,String>(5)?
+    }))).optional()?)
+}
+fn status(c:&Connection,p:&str)->Result<Value>{
+    get_project(c,p)?;let mut st=c.prepare("SELECT kind,page,etag,has_more,checked_at FROM github_pages WHERE project_id=? ORDER BY kind,page")?;
+    let pages=st.query_map([p],|r|Ok(json!({"kind":r.get::<_,String>(0)?,"page":r.get::<_,i64>(1)?,"etag":r.get::<_,Option<String>>(2)?,"hasMore":r.get::<_,bool>(3)?,"checkedAt":r.get::<_,String>(4)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut counts=serde_json::Map::new();for kind in ["issues","commits"]{counts.insert(kind.into(),json!(c.query_row("SELECT count(*) FROM github_records WHERE project_id=? AND kind=?",params![p,kind],|r|r.get::<_,i64>(0))?));}
+    Ok(json!({"link":link(c,p)?,"pages":pages,"counts":counts}))
+}
+fn repo_name(s:&str)->bool{
+    let Some((owner,name))=s.split_once('/')else{return false;};
+    !owner.is_empty()&&!name.is_empty()&&owner.len()<=100&&name.len()<=100&&name!="."&&name!=".."&&
+    owner.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-')&&name.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_'|b'.'))
+}
+fn valid_kind(a:&Value)->Result<&str>{let kind=s(a,"kind")?;ensure!(["issues","commits"].contains(&kind),"Invalid GitHub record kind");Ok(kind)}
+fn valid_record(kind:&str,v:&Value)->Result<Value>{
+    let key=field(v,"key",64,true)?;let external=field(v,"externalId",64,true)?;
+    let typ=s(v,"kind")?;let state=field(v,"state",16,false)?;
+    if kind=="issues"{ensure!(key.parse::<u64>().is_ok_and(|n|n>0)&&external.parse::<u64>().is_ok_and(|n|n>0)&&["Issue","Pull request"].contains(&typ)&&["open","closed"].contains(&state),"Invalid issue record");}
+    else{ensure!([40,64].contains(&key.len())&&key.bytes().all(|b|b.is_ascii_hexdigit())&&key==external&&typ=="Commit"&&state.is_empty(),"Invalid commit record");}
+    Ok(json!({"key":key,"externalId":external,"kind":typ,"state":state,"title":field(v,"title",512,false)?,
+        "updatedAt":field(v,"updatedAt",64,false)?,"excerpt":field(v,"excerpt",1024,false)?,"author":field(v,"author",128,false)?}))
+}
+fn apply(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let meta=a.get("repository").ok_or_else(||anyhow!("Repository metadata required"))?;
+    let provider=field(meta,"providerId",64,true)?;ensure!(provider.parse::<u64>().is_ok_and(|n|n>0),"Invalid GitHub repository ID");
+    let name=field(meta,"fullName",201,true)?;ensure!(repo_name(name),"Invalid GitHub repository name");
+    let branch=field(meta,"defaultBranch",256,true)?;let private=meta["private"].as_bool().ok_or_else(||anyhow!("Invalid private flag"))?;
+    let kind=valid_kind(a)?;let page=a["page"].as_i64().ok_or_else(||anyhow!("Invalid page"))?;ensure!((1..=20).contains(&page),"Invalid page");
+    let not_modified=a["notModified"].as_bool().unwrap_or(false);let tag=a["etag"].as_str();if let Some(tag)=tag{ensure!(tag.len()<=256&&!tag.contains(['\r','\n','\0']),"Invalid ETag");}
+    let tx=c.transaction()?;get_project(&tx,p)?;let previous=link(&tx,p)?;
+    ensure!(previous.as_ref().and_then(|v|v["revision"].as_str())==a["expectedRevision"].as_str(),"GitHub attachment changed; refresh");
+    let replacement=previous.as_ref().is_some_and(|v|v["providerId"]!=provider);
+    if replacement{ensure!(a["replace"]==true&&page==1&&!not_modified,"Confirm replacing the GitHub attachment");tx.execute("DELETE FROM github_links WHERE project_id=?",[p])?;}
+    if previous.is_none()||replacement{
+        ensure!(page==1&&!not_modified,"Start at the first page");
+        tx.execute(&format!("INSERT INTO github_links(project_id,provider_id,full_name,default_branch,private,checked_at) VALUES(?,?,?,?,?,{NOW})"),params![p,provider,name,branch,private])?;
+    }else{
+        let old=previous.as_ref().unwrap();
+        if old["defaultBranch"]!=branch{ensure!(kind!="commits"||page==1&&!not_modified,"Default branch changed; refresh commits from page one");tx.execute("DELETE FROM github_records WHERE project_id=? AND kind='commits'",[p])?;tx.execute("DELETE FROM github_pages WHERE project_id=? AND kind='commits'",[p])?;}
+        tx.execute(&format!("UPDATE github_links SET full_name=?,default_branch=?,private=?,revision=revision+1,checked_at={NOW} WHERE project_id=?"),params![name,branch,private,p])?;
+    }
+    if page>1{
+        ensure!(tx.query_row("SELECT EXISTS(SELECT 1 FROM github_pages WHERE project_id=? AND kind=? AND page=? AND has_more=1)",params![p,kind,page-1],|r|r.get::<_,bool>(0))?,"Fetch preceding pages first");
+    }
+    if not_modified{
+        ensure!(tx.execute(&format!("UPDATE github_pages SET checked_at={NOW},etag=COALESCE(?,etag) WHERE project_id=? AND kind=? AND page=?"),params![tag,p,kind,page])?==1,"No cached page for 304 response");
+    }else{
+        let records=a["records"].as_array().ok_or_else(||anyhow!("GitHub records required"))?;ensure!(records.len()<=30,"Too many GitHub records");
+        let more=a["hasMore"].as_bool().ok_or_else(||anyhow!("Invalid continuation state"))?;
+        let mut keys=std::collections::HashSet::new();
+        for v in records{
+            let record=valid_record(kind,v)?;let key=s(&record,"key")?;ensure!(keys.insert(key.to_owned()),"Duplicate external record");
+            // Do not replace a more recent observation with an older one
+            // from shifting page boundaries.
+            tx.execute("INSERT INTO github_records VALUES(?,?,?,?,?) ON CONFLICT(project_id,kind,key) DO UPDATE SET updated_at=excluded.updated_at,record=excluded.record WHERE excluded.updated_at>=github_records.updated_at",
+                params![p,kind,key,s(&record,"updatedAt")?,record.to_string()])?;
+        }
+        tx.execute(&format!("INSERT INTO github_pages(project_id,kind,page,etag,has_more,checked_at) VALUES(?,?,?,?,?,{NOW}) ON CONFLICT(project_id,kind,page) DO UPDATE SET etag=excluded.etag,has_more=excluded.has_more,checked_at=excluded.checked_at"),params![p,kind,page,tag,more])?;
+    }
+    let v=status(&tx,p)?;tx.commit()?;Ok(v)
+}
+fn with_url(mut v:Value,name:&str)->Result<Value>{
+    let path=match s(&v,"kind")?{"Issue"=>"issues","Pull request"=>"pull","Commit"=>"commit",_=>bail!("Unknown cached record")};
+    v["url"]=json!(format!("https://github.com/{name}/{path}/{}",s(&v,"key")?));v["provenance"]=json!("Observed");Ok(v)
+}
+fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let meta=link(c,p)?.ok_or_else(||anyhow!("No GitHub repository attached"))?;let kind=valid_kind(a)?;
+    let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
+    let(l,o)=page(a);let l=l.min(30);
+    let mut st=c.prepare("SELECT record FROM github_records WHERE project_id=? AND kind=? AND (?='' OR instr(lower(json_extract(record,'$.title')||' '||json_extract(record,'$.excerpt')||' '||key),lower(?))>0) ORDER BY updated_at DESC,key LIMIT ? OFFSET ?")?;
+    let rows=st.query_map(params![p,kind,q,q,l+1,o],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let items=rows.into_iter().map(|r|with_url(serde_json::from_str(&r)?,s(&meta,"fullName")?)).collect::<Result<Vec<_>>>()?;
+    let mut v=paged(items,l,o);v["repository"]=meta;v["coverage"]=json!("Cached observed pages; not a complete repository inventory");Ok(v)
+}
+pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
+    let p=id(a,"projectId")?;
+    match m{
+        "github.status"=>status(c,p),
+        "github.list"=>list(c,p,a),
+        "github.apply"=>apply(c,p,a),
+        "github.detach"=>{let tx=c.transaction()?;ensure!(tx.execute("DELETE FROM github_links WHERE project_id=? AND revision=?",params![p,rev(a)?])?==1,"GitHub attachment changed");tx.commit()?;Ok(json!({"detached":true}))},
+        _=>bail!("Unknown GitHub cache operation")
+    }
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn stable_attachment_cache_304_and_replacement(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_owned();
+        let mut a=json!({"projectId":p,"repository":{"providerId":"123","fullName":"owner/repo","defaultBranch":"main","private":false},"kind":"issues","page":1,"etag":"tag","hasMore":true,"records":[{"key":"1","externalId":"345","kind":"Issue","title":"Issue one","state":"open","updatedAt":"2026-01-01","excerpt":"Test","author":"owner"}]});
+        let v=dispatch(&mut c,"github.apply",&a).unwrap();assert_eq!(v["counts"]["issues"],1);
+        assert!(dispatch(&mut c,"github.apply",&a).is_err());
+        a["expectedRevision"]=v["link"]["revision"].clone();a["notModified"]=json!(true);a["repository"]["fullName"]=json!("owner/renamed");
+        let v=dispatch(&mut c,"github.apply",&a).unwrap();assert_eq!(v["counts"]["issues"],1);
+        let list=dispatch(&mut c,"github.list",&json!({"projectId":p,"kind":"issues"})).unwrap();assert_eq!(list["items"][0]["url"],"https://github.com/owner/renamed/issues/1");
+        a["expectedRevision"]=v["link"]["revision"].clone();a["repository"]["providerId"]=json!("456");a["notModified"]=json!(false);a["records"]=json!([]);a["hasMore"]=json!(false);
+        assert!(dispatch(&mut c,"github.apply",&a).is_err());assert_eq!(status(&c,&p).unwrap()["counts"]["issues"],1);
+        a["replace"]=json!(true);let v=dispatch(&mut c,"github.apply",&a).unwrap();assert_eq!(v["counts"]["issues"],0);
+        dispatch(&mut c,"github.detach",&json!({"projectId":p,"revision":v["link"]["revision"]})).unwrap();assert!(status(&c,&p).unwrap()["link"].is_null());
+    }
+}

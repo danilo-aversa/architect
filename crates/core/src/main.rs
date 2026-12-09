@@ -18,8 +18,9 @@ mod architecture;
 mod documents;
 mod discovery;
 mod coordinator_api;
+mod github_cache;
 
-const SCHEMA_VERSION:i64=6;
+const SCHEMA_VERSION:i64=7;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const PROJECT: &str = "id,name,root,updated_at,seq";
@@ -65,6 +66,7 @@ PRAGMA user_version=1;
     if version < 4 && target >= 4 { registers::migrate(&mut c)?; }
     if version < 5 && target >= 5 { architecture::migrate(&mut c)?; }
     if version < 6 && target >= 6 { documents::migrate(&mut c)?; }
+    if version < 7 && target >= 7 { github_cache::migrate(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
@@ -146,6 +148,7 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
       "data.inspect"=>backup::inspect(Path::new(field(a,"path",16384,true)?)),
       "data.restore"=>backup::restore(Path::new(field(a,"source",16384,true)?),Path::new(field(a,"destination",16384,true)?)),
       "ping"=>Ok(json!({"protocol":1,"version":env!("CARGO_PKG_VERSION")})),
+      m if m.starts_with("github.")=>github_cache::dispatch(c,m,a),
       "coordinator.worker"=>coordinator_api::worker(c,a),
       m if m.starts_with("coordinator.")=>coordinator_api::direction(c,m,a),
       "context.unified"=>discovery::search(c,a),
