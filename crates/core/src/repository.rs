@@ -18,7 +18,7 @@ const MAX_CACHE:usize=4;
 const PREVIEW_BYTES:usize=24*1024;
 #[derive(Clone,Debug)]
 struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,analysis:Option<Arc<Analysis>>}
-struct Snapshot{generation:String,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64}
+struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64}
 #[derive(Clone)]
 struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
 struct State{scope_id:String,root:PathBuf,watch:Option<RepoWatch>,snapshot:Option<Arc<Snapshot>>,job:Option<Job>,status:&'static str,error:Option<String>,last_used:Instant}
@@ -131,14 +131,14 @@ fn scan_dirty(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPa
     if job.cancel.load(Ordering::Relaxed){bail!("Scan cancelled");}
     files.sort_by(|a,b|a.path.cmp(&b.path));
     let removed=if partial||errors>0{0}else{previous.keys().filter(|p|files.binary_search_by(|e|e.path.as_str().cmp(p)).is_err()).count() as u64};
-    Ok(Snapshot{generation:Uuid::new_v4().to_string(),files,semantic_count,semantic_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64})
+    Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,semantic_count,semantic_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64})
 }
 fn status(state:Option<&State>,attached:bool)->Value{
     let s=state.and_then(|s|s.snapshot.as_ref());
     let j=state.and_then(|s|s.job.as_ref());
     let watch=state.and_then(|s|s.watch.as_ref());let (pending,faulted)=watch.map(|w|w.state()).unwrap_or((false,false));
     json!({"attached":attached,"status":state.map(|s|s.status).unwrap_or("idle"),"error":state.and_then(|s|s.error.as_deref()),
-       "watchEnabled":watch.is_some(),"watchPending":pending,"watchFaulted":faulted,"hasSnapshot":s.is_some(),"generation":s.map(|s|&s.generation),"semanticFacts":s.map(|s|s.semantic_count).unwrap_or(0),"semanticPartialFiles":s.map(|s|s.semantic_partial).unwrap_or(0),"parserVersion":semantic::VERSION,"files":s.map(|s|s.files.len()).unwrap_or(0),"partial":s.is_some_and(|s|s.partial),
+       "watchEnabled":watch.is_some(),"watchPending":pending,"watchFaulted":faulted,"hasSnapshot":s.is_some(),"generation":s.map(|s|&s.generation),"snapshotAtMs":s.map(|s|s.created_at_ms),"semanticFacts":s.map(|s|s.semantic_count).unwrap_or(0),"semanticPartialFiles":s.map(|s|s.semantic_partial).unwrap_or(0),"parserVersion":semantic::VERSION,"files":s.map(|s|s.files.len()).unwrap_or(0),"partial":s.is_some_and(|s|s.partial),
        "errors":s.map(|s|s.errors).unwrap_or(0),"changed":s.map(|s|s.changed).unwrap_or(0),"removed":s.map(|s|s.removed).unwrap_or(0),
        "readBytes":s.map(|s|s.read_bytes).unwrap_or(0),"elapsedMs":s.map(|s|s.elapsed).unwrap_or(0),
        "visited":j.map(|j|j.visited.load(Ordering::Relaxed)).unwrap_or(0),"found":j.map(|j|j.found.load(Ordering::Relaxed)).unwrap_or(0)})
@@ -328,7 +328,7 @@ fn authorized_snapshot(p:&str,root:&Path,a:&Value)->Result<Arc<Snapshot>>{
 fn shared_status(p:&str,root:&Path,a:&Value)->Result<Value>{
     let snapshot=authorized_snapshot(p,root,a)?;
     let all=lock()?;let state=all.get(p).filter(|s|s.scope_id==a["repositoryScope"].as_str().unwrap_or(""));
-    context::bounded(json!({"generation":snapshot.generation,"files":snapshot.files.len(),"syntaxFacts":snapshot.semantic_count,
+    context::bounded(json!({"generation":snapshot.generation,"snapshotAtMs":snapshot.created_at_ms,"watchEnabled":state.is_some_and(|s|s.watch.is_some()),"files":snapshot.files.len(),"syntaxFacts":snapshot.semantic_count,
       "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,
       "status":state.map(|s|s.status).unwrap_or("unavailable"),"watchPending":state.and_then(|s|s.watch.as_ref()).is_some_and(|w|w.state().0),"watchFaulted":state.and_then(|s|s.watch.as_ref()).is_some_and(|w|w.state().1),"parserVersion":semantic::VERSION,
       "evidence":"syntax and path heuristics; no compiler resolution","refresh":"Use the Architect desktop to scan."}),context::budget(a))
@@ -347,7 +347,8 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let response=if kind=="files"{list(p,root,&request)?}else{semantic_search(p,root,&request)?};
     let items=response["items"].as_array().ok_or_else(||anyhow!("Invalid search response"))?;
     let b=context::budget(a);
-    let envelope=|included:&Vec<Value>|json!({"generation":snapshot.generation,"kind":kind,"items":included,
+    let (scan_status,watch_pending,watch_faulted)={let all=lock()?;let state=all.get(p);let flags=state.and_then(|s|s.watch.as_ref()).map(|w|w.state()).unwrap_or((false,false));(state.map(|s|s.status).unwrap_or("unavailable"),flags.0,flags.1)};
+    let envelope=|included:&Vec<Value>|json!({"generation":snapshot.generation,"snapshotAtMs":snapshot.created_at_ms,"scanStatus":scan_status,"watchPending":watch_pending,"watchFaulted":watch_faulted,"kind":kind,"items":included,
       "nextOffset":if included.len()<items.len()||response["nextOffset"].is_number(){Some(offset+included.len() as i64)}else{None},
       "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,"parserVersion":semantic::VERSION});
     let mut out=Vec::new();
@@ -400,7 +401,10 @@ fn shared_read(p:&str,root:&Path,a:&Value)->Result<Value>{
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     if m=="repository.share.info"{return share_info(c,p);}
-    let root=attached(c,p)?;
+    if m=="repository.watch"&&a.get("enabled").and_then(Value::as_bool)==Some(false){
+        get_project(c,p)?;let mut all=lock()?;if let Some(s)=all.get_mut(p){s.watch=None;}return Ok(status(all.get(p),get_project(c,p)?["root"].is_string()));
+    }
+    let root=match attached(c,p){Ok(root)=>root,Err(e) if m=="repository.status"=>{let mut all=lock()?;if let Some(s)=all.get_mut(p){s.watch=None;if let Some(j)=&s.job{j.cancel.store(true,Ordering::Relaxed);}}let mut v=status(None,get_project(c,p)?["root"].is_string());v["status"]=json!("unavailable");v["error"]=json!(e.to_string());return Ok(v);},Err(e)=>return Err(e)};
     if m=="repository.status"{let all=lock()?;return Ok(status(all.get(p).filter(|s|Some(&s.root)==root.as_ref()),root.is_some()));}
     let root=root.ok_or_else(||anyhow!("Attach a local source root in project settings first"))?;
     match m{

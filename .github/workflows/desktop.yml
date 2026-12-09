@@ -52,6 +52,8 @@ jobs:
         run: cargo +stable test --workspace
       - name: Install desktop dependencies
         run: npm install --no-audit --no-fund
+      - name: Transfer initial public lockfiles
+        run: node scripts/emit-lockfiles.mjs
       - name: Upload dependency lockfiles
         uses: actions/upload-artifact@v4
         with:
