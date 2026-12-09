@@ -145,6 +145,17 @@ struct SourceRead {
     budget_bytes:Option<u32>
 }
 
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct ArchitectureSearch { query:String,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct ArchitectureGet { id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32> }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct ArchitectureRelations { id:String,target_kind:Option<String>,generation:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+
 #[tool_router(server_handler)]
 impl Architect {
     #[tool(description="Identify the explicitly connected project and its AI-visible change cursor. Never returns local roots or the whole project.")]
@@ -184,6 +195,13 @@ impl Architect {
     async fn search_repository(&self, Parameters(a):Parameters<RepositorySearch>)->CallToolResult {self.call("repository.shared.search",a).await}
     #[tool(description="Read a requested UTF-8 byte range from an indexed text file using its exact path, fingerprint and snapshot generation. Bounded response; continue only at nextOffset. Refuses changed or unindexed content. Read-only.")]
     async fn read_source(&self, Parameters(a):Parameters<SourceRead>)->CallToolResult {self.call("repository.shared.read",a).await}
+
+    #[tool(description="Search explicitly shared authored architecture for components, interfaces or contracts. These are declared records, not automatically verified implementation.")]
+    async fn search_architecture(&self, Parameters(a):Parameters<ArchitectureSearch>)->CallToolResult {self.call("architecture.shared.search",a).await}
+    #[tool(description="Read one active authored architecture entity; metadata by default, bounded description windows by bodyOffset and revision.")]
+    async fn get_architecture_entity(&self, Parameters(a):Parameters<ArchitectureGet>)->CallToolResult {self.call("architecture.shared.get",a).await}
+    #[tool(description="Get compact incoming/outgoing architecture relations and AI-visible Knowledge pointers. For source links request targetKind=source; requires separate repository grant and original generation for continuation. Source pointers are indexed evidence, not proof of implementation.")]
+    async fn architecture_relationships(&self, Parameters(a):Parameters<ArchitectureRelations>)->CallToolResult {self.call("architecture.shared.relations",a).await}
 
 }
 #[tokio::main]

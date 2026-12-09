@@ -325,6 +325,22 @@ fn authorized_snapshot(p:&str,root:&Path,a:&Value)->Result<Arc<Snapshot>>{
     state.last_used=Instant::now();
     state.snapshot.clone().ok_or_else(||anyhow!("Repository snapshot unavailable"))
 }
+
+/// Read-only membership view used by explicitly shared Architecture source links.
+pub(super) struct SharedReferenceIndex(Arc<Snapshot>);
+impl SharedReferenceIndex {
+    pub(super) fn generation(&self)->&str{&self.0.generation}
+    pub(super) fn contains(&self,path:&str,hash:&str)->bool{
+        self.0.files.binary_search_by(|e|e.path.as_str().cmp(path)).ok().is_some_and(|i|{let e=&self.0.files[i];e.kind=="text"&&e.hash.as_deref()==Some(hash)})
+    }
+}
+pub(super) fn shared_reference_index(c:&Connection,p:&str,a:&Value)->Result<SharedReferenceIndex>{
+    let root=attached(c,p)?.ok_or_else(||anyhow!("Repository scope unavailable"))?;
+    let snapshot=authorized_snapshot(p,&root,a)?;check_generation(a,&snapshot)?;
+    if a.get("offset").and_then(Value::as_u64).unwrap_or(0)>0{ensure!(a.get("generation").and_then(Value::as_str).is_some(),"Continue with the original snapshot generation");}
+    Ok(SharedReferenceIndex(snapshot))
+}
+
 fn shared_status(p:&str,root:&Path,a:&Value)->Result<Value>{
     let snapshot=authorized_snapshot(p,root,a)?;
     let all=lock()?;let state=all.get(p).filter(|s|s.scope_id==a["repositoryScope"].as_str().unwrap_or(""));

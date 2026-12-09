@@ -35,7 +35,7 @@ try{
  await initialize();
  const list=await request("tools/list");assert.ok(list.result?.tools.some(t=>t.name==="search_knowledge"),JSON.stringify(list));
  async function tool(name,args){const v=await request("tools/call",{name,arguments:args});assert.ok(v.result,JSON.stringify(v));return v.result;}
- assert.equal((await tool("repository_overview",{})).isError,true);
+ assert.equal((await tool("repository_overview",{})).isError,true);assert.equal((await tool("search_architecture",{query:"Smoke"})).isError,true);
  assert.equal((await tool("list_work_items",{})).isError,true);assert.equal((await tool("shared_register_info",{})).isError,true);
  const overview=await tool("project_overview",{});assert.equal(JSON.parse(overview.content[0].text).projectId,cfg.projectId);
  const search=await tool("search_knowledge",{query:"delta",budgetBytes:1024});assert.equal(JSON.parse(search.content[0].text).items.length,1);
@@ -170,11 +170,19 @@ try{
  await page.getByRole("button",{name:"AI context",exact:true}).click();
  await page.getByRole("checkbox",{name:"Share Work Items and current chat coordination (read only)"}).check();
  await page.getByRole("checkbox",{name:"Share indexed repository source (read only)"}).check();
+ await page.getByRole("checkbox",{name:"Share authored architecture (read only)"}).check();
  await page.getByRole("combobox",{name:"Shared register"}).selectOption({label:"Technology register"});
  await page.getByRole("checkbox",{name:"Allow updating cells in this register"}).check();
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
  assert.equal((await tool("project_overview",{})).isError,true);client.stdin.end();client.kill();connect();await initialize();
  const index=JSON.parse((await tool("repository_overview",{})).content[0].text);assert.ok(index.generation);
+ const arch=JSON.parse((await tool("search_architecture",{query:"Smoke API"})).content[0].text);assert.equal(arch.items[0].name,"Smoke API");
+ const archId=arch.items[0].id;
+ const archRelated=JSON.parse((await tool("architecture_relationships",{id:archId})).content[0].text);assert.equal(archRelated.items[0].target.name,"Smoke core");
+ const archSources=JSON.parse((await tool("architecture_relationships",{id:archId,targetKind:"source"})).content[0].text);assert.equal(archSources.items[0].source.symbol,"changed_smoke");
+ const anchor=archSources.items[0].source;const anchorText=JSON.parse((await tool("read_source",{path:anchor.path,hash:anchor.hash,generation:anchor.generation,startByte:anchor.startByte,endByte:anchor.endByte})).content[0].text);
+ assert.equal(anchorText.text,"fn changed_smoke() {}");
+ console.log("Architecture MCP: declared entity, bounded related graph and explicitly scoped source anchor PASS");
  const symbols=JSON.parse((await tool("search_repository",{query:"changed_smoke",kind:"symbols",budgetBytes:1024})).content[0].text);assert.equal(symbols.items[0].name,"changed_smoke");
  const fact=symbols.items[0],sourceArgs={path:fact.path,hash:fact.hash,generation:symbols.generation,startByte:fact.declarationRange.startByte,endByte:fact.declarationRange.endByte,budgetBytes:1024};
  const evidence=JSON.parse((await tool("read_source",sourceArgs)).content[0].text);assert.equal(evidence.text,"fn changed_smoke() {}");

@@ -182,10 +182,103 @@ fn inspect_source(c:&Connection,p:&str,a:&Value)->Result<Value>{
     if e["source"]["rootRevision"]!=root_revision(c,p)?{return Ok(json!({"state":"attachment-changed","source":e["source"]}));}
     repository::inspect_reference(c,p,&e["source"],a.get("offset").and_then(Value::as_u64))
 }
+
+// Model-facing views deliberately filter before paging. Authored architecture
+// sharing does not implicitly grant access to private Knowledge or source paths.
+fn compact_entity(v:&Value)->Value{
+    json!({"id":v["id"],"name":v["name"],"kind":v["kind"],"status":v["status"],"revision":v["revision"],
+      "descriptionExcerpt":context::clip(v["description"].as_str().unwrap_or(""),240),"provenance":"Declared"})
+}
+fn shared_page(a:&Value,items:Vec<Value>,more:bool,offset:i64,meta:Value)->Result<Value>{
+    let b=context::budget(a);let total=items.len();
+    let envelope=|included:&Vec<Value>|{let mut v=meta.clone();v["items"]=json!(included);v["nextOffset"]=json!(if included.len()<total||more{Some(offset+included.len() as i64)}else{None});v};
+    let mut out=Vec::new();
+    for item in items{
+        out.push(item);
+        if !context::fits(&envelope(&out),b)?{out.pop();ensure!(!out.is_empty(),"Result cannot fit budget; increase it or narrow query");break;}
+    }
+    context::bounded(envelope(&out),b)
+}
+fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let q=field(a,"query",512,true)?;ensure!(!q.trim().is_empty(),"Use a targeted architecture query");
+    let mut req=a.clone();req["archived"]=json!(false);req["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20));
+    let r=list(c,p,&req)?;let(_,offset)=page(&req);
+    let items=r["items"].as_array().unwrap().iter().map(compact_entity).collect::<Vec<_>>();
+    shared_page(a,items,r["nextOffset"].is_number(),offset,json!({"projectId":p,"provenance":"Declared"}))
+}
+fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let e=entity(c,p,id(a,"id")?)?;active(&e)?;
+    if let Some(rev)=a.get("revision").and_then(Value::as_str){ensure!(e["revision"]==rev,"Architecture entity changed; reload");}
+    if a.get("bodyOffset").is_none(){return context::bounded(json!({"record":compact_entity(&e),"descriptionBytes":e["description"].as_str().unwrap_or("").len()}),context::budget(a));}
+    let text=e["description"].as_str().unwrap_or("");
+    let offset=a["bodyOffset"].as_u64().ok_or_else(||anyhow!("Invalid bodyOffset"))?;
+    ensure!(offset<=text.len() as u64&&text.is_char_boundary(offset as usize),"Invalid UTF-8 byte offset");
+    let at=offset as usize;let remain=&text[at..];let budget=context::budget(a);
+    let make=|part:&str|json!({"id":e["id"],"revision":e["revision"],"field":"description","value":part,
+      "bodyOffset":at,"totalBytes":text.len(),"nextOffset":if at+part.len()<text.len(){Some(at+part.len())}else{None}});
+    let mut low=0usize;let mut high=remain.len().min(budget);let mut best=None;
+    while low<=high{let mid=low+(high-low)/2;let part=context::clip(remain,mid);let candidate=make(part);
+      if context::fits(&candidate,budget)?{best=Some(candidate);low=mid+1;}else{if mid==0{break;}high=mid-1;}}
+    let v=best.ok_or_else(||anyhow!("Budget too small"))?;
+    ensure!(remain.is_empty()||v["value"].as_str().is_some_and(|s|!s.is_empty()),"Budget too small");
+    Ok(v)
+}
+fn shared_relations(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    let i=id(a,"id")?;let v=entity(c,p,i)?;active(&v)?;
+    let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20);let(_,offset)=page(a);
+    let kind=a.get("targetKind").and_then(Value::as_str).unwrap_or("all");
+    ensure!(["all","entity","note","source"].contains(&kind),"Invalid target kind");
+    if kind=="source"{
+        // Source links are a distinct query, requiring both architecture and
+        // repository sharing. The current snapshot is authoritative for allowed paths.
+        return shared_sources(c,p,i,a,limit,offset);
+    }
+    let sql=format!("SELECT {EDGE} FROM architecture_edges e WHERE e.project_id=?1 AND e.archived=0
+        AND ((e.target_kind='entity' AND (e.from_id=?2 OR e.target_id=?2)
+            AND EXISTS(SELECT 1 FROM architecture_entities n WHERE n.project_id=e.project_id AND n.id=e.from_id AND n.archived=0)
+            AND EXISTS(SELECT 1 FROM architecture_entities n WHERE n.project_id=e.project_id AND n.id=e.target_id AND n.archived=0))
+         OR (e.target_kind='note' AND e.from_id=?2 AND EXISTS(SELECT 1 FROM notes n WHERE n.project_id=e.project_id AND n.id=e.target_id AND n.archived=0 AND n.visibility='AI')))
+        AND (?3='all' OR e.target_kind=?3) ORDER BY e.relation,e.id LIMIT ?4 OFFSET ?5");
+    let mut st=c.prepare(&sql)?;
+    let rows=st.query_map(params![p,i,kind,limit+1,offset],edge_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let more=rows.len()>limit as usize;let mut items=Vec::new();
+    for row in rows.into_iter().take(limit as usize){
+        let e=decorate(c,p,row)?;let incoming=e["fromId"]!=i;
+        let endpoint=if incoming{&e["from"]}else{&e["target"]};
+        items.push(json!({"id":e["id"],"relation":e["relation"],"direction":if incoming{"incoming"}else{"outgoing"},
+           "targetKind":e["targetKind"],"target":endpoint,"revision":e["revision"],"provenance":"Declared"}));
+    }
+    shared_page(a,items,more,offset,json!({"entityId":i,"targetKind":kind}))
+}
+fn shared_sources(c:&Connection,p:&str,i:&str,a:&Value,limit:i64,offset:i64)->Result<Value>{
+    // Snapshot scope is injected by the bridge, never accepted from an AI tool schema.
+    let allowed=repository::shared_reference_index(c,p,a)?;
+    let attachment=root_revision(c,p)?;
+    // Query only matching attachment. A reference to a file removed from the
+    // current allowed inventory is not exposed, even as a historical filename.
+    let mut st=c.prepare(&format!("SELECT {EDGE} FROM architecture_edges WHERE project_id=? AND from_id=? AND archived=0 AND target_kind='source' AND json_extract(source_json,'$.rootRevision')=? ORDER BY id"))?;
+    let mut rows=st.query(params![p,i,attachment])?;
+    let mut skipped=0i64;let mut items=Vec::new();let mut more=false;
+    while let Some(row)=rows.next()?{
+        let e=edge_row(row)?;let source=&e["source"];
+        let path=source["path"].as_str().unwrap_or("");let hash=source["hash"].as_str().unwrap_or("");
+        if !allowed.contains(path,hash){continue;}
+        if skipped<offset{skipped+=1;continue;}
+        if items.len()>=limit as usize{more=true;break;}
+        items.push(json!({"id":e["id"],"relation":"evidence","direction":"outgoing","targetKind":"source","revision":e["revision"],
+          "source":{"path":path,"hash":hash,"startByte":source["startByte"],"endByte":source["endByte"],"firstLine":source["firstLine"],"symbol":source["symbol"],"symbolKind":source["symbolKind"],"generation":allowed.generation()},
+          "provenance":"Declared relation to observed source"}));
+    }
+    shared_page(a,items,more,offset,json!({"entityId":i,"targetKind":"source","generation":allowed.generation()}))
+}
+
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     match m{
         "architecture.list"=>list(c,p,a),
+        "architecture.shared.search"=>shared_search(c,p,a),
+        "architecture.shared.get"=>shared_get(c,p,a),
+        "architecture.shared.relations"=>shared_relations(c,p,a),
         "architecture.get"=>entity(c,p,id(a,"id")?),
         "architecture.save"=>save_entity(c,p,a),
         "architecture.archive"=>archive(c,p,a,"entity",true),
@@ -277,6 +370,23 @@ mod tests{
         super::super::dispatch(&mut c,"project.update",&json!({"projectId":p,"name":"Source fixture","root":null})).unwrap();
         assert_eq!(dispatch(&mut c,"architecture.source.inspect",&inspect).unwrap()["state"],"attachment-changed");
         drop(c);fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]fn shared_relations_filter_private_before_paging_and_bound_description(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);
+        let e=create(&mut c,&p,"Core");let other=create(&mut c,&p,"Store");link(&mut c,&p,&e,&other,"depends-on").unwrap();
+        let private=uid();let public=uid();
+        for (n,title,visibility) in [(&private,"PRIVATE_NOTE","Local"),(&public,"AI_VISIBLE_NOTE","AI")]{
+            super::super::dispatch(&mut c,"note.save",&json!({"projectId":p,"id":n,"title":title,"kind":"Decision","summary":"","body":"PRIVATE_BODY","provenance":"Declared","visibility":visibility})).unwrap();
+            dispatch(&mut c,"architecture.edge.create",&json!({"projectId":p,"id":uid(),"fromId":e["id"],"targetKind":"note","targetId":n,"relation":"justified-by","rationale":"PRIVATE_RATIONALE"})).unwrap();
+        }
+        let a=json!({"projectId":p,"id":e["id"],"targetKind":"note","budgetBytes":1024,"limit":1});
+        let r=dispatch(&mut c,"architecture.shared.relations",&a).unwrap();
+        assert_eq!(r["items"][0]["target"]["name"],"AI_VISIBLE_NOTE");assert!(r["nextOffset"].is_null());assert!(!r.to_string().contains("PRIVATE_"));
+        let mut hidden=a.clone();hidden["targetKind"]=json!("source");assert!(dispatch(&mut c,"architecture.shared.relations",&hidden).is_err());
+        let mut e=e;e["description"]=json!("🌊 \\"\n".repeat(900));let expected=e["description"].as_str().unwrap().to_owned();dispatch(&mut c,"architecture.save",&e).unwrap();
+        let mut req=json!({"projectId":p,"id":e["id"],"revision":"2","bodyOffset":0,"budgetBytes":1024});let mut all=String::new();
+        loop{let r=dispatch(&mut c,"architecture.shared.get",&req).unwrap();assert!(context::fits(&r,1024).unwrap());all.push_str(r["value"].as_str().unwrap());if let Some(next)=r["nextOffset"].as_u64(){req["bodyOffset"]=json!(next);}else{break;}}
+        assert_eq!(all,expected);
     }
     #[test]fn knowledge_target_scoped_and_archived(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);let e=create(&mut c,&p,"API");let n=uid();
