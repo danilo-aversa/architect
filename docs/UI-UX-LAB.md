@@ -8,7 +8,7 @@ From the repository root with dependencies installed and renderer built:
 
 - npm run test:ux:quick -- --scenario=ui-ux --theme=dark --viewport=1320x850
 - npm run test:ux:quick
-- npm run test:ux:deep
+- npm run test:ux
 
 The existing report output contains PNGs, a report.json, and a per-state .evidence.json manifest with source, commit (or local), timestamp, theme, viewport, bounded diagnostic observations and SHA-256 of the PNG. Keep each manifest beside its PNG. A finding is an observation, not a design decision or approval.
 
