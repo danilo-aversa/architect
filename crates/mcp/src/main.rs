@@ -21,6 +21,19 @@ fn read_config(path:&Path)->Result<Config>{
     Ok(config)
 }
 
+#[derive(Debug)]
+struct HostAccessDenied(String);
+impl std::fmt::Display for HostAccessDenied {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.write_str(&self.0)}
+}
+impl std::error::Error for HostAccessDenied {}
+
+fn tool_error(error:anyhow::Error)->CallToolResult{
+    let mut result=CallToolResult::error(vec![ContentBlock::text(error.to_string())]);
+    if error.is::<HostAccessDenied>(){result.structured_content=Some(json!({"error_code":"ACCESS_DENIED"}));}
+    result
+}
+
 impl Architect {
     async fn request(&self, method:&str, mut params:Value) -> Result<Value> {
         let config=read_config(&self.config_path)?;
@@ -44,7 +57,11 @@ impl Architect {
             ensure!(!reply.is_empty() && reply.len()<=cap && reply.ends_with(b"\n"),"Invalid desktop reply");
             let value:Value=serde_json::from_slice(&reply)?;
             if value["ok"]==true {Ok(value["result"].clone())}
-            else {Err(anyhow!("{}",value["error"].as_str().unwrap_or("Architect rejected the request")))}
+            else {
+                let message=value["error"].as_str().unwrap_or("Architect rejected the request");
+                if value["errorCode"]=="ACCESS_DENIED"{Err(HostAccessDenied(message.to_owned()).into())}
+                else{Err(anyhow!("{message}"))}
+            }
         }).await.context("Architect request timed out; retrieve the record before retrying a write")??;
         if method=="context.overview" {
             *self.project.lock().map_err(|_|anyhow!("Project context unavailable"))?=Some(config.project_id);
@@ -58,7 +75,7 @@ impl Architect {
         };
         match result {
             Ok(v)=>CallToolResult::success(vec![ContentBlock::text(v.to_string())]),
-            Err(e)=>CallToolResult::error(vec![ContentBlock::text(e.to_string())])
+            Err(e)=>tool_error(e)
         }
     }
 }
@@ -290,7 +307,7 @@ impl Architect {
                     None=>CallToolResult::error(vec![ContentBlock::text("Invalid screenshot content")])
                 }
             },
-            Err(e)=>CallToolResult::error(vec![ContentBlock::text(e.to_string())])
+            Err(e)=>tool_error(e)
         }
     }
     #[tool(description="Compare two captures of the same scenario, theme and viewport; returns actual pixel differences. Differences are not necessarily defects.")]
@@ -423,14 +440,18 @@ mod selected_project_tests {
         let server=TcpListener::bind(("127.0.0.1",0)).await?;
         let port=server.local_addr()?.port();
         let host=tokio::spawn(async move {
-            for _ in 0..4 {
+            for _ in 0..6 {
                 let (stream,_)=server.accept().await.unwrap();
                 let mut reader=BufReader::new(stream);
                 let mut frame=String::new();reader.read_line(&mut frame).await.unwrap();
                 let request:Value=serde_json::from_str(&frame).unwrap();
                 let project=request["params"]["projectId"].as_str().unwrap();
                 assert_eq!(request["token"].as_str().unwrap(),if project=="one" {"a".repeat(64)} else {"b".repeat(64)});
-                let reply=json!({"ok":true,"result":{"projectId":project}}).to_string()+"\n";
+                let reply=match request["method"].as_str(){
+                    Some("denied")=>json!({"ok":false,"error":"Not shared","errorCode":"ACCESS_DENIED"}),
+                    Some("invalid")=>json!({"ok":false,"error":"Invalid arguments"}),
+                    _=>json!({"ok":true,"result":{"projectId":project}})
+                }.to_string()+"\n";
                 reader.get_mut().write_all(reply.as_bytes()).await.unwrap();
             }
         });
@@ -444,6 +465,12 @@ mod selected_project_tests {
         assert!(bridge.request("context.create",json!({})).await.unwrap_err().to_string().contains("Selected project changed"));
         assert_eq!(bridge.request("context.overview",json!({})).await?["projectId"],"two");
         assert_eq!(bridge.request("context.search",json!({})).await?["projectId"],"two");
+        let denied=bridge.call("denied",json!({})).await;
+        assert_eq!(denied.is_error,Some(true));
+        assert_eq!(denied.structured_content,Some(json!({"error_code":"ACCESS_DENIED"})));
+        let invalid=bridge.call("invalid",json!({})).await;
+        assert_eq!(invalid.is_error,Some(true));
+        assert!(invalid.structured_content.is_none());
         std::fs::remove_file(&path)?;
         assert!(bridge.request("context.overview",json!({})).await.is_err());
         host.await?;

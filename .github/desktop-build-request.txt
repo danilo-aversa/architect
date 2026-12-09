@@ -1,1 +1,1 @@
-Publish selected-project MCP permissions and stable transport (0.24.1). One deliberate release build; short installed startup smoke only. 2026-12-09.
+Publish Architect 0.24.2 visual-first UI only after exact candidate passes native component, screen, Core and installed Windows tests. 2026-12-09.

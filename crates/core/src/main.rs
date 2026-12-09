@@ -208,7 +208,11 @@ fn main()->Result<()>{
         let v=match serde_json::from_slice::<Value>(&line){Ok(v)=>v,Err(_)=>{writeln!(output,"{{\"id\":null,\"ok\":false,\"error\":\"Invalid JSON\"}}")?;output.flush()?;continue;}};
         let call_id=v.get("id").cloned().unwrap_or(Value::Null);
         let response=match s(&v,"method").and_then(|m|{let a=v.get("params").unwrap_or(&Value::Null);ensure!(size as u64<=MAX_REQUEST||m=="architecture.save"&&a["kind"]=="UI pattern"&&a["model"]["ui"]["subtype"]=="Prototype","Request too large");dispatch(&mut c,m,a)}){
-            Ok(v)=>json!({"id":call_id,"ok":true,"result":v}),Err(e)=>json!({"id":call_id,"ok":false,"error":e.to_string()})};
+            Ok(v)=>json!({"id":call_id,"ok":true,"result":v}),Err(e)=>{
+                let mut reply=json!({"id":call_id,"ok":false,"error":e.to_string()});
+                if e.is::<discovery::DomainAccessDenied>(){reply["errorCode"]=json!("ACCESS_DENIED");}
+                reply
+            }};
         serde_json::to_writer(&mut output,&response)?;writeln!(output)?;output.flush()?;
     }Ok(())
 }

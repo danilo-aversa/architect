@@ -10,7 +10,9 @@ test("invalid Core replies reject pending calls and allow a fresh connection", a
    ? 'process.stdin.once("data", () => process.stdout.write("null\\n"));'
    : `require("node:readline").createInterface({input:process.stdin}).on("line", line => {
        const {id,method} = JSON.parse(line);
-       const reply = method === "fail" ? {id,ok:false,error:"fixture error"} : {id,ok:true,result:"città"};
+       const reply = method === "fail" ? {id,ok:false,error:"fixture error"}
+        : method === "denied" ? {id,ok:false,error:"Not shared",errorCode:"ACCESS_DENIED"}
+        : {id,ok:true,result:"città"};
        process.stdout.write(JSON.stringify(reply) + "\\n");
       });`;
   return spawn(process.execPath, ["-e", script], {stdio:["pipe","pipe","pipe"],windowsHide:true});
@@ -24,6 +26,7 @@ test("invalid Core replies reject pending calls and allow a fresh connection", a
  ]);
  assert.equal(await core.call("ping"), "città");
  await assert.rejects(core.call("fail"), /fixture error/);
+ await assert.rejects(core.call("denied"), {message:"Not shared",code:"ACCESS_DENIED"});
  assert.equal(await core.call("ping"), "città");
  assert.equal(sessions, 2);
 });

@@ -36,6 +36,11 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
+      - name: Host regression and permission isolation
+        shell: pwsh
+        run: |
+          node --test scripts/core-client.test.cjs scripts/github-client.test.cjs scripts/xlsx-import.test.cjs scripts/storage.test.cjs scripts/janitor.test.cjs scripts/tunnel-manager.test.cjs scripts/project-access.test.cjs scripts/plugin-package.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Host regressions failed' }
       - name: Shared UI contract
         run: npm run test:ui
       - name: Renderer typecheck
@@ -70,6 +75,22 @@ jobs:
       - name: Installed application deep integration
         timeout-minutes: 8
         run: npm run smoke:win
+      - name: Record exact tested installer
+        if: success()
+        shell: pwsh
+        run: |
+          $env:GITHUB_SHA | Out-File -Encoding utf8 source-commit.txt
+          Get-FileHash (Get-ChildItem dist -File -Filter '*.exe').FullName -Algorithm SHA256 | Format-List | Out-File -Encoding utf8 installer-sha256.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: Architect-Qualified-Windows-x64
+          path: |
+            dist/*.exe
+            source-commit.txt
+            installer-sha256.txt
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:
