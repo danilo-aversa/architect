@@ -1,4 +1,4 @@
-import { Layout, Text, FieldGroup, FieldLabel, FieldInput, Button, ListRow, WorkspacePage } from "./ui/index.js";
+import { Icon, Disclosure, DisclosureTitle, Layout, Text, FieldGroup, FieldLabel, FieldInput, Button, ListRow, WorkspacePage } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 type Kind="issues"|"commits";
 type Status={link:{providerId:string;fullName:string;defaultBranch:string;private:boolean;revision:string;checkedAt:string}|null;pages:Array<{kind:Kind;page:number;etag:string|null;hasMore:boolean;checkedAt:string}>;counts:Record<Kind,number>};
@@ -45,10 +45,10 @@ export function GithubPanel({projectId,onClose,initialRecord,initialWorkId,onOpe
   catch(e){setMessage(String(e));}finally{action.current=false;setBusy(false);}
  }
  return <WorkspacePage title="GitHub" closeLabel="Close GitHub" className="github-dialog" onClose={onClose} closeDisabled={busy||linkBusy}>
- <FieldGroup disabled={busy} className="github-connect"><FieldLabel className="edit-label">Repository<FieldInput aria-label="GitHub repository" placeholder="owner/repository" value={name} onChange={e=>setName(e.target.value)}/></FieldLabel>
+ <Disclosure open={!status?.link}><DisclosureTitle>{status?.link?"Connection settings":"Connect a repository"}</DisclosureTitle><FieldGroup disabled={busy} className="github-connect"><FieldLabel className="edit-label">Repository<FieldInput aria-label="GitHub repository" placeholder="owner/repository" value={name} onChange={e=>setName(e.target.value)}/></FieldLabel>
  <FieldLabel className="edit-label">Read-only token (optional)<FieldInput aria-label="GitHub token" type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)}/></FieldLabel>
  <Button variant="primary" disabled={!name.trim()||!status} onClick={()=>sync(1,true)}>Connect repository</Button><Button onClick={async()=>{try{await api.githubForgetToken(projectId);setToken("");setMessage("Session token forgotten");}catch(e){setMessage(String(e));}}}>Forget session token</Button></FieldGroup>
- <Text as="p" className="muted">Public repositories need no token. For private repositories use a fine-grained read-only token for the selected repository. Tokens stay in this app session only. Cached observations are local, including private data; no writes to GitHub.</Text>
+ <Text as="p" className="muted">Public repositories need no token. For private repositories, use a fine-grained read-only token; it stays in this session. Cache is local and may contain private data.</Text></Disclosure>
  {status?.link&&<><Layout className="context-tools"><Text as="strong">{status.link.fullName}</Text><Text>{status.link.private?"Private":"Public"} · {status.link.defaultBranch}</Text><Button disabled={busy} onClick={detach}>Disconnect GitHub</Button></Layout>
  <Text as="p" className="muted">Repository checked {new Date(status.link.checkedAt).toLocaleString()}. Cached observations can be stale and are not a complete inventory.</Text>
  <Layout className="context-tools"><Button disabled={busy} variant={kind==="issues"?"primary":"secondary"} onClick={()=>setKind("issues")}>Issues / PRs ({status.counts.issues})</Button><Button disabled={busy} variant={kind==="commits"?"primary":"secondary"} onClick={()=>setKind("commits")}>Commits ({status.counts.commits})</Button>

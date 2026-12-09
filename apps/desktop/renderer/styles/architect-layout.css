@@ -165,3 +165,22 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 @media(max-width:880px){.sidebar{flex-basis:58px;padding:8px 5px;gap:12px}.brand{width:auto}.brand>b{font-size:14px}.sidebar .ar-nav-button{justify-content:center}.sidebar .nav-item-label,.sidebar .nav-project-label{display:none}.sidebar .section-heading{font-size:0;margin:0;justify-content:center}.sidebar .project-list{max-height:128px}.collection{flex-basis:200px}.settings-grid{grid-template-columns:minmax(0,1fr)}.context-connection{border-left:0;border-top:1px solid var(--wb-border-subtle);padding:18px 0}.collab-grid,.register-layout,.repository-grid,.arch-layout,.docs-layout{grid-template-columns:minmax(160px,30%) minmax(0,1fr)}.collab-detail,.register-main,.repository-preview,.arch-detail,.docs-detail{padding-inline-start:12px}.editor-toolbar{padding:8px 12px}.metadata{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:650px){.top{gap:8px;padding-inline:10px}.connection{display:none}.collection{flex-basis:155px}.collection-head{padding:10px 8px}.collection-title h1{font-size:15px}.editor-scroll{padding:12px}.collab-grid,.register-layout,.repository-grid,.arch-layout,.docs-layout{grid-template-columns:minmax(0,1fr)}.collab-list,.register-list,.repository-list,.arch-list,.docs-list{max-height:26vh;border-right:0;border-bottom:1px solid var(--wb-border-subtle);padding:0 0 10px}.collab-detail,.register-main,.repository-preview,.arch-detail,.docs-detail{padding:10px 0}.arch-fields{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){.wb-shell *{transition-duration:0s!important;animation-duration:0s!important}}
+
+/* Secondary actions and progressive disclosure. */
+.page-tabs{display:flex;align-items:center;gap:4px;padding-bottom:8px;border-bottom:1px solid var(--wb-border-subtle);flex-wrap:wrap;flex:none}
+.page-tabs .wb-button[aria-pressed=true]{color:var(--wb-fg);font-weight:600;background:var(--wb-selection)}
+.context-inspector,.context-connection{max-width:1180px;width:100%;margin-inline:auto;border:0;padding:0 0 16px}
+.context-inspector .context-output{max-height:54vh}.context-connection>.mcp-section{margin-top:0;border-top:0;padding-top:0}
+.grant-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-block:16px}
+.grant-group{min-width:0;border-top:1px solid var(--wb-border-subtle);padding-top:12px}.grant-group h3{margin-bottom:8px}.grant-group>p{margin:8px 0}
+.grant-group:last-child{grid-column:1/-1}
+.settings-section .ar-disclosure{margin-block:12px}.settings-section .ar-disclosure[open]>summary{margin-bottom:12px}
+.wb-shell .register-cell>.ar-native-textarea{min-height:44px;max-height:160px;resize:vertical}
+.register-cell{position:relative;min-width:10rem}.register-cell[data-dirty=false]>.cell-actions{position:absolute;right:4px;bottom:3px;opacity:0;background:var(--wb-canvas);border-radius:4px;transition:opacity .12s}
+.register-cell:hover>.cell-actions,.register-cell:focus-within>.cell-actions,.register-cell[data-dirty=true]>.cell-actions{opacity:1}.register-cell[data-dirty=true]>.cell-actions{justify-content:flex-end;margin-top:3px}.cell-actions:empty{display:none}
+.register-cell[data-dirty=true]{box-shadow:inset 2px 0 var(--wb-accent)}
+.register-list>.ar-disclosure{margin-bottom:10px}.register-list>.ar-disclosure[open]>summary{margin-bottom:8px}
+.github-dialog .ar-page-body>.ar-disclosure,.repository-dialog .ar-page-body>.ar-disclosure{padding-block:5px;margin:0}
+.github-dialog .github-connect{margin:10px 0}.github-dialog .github-connect+.muted{margin:0}
+.context-tools>.wb-button[data-variant=primary]{margin-inline-start:2px}
+@media(max-width:900px){.grant-form{grid-template-columns:minmax(0,1fr)}.grant-group:last-child{grid-column:auto}}
