@@ -2,6 +2,8 @@ name: Desktop
 on:
   push:
     tags: ["v*"]
+    branches: [main]
+    paths: [".github/desktop-build-request.txt"]
   workflow_dispatch:
     inputs:
       profile:

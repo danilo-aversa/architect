@@ -29,3 +29,7 @@ Ordinary pushes to main trigger independent, path-scoped Rust, renderer and desk
 ## Authored GitHub Work Item links
 
 Link cached issues, PRs and commits to Work Items in either direction. A durable authored reference stores the stable repository provider ID and observation external ID/key, with archived-link history; cached title/state remain observations, not the Work Item status. A replaced/detached repository leaves local references intact and unavailable until matching observations are cached again. Renames resolve using the current repository identity; stale historical names are never used as active URLs. Project export includes authored references, not private cache excerpts. Task context includes exact matching observations only when the current GitHub cache grant is enabled. No GitHub writes.
+
+### Explicit desktop build requests
+
+Desktop remains manual (integration, release or diagnostics), with automatic installer builds for version tags. Updating `.github/desktop-build-request.txt` is an alternative explicit installer request for clients without workflow dispatch. Every other ordinary main push runs only path-scoped checks. The installer remains an unsigned Windows x64 package.

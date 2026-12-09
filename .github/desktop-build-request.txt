@@ -1,0 +1,1 @@
+0.22.0 — intentional Windows installer and integrated smoke for the completed functional batch.

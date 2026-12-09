@@ -4,7 +4,7 @@ Local-first project memory for software development: architecture, code intellig
 
 Architect reads and describes source code; it never writes, executes, tests, approves or publishes it. GitHub and external tools own development execution.
 
-**Current state:** [0.21.0 Windows packaged UI and functional smoke PASS](https://github.com/danilo-aversa/architect/actions/runs/48277961840); [Knowledge ↔ Architecture reverse navigation PASS](https://github.com/danilo-aversa/architect/actions/runs/48279955324). Current main adds editorial chronology, revisioned decision supersession, links to documents/sections/Work Items, and explicit task context; see [current Actions](https://github.com/danilo-aversa/architect/actions) for exact commit results and [direction issue](https://github.com/danilo-aversa/architect/issues/1) for remaining work. Local and tunnel-facing stdio are tested separately from actual ChatGPT registration. No external tunnel is provisioned automatically.
+**Current state:** 0.22.0 adds scoped standing rules, transactional Excel workbook import, structured architecture models, durable GitHub–Work Item references, planning summaries and named call-site navigation. [Actions](https://github.com/danilo-aversa/architect/actions) report exact-commit build results; [direction issue](https://github.com/danilo-aversa/architect/issues/1) tracks remaining work. Local and tunnel-facing stdio are tested separately from external ChatGPT client setup.
 
 ## Start here
 - [Current direction and checkpoint](https://github.com/danilo-aversa/architect/issues/1) — then open only the relevant issue.
@@ -30,7 +30,7 @@ npm run core:build
 npm run dev
 ```
 
-Run `cargo +stable test --workspace` for the core, `npm run package:win` for the Windows installer and `npm run smoke:win` for the packaged app. [Desktop Actions](https://github.com/danilo-aversa/architect/actions) builds and tests main. Data stays in Electron's userData directory; set ARCHITECT_DATA_DIR before launch to use another directory. Export writes a new JSON file, excluding the local root path; full project JSON import is not implemented; in-app restore and CSV/TSV and Markdown imports are available. Settings → Back up database creates a consistent SQLite copy of all projects; this backup includes private records and source root paths and should be kept private.
+Run `cargo +stable test --workspace` for the core, `npm run package:win` for the Windows installer and `npm run smoke:win` for the packaged app. [Desktop Actions](https://github.com/danilo-aversa/architect/actions) provides explicit integration, installer and diagnostic runs; ordinary commits use path-scoped checks. Data stays in Electron's userData directory; set ARCHITECT_DATA_DIR before launch to use another directory. Export writes a new JSON file, excluding the local root path; full project JSON import is not implemented; in-app restore and CSV/TSV, XLSX and Markdown imports are available. Settings → Back up database creates a consistent SQLite copy of all projects; this backup includes private records and source root paths and should be kept private.
 
 Architecture now stores declared components, interfaces, contracts and their revisioned relationships with Knowledge and fingerprint-bound source evidence. See [Architecture](docs/ARCHITECTURE.md).
 
