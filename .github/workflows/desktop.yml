@@ -84,7 +84,17 @@ jobs:
         if: github.event_name == 'push' || inputs.profile == 'release'
         run: npm run package:win
       - name: Packaged application smoke
+        env:
+          ARCHITECT_UX_AUDIT: ${{ (github.event_name == 'push' || inputs.profile == 'release' || inputs.profile == 'diagnostics') && '1' || '0' }}
         run: npm run smoke:win
+      - name: Upload real desktop UX report for intentional release or diagnostics
+        if: always() && (github.event_name == 'push' || inputs.profile == 'release' || inputs.profile == 'diagnostics')
+        uses: actions/upload-artifact@v4
+        with:
+          name: Architect-UX-Release-Desktop
+          path: artifacts/ux/desktop/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload UI snapshots
         if: always()
         uses: actions/upload-artifact@v4

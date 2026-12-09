@@ -1,1 +1,1 @@
-Follow-up to both attached UX reports: re-audit actual renderer and desktop after typography, landmarks, theme, focus, history, toolbar and source preview fixes.
+0.23.1 — final explicit browser audit of exact release commit, including long titles and grid keyboard probe. Release workflow independently audits real desktop.
