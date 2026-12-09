@@ -110,3 +110,8 @@ The existing graph stores all ten UI subtypes and revisioned metadata/scenarios.
 
 
 The seed covers 98 public renderer components (114 total catalogue entries), with context-specific scenarios, source paths, retired legacy disclosure entries and declared composition relationships. Contract fields and foundation-token metadata are individually editable; the source reference may be linked to an indexed file fingerprint. Release builds install the exact NSIS distribution to an isolated Windows runner directory and launch the installed application for the full smoke suite.
+
+
+## External implementation review
+
+The [UI/UX Lab](UI-UX-LAB.md) bridges real renderer captures and this catalogue without adding execution to Architect. The existing external browser and desktop audit produce fingerprinted per-capture manifests. The Prototype editor can import a selected capture and append observed diagnostics while retaining authored design and revision history. Use the existing Study comparisons and evidence links. The standalone Lab MCP can retrieve actual image content and, with explicit operator opt-in, run predefined fixture scenarios. Client connection and live desktop control are separate capabilities; neither is implied by installing Architect.

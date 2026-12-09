@@ -3,6 +3,7 @@
 import {mkdir,writeFile,readFile,readdir} from "node:fs/promises";
 import {join,resolve,basename} from "node:path";
 import {performance} from "node:perf_hooks";
+import {createHash} from "node:crypto";
 
 export const VERSION=1;
 export const RULES={
@@ -259,7 +260,12 @@ export class AuditReport{
   if(keyboard){s.keyboard=await keyboardAudit(page);s.findings.push(...s.keyboard.findings);}
   s.findings.push(...extra.map(normalizeFinding));
   if(latencyMs!==null&&latencyMs>900)s.findings.push(normalizeFinding({rule:"navigation-latency",selector:"",element:label,message:"Navigation/action to expected DOM state took "+Math.round(latencyMs)+" ms.",rect:null,evidence:{latencyMs}}));
-  s.findings.sort((a,b)=>rank[a.severity]-rank[b.severity]);this.states.push(s);await this.write();return s;
+  s.findings.sort((a,b)=>rank[a.severity]-rank[b.severity]);this.states.push(s);
+  // One portable, passive evidence manifest per capture. The PNG remains a sibling.
+  const bytes=await readFile(join(this.directory,png));
+  const evidence={format:"architect.ux.capture.v1",commit:this.meta.commit,source:this.meta.source,createdAt:this.meta.createdAt,label:s.label,theme:s.theme,viewport:s.viewport,screenshot:png,sha256:createHash("sha256").update(bytes).digest("hex"),findings:s.findings.slice(0,20).map(f=>({severity:f.severity,rule:f.rule,message:String(f.message).slice(0,300)}))};
+  await writeFile(join(this.directory,png.replace(/\.png$/,".evidence.json")),JSON.stringify(evidence,null,2));
+  await this.write();return s;
  }
  async write(){
   await mkdir(this.directory,{recursive:true});

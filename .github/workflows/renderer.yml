@@ -11,6 +11,9 @@ on:
       - "scripts/ux-audit.mjs"
       - "scripts/ux-browser.mjs"
       - "scripts/ux-fixture.mjs"
+      - "scripts/ux-lab-mcp.mjs"
+      - "scripts/ux-evidence.test.cjs"
+      - "apps/desktop/ux-evidence.cjs"
       - ".github/workflows/renderer.yml"
   workflow_dispatch:
 permissions:
@@ -57,6 +60,8 @@ jobs:
         run: npm run typecheck
       - name: Renderer bundle
         run: npm run build
+      - name: Visual evidence and Lab MCP contract tests
+        run: npm run test:ux:evidence
       - name: Rapid browser UX diagnostics (no Rust or installer)
         run: npm run test:ux:quick -- --strict
       - name: Upload rapid UX diagnostics
