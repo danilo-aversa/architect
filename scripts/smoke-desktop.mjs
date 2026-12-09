@@ -130,7 +130,7 @@ try{
  assert.equal(await page.getByRole("textbox",{name:"Code row 1",exact:true}).inputValue(),"001");
  assert.equal(await page.getByRole("textbox",{name:"Description row 2",exact:true}).inputValue(),"=1+1");
  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},csvOutput);
- await page.getByRole("button",{name:"Export entire CSV",exact:true}).click();
+ await page.getByRole("button",{name:"Export register",exact:true}).click();await page.getByRole("menuitem",{name:"Export entire CSV",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Exported 2 rows"}).waitFor();
  assert.ok((await readFile(csvOutput,"utf8")).includes("\"'=1+1\""));
  console.log("Register CSV: real import and export, text preservation and spreadsheet formula protection PASS (picker stubbed)");
