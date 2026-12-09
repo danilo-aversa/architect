@@ -46,6 +46,7 @@ const scenarios=[
  {id:"knowledge",nav:"Knowledge",prepare:async p=>{await pick(p,/Fixture decision/);await field(p,"Record title").waitFor();}},
  {id:"documents",nav:"Documents",prepare:async p=>{await pick(p,/Fixture design document/);await pick(p,/Fixture section/);await field(p,"Section Markdown").waitFor();}},
  {id:"architecture",nav:"Architecture",prepare:async p=>{await pick(p,/Fixture data entity/);await field(p,"Architecture name").waitFor();await click(p,"Show map");}},
+ {id:"ui-ux",nav:"Architecture",prepare:async p=>{await click(p,"UI/UX");await p.getByRole("combobox",{name:"UI/UX subtype filter"}).selectOption("Prototype");await click(p,"New entity");await p.getByRole("button",{name:"Import implementation capture",exact:true}).waitFor();}},
  {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();}},
  {id:"repository",nav:"Repository",prepare:async p=>{await pick(p,/VeryLongComponentNameWithoutWordBreaks/);await p.locator(".source-code").waitFor();}},
  {id:"work-items",nav:"Work items",prepare:async p=>{await pick(p,/Fixture work item/);await field(p,"Work title").waitFor();}},
@@ -63,7 +64,7 @@ if(selected&&!scenarios.some(s=>s.id===selected))throw Error("Unknown UX scenari
 if(selectedTheme&&!["dark","light"].includes(selectedTheme))throw Error("Unknown UX theme");
 if(selectedSize&&!/^(850x580|1024x640|1320x850|1920x1080)$/.test(selectedSize))throw Error("Unknown UX viewport");
 const sizes=selectedSize?[{width:Number(selectedSize.split("x")[0]),height:Number(selectedSize.split("x")[1])}]:deep?[{width:850,height:580},{width:1024,height:640},{width:1320,height:850},{width:1920,height:1080}]:[{width:1320,height:850},{width:850,height:580}];
-const quickIds=new Set(["knowledge","documents","architecture","registers","ai-remote","settings"]);
+const quickIds=new Set(["knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"]);
 async function contextFor(viewport,theme,empty=false,variant="normal",motion="reduce"){
  const context=await browser.newContext({viewport,deviceScaleFactor:1,locale:"en-US",timezoneId:"UTC",reducedMotion:motion,bypassCSP:!!axeSource});
  await context.route("**/*",route=>route.request().url().startsWith(url)?route.continue():route.abort());
