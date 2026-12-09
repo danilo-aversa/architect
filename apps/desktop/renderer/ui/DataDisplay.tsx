@@ -1,0 +1,142 @@
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Button, ToggleButton } from "./Buttons.js";
+import { Checkbox, Dropdown } from "./Controls.js";
+import { Icon, IconButton, type IconName } from "./Icon.js";
+import { Panel, SelectableCard } from "./Surfaces.js";
+import { Tooltip } from "./Tooltip.js";
+import { filterSort, selectRows, nextSort, moveColumn, virtualWindow, copyViewConfig, type ViewConfig, type DataRow, type DataColumn, type SortKey } from "./data-model.js";
+
+export type StatusTone="info"|"success"|"warning"|"danger"|"neutral"|"running";
+export function statusTone(state:string):StatusTone {
+  switch(state.toLowerCase()) {
+    case "completed": case "done": case "passed": case "resolved": case "approved": return "success";
+    case "failed": case "error": case "blocked": return "danger";
+    case "review": case "paused": case "warning": return "warning";
+    case "running": return "running";
+    case "in progress": return "info";
+    case "archived": case "skipped": case "queued": case "idle": case "cancelled": case "not run": return "neutral";
+    default: return "info";
+  }
+}
+export function StatusBadge({label,tone="info"}:{label:string;tone?:StatusTone}){
+  const name:Record<StatusTone,IconName>={info:"info",success:"success",warning:"warning",danger:"error",neutral:"clock",running:"busy"};
+  return <span className="wb-data-badge" data-tone={tone}><Icon name={name[tone]} busy={tone==="running"}/>{label}</span>;
+}
+export function Tag({children}:{children:ReactNode}){return <span className="wb-data-tag">{children}</span>;}
+export function ProgressBar({label,value,context}:{label:string;value:number;context?:string}){
+  const n=Number.isFinite(value)?Math.min(100,Math.max(0,value)):undefined;
+  return <div className="wb-progress"><div className="wb-progress-caption"><span>{label}{context?" · "+context:""}</span><span className="wb-numeric">{n===undefined?"Unknown":n+"%"}</span></div><progress aria-label={label} max={100} {...(n===undefined?{}:{value:n})}/></div>;
+}
+export function relativeDateText(value:number,now=Date.now(),locale="en-GB"){
+  if(!Number.isFinite(value)||!Number.isFinite(now)||!Number.isFinite(new Date(value).getTime()))return "Unknown date";
+  const seconds=Math.round((value-now)/1000),abs=Math.abs(seconds);
+  const unit:Intl.RelativeTimeFormatUnit=abs<60?"second":abs<3600?"minute":abs<86400?"hour":"day";
+  const divisor=unit==="second"?1:unit==="minute"?60:unit==="hour"?3600:86400;
+  return new Intl.RelativeTimeFormat(locale,{numeric:"auto"}).format(Math.round(seconds/divisor),unit);
+}
+export function RelativeDate({value,now=Date.now()}:{value:number;now?:number}){
+  const relative=relativeDateText(value,now);
+  if(relative==="Unknown date")return <span className="wb-detail">{relative}</span>;
+  const absolute=new Date(value).toLocaleString("en-GB");
+  return <time dateTime={new Date(value).toISOString()} title={absolute} aria-label={relative+" ("+absolute+")"}>{relative}</time>;
+}
+export type TreeNode={id:string;label:string;icon?:IconName;children?:readonly TreeNode[]};
+export function TreeView({nodes,selected,onSelect}:{nodes:readonly TreeNode[];selected:string;onSelect:(id:string)=>void}){
+  function label(node:TreeNode){return <Tooltip text={node.label} className="wb-tree-label-anchor" overflowOnly focusOwner><span className="wb-tree-label" data-tooltip-truncate>{node.label}</span></Tooltip>;}
+  function render(items:readonly TreeNode[]){return <ul>{items.map(node=><li key={node.id}>{node.children?.length?<details open><summary><span className="wb-tree-chevron"><Icon name="expand"/></span><Icon name={node.icon??"folder"}/>{label(node)}</summary>{render(node.children)}</details>:<Button className="wb-tree-leaf" variant="secondary" icon={node.icon??"file"} aria-pressed={node.id===selected} onClick={()=>onSelect(node.id)}>{label(node)}</Button>}</li>)}</ul>;}
+  return <div className="wb-tree" role="group" aria-label="Hierarchy">{render(nodes)}</div>;
+}
+export function SeriesBars({items,label,multicolor=false}:{items:readonly {label:string;value:number}[];label:string;multicolor?:boolean}){
+  const max=Math.max(1,...items.map(x=>x.value));
+  return <div className="wb-chart-bars" role="group" aria-label={label}>{items.map((item,i)=><div key={item.label} className="wb-chart-row"><span>{item.label}</span><span className="wb-chart-track" aria-hidden="true"><span className="wb-chart-fill" style={{inlineSize:Math.max(0,item.value)/max*100+"%",background:multicolor?"var(--wb-chart-"+(i%5+1)+")":"var(--wb-chart-1)"}}/></span><span className="wb-numeric">{item.value}</span></div>)}</div>;
+}
+type Saved=ViewConfig&{name:string};
+
+export function DataTable({rows,columns}:{rows:readonly DataRow[];columns:readonly DataColumn[]}){
+  const id=useId(),scroll=useRef<HTMLDivElement>(null),table=useRef<HTMLTableElement>(null),header=useRef<HTMLTableRowElement>(null),searchInput=useRef<HTMLInputElement>(null);
+  const [query,setQuery]=useState(""),[filters,setFilters]=useState<Record<string,string>>({}),[sort,setSort]=useState<SortKey[]>([]);
+  const [order,setOrder]=useState(()=>columns.map(c=>String(c.id))),[hidden,setHidden]=useState<string[]>([]),[saved,setSaved]=useState<Saved[]>([]),[preset,setPreset]=useState("");
+  const [columnWidths,setColumnWidths]=useState<Record<string,number>>({}),[resizing,setResizing]=useState<string|null>(null);
+  const resize=useRef<{id:string;start:number;width:number;unit:number}|null>(null);
+  const [selected,setSelected]=useState<string[]>([]),[active,setActive]=useState<string|null>(null),anchor=useRef<string|null>(null);
+  const [inline,setInline]=useState<string|null>(null),[inspector,setInspector]=useState<string|null>(null),[view,setView]=useState<"list"|"cards">("list");
+  const [offset,setOffset]=useState(0),[height,setHeight]=useState(288),[rowHeight,setRowHeight]=useState(26),[drop,setDrop]=useState<string|null>(null),dragged=useRef<string|null>(null);
+  const now=useMemo(()=>Date.now(),[rows]);
+  const searchableColumns=useMemo(()=>columns.map(c=>c.id==="updated"?{...c,display:(row:DataRow)=>relativeDateText(row.updated,now)+" "+new Date(row.updated).toLocaleString("en-GB")}:c),[columns,now]);
+  const filtered=useMemo(()=>filterSort(rows,searchableColumns,query,filters,sort),[rows,searchableColumns,query,filters,sort]);
+  const ids=useMemo(()=>filtered.map(r=>r.id),[filtered]);
+  const visibleSelected=selected.filter(id=>ids.includes(id)).length;
+  const activeFilterCount=columns.filter(c=>!!filters[c.id]?.trim()).length;
+  const hiddenFilterCount=columns.filter(c=>hidden.includes(c.id)&&!!filters[c.id]?.trim()).length;
+  const visible=order.filter(c=>!hidden.includes(c)).map(c=>columns.find(x=>x.id===c)).filter((c):c is DataColumn=>!!c);
+  const entries=useMemo(()=>filtered.flatMap(row=>inline===row.id?[{row,detail:false},{row,detail:true}]:[{row,detail:false}]),[filtered,inline]);
+  const {start,end,before,after}=virtualWindow(entries.length,offset,rowHeight,Math.min(height,576));
+  const current=active&&ids.includes(active)?active:ids[0]??null;
+  const focusVisible=entries.slice(start,end).some(e=>!e.detail&&e.row.id===current);
+  const info=rows.find(r=>r.id===inspector);
+  useLayoutEffect(()=>{
+    const el=scroll.current,h=header.current;if(!el||!h)return;
+    const measure=()=>{setHeight(Math.min(576,el.clientHeight||288));setRowHeight(Math.max(26,Math.ceil(h.getBoundingClientRect().height)));setOffset(el.scrollTop);};
+    measure();const observer=new ResizeObserver(measure);observer.observe(el);observer.observe(h);return()=>observer.disconnect();
+  },[view]);
+  useEffect(()=>{if(scroll.current){scroll.current.scrollTop=0;setOffset(0);}},[query,filters,sort]);
+  function choose(row:DataRow,toggle=false,range=false){setSelected(prev=>selectRows(ids,prev,anchor.current,row.id,toggle,range));setActive(row.id);if(!range)anchor.current=row.id;}
+  function focusRow(row:DataRow){setActive(row.id);const i=entries.findIndex(e=>!e.detail&&e.row.id===row.id);const el=scroll.current;if(el&&i>=0){const top=i*rowHeight;if(top<el.scrollTop)el.scrollTop=top;else if(top+rowHeight>el.scrollTop+el.clientHeight-rowHeight)el.scrollTop=top+2*rowHeight-el.clientHeight;setOffset(el.scrollTop);}}
+  function save(){const name=preset.trim();if(!name)return;setSaved(prev=>[...prev.filter(p=>p.name!==name),{name,...copyViewConfig({sort,order,hidden,widths:columnWidths,query,filters})}]);}
+  function restore(name:string){const p=saved.find(s=>s.name===name);if(p){const copy=copyViewConfig(p);setSort(copy.sort);setOrder(copy.order);setHidden(copy.hidden);setColumnWidths(copy.widths);setQuery(copy.query);setFilters(copy.filters);setPreset(p.name);}}
+  function cell(row:DataRow,c:DataColumn){if(c.id==="status")return <StatusBadge label={row.status} tone={statusTone(row.status)}/>;if(c.id==="category")return <Tag>{row.category}</Tag>;if(c.id==="updated")return <RelativeDate value={row.updated} now={now}/>;return <span className="wb-data-cell-text">{c.display?.(row)??row[c.id]}</span>;}
+  const defaultWidths=useMemo(()=>Object.fromEntries(columns.map(c=>[c.id,c.id==="name"?44:c.id==="status"?18:c.id==="category"?19:c.id==="progress"?11:c.id==="updated"?16:Math.min(32,rows.reduce((max,r)=>Math.max(max,String(c.display?.(r)??r[c.id]).length+3),Math.max(9,c.label.length+6)))])),[columns,rows]);
+  const widths=visible.map(c=>columnWidths[c.id]??defaultWidths[c.id]??12);
+  function resizeColumn(key:string,width:number){setColumnWidths(prev=>({...prev,[key]:Math.max(8,Math.min(64,Math.round(width)))}));}
+  const config=<div className="wb-data-config-content">
+    <div className="wb-data-config-group"><span className="wb-detail">Visible columns</span><div className="wb-data-config-columns">{order.map(key=>{const c=columns.find(x=>x.id===key);if(!c)return null;return <Checkbox key={key} label={c.label} checked={!hidden.includes(key)} disabled={!hidden.includes(key)&&visible.length===1} onChange={checked=>setHidden(prev=>checked?prev.filter(x=>x!==key):[...prev,key])}/>;})}</div></div>
+    <div className="wb-data-config-group"><span className="wb-detail">Saved views</span><div className="wb-data-config-actions">
+      <input className="wb-input" aria-label="Configuration name" placeholder="Configuration name" value={preset} onChange={e=>setPreset(e.target.value)}/><Button disabled={!preset.trim()} onClick={save} icon="save">Save view</Button>
+      <Dropdown label="Restore saved view" value="" options={[{value:"",label:"Restore view…"},...saved.map(p=>({value:p.name,label:p.name}))]} onChange={name=>{if(name)restore(name);}}/>
+      <Button onClick={()=>{setSort([]);setHidden([]);setOrder(columns.map(c=>String(c.id)));setFilters({});setQuery("");setColumnWidths({});}}>Reset view</Button>
+    </div></div></div>;
+  return <div>
+    <div className="wb-data-toolbar"><input ref={searchInput} className="wb-input" aria-label="Search all rows" placeholder="Search all rows…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<IconButton name="close" label="Clear table search" onClick={()=>{setQuery("");searchInput.current?.focus();}}/>}
+      <ToggleButton pressed={view==="list"} onToggle={()=>setView("list")}>List</ToggleButton><ToggleButton pressed={view==="cards"} onToggle={()=>setView("cards")}>Cards</ToggleButton>
+      <Button disabled={!current} icon="view" onClick={()=>setInspector(current)}>Inspector</Button>
+      <Button disabled={!current||view!=="list"} icon="expand" onClick={()=>setInline(v=>v===current?null:current)}>{inline!==null&&inline===current?"Collapse row":"Expand row"}</Button>
+    </div>
+    <details className="wb-data-config"><summary className="wb-summary"><Icon name="settings"/>Columns and saved views<Icon name="expand"/></summary>{config}</details>
+    <details className="wb-data-config"><summary className="wb-summary"><Icon name="filter"/>Column filters{activeFilterCount>0&&<Tag>{activeFilterCount} active</Tag>}<Icon name="expand"/></summary><div className="wb-data-filters">{columns.map(c=><label key={c.id} className="wb-field"><span>{c.label}{hidden.includes(c.id)?" (hidden column)":""}</span><input className="wb-input" aria-label={"Filter "+c.label} placeholder={"Filter "+c.label} value={filters[c.id]??""} onChange={e=>setFilters(prev=>({...prev,[c.id]:e.target.value}))}/></label>)}</div>{activeFilterCount>0&&<div className="wb-toolbar wb-data-filter-summary"><Button size="small" onClick={()=>setFilters({})}>Clear column filters</Button>{hiddenFilterCount>0&&<span className="wb-detail">{hiddenFilterCount} on hidden columns</span>}</div>}</details>
+    <div className="wb-data-toolbar"><p className="wb-detail" role="status">{filtered.length} records · {selected.length} selected{selected.length>visibleSelected?` (${selected.length-visibleSelected} outside filter)`:""} · Shift-click headers for multi-sort</p>{selected.length>0&&<Button onClick={()=>{setSelected([]);anchor.current=null;(table.current??searchInput.current)?.focus({preventScroll:true});}}>Clear selection</Button>}</div>
+    <div className="wb-data-layout" data-inspector={!!info}>
+      <div>{view==="list"?<div ref={scroll} className="wb-data-scroll" style={{blockSize:"18rem",maxBlockSize:"18rem",overflow:"auto"}} onScroll={e=>setOffset(e.currentTarget.scrollTop)}>
+        <table ref={table} className="wb-data-table" role="grid" aria-label="Project records" aria-multiselectable="true" aria-rowcount={entries.length+1} aria-colcount={visible.length} tabIndex={0}
+          aria-activedescendant={current&&focusVisible?id+"-row-"+current:undefined}
+          style={{"--wb-data-row-height":rowHeight+"px","--wb-data-min-width":widths.reduce((a,b)=>a+b,0)+"ch"} as CSSProperties}
+          onKeyDown={e=>{if(e.target!==e.currentTarget)return;if(!filtered.length)return;const index=Math.max(0,ids.indexOf(current??""));const next=e.key==="Home"?0:e.key==="End"?filtered.length-1:e.key==="ArrowDown"?Math.min(filtered.length-1,index+1):e.key==="ArrowUp"?Math.max(0,index-1):-1;
+            if(next>=0){e.preventDefault();const row=filtered[next]!;if(e.shiftKey)choose(row,e.ctrlKey||e.metaKey,true);focusRow(row);}else if(e.key===" "||e.key==="Enter"){e.preventDefault();choose(filtered[index]!,e.ctrlKey||e.metaKey,e.shiftKey);}}}>
+          <colgroup>{visible.map((c,i)=><col key={c.id} style={{width:widths[i]+"ch"}}/>)}</colgroup>
+          <thead><tr ref={header} aria-rowindex={1}>{visible.map((c,i)=>{const index=sort.findIndex(s=>s.id===c.id),direction=sort[index]?.direction;return <th key={c.id} scope="col" data-numeric={!!c.numeric} aria-sort={index===0?(direction==="asc"?"ascending":"descending"):undefined} data-drop={drop===c.id} data-resizing={resizing===c.id} draggable={resizing===null}
+            onDragStart={e=>{dragged.current=c.id;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",c.id);}}
+            onDragOver={e=>{if(dragged.current){e.preventDefault();setDrop(c.id);}}} onDragEnd={()=>{dragged.current=null;setDrop(null);}}
+            onDrop={e=>{e.preventDefault();const from=dragged.current;if(from)setOrder(prev=>moveColumn(prev,from,c.id));dragged.current=null;setDrop(null);}}>
+            <button type="button" aria-label={c.label+(direction?", "+direction+", sort priority "+(index+1):", not sorted")} onClick={e=>setSort(prev=>nextSort(prev,c.id,e.shiftKey))} onKeyDown={e=>{if(e.altKey&&(e.key==="ArrowLeft"||e.key==="ArrowRight")){e.preventDefault();const target=visible[i+(e.key==="ArrowRight"?1:-1)];if(target)setOrder(prev=>moveColumn(prev,c.id,target.id));}}}>{c.label}{direction&&<span className="wb-sort-order">{direction==="asc"?"↑":"↓"}{index+1}</span>}</button><span className="wb-column-resize" role="separator" aria-orientation="vertical" aria-label={"Resize "+c.label} aria-valuemin={8} aria-valuemax={64} aria-valuenow={widths[i]!} tabIndex={0} data-resizing={resizing===c.id}
+              onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();e.stopPropagation();e.currentTarget.focus();const cell=e.currentTarget.parentElement;if(!cell)return;resize.current={id:c.id,start:e.clientX,width:widths[i]!,unit:Math.max(1,cell.getBoundingClientRect().width/widths[i]!)};setResizing(c.id);e.currentTarget.setPointerCapture(e.pointerId);}}
+              onPointerMove={e=>{const drag=resize.current;if(drag?.id===c.id)resizeColumn(c.id,drag.width+(e.clientX-drag.start)/drag.unit);}}
+              onPointerUp={()=>{resize.current=null;setResizing(null);}} onPointerCancel={()=>{resize.current=null;setResizing(null);}} onLostPointerCapture={()=>{resize.current=null;setResizing(null);}}
+              onKeyDown={e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();e.stopPropagation();resizeColumn(c.id,widths[i]!+(e.key==="ArrowRight"?1:-1)*(e.shiftKey?4:1));}}}/></th>;})}</tr></thead>
+          <tbody>{before>0&&<tr aria-hidden="true" className="wb-data-spacer"><td colSpan={visible.length} style={{height:before,"--wb-spacer-height":before+"px"} as CSSProperties}/></tr>}
+          {entries.slice(start,end).map(({row,detail},i)=>detail?<tr key={row.id+"-detail"} aria-rowindex={start+i+2} className="wb-data-detail"><td colSpan={visible.length}>{row.reference} · {row.progress}% complete <button type="button" className="wb-button" onClick={()=>setInspector(row.id)}>Inspect</button></td></tr>:
+            <tr id={id+"-row-"+row.id} key={row.id} aria-rowindex={start+i+2} aria-selected={selected.includes(row.id)} data-active={row.id===current} data-data-row="" data-stripe={((start+i)%2===1)}
+              onMouseDown={e=>{if(e.button===0&&(e.shiftKey||e.ctrlKey||e.metaKey))e.preventDefault();}} onClick={e=>{choose(row,e.ctrlKey||e.metaKey,e.shiftKey);table.current?.focus({preventScroll:true});}} onDoubleClick={()=>setInline(v=>v===row.id?null:row.id)}>
+              {visible.map(c=><td key={c.id} className={c.numeric?"wb-numeric":undefined}>{cell(row,c)}</td>)}</tr>)}
+          {after>0&&<tr aria-hidden="true" className="wb-data-spacer"><td colSpan={visible.length} style={{height:after,"--wb-spacer-height":after+"px"} as CSSProperties}/></tr>}</tbody>
+        </table>{!filtered.length&&<p className="wb-detail">No matching records.</p>}
+      </div>:<CardPage rows={filtered} selected={selected} onSelect={row=>choose(row)} />}
+      </div>
+      {info&&<Panel title="Inspector" actions={<IconButton name="close" label="Close inspector" onClick={()=>setInspector(null)}/>}><div className="wb-data-inspector"><h3 className="wb-h3">{info.name}</h3><dl><dt>Reference</dt><dd>{info.reference}</dd><dt>State</dt><dd><StatusBadge label={info.status} tone={statusTone(info.status)}/></dd><dt>Category</dt><dd>{info.category}</dd><dt>Updated</dt><dd><RelativeDate value={info.updated} now={now}/></dd></dl><ProgressBar label="Completion" value={info.progress}/></div></Panel>}
+    </div>
+  </div>;
+}
+function CardPage({rows,selected,onSelect}:{rows:readonly DataRow[];selected:readonly string[];onSelect:(row:DataRow)=>void}){
+  const [page,setPage]=useState(0),size=24,max=Math.max(0,Math.ceil(rows.length/size)-1),current=Math.min(page,max);
+  useEffect(()=>{if(page!==current)setPage(current);},[page,current]);
+  return <div><div className="wb-grid">{rows.slice(current*size,(current+1)*size).map(row=><SelectableCard key={row.id} title={row.name} selected={selected.includes(row.id)} onSelect={()=>onSelect(row)}/>)}</div>
+    {!rows.length&&<p className="wb-detail">No matching records.</p>}<div className="wb-data-toolbar"><Button disabled={current===0} onClick={()=>setPage(current-1)}>Previous</Button><span className="wb-detail">{rows.length?`Page ${current+1} / ${max+1}`:"0 records"}</span><Button disabled={current>=max} onClick={()=>setPage(current+1)}>Next</Button></div></div>;
+}

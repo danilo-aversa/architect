@@ -1,0 +1,233 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Icon, type IconName } from "./Icon.js";
+import { Button } from "./Buttons.js";
+import { Tooltip } from "./Tooltip.js";
+import { isPaletteShortcut,stepActiveIndex,tabAfterClose } from "./interaction-model.js";
+import { normalizeSidebarWidth } from "./layout-model.js";
+
+export type NavSubsection = { id:string; label:string; icon:IconName };
+export type NavItem = { id:string; label:string; icon:IconName; subsections?:readonly NavSubsection[] };
+type NavGroupProps={item:NavItem;active:boolean;activeSubsection?:string|undefined;compact:boolean;open:boolean;onOpen:()=>void;onLeave:()=>void;onClose:()=>void;onNavigate:(id:string,subsection?:string)=>void};
+function SidebarNavGroup({item,active,activeSubsection,compact,open,onOpen,onLeave,onClose,onNavigate}:NavGroupProps){
+  const anchor=useRef<HTMLButtonElement>(null),popup=useRef<HTMLDivElement>(null),group=useRef<HTMLDivElement>(null),pointerType=useRef(""),keyboardEntry=useRef(false),id=useId();
+  const children=item.subsections??[];
+  const hasChildren=children.length>0;
+  useLayoutEffect(()=>{
+    const el=popup.current,button=anchor.current;if(!open||!hasChildren||!el||!button)return;
+    if(typeof el.showPopover==="function"&&!el.matches(":popover-open"))el.showPopover();
+    function place(){
+      if(!el||!button)return;
+      const r=button.getBoundingClientRect();
+      const rail=button.closest(".wb-nav-sidebar")?.getBoundingClientRect()??r;
+      // Use the stable, actual top-layer box, not rounded layout offsets.
+      // Keep one flyout geometry in both rail modes; only its anchor changes.
+      const viewportWidth=document.documentElement.clientWidth,viewportHeight=document.documentElement.clientHeight;
+      const box=el.getBoundingClientRect(),width=box.width,height=box.height;
+      const right=viewportWidth-rail.right,left=rail.left;
+      const side=right>=width+4||right>=left?"right":"left";
+      el.dataset.side=side;
+      el.style.left=Math.max(4,Math.min(side==="right"?rail.right:rail.left-width,viewportWidth-width-4))+"px";
+      el.style.top=Math.max(4,Math.min(r.top+(r.height-height)/2,viewportHeight-height-4))+"px";
+    }
+    function outside(event:PointerEvent){if(event.target instanceof Node&&!group.current?.contains(event.target))onClose();}
+    document.addEventListener("pointerdown",outside,true);
+    place();if(keyboardEntry.current){keyboardEntry.current=false;el.querySelector<HTMLButtonElement>(".wb-nav-subsection")?.focus({preventScroll:true});}const observer=new ResizeObserver(place);observer.observe(button);observer.observe(el);window.addEventListener("resize",place);window.addEventListener("scroll",place,true);
+    return()=>{document.removeEventListener("pointerdown",outside,true);observer.disconnect();window.removeEventListener("resize",place);window.removeEventListener("scroll",place,true);if(typeof el.hidePopover==="function"&&el.matches(":popover-open"))el.hidePopover();};
+  },[compact,open,hasChildren]);
+  function pointerOpen(event:ReactPointerEvent<HTMLDivElement>){if(event.pointerType!=="touch"&&hasChildren)onOpen();}
+  return <div ref={group} className="wb-nav-group" data-open={open} data-has-subsections={hasChildren}
+    onPointerEnter={e=>{if(e.pointerType!=="touch")onOpen();}} onPointerLeave={()=>{if(!group.current?.querySelector(":focus-visible"))onLeave();}}
+    onFocusCapture={e=>{if(hasChildren&&e.target instanceof HTMLElement&&e.target.matches(":focus-visible"))onOpen();}}
+    onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget)&&!e.currentTarget.matches(":hover"))onClose();}}
+    onKeyDown={e=>{
+      if(e.key==="Escape"&&open){e.preventDefault();e.stopPropagation();keyboardEntry.current=false;anchor.current?.focus({preventScroll:true});onClose();return;}
+      if(!hasChildren||e.target!==anchor.current||!["ArrowRight","ArrowDown"].includes(e.key))return;
+      e.preventDefault();e.stopPropagation();
+      if(open)popup.current?.querySelector<HTMLButtonElement>(".wb-nav-subsection")?.focus({preventScroll:true});
+      else{keyboardEntry.current=true;onOpen();}
+    }}>
+    <button ref={anchor} type="button" className="wb-button wb-nav-item" aria-label={item.label} title={item.label} aria-current={active?"page":undefined}
+      aria-expanded={hasChildren?open:undefined} aria-controls={hasChildren?id:undefined} onPointerDown={e=>{pointerType.current=e.pointerType;}} onClick={e=>{if(hasChildren&&e.detail!==0&&pointerType.current==="touch"&&!open){onOpen();return;}onNavigate(item.id);}}>
+      <Icon name={item.icon} size="navigation"/>{!compact&&<span className="wb-nav-label">{item.label}</span>}
+    </button>
+    {hasChildren&&<div ref={popup} id={id} role="group" aria-label={item.label+" subsections"} popover="manual" className="wb-nav-flyout"
+      data-open={open} inert={!open} aria-hidden={!open} onPointerEnter={pointerOpen}>
+      <div className="wb-nav-subsection-items">{children.map((child,i)=><button key={child.id} type="button" className="wb-button wb-nav-subsection" style={{"--wb-nav-subsection-index":i} as CSSProperties}
+        aria-label={child.label} title={child.label} aria-current={active&&activeSubsection===child.id?"page":undefined} onClick={()=>{onNavigate(item.id,child.id);anchor.current?.focus({preventScroll:true});onClose();}}>
+        <Icon name={child.icon}/><span className="wb-nav-label">{child.label}</span>
+      </button>)}</div>
+    </div>}
+  </div>;
+}
+export type SidebarLayout = { collapsed:boolean; width:number };
+export function NavigationFrame({ items, active, activeSubsection, onNavigate, children, status, layout, onLayout, collapseLocked = false }: { items: readonly NavItem[]; active: string; activeSubsection?:string|undefined; onNavigate: (id: string,subsection?:string) => void; children: ReactNode; status?: ReactNode; layout?: SidebarLayout; onLayout?: (value:SidebarLayout)=>void; collapseLocked?: boolean }) {
+  const [local,setLocal] = useState<SidebarLayout>({collapsed:false,width:160});
+  const {collapsed,width:preferredWidth}=layout??local;
+  const width=normalizeSidebarWidth(preferredWidth);
+  const [narrow,setNarrow]=useState(()=>window.matchMedia("(max-width: 38rem)").matches),[openGroup,setOpenGroup]=useState<string|null>(null);
+  const closeTimer=useRef<ReturnType<typeof setTimeout>|null>(null),frame=useRef<HTMLDivElement>(null);
+  const compact=collapsed||narrow;
+  function cancelClose(){if(closeTimer.current!==null){clearTimeout(closeTimer.current);closeTimer.current=null;}}
+  function openSubsections(id:string){cancelClose();setOpenGroup(id);}
+  function closeSubsections(id:string){cancelClose();setOpenGroup(current=>current===id?null:current);}
+  function leaveSubsections(id:string){cancelClose();closeTimer.current=setTimeout(()=>{setOpenGroup(current=>current===id?null:current);closeTimer.current=null;},160);}
+  useLayoutEffect(()=>{const el=frame.current;if(!el)return;const media=window.matchMedia("(max-width: 38rem)");const measure=()=>{const rem=parseFloat(getComputedStyle(document.documentElement).fontSize)||16;setNarrow(media.matches||(el.clientWidth>0&&el.clientWidth<=38*rem));};measure();const observer=new ResizeObserver(measure);observer.observe(el);media.addEventListener("change",measure);return()=>{observer.disconnect();media.removeEventListener("change",measure);if(closeTimer.current!==null)clearTimeout(closeTimer.current);};},[]);
+  useEffect(()=>{setOpenGroup(null);},[compact]);
+  function setCollapsed(change:(v:boolean)=>boolean){const next={collapsed:change(collapsed),width};setLocal(next);onLayout?.(next);}
+  function setWidth(change:number|((v:number)=>number)){const next={collapsed,width:normalizeSidebarWidth(typeof change==="number"?change:change(width))};setLocal(next);onLayout?.(next);}
+  const drag = useRef<{id:number;x:number;width:number} | null>(null);
+  const [resizingSidebar,setResizingSidebar]=useState(false);
+  const sidebarId = useId();
+  const resizeHandle=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{const d=drag.current;drag.current=null;setResizingSidebar(false);if(d&&resizeHandle.current?.hasPointerCapture(d.id))resizeHandle.current.releasePointerCapture(d.id);},[active,activeSubsection,compact,collapseLocked]);
+  const mainItems=items.filter(item=>item.id!=="settings"),settingsItems=items.filter(item=>item.id==="settings");
+  function navButton(item:NavItem){return <SidebarNavGroup key={item.id} item={item} active={item.id===active} activeSubsection={activeSubsection} compact={compact} open={openGroup===item.id} onOpen={()=>{if(item.subsections?.length)openSubsections(item.id);else{cancelClose();setOpenGroup(null);}}} onLeave={()=>leaveSubsections(item.id)} onClose={()=>closeSubsections(item.id)} onNavigate={onNavigate}/>;}
+  function move(e: ReactPointerEvent<HTMLDivElement>) { const d = drag.current; if(!compact&&!collapseLocked&&d?.id === e.pointerId) setWidth(d.width + e.clientX-d.x); }
+  function finish(e: ReactPointerEvent<HTMLDivElement>) { if(drag.current?.id !== e.pointerId) return; drag.current=null; setResizingSidebar(false); if(e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }
+  return <div ref={frame} className="wb-nav-layout" data-compact={compact} style={{"--wb-nav-width":compact ? "var(--wb-rail-width)" : width+"px"} as CSSProperties}>
+    <nav id={sidebarId} aria-label="Main sections" className="wb-nav-sidebar" data-collapsed={compact}>
+      <button type="button" className="wb-button wb-nav-item" aria-label={narrow||collapseLocked?"Sidebar condensed by current layout":collapsed?"Expand sidebar":"Collapse sidebar"} aria-expanded={!compact} disabled={narrow||collapseLocked} onPointerEnter={()=>{cancelClose();setOpenGroup(null);}} onClick={() => {cancelClose();setOpenGroup(null);setCollapsed(v=>!v);}}><Icon name="menu" size="navigation" />{!compact && <span className="wb-nav-label">Sections</span>}</button>
+      <div className="wb-nav-main-items">{mainItems.map(navButton)}</div>
+      {settingsItems.length>0&&<div className="wb-nav-end-items">{settingsItems.map(navButton)}</div>}
+    </nav>
+    <div ref={resizeHandle} role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-controls={sidebarId} aria-valuemin={120} aria-valuemax={320} aria-valuenow={width} tabIndex={compact||collapseLocked?-1:0} className="wb-split-separator wb-nav-resize" data-dragging={resizingSidebar} hidden={compact||collapseLocked}
+      onPointerDown={e=>{if(compact||collapseLocked||e.button!==0||drag.current)return;drag.current={id:e.pointerId,x:e.clientX,width};setResizingSidebar(true);e.currentTarget.focus({preventScroll:true});e.currentTarget.setPointerCapture(e.pointerId);}}
+      onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
+      onKeyDown={e=>{if(!compact&&!collapseLocked&&["ArrowLeft","ArrowRight","Home","End"].includes(e.key)){e.preventDefault();setWidth(v=>e.key==="Home"?120:e.key==="End"?320:v+(e.key==="ArrowRight"?8:-8));}}}/>
+    <div className="wb-nav-content">{children}</div>
+    {status!==undefined&&<footer className="wb-statusbar wb-nav-status">{status}</footer>}
+  </div>;
+}
+
+export type TabItem = { id:string; label:string; content:ReactNode; closable?:boolean };
+export function BrowserTabs({ tabs, active, onSelect, onClose, onMove, onAdd }: { tabs:readonly TabItem[]; active:string; onSelect:(id:string)=>void; onClose:(id:string)=>void|boolean; onMove:(from:string,to:string)=>void; onAdd?:()=>void }) {
+  const prefix=useId();
+  const buttons=useRef(new Map<string,HTMLButtonElement>());
+  const dragged=useRef<string|null>(null);
+  const [drop,setDrop]=useState<string|null>(null),[dragging,setDragging]=useState<string|null>(null);
+  const strip=useRef<HTMLDivElement>(null),positions=useRef(new Map<string,number>());
+  const pendingAddFocus=useRef(false),previousTabs=useRef(tabs.map(tab=>tab.id));
+  useLayoutEffect(()=>{
+    const list=strip.current;if(!list)return;
+    const reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const next=new Map<string,number>();
+    for(const tab of tabs){
+      const el=buttons.current.get(tab.id)?.parentElement;if(!el)continue;
+      const left=el.offsetLeft,previous=positions.current.get(tab.id);next.set(tab.id,left);
+      if(!reduced&&previous!==undefined&&Math.abs(previous-left)>1&&typeof el.animate==="function"){
+        for(const animation of el.getAnimations())if(animation.id==="wb-tab-reflow")animation.cancel();
+        const animation=el.animate([{transform:"translateX("+(previous-left)+"px)"},{transform:"translateX(0)"}],{duration:150,easing:"ease-out"});animation.id="wb-tab-reflow";
+      }
+    }
+    positions.current=next;
+    const button=buttons.current.get(active),selected=button?.parentElement;
+    if(selected){
+      const gutter=10,left=selected.offsetLeft-gutter,right=selected.offsetLeft+selected.offsetWidth+gutter;
+      if(left<list.scrollLeft)list.scrollLeft=left;
+      else if(right>list.scrollLeft+list.clientWidth)list.scrollLeft=right-list.clientWidth;
+    }
+    if(pendingAddFocus.current&&button){pendingAddFocus.current=false;button.focus({preventScroll:true});}
+    const removed=previousTabs.current.some(id=>!tabs.some(tab=>tab.id===id));previousTabs.current=tabs.map(tab=>tab.id);
+    if(removed&&button)requestAnimationFrame(()=>{if(button.isConnected&&!document.querySelector("dialog[open]")&&document.activeElement===document.body)button.focus({preventScroll:true});});
+  },[tabs,active]);
+  function focus(id:string){onSelect(id);buttons.current.get(id)?.focus({preventScroll:true});}
+  function close(tab:TabItem){if(!tab.closable)return;const next=tabAfterClose(tabs.map(t=>t.id),active,tab.id);if(onClose(tab.id)===false)return;if(tab.id===active&&next)focus(next);}
+  function key(e:ReactKeyboardEvent<HTMLButtonElement>,tab:TabItem){const i=tabs.indexOf(tab);
+    if(e.key==="Delete"&&tab.closable){e.preventDefault();close(tab);return;}
+    if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
+    e.preventDefault();const j=e.key==="Home"?0:e.key==="End"?tabs.length-1:(i+(e.key==="ArrowRight"?1:-1)+tabs.length)%tabs.length;const next=tabs[j];if(!next)return;
+    if(e.altKey){onMove(tab.id,next.id);buttons.current.get(tab.id)?.focus();}else focus(next.id);
+  }
+  return <><div className="wb-browser-tabstrip"><div ref={strip} role="tablist" aria-label="Subsections" className="wb-browser-tabs">{tabs.map(tab=><div role="presentation" className="wb-browser-tab" key={tab.id} data-active={tab.id===active} data-drop={drop===tab.id} data-dragging={dragging===tab.id}
+    onClick={e=>{if(e.target===e.currentTarget)focus(tab.id);}}
+    draggable onDragStart={e=>{dragged.current=tab.id;setDragging(tab.id);e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",tab.id);}}
+    onDragOver={e=>{if(dragged.current){e.preventDefault();e.dataTransfer.dropEffect="move";setDrop(tab.id);}}}
+    onDrop={e=>{if(!dragged.current)return;e.preventDefault();if(dragged.current!==tab.id)onMove(dragged.current,tab.id);dragged.current=null;setDragging(null);setDrop(null);}} onDragEnd={()=>{dragged.current=null;setDragging(null);setDrop(null);}}>
+      <button ref={el=>{if(el)buttons.current.set(tab.id,el);else buttons.current.delete(tab.id);}} type="button" role="tab" id={prefix+"-tab-"+tab.id} aria-controls={prefix+"-panel-"+tab.id} aria-selected={tab.id===active} tabIndex={tab.id===active?0:-1} className="wb-tab" onClick={()=>onSelect(tab.id)} onKeyDown={e=>key(e,tab)}>{tab.label}</button>
+      {tab.closable&&<button type="button" className="wb-button wb-tab-close" data-variant="secondary" aria-label={"Close "+tab.label} tabIndex={-1} onClick={()=>close(tab)}><Icon name="close"/></button>}
+      <span className="wb-tab-separator" aria-hidden="true"/>
+    </div>)}</div>{onAdd&&<button type="button" className="wb-button wb-tab-add" aria-label="New tab" title="New tab" onClick={()=>{pendingAddFocus.current=true;onAdd();}}><Icon name="add"/></button>}</div>
+    {tabs.map(tab=><div key={tab.id} id={prefix+"-panel-"+tab.id} role="tabpanel" aria-labelledby={prefix+"-tab-"+tab.id} hidden={tab.id!==active} className="wb-nav-body" tabIndex={0}>{tab.content}</div>)}
+  </>;
+}
+
+export type NavAction = {id:string;label:string;icon:IconName;run:()=>void;shortcut?:string;group?:string;iconOnly?:boolean;priority?:number};
+export function ActionMenu({label,actions,context=false}: {label:string;actions:readonly NavAction[];context?:boolean}) {
+  const [open,setOpen]=useState(false);
+  const root=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null);
+  const id=useId();
+  function close(restore=false){setOpen(false);if(restore)trigger.current?.focus();}
+  useEffect(()=>{if(!open)return;root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!root.current?.contains(e.target))setOpen(false);};document.addEventListener("pointerdown",outside);return()=>document.removeEventListener("pointerdown",outside);},[open]);
+  return <div ref={root} className="wb-nav-menu-anchor" onContextMenu={e=>{if(context){e.preventDefault();setOpen(true);}}} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))close();}} onKeyDown={e=>{
+    if(!open)return;
+    if(e.key==="Escape"){e.preventDefault();e.stopPropagation();close(true);return;}
+    if(!["ArrowDown","ArrowUp","Home","End"].includes(e.key))return;
+    e.preventDefault();const nodes=Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')??[]);if(!nodes.length)return;const index=nodes.indexOf(document.activeElement as HTMLButtonElement);nodes[e.key==="Home"?0:e.key==="End"?nodes.length-1:(index+(e.key==="ArrowDown"?1:-1)+nodes.length)%nodes.length]?.focus();
+  }}>
+    <button ref={trigger} type="button" className={context?"wb-button wb-button-with-icon":"wb-button wb-icon-button"} aria-label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={id} onClick={()=>open?close(true):setOpen(true)}><Icon name={context?"menu":"more"}/>{context&&label}</button>
+    <div id={id} hidden={!open} className={open?"wb-nav-menu wb-floating-surface":undefined} data-context={context} role="menu" aria-label={label}>
+      {actions.map(a=><button key={a.id} type="button" role="menuitem" tabIndex={-1} className="wb-button" data-variant="secondary" onClick={()=>{close(true);a.run();}}><Icon name={a.icon}/><span>{a.label}</span>{a.shortcut&&<kbd>{a.shortcut}</kbd>}</button>)}
+    </div>
+  </div>;
+}
+
+export function OverflowToolbar({label,actions}: {label:string;actions:readonly NavAction[]}) {
+  const root=useRef<HTMLDivElement>(null),measure=useRef<HTMLDivElement>(null);
+  const [count,setCount]=useState(actions.length);
+  const sorted=[...actions].sort((a,b)=>(b.priority??0)-(a.priority??0));
+  useLayoutEffect(()=>{
+    const el=root.current,m=measure.current;if(!el||!m)return;
+    function recalc(){if(!el||!m)return;const widths=Array.from(m.children).map(child=>child.getBoundingClientRect().width);let used=0,n=0;const limit=el.clientWidth;for(let i=0;i<widths.length;i++){const w=widths[i]??0;const next=used+w+(i?4:0);const reserve=i<widths.length-1?36:0;if(next+reserve>limit)break;used=next;n++;}setCount(n);}
+    recalc();const observer=new ResizeObserver(recalc);observer.observe(el);observer.observe(m);return()=>observer.disconnect();
+  },[actions.length]);
+  function divider(i:number){return i>0&&sorted[i]?.group!==sorted[i-1]?.group;}
+  return <div className="wb-overflow-toolbar" role="group" aria-label={label} ref={root}>
+    <div className="wb-toolbar-measure" ref={measure} aria-hidden="true">{sorted.map((a,i)=><span key={a.id} className="wb-button-with-icon">{divider(i)&&<span className="wb-toolbar-divider"/>}<span className={a.iconOnly?"wb-button wb-icon-button":"wb-button wb-button-with-icon"}><Icon name={a.icon}/>{!a.iconOnly&&a.label}</span></span>)}</div>
+    <div className="wb-toolbar-actions">{sorted.slice(0,count).map((a,i)=><span className="wb-button-with-icon" key={a.id}>{divider(i)&&<span className="wb-toolbar-divider"/>}<Button className={a.iconOnly?"wb-icon-button":""} icon={a.icon} aria-label={a.label} title={a.label} onClick={a.run}>{a.iconOnly?null:a.label}</Button></span>)}</div>
+    {count<sorted.length&&<ActionMenu label="More toolbar actions" actions={sorted.slice(count)}/>}
+  </div>;
+}
+
+export type BreadcrumbItem={id:string;label:string;icon?:IconName;run?:()=>void};
+/** Ancestors may be navigable or contextual; the last segment is always the current location. */
+export function Breadcrumb({items,label}: {items:readonly BreadcrumbItem[];label?:string}) {
+  if(!items.length)return null;
+  return <nav className="wb-breadcrumb" aria-label={label??"Breadcrumb"}><ol>{items.map((item,i)=>{
+    const current=i===items.length-1;
+    const content=<>{item.icon&&<Icon name={item.icon}/>}<span className="wb-breadcrumb-label" data-tooltip-truncate>{item.label}</span></>;
+    return <li key={item.id} data-current={current}>
+      {i>0&&<span className="wb-breadcrumb-separator" aria-hidden="true"><Icon name="next"/></span>}
+      <Tooltip text={item.label} overflowOnly className="wb-breadcrumb-anchor">
+        {current?<span className="wb-breadcrumb-segment" aria-current="page">{content}</span>:item.run?<button type="button" className="wb-button wb-breadcrumb-segment wb-breadcrumb-action" onClick={item.run}>{content}</button>:<span className="wb-breadcrumb-segment">{content}</span>}
+      </Tooltip>
+    </li>;
+  })}</ol></nav>;
+}
+
+export type Command = NavAction & {category:"Command"|"Function"|"Entity"|"Recent"};
+export function CommandPalette({commands,label="Command palette"}: {commands:readonly Command[];label?:string}) {
+  const dialog=useRef<HTMLDialogElement>(null),input=useRef<HTMLInputElement>(null),opener=useRef<HTMLElement|null>(null),trigger=useRef<HTMLSpanElement>(null),results=useRef<HTMLDivElement>(null);
+  const [query,setQuery]=useState(""),[selected,setSelected]=useState(0);
+  const id=useId();
+  const filtered=commands.filter(c=>(c.label+" "+c.category).toLowerCase().includes(query.trim().toLowerCase()));
+  function open(){const d=dialog.current;if(!d||d.open)return;opener.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setQuery("");setSelected(0);d.showModal();input.current?.focus();}
+  function close(){dialog.current?.close();}
+  useEffect(()=>{const hotkey=(e:KeyboardEvent)=>{if(!isPaletteShortcut(e)||document.querySelector("dialog[open]")||!trigger.current?.getClientRects().length)return;e.preventDefault();open();};document.addEventListener("keydown",hotkey);return()=>document.removeEventListener("keydown",hotkey);},[]);
+  useLayoutEffect(()=>{const list=results.current,option=document.getElementById(id+"-option-"+selected);if(!dialog.current?.open||!list||!option)return;const a=list.getBoundingClientRect(),b=option.getBoundingClientRect();if(b.top<a.top)list.scrollTop+=b.top-a.top;else if(b.bottom>a.bottom)list.scrollTop+=b.bottom-a.bottom;},[selected,filtered.length,id]);
+  function run(c:Command){close();c.run();}
+  return <><span className="wb-command-trigger" ref={trigger}><Button icon="search" aria-haspopup="dialog" aria-controls={id+"-dialog"} onClick={open}>{label}</Button></span><dialog ref={dialog} id={id+"-dialog"} className="wb-dialog wb-command-dialog" aria-labelledby={id} onClose={()=>opener.current?.focus()}>
+    <h3 id={id} className="wb-h3">Command palette</h3>
+    <input ref={input} className="wb-input" role="combobox" aria-autocomplete="list" aria-expanded={true} aria-controls={id+"-results"} aria-activedescendant={filtered[selected]?id+"-option-"+selected:undefined} aria-label="Search commands, functions and entities" placeholder="Search commands, functions and entities…" value={query} onChange={e=>{setQuery(e.target.value);setSelected(0);}} onKeyDown={e=>{
+      if(e.nativeEvent.isComposing)return;
+      if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();setSelected(v=>stepActiveIndex(filtered.length,v,e.key==="ArrowDown"?1:-1));}
+      if(e.key==="Enter"){e.preventDefault();const c=filtered[selected];if(c)run(c);}
+    }}/>
+    <div ref={results} id={id+"-results"} className="wb-command-results" role="listbox" aria-label="Results">{filtered.map((c,i)=><button type="button" role="option" tabIndex={-1} aria-selected={i===selected} id={id+"-option-"+i} key={c.id} className="wb-button wb-command-item" data-variant="secondary" data-highlighted={i===selected} onClick={()=>run(c)}><Icon name={c.icon}/><span>{c.label}<small className="wb-caption"> · {c.category}</small></span>{c.shortcut&&<kbd>{c.shortcut}</kbd>}</button>)}{!filtered.length&&<p className="wb-detail" role="status">No results.</p>}</div>
+    <Button variant="secondary" onClick={close}>Close</Button>
+  </dialog></>;
+}
+
+export function SecondaryNavigation({label,items,active,onSelect}: {label:string;items:readonly NavItem[];active:string;onSelect:(id:string)=>void}) {
+  const content=<div className="wb-secondary-nav" role="group" aria-label={label}>{items.map(i=><Button key={i.id} variant="secondary" icon={i.icon} aria-pressed={i.id===active} onClick={()=>onSelect(i.id)}>{i.label}</Button>)}</div>;
+  return items.length>5?<details open><summary className="wb-summary">{label}</summary>{content}</details>:<div><h3 className="wb-h3 wb-section-heading">{label}</h3>{content}</div>;
+}
