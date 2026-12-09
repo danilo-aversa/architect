@@ -15,7 +15,7 @@ Architect is project memory, not an execution system. Use this skill whenever st
 
 For project-facing output, follow architect-communication; use the relevant template only. For a simple lookup, answer directly with a source pointer and material uncertainty, not a formal report.
 
-## Runtime operations in Architect 0.15
+## Runtime operations in Architect 0.18
 
 Discover the installed tools; do not assume future APIs exist. In the current native bridge:
 - Start with project_overview, then search_knowledge with a targeted query (usually five hits). Save changeCursor and use knowledge_changes since that cursor later. Follow until/nextSince only if more changes matter.
@@ -24,8 +24,12 @@ Discover the installed tools; do not assume future APIs exist. In the current na
 - Registers: shared_register_info describes the explicitly selected register; get_register_column gives select options; query_register requires explicit columnIds (1–8); get_register_cell returns typed value and revision. Use bodyOffset for a longer string; never reconstruct an entire register by default.
 - Mutations: create_knowledge with a client UUID, update_knowledge with exact revision and patch, set_register_cell with register/row/column IDs and exact cell revision. An untouched cell has revision "0". Writes require the relevant independent grant.
 
-A denied scope, revoked connection or unavailable tool is not permission to search another project or expose local data. The user must change the grant explicitly. Local and remote grants are distinct; reconnect after scope changes. Repository and architecture have independent read-only sharing grants. No compiler type-resolution or automatic task packet is available yet. Documents are local-only in this version.
+A denied scope, revoked connection or unavailable tool is not permission to search another project or expose local data. The user must change the grant explicitly. Local and remote grants are distinct; reconnect after scope changes. Repository and architecture have independent read-only sharing grants. No compiler type-resolution or automatic task packet is available yet. A connection can explicitly share one document read-only.
 
 ## Source and architecture evidence
 
 When code matters, repository_overview returns snapshot generation, timestamp and completeness; search_repository uses targeted query and kind files/symbols/imports. Return only useful hits. Read the relevant declaration with read_source using the exact path, hash, generation and startByte/endByte, and follow nextOffset only if needed. A stale hash or generation means refresh locally, not invent the current code. An incomplete index or path heuristic cannot prove that a dependency is absent or resolved by a compiler. Use search_architecture for declared entities, get_architecture_entity for metadata or one bounded description window, and architecture_relationships for compact related entities and AI-visible Knowledge. Request targetKind=source explicitly and only with both grants; use returned source anchor to read the exact bytes. Authored design, source observations and inference must remain distinct. Do not fetch the complete graph or all source files.
+
+## Cross-domain discovery
+
+Use search_project for a targeted question that spans multiple shared domains. Prefer the narrowest domains; the default searches enabled Knowledge, architecture, documents, work, files, symbols and register domains. It returns compact pointers within one budget, not full records. Check each domain state and more flag; an unavailable/partial index is not evidence of absence. Expand with the domain-specific search or exact-ID getter, not by requesting all data. For documents, document_outline returns section IDs and revisions; search the outline, then get_document_section with documentId/id, exact revision and bodyOffset. Continue with nextOffset only if needed. A stale outlineRevision requires restarting the outline search. Archived sections and unshared documents remain unavailable.

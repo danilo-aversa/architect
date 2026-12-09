@@ -28,7 +28,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     if(selection.canceled||!selection.filePaths[0])return null;
     const args={projectId,path:selection.filePaths[0],delimiter};
     const preview=await core.call("register.import.preview",args);
-    const answer=await dialog.showMessageBox(win,{type:"question",buttons:["Cancel","Import new register"],defaultId:0,cancelId:0,title:"Preview register import",message:preview.name+" — "+preview.rows+" rows, "+preview.columns.length+" columns",detail:"Columns: "+preview.columns.join(" | ")+"\n\nPreview:\n"+preview.sample.map(row=>row.map(v=>JSON.stringify(v)).join(" | ")).join("\n")+"\n\nAll cells are imported as text. No existing register will be overwritten."});
+    const answer=await dialog.showMessageBox(win,{type:"question",buttons:["Cancel","Import new register"],defaultId:0,cancelId:0,title:"Preview register import",message:preview.name+" — "+preview.rows+" rows, "+preview.columns.length+" columns",detail:"Columns: "+preview.columns.slice(0,8).map(v=>v.slice(0,60)).join(" | ")+(preview.columns.length>8?" …":"")+"\n\nPreview (first eight columns):\n"+preview.sample.map(row=>row.slice(0,8).map(v=>JSON.stringify(v)).join(" | ")).join("\n")+"\n\nAll cells are imported as text. No existing register will be overwritten."});
     if(answer.response!==1)return null;
     return core.call("register.import.commit",{...args,digest:preview.digest});
   });

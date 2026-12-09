@@ -37,3 +37,5 @@ Architecture now stores declared components, interfaces, contracts and their rev
 Documents provide stable hierarchical sections, section revision history, reordering and non-destructive Markdown import/export. See [Documents](docs/DOCUMENTS.md).
 
 Settings supports non-destructive restoration of a verified Architect backup into a separate empty directory and opening another existing workspace. The original workspace remains untouched. Restore currently accepts known Architect SQLite schemas up to 2 GiB; use trusted backups only. A workspace selected through Settings applies to the relaunched instance; a normal launch returns to its default or ARCHITECT_DATA_DIR workspace.
+
+MCP supports an explicitly selected read-only document and cross-domain `search_project` under a single response budget. Registers support atomic CSV/TSV import into a new text register and full CSV export with spreadsheet formula protection. See [Registers](docs/REGISTERS.md).
