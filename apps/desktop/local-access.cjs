@@ -7,7 +7,7 @@ const reads=new Set(["context.overview","context.search","context.get","context.
 const writes=new Set(["context.create","context.update"]);
 const MAX=1024*1024;
 class LocalAccess {
- constructor(core,data,bridge,changed){this.core=core;this.path=join(data,"mcp-local.json");this.bridge=bridge;this.changed=changed;this.session=null;this.starting=false;rmSync(this.path,{force:true});}
+ constructor(core,data,bridge,changed,mutated=()=>{}){this.mutated=mutated;this.core=core;this.path=join(data,"mcp-local.json");this.bridge=bridge;this.changed=changed;this.session=null;this.starting=false;rmSync(this.path,{force:true});}
  status(){const s=this.session;return {active:!!s,projectId:s?.projectId??null,allowWrite:s?.allowWrite??false,configPath:this.path,bridge:this.bridge};}
  async enable(projectId,allowWrite){
   if(this.starting)throw Error("Connection is starting");
@@ -48,6 +48,7 @@ class LocalAccess {
     if(!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method)))return reject("Operation not enabled for this connection");
     if(!r.params||typeof r.params!=="object"||Array.isArray(r.params)||r.params.projectId!==s.projectId)return reject("Project scope mismatch");
     const result=await this.core.call(r.method,{...r.params,projectId:s.projectId});
+    if(writes.has(r.method))this.mutated({projectId:s.projectId,id:result.id,revision:result.revision});
     if(this.session!==s)return reject("Connection disabled");
     reply({ok:true,result});
    }catch(e){reject(String(e?.message||"Request rejected").slice(0,512));}

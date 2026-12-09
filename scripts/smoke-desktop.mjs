@@ -46,7 +46,7 @@ try{
  assert.equal((await tool("update_knowledge",{id,revision:"1",patch:{summary:"stale"}})).isError,true);
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await page.getByRole("button",{name:"Close AI context"}).click();
  await page.getByRole("textbox",{name:"Search knowledge",exact:true}).fill("MCP record");
- await page.getByRole("button",{name:/MCP record/}).click();assert.equal(await page.getByRole("textbox",{name:"Summary",exact:true}).inputValue(),"Updated via MCP");
+ await page.getByRole("button",{name:/MCP record/}).click();await page.waitForFunction(()=>document.querySelector('[aria-label="Summary"]')?.value==="Updated via MCP",null,{timeout:20000});assert.equal(await page.getByRole("textbox",{name:"Summary",exact:true}).inputValue(),"Updated via MCP");
  console.log("Local MCP real stdio: scope, compact reads, read-only denial, revocation, create/update, conflict, desktop visibility PASS");
  await page.getByRole("button",{name:"Collaboration",exact:true}).click();
  await page.getByRole("button",{name:"New work item",exact:true}).click();

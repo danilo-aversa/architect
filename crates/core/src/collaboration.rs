@@ -64,7 +64,11 @@ fn current(c:&Connection,p:&str,n:&str)->Result<Value>{
     let data=c.query_row("SELECT provider,link,predecessor_id,created_at FROM chat_conversations WHERE project_id=? AND slot_id=? AND id=?",
         params![p,n,conv],|r|Ok(json!({"provider":r.get::<_,String>(0)?,"link":r.get::<_,String>(1)?,"predecessorId":r.get::<_,Option<String>>(2)?,"createdAt":r.get::<_,String>(3)?})))?;
     let assignment=event(c,p,v["assignmentId"].as_str())?;let delivery=event(c,p,v["deliveryId"].as_str())?;
-    v["conversation"]=data;v["currentAssignment"]=assignment;v["latestDelivery"]=delivery;Ok(v)
+    let mut linked=Vec::new();
+    if let Some(ids)=assignment["payload"]["workIds"].as_array(){
+        for n in ids { if let Some(n)=n.as_str(){let w=work(c,p,n)?;linked.push(json!({"id":w["id"],"workId":w["workId"],"title":w["title"],"status":w["status"]}));} }
+    }
+    v["conversation"]=data;v["currentAssignment"]=assignment;v["latestDelivery"]=delivery;v["linkedWorkItems"]=json!(linked);Ok(v)
 }
 fn add_event(tx:&Transaction<'_>,p:&str,n:&str,conv:&str,kind:&str,payload:Value)->Result<String>{
     let e=Uuid::new_v4().to_string();
