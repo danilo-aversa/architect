@@ -43,7 +43,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force artifacts | Out-Null
           node scripts/prepare-remote-plugin.mjs artifacts/architect-remote-setup
-          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Remote packaging failed' }
+          node scripts/prepare-remote-plugin.mjs artifacts/architect-local-setup local
+          if ($LASTEXITCODE -ne 0) { throw 'Local packaging failed' }
       - name: Verify registered mapping archive using isolated format fixture
         shell: powershell
         run: |
@@ -57,6 +59,38 @@ jobs:
             try { $mapping = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
             if ($mapping.apps.architect.id -ne 'plugin_asdk_app_FORMAT_TEST_ONLY') { throw 'Incorrect mapping' }
           } finally { $z.Dispose(); Remove-Item -LiteralPath $testZip -Force }
+      - name: Verify Local binder without copying the private grant
+        shell: powershell
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP ('architect-local-format-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          try {
+            $bridge = Join-Path $fixture 'architect-mcp.exe'
+            $grant = Join-Path $fixture 'mcp-local.json'
+            $descriptor = Join-Path $fixture 'descriptor.json'
+            $zip = Join-Path $fixture 'Local.zip'
+            Set-Content -LiteralPath $bridge -Value 'not executed'
+            Set-Content -LiteralPath $grant -Value '{"token":"PRIVATE_FIXTURE_ONLY"}'
+            @{mcpServers=@{architect=@{command=$bridge;args=@('--config',$grant)}}} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $descriptor
+            & ./artifacts/architect-local-setup/Bind-ArchitectLocal.ps1 -OutputZip $zip -ClientConfigPath $descriptor
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $z=[IO.Compression.ZipFile]::OpenRead($zip)
+            try {
+              $names=@($z.Entries | ForEach-Object { $_.FullName.Replace('\','/') })
+              if ($names -contains 'mcp-local.json' -or $names -contains 'architect-mcp.exe') { throw 'Private grant or executable copied' }
+              $reader=New-Object IO.StreamReader($z.GetEntry('mcp.json').Open())
+              try { $raw=$reader.ReadToEnd();$mcp=$raw|ConvertFrom-Json } finally { $reader.Dispose() }
+              if ($raw.Contains('PRIVATE_FIXTURE_ONLY') -or $mcp.mcpServers.architect.command -ne $bridge -or $mcp.mcpServers.architect.args[1] -ne $grant -or $mcp.mcpServers.architect.type -ne 'stdio') { throw 'Incorrect local mapping' }
+              Write-Output 'LOCAL BINDER PASS: canonical skills, exact paths, no grant token or executable'
+            } finally { $z.Dispose() }
+          } finally { Remove-Item -LiteralPath $fixture -Recurse -Force }
+      - name: Upload Local setup bundle (no private paths)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Architect-Local-Setup
+          path: artifacts/architect-local-setup/
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload private connection setup bundle (no app ID)
         uses: actions/upload-artifact@v4
         with:

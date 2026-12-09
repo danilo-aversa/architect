@@ -1,1 +1,1 @@
-Rebuild canonical eight-skill package; verify local and remote manifests and Windows binder. 2026-12-09.
+Package and test native Windows Local binder and canonical Remote setup. 2026-12-09.

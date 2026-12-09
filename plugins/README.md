@@ -38,3 +38,7 @@ Local package generation requires `--config` pointing to the exact configuration
 ## Private cloud package handoff
 
 The Remote setup archive is built from the canonical skills and includes a Windows PowerShell binder. It is not itself a connected plugin: create the private MCP connection in ChatGPT through Secure MCP Tunnel first, then bind the actual Architect `plugin_asdk_app_…` ID to the package. The binder creates a new upload ZIP containing only the manifest, skills and registered-app mapping; it never packages tokens, paths to the bridge, or a fake server URL. Use private ZIP upload where the account/workspace supports it; otherwise use Plugin Creator with the actual registered connection. Public submission is not supported by this private tunnel arrangement.
+
+## Windows Local setup bundle
+
+The existing plugin distribution workflow also builds an Architect-Local-Setup archive from the same canonical skills. Its PowerShell binder takes the exact **Copy client configuration** JSON from the enabled Local connection (clipboard or explicit descriptor file), validates the bridge and grant paths, and builds the private Local package without Node.js. The grant's contents are never read or copied. Installation and a real supported Desktop client invocation remain separate user-side actions.
