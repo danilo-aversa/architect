@@ -5,6 +5,7 @@ use std::collections::{HashMap,HashSet};
 const MAX_COLS: i64=32;
 const MAX_CELL_BYTES:usize=4096;
 const MAX_ROWS:i64=20;
+const MAX_QUERY_BYTES:usize=2*1024*1024;
 const TABLE:&str="id,project_id,name,revision,updated_at";
 const COLUMN:&str="id,name,kind,position,options";
 
@@ -121,14 +122,17 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
         json_extract(sc.value,'$') {order},r.position,r.id LIMIT ?4 OFFSET ?5");
     let mut st=c.prepare(&sql)?;
     let ids=st.query_map(params![sort,t,q,limit+1,offset],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut items=Vec::new();let mut cellq=c.prepare("SELECT column_id,value,revision FROM register_cells WHERE register_id=? AND row_id=?")?;
+    let mut items=Vec::new();let mut response_bytes=serde_json::to_vec(&meta)?.len()+512;let mut cellq=c.prepare("SELECT column_id,value,revision FROM register_cells WHERE register_id=? AND row_id=?")?;
     for (r,pos) in ids.iter().take(limit as usize){
         let cells=cellq.query_map(params![t,r],|r|Ok((r.get::<_,String>(0)?,parse_json(1,&r.get::<_,String>(1)?)?,r.get::<_,i64>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut map=HashMap::new();for (k,v,rev) in cells{if selected.contains(k.as_str()){map.insert(k,json!({"value":v,"revision":rev.to_string()}));}}
-        items.push(json!({"id":r,"position":pos,"cells":map}));
+        let item=json!({"id":r,"position":pos,"cells":map});let cost=serde_json::to_vec(&item)?.len()+1;
+        if response_bytes+cost>MAX_QUERY_BYTES{ensure!(!items.is_empty(),"A row exceeds the query budget; select fewer columns");break;}
+        response_bytes+=cost;items.push(item);
     }
     let count:i64=c.query_row("SELECT count(*) FROM register_rows WHERE register_id=?",[t],|r|r.get(0))?;
-    Ok(json!({"register":meta,"items":items,"totalRows":count,"nextOffset":if ids.len()>limit as usize{Some(offset+limit)}else{None}}))
+    let next=if ids.len()>items.len(){Some(offset+items.len() as i64)}else{None};
+    Ok(json!({"register":meta,"items":items,"totalRows":count,"nextOffset":next}))
 }
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
@@ -200,6 +204,22 @@ mod tests{
         let mut output=Vec::new();export(&c,&p,&mut output).unwrap();
         let json:Value=serde_json::from_str(&format!("{{\"test\":0{}}}",String::from_utf8(output).unwrap())).unwrap();assert_eq!(json["registers"][0]["rows"][0]["cells"].as_array().unwrap().len(),2);
         assert!(valid_date("2024-02-29"));assert!(!valid_date("2025-02-29"));assert!(!valid_date("2026-13-01"));
+    }
+    #[test]fn oversized_pages_continue_without_dropping_rows(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let t=uid();
+        dispatch(&mut c,"register.create",&json!({"projectId":p,"registerId":t,"name":"Wide register"})).unwrap();
+        let mut cols=Vec::new();
+        for n in 0..32{let col=uid();dispatch(&mut c,"register.column.add",&json!({"projectId":p,"registerId":t,"columnId":col,"name":format!("Column {n}"),"kind":"Long text","revision":(n+1).to_string()})).unwrap();cols.push(col);}
+        let text="\u{0001}".repeat(4096);
+        for _ in 0..5{let r=uid();dispatch(&mut c,"register.row.add",&json!({"projectId":p,"registerId":t,"rowId":r})).unwrap();
+            let edits=cols.iter().map(|k|json!({"rowId":r,"columnId":k,"revision":"0","value":text})).collect::<Vec<_>>();
+            dispatch(&mut c,"register.cells.set",&json!({"projectId":p,"registerId":t,"edits":edits})).unwrap();}
+        let mut offset=0;let mut positions=Vec::new();
+        loop{let page=dispatch(&mut c,"register.query",&json!({"projectId":p,"registerId":t,"limit":20,"offset":offset})).unwrap();
+            assert!(serde_json::to_vec(&page).unwrap().len()<=MAX_QUERY_BYTES);
+            for row in page["items"].as_array().unwrap(){positions.push(row["position"].as_i64().unwrap());}
+            if let Some(next)=page["nextOffset"].as_i64(){assert!(next>offset);offset=next;}else{break;}}
+        assert_eq!(positions,vec![1,2,3,4,5]);
     }
     #[test]fn typed_sort_projection_and_paging(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let t=uid();let n=uid();

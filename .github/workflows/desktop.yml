@@ -8,6 +8,7 @@ on:
       - "scripts/**"
       - "Cargo.*"
       - "package*.json"
+      - "tsconfig.json"
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
 permissions:
@@ -61,6 +62,8 @@ jobs:
             package-lock.json
           if-no-files-found: error
           retention-days: 7
+      - name: Renderer typecheck
+        run: npm run typecheck
       - name: Build Windows desktop
         run: npm run package:win
       - name: Packaged application smoke
