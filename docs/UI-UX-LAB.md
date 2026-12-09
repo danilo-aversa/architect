@@ -1,5 +1,9 @@
 # UI/UX Lab — implementation evidence
 
+## Visual-first desktop catalogue
+
+Selecting a registered Architect component renders its compiled shared React component with interactive local examples and the selected theme. Details are optional; the Concept view is an editable declarative simulation, not an implementation screenshot. Existing prototype data and historical evidence are retained. The known full-application and individual screen prototype keys select actual current renderer screens, while unlinked prototypes remain explicitly conceptual. Current renderer screenshots carry the installed version, theme, dimensions and synthetic fixture provenance. Open live reference starts a separate sandboxed window with the same renderer and synthetic records; it has no production IPC, database, network or remote grant access. It permits navigating the fixture, not editing the real application or running project code. Full screen reference shows the actual captured image. The local visual reference does not require the MCP grant.
+
 ## Native Architect connection
 
 The packaged desktop application includes an isolated native Electron visual Lab. It uses the actual installed renderer with deterministic synthetic fixture data, a separate sandboxed preload and non-persistent Chromium session. The Lab cannot read the user's live desktop, project data, repository, credentials or arbitrary URLs; it does not execute imported application code. The same fixture and DOM diagnostics engine are reused by the external Playwright harness.
@@ -33,7 +37,7 @@ From the repository root with dependencies installed and renderer built:
 
 The existing report output contains PNGs, a report.json, and a per-state .evidence.json manifest with source, commit (or local), timestamp, theme, viewport, bounded diagnostic observations and SHA-256 of the PNG. Keep each manifest beside its PNG. A finding is an observation, not a design decision or approval.
 
-In Architect, open UI/UX, choose or create a Prototype, then use **Import implementation capture** and choose its .evidence.json. The passive importer checks the sibling PNG, fingerprint and size; the asset is stored via the existing managed image mechanism. Observations are appended without replacing authored decisions. Save the prototype to retain the evidence with the normal revision history; link it to the relevant Study or component via existing relationships. If the observations limit is reached, create a separate prototype. The UI currently imports one capture at a time, with an explicit local file picker.
+In Architect, open UI/UX, choose or create a Prototype, then open **Details**, use **Import implementation capture** and choose its .evidence.json. The passive importer checks the sibling PNG, fingerprint and size; the asset is stored via the existing managed image mechanism. Observations are appended without replacing authored decisions. Save the prototype to retain the evidence with the normal revision history; link it to the relevant Study or component via existing relationships. If the observations limit is reached, create a separate prototype. The UI currently imports one capture at a time, with an explicit local file picker.
 
 ## External stdio MCP
 

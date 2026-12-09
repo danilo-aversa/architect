@@ -68,11 +68,11 @@ function button({name,partial,act}){
  if(act)target.click();return true;
 }
 async function press(w,name,partial,deadline){await wait(w,button,{name,partial,act:true},name,deadline);}
-async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revision,screen},interactive=false){
+async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revision,screen},interactive=false,parent=null){
  if(!prototype&&!Object.hasOwn(VIEWS,scenario)||!THEMES.includes(theme)||!SIZES.includes(viewport))throw Error("Unknown fixture scenario, theme or viewport");
  if(activeWindow)throw Error("Another visual capture is running");
  const [width,height]=viewport.split("x").map(Number);
- const w=new BrowserWindow({show:false,useContentSize:true,width,height,frame:interactive,autoHideMenuBar:true,paintWhenInitiallyHidden:true,webPreferences:{
+ const w=new BrowserWindow({show:false,useContentSize:true,width,height,frame:interactive,...(parent&&!parent.isDestroyed()?{parent}:{}),autoHideMenuBar:true,paintWhenInitiallyHidden:true,webPreferences:{
   session:previewSession(interactive),preload:PRELOAD,contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,additionalArguments:theme==="light"?["--ux-lab-light"]:[]
  }});
  activeWindow=w;owner.window=w;
@@ -220,13 +220,14 @@ class VisualLab{
 }
 // Trusted local renderer API: fixed scenarios only; no project or arbitrary code input.
 let localTail=Promise.resolve();
-function installedScreen(args,interactive=false){
+function installedScreen(args,interactive=false,parent=null){
  // One local renderer request at a time; remote grants remain independent.
- const job=localTail.then(()=>renderInstalledScreen(args,interactive));localTail=job.catch(()=>{});return job;
+ const job=localTail.then(()=>renderInstalledScreen(args,interactive,parent));localTail=job.catch(()=>{});return job;
 }
-async function renderInstalledScreen({scenario,theme,viewport},interactive=false){
+async function renderInstalledScreen({scenario,theme,viewport},interactive=false,parent=null){
+ if(parent?.isDestroyed())throw Error("Reference owner closed");
  if(!Object.hasOwn(VIEWS,scenario)||!THEMES.includes(theme)||!SIZES.includes(viewport))throw Error("Unknown installed screen, theme or viewport");
- const v=await render({window:null},{scenario,theme,viewport},interactive);
+ const v=await render({window:null},{scenario,theme,viewport},interactive,parent);
  if(interactive)return v;
  return {...meta(v),mime:"image/png",hex:v.bytes.toString("hex")};
 }

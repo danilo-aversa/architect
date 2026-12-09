@@ -88,7 +88,8 @@ const nativeScreens:Record<string,string>={"Knowledge":"knowledge","Documents":"
 const nativeScreenTitles=Object.keys(nativeScreens);
 function installedBinding(value:UiDesign):{kind:"screen"|"library";names:string[]}|null{
  const key=value.key;
- if(key==="layout.knowledge")return {kind:"screen",names:["Knowledge"]};
+ if(["layout.knowledge","layout.collection-detail","pattern.compact-navigation","pattern.record-actions","pattern.draft-guard"].includes(key))return {kind:"screen",names:["Knowledge"]};
+ if(key==="pattern.progressive-disclosure")return {kind:"screen",names:["Settings"]};
  if(key==="screen.architecture-ui")return {kind:"screen",names:["UI/UX"]};
  const match=/^prototype\.architect\.\d+\.\d+\.\d+\.(dark|light)\.([a-z-]+)$/.exec(key);
  if(match){const suffix=match[2];if(suffix==="full-flow")return {kind:"screen",names:nativeScreenTitles};const name=nativeScreenTitles.find(n=>nativeScreens[n]===suffix);if(name)return {kind:"screen",names:[name]};}
@@ -131,7 +132,9 @@ export function UiVisualView({projectId,name,value,onChange,disabled=false,conce
  const componentKey=binding?.kind==="library"?nameSelected:nativeKey;
  const actualTheme=theme==="Light"?"light":theme==="Dark"?"dark":"current";
  // Use the owning shell's actual theme for the native Electron fixture.
- const rendererTheme=actualTheme==="current"?(document.querySelector(".wb-shell")?.getAttribute("data-wb-theme")==="light"?"light":"dark"):actualTheme;
+ const [shellTheme,setShellTheme]=useState<"light"|"dark">(()=>document.querySelector(".wb-shell")?.getAttribute("data-wb-theme")==="light"?"light":"dark");
+ useEffect(()=>{const shell=document.querySelector(".wb-shell");if(!shell)return;const sync=()=>setShellTheme(shell.getAttribute("data-wb-theme")==="light"?"light":"dark");sync();const observer=new MutationObserver(sync);observer.observe(shell,{attributes:true,attributeFilter:["data-wb-theme"]});return()=>observer.disconnect();},[]);
+ const rendererTheme=actualTheme==="current"?shellTheme:actualTheme;
  return <Layout className="arch-visual-body" aria-label={concept?"Concept workspace":"Visual workspace"}>
   <Layout className="arch-visual-heading"><Text as="h2">{name||"Untitled UI element"}</Text>{!concept&&(componentKey||binding?.kind==="screen")&&<Layout className="arch-visual-controls"><SelectField label="Visual theme" value={theme} options={["Current","Light","Dark"]} onChange={setTheme}/>{binding?.kind==="screen"&&<SelectField label="Native viewport" value={viewport} options={["850x580","1024x640","1320x850","1920x1080"]} onChange={setViewport}/>}</Layout>}</Layout>
   {concept?<Layout className="arch-visual-surface"><Text as="small" className="arch-visual-identity">Concept simulation · not the implemented application</Text>{!disabled&&<StudioLaunch projectId={projectId} value={value} onChange={v=>onChange({...value,...v})}/>}<UiPrototypePreview key={value.key} projectId={projectId} value={value} showAssets={false}/></Layout>:

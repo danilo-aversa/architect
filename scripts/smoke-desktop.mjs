@@ -289,15 +289,41 @@ try{
  await page.getByRole("button",{name:"Visual",exact:true}).click();
  await page.locator('[data-native-component="component.button"]').waitFor();
  await mkdir("artifacts/ui",{recursive:true});await page.screenshot({path:"artifacts/ui/visual-first-button.png"});
- // The native capture is a real Electron render with isolated fixture storage, not a reconstruction.
- const installed=await page.evaluate(()=>window.architect.captureUiScreen({scenario:"knowledge",theme:"dark",viewport:"1320x850"}));
- assert.equal(installed.source,"electron-renderer-fixture");assert.equal(installed.imageSize.width,1320);assert.equal(installed.imageSize.height,850);assert.ok(installed.hex.startsWith("89504e470d0a1a0a"));
- await writeFile("artifacts/ui/native-reference-knowledge.png",Buffer.from(installed.hex,"hex"));
- const live=await page.evaluate(()=>window.architect.captureUiScreen({scenario:"knowledge",theme:"dark",viewport:"1320x850",interactive:true}));assert.equal(live.opened,true);
- const refWindow=app.windows().find(w=>w!==page);assert.ok(refWindow);await refWindow.getByRole("heading",{name:"Knowledge",exact:true}).waitFor();
+ // Exercise the real primary preview and isolated interactive window, not only direct IPC.
+ await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("layout.knowledge");
+ await page.getByRole("button",{name:/^Knowledge workspace Layout/}).click();
+ const image=page.getByRole("img",{name:/Installed renderer · Architect/});
+ await image.waitFor({timeout:30000});
+ await image.evaluate(e=>e.decode());
+ assert.ok(await image.evaluate(e=>e.complete&&e.naturalWidth>1000&&e.naturalHeight>500));
+ assert.equal(await page.getByRole("textbox",{name:"Canonical key",exact:true}).count(),0);
+ await page.screenshot({path:"artifacts/ui/visual-first-native-screen.png"});
+ await page.getByRole("button",{name:"Full screen reference",exact:true}).click();
+ const reference=page.getByRole("dialog",{name:"Full screen native reference",exact:true});
+ await reference.getByRole("img").waitFor();
+ await reference.getByRole("img").evaluate(e=>e.decode());
+ await page.screenshot({path:"artifacts/ui/visual-first-native-fullscreen.png"});
+ await page.keyboard.press("Escape");await reference.waitFor({state:"detached"});
+ const newWindow=app.waitForEvent("window",{timeout:30000});
+ await page.getByRole("button",{name:"Open live reference",exact:true}).click();
+ const refWindow=await newWindow;await refWindow.getByRole("heading",{name:"Knowledge",exact:true}).waitFor();
  assert.equal(await refWindow.evaluate(()=>typeof window.architect.captureUiScreen),"undefined");
+ const fixtureProjects=await refWindow.evaluate(()=>window.architect.call("project.list",{}));
+ assert.ok(fixtureProjects.items.every(p=>p.name.startsWith("Fixture")));
+ await refWindow.getByRole("button",{name:"Documents",exact:true}).click();
+ await refWindow.getByRole("textbox",{name:"Search documents",exact:true}).waitFor();
+ const closed=refWindow.waitForEvent("close",{timeout:10000});
  await app.evaluate(({BrowserWindow})=>{for(const w of BrowserWindow.getAllWindows())if(w.getTitle().includes("Live reference (synthetic data)"))w.destroy();});
- console.log("NATIVE_REFERENCE PASS actual Electron PNG, interactive window and separate fixture API");
+ await closed;
+ const scenarios=["knowledge","documents","architecture","ui-ux","registers","repository","work-items","chat-coordinator","github","chronology","ai-local","ai-remote","ai-inspector","settings","archive"];
+ for(const scenario of scenarios){
+   const installed=await page.evaluate(scenario=>window.architect.captureUiScreen({scenario,theme:"dark",viewport:"1320x850"}),scenario);
+   assert.equal(installed.source,"electron-renderer-fixture");assert.equal(installed.scenario,scenario);assert.equal(installed.imageSize.width,1320);assert.equal(installed.imageSize.height,850);assert.ok(installed.hex.startsWith("89504e470d0a1a0a"));
+   await writeFile("artifacts/ui/native-reference-"+scenario+".png",Buffer.from(installed.hex,"hex"));
+ }
+ const light=await page.evaluate(()=>window.architect.captureUiScreen({scenario:"ui-ux",theme:"light",viewport:"850x580"}));assert.equal(light.theme,"light");assert.ok(light.hex.startsWith("89504e470d0a1a0a"));await writeFile("artifacts/ui/native-reference-ui-ux-light.png",Buffer.from(light.hex,"hex"));
+ assert.equal(await page.evaluate(async()=>{try{await window.architect.captureUiScreen({scenario:"file:///C:/Windows/win.ini",theme:"dark",viewport:"1320x850"});return false;}catch{return true;}}),true);
+ console.log("NATIVE_REFERENCE PASS fifteen actual Electron screens, light compact view, fullscreen and interactive navigation, separate fixture API");
  await page.getByRole("button",{name:"New entity",exact:true}).click();
  await page.getByRole("textbox",{name:"Architecture name",exact:true}).fill("Smoke UI prototype");
  await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");
