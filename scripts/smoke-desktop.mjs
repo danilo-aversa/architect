@@ -69,4 +69,23 @@ try{
  await page.getByRole("button",{name:"Save delivery and release",exact:true}).click();await page.getByText("Latest delivery · Partial",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Chat history",exact:true}).click();await page.getByText(/^Handoff ·/).waitFor();
  console.log("Collaboration: work item, persistent slot, reserve/start, handoff, partial delivery, history PASS");
+ await page.getByRole("button",{name:"Close collaboration"}).click();
+ await page.getByRole("button",{name:"Registers",exact:true}).click();
+ await page.getByRole("button",{name:"New register",exact:true}).click();
+ await page.getByRole("textbox",{name:"Register or column name"}).fill("Technology register");
+ await page.getByRole("button",{name:"Save register",exact:true}).click();
+ await page.getByRole("button",{name:"Add column",exact:true}).click();
+ await page.getByRole("textbox",{name:"Register or column name"}).fill("Technology");
+ await page.getByRole("button",{name:"Save register",exact:true}).click();
+ await page.getByRole("button",{name:"Add row",exact:true}).click();
+ await page.getByRole("textbox",{name:"Technology row 1",exact:true}).fill("Rust");
+ await page.getByRole("button",{name:"Save Technology row 1",exact:true}).click();
+ await page.getByRole("button",{name:"Save Technology row 1",exact:true}).waitFor({state:"hidden"});
+ await page.getByRole("button",{name:"Refresh",exact:true}).click();
+ await page.getByRole("button",{name:"Close registers"}).click();
+ await page.getByRole("button",{name:"Registers",exact:true}).click();
+ await page.getByRole("button",{name:"Technology register",exact:true}).click();
+ await page.getByRole("textbox",{name:"Technology row 1",exact:true}).waitFor();
+ assert.equal(await page.getByRole("textbox",{name:"Technology row 1",exact:true}).inputValue(),"Rust");
+ console.log("Registers: create table, add typed column/row, edit cell, reopen PASS");
 }finally{if(client){client.stdin.end();client.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}
