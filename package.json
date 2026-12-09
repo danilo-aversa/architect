@@ -39,6 +39,9 @@
     "sax": "1.6.1",
     "unzipper": "0.12.5"
   },
+  "overrides": {
+    "tar": "8.1.6"
+  },
   "devDependencies": {
     "electron": "45.6.2",
     "electron-builder": "26.18.0",
