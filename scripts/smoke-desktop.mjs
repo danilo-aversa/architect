@@ -282,12 +282,28 @@ try{
  await page.getByRole("status").filter({hasText:"Imported 117 catalogue entries"}).waitFor();
  await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("component.button");
  await page.getByRole("button",{name:/^Button Primitive/}).click();
+ await page.locator('[data-native-component="component.button"]').waitFor();
+ assert.equal(await page.getByRole("textbox",{name:"Canonical key",exact:true}).count(),0);
+ await page.getByRole("button",{name:"Details",exact:true}).click();
  assert.equal(await page.getByRole("textbox",{name:"Canonical key",exact:true}).inputValue(),"component.button");
+ await page.getByRole("button",{name:"Visual",exact:true}).click();
+ await page.locator('[data-native-component="component.button"]').waitFor();
+ await mkdir("artifacts/ui",{recursive:true});await page.screenshot({path:"artifacts/ui/visual-first-button.png"});
+ // The native capture is a real Electron render with isolated fixture storage, not a reconstruction.
+ const installed=await page.evaluate(()=>window.architect.captureUiScreen({scenario:"knowledge",theme:"dark",viewport:"1320x850"}));
+ assert.equal(installed.source,"electron-renderer-fixture");assert.equal(installed.imageSize.width,1320);assert.equal(installed.imageSize.height,850);assert.ok(installed.hex.startsWith("89504e470d0a1a0a"));
+ await writeFile("artifacts/ui/native-reference-knowledge.png",Buffer.from(installed.hex,"hex"));
+ const live=await page.evaluate(()=>window.architect.captureUiScreen({scenario:"knowledge",theme:"dark",viewport:"1320x850",interactive:true}));assert.equal(live.opened,true);
+ const refWindow=app.windows().find(w=>w!==page);assert.ok(refWindow);await refWindow.getByRole("heading",{name:"Knowledge",exact:true}).waitFor();
+ assert.equal(await refWindow.evaluate(()=>typeof window.architect.captureUiScreen),"undefined");
+ await app.evaluate(({BrowserWindow})=>{for(const w of BrowserWindow.getAllWindows())if(w.getTitle().includes("Live reference (synthetic data)"))w.destroy();});
+ console.log("NATIVE_REFERENCE PASS actual Electron PNG, interactive window and separate fixture API");
  await page.getByRole("button",{name:"New entity",exact:true}).click();
  await page.getByRole("textbox",{name:"Architecture name",exact:true}).fill("Smoke UI prototype");
  await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");
  await page.getByRole("textbox",{name:"Canonical key",exact:true}).fill("prototype.smoke");
  await page.getByRole("button",{name:"Add prototype element",exact:true}).click();
+ await page.getByRole("button",{name:"Concept",exact:true}).click();
  await page.getByRole("button",{name:"Action",exact:true}).click();
  await page.getByText("Action: Action",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Save entity",exact:true}).click();
