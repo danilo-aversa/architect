@@ -10,7 +10,7 @@ fn short(v:&Value,n:usize)->Value{
 }
 fn project_args(a:&Value)->Result<Value>{Ok(json!({"projectId":id(a,"projectId")?}))}
 fn paging(a:&Value,max:i64)->(i64,i64){(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,max),a.get("offset").and_then(Value::as_i64).unwrap_or(0).clamp(0,1_000_000))}
-fn page_view(a:&Value,source:&Value,items:Vec<Value>,meta:Value,offset:i64)->Result<Value>{
+pub(super) fn page_view(a:&Value,source:&Value,items:Vec<Value>,meta:Value,offset:i64)->Result<Value>{
     let b=budget(a);let total=items.len();let more=source["nextOffset"].is_number();
     let envelope=|included:&Vec<Value>|{
         let mut v=meta.clone();v["items"]=json!(included);let has_more=included.len()<total||more;
@@ -30,7 +30,7 @@ fn chat_summary(v:&Value)->Value{
     let mut out=object_fields(v,&["id","label","role","area","availability","conversationId","assignmentId","deliveryId","revision","updatedAt"]);
     for key in ["label","role","area"]{out[key]=short(&out[key],128);}out
 }
-fn field_window(a:&Value,field:&str,value:&Value,mut meta:Value)->Result<Value>{
+pub(super) fn field_window(a:&Value,field:&str,value:&Value,mut meta:Value)->Result<Value>{
     let b=budget(a);meta["field"]=json!(field);
     if !value.is_string(){meta["value"]=value.clone();return bounded(meta,b);}
     let text=value.as_str().unwrap();let offset=a.get("bodyOffset").and_then(Value::as_u64).unwrap_or(0);

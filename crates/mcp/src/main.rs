@@ -156,6 +156,14 @@ struct ArchitectureGet { id:String,revision:Option<String>,body_offset:Option<u6
 #[serde(rename_all="camelCase")]
 struct ArchitectureRelations { id:String,target_kind:Option<String>,generation:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
 
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct DocumentOutline {document_id:Option<String>,query:Option<String>,limit:Option<u32>,offset:Option<u32>,outline_revision:Option<String>,budget_bytes:Option<u32>}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct DocumentSection {document_id:String,id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>}
+
 #[tool_router(server_handler)]
 impl Architect {
     #[tool(description="Identify the explicitly connected project and its AI-visible change cursor. Never returns local roots or the whole project.")]
@@ -203,6 +211,10 @@ impl Architect {
     #[tool(description="Get compact incoming/outgoing architecture relations and AI-visible Knowledge pointers. For source links request targetKind=source; requires separate repository grant and original generation for continuation. Source pointers are indexed evidence, not proof of implementation.")]
     async fn architecture_relationships(&self, Parameters(a):Parameters<ArchitectureRelations>)->CallToolResult {self.call("architecture.shared.relations",a).await}
 
+    #[tool(description="Browse or search the outline of the one explicitly shared active document. Returns section IDs, hierarchy and revisions, not bodies. Continue with outlineRevision and nextOffset.")]
+    async fn document_outline(&self, Parameters(a):Parameters<DocumentOutline>)->CallToolResult {self.call("document.shared.outline",a).await}
+    #[tool(description="Read one active section of the explicitly shared document. Metadata by default; supply its revision and bodyOffset=0 to read bounded UTF-8 body windows, then nextOffset.")]
+    async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
 }
 #[tokio::main]
 async fn main()->Result<()>{

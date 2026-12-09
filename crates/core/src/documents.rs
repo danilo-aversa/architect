@@ -249,9 +249,55 @@ fn export_markdown(c:&Connection,p:&str,d:&str,path:&Path)->Result<Value>{
     if let Err(e)=result{let _=fs::remove_file(path);return Err(e);}
     Ok(json!({"exported":true}))
 }
+
+// The bridge binds documentId to the one explicitly selected document.
+// Section text and historical revisions are never returned by outline/search.
+fn shared_document(c:&Connection,p:&str,m:&str,a:&Value)->Result<Value>{
+    let d=id(a,"documentId")?;let document=doc(c,p,d)?;active(&document)?;
+    let b=context::budget(a);
+    match m{
+        "document.shared.outline"=>{
+            let mut req=a.clone();req["includeArchived"]=json!(false);
+            req["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20));
+            // The structure is mutable independently of document metadata.
+            // Use the project event sequence to detect intervening edits while paging.
+            let stamp=outline_stamp(c,d)?;
+            let (_,offset)=page(&req);
+            if offset>0{ensure!(a["outlineRevision"]==stamp,"Document outline changed or missing revision; restart search");}
+            let r=sections(c,p,&req)?;
+            let items=r["items"].as_array().ok_or_else(||anyhow!("Invalid outline response"))?.iter().map(|v|json!({
+                "id":v["id"],"parentId":v["parentId"],"title":context::clip(v["title"].as_str().unwrap_or(""),128),
+                "revision":v["revision"],"depth":v["depth"],"bodyBytes":v["bodyBytes"]
+            })).collect::<Vec<_>>();
+            shared::page_view(a,&r,items,json!({"documentId":d,"title":context::clip(s(&document,"title")?,128),
+                "outlineRevision":stamp,"documentRevision":document["revision"]}),offset)
+        },
+        "document.shared.get"=>{
+            let i=id(a,"id")?;let v=section(c,d,i)?;active(&v)?;
+            if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(v["revision"]==expected,"Section changed; retrieve current metadata");}
+            let mut meta=json!({"documentId":d,"id":i,"revision":v["revision"]});
+            if a.get("bodyOffset").is_some(){
+                ensure!(a["revision"].as_str().is_some(),"Read section metadata first and supply its revision");
+                ensure!(a["bodyOffset"].is_u64(),"Invalid bodyOffset");
+                return shared::field_window(a,"body",&v["body"],meta);
+            }
+            meta["title"]=json!(context::clip(s(&v,"title")?,128));meta["parentId"]=v["parentId"].clone();
+            meta["bodyBytes"]=json!(s(&v,"body")?.len());context::bounded(meta,b)
+        },
+        _=>bail!("Unknown shared document operation")
+    }
+}
+fn outline_stamp(c:&Connection,d:&str)->Result<String>{
+    // Stable across restarts and changes to other documents. Sum of monotonic
+    // revisions plus count changes on every supported section mutation.
+    let (n,r):(i64,i64)=c.query_row("SELECT count(*),COALESCE(sum(revision),0) FROM document_sections WHERE document_id=?",[d],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    Ok(format!("{n}:{r}"))
+}
+
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     match m{
+        "document.shared.outline"|"document.shared.get"=>shared_document(c,p,m,a),
         "document.list"=>{
             get_project(c,p)?;let(l,o)=page(a);let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
             let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);
@@ -314,6 +360,24 @@ mod tests{
         let mut edit=child.clone();edit["projectId"]=json!(p);edit["body"]=json!("Revised");assert_eq!(dispatch(&mut c,"document.section.save",&edit).unwrap()["revision"],"2");assert!(dispatch(&mut c,"document.section.save",&edit).is_err());
         assert!(dispatch(&mut c,"document.section.get",&json!({"projectId":q,"documentId":d,"id":child["id"]})).is_err());
         let history=dispatch(&mut c,"document.history",&json!({"projectId":p,"documentId":d,"id":child["id"],"recordKind":"section"})).unwrap();assert_eq!(history["items"][1]["body"],"Body 🌊");
+    }
+    #[test]fn shared_sections_scope_revision_and_budget(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);let d=uid();let private=uid();
+        for (project,doc) in [(&p,&d),(&q,&private)]{dispatch(&mut c,"document.save",&json!({"projectId":project,"id":doc,"title":"Manual","summary":""})).unwrap();}
+        let a=create(&mut c,&p,&d,"Shared A",None);let b=create(&mut c,&p,&d,"Shared B",None);
+        let hidden=create(&mut c,&q,&private,"Private",None);
+        let page=dispatch(&mut c,"document.shared.outline",&json!({"projectId":p,"documentId":d,"limit":1,"budgetBytes":1024})).unwrap();
+        assert!(context::fits(&page,1024).unwrap());assert_eq!(page["items"][0]["id"],a["id"]);assert!(page["items"][0].get("body").is_none());
+        assert!(dispatch(&mut c,"document.shared.get",&json!({"projectId":p,"documentId":d,"id":hidden["id"]})).is_err());
+        assert!(dispatch(&mut c,"document.shared.outline",&json!({"projectId":p,"documentId":private})).is_err());
+        let mut edit=b.clone();edit["projectId"]=json!(p);edit["body"]=json!("🌊 \"\\\n".repeat(900));
+        let expected=edit["body"].as_str().unwrap().to_owned();dispatch(&mut c,"document.section.save",&edit).unwrap();
+        assert!(dispatch(&mut c,"document.shared.outline",&json!({"projectId":p,"documentId":d,"offset":1,"outlineRevision":page["outlineRevision"]})).is_err());
+        let mut args=json!({"projectId":p,"documentId":d,"id":b["id"],"revision":"2","bodyOffset":0,"budgetBytes":1024});
+        let mut body=String::new();loop{let r=dispatch(&mut c,"document.shared.get",&args).unwrap();assert!(context::fits(&r,1024).unwrap());body.push_str(r["value"].as_str().unwrap());if let Some(next)=r["nextOffset"].as_u64(){assert!(next>args["bodyOffset"].as_u64().unwrap());args["bodyOffset"]=json!(next);}else{break;}}
+        assert_eq!(body,expected);
+        dispatch(&mut c,"document.archive",&json!({"projectId":p,"id":d,"revision":"1"})).unwrap();
+        assert!(dispatch(&mut c,"document.shared.get",&args).is_err());
     }
     #[test]fn markdown_fences_import_dedupe_and_export(){
         let input="Intro\r\n# A\r\nText\r\n~~~rust\r\n# Not heading\r\n~~~\r\n### Child ###\r\nChild body\r\n# B\r\nLast";

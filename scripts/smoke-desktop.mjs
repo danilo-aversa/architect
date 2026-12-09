@@ -35,6 +35,7 @@ try{
  await initialize();
  const list=await request("tools/list");assert.ok(list.result?.tools.some(t=>t.name==="search_knowledge"),JSON.stringify(list));
  async function tool(name,args){const v=await request("tools/call",{name,arguments:args});assert.ok(v.result,JSON.stringify(v));return v.result;}
+ assert.equal((await tool("document_outline",{})).isError,true);
  assert.equal((await tool("repository_overview",{})).isError,true);assert.equal((await tool("search_architecture",{query:"Smoke"})).isError,true);
  assert.equal((await tool("list_work_items",{})).isError,true);assert.equal((await tool("shared_register_info",{})).isError,true);
  const overview=await tool("project_overview",{});assert.equal(JSON.parse(overview.content[0].text).projectId,cfg.projectId);
@@ -198,10 +199,18 @@ try{
  await page.getByRole("checkbox",{name:"Share Work Items and current chat coordination (read only)"}).check();
  await page.getByRole("checkbox",{name:"Share indexed repository source (read only)"}).check();
  await page.getByRole("checkbox",{name:"Share authored architecture (read only)"}).check();
+ await page.getByRole("combobox",{name:"Shared document"}).selectOption({label:"Smoke manual"});
  await page.getByRole("combobox",{name:"Shared register"}).selectOption({label:"Technology register"});
  await page.getByRole("checkbox",{name:"Allow updating cells in this register"}).check();
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
  assert.equal((await tool("project_overview",{})).isError,true);client.stdin.end();client.kill();connect();await initialize();
+ const outline=JSON.parse((await tool("document_outline",{query:"Configuration",budgetBytes:1024})).content[0].text);
+ assert.equal(outline.items[0].title,"Configuration");
+ const section=outline.items[0];
+ const sectionBody=JSON.parse((await tool("get_document_section",{documentId:outline.documentId,id:section.id,revision:section.revision,bodyOffset:0,budgetBytes:1024})).content[0].text);
+ assert.equal(sectionBody.value,"Revised configuration.");
+ assert.equal((await tool("document_outline",{documentId:randomUUID()})).isError,true);
+ console.log("Documents MCP: scoped outline, exact revision body window and foreign-document denial PASS");
  const index=JSON.parse((await tool("repository_overview",{})).content[0].text);assert.ok(index.generation);
  const arch=JSON.parse((await tool("search_architecture",{query:"Smoke API"})).content[0].text);assert.equal(arch.items[0].name,"Smoke API");
  const archId=arch.items[0].id;
