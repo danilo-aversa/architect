@@ -5,6 +5,7 @@ on:
     paths:
       - "apps/desktop/*.cjs"
       - "apps/desktop/*.js"
+      - "scripts/core-client.test.cjs"
       - "scripts/github-client.test.cjs"
       - "scripts/xlsx-import.test.cjs"
       - "scripts/xlsx-fixture.cjs"
