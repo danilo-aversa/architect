@@ -8,6 +8,7 @@ test("all production renderer sources use the registered shared UI API",()=>{
  const r=checkRepository();assert.ok(r.scanned>=10);assert.ok(r.jsxCount>250);assert.deepEqual(r.errors,[]);
 });
 test("approved controls, semantics, aliases and composed components",()=>{
+ assert.deepEqual(check('import { useState } from "react"; const [write,setWrite]=useState(false);'),[]);
  assert.deepEqual(check('import { Button as Save, Layout, Text, FieldInput } from "./ui/index.js"; function App(){return <Layout className="context-tools"><Text as="p">Text</Text><FieldInput aria-label="Name"/><Save variant="primary">Save</Save></Layout>}'),[]);
 });
 test("reject direct DOM, raw control, SVG, alias, private import and parallel styles",()=>{
@@ -23,6 +24,7 @@ test("reject direct DOM, raw control, SVG, alias, private import and parallel st
   ['document.createElement("button")',"dom-factory"],
   ['document["createElement"]("input")',"dom-factory"],
   ['const {createElement:make}=document;make("button")',"dom-factory"],
+  ['const {write:make}=document;make("<button/>")',"dom-factory"],
   ['document.body.style.color="red"',"visual-override"],
   ['new Function("return 1")',"dynamic-import"],
   ['import {Layout} from "./ui/index.js";<Layout onClick={()=>{}}/>',"interactive-layout"],

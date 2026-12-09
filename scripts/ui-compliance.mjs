@@ -80,7 +80,10 @@ export function checkSource(path,source,{resolveImport=resolveModule,knownCompos
    }
   }
   if(ts.isNewExpression(node)&&ts.isIdentifier(node.expression)&&node.expression.text==="Function")report(node,"dynamic-import","Dynamic functions are forbidden");
-  if(ts.isBindingElement(node)&&forbiddenFactory.has((node.propertyName||node.name).getText(sf)))report(node,"dom-factory","Do not alias DOM/React factories");
+  if(ts.isBindingElement(node)&&ts.isObjectBindingPattern(node.parent)){
+   const key=(node.propertyName||node.name).getText(sf);
+   if(forbiddenFactory.has(key)&&(!["write","writeln"].includes(key)||ts.isVariableDeclaration(node.parent.parent)&&node.parent.parent.initializer?.getText(sf)==="document"))report(node,"dom-factory","Do not alias DOM/React factories");
+  }
   if(ts.isPropertyAccessExpression(node)&&["style","classList"].includes(node.name.text))report(node,"visual-override","Direct DOM styling belongs to the library");
   if(ts.isCallExpression(node)){
    const e=node.expression;
