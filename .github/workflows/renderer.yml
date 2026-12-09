@@ -8,6 +8,9 @@ on:
       - "package*.json"
       - "tsconfig*.json"
       - "scripts/ui-compliance*"
+      - "scripts/ux-audit.mjs"
+      - "scripts/ux-browser.mjs"
+      - "scripts/ux-fixture.mjs"
       - ".github/workflows/renderer.yml"
   workflow_dispatch:
 permissions:
@@ -54,3 +57,13 @@ jobs:
         run: npm run typecheck
       - name: Renderer bundle
         run: npm run build
+      - name: Rapid browser UX diagnostics (no Rust or installer)
+        run: npm run test:ux:quick
+      - name: Upload rapid UX diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Architect-UX-Quick
+          path: artifacts/ux/quick/
+          if-no-files-found: warn
+          retention-days: 7

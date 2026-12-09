@@ -2,6 +2,9 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import {AuditReport} from "./ux-audit.mjs";
+const ux=process.env.ARCHITECT_UX_AUDIT==="1"?new AuditReport("artifacts/ux/desktop",{profile:"deep",source:"real-desktop-smoke"}):null;
+async function uxCapture(page,label){if(ux){try{await ux.capture(page,label,{deep:true});}catch(e){ux.errors.push({state:label,stage:"desktop inspection",message:String(e)});await ux.write();throw e;}}}
 const directory=join("artifacts","ui");
 const seen=new Set();
 // Observe the geometry of the actual rendered application at its normal and
@@ -42,13 +45,13 @@ async function captureResponsive(page,app,label){
  try{
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(850,580));
   await page.waitForFunction(()=>innerWidth<=880&&innerHeight<=610);
-  await assertWorkspaceLayout(page,label+"-compact");
+  await assertWorkspaceLayout(page,label+"-compact");await uxCapture(page,label+"-compact");
   await page.screenshot({animations:"disabled",path:join(directory,label+"-compact.png")});
   if(!label.startsWith("knowledge-")){
    await page.getByRole("button",{name:"Toggle theme",exact:true}).click();
    await page.waitForFunction(theme=>document.querySelector(".wb-shell").getAttribute("data-wb-theme")!==theme,initial.theme);
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-   await assertWorkspaceLayout(page,label+"-compact-other-theme");
+   await assertWorkspaceLayout(page,label+"-compact-other-theme");await uxCapture(page,label+"-compact-other-theme");
    await page.screenshot({animations:"disabled",path:join(directory,label+"-compact-other-theme.png")});
    await page.getByRole("button",{name:"Toggle theme",exact:true}).click();
    await page.waitForFunction(theme=>document.querySelector(".wb-shell").getAttribute("data-wb-theme")===theme,initial.theme);
@@ -85,6 +88,7 @@ export async function assertSharedUi(page,label,{snapshot=false,app}={}){
  assert.deepEqual(result.violations,[],label+" contains non-library UI");
  assert.ok(result.controls>0,label+" has no rendered controls");
  await assertWorkspaceLayout(page,label);
+ await uxCapture(page,label);
  if(snapshot&&!seen.has(label)){
   seen.add(label);await mkdir(directory,{recursive:true});
   await page.screenshot({animations:"disabled",path:join(directory,label.replace(/[^a-z0-9-]/gi,"-")+".png")});

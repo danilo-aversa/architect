@@ -19,3 +19,7 @@ Static checks prevent ordinary source-level bypasses, not every possible semanti
 ## Workspace redesign (0.23)
 
 Architect uses permanent navigation and one full-height `WorkspacePage` for each functional module. The shared `WorkspaceNavigation` provider routes direct page changes through the same dirty/busy guard as close. Short project/revision dialogs remain dialogs. The existing Workbench primitives remain the only presentation API. Shared semantic tokens provide restrained neutral dark/light surfaces, a blue accent, readable hierarchy and responsive rail/list/detail layouts. Keep common tasks visible; place optional/technical actions behind explicit tabs, icon controls with accessible names, or disclosures. Do not scatter repeated buttons, duplicate captions, nested decorative cards, or oversized centered empty states. `scripts/ui-runtime.mjs` measures eleven actual layout invariants per populated view and captures normal/minimum-size screenshots, both themes, in the integrated packaged smoke. These measurable checks complement human visual review, not replace it; no per-commit installer or aesthetic certification gate.
+
+## UX quality diagnostics
+
+The path-scoped Renderer workflow includes a fast browser audit of the actual Vite bundle. An independent UX Quality workflow runs the multi-state, multi-size fixture matrix and optional real unpacked desktop smoke. See docs/UX-QUALITY.md for rules, limitations, reports and explicit visual reference comparison. Diagnostic findings are not a certification or authorization gate.

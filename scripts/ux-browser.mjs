@@ -1,0 +1,135 @@
+import {chromium} from "playwright";
+import {createServer} from "node:http";
+import {readFile,mkdir,stat} from "node:fs/promises";
+import {resolve,join,extname,sep} from "node:path";
+import {performance} from "node:perf_hooks";
+import assert from "node:assert/strict";
+import {AuditReport,inspect,compareBaseline} from "./ux-audit.mjs";
+import {installFixture} from "./ux-fixture.mjs";
+
+const deep=process.argv.includes("--deep"),strict=process.argv.includes("--strict");
+const arg=key=>process.argv.find(v=>v.startsWith(key+"="))?.slice(key.length+1);
+const output=arg("--out")||"artifacts/ux/"+(deep?"deep":"quick");
+const baseline=arg("--baseline"),axePath=process.env.UX_AXE_SOURCE;
+const axeSource=deep&&axePath?await readFile(axePath,"utf8"):null;
+const report=new AuditReport(output,{profile:deep?"deep":"quick",source:"renderer-fixture"});
+const root=resolve("build/renderer");await stat(join(root,"index.html"));
+const mime={".html":"text/html; charset=utf-8",".js":"application/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".png":"image/png",".svg":"image/svg+xml",".woff2":"font/woff2",".jpg":"image/jpeg"};
+const server=createServer(async(req,res)=>{
+ try{
+  const path=decodeURIComponent(new URL(req.url,"http://localhost").pathname);
+  const target=resolve(root,"."+ (path==="/"?"/index.html":path));
+  if(!target.startsWith(root+sep)){res.writeHead(403).end();return;}
+  const bytes=await readFile(target);res.writeHead(200,{"content-type":mime[extname(target)]||"application/octet-stream","cache-control":"no-store"});res.end(bytes);
+ }catch{res.writeHead(404).end();}
+});
+await new Promise((ok,fail)=>{server.once("error",fail);server.listen(0,"127.0.0.1",ok);});
+const url="http://127.0.0.1:"+server.address().port+"/";
+let browser;
+const click=(page,name)=>page.getByRole("button",{name,exact:true}).click();
+const field=(page,name)=>page.getByRole("textbox",{name,exact:true});
+const pick=(page,pattern)=>page.getByRole("button",{name:pattern}).first().click();
+const settle=page=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+async function selftest(){
+ const p=await browser.newPage({viewport:{width:640,height:480}});
+ try{
+  await p.setContent('<!doctype html><html lang="en"><style>body{background:white;color:black}button{position:absolute;width:100px;height:30px}#one{left:10px;top:10px}#two{left:30px;top:12px}#bad{left:10px;top:65px;width:10px;height:10px}#clip{width:50px;overflow:hidden;white-space:nowrap}#clip span{display:inline-block;width:300px}#contrast{color:#aaa;font-size:12px}#covered{left:10px;top:220px}#mask{position:absolute;left:8px;top:218px;width:110px;height:35px;background:white;z-index:10}</style><button id="one">First</button><button id="two">Second</button><button id="bad"></button><p id="contrast" style="margin-top:110px">Low contrast</p><div id="clip"><span>Some text that cannot possibly fit</span></div><button id="covered">Covered</button><div id="mask"></div></html>');
+  const bad=await inspect(p,{deep:true}),rules=new Set(bad.findings.map(x=>x.rule));
+  for(const id of ["control-name","target-size","control-overlap","text-contrast","covered-control"])assert.ok(rules.has(id),"Audit self-test did not detect "+id+": "+[...rules].join(", "));
+  await p.setContent('<!doctype html><html lang="en"><style>body{background:#fff;color:#111;font:16px sans-serif}button,input{min-height:32px;margin:6px;border:1px solid #444;color:#111;background:#fff}</style><label>Project<input></label><button>Save project</button><p>Clear text</p></html>');
+  const good=await inspect(p,{deep:true});assert.ok(!good.findings.some(x=>x.severity==="error"),"Clean fixture must not produce error findings: "+JSON.stringify(good.findings));
+  report.journeys.push({name:"Detector negative and positive browser fixtures",status:"PASS",rules:[...rules]});
+ }finally{await p.close();}
+}
+const scenarios=[
+ {id:"knowledge",nav:"Knowledge",prepare:async p=>{await pick(p,/Fixture decision/);await field(p,"Record title").waitFor();}},
+ {id:"documents",nav:"Documents",prepare:async p=>{await pick(p,/Fixture design document/);await pick(p,/Fixture section/);await field(p,"Section Markdown").waitFor();}},
+ {id:"architecture",nav:"Architecture",prepare:async p=>{await pick(p,/Fixture data entity/);await field(p,"Architecture name").waitFor();await click(p,"Show map");}},
+ {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();}},
+ {id:"repository",nav:"Repository",prepare:async p=>{await pick(p,/VeryLongComponentNameWithoutWordBreaks/);await p.locator(".source-code").waitFor();}},
+ {id:"work-items",nav:"Collaboration",prepare:async p=>{await pick(p,/Fixture work item/);await field(p,"Work title").waitFor();}},
+ {id:"chat-coordinator",nav:"Collaboration",prepare:async p=>{await click(p,"Chat Coordinator");await pick(p,/Fixture development slot/);await click(p,"Chat history");await p.locator(".collab-record").first().waitFor();}},
+ {id:"github",nav:"GitHub",prepare:async p=>{await pick(p,/Fixture observed issue/);await p.getByRole("button",{name:"Copy GitHub link",exact:true}).waitFor();}},
+ {id:"chronology",nav:"Chronology",prepare:async p=>{await pick(p,/Fixture decision/);await field(p,"Record title").waitFor();await click(p,"Chronology");await p.getByRole("button",{name:/Fixture decision/}).waitFor();}},
+ {id:"ai-local",nav:"AI context",prepare:async p=>{await click(p,"Local connection");await p.getByRole("combobox",{name:"Shared register"}).waitFor();}},
+ {id:"ai-remote",nav:"AI context",prepare:async p=>{await click(p,"Remote connection");await p.getByRole("combobox",{name:"Shared document"}).waitFor();}},
+ {id:"ai-inspector",nav:"AI context",prepare:async p=>{await click(p,"Context inspector");await field(p,"Context query").fill("fixture");await click(p,"Search");await p.getByRole("button",{name:"Details",exact:true}).first().waitFor();}},
+ {id:"settings",nav:"Settings",prepare:async p=>{await field(p,"Storage root directory").waitFor();await p.getByText("Advanced storage locations",{exact:true}).click();await field(p,"MCP directory").waitFor();}},
+ {id:"archive",nav:"Archive",prepare:async p=>{await pick(p,/Fixture archived decision/);await field(p,"Record title").waitFor();}}
+];
+const sizes=deep?[{width:850,height:580},{width:1024,height:640},{width:1320,height:850},{width:1920,height:1080}]:[{width:1320,height:850},{width:850,height:580}];
+const quickIds=new Set(["knowledge","architecture","registers","ai-remote","settings"]);
+async function contextFor(viewport,theme,empty=false,variant="normal"){
+ const context=await browser.newContext({viewport,deviceScaleFactor:1,locale:"en-US",timezoneId:"UTC",reducedMotion:"reduce",bypassCSP:!!axeSource});
+ await context.route("**/*",route=>route.request().url().startsWith(url)?route.continue():route.abort());
+ await context.addInitScript(installFixture,{empty,theme,variant});
+ const p=await context.newPage();p.setDefaultTimeout(7500);const errors=[];
+ p.on("pageerror",e=>errors.push(String(e)));
+ p.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
+ p.on("response",response=>{if(response.status()>=400&&response.url().startsWith(url))errors.push("HTTP "+response.status()+" "+response.url());});
+ return{context,p,errors};
+}
+async function boot(p){await p.goto(url);await p.getByText("Online",{exact:true}).waitFor();await settle(p);}
+async function capture(p,label,options={}){
+ const actual=await p.evaluate(()=>window.__uxFixture.errors.slice());
+ if(actual.length)throw Error(actual.join("; "));
+ const state=await report.capture(p,label,{deep,axeSource:options.axe?axeSource:null,keyboard:options.keyboard,latencyMs:options.latencyMs});
+ console.log("UX_STATE "+label+" "+state.findings.length+" findings ("+state.durationMs+" ms)");
+ return state;
+}
+async function scanMatrix(){
+ for(const viewport of sizes)for(const theme of deep?["dark","light"]:[viewport.width===850?"light":"dark"]){
+  const variant=deep&&viewport.width===850?"stress":"normal";
+  const {context,p,errors}=await contextFor(viewport,theme,false,variant);
+  try{
+   for(const scenario of scenarios.filter(s=>deep||quickIds.has(s.id))){
+    const label=scenario.id+"-"+theme+"-"+viewport.width+"x"+viewport.height;
+    try{
+     await boot(p);const t=performance.now();
+     if(scenario.nav!=="Knowledge")await click(p,scenario.nav);
+     await scenario.prepare(p);
+     await settle(p);
+     // Report-only audit observations; scenario execution is asserted separately.
+     await capture(p,label,{latencyMs:Math.round(performance.now()-t),keyboard:deep&&viewport.width===1320&&theme==="dark"&&["knowledge","architecture","registers","settings","ai-remote"].includes(scenario.id),axe:deep&&viewport.width===1320});
+    }catch(e){report.errors.push({state:label,stage:"scenario",message:String(e).slice(0,1600)});console.error("UX_SCENARIO_FAILED "+label+" "+String(e).slice(0,300));await report.write();}
+   }
+   for(const error of [...new Set(errors)])report.errors.push({state:theme+"-"+viewport.width,stage:"renderer",message:error.slice(0,1000)});
+  }finally{await context.close();}
+ }
+}
+async function journeys(){
+ // Separate bounded keyboard/data-interaction scenarios on fixtures.
+ const {context,p,errors}=await contextFor({width:1320,height:850},"dark");
+ try{
+  await boot(p);await pick(p,/Fixture decision/);
+  const title=field(p,"Record title");await title.waitFor();const before=await title.inputValue();
+  await title.fill(before+" — draft");
+  p.once("dialog",d=>d.dismiss());await click(p,"Architecture");
+  assert.equal(await title.inputValue(),before+" — draft");
+  await click(p,"Save");await p.getByText("Saved locally",{exact:true}).waitFor();
+  await click(p,"Architecture");await p.locator(".ar-workspace-page[aria-label=Architecture]").waitFor();
+  await click(p,"Knowledge");assert.equal(await title.inputValue(),before+" — draft");
+  report.journeys.push({name:"Edit → reject navigation → save → navigate → return",status:"PASS",source:"renderer-fixture",actions:5});
+  if(deep){
+   await boot(p);await field(p,"Search knowledge").fill("not-a-matching-record");await p.getByText("No matching records",{exact:true}).waitFor();await capture(p,"knowledge-no-results-dark-1320x850",{axe:true});
+   await field(p,"Search knowledge").fill("");await pick(p,/Fixture decision/);await click(p,"History");await p.getByText("REVISION HISTORY",{exact:true}).waitFor();await capture(p,"knowledge-history-dark-1320x850",{keyboard:true,axe:true});
+   await boot(p);await click(p,"New project");await field(p,"Project name").waitFor();await capture(p,"new-project-dialog-dark-1320x850",{keyboard:true,axe:true});
+   await click(p,"Close dialog");
+   await boot(p);await click(p,"Architecture");await click(p,"New entity");await field(p,"Architecture name").fill("Draft lifecycle machine");
+   await p.getByRole("combobox",{name:"Architecture type"}).selectOption("State machine");
+   await click(p,"Add state");await field(p,"State name").first().fill("Initial");await click(p,"Add state");await field(p,"State name").last().fill("Complete");await click(p,"Add transition");
+   await capture(p,"architecture-state-machine-draft-dark-1320x850",{axe:true});
+   p.once("dialog",d=>d.accept());await click(p,"Documents");await p.locator(".ar-workspace-page[aria-label=Documents]").waitFor();
+   report.journeys.push({name:"Search empty state, history, modal and unsaved state-machine draft",status:"PASS",source:"renderer-fixture"});
+  }
+  for(const error of [...new Set(errors)])report.errors.push({state:"journeys",stage:"renderer",message:error.slice(0,1000)});
+ }catch(e){report.errors.push({state:"journeys",stage:"interaction",message:String(e).slice(0,1600)});}finally{await context.close();}
+ if(deep){const {context,p}=await contextFor({width:850,height:580},"light",true);try{await boot(p);await capture(p,"empty-workspace-light-850x580",{axe:true});}catch(e){report.errors.push({state:"empty-workspace",stage:"scenario",message:String(e)});}finally{await context.close();}}
+}
+try{
+ const channel=process.env.UX_BROWSER_CHANNEL||(process.platform==="win32"?"msedge":undefined);
+ browser=await chromium.launch({headless:true,...(channel?{channel}:{}),...(process.env.UX_BROWSER_EXECUTABLE?{executablePath:process.env.UX_BROWSER_EXECUTABLE}:{})});
+ await selftest();await scanMatrix();await journeys();
+ if(baseline)await compareBaseline(report,browser,resolve(baseline));
+}catch(e){report.errors.push({state:"harness",stage:"execution",message:String(e).slice(0,2000)});}
+finally{if(browser)await browser.close();await new Promise(ok=>server.close(ok));const summary=await report.write();console.log("UX_SUMMARY "+JSON.stringify(summary));if(report.errors.length||!report.states.length||strict&&summary.findings.error)process.exitCode=1;}

@@ -1,0 +1,129 @@
+
+name: UX Quality (on demand)
+on:
+  workflow_dispatch:
+    inputs:
+      desktop:
+        description: "Also audit real Windows desktop integration journeys"
+        type: boolean
+        default: true
+      strict:
+        description: "Fail browser job on objective error findings, not heuristic review prompts"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: [".github/ux-audit-request.txt"]
+permissions:
+  contents: read
+concurrency:
+  group: ux-quality-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  browser:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+    steps:
+      - name: Checkout exact source (SHA-1 or SHA-256)
+        shell: pwsh
+        run: |
+          $expected = $env:GITHUB_SHA
+          if ($expected -match '^[0-9a-f]{64}$') { $format = 'sha256' }
+          elseif ($expected -match '^[0-9a-f]{40}$') { $format = 'sha1' }
+          else { throw 'Invalid source commit identifier' }
+          git init --object-format=$format .
+          if ($LASTEXITCODE -ne 0) { throw 'Git init failed' }
+          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          if ($LASTEXITCODE -ne 0) { throw 'Git remote failed' }
+          git -c protocol.version=2 fetch --no-tags --depth=1 origin $expected
+          if ($LASTEXITCODE -ne 0) { throw 'Git fetch failed' }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Git checkout failed' }
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Source changed: expected $expected, checked out $actual" }
+          Write-Host "Checked out $actual ($format)"
+          if (!(Test-Path crates/core/src/main.rs) -or !(Test-Path apps/desktop/renderer/main.tsx)) { throw 'Architect application source missing' }
+          $actual | Out-File -Encoding utf8 source-commit.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Obtain pinned axe-core for on-demand accessibility audit only
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts/ux-tools | Out-Null
+          npm pack axe-core@4.10.3 --pack-destination artifacts/ux-tools
+          if ($LASTEXITCODE -ne 0) { throw 'Accessibility tool acquisition failed' }
+          tar -xf artifacts/ux-tools/axe-core-4.10.3.tgz -C artifacts/ux-tools
+          if ($LASTEXITCODE -ne 0) { throw 'Accessibility tool extraction failed' }
+          "UX_AXE_SOURCE=$((Resolve-Path artifacts/ux-tools/package/axe.min.js).Path)" | Out-File -Encoding utf8 -Append $env:GITHUB_ENV
+      - name: Deep UI/UX fixture matrix, accessibility and interaction journeys
+        shell: pwsh
+        run: |
+          if ('${{ inputs.strict }}' -eq 'true') { npm run test:ux -- --strict }
+          else { npm run test:ux }
+          if ($LASTEXITCODE -ne 0) { throw 'UX harness failed or strict findings present' }
+      - name: Upload annotated browser UX report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Architect-UX-Deep-Browser
+          path: artifacts/ux/deep/
+          if-no-files-found: warn
+          retention-days: 14
+  desktop:
+    if: github.event_name == 'push' || inputs.desktop
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - name: Checkout exact source (SHA-1 or SHA-256)
+        shell: pwsh
+        run: |
+          $expected = $env:GITHUB_SHA
+          if ($expected -match '^[0-9a-f]{64}$') { $format = 'sha256' }
+          elseif ($expected -match '^[0-9a-f]{40}$') { $format = 'sha1' }
+          else { throw 'Invalid source commit identifier' }
+          git init --object-format=$format .
+          if ($LASTEXITCODE -ne 0) { throw 'Git init failed' }
+          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          if ($LASTEXITCODE -ne 0) { throw 'Git remote failed' }
+          git -c protocol.version=2 fetch --no-tags --depth=1 origin $expected
+          if ($LASTEXITCODE -ne 0) { throw 'Git fetch failed' }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Git checkout failed' }
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Source changed: expected $expected, checked out $actual" }
+          Write-Host "Checked out $actual ($format)"
+          if (!(Test-Path crates/core/src/main.rs) -or !(Test-Path apps/desktop/renderer/main.tsx)) { throw 'Architect application source missing' }
+          $actual | Out-File -Encoding utf8 source-commit.txt
+- uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+          cache: npm
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('Cargo.lock') }}
+      - run: npm ci --no-audit --no-fund
+      - name: Build unpacked desktop only (no installer)
+        run: npm run core:build && npm run build && npx --no-install electron-builder --win --dir --x64 --publish never
+      - name: Real desktop UX audit during functional smoke
+        run: npm run test:ux:desktop
+      - name: Upload annotated real desktop UX report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Architect-UX-Deep-Desktop
+          path: artifacts/ux/desktop/
+          if-no-files-found: warn
+          retention-days: 14

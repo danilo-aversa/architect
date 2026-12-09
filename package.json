@@ -18,7 +18,11 @@
     "lint:ui": "node scripts/ui-compliance.mjs",
     "test:ui": "node --test scripts/ui-compliance.test.mjs",
     "test:xlsx": "node --test scripts/xlsx-import.test.cjs",
-    "test:storage": "node --test scripts/storage.test.cjs"
+    "test:storage": "node --test scripts/storage.test.cjs",
+    "test:ux:quick": "node scripts/ux-browser.mjs",
+    "test:ux": "node scripts/ux-browser.mjs --deep",
+    "review:ui": "node scripts/ux-browser.mjs --deep",
+    "test:ux:desktop": "node scripts/ux-desktop.mjs"
   },
   "dependencies": {
     "react": "19.1.1",

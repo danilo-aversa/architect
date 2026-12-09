@@ -1,0 +1,1 @@
+Initial explicit UI/UX quality-engine audit; run both browser and real desktop independently. No installer.
