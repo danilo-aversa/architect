@@ -3,7 +3,7 @@
 function captureLayout(){
  const width=innerWidth,height=innerHeight,root=document.querySelector(".wb-shell")||document.body;
  const nodes=[];
- const clip=(s,n)=>Array.from(String(s||"")).slice(0,n).join("");
+ const clip=(s,n)=>{let out="",bytes=0;for(const c of String(s||"")){const len=new TextEncoder().encode(c).length;if(bytes+len>n)break;out+=c;bytes+=len;}return out;};
  const hex=(v)=>{
   const m=String(v).match(/^rgba?\(([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\)$/);
   if(!m||m[4]!==undefined&&Number(m[4])<.15)return "";
@@ -41,7 +41,7 @@ function captureLayout(){
    align:["center","right","end"].includes(s.textAlign)?s.textAlign==="center"?"center":"right":"left"};
   nodes.push({kind:visual==="button"?"Button":visual==="input"||visual==="select"?"Input":visual==="checkbox"?"Checkbox":visual==="box"?"Frame":"Text",
     label:clip(extra.label||text||el.getAttribute("aria-label")||el.title||el.tagName.toLowerCase(),128)||"Layer",
-    value:clip(text,512),variant:"secondary",state:el.disabled?"Disabled":"Default",rect,appearance:a,visual,componentKey:keyFor(el),...extra});
+    value:clip(text,512),variant:"secondary",state:el.disabled?"Disabled":"Default",rect,appearance:a,visual,componentKey:keyFor(el),...extra,label:clip(extra.label||text||el.getAttribute("aria-label")||el.title||el.tagName.toLowerCase(),128)||"Layer"});
  }
  function walk(e){
   if(!visible(e)||e.matches("script,style,link,template,option,svg path,svg g"))return;
