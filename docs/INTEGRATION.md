@@ -37,3 +37,7 @@ Desktop remains manual (integration, release or diagnostics), with automatic ins
 ### Isolated core diagnostics
 
 The explicit `.github/core-benchmark-request.txt` path (or manual Core diagnostics dispatch) runs only the release Core benchmark and a real public GitHub API read. It does not create an installer, gate development, or upload private data. `ARCHITECT_BENCHMARK_FILES` allows 2,000–10,000 generated TypeScript modules; the benchmark also scans the actual checkout. Report measured timings, semantic completeness, delta and peak working set. Larger repositories may reach the documented bounded-index limits; no claim of unbounded inventory or user-machine performance.
+
+## Selected project and stable MCP transport
+
+Configure each local/remote transport once. General access follows the selected project using its independently authorized encrypted permission profile, not a tunnel-specific project identity. Selecting an unauthorized project closes the previous scope and leaves the transport ready but unable to read or write. Re-selecting a previously authorized project restores its own permissions; no tunnel or client reconfiguration. Explicit revocation forgets the selected project's profile. Existing worker grants stay bound to their explicit conversation and project, and cannot be retargeted by the general connection. Workspace/storage changes revoke permissions. The bridge reads the current grant at each request and refreshes project_overview when the selected project changes.
