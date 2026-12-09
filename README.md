@@ -6,6 +6,16 @@ Architect reads and describes source code; it never writes, executes, tests, app
 
 **Current state:** 0.23.1 addresses the detailed browser and Windows UX audit findings: accessible headings and landmarks, atomic theme colors, unclipped record titles, keyboard-reachable grids and compact action menus. 0.23.0 redesigns the complete workspace presentation, with full-height pages, permanent navigation, responsive layouts and progressive disclosure. 0.22.1 corrects mandatory explicit storage before startup and persists independently configurable paths. 0.22.0 adds scoped standing rules, transactional Excel workbook import, structured architecture models, durable GitHub–Work Item references, planning summaries and named call-site navigation. [Actions](https://github.com/danilo-aversa/architect/actions) report exact-commit build results; [direction issue](https://github.com/danilo-aversa/architect/issues/1) tracks remaining work. Local and tunnel-facing stdio are tested separately from external ChatGPT client setup.
 
+## Download
+
+[![Download Architect for Windows x64](https://img.shields.io/badge/Download-Windows%20x64-blue)](https://github.com/danilo-aversa/architect/releases/latest/download/Architect-Windows-x64.exe)
+
+- [Latest release](https://github.com/danilo-aversa/architect/releases/latest) — Windows installer, SHA-256 checksum and exact source commit.
+- [All releases](https://github.com/danilo-aversa/architect/releases) — previous installers remain available.
+- [Desktop build history](https://github.com/danilo-aversa/architect/actions/workflows/desktop.yml) — diagnostics and temporary artifacts.
+
+An intentional installer build (Desktop release profile on main, main build-request push, or version-tag push) publishes a new immutable-by-policy release after core, renderer and packaged-app smoke tests pass. Each release has its own version/build tag and a consistent installer filename. Ordinary development pushes and integration/diagnostic runs do not publish installers. Builds are unsigned; verify the checksum and source before installing. The latest link is available once the first publication succeeds.
+
 ## Start here
 - [Current direction and checkpoint](https://github.com/danilo-aversa/architect/issues/1) — then open only the relevant issue.
 - [First usable increment](docs/ROADMAP.md#first-increments-not-a-sequential-approval-process) — actual application, not a new planning or approval phase.

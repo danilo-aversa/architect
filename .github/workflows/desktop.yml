@@ -118,6 +118,11 @@ jobs:
           path: benchmark-results.json
           if-no-files-found: ignore
           retention-days: 7
+      - name: Record installer version
+        if: github.event_name == 'push' || inputs.profile == 'release'
+        shell: pwsh
+        run: |
+          node -p "require('./package.json').version" | Out-File -Encoding utf8 release-version.txt
       - name: Upload Windows installer
         if: github.event_name == 'push' || inputs.profile == 'release'
         uses: actions/upload-artifact@v4
@@ -126,5 +131,77 @@ jobs:
           path: |
             dist/*.exe
             source-commit.txt
+            release-version.txt
           if-no-files-found: error
           retention-days: 7
+
+  publish:
+    name: Publish Windows release
+    needs: windows
+    if: needs.windows.result == 'success' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && (github.event_name == 'push' || inputs.profile == 'release')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: architect-windows-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Architect-Windows-x64
+          path: release-input
+      - name: Verify package and publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mapfile -d '' installers < <(find release-input -type f -iname '*.exe' -print0)
+          if [[ ${#installers[@]} -ne 1 ]]; then
+            echo "Expected exactly one Windows installer" >&2
+            exit 1
+          fi
+          version=$(tr -d '\r\n' < release-input/release-version.txt)
+          source=$(tr -d '\r\n' < release-input/source-commit.txt)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$source" == "$GITHUB_SHA" ]]
+          mkdir -p release
+          cp "${installers[0]}" release/Architect-Windows-x64.exe
+          test -s release/Architect-Windows-x64.exe
+          printf '%s\n' "$source" > release/source-commit.txt
+          (cd release && sha256sum Architect-Windows-x64.exe > SHA256SUMS.txt)
+          tag="v${version}-build.${GITHUB_RUN_NUMBER}"
+          title="Architect ${version} (build ${GITHUB_RUN_NUMBER})"
+          printf 'Windows x64 installer. Unsigned development build.\n\nSource: %s\n\nBuild and packaged application smoke: passed.\n\nWorkflow: %s/%s/actions/runs/%s\n' \
+            "$source" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > release-notes.md
+
+          # A failed upload leaves a draft, never an incomplete public release.
+          if gh release view "$tag" --json isDraft,assets > existing-release.json 2>/dev/null; then
+            if [[ "$(jq -r '.isDraft' existing-release.json)" == false ]]; then
+              for asset in Architect-Windows-x64.exe SHA256SUMS.txt source-commit.txt; do
+                jq -e --arg asset "$asset" 'any(.assets[]; .name == $asset and .size > 0)' existing-release.json >/dev/null
+              done
+              echo "Release $tag is already published; preserving existing assets."
+              exit 0
+            fi
+          else
+            gh release create "$tag" --target "$source" --draft --title "$title" --notes-file release-notes.md
+          fi
+          gh release upload "$tag" release/Architect-Windows-x64.exe release/SHA256SUMS.txt release/source-commit.txt --clobber
+          gh release view "$tag" --json assets > uploaded-assets.json
+          for asset in Architect-Windows-x64.exe SHA256SUMS.txt source-commit.txt; do
+            jq -e --arg asset "$asset" 'any(.assets[]; .name == $asset and .size > 0)' uploaded-assets.json >/dev/null
+          done
+
+          # Do not let a delayed older build replace a newer download.
+          latest=true
+          published=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
+          while IFS= read -r previous; do
+            if [[ "$previous" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-build\.([0-9]+)$ ]] && (( 10#${BASH_REMATCH[1]} > GITHUB_RUN_NUMBER )); then
+              latest=false
+            fi
+          done <<< "$published"
+          gh release edit "$tag" --draft=false --latest="$latest"
+          gh release view "$tag" --json url,assets
