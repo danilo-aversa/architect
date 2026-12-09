@@ -97,12 +97,14 @@ function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,onSelect,o
  </div>;
 }
 export function StudioWindow({title,onClose,children,presentation=false}:{title:string;onClose:()=>void;children:ReactNode;presentation?:boolean}){
- const ref=useRef<HTMLDialogElement>(null),closer=useRef(onClose);closer.current=onClose;
- useLayoutEffect(()=>{const d=ref.current,opener=document.activeElement instanceof HTMLElement?document.activeElement:null;if(d&&!d.open)d.showModal();return()=>{if(d?.open)d.close();opener?.focus();};},[]);
+ const ref=useRef<HTMLDialogElement>(null),closer=useRef(onClose),ownedFullscreen=useRef(false);closer.current=onClose;
+ const [monitorError,setMonitorError]=useState("");
+ async function monitor(){try{setMonitorError("");if(document.fullscreenElement){if(ownedFullscreen.current)await document.exitFullscreen();ownedFullscreen.current=false;}else{await document.documentElement.requestFullscreen();ownedFullscreen.current=true;}}catch(e){setMonitorError(String(e));}}
+ useLayoutEffect(()=>{const d=ref.current,opener=document.activeElement instanceof HTMLElement?document.activeElement:null;if(d&&!d.open)d.showModal();return()=>{if(d?.open)d.close();if(ownedFullscreen.current&&document.fullscreenElement)void document.exitFullscreen().catch(()=>{});opener?.focus();};},[]);
  return <dialog ref={ref} className="studio-window" data-presentation={presentation} aria-label={title} aria-modal="true" onCancel={e=>{e.preventDefault();closer.current();}}>
   {!presentation&&<header className="studio-window-heading"><strong>{title}</strong><Button presentation="icon" aria-label="Close Prototype Studio" title="Close Prototype Studio" onClick={onClose}><Icon name="close"/></Button></header>}
   {children}
-  {presentation&&<Button className="studio-exit" presentation="icon" aria-label="Exit full screen preview" title="Exit full screen preview (Esc)" onClick={onClose}><Icon name="close"/></Button>}
+  {presentation&&<><Button className="studio-monitor" presentation="icon" aria-label="Toggle monitor fullscreen" title="Toggle monitor fullscreen" onClick={()=>void monitor()}><Icon name="maximize"/></Button>{monitorError&&<small role="alert">{monitorError}</small>}<Button className="studio-exit" presentation="icon" aria-label="Exit full screen preview" title="Exit full screen preview (Esc)" onClick={onClose}><Icon name="close"/></Button></>}
  </dialog>;
 }
 export function StudioPlayer({value,theme,initialScreen,fullscreen=false,onClose}:{value:StudioDocument;theme:string;initialScreen?:string;fullscreen?:boolean;onClose?:()=>void}){
@@ -136,7 +138,8 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  function unique(base:string){let name=base.slice(0,64),i=2;while(frames.some(f=>f.name===name))name=base.slice(0,56)+" "+i++;return name;}
  function addFrame(duplicate=false){
   if(frames.length>=MAX_FRAMES)return;const name=unique(duplicate?frame.name+" copy":"Screen "+(frames.length+1)).slice(0,64);
-  const copied=duplicate?local.map(n=>({...n,id:crypto.randomUUID(),screen:name,group:n.group?crypto.randomUUID()+":"+n.group.slice(-24):"",targetScreen:n.targetScreen===frame.name?name:n.targetScreen})):[];
+  const groups=new Map<string,string>();for(const n of local)if(n.group&&!groups.has(n.group))groups.set(n.group,crypto.randomUUID());
+  const copied=duplicate?local.map(n=>({...n,id:crypto.randomUUID(),screen:name,group:n.group?groups.get(n.group):"",targetScreen:n.targetScreen===frame.name?name:n.targetScreen})):[];
   if(doc.nodes.length+copied.length>MAX_NODES)return;
   commit({frames:[...frames,duplicate?{...frame,name}:blankFrame(name)],nodes:[...doc.nodes,...copied]});changeScreen(name);
  }
