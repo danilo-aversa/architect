@@ -1,3 +1,5 @@
 0.23.0 — full workspace UI redesign; one intentional Windows integration and installer build with populated responsive layout checks.
 
 0.23.0 visual refinement after captured Windows review: compact nav, 3-column properties, usable editor height, MCP grant grid, map placement, stable light/dark screenshots, concise chat history.
+
+0.23.0 final compact-rail caption and editor height correction, with explicit runtime regression check.

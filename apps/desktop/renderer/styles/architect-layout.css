@@ -237,3 +237,9 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 @media(max-height:700px){.sidebar{gap:7px;padding-block:7px}.sidebar .ar-nav-button{min-height:27px;min-block-size:27px;padding-block:4px}.sidebar .section-heading{min-height:17px;font-size:10px}.nav-footer{padding-top:5px}.project-list{max-height:105px}.editor-scroll{padding-block:12px}.ar-page-body{padding-block:12px}.ar-page-header{min-height:48px}}
 @media(max-width:880px){.sidebar .nav-group>.section-heading{display:none}.sidebar .nav-footer{margin-top:6px}.sidebar .project-list{max-height:80px}}
 @media(max-width:730px){.grant-form{grid-template-columns:minmax(0,1fr)}.grant-group:last-child{grid-column:auto;grid-row:auto}}
+
+/* Compact rail: the project caption must never wrap into vertical letters. */
+@media(max-width:880px){.sidebar .project-section>.section-heading{font-size:0;gap:0;min-height:28px;white-space:nowrap;overflow:hidden}}
+.wb-shell .wb-input.body-input{min-block-size:clamp(128px,25vh,300px)}
+.wb-shell .wb-input.docs-body{min-block-size:clamp(112px,20vh,260px)}
+.wb-shell .wb-input.summary-input{min-block-size:60px}

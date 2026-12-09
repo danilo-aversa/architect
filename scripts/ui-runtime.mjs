@@ -27,6 +27,7 @@ export async function assertWorkspaceLayout(page,label){
    "bounded page content":!body||body.scrollWidth<=body.clientWidth+3,
    "compact section header":!pageHeader||rect(pageHeader).height<=80,
    "named navigation":[...sidebar.querySelectorAll("button")].filter(shown).every(e=>e.getAttribute("aria-label")||e.textContent?.trim()||e.title),
+   "compact project heading":innerWidth>880||([...sidebar.querySelectorAll(".project-section>.section-heading")].every(e=>parseFloat(getComputedStyle(e).fontSize)===0&&e.getBoundingClientRect().height<=36)),
    "no module modal":!document.querySelector("dialog[open]")
   };
   return {checks,viewport:[innerWidth,innerHeight],page:pane?.getAttribute("aria-label")||"Knowledge",widths:{workspace:workspace.clientWidth,workspaceScroll:workspace.scrollWidth,body:body?.clientWidth,bodyScroll:body?.scrollWidth},theme:shell?.getAttribute("data-wb-theme")};
