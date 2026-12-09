@@ -95,6 +95,18 @@ try{
  await page.getByRole("textbox",{name:"Technology row 1",exact:true}).waitFor();
  assert.equal(await page.getByRole("textbox",{name:"Technology row 1",exact:true}).inputValue(),"Rust");
  console.log("Registers: create table, add typed column/row, edit cell, reopen PASS");
+ const csvInput=join(data,"Imported data.csv"),csvOutput=join(data,"exported-register.csv");
+ await writeFile(csvInput,"Code,Description\r\n001,\"hello, world\"\r\n002,=1+1\r\n");
+ await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});dialog.showMessageBox=async()=>({response:1});},csvInput);
+ await page.getByRole("button",{name:"Import CSV / TSV",exact:true}).click();
+ await page.getByRole("status").filter({hasText:"Imported 2 rows as text"}).waitFor();
+ assert.equal(await page.getByRole("textbox",{name:"Code row 1",exact:true}).inputValue(),"001");
+ assert.equal(await page.getByRole("textbox",{name:"Description row 2",exact:true}).inputValue(),"=1+1");
+ await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},csvOutput);
+ await page.getByRole("button",{name:"Export entire CSV",exact:true}).click();
+ await page.getByRole("status").filter({hasText:"Exported 2 rows"}).waitFor();
+ assert.ok((await readFile(csvOutput,"utf8")).includes("\"'=1+1\""));
+ console.log("Register CSV: real import and export, text preservation and spreadsheet formula protection PASS (picker stubbed)");
  await page.getByRole("button",{name:"Close registers"}).click();
  const source=join(data,"source-fixture");await mkdir(source);await writeFile(join(source,"example.rs"),"fn smoke() {}\n");
  await writeFile(join(source,".env"),"DO_NOT_INDEX=1");

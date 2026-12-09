@@ -134,13 +134,136 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
     let next=if ids.len()>items.len(){Some(offset+items.len() as i64)}else{None};
     Ok(json!({"register":meta,"items":items,"totalRows":count,"nextOffset":next}))
 }
+
+// Import is deliberately text-only: no coercion of identifiers, dates, zeroes,
+// formula-like strings or locale-specific decimals. No partial import.
+const MAX_IMPORT_BYTES:u64=1024*1024;
+const MAX_IMPORT_ROWS:usize=5000;
+fn delimiter(a:&Value)->Result<char>{
+    match s(a,"delimiter")?{"comma"=>Ok(','),"semicolon"=>Ok(';'),"tab"=>Ok('\t'),_=>bail!("Unknown delimiter")}
+}
+fn parse_delimited(text:&str,separator:char)->Result<Vec<Vec<String>>>{
+    ensure!(!text.contains('\0'),"Delimited file contains NUL bytes");
+    #[derive(PartialEq,Eq)]enum State{Start,Plain,Quoted,Closed}
+    let mut state=State::Start;let mut field=String::new();let mut row=Vec::new();let mut rows=Vec::new();let mut chars=text.trim_start_matches('\u{feff}').chars().peekable();
+    let mut pending=false;
+    fn push_field(row:&mut Vec<String>,field:&mut String)->Result<()>{
+        ensure!(row.len()<MAX_COLS as usize,"Too many columns (maximum 32)");
+        ensure!(field.len()<=MAX_CELL_BYTES,"Cell exceeds 4096 UTF-8 bytes");
+        row.push(std::mem::take(field));Ok(())
+    }
+    fn push_row(rows:&mut Vec<Vec<String>>,row:&mut Vec<String>)->Result<()>{
+        ensure!(rows.len()<=MAX_IMPORT_ROWS,"Too many data rows (maximum 5000)");
+        if let Some(header)=rows.first(){ensure!(header.len()==row.len(),"Row {} has {} columns; expected {}",rows.len()+1,row.len(),header.len());}
+        rows.push(std::mem::take(row));Ok(())
+    }
+    while let Some(ch)=chars.next(){
+        pending=true;
+        if state==State::Quoted{
+            if ch=='"'{if chars.peek()==Some(&'"'){chars.next();field.push('"');}else{state=State::Closed;}}
+            else{field.push(ch);}
+        }else if ch==separator{
+            push_field(&mut row,&mut field)?;state=State::Start;
+        }else if ch=='\r'||ch=='\n'{
+            if ch=='\r'&&chars.peek()==Some(&'\n'){chars.next();}
+            push_field(&mut row,&mut field)?;push_row(&mut rows,&mut row)?;state=State::Start;pending=false;
+        }else{
+            match state{
+                State::Start if ch=='"'=>state=State::Quoted,
+                State::Start|State::Plain=>{ensure!(ch!='"',"Unexpected quote in unquoted field at row {}",rows.len()+1);field.push(ch);state=State::Plain;},
+                State::Closed=>bail!("Unexpected character after quoted field at row {}",rows.len()+1),
+                State::Quoted=>unreachable!()
+            }
+        }
+        ensure!(field.len()<=MAX_CELL_BYTES,"Cell exceeds 4096 UTF-8 bytes at row {}",rows.len()+1);
+    }
+    ensure!(state!=State::Quoted,"Unclosed quoted field");
+    if pending{push_field(&mut row,&mut field)?;push_row(&mut rows,&mut row)?;}
+    ensure!(!rows.is_empty(),"File has no header row");
+    let mut names=HashSet::new();
+    for h in &mut rows[0]{*h=h.trim().to_owned();ensure!(!h.is_empty()&&h.len()<=128&&!h.contains(['\r','\n']),"Column names must be nonempty, single-line and at most 128 bytes");ensure!(names.insert(h.to_ascii_lowercase()),"Duplicate column name: {}",h);}
+    Ok(rows)
+}
+fn import_input(a:&Value)->Result<(String,String,Vec<Vec<String>>)>{
+    use sha2::{Digest,Sha256};
+    let path=Path::new(field(a,"path",16384,true)?);
+    let file=fs::File::open(path)?;ensure!(file.metadata()?.is_file(),"Choose a regular file");
+    let mut bytes=Vec::new();file.take(MAX_IMPORT_BYTES+1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64<=MAX_IMPORT_BYTES,"Import is limited to 1 MiB");
+    let digest=format!("{:x}",Sha256::digest(&bytes));
+    let name=path.file_stem().and_then(|v|v.to_str()).ok_or_else(||anyhow!("Invalid filename"))?.trim().to_owned();
+    ensure!(!name.is_empty()&&name.len()<=256,"Invalid register name");
+    let text=std::str::from_utf8(&bytes).context("CSV/TSV must be UTF-8")?;
+    let rows=parse_delimited(text,delimiter(a)?)?;
+    Ok((digest,name,rows))
+}
+fn import_preview(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    get_project(c,p)?;let(digest,name,rows)=import_input(a)?;
+    Ok(json!({"digest":digest,"name":name,"columns":rows[0],"rows":rows.len()-1,
+      "sample":rows.iter().skip(1).take(3).map(|row|row.iter().map(|v|context::clip(v,80)).collect::<Vec<_>>()).collect::<Vec<_>>()}))
+}
+fn import_commit(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let(digest,name,rows)=import_input(a)?;ensure!(s(a,"digest")?==digest,"File changed since preview; select it again");
+    let t=Uuid::new_v4().to_string();let tx=c.transaction()?;get_project(&tx,p)?;
+    tx.execute(&format!("INSERT INTO registers(id,project_id,name,updated_at) VALUES(?,?,?,{NOW})"),params![t,p,name])?;
+    let mut col_ids=Vec::new();
+    for header in &rows[0]{
+        let id=Uuid::new_v4().to_string();add_column(&tx,&t,&json!({"columnId":id,"name":header,"kind":"Long text"}))?;col_ids.push(id);
+    }
+    {
+        let mut row_insert=tx.prepare("INSERT INTO register_rows VALUES(?,?,?)")?;
+        let mut cell_insert=tx.prepare(&format!("INSERT INTO register_cells(register_id,row_id,column_id,value,revision,updated_at) VALUES(?,?,?,?,1,{NOW})"))?;
+        for (i,row) in rows.iter().skip(1).enumerate(){
+            let id=Uuid::new_v4().to_string();row_insert.execute(params![id,t,i as i64+1])?;
+            for (col,value) in col_ids.iter().zip(row){cell_insert.execute(params![t,id,col,serde_json::to_string(value)?])?;}
+        }
+    }
+    log(&tx,p,&t,"register.imported","1")?;let v=detail(&tx,p,&t)?;tx.commit()?;
+    Ok(json!({"register":v,"rows":rows.len()-1,"imported":true}))
+}
+fn csv_field(out:&mut impl Write,v:&Value)->Result<()>{
+    let mut text=match v{Value::Null=>String::new(),Value::String(s)=>s.clone(),_=>v.to_string()};
+    // Formula injection protection for spreadsheet consumers. JSON project
+    // export remains the lossless typed interchange format.
+    if v.is_string()&&(text.trim_start().starts_with(['=','+','-','@'])||text.starts_with(['\t','\r','\n'])){text.insert(0,'\'');}
+    write!(out,"\"{}\"",text.replace('"',"\"\""))?;Ok(())
+}
+fn csv_record(out:&mut impl Write,values:&[Value])->Result<()>{
+    for(i,v)in values.iter().enumerate(){if i>0{write!(out,",")?;}csv_field(out,v)?;}
+    write!(out,"\r\n")?;Ok(())
+}
+fn export_csv(c:&Connection,p:&str,t:&str,path:&Path)->Result<Value>{
+    let meta=detail(c,p,t)?;let cols=meta["columns"].as_array().unwrap();ensure!(!cols.is_empty(),"Register has no columns");
+    let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new CSV filename; existing files are not overwritten")?;
+    let result=(||->Result<i64>{
+        let mut out=BufWriter::new(file);out.write_all(b"\xef\xbb\xbf")?;
+        csv_record(&mut out,&cols.iter().map(|v|v["name"].clone()).collect::<Vec<_>>())?;
+        let column_index=cols.iter().enumerate().map(|(i,v)|(v["id"].as_str().unwrap(),i)).collect::<HashMap<_,_>>();
+        let mut st=c.prepare("SELECT r.id,c.column_id,c.value FROM register_rows r LEFT JOIN register_cells c ON c.register_id=r.register_id AND c.row_id=r.id WHERE r.register_id=? ORDER BY r.position,r.id,c.column_id")?;
+        let mut rows=st.query([t])?;let mut current=None;let mut values=vec![Value::Null;cols.len()];let mut count=0i64;
+        while let Some(row)=rows.next()?{
+            let id:String=row.get(0)?;
+            if current.as_ref()!=Some(&id){if current.is_some(){csv_record(&mut out,&values)?;count+=1;values.fill(Value::Null);}current=Some(id);}
+            if let Some(col)=row.get::<_,Option<String>>(1)?{
+                if let Some(i)=column_index.get(col.as_str()){let v:String=row.get(2)?;values[*i]=serde_json::from_str(&v)?;}
+            }
+        }
+        if current.is_some(){csv_record(&mut out,&values)?;count+=1;}
+        out.flush()?;out.get_ref().sync_all()?;Ok(count)
+    })();
+    match result{Ok(rows)=>Ok(json!({"exported":true,"rows":rows})),Err(e)=>{let _=fs::remove_file(path);Err(e)}}
+}
+
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
+    if m=="register.import.preview"{return import_preview(c,p,a);}
+    if m=="register.import.commit"{return import_commit(c,p,a);}
     if m=="register.list"{get_project(c,p)?;let(l,o)=page(a);let mut st=c.prepare(&format!("SELECT {TABLE} FROM registers WHERE project_id=? ORDER BY name,id LIMIT ? OFFSET ?"))?;
         let v=st.query_map(params![p,l+1,o],table_row)?.collect::<rusqlite::Result<Vec<_>>>()?;return Ok(paged(v,l,o));}
     let t=id(a,"registerId")?;
     match m{
         "register.get"=>detail(c,p,t),
+        "register.export.csv"=>export_csv(c,p,t,Path::new(field(a,"path",16384,true)?)),
         "register.query"=>query(c,p,t,a),
         "register.cell.get"=>{table(c,p,t)?;let r=id(a,"rowId")?;let k=id(a,"columnId")?;ensure_row(c,t,r)?;column(c,t,k)?;
             let v=c.query_row("SELECT value,revision FROM register_cells WHERE register_id=? AND row_id=? AND column_id=?",params![t,r,k],|r|Ok(json!({"value":parse_json(0,&r.get::<_,String>(0)?)?,"revision":r.get::<_,i64>(1)?.to_string()}))).optional()?.unwrap_or(json!({"value":null,"revision":"0"}));Ok(v)},
@@ -204,6 +327,26 @@ mod tests{
         let mut output=Vec::new();export(&c,&p,&mut output).unwrap();
         let json:Value=serde_json::from_str(&format!("{{\"test\":0{}}}",String::from_utf8(output).unwrap())).unwrap();assert_eq!(json["registers"][0]["rows"][0]["cells"].as_array().unwrap().len(),2);
         assert!(valid_date("2024-02-29"));assert!(!valid_date("2025-02-29"));assert!(!valid_date("2026-13-01"));
+    }
+    #[test]fn delimited_import_export_is_atomic_and_preserves_text(){
+        let parsed=parse_delimited("\u{feff}Code;Notes\r\n001;\"line1\r\nline2; \"\"quoted\"\"\"\r\n002;=SUM(1)\r\n003;\r\n",';').unwrap();
+        assert_eq!(parsed[1][0],"001");assert_eq!(parsed[1][1],"line1\r\nline2; \"quoted\"");assert_eq!(parsed[3][1],"");
+        for bad in ["A,A\n1,2","A,B\n1","A\n\"unfinished","A\n\"x\"z","A\nx\"y"]{assert!(parse_delimited(bad,',').is_err(),"{bad}");}
+        let dir=std::env::temp_dir().join(format!("architect-csv-{}",uid()));fs::create_dir(&dir).unwrap();
+        let path=dir.join("Import.csv");fs::write(&path,"Code,Description\r\n001,\"hello, world\"\r\n002,=1+1\r\n003,\r\n").unwrap();
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);
+        let mut a=json!({"projectId":p,"path":path.to_str().unwrap(),"delimiter":"comma"});
+        let preview=dispatch(&mut c,"register.import.preview",&a).unwrap();assert_eq!(preview["rows"],3);
+        a["digest"]=json!("wrong");assert!(dispatch(&mut c,"register.import.commit",&a).is_err());
+        assert_eq!(dispatch(&mut c,"register.list",&json!({"projectId":p})).unwrap()["items"],json!([]));
+        a["digest"]=preview["digest"].clone();let receipt=dispatch(&mut c,"register.import.commit",&a).unwrap();
+        let register=&receipt["register"];let t=register["id"].as_str().unwrap();let col=register["columns"][0]["id"].as_str().unwrap();let col2=register["columns"][1]["id"].as_str().unwrap();
+        let r=dispatch(&mut c,"register.query",&json!({"projectId":p,"registerId":t})).unwrap();
+        assert_eq!(r["items"][0]["cells"][col]["value"],"001");assert_eq!(r["items"][1]["cells"][col2]["value"],"=1+1");assert_eq!(r["items"][2]["cells"][col2]["value"],"");
+        let out=dir.join("export.csv");let args=json!({"projectId":p,"registerId":t,"path":out.to_str().unwrap()});
+        assert_eq!(dispatch(&mut c,"register.export.csv",&args).unwrap()["rows"],3);
+        let text=fs::read_to_string(&out).unwrap();assert!(text.contains("\"001\",\"hello, world\""));assert!(text.contains("\"'=1+1\""));assert!(dispatch(&mut c,"register.export.csv",&args).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
     #[test]fn oversized_pages_continue_without_dropping_rows(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let t=uid();

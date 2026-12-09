@@ -22,6 +22,22 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
   ipcMain.handle("architect:mcp-disable",(e,mode)=>{if(!trusted(e))throw Error("Operation not available.");return connection(mode).disable();});
   ipcMain.handle("architect:call",(e,m,p)=>{if(!trusted(e)||!allowed.has(m))throw Error("Operation not available.");return core.call(m,p);});
   ipcMain.handle("architect:root",async e=>{if(!trusted(e))throw Error("Operation not available.");const r=await dialog.showOpenDialog(win,{properties:["openDirectory"]});return r.canceled?null:r.filePaths[0];});
+  ipcMain.handle("architect:register-import",async(e,projectId,delimiter)=>{
+    if(!trusted(e)||!["comma","semicolon","tab"].includes(delimiter))throw Error("Invalid import request");
+    const selection=await dialog.showOpenDialog(win,{title:"Import CSV or TSV as a new register",properties:["openFile"],filters:[{name:"Delimited UTF-8",extensions:["csv","tsv","txt"]}]});
+    if(selection.canceled||!selection.filePaths[0])return null;
+    const args={projectId,path:selection.filePaths[0],delimiter};
+    const preview=await core.call("register.import.preview",args);
+    const answer=await dialog.showMessageBox(win,{type:"question",buttons:["Cancel","Import new register"],defaultId:0,cancelId:0,title:"Preview register import",message:preview.name+" — "+preview.rows+" rows, "+preview.columns.length+" columns",detail:"Columns: "+preview.columns.join(" | ")+"\n\nPreview:\n"+preview.sample.map(row=>row.map(v=>JSON.stringify(v)).join(" | ")).join("\n")+"\n\nAll cells are imported as text. No existing register will be overwritten."});
+    if(answer.response!==1)return null;
+    return core.call("register.import.commit",{...args,digest:preview.digest});
+  });
+  ipcMain.handle("architect:register-export",async(e,projectId,registerId)=>{
+    if(!trusted(e))throw Error("Operation not available.");
+    const r=await dialog.showSaveDialog(win,{title:"Export entire register as CSV",defaultPath:"register.csv",filters:[{name:"CSV",extensions:["csv"]}]});
+    if(r.canceled||!r.filePath)return {exported:false};
+    return core.call("register.export.csv",{projectId,registerId,path:r.filePath});
+  });
   ipcMain.handle("architect:document-import",async(e,projectId)=>{
     if(!trusted(e))throw Error("Operation not available.");
     const r=await dialog.showOpenDialog(win,{title:"Import Markdown document",properties:["openFile"],filters:[{name:"Markdown",extensions:["md","markdown"]}]});
