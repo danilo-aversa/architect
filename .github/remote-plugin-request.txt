@@ -1,1 +1,1 @@
-0.22.1 — private cloud setup archive; normalize Windows checkout line endings when validating Skill headers.
+Rebuild canonical eight-skill package; verify local and remote manifests and Windows binder. 2026-12-09.

@@ -36,6 +36,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24.22.3"
+      - name: Verify local and remote package format and shared skills
+        run: node --test scripts/plugin-package.test.mjs
       - name: Prepare canonical skills and cloud binding helper
         shell: pwsh
         run: |
@@ -58,7 +60,7 @@ jobs:
       - name: Upload private connection setup bundle (no app ID)
         uses: actions/upload-artifact@v4
         with:
-          name: Architect-Remote-Setup-0.22.1
+          name: Architect-Remote-Setup
           path: artifacts/architect-remote-setup/
           if-no-files-found: error
           retention-days: 7
