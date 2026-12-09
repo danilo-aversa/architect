@@ -326,6 +326,38 @@ try{
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
  console.log("Coordinator MCP: Direction work/reserve, independent concurrent worker grants, scoped start/delivery, replay, successor revocation PASS");
  await page.getByRole("button",{name:"Close AI context"}).click();
+ // Stub HTTP responses, not the application transport, cache or IPC.
+ await app.evaluate(()=>{const original=globalThis.fetch;globalThis.__architectOriginalFetch=original;globalThis.fetch=async(url,options)=>{
+   const u=new URL(String(url));if(u.origin!=="https://api.github.com")return original(url,options);
+   if(u.pathname==="/repos/fixture/project")return Response.json({id:12345,full_name:"fixture/project",private:false,default_branch:"main"});
+   if(u.pathname.endsWith("/issues")){
+    const page=u.searchParams.get("page");
+    if(page==="1"&&options.headers["If-None-Match"]==="issue-tag")return new Response(null,{status:304});
+    const v=page==="1"?{id:101,number:1,title:"Observed smoke issue",body:"Issue excerpt",state:"open",updated_at:"2026-12-01T10:00:00Z",user:{login:"fixture"}}:{id:102,number:2,title:"Observed smoke PR",body:"PR excerpt",state:"closed",updated_at:"2026-12-02T10:00:00Z",user:{login:"fixture"},pull_request:{}};
+    return Response.json([v],{headers:page==="1"?{etag:"issue-tag",link:'<https://api.github.com/repos/fixture/project/issues?page=2>; rel="next"'}:{etag:"page-two"}});
+   }
+   if(u.pathname.endsWith("/commits"))return Response.json([{sha:"a".repeat(40),commit:{message:"Observed smoke commit",committer:{date:"2026-12-03T10:00:00Z"},author:{name:"fixture"}}}]);
+   return new Response(null,{status:404});
+ };});
+ await page.getByRole("button",{name:"GitHub",exact:true}).click();
+ await page.getByRole("textbox",{name:"GitHub repository",exact:true}).fill("fixture/project");
+ await page.getByRole("button",{name:"Connect repository",exact:true}).click();
+ await page.getByRole("button",{name:/Observed smoke issue/}).waitFor();
+ await page.getByRole("button",{name:"Refresh latest",exact:true}).click();
+ await page.getByRole("status").filter({hasText:"GitHub cache updated"}).waitFor();
+ assert.equal(await page.getByRole("button",{name:/Observed smoke issue/}).count(),1);
+ await page.getByRole("button",{name:"Fetch next GitHub page",exact:true}).click();
+ await page.getByRole("button",{name:/Observed smoke PR/}).waitFor();
+ await page.getByRole("button",{name:/^Commits \(/}).click();
+ await page.getByRole("button",{name:"Refresh latest",exact:true}).click();
+ await page.getByRole("button",{name:/Observed smoke commit/}).waitFor();
+ await app.evaluate(()=>{globalThis.fetch=async()=>new Response(null,{status:429,headers:{"retry-after":"60"}});});
+ await page.getByRole("button",{name:"Refresh latest",exact:true}).click();
+ await page.getByRole("status").filter({hasText:"GitHub rate limit reached"}).waitFor();
+ assert.equal(await page.getByRole("button",{name:/Observed smoke commit/}).count(),1);
+ await app.evaluate(()=>{globalThis.fetch=globalThis.__architectOriginalFetch;delete globalThis.__architectOriginalFetch;});
+ await page.getByRole("button",{name:"Close GitHub",exact:true}).click();
+ console.log("GitHub: real IPC and persistent cache, pagination, conditional 304, commit view and rate-limit preservation PASS (HTTP fixture)");
  const backupFile=join(data,"smoke-backup.sqlite"),restoreDirectory=join(data,"restored-workspace");await mkdir(restoreDirectory);
  // Stub native file selection only. All SQLite backup/restore operations,
  // IPC and the subsequent launch of the copied workspace are real.

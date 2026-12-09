@@ -22,3 +22,5 @@
 .register-fieldset{border:0;padding:0;margin:0;min-width:0}
 
 .worker-grants{margin-top:16px;border-top:1px solid var(--border);padding-top:12px}.worker-grant{border:1px solid var(--border);padding:10px;border-radius:5px;margin:6px 0;overflow-wrap:anywhere}.worker-grant small{display:block;color:var(--muted);margin:4px 0}.worker-grant .context-tools{flex-wrap:wrap}.worker-form{border:0;padding:8px 0;min-width:0}.worker-form .edit-label{margin:8px 0}
+
+.github-dialog{width:min(1120px,96vw);max-height:92vh;overflow:auto}.github-connect{border:0;display:grid;grid-template-columns:1fr 1fr auto auto;gap:8px;align-items:end;padding:0;min-width:0}.github-connect .edit-label{margin:0}.github-dialog .context-tools{flex-wrap:wrap}.github-dialog .repository-preview{overflow-wrap:anywhere}@media(max-width:950px){.github-connect{grid-template-columns:1fr 1fr}}

@@ -64,6 +64,9 @@ jobs:
           retention-days: 7
       - name: GitHub transport tests
         run: npm run test:github
+      - name: GitHub live public API (network-dependent)
+        continue-on-error: true
+        run: node scripts/smoke-github-public.cjs
       - name: Renderer typecheck
         run: npm run typecheck
       - name: Build Windows desktop
