@@ -58,3 +58,5 @@ export function PrototypeImage({mime,hex,alt,markers=[]}:{mime:string;hex:string
  const mark=markers.find(m=>m.id===active);
  return <figure className="ar-prototype-image"><div className="ar-prototype-image-stage"><img src={src} alt={alt} onError={()=>setError(true)}/>{annotated&&markers.map((m,i)=><button type="button" className="wb-button wb-icon-button ar-prototype-marker" data-size="small" data-variant="primary" key={m.id} aria-label={"Annotation "+(i+1)+": "+m.label} aria-pressed={active===m.id} style={{left:Math.max(0,Math.min(100,m.x))+"%",top:Math.max(0,Math.min(100,m.y))+"%"}} onClick={()=>setActive(v=>v===m.id?null:m.id)}>{i+1}</button>)}</div><figcaption>{alt}</figcaption>{markers.length>0&&<Button size="small" onClick={()=>{setAnnotated(v=>!v);setActive(null);}}>{annotated?"Hide annotations":"Show annotations"}</Button>}{annotated&&mark&&<p>{mark.label}{mark.componentKey?" · "+mark.componentKey:""}</p>}</figure>;
 }
+
+export function PrototypeComparison({children}:{children:ReactNode}){return <div className="ar-prototype-comparison" role="group" aria-label="Prototype comparison">{children}</div>;}

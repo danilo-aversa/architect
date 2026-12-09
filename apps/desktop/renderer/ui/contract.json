@@ -94,6 +94,7 @@
     "PasswordField",
     "ProgressBar",
     "PrototypeCanvas",
+    "PrototypeComparison",
     "PrototypeImage",
     "RadioGroup",
     "ReadOnlyValue",
@@ -214,6 +215,7 @@
     "PasswordField",
     "ProgressBar",
     "PrototypeCanvas",
+    "PrototypeComparison",
     "PrototypeImage",
     "RadioGroup",
     "ReadOnlyValue",
@@ -436,6 +438,8 @@
     "ShortField",
     "LongField",
     "PreviewControl",
-    "AssetPreview"
+    "AssetPreview",
+    "PrototypePlayback",
+    "StudyAlternatives"
   ]
 }

@@ -154,8 +154,14 @@ fn validate_ui(model:&Value)->Result<Value>{
         ensure!(subtype=="Prototype","Composition nodes require a Prototype");
         let i=id(row,"id")?;ensure!(ids.insert(i),"Duplicate prototype node ID");
         let k=ui_choice(row,"kind",&["Heading","Text","Button","Input","Checkbox","Accordion"])?;
-        nodes.push(json!({"id":i,"kind":k,"label":field(row,"label",512,true)?,"value":ui_text(row,"value",512)?,"variant":ui_choice(row,"variant",&["primary","secondary","outline","danger","link"])?,"state":ui_choice(row,"state",&["Default","Disabled","Loading"])?}));
+        let screen=row.get("screen").and_then(Value::as_str).unwrap_or("Main").trim();ensure!(!screen.is_empty()&&screen.len()<=64,"Invalid prototype screen");
+        let target=ui_text(row,"targetScreen",64)?;ensure!(k=="Button"||target=="","Only a Button can navigate a simulated flow");
+        nodes.push(json!({"id":i,"kind":k,"label":field(row,"label",512,true)?,"value":ui_text(row,"value",512)?,"variant":ui_choice(row,"variant",&["primary","secondary","outline","danger","link"])?,"state":ui_choice(row,"state",&["Default","Disabled","Loading"])?,"screen":screen,"targetScreen":target}));
     }
+    let screens=nodes.iter().filter_map(|n|n["screen"].as_str()).collect::<std::collections::HashSet<_>>();
+    for node in &nodes{let target=node["targetScreen"].as_str().unwrap_or("");ensure!(target.is_empty()||screens.contains(target),"Prototype transition references an unknown screen");}
+    let initial=ui.get("initialScreen").and_then(Value::as_str).filter(|s|!s.is_empty()).or_else(||nodes.first().and_then(|n|n["screen"].as_str())).unwrap_or("");
+    ensure!(initial.is_empty()||screens.contains(initial),"Invalid initial prototype screen");record["initialScreen"]=json!(initial);
     record["nodes"]=json!(nodes);
     let mut assets=Vec::new();let mut hashes=std::collections::HashSet::new();
     for row in model_list(ui,"assets",12)?{
@@ -170,6 +176,15 @@ fn validate_ui(model:&Value)->Result<Value>{
         assets.push(json!({"hash":hash,"caption":ui_text(row,"caption",512)?,"markers":markers}));
     }
     record["assets"]=json!(assets);
+    let mut alternatives=Vec::new();let mut alternative_ids=std::collections::HashSet::new();let mut refs=std::collections::HashSet::new();
+    for row in model_list(ui,"alternatives",12)?{
+        ensure!(subtype=="Study","Alternatives require a Study");let i=id(row,"id")?;let entity_id=id(row,"entityId")?;let revision=s(row,"revision")?;
+        ensure!(revision.parse::<i64>().is_ok_and(|r|r>0)&&alternative_ids.insert(i)&&refs.insert((entity_id,revision)),"Invalid or duplicate alternative revision");
+        alternatives.push(json!({"id":i,"entityId":entity_id,"revision":revision,"evaluation":ui_text(row,"evaluation",2048)?}));
+    }
+    let chosen=ui.get("chosenAlternative").and_then(Value::as_str).unwrap_or("");
+    ensure!(chosen.is_empty()||alternative_ids.contains(chosen),"Chosen alternative is not in this study");
+    record["alternatives"]=json!(alternatives);record["chosenAlternative"]=json!(chosen);
     result["ui"]=record;
     Ok(result)
 }
@@ -217,6 +232,11 @@ fn entity(c:&Connection,p:&str,i:&str)->Result<Value>{
     c.query_row(&format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=? AND id=?"),params![p,i],entity_row)
         .optional()?.ok_or_else(||anyhow!("Architecture entity not found in this project"))
 }
+fn historical_entity(c:&Connection,p:&str,i:&str,revision:&str)->Result<Value>{
+    entity(c,p,i)?;let r=revision.parse::<i64>().context("Invalid architecture revision")?;ensure!(r>0,"Invalid architecture revision");
+    let snapshot:String=c.query_row("SELECT snapshot FROM architecture_history WHERE project_id=? AND entity_type='entity' AND id=? AND revision=?",params![p,i,r],|row|row.get(0)).optional()?.ok_or_else(||anyhow!("Architecture revision not found"))?;
+    Ok(serde_json::from_str(&snapshot)?)
+}
 fn edge(c:&Connection,p:&str,i:&str)->Result<Value>{
     c.query_row(&format!("SELECT {EDGE} FROM architecture_edges WHERE project_id=? AND id=?"),params![p,i],edge_row)
         .optional()?.ok_or_else(||anyhow!("Relationship not found in this project"))
@@ -242,6 +262,11 @@ fn save_entity(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let tx=c.transaction()?;get_project(&tx,p)?;
     let validated:Value=serde_json::from_str(&model)?;
     for item in model_list(&validated["ui"],"assets",12)?{ensure!(ui_assets::exists(&tx,p,s(item,"hash")?)?,"Reference image not found in this project");}
+    for item in model_list(&validated["ui"],"alternatives",12)?{
+        let target=id(item,"entityId")?;ensure!(target!=i,"A study cannot reference itself as an alternative");
+        let ref_entity=historical_entity(&tx,p,target,s(item,"revision")?)?;
+        ensure!(ref_entity["model"]["ui"]["subtype"]=="Prototype","A study alternative must reference a saved prototype revision");
+    }
     if let Some(key)=validated["ui"]["key"].as_str(){
         let duplicate:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND id<>?2 AND json_extract(model_json,'$.ui.key')=?3)",params![p,i,key],|r|r.get(0))?;
         ensure!(!duplicate,"Canonical UI/UX key already exists in this project");
@@ -382,7 +407,7 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
       AND (?8='' OR COALESCE(json_extract(s.value,'$.state'),'')='' OR lower(json_extract(s.value,'$.state'))=lower(?8))
       AND (?9='' OR COALESCE(json_extract(s.value,'$.viewport'),'')='' OR lower(json_extract(s.value,'$.viewport'))=lower(?9))
       AND (?10='' OR COALESCE(json_extract(s.value,'$.modality'),'')='' OR lower(json_extract(s.value,'$.modality'))=lower(?10)))))
-      ORDER BY CASE WHEN ?3<>'' AND json_extract(model_json,'$.ui.key')=?3 THEN 0 ELSE 1 END,name COLLATE NOCASE,id LIMIT ?11 OFFSET ?12"))?;
+      ORDER BY CASE WHEN ?3<>'' AND json_extract(model_json,'$.ui.key')=?3 THEN 0 ELSE 1 END,CASE WHEN status='Retired' THEN 1 ELSE 0 END,name COLLATE NOCASE,id LIMIT ?11 OFFSET ?12"))?;
     let mut rows=st.query_map(params![p,archived,query,domain,subtype,surface,task,state,viewport,modality,l+1,o],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     for v in &mut rows{
         let description=v["description"].as_str().unwrap_or("");let short=context::clip(description,320).to_owned();v["description"]=json!(short);
@@ -441,7 +466,8 @@ fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
     shared_page(a,items,r["nextOffset"].is_number(),offset,json!({"projectId":p,"provenance":"Declared"}))
 }
 fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
-    let e=entity(c,p,id(a,"id")?)?;active(&e)?;
+    let current=entity(c,p,id(a,"id")?)?;active(&current)?;
+    let e=if a["historical"].as_bool().unwrap_or(false){historical_entity(c,p,id(a,"id")?,s(a,"revision")?)?}else{current};
     if let Some(rev)=a.get("revision").and_then(Value::as_str){ensure!(e["revision"]==rev,"Architecture entity changed; reload");}
     if a.get("field").and_then(Value::as_str)==Some("model"){
         let encoded=e["model"].to_string();
@@ -607,6 +633,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "architecture.shared.get"=>shared_get(c,p,a),
         "architecture.shared.relations"=>shared_relations(c,p,a),
         "architecture.get"=>entity(c,p,id(a,"id")?),
+        "architecture.revision"=>historical_entity(c,p,id(a,"id")?,s(a,"revision")?),
         "architecture.save"=>save_entity(c,p,a),
         "architecture.archive"=>archive(c,p,a,"entity",true),
         "architecture.restore"=>archive(c,p,a,"entity",false),
@@ -664,6 +691,20 @@ mod tests{
         req["model"]["ui"]["nodes"][0]["kind"]=json!("Text");assert_eq!(dispatch(&mut c,"architecture.save",&req).unwrap()["revision"],"2");
         req["id"]=json!(uid());req["revision"]=Value::Null;assert!(dispatch(&mut c,"architecture.save",&req).is_err());
         let hist=dispatch(&mut c,"architecture.history",&json!({"projectId":p,"id":i,"entityType":"entity"})).unwrap();assert_eq!(hist["items"][1]["model"]["ui"]["nodes"][0]["kind"],"Button");
+    }
+    #[test]fn prototype_flow_and_study_pin_exact_revision(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);
+        let proto=uid();let mut req=json!({"projectId":p,"id":proto,"name":"Flow","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.flow","provenance":"Declared","nodes":[{"id":uid(),"kind":"Button","label":"Next","variant":"primary","state":"Default","screen":"Main","targetScreen":"Next"},{"id":uid(),"kind":"Heading","label":"Second page","variant":"secondary","state":"Default","screen":"Next"}]}}});
+        let saved=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(saved["model"]["ui"]["initialScreen"],"Main");
+        req["revision"]=json!("1");req["model"]["ui"]["nodes"][0]["targetScreen"]=json!("Missing");assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+        req["model"]["ui"]["nodes"][0]["targetScreen"]=json!("Next");req["model"]["ui"]["nodes"][1]["label"]=json!("Second revision");dispatch(&mut c,"architecture.save",&req).unwrap();
+        let alternative=uid();let study=uid();
+        let mut study_req=json!({"projectId":p,"id":study,"name":"Study","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Study","key":"study.flow","provenance":"Declared","alternatives":[{"id":alternative,"entityId":proto,"revision":"1","evaluation":"Test navigation"}],"chosenAlternative":alternative}}});
+        let s=dispatch(&mut c,"architecture.save",&study_req).unwrap();assert_eq!(s["model"]["ui"]["chosenAlternative"],alternative);
+        let prior=dispatch(&mut c,"architecture.revision",&json!({"projectId":p,"id":proto,"revision":"1"})).unwrap();assert_eq!(prior["model"]["ui"]["nodes"][1]["label"],"Second page");
+        study_req["projectId"]=json!(q);study_req["id"]=json!(uid());assert!(dispatch(&mut c,"architecture.save",&study_req).is_err());
+        let shared=dispatch(&mut c,"architecture.shared.get",&json!({"projectId":p,"id":proto,"revision":"1","historical":true,"field":"model","budgetBytes":4096})).unwrap();
+        assert_eq!(shared["revision"],"1");
     }
     #[test]fn typed_models_and_cardinality_are_revisioned_and_validated(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
