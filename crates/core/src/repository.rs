@@ -56,10 +56,11 @@ fn attached(c:&Connection,p:&str)->Result<Option<PathBuf>>{
 }
 fn read_source(root:&Path,relative:&str)->Result<(Vec<u8>,fs::Metadata)>{
     let path=checked_path(root,relative)?;
-    let f=fs::File::open(path)?;let meta=f.metadata()?;
+    let mut f=fs::File::open(path)?;let meta=f.metadata()?;
     ensure!(meta.is_file()&&!linked(&meta)&&meta.len()<=MAX_FILE,"File is unavailable, linked or larger than 1 MiB");
-    let mut data=Vec::with_capacity(meta.len() as usize);f.take(MAX_FILE+1).read_to_end(&mut data)?;
+    let mut data=Vec::with_capacity(meta.len() as usize);(&mut f).take(MAX_FILE+1).read_to_end(&mut data)?;
     ensure!(data.len() as u64<=MAX_FILE,"File grew beyond preview limit");
+    let after=f.metadata()?;ensure!(meta.len()==after.len()&&meta.modified().ok()==after.modified().ok()&&data.len() as u64==after.len(),"File changed during read");
     Ok((data,meta))
 }
 fn hash(data:&[u8])->String{format!("{:x}",Sha256::digest(data))}
@@ -106,7 +107,7 @@ fn scan(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool)->Result<Snapshot>{
         // previously truncated analysis is retried during full reconciliation.
         if analysis.as_ref().is_some_and(|a|a.facts.len()>MAX_FACTS_TOTAL.saturating_sub(semantic_count)){analysis=None;}
         if let Some(a)=&analysis{semantic_count+=a.facts.len();if a.status!="complete"||a.syntax_errors{semantic_partial+=1;}}
-        else if grammar.is_some()&&kind=="text"{semantic_partial+=1;}
+        else if grammar.is_some()&&kind!="binary"{semantic_partial+=1;}
         let e=Entry{path:rel,size,modified,kind,hash:digest,analysis};
         if old_entry.map_or(true,|o|o.size!=e.size||o.modified!=e.modified||o.hash!=e.hash||o.kind!=e.kind){changed+=1;}
         files.push(e);job.found.store(files.len() as u64,Ordering::Relaxed);
@@ -172,7 +173,15 @@ fn preview(p:&str,root:&Path,a:&Value)->Result<Value>{
     ensure!(!bytes.contains(&0),"Binary file cannot be previewed");
     let text=std::str::from_utf8(&bytes).context("Unsupported text encoding")?;
     let current_hash=hash(&bytes);
-    let offset=a.get("offset").and_then(Value::as_u64).unwrap_or(0);
+    let mut offset=a.get("offset").and_then(Value::as_u64).unwrap_or(0);
+    if let Some(focus)=a.get("focusByte").and_then(Value::as_u64){
+        ensure!(a.get("hash").and_then(Value::as_str).is_some(),"A syntax focus requires its indexed hash");
+        ensure!(focus<bytes.len() as u64&&text.is_char_boundary(focus as usize),"Invalid syntax focus");
+        let at=focus as usize;let line=bytes[..at].iter().rposition(|b|*b==b'\n').map(|i|i+1).unwrap_or(0);
+        // A minified file may have a very long line. Keep the requested byte visible.
+        offset=line.max(at.saturating_sub(PREVIEW_BYTES/4)) as u64;
+        while !text.is_char_boundary(offset as usize){offset+=1;}
+    }
     ensure!(offset<=bytes.len() as u64&&text.is_char_boundary(offset as usize),"Invalid UTF-8 byte offset");
     if let Some(expected)=a.get("hash").and_then(Value::as_str){ensure!(expected==current_hash,"File changed; reopen preview");}
     let start=offset as usize;let mut end=(start+PREVIEW_BYTES).min(bytes.len());while !text.is_char_boundary(end){end-=1;}
@@ -209,16 +218,19 @@ fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     // Search in stable path and source order. No unbounded sort or full JSON construction.
     'files:for e in &s.files{
         if path.is_some_and(|path|path!=e.path){continue;}
+        let path_matches=q.is_empty()||e.path.to_lowercase().contains(&q);
         let Some(analysis)=&e.analysis else{continue;};
         let Some(hash)=&e.hash else{continue;};
         for fact in &analysis.facts{
-            if fact.is_import!=(kind=="imports")||(!q.is_empty()&&!fact.name.to_lowercase().contains(&q)&&!e.path.to_lowercase().contains(&q)){continue;}
+            if fact.is_import!=(kind=="imports")||(!path_matches&&!fact.name.to_lowercase().contains(&q)){continue;}
             if skipped<o{skipped+=1;continue;}
             if items.len()>=l as usize{more=true;break 'files;}
             let mut item=fact.json();
             item["path"]=json!(e.path);item["hash"]=json!(hash);item["language"]=json!(analysis.grammar.label());
             item["parseStatus"]=json!(analysis.status);item["syntaxErrors"]=json!(analysis.syntax_errors);
             if fact.is_import{item["resolution"]=resolution(&s,&e.path,fact);}
+            let cost=serde_json::to_vec(&item)?.len();
+            if !items.is_empty()&&items.iter().map(|v|serde_json::to_vec(v).map(|b|b.len()).unwrap_or(0)).sum::<usize>()+cost>512*1024{more=true;break 'files;}
             items.push(item);
         }
     }

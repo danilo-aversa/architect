@@ -95,6 +95,7 @@ try{
  await page.getByRole("button",{name:"Close registers"}).click();
  const source=join(data,"source-fixture");await mkdir(source);await writeFile(join(source,"example.rs"),"fn smoke() {}\n");
  await writeFile(join(source,".env"),"DO_NOT_INDEX=1");
+ await writeFile(join(source,"main.ts"),"import {helper} from './helper';\nexport const run=()=>helper();\n");await writeFile(join(source,"helper.ts"),"export function helper(){return 1;}\n");
  // Use the real Electron IPC contract to attach the fixture; the native folder picker is not automated.
  const project=await page.evaluate(async()=>{const r=await window.architect.call("project.list",{});return r.items[0];});
  await page.evaluate(async({project,source})=>{await window.architect.call("project.update",{projectId:project.id,name:project.name,root:source});},{project,source});
@@ -107,6 +108,19 @@ try{
  await page.getByRole("button",{name:"Reload file",exact:true}).click();
  await page.locator(".source-code").filter({hasText:"fn changed_smoke()"}).waitFor();
  console.log("Repository: background scan, excluded secret, read-only UTF-8 preview, changed file PASS");
+ await page.getByRole("button",{name:"Symbols",exact:true}).click();
+ await page.getByRole("textbox",{name:"Search syntax observations"}).fill("smoke");
+ await page.getByRole("button",{name:/^smoke function/}).click();
+ await page.getByRole("status").filter({hasText:"File changed; reopen preview"}).waitFor();
+ await page.getByRole("button",{name:"Scan repository",exact:true}).click();
+ await page.getByRole("button",{name:/^changed_smoke function/}).click();
+ await page.locator(".source-highlight").filter({hasText:"fn changed_smoke()"}).waitFor();
+ await page.getByRole("button",{name:"Imports",exact:true}).click();
+ await page.getByRole("button",{name:/^\.\/helper import/}).click();
+ await page.locator(".syntax-evidence").filter({hasText:"Module path: candidate"}).waitFor();
+ await page.locator(".syntax-evidence").getByRole("button",{name:"helper.ts",exact:true}).click();
+ await page.locator(".source-code").filter({hasText:"export function helper()"}).waitFor();
+ console.log("Semantic repository: real Rust/TS parser, stale source rejection, rescan, symbol navigation, import candidate PASS");
  await page.getByRole("button",{name:"Close repository"}).click();
  await page.getByRole("button",{name:"AI context",exact:true}).click();
  await page.getByRole("checkbox",{name:"Share Work Items and current chat coordination (read only)"}).check();
