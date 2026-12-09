@@ -1,6 +1,6 @@
 # Functional roadmap
 
-Revised 2026-12-08. C1 v0.1.0 [built and smoke-tested](https://github.com/danilo-aversa/architect/actions/runs/48239585433). C2 in implementation; initial context API and preview. Checkpoints are observable outcomes, not dependency gates. Keep their status in issue #1, with links to the relevant issues only.
+Revised 2026-12-08. C1 v0.1.0 [built and smoke-tested](https://github.com/danilo-aversa/architect/actions/runs/48239585433). C2 partial: v0.7.0 tested bounded context, Work Items/chat, typed registers, scoped local MCP and SQLite backup. C3 partial: v0.6.0 tested background repository inventory and read-only previews. v0.8.0 introduces an independent tunnel-facing grant; actual external remote connection remains unverified. Checkpoints are observable outcomes, not dependency gates. Keep their status in issue #1, with links to the relevant issues only.
 
 | Checkpoint | Observable result | Issues |
 |---|---|---|

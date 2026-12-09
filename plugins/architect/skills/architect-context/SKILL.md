@@ -14,3 +14,14 @@ Architect is project memory, not an execution system. Use this skill whenever st
 6. If MCP is unavailable, use compact user-provided or repository context. Continue independent work; clearly state what could not be saved or verified. Do not claim a write without success. Never call source execution tools through Architect.
 
 For project-facing output, follow architect-communication; use the relevant template only. For a simple lookup, answer directly with a source pointer and material uncertainty, not a formal report.
+
+## Runtime operations in Architect 0.8
+
+Discover the installed tools; do not assume future APIs exist. In the current native bridge:
+- Start with project_overview, then search_knowledge with a targeted query (usually five hits). Save changeCursor and use knowledge_changes since that cursor later. Follow until/nextSince only if more changes matter.
+- get_knowledge returns metadata by default; pass bodyOffset=0 and the returned revision for a body window. Continue at nextOffset only when needed. The budgetBytes parameter bounds serialized text content (default 6144, supported 1024–32768), not an exact token count.
+- Work and chat context: list_work_items, get_work_item, list_chat_slots, get_chat_slot. These are available only with explicit collaboration sharing; they are read-only. Request a named detail field and exact revision for longer text instead of expanding all records.
+- Registers: shared_register_info describes the explicitly selected register; get_register_column gives select options; query_register requires explicit columnIds (1–8); get_register_cell returns typed value and revision. Use bodyOffset for a longer string; never reconstruct an entire register by default.
+- Mutations: create_knowledge with a client UUID, update_knowledge with exact revision and patch, set_register_cell with register/row/column IDs and exact cell revision. An untouched cell has revision "0". Writes require the relevant independent grant.
+
+A denied scope, revoked connection or unavailable tool is not permission to search another project or expose local data. The user must change the grant explicitly. Local and remote grants are distinct; reconnect after scope changes. Repository files are currently available in the local UI, not via MCP. No full semantic parser or automatic task packet is available yet.

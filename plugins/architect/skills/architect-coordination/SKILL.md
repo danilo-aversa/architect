@@ -16,3 +16,7 @@ When the user uses the Chat Coordinator:
 - Do not claim to open, message or autonomously control other ChatGPT conversations unless a real supported tool performs it. Provide a ready-to-send Assignment or Handoff when direct delivery is unavailable. Distinguish saved assignment from communicated assignment.
 
 Use Assignment, Delivery, Handoff and Status templates in architect-communication. User-facing replies may be in the user's language; persisted project-facing artifacts follow project language. Keep history accessible by reference, not pasted into every handoff.
+
+## Current capability boundary
+
+The desktop implements slot allocation, reservation, start, delivery/release, interruption and successor handoff. Current MCP tools list_work_items, get_work_item, list_chat_slots and get_chat_slot read only explicitly shared collaboration. They do not mutate a slot or identify the calling conversation. Until a conversation-bound mutation capability is available, produce the concise Assignment, Delivery or Handoff for the user to record in the desktop. Do not impersonate a successor, use a broad project grant as chat identity, or claim a saved check-in from a read result.
