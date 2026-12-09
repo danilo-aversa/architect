@@ -773,6 +773,9 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("component.panel","Panel","Layout","Group a distinct functional section with optional title and actions.","detail","group","apps/desktop/renderer/ui/Surfaces.tsx"),
       ("component.password-field","PasswordField","Primitive","Collect secret input using obscured text and controlled reveal; never preserve secrets in design metadata.","form","authenticate","apps/desktop/renderer/ui/FieldExtras.tsx"),
       ("component.progress-bar","ProgressBar","Component","Show a measured bounded progress value, not invented certainty.","detail","progress","apps/desktop/renderer/ui/DataDisplay.tsx"),
+      ("component.studio-editor","StudioEditor","Component","Edit bounded screen layouts, positions, appearance and interactive transitions.","studio","design","apps/desktop/renderer/ui/PrototypeStudio.tsx"),
+      ("component.studio-player","StudioPlayer","Component","Play a revisioned declarative prototype without executing project code.","studio","prototype","apps/desktop/renderer/ui/PrototypeStudio.tsx"),
+      ("component.studio-window","StudioWindow","Layout","Dedicated full-window visual editor or uncluttered presentation, with keyboard exit.","studio","prototype","apps/desktop/renderer/ui/PrototypeStudio.tsx"),
       ("component.prototype-canvas","PrototypeCanvas","Layout","Preview bounded declarative UI with explicit theme and width.","studio","prototype","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.prototype-comparison","PrototypeComparison","Layout","Compare saved prototype references under matching preview settings.","studio","compare","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.prototype-image","PrototypeImage","Component","Render validated local raster bytes with optional annotations.","studio","inspect","apps/desktop/renderer/ui/Workspace.tsx"),
@@ -970,7 +973,7 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
         let seed=json!({"projectId":p});
-        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],114);
+        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],117);
         let contract:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/contract.json")).unwrap();
         for name in contract["components"].as_array().unwrap(){let found:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND kind='UI pattern' AND name=?2)",params![p,name.as_str().unwrap()],|r|r.get(0)).unwrap();assert!(found,"Missing UI catalogue component {}",name);}
         assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);
@@ -985,6 +988,18 @@ mod tests{
         req["model"]["ui"]["nodes"][0]["kind"]=json!("Text");assert_eq!(dispatch(&mut c,"architecture.save",&req).unwrap()["revision"],"2");
         req["id"]=json!(uid());req["revision"]=Value::Null;assert!(dispatch(&mut c,"architecture.save",&req).is_err());
         let hist=dispatch(&mut c,"architecture.history",&json!({"projectId":p,"id":i,"entityType":"entity"})).unwrap();assert_eq!(hist["items"][1]["model"]["ui"]["nodes"][0]["kind"],"Button");
+    }
+    #[test]fn spatial_prototype_bounds_roundtrip_and_revision(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);
+        let id=uid();let node=uid();
+        let mut req=json!({"projectId":p,"id":id,"name":"Spatial Studio","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.spatial","provenance":"Declared","initialScreen":"Main","frames":[{"name":"Main","width":1440,"height":900,"background":"#202020"},{"name":"Next","width":390,"height":844,"background":""}],"nodes":[{"id":node,"kind":"Button","label":"Open","variant":"primary","state":"Default","screen":"Main","targetScreen":"Next","rect":{"x":120,"y":96,"width":200,"height":48},"appearance":{"background":"#003399","fontSize":18,"radius":6},"componentKey":"component.button","componentRevision":"1"}]}}});
+        let saved=dispatch(&mut c,"architecture.save",&req).unwrap();
+        assert_eq!(saved["model"]["ui"]["frames"][1]["name"],"Next");assert_eq!(saved["model"]["ui"]["nodes"][0]["rect"]["x"],120);
+        assert_eq!(saved["model"]["ui"]["nodes"][0]["componentRevision"],"1");
+        req["revision"]=json!("1");req["model"]["ui"]["nodes"][0]["rect"]["x"]=json!(1300);assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+        req["model"]["ui"]["nodes"][0]["rect"]["x"]=json!(150);req["model"]["ui"]["nodes"][0]["appearance"]["background"]=json!("url(example.com)");assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+        req["model"]["ui"]["nodes"][0]["appearance"]["background"]=json!("#004499");let updated=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(updated["revision"],"2");
+        let prior=dispatch(&mut c,"architecture.revision",&json!({"projectId":p,"id":id,"revision":"1"})).unwrap();assert_eq!(prior["model"]["ui"]["nodes"][0]["rect"]["x"],120);
     }
     #[test]fn prototype_flow_and_study_pin_exact_revision(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);
