@@ -31,6 +31,7 @@ function App(){
  const [modal,setModal]=useState<"new"|"edit"|"settings"|null>(null),[name,setName]=useState(""),[root,setRoot]=useState<string|null>(null),[dataPath,setDataPath]=useState(""),[storageInfo,setStorageInfo]=useState<{root:string;paths:Record<string,string>;locator:string}|null>(null);
  const [backupBusy,setBackupBusy]=useState(false),[backupResult,setBackupResult]=useState(""),[restored,setRestored]=useState<{directory:string;projects:number}|null>(null);
  const [sidebarExpanded,setSidebarExpanded]=useState(false),[chatPage,setChatPage]=useState(false);
+ useEffect(()=>{const shortcut=(e:KeyboardEvent)=>{if(e.key==="F11"&&!e.repeat){e.preventDefault();void api.windowAction("fullscreen").catch(err=>setError(String(err)));}};window.addEventListener("keydown",shortcut);return()=>window.removeEventListener("keydown",shortcut);},[]);
  const [theme,setTheme]=useState(()=>localStorage.getItem("architect-theme")||"dark"),[history,setHistory]=useState<History[]|null>(null),[historyMore,setHistoryMore]=useState<number|null>(null),[old,setOld]=useState<Note|null>(null);
  const listReq=useRef(0),detailReq=useRef(0),linkReq=useRef(0);
  const [links,setLinks]=useState<{noteId:string;items:KnowledgeLink[];nextOffset:number|null}|null>(null),[linksBusy,setLinksBusy]=useState(false);

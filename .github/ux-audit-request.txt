@@ -1,1 +1,1 @@
-Explicit unified-workspace milestone: all pages, both themes, empty project, full native window chrome. Browser and focused Electron window probe only; no installer.
+Retest native-window milestone with Electron native sendInputEvent rather than CDP-only keyboard injection, and explicit renderer F11 fallback probe.

@@ -168,7 +168,8 @@ async function compositionAudit(){
   await click(p,"Repository");assert.ok(await p.getByRole("group",{name:"Repository index",exact:true}).isVisible());
   const secondary=await p.evaluate(()=>[...document.querySelectorAll(".ar-workspace-page:not([hidden]) button[data-variant=secondary]:not(.wb-list-row,.wb-accordion-trigger)")].filter(e=>e.getClientRects().length&&!e.disabled).map(e=>({label:e.textContent.trim()||e.getAttribute("aria-label"),background:getComputedStyle(e).backgroundColor})));assert.ok(secondary.length>0&&secondary.every(x=>x.background!=="rgba(0, 0, 0, 0)"&&x.background!=="transparent"),"Operational secondary buttons must not be ghost buttons: "+JSON.stringify(secondary));
   for(const name of ["Minimize window","Maximize or restore window"])await click(p,name);
-  assert.deepEqual(await p.evaluate(()=>window.__uxFixture.calls.filter(x=>x.startsWith("window:"))),["window:minimize","window:maximize"]);
+  await p.keyboard.press("F11");
+  assert.deepEqual(await p.evaluate(()=>window.__uxFixture.calls.filter(x=>x.startsWith("window:"))),["window:minimize","window:maximize","window:fullscreen"]);
   report.journeys.push({name:"Cross-page composition compared to Knowledge, empty project, icon-only creation, rail toggle, bottom controls, canonical Accordion and metric cards",status:"PASS",source:"renderer-fixture",pages});
   for(const error of [...new Set(errors)])report.errors.push({state:"composition",stage:"renderer",message:error.slice(0,1000)});
  }catch(e){report.errors.push({state:"composition",stage:"interaction",message:String(e).slice(0,2200)});}
