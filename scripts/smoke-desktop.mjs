@@ -345,6 +345,7 @@ try{
  await page.getByRole("button",{name:/Observed smoke issue/}).waitFor();
  await page.getByRole("button",{name:"Refresh latest",exact:true}).click();
  await page.getByRole("status").filter({hasText:"GitHub cache updated"}).waitFor();
+ await page.getByRole("button",{name:/Observed smoke issue/}).waitFor();
  assert.equal(await page.getByRole("button",{name:/Observed smoke issue/}).count(),1);
  await page.getByRole("button",{name:"Fetch next GitHub page",exact:true}).click();
  await page.getByRole("button",{name:/Observed smoke PR/}).waitFor();

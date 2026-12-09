@@ -71,6 +71,9 @@ fn apply(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
             tx.execute("INSERT INTO github_records VALUES(?,?,?,?,?) ON CONFLICT(project_id,kind,key) DO UPDATE SET updated_at=excluded.updated_at,record=excluded.record WHERE excluded.updated_at>=github_records.updated_at",
                 params![p,kind,key,s(&record,"updatedAt")?,record.to_string()])?;
         }
+        // External observations are a disposable cache, not authored history.
+        // Retain at most 3,000 recent records per kind even after repeated refreshes.
+        tx.execute("DELETE FROM github_records WHERE project_id=?1 AND kind=?2 AND key IN (SELECT key FROM github_records WHERE project_id=?1 AND kind=?2 ORDER BY updated_at DESC,key LIMIT -1 OFFSET 3000)",params![p,kind])?;
         tx.execute(&format!("INSERT INTO github_pages(project_id,kind,page,etag,has_more,checked_at) VALUES(?,?,?,?,?,{NOW}) ON CONFLICT(project_id,kind,page) DO UPDATE SET etag=excluded.etag,has_more=excluded.has_more,checked_at=excluded.checked_at"),params![p,kind,page,tag,more])?;
     }
     let v=status(&tx,p)?;tx.commit()?;Ok(v)
