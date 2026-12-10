@@ -235,6 +235,11 @@ async function nativeCatalogueAudit(){
     await p.locator('.native-specimen-canvas[data-preview-theme=light]').waitFor();await capture(p,"native-button-light");
     await click(p,"Details");assert.equal(await field(p,"Canonical key").inputValue(),key);await click(p,"Visual");await specimen.waitFor();
    }
+   if(key==="component.architecture-graph"){
+    const graph=specimen.getByRole("region",{name:"Architecture graph canvas"});await graph.waitFor();
+    await graph.getByRole("button",{name:/^Renderer · /}).click();
+    await graph.getByRole("button",{name:/^Core · /}).waitFor();await capture(p,"native-architecture-graph");
+   }
    if(key==="component.modal"){await specimen.getByRole("button",{name:"Open modal specimen",exact:true}).click();await p.getByRole("dialog",{name:"Edit record",exact:true}).waitFor();await p.keyboard.press("Escape");await p.getByRole("dialog",{name:"Edit record",exact:true}).waitFor({state:"hidden"});}
    if(key==="component.checkbox"){const ck=specimen.getByRole("checkbox",{name:"Checked",exact:true});assert.equal(await ck.isChecked(),true);await ck.uncheck();assert.equal(await ck.isChecked(),false);}
   }

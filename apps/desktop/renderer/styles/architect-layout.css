@@ -589,3 +589,5 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .ar-graph-card>.wb-graph-node .wb-graph-port[data-side="in"]{inset-inline-start:2px}
 .ar-graph-card>.wb-graph-node .wb-graph-port[data-side="out"]{inset-inline-end:2px}
 .ar-graph-controls .wb-icon-button{min-inline-size:26px;min-block-size:26px}
+
+.native-specimen-frame>.ar-graph{height:100%;box-sizing:border-box}
