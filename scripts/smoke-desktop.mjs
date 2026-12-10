@@ -119,6 +119,17 @@ try{
  assert.equal((await tool("list_work_items",{})).isError,true);assert.equal((await tool("shared_register_info",{})).isError,true);
  const overview=await tool("project_overview",{});assert.equal(JSON.parse(overview.content[0].text).projectId,cfg.projectId);
  const search=await tool("search_knowledge",{query:"delta",budgetBytes:1024});assert.equal(JSON.parse(search.content[0].text).items.length,1);
+ const smallBudget=384;
+ const compactSearch=await tool("search_knowledge",{query:"delta",budgetBytes:smallBudget});
+ assert.equal(compactSearch.isError,false);
+ assert.equal(JSON.parse(compactSearch.content[0].text).items.length,1);
+ assert.ok(Buffer.byteLength(JSON.stringify(compactSearch))<=smallBudget);
+ const tinyBudget=180;
+ const tooSmall=await tool("search_knowledge",{query:"delta",budgetBytes:tinyBudget});
+ assert.equal(tooSmall.isError,true);
+ assert.match(tooSmall.content[0].text,/budget too small/i);
+ assert.ok(Buffer.byteLength(JSON.stringify(tooSmall))<=tinyBudget);
+ console.log("Local MCP response budget: serialized result respects 384 bytes and impossible 180-byte search is rejected PASS");
  const id=randomUUID(),create={id,title:"MCP record",kind:"Note",summary:"Shared",body:"Persisted through the real stdio client",provenance:"Declared"};
  assert.equal((await tool("create_knowledge",create)).isError,true);
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await page.getByRole("button",{name:"Enable local MCP",exact:true}).waitFor();

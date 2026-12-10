@@ -34,6 +34,17 @@ fn tool_error(error:anyhow::Error)->CallToolResult{
     result
 }
 
+fn limit_tool_result(result: CallToolResult, budget: Option<u64>) -> CallToolResult {
+    let Some(budget) = budget else { return result; };
+    if serde_json::to_vec(&result).is_ok_and(|bytes| bytes.len() as u64 <= budget) {
+        return result;
+    }
+    if result.structured_content.as_ref().and_then(|v| v["error_code"].as_str()) == Some("ACCESS_DENIED") {
+        return tool_error(HostAccessDenied("Access denied".into()).into());
+    }
+    CallToolResult::error(vec![ContentBlock::text("Budget too small")])
+}
+
 impl Architect {
     async fn request(&self, method:&str, mut params:Value) -> Result<Value> {
         let config=read_config(&self.config_path)?;
@@ -69,14 +80,16 @@ impl Architect {
         Ok(response)
     }
     async fn call(&self, method:&str, args:impl Serialize)->CallToolResult{
-        let result=match serde_json::to_value(args){
-            Ok(v)=>self.request(method,v).await,
-            Err(e)=>Err(e.into())
+        let params = match serde_json::to_value(args) {
+            Ok(value) => value,
+            Err(error) => return tool_error(error.into()),
         };
-        match result {
-            Ok(v)=>CallToolResult::success(vec![ContentBlock::text(v.to_string())]),
-            Err(e)=>tool_error(e)
-        }
+        let budget = params["budgetBytes"].as_u64();
+        let result = match self.request(method, params).await {
+            Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
+            Err(error) => tool_error(error),
+        };
+        limit_tool_result(result, budget)
     }
 }
 
@@ -444,6 +457,18 @@ async fn main()->Result<()>{
 mod selected_project_tests {
     use super::*;
     use tokio::net::TcpListener;
+    #[test]
+    fn response_budget_includes_mcp_envelope_and_preserves_access_errors() {
+        let reply = || CallToolResult::success(vec![ContentBlock::text(r#"quotes: " and Unicode: 🌊"#)]);
+        let actual_size = serde_json::to_vec(&reply()).unwrap().len() as u64;
+        assert_eq!(limit_tool_result(reply(),Some(actual_size)).is_error,Some(false));
+        assert_eq!(limit_tool_result(reply(),Some(actual_size-1)).is_error,Some(true));
+        let denied = tool_error(HostAccessDenied("hidden ".repeat(120)).into());
+        let compact = limit_tool_result(denied,Some(200));
+        assert_eq!(compact.structured_content,Some(json!({"error_code":"ACCESS_DENIED"})));
+        assert!(serde_json::to_vec(&compact).unwrap().len()<=200);
+    }
+
     #[tokio::test]
     async fn one_bridge_follows_selected_grant_without_reinitialization() -> Result<()> {
         let path=std::env::temp_dir().join(format!("architect-mcp-switch-{}-{}.json",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));

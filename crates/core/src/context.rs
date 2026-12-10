@@ -72,8 +72,8 @@ pub(super) fn record_change(tx:&Transaction<'_>,p:&str,n:&str,record:&Value)->Re
 fn sequence(c:&Connection,p:&str)->Result<i64>{
     c.query_row("SELECT ai_seq FROM projects WHERE id=?",[p],|r|r.get(0)).optional()?.ok_or_else(||anyhow!("Project not found"))
 }
-pub(super) fn budget(a:&Value)->usize{a.get("budgetBytes").and_then(Value::as_u64).unwrap_or(6144).clamp(1024,32768) as usize}
-fn wire_size(v:&Value)->Result<usize>{Ok(serde_json::to_vec(&json!({"content":[{"type":"text","text":serde_json::to_string(v)?}]}))?.len())}
+pub(super) fn budget(a:&Value)->usize{a.get("budgetBytes").and_then(Value::as_u64).unwrap_or(6144).min(32768) as usize}
+fn wire_size(v:&Value)->Result<usize>{Ok(serde_json::to_vec(&json!({"content":[{"type":"text","text":serde_json::to_string(v)?}],"isError":false}))?.len())}
 pub(super) fn fits(v:&Value,b:usize)->Result<bool>{Ok(wire_size(v)?<=b)}
 pub(super) fn bounded(v:Value,b:usize)->Result<Value>{ensure!(fits(&v,b)?,"Response exceeds budget; request a larger budget or smaller scope");Ok(v)}
 pub(super) fn clip(v:&str,max:usize)->&str{let mut n=v.len().min(max);while !v.is_char_boundary(n){n-=1;}&v[..n]}
@@ -230,6 +230,10 @@ mod tests{
         let hidden=add(&mut c,&p,"Hidden","Local","delta secret");add(&mut c,&q,"Other project","AI","delta");
         let r=dispatch(&mut c,"context.search",&json!({"projectId":p,"query":"delta","budgetBytes":1024})).unwrap();
         assert_eq!(r["items"].as_array().unwrap().len(),1);assert_eq!(r["items"][0]["id"],visible["id"]);assert!(wire_size(&r).unwrap()<=1024);
+        let compact=dispatch(&mut c,"context.search",&json!({"projectId":p,"query":"delta","budgetBytes":384})).unwrap();
+        assert_eq!(compact["items"][0]["id"],visible["id"]);
+        assert!(wire_size(&compact).unwrap()<=384);
+        assert!(dispatch(&mut c,"context.search",&json!({"projectId":p,"query":"delta","budgetBytes":40})).is_err());
         assert!(dispatch(&mut c,"context.get",&json!({"projectId":p,"id":hidden["id"]})).is_err());
         let meta=dispatch(&mut c,"context.get",&json!({"projectId":p,"id":visible["id"]})).unwrap();assert!(meta.get("body").is_none());
         let mut offset=0;let mut reconstructed=String::new();loop{
