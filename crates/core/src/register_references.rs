@@ -1,0 +1,89 @@
+//! Register references point to authoritative records in the same project.
+use super::*;
+
+pub(super) fn split(value:&Value)->Result<(&str,&str)> {
+    let (kind,id)=value.as_str().and_then(|v|v.split_once(':')).context("Expected a record reference")?;
+    ensure!(matches!(kind,"note"|"entity"|"work"|"document"|"section"),"Unknown reference kind");
+    ensure!(Uuid::parse_str(id).is_ok(),"Invalid reference ID");
+    Ok((kind,id))
+}
+
+pub(super) fn resolve(c:&Connection,p:&str,value:&Value)->Result<Value> {
+    let (kind,id)=split(value)?;
+    let mut target=match kind {
+        "note"|"entity"=>{
+            let sql=if kind=="note"{
+                "SELECT title,archived,kind FROM notes WHERE project_id=? AND id=?"
+            }else{
+                "SELECT name,archived,kind FROM architecture_entities WHERE project_id=? AND id=?"
+            };
+            c.query_row(sql,params![p,id],|row|Ok(json!({
+                "id":id,"name":row.get::<_,String>(0)?,"archived":row.get::<_,bool>(1)?,"kind":row.get::<_,String>(2)?
+            }))).optional()?.context("Referenced record not found in this project")?
+        },
+        _=>architecture::external_target(c,p,kind,id)?,
+    };
+    target["targetKind"]=json!(kind);
+    Ok(target)
+}
+
+pub(super) fn active(c:&Connection,p:&str,value:&Value)->Result<()> {
+    if !value.is_null(){
+        ensure!(resolve(c,p,value)?["archived"]==false,"Choose an active reference in this project");
+    }
+    Ok(())
+}
+
+pub(super) fn shared_allowed(c:&Connection,p:&str,value:&Value,grant:&Value)->Result<()> {
+    if value.is_null(){return Ok(());}
+    let (kind,id)=split(value)?;
+    let permitted=match kind {
+        "note"=>c.query_row("SELECT EXISTS(SELECT 1 FROM notes WHERE project_id=? AND id=? AND visibility='AI' AND archived=0)",
+            params![p,id],|row|row.get::<_,bool>(0))?,
+        "entity"=>grant["architecture"]==true,
+        "work"=>grant["collaboration"]==true,
+        "document"=>grant["documentId"]==id,
+        "section"=>match grant["documentId"].as_str(){
+            Some(document)=>c.query_row("SELECT EXISTS(SELECT 1 FROM document_sections s JOIN documents d ON d.id=s.document_id
+                WHERE d.project_id=? AND d.id=? AND s.id=? AND s.archived=0 AND d.archived=0)",
+                params![p,document,id],|row|row.get::<_,bool>(0))?,
+            None=>false
+        },
+        _=>false,
+    };
+    if !permitted || active(c,p,value).is_err(){return Err(discovery::DomainAccessDenied.into());}
+    Ok(())
+}
+
+pub(super) fn search(c:&Connection,p:&str,a:&Value)->Result<Value> {
+    get_project(c,p)?;
+    let kind=s(a,"targetKind")?;
+    let q=field(a,"query",512,false)?.trim();
+    let (limit,offset)=page(a);
+    let limit=limit.min(20);
+    let sql=match kind {
+        "note"=>"SELECT id,title,kind FROM notes WHERE project_id=?1 AND archived=0
+            AND (?2='' OR instr(lower(title||' '||summary),lower(?2))>0) ORDER BY title,id LIMIT ?3 OFFSET ?4",
+        "entity"=>"SELECT id,name,kind FROM architecture_entities WHERE project_id=?1 AND archived=0
+            AND (?2='' OR instr(lower(name||' '||description),lower(?2))>0) ORDER BY name,id LIMIT ?3 OFFSET ?4",
+        _=>return architecture::external_candidates(c,p,a),
+    };
+    let mut statement=c.prepare(sql)?;
+    let items=statement.query_map(params![p,q,limit+1,offset],|row|
+        Ok(json!({"id":row.get::<_,String>(0)?,"name":row.get::<_,String>(1)?,"detail":row.get::<_,String>(2)?})))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(paged(items,limit,offset))
+}
+
+pub(crate) fn validate_package(c:&Connection,p:&str)->Result<()> {
+    let mut statement=c.prepare("SELECT co.default_value FROM register_columns co JOIN registers r ON r.id=co.register_id
+        WHERE r.project_id=?1 AND co.kind='Record reference' AND co.default_value IS NOT NULL
+        UNION ALL SELECT cell.value FROM register_cells cell JOIN register_columns co ON co.id=cell.column_id
+        JOIN registers r ON r.id=co.register_id WHERE r.project_id=?1 AND co.kind='Record reference'")?;
+    let mut rows=statement.query([p])?;
+    while let Some(row)=rows.next()? {
+        let value:Value=serde_json::from_str(&row.get::<_,String>(0)?)?;
+        if !value.is_null(){resolve(c,p,&value).context("Package contains a reference outside its project")?;}
+    }
+    Ok(())
+}

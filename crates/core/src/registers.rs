@@ -1,6 +1,7 @@
 //! User registers. Cell-level revisions; no formula execution.
 use super::*;
 #[path="register_views.rs"] mod register_views;
+#[path="register_references.rs"] pub(super) mod references;
 pub(super) use register_views::migrate as migrate_views;
 pub(super) use register_views::validate as validate_views;
 use std::collections::{HashMap,HashSet};
@@ -89,6 +90,7 @@ fn validate_cell(col:&Value,v:&Value)->Result<()>{
         "Number"=>{let n=v.as_f64().ok_or_else(||anyhow!("Expected number"))?;ensure!(n.is_finite()&&n.abs()<=9_007_199_254_740_991.0,"Number outside supported range");},
         "Boolean"=>{ensure!(v.is_boolean(),"Expected boolean");},
         "Date"=>{ensure!(v.as_str().is_some_and(valid_date),"Expected a valid YYYY-MM-DD date");},
+        "Record reference"=>{references::split(v)?;},
         "Select"=>{ensure!(v.is_string()&&col["options"].as_array().is_some_and(|o|o.contains(v)),"Value not in select options");},
         _=>bail!("Unknown column type")
     }
@@ -124,13 +126,13 @@ fn normalize_filters(columns:&[Value], raw:Option<&Value>)->Result<Vec<Value>> {
 fn column_definition(a:&Value)->Result<(&str,&str,Value)>{
     let name=field(a,"name",128,true)?.trim();let kind=s(a,"kind")?;
     ensure!(!name.is_empty(),"Column name is required");
-    ensure!(["Text","Long text","Number","Date","Boolean","Select","Link"].contains(&kind),"Invalid column type");
+    ensure!(["Text","Long text","Number","Date","Boolean","Select","Link","Record reference"].contains(&kind),"Invalid column type");
     let opts=a.get("options").cloned().unwrap_or(json!([]));let list=opts.as_array().ok_or_else(||anyhow!("Options must be an array"))?;
     if kind=="Select"{let mut seen=HashSet::new();ensure!(!list.is_empty()&&list.len()<=32,"Select needs 1–32 options");for v in list{let s=v.as_str().ok_or_else(||anyhow!("Invalid option"))?;ensure!(!s.trim().is_empty()&&s.len()<=128&&!s.contains('\0')&&seen.insert(s),"Invalid or duplicate option");}}
     else{ensure!(list.is_empty(),"Options are valid only for Select");}
     Ok((name,kind,opts))
 }
-fn add_column(tx:&Transaction<'_>,t:&str,a:&Value)->Result<()>{
+fn add_column(tx:&Transaction<'_>,p:&str,t:&str,a:&Value)->Result<()>{
     let k=id(a,"columnId")?;let (name,kind,opts)=column_definition(a)?;
     let pos:i64=tx.query_row("SELECT COALESCE(max(position),0)+1 FROM register_columns WHERE register_id=?",[t],|r|r.get(0))?;
     ensure!(pos<=MAX_COLS,"Register column limit reached");
@@ -138,6 +140,7 @@ fn add_column(tx:&Transaction<'_>,t:&str,a:&Value)->Result<()>{
     ensure!(!duplicate,"A column with this name exists");
     let default=a.get("defaultValue").unwrap_or(&Value::Null);
     validate_cell(&json!({"kind":kind,"options":opts}),default).context("Invalid column default")?;
+    if kind=="Record reference"{references::active(tx,p,default)?;}
     let stored=(!default.is_null()).then(||default.to_string());
     tx.execute("INSERT INTO register_columns(id,register_id,name,kind,position,options,default_value) VALUES(?,?,?,?,?,?,?)",params![k,t,name,kind,pos,opts.to_string(),stored])?;Ok(())
 }
@@ -189,6 +192,7 @@ fn edit_column(c:&mut Connection,p:&str,t:&str,a:&Value,apply:bool)->Result<Valu
         None=>convert_column_value(&target,&original["defaultValue"]).context("Choose a compatible column default")?,
     };
     validate_cell(&target,&default).context("Invalid column default")?;
+    if kind=="Record reference"&&(original["kind"]!=kind||original["defaultValue"]!=default){references::active(&tx,p,&default)?;}
     target["defaultValue"]=default;
     let schema_changed=["name","kind","options","defaultValue"].iter().any(|key|original[*key]!=target[*key]);
 
@@ -213,7 +217,11 @@ fn edit_column(c:&mut Connection,p:&str,t:&str,a:&Value,apply:bool)->Result<Valu
             let revision: i64 = row.get(3)?;
             digest.update(serde_json::to_vec(&json!([row_id,position,raw,revision]))?);
             let before = parse_json(2,&raw)?;
-            match convert_column_value(&target,&before) {
+            let result=convert_column_value(&target,&before).and_then(|converted|{
+                if kind=="Record reference"&&original["kind"]!=kind{references::active(&tx,p,&converted)?;}
+                Ok(converted)
+            });
+            match result {
                 Ok(after) if after != before && revision<i64::MAX => {
                     changes += 1;
                     if examples.len()<4 {
@@ -266,18 +274,28 @@ fn touch(tx:&Transaction<'_>,p:&str,t:&str,action:&str,r:&str,schema:bool)->Resu
     tx.execute(&format!("UPDATE registers SET updated_at={NOW},revision=revision+? WHERE id=? AND project_id=?"),params![if schema{1}else{0},t,p])?;
     log(tx,p,t,action,r)
 }
-fn set_cell(tx:&Transaction<'_>,t:&str,a:&Value)->Result<Value>{
+fn set_cell(tx:&Transaction<'_>,p:&str,t:&str,a:&Value)->Result<Value>{
     let r=id(a,"rowId")?;let k=id(a,"columnId")?;ensure_row(tx,t,r)?;let col=column(tx,t,k)?;
     let v=a.get("value").ok_or_else(||anyhow!("Cell value required"))?;validate_cell(&col,v)?;
     let expected=s(a,"revision")?.parse::<i64>().context("Invalid cell revision")?;ensure!(expected>=0&&expected<i64::MAX,"Invalid cell revision");
     let old:Option<(String,i64)>=tx.query_row("SELECT value,revision FROM register_cells WHERE register_id=? AND row_id=? AND column_id=?",params![t,r,k],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
     let current=old.as_ref().map(|(_,r)|*r).unwrap_or(0);
+    let receipt=|revision:i64|->Result<Value>{
+        let mut result=json!({"rowId":r,"columnId":k,"value":v,"revision":revision.to_string()});
+        if a.get("referenceGrant").is_none()&&col["kind"]=="Record reference"&&!v.is_null(){
+            result["reference"]=references::resolve(tx,p,v)?;
+        }
+        Ok(result)
+    };
     ensure!(current==expected,"Cell changed; reload current value and revision before saving");
-    if old.as_ref().is_some_and(|(s,_)|serde_json::from_str::<Value>(s).ok().as_ref()==Some(v))||old.is_none()&&v.is_null(){return Ok(json!({"rowId":r,"columnId":k,"value":v,"revision":current.to_string()}));}
+    if old.as_ref().is_some_and(|(s,_)|serde_json::from_str::<Value>(s).ok().as_ref()==Some(v))||old.is_none()&&v.is_null(){return receipt(current);}
+    if col["kind"]=="Record reference"{
+        if let Some(grant)=a.get("referenceGrant"){references::shared_allowed(tx,p,v,grant)?;}else{references::active(tx,p,v)?;}
+    }
     let next=current+1;
     tx.execute(&format!("INSERT INTO register_cells(register_id,row_id,column_id,value,revision,updated_at) VALUES(?,?,?,?,?,{NOW})
         ON CONFLICT(register_id,row_id,column_id) DO UPDATE SET value=excluded.value,revision=excluded.revision,updated_at=excluded.updated_at"),params![t,r,k,v.to_string(),next])?;
-    Ok(json!({"rowId":r,"columnId":k,"value":v,"revision":next.to_string()}))
+    receipt(next)
 }
 fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
     let meta=detail(c,p,t)?;
@@ -329,6 +347,8 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
         let rows=st.query_map(params![sort,t,q,limit+1,offset,serde_json::to_string(&filters)?],row_position)?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
+    let include_references=a["includeReferences"]!=false;
+    let refs:HashSet<&str>=cols.iter().filter(|col|col["kind"]=="Record reference").filter_map(|col|col["id"].as_str()).collect();
     let mut items=Vec::new();let mut response_bytes=serde_json::to_vec(&meta)?.len()+512;let mut cellq=c.prepare("SELECT column_id,value,revision FROM register_cells WHERE register_id=? AND row_id=?")?;
     for (r,pos) in ids.iter().take(limit as usize){
         let mut cells=cellq.query(params![t,r])?;
@@ -338,7 +358,12 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
             if selected.contains(k.as_str()){
                 let v=parse_json(1,&cell.get::<_,String>(1)?)?;
                 let revision:i64=cell.get(2)?;
-                map.insert(k,json!({"value":v,"revision":revision.to_string()}));
+                let mut value=json!({"value":v,"revision":revision.to_string()});
+                if include_references && refs.contains(k.as_str()) && !v.is_null() {
+                    let info=references::resolve(c,p,&v)?;
+                    value["reference"]=info;
+                }
+                map.insert(k,value);
             }
         }
         let item=json!({"id":r,"position":pos,"cells":map});let cost=serde_json::to_vec(&item)?.len()+1;
@@ -426,7 +451,7 @@ fn import_rows(tx:&Transaction<'_>,p:&str,name:&str,rows:&[Vec<String>])->Result
     tx.execute(&format!("INSERT INTO registers(id,project_id,name,updated_at) VALUES(?,?,?,{NOW})"),params![t,p,name])?;
     let mut col_ids=Vec::new();
     for header in &rows[0]{
-        let id=Uuid::new_v4().to_string();add_column(tx,&t,&json!({"columnId":id,"name":header,"kind":"Long text"}))?;col_ids.push(id);
+        let id=Uuid::new_v4().to_string();add_column(tx,p,&t,&json!({"columnId":id,"name":header,"kind":"Long text"}))?;col_ids.push(id);
     }
     {
         let mut row_insert=tx.prepare("INSERT INTO register_rows VALUES(?,?,?)")?;
@@ -499,6 +524,7 @@ fn export_csv(c:&Connection,p:&str,t:&str,path:&Path)->Result<Value>{
 
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
+    if m=="register.reference.search"{return references::search(c,p,a);}
     if m=="register.import.preview"{return import_preview(c,p,a);}
     if m=="register.import.commit"{return import_commit(c,p,a);}
     if m=="register.import.workbook"{return import_workbook(c,p,a);}
@@ -519,14 +545,18 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "register.query"=>query(c,p,t,a),
         "register.column.preview"=>edit_column(c,p,t,a,false),
         "register.column.update"=>edit_column(c,p,t,a,true),
-        "register.cell.get"=>{table(c,p,t)?;let r=id(a,"rowId")?;let k=id(a,"columnId")?;ensure_row(c,t,r)?;column(c,t,k)?;
-            let v=c.query_row("SELECT value,revision FROM register_cells WHERE register_id=? AND row_id=? AND column_id=?",params![t,r,k],|r|Ok(json!({"value":parse_json(0,&r.get::<_,String>(0)?)?,"revision":r.get::<_,i64>(1)?.to_string()}))).optional()?.unwrap_or(json!({"value":null,"revision":"0"}));Ok(v)},
+        "register.cell.get"=>{table(c,p,t)?;let r=id(a,"rowId")?;let k=id(a,"columnId")?;ensure_row(c,t,r)?;let col=column(c,t,k)?;
+            let mut v=c.query_row("SELECT value,revision FROM register_cells WHERE register_id=? AND row_id=? AND column_id=?",params![t,r,k],|r|Ok(json!({"value":parse_json(0,&r.get::<_,String>(0)?)?,"revision":r.get::<_,i64>(1)?.to_string()}))).optional()?.unwrap_or(json!({"value":null,"revision":"0"}));
+            if a["includeReferences"]!=false&&col["kind"]=="Record reference"&&!v["value"].is_null(){
+                v["reference"]=references::resolve(c,p,&v["value"])?;
+            }
+            Ok(v)},
         "register.create"=>{let name=field(a,"name",256,true)?.trim();let tx=c.transaction()?;get_project(&tx,p)?;
             tx.execute(&format!("INSERT INTO registers(id,project_id,name,updated_at) VALUES(?,?,?,{NOW})"),params![t,p,name])?;
             log(&tx,p,t,"register.created","1")?;let v=detail(&tx,p,t)?;tx.commit()?;Ok(v)},
         "register.rename"|"register.column.add"=>{let tx=c.transaction()?;let meta=table(&tx,p,t)?;let expected=rev(a)?;
             ensure!(s(&meta,"revision")?.parse::<i64>()?==expected,"Register schema changed; reload");
-            if m=="register.rename"{let name=field(a,"name",256,true)?.trim();tx.execute("UPDATE registers SET name=? WHERE id=?",params![name,t])?;}else{add_column(&tx,t,a)?;}
+            if m=="register.rename"{let name=field(a,"name",256,true)?.trim();tx.execute("UPDATE registers SET name=? WHERE id=?",params![name,t])?;}else{add_column(&tx,p,t,a)?;}
             touch(&tx,p,t,m,&(expected+1).to_string(),true)?;let v=detail(&tx,p,t)?;tx.commit()?;Ok(v)},
         "register.row.add"=>{let r=id(a,"rowId")?;let tx=c.transaction()?;table(&tx,p,t)?;
             let position:i64=tx.query_row("SELECT COALESCE(max(position),0)+1 FROM register_rows WHERE register_id=?",[t],|r|r.get(0))?;
@@ -538,10 +568,10 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 (col["id"].as_str().unwrap().to_owned(),json!({"value":col["defaultValue"],"revision":"1"})))
                 .collect::<serde_json::Map<_,_>>();
             touch(&tx,p,t,m,"",false)?;tx.commit()?;Ok(json!({"id":r,"position":position,"cells":cells}))},
-        "register.cell.set"=>{let tx=c.transaction()?;table(&tx,p,t)?;let v=set_cell(&tx,t,a)?;touch(&tx,p,t,m,s(&v,"revision")?,false)?;tx.commit()?;Ok(v)},
+        "register.cell.set"=>{let tx=c.transaction()?;table(&tx,p,t)?;let v=set_cell(&tx,p,t,a)?;touch(&tx,p,t,m,s(&v,"revision")?,false)?;tx.commit()?;Ok(v)},
         "register.cells.set"=>{let edits=a.get("edits").and_then(Value::as_array).ok_or_else(||anyhow!("Edits required"))?;ensure!(!edits.is_empty()&&edits.len()<=100,"Batch requires 1–100 edits");
             let tx=c.transaction()?;table(&tx,p,t)?;let mut result=Vec::new();let mut seen=HashSet::new();
-            for edit in edits{ensure!(seen.insert((id(edit,"rowId")?,id(edit,"columnId")?)),"Duplicate cell in batch");result.push(set_cell(&tx,t,edit)?);}
+            for edit in edits{ensure!(seen.insert((id(edit,"rowId")?,id(edit,"columnId")?)),"Duplicate cell in batch");result.push(set_cell(&tx,p,t,edit)?);}
             touch(&tx,p,t,m,"",false)?;tx.commit()?;Ok(json!({"items":result,"atomic":true}))},
         _=>bail!("Unknown register operation")
     }
@@ -577,6 +607,52 @@ mod tests{
     use super::*;
     fn uid()->String{Uuid::new_v4().to_string()}
     fn project(c:&mut Connection)->String{super::super::dispatch(c,"project.create",&json!({"name":"Test"})).unwrap()["id"].as_str().unwrap().to_string()}
+    #[test]
+    fn register_references_are_scoped_and_follow_archived_records() {
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=project(&mut c);let other=project(&mut c);
+        let (t,col,row,local,ai,foreign)=(uid(),uid(),uid(),uid(),uid(),uid());
+        for (project,id,name,visibility) in [
+            (&p,&local,"Local-only note","Local"),(&p,&ai,"Shared note","AI"),(&other,&foreign,"Foreign note","AI")
+        ] {
+            save_note(&mut c,&json!({"projectId":project,"id":id,"kind":"Note","title":name,
+                "body":"","summary":"","provenance":"Declared","visibility":visibility})).unwrap();
+        }
+        dispatch(&mut c,"register.create",&json!({"projectId":p,"registerId":t,"name":"References"})).unwrap();
+        let mut definition=json!({"projectId":p,"registerId":t,"revision":"1","name":"Source","kind":"Record reference",
+            "columnId":col,"defaultValue":format!("note:{foreign}")});
+        assert!(dispatch(&mut c,"register.column.add",&definition).is_err());
+        definition["defaultValue"]=Value::Null;
+        dispatch(&mut c,"register.column.add",&definition).unwrap();
+        dispatch(&mut c,"register.row.add",&json!({"projectId":p,"registerId":t,"rowId":row})).unwrap();
+        let mut cell=json!({"projectId":p,"registerId":t,"columnId":col,"rowId":row,"revision":"0","value":format!("note:{foreign}")});
+        assert!(dispatch(&mut c,"register.cell.set",&cell).is_err());
+        cell["value"]=json!(format!("note:{local}"));
+        let saved=dispatch(&mut c,"register.cell.set",&cell).unwrap();
+        assert_eq!(saved["reference"]["name"],"Local-only note");
+
+        let scope=crate::dispatch(&mut c,"shared.register.query",&json!({"projectId":p,"registerId":t,"columnIds":[col]})).unwrap();
+        assert_eq!(scope["items"][0]["cells"][&col]["value"],format!("note:{local}"));
+        assert!(!scope.to_string().contains("Local-only note"));
+
+        let x=uid();
+        dispatch(&mut c,"register.row.add",&json!({"projectId":p,"registerId":t,"rowId":x})).unwrap();
+        cell["rowId"]=json!(x);
+        let denied=crate::dispatch(&mut c,"shared.register.set",&cell).unwrap_err();
+        assert!(denied.is::<crate::discovery::DomainAccessDenied>());
+        crate::dispatch(&mut c,"note.archive",&json!({"projectId":p,"id":local,"revision":"1"})).unwrap();
+        cell["rowId"]=json!(row);
+        let read=dispatch(&mut c,"register.cell.get",&cell).unwrap();
+        assert_eq!(read["reference"]["archived"],true);
+        cell["rowId"]=json!(x);
+        cell["value"]=json!(format!("note:{ai}"));
+        assert_eq!(crate::dispatch(&mut c,"shared.register.set",&cell).unwrap()["saved"],true);
+
+        let results=dispatch(&mut c,"register.reference.search",&json!({"projectId":p,"targetKind":"note","query":"note"})).unwrap();
+        assert_eq!(results["items"].as_array().unwrap().len(),1);
+        assert_eq!(results["items"][0]["id"],ai);
+    }
+
     #[test]
     fn typed_defaults_affect_only_future_rows_and_remain_editable() {
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();

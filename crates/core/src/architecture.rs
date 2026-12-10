@@ -409,7 +409,7 @@ fn cycle(c:&Connection,p:&str,from:&str,to:&str,excluding:&str)->Result<bool>{
         WHERE e.project_id=?2 AND e.target_kind='entity' AND e.relation='contains' AND e.archived=0 AND e.id<>?3
       ) SELECT EXISTS(SELECT 1 FROM descendants WHERE id=?4)",params![to,p,excluding,from],|r|r.get(0))?)
 }
-fn external_target(c:&Connection,p:&str,kind:&str,i:&str)->Result<Value>{
+pub(super) fn external_target(c:&Connection,p:&str,kind:&str,i:&str)->Result<Value>{
     let value=match kind{
         "document"=>c.query_row("SELECT id,title,archived FROM documents WHERE project_id=? AND id=?",params![p,i],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"archived":r.get::<_,bool>(2)?,"kind":"Document"}))).optional()?,
         "section"=>c.query_row("SELECT s.id,s.title,s.archived OR d.archived,d.id,d.title FROM document_sections s JOIN documents d ON d.id=s.document_id WHERE d.project_id=? AND s.id=?",params![p,i],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"archived":r.get::<_,bool>(2)?,"documentId":r.get::<_,String>(3)?,"documentTitle":r.get::<_,String>(4)?,"kind":"Section"}))).optional()?,
@@ -417,7 +417,7 @@ fn external_target(c:&Connection,p:&str,kind:&str,i:&str)->Result<Value>{
         _=>bail!("Invalid external target kind")
     };value.ok_or_else(||anyhow!("Target not found in this project"))
 }
-fn external_candidates(c:&Connection,p:&str,a:&Value)->Result<Value>{
+pub(super) fn external_candidates(c:&Connection,p:&str,a:&Value)->Result<Value>{
     get_project(c,p)?;let kind=s(a,"targetKind")?;let q=field(a,"query",512,false)?.trim();let(l,o)=page(a);let l=l.min(30);
     let sql=match kind{
         "document"=>"SELECT id,title,'' FROM documents WHERE project_id=?1 AND archived=0 AND (?2='' OR instr(lower(title||' '||summary),lower(?2))>0) ORDER BY title,id LIMIT ?3 OFFSET ?4",
