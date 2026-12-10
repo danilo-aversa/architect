@@ -163,7 +163,7 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[],ancestors:readon
   if(!n.componentKey||!Object.hasOwn(compositionKinds,n.componentKey)||compositionKinds[n.componentKey]!==n.kind)issues.push("Unsupported UCS instance: "+(n.componentKey||n.kind));
   if(typeof n.componentRevision!=="string"||!n.componentRevision||!/^\d+$/.test(n.componentRevision)||Number(n.componentRevision)<1)issues.push("Missing catalogue revision: "+n.label);
   if(n.screen!==frame.name||n.visual||n.appearance||n.group||n.widthMode||n.heightMode)issues.push("Spatial or observed overrides are not supported: "+n.label);
-  if(typeof n.label!=="string"||!n.label.trim()||n.label.length>512||typeof n.value!=="string"||n.value.length>512||!["primary","secondary","outline","danger","link"].includes(n.variant)||!["Default","Disabled","Loading"].includes(n.state))issues.push("Invalid instance properties");
+  if(typeof n.label!=="string"||!n.label.trim()||n.label.length>(n.componentKey==="component.text"?4096:512)||typeof n.value!=="string"||n.value.length>512||!["primary","secondary","outline","danger","link"].includes(n.variant)||!["Default","Disabled","Loading"].includes(n.state))issues.push("Invalid instance properties");
   if(n.icon&&(typeof n.icon!=="string"||!Object.hasOwn(icons,n.icon)))issues.push("Unknown icon: "+n.icon);
   if(n.size&&!["small","medium","large"].includes(n.size))issues.push("Invalid button size");
   if(n.presentation&&!["standard","icon"].includes(n.presentation))issues.push("Invalid presentation");
@@ -327,6 +327,32 @@ export function catalogueComposition(data:CatalogueCompositionData,scope:"screen
   if(data.message)put("message","component.text",data.message,detail,{textRole:"p",nativeTitle:"status"});
   if(data.error)put("error","component.text",data.error,detail,{textRole:"p",nativeTitle:"alert"});
  }
+ return {frames:[frame],initialScreen:frame.name,nodes};
+}
+/** Chronology is an actual production composition. Controller state and
+ * navigation remain outside the presentation source. */
+export type ChronologyCompositionData={projectName:string;chrome:ArchitectShellChrome;expanded:boolean;viewport?:{width:number;height:number};busy:boolean;archived:boolean;loaded:boolean;more:boolean;items:readonly {id:string;title:string;kind:string;summary:string;provenance:string;date:string|null;superseded:boolean;sourceUrl?:string|null}[]};
+export function chronologyComposition(data:ChronologyCompositionData,includeShell=true):StudioDocument{
+ const frame:StudioFrame={name:"Chronology",width:data.viewport?.width||1320,height:data.viewport?.height||850,background:"",compositionVersion:1},nodes:StudioNode[]=[];
+ function put(key:string,componentKey:string,label:string,parentId?:string,props:Partial<StudioNode>={}){
+  const id=stableInstanceId("architect.chronology.v1:"+key);
+  nodes.push({id,kind:compositionKinds[componentKey],label,value:"",variant:"secondary",state:"Default",screen:frame.name,componentKey,componentRevision:"1",targetScreen:"",rect:{x:0,y:0,width:1,height:1},...(parentId?{parentId,slot:"body"}:{}),...props});return id;
+ }
+ const shell=includeShell?put("shell","component.architect-shell",data.projectName,undefined,{value:"project",expanded:data.expanded,nativeTitle:"timeline",shellChrome:copyChrome(data.chrome)}):undefined;
+ const page=put("page","layout.workspace-page","Chronology",shell);
+ const tools=put("tools","component.layout","Chronology actions",page,{nativeTitle:"context-tools"});
+ put("new","component.button","New event",tools,{variant:"primary",presentation:"icon",icon:"add",state:data.busy?"Disabled":"Default",actionLabel:"chronology:new"});
+ put("archive","component.checkbox","Archived records",tools,{selected:data.archived,actionLabel:"chronology:archive"});
+ put("refresh","component.button","Refresh chronology",tools,{actionLabel:"chronology:refresh"});
+ put("design","component.button","Design chronology from source",tools,{presentation:"icon",icon:"lab",state:data.busy||!data.loaded?"Disabled":"Default",actionLabel:"chronology:design"});
+ for(const item of data.items){
+  const row=put("row:"+item.id,"component.list-row",item.title,page,{actionLabel:"chronology:select:"+item.id});
+  put("title:"+item.id,"component.text",item.title,row,{textRole:"strong"});
+  put("details:"+item.id,"component.text",(item.date||"Unknown date")+" · "+item.kind+" · "+item.provenance+(item.sourceUrl?" · GitHub":"")+(item.superseded?" · superseded":""),row,{textRole:"small"});
+  if(item.summary.trim())put("summary:"+item.id,"component.text",item.summary,row,{textRole:"p"});
+ }
+ if(data.loaded&&!data.items.length)put("empty","component.text","No editorial events or decisions.",page,{textRole:"p"});
+ if(data.more)put("more","component.button","More chronology",page,{actionLabel:"chronology:more"});
  return {frames:[frame],initialScreen:frame.name,nodes};
 }
 export function exportCompositionSource(frame:StudioFrame,nodes:StudioNode[]):string{
@@ -953,7 +979,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     <div className="studio-section-heading"><strong>Layers</strong><small>{local.length} / {doc.nodes.length}</small></div>
     {(canonical?compositionLayerOrder(local):local.map(node=>({node,depth:node.parentId?1:0}))).map(({node:n,depth})=><Button key={n.id} size="small" aria-pressed={selected.includes(n.id)} onClick={e=>select(n.id,e.ctrlKey||e.shiftKey)}>{depth?"↳ ".repeat(Math.min(depth,8)):""}{n.kind} · {n.label}</Button>)}
     {active&&<><div className="studio-section-heading"><strong>Properties</strong></div><Text as="small">{active.visual?"Observed reconstruction":active.componentKey?"Native library instance":"Concept shape"}</Text>
-     <FieldLabel>Label<FieldInput aria-label="Element label" value={active.label} maxLength={512} onChange={e=>updateActive({label:e.target.value})}/></FieldLabel>
+     <FieldLabel>Label{canonical&&active.componentKey==="component.text"?<FieldTextArea aria-label="Element label" value={active.label} maxLength={4096} rows={3} onChange={e=>updateActive({label:e.target.value})}/>:<FieldInput aria-label="Element label" value={active.label} maxLength={512} onChange={e=>updateActive({label:e.target.value})}/>}</FieldLabel>
      {(!canonical||contentKeys.includes(active.componentKey||""))&&<FieldLabel>Content<textarea className="wb-input ar-native-textarea" aria-label="Element content" value={active.value} maxLength={512} rows={3} onChange={e=>updateActive({value:e.target.value})}/></FieldLabel>}
      <FieldLabel>Parent container<FieldSelect aria-label="Parent container" value={active.parentId||""} onChange={e=>reparent(e.target.value)}><FieldOption value="" disabled={canonical&&!!active.parentId}>Screen</FieldOption>{local.filter(n=>(canonical?compositionAccepts(n,active.componentKey||""):containerSlots(n).length>0)&&!descendants(local,active.id).has(n.id)).map(n=><FieldOption key={n.id} value={n.id}>{n.label}</FieldOption>)}</FieldSelect></FieldLabel>
      {canonical&&active.parentId&&<ButtonGroup label="Sibling order"><Button size="small" onClick={()=>moveSibling(-1)}>Move earlier</Button><Button size="small" onClick={()=>moveSibling(1)}>Move later</Button></ButtonGroup>}

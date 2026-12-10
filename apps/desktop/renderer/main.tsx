@@ -1,4 +1,4 @@
-import { renderComposition, workspaceComposition, ArchitectShell, RecordTitleInput, ScrollableContent, Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, NavButton, ConnectionDot, Button, ButtonGroup, ListRow, Icon, ShellSurface, ModalWindow, WorkspacePage, WorkspaceNavigation, useWorkspaceNavigation, AccordionSection, CollectionHeader, WorkspaceEmpty, Switch, RecordToolbar } from "./ui/index.js";
+import { renderComposition, workspaceComposition, chronologyComposition, linkCompositionSource, type StudioDocument, ArchitectShell, RecordTitleInput, ScrollableContent, Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, NavButton, ConnectionDot, Button, ButtonGroup, ListRow, Icon, ShellSurface, ModalWindow, WorkspacePage, WorkspaceNavigation, useWorkspaceNavigation, AccordionSection, CollectionHeader, WorkspaceEmpty, Switch, RecordToolbar } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 import {createRoot} from "react-dom/client";
 import {ContextPanel} from "./context-panel";
@@ -38,6 +38,7 @@ function App(){
  const listReq=useRef(0),detailReq=useRef(0),linkReq=useRef(0);
  const [links,setLinks]=useState<{noteId:string;items:KnowledgeLink[];nextOffset:number|null}|null>(null),[linksBusy,setLinksBusy]=useState(false);
  const [architectureDomain,setArchitectureDomain]=useState<"model"|"ui">("model");
+ const [acquiredSource,setAcquiredSource]=useState<{projectId:string;document:StudioDocument}|null>(null);
  const [chatTarget,setChatTarget]=useState<string|null>(null);
  const [architectureTarget,setArchitectureTarget]=useState<{id:string;archived:boolean}|null>(null);
  const [documentTarget,setDocumentTarget]=useState<{id:string;sectionId?:string}|null>(null),[workTarget,setWorkTarget]=useState<string|null>(null);
@@ -125,6 +126,21 @@ function App(){
   }
  }
  const workspaceSource=workspaceComposition(),workspaceContent=workspaceComposition(false);
+ const chronologyData={projectName:project?.name||"Workspace",chrome:shellChrome,expanded:sidebarExpanded,busy,archived:timelineArchive,loaded:!!timeline,more:!!timeline&&timeline.nextOffset!==null,items:timeline?.items||[]};
+ const chronologyPage=timelineOpen&&project?chronologyComposition(chronologyData,false):null;
+ function chronologyAction(id:string,value?:string|boolean){
+  if(!project)return;
+  switch(id){
+   case "chronology:new":if(!discard())return;setTimelineOpen(false);detailReq.current++;setArchive(false);setNote({...fresh(project.id),kind:"Event",occurredOn:new Date().toLocaleDateString("sv-SE")});setDirty(true);setHistory(null);setOld(null);break;
+   case "chronology:archive":setTimeline(null);setTimelineArchive(value===true);break;
+   case "chronology:refresh":void loadTimeline();break;
+   case "chronology:more":if(timeline&&timeline.nextOffset!==null)void loadTimeline(timeline.nextOffset);break;
+   case "chronology:design":{
+    if(busy||!timeline)return;
+    try{const source=linkCompositionSource(chronologyComposition({...chronologyData,viewport:{width:Math.max(320,window.innerWidth),height:Math.max(240,window.innerHeight)}}));go("ui-ux",()=>{setAcquiredSource({projectId:project.id,document:source});setArchitectureTarget(null);setArchitectureDomain("ui");setArchitectureOpen(true);});}catch(e){fail(e);}break;}
+   default:if(id.startsWith("chronology:select:")){const item=timeline?.items.find(i=>i.id===id.slice("chronology:select:".length));if(item&&discard()){setTimelineOpen(false);setArchive(item.archived);void selectNote(item.id,true);}}break;
+  }
+ }
  return <ShellSurface fullLayout appearance={{theme:theme==="dark"?"dark":"light",density:"comfortable",accent:"blue",scale:{heading:1,description:1,detail:1}}}>{!project&&activePage==="knowledge"?renderComposition({frame:workspaceSource.frames![0],nodes:workspaceSource.nodes,shellRuntime:{chrome:shellChrome,expanded:sidebarExpanded,onExpanded:setSidebarExpanded,onAction:shellAction}}):<ArchitectShell projectName={project?.name||"Workspace"} expanded={sidebarExpanded} onExpanded={setSidebarExpanded} hasProject={!!project}
     chrome={shellChrome} onChromeAction={shellAction}
     routes={{
@@ -165,11 +181,10 @@ function App(){
  {history&&<Layout as="section" aria-label="Revision history" className="history"><Layout className="section-heading">REVISION HISTORY<Button presentation="icon" aria-label="Close history" title="Close history" onClick={()=>{setHistory(null);setOld(null);}}><Icon name="close"/></Button></Layout>{history.map(h=><ListRow key={h.revision}  onClick={()=>showRevision(h.revision)}><Text as="strong">Revision {h.revision}</Text><Text>{date(h.updatedAt)}{h.archived?" · archived":""}</Text></ListRow>)}{historyMore!==null&&<Button variant="link" onClick={()=>loadHistory(historyMore)}>More</Button>}</Layout>}
  {old&&<ModalWindow open title={"Revision "+old.revision} closeLabel="Close revision" size="large" critical movable={false} onClose={()=>setOld(null)}><Text as="h2">{old.title}</Text><Text as="p">{old.summary}</Text><ScrollableContent format="pre" label="Historical record content">{old.body}</ScrollableContent><Layout className="actions"><Button onClick={()=>setOld(null)}>Close</Button>{!note.archived&&<Button variant="primary" onClick={copyRevision}>Use as draft</Button>}</Layout></ModalWindow>}</>}</Layout></>
  </Layout></WorkspacePage>}
- {timelineOpen&&project&&<WorkspacePage title="Chronology" onClose={()=>setTimelineOpen(false)}><Layout className="context-tools"><Button variant="primary" disabled={busy} onClick={()=>{if(!discard())return;setTimelineOpen(false);detailReq.current++;setArchive(false);setNote({...fresh(project.id),kind:"Event",occurredOn:new Date().toLocaleDateString("sv-SE")});setDirty(true);setHistory(null);setOld(null);}} aria-label="New event" title="New event" presentation="icon"><Icon name="add"/></Button><FieldLabel><FieldInput type="checkbox" checked={timelineArchive} onChange={e=>{setTimeline(null);setTimelineArchive(e.target.checked);}}/> Archived records</FieldLabel><Button onClick={()=>loadTimeline()}>Refresh chronology</Button></Layout>
- {timeline?.items.map(item=><ListRow key={item.id} onClick={()=>{if(!discard())return;setTimelineOpen(false);setArchive(item.archived);void selectNote(item.id,true);}}><Text as="strong">{item.title}</Text><Text as="small">{item.date||"Unknown date"} · {item.kind} · {item.provenance}{item.sourceUrl?" · GitHub":""}{item.superseded?" · superseded":""}</Text>{item.summary&&<Text as="p">{item.summary}</Text>}</ListRow>)}{timeline&&!timeline.items.length&&<Text as="p">No editorial events or decisions.</Text>}{timeline&&timeline.nextOffset!==null&&<Button onClick={()=>loadTimeline(timeline.nextOffset!)}>More chronology</Button>}</WorkspacePage>}
+ {chronologyPage&&renderComposition({frame:chronologyPage.frames![0],nodes:chronologyPage.nodes,controlled:true,onAction:chronologyAction,pageRuntime:{onClose:()=>setTimelineOpen(false),canLeave:()=>true,closeDisabled:false}})}
  {githubOpen&&project&&<GithubPanel key={project.id} projectId={project.id} initialRecord={githubTarget||undefined} initialWorkId={githubWork||undefined} onOpenWork={openWorkFromGithub} onClose={()=>{setGithubOpen(false);setGithubTarget(null);setGithubWork(null);}}/>}
  {documentsOpen&&project&&<DocumentsPanel key={project.id} projectId={project.id} headerActions={knowledgeViews("documents")} initialDocumentId={documentTarget?.id} initialSectionId={documentTarget?.sectionId} onOpenArchitecture={openArchitecture} onClose={()=>{setDocumentsOpen(false);setDocumentTarget(null);}}/>}
- {architectureOpen&&project&&<ArchitecturePanel key={project.id+":"+architectureDomain} projectId={project.id} projectName={project.name} chrome={shellChrome} shellExpanded={sidebarExpanded} domain={architectureDomain} onOpenDomain={(domain,id,archived)=>{setArchitectureTarget({id,archived});setArchitectureDomain(domain);}} initialEntityId={architectureTarget?.id} initialArchived={architectureTarget?.archived} onOpenExternal={openExternal} onClose={()=>{setArchitectureOpen(false);setArchitectureTarget(null);}} onOpenNote={(id,archived)=>{if(!discard())return;setArchitectureOpen(false);setArchive(archived);void selectNote(id,true);}}/>}
+ {architectureOpen&&project&&<ArchitecturePanel key={project.id+":"+architectureDomain} projectId={project.id} projectName={project.name} chrome={shellChrome} shellExpanded={sidebarExpanded} domain={architectureDomain} onOpenDomain={(domain,id,archived)=>{setArchitectureTarget({id,archived});setArchitectureDomain(domain);}} initialSource={acquiredSource?.projectId===project.id&&architectureDomain==="ui"?acquiredSource.document:undefined} initialEntityId={architectureTarget?.id} initialArchived={architectureTarget?.archived} onOpenExternal={openExternal} onClose={()=>{setArchitectureOpen(false);setArchitectureTarget(null);setAcquiredSource(null);}} onOpenNote={(id,archived)=>{if(!discard())return;setArchitectureOpen(false);setArchive(archived);void selectNote(id,true);}}/>}
  {repositoryOpen&&project&&<RepositoryPanel projectId={project.id} onClose={()=>setRepositoryOpen(false)}/>}
  {registersOpen&&project&&<RegisterPanel projectId={project.id} onClose={()=>setRegistersOpen(false)} onOpenReference={openRegisterReference}/>}
  {collaborationOpen&&project&&<CollaborationPanel key={chatPage?"chat":"work"} projectId={project.id} initialTab={chatPage?"chat":"work"} initialWorkId={workTarget||undefined} initialSlotId={chatTarget||undefined} onOpenGithub={openGithub} onOpenArchitecture={openArchitecture} onClose={()=>{setCollaborationOpen(false);setWorkTarget(null);setChatTarget(null);}}/>}

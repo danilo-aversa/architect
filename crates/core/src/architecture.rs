@@ -288,7 +288,7 @@ fn validate_ui_at(model:&Value,ancestors:&[String])->Result<Value>{
         ensure!(spatial||["Heading","Text","Button","Input","Checkbox","Accordion"].contains(&k),"Spatial component requires explicit screens");
         let screen=row.get("screen").and_then(Value::as_str).unwrap_or("Main").trim();ensure!(!screen.is_empty()&&screen.len()<=64,"Invalid prototype screen");
         let target=ui_text(row,"targetScreen",64)?;ensure!(["Button","Sidebar","Navigation","Modal"].contains(&k)||target=="","This element cannot navigate a simulated flow");
-        let mut node=json!({"id":i,"kind":k,"label":field(row,"label",512,true)?,"value":ui_text(row,"value",512)?,"variant":ui_choice(row,"variant",&["primary","secondary","outline","danger","link"])?, "state":ui_choice(row,"state",&["Default","Disabled","Loading"])?, "screen":screen,"targetScreen":target});
+        let mut node=json!({"id":i,"kind":k,"label":field(row,"label",if spatial&&frame_index.get(screen).is_some_and(|f|f["compositionVersion"]==1)&&row["componentKey"]=="component.text"{4096}else{512},true)?,"value":ui_text(row,"value",512)?,"variant":ui_choice(row,"variant",&["primary","secondary","outline","danger","link"])?, "state":ui_choice(row,"state",&["Default","Disabled","Loading"])?, "screen":screen,"targetScreen":target});
         if spatial {
             let frame=frame_index.get(screen).ok_or_else(||anyhow!("Unknown prototype screen"))?;
             if frame["compositionVersion"]==1{ensure!(row.get("appearance").is_none()&&row.get("visual").is_none(),"Canonical composition cannot contain visual overrides");}
