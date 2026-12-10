@@ -317,7 +317,7 @@ fn validate_ui(model:&Value)->Result<Value>{
                 let keys=["id","name","status","category","reference","progress","updated"];
                 let mut columns=Vec::new();let mut column_ids=std::collections::HashSet::new();
                 for col in model_list(table,"columns",7)?{
-                    let id=field(col,"id",32,true)?;ensure!(keys.contains(&id.as_str())&&column_ids.insert(id.clone()),"Invalid native table column");
+                    let id=field(col,"id",32,true)?;ensure!(keys.contains(&id)&&column_ids.insert(id),"Invalid native table column");
                     let mut v=json!({"id":id,"label":field(col,"label",128,true)?});
                     if let Some(numeric)=col.get("numeric"){v["numeric"]=json!(numeric.as_bool().ok_or_else(||anyhow!("Invalid numeric flag"))?);}
                     ensure!(col.as_object().is_some_and(|o|o.keys().all(|k|["id","label","numeric"].contains(&k.as_str()))),"Unexpected table column property");columns.push(v);
@@ -326,7 +326,7 @@ fn validate_ui(model:&Value)->Result<Value>{
                 let mut rows=Vec::new();let mut row_ids=std::collections::HashSet::new();
                 for record in model_list(table,"rows",1000)?{
                     ensure!(record.as_object().is_some_and(|o|o.len()==7),"Invalid table row");
-                    let id=field(record,"id",512,true)?;ensure!(row_ids.insert(id.clone()),"Duplicate native table row");
+                    let id=field(record,"id",512,true)?;ensure!(row_ids.insert(id),"Duplicate native table row");
                     let progress=record["progress"].as_f64().filter(|v|v.is_finite()&&(0.0..=100.0).contains(v)).ok_or_else(||anyhow!("Invalid progress"))?;
                     let updated=record["updated"].as_f64().filter(|v|v.is_finite()&&v.abs()<=8640000000000000.0).ok_or_else(||anyhow!("Invalid timestamp"))?;
                     let mut v=json!({"id":id,"progress":progress,"updated":updated});
