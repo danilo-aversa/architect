@@ -1082,6 +1082,8 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("component.progress-bar","ProgressBar","Component","Show a measured bounded progress value, not invented certainty.","detail","progress","apps/desktop/renderer/ui/DataDisplay.tsx"),
       ("component.studio-editor","StudioEditor","Component","Edit bounded screen layouts, positions, appearance and interactive transitions.","studio","design","apps/desktop/renderer/ui/PrototypeStudio.tsx"),
       ("component.studio-player","StudioPlayer","Component","Play a revisioned declarative prototype without executing project code.","studio","prototype","apps/desktop/renderer/ui/PrototypeStudio.tsx"),
+      ("component.external-studio","ExternalStudio","Component","Author project-scoped canonical compositions with a registered external library.","studio","design","apps/desktop/renderer/ui/ExternalStudio.tsx"),
+      ("component.external-player","ExternalPlayer","Component","Preview actual project components through an approved isolated runner.","studio","prototype","apps/desktop/renderer/ui/ExternalStudio.tsx"),
       ("component.studio-window","StudioWindow","Layout","Dedicated full-window visual editor or uncluttered presentation, with keyboard exit.","studio","prototype","apps/desktop/renderer/ui/PrototypeStudio.tsx"),
       ("component.prototype-canvas","PrototypeCanvas","Layout","Preview bounded declarative UI with explicit theme and width.","studio","prototype","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.prototype-comparison","PrototypeComparison","Layout","Compare saved prototype references under matching preview settings.","studio","compare","apps/desktop/renderer/ui/Workspace.tsx"),

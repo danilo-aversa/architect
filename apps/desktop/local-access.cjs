@@ -15,7 +15,7 @@ const documentWrites=new Set(["document.shared.update","document.shared.create"]
 const githubReads=new Set(["github.shared.status","github.shared.search","github.shared.get"]);
 const architectureReads=new Set(["architecture.shared.search","architecture.shared.get","architecture.shared.relations","architecture.shared.prototype.read"]);
 const architectureWrites=new Set(["architecture.shared.create","architecture.shared.update","architecture.shared.prototype.edit","architecture.shared.archive","architecture.shared.restore","architecture.shared.edge.create","architecture.shared.edge.update","architecture.shared.edge.archive","architecture.shared.edge.restore"]);
-const repositoryReads=new Set(["repository.shared.status","repository.shared.search","repository.shared.read"]);
+const repositoryReads=new Set(["repository.shared.status","repository.shared.changes","repository.shared.search","repository.shared.read"]);
 const uiLabMethods=new Set(["ui.list","ui.capture","ui.capture_prototype","ui.inspect","ui.screenshot","ui.compare","ui.run_tests","ui.cancel","ui.attach"]);
 const MAX=1024*1024;
 class LocalAccess {

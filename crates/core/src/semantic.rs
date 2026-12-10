@@ -15,7 +15,7 @@ pub(crate) const MAX_CALLS_PER_FILE: usize = 256;
 pub(crate) const MAX_REFERENCES_PER_FILE: usize = 256;
 pub(crate) const MAX_REFERENCES_TOTAL: usize = 100_000;
 const MAX_NAME_BYTES: usize = 256;
-pub(crate) const VERSION: &str = "syntax-v4/ts0.25.10-rs0.24.2-js0.23.1-ts0.23.2";
+pub(crate) const VERSION: &str = "syntax-v5/ts0.25.10-rs0.24.2-js0.23.1-ts0.23.2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Grammar { Rust, JavaScript, TypeScript, Tsx }
@@ -37,6 +37,9 @@ impl Grammar {
             Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
         }
     }
+    pub(crate) fn supports_type_references(self) -> bool {
+        matches!(self, Self::Rust | Self::TypeScript | Self::Tsx)
+    }
     pub(crate) fn label(self) -> &'static str {
         match self { Self::Rust=>"Rust",Self::JavaScript=>"JavaScript",Self::TypeScript=>"TypeScript",Self::Tsx=>"TSX" }
     }
@@ -56,6 +59,7 @@ impl Range {
 pub(crate) struct Fact {
     pub kind: &'static str,
     pub name: String,
+    pub name_words: Option<Box<str>>,
     pub range: Range,
     pub declaration: Range,
     pub is_import: bool,
@@ -163,7 +167,7 @@ pub(crate) struct Analysis {
 }
 impl Analysis {
     fn empty(grammar:Grammar,status:&'static str)->Self {
-        Self{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:true,references:Vec::new(),references_partial:grammar==Grammar::Rust,status,syntax_errors:false}
+        Self{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:true,references:Vec::new(),references_partial:grammar.supports_type_references(),status,syntax_errors:false}
     }
 }
 fn text<'a>(n:Node<'_>,source:&'a [u8])->Option<&'a str>{
@@ -198,7 +202,8 @@ fn symbol(n:Node<'_>,g:Grammar,source:&[u8])->Option<Fact>{
     let ident=n.child_by_field_name("name")?;
     // Destructuring and computed properties require a different model. Do not invent names.
     if !matches!(ident.kind(),"identifier"|"type_identifier"|"property_identifier"|"private_property_identifier"){return None;}
-    Some(Fact{kind:k,name:name(ident,source)?,range:Range::of(ident),declaration:Range::of(n),is_import:false,relative_literal:false,rust_scope:None})
+    let name = name(ident, source)?;
+    Some(Fact{kind:k,name_words:crate::identifier_search::words(&name),name,range:Range::of(ident),declaration:Range::of(n),is_import:false,relative_literal:false,rust_scope:None})
 }
 fn literal(n:Node<'_>,source:&[u8])->Option<(String,bool)>{
     if n.kind()!="string"{return None;}
@@ -230,7 +235,7 @@ fn import(n:Node<'_>,g:Grammar,source:&[u8])->Option<Fact>{
             (kind,target,value,relative)
         }
     };
-    Some(Fact{kind,name:value,range:Range::of(target),declaration:Range::of(n),is_import:true,relative_literal:relative,rust_scope:None})
+    Some(Fact{kind,name_words:crate::identifier_search::words(&value),name:value,range:Range::of(target),declaration:Range::of(n),is_import:true,relative_literal:relative,rust_scope:None})
 }
 // The terminal name is observed syntax, not a resolved function identity.
 // Computed, indirect, macro and dynamically selected callees are omitted.
@@ -240,7 +245,8 @@ fn call(n:Node<'_>,source:&[u8])->Option<Fact>{
     for _ in 0..8{
         match callee.kind(){
             "identifier"|"field_identifier"|"property_identifier"|"private_property_identifier"=>{
-                return Some(Fact{kind:"call",name:name(callee,source)?,range:Range::of(callee),declaration:Range::of(n),is_import:false,relative_literal:false,rust_scope:None});
+                let name = name(callee, source)?;
+                return Some(Fact{kind:"call",name_words:crate::identifier_search::words(&name),name,range:Range::of(callee),declaration:Range::of(n),is_import:false,relative_literal:false,rust_scope:None});
             }
             "scoped_identifier"=>callee=callee.child_by_field_name("name")?,
             "field_expression"=>callee=callee.child_by_field_name("field")?,
@@ -281,9 +287,36 @@ fn rust_reference(node: Node<'_>, source: &[u8]) -> Option<Fact> {
         _ if node.kind() == "type_identifier" => "type use",
         _ => return None,
     };
+    reference_fact(kind, node, expression, source)
+}
+
+fn typescript_reference(node: Node<'_>, source: &[u8]) -> Option<Fact> {
+    if node.kind() != "type_identifier" {
+        return None;
+    }
+    let parent = node.parent()?;
+    match parent.kind() {
+        "abstract_class_declaration" | "class_declaration" | "class" | "interface_declaration"
+        | "type_alias_declaration" | "type_parameter" | "mapped_type_clause"
+            if parent.child_by_field_name("name") == Some(node) => return None,
+        "infer_type" => {
+            let mut cursor = parent.walk();
+            if parent.named_children(&mut cursor).find(|child| !child.is_extra()) == Some(node) {
+                return None;
+            }
+        }
+        _ => {}
+    }
+    let expression = if parent.kind() == "nested_type_identifier" { parent } else { node };
+    reference_fact("type use", node, expression, source)
+}
+
+fn reference_fact(kind: &'static str, node: Node<'_>, expression: Node<'_>, source: &[u8]) -> Option<Fact> {
+    let name = name(node, source)?;
     Some(Fact {
         kind,
-        name: name(node, source)?,
+        name_words: crate::identifier_search::words(&name),
+        name,
         range: Range::of(node),
         declaration: Range::of(expression),
         is_import: false,
@@ -304,13 +337,13 @@ pub(crate) fn analyze(grammar:Grammar,source:&[u8],cancel:&AtomicBool,max_facts:
     parser.set_timeout_micros(150_000);
     let Some(tree)=parser.parse(source,None)else{return Analysis::empty(grammar,"parse-timeout");};
     let root=tree.root_node();let syntax_errors=root.has_error();
-    let mut result=Analysis{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:syntax_errors,references:Vec::new(),references_partial:grammar==Grammar::Rust&&syntax_errors,status:"complete",syntax_errors};
+    let mut result=Analysis{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:syntax_errors,references:Vec::new(),references_partial:grammar.supports_type_references()&&syntax_errors,status:"complete",syntax_errors};
     let max=max_facts.min(MAX_FACTS_PER_FILE);
     let start=Instant::now();
     // Iterative cursor traversal: memory use does not depend on nesting depth.
     let mut cursor=root.walk();let mut count=0usize;
     loop {
-        if count>=MAX_NODES||start.elapsed()>Duration::from_millis(150)||cancel.load(Ordering::Relaxed){result.status="partial";result.calls_partial=true;result.references_partial=grammar==Grammar::Rust;break;}
+        if count>=MAX_NODES||start.elapsed()>Duration::from_millis(150)||cancel.load(Ordering::Relaxed){result.status="partial";result.calls_partial=true;result.references_partial=grammar.supports_type_references();break;}
         count+=1;
         let n=cursor.node();
         // Skip error subtrees, comments and literal contents. Recovered valid
@@ -323,8 +356,13 @@ pub(crate) fn analyze(grammar:Grammar,source:&[u8],cancel:&AtomicBool,max_facts:
                 if result.facts.len()>=max{result.status="partial";}else{result.facts.push(f);}
             }
             if !n.has_error(){if let Some(f)=call(n,source){if result.calls.len()<MAX_CALLS_PER_FILE{result.calls.push(f);}else{result.calls_partial=true;}}}
-            if grammar == Grammar::Rust && !n.has_error() {
-                if let Some(reference) = rust_reference(n, source) {
+            if grammar.supports_type_references() && !n.has_error() {
+                let reference = match grammar {
+                    Grammar::Rust => rust_reference(n, source),
+                    Grammar::TypeScript | Grammar::Tsx => typescript_reference(n, source),
+                    Grammar::JavaScript => None,
+                };
+                if let Some(reference) = reference {
                     if result.references.len() < MAX_REFERENCES_PER_FILE {
                         result.references.push(reference);
                     } else {
@@ -412,7 +450,31 @@ fn make<T: Clone>(input: lib::Hölder<T>) -> Hölder<T> {
         let bounded = parse(Grammar::Rust, &many);
         assert_eq!(bounded.references.len(), MAX_REFERENCES_PER_FILE);
         assert!(bounded.references_partial);
-        assert!(parse(Grammar::TypeScript, "type Alias = Holder;").references.is_empty());
+        assert!(parse(Grammar::JavaScript, "function Holder() {}").references.is_empty());
+    }
+    #[test]
+    fn typescript_references_index_type_uses_and_skip_named_bindings() {
+        let src = r#"
+interface Hölder<Binding extends base.Upper> extends base.Parent<Binding> {}
+type Alias<Input> = Input extends Box<infer Bound extends Constraint> ? Bound : never;
+type Mapped<Keys> = { [Key in Keys]: Key };
+const C = class AnonymousName { field: Hölder<base.Scoped> };
+function view(row: Hölder<Mapped<string>>): base.Result { return row as unknown as base.Result; }
+"#;
+        let analysis = parse(Grammar::TypeScript, src);
+        assert!(!analysis.syntax_errors);
+        assert!(!analysis.references_partial);
+        for (used_name, expected) in [("Alias",0),("AnonymousName",0),("Mapped",1),("Input",1),("Binding",1),
+            ("Hölder",2),("Upper",1),("Parent",1),("Bound",1),("Constraint",1),("Key",1),("Result",2)] {
+            let uses: Vec<_> = analysis.references.iter().filter(|reference| reference.name == used_name).collect();
+            assert_eq!(uses.len(),expected,"{used_name}");
+            for reference in uses {
+                assert_eq!(&src[reference.range.start..reference.range.end], used_name);
+            }
+        }
+        let tsx = parse(Grammar::Tsx, "interface Props {} const component = (props: Props) => <div/>;");
+        assert!(!tsx.syntax_errors);
+        assert_eq!(tsx.references.iter().map(|reference| reference.name.as_str()).collect::<Vec<_>>(), ["Props"]);
     }
     #[test]fn js_tsx_and_recovery_limits(){
         let js=parse(Grammar::JavaScript,"export function launch() { return 1; }");
