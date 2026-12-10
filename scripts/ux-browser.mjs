@@ -372,7 +372,12 @@ async function nativeCatalogueAudit(){
    await production.screenshot({path:join(output,"ucs-workspace-production.png"),animations:"disabled",caret:"hide"});
    // The outer player controls are editor UI, not part of the authored screen.
    // Hide only those controls during evidence capture; all iframe pixels remain tested.
-   await mirror.screenshot({path:join(output,"ucs-workspace-import.png"),animations:"disabled",caret:"hide",style:".studio-player-sizing,.studio-monitor,.studio-exit{visibility:hidden!important}"});
+   const controls=player.locator(".studio-player-sizing,.studio-monitor,.studio-exit");
+   const controlStyles=await controls.evaluateAll(elements=>elements.map(e=>{const before=e.getAttribute("style");e.style.setProperty("visibility","hidden","important");return before;}));
+   try{
+    assert.ok((await controls.evaluateAll(elements=>elements.map(e=>getComputedStyle(e).visibility))).every(v=>v==="hidden"),"Only external preview controls must be hidden during comparison");
+    await mirror.screenshot({path:join(output,"ucs-workspace-import.png"),animations:"disabled",caret:"hide"});
+   }finally{await controls.evaluateAll((elements,styles)=>elements.forEach((e,i)=>{if(styles[i]===null)e.removeAttribute("style");else e.setAttribute("style",styles[i]);}),controlStyles);}
    const captures=await Promise.all(["ucs-workspace-production.png","ucs-workspace-import.png"].map(async name=>(await readFile(join(output,name))).toString("base64")));
    const pixelDiff=await p.evaluate(async captures=>{
     const images=await Promise.all(captures.map(async data=>{const image=new Image();image.src="data:image/png;base64,"+data;await image.decode();return image;}));
