@@ -16,16 +16,17 @@ const manifest=validateManifest({format:"architect-project-library-v1",projectId
 const html='<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><style>html,body,#root{margin:0;width:100%;height:100%;font:16px Arial,sans-serif;background:#f4efe4;color:#2d2420}html[data-theme=dark],html[data-theme=dark] body,html[data-theme=dark] #root{background:#24232e;color:#f6e8df}.project-panel{box-sizing:border-box;padding:38px;display:flex;flex-direction:column;gap:22px;width:100%;height:100%;border:5px solid #a95050}.project-panel h1{font-size:30px;margin:0}.project-body{display:flex;flex-direction:column;align-items:flex-start;gap:20px}.project-counter{font:inherit;background:#a95050;color:white;border:0;border-radius:20px;padding:14px 28px}.project-text{margin:0;line-height:1.6}</style></head><body><div id="root"></div></body></html>';
 app.commandLine.appendSwitch("force-device-scale-factor","1");
 const sessions=new Map();
-async function bundle(){const vite=await import("vite");const result=await vite.build({configFile:false,logLevel:"error",build:{write:false,minify:false,lib:{entry:file,name:"ExternalProject",formats:["iife"]}}});const output=(Array.isArray(result)?result[0]:result).output;return output.find(x=>x.type==="chunk").code;}
+async function bundle(){const vite=await import("vite");const result=await vite.build({configFile:false,logLevel:"error",define:{"process.env.NODE_ENV":JSON.stringify("production")},build:{write:false,minify:false,lib:{entry:file,name:"ExternalProject",formats:["iife"]}}});const output=(Array.isArray(result)?result[0]:result).output;return output.find(x=>x.type==="chunk").code;}
 async function mount(code,composition,scenario){
  const partition=session.fromPartition("external-ucs-"+randomUUID(),{cache:false});
  partition.setPermissionRequestHandler((_w,_p,cb)=>cb(false));partition.setPermissionCheckHandler(()=>false);
  const w=new BrowserWindow({show:false,frame:false,useContentSize:true,width:scenario.width,height:scenario.height,paintWhenInitiallyHidden:true,webPreferences:{session:partition,nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false}});
+ w.webContents.on("console-message",(_event,details)=>{if(details.level==="error")console.error("UCS_EXTERNAL_RENDERER_ERROR",details.message);});
  w.webContents.setWindowOpenHandler(()=>({action:"deny"}));w.webContents.on("will-navigate",e=>e.preventDefault());
  try{
   await w.loadURL("data:text/html;charset=utf-8,"+encodeURIComponent(html));
-  await w.webContents.executeJavaScript(code);
-  await w.webContents.executeJavaScript("window.externalProject.mount("+JSON.stringify(composition)+","+JSON.stringify(scenario)+")");
+  try{await w.webContents.executeJavaScript(code);}catch(e){throw Error("External bundle initialization failed: "+e.message);}
+  try{await w.webContents.executeJavaScript("window.externalProject.mount("+JSON.stringify(composition)+","+JSON.stringify(scenario)+")");}catch(e){throw Error("External React mount failed: "+e.message);}
   await settle(w);return w;
  }catch(e){w.destroy();throw e;}
 }
