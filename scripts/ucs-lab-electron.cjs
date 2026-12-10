@@ -61,10 +61,35 @@ app.whenReady().then(async()=>{
    studySources[name]=acquired;studyParity[name]=comparison;
    console.log("UCS_LAB_STUDY01_"+name.toUpperCase()+" PASS",JSON.stringify(comparison));
   }
+  // Combine the acquired sources into one revisioned Studio document.
+  // Local instance IDs must be unique across screens; preserve their original
+  // source identity and baseline so future source sync remains possible.
+  const studyDocument={initialScreen:"Catalogue",frames:[],nodes:[]};
+  for(const name of ["Catalogue","Button","Table"]){
+   const acquired=studySources[name],ids=new Map(acquired.nodes.map(node=>[node.id,randomUUID()]));
+   const frame={...acquired.frame,name};
+   const nodes=acquired.nodes.map(node=>({...node,id:ids.get(node.id),screen:name,...(node.parentId?{parentId:ids.get(node.parentId)}:{}),targetScreen:node.targetScreen===acquired.frame.name?name:node.targetScreen}));
+   const baseline=JSON.stringify({...acquired,frame,nodes});
+   studyDocument.frames.push({...frame,sourceLink:{sourceName:acquired.frame.name,baseline,origins:[...ids].map(([source,local])=>({source,local}))}});
+   studyDocument.nodes.push(...nodes);
+  }
+  assert.equal(new Set(studyDocument.nodes.map(n=>n.id)).size,studyDocument.nodes.length);
+  record={revision:"1",archived:false,model:{ui:{subtype:"Prototype",key:"prototype.lab-native",...studyDocument}}};
+  for(const name of ["Catalogue","Button","Table"]){
+   const preview=await lab.capturePrototype({...args,screen:name});
+   const comparison=await lab.call("ui.compare",{id:preview.id,baselineId:studyParity[name].baselineId});
+   assert.equal(comparison.exactChangedPixels,0,"Combined study is not exact: "+name+" "+JSON.stringify(comparison));
+   console.log("UCS_LAB_STUDY01_COMBINED_"+name.toUpperCase()+" PASS",JSON.stringify(comparison));
+  }
+  // The exported fixture contains only synthetic data. Machine-readable log
+  // chunks support migration without copying or reconstructing the elements.
+  const serialized=JSON.stringify(studyDocument);
+  for(let offset=0;offset<serialized.length;offset+=1800)console.log("UCS_STUDY01_SOURCE_CHUNK",JSON.stringify({offset,total:serialized.length,data:serialized.slice(offset,offset+1800)}));
   const png=await lab.call("ui.screenshot",{id:result.id});mkdirSync("artifacts/ucs-lab",{recursive:true});writeFileSync(join("artifacts/ucs-lab","canonical.png"),Buffer.from(png.imageBase64,"base64"));
   writeFileSync(join("artifacts/ucs-lab","diagnostics.json"),JSON.stringify({result,inspection,comparison,parity,chronologyParity},null,2));
   writeFileSync(join("artifacts/ucs-lab","acquired-composition.json"),JSON.stringify(source,null,2));
   writeFileSync(join("artifacts/ucs-lab","study01-acquired.json"),JSON.stringify({sources:studySources,parity:studyParity},null,2));
+  writeFileSync(join("artifacts/ucs-lab","study01-combined.json"),JSON.stringify(studyDocument,null,2));
   console.log("UCS_LAB_NATIVE PASS",JSON.stringify({result,comparison,controls:inspection.coverage.controls}));
  }finally{lab.dispose();}
 }).then(()=>app.exit(0),error=>{console.error(error);app.exit(1);});
