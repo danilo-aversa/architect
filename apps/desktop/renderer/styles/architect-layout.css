@@ -647,3 +647,5 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 
 /* Canonical root tracks the authored frame, not the editor viewport. */
 .composition-preview-root>.app{height:100%;width:100%;flex:1;min-height:0}
+
+.composition-viewport{display:block;width:100%;height:100%;border:0;background:var(--wb-canvas)}
