@@ -250,6 +250,73 @@ export function importCompositionSource(source:string):{frame:StudioFrame;nodes:
  const issues=compositionIssues(frame,nodes);if(issues.length)throw Error(issues.join("; "));
  return {frame:{name:frame.name,width:frame.width,height:frame.height,background:"",compositionVersion:1},nodes:nodes.map(canonicalNode)};
 }
+/** Conservative three-way synchronization of trusted canonical data. No
+ * code evaluation, repository writes, generated JSX inversion or silent
+ * conflict resolution. A caller must supply the actual common baseline. */
+type CanonicalComposition=ReturnType<typeof importCompositionSource>;
+function reconcileComposition(baseText:string,designText:string,sourceText:string):CanonicalComposition{
+ const base=importCompositionSource(baseText),design=importCompositionSource(designText),source=importCompositionSource(sourceText);
+ const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+ const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
+ const conflicts:string[]=[];
+ function mergeValue(base:unknown,design:unknown,source:unknown,path:string):unknown{
+  if(same(design,source))return design;
+  if(same(base,design))return source;
+  if(same(base,source))return design;
+  if(object(base)&&object(design)&&object(source)){
+   const out:Record<string,unknown>={};
+   for(const key of new Set([...Object.keys(base),...Object.keys(design),...Object.keys(source)])){
+    // All keys come from canonicalNode or normalized frame, but also avoid
+    // inherited properties if the schema expands in the future.
+    if(["__proto__","constructor","prototype"].includes(key)){conflicts.push(path+"."+key);continue;}
+    const v=mergeValue(base[key],design[key],source[key],path+"."+key);
+    if(v!==undefined)out[key]=v;
+   }
+   return out;
+  }
+  conflicts.push(path);return design;
+ }
+ const root=(d:CanonicalComposition)=>d.nodes.find(n=>!n.parentId)?.id;
+ if(root(base)!==root(design)||root(base)!==root(source))throw Error("Source conflict: common root instance ID is required");
+ const frame=mergeValue(base.frame,design.frame,source.frame,"frame") as StudioFrame;
+ // Screen names are derived from the merged frame, rather than producing a
+ // conflict for every node on a screen rename.
+ const index=(d:CanonicalComposition)=>new Map(d.nodes.map(n=>[n.id,{...canonicalNode(n),screen:undefined}]));
+ const b=index(base),d=index(design),t=index(source),merged=new Map<string,StudioNode>();
+ for(const id of new Set([...b.keys(),...d.keys(),...t.keys()])){
+  const node=mergeValue(b.get(id),d.get(id),t.get(id),"instance "+id) as StudioNode|undefined;
+  if(node)merged.set(id,{...node,screen:frame.name});
+ }
+ // Preserve authored slot order. Concurrent structural edits are reported
+ // as conflicts when their sequence is ambiguous, not guessed from pixels.
+ const sequence=(d:CanonicalComposition)=>d.nodes.map(n=>n.id).filter(id=>merged.has(id));
+ const baseOrder=sequence(base),designOrder=sequence(design),sourceOrder=sequence(source);
+ let order:string[];
+ if(same(designOrder,sourceOrder))order=designOrder;
+ else if(same(baseOrder,designOrder))order=sourceOrder;
+ else if(same(baseOrder,sourceOrder))order=designOrder;
+ else {conflicts.push("instance order");order=designOrder;}
+ if(conflicts.length)throw Error("Source conflict: "+conflicts.join("; "));
+ const nodes=order.map(id=>merged.get(id)!);
+ if(nodes.length!==merged.size)throw Error("Source conflict: unresolved instance ordering");
+ return importCompositionSource(exportCompositionSource(frame,nodes));
+}
+function compositionAccepts(parent:StudioNode|undefined,key:string):boolean{
+ if(!parent)return key!=="component.field-option";
+ if(key==="component.architect-shell"||!compositionSlots(parent).length)return false;
+ if(parent.componentKey==="component.field-select")return key==="component.field-option";
+ if(parent.componentKey==="component.action-menu")return key==="component.button";
+ return key!=="component.field-option";
+}
+function compositionLayerOrder(nodes:StudioNode[]):{node:StudioNode;depth:number}[]{
+ const out:{node:StudioNode;depth:number}[]=[],seen=new Set<string>(),byParent=new Map<string,StudioNode[]>();
+ for(const n of nodes){const key=n.parentId||"";const siblings=byParent.get(key)||[];siblings.push(n);byParent.set(key,siblings);}
+ function visit(n:StudioNode,depth:number){if(seen.has(n.id))return;seen.add(n.id);out.push({node:n,depth});for(const child of byParent.get(n.id)||[])visit(child,depth+1);}
+ for(const n of byParent.get("")||[])visit(n,0);
+ // Invalid or disconnected drafts remain visible and repairable.
+ for(const n of nodes)if(!seen.has(n.id))visit(n,0);
+ return out;
+}
 /** Same renderer in both production and Studio. No studio-node/content
  * wrappers, sample data or visual fallback are inserted into the tree. */
 type ShellRuntime={chrome:ArchitectShellChrome;expanded:boolean;onExpanded:(v:boolean)=>void;onAction:ArchitectShellAction};
@@ -453,7 +520,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  const [screen,setScreen]=useState(value.initialScreen||studioFrames(value)[0].name),[selected,setSelected]=useState<string[]>([]),[zoom,setZoom]=useState(0),[preview,setPreview]=useState(false),[previewTheme,setPreviewTheme]=useState(theme),[query,setQuery]=useState(""),[rename,setRename]=useState(""),[paletteMode,setPaletteMode]=useState<"library"|"concept">("library");
  const doc=value.frames?.length?value:normalizeStudio(value),frames=doc.frames!,frame=frames.find(f=>f.name===screen)||frames[0],local=doc.nodes.filter(n=>nodeScreen(n)===frame.name),active=local.find(n=>n.id===selected.at(-1)),selection=local.filter(n=>selected.includes(n.id));
  const [history,setHistory]=useState<StudioDocument[]>([]),[future,setFuture]=useState<StudioDocument[]>([]);
- const [sourceText,setSourceText]=useState(""),[sourceOpen,setSourceOpen]=useState(false),[sourceStatus,setSourceStatus]=useState("");
+ const [sourceText,setSourceText]=useState(""),[sourceOpen,setSourceOpen]=useState(false),[sourceStatus,setSourceStatus]=useState(""),[sourceBase,setSourceBase]=useState("");
  const canonical=frame.compositionVersion===1;
  function commit(p:Partial<StudioDocument>){setHistory(h=>[...h,doc]);setFuture([]);onChange({...doc,...p});}
  function undo(){if(!history.length)return;setFuture(f=>[doc,...f]);onChange(history.at(-1)!);setHistory(h=>h.slice(0,-1));setSelected([]);}
@@ -488,6 +555,17 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
    commit({frames:[...frames,{...acquired.frame,name}],nodes:[...doc.nodes,...next]});changeScreen(name);setSourceStatus("Imported source composition");
   }catch(error){setSourceStatus(String(error));}
  }
+ function captureSourceBase(){try{const base=exportCompositionSource(frame,local);setSourceBase(base);setSourceText(base);setSourceStatus("Current source copied as common baseline");}catch(error){setSourceStatus(String(error));}}
+ function mergeSource(){
+  try{
+   const merged=reconcileComposition(sourceBase,exportCompositionSource(frame,local),sourceText);
+   if(frames.some(f=>f.name!==frame.name&&f.name===merged.frame.name))throw Error("Source conflict: screen name already exists");
+   const other=doc.nodes.filter(n=>nodeScreen(n)!==frame.name),ids=new Set(other.map(n=>n.id));
+   if(merged.nodes.some(n=>ids.has(n.id)))throw Error("Source conflict: instance ID already used by another screen");
+   for(const n of merged.nodes)if(!catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))throw Error("Project catalogue revision unavailable: "+n.componentKey+" r"+n.componentRevision);
+   commit({frames:frames.map(f=>f.name===frame.name?merged.frame:f),nodes:[...other,...merged.nodes],initialScreen:doc.initialScreen===frame.name?merged.frame.name:doc.initialScreen});changeScreen(merged.frame.name);setSourceStatus("Source merged; review and export the result");
+  }catch(error){setSourceStatus(String(error));}
+ }
  function exportSource(){
   try{setSourceText(exportCompositionSource(frame,local));setSourceOpen(true);setSourceStatus("Source ready");}catch(error){setSourceOpen(true);setSourceStatus(String(error));}
  }
@@ -507,9 +585,9 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  if(canonical){
   if(!item||!Object.hasOwn(compositionKinds,item.key))return;
   const root=local.find(n=>!n.parentId);
-  const parent=active&&compositionSlots(active).length?active:root&&compositionSlots(root).length?root:undefined;
+  const parent=active&&compositionAccepts(active,item.key)?active:root&&compositionAccepts(root,item.key)?root:undefined;
   if(root&&item.key==="component.architect-shell"){setSourceStatus("ArchitectShell must be the root");return;}
-  if(root&&!parent){setSourceStatus("Select a container with an available slot");return;}
+  if(root&&!parent||!root&&!compositionAccepts(undefined,item.key)){setSourceStatus("Select a compatible container with an available slot");return;}
   const n:StudioNode={id:crypto.randomUUID(),kind:compositionKinds[item.key],label:item.name,value:"",variant:"secondary",state:"Default",screen:frame.name,componentKey:item.key,componentRevision:item.revision,targetScreen:"",parentId:parent?.id,slot:parent?compositionSlots(parent)[0]:undefined,rect:{x:0,y:0,width:1,height:1},...(item.key==="component.layout"?{layout:defaultLayout()}:{}),...(item.key==="component.button"?{size:"medium" as const,presentation:"standard" as const}:{})};
   commit({nodes:[...doc.nodes,n]});setSelected([n.id]);setSourceStatus("");return;
  }
@@ -518,7 +596,8 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  function group(ungroup=false){if(!selection.length)return;const group=ungroup?"":crypto.randomUUID();commit({nodes:doc.nodes.map(n=>selected.includes(n.id)?{...n,group}:n)});}
  function align(axis:"x"|"y"){if(selection.length<2||frame.layout||selection.some(n=>n.parentId))return;const at=Math.min(...selection.map(n=>n.rect![axis]));updateNodes(selection.map(n=>({id:n.id,rect:fitRect({...n.rect!,[axis]:at},frame)})));}
  function layer(front:boolean){const a=doc.nodes.filter(n=>selected.includes(n.id)),b=doc.nodes.filter(n=>!selected.includes(n.id));commit({nodes:front?[...b,...a]:[...a,...b]});}
- function reparent(parentId:string){if(!active||canonical&&!parentId&&!!active.parentId)return;const parent=local.find(n=>n.id===parentId),slots=parent?(canonical?compositionSlots(parent):containerSlots(parent)):[];if(parentId&&(!parent||!slots.length||descendants(local,active.id).has(parentId)))return;updateActive({parentId:parentId||undefined,slot:parentId?slots[0]:undefined,widthMode:canonical?undefined:parentId?"fill":active.widthMode,heightMode:canonical?undefined:parentId?"hug":active.heightMode});}
+ function reparent(parentId:string){if(!active||canonical&&!parentId&&!!active.parentId)return;const parent=local.find(n=>n.id===parentId),slots=parent?(canonical?compositionSlots(parent):containerSlots(parent)):[];if(parentId&&(!parent||!slots.length||descendants(local,active.id).has(parentId)||canonical&&!compositionAccepts(parent,active.componentKey||"")))return;updateActive({parentId:parentId||undefined,slot:parentId?slots[0]:undefined,widthMode:canonical?undefined:parentId?"fill":active.widthMode,heightMode:canonical?undefined:parentId?"hug":active.heightMode});}
+ function moveSibling(direction:-1|1){if(!active||!canonical||!active.parentId)return;const siblings=local.filter(n=>n.parentId===active.parentId&&(n.slot||"body")===(active.slot||"body"));const target=siblings[siblings.indexOf(active)+direction];if(!target)return;const nodes=[...doc.nodes],a=nodes.indexOf(active),b=nodes.indexOf(target);[nodes[a],nodes[b]]=[nodes[b],nodes[a]];commit({nodes});}
  function wrapSelection(){if(!selection.length||selection.some(n=>(n.parentId||"")!==(selection[0].parentId||"")||(n.slot||"body")!==(selection[0].slot||"body")))return;const id=crypto.randomUUID(),first=selection[0],rect=first.rect!;const container:StudioNode={id,kind:"Frame",label:"Auto layout",value:"",variant:"secondary",state:"Default",screen:frame.name,parentId:first.parentId,slot:first.slot,layout:defaultLayout(),rect:fitRect({...rect,width:Math.max(rect.width,240),height:Math.max(rect.height,180)},frame),widthMode:"fill",heightMode:"hug"};commit({nodes:[...doc.nodes.map(n=>selected.includes(n.id)?{...n,parentId:id,slot:"body",widthMode:"fill" as const,heightMode:"hug" as const}:n),container]});setSelected([id]);}
  const filtered=catalogue.filter(v=>(!canonical||Object.hasOwn(compositionKinds,v.key))&&(v.name+" "+v.key).toLowerCase().includes(query.toLowerCase()));
  return <StudioWindow title="Prototype Studio" onClose={onClose}>
@@ -538,7 +617,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     <div className="studio-section-heading"><strong>Screens</strong><Button presentation="icon" aria-label="Add screen" title="Add screen" onClick={()=>addFrame()}><Icon name="add"/></Button></div>
     {frames.map(f=><Button key={f.name} aria-pressed={f.name===frame.name} onClick={()=>changeScreen(f.name)}>{f.name}{f.name===doc.initialScreen?" · Start":""}</Button>)}
     <div className="studio-toolbar"><Button size="small" onClick={()=>addFrame(true)}>Duplicate</Button><Button size="small" disabled={frames.length<2} onClick={removeFrame}>Remove</Button></div>
-    <Button size="small" disabled={!catalogue.some(item=>Object.hasOwn(compositionKinds,item.key)&&item.available!==false)} onClick={addComposition}>New composition</Button><Button size="small" disabled={!workspaceComposition().nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={importWorkspace}>Import Workspace source</Button>{sourceDocuments.map(source=><Button key={source.frames?.[0]?.name} size="small" disabled={!source.nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={()=>importDocument(source)}>Import {source.frames?.[0]?.name} source</Button>)}<Button size="small" onClick={()=>setSourceOpen(v=>!v)}>Composition source</Button>{sourceOpen&&<><FieldLabel>Source JSON<textarea className="wb-input ar-native-textarea" aria-label="Composition source JSON" rows={6} value={sourceText} onChange={e=>setSourceText(e.target.value)}/></FieldLabel><Button size="small" onClick={()=>importSource(sourceText)}>Import composition JSON</Button><Button size="small" disabled={!canonical} onClick={exportSource}>Export composition JSON</Button></>}{sourceStatus&&<Text role="status">{sourceStatus}</Text>}
+    <Button size="small" disabled={!catalogue.some(item=>Object.hasOwn(compositionKinds,item.key)&&item.available!==false)} onClick={addComposition}>New composition</Button><Button size="small" disabled={!workspaceComposition().nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={importWorkspace}>Import Workspace source</Button>{sourceDocuments.map(source=><Button key={source.frames?.[0]?.name} size="small" disabled={!source.nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={()=>importDocument(source)}>Import {source.frames?.[0]?.name} source</Button>)}<Button size="small" onClick={()=>setSourceOpen(v=>!v)}>Composition source</Button>{sourceOpen&&<><FieldLabel>Source JSON<textarea className="wb-input ar-native-textarea" aria-label="Composition source JSON" rows={6} value={sourceText} onChange={e=>setSourceText(e.target.value)}/></FieldLabel><Button size="small" onClick={()=>importSource(sourceText)}>Import composition JSON</Button><Button size="small" disabled={!canonical} onClick={exportSource}>Export composition JSON</Button>{canonical&&<><FieldLabel>Common base JSON<textarea className="wb-input ar-native-textarea" aria-label="Common base JSON" rows={4} value={sourceBase} onChange={e=>setSourceBase(e.target.value)}/></FieldLabel><Button size="small" onClick={captureSourceBase}>Use current as merge base</Button><Button size="small" disabled={!sourceBase.trim()||!sourceText.trim()} onClick={mergeSource}>Merge incoming source</Button></>}</>}{sourceStatus&&<Text role="status">{sourceStatus}</Text>}
     <ButtonGroup label="Studio palette" joined><Button aria-pressed={paletteMode==="library"} onClick={()=>setPaletteMode("library")}>Library</Button><Button disabled={canonical} aria-pressed={!canonical&&paletteMode==="concept"} onClick={()=>setPaletteMode("concept")}>Concept shapes</Button></ButtonGroup>
     {!canonical&&paletteMode==="concept"?<div className="studio-palette">{studioKinds.map(kind=><Button size="small" key={kind} aria-label={"Insert "+kind} onClick={()=>addNode(kind)}>{kind}</Button>)}</div>:<>
     <FieldInput aria-label="Find catalogue component" placeholder="Find component" value={query} onChange={e=>setQuery(e.target.value)}/>
@@ -556,18 +635,19 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     <ColorProperty label="Screen background" value={frame.background} onChange={background=>updateFrame({background})}/></>}
     <Button size="small" disabled={doc.initialScreen===frame.name} onClick={()=>commit({initialScreen:frame.name})}>Set as start screen</Button>
     <div className="studio-section-heading"><strong>Layers</strong><small>{local.length} / {doc.nodes.length}</small></div>
-    {local.map(n=><Button key={n.id} size="small" aria-pressed={selected.includes(n.id)} onClick={e=>select(n.id,e.ctrlKey||e.shiftKey)}>{n.parentId?"↳ ":""}{n.kind} · {n.label}</Button>)}
+    {(canonical?compositionLayerOrder(local):local.map(node=>({node,depth:node.parentId?1:0}))).map(({node:n,depth})=><Button key={n.id} size="small" aria-pressed={selected.includes(n.id)} onClick={e=>select(n.id,e.ctrlKey||e.shiftKey)}>{depth?"↳ ".repeat(Math.min(depth,8)):""}{n.kind} · {n.label}</Button>)}
     {active&&<><div className="studio-section-heading"><strong>Properties</strong></div><Text as="small">{active.visual?"Observed reconstruction":active.componentKey?"Native library instance":"Concept shape"}</Text>
      <FieldLabel>Label<FieldInput aria-label="Element label" value={active.label} maxLength={512} onChange={e=>updateActive({label:e.target.value})}/></FieldLabel>
-     {(!canonical||active.componentKey==="component.panel")&&<FieldLabel>Content<textarea className="wb-input ar-native-textarea" aria-label="Element content" value={active.value} maxLength={512} rows={3} onChange={e=>updateActive({value:e.target.value})}/></FieldLabel>}
-     <FieldLabel>Parent container<FieldSelect aria-label="Parent container" value={active.parentId||""} onChange={e=>reparent(e.target.value)}><FieldOption value="" disabled={canonical&&!!active.parentId}>Screen</FieldOption>{local.filter(n=>(canonical?compositionSlots(n):containerSlots(n)).length&&!descendants(local,active.id).has(n.id)).map(n=><FieldOption key={n.id} value={n.id}>{n.label}</FieldOption>)}</FieldSelect></FieldLabel>
+     {(!canonical||["component.panel","component.field-input","component.field-label","component.field-select","component.field-option","component.collection-header"].includes(active.componentKey||""))&&<FieldLabel>Content<textarea className="wb-input ar-native-textarea" aria-label="Element content" value={active.value} maxLength={512} rows={3} onChange={e=>updateActive({value:e.target.value})}/></FieldLabel>}
+     <FieldLabel>Parent container<FieldSelect aria-label="Parent container" value={active.parentId||""} onChange={e=>reparent(e.target.value)}><FieldOption value="" disabled={canonical&&!!active.parentId}>Screen</FieldOption>{local.filter(n=>(canonical?compositionAccepts(n,active.componentKey||""):containerSlots(n).length>0)&&!descendants(local,active.id).has(n.id)).map(n=><FieldOption key={n.id} value={n.id}>{n.label}</FieldOption>)}</FieldSelect></FieldLabel>
+     {canonical&&active.parentId&&<ButtonGroup label="Sibling order"><Button size="small" onClick={()=>moveSibling(-1)}>Move earlier</Button><Button size="small" onClick={()=>moveSibling(1)}>Move later</Button></ButtonGroup>}
      {active.parentId&&<FieldLabel>Container slot<FieldSelect aria-label="Container slot" value={active.slot||"body"} onChange={e=>updateActive({slot:e.target.value})}>{(canonical?compositionSlots:containerSlots)(local.find(n=>n.id===active.parentId)!).map(slot=><FieldOption key={slot}>{slot}</FieldOption>)}</FieldSelect></FieldLabel>}
      {!canonical&&(active.parentId||frame.layout)&&<div className="studio-property-grid">{(["widthMode","heightMode"] as const).map(key=><FieldLabel key={key}>{key==="widthMode"?"Width":"Height"}<FieldSelect aria-label={key==="widthMode"?"Width sizing":"Height sizing"} value={active[key]||"fixed"} onChange={e=>updateActive({[key]:e.target.value as StudioSizeMode})}>{["fixed","fill","hug"].map(mode=><FieldOption key={mode}>{mode}</FieldOption>)}</FieldSelect></FieldLabel>)}</div>}
      {(canonical?active.componentKey==="component.layout"&&!active.nativeTitle:containerSlots(active).length>0)&&<LayoutProperties prefix="Container layout" value={active.layout||defaultLayout()} onChange={layout=>updateActive({layout})}/>}
      {!canonical&&<div className="studio-property-grid">{(["x","y","width","height"] as const).filter(k=>!(active.parentId||frame.layout)||k==="width"||k==="height").map(k=><NumberProperty key={k} label={"Element "+k} value={active.rect![k]} min={k==="x"||k==="y"?0:1} max={k==="x"||k==="width"?frame.width:frame.height} onChange={v=>updateActive({rect:fitRect({...active.rect!,[k]:v},frame)})}/>)}</div>}
      {(!active.componentKey||active.visual)&&<><ColorProperty label="Element background" value={active.appearance?.background||""} onChange={background=>updateActive({appearance:{...active.appearance,background}})}/><ColorProperty label="Text color" value={active.appearance?.color||""} onChange={color=>updateActive({appearance:{...active.appearance,color}})}/>
      <div className="studio-property-grid"><NumberProperty label="Font size" value={active.appearance?.fontSize||14} min={1} max={512} onChange={fontSize=>updateActive({appearance:{...active.appearance,fontSize}})}/><NumberProperty label="Corner radius" value={active.appearance?.radius||0} min={0} max={1024} onChange={radius=>updateActive({appearance:{...active.appearance,radius}})}/></div></>}
-     {active.componentKey&&!active.visual&&["component.button","component.split-button","component.nav-button","component.icon-button","component.icon","component.list-row","component.workspace-empty","component.empty-state","component.tree-view","component.secondary-navigation"].includes(active.componentKey)&&<FieldLabel>Icon<FieldSelect aria-label="Instance icon" value={active.icon||""} onChange={e=>updateActive({icon:e.target.value})}><FieldOption value="">No icon</FieldOption>{Object.keys(icons).map(icon=><FieldOption key={icon}>{icon}</FieldOption>)}</FieldSelect></FieldLabel>}
+     {active.componentKey&&!active.visual&&(canonical?["component.button","component.icon","component.workspace-empty"]:["component.button","component.split-button","component.nav-button","component.icon-button","component.icon","component.list-row","component.workspace-empty","component.empty-state","component.tree-view","component.secondary-navigation"]).includes(active.componentKey)&&<FieldLabel>Icon<FieldSelect aria-label="Instance icon" value={active.icon||""} onChange={e=>updateActive({icon:e.target.value})}><FieldOption value="">No icon</FieldOption>{Object.keys(icons).map(icon=><FieldOption key={icon}>{icon}</FieldOption>)}</FieldSelect></FieldLabel>}
      {["component.button","component.split-button"].includes(active.componentKey||"")&&!active.visual&&<><FieldLabel>Size<FieldSelect aria-label="Instance size" value={active.size||"medium"} onChange={e=>updateActive({size:e.target.value as ButtonSize})}>{["small","medium","large"].map(size=><FieldOption key={size}>{size}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Presentation<FieldSelect aria-label="Instance presentation" value={active.presentation||"standard"} onChange={e=>updateActive({presentation:e.target.value as StudioNode["presentation"]})}>{["standard","icon"].map(p=><FieldOption key={p}>{p}</FieldOption>)}</FieldSelect></FieldLabel></>}
      {active.componentKey==="component.text"&&!active.visual&&<FieldLabel>Text role<FieldSelect aria-label="Instance text role" value={active.textRole||"p"} onChange={e=>updateActive({textRole:e.target.value as StudioNode["textRole"]})}>{["span","p","h1","h2","h3","small","code","strong"].map(role=><FieldOption key={role}>{role}</FieldOption>)}</FieldSelect></FieldLabel>}
      {active.componentKey&&!active.visual&&["component.nav-button","component.toggle-button","component.list-row","component.checkbox","component.switch","component.selectable-card","component.connection-dot","component.setting-row"].includes(active.componentKey)&&<FieldLabel>Selected / checked<FieldSelect aria-label="Instance selected" value={String(active.selected??active.value==="true")} onChange={e=>updateActive({selected:e.target.value==="true"})}><FieldOption value="false">No</FieldOption><FieldOption value="true">Yes</FieldOption></FieldSelect></FieldLabel>}
@@ -578,7 +658,8 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
      {active.componentKey==="component.architect-shell"&&!active.visual&&<FieldLabel>Active page<FieldSelect aria-label="Shell active page" value={active.nativeTitle||(canonical?"knowledge":"ui-ux")} onChange={e=>updateActive({nativeTitle:e.target.value})}>{architectRouteOptions().map(route=><FieldOption key={route.id} value={route.id}>{route.label}</FieldOption>)}</FieldSelect></FieldLabel>}
      {active.componentKey==="component.modal"&&!active.visual&&<><FieldLabel>Modal title<FieldInput aria-label="Instance modal title" value={active.nativeTitle||""} onChange={e=>updateActive({nativeTitle:e.target.value})}/></FieldLabel><FieldLabel>Action label<FieldInput aria-label="Instance action label" value={active.actionLabel||""} onChange={e=>updateActive({actionLabel:e.target.value})}/></FieldLabel></>}
      {(!canonical||active.componentKey==="component.button")&&<><FieldLabel>Variant<FieldSelect aria-label="Studio element variant" value={active.variant} onChange={e=>updateActive({variant:e.target.value as ButtonVariant})}>{["primary","secondary","outline","danger","link"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
-     <FieldLabel>State<FieldSelect aria-label="Studio element state" value={active.state} onChange={e=>updateActive({state:e.target.value})}>{["Default","Disabled","Loading"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel></>}
+     </>}
+     {(!canonical||[...actionKeys,"component.action-menu"].includes(active.componentKey||""))&&<FieldLabel>State<FieldSelect aria-label="Studio element state" value={active.state} onChange={e=>updateActive({state:e.target.value})}>{(canonical&&active.componentKey!=="component.button"?["Default","Disabled"]:["Default","Disabled","Loading"]).map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>}
      {!canonical&&["Button","Navigation","Sidebar","Modal"].includes(active.kind)&&<FieldLabel>Navigate to<FieldSelect aria-label="Navigate to screen" value={active.targetScreen||""} onChange={e=>updateActive({targetScreen:e.target.value})}><FieldOption value="">No transition</FieldOption>{frames.map(f=><FieldOption key={f.name}>{f.name}</FieldOption>)}</FieldSelect></FieldLabel>}
      {canonical&&actionKeys.includes(active.componentKey||"")&&<FieldLabel>Action ID<FieldInput aria-label="Composition action ID" value={active.actionLabel||""} onChange={e=>updateActive({actionLabel:e.target.value})}/></FieldLabel>}
      {active.componentKey&&<small>{active.componentKey} · r{active.componentRevision} · {active.visual?"Observed reconstruction; not a native instance":studioNativeKind(active.componentKey)?"Current compiled control; catalogue revision is a reference, not a historical binary":"Unavailable native instance"}</small>}
