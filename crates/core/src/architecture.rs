@@ -1352,6 +1352,19 @@ mod tests{
         assert_eq!(saved["model"]["ui"]["nodes"][2]["parentId"],select);
         req["revision"]=json!("1");req["model"]["ui"]["nodes"][0]["shellChrome"]["selectedProjectId"]=json!("unknown");assert!(dispatch(&mut c,"architecture.save",&req).is_err());
     }
+    #[test]fn ucs_study01_captured_source_persists_without_losing_native_properties(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let record=uid();
+        let source:Value=serde_json::from_str(include_str!("architecture/study01-acquired-fixture.json")).unwrap();
+        let mut ui=source.clone();ui["subtype"]=json!("Prototype");ui["key"]=json!("prototype.architect.visual-catalogue.study-01");ui["provenance"]=json!("Declared");
+        let mut request=json!({"projectId":p,"id":record,"name":"Study 01","kind":"UI pattern","status":"Planned","description":"Synthetic capture fixture","model":{"ui":ui}});
+        let initial=dispatch(&mut c,"architecture.save",&request).unwrap();assert_eq!(initial["revision"],"1");
+        let restored=dispatch(&mut c,"architecture.get",&json!({"projectId":p,"id":record})).unwrap();
+        let actual=&restored["model"]["ui"];assert_eq!(actual["frames"],source["frames"]);
+        let original=source["nodes"].as_array().unwrap();let persisted=actual["nodes"].as_array().unwrap();assert_eq!(original.len(),177);assert_eq!(persisted.len(),original.len());
+        for (expected,got) in original.iter().zip(persisted){for (key,value) in expected.as_object().unwrap(){assert_eq!(got.get(key),Some(value),"Native property lost: {} {}",expected["id"],key);}}
+        request=restored.clone();request["name"]=json!("Study 01 revised");let revised=dispatch(&mut c,"architecture.save",&request).unwrap();assert_eq!(revised["revision"],"2");
+        let old=dispatch(&mut c,"architecture.revision",&json!({"projectId":p,"id":record,"revision":"1"})).unwrap();assert_eq!(old["model"]["ui"],actual.clone());
+    }
     #[test]fn ui_catalogue_revision_scope_and_validation(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
