@@ -274,7 +274,7 @@ struct DocumentSectionCreate {document_id:String,id:String,outline_revision:Stri
 #[serde(rename_all="camelCase")]
 struct UnifiedSearch {
     query:String,
-    /// Optional subset: knowledge, architecture, documents, work, files, symbols, imports, calls, register, githubIssues, githubCommits. Omit to search enabled domains.
+    /// Optional subset: knowledge, architecture, documents, work, files, symbols, imports, calls, references, text, register, githubIssues, githubCommits. Imports, calls, references and text require explicit selection.
     domains:Option<Vec<String>>,
     per_domain:Option<u32>,
     budget_bytes:Option<u32>

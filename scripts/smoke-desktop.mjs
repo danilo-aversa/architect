@@ -116,6 +116,7 @@ try{
  const list=await request("tools/list");assert.ok(list.result?.tools.some(t=>t.name==="search_knowledge"),JSON.stringify(list));
  assert.equal((await tool("document_outline",{})).isError,true);
  assert.equal((await tool("search_project",{query:"Smoke",domains:["architecture"]})).isError,true);
+ for(const domain of ["references","text"]) assert.equal((await tool("search_project",{query:"Smoke",domains:[domain]})).isError,true);
  assert.equal((await tool("repository_overview",{})).isError,true);assert.equal((await tool("search_architecture",{query:"Smoke"})).isError,true);
  assert.equal((await tool("list_work_items",{})).isError,true);assert.equal((await tool("shared_register_info",{})).isError,true);
  const overview=await tool("project_overview",{});assert.equal(JSON.parse(overview.content[0].text).projectId,cfg.projectId);
@@ -951,7 +952,18 @@ try{
  const compoundPathReply=await tool("search_repository",{query:"src store",kind:"files",budgetBytes:2048});
  assert.equal(compoundPathReply.isError,false,compoundPathReply.content[0]?.text);
  assert.deepEqual(JSON.parse(compoundPathReply.content[0].text).items.map(item=>item.path),["src/store.rs"]);
+ for(const [domain,query,original,proof] of [["references","store entry","StoreEntry","syntax"],["text","énergie circuit","ÉnergieCircuit","lexical"]]){
+  const discoveryReply=await tool("search_project",{query,domains:[domain],budgetBytes:4096});
+  assert.equal(discoveryReply.isError,false,discoveryReply.content[0]?.text);
+  const discovered=JSON.parse(discoveryReply.content[0].text).items.find(item=>item.title===original);
+  assert.equal(discovered?.domain,domain);
+  assert.equal(discovered?.evidence,proof);
+  const bytes=await tool("read_source",{path:discovered.path,hash:discovered.hash,generation:discovered.generation,
+   startByte:discovered.range.startByte,endByte:discovered.range.endByte});
+  assert.equal(JSON.parse(bytes.content[0].text).text,original);
+ }
  console.log("MCP Rust uses: scoped observations, compound name and path search, exact source read PASS");
+ console.log("MCP project discovery: explicitly scoped reference and text domains with exact source read PASS");
  const fact=symbols.items[0],sourceArgs={path:fact.path,hash:fact.hash,generation:symbols.generation,startByte:fact.declarationRange.startByte,endByte:fact.declarationRange.endByte,budgetBytes:1024};
  const evidence=JSON.parse((await tool("read_source",sourceArgs)).content[0].text);assert.equal(evidence.text,"fn changed_smoke() {}");
  assert.equal((await tool("read_source",{...sourceArgs,path:".env"})).isError,true);
