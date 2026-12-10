@@ -13,6 +13,8 @@ const VIEWS={
  documents:["Documents",["Fixture design document","Fixture section"]],
  architecture:["Architecture",[]],
  "ui-ux":["UI/UX",["Native Button"]],
+ "ui-ux-catalogue":["UI/UX",[]],
+ "ui-ux-data-table":["UI/UX",["Native DataTable"]],
  registers:["Registers",["Fixture release register"]],
  repository:["Repository",["VeryLongComponentNameWithoutWordBreaks"]],
  "work-items":["Work items",["Fixture work item"]],
@@ -26,7 +28,7 @@ const VIEWS={
  archive:["Archive",["Fixture archived decision"]]
 };
 const SIZES=["850x580","1024x640","1320x850","1920x1080"],THEMES=["dark","light"];
-const READY={"ui-ux":'[data-native-component="component.button"]',knowledge:'[aria-label="Record title"]',documents:'[aria-label="Section Markdown"]',architecture:'[aria-label="Architecture graph canvas"]',registers:".ar-editable-grid",repository:".source-code","work-items":'[aria-label="Work title"]',"chat-coordinator":".collab-record","ai-local":'[aria-label="Shared register"]',"ai-remote":'[aria-label="Shared document"]',"ai-inspector":'[aria-label="Context query"]',settings:'[aria-label="Storage root directory"]',archive:'[aria-label="Record title"]'};
+const READY={"ui-ux-catalogue":".arch-list .wb-list-row","ui-ux-data-table":'[data-native-component="component.data-table"]',"ui-ux":'[data-native-component="component.button"]',knowledge:'[aria-label="Record title"]',documents:'[aria-label="Section Markdown"]',architecture:'[aria-label="Architecture graph canvas"]',registers:".ar-editable-grid",repository:".source-code","work-items":'[aria-label="Work title"]',"chat-coordinator":".collab-record","ai-local":'[aria-label="Shared register"]',"ai-remote":'[aria-label="Shared document"]',"ai-inspector":'[aria-label="Context query"]',settings:'[aria-label="Storage root directory"]',archive:'[aria-label="Record title"]'};
 const QUICK=["knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"];
 const CAP=16; // per grant; retain useful captures, not a second project store
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -111,6 +113,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
    await w.webContents.insertCSS(".studio-window[data-presentation=true] .studio-exit,.studio-window[data-presentation=true] .studio-monitor,.studio-window[data-presentation=true] .studio-player-sizing{visibility:hidden!important}");
   }else{
   const [nav,steps,mode]=VIEWS[scenario];
+  if(scenario==="ui-ux-data-table")await evaluate(w,()=>{window.__uxLabFixture.setCatalogue([{name:"Native DataTable",uiKey:"component.data-table",uiSubtype:"Component",model:{ui:{subtype:"Component",key:"component.data-table",provenance:"Declared",nodes:[],scenarios:[]}}}]);return true;},null);
   if(nav!=="Knowledge")await press(w,nav,false,deadline);
   for(const name of steps)await press(w,name,!["UI/UX","Chat history","Local connection","Remote connection","Context inspector"].includes(name),deadline);
   if(mode==="prototype"){
@@ -132,7 +135,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   if(inspection.theme!==theme)throw Error("Fixture theme did not match requested theme");
   if(!interactive&&(inspection.viewport.width!==width||inspection.viewport.height!==height))throw Error("Renderer did not reach requested viewport "+viewport);
   // Verify the visible workspace rather than the mounted hidden Knowledge page.
-  const expectedPage=prototype?"UI/UX":({"documents":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","archive":"Archive"})[scenario]||VIEWS[scenario][0];
+  const expectedPage=prototype?"UI/UX":({"documents":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","ui-ux-catalogue":"UI/UX","ui-ux-data-table":"UI/UX","archive":"Archive"})[scenario]||VIEWS[scenario][0];
   if(!canonicalPrototype&&inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
   if(interactive){if(liveReference&&!liveReference.isDestroyed())liveReference.destroy();liveReference=w;w.once("closed",()=>{parent?.removeListener("closed",closeWithParent);if(liveReference===w)liveReference=null;});w.setTitle("Architect — Live reference (synthetic data)");if(w.getParentWindow()?.id!==parent.id)throw Error("Live reference owner mismatch");w.show();keep=true;return {opened:true,scenario,version:app.getVersion(),windowId:w.id};}
   let crop;
@@ -153,13 +156,24 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
    const size=image.getSize();if(size.width<500)throw Error("Capture exceeds image budget");
    image=image.resize({width:Math.floor(size.width*.8)});bytes=image.toPNG();
   }
+  let compositionSource;
+  if(!prototype&&["ui-ux","ui-ux-catalogue","ui-ux-data-table"].includes(scenario)){
+   await press(w,scenario==="ui-ux-catalogue"?"Design catalogue from source":"Design from source",false,deadline);
+   await press(w,"Open Prototype Studio",false,deadline);
+   await press(w,"Composition source",false,deadline);
+   await press(w,"Export composition JSON",false,deadline);
+   compositionSource=await evaluate(w,()=>document.querySelector('textarea[aria-label="Composition source JSON"]')?.value||"",null);
+   const source=JSON.parse(compositionSource);
+   if(Buffer.byteLength(compositionSource)>250000||source.format!=="architect-composition-v1"||source.frame.width!==width||source.frame.height!==height||!source.nodes?.length)throw Error("Invalid actual source acquisition");
+   const sourceErrors=await evaluate(w,()=>window.__uxLabFixture.errors(),null);if(sourceErrors.length)throw Error("Source acquisition fixture rejected calls: "+sourceErrors.join("; ").slice(0,350));
+  }
   const id=randomUUID(),size={width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)};if(size.width*size.height>16000000)throw Error("Capture dimensions exceed image limit");
-  return {id,scenario,theme,viewport:inspection.viewport,imageSize:size,source:prototype?"electron-declarative-prototype":"electron-renderer-fixture",...(prototype?{prototypeId,revision,screen}:{}),version:app.getVersion(),createdAt:new Date().toISOString(),sha256:createHash("sha256").update(bytes).digest("hex"),inspection,bytes};
+  return {id,scenario,theme,viewport:inspection.viewport,imageSize:size,source:prototype?"electron-declarative-prototype":"electron-renderer-fixture",...(prototype?{prototypeId,revision,screen}:{}),version:app.getVersion(),createdAt:new Date().toISOString(),sha256:createHash("sha256").update(bytes).digest("hex"),inspection,bytes,...(compositionSource?{compositionSource}: {})};
  };
  try{return await Promise.race([work(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Visual capture timed out")),16000);})]);}
  finally{clearTimeout(timer);if(!keep)parent?.removeListener("closed",closeWithParent);if(debuggerOwned&&!w.isDestroyed()&&w.webContents.debugger.isAttached())w.webContents.debugger.detach();if(!keep&&!w.isDestroyed())w.destroy();if(activeWindow===w)activeWindow=null;if(owner.window===w)owner.window=null;}
 }
-function meta(v){return {id:v.id,scenario:v.scenario,theme:v.theme,viewport:v.viewport,imageSize:v.imageSize,source:v.source,...(v.prototypeId?{prototypeId:v.prototypeId,revision:v.revision,screen:v.screen}:{}),version:v.version,createdAt:v.createdAt,sha256:v.sha256,findings:v.inspection.findings.length};}
+function meta(v){return {id:v.id,scenario:v.scenario,theme:v.theme,viewport:v.viewport,imageSize:v.imageSize,source:v.source,...(v.prototypeId?{prototypeId:v.prototypeId,revision:v.revision,screen:v.screen}:{}),version:v.version,createdAt:v.createdAt,sha256:v.sha256,findings:v.inspection.findings.length,hasCompositionSource:!!v.compositionSource};}
 class VisualLab{
  constructor({core,projectId,temp,architectureShared,architectureWrite,mutated,isActive}){Object.assign(this,{core,projectId,temp,architectureShared,architectureWrite,mutated,isActive});this.captures=new Map();this.window=null;this.job=null;this.closed=false;this.running=false;}
  ensure(){if(this.closed||!this.isActive())throw Error("Visual Lab grant revoked");}
@@ -229,7 +243,7 @@ class VisualLab{
   if(method==="ui.cancel"){if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();return {cancelled:true};}
   if(method==="ui.attach")return this.attach(a);
   const v=this.get(a.id);
-  if(method==="ui.inspect")return {...meta(v),coverage:v.inspection.coverage,activePage:v.inspection.activePage,regions:v.inspection.metrics.regions.slice(0,12),findings:v.inspection.findings.slice(0,30),truncated:v.inspection.findings.length>30};
+  if(method==="ui.inspect")return {...meta(v),...(v.compositionSource?{compositionSource:JSON.parse(v.compositionSource)}:{}),coverage:v.inspection.coverage,activePage:v.inspection.activePage,regions:v.inspection.metrics.regions.slice(0,12),findings:v.inspection.findings.slice(0,30),truncated:v.inspection.findings.length>30};
   if(method==="ui.screenshot")return {...meta(v),imageBase64:v.bytes.toString("base64")};
   if(method==="ui.compare"){
    const prior=this.get(a.baselineId),x=v.imageSize,y=prior.imageSize;

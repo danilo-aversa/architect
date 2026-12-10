@@ -112,5 +112,5 @@ if(typeof window!=="undefined"&&process.type==="renderer"){
  const theme=process.argv.includes("--ux-lab-light")?"light":"dark";
  installFixture({theme});
  require("electron").contextBridge.exposeInMainWorld("architect",window.architect);
- require("electron").contextBridge.exposeInMainWorld("__uxLabFixture",{errors:()=>window.__uxFixture.errors.slice(),setPrototype:record=>window.__uxFixture.setPrototype(record)});
+ require("electron").contextBridge.exposeInMainWorld("__uxLabFixture",{errors:()=>window.__uxFixture.errors.slice(),setPrototype:record=>window.__uxFixture.setPrototype(record),setCatalogue:records=>window.__uxFixture.setCatalogue(records)});
 }else module.exports={installFixture};

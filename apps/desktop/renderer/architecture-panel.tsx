@@ -329,9 +329,9 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    case "record:save":void save();break;
    case "record:theme":if(v==="Current"||v==="Light"||v==="Dark")setNativeTheme(v);break;
    case "record:full":setNativeFull(true);break;
-   case "record:design":{
-    if(!nativeDetail||!draft||blocked||!canLeave())break;
-    try{const source=linkCompositionSource(catalogueComposition({...catalogueData,viewport:{width:Math.max(320,window.innerWidth),height:Math.max(240,window.innerHeight)}})),next=fresh(projectId);const name=("Design — "+draft.name).slice(0,256);clean();setDraft({...next,name,kind:"UI pattern",description:"Editable source composition acquired from the native UI/UX screen.",model:{ui:{...newUiDesign("Prototype"),...source,key:"prototype.ucs."+next.id}}});setDirty(true);setVisualMode("concept");setNativeFull(false);setMessage("");setError("");}catch(e){setError(err(e));}break;}
+   case "catalogue:design":case "record:design":{
+    if((id==="record:design"?(!nativeDetail||!draft):!!draft)||blocked||!canLeave())break;
+    try{const source=linkCompositionSource(catalogueComposition({...catalogueData,viewport:{width:Math.max(320,window.innerWidth),height:Math.max(240,window.innerHeight)}})),next=fresh(projectId);const name=("Design — "+(draft?.name||"UI/UX catalogue")).slice(0,256);clean();setDraft({...next,name,kind:"UI pattern",description:"Editable source composition acquired from the native UI/UX screen.",model:{ui:{...newUiDesign("Prototype"),...source,key:"prototype.ucs."+next.id}}});setDirty(true);setVisualMode("concept");setNativeFull(false);setMessage("");setError("");}catch(e){setError(err(e));}break;}
 
    default:if(id.startsWith("select:")&&items.some(e=>e.id===id.slice(7)))void select(id.slice(7));break;
   }
