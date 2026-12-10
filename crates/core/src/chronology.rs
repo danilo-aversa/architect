@@ -20,6 +20,69 @@ PRAGMA user_version=8;
 "#)?;
     tx.commit()?;Ok(())
 }
+pub(super) fn migrate_event_sources(c: &mut Connection) -> Result<()> {
+    let tx = c.transaction()?;
+    tx.execute_batch(
+        "CREATE TABLE github_event_sources(
+            project_id TEXT NOT NULL REFERENCES projects(id),
+            note_id TEXT NOT NULL UNIQUE REFERENCES notes(id),
+            kind TEXT NOT NULL CHECK(kind IN ('issues','commits')),
+            repository_id TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            url TEXT NOT NULL,
+            PRIMARY KEY(project_id,kind,repository_id,external_id)
+        );
+        PRAGMA user_version=17;",
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(super) fn ensure_no_event_source(c: &Connection, project: &str, note: &str) -> Result<()> {
+    let sourced: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM github_event_sources WHERE project_id=? AND note_id=?)",
+        params![project, note],
+        |row| row.get(0),
+    )?;
+    ensure!(!sourced, "An imported event must retain its Event type");
+    Ok(())
+}
+
+fn import_github_event(c: &mut Connection, project: &str, input: &Value) -> Result<Value> {
+    let kind = s(input, "kind")?;
+    let repository = field(input, "repositoryId", 64, true)?;
+    let external = field(input, "externalId", 64, true)?;
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let record = github_cache::local_record(&tx, project, input)?;
+    let previous: Option<String> = tx.query_row(
+        "SELECT note_id FROM github_event_sources WHERE project_id=? AND kind=? AND repository_id=? AND external_id=?",
+        params![project, kind, repository, external],
+        |row| row.get(0),
+    ).optional()?;
+    if let Some(note) = previous {
+        return Ok(json!({"event":get_note(&tx,project,&note)?,"created":false}));
+    }
+
+    let observed_date = s(&record, "updatedAt")?.get(..10).context("GitHub record has no observation date")?;
+    let record_kind = s(&record, "kind")?;
+    let key = s(&record, "key")?;
+    let title = s(&record, "title")?.trim();
+    let note_id = Uuid::new_v4().to_string();
+    let event = save_note_in(&tx, &json!({
+        "id":note_id, "projectId":project,
+        "title":if title.is_empty(){record_kind}else{title},
+        "kind":"Event", "occurredOn":observed_date, "provenance":"Observed", "visibility":"Local",
+        "summary":if kind=="commits"{"GitHub commit observed".to_owned()}else{format!("GitHub {record_kind} #{key} · cached update")},
+        "body":""
+    }))?;
+    tx.execute(
+        "INSERT INTO github_event_sources(project_id,note_id,kind,repository_id,external_id,url) VALUES(?,?,?,?,?,?)",
+        params![project, note_id, kind, repository, external, s(&record,"url")?],
+    )?;
+    tx.commit()?;
+    Ok(json!({"event":event,"created":true}))
+}
+
 pub(super) fn event_date<'a>(a:&'a Value,kind:&str)->Result<Option<&'a str>>{
     if kind!="Event"{return Ok(None);}
     let date=field(a,"occurredOn",10,true)?;
@@ -124,22 +187,42 @@ fn timeline(c:&Connection,p:&str,a:&Value)->Result<Value>{
     // These are not inferred milestones or raw repository events.
     let mut st=c.prepare("SELECT n.id,n.title,n.kind,n.summary,n.provenance,n.archived,
         CASE WHEN n.kind='Event' THEN n.occurred_on ELSE substr(json_extract(h.snapshot,'$.updatedAt'),1,10) END AS event_day,
-        EXISTS(SELECT 1 FROM decision_links d WHERE d.project_id=n.project_id AND d.predecessor_id=n.id AND d.corrected_at IS NULL)
+        EXISTS(SELECT 1 FROM decision_links d WHERE d.project_id=n.project_id AND d.predecessor_id=n.id AND d.corrected_at IS NULL),
+        source.url
         FROM notes n LEFT JOIN note_history h ON h.project_id=n.project_id AND h.note_id=n.id AND h.revision=1
+        LEFT JOIN github_event_sources source ON source.note_id=n.id AND source.project_id=n.project_id
         WHERE n.project_id=? AND n.kind IN ('Decision','Event') AND n.archived=? ORDER BY event_day DESC,n.id LIMIT ? OFFSET ?")?;
-    let items=st.query_map(params![p,archived,l+1,o],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"provenance":r.get::<_,String>(4)?,"archived":r.get::<_,bool>(5)?,"date":r.get::<_,Option<String>>(6)?,"superseded":r.get::<_,bool>(7)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let items=st.query_map(params![p,archived,l+1,o],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"provenance":r.get::<_,String>(4)?,"archived":r.get::<_,bool>(5)?,"date":r.get::<_,Option<String>>(6)?,"superseded":r.get::<_,bool>(7)?,"sourceUrl":r.get::<_,Option<String>>(8)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(paged(items,l,o))
 }
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
-    match m{"decision.links"=>links(c,p,a),"decision.candidates"=>candidates(c,p,a),"decision.supersede"=>supersede(c,p,a),"decision.correct"=>correct(c,p,a),"chronology.list"=>timeline(c,p,a),_=>bail!("Unknown chronology operation")}
+    match m{"decision.links"=>links(c,p,a),"decision.candidates"=>candidates(c,p,a),"decision.supersede"=>supersede(c,p,a),"decision.correct"=>correct(c,p,a),"chronology.list"=>timeline(c,p,a),"chronology.github.import"=>import_github_event(c,p,a),_=>bail!("Unknown chronology operation")}
 }
 pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
     write!(out,",\"decisionLinks\":[")?;
     let mut st=c.prepare(&format!("SELECT {LINK} FROM decision_links WHERE project_id=? ORDER BY created_at,id"))?;
     let mut rows=st.query([p])?;let mut first=true;
     while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;serde_json::to_writer(&mut *out,&link_row(r)?)?;}
-    write!(out,"]")?;Ok(())
+    write!(out,"],\"githubEventSources\":[")?;
+    let mut statement = c.prepare(
+        "SELECT note_id,kind,repository_id,external_id,url FROM github_event_sources WHERE project_id=? ORDER BY note_id",
+    )?;
+    let mut rows = statement.query([p])?;
+    let mut first = true;
+    while let Some(row) = rows.next()? {
+        if !first { write!(out,",")?; }
+        first = false;
+        serde_json::to_writer(&mut *out, &json!({
+            "noteId": row.get::<_,String>(0)?,
+            "kind": row.get::<_,String>(1)?,
+            "repositoryId": row.get::<_,String>(2)?,
+            "externalId": row.get::<_,String>(3)?,
+            "url": row.get::<_,String>(4)?
+        }))?;
+    }
+    write!(out,"]")?;
+    Ok(())
 }
 #[cfg(test)]
 mod tests{
@@ -149,6 +232,71 @@ mod tests{
     fn record(c:&mut Connection,p:&str,kind:&str,date:Value)->Value{
         save_note(c,&json!({"id":uid(),"projectId":p,"title":kind,"kind":kind,"summary":"Summary","body":"Original rationale","provenance":"Declared","visibility":"Local","occurredOn":date})).unwrap()
     }
+    #[test]
+    fn github_events_are_local_idempotent_and_portable() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let other = project(&mut c);
+        let mut cache = json!({
+            "projectId":p,"kind":"issues","page":1,"hasMore":false,
+            "repository":{"providerId":"123","fullName":"owner/repo","defaultBranch":"main","private":true},
+            "records":[{"key":"7","externalId":"345","kind":"Issue","title":"Observed issue",
+                "state":"open","updatedAt":"2026-03-10T12:00:00Z","excerpt":"Private body","author":"owner"}]
+        });
+        let mut request = json!({"projectId":p,"kind":"issues","key":"7","repositoryId":"123","externalId":"345"});
+        let attached = crate::dispatch(&mut c,"github.apply",&cache).unwrap();
+        request["projectId"] = json!(other);
+        assert!(crate::dispatch(&mut c,"chronology.github.import",&request).is_err());
+        request["projectId"] = json!(p);
+        request["externalId"] = json!("999");
+        assert!(crate::dispatch(&mut c,"chronology.github.import",&request).is_err());
+        request["externalId"] = json!("345");
+
+        let saved = crate::dispatch(&mut c,"chronology.github.import",&request).unwrap();
+        assert_eq!(saved["created"],true);
+        let mut event = saved["event"].clone();
+        assert_eq!(event["occurredOn"],"2026-03-10");
+        assert_eq!(event["provenance"],"Observed");
+        assert_eq!(event["visibility"],"Local");
+        assert_eq!(event["body"],"");
+        event["title"] = json!("Edited milestone");
+        let mut event = save_note(&mut c,&event).unwrap();
+        event["kind"] = json!("Note");
+        assert!(save_note(&mut c,&event).is_err());
+        let archived = crate::dispatch(&mut c,"note.archive",&event).unwrap();
+
+        cache["repository"]["fullName"] = json!("owner/renamed");
+        cache["records"][0]["updatedAt"] = json!("2026-04-04T10:00:00Z");
+        cache["records"][0]["title"] = json!("Updated on GitHub");
+        cache["expectedRevision"] = attached["link"]["revision"].clone();
+        let refreshed = crate::dispatch(&mut c,"github.apply",&cache).unwrap();
+        let repeat = crate::dispatch(&mut c,"chronology.github.import",&request).unwrap();
+        assert_eq!(repeat["created"],false);
+        assert_eq!(repeat["event"], archived);
+
+        crate::dispatch(&mut c,"github.detach",&json!({"projectId":p, "revision":refreshed["link"]["revision"]})).unwrap();
+        assert!(crate::dispatch(&mut c,"chronology.github.import",&request).is_err());
+        let timeline_request = json!({"projectId":p,"archived":true});
+        let timeline = crate::dispatch(&mut c,"chronology.list",&timeline_request).unwrap();
+        assert_eq!(timeline["items"].as_array().unwrap().len(),1);
+        assert_eq!(timeline["items"][0]["title"],"Edited milestone");
+        assert_eq!(timeline["items"][0]["sourceUrl"],"https://github.com/owner/repo/issues/7");
+        assert_eq!(timeline["items"][0]["id"],archived["id"]);
+
+        let folder = std::env::temp_dir().join(format!("architect-event-test-{}",uid()));
+        fs::create_dir(&folder).unwrap();
+        let package = folder.join("project.sqlite");
+        crate::project_package::export(&c,&p,&package,false).unwrap();
+        let mut restored = init(Connection::open_in_memory().unwrap()).unwrap();
+        crate::project_package::import(&mut restored,&package).unwrap();
+        assert_eq!(crate::dispatch(&mut restored,"chronology.list",&timeline_request).unwrap(),timeline);
+        let structured = folder.join("project.json");
+        export_project(&restored,&p,&structured,false).unwrap();
+        let json_export:Value = serde_json::from_slice(&fs::read(structured).unwrap()).unwrap();
+        assert_eq!(json_export["githubEventSources"][0]["externalId"],"345");
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[test]fn supersession_correction_scope_and_cycles(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);
         let a=record(&mut c,&p,"Decision",Value::Null);let b=record(&mut c,&p,"Decision",Value::Null);let foreign=record(&mut c,&q,"Decision",Value::Null);

@@ -44,7 +44,7 @@ fn observation(c:&Connection,p:&str,kind:&str,key:&str)->Result<Value>{
     let mut v=with_url(serde_json::from_str(&raw)?,s(&meta,"fullName")?)?;
     v["repositoryId"]=meta["providerId"].clone();Ok(v)
 }
-fn local_record(c:&Connection,p:&str,a:&Value)->Result<Value>{
+pub(super) fn local_record(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let v=observation(c,p,valid_kind(a)?,field(a,"key",64,true)?)?;
     if let Some(expected)=a.get("repositoryId").and_then(Value::as_str){ensure!(v["repositoryId"]==expected,"Repository attachment changed");}
     if let Some(expected)=a.get("externalId").and_then(Value::as_str){ensure!(v["externalId"]==expected,"External identity changed");}

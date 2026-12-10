@@ -115,13 +115,15 @@ mod tests{
     }
     #[test]fn schema_three_upgrade_preserves_prior_authored_data(){
         let dir=std::env::temp_dir().join(format!("architect-migrate-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();
-        let db=dir.join("old.sqlite");let mut c=open(&db).unwrap();
-        let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"Prior project"})).unwrap()["id"].as_str().unwrap().to_owned();
-        let note=Uuid::new_v4().to_string();let work=Uuid::new_v4().to_string();
-        super::super::dispatch(&mut c,"note.save",&json!({"projectId":p,"id":note,"title":"Prior decision","kind":"Decision","summary":"Summary","body":"Existing content","provenance":"Declared","visibility":"AI","revision":null})).unwrap();
-        super::super::dispatch(&mut c,"work.save",&json!({"projectId":p,"requestId":Uuid::new_v4().to_string(),"id":work,"title":"Prior work","objective":"Preserve","status":"Open","nextAction":"","owner":"","area":"","priority":"Normal","links":""})).unwrap();
-        // Recreate the exact v3 schema by removing only the v4 migration's tables.
-        c.execute_batch("DROP TABLE register_views; DROP TABLE architecture_map_nodes; DROP TABLE architecture_map_layout; DROP TABLE ui_assets; DROP TABLE decision_links; DROP INDEX notes_chronology; DROP INDEX notes_rule_scope; ALTER TABLE notes DROP COLUMN rule_area; ALTER TABLE notes DROP COLUMN occurred_on; DROP TABLE work_github_links; DROP TABLE github_records; DROP TABLE github_pages; DROP TABLE github_links; DROP TABLE document_history; DROP TABLE document_sections; DROP TABLE documents; DROP TABLE architecture_history; DROP TABLE architecture_edges; DROP TABLE architecture_entities; ALTER TABLE projects DROP COLUMN root_revision; DROP TABLE register_cells; DROP TABLE register_rows; DROP TABLE register_columns; DROP TABLE registers; PRAGMA user_version=3;").unwrap();
+        let db=dir.join("old.sqlite");
+        let c=init_to_version(open_sqlite(&db,OpenFlags::default()).unwrap(),3).unwrap();
+        let p=Uuid::new_v4().to_string();
+        let note=Uuid::new_v4().to_string();
+        let work=Uuid::new_v4().to_string();
+        c.execute(&format!("INSERT INTO projects(id,name,updated_at,seq,ai_seq) VALUES(?,?,{NOW},1,1)"),params![p,"Prior project"]).unwrap();
+        c.execute(&format!("INSERT INTO notes(id,project_id,title,kind,summary,body,provenance,visibility,updated_at) VALUES(?,?,?,'Decision','Summary',?,'Declared','AI',{NOW})"),params![note,p,"Prior decision","Existing content"]).unwrap();
+        c.execute(&format!("INSERT INTO ai_changes VALUES(?,1,?,'upsert','1',{NOW})"),params![p,note]).unwrap();
+        c.execute(&format!("INSERT INTO work_items(id,project_id,number,title,objective,status,next_action,owner,area,priority,links,updated_at) VALUES(?,?,1,?,'Preserve','Open','','','','Normal','',{NOW})"),params![work,p,"Prior work"]).unwrap();
         drop(c);
         let mut c=open(&db).unwrap();
         assert_eq!(get_note(&c,&p,&note).unwrap()["body"],"Existing content");

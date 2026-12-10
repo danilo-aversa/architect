@@ -23,7 +23,7 @@ mod coordinator_api;
 mod github_cache;
 mod chronology;
 
-const SCHEMA_VERSION:i64=16;
+const SCHEMA_VERSION:i64=17;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const PROJECT: &str = "id,name,root,updated_at,seq";
@@ -98,6 +98,7 @@ PRAGMA user_version=1;
     if version < 14 && target >= 14 { ui_assets::migrate(&mut c)?; }
     if version < 15 && target >= 15 { architecture::migrate_map(&mut c)?; }
     if version < 16 && target >= 16 { registers::migrate_views(&mut c)?; }
+    if version < 17 && target >= 17 { chronology::migrate_event_sources(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
@@ -125,6 +126,12 @@ fn snapshot(tx:&Transaction<'_>,p:&str,n:&str,action:&str)->Result<Value>{
     log(tx,p,n,action,r)?;context::record_change(tx,p,n,&record)?;Ok(record)
 }
 fn save_note(c:&mut Connection,a:&Value)->Result<Value>{
+    let tx=c.transaction()?;
+    let value=save_note_in(&tx,a)?;
+    tx.commit()?;
+    Ok(value)
+}
+fn save_note_in(tx:&Transaction<'_>,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let n=id(a,"id")?;let title=field(a,"title",512,true)?.trim();
     let kind=field(a,"kind",64,true)?;let summary=field(a,"summary",4096,false)?;let body=field(a,"body",256*1024,false)?;
     let provenance=s(a,"provenance")?;let visibility=s(a,"visibility")?;
@@ -133,15 +140,17 @@ fn save_note(c:&mut Connection,a:&Value)->Result<Value>{
     ensure!(["Local","AI"].contains(&visibility),"Invalid visibility");
     let occurred=chronology::event_date(a,kind)?;
     let rule_area=if kind=="Rule"{ensure!(provenance=="Declared","Standing rules must be explicitly declared");ensure!(!body.trim().is_empty(),"Rule text is required");Some(context::rule_area(a)?)}else{None};
-    let tx=c.transaction()?;get_project(&tx,p)?;
-    if kind!="Decision"{chronology::ensure_unlinked(&tx,p,n)?;}
+    get_project(tx,p)?;
+    if kind!="Decision"{chronology::ensure_unlinked(tx,p,n)?;}
+    if kind!="Event"{chronology::ensure_no_event_source(tx,p,n)?;}
     let action=if a.get("revision").map_or(true,Value::is_null){
         let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM notes WHERE id=?)",[n],|r|r.get(0))?;
         ensure!(!exists,"Record ID already exists; reload before retrying");
         tx.execute(&format!("INSERT INTO notes(id,project_id,title,kind,summary,body,provenance,visibility,updated_at,occurred_on,rule_area) VALUES(?,?,?,?,?,?,?,?,{NOW},?,?)"),params![n,p,title,kind,summary,body,provenance,visibility,occurred,rule_area])?;"created"
     }else{
         ensure!(tx.execute(&format!("UPDATE notes SET title=?,kind=?,summary=?,body=?,provenance=?,visibility=?,occurred_on=?,rule_area=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived=0"),params![title,kind,summary,body,provenance,visibility,occurred,rule_area,p,n,rev(a)?])?==1,"Record changed or is archived; reload before saving");"updated"
-    };let v=snapshot(&tx,p,n,action)?;tx.commit()?;Ok(v)
+    };
+    snapshot(tx,p,n,action)
 }
 fn archive_note(c:&mut Connection,a:&Value,archive:bool)->Result<Value>{
     let p=id(a,"projectId")?;let n=id(a,"id")?;let tx=c.transaction()?;
@@ -166,7 +175,7 @@ fn export_project(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<V
     let mut project=get_project(c,p)?;project.as_object_mut().unwrap().remove("root");
     let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new filename; existing files are never overwritten")?;
     let result=(||->Result<()>{
-        let mut out=BufWriter::new(file);write!(out,"{{\"format\":\"architect-project\",\"version\":9,\"project\":")?;serde_json::to_writer(&mut out,&project)?;
+        let mut out=BufWriter::new(file);write!(out,"{{\"format\":\"architect-project\",\"version\":10,\"project\":")?;serde_json::to_writer(&mut out,&project)?;
         write!(out,",\"notes\":[")?;let mut st=c.prepare(&format!("SELECT {NOTE} FROM notes WHERE project_id=? ORDER BY id"))?;
         let mut rows=st.query([p])?;let mut first=true;
         while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;serde_json::to_writer(&mut out,&note_row(r)?)?;}

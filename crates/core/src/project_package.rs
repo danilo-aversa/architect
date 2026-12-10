@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 const MAGIC:i64=0x4152504b;
 const TABLES:&[(&str,&str)]=&[
- ("notes","project_id=?1"),("note_history","project_id=?1"),("changes","project_id=?1"),("ai_changes","project_id=?1"),
+ ("notes","project_id=?1"),("note_history","project_id=?1"),("github_event_sources","project_id=?1"),("changes","project_id=?1"),("ai_changes","project_id=?1"),
  ("work_items","project_id=?1"),("chat_slots","project_id=?1"),("chat_conversations","project_id=?1"),("chat_events","project_id=?1"),
  ("registers","project_id=?1"),("register_views","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),("register_columns","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),
  ("register_rows","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),("register_cells","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),
@@ -44,6 +44,7 @@ fn copy_project(source:&Connection,destination:&mut Connection,p:&str,include_as
  for (table,selection) in TABLES{
   if *table=="ui_assets"&&!include_assets{continue;}
   if *table=="register_views"&&source_version<16{continue;}
+  if *table=="github_event_sources"&&source_version<17{continue;}
   counts.insert((*table).into(),json!(copy_rows(source,&tx,table,selection,p)?));
  }
  validate_scope(&tx,p)?;
@@ -66,6 +67,9 @@ fn validate_scope(c:&Connection,p:&str)->Result<()>{
  ];
  for q in queries{ensure!(!c.query_row(&format!("SELECT EXISTS({q})"),[p],|r|r.get::<_,bool>(0))?,"Project contains a reference outside its scope");}
  let version:i64=c.query_row("PRAGMA user_version",[],|row|row.get(0))?;
+ if version>=17{
+  ensure!(!c.query_row("SELECT EXISTS(SELECT 1 FROM github_event_sources s WHERE s.project_id=?1 AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.id=s.note_id AND n.project_id=?1 AND n.kind='Event'))",[p],|row|row.get::<_,bool>(0))?,"Project contains a source outside its event scope");
+ }
  if version>=16{
   let mut statement=c.prepare("SELECT id FROM registers WHERE project_id=?")?;
   let rows=statement.query_map([p],|row|row.get::<_,String>(0))?;
