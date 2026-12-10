@@ -248,6 +248,25 @@ fn validate_ui(model:&Value)->Result<Value>{
         let mut normalized=json!({"name":name,"width":width,"height":height,"background":studio_color(frame,"background")?});
         if let Some(layout)=frame.get("layout"){normalized["layout"]=studio_layout(layout)?;}
         if let Some(version)=frame.get("compositionVersion"){ensure!(version.as_u64()==Some(1),"Unsupported composition version");normalized["compositionVersion"]=json!(1);}
+        if let Some(link)=frame.get("sourceLink"){
+            ensure!(normalized["compositionVersion"]==1&&link.is_object(),"Source link requires canonical frame");
+            let name=field(link,"sourceName",64,true)?;
+            let baseline=link["baseline"].as_str().ok_or_else(||anyhow!("Missing source baseline"))?;
+            ensure!(baseline.len()<=2_000_000,"Source baseline exceeds supported size");
+            let source:Value=serde_json::from_str(baseline)?;
+            ensure!(source["format"]=="architect-composition-v1"&&source["library"]=="architect.native.v1"&&source["frame"]["compositionVersion"]==1&&source["frame"].get("sourceLink").is_none(),"Invalid canonical source baseline");
+            ensure!(source["nodes"].is_array()&&source["nodes"].as_array().is_some_and(|v|!v.is_empty()&&v.len()<=4000),"Invalid source baseline nodes");
+            let candidate=json!({"ui":{"subtype":"Prototype","key":"prototype.ucs.baseline","provenance":"Declared","frames":[source["frame"].clone()],"nodes":source["nodes"].clone(),"initialScreen":source["frame"]["name"].clone()}});
+            let checked=validate_ui(&candidate)?;
+            let mut origins=Vec::new();let mut original=std::collections::HashSet::new();let mut local=std::collections::HashSet::new();
+            for entry in model_list(link,"origins",4000)?{
+                let from=id(entry,"source")?;let to=id(entry,"local")?;
+                ensure!(original.insert(from.clone())&&local.insert(to.clone()),"Duplicate source identity");
+                origins.push(json!({"source":from,"local":to}));
+            }
+            ensure!(checked["ui"]["nodes"].as_array().is_some_and(|nodes|nodes.iter().all(|n|n["id"].as_str().is_some_and(|id|local.contains(id)))),"Source baseline identity missing");
+            normalized["sourceLink"]=json!({"sourceName":name,"baseline":baseline,"origins":origins});
+        }
         frames.push(normalized);
     }
     let spatial=!frames.is_empty();
@@ -1200,6 +1219,18 @@ mod tests{
         let mut req=json!({"projectId":p,"id":entity,"name":"Canonical","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.ucs","provenance":"Declared","frames":[{"name":"Main","width":900,"height":600,"background":"","compositionVersion":1}],"nodes":[{"id":node,"kind":"Text","label":"Example","value":"","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.text","componentRevision":"1"}],"initialScreen":"Main"}}});
         let saved=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(saved["model"]["ui"]["frames"][0]["compositionVersion"],1);
         req["revision"]=json!("1");req["model"]["ui"]["frames"][0]["compositionVersion"]=json!(2);assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+    }
+    #[test]fn ucs_source_link_persists_validated_baseline_and_rejects_recursive_source(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let node=uid();
+        let frame=json!({"name":"Main","width":900,"height":600,"background":"","compositionVersion":1});
+        let nodes=json!([{"id":node,"kind":"Text","label":"Original","value":"","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.text","componentRevision":"1"}]);
+        let source=json!({"format":"architect-composition-v1","library":"architect.native.v1","frame":frame,"nodes":nodes});
+        let mut linked=frame.clone();linked["sourceLink"]=json!({"sourceName":"Main","baseline":source.to_string(),"origins":[{"source":node,"local":node}]});
+        let mut req=json!({"projectId":p,"id":entity,"name":"Source-linked","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.ucs.link","provenance":"Declared","frames":[linked],"nodes":nodes,"initialScreen":"Main"}}});
+        let saved=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(saved["model"]["ui"]["frames"][0]["sourceLink"],linked["sourceLink"]);
+        req["revision"]=json!("1");
+        let mut bad=req.clone();bad["model"]["ui"]["frames"][0]["sourceLink"]["origins"]=json!([]);assert!(dispatch(&mut c,"architecture.save",&bad).is_err());
+        let mut recursive=source.clone();recursive["frame"]["sourceLink"]=linked["sourceLink"].clone();let mut bad=req.clone();bad["model"]["ui"]["frames"][0]["sourceLink"]["baseline"]=json!(recursive.to_string());assert!(dispatch(&mut c,"architecture.save",&bad).is_err());
     }
     #[test]fn ucs_native_table_data_and_modal_persist(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let root=uid();let child=uid();let modal=uid();let button=uid();

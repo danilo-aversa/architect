@@ -26,7 +26,8 @@ export type StudioLayout={direction:"row"|"column"|"grid";gap:number;padding:num
 export type StudioSizeMode="fixed"|"fill"|"hug";
 export type StudioTableData={columns:Omit<DataColumn,"display">[];rows:DataRow[]};
 export type StudioNode={tableData?:StudioTableData;parentId?:string;slot?:string;layout?:StudioLayout;widthMode?:StudioSizeMode;heightMode?:StudioSizeMode;id:string;kind:string;label:string;value:string;variant:ButtonVariant;state:string;screen?:string;targetScreen?:string;rect?:StudioRect;appearance?:StudioAppearance;group?:string;componentKey?:string;componentRevision?:string;visual?:"text"|"box"|"button"|"input"|"checkbox"|"select"|"icon";icon?:string;size?:ButtonSize;presentation?:"standard"|"icon";textRole?:"span"|"p"|"h1"|"h2"|"h3"|"small"|"code"|"strong";selected?:boolean;expanded?:boolean;collapsible?:boolean;tone?:"info"|"success"|"warning"|"danger"|"neutral"|"running";nativeTitle?:string;actionLabel?:string;shellChrome?:ArchitectShellChrome};
-export type StudioFrame={name:string;width:number;height:number;background:string;layout?:StudioLayout;compositionVersion?:1};
+export type StudioSourceLink={sourceName:string;baseline:string;origins:{source:string;local:string}[]};
+export type StudioFrame={sourceLink?:StudioSourceLink;name:string;width:number;height:number;background:string;layout?:StudioLayout;compositionVersion?:1};
 export type StudioDocument={frames?:StudioFrame[];nodes:StudioNode[];initialScreen?:string};
 export type StudioCatalogueItem={key:string;name:string;revision:string;kind:string;sample?:StudioNode;available?:boolean};
 export const studioKinds=["Heading","Text","Button","Input","Checkbox","Accordion","Frame","Card","Sidebar","Navigation","Table","Modal"];
@@ -309,6 +310,14 @@ function reconcileComposition(baseText:string,designText:string,sourceText:strin
  const nodes=order.map(id=>merged.get(id)!);
  if(nodes.length!==merged.size)throw Error("Source conflict: unresolved instance ordering");
  return importCompositionSource(exportCompositionSource(frame,nodes));
+}
+function sourceLinkFor(source:CanonicalComposition,localized:CanonicalComposition,origins:Map<string,string>):StudioSourceLink{
+ const baseline=exportCompositionSource(localized.frame,localized.nodes);
+ if(new TextEncoder().encode(baseline).length>2_000_000||origins.size>4000)throw Error("Source baseline exceeds supported size");
+ return {sourceName:source.frame.name,baseline,origins:[...origins].map(([source,local])=>({source,local}))};
+}
+function localizedSource(source:CanonicalComposition,name:string,ids:Map<string,string>):CanonicalComposition{
+ return {frame:{...source.frame,name},nodes:source.nodes.map(n=>({...n,id:ids.get(n.id)!,parentId:n.parentId?ids.get(n.parentId):undefined,screen:name}))};
 }
 function compositionAccepts(parent:StudioNode|undefined,key:string):boolean{
  const child=descriptorFor(key);if(!child)return false;
@@ -622,8 +631,9 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  const [screen,setScreen]=useState(value.initialScreen||studioFrames(value)[0].name),[selected,setSelected]=useState<string[]>([]),[zoom,setZoom]=useState(0),[preview,setPreview]=useState(false),[previewTheme,setPreviewTheme]=useState(theme),[query,setQuery]=useState(""),[rename,setRename]=useState(""),[paletteMode,setPaletteMode]=useState<"library"|"concept">("library");
  const doc=value.frames?.length?value:normalizeStudio(value),frames=doc.frames!,frame=frames.find(f=>f.name===screen)||frames[0],local=doc.nodes.filter(n=>nodeScreen(n)===frame.name),active=local.find(n=>n.id===selected.at(-1)),selection=local.filter(n=>selected.includes(n.id));
  const [history,setHistory]=useState<StudioDocument[]>([]),[future,setFuture]=useState<StudioDocument[]>([]);
- const [sourceText,setSourceText]=useState(""),[sourceOpen,setSourceOpen]=useState(false),[sourceStatus,setSourceStatus]=useState(""),[sourceBase,setSourceBase]=useState(""),[integrationText,setIntegrationText]=useState("");
+ const [sourceText,setSourceText]=useState(""),[sourceOpen,setSourceOpen]=useState(false),[sourceStatus,setSourceStatus]=useState(""),[sourceBaseDraft,setSourceBaseDraft]=useState<string|null>(null),[integrationText,setIntegrationText]=useState("");
  const canonical=frame.compositionVersion===1;
+ const sourceBase=sourceBaseDraft??frame.sourceLink?.baseline??"";
  function commit(p:Partial<StudioDocument>){setHistory(h=>[...h,doc]);setFuture([]);onChange({...doc,...p});}
  function undo(){if(!history.length)return;setFuture(f=>[doc,...f]);onChange(history.at(-1)!);setHistory(h=>h.slice(0,-1));setSelected([]);}
  function redo(){if(!future.length)return;setHistory(h=>[...h,doc]);onChange(future[0]);setFuture(f=>f.slice(1));setSelected([]);}
@@ -642,7 +652,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  }
  function updateActive(p:Partial<StudioNode>){if(active)commit({nodes:doc.nodes.map(n=>n.id===active.id?{...n,...p}:n)});}
  function select(id:string,multi:boolean){const n=local.find(x=>x.id===id);if(!n)return;const ids=n.group?local.filter(x=>x.group===n.group).map(x=>x.id):[id];setSelected(v=>multi?(ids.every(i=>v.includes(i))?v.filter(i=>!ids.includes(i)):[...new Set([...v,...ids])]):v.includes(id)?v:ids);}
- function changeScreen(name:string){setScreen(name);setSelected([]);setRename("");setPaletteMode("library");setSourceStatus("");}
+ function changeScreen(name:string){setScreen(name);setSelected([]);setRename("");setPaletteMode("library");setSourceStatus("");setSourceBaseDraft(null);}
  function unique(base:string){let name=base.slice(0,64),i=2;while(frames.some(f=>f.name===name))name=base.slice(0,56)+" "+i++;return name;}
  function addComposition(){
   const name=unique("Composition");commit({frames:[...frames,{...blankFrame(name),compositionVersion:1}],nodes:doc.nodes});changeScreen(name);
@@ -653,20 +663,34 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
    for(const node of acquired.nodes){if(!catalogue.some(item=>item.key===node.componentKey&&item.revision===node.componentRevision&&item.available!==false))throw Error("Project catalogue revision unavailable: "+node.componentKey+" r"+node.componentRevision);}
    const used=new Set(doc.nodes.map(n=>n.id));
    const remap=new Map(acquired.nodes.map(n=>[n.id,used.has(n.id)?crypto.randomUUID():n.id]));
-   const next=acquired.nodes.map(n=>({...n,id:remap.get(n.id)!,parentId:n.parentId?remap.get(n.parentId):undefined,screen:name}));
-   commit({frames:[...frames,{...acquired.frame,name}],nodes:[...doc.nodes,...next]});changeScreen(name);setSourceStatus("Imported source composition");
+   const next=localizedSource(acquired,name,remap);
+   const sourceLink=sourceLinkFor(acquired,next,remap);
+   commit({frames:[...frames,{...next.frame,sourceLink}],nodes:[...doc.nodes,...next.nodes]});changeScreen(name);setSourceStatus("Imported source composition");
   }catch(error){setSourceStatus(String(error));}
  }
  function exportIntegration(){try{setIntegrationText(exportCompositionIntegration(frame,local));setSourceStatus("Integration module ready");}catch(error){setSourceStatus(String(error));}}
- function captureSourceBase(){try{const base=exportCompositionSource(frame,local);setSourceBase(base);setSourceText(base);setSourceStatus("Current source copied as common baseline");}catch(error){setSourceStatus(String(error));}}
+ function captureSourceBase(){try{const base=exportCompositionSource(frame,local),parsed=importCompositionSource(base),ids=new Map(local.map(n=>[n.id,n.id]));const sourceLink=sourceLinkFor(parsed,parsed,ids);commit({frames:frames.map(f=>f.name===frame.name?{...f,sourceLink}:f)});setSourceBaseDraft(null);setSourceText(base);setSourceStatus("Current source copied as common baseline");}catch(error){setSourceStatus(String(error));}}
  function mergeSource(){
   try{
-   const merged=reconcileComposition(sourceBase,exportCompositionSource(frame,local),sourceText);
+   const baseline=importCompositionSource(sourceBase),incoming=importCompositionSource(sourceText);
+   const other=doc.nodes.filter(n=>nodeScreen(n)!==frame.name),used=new Set(other.map(n=>n.id));
+   const link=sourceBaseDraft===null?frame.sourceLink:undefined;
+   const ids=new Map<string,string>(link?.origins.map(o=>[o.source,o.local])||[]);
+   const incomingRoot=incoming.nodes.find(n=>!n.parentId)!.id,baseRoot=baseline.nodes.find(n=>!n.parentId)!.id;
+   // An exported local copy and its original source can both be updated.
+   // Preserve the original mapping for the latter and use identity for the former.
+   if(incomingRoot===baseRoot&&ids.get(incomingRoot)!==baseRoot){ids.clear();baseline.nodes.forEach(n=>ids.set(n.id,n.id));}
+   if(!ids.size)baseline.nodes.forEach(n=>ids.set(n.id,n.id));
+   const taken=new Set([...used,...local.map(n=>n.id),...ids.values()]);
+   for(const node of incoming.nodes)if(!ids.has(node.id)){let id=node.id;while(taken.has(id))id=crypto.randomUUID();ids.set(node.id,id);taken.add(id);}
+   const sourceName=link&&incoming.frame.name===link.sourceName?baseline.frame.name:incoming.frame.name;
+   const translated=localizedSource(incoming,sourceName,ids);
+   const merged=reconcileComposition(sourceBase,exportCompositionSource(frame,local),exportCompositionSource(translated.frame,translated.nodes));
    if(frames.some(f=>f.name!==frame.name&&f.name===merged.frame.name))throw Error("Source conflict: screen name already exists");
-   const other=doc.nodes.filter(n=>nodeScreen(n)!==frame.name),ids=new Set(other.map(n=>n.id));
-   if(merged.nodes.some(n=>ids.has(n.id)))throw Error("Source conflict: instance ID already used by another screen");
+   if(merged.nodes.some(n=>used.has(n.id)))throw Error("Source conflict: instance ID already used by another screen");
    for(const n of merged.nodes)if(!catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))throw Error("Project catalogue revision unavailable: "+n.componentKey+" r"+n.componentRevision);
-   commit({frames:frames.map(f=>f.name===frame.name?merged.frame:f),nodes:[...other,...merged.nodes],initialScreen:doc.initialScreen===frame.name?merged.frame.name:doc.initialScreen});changeScreen(merged.frame.name);setSourceStatus("Source merged; review and export the result");
+   const sourceLink=sourceLinkFor(incoming,translated,ids);
+   commit({frames:frames.map(f=>f.name===frame.name?{...merged.frame,sourceLink}:f),nodes:[...other,...merged.nodes],initialScreen:doc.initialScreen===frame.name?merged.frame.name:doc.initialScreen});changeScreen(merged.frame.name);setSourceStatus("Source merged; review and export the result");
   }catch(error){setSourceStatus(String(error));}
  }
  function exportSource(){
@@ -679,7 +703,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
   const groups=new Map<string,string>();for(const n of local)if(n.group&&!groups.has(n.group))groups.set(n.group,crypto.randomUUID());
   const ids=new Map(local.map(n=>[n.id,crypto.randomUUID()]));
   const copied=duplicate?local.map(n=>({...n,id:ids.get(n.id)!,parentId:n.parentId?ids.get(n.parentId):undefined,screen:name,group:n.group?groups.get(n.group):"",targetScreen:n.targetScreen===frame.name?name:n.targetScreen})):[];
-  commit({frames:[...frames,duplicate?{...frame,name}:blankFrame(name)],nodes:[...doc.nodes,...copied]});changeScreen(name);
+  commit({frames:[...frames,duplicate?{...frame,name,sourceLink:undefined}:blankFrame(name)],nodes:[...doc.nodes,...copied]});changeScreen(name);
  }
  function renameFrame(){const name=rename.trim();if(!name||name===frame.name||name.length>64||frames.some(f=>f.name===name))return;commit({frames:frames.map(f=>f.name===frame.name?{...f,name}:f),nodes:doc.nodes.map(n=>({...n,screen:nodeScreen(n)===frame.name?name:nodeScreen(n),targetScreen:n.targetScreen===frame.name?name:n.targetScreen})),initialScreen:doc.initialScreen===frame.name?name:doc.initialScreen});changeScreen(name);}
  function removeFrame(){if(frames.length<2||!confirm("Remove this screen and its elements?"))return;const next=frames.filter(f=>f.name!==frame.name);commit({frames:next,nodes:doc.nodes.filter(n=>nodeScreen(n)!==frame.name).map(n=>n.targetScreen===frame.name?{...n,targetScreen:""}:n),initialScreen:doc.initialScreen===frame.name?next[0].name:doc.initialScreen});changeScreen(next[0].name);}
@@ -720,7 +744,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     <div className="studio-section-heading"><strong>Screens</strong><Button presentation="icon" aria-label="Add screen" title="Add screen" onClick={()=>addFrame()}><Icon name="add"/></Button></div>
     {frames.map(f=><Button key={f.name} aria-pressed={f.name===frame.name} onClick={()=>changeScreen(f.name)}>{f.name}{f.name===doc.initialScreen?" · Start":""}</Button>)}
     <div className="studio-toolbar"><Button size="small" onClick={()=>addFrame(true)}>Duplicate</Button><Button size="small" disabled={frames.length<2} onClick={removeFrame}>Remove</Button></div>
-    <Button size="small" disabled={!catalogue.some(item=>Object.hasOwn(compositionKinds,item.key)&&item.available!==false)} onClick={addComposition}>New composition</Button><Button size="small" disabled={!workspaceComposition().nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={importWorkspace}>Import Workspace source</Button>{sourceDocuments.map(source=><Button key={source.frames?.[0]?.name} size="small" disabled={!source.nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={()=>importDocument(source)}>Import {source.frames?.[0]?.name} source</Button>)}<Button size="small" onClick={()=>setSourceOpen(v=>!v)}>Composition source</Button>{sourceOpen&&<><FieldLabel>Source JSON<textarea className="wb-input ar-native-textarea" aria-label="Composition source JSON" rows={6} value={sourceText} onChange={e=>setSourceText(e.target.value)}/></FieldLabel><Button size="small" onClick={()=>importSource(sourceText)}>Import composition JSON</Button><Button size="small" disabled={!canonical} onClick={exportSource}>Export composition JSON</Button>{canonical&&<><Button size="small" onClick={exportIntegration}>Export TypeScript integration</Button>{integrationText&&<FieldLabel>Integration module<textarea className="wb-input ar-native-textarea" aria-label="Integration module" rows={6} readOnly value={integrationText}/></FieldLabel>}<FieldLabel>Common base JSON<textarea className="wb-input ar-native-textarea" aria-label="Common base JSON" rows={4} value={sourceBase} onChange={e=>setSourceBase(e.target.value)}/></FieldLabel><Button size="small" onClick={captureSourceBase}>Use current as merge base</Button><Button size="small" disabled={!sourceBase.trim()||!sourceText.trim()} onClick={mergeSource}>Merge incoming source</Button></>}</>}{sourceStatus&&<Text role="status">{sourceStatus}</Text>}
+    <Button size="small" disabled={!catalogue.some(item=>Object.hasOwn(compositionKinds,item.key)&&item.available!==false)} onClick={addComposition}>New composition</Button><Button size="small" disabled={!workspaceComposition().nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={importWorkspace}>Import Workspace source</Button>{sourceDocuments.map(source=><Button key={source.frames?.[0]?.name} size="small" disabled={!source.nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={()=>importDocument(source)}>Import {source.frames?.[0]?.name} source</Button>)}<Button size="small" onClick={()=>setSourceOpen(v=>!v)}>Composition source</Button>{sourceOpen&&<><FieldLabel>Source JSON<textarea className="wb-input ar-native-textarea" aria-label="Composition source JSON" rows={6} value={sourceText} onChange={e=>setSourceText(e.target.value)}/></FieldLabel><Button size="small" onClick={()=>importSource(sourceText)}>Import composition JSON</Button><Button size="small" disabled={!canonical} onClick={exportSource}>Export composition JSON</Button>{canonical&&<><Button size="small" onClick={exportIntegration}>Export TypeScript integration</Button>{integrationText&&<FieldLabel>Integration module<textarea className="wb-input ar-native-textarea" aria-label="Integration module" rows={6} readOnly value={integrationText}/></FieldLabel>}<FieldLabel>Common base JSON<textarea className="wb-input ar-native-textarea" aria-label="Common base JSON" rows={4} value={sourceBase} onChange={e=>setSourceBaseDraft(e.target.value)}/></FieldLabel><Button size="small" onClick={captureSourceBase}>Use current as merge base</Button>{frame.sourceLink&&<Text as="small">Source linked · {frame.sourceLink.sourceName}</Text>}<Button size="small" disabled={!sourceBase.trim()||!sourceText.trim()} onClick={mergeSource}>Merge incoming source</Button></>}</>}{sourceStatus&&<Text role="status">{sourceStatus}</Text>}
     <ButtonGroup label="Studio palette" joined><Button aria-pressed={paletteMode==="library"} onClick={()=>setPaletteMode("library")}>Library</Button><Button disabled={canonical} aria-pressed={!canonical&&paletteMode==="concept"} onClick={()=>setPaletteMode("concept")}>Concept shapes</Button></ButtonGroup>
     {!canonical&&paletteMode==="concept"?<div className="studio-palette">{studioKinds.map(kind=><Button size="small" key={kind} aria-label={"Insert "+kind} onClick={()=>addNode(kind)}>{kind}</Button>)}</div>:<>
     <FieldInput aria-label="Find catalogue component" placeholder="Find component" value={query} onChange={e=>setQuery(e.target.value)}/>

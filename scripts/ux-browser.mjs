@@ -464,6 +464,19 @@ async function nativeCatalogueAudit(){
   await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
   const reimported=JSON.parse(await source.inputValue());
   assert.deepEqual(reimported.nodes.map(n=>[n.componentKey,n.label,n.slot]),exported.nodes.map(n=>[n.componentKey,n.label,n.slot]));
+  // Import duplicates with remapped local instance IDs; reconcile a change
+  // from the original source without creating a third screen or losing IDs.
+  const emptyLabel=reimported.nodes.find(n=>n.componentKey==="component.workspace-empty");
+  const originalEmpty=exported.nodes.find(n=>n.componentKey==="component.workspace-empty");
+  assert.notEqual(emptyLabel.id,originalEmpty.id);
+  await source.fill(JSON.stringify({...exported,nodes:exported.nodes.map(n=>n.id===originalEmpty.id?{...n,label:"Source updated workspace"}:n)}));
+  await editor.getByRole("button",{name:"Merge incoming source",exact:true}).click();
+  await editor.getByText("Source merged; review and export the result",{exact:true}).waitFor();
+  await canonical.getByText("Source updated workspace",{exact:true}).waitFor();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  const linked=JSON.parse(await source.inputValue());assert.equal(linked.nodes.find(n=>n.componentKey==="component.workspace-empty").id,emptyLabel.id);
+  assert.equal(linked.frame.name,reimported.frame.name);
+
   await editor.getByRole("button",{name:"New composition",exact:true}).click();
   await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.panel");
   await editor.locator(".studio-rail").getByRole("button",{name:"Panel",exact:true}).click();
