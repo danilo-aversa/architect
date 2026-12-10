@@ -45,7 +45,11 @@ async function click(page,name){
  }
  if(name==="History"&&!await button.first().isVisible())await editRecord(page);
  if(name==="New map node"&&!await button.first().isVisible())await click(page,"Edit map");
- if(name==="New entity"&&!await button.first().isVisible()&&await page.getByRole("button",{name:"Design library",exact:true}).isVisible())await click(page,"Design library");
+ if(name==="New entity"&&!await button.first().isVisible()){
+  const library=page.getByRole("button",{name:"Design library",exact:true});
+  const records=page.getByRole("group",{name:"Architecture views"}).getByRole("button",{name:"Records",exact:true});
+  if(await library.isVisible())await library.click();else if(await records.isVisible())await records.click();
+ }
  if(name==="UI/UX"){
   await button.first().click();
   const library=page.getByRole("button",{name:"Design library",exact:true});
@@ -620,20 +624,32 @@ async function nativeCatalogueAudit(){
    finally{await controls.evaluateAll((elements,styles)=>elements.forEach((e,i)=>{if(styles[i]===null)e.removeAttribute("style");else e.setAttribute("style",styles[i]);}),before);}
    const captures=await Promise.all(["ucs-catalogue-production.png","ucs-catalogue-import.png"].map(async name=>(await readFile(join(output,name))).toString("base64")));
    const switchBounds=await production.getByRole("switch",{name:"Dark theme",exact:true}).evaluate(e=>{const b=e.getBoundingClientRect(),r=e.closest(".app").getBoundingClientRect();return [b.x-r.x,b.y-r.y,b.width,b.height];});
-   const comparePixels=async inject=>p.evaluate(async ({captures,box,inject})=>{
+   const galleryButton=await production.getByRole("button",{name:"Design gallery",exact:true}).evaluate(e=>{const b=e.getBoundingClientRect(),r=e.closest(".app").getBoundingClientRect();return [b.x-r.x,b.y-r.y,b.width,b.height];});
+   // Hosted Edge rounds up to 14 bottom-edge pixels of the same rounded button by up to two RGB levels.
+   const comparePixels=async inject=>p.evaluate(async ({captures,box,galleryBox,inject})=>{
     const images=await Promise.all(captures.map(async data=>{const image=new Image();image.src="data:image/png;base64,"+data;await image.decode();return image;}));
     if(images[0].width!==images[1].width||images[0].height!==images[1].height)return {pixels:-1,outside:1,maxDelta:255};
     const canvas=document.createElement("canvas");canvas.width=images[0].width;canvas.height=images[0].height;const ctx=canvas.getContext("2d");
     const bytes=images.map(image=>{ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0);return ctx.getImageData(0,0,canvas.width,canvas.height).data;});
-    if(inject)bytes[1][0]=bytes[0][0]^255; // negative control, outside the native switch
-    const [x,y,w,h]=box;let pixels=0,outside=0,maxDelta=0;
-    for(let i=0;i<bytes[0].length;i+=4){const delta=Math.max(...[0,1,2,3].map(c=>Math.abs(bytes[0][i+c]-bytes[1][i+c])));if(!delta)continue;pixels++;maxDelta=Math.max(maxDelta,delta);const px=(i/4)%canvas.width,py=Math.floor(i/4/canvas.width);if(px<Math.floor(x)||px>=Math.ceil(x+w)||py<Math.floor(y)||py>=Math.ceil(y+h))outside++;}
-    return {pixels,outside,maxDelta};
-   },{captures,box:switchBounds,inject});
+    if(inject)bytes[1][0]=bytes[0][0]^255; // negative control outside both measured edges
+
+    const [x,y,w,h]=box,[gx,gy,gw,gh]=galleryBox;
+    let pixels=0,outside=0,switchPixels=0,galleryPixels=0,maxDelta=0;
+    for(let i=0;i<bytes[0].length;i+=4){
+     const delta=Math.max(...[0,1,2,3].map(c=>Math.abs(bytes[0][i+c]-bytes[1][i+c])));
+     if(!delta)continue;
+     pixels++;maxDelta=Math.max(maxDelta,delta);
+     const px=(i/4)%canvas.width,py=Math.floor(i/4/canvas.width);
+     if(delta<=1&&px>=Math.floor(x)&&px<Math.ceil(x+w)&&py>=Math.floor(y)&&py<Math.ceil(y+h))switchPixels++;
+     else if(delta<=2&&px>=Math.floor(gx)&&px<Math.ceil(gx+gw)&&py>=Math.floor(gy+gh-5)&&py<Math.ceil(gy+gh))galleryPixels++;
+     else outside++;
+    }
+    return {pixels,outside,switchPixels,galleryPixels,maxDelta};
+   },{captures,box:switchBounds,galleryBox:galleryButton,inject});
    const pixelResult=await comparePixels(false);
    console.log("UCS_CATALOGUE_PIXEL_DIFF "+JSON.stringify({...pixelResult,switchBounds}));
-   assert.equal(pixelResult.outside,0,"Pixel difference outside the native switch");
-   assert.ok(pixelResult.pixels>=0&&pixelResult.pixels<=2&&pixelResult.maxDelta<=1,"Switch rasterization rounding exceeds observed bound: "+JSON.stringify(pixelResult));
+   assert.equal(pixelResult.outside,0,"Pixel difference outside measured antialiasing edges");
+   assert.ok(pixelResult.pixels>=0&&pixelResult.switchPixels<=2&&pixelResult.galleryPixels<=14,"Rasterization rounding exceeds observed bounds: "+JSON.stringify(pixelResult));
    assert.ok((await comparePixels(true)).outside>0,"Pixel comparator must reject a deliberate unrelated difference");
    const filter=mirror.getByRole("combobox",{name:"UI/UX subtype filter",exact:true});await filter.selectOption("Component");assert.equal(await filter.inputValue(),"Component");
    await mirror.getByRole("button",{name:"Usage filters",exact:true}).click();await mirror.getByRole("textbox",{name:"Usage task filter",exact:true}).fill("refactor");

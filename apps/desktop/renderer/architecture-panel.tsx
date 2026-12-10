@@ -255,6 +255,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  const [galleryPages,setGalleryPages]=useState<{Study:Page<Entity>|null;Prototype:Page<Entity>|null}>({Study:null,Prototype:null});
  const [galleryEpoch,setGalleryEpoch]=useState(0),[galleryError,setGalleryError]=useState("");
  const [galleryPaging,setGalleryPaging]=useState(false),galleryLoad=useRef(0);
+ const [galleryQueue,setGalleryQueue]=useState<Array<{id:string;revision:string}>>([]);
  const [galleryReferences,setGalleryReferences]=useState<Record<string,{revision:string|null;study?:string[];image?:{mime:string;hex:string;alt:string}}>>({});
  const [subtype,setSubtype]=useState(""),[surface,setSurface]=useState(""),[task,setTask]=useState(""),[scenarioState,setScenarioState]=useState(""),[viewport,setViewport]=useState(""),[modality,setModality]=useState("");
  const [items,setItems]=useState<Entity[]>([]),[query,setQuery]=useState(""),[archived,setArchived]=useState(initialArchived),[more,setMore]=useState<number|null>(null);
@@ -287,31 +288,38 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
 
  const visibleGalleryRecords=useMemo(()=>[...(galleryPages.Study?.items??[]),...(galleryPages.Prototype?.items??[])]
   .sort((a,b)=>(b.updatedAt??"").localeCompare(a.updatedAt??"")||a.name.localeCompare(b.name)),[galleryPages]);
+
+ const nextReference=galleryQueue[0];
+ function queueGalleryReference(item:Entity){
+  const revision=item.revision;
+  if(!revision||galleryReferences[item.id]?.revision===revision)return;
+  setGalleryQueue(queue=>queue.some(entry=>entry.id===item.id&&entry.revision===revision)?queue:[...queue,{id:item.id,revision}]);
+ }
  useEffect(()=>{
-  if(!gallery||draft)return;
+  if(!gallery||draft||!nextReference)return;
   let live=true;
-  const candidates=visibleGalleryRecords.slice(0,6);
+  const {id,revision}=nextReference;
   void (async()=>{
-   for(const candidate of candidates){
-    if(!live)break;
-    try{
-     if(!candidate.revision)continue;
-     const record=await api.call<Entity>("architecture.revision",{projectId,id:candidate.id,revision:candidate.revision});
-     if(!live||record.revision!==candidate.revision)continue;
+   let reference:{revision:string;study?:string[];image?:{mime:string;hex:string;alt:string}}={revision};
+   try{
+    const record=await api.call<Entity>("architecture.revision",{projectId,id,revision});
+    if(live&&record.revision===revision){
      const design=record.model?.ui;
-     const study=design?.subtype==="Study"?design.alternatives?.map(p=>p.entityId):undefined;
+     reference.study=design?.subtype==="Study"?design.alternatives?.map(p=>p.entityId):undefined;
      const asset=design?.assets?.[0];
-     let image:{mime:string;hex:string;alt:string}|undefined;
      if(asset){
       const raster=await api.call<{mime:string;hex:string}>("architecture.ui.asset.get",{projectId,hash:asset.hash});
-      if(raster.hex.length<=2_000_000)image={...raster,alt:asset.caption||record.name};
+      if(raster.hex.length<=2_000_000)reference.image={...raster,alt:asset.caption||record.name};
      }
-     if(live)setGalleryReferences(v=>({...v,[candidate.id]:{revision:candidate.revision,study,image}}));
-    }catch{ /* The saved design remains openable when a gallery thumbnail is unavailable. */ }
+    }
+   }catch{ /* The saved design remains openable when a thumbnail is unavailable. */ }
+   if(live){
+    setGalleryReferences(previous=>({...previous,[id]:reference}));
+    setGalleryQueue(queue=>queue.slice(1));
    }
   })();
   return()=>{live=false;};
- },[projectId,gallery,visibleGalleryRecords,draft?.id]);
+ },[projectId,gallery,nextReference,draft?.id]);
  async function moreGallery(subtype:"Study"|"Prototype"){
   const offset=galleryPages[subtype]?.nextOffset;
   if(offset==null||galleryPaging)return;
@@ -441,7 +449,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
     {galleryError&&<Layout className="context-tools"><Text role="alert">{galleryError}</Text><Button onClick={()=>setGalleryEpoch(v=>v+1)}>Retry</Button></Layout>}
     {draft?.model?.ui?<><Button variant="link" onClick={()=>{if(canLeave())clean();}}>Back to design gallery</Button><Button size="small" onClick={()=>{setGallery(false);setVisualMode(defaultUiView(draft.model?.ui));}}>Open design tools</Button>
      <UiVisualView key={draft.id+":"+draft.revision} projectId={projectId} name={draft.name} value={draft.model.ui} concept={defaultUiView(draft.model.ui)==="concept"} disabled readOnly onChange={()=>{}}/>
-    </>:cards.length?<Layout className="settings-grid">{cards.map(item=>{const reference=galleryReferences[item.id];const preview=reference?.revision===item.revision?reference.image:undefined;const groups=studies.filter(study=>galleryReferences[study.id]?.revision===study.revision&&galleryReferences[study.id].study?.includes(item.id));return <SelectableCard key={item.id} selected={false} title={item.name} onSelect={()=>{if(!busy)void select(item.id);}}>{preview&&<><PrototypeImage mime={preview.mime} hex={preview.hex} alt={preview.alt}/><Text as="small">Saved reference</Text></>}<Text as="small">{item.uiSubtype==="Study"?"Study":groups.length?groups.map(group=>group.name).join(" · "):"Design"}</Text>{item.description&&<Text as="p" className="excerpt">{item.description}</Text>}</SelectableCard>;})}</Layout>:!galleryError&&<WorkspaceEmpty icon="lab" message={!galleryPages.Study?"Loading designs":galleryQuery?"No matching designs":"No designs yet"}/>}
+    </>:cards.length?<Layout className="settings-grid">{cards.map(item=>{const reference=galleryReferences[item.id];const preview=reference?.revision===item.revision?reference.image:undefined;const groups=studies.filter(study=>galleryReferences[study.id]?.revision===study.revision&&galleryReferences[study.id].study?.includes(item.id));return <SelectableCard key={item.id+":"+item.revision} selected={false} title={item.name} onVisible={()=>queueGalleryReference(item)} onSelect={()=>{if(!busy)void select(item.id);}}>{preview&&<><PrototypeImage mime={preview.mime} hex={preview.hex} alt={preview.alt}/><Text as="small">Saved reference</Text></>}<Text as="small">{item.uiSubtype==="Study"?"Study":groups.length?groups.map(group=>group.name).join(" · "):"Design"}</Text>{item.description&&<Text as="p" className="excerpt">{item.description}</Text>}</SelectableCard>;})}</Layout>:!galleryError&&<WorkspaceEmpty icon="lab" message={!galleryPages.Study?"Loading designs":galleryQuery?"No matching designs":"No designs yet"}/>}
     {!draft&&(["Study","Prototype"] as const).map(subtype=>galleryPages[subtype]?.nextOffset!=null&&<Button key={subtype} disabled={galleryPaging} onClick={()=>void moreGallery(subtype)}>{subtype==="Study"?"More studies":"More designs"}</Button>)}
     {error&&<Text role="alert">{error}</Text>}
    </RecordBody>

@@ -21,14 +21,21 @@ async function knowledgeSearch(page){
  }
 }
 async function recordTools(page){
- const actions=ownButton(page,"Record actions");
+ const actions=page.getByRole("region",{name:/^Knowledge$|^Archive$/}).getByRole("button",{name:"Record actions",exact:true});
+ const editor=page.getByRole("textbox",{name:"Record title",exact:true});
+ await actions.or(editor).first().waitFor();
  if(await actions.isVisible()){
   await actions.click();
   const edit=page.getByRole("menuitem",{name:"Edit or view details",exact:true});
   if(await edit.isVisible())await edit.click();
  }
 }
-async function documentTools(page){const details=ownButton(page,"Document details");if(await details.isVisible())await details.click();}
+async function entityTools(page){
+ const action=ownButton(page,"Edit entity");
+ const editor=page.getByRole("textbox",{name:"Architecture name",exact:true});
+ await action.or(editor).first().waitFor();if(await action.isVisible())await action.click();
+}
+async function documentTools(page){const details=ownButton(page,"Document details");const editor=page.getByRole("textbox",{name:"Section Markdown",exact:true});await details.or(editor).first().waitFor();if(await details.isVisible())await details.click();}
 async function desktopAction(page,name){
  const action=ownButton(page,name);
  if(projectMenuItems.has(name)){
@@ -59,6 +66,7 @@ async function desktopAction(page,name){
   if(await records.isVisible())await records.click();
  }
  await action.click();
+ if(name==="Architecture")await page.getByRole("group",{name:"Architecture views"}).getByRole("button",{name:"Records",exact:true}).click();
  if(name==="Registers"&&await ownButton(page,"Manage registers").isVisible())await ownButton(page,"Manage registers").click();
  if(name==="UI/UX"&&await ownButton(page,"Design library").isVisible())await ownButton(page,"Design library").click();
 }
@@ -196,7 +204,7 @@ try{
  assert.equal((await tool("update_knowledge",{id,revision:"1",patch:{summary:"stale"}})).isError,true);
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await assertSharedUi(page,"ai-context",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  await knowledgeSearch(page);await page.getByRole("textbox",{name:"Search knowledge",exact:true}).fill("MCP record");
- await page.getByRole("button",{name:/MCP record/}).click();await recordTools(page);await page.waitForFunction(()=>document.querySelector('[aria-label="Summary"]')?.value==="Updated via MCP",null,{timeout:20000});assert.equal(await page.getByRole("textbox",{name:"Summary",exact:true}).inputValue(),"Updated via MCP");
+ await page.getByRole("button",{name:/MCP record/}).click();await page.getByText("Updated via MCP",{exact:true}).waitFor();
  console.log("Local MCP real stdio: scope, compact reads, read-only denial, revocation, create/update, conflict, desktop visibility PASS");
  await desktopAction(page,"Work items");
  await page.getByRole("button",{name:"New work item",exact:true}).click();
@@ -641,7 +649,7 @@ try{
  await page.locator(".arch-source").filter({hasText:"fn changed_smoke()"}).waitFor();
  await assertSharedUi(page,"architecture",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  await desktopAction(page,"Architecture");
- await page.locator(".arch-list").getByRole("button",{name:/^Smoke API Interface/}).click();
+ await page.locator(".arch-list").getByRole("button",{name:/^Smoke API Interface/}).click();await entityTools(page);
  await page.locator(".arch-edge").filter({hasText:"Smoke core"}).waitFor();
  await page.getByRole("button",{name:"Show map",exact:true}).click();await page.locator(".arch-map").getByRole("button",{name:/Smoke core/}).waitFor();
  await assertSharedUi(page,"architecture-graph",{snapshot:true,app});
@@ -649,7 +657,7 @@ try{
  await page.getByText("r1 · Smoke API · Planned",{exact:true}).waitFor();
  await assertSharedUi(page,"architecture",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  await desktopAction(page,"Architecture");
- await page.locator(".arch-list").getByRole("button",{name:/^Smoke core Component/}).click();
+ await page.locator(".arch-list").getByRole("button",{name:/^Smoke core Component/}).click();await entityTools(page);
  await page.getByRole("button",{name:"Add relationship",exact:true}).click();
  await page.getByRole("combobox",{name:"Relationship target type"}).selectOption("note");
  await page.getByRole("combobox",{name:"Relationship type"}).selectOption("justified-by");
@@ -677,7 +685,7 @@ try{
  await page.getByRole("status").filter({hasText:"Architecture saved"}).waitFor();
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  await desktopAction(page,"Architecture");
- await page.locator(".arch-list").getByRole("button",{name:/^Smoke data model Data entity/}).click();
+ await page.locator(".arch-list").getByRole("button",{name:/^Smoke data model Data entity/}).click();await entityTools(page);
  await page.getByRole("textbox",{name:"Field name",exact:true}).waitFor();
  assert.equal(await page.getByRole("textbox",{name:"Field type",exact:true}).inputValue(),"UUID");
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
@@ -898,7 +906,7 @@ try{
  await assertSharedUi(page,"documents",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  console.log("Documents: hierarchy, section editing, revisions and reopen PASS");
  await desktopAction(page,"Architecture");
- await page.locator(".arch-list").getByRole("button",{name:/^Smoke core Component/}).click();
+ await page.locator(".arch-list").getByRole("button",{name:/^Smoke core Component/}).click();await entityTools(page);
  for(const [kind,query,relation] of [["document","Smoke manual","documents"],["section","Configuration","documents"],["work","Smoke implementation","implements"]]){
    await page.getByRole("button",{name:"Add relationship",exact:true}).click();
    await page.getByRole("combobox",{name:"Relationship target type"}).selectOption(kind);

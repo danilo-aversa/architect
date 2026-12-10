@@ -34,8 +34,21 @@ export function Panel({ title, children, collapsible = false, defaultOpen = true
   </section>;
 }
 
-export function SelectableCard({ selected, onSelect, title, children, instanceId }: { instanceId?:string; selected: boolean; onSelect: () => void; title: string; children?: ReactNode }) {
-  return <button data-composition-id={instanceId} type="button" className="wb-card wb-card-selectable" aria-pressed={selected} onClick={onSelect}>
+export function SelectableCard({ selected, onSelect, title, children, instanceId, onVisible }: { instanceId?:string; selected: boolean; onSelect: () => void; title: string; children?: ReactNode; onVisible?:()=>void }) {
+  const button=useRef<HTMLButtonElement>(null),notify=useRef(onVisible);
+  notify.current=onVisible;
+  const observe=!!onVisible;
+  useEffect(()=>{
+    if(!observe||!button.current)return;
+    const observer=new IntersectionObserver(entries=>{
+      if(!entries.some(entry=>entry.isIntersecting))return;
+      observer.disconnect();
+      notify.current?.();
+    });
+    observer.observe(button.current);
+    return()=>observer.disconnect();
+  },[observe]);
+  return <button ref={button} data-composition-id={instanceId} type="button" className="wb-card wb-card-selectable" aria-pressed={selected} onClick={onSelect}>
     <span className="wb-h3" style={{ display: "block" }}>{title}</span>
     {children && <span className="wb-detail">{children}</span>}
   </button>;
