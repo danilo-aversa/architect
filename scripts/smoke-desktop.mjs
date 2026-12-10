@@ -1011,7 +1011,7 @@ try{
  await indexChanges.getByText("retired-source.rs · Removed",{exact:true}).waitFor();
  await indexChanges.getByRole("button",{name:/^added-delta.rs.*Added/}).click();
  await page.locator(".source-code").filter({hasText:"pub fn added_delta()"}).waitFor();
- await page.getByRole("button",{name:"Knowledge",exact:true}).click();
+ await page.getByRole("button",{name:"AI context",exact:true}).click();
  console.log("Repository index changes: paginated scoped delta, hidden path protection and desktop source navigation PASS");
  // Reattaching the same path after a different root cannot resurrect a grant.
  const otherRoot=join(data,"different-root");await mkdir(otherRoot);
