@@ -817,6 +817,131 @@
       "states": [
         "Default"
       ]
+    },
+    "component.tooltip": {
+      "kind": "Button",
+      "slots": [
+        "body"
+      ],
+      "props": [],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.rich-tooltip": {
+      "kind": "Button",
+      "slots": [
+        "body"
+      ],
+      "props": [
+        "choices"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.interactive-popover": {
+      "kind": "Button",
+      "slots": [
+        "body"
+      ],
+      "props": [],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.armed-action": {
+      "kind": "Button",
+      "slots": [],
+      "props": [
+        "actionLabel"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ]
+    },
+    "component.split-button": {
+      "kind": "Button",
+      "slots": [
+        "body"
+      ],
+      "props": [
+        "icon",
+        "actionLabel",
+        "size"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ],
+      "variants": true,
+      "onlyChildren": [
+        "component.button"
+      ]
+    },
+    "component.overflow-toolbar": {
+      "kind": "Frame",
+      "slots": [
+        "body"
+      ],
+      "props": [],
+      "states": [
+        "Default"
+      ],
+      "onlyChildren": [
+        "component.button"
+      ]
+    },
+    "component.breadcrumb": {
+      "kind": "Navigation",
+      "slots": [
+        "body"
+      ],
+      "props": [],
+      "states": [
+        "Default"
+      ],
+      "onlyChildren": [
+        "component.button"
+      ]
+    },
+    "component.secondary-navigation": {
+      "kind": "Navigation",
+      "slots": [
+        "body"
+      ],
+      "props": [
+        "actionLabel"
+      ],
+      "states": [
+        "Default"
+      ],
+      "onlyChildren": [
+        "component.button"
+      ]
+    },
+    "component.context-menu": {
+      "kind": "Frame",
+      "slots": [
+        "body"
+      ],
+      "props": [],
+      "states": [
+        "Default",
+        "Disabled"
+      ],
+      "onlyChildren": [
+        "component.button"
+      ]
+    },
+    "component.markdown-view": {
+      "kind": "Frame",
+      "slots": [],
+      "props": [],
+      "states": [
+        "Default"
+      ]
     }
   }
 }

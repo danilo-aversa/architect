@@ -33,7 +33,7 @@ export function ToggleButton({ pressed, onToggle, ...props }: Omit<ButtonProps,"
 }
 
 type SplitOption = { id: string; label: string; icon: IconName; onSelect: () => void; disabled?: boolean };
-export function SplitButton({ label, icon, onAction, options, disabled = false, variant = "primary", size = "medium" }: {
+export function SplitButton({ label, icon, onAction, options, disabled = false, variant = "primary", size = "medium", instanceId }: { instanceId?:string;
   label: string; icon?: IconName; onAction: () => void; options: readonly SplitOption[]; disabled?: boolean; variant?: ButtonVariant; size?: ButtonSize;
 }) {
   const [open, setOpen] = useState(false);
@@ -45,17 +45,17 @@ export function SplitButton({ label, icon, onAction, options, disabled = false, 
   useEffect(()=>{if(!expanded){pendingFocus.current=null;return;}const edge=pendingFocus.current;pendingFocus.current=null;if(edge){const nodes=focusOptions();(edge==="last"?nodes[nodes.length-1]:nodes[0])?.focus({preventScroll:true});}},[expanded]);
   useEffect(() => {
     if (!expanded) return;
-    const outside = (event: PointerEvent) => { if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false); };
-    document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
+    const outside = (event: PointerEvent) => { if (event.target && !root.current?.contains(event.target as Node)) setOpen(false); };
+    const doc=root.current?.ownerDocument;doc?.addEventListener("pointerdown", outside);
+    return () => doc?.removeEventListener("pointerdown", outside);
   }, [expanded]);
-  return <div className="wb-split-button" ref={root}
+  return <div data-composition-id={instanceId} className="wb-split-button" ref={root}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
     onKeyDown={event => {
       if(event.nativeEvent.isComposing)return;
       if (event.key === "Escape" && expanded) { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus();return; }
       if(!expanded&&event.target===trigger.current&&(event.key==="ArrowDown"||event.key==="ArrowUp")&&!disabled&&options.length){event.preventDefault();pendingFocus.current=event.key==="ArrowUp"?"last":"first";setOpen(true);return;}
-      if(expanded&&["ArrowDown","ArrowUp","Home","End"].includes(event.key)){const nodes=focusOptions();if(!nodes.length)return;event.preventDefault();nodes[nextOptionIndex(nodes.length,nodes.indexOf(document.activeElement as HTMLButtonElement),event.key)]?.focus({preventScroll:true});}
+      if(expanded&&["ArrowDown","ArrowUp","Home","End"].includes(event.key)){const nodes=focusOptions();if(!nodes.length)return;event.preventDefault();nodes[nextOptionIndex(nodes.length,nodes.indexOf(root.current?.ownerDocument.activeElement as HTMLButtonElement),event.key)]?.focus({preventScroll:true});}
     }}>
     <ButtonGroup label={label + " actions"} joined>
       <Button variant={variant} size={size} {...(icon ? {icon} : {})} disabled={disabled} onClick={() => { setOpen(false); onAction(); }}>{label}</Button>
