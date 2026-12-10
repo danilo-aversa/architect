@@ -172,7 +172,7 @@ export function ActionMenu({label,actions,context=false,disabled=false,instanceI
   </div>;
 }
 
-export function OverflowToolbar({label,actions}: {label:string;actions:readonly NavAction[]}) {
+export function OverflowToolbar({label,actions,instanceId}: {instanceId?:string;label:string;actions:readonly NavAction[]}) {
   const root=useRef<HTMLDivElement>(null),measure=useRef<HTMLDivElement>(null);
   const [count,setCount]=useState(actions.length);
   const sorted=[...actions].sort((a,b)=>(b.priority??0)-(a.priority??0));
@@ -182,7 +182,7 @@ export function OverflowToolbar({label,actions}: {label:string;actions:readonly 
     recalc();const observer=new ResizeObserver(recalc);observer.observe(el);observer.observe(m);return()=>observer.disconnect();
   },[actions.length]);
   function divider(i:number){return i>0&&sorted[i]?.group!==sorted[i-1]?.group;}
-  return <div className="wb-overflow-toolbar" role="group" aria-label={label} ref={root}>
+  return <div data-composition-id={instanceId} className="wb-overflow-toolbar" role="group" aria-label={label} ref={root}>
     <div className="wb-toolbar-measure" ref={measure} aria-hidden="true">{sorted.map((a,i)=><span key={a.id} className="wb-button-with-icon">{divider(i)&&<span className="wb-toolbar-divider"/>}<span className={a.iconOnly?"wb-button wb-icon-button":"wb-button wb-button-with-icon"}><Icon name={a.icon}/>{!a.iconOnly&&a.label}</span></span>)}</div>
     <div className="wb-toolbar-actions">{sorted.slice(0,count).map((a,i)=><span className="wb-button-with-icon" key={a.id}>{divider(i)&&<span className="wb-toolbar-divider"/>}<Button className={a.iconOnly?"wb-icon-button":""} icon={a.icon} aria-label={a.label} title={a.label} onClick={a.run}>{a.iconOnly?null:a.label}</Button></span>)}</div>
     {count<sorted.length&&<ActionMenu label="More toolbar actions" actions={sorted.slice(count)}/>}
@@ -191,9 +191,9 @@ export function OverflowToolbar({label,actions}: {label:string;actions:readonly 
 
 export type BreadcrumbItem={id:string;label:string;icon?:IconName;run?:()=>void};
 /** Ancestors may be navigable or contextual; the last segment is always the current location. */
-export function Breadcrumb({items,label}: {items:readonly BreadcrumbItem[];label?:string}) {
+export function Breadcrumb({items,label,instanceId}: {instanceId?:string;items:readonly BreadcrumbItem[];label?:string}) {
   if(!items.length)return null;
-  return <nav className="wb-breadcrumb" aria-label={label??"Breadcrumb"}><ol>{items.map((item,i)=>{
+  return <nav data-composition-id={instanceId} className="wb-breadcrumb" aria-label={label??"Breadcrumb"}><ol>{items.map((item,i)=>{
     const current=i===items.length-1;
     const content=<>{item.icon&&<Icon name={item.icon}/>}<span className="wb-breadcrumb-label" data-tooltip-truncate>{item.label}</span></>;
     return <li key={item.id} data-current={current}>
@@ -228,7 +228,7 @@ export function CommandPalette({commands,label="Command palette"}: {commands:rea
   </dialog></>;
 }
 
-export function SecondaryNavigation({label,items,active,onSelect}: {label:string;items:readonly NavItem[];active:string;onSelect:(id:string)=>void}) {
+export function SecondaryNavigation({label,items,active,onSelect,instanceId}: {instanceId?:string;label:string;items:readonly NavItem[];active:string;onSelect:(id:string)=>void}) {
   const content=<div className="wb-secondary-nav" role="group" aria-label={label}>{items.map(i=><Button key={i.id} variant="secondary" icon={i.icon} aria-pressed={i.id===active} onClick={()=>onSelect(i.id)}>{i.label}</Button>)}</div>;
-  return items.length>5?<details open><summary className="wb-summary">{label}</summary>{content}</details>:<div><h3 className="wb-h3 wb-section-heading">{label}</h3>{content}</div>;
+  return items.length>5?<details data-composition-id={instanceId} open><summary className="wb-summary">{label}</summary>{content}</details>:<div data-composition-id={instanceId}><h3 className="wb-h3 wb-section-heading">{label}</h3>{content}</div>;
 }
