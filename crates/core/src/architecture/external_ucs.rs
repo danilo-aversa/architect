@@ -73,10 +73,11 @@ pub(super) fn validate(v:&Value)->Result<Value>{
     let screens=arr(v,"screens",64)?;ensure!(!screens.is_empty(),"External UCS: no screens");let mut ids=HashSet::new();let mut names=HashSet::new();
     for screen in screens{
         let id=s(screen,"id")?;let name=s(screen,"name")?;
-        ensure!(exact(screen,&["id","name","scenario","composition","baseline"])&&uuid(id)&&ids.insert(id)&&text(&screen["name"],64)&&!name.trim().is_empty()&&names.insert(name),"External UCS: invalid screen");
+        ensure!(exact(screen,&["id","name","scenario","composition","baseline","source"])&&uuid(id)&&ids.insert(id)&&text(&screen["name"],64)&&!name.trim().is_empty()&&names.insert(name),"External UCS: invalid screen");
         let sc=&screen["scenario"];
         ensure!(exact(sc,&["width","height","theme"])&&sc["width"].as_u64().is_some_and(|n|(320..=1920).contains(&n))&&sc["height"].as_u64().is_some_and(|n|(240..=1080).contains(&n))&&["light","dark"].contains(&s(sc,"theme")?),"External UCS: invalid scenario");
         composition(m,&screen["composition"],false)?;if let Some(b)=screen.get("baseline"){composition(m,b,true)?;}
+        if let Some(link)=screen.get("source"){ensure!(exact(link,&["key","revision","label","scenario"])&&key(s(link,"key")?)&&hash(s(link,"revision")?)&&text(&link["label"],64)&&!s(link,"label")?.trim().is_empty()&&screen.get("baseline").is_some(),"External UCS: invalid source link");let base=&link["scenario"];ensure!(exact(base,&["width","height","theme"])&&base["width"].as_u64().is_some_and(|n|(320..=1920).contains(&n))&&base["height"].as_u64().is_some_and(|n|(240..=1080).contains(&n))&&["light","dark"].contains(&s(base,"theme")?),"External UCS: invalid source scenario");}
     }
     ensure!(ids.contains(s(v,"initialScreen")?),"External UCS: invalid start screen");Ok(v.clone())
 }
@@ -117,6 +118,7 @@ mod tests{
         let c=json!({"format":"architect-project-composition-v1","projectId":p,"libraryId":"test","libraryRevision":rev,"rootId":root,"nodes":[{"id":root,"componentKey":"test.panel","componentRevision":rev,"props":{},"slots":{"body":[child]}},{"id":child,"componentKey":"test.text","componentRevision":rev,"props":{"text":"Hello"},"slots":{}}]});
         let design=json!({"format":"architect-project-design-v1","manifest":m,"screens":[{"id":screen,"name":"Main","scenario":{"width":800,"height":500,"theme":"light"},"composition":c,"baseline":c}],"initialScreen":screen});
         assert_eq!(validate(&design).unwrap(),design);
+        let mut linked=design.clone();linked["screens"][0]["source"]=json!({"key":"home","revision":"a".repeat(64),"label":"Home","scenario":{"width":800,"height":500,"theme":"light"}});assert_eq!(validate(&linked).unwrap(),linked);let mut invalid=linked.clone();invalid["screens"][0]["source"]["key"]=json!("../other");assert!(validate(&invalid).is_err());
         let mut db=init(Connection::open_in_memory().unwrap()).unwrap();let project=super::super::super::dispatch(&mut db,"project.create",&json!({"name":"External UCS persistence"})).unwrap()["id"].as_str().unwrap().to_owned();
         let mut stored=design.clone();stored["manifest"]["projectId"]=json!(project);for screen in stored["screens"].as_array_mut().unwrap(){screen["composition"]["projectId"]=json!(project);screen["baseline"]["projectId"]=json!(project);}
         let library_record=Uuid::new_v4().to_string();let library_request=json!({"projectId":project,"id":library_record,"name":"Project UI library","kind":"UI pattern","status":"Implemented","description":"","model":{"ui":{"subtype":"Design system","key":"library.external","provenance":"Declared","externalLibrary":stored["manifest"]}}});

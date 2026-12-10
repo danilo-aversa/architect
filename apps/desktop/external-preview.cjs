@@ -99,8 +99,16 @@ function validateFrame(raw,manifest,composition,scenario,expectedSession){
  const geometry=raw.geometry.map(g=>{ensure(keys(g,["id","x","y","width","height"])&&ids.has(g.id)&&[g.x,g.y,g.width,g.height].every(Number.isFinite)&&g.x>=0&&g.y>=0&&g.width>0&&g.height>0&&g.x+g.width<=raw.width+.01&&g.y+g.height<=raw.height+.01,"Invalid runner node bounds");return {id:g.id,x:g.x,y:g.y,width:g.width,height:g.height};});
  return {format:raw.format,projectId:raw.projectId,libraryId:raw.libraryId,libraryRevision:raw.libraryRevision,sessionId:raw.sessionId,width:raw.width,height:raw.height,pngBase64:raw.pngBase64,geometry};
 }
+function validateRouteSummary(raw){
+ ensure(keys(raw,["key","label","revision"])&&typeof raw.key==="string"&&KEY.test(raw.key)&&str(raw.label,64)&&raw.label.trim()&&typeof raw.revision==="string"&&HASH.test(raw.revision),"Invalid project screen identity");return {key:raw.key,label:raw.label,revision:raw.revision};
+}
+function validateRoute(manifest,raw){
+ ensure(keys(raw,["key","label","revision","composition","scenario"]),"Invalid project screen");
+ const summary=validateRouteSummary({key:raw.key,label:raw.label,revision:raw.revision});
+ return {...summary,composition:validateComposition(manifest,raw.composition),scenario:validateScenario(raw.scenario)};
+}
 function requestJSON(connection,path,body){
- ensure(["/v1/library","/v1/render","/v1/interact"].includes(path),"Invalid runner operation");
+ ensure(["/v1/library","/v1/render","/v1/interact","/v1/screens","/v1/screen","/v1/screen/apply"].includes(path),"Invalid runner operation");
  const payload=body===undefined?null:Buffer.from(JSON.stringify(body));
  ensure(!payload||payload.length<=MAX_REQUEST,"Preview request too large");
  return new Promise((resolve,reject)=>{
@@ -128,6 +136,19 @@ class ExternalPreviewClient{
   ensure(epoch===this.epoch,"Runner connection changed");connection.manifest=manifest;this.connection=connection;return structuredClone(manifest);
  }
  require(projectId){ensure(this.connection?.projectId===projectId,"External project runner not connected");return this.connection;}
+ async screens(projectId){
+  const c=this.require(projectId),epoch=this.epoch,raw=await requestJSON(c,"/v1/screens");ensure(epoch===this.epoch&&c===this.connection,"Runner connection changed");
+  ensure(keys(raw,["screens"])&&Array.isArray(raw.screens)&&raw.screens.length<=512&&unique(raw.screens,x=>x?.key),"Invalid project screen catalogue");return raw.screens.map(validateRouteSummary);
+ }
+ async acquire(projectId,key){
+  const c=this.require(projectId),epoch=this.epoch;ensure(typeof key==="string"&&KEY.test(key),"Invalid project screen key");const result=validateRoute(c.manifest,await requestJSON(c,"/v1/screen",{key}));
+  ensure(epoch===this.epoch&&c===this.connection&&result.key===key,"Runner screen changed");return result;
+ }
+ async apply(projectId,raw){
+  const c=this.require(projectId),epoch=this.epoch;ensure(keys(raw,["key","label","expectedRevision","composition","scenario"])&&typeof raw.key==="string"&&KEY.test(raw.key)&&str(raw.label,64)&&raw.label.trim()&&(raw.expectedRevision===null||typeof raw.expectedRevision==="string"&&HASH.test(raw.expectedRevision)),"Invalid source application request");
+  const composition=validateComposition(c.manifest,raw.composition),scenario=validateScenario(raw.scenario),result=validateRoute(c.manifest,await requestJSON(c,"/v1/screen/apply",{key:raw.key,label:raw.label,expectedRevision:raw.expectedRevision,composition,scenario}));
+  ensure(epoch===this.epoch&&c===this.connection&&result.key===raw.key&&JSON.stringify(result.composition)===JSON.stringify(composition)&&JSON.stringify(result.scenario)===JSON.stringify(scenario),"Applied source differs from requested composition");return result;
+ }
  async render(projectId,raw,rawScenario){
   const c=this.require(projectId),composition=validateComposition(c.manifest,raw),scenario=validateScenario(rawScenario),epoch=this.epoch;
   const frame=validateFrame(await requestJSON(c,"/v1/render",{composition,scenario}),c.manifest,composition,scenario);
@@ -142,4 +163,4 @@ class ExternalPreviewClient{
   ensure(epoch===this.epoch&&c===this.connection,"Runner connection changed");return frame;
  }
 }
-module.exports={ExternalPreviewClient,validateManifest,validateComposition,validateScenario,validateInteraction,validateFrame};
+module.exports={ExternalPreviewClient,validateManifest,validateComposition,validateScenario,validateInteraction,validateFrame,validateRoute,validateRouteSummary};

@@ -21,3 +21,9 @@ test("project switch invalidates consent and in-flight preview",async()=>{
  s.setApproval(async()=>true);await s.invoke("connect",s.p,opts);let finish;const rendering=new Promise(r=>finish=r);s.setRender(()=>rendering);
  const pending=s.invoke("render",s.p,{},{});s.invoke("disconnect",s.p);finish({pixels:true});await assert.rejects(pending,/changed/);
 });
+
+test("source application requires explicit approval and project scope",async()=>{
+ const p=randomUUID(),q=randomUUID(),event={},methods=new Map();let selected=p,permit=false,applied=0;const client={disconnect(){},status(){return null;},async screens(){return [{key:"home",label:"Home",revision:"a".repeat(64)}];},async acquire(_p,key){return {key};},async apply(_p,input){applied++;return {key:input.key};}};
+ const controller=registerExternalPreview({ipcMain:{handle:(name,fn)=>methods.set(name,fn)},trusted:e=>e===event,selected:()=>selected,approve:async()=>true,approveApply:async()=>permit,client});const invoke=(name,...args)=>methods.get("architect:external-preview-"+name)(event,...args);
+ assert.equal((await invoke("screens",p))[0].key,"home");assert.equal((await invoke("acquire",p,"home")).key,"home");await assert.rejects(invoke("apply",p,{key:"home",expectedRevision:null}),/declined/);assert.equal(applied,0);permit=true;await assert.rejects(invoke("apply",q,{key:"home",expectedRevision:null}),/unavailable/);assert.equal(applied,0);assert.equal((await invoke("apply",p,{key:"home",expectedRevision:null})).key,"home");assert.equal(applied,1);
+});

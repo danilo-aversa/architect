@@ -2,8 +2,9 @@
 // Independently launched external project process. It owns its executable
 // library and never loads code into Architect's trusted Electron process.
 const {app,BrowserWindow,session}=require("electron");
-const {join}=require("node:path"),http=require("node:http"),{randomUUID,createHash,timingSafeEqual}=require("node:crypto"),{readFileSync}=require("node:fs");
+const {join,resolve}=require("node:path"),http=require("node:http"),{randomUUID,createHash,timingSafeEqual}=require("node:crypto"),{readFileSync}=require("node:fs");
 const {validateManifest,validateComposition,validateScenario,validateInteraction}=require("../../apps/desktop/external-preview.cjs");
+const {openProjectScreens}=require("./project-screens.cjs");
 const libraryId="sample.project",projectId=process.env.UCS_PROJECT_ID,token=process.env.UCS_RUNNER_TOKEN,port=Number(process.env.UCS_RUNNER_PORT||0);
 if(!/^[A-Za-z0-9._~-]{32,256}$/.test(token||""))throw Error("Set UCS_RUNNER_TOKEN explicitly");
 const file=join(__dirname,"library.jsx"),fingerprint=createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -16,6 +17,7 @@ const manifest=validateManifest({format:"architect-project-library-v1",projectId
 const html='<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><style>html,body,#root{margin:0;width:100%;height:100%;font:16px Arial,sans-serif;background:#f4efe4;color:#2d2420}html[data-theme=dark],html[data-theme=dark] body,html[data-theme=dark] #root{background:#24232e;color:#f6e8df}.project-panel{box-sizing:border-box;padding:38px;display:flex;flex-direction:column;gap:22px;width:100%;height:100%;border:5px solid #a95050}.project-panel h1{font-size:30px;margin:0}.project-body{display:flex;flex-direction:column;align-items:flex-start;gap:20px}.project-counter{font:inherit;background:#a95050;color:white;border:0;border-radius:20px;padding:14px 28px}.project-text{margin:0;line-height:1.6}</style></head><body><div id="root"></div></body></html>';
 app.commandLine.appendSwitch("force-device-scale-factor","1");
 const sessions=new Map();
+const screens=openProjectScreens(manifest,process.env.UCS_PROJECT_SCREENS?resolve(process.env.UCS_PROJECT_SCREENS):join(__dirname,"screens.json"));
 async function bundle(){const vite=await import("vite");const result=await vite.build({configFile:false,logLevel:"error",define:{"process.env.NODE_ENV":JSON.stringify("production")},build:{write:false,minify:false,lib:{entry:file,name:"ExternalProject",formats:["iife"]}}});const output=(Array.isArray(result)?result[0]:result).output;return output.find(x=>x.type==="chunk").code;}
 async function mount(code,composition,scenario){
  const partition=session.fromPartition("external-ucs-"+randomUUID(),{cache:false});
@@ -46,8 +48,8 @@ app.whenReady().then(async()=>{
  const code=await bundle();
  // Production sample can be launched directly, with exactly the same project
  // library and composition mount used by the preview runner.
- if(process.env.UCS_PRODUCTION_COMPOSITION){
-  const composition=validateComposition(manifest,JSON.parse(process.env.UCS_PRODUCTION_COMPOSITION)),scenario=validateScenario(JSON.parse(process.env.UCS_PRODUCTION_SCENARIO));
+ if(process.env.UCS_PRODUCTION_COMPOSITION||process.env.UCS_PRODUCTION_SCREEN){
+  const source=process.env.UCS_PRODUCTION_SCREEN?screens.acquire(process.env.UCS_PRODUCTION_SCREEN):{composition:JSON.parse(process.env.UCS_PRODUCTION_COMPOSITION),scenario:JSON.parse(process.env.UCS_PRODUCTION_SCENARIO)};const composition=validateComposition(manifest,source.composition),scenario=validateScenario(source.scenario);
   const w=await mount(code,composition,scenario),image=await w.webContents.capturePage(undefined,{stayHidden:true});
   require("node:fs").writeFileSync(process.env.UCS_PRODUCTION_OUTPUT,image.toPNG());w.destroy();app.exit(0);return;
  }
@@ -55,9 +57,12 @@ app.whenReady().then(async()=>{
  const server=http.createServer((req,res)=>{
   if(!allowed(req)){send(res,403,{error:"Access denied"});return;}
   if(req.method==="GET"&&req.url==="/v1/library"){send(res,200,manifest);return;}
-  if(req.method!=="POST"||!["/v1/render","/v1/interact"].includes(req.url)){send(res,404,{error:"Unknown operation"});return;}
+  if(req.method==="GET"&&req.url==="/v1/screens"){try{send(res,200,{screens:screens.list()});}catch(e){send(res,400,{error:"Invalid source store"});}return;}
+  if(req.method!=="POST"||!["/v1/render","/v1/interact","/v1/screen","/v1/screen/apply"].includes(req.url)){send(res,404,{error:"Unknown operation"});return;}
   const task=async()=>{try{
    const input=await body(req);
+   if(req.url==="/v1/screen"){send(res,200,screens.acquire(input.key));return;}
+   if(req.url==="/v1/screen/apply"){send(res,200,screens.apply(input));return;}
    if(req.url==="/v1/render"){
     const composition=validateComposition(manifest,input.composition),scenario=validateScenario(input.scenario),id=randomUUID(),window=await mount(code,composition,scenario);
     const state={composition,scenario,window};sessions.set(id,state);
