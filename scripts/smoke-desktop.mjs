@@ -971,17 +971,23 @@ try{
  assert.equal((await tool("read_source",{...sourceArgs,path:".env"})).isError,true);
  await writeFile(join(source,"example.rs"),"fn stale_smoke() {}\n");
  assert.equal((await tool("read_source",sourceArgs)).isError,true);
- const deltaBase=JSON.parse((await tool("repository_overview",{})).content[0].text).generation;
+ await page.getByRole("button",{name:"Repository",exact:true}).click();
+ const completeRepoRescan=async previous=>{
+  await page.getByRole("button",{name:"Full rescan",exact:true}).click();
+  await page.waitForFunction(async({id,previous})=>{
+   const status=await window.architect.call("repository.status",{projectId:id});
+   return status.status==="ready"&&status.generation!==previous;
+  },{id:project.id,previous});
+  await page.locator("button:enabled").filter({hasText:/^Full rescan$/}).waitFor();
+  return JSON.parse((await tool("repository_overview",{})).content[0].text).generation;
+ };
+ // Reconcile edits from the earlier repository journeys before measuring this delta.
+ const deltaBase=await completeRepoRescan(JSON.parse((await tool("repository_overview",{})).content[0].text).generation);
+ await writeFile(join(source,"example.rs"),"fn stale_smoke() {}\n// delta modification\n");
  await writeFile(join(source,"added-delta.rs"),"pub fn added_delta() {}\n");
  await rm(join(source,"retired-source.rs"));
  await writeFile(join(source,".ignore"),"concealed.rs\n");
- await page.getByRole("button",{name:"Repository",exact:true}).click();
- await page.getByRole("button",{name:"Full rescan",exact:true}).click();
- await page.waitForFunction(async({id,deltaBase})=>{
-  const status=await window.architect.call("repository.status",{projectId:id});
-  return status.status==="ready"&&status.generation!==deltaBase;
- },{id:project.id,deltaBase});
- await page.locator("button:enabled").filter({hasText:/^Full rescan$/}).waitFor();
+ await completeRepoRescan(deltaBase);
  const changesPage=async query=>{
   const result=await tool("repository_changes",query);
   assert.equal(result.isError,false,result.content[0]?.text);
@@ -989,7 +995,7 @@ try{
  };
  const deltaStart=await changesPage({sinceGeneration:deltaBase,limit:1,budgetBytes:2048});
  assert.equal(deltaStart.nextOffset,1);
- assert.equal(deltaStart.removed,1);
+ assert.equal(deltaStart.removed,1,JSON.stringify(deltaStart));
  assert.equal(deltaStart.partial,true);
  assert.equal((await tool("repository_changes",{offset:1})).isError,true);
  const remaining=await changesPage({generation:deltaStart.generation,sinceGeneration:deltaBase,offset:deltaStart.nextOffset});
