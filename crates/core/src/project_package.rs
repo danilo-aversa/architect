@@ -75,7 +75,7 @@ fn validate_scope(c:&Connection,p:&str)->Result<()>{
 }
 pub(super) fn export(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<Value>{
  let scratch=Scratch::create()?;
- let mut package=open(&scratch.0.join("package.sqlite"))?;
+ let mut package=open(&scratch.0.join("package.sqlite")).context("Could not stage portable project")?;
  let mut receipt=copy_project(c,&mut package,p,include_assets)?;
  package.pragma_update(None,"application_id",MAGIC)?;
  let saved=backup::create(&package,path)?;

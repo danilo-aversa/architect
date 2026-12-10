@@ -5,9 +5,10 @@ pub(super) fn create(c:&Connection,path:&Path)->Result<Value>{
     let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new backup filename; existing files are never overwritten")?;
     drop(file);
     let result=(||->Result<Value>{
-        let target=path.to_str().ok_or_else(||anyhow!("Unsupported backup filename encoding"))?;
+        let sqlite_path=sqlite_file_path(path)?;
+        let target=sqlite_path.to_str().ok_or_else(||anyhow!("Unsupported backup filename encoding"))?;
         c.execute("VACUUM INTO ?1",[target])?;
-        let copy=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let copy=open_sqlite(path,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let checked:String=copy.query_row("PRAGMA quick_check",[],|r|r.get(0))?;
         ensure!(checked=="ok","Backup integrity check failed");
         let version:i64=copy.query_row("PRAGMA user_version",[],|r|r.get(0))?;
@@ -36,7 +37,7 @@ pub(super) fn verified(path:&Path)->Result<(Connection,Value)>{
     let mut file=fs::File::open(path)?;
     let mut header=[0u8;16];file.read_exact(&mut header)?;
     ensure!(&header==b"SQLite format 3\0","Not a SQLite database");drop(file);
-    let c=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let c=open_sqlite(path,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     c.busy_timeout(Duration::from_secs(3))?;
     c.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;")?;
     let version:i64=c.query_row("PRAGMA user_version",[],|r|r.get(0))?;
@@ -128,5 +129,30 @@ mod tests{
         assert_eq!(super::super::dispatch(&mut c,"context.overview",&json!({"projectId":p})).unwrap()["changeCursor"],"1");
         assert!(super::super::dispatch(&mut c,"register.create",&json!({"projectId":p,"registerId":Uuid::new_v4().to_string(),"name":"New register"})).is_ok());
         drop(c);fs::remove_dir_all(dir).unwrap();
+    }
+    #[cfg(windows)]
+    #[test]
+    fn backup_and_restore_support_long_configured_paths() {
+        let temp=std::env::temp_dir().join(format!("architect-long-path-{}",Uuid::new_v4()));
+        let mut long=temp.clone();
+        while long.to_string_lossy().len()<300 { long.push("configured-workspace-location"); }
+        fs::create_dir_all(&long).unwrap();
+        let db=long.join("workspace.sqlite");
+        let copy=long.join("backup.sqlite");
+        let restored=long.join("restored.sqlite");
+        let mut source=open(&db).expect("open workspace at the configured path");
+        let project=crate::dispatch(&mut source,"project.create",&json!({"name":"Long path fixture"})).unwrap();
+        assert_eq!(create(&source,&copy).unwrap()["projects"],1);
+        assert!(create(&source,&copy).is_err());
+        assert_eq!(restore(&copy,&restored).unwrap()["restored"],true);
+        let target=open(&restored).unwrap();
+        assert_eq!(get_project(&target,project["id"].as_str().unwrap()).unwrap()["name"],"Long path fixture");
+        let portable=long.join("portable-project.sqlite");
+        let id=project["id"].as_str().unwrap();
+        crate::project_package::export(&source,id,&portable,false).unwrap();
+        let mut fresh=init(Connection::open_in_memory().unwrap()).unwrap();
+        assert_eq!(crate::project_package::import(&mut fresh,&portable).unwrap()["project"]["id"],id);
+        drop(target);drop(source);
+        fs::remove_dir_all(temp).unwrap();
     }
 }

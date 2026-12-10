@@ -30,7 +30,26 @@ const PROJECT: &str = "id,name,root,updated_at,seq";
 const NOTE: &str = "id,project_id,title,kind,summary,body,provenance,visibility,revision,archived,updated_at,occurred_on,rule_area";
 const SUMMARY: &str = "id,project_id,title,kind,summary,provenance,visibility,revision,archived,updated_at";
 
-fn open(path: &Path) -> Result<Connection> { init(Connection::open(path)?) }
+#[cfg(windows)]
+fn sqlite_file_path(path: &Path) -> Result<std::path::PathBuf> {
+    let path = std::path::absolute(path)?;
+    // SQLite appends journal and WAL suffixes to the database filename.
+    if path.as_os_str().len() < 240 { return Ok(path); }
+    let parent = path.parent().context("Missing SQLite parent directory")?;
+    let file = path.file_name().context("Missing SQLite filename")?;
+    Ok(fs::canonicalize(parent)?.join(file))
+}
+#[cfg(not(windows))]
+fn sqlite_file_path(path: &Path) -> Result<std::path::PathBuf> { Ok(path.to_owned()) }
+
+fn open_sqlite(path: &Path, flags: rusqlite::OpenFlags) -> Result<Connection> {
+    let path = sqlite_file_path(path)?;
+    #[cfg(windows)]
+    { Ok(Connection::open_with_flags_and_vfs(path, flags, "win32-longpath")?) }
+    #[cfg(not(windows))]
+    { Ok(Connection::open_with_flags(path, flags)?) }
+}
+fn open(path: &Path) -> Result<Connection> { init(open_sqlite(path, rusqlite::OpenFlags::default())?) }
 fn init(c: Connection) -> Result<Connection> { init_to_version(c,SCHEMA_VERSION) }
 fn init_to_version(mut c:Connection,target:i64)->Result<Connection>{
     ensure!((1..=SCHEMA_VERSION).contains(&target),"Unsupported schema version");
