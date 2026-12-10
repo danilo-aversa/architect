@@ -457,7 +457,7 @@ fn validate_model(kind:&str,a:&Value)->Result<Value>{
         "Component"=>json!({}),
         _=>bail!("Invalid architecture kind")
     };
-    ensure!(prototype||serde_json::to_vec(&result)?.len()<=16*1024,"Architecture model exceeds its byte limit");Ok(result)
+    ensure!(prototype||project_library||serde_json::to_vec(&result)?.len()<=16*1024,"Architecture model exceeds its byte limit");Ok(result)
 }
 fn entity_row(r:&Row<'_>)->rusqlite::Result<Value>{
     Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,
