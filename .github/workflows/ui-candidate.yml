@@ -39,7 +39,8 @@ jobs:
       - name: Host regression and permission isolation
         shell: pwsh
         run: |
-          node --test scripts/core-client.test.cjs scripts/github-client.test.cjs scripts/xlsx-import.test.cjs scripts/storage.test.cjs scripts/janitor.test.cjs scripts/tunnel-manager.test.cjs scripts/project-access.test.cjs scripts/plugin-package.test.mjs
+          node --check scripts/smoke-desktop.mjs
+          node --test scripts/core-client.test.cjs scripts/github-client.test.cjs scripts/xlsx-import.test.cjs scripts/word-import.test.cjs scripts/storage.test.cjs scripts/janitor.test.cjs scripts/tunnel-manager.test.cjs scripts/project-access.test.cjs scripts/plugin-package.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Host regressions failed' }
       - name: Shared UI contract
         run: npm run test:ui

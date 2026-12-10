@@ -7,6 +7,7 @@ import {spawn,execFileSync} from "node:child_process";
 import {createInterface} from "node:readline";
 import {randomUUID} from "node:crypto";
 import workbookFixture from "./xlsx-fixture.cjs";
+import wordFixture from "./word-fixture.cjs";
 import {assertSharedUi,assertTokenPropagation} from "./ui-runtime.mjs";
 const applicationDir=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpacked");
 const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-smoke-"));let app,client;const bridgeProcesses=new Set();
@@ -1184,13 +1185,47 @@ try{
  assert.ok(destination);
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},markdownPath);
  await page.getByRole("button",{name:"Documents",exact:true}).click();
- await page.getByRole("button",{name:"Import Markdown",exact:true}).click();
- await page.getByText("Markdown imported · 1 sections",{exact:true}).waitFor();
+ await page.getByRole("button",{name:"Import document",exact:true}).click();
+ await page.getByText("Document imported · 1 sections",{exact:true}).waitFor();
  const stableMarkdown=await page.evaluate(({projectId,documentId,id})=>window.architect.call("document.section.get",{projectId,documentId,id}),
   {projectId:destination.id,documentId:transferredDoc,id:transferredSection});
  assert.equal(stableMarkdown.body,transferredBody);
  assert.equal(stableMarkdown.title,"Original section #");
  console.log("Markdown round trip: installed IPC export and UI import, stable section IDs and exact bodies PASS");
+ {
+ const wordPath=join(data,"Imported field guide.docx");
+ await writeFile(wordPath,wordFixture.zip(wordFixture.fixture()));
+ await app.evaluate(({dialog},path)=>{
+  dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});
+  dialog.showMessageBox=async(_window,options)=>{
+   if(options.title!=="Preview Word import"||!options.message.includes("3 sections"))throw Error("Missing Word preview");
+   return {response:0};
+  };
+ },wordPath);
+ const wordResult=()=>page.evaluate(async projectId=>{
+  const list=await window.architect.call("document.list",{projectId,limit:40});
+  return list.items.filter(item=>item.title==="Imported field guide");
+ },destination.id);
+ const cancelled=await page.evaluate(projectId=>window.architect.importDocument(projectId),destination.id);
+ assert.equal(cancelled,null);
+ assert.equal((await wordResult()).length,0);
+ await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1});});
+ await page.getByRole("button",{name:"Import document",exact:true}).click();
+ await page.getByText("Document imported · 3 sections",{exact:true}).waitFor();
+ const [wordDocument]=await wordResult();
+ assert.equal(wordDocument.origin,"Imported field guide.docx");
+ const wordOutline=await page.evaluate(({projectId,documentId})=>window.architect.call("document.sections",{projectId,documentId}),{projectId:destination.id,documentId:wordDocument.id});
+ const overview=wordOutline.items.find(item=>item.title==="Overview");
+ const details=wordOutline.items.find(item=>item.title==="Details");
+ assert.equal(details.parentId,overview.id);
+ const wordBody=await page.evaluate(({projectId,documentId,id})=>window.architect.call("document.section.get",{projectId,documentId,id}),{projectId:destination.id,documentId:wordDocument.id,id:overview.id});
+ assert.match(wordBody.body,/https:\/\/example\.test\/guide%28a%29/);
+ assert.ok(wordBody.body.includes("local label")&&!wordBody.body.includes("file:///"));
+ await page.getByRole("button",{name:"Import document",exact:true}).click();
+ await page.getByText("Identical document already imported",{exact:true}).waitFor();
+ assert.deepEqual((await wordResult()).map(item=>item.id),[wordDocument.id]);
+ console.log("Word import: preview cancellation, hierarchy, safe link, source filename and deduplication PASS");
+ }
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},portableFile);
  await page.getByRole("button",{name:"Import portable project",exact:true}).click();await page.getByText(/Project imported · Smoke project/).waitFor();
  const importedNotes=await page.evaluate(projectId=>window.architect.call("note.list",{projectId,limit:40}),project.id);

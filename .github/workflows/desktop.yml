@@ -73,7 +73,7 @@ jobs:
         run: npm run test:github
       - name: Workbook import tests
         if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
-        run: npm run test:xlsx
+        run: npm run test:xlsx && npm run test:word
       - name: Explicit storage tests
         if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         run: npm run test:storage

@@ -1,5 +1,5 @@
 const {app,BrowserWindow,ipcMain,dialog,clipboard,Menu,safeStorage,session}=require("electron");
-const {join,resolve}=require("node:path");const {randomUUID}=require("node:crypto");const github=require("./github-client.cjs");
+const {join,resolve,extname}=require("node:path");const {randomUUID}=require("node:crypto");const github=require("./github-client.cjs");
 const {mkdirSync,readdirSync,realpathSync,existsSync,rmSync}=require("node:fs");const {CoreClient}=require("./core-client.cjs");const {LocalAccess,ProjectAccess}=require("./local-access.cjs");const {installedScreen}=require("./ux-lab.cjs");
 const storageApi=require("./storage.cjs");let storage;
 try{storage=storageApi.boot({argv:process.argv,env:process.env,executable:process.execPath,packaged:app.isPackaged});if(storage)storageApi.apply(app,storage.config);}
@@ -133,9 +133,31 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   });
   ipcMain.handle("architect:document-import",async(e,projectId)=>{
     if(!trusted(e))throw Error("Operation not available.");
-    const r=await dialog.showOpenDialog(win,{title:"Import Markdown document",properties:["openFile"],filters:[{name:"Markdown",extensions:["md","markdown"]}]});
-    if(r.canceled||!r.filePaths[0])return null;
-    return core.call("document.import",{projectId,path:r.filePaths[0]});
+    const instance=core;
+    const selection=await dialog.showOpenDialog(win,{title:"Import document",properties:["openFile"],filters:[
+      {name:"Supported documents",extensions:["md","markdown","docx"]},
+      {name:"Markdown",extensions:["md","markdown"]},
+      {name:"Word document",extensions:["docx"]}
+    ]});
+    if(selection.canceled||!selection.filePaths[0])return null;
+    if(!trusted(e)||core!==instance)throw Error("Workspace changed during import.");
+    const path=selection.filePaths[0];
+    const extension=extname(path).toLowerCase();
+    if(extension===".md"||extension===".markdown")return instance.call("document.import",{projectId,path});
+    if(extension!==".docx")throw Error("Choose a Markdown or DOCX document.");
+
+    const {readWordDocument}=require("./word-import.cjs");
+    const preview=await readWordDocument(path);
+    if(!trusted(e)||core!==instance)throw Error("Workspace changed during import.");
+    const headings=preview.sections.slice(0,5).map(section=>section.title).join(" · ");
+    const answer=await dialog.showMessageBox(win,{type:"question",buttons:["Cancel","Import document"],defaultId:0,cancelId:0,
+      title:"Preview Word import",message:preview.title+" · "+preview.sections.length+" sections",
+      detail:headings+(preview.sections.length>5?" …":"")+"\n\nImports heading structure, text and HTTP(S) links. Tables become text. Layout, images and embedded objects are omitted."});
+    if(answer.response!==1)return null;
+    const actual=await readWordDocument(path);
+    if(actual.digest!==preview.digest)throw Error("Word document changed since preview; select it again.");
+    if(!trusted(e)||core!==instance)throw Error("Workspace changed during import.");
+    return instance.call("document.import.word",{projectId,...actual});
   });
   ipcMain.handle("architect:document-export",async(e,projectId,documentId)=>{
     if(!trusted(e))throw Error("Operation not available.");
