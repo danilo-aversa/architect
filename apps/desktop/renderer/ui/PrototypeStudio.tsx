@@ -35,7 +35,7 @@ export type StudioRange={min:number;max:number;step:number};
 export type StudioNode={choices?:StudioChoice[];range?:StudioRange;filterValue?:string;definition?:StudioComponentDefinition;tableData?:StudioTableData;parentId?:string;slot?:string;layout?:StudioLayout;widthMode?:StudioSizeMode;heightMode?:StudioSizeMode;id:string;kind:string;label:string;value:string;variant:ButtonVariant;state:string;screen?:string;targetScreen?:string;rect?:StudioRect;appearance?:StudioAppearance;group?:string;componentKey?:string;componentRevision?:string;visual?:"text"|"box"|"button"|"input"|"checkbox"|"select"|"icon";icon?:string;size?:ButtonSize;presentation?:"standard"|"icon";textRole?:"span"|"p"|"h1"|"h2"|"h3"|"small"|"code"|"strong";selected?:boolean;expanded?:boolean;collapsible?:boolean;tone?:"info"|"success"|"warning"|"danger"|"neutral"|"running";nativeTitle?:string;actionLabel?:string;shellChrome?:ArchitectShellChrome};
 export type StudioSourceLink={sourceName:string;baseline:string;origins:{source:string;local:string}[]};
 export type StudioFrame={sourceLink?:StudioSourceLink;name:string;width:number;height:number;background:string;layout?:StudioLayout;compositionVersion?:1};
-export type StudioDocument={frames?:StudioFrame[];nodes:StudioNode[];initialScreen?:string};
+export type StudioDocument={frames?:StudioFrame[];nodes:StudioNode[];initialScreen?:string;externalComposition?:import("./ExternalStudio.js").ExternalDesign};
 export type StudioCatalogueItem={key:string;name:string;revision:string;kind:string;sample?:StudioNode;definition?:StudioComponentDefinition;available?:boolean};
 export const studioKinds=["Heading","Text","Button","Input","Checkbox","Accordion","Frame","Card","Sidebar","Navigation","Table","Modal"];
 

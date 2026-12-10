@@ -1,11 +1,12 @@
 "use strict";
-const {ExternalPreviewClient}=require("./external-preview.cjs");
+const {ExternalPreviewClient,validateManifest,validateComposition}=require("./external-preview.cjs");
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function registerExternalPreview({ipcMain,trusted,selected,approve,client=new ExternalPreviewClient()}){
  let epoch=0;
  function disconnect(){epoch++;client.disconnect();}
  function guard(event,projectId){if(!trusted(event)||typeof projectId!=="string"||!UUID.test(projectId)||selected()!==projectId)throw Error("External preview unavailable for this project");}
  function handle(name,callback){ipcMain.handle("architect:external-preview-"+name,callback);}
+ handle("validate",(e,p,m,c)=>{guard(e,p);return validateComposition(validateManifest(m,p),c);});
  handle("status",(e,p)=>{guard(e,p);return client.status(p);});
  handle("connect",async(e,p,options)=>{
   guard(e,p);

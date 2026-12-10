@@ -140,3 +140,23 @@ The insertion rail opens in Library mode. Free concept shapes are a separate exp
 ### Composed layouts
 
 Prototype frames may have a row, column or responsive grid layout. Native container nodes accept child references through `parentId` and an explicit `slot`, with token-based `layout` (direction, gap/padding 0–5, alignment, columns 1–6) and `widthMode` / `heightMode` (fixed, fill, hug). Unparented legacy nodes with no frame layout retain their absolute coordinates. The editor supports parent selection, slot selection, Auto layout wrapping, hierarchy-preserving duplicate and descendant removal. The real production ArchitectShell is shared with the main application; a shell prototype renders real navigation and page content slots, not a reconstruction. Native interactions in the prototype are simulations. The full-screen player distinguishes Fit (uniform scaling), 100% and Adaptive (actual viewport, auto-layout frames only). Historical revisions are preserved.
+
+
+## External project library in Prototype Studio (UCS v1)
+
+Use an independently launched renderer that owns the project's real component implementations. Architect does not load or execute project code in its trusted renderer. The reference React/Electron adapter is `examples/external-ucs/runner.cjs`; from a development checkout with installed npm dependencies, run:
+
+```powershell
+$env:UCS_PROJECT_ID = '<selected Architect project UUID>'
+$env:UCS_RUNNER_TOKEN = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+$env:UCS_RUNNER_PORT = '0'
+npx electron examples/external-ucs/runner.cjs
+```
+
+Use the printed `UCS_EXTERNAL_READY` port and the session token in a new UI/UX Prototype → Concept → Use project library. Approve the native connection prompt only for a trusted local runner. The token is not persisted; switching projects revokes the connection. Stop the runner separately after use.
+
+The adapter binds to loopback only. Its authenticated endpoints are GET /v1/library, POST /v1/render, and POST /v1/interact. The manifest declares project identity, a fingerprinted library revision, component keys/revisions, typed properties, slot cardinality and accepted component types, and typed events. The canonical composition is a rooted instance graph, not reconstructed JSX or a screenshot. The runner returns actual PNG pixels and instance geometry; supported events are sent back to that process. The source JSON can be exported to the project's integration code, imported, or three-way merged against a retained baseline. Unknown/mismatched revisions and invalid graphs are rejected; the native disconnected catalogue specimens make no runtime calls.
+
+Save the prototype as a normal revisioned Architecture record. The saved design contains the manifest, compositions, scenarios and baselines, not executable source, tokens or cached screenshots. For an existing library with a different revision, reconnecting is not a silent upgrade: resolve the component contract migration explicitly. The sample demonstrates actual React parity and interaction, not a generic importer for arbitrary legacy JSX or every framework.
+
+Run `node scripts/external-ucs-electron.cjs` after `npm run build` on a Windows development host with installed Electron and Edge to qualify the sample runtime and Studio journey. The browser fixture checks the authoring workflow; Rust Core separately checks real database revision persistence. Installed-app QA remains a distinct requirement.

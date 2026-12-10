@@ -14,6 +14,7 @@ fn snapshot_model(v:&Value,source:&str,local:&str,map:&HashMap<String,(String,bo
     let (new_id,_)=map.get(source_id).ok_or_else(||anyhow!("Catalogue contains an unmapped entity"))?;
     let status=ui_choice(v,"status",&["Planned","Implemented","Retired"])?;
     let mut model=validate_model("UI pattern",v)?;
+    external_ucs::scope(&model["ui"],local)?;
     ensure!(model.get("ui").is_some(),"Catalogue entry lacks structured UI metadata");
     let refs=model["ui"]["alternatives"].as_array_mut().ok_or_else(||anyhow!("Invalid alternative list"))?;
     for a in refs{
@@ -71,7 +72,7 @@ pub(super) fn import_bundle(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let mut map=HashMap::<String,(String,bool)>::new();let mut keys=HashSet::new();let mut source_revisions=HashMap::new();
     for e in entities{
         let source_id=id(e,"id")?;ensure!(e["projectId"]==source&&e["kind"]=="UI pattern","Catalogue entity scope/type mismatch");
-        let model=validate_model("UI pattern",e)?;let key=s(&model["ui"],"key")?;ensure!(keys.insert(key.to_owned()),"Duplicate catalogue key");
+        let model=validate_model("UI pattern",e)?;external_ucs::scope(&model["ui"],p)?;let key=s(&model["ui"],"key")?;ensure!(keys.insert(key.to_owned()),"Duplicate catalogue key");
         let revision=s(e,"revision")?.parse::<i64>()?;ensure!(revision>0,"Invalid entity revision");
         let existing:Option<(String,String)>=tx.query_row("SELECT id,model_json FROM architecture_entities WHERE project_id=?1 AND (json_extract(model_json,'$.ui.key')=?2 OR (json_extract(model_json,'$.ui.origin.projectId')=?3 AND json_extract(model_json,'$.ui.origin.id')=?4)) ORDER BY id LIMIT 1",params![p,key,source,source_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         let mapping=if let Some((id,model))=existing{let model:Value=serde_json::from_str(&model)?;let o=&model["ui"]["origin"];
