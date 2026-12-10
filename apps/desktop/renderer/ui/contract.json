@@ -27,7 +27,8 @@
     "markdown.ts",
     "PrototypeStudio.tsx",
     "NativeSpecimens.tsx",
-    "NativeInstances.tsx"
+    "NativeInstances.tsx",
+    "ArchitectShell.tsx"
   ],
   "styles": [
     "styles/foundation.css",
@@ -163,7 +164,8 @@
     "hasNativeSpecimen",
     "nativeSpecimenKeys",
     "studioNativeKind",
-    "ArchitectureGraph"
+    "ArchitectureGraph",
+    "ArchitectShell"
   ],
   "components": [
     "Accordion",
@@ -268,7 +270,8 @@
     "StudioPlayer",
     "StudioWindow",
     "NativeComponentPreview",
-    "ArchitectureGraph"
+    "ArchitectureGraph",
+    "ArchitectShell"
   ],
   "layoutClasses": [
     "actions",

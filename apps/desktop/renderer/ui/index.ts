@@ -29,3 +29,5 @@ export { WorkspaceNavigation, WorkspacePage, CollectionHeader, WorkspaceEmpty, M
 export {StudioEditor,StudioPlayer,StudioWindow,normalizeStudio,studioFrames,studioKinds,studioNativeKind,type StudioDocument,type StudioNode,type StudioFrame,type StudioCatalogueItem} from "./PrototypeStudio.js";
 
 export {NativeComponentPreview,hasNativeSpecimen,nativeSpecimenKeys} from "./NativeSpecimens.js";
+
+export {ArchitectShell,type ArchitectRoutes,type ArchitectRoute} from "./ArchitectShell.js";

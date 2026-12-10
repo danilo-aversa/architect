@@ -325,6 +325,26 @@ async function nativeCatalogueAudit(){
   }
   assert.equal(authorable,Object.keys(supported).length,"Every registered adapter must be exercised through the real catalogue");
   report.journeys.push({name:"Native Studio insertion and explicit unavailable classification",status:"PASS",source:"renderer-fixture",authorable,unavailable});
+  // Real editor: native production shell + native Panel with nested Save.
+  await editor.getByRole("combobox",{name:"Screen layout",exact:true}).selectOption("column");
+  await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.architect-shell");
+  await editor.locator(".studio-rail").getByRole("button",{name:"ArchitectShell",exact:true}).click();
+  await editor.getByRole("combobox",{name:"Width sizing",exact:true}).selectOption("fill");
+  await editor.getByRole("combobox",{name:"Height sizing",exact:true}).selectOption("fill");
+  const shell=editor.locator('[data-native-binding="component.architect-shell"]');await shell.locator(".sidebar").waitFor();
+  await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.panel");
+  await editor.locator(".studio-rail").getByRole("button",{name:"Panel",exact:true}).click();
+  await editor.getByRole("combobox",{name:"Parent container",exact:true}).selectOption({label:"ArchitectShell"});
+  await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.button");
+  await editor.locator(".studio-rail").getByRole("button",{name:"Button",exact:true}).click();
+  await editor.getByRole("combobox",{name:"Parent container",exact:true}).selectOption({label:"Panel"});
+  await editor.getByRole("textbox",{name:"Element label",exact:true}).fill("Composed Save");
+  await shell.locator('[data-native-binding="component.panel"] [data-native-binding="component.button"]').waitFor();
+  await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
+  const composed=player.locator('[data-native-binding="component.architect-shell"]');
+  await composed.getByRole("button",{name:"Composed Save",exact:true}).waitFor();await composed.getByRole("button",{name:"Composed Save",exact:true}).click();
+  const frameSize=await player.locator(".studio-frame").evaluate(e=>({width:e.clientWidth,host:e.closest(".studio-stage-scroll").clientWidth}));assert.equal(frameSize.width,frameSize.host,"Adaptive presentation must use the viewport without zooming the components");
+  await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
   await editor.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
   assert.deepEqual(errors,[],"Native component specimen console errors");
   assert.deepEqual(await p.evaluate(()=>window.__uxFixture.errors.slice()),[],"Native component specimen fixture errors");
