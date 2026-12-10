@@ -667,14 +667,12 @@
       "slots": [],
       "props": [
         "icon",
-        "actionLabel",
-        "size"
+        "actionLabel"
       ],
       "states": [
         "Default",
         "Disabled"
-      ],
-      "variants": true
+      ]
     },
     "component.radio-group": {
       "kind": "Checkbox",
