@@ -380,10 +380,11 @@ function RegisterFilterDialog({columns,filters,onApply,onClose}:{
  </ModalWindow>;
 }
 
-type LinkedRegisterKind="work"|"chat"|"architecture"|"chronology";
+type LinkedRegisterKind="work"|"chat"|"architecture"|"chronology"|"catalogue";
 type WorkQueueItem={id:string;workId:string;title:string;status:string;priority:string;owner:string;area:string};
 type ChatSlotItem={id:string;label:string;availability:string;role:string;area:string};
 type ArchitectureInventoryItem={id:string;name:string;kind:string;status:string;description:string;archived:boolean};
+type CatalogueRegisterItem=ArchitectureInventoryItem & {uiKey:string|null;uiSubtype:string};
 type ChronologyRegisterItem={id:string;title:string;kind:"Decision"|"Event";summary:string;provenance:string;archived:boolean;date:string|null;superseded:boolean};
 type LinkedRegisterRow={target:RegisterTarget;values:string[]};
 type LinkedRegisterPage<T>={items:T[];nextOffset:number|null};
@@ -398,7 +399,10 @@ const linkedRegisters={
   columns:["Record","Type","Status","Description"],titleColumn:0,empty:"No matching architecture records"},
  chronology:{name:"Project chronology",filter:"type",all:"All types",archiveLabel:"Archived chronology records",
   options:["Decision","Event"],columns:["Date","Record","Type","Provenance","Decision status","Summary"],
-  titleColumn:1,empty:"No matching chronology records"}
+  titleColumn:1,empty:"No matching chronology records"},
+ catalogue:{name:"UI/UX catalogue",filter:"type",all:"All types",archiveLabel:"Archived catalogue records",
+  options:["Design system","Foundation token","Primitive","Component","Pattern","Layout","Screen/flow","Guideline"],
+  columns:["Record","Type","Key","Status"],titleColumn:0,empty:"No matching catalogue records"}
 };
 
 async function loadLinkedRegister(kind:LinkedRegisterKind,projectId:string,query:string,filter:string,offset:number,archived:boolean):Promise<LinkedRegisterPage<LinkedRegisterRow>>{
@@ -422,6 +426,15 @@ async function loadLinkedRegister(kind:LinkedRegisterKind,projectId:string,query
   return {nextOffset:page.nextOffset,items:page.items.map(item=>({
    target:{id:item.id,name:item.name,targetKind:"entity",archived:item.archived,kind:item.kind},
    values:[item.name,item.kind,item.status,item.description]
+  }))};
+ }
+ if(kind==="catalogue"){
+  const page=await api.call<LinkedRegisterPage<CatalogueRegisterItem>>("architecture.list",{
+   ...input,domain:"ui",subtype:filter,uiReferencesOnly:true,archived
+  });
+  return {nextOffset:page.nextOffset,items:page.items.map(item=>({
+   target:{id:item.id,name:item.name,targetKind:"entity",archived:item.archived,kind:item.kind},
+   values:[item.name,item.uiSubtype,item.uiKey??"",item.status]
   }))};
  }
  const page=await api.call<LinkedRegisterPage<ChronologyRegisterItem>>("chronology.list",{...input,recordKind:filter,archived});
@@ -452,7 +465,7 @@ function LinkedRegister({kind,projectId,onOpen}:{kind:LinkedRegisterKind;project
   const reload=({projectId:changedProject}:{projectId:string})=>{
    if(changedProject===projectId){setOffset(0);setRefresh(value=>value+1);}
   };
-  if(kind==="architecture")return api.onArchitectureChanged(reload);
+  if(kind==="architecture"||kind==="catalogue")return api.onArchitectureChanged(reload);
   if(kind==="chronology")return api.onKnowledgeChanged(reload);
   return api.onCollaborationChanged(change=>{if(change.kind===kind)reload(change);});
  },[kind,projectId]);
@@ -602,7 +615,7 @@ export function RegisterPanel({projectId,onClose,onOpenReference}:{projectId:str
  function csv(v:Scalar){let s=display(v);if(typeof v==="string"&&/^[\s]*[=+\-@]|^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}
  async function copyPage(){if(!result)return;if(hasDraft()||hasPending()){setMessage("Save or reset cell drafts before copying.");return;}const c=visibleColumns;const output=[c.map(x=>csv(x.name)).join(","),...result.items.map(r=>c.map(x=>csv((r.cells[x.id]||blank).value)).join(","))].join("\r\n");try{if(new TextEncoder().encode(output).length>65536)throw Error("Page exceeds clipboard limit; use the project JSON export or filter rows");await api.copyText(output);setMessage("Current page CSV copied");}catch(e){setMessage(String(e));}}
  return <WorkspacePage title="Registers" className="register-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}>
- <Layout className="register-layout"><Layout as="section" aria-label="Register collection" className="register-list"><CollectionHeader label="Registers" addLabel="New register" onAdd={()=>form("new")} disabled={busy}/><AccordionSection label="Import data"><FieldLabel className="edit-label">Import delimiter<FieldSelect aria-label="Import delimiter" value={delimiter} disabled={busy} onChange={e=>setDelimiter(e.target.value)}><FieldOption value="comma">Comma (CSV)</FieldOption><FieldOption value="semicolon">Semicolon (CSV)</FieldOption><FieldOption value="tab">Tab (TSV)</FieldOption></FieldSelect></FieldLabel><Button disabled={busy} onClick={()=>importCsv()}>Import CSV / TSV</Button><Button disabled={busy} onClick={()=>importCsv("xlsx")}>Import Excel workbook</Button></AccordionSection>{(["work","chat","architecture","chronology"] as const).map(kind=><ListRow key={kind} selected={linked===kind} disabled={busy} onClick={()=>chooseLinkedRegister(kind)}>{linkedRegisters[kind].name}</ListRow>)}{tables.map(t=><ListRow key={t.id} selected={t.id===active} onClick={()=>choose(t.id)} disabled={busy}>{t.name}</ListRow>)}{tableMore!==null&&<Button onClick={()=>list(tableMore)}>More registers</Button>}</Layout>
+ <Layout className="register-layout"><Layout as="section" aria-label="Register collection" className="register-list"><CollectionHeader label="Registers" addLabel="New register" onAdd={()=>form("new")} disabled={busy}/><AccordionSection label="Import data"><FieldLabel className="edit-label">Import delimiter<FieldSelect aria-label="Import delimiter" value={delimiter} disabled={busy} onChange={e=>setDelimiter(e.target.value)}><FieldOption value="comma">Comma (CSV)</FieldOption><FieldOption value="semicolon">Semicolon (CSV)</FieldOption><FieldOption value="tab">Tab (TSV)</FieldOption></FieldSelect></FieldLabel><Button disabled={busy} onClick={()=>importCsv()}>Import CSV / TSV</Button><Button disabled={busy} onClick={()=>importCsv("xlsx")}>Import Excel workbook</Button></AccordionSection>{(["work","chat","architecture","chronology","catalogue"] as const).map(kind=><ListRow key={kind} selected={linked===kind} disabled={busy} onClick={()=>chooseLinkedRegister(kind)}>{linkedRegisters[kind].name}</ListRow>)}{tables.map(t=><ListRow key={t.id} selected={t.id===active} onClick={()=>choose(t.id)} disabled={busy}>{t.name}</ListRow>)}{tableMore!==null&&<Button onClick={()=>list(tableMore)}>More registers</Button>}</Layout>
  <Layout as="section" className="register-main">
  {linked&&<LinkedRegister key={projectId+linked} kind={linked} projectId={projectId} onOpen={onOpenReference}/>}
  {!linked&&result&&<><RecordToolbar label={result.register.name}><Button presentation="icon" aria-label="Rename" title="Rename" onClick={()=>form("rename")} disabled={busy}><Icon name="edit"/></Button><Button onClick={()=>form("column")} disabled={busy}>Add column</Button><Button disabled={busy||loading||!allColumns.length} onClick={()=>{if(canLeave())setColumnEdit(result.register);}}>Edit column</Button><Button variant="primary" onClick={addRow} disabled={busy||!result.register.columns.length}>Add row</Button><Button disabled={busy||loading||!result.items.length||!result.register.columns.length} onClick={()=>{if(hasDraft()||hasPending()){setMessage("Save or reset cell drafts before pasting.");return;}setPaste({...result,register:{...result.register,columns:visibleColumns}});}}>Paste TSV</Button><Button presentation="icon" aria-label="Refresh" title="Refresh" onClick={()=>{if(canLeave())void load();}}><Icon name="clock"/></Button></RecordToolbar>

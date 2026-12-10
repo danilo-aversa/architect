@@ -686,6 +686,7 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let domain=a.get("domain").and_then(Value::as_str).unwrap_or("all");ensure!(["all","model","ui"].contains(&domain),"Invalid architecture domain");
     let kind=a.get("entityKind").and_then(Value::as_str).unwrap_or("");
     ensure!(kind.is_empty()||KINDS.contains(&kind),"Invalid architecture kind");
+    let ui_references_only=a.get("uiReferencesOnly").and_then(Value::as_bool).unwrap_or(false);
     let subtype=a.get("subtype").and_then(Value::as_str).unwrap_or("");ensure!(subtype.is_empty()||UI_TYPES.contains(&subtype),"Invalid UI/UX subtype");
     let facet=|key:&str|a.get(key).and_then(Value::as_str).unwrap_or("");
     let (surface,task,state,viewport,modality)=(facet("surface"),facet("task"),facet("state"),facet("viewport"),facet("modality"));
@@ -700,8 +701,9 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
       AND (?9='' OR COALESCE(json_extract(s.value,'$.viewport'),'')='' OR lower(json_extract(s.value,'$.viewport'))=lower(?9))
       AND (?10='' OR COALESCE(json_extract(s.value,'$.modality'),'')='' OR lower(json_extract(s.value,'$.modality'))=lower(?10)))))
       AND (?11='' OR kind=?11)
-      ORDER BY CASE WHEN ?3<>'' AND json_extract(model_json,'$.ui.key')=?3 THEN 0 ELSE 1 END,CASE WHEN status='Retired' THEN 1 ELSE 0 END,name COLLATE NOCASE,id LIMIT ?12 OFFSET ?13"))?;
-    let mut rows=st.query_map(params![p,archived,query,domain,subtype,surface,task,state,viewport,modality,kind,l+1,o],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+      AND (NOT ?12 OR (kind='UI pattern' AND COALESCE(json_extract(model_json,'$.ui.subtype'),'Pattern') NOT IN ('Study','Prototype')))
+      ORDER BY CASE WHEN ?3<>'' AND json_extract(model_json,'$.ui.key')=?3 THEN 0 ELSE 1 END,CASE WHEN status='Retired' THEN 1 ELSE 0 END,name COLLATE NOCASE,id LIMIT ?13 OFFSET ?14"))?;
+    let mut rows=st.query_map(params![p,archived,query,domain,subtype,surface,task,state,viewport,modality,kind,ui_references_only,l+1,o],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     for v in &mut rows{
         let description=v["description"].as_str().unwrap_or("");let short=context::clip(description,320).to_owned();v["description"]=json!(short);
         if v["kind"]=="UI pattern"{
@@ -1577,6 +1579,46 @@ mod tests{
     }
     fn link(c:&mut Connection,p:&str,from:&Value,to:&Value,relation:&str)->Result<Value>{
         dispatch(c,"architecture.edge.create",&json!({"projectId":p,"id":uid(),"fromId":from["id"],"targetId":to["id"],"targetKind":"entity","relation":relation,"rationale":""}))
+    }
+    #[test]
+    fn catalogue_projection_excludes_studies_and_prototypes_before_paging() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let other = project(&mut c);
+        let record = |c: &mut Connection, project: &str, name: &str, subtype: &str, key: &str| {
+            dispatch(c, "architecture.save", &json!({
+                "projectId":project,"id":uid(),"name":name,"kind":"UI pattern","status":"Planned",
+                "description":"Catalogue fixture","model":{"ui":{"subtype":subtype,"key":key,"provenance":"Declared"}}
+            })).unwrap()
+        };
+        let study = record(&mut c, &p, "A study", "Study", "study.inventory-fixture");
+        record(&mut c, &p, "B prototype", "Prototype", "prototype.inventory-fixture");
+        let component = record(&mut c, &p, "C component", "Component", "component.inventory-fixture");
+        let pattern = record(&mut c, &p, "D pattern", "Pattern", "pattern.inventory-fixture");
+        let old = record(&mut c, &p, "E archived", "Component", "component.inventory-archived");
+        record(&mut c, &other, "Foreign pattern", "Pattern", "pattern.inventory-foreign");
+        dispatch(&mut c, "architecture.archive", &json!({
+            "projectId":p,"id":old["id"],"revision":old["revision"]
+        })).unwrap();
+
+        let mut input = json!({"projectId":p,"domain":"ui","uiReferencesOnly":true,"query":"catalogue","limit":1});
+        let first = dispatch(&mut c, "architecture.list", &input).unwrap();
+        assert_eq!(first["items"][0]["id"], component["id"]);
+        assert_eq!(first["items"][0]["uiKey"], "component.inventory-fixture");
+        assert_eq!(first["nextOffset"], 1);
+        input["offset"] = first["nextOffset"].clone();
+        let second = dispatch(&mut c, "architecture.list", &input).unwrap();
+        assert_eq!(second["items"][0]["id"], pattern["id"]);
+        assert!(second["nextOffset"].is_null());
+        input["offset"] = json!(0);
+        input["subtype"] = json!("Study");
+        assert_eq!(dispatch(&mut c, "architecture.list", &input).unwrap()["items"], json!([]));
+        input.as_object_mut().unwrap().remove("uiReferencesOnly");
+        assert_eq!(dispatch(&mut c, "architecture.list", &input).unwrap()["items"][0]["id"], study["id"]);
+        input["uiReferencesOnly"] = json!(true);
+        input["archived"] = json!(true);
+        input["subtype"] = json!("Component");
+        assert_eq!(dispatch(&mut c, "architecture.list", &input).unwrap()["items"][0]["id"], old["id"]);
     }
     #[test]
     fn model_inventory_filters_project_kind_and_archive_before_paging() {
