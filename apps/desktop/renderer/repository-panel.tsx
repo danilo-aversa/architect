@@ -28,11 +28,87 @@ function SourceLines({preview,range}:{preview:Preview;range:Range|null}){
  },[preview,range]);
 }
 
+
+type LocalChangeMode = "staged" | "unstaged";
+type LocalGitChange = { path: string; status: string; after: string | null; textEligible: boolean };
+type LocalGitChanges = { index: string; items: LocalGitChange[]; partial: boolean; excluded: number; unavailable?: number };
+
+function LocalGitChangesDialog({projectId, head, onClose}: {projectId: string; head: string; onClose: () => void}) {
+ const [mode, setMode] = useState<LocalChangeMode>("staged");
+ const [data, setData] = useState<LocalGitChanges | null>(null);
+ const [patch, setPatch] = useState<Pick<GitPatch, "path" | "patch"> | null>(null);
+ const [error, setError] = useState("");
+ const [busy, setBusy] = useState(false);
+ const ticket = useRef(0);
+
+ useEffect(() => () => { ticket.current++; }, []);
+
+ async function load(next: LocalChangeMode) {
+  const request = ++ticket.current;
+  setMode(next);
+  setData(null);
+  setPatch(null);
+  setError("");
+  setBusy(true);
+  try {
+   const result = await api.call<LocalGitChanges>("repository.git." + next, {projectId, head});
+   if (ticket.current === request) setData(result);
+  } catch (e) {
+   if (ticket.current === request) setError(formatError(e));
+  } finally {
+   if (ticket.current === request) setBusy(false);
+  }
+ }
+
+ useEffect(() => { void load("staged"); }, [projectId, head]);
+
+ async function open(change: LocalGitChange) {
+  if (!data) return;
+  const request = ++ticket.current;
+  setPatch(null);
+  setError("");
+  setBusy(true);
+  try {
+   const selected = await api.call<Pick<GitPatch, "path" | "patch">>("repository.git." + mode + ".patch", {
+    projectId, head, index: data.index, path: change.path, after: change.after
+   });
+   if (ticket.current === request) setPatch(selected);
+  } catch (e) {
+   if (ticket.current === request) setError(formatError(e));
+  } finally {
+   if (ticket.current === request) setBusy(false);
+  }
+ }
+
+ return <ModalWindow open title="Local Git changes" onClose={onClose} footer={<Button onClick={onClose}>Close</Button>}>
+  <RecordToolbar label="Comparison">
+   <Button aria-pressed={mode === "staged"} onClick={() => void load("staged")}>Staged</Button>
+   <Button aria-pressed={mode === "unstaged"} onClick={() => void load("unstaged")}>Working tree</Button>
+   <Button disabled={busy} onClick={() => void load(mode)}>Refresh changes</Button>
+  </RecordToolbar>
+  {mode === "unstaged" && <Text as="small" className="muted">Compares tracked file bytes with the index. Git filters are disabled.</Text>}
+  {busy && <Text role="status">Reading changes…</Text>}
+  {error && <Text role="alert">{error}</Text>}
+  {data?.partial && <Text as="p" className="muted">The local inspection limit was reached.</Text>}
+  {!!data?.excluded && <Text as="p" className="muted">{data.excluded} excluded index or tree entries.</Text>}
+  {!!data?.unavailable && <Text as="p" className="muted">{data.unavailable} unavailable working files.</Text>}
+  {data?.items.length === 0 && <Text as="p">No changes in the inspected files.</Text>}
+  {data?.items.map(change => <ListRow key={change.path} selected={patch?.path === change.path}
+   disabled={busy || !change.textEligible} onClick={() => void open(change)}>
+   <Text as="strong">{change.path}</Text><Text className="muted">{change.status}</Text>
+  </ListRow>)}
+  {patch && <><Text as="h3">{patch.path}</Text>
+   <ScrollableContent format="pre" label="Local file diff" className="arch-source">{patch.patch}</ScrollableContent>
+  </>}
+ </ModalWindow>;
+}
+
 export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()=>void}){
  const [status,setStatus]=useState<Status|null>(null),[files,setFiles]=useState<FileRef[]>([]),[facts,setFacts]=useState<Fact[]>([]);
  const [mode,setMode]=useState<Mode>("files"),[exact,setExact]=useState(false),[query,setQuery]=useState(""),[scope,setScope]=useState<string|null>(null),[more,setMore]=useState<number|null>(null);
  const [preview,setPreview]=useState<Preview|null>(null),[selected,setSelected]=useState<Fact|null>(null),[info,setInfo]=useState<FileInfo|null>(null);
  const [message,setMessage]=useState(""),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
+ const [gitChangesOpen,setGitChangesOpen]=useState(false);
  const [git,setGit]=useState<GitHead|null>(null),[gitBusy,setGitBusy]=useState(false);const gitTicket=useRef(0);
  const [historyOpen,setHistoryOpen]=useState(false),[history,setHistory]=useState<GitHistory|null>(null),[historyBusy,setHistoryBusy]=useState(false),[historyError,setHistoryError]=useState(""),[commitDetail,setCommitDetail]=useState<GitCommit|null>(null);
  const historyTicket=useRef(0),diffTicket=useRef(0);
@@ -127,7 +203,7 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  {more!==null&&<Button disabled={loading} onClick={()=>load(more)}>More results</Button>}</Layout>
  <Layout as="section" className="repository-preview"> <RecordToolbar label="Index"><Button variant="primary" disabled={busy||status.status==="scanning"} onClick={()=>scan()}>Scan repository</Button><Button disabled={busy||status.status==="scanning"} onClick={()=>scan(true)}>Full rescan</Button><Button disabled={busy||!status.hasSnapshot} onClick={toggleWatch}>{status.watchEnabled?"Disable auto refresh":"Enable auto refresh"}</Button>{status.status==="scanning"&&<Button onClick={cancel}>Cancel scan</Button>}</RecordToolbar>
  {status.status==="scanning"&&<Text as="p" role="status">{status.visited.toLocaleString()} visited · {status.found.toLocaleString()} files</Text>}
- <AccordionSection label="Local Git" defaultOpen><Layout className="context-tools"><Button presentation="icon" aria-label="Refresh Git HEAD" title="Refresh Git HEAD" disabled={gitBusy} onClick={()=>void refreshGit()}><Icon name="clock"/></Button>{git?.commit&&<Button presentation="icon" aria-label="Copy Git commit" title="Copy Git commit" onClick={()=>void api.copyText(git.commit!).catch(e=>setMessage(formatError(e)))}><Icon name="copy"/></Button>}{git?.commit&&<Button disabled={gitBusy} onClick={()=>void loadHistory()}>Git history</Button>}</Layout>{git?<><Metrics label="Local Git HEAD" items={[{label:"Branch",value:git.branch||(git.state==="detached"?"Detached HEAD":"—")},{label:"Commit",value:git.commit?.slice(0,12)||"—"}]}/><Text as="small" className="muted">{git.detail} · {new Date(git.checkedAtMs).toLocaleString()}</Text></>:<Text as="small" className="muted">{gitBusy?"Reading Git HEAD…":"Git metadata unavailable"}</Text>}</AccordionSection>
+ <AccordionSection label="Local Git" defaultOpen><Layout className="context-tools"><Button presentation="icon" aria-label="Refresh Git HEAD" title="Refresh Git HEAD" disabled={gitBusy} onClick={()=>void refreshGit()}><Icon name="clock"/></Button>{git?.commit&&<Button presentation="icon" aria-label="Copy Git commit" title="Copy Git commit" onClick={()=>void api.copyText(git.commit!).catch(e=>setMessage(formatError(e)))}><Icon name="copy"/></Button>}{git?.commit&&<Button disabled={gitBusy} onClick={()=>void loadHistory()}>Git history</Button>}{git?.commit&&<Button disabled={gitBusy} onClick={()=>setGitChangesOpen(true)}>Git changes</Button>}</Layout>{git?<><Metrics label="Local Git HEAD" items={[{label:"Branch",value:git.branch||(git.state==="detached"?"Detached HEAD":"—")},{label:"Commit",value:git.commit?.slice(0,12)||"—"}]}/><Text as="small" className="muted">{git.detail} · {new Date(git.checkedAtMs).toLocaleString()}</Text></>:<Text as="small" className="muted">{gitBusy?"Reading Git HEAD…":"Git metadata unavailable"}</Text>}</AccordionSection>
  <AccordionSection label="Index details">{preview&&<Metrics label="Repository index" items={[{label:"Status",value:status.status+(status.partial?" · partial":"")},{label:"Files",value:status.files.toLocaleString()},{label:"Syntax observations",value:status.semanticFacts.toLocaleString()},{label:"Call sites",value:status.callSites.toLocaleString()}]}/>}{status.hasSnapshot&&<Metrics label="Last scan" items={[{label:"Changed",value:status.changed},{label:"Removed",value:status.removed},{label:"Read errors",value:status.errors},{label:"Warm cache hits",value:status.warmCacheHits},{label:"Duration",value:(status.elapsedMs/1000).toFixed(2)+" s"}]}/>}{status.snapshotAtMs!==null&&<Text as="p" className="muted">Snapshot: {new Date(status.snapshotAtMs).toLocaleString()}. {status.watchEnabled?"":"Manual refresh; changes may not yet be indexed."}</Text>}
  {status.watchEnabled&&<Text as="p" className="muted">{status.watchFaulted?"Auto refresh degraded; disable and re-enable to restore notifications. Periodic reconciliation continues.":status.watchPending?"File changes pending; displayed snapshot may be stale.":"Auto refresh enabled while Architect is running."}</Text>}
  {status.partial&&<Text as="p" className="muted">Inventory is incomplete. Deletion counts are suppressed; missing paths are not proof of deletion.</Text>}
@@ -139,6 +215,7 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  {selected.resolution&&<><Text as="p">Module path: {selected.resolution.status}. {selected.resolution.reason||"Candidates from indexed paths only, not type resolution."}</Text>{selected.resolution.partialInventory&&<Text as="p" className="muted">Inventory incomplete.</Text>}{selected.resolution.candidates?.map(path=><ListRow  key={path} onClick={()=>open(path)}>{path}</ListRow>)}</>}
  </Layout>}
  <SourceLines preview={preview} range={selected?.range??null}/><Layout className="context-tools"><Text>Byte {preview.offset.toLocaleString()} · {preview.size.toLocaleString()} bytes total</Text>{preview.nextOffset!==null&&<Button onClick={()=>open(preview.path,preview.nextOffset!,preview.hash)}>Next window</Button>}</Layout></>:<WorkspaceEmpty icon="studio" message="Select a source record"/>}</Layout></Layout></>}
+ {gitChangesOpen&&git?.commit&&<LocalGitChangesDialog key={projectId + git.commit} projectId={projectId} head={git.commit} onClose={()=>setGitChangesOpen(false)}/>}
  {historyOpen&&<ModalWindow open title="Local Git history" onClose={closeHistory} footer={<Button onClick={closeHistory}>Close</Button>}>
   <Layout className="context-tools"><Button aria-pressed={historyOrder==="first-parent"} disabled={historyBusy} onClick={()=>void loadHistory(0,"first-parent")}>First parent</Button><Button aria-pressed={historyOrder==="all-parents"} disabled={historyBusy} onClick={()=>void loadHistory(0,"all-parents")}>All parents</Button><Text as="small" className="muted">{history?.head.slice(0,12)||git?.commit?.slice(0,12)}</Text></Layout>
   {historyError&&<Text role="alert">{historyError}</Text>}{historyBusy&&<Text role="status">Reading commits…</Text>}

@@ -458,6 +458,7 @@
     "RegisterPanel",
     "RelationshipForm",
     "RepositoryPanel",
+    "LocalGitChangesDialog",
     "SourceLines",
     "WorkGithubLinks",
     "WorkPanel",

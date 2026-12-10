@@ -1,5 +1,22 @@
 //! Native local-only Git history. No Git process, network or worktree mutation.
 use super::*;
+#[path="git_index.rs"] mod git_index;
+
+pub(super) fn staged(root: &Path, args: &Value) -> Result<Value> {
+    git_index::staged(root, args)
+}
+
+pub(super) fn staged_patch(root: &Path, args: &Value) -> Result<Value> {
+    git_index::staged_patch(root, args)
+}
+pub(super) fn unstaged(root: &Path, args: &Value) -> Result<Value> {
+    git_index::unstaged(root, args)
+}
+
+pub(super) fn unstaged_patch(root: &Path, args: &Value) -> Result<Value> {
+    git_index::unstaged_patch(root, args)
+}
+
 const MAX_HISTORY_OFFSET:u64=5000;
 fn open_local(root:&Path)->Result<gix::Repository>{
     let git=root.join(".git");
@@ -203,10 +220,13 @@ fn text_at(repo:&gix::Repository,tree:Option<gix::ObjectId>,path:&str)->Result<O
     if entry.mode().is_tree(){return Ok(None);}
     ensure!(entry.mode().is_blob(),"Binary mode, symbolic link or submodule; text comparison unavailable");
     let id=entry.object_id();
+    Ok(Some((blob_text(repo,id)?,id)))
+}
+fn blob_text(repo:&gix::Repository,id:gix::ObjectId)->Result<String>{
     let blob=repo.find_blob(id).map_err(|_|anyhow!("Git blob unavailable"))?;
     ensure!(blob.data.len()<=64*1024&&!blob.data.contains(&0),"Binary or large blob; text comparison unavailable");
     let value=std::str::from_utf8(&blob.data).context("Non-UTF-8 blob; text comparison unavailable")?;
-    Ok(Some((value.to_owned(),id)))
+    Ok(value.to_owned())
 }
 fn line_diff(old:&str,new:&str)->Result<String>{
     let before=old.split_inclusive('\n').collect::<Vec<_>>();let after=new.split_inclusive('\n').collect::<Vec<_>>();
@@ -291,6 +311,63 @@ mod tests{
             assert!(history(&root,&json!({"offset":1,"head":"other"})).is_err());
             fs::write(root.join(".git/objects/info/alternates"),"../other\n").unwrap();
             assert!(history(&root,&json!({})).is_err());
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+    #[test]
+    fn staged_changes_are_independent_of_worktree_and_bound_to_index_revision() {
+        for format in ["sha1", "sha256"] {
+            let dir = std::env::temp_dir().join(format!("architect-index-{}", Uuid::new_v4()));
+            fs::create_dir(&dir).unwrap();
+            let root = dir.canonicalize().unwrap();
+            git(&root, &["init", "-b", "main", &format!("--object-format={format}")]);
+            git(&root, &["config", "core.autocrlf", "false"]);
+            for (file, content) in [("edit.txt", "original\n"), ("delete.txt", "old\n")] {
+                fs::write(root.join(file), content).unwrap();
+            }
+            git(&root, &["add", "."]);
+            git(&root, &["commit", "-m", "Initial state"]);
+            let head = git_head(&root)["commit"].clone();
+            assert!(staged(&root, &json!({"head":head})).unwrap()["items"]
+                .as_array().unwrap().is_empty());
+
+            fs::write(root.join("edit.txt"), "staged\n").unwrap();
+            fs::write(root.join("new.txt"), "new\n").unwrap();
+            fs::write(root.join(".env"), "excluded\n").unwrap();
+            fs::remove_file(root.join("delete.txt")).unwrap();
+            git(&root, &["add", "-A"]);
+            fs::write(root.join("edit.txt"), "unstaged\n").unwrap();
+            fs::write(root.join("intent.txt"), "intent\n").unwrap();
+            git(&root, &["add", "--intent-to-add", "intent.txt"]);
+
+            let result = staged(&root, &json!({"head":head})).unwrap();
+            assert_eq!(result["excluded"], 1);
+            let items = result["items"].as_array().unwrap();
+            let paths = items.iter().map(|item| (item["path"].as_str(), item["status"].as_str()))
+                .collect::<Vec<_>>();
+            assert_eq!(paths, [
+                (Some("delete.txt"), Some("deleted")),
+                (Some("edit.txt"), Some("modified")),
+                (Some("new.txt"), Some("added")),
+            ]);
+            let selection = json!({"head":head,"index":result["index"],"path":"edit.txt"});
+            assert_eq!(staged_patch(&root, &selection).unwrap()["patch"], "-original\n+staged\n");
+
+
+            let worktree = unstaged(&root, &json!({"head":head})).unwrap();
+            let work_items = worktree["items"].as_array().unwrap();
+            assert_eq!(work_items.len(), 2);
+            assert_eq!(work_items[0]["path"], "edit.txt");
+            assert_eq!(work_items[1]["path"], "intent.txt");
+            assert_eq!(work_items[1]["status"], "added");
+            let work_selection = json!({
+                "head":head,"index":worktree["index"],"path":"edit.txt","after":work_items[0]["after"]
+            });
+            assert_eq!(unstaged_patch(&root, &work_selection).unwrap()["patch"], "-staged\n+unstaged\n");
+            fs::write(root.join("edit.txt"), "newer\n").unwrap();
+            assert!(unstaged_patch(&root, &work_selection).unwrap_err().to_string().contains("Working file changed"));
+            git(&root, &["add", "edit.txt"]);
+            assert!(staged_patch(&root, &selection).unwrap_err().to_string().contains("index changed"));
             fs::remove_dir_all(dir).unwrap();
         }
     }
