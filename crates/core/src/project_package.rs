@@ -1,0 +1,122 @@
+//! Single-project transport: authored rows only, stable identities, no attached root or grants.
+use super::*;
+use rusqlite::{params_from_iter,types::Value as SqlValue};
+use std::path::PathBuf;
+
+const MAGIC:i64=0x4152504b;
+const TABLES:&[(&str,&str)]=&[
+ ("notes","project_id=?1"),("note_history","project_id=?1"),("changes","project_id=?1"),("ai_changes","project_id=?1"),
+ ("work_items","project_id=?1"),("chat_slots","project_id=?1"),("chat_conversations","project_id=?1"),("chat_events","project_id=?1"),
+ ("registers","project_id=?1"),("register_columns","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),
+ ("register_rows","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),("register_cells","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),
+ ("architecture_entities","project_id=?1"),("architecture_edges","project_id=?1"),("architecture_history","project_id=?1"),
+ ("architecture_map_layout","project_id=?1"),("architecture_map_nodes","project_id=?1"),
+ ("documents","project_id=?1"),("document_sections","document_id IN (SELECT id FROM documents WHERE project_id=?1)"),
+ ("document_history","project_id=?1"),("decision_links","project_id=?1"),("work_github_links","project_id=?1"),("ui_assets","project_id=?1")
+];
+const EXCLUDED:&[&str]=&["collaboration_requests","github_links","github_pages","github_records"];
+struct Scratch(PathBuf);
+impl Scratch{
+ fn create()->Result<Self>{let p=std::env::temp_dir().join(format!("architect-project-{}",Uuid::new_v4()));fs::create_dir(&p)?;Ok(Self(p))}
+}
+impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+fn copy_rows(source:&Connection,destination:&Connection,table:&str,selection:&str,p:&str)->Result<usize>{
+ let mut st=source.prepare(&format!("SELECT * FROM {table} WHERE {selection}"))?;
+ let n=st.column_count();
+ let marks=vec!["?";n].join(",");
+ let mut insert=destination.prepare(&format!("INSERT INTO {table} VALUES({marks})"))?;
+ let mut rows=st.query([p])?;let mut count=0usize;
+ while let Some(row)=rows.next()?{
+  let values=(0..n).map(|i|row.get::<_,SqlValue>(i)).collect::<rusqlite::Result<Vec<_>>>()?;
+  insert.execute(params_from_iter(values))?;count+=1;
+ }
+ Ok(count)
+}
+fn copy_project(source:&Connection,destination:&mut Connection,p:&str,include_assets:bool)->Result<Value>{
+ let tx=destination.transaction()?;
+ tx.execute_batch("PRAGMA defer_foreign_keys=ON;")?;
+ ensure!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?)",[p],|r|r.get::<_,bool>(0))?,"Project already exists; no records were overwritten");
+ // Fixed columns, not a transfer of local filesystem attachment.
+ let row=source.query_row("SELECT id,name,updated_at,seq,ai_seq,root_revision FROM projects WHERE id=?",[p],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?)))?;
+ tx.execute("INSERT INTO projects(id,name,root,updated_at,seq,ai_seq,root_revision) VALUES(?,?,NULL,?,?,?,?)",params![row.0,row.1,row.2,row.3,row.4,row.5])?;
+ let mut counts=serde_json::Map::new();
+ for (table,selection) in TABLES{
+  if *table=="ui_assets"&&!include_assets{continue;}
+  counts.insert((*table).into(),json!(copy_rows(source,&tx,table,selection,p)?));
+ }
+ validate_scope(&tx,p)?;
+ {let mut st=tx.prepare("PRAGMA foreign_key_check")?;let mut rows=st.query([])?;ensure!(rows.next()?.is_none(),"Project contains broken references");}
+ let project=get_project(&tx,p)?;tx.commit()?;
+ Ok(json!({"project":project,"counts":counts}))
+}
+fn validate_scope(c:&Connection,p:&str)->Result<()>{
+ // Foreign keys alone do not fence polymorphic or legacy non-composite links.
+ let queries=[
+ "SELECT 1 FROM note_history h WHERE h.project_id=?1 AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.id=h.note_id AND n.project_id=?1)",
+ "SELECT 1 FROM decision_links l WHERE l.project_id=?1 AND (NOT EXISTS(SELECT 1 FROM notes n WHERE n.id=l.predecessor_id AND n.project_id=?1) OR NOT EXISTS(SELECT 1 FROM notes n WHERE n.id=l.successor_id AND n.project_id=?1))",
+ "SELECT 1 FROM chat_conversations c WHERE c.project_id=?1 AND (NOT EXISTS(SELECT 1 FROM chat_slots s WHERE s.id=c.slot_id AND s.project_id=?1) OR (c.predecessor_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM chat_conversations x WHERE x.id=c.predecessor_id AND x.project_id=?1)))",
+ "SELECT 1 FROM chat_slots s WHERE s.project_id=?1 AND NOT EXISTS(SELECT 1 FROM chat_conversations c WHERE c.id=s.conversation_id AND c.project_id=?1 AND c.slot_id=s.id)",
+ "SELECT 1 FROM chat_events e WHERE e.project_id=?1 AND NOT EXISTS(SELECT 1 FROM chat_conversations c WHERE c.id=e.conversation_id AND c.slot_id=e.slot_id AND c.project_id=?1)",
+ "SELECT 1 FROM architecture_edges e WHERE e.project_id=?1 AND ((e.target_kind='entity' AND NOT EXISTS(SELECT 1 FROM architecture_entities a WHERE a.id=e.target_id AND a.project_id=?1)) OR (e.target_kind='note' AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.id=e.target_id AND n.project_id=?1)) OR (e.target_kind='work' AND NOT EXISTS(SELECT 1 FROM work_items w WHERE w.id=e.target_id AND w.project_id=?1)) OR (e.target_kind='document' AND NOT EXISTS(SELECT 1 FROM documents d WHERE d.id=e.target_id AND d.project_id=?1)) OR (e.target_kind='section' AND NOT EXISTS(SELECT 1 FROM document_sections s JOIN documents d ON d.id=s.document_id WHERE s.id=e.target_id AND d.project_id=?1)))",
+ "SELECT 1 FROM architecture_map_nodes m WHERE m.project_id=?1 AND NOT EXISTS(SELECT 1 FROM architecture_entities a WHERE a.id=m.entity_id AND a.project_id=?1)",
+ "SELECT 1 FROM document_history h WHERE h.project_id=?1 AND NOT EXISTS(SELECT 1 FROM documents d WHERE d.id=h.document_id AND d.project_id=?1)",
+ "SELECT 1 FROM work_github_links l WHERE l.project_id=?1 AND NOT EXISTS(SELECT 1 FROM work_items w WHERE w.id=l.work_id AND w.project_id=?1)"
+ ];
+ for q in queries{ensure!(!c.query_row(&format!("SELECT EXISTS({q})"),[p],|r|r.get::<_,bool>(0))?,"Project contains a reference outside its scope");}
+ Ok(())
+}
+pub(super) fn export(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<Value>{
+ let scratch=Scratch::create()?;
+ let mut package=open(&scratch.0.join("package.sqlite"))?;
+ let mut receipt=copy_project(c,&mut package,p,include_assets)?;
+ package.pragma_update(None,"application_id",MAGIC)?;
+ let saved=backup::create(&package,path)?;
+ receipt["exported"]=json!(true);receipt["bytes"]=saved["bytes"].clone();receipt["includedAssets"]=json!(include_assets);
+ Ok(receipt)
+}
+pub(super) fn import(c:&mut Connection,path:&Path)->Result<Value>{
+ let (source,info)=backup::verified(path)?;
+ ensure!(info["schemaVersion"]==SCHEMA_VERSION,"Project package requires the same Architect schema version");
+ ensure!(source.query_row("PRAGMA application_id",[],|r|r.get::<_,i64>(0))?==MAGIC,"Choose an Architect portable project package, not a workspace backup");
+ ensure!(info["projects"]==1,"A portable package must contain exactly one project");
+ let p=source.query_row("SELECT id FROM projects WHERE root IS NULL",[],|r|r.get::<_,String>(0))?;
+ Uuid::parse_str(&p).context("Invalid project identity")?;
+ for table in EXCLUDED{ensure!(source.query_row(&format!("SELECT count(*) FROM {table}"),[],|r|r.get::<_,i64>(0))?==0,"Package contains nonportable data");}
+ validate_scope(&source,&p)?;
+ let mut receipt=copy_project(&source,c,&p,true)?;
+ receipt["imported"]=json!(true);Ok(receipt)
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test]fn roundtrip_preserves_history_and_scope_and_refuses_collision(){
+  let d=Scratch::create().unwrap();let file=d.0.join("transfer.sqlite");
+  let mut source=init(Connection::open_in_memory().unwrap()).unwrap();
+  let p=dispatch(&mut source,"project.create",&json!({"name":"Portable","root":"/private/root"})).unwrap()["id"].as_str().unwrap().to_owned();
+  let q=dispatch(&mut source,"project.create",&json!({"name":"Other private project"})).unwrap()["id"].as_str().unwrap().to_owned();
+  let id=Uuid::new_v4().to_string();let other=Uuid::new_v4().to_string();
+  let mut record=json!({"projectId":p,"id":id,"title":"First","kind":"Decision","summary":"","body":"Unicode 🌊","provenance":"Declared","visibility":"Local","revision":null});
+  let saved=dispatch(&mut source,"note.save",&record).unwrap();record["revision"]=saved["revision"].clone();record["title"]=json!("Second");dispatch(&mut source,"note.save",&record).unwrap();
+  dispatch(&mut source,"note.save",&json!({"projectId":q,"id":other,"title":"Do not transfer","kind":"Note","summary":"","body":"Other project secret","provenance":"Declared","visibility":"Local","revision":null})).unwrap();
+  export(&source,&p,&file,false).unwrap();assert!(export(&source,&p,&file,false).is_err());
+  let mut target=init(Connection::open_in_memory().unwrap()).unwrap();
+  dispatch(&mut target,"project.create",&json!({"name":"Already here"})).unwrap();
+  let r=import(&mut target,&file).unwrap();assert_eq!(r["project"]["id"],p);assert!(r["project"]["root"].is_null());
+  assert_eq!(get_note(&target,&p,&id).unwrap()["title"],"Second");
+  assert_eq!(target.query_row("SELECT count(*) FROM note_history WHERE project_id=?",[&p],|r|r.get::<_,i64>(0)).unwrap(),2);
+  assert_eq!(target.query_row("SELECT count(*) FROM projects",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+  assert!(get_note(&target,&q,&other).is_err());assert!(import(&mut target,&file).is_err());
+  assert_eq!(get_note(&target,&p,&id).unwrap()["body"],"Unicode 🌊");
+  let backup=d.0.join("backup.sqlite");backup::create(&source,&backup).unwrap();assert!(import(&mut target,&backup).is_err());
+ }
+ #[test]fn reject_cross_project_reference_and_rollback(){
+  let d=Scratch::create().unwrap();let file=d.0.join("invalid.sqlite");
+  let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+  let p=dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_owned();
+  let q=dispatch(&mut c,"project.create",&json!({"name":"Two"})).unwrap()["id"].as_str().unwrap().to_owned();
+  let id=Uuid::new_v4().to_string();
+  c.execute("INSERT INTO architecture_entities(id,project_id,name,kind,status,description,updated_at) VALUES(?,?,'Entity','Component','Planned','','now')",params![id,q]).unwrap();
+  c.execute("INSERT INTO architecture_map_nodes(project_id,entity_id) VALUES(?,?)",params![p,id]).unwrap();
+  assert!(export(&c,&p,&file,false).is_err());assert!(!file.exists());
+ }
+}

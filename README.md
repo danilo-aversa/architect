@@ -71,3 +71,7 @@ The existing Architect local and remote connections now support native Electron 
 ## Managed tunnel and maintenance
 
 The existing private Architect remote connection can be managed from AI context → Remote connection → Tunnel manager. Configure the installed OpenAI tunnel client, real tunnel ID and runtime key once. Auto-start restores only an explicitly authorized grant. Settings → Storage & maintenance provides automatic safe cleanup, retention settings and storage usage. No repository or project history is automatically deleted. See [plugin setup](docs/PLUGIN.md#managed-openai-secure-tunnel-windows).
+
+### Portable projects
+
+Project settings → **Export portable project** creates a single-project SQLite package. **Import project** in the project list adds it to another workspace without replacing existing projects. The current schema version is required; existing project/record identities cause an atomic refusal, not a merge. Stable IDs, revisions, authored relationships, documents, registers, architecture layout and optional UI reference images travel together. The attached source root, GitHub cache, collaboration request receipts and machine-local MCP authorizations do not travel. The existing JSON export remains available for external interchange; the new package is the supported round-trip format. Only import trusted packages.

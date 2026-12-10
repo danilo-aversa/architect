@@ -29,7 +29,7 @@ fn schema(c:&Connection)->Result<Vec<(String,String,String,String)>>{
     let rows=st.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
-fn verified(path:&Path)->Result<(Connection,Value)>{
+pub(super) fn verified(path:&Path)->Result<(Connection,Value)>{
     let meta=fs::metadata(path).context("Backup file unavailable")?;
     ensure!(meta.is_file()&&meta.len()>=100,"Choose an Architect SQLite database");
     ensure!(meta.len()<=2*1024*1024*1024,"Restore currently supports database files up to 2 GiB");

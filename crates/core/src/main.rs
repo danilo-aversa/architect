@@ -14,6 +14,7 @@ mod repository_watch;
 mod semantic;
 mod shared;
 mod backup;
+mod project_package;
 mod architecture;
 mod ui_assets;
 mod documents;
@@ -191,6 +192,8 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         let v=st.query_map(params![p,n,l+1,o],|r|Ok(json!({"revision":r.get::<_,i64>(0)?.to_string(),"updatedAt":r.get::<_,String>(1)?,"archived":r.get::<_,i64>(2)?!=0})))?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(v,l,o))},
       "note.revision"=>{let p=id(a,"projectId")?;let n=id(a,"id")?;let r=rev(a)?;
         let data:String=c.query_row("SELECT snapshot FROM note_history WHERE project_id=? AND note_id=? AND revision=?",params![p,n,r],|r|r.get(0)).optional()?.ok_or_else(||anyhow!("Revision not found"))?;Ok(serde_json::from_str(&data)?)},
+      "project.package.export"=>project_package::export(c,id(a,"projectId")?,Path::new(field(a,"path",16384,true)?),a["includeAssets"].as_bool().unwrap_or(false)),
+      "project.package.import"=>project_package::import(c,Path::new(field(a,"path",16384,true)?)),
       "project.export"=>export_project(c,id(a,"projectId")?,Path::new(field(a,"path",16384,true)?),a["includeAssets"].as_bool().unwrap_or(false)),
       _=>bail!("Unknown operation"),
     }
