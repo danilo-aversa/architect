@@ -162,6 +162,7 @@ try{
  console.log("Packaged XLSX: multi-sheet transactional import and literal formula preservation PASS");
  await assertSharedUi(page,"registers",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  const source=join(data,"source-fixture");await mkdir(source);await writeFile(join(source,"example.rs"),"fn smoke() {}\n");
+ await mkdir(join(source,".git","refs","heads"),{recursive:true});await writeFile(join(source,".git","HEAD"),"ref: refs/heads/main\n");await writeFile(join(source,".git","refs","heads","main"),"a".repeat(40)+"\n");
  await writeFile(join(source,".env"),"DO_NOT_INDEX=1");
  await writeFile(join(source,"main.ts"),"import {helper} from './helper';\nexport const run=()=>helper();\n");await writeFile(join(source,"helper.ts"),"export function helper(){return 1;}\n");
  // Use the real Electron IPC contract to attach the fixture; the native folder picker is not automated.
@@ -176,6 +177,10 @@ try{
  await page.getByRole("button",{name:"Reload file",exact:true}).click();
  await page.locator(".source-code").filter({hasText:"fn changed_smoke()"}).waitFor();
  console.log("Repository: background scan, excluded secret, read-only UTF-8 preview, changed file PASS");
+ const gitHead=page.getByRole("group",{name:"Local Git HEAD",exact:true});await gitHead.getByText("aaaaaaaaaaaa",{exact:true}).waitFor();await gitHead.getByText("main",{exact:true}).waitFor();
+ await writeFile(join(source,".git","HEAD"),"b".repeat(64)+"\n");await page.getByRole("button",{name:"Refresh Git HEAD",exact:true}).click();await gitHead.getByText("bbbbbbbbbbbb",{exact:true}).waitFor();await gitHead.getByText("Detached HEAD",{exact:true}).waitFor();
+ assert.equal(await page.evaluate(async p=>(await window.architect.call("repository.git.head",{projectId:p})).commit,project.id),"b".repeat(64));
+ assert.equal(await page.getByRole("button",{name:/\.git\/HEAD/}).count(),0);console.log("Local Git HEAD: real Core metadata, explicit desktop refresh, detached SHA-256 and excluded .git PASS");
  await page.getByRole("button",{name:"Symbols",exact:true}).click();
  await page.getByRole("textbox",{name:"Search syntax observations"}).fill("smoke");
  await page.getByRole("button",{name:/^smoke function/}).click();
