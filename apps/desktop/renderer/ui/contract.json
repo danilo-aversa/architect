@@ -165,7 +165,9 @@
     "nativeSpecimenKeys",
     "studioNativeKind",
     "ArchitectureGraph",
-    "ArchitectShell"
+    "ArchitectShell",
+    "CompositionRenderer",
+    "workspaceComposition"
   ],
   "components": [
     "Accordion",
@@ -271,7 +273,8 @@
     "StudioWindow",
     "NativeComponentPreview",
     "ArchitectureGraph",
-    "ArchitectShell"
+    "ArchitectShell",
+    "CompositionRenderer"
   ],
   "layoutClasses": [
     "actions",
