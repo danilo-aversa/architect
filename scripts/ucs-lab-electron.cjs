@@ -1,6 +1,8 @@
 // Real Electron offscreen Lab smoke. No database or project credentials.
-process.env.ARCHITECT_UCS_LAB_SMOKE="1";
 const {app}=require("electron");
+// Production retains its main window. The standalone smoke must not quit
+// when the first temporary offscreen capture window closes.
+app.on("window-all-closed",()=>{});
 const assert=require("node:assert/strict");
 const {randomUUID}=require("node:crypto");
 const {mkdirSync,writeFileSync}=require("node:fs");
@@ -17,6 +19,7 @@ app.whenReady().then(async()=>{
   assert.deepEqual(result.imageSize,{width:1320,height:850});
   const inspection=await lab.call("ui.inspect",{id:result.id});assert.equal(inspection.coverage.controls,1);assert.equal(inspection.viewport.width,1320);
   const same=await lab.call("ui.compare",{id:result.id,baselineId:result.id});assert.equal(same.exactChangedPixels,0);assert.equal(same.maxDelta,0);
+  console.log("UCS_LAB_FIRST_CAPTURE PASS",JSON.stringify(result));
   const implementation=await lab.capture({scenario:"ui-ux",theme:"light",viewport:"1320x850"});
   const comparison=await lab.call("ui.compare",{id:result.id,baselineId:implementation.id});assert.equal(comparison.comparison,"prototype-to-implementation");assert.ok(comparison.exactChangedPixels>0);assert.ok(comparison.exactChangedPixels>=comparison.changedPixels);
   const png=await lab.call("ui.screenshot",{id:result.id});mkdirSync("artifacts/ucs-lab",{recursive:true});writeFileSync(join("artifacts/ucs-lab","canonical.png"),Buffer.from(png.imageBase64,"base64"));

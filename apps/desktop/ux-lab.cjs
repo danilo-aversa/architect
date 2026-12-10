@@ -42,12 +42,10 @@ function previewSession(interactive=false){
   try{
    const u=new URL(d.url);
    if(u.protocol==="data:"||u.protocol==="blob:")return cb({cancel:false});
-   if(u.protocol!=="file:"){if(process.env.ARCHITECT_UCS_LAB_SMOKE==="1")console.log("LAB_DENY_PROTOCOL",u.protocol,d.resourceType);return cb({cancel:true});}
+   if(u.protocol!=="file:")return cb({cancel:true});
    const rel=relative(ROOT,fileURLToPath(u));
-   const cancel=!rel||rel===".."||rel.startsWith(".."+require("node:path").sep)||isAbsolute(rel);
-   if(process.env.ARCHITECT_UCS_LAB_SMOKE==="1")console.log("LAB_FILE_REQUEST",{rel,cancel,root:ROOT,resource:d.resourceType});
-   cb({cancel});
-  }catch(error){if(process.env.ARCHITECT_UCS_LAB_SMOKE==="1")console.log("LAB_REQUEST_ERROR",String(error));cb({cancel:true});}
+   cb({cancel:!rel||rel===".."||rel.startsWith(".."+require("node:path").sep)||isAbsolute(rel)});
+  }catch{cb({cancel:true});}
  });
  isolated.set(partition,isolatedSession);return isolatedSession;
 }
@@ -84,8 +82,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
  const work=async()=>{
   if(interactive){w.on("page-title-updated",e=>e.preventDefault());if(!parent||parent.isDestroyed())throw Error("Missing live reference owner");w.setParentWindow(parent);}
   w.webContents.setWindowOpenHandler(()=>({action:"deny"}));
-  w.webContents.on("will-navigate",(e,url)=>{if(process.env.ARCHITECT_UCS_LAB_SMOKE==="1")console.log("LAB_NAVIGATE_DENIED",url);e.preventDefault();});
-  if(process.env.ARCHITECT_UCS_LAB_SMOKE==="1")w.webContents.on("did-fail-load",(_e,code,description,url)=>console.log("LAB_LOAD_FAILED",{code,description,url}));
+  w.webContents.on("will-navigate",e=>e.preventDefault());
   w.webContents.on("will-attach-webview",e=>e.preventDefault());
   await w.loadURL(pathToFileURL(join(ROOT,"index.html")).href);w.webContents.setZoomFactor(1);
   if(!interactive){
@@ -237,7 +234,7 @@ class VisualLab{
   if(method==="ui.compare"){
    const prior=this.get(a.baselineId),x=v.imageSize,y=prior.imageSize;
    const crossSource=!!v.prototypeId!==!!prior.prototypeId;
-   if(!crossSource&&v.scenario!==prior.scenario||v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height||x.width!==y.width||x.height!==y.height)throw Error("Compare matching scenario (or explicit prototype/implementation pair), theme and dimensions");
+   if((!crossSource&&v.scenario!==prior.scenario)||v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height||x.width!==y.width||x.height!==y.height)throw Error("Compare matching scenario (or explicit prototype/implementation pair), theme and dimensions");
    const before=nativeImage.createFromBuffer(prior.bytes).toBitmap(),after=nativeImage.createFromBuffer(v.bytes).toBitmap();if(before.length!==after.length||before.length!==x.width*x.height*4)throw Error("Incompatible pixel buffers");let changed=0,exact=0,maxDelta=0;
    for(let i=0;i<before.length;i+=4){const delta=Math.max(Math.abs(before[i]-after[i]),Math.abs(before[i+1]-after[i+1]),Math.abs(before[i+2]-after[i+2]),Math.abs(before[i+3]-after[i+3]));if(delta>0)exact++;if(delta>16)changed++;maxDelta=Math.max(maxDelta,delta);}
    return {id:v.id,baselineId:prior.id,comparison:crossSource?"prototype-to-implementation":"same-scenario",changedPixels:changed,ratio:changed/(x.width*x.height),exactChangedPixels:exact,exactRatio:exact/(x.width*x.height),maxDelta,note:"Exact differences are unmasked; changedPixels retains the historical threshold of 16. Match fixture data and state before interpreting parity."};
