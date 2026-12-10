@@ -12,7 +12,7 @@ Coordinator/Direction can reserve only Free slot, atomically by current slot rev
 
 ## Registers (issue #10)
 
-Open **Work queue** in Registers for a table of the current project’s Work Items. Search and filter by status, then open a title to edit the original Work Item. The queue reads project records directly and refreshes when a Work Item changes through MCP.
+Open **Work queue** in Registers for a table of the current project’s Work Items. Search and filter by status, then open a title to edit the original Work Item. The queue reads project records directly and refreshes when a Work Item changes through MCP. Open **Chat slots** to search the current project’s slots by label, role or area and filter by availability. A row opens the current conversation in Chat Coordinator. The slot remains the same when its conversation is replaced.
 
 Use **Saved views** to save the current row search and sorting with a named column layout. A saved view also restores the visible columns, their order and widths. The Default view restores the full register. Views travel with portable project packages.
 

@@ -182,8 +182,13 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
       "work.get"=>work(c,p,id(a,"id")?),
       "chat.list"=>{get_project(c,p)?;let(l,o)=page(a);let filter=a.get("availability").and_then(Value::as_str).unwrap_or("");
         ensure!(["","Free","Reserved","Busy","Suspended"].contains(&filter),"Invalid availability");
-        let mut st=c.prepare(&format!("SELECT {SLOT} FROM chat_slots WHERE project_id=? AND (?='' OR availability=?) ORDER BY label,id LIMIT ? OFFSET ?"))?;
-        let rows=st.query_map(params![p,filter,filter,l+1,o],slot_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(rows,l,o))},
+        let query=a.get("query").and_then(Value::as_str).unwrap_or("");
+        ensure!(query.len()<=512,"Search too long");
+        let mut st=c.prepare(&format!("SELECT {SLOT} FROM chat_slots WHERE project_id=?1
+          AND (?2='' OR availability=?2)
+          AND (?3='' OR instr(lower(label||' '||role||' '||area),lower(?3))>0)
+          ORDER BY label,id LIMIT ?4 OFFSET ?5"))?;
+        let rows=st.query_map(params![p,filter,query,l+1,o],slot_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(rows,l,o))},
       "chat.get"=>current(c,p,id(a,"id")?),
       "chat.history"=>{let n=id(a,"id")?;slot(c,p,n)?;let(l,o)=page(a);
         let mut st=c.prepare("SELECT id,conversation_id,kind,payload,at FROM chat_events WHERE project_id=? AND slot_id=? ORDER BY rowid DESC LIMIT ? OFFSET ?")?;
@@ -212,6 +217,36 @@ mod tests{
     fn add_work(c:&mut Connection,p:&str)->Value{dispatch(c,"work.save",&json!({"projectId":p,"requestId":uid(),"id":uid(),"title":"Build renderer","objective":"Wire UI","status":"Open","nextAction":"Implement","owner":"","area":"UI","priority":"Normal","links":""})).unwrap()}
     fn add_chat(c:&mut Connection,p:&str,label:&str)->Value{dispatch(c,"chat.create",&json!({"projectId":p,"requestId":uid(),"id":uid(),"label":label,"role":"Development","area":"UI","provider":"ChatGPT","link":""})).unwrap()}
     fn args(p:&str,v:&Value)->Value{json!({"projectId":p,"requestId":uid(),"id":v["id"],"conversationId":v["conversationId"],"revision":v["revision"]})}
+    #[test]
+    fn chat_list_combines_search_availability_and_project_before_paging() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c, "Primary");
+        let other = project(&mut c, "Other");
+        let alpha = add_chat(&mut c, &p, "Alpha worker");
+        let beta = add_chat(&mut c, &p, "Beta worker");
+        let coder = add_chat(&mut c, &p, "Coder");
+        add_chat(&mut c, &other, "Hidden worker");
+        dispatch(&mut c, "chat.suspend", &args(&p, &coder)).unwrap();
+
+        let mut input = json!({"projectId":p,"query":"WORKER","availability":"Free","limit":1});
+        let first = dispatch(&mut c, "chat.list", &input).unwrap();
+        assert_eq!(first["items"][0]["id"], alpha["id"]);
+        assert_eq!(first["nextOffset"], 1);
+        input["offset"] = first["nextOffset"].clone();
+        let second = dispatch(&mut c, "chat.list", &input).unwrap();
+        assert_eq!(second["items"][0]["id"], beta["id"]);
+        assert!(second["nextOffset"].is_null());
+        input["offset"] = json!(0);
+        input["query"] = json!("coder");
+        assert_eq!(dispatch(&mut c, "chat.list", &input).unwrap()["items"], json!([]));
+        input["availability"] = json!("Suspended");
+        assert_eq!(dispatch(&mut c, "chat.list", &input).unwrap()["items"][0]["id"], coder["id"]);
+        input["query"] = json!("hidden worker");
+        input["availability"] = json!("");
+        assert_eq!(dispatch(&mut c, "chat.list", &input).unwrap()["items"], json!([]));
+        input["query"] = json!("Development");
+        assert_eq!(dispatch(&mut c, "chat.list", &input).unwrap()["items"][0]["id"], alpha["id"]);
+    }
     #[test]fn work_and_chat_atomic_continuity(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c,"One");let q=project(&mut c,"Two");
         let w=add_work(&mut c,&p);let a=add_chat(&mut c,&p,"UI");let b=add_chat(&mut c,&p,"Core");

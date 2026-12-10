@@ -479,7 +479,7 @@
     "Input",
     "LocalMcp",
     "RegisterPanel",
-    "WorkQueueRegister",
+    "LinkedRegister",
     "ColumnDefaultFields",
     "ColumnEditDialog",
     "RegisterFilterDialog",
