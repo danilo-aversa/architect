@@ -1,0 +1,101 @@
+//! Persist project-specific UCS data only. No executable source or credentials.
+use super::*;
+use std::collections::{HashMap,HashSet};
+fn exact(v:&Value,allowed:&[&str])->bool{v.as_object().is_some_and(|o|o.keys().all(|k|allowed.contains(&k.as_str())))}
+fn key(v:&str)->bool{!v.is_empty()&&v.len()<=128&&v.as_bytes()[0].is_ascii_lowercase()&&v.bytes().all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||b"._-".contains(&c))}
+fn prop(v:&str)->bool{!v.is_empty()&&v.len()<=64&&(v.as_bytes()[0].is_ascii_alphabetic())&&v.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'_')&&!["constructor","prototype","__proto__"].contains(&v)}
+fn hash(v:&str)->bool{v.len()==64&&v.bytes().all(|c|c.is_ascii_digit()||(b'a'..=b'f').contains(&c))}
+fn uuid(v:&str)->bool{Uuid::parse_str(v).is_ok()&&v.len()==36}
+fn text(v:&Value,max:usize)->bool{v.as_str().is_some_and(|s|s.chars().count()<=max)}
+fn arr<'a>(v:&'a Value,k:&str,max:usize)->Result<&'a Vec<Value>>{let a=v[k].as_array().ok_or_else(||anyhow!("External UCS: missing array {k}"))?;ensure!(a.len()<=max,"External UCS: too many {k}");Ok(a)}
+fn typed(v:&Value,d:&Value)->bool{match d["type"].as_str(){Some("string")=>text(v,4096),Some("number")=>v.as_f64().is_some_and(|n|n.is_finite()&&n.abs()<=1e9),Some("boolean")=>v.is_boolean(),Some("enum")=>d["options"].as_array().is_some_and(|opts|opts.contains(v)),_=>false}}
+fn library(m:&Value)->Result<()> {
+    ensure!(exact(m,&["format","projectId","libraryId","revision","components"])&&m["format"]=="architect-project-library-v1"&&uuid(s(m,"projectId")?)&&key(s(m,"libraryId")?)&&hash(s(m,"revision")?),"External UCS: invalid library identity");
+    let prefix=format!("{}.",s(m,"libraryId")?);let comps=arr(m,"components",512)?;ensure!(!comps.is_empty(),"External UCS: empty library");let mut keys=HashSet::new();
+    for c in comps{
+        let k=s(c,"key")?;
+        ensure!(exact(c,&["key","revision","label","props","slots","events"])&&key(k)&&k.starts_with(&prefix)&&keys.insert(k)&&hash(s(c,"revision")?)&&text(&c["label"],512)&&!s(c,"label")?.trim().is_empty(),"External UCS: invalid component");
+        let mut names=HashSet::new();
+        for p in arr(c,"props",64)?{
+            let n=s(p,"name")?;let t=s(p,"type")?;
+            ensure!(exact(p,&["name","type","required","default","options"])&&prop(n)&&names.insert(n)&&["string","number","boolean","enum"].contains(&t)&&p["required"].is_boolean(),"External UCS: invalid property");
+            if t=="enum"{let opts=arr(p,"options",128)?;let mut unique=HashSet::new();ensure!(!opts.is_empty()&&opts.iter().all(|x|text(x,128)&&unique.insert(x.as_str().unwrap())),"External UCS: invalid enum");}else{ensure!(p.get("options").is_none(),"External UCS: unexpected options");}
+            if let Some(v)=p.get("default"){ensure!(typed(v,p),"External UCS: invalid default");}
+        }
+        names.clear();
+        for slot in arr(c,"slots",32)?{
+            let n=s(slot,"name")?;let min=slot["min"].as_u64().ok_or_else(||anyhow!("External UCS: invalid minimum"))?;let max=slot["max"].as_u64().ok_or_else(||anyhow!("External UCS: invalid maximum"))?;
+            let mut unique=HashSet::new();ensure!(exact(slot,&["name","min","max","accepts"])&&prop(n)&&names.insert(n)&&min<=max&&max<=4000&&arr(slot,"accepts",512)?.iter().all(|x|x.as_str().is_some_and(|k|key(k)&&unique.insert(k))),"External UCS: invalid slot");
+        }
+        names.clear();
+        for e in arr(c,"events",32)?{let n=s(e,"name")?;ensure!(exact(e,&["name","payload"])&&prop(n)&&names.insert(n)&&["none","string","boolean","number"].contains(&s(e,"payload")?),"External UCS: invalid event");}
+    }
+    for c in comps{for slot in arr(c,"slots",32)?{ensure!(arr(slot,"accepts",512)?.iter().all(|x|x.as_str().is_some_and(|k|keys.contains(k))),"External UCS: unknown slot type");}}
+    Ok(())
+}
+fn composition(m:&Value,c:&Value,complete:bool)->Result<()>{
+    ensure!(exact(c,&["format","projectId","libraryId","libraryRevision","rootId","nodes"])&&c["format"]=="architect-project-composition-v1"&&c["projectId"]==m["projectId"]&&c["libraryId"]==m["libraryId"]&&c["libraryRevision"]==m["revision"],"External UCS: composition identity mismatch");
+    let nodes=arr(c,"nodes",4000)?;
+    if nodes.is_empty(){ensure!(!complete&&c["rootId"].is_null(),"External UCS: missing root");return Ok(());}
+    let root=s(c,"rootId")?;ensure!(uuid(root),"External UCS: invalid root");
+    let registry:HashMap<&str,&Value>=arr(m,"components",512)?.iter().map(|x|(x["key"].as_str().unwrap(),x)).collect();
+    let mut by_id=HashMap::new();
+    for n in nodes{
+        let id=s(n,"id")?;let component=registry.get(s(n,"componentKey")?).ok_or_else(||anyhow!("External UCS: unavailable component"))?;
+        ensure!(exact(n,&["id","componentKey","componentRevision","props","slots"])&&uuid(id)&&by_id.insert(id,n).is_none()&&n["componentRevision"]==component["revision"],"External UCS: invalid node identity");
+        let props=n["props"].as_object().ok_or_else(||anyhow!("External UCS: missing properties"))?;
+        let slots=n["slots"].as_object().ok_or_else(||anyhow!("External UCS: missing slots"))?;
+        let desc=arr(component,"props",64)?;let sd=arr(component,"slots",32)?;
+        ensure!(props.keys().all(|k|desc.iter().any(|d|d["name"].as_str()==Some(k.as_str())))&&slots.keys().all(|k|sd.iter().any(|d|d["name"].as_str()==Some(k.as_str()))),"External UCS: unknown property or slot");
+        for p in desc{let k=s(p,"name")?;if let Some(v)=props.get(k).or_else(||p.get("default")){ensure!(typed(v,p),"External UCS: invalid property value");}else{ensure!(!complete||p["required"]==false,"External UCS: missing required property");}}
+    }
+    ensure!(by_id.contains_key(root),"External UCS: unknown root");
+    let mut parents=HashSet::new();let mut children=HashMap::<&str,Vec<&str>>::new();
+    for (id,n) in &by_id{
+        let desc=registry[s(n,"componentKey")?];let mut list=Vec::new();
+        for slot in arr(desc,"slots",32)?{
+            let name=s(slot,"name")?;let empty=Vec::new();let values=match n["slots"].get(name){Some(v)=>v.as_array().ok_or_else(||anyhow!("External UCS: invalid slot array"))?,None=>&empty};
+            ensure!(values.len()<=slot["max"].as_u64().unwrap() as usize&&(!complete||values.len()>=slot["min"].as_u64().unwrap() as usize),"External UCS: slot cardinality");
+            let accepted=arr(slot,"accepts",512)?;
+            for child in values{let cid=child.as_str().ok_or_else(||anyhow!("External UCS: invalid child ID"))?;let cn=by_id.get(cid).ok_or_else(||anyhow!("External UCS: unknown child"))?;ensure!(cid!=root&&parents.insert(cid)&&(accepted.is_empty()||accepted.contains(&cn["componentKey"])),"External UCS: invalid child or duplicate parent");list.push(cid);}
+        }
+        children.insert(*id,list);
+    }
+    ensure!(parents.len()+1==nodes.len(),"External UCS: disconnected nodes");
+    let mut seen=HashSet::new();let mut stack=vec![(root,0)];
+    while let Some((id,depth))=stack.pop(){ensure!(depth<=64&&seen.insert(id),"External UCS: cyclic or deep composition");for child in &children[id]{stack.push((*child,depth+1));}}
+    ensure!(seen.len()==nodes.len(),"External UCS: disconnected nodes");Ok(())
+}
+pub(super) fn validate(v:&Value)->Result<Value>{
+    ensure!(exact(v,&["format","manifest","screens","initialScreen"])&&v["format"]=="architect-project-design-v1"&&serde_json::to_vec(v)?.len()<=4*1024*1024,"External UCS: invalid design");
+    let m=&v["manifest"];library(m)?;
+    let screens=arr(v,"screens",64)?;ensure!(!screens.is_empty(),"External UCS: no screens");let mut ids=HashSet::new();let mut names=HashSet::new();
+    for screen in screens{
+        let id=s(screen,"id")?;let name=s(screen,"name")?;
+        ensure!(exact(screen,&["id","name","scenario","composition","baseline"])&&uuid(id)&&ids.insert(id)&&text(&screen["name"],64)&&!name.trim().is_empty()&&names.insert(name),"External UCS: invalid screen");
+        let sc=&screen["scenario"];
+        ensure!(exact(sc,&["width","height","theme"])&&sc["width"].as_u64().is_some_and(|n|(320..=1920).contains(&n))&&sc["height"].as_u64().is_some_and(|n|(240..=1080).contains(&n))&&["light","dark"].contains(&s(sc,"theme")?),"External UCS: invalid scenario");
+        composition(m,&screen["composition"],false)?;if let Some(b)=screen.get("baseline"){composition(m,b,true)?;}
+    }
+    ensure!(ids.contains(s(v,"initialScreen")?),"External UCS: invalid start screen");Ok(v.clone())
+}
+pub(super) fn scope(ui:&Value,p:&str)->Result<()>{
+    if let Some(v)=ui.get("externalComposition"){ensure!(v["manifest"]["projectId"]==p,"External UCS: design belongs to another project");}
+    Ok(())
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn external_design_round_trip_and_negative_controls(){
+        let p=Uuid::new_v4().to_string();let root=Uuid::new_v4().to_string();let child=Uuid::new_v4().to_string();let screen=Uuid::new_v4().to_string();let rev="a".repeat(64);
+        let m=json!({"format":"architect-project-library-v1","projectId":p,"libraryId":"test","revision":rev,"components":[{"key":"test.panel","revision":rev,"label":"Panel","props":[],"slots":[{"name":"body","min":0,"max":2,"accepts":["test.text"]}],"events":[]},{"key":"test.text","revision":rev,"label":"Text","props":[{"name":"text","type":"string","required":true}],"slots":[],"events":[]}]});
+        let c=json!({"format":"architect-project-composition-v1","projectId":p,"libraryId":"test","libraryRevision":rev,"rootId":root,"nodes":[{"id":root,"componentKey":"test.panel","componentRevision":rev,"props":{},"slots":{"body":[child]}},{"id":child,"componentKey":"test.text","componentRevision":rev,"props":{"text":"Hello"},"slots":{}}]});
+        let design=json!({"format":"architect-project-design-v1","manifest":m,"screens":[{"id":screen,"name":"Main","scenario":{"width":800,"height":500,"theme":"light"},"composition":c,"baseline":c}],"initialScreen":screen});
+        assert_eq!(validate(&design).unwrap(),design);
+        let ui=json!({"externalComposition":design});assert!(scope(&ui,&p).is_ok());assert!(scope(&ui,&Uuid::new_v4().to_string()).is_err());
+        let mut bad=design.clone();bad["screens"][0]["composition"]["nodes"][0]["slots"]["body"]=json!([child,child]);assert!(validate(&bad).is_err());
+        let mut bad=design.clone();bad["screens"][0]["composition"]["nodes"][1]["props"]["text"]=json!(12);assert!(validate(&bad).is_err());
+        let mut bad=design.clone();bad["screens"][0]["composition"]["nodes"][1]["componentRevision"]=json!("b".repeat(64));assert!(validate(&bad).is_err());
+        let mut empty=design.clone();empty["screens"][0]["composition"]["nodes"]=json!([]);empty["screens"][0]["composition"]["rootId"]=Value::Null;assert!(validate(&empty).is_ok());
+    }
+}

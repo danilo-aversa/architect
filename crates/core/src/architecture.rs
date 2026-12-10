@@ -2,6 +2,7 @@
 //! authoritative design. Every record and relationship has its own revision.
 use super::*;
 mod ui_transfer;
+mod external_ucs;
 mod graph_map;
 pub(super) fn migrate_map(c:&mut Connection)->Result<()>{graph_map::migrate(c)}
 
@@ -396,6 +397,7 @@ fn validate_ui_at(model:&Value,ancestors:&[String])->Result<Value>{
     let initial=ui.get("initialScreen").and_then(Value::as_str).filter(|s|!s.is_empty()).or_else(||if spatial{frames.first().and_then(|f|f["name"].as_str())}else{nodes.first().and_then(|n|n["screen"].as_str())}).unwrap_or("");
     ensure!(initial.is_empty()||screens.contains(initial),"Invalid initial prototype screen");record["initialScreen"]=json!(initial);
     record["nodes"]=json!(nodes);
+    if let Some(external)=ui.get("externalComposition"){ensure!(subtype=="Prototype"&&!spatial&&record["nodes"].as_array().is_some_and(|n|n.is_empty()),"External UCS requires an exclusive canonical prototype");record["externalComposition"]=external_ucs::validate(external)?;}
     if spatial{record["frames"]=json!(frames);}
     let mut assets=Vec::new();let mut hashes=std::collections::HashSet::new();
     for row in model_list(ui,"assets",usize::MAX)?{
@@ -532,6 +534,7 @@ fn save_entity_at(c:&mut Connection,p:&str,a:&Value,map_position:bool)->Result<V
     let description=field(a,"description",16*1024,false)?;
     let tx=c.transaction()?;get_project(&tx,p)?;
     let validated:Value=serde_json::from_str(&model)?;
+    external_ucs::scope(&validated["ui"],p)?;
     validate_reusable_references(&tx,p,&validated["ui"])?;
     for item in model_list(&validated["ui"], "assets", usize::MAX)? {
         let hash = s(item, "hash")?;
