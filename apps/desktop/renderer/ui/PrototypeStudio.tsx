@@ -577,6 +577,10 @@ function CompositionViewport({frame,nodes,edit,selected,onSelect,onAction,onNavi
   if(!doc||!doc.body||!doc.head||initialized.current===doc)return;
   initialized.current=doc;
   try{
+   // The initial about:blank document is in quirks mode. Parse a static, script-free
+   // standards-mode shell before mounting the exact production components.
+   if(doc.compatMode!=="CSS1Compat"){doc.open();doc.write("<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>");doc.close();}
+   if(doc.compatMode!=="CSS1Compat")throw Error("Composition viewport requires standards mode");
    doc.documentElement.lang=document.documentElement.lang||"en";
    const sheets=Array.from(document.querySelectorAll<HTMLLinkElement|HTMLStyleElement>("link[rel=stylesheet],style"));
    const pending:Promise<void>[]=[];
