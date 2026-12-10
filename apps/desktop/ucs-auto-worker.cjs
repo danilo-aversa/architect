@@ -62,7 +62,7 @@ function discover(cfg){
   if(components.length>=160)break;
  }if(components.length>=160)break;}
  let application=null;
- for(const sf of sfList.filter(sf=>/(?:main|entry|index)\.[jt]sx?$/.test(relative(sf))))walk(sf,n=>{if(application||!ts.isCallExpression(n)||!ts.isPropertyAccessExpression(n.expression)||n.expression.name.text!=="render")return;const arg=n.arguments[0];if(!arg||!(ts.isJsxSelfClosingElement(arg)||ts.isJsxElement(arg)))return;const tag=ts.isJsxElement(arg)?arg.openingElement.tagName:arg.tagName,sym=checker.getSymbolAtLocation(tag);if(!sym)return;const fn=getFn(actual(sym));if(!fn||!isVisual(fn))return;const file=relative(fn.getSourceFile()),exp=exportsOf(fn.getSourceFile()).find(e=>actual(e)===actual(sym));if(exp&&fileSet.has(file))application={file,exportName:exp.name,entry:relative(sf),entryTag:tag.getText()};});
+ for(const sf of sfList.filter(sf=>/(?:main|entry|index)\.[jt]sx?$/.test(relative(sf))))walk(sf,n=>{if(application||!ts.isCallExpression(n)||!ts.isPropertyAccessExpression(n.expression)||n.expression.name.text!=="render")return;const arg=n.arguments[0];if(!arg||!(ts.isJsxSelfClosingElement(arg)||ts.isJsxElement(arg)))return;const tag=ts.isJsxElement(arg)?arg.openingElement.tagName:arg.tagName,sym=checker.getSymbolAtLocation(tag);if(!sym)return;const fn=getFn(actual(sym));if(!fn||!isVisual(fn))return;const file=relative(fn.getSourceFile()),exp=exportsOf(fn.getSourceFile()).find(e=>actual(e)===actual(sym));if(exp&&fileSet.has(file))application={file,exportName:exp.name,entry:relative(sf),entryTag:tag.getText(),renameStart:fn.name?.getStart(fn.getSourceFile()),renameEnd:fn.name?.end};});
  const routeNames=new Set(),associations=new Map();
  for(const sf of sfList.filter(sf=>/(?:router|route|app)\.[jt]sx?$/i.test(relative(sf))))walk(sf,n=>{if(ts.isStringLiteral(n)&&/^#\/[a-z][a-z0-9-]{0,35}$/.test(n.text))routeNames.add(n.text);});
  for(const sf of sfList){
@@ -71,6 +71,8 @@ function discover(cfg){
   walk(sf,n=>{if(!ts.isConditionalExpression(n)||!ts.isIdentifier(n.condition)||!aliases.has(n.condition.text))return;const child=n.whenTrue,tag=ts.isJsxElement(child)?child.openingElement.tagName:ts.isJsxSelfClosingElement(child)?child.tagName:null;if(!tag)return;const sym=checker.getSymbolAtLocation(tag);if(!sym)return;const fn=getFn(actual(sym));if(fn&&isVisual(fn))associations.set("#/"+aliases.get(n.condition.text),fn);});
  }
  const routeEntries=[],routeDefs=[];
+ const generated=application?readGenerated(read(root,application.file)):null;
+ for(const r of generated?.routes||[])routeNames.delete("#/"+r.key);
  function anchors(fn){
   if(!fn)return [];const sf=fn.getSourceFile(),file=relative(sf),list=[];let serial=0;
   function add(kind,node,value,extra={}){if(list.length>=48)return;list.push({name:kind+"_"+serial++,kind,file,start:node.getStart(sf),end:node.end,value,...extra});}
@@ -94,9 +96,33 @@ function discover(cfg){
  const libraryId="auto.react",all=[...components,...routeDefs],revision=hash([all.map(c=>[c.key,c.revision,c.props,c.slots,c.events]),css.map(f=>[f,hash(read(root,f))]),files.filter(f=>/^(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|package\.json|tsconfig\.json)$/.test(f)).map(f=>[f,hash(read(root,f))])]);
  const manifest={format:"architect-project-library-v1",projectId,libraryId,revision,components:all};
  const routes=routeEntries.map(r=>{const c=all.find(c=>c.key===r.componentKey),rootId=stableId(projectId+":"+r.key);const composition={format:"architect-project-composition-v1",projectId,libraryId,libraryRevision:revision,rootId,nodes:[{id:rootId,componentKey:c.key,componentRevision:c.revision,props:Object.fromEntries(r.anchors.map(a=>[a.name,a.value])),slots:{}}]};return {...r,revision:hash([r.sourceHash,r.key]),composition,scenario:{width:1320,height:850,theme:"light"}};});
- return {manifest,entries,routes,application,css,wrapperClass,skipped,aliases:opts.paths||{},baseUrl:opts.baseUrl?slash(path.relative(root,opts.baseUrl)):""};
+ const result={manifest,entries,routes,application,css,wrapperClass,skipped,aliases:opts.paths||{},baseUrl:opts.baseUrl?slash(path.relative(root,opts.baseUrl)):""};
+ if(generated){const original=read(root,application.file),block=generateBlock(result,generated.routes,generated.originalName,generated.exportName);ensure(original.slice(generated.start)===block,"Generated route source changed outside the canonical editor");for(const item of generated.routes){const composition={...item.composition,projectId,libraryRevision:revision};ensure(composition.nodes.every(n=>all.some(c=>c.key===n.componentKey&&c.revision===n.componentRevision)),"Generated route library revision unavailable");routes.push({key:item.key,label:item.label,hashRoute:"#/"+item.key,componentKey:composition.nodes[0].componentKey,sourceFile:application.file,sourceHash:hash(original),editable:true,generated:true,revision:hash([hash(original),item.key]),composition,scenario:item.scenario});}}
+ return result;
+}
+const BEGIN="\n/* ARCHITECT-UCS-ROUTES-V1:";
+function readGenerated(source){const start=source.indexOf(BEGIN);if(start<0)return null;ensure(source.indexOf(BEGIN,start+BEGIN.length)<0,"Multiple generated route blocks");const end=source.indexOf(" */",start+BEGIN.length);ensure(end>start,"Invalid generated route block");const raw=source.slice(start+BEGIN.length,end),data=JSON.parse(Buffer.from(raw,"base64").toString("utf8"));ensure(data&&Array.isArray(data.routes)&&data.routes.length<=32&&/^[A-Za-z_$][\w$]*$/.test(data.originalName)&&/^[A-Za-z_$][\w$]*$/.test(data.exportName),"Invalid generated route metadata");return {...data,start};}
+function generateBlock(discovery,routes,originalName,exportName){
+ const app=discovery.application;ensure(app,"No application root");const from=path.posix.dirname(app.file),used=new Set(routes.flatMap(r=>r.composition.nodes.map(n=>n.componentKey))),imports=['import * as ArchitectUcsReact from "react";'],aliases={};
+ function relative(f){const p=path.posix.relative(from,f).replace(/\.[cm]?[jt]sx?$/,"");return p.startsWith(".")?p:"./"+p;}
+ for(const id of [...used].sort()){const e=discovery.entries[id];ensure(e,"A new screen must use actual project library components, not an opaque route");const alias="ArchitectUcsComponent"+Object.keys(aliases).length;aliases[id]={alias,callbacks:e.callbacks};imports.push("import * as "+alias+" from "+literal(relative(e.file))+";");}
+ for(const f of discovery.css){const p=path.posix.relative(from,f);imports.push("import "+literal(p.startsWith(".")?p:"./"+p)+";");}
+ function jsx(composition,id){const n=composition.nodes.find(n=>n.id===id),d=aliases[n.componentKey];ensure(d,"Unknown generated component");const props={...n.props},text=props.childrenText;delete props.childrenText;const children=(n.slots.body||[]).map(c=>jsx(composition,c));const cb=d.callbacks.map(c=>literal(c.name)+":()=>{}");const expr="ArchitectUcsReact.createElement("+d.alias+"["+literal(discovery.entries[n.componentKey].exportName)+"],{..."+literal(props)+(cb.length?","+cb.join(","):"")+"}"+(children.length?","+children.join(","):text!==undefined?","+literal(text):"")+")";return expr;}
+ const views=routes.map((r,i)=>"function ArchitectUcsView"+i+"(){return ArchitectUcsReact.createElement('div',{className:"+literal(discovery.wrapperClass)+",'data-theme':"+literal(r.scenario.theme)+",'data-app-theme':"+literal(r.scenario.theme)+"},"+jsx(r.composition,r.composition.rootId)+");}");
+ const meta=Buffer.from(JSON.stringify({routes,originalName,exportName}),"utf8").toString("base64");
+ return BEGIN+meta+" */\n"+imports.join("\n")+"\n"+views.join("\n")+"\nexport function "+exportName+"(){const hash=ArchitectUcsReact.useSyncExternalStore(cb=>{window.addEventListener('hashchange',cb);return()=>window.removeEventListener('hashchange',cb)},()=>location.hash,()=>\"\");"+routes.map((r,i)=>"if(hash==="+literal("#/"+r.key)+")return <ArchitectUcsView"+i+"/>;").join("")+"return <"+originalName+"/>;}\n";
+}
+function generatedPatch(root,discovery,input,create=true){
+ const app=discovery.application;ensure(app&&/^[A-Za-z_$][\w$]*$/.test(app.exportName)&&app.exportName!=="default","Automatic new routes require a named application export");ensure(/^[a-z][a-z0-9-]{0,35}$/.test(input.key),"New hash route must use lowercase letters, digits or hyphens");
+ const original=read(root,app.file),old=readGenerated(original),routes=old?.routes||[];ensure(create?!discovery.routes.some(r=>r.key===input.key):routes.some(r=>r.key===input.key),"Project route already exists or is not generated");
+ const item={key:input.key,label:input.label,composition:input.composition,scenario:input.scenario};let prefix,originalName,exportName=app.exportName;
+ if(old){ensure(original.slice(old.start)===generateBlock(discovery,old.routes,old.originalName,old.exportName),"Generated route source changed");prefix=original.slice(0,old.start);originalName=old.originalName;exportName=old.exportName;}
+ else{ensure(Number.isInteger(app.renameStart)&&Number.isInteger(app.renameEnd)&&original.slice(app.renameStart,app.renameEnd)===app.exportName&&!original.includes("ArchitectUcsOriginalApp"),"Application export cannot be wrapped safely");const rest=original.slice(0,app.renameStart)+original.slice(app.renameEnd);ensure(!new RegExp("\\b"+app.exportName+"\\b").test(rest),"Application root has other references; explicit adapter required");originalName="ArchitectUcsOriginalApp";prefix=original.slice(0,app.renameStart)+originalName+original.slice(app.renameEnd);}
+ const next=create?[...routes,item]:routes.map(r=>r.key===item.key?item:r);ensure(next.length<=32,"Too many generated project screens");
+ return [{path:app.file,hash:hash(original),before:original,after:prefix+generateBlock(discovery,next,originalName,exportName)}];
 }
 function patches(root,discovery,route,composition){
+ if(route?.generated)return generatedPatch(root,discovery,{key:route.key,label:route.label,composition,scenario:route.scenario},false);
  ensure(route&&route.editable,"This screen has no supported editable source mapping");
  const n=composition.nodes[0];ensure(composition.nodes.length===1&&n.componentKey===route.componentKey,"Opaque route root cannot be structurally replaced");
  const files=new Map();for(const a of route.anchors)if(n.props[a.name]!==a.value){if(!files.has(a.file))files.set(a.file,[]);files.get(a.file).push(a);}
@@ -109,11 +135,11 @@ function patches(root,discovery,route,composition){
  });
 }
 async function build(cfg){
- const {root,discovery,composition,scenario,out,routeKey}=cfg,req=createRequire(path.join(root,"package.json")),vite=await import(pathToFileURL(req.resolve("vite")).href);
+ const {root,discovery,composition,scenario,out,routeKey,newRoute}=cfg,req=createRequire(path.join(root,"package.json")),vite=await import(pathToFileURL(req.resolve("vite")).href);
  const route=routeKey?discovery.routes.find(r=>r.key===routeKey):discovery.routes.find(r=>r.componentKey===composition?.nodes?.[0]?.componentKey);
  const entry=path.join(root,".architect-ucs-entry.tsx"),html=path.join(root,".architect-ucs-preview.html"),imports=['import React from "react";','import {createRoot} from "react-dom/client";'];
  let body,overrides=[];
- if(route){ensure(discovery.application,"Missing application entry");imports.push("import * as Application from "+literal("./"+discovery.application.file)+";");if(composition&&route.editable)overrides=patches(root,discovery,route,composition);body="const App=Application["+literal(discovery.application.exportName)+"];location.hash="+literal(route.hashRoute)+";createRoot(document.getElementById('root')).render(React.createElement(App));";}
+ if(route||newRoute){ensure(discovery.application,"Missing application entry");imports.push("import * as Application from "+literal("./"+discovery.application.file)+";");if(newRoute)overrides=generatedPatch(root,discovery,newRoute,true);else if(composition&&route.editable)overrides=patches(root,discovery,route,composition);body="const App=Application["+literal(discovery.application.exportName)+"];location.hash="+literal(newRoute?"#/"+newRoute.key:route.hashRoute)+";createRoot(document.getElementById('root')).render(React.createElement(App));";}
  else{
   const used=new Set((composition?.nodes||[]).map(n=>n.componentKey)),bindings=[];
   for(const [id,e] of Object.entries(discovery.entries))if(used.has(id)){const alias="C"+bindings.length;imports.push("import * as "+alias+" from "+literal("./"+e.file)+";");bindings.push(literal(id)+":{component:"+alias+"["+literal(e.exportName)+"],callbacks:"+literal(e.callbacks)+"}");}
@@ -124,7 +150,7 @@ async function build(cfg){
  const alias=[];for(const [k,v] of Object.entries(discovery.aliases||{})){if(k.endsWith("/*")&&Array.isArray(v)&&v[0]?.endsWith("/*"))alias.push({find:k.slice(0,-2),replacement:path.resolve(root,discovery.baseUrl||"",v[0].slice(0,-2))});}
  try{await vite.build({root,configFile:false,envFile:false,publicDir:false,base:"./",logLevel:"error",resolve:{alias},plugins:[{name:"ucs-source-overlay",enforce:"pre",transform(code,id){const f=slash(path.relative(root,id.split("?")[0])),p=overrides.find(x=>x.path===f);if(p){ensure(hash(code)===p.hash,"Staged source changed");return p.after;}return null;}}],build:{outDir:out,emptyOutDir:true,minify:false,target:"esnext",rollupOptions:{input:html}}});}
  finally{fs.rmSync(entry,{force:true});fs.rmSync(html,{force:true});}
- return {entry:".architect-ucs-preview.html",route:route?.key||null,patches:overrides};
+ return {entry:".architect-ucs-preview.html",route:route?.key||newRoute?.key||null,patches:overrides};
 }
-async function main(){const config=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));let result;if(config.op==="discover")result=discover(config);else if(config.op==="build")result=await build(config);else if(config.op==="patch")result=patches(config.root,config.discovery,config.discovery.routes.find(r=>r.key===config.routeKey),config.composition);else throw Error("Unknown acquisition operation");fs.writeFileSync(process.argv[3],JSON.stringify(result),"utf8");}
+async function main(){const config=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));let result;if(config.op==="discover")result=discover(config);else if(config.op==="build")result=await build(config);else if(config.op==="patch")result=config.newRoute?generatedPatch(config.root,config.discovery,config.newRoute,true):patches(config.root,config.discovery,config.discovery.routes.find(r=>r.key===config.routeKey),config.composition);else throw Error("Unknown acquisition operation");fs.writeFileSync(process.argv[3],JSON.stringify(result),"utf8");}
 main().catch(e=>{console.error(e.stack||String(e));process.exitCode=1;});
