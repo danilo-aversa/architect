@@ -5,6 +5,8 @@ on:
     paths:
       - "apps/desktop/external-preview.cjs"
       - "apps/desktop/external-preview-ipc.cjs"
+      - "apps/desktop/renderer/ui/ExternalStudio.tsx"
+      - "apps/desktop/renderer/ui-design.tsx"
       - "scripts/external-preview-ipc.test.cjs"
       - "examples/external-ucs/**"
       - "scripts/external-ucs-electron.cjs"
@@ -37,4 +39,5 @@ jobs:
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - run: node --test scripts/external-preview-ipc.test.cjs
+      - run: npm run build
       - run: node scripts/external-ucs-electron.cjs

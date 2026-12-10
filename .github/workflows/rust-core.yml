@@ -4,6 +4,8 @@ on:
     branches: [main, 'qa/**']
     paths:
       - "crates/**"
+      - "apps/desktop/renderer/ui/ucs-registry.json"
+      - "apps/desktop/renderer/ui/contract.json"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".cargo/**"
