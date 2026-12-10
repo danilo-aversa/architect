@@ -9,7 +9,7 @@ import {randomUUID} from "node:crypto";
 import workbookFixture from "./xlsx-fixture.cjs";
 import {assertSharedUi,assertTokenPropagation} from "./ui-runtime.mjs";
 const applicationDir=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpacked");
-const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-smoke-"));let app,client;
+const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-smoke-"));let app,client;const bridgeProcesses=new Set();
 try{
  const storageRoot=join(data,"Storage"),locator=join(data,"Architect.storage.json");
  const storageApi=(await import("../apps/desktop/storage.cjs")).default;
@@ -64,17 +64,55 @@ try{
  await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
  let config=join(mcpData,"mcp-local.json");const cfg=JSON.parse(await readFile(config,"utf8"));
  assert.equal(cfg.token.length,64);
- let lines,seq=0;const pending=new Map();
- function connect(){client=spawn(join(applicationDir,"resources","core","architect-mcp.exe"),["--config",config],{stdio:["pipe","pipe","pipe"],windowsHide:true});
- client.stderr.on("data",()=>{});
- lines=createInterface({input:client.stdout});
- lines.on("line",line=>{const v=JSON.parse(line),p=pending.get(v.id);if(p){clearTimeout(p.timer);pending.delete(v.id);p.resolve(v);}});}
+ function createBridge(configPath){
+  const child=spawn(join(applicationDir,"resources","core","architect-mcp.exe"),["--config",configPath],
+   {stdio:["pipe","pipe","pipe"],windowsHide:true});
+  bridgeProcesses.add(child);
+  child.stderr.resume();
+  const lines=createInterface({input:child.stdout}),pending=new Map();
+  let seq=0,stopped=false;
+  function stop(error){
+   if(stopped)return;
+   stopped=true;
+   bridgeProcesses.delete(child);
+   for(const call of pending.values()){clearTimeout(call.timer);call.reject(error);}
+   pending.clear();
+  }
+  child.on("exit",()=>stop(Error("MCP process exited")));
+  child.on("error",stop);
+  child.stdin.on("error",stop);
+  lines.on("line",line=>{
+   const value=JSON.parse(line),call=pending.get(value.id);
+   if(!call)return;
+   clearTimeout(call.timer);pending.delete(value.id);call.resolve(value);
+  });
+  const request=(method,params={})=>new Promise((resolve,reject)=>{
+   if(stopped){reject(Error("MCP process unavailable"));return;}
+   const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error("MCP timeout: "+method));},25000);
+   pending.set(id,{timer,resolve,reject});
+   child.stdin.write(JSON.stringify({jsonrpc:"2.0",id,method,params})+"\n");
+  });
+  async function initialize(){
+   const result=await request("initialize",{protocolVersion:"2025-11-25",capabilities:{},
+    clientInfo:{name:"architect-smoke",version:"1"}});
+   assert.ok(result.result,JSON.stringify(result));
+   child.stdin.write(JSON.stringify({jsonrpc:"2.0",method:"notifications/initialized"})+"\n");
+  }
+  async function tool(name,args){
+   const value=await request("tools/call",{name,arguments:args});
+   assert.ok(value.result,JSON.stringify(value));
+   return value.result;
+  }
+  return {child,request,initialize,tool};
+ }
+ let activeBridge;
+ function connect(){activeBridge=createBridge(config);client=activeBridge.child;}
+ const request=(...args)=>activeBridge.request(...args);
+ const initialize=()=>activeBridge.initialize();
+ const tool=(...args)=>activeBridge.tool(...args);
  connect();
- function request(method,params={}){return new Promise((resolve,reject)=>{const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error("MCP timeout: "+method));},25000);pending.set(id,{timer,resolve});client.stdin.write(JSON.stringify({jsonrpc:"2.0",id,method,params})+"\n");});}
- async function initialize(){const initialized=await request("initialize",{protocolVersion:"2025-11-25",capabilities:{},clientInfo:{name:"architect-smoke",version:"1"}});assert.ok(initialized.result,JSON.stringify(initialized));client.stdin.write(JSON.stringify({jsonrpc:"2.0",method:"notifications/initialized"})+"\n");}
  await initialize();
  const list=await request("tools/list");assert.ok(list.result?.tools.some(t=>t.name==="search_knowledge"),JSON.stringify(list));
- async function tool(name,args){const v=await request("tools/call",{name,arguments:args});assert.ok(v.result,JSON.stringify(v));return v.result;}
  assert.equal((await tool("document_outline",{})).isError,true);
  assert.equal((await tool("search_project",{query:"Smoke",domains:["architecture"]})).isError,true);
  assert.equal((await tool("repository_overview",{})).isError,true);assert.equal((await tool("search_architecture",{query:"Smoke"})).isError,true);
@@ -723,6 +761,22 @@ try{
  const second=await page.evaluate(async({p,id,req})=>window.architect.call("chat.create",{projectId:p,id,requestId:req,label:"Smoke worker 2",role:"QA",area:"Verification",provider:"ChatGPT",link:""}),{p:project.id,id:randomUUID(),req:randomUUID()});
  const secondGrant=await page.evaluate(({p,s})=>window.architect.workerEnable(p,{workerSlotId:s.id,workerConversationId:s.conversationId},"local"),{p:project.id,s:second});
  const secondCfg=JSON.parse(await readFile(secondGrant.configPath,"utf8"));assert.notEqual(secondCfg.token,workerCfg.token);assert.notEqual(secondCfg.port,workerCfg.port);
+ const firstPeer=createBridge(workerGrant.configPath),secondPeer=createBridge(secondGrant.configPath);
+ try{
+  await Promise.all([firstPeer.initialize(),secondPeer.initialize()]);
+  const [direction,assigned,other,denied]=await Promise.all([
+   tool("project_overview",{}),firstPeer.tool("assigned_work",{id:coordinatorWorkId}),
+   secondPeer.tool("current_chat",{}),secondPeer.tool("assigned_work",{id:coordinatorWorkId})
+  ]);
+  assert.equal(direction.isError,false);
+  assert.equal(JSON.parse(assigned.content[0].text).record.id,coordinatorWorkId);
+  assert.equal(JSON.parse(other.content[0].text).record.id,second.id);
+  assert.equal(denied.isError,true);
+  console.log("Coordinator MCP: Direction and two Worker processes served concurrently with isolated scopes PASS");
+ }finally{
+  firstPeer.child.stdin.end();firstPeer.child.kill();
+  secondPeer.child.stdin.end();secondPeer.child.kill();
+ }
  client.stdin.end();client.kill();config=workerGrant.configPath;connect();await initialize();
  assert.equal((await tool("reserve_chat",reserveArgs)).isError,true);
  const own=JSON.parse((await tool("current_chat",{})).content[0].text);assert.equal(own.record.availability,"Reserved");
@@ -913,4 +967,4 @@ try{
  await libraryMenu.click();await importLibrary.click();
  await page.getByText("Imported 0 design records · existing 4",{exact:true}).waitFor();
  console.log("Bundled Architect design library: installed UI import, both themes, image evidence and repeat import PASS");
-}finally{if(client){client.stdin.end();client.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}
+}finally{for(const bridge of bridgeProcesses){bridge.stdin.end();bridge.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}
