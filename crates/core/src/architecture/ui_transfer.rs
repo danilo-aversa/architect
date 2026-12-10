@@ -110,6 +110,7 @@ pub(super) fn import_bundle(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     }
     // Validate every exact alternative after all dependency histories exist.
     for v in current.iter().map(|(_,v)|v).chain(snapshots.iter().map(|(_,_,v)|v)){
+        validate_reusable_references(&tx,p,&v["model"]["ui"])?;
         for alt in model_list(&v["model"]["ui"],"alternatives",12)?{
             let target=historical_entity(&tx,p,id(alt,"entityId")?,s(alt,"revision")?)?;
             ensure!(target["model"]["ui"]["subtype"]=="Prototype","Catalogue alternative is not a prototype revision");

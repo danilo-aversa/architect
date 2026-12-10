@@ -1,4 +1,4 @@
-import { AccordionSection, Button, CollectionHeader, FieldGroup, FieldInput, FieldLabel, FieldOption, FieldSelect, FieldTextArea, Icon, Layout, Text, ListRow, PrototypeCanvas, PrototypeImage, PrototypeComparison, StudioEditor, StudioPlayer, StudioWindow, NativeComponentPreview, hasNativeSpecimen, normalizeStudio, studioFrames, studioNativeKind, reusableComponentSource, importCompositionSource, type StudioDocument, type StudioNode, type StudioCatalogueItem } from "./ui/index.js";
+import { AccordionSection, Button, CollectionHeader, FieldGroup, FieldInput, FieldLabel, FieldOption, FieldSelect, FieldTextArea, Icon, Layout, Text, ListRow, PrototypeCanvas, PrototypeImage, PrototypeComparison, StudioEditor, StudioPlayer, StudioWindow, NativeComponentPreview, hasNativeSpecimen, normalizeStudio, studioFrames, studioNativeKind, reusableComponentSource, importCompositionSource, type StudioDocument, type StudioNode, type StudioCatalogueItem, type StudioComponentDefinition } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 
 export const uiTypes=["Design system","Foundation token","Primitive","Component","Pattern","Layout","Screen/flow","Study","Prototype","Guideline"];
@@ -81,8 +81,22 @@ function StudioLaunch({projectId,value,onChange,sourceDocuments=[]}:{projectId:s
    }catch(e){if(active)setError(String(e));}
   })();return()=>{active=false;};
  },[projectId,open]);
+ async function resolveDefinition(definition:StudioComponentDefinition){
+  // Search by exact project-local library key (not by the UUID encoded in it:
+  // catalogue transfer intentionally assigns new local entity IDs).
+  for(const archived of [false,true]){
+   let offset:number|null=0;
+   while(offset!==null){
+    const page:{items:Array<{id:string;uiKey?:string}>;nextOffset:number|null}=await window.architect.call("architecture.list",{projectId,domain:"ui",query:definition.key,archived,limit:30,offset});
+    const item=page.items.find(v=>v.uiKey===definition.key);
+    if(item){const record=await window.architect.call<PrototypeRecord>("architecture.revision",{projectId,id:item.id,revision:definition.revision}),ui=record.model?.ui;if(!ui||ui.key!==definition.key||ui.frames?.length!==1)return false;const root=ui.nodes.find(n=>!n.parentId);if(!root)return false;const expected=reusableComponentSource(ui.frames[0],ui.nodes,root.id,ui.frames[0].name),actual=importCompositionSource(definition.source);const actualRoot=actual.nodes.find(n=>!n.parentId);return !!actualRoot&&expected===reusableComponentSource(actual.frame,actual.nodes,actualRoot.id,actual.frame.name);}
+    if(page.nextOffset!==null&&page.nextOffset<=offset)throw Error("Invalid catalogue pagination");offset=page.nextOffset;
+   }
+  }
+  return false;
+ }
  async function publishComponent(name:string,source:string){const parsed=importCompositionSource(source),id=crypto.randomUUID(),key="component.composed."+id;const saved=await window.architect.call<PrototypeRecord>("architecture.save",{projectId,id,name,kind:"UI pattern",status:"Planned",description:"Reusable canonical component",revision:null,model:{ui:{...newUiDesign("Prototype"),key,frames:[parsed.frame],nodes:parsed.nodes,initialScreen:parsed.frame.name}}});setCatalogue(v=>[...v,{key,name,revision:saved.revision,kind:"Frame",available:true,definition:{key,revision:saved.revision,source}}]);}
- return <Layout className="context-tools"><Button variant="primary" onClick={()=>{if(!value.frames?.length)onChange(normalizeStudio(value));setOpen(true);}}><Icon name="lab"/>Open Prototype Studio</Button>{error&&<Text role="alert">{error}</Text>}{open&&<StudioEditor value={value} onChange={onChange} onClose={()=>setOpen(false)} catalogue={catalogue} theme={value.theme||"Current"} sourceDocuments={sourceDocuments} onPublishComponent={publishComponent}/>}</Layout>;
+ return <Layout className="context-tools"><Button variant="primary" onClick={()=>{if(!value.frames?.length)onChange(normalizeStudio(value));setOpen(true);}}><Icon name="lab"/>Open Prototype Studio</Button>{error&&<Text role="alert">{error}</Text>}{open&&<StudioEditor value={value} onChange={onChange} onClose={()=>setOpen(false)} catalogue={catalogue} theme={value.theme||"Current"} sourceDocuments={sourceDocuments} onPublishComponent={publishComponent} onResolveDefinition={resolveDefinition}/>}</Layout>;
 }
 // Known built-in records only. A source path, record title, or arbitrary
 // project-provided string is never evaluated as an implementation.

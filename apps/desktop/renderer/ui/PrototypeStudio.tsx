@@ -732,7 +732,7 @@ function LayoutProperties({value,onChange,prefix}:{value:StudioLayout;onChange:(
  <FieldLabel>Alignment<FieldSelect aria-label={prefix+" alignment"} value={value.align} onChange={e=>onChange({...value,align:e.target.value as StudioLayout["align"]})}>{["start","center","end","stretch"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
  {value.direction==="grid"&&<NumberProperty label={prefix+" columns"} value={value.columns} min={1} max={6} onChange={columns=>onChange({...value,columns})}/>}</>;
 }
-export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current",sourceDocuments=[],onPublishComponent}:{value:StudioDocument;onChange:(v:StudioDocument)=>void;onClose:()=>void;catalogue?:StudioCatalogueItem[];theme?:string;sourceDocuments?:StudioDocument[];onPublishComponent?:(name:string,source:string)=>Promise<void>}){
+export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current",sourceDocuments=[],onPublishComponent,onResolveDefinition}:{value:StudioDocument;onChange:(v:StudioDocument)=>void;onClose:()=>void;catalogue?:StudioCatalogueItem[];theme?:string;sourceDocuments?:StudioDocument[];onPublishComponent?:(name:string,source:string)=>Promise<void>;onResolveDefinition?:(definition:StudioComponentDefinition)=>Promise<boolean>}){
  const [screen,setScreen]=useState(value.initialScreen||studioFrames(value)[0].name),[selected,setSelected]=useState<string[]>([]),[zoom,setZoom]=useState(0),[preview,setPreview]=useState(false),[previewTheme,setPreviewTheme]=useState(theme),[query,setQuery]=useState(""),[rename,setRename]=useState(""),[paletteMode,setPaletteMode]=useState<"library"|"concept">("library");
  const doc=value.frames?.length?value:normalizeStudio(value),frames=doc.frames!,frame=frames.find(f=>f.name===screen)||frames[0],local=doc.nodes.filter(n=>nodeScreen(n)===frame.name),active=local.find(n=>n.id===selected.at(-1)),selection=local.filter(n=>selected.includes(n.id));
  const [history,setHistory]=useState<StudioDocument[]>([]),[future,setFuture]=useState<StudioDocument[]>([]);
@@ -741,6 +741,15 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  const [componentName,setComponentName]=useState(""),[publishingComponent,setPublishingComponent]=useState(false);
  async function publishComponent(){if(!active||!onPublishComponent||publishingComponent)return;setPublishingComponent(true);try{const name=componentName.trim();if(!name)throw Error("Enter a component name");await onPublishComponent(name,reusableComponentSource(frame,local,active.id,name));setComponentName("");setSourceStatus("Reusable component saved in project library");}catch(error){setSourceStatus(String(error));}finally{setPublishingComponent(false);}}
  const sourceBase=sourceBaseDraft??frame.sourceLink?.baseline??"";
+ const liveValue=useRef(value);liveValue.current=value;
+ const [checkingSource,setCheckingSource]=useState(false);
+ const sourceBusy=useRef(false);
+ async function verifyComponents(nodes:StudioNode[]){
+  const checked=new Set<string>();
+  for(const node of nodes){if(componentAvailable(node,catalogue))continue;const definition=node.definition;const token=definition?JSON.stringify(definition):"";if(definition&&checked.has(token))continue;if(!definition||!onResolveDefinition||!(await onResolveDefinition(definition)))throw Error("Project catalogue revision unavailable: "+(definition?.key||node.componentKey)+" r"+node.componentRevision);checked.add(token);}
+  if(liveValue.current!==value)throw Error("Design changed during source verification; retry with the current draft");
+ }
+ async function sourceOperation(action:()=>Promise<void>){if(sourceBusy.current)return;sourceBusy.current=true;setCheckingSource(true);try{await action();}catch(error){setSourceStatus(String(error));}finally{sourceBusy.current=false;setCheckingSource(false);}}
  function commit(p:Partial<StudioDocument>){setHistory(h=>[...h,doc]);setFuture([]);onChange({...doc,...p});}
  function undo(){if(!history.length)return;setFuture(f=>[doc,...f]);onChange(history.at(-1)!);setHistory(h=>h.slice(0,-1));setSelected([]);}
  function redo(){if(!future.length)return;setHistory(h=>[...h,doc]);onChange(future[0]);setFuture(f=>f.slice(1));setSelected([]);}
@@ -764,31 +773,30 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  function addComposition(){
   const name=unique("Composition");commit({frames:[...frames,{...blankFrame(name),compositionVersion:1}],nodes:doc.nodes});changeScreen(name);
  }
- function importSource(source:string){
-  try{
+ function importSource(source:string){void sourceOperation(async()=>{
    const acquired=importCompositionSource(source),name=unique(acquired.frame.name);
    if(acquired.nodes.some(n=>n.targetScreen&&n.targetScreen!==acquired.frame.name&&!frames.some(f=>f.name===n.targetScreen)))throw Error("Unknown source transition; import the entire flow");
-   for(const node of acquired.nodes){if(!componentAvailable(node,catalogue))throw Error("Project catalogue revision unavailable: "+node.componentKey+" r"+node.componentRevision);}
+   await verifyComponents(acquired.nodes);
    const used=new Set(doc.nodes.map(n=>n.id));
    const remap=new Map(acquired.nodes.map(n=>[n.id,used.has(n.id)?crypto.randomUUID():n.id]));
    const next=localizedSource(acquired,name,remap);
    const sourceLink=sourceLinkFor(acquired,next,remap);
    commit({frames:[...frames,{...next.frame,sourceLink}],nodes:[...doc.nodes,...next.nodes]});changeScreen(name);setSourceStatus("Imported source composition");
-  }catch(error){setSourceStatus(String(error));}
+  });
  }
- function importFlow(){try{
+ function importFlow(){void sourceOperation(async()=>{
   const incoming=importCompositionFlow(sourceText),existingNames=new Set(frames.map(f=>f.name)),used=new Set(doc.nodes.map(n=>n.id)),ids=new Map<string,string>();
   if(incoming.frames!.some(f=>existingNames.has(f.name)))throw Error("Flow screen name already exists; rename or remove it before import");
-  for(const n of incoming.nodes){if(!componentAvailable(n,catalogue))throw Error("Project catalogue revision unavailable: "+n.componentKey);let id=n.id;while(used.has(id))id=crypto.randomUUID();ids.set(n.id,id);used.add(id);}
+  await verifyComponents(incoming.nodes);
+  for(const n of incoming.nodes){let id=n.id;while(used.has(id))id=crypto.randomUUID();ids.set(n.id,id);used.add(id);}
   const next=incoming.frames!.map(frame=>{const source={frame,nodes:incoming.nodes.filter(n=>n.screen===frame.name)},localized=localizedSource(source,frame.name,ids);return {...localized,frame:{...frame,sourceLink:sourceLinkFor(source,localized,new Map(source.nodes.map(n=>[n.id,ids.get(n.id)!])))}};});
   commit({frames:[...frames,...next.map(s=>s.frame)],nodes:[...doc.nodes,...next.flatMap(s=>s.nodes)],initialScreen:incoming.initialScreen});changeScreen(incoming.initialScreen!);setSourceStatus("Imported canonical flow");
- }catch(error){setSourceStatus(String(error));}}
+ });}
  function canonicalFlow(){const selectedFrames=frames.filter(f=>f.compositionVersion===1);return {frames:selectedFrames,nodes:doc.nodes.filter(n=>selectedFrames.some(f=>f.name===n.screen)),initialScreen:selectedFrames.some(f=>f.name===doc.initialScreen)?doc.initialScreen:selectedFrames[0]?.name};}
  function exportFlow(integration=false){try{const selected=canonicalFlow();if(integration)setIntegrationText(exportCompositionFlowIntegration(selected));else setSourceText(exportCompositionFlow(selected));setSourceStatus(integration?"Flow integration module ready":"Canonical flow ready");}catch(error){setSourceStatus(String(error));}}
  function exportIntegration(){try{setIntegrationText(exportCompositionIntegration(frame,local));setSourceStatus("Integration module ready");}catch(error){setSourceStatus(String(error));}}
  function captureSourceBase(){try{const base=exportCompositionSource(frame,local),parsed=importCompositionSource(base),ids=new Map(local.map(n=>[n.id,n.id]));const sourceLink=sourceLinkFor(parsed,parsed,ids);commit({frames:frames.map(f=>f.name===frame.name?{...f,sourceLink}:f)});setSourceBaseDraft(null);setSourceText(base);setSourceStatus("Current source copied as common baseline");}catch(error){setSourceStatus(String(error));}}
- function mergeSource(){
-  try{
+ function mergeSource(){void sourceOperation(async()=>{
    const baseline=importCompositionSource(sourceBase),incoming=importCompositionSource(sourceText);
    const other=doc.nodes.filter(n=>nodeScreen(n)!==frame.name),used=new Set(other.map(n=>n.id));
    const link=sourceBaseDraft===null?frame.sourceLink:undefined;
@@ -806,10 +814,10 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
    if(frames.some(f=>f.name!==frame.name&&f.name===merged.frame.name))throw Error("Source conflict: screen name already exists");
    if(merged.nodes.some(n=>n.targetScreen&&n.targetScreen!==merged.frame.name&&!frames.some(f=>f.name===n.targetScreen)))throw Error("Unknown merged transition");
    if(merged.nodes.some(n=>used.has(n.id)))throw Error("Source conflict: instance ID already used by another screen");
-   for(const n of merged.nodes)if(!componentAvailable(n,catalogue))throw Error("Project catalogue revision unavailable: "+n.componentKey+" r"+n.componentRevision);
+   await verifyComponents(merged.nodes);
    const sourceLink=sourceLinkFor(incoming,translated,ids);
    commit({frames:frames.map(f=>f.name===frame.name?{...merged.frame,sourceLink}:f),nodes:[...other,...merged.nodes],initialScreen:doc.initialScreen===frame.name?merged.frame.name:doc.initialScreen});changeScreen(merged.frame.name);setSourceStatus("Source merged; review and export the result");
-  }catch(error){setSourceStatus(String(error));}
+  });
  }
  function exportSource(){
   try{setSourceText(exportCompositionSource(frame,local));setSourceOpen(true);setSourceStatus("Source ready");}catch(error){setSourceOpen(true);setSourceStatus(String(error));}
@@ -863,7 +871,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     <div className="studio-section-heading"><strong>Screens</strong><Button presentation="icon" aria-label="Add screen" title="Add screen" onClick={()=>addFrame()}><Icon name="add"/></Button></div>
     {frames.map(f=><Button key={f.name} aria-pressed={f.name===frame.name} onClick={()=>changeScreen(f.name)}>{f.name}{f.name===doc.initialScreen?" · Start":""}</Button>)}
     <div className="studio-toolbar"><Button size="small" onClick={()=>addFrame(true)}>Duplicate</Button><Button size="small" disabled={frames.length<2} onClick={removeFrame}>Remove</Button></div>
-    <Button size="small" disabled={!catalogue.some(item=>Object.hasOwn(compositionKinds,item.key)&&item.available!==false)} onClick={addComposition}>New composition</Button><Button size="small" disabled={!workspaceComposition().nodes.every(n=>componentAvailable(n,catalogue))} onClick={importWorkspace}>Import Workspace source</Button>{sourceDocuments.map(source=><Button key={source.frames?.[0]?.name} size="small" disabled={!source.nodes.every(n=>componentAvailable(n,catalogue))} onClick={()=>importDocument(source)}>Import {source.frames?.[0]?.name} source</Button>)}<Button size="small" onClick={()=>setSourceOpen(v=>!v)}>Composition source</Button>{sourceOpen&&<><FieldLabel>Source JSON<textarea className="wb-input ar-native-textarea" aria-label="Composition source JSON" rows={6} value={sourceText} onChange={e=>setSourceText(e.target.value)}/></FieldLabel><Button size="small" onClick={()=>importSource(sourceText)}>Import composition JSON</Button><Button size="small" disabled={!canonical} onClick={exportSource}>Export composition JSON</Button><Button size="small" onClick={importFlow}>Import canonical flow</Button><Button size="small" onClick={()=>exportFlow()}>Export canonical screens</Button><Button size="small" onClick={()=>exportFlow(true)}>Export flow integration</Button>{canonical&&<><Button size="small" onClick={exportIntegration}>Export TypeScript integration</Button>{integrationText&&<FieldLabel>Integration module<textarea className="wb-input ar-native-textarea" aria-label="Integration module" rows={6} readOnly value={integrationText}/></FieldLabel>}<FieldLabel>Common base JSON<textarea className="wb-input ar-native-textarea" aria-label="Common base JSON" rows={4} value={sourceBase} onChange={e=>setSourceBaseDraft(e.target.value)}/></FieldLabel><Button size="small" onClick={captureSourceBase}>Use current as merge base</Button>{frame.sourceLink&&<Text as="small">Source linked · {frame.sourceLink.sourceName}</Text>}<Button size="small" disabled={!sourceBase.trim()||!sourceText.trim()} onClick={mergeSource}>Merge incoming source</Button></>}</>}{sourceStatus&&<Text role="status">{sourceStatus}</Text>}
+    <Button size="small" disabled={!catalogue.some(item=>Object.hasOwn(compositionKinds,item.key)&&item.available!==false)} onClick={addComposition}>New composition</Button><Button size="small" disabled={!workspaceComposition().nodes.every(n=>componentAvailable(n,catalogue))} onClick={importWorkspace}>Import Workspace source</Button>{sourceDocuments.map(source=><Button key={source.frames?.[0]?.name} size="small" disabled={!source.nodes.every(n=>componentAvailable(n,catalogue))} onClick={()=>importDocument(source)}>Import {source.frames?.[0]?.name} source</Button>)}<Button size="small" onClick={()=>setSourceOpen(v=>!v)}>Composition source</Button>{sourceOpen&&<><FieldLabel>Source JSON<textarea className="wb-input ar-native-textarea" aria-label="Composition source JSON" rows={6} value={sourceText} onChange={e=>setSourceText(e.target.value)}/></FieldLabel><Button size="small" disabled={checkingSource} onClick={()=>importSource(sourceText)}>Import composition JSON</Button><Button size="small" disabled={!canonical} onClick={exportSource}>Export composition JSON</Button><Button size="small" disabled={checkingSource} onClick={importFlow}>Import canonical flow</Button><Button size="small" onClick={()=>exportFlow()}>Export canonical screens</Button><Button size="small" onClick={()=>exportFlow(true)}>Export flow integration</Button>{canonical&&<><Button size="small" onClick={exportIntegration}>Export TypeScript integration</Button>{integrationText&&<FieldLabel>Integration module<textarea className="wb-input ar-native-textarea" aria-label="Integration module" rows={6} readOnly value={integrationText}/></FieldLabel>}<FieldLabel>Common base JSON<textarea className="wb-input ar-native-textarea" aria-label="Common base JSON" rows={4} value={sourceBase} onChange={e=>setSourceBaseDraft(e.target.value)}/></FieldLabel><Button size="small" onClick={captureSourceBase}>Use current as merge base</Button>{frame.sourceLink&&<Text as="small">Source linked · {frame.sourceLink.sourceName}</Text>}<Button size="small" disabled={checkingSource||!sourceBase.trim()||!sourceText.trim()} onClick={mergeSource}>Merge incoming source</Button></>}</>}{sourceStatus&&<Text role="status">{sourceStatus}</Text>}
     <ButtonGroup label="Studio palette" joined><Button aria-pressed={paletteMode==="library"} onClick={()=>setPaletteMode("library")}>Library</Button><Button disabled={canonical} aria-pressed={!canonical&&paletteMode==="concept"} onClick={()=>setPaletteMode("concept")}>Concept shapes</Button></ButtonGroup>
     {!canonical&&paletteMode==="concept"?<div className="studio-palette">{studioKinds.map(kind=><Button size="small" key={kind} aria-label={"Insert "+kind} onClick={()=>addNode(kind)}>{kind}</Button>)}</div>:<>
     <FieldInput aria-label="Find catalogue component" placeholder="Find component" value={query} onChange={e=>setQuery(e.target.value)}/>
