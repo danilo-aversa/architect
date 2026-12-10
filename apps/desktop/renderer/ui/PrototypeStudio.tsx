@@ -315,12 +315,12 @@ function compositionLayerOrder(nodes:StudioNode[]):{node:StudioNode;depth:number
 /** Same renderer in both production and Studio. No studio-node/content
  * wrappers, sample data or visual fallback are inserted into the tree. */
 type ShellRuntime={chrome:ArchitectShellChrome;expanded:boolean;onExpanded:(v:boolean)=>void;onAction:ArchitectShellAction};
-function CompositionShell({node,children,onAction,runtime,darkTheme}:{node:StudioNode;children:ReactNode;onAction:(action:string)=>void;runtime?:ShellRuntime;darkTheme:boolean}){
+function CompositionShell({node,children,onAction,runtime,darkTheme}:{node:StudioNode;children:ReactNode;onAction:ArchitectShellAction;runtime?:ShellRuntime;darkTheme:boolean}){
  const [expanded,setExpanded]=useState(node.expanded??false),[route,setRoute]=useState(node.nativeTitle||"knowledge");
  useEffect(()=>{setExpanded(node.expanded??false);setRoute(node.nativeTitle||"knowledge");},[node.id,node.expanded,node.nativeTitle]);
  const hasProject=node.value==="project";
  const chrome:ArchitectShellChrome=runtime?.chrome??node.shellChrome??{projects:hasProject?[{id:"preview-project",name:node.label}]:[],selectedProjectId:hasProject?"preview-project":null,moreProjects:false,busy:false,ready:true,backupBusy:false,error:"",message:"",mcpActive:false,remoteActive:false,darkTheme};
- return <ArchitectShell instanceId={node.id} projectName={node.label} expanded={runtime?.expanded??expanded} onExpanded={runtime?.onExpanded??setExpanded} hasProject={hasProject} routes={prototypeRoutes(route,id=>{setRoute(id);onAction(id);})} chrome={{...chrome,darkTheme:runtime?chrome.darkTheme:darkTheme}} onChromeAction={runtime?.onAction??((id)=>onAction(id))}>{children}</ArchitectShell>;
+ return <ArchitectShell instanceId={node.id} projectName={node.label} expanded={runtime?.expanded??expanded} onExpanded={runtime?.onExpanded??setExpanded} hasProject={hasProject} routes={prototypeRoutes(route,id=>{setRoute(id);onAction(id);})} chrome={{...chrome,darkTheme:runtime?chrome.darkTheme:darkTheme}} onChromeAction={runtime?.onAction??onAction}>{children}</ArchitectShell>;
 }
 type PageRuntime={onClose:()=>void;canLeave:()=>boolean;closeDisabled:boolean};
 function CompositionField({node,children,onAction,controlled}:{node:StudioNode;children:ReactNode;onAction:ArchitectShellAction;controlled:boolean}){
@@ -361,6 +361,61 @@ function CompositionRenderer({frame,nodes,hidden=false,onAction=()=>{},shellRunt
  return <>{render(local.find(n=>!n.parentId)!)}</>;
 }
 
+/** Apply controller-owned data only. Stable identity, layout and action
+ * definitions remain in canonical source and cannot be changed by data. */
+export function bindCompositionData(frame:StudioFrame,nodes:StudioNode[],bindings:Readonly<Record<string,unknown>>={}):StudioNode[]{
+ const known=new Set(nodes.map(n=>n.id));
+ for(const id of Object.keys(bindings))if(!known.has(id))throw Error("Unknown composition binding: "+id);
+ const bound=nodes.map(n=>{
+  const supplied=Object.hasOwn(bindings,n.id)?bindings[n.id]:undefined;
+  if(supplied===undefined)return n;
+  if(!supplied||typeof supplied!=="object"||Array.isArray(supplied))throw Error("Invalid composition binding: "+n.id);
+  const props=Object.entries(supplied),descriptor=descriptorFor(n.componentKey||"");
+  const allowed=["label","value","state",...["selected","expanded","shellChrome"].filter(key=>descriptor?.props.includes(key))];
+  for(const [key,value] of props){
+   if(!allowed.includes(key))throw Error("Cannot bind structural property "+key);
+   if(["label","value","state"].includes(key)&&typeof value!=="string"||["selected","expanded"].includes(key)&&typeof value!=="boolean"||key==="shellChrome"&&(!value||typeof value!=="object"||!validChrome(value as ArchitectShellChrome)))throw Error("Invalid binding "+key+": "+n.id);
+  }
+  return {...n,...Object.fromEntries(props)};
+ });
+ const issues=compositionIssues(frame,bound);if(issues.length)throw Error(issues.join("; "));
+ return bound;
+}
+/** Generate an integration module, not a second renderer. All strings are
+ * escaped data; the module is compiled by the owner's external build. */
+export function exportCompositionIntegration(frame:StudioFrame,nodes:StudioNode[]):string{
+ const source=exportCompositionSource(frame,nodes);
+ const actions=new Set<string>();
+ for(const n of nodes){
+  if(actionKeys.includes(n.componentKey||"")&&(n.componentKey!=="component.collection-header"||n.actionLabel))actions.add(n.actionLabel||n.label);
+  if(n.componentKey==="component.architect-shell"){
+   for(const route of architectRouteOptions())actions.add(route.id);
+   for(const id of ["new-project","import-project","select-project","more-projects","dismiss","retry","theme","settings","minimize","maximize","close"])actions.add(id);
+  }
+ }
+ const ids=[...actions].sort().map(id=>JSON.stringify(id)).join(" | ")||"never";
+ const fields=nodes.map(n=>{
+  const d=descriptorFor(n.componentKey||"")!;
+  const state=d.states.map(v=>JSON.stringify(v)).join(" | ");
+  const props=["label?: string","value?: string","state?: "+state];
+  for(const key of ["selected","expanded"])if(d.props.includes(key))props.push(key+"?: boolean");
+  if(d.props.includes("shellChrome"))props.push("shellChrome?: ArchitectShellChrome");
+  return "  "+JSON.stringify(n.id)+"?: { "+props.join("; ")+" };";
+ }).join("\n");
+ return [
+  "// Generated from canonical UCS source. Do not edit the renderer or controller here.",
+  'import { importCompositionSource, renderComposition, bindCompositionData, type ArchitectShellChrome } from "./ui/index.js";',
+  "export const source = "+JSON.stringify(source)+";",
+  "export const composition = importCompositionSource(source);",
+  "export type ActionId = "+ids+";",
+  "export type Bindings = {\n"+fields+"\n};",
+  "export function Screen({bindings = {}, onAction, darkTheme = true}: {bindings?: Bindings; onAction: (id: ActionId, value?: string | boolean) => void; darkTheme?: boolean}) {",
+  "  const nodes = bindCompositionData(composition.frame, composition.nodes, bindings);",
+  "  return renderComposition({frame: composition.frame, nodes, controlled: true, darkTheme, onAction: (id, value) => onAction(id as ActionId, value)});",
+  "}",
+  ""
+ ].join("\n");
+}
 /** Public runtime function, not an authorable visual component. */
 export function renderComposition(props:Parameters<typeof CompositionRenderer>[0]){return <CompositionRenderer {...props}/>;}
 function CompositionCanvas({frame,nodes,edit,selected,onSelect,onAction,darkTheme}:{frame:StudioFrame;nodes:StudioNode[];edit:boolean;selected:string[];onSelect?:(id:string,multi:boolean)=>void;onAction?:(label:string)=>void;darkTheme:boolean}){
@@ -515,7 +570,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  const [screen,setScreen]=useState(value.initialScreen||studioFrames(value)[0].name),[selected,setSelected]=useState<string[]>([]),[zoom,setZoom]=useState(0),[preview,setPreview]=useState(false),[previewTheme,setPreviewTheme]=useState(theme),[query,setQuery]=useState(""),[rename,setRename]=useState(""),[paletteMode,setPaletteMode]=useState<"library"|"concept">("library");
  const doc=value.frames?.length?value:normalizeStudio(value),frames=doc.frames!,frame=frames.find(f=>f.name===screen)||frames[0],local=doc.nodes.filter(n=>nodeScreen(n)===frame.name),active=local.find(n=>n.id===selected.at(-1)),selection=local.filter(n=>selected.includes(n.id));
  const [history,setHistory]=useState<StudioDocument[]>([]),[future,setFuture]=useState<StudioDocument[]>([]);
- const [sourceText,setSourceText]=useState(""),[sourceOpen,setSourceOpen]=useState(false),[sourceStatus,setSourceStatus]=useState(""),[sourceBase,setSourceBase]=useState("");
+ const [sourceText,setSourceText]=useState(""),[sourceOpen,setSourceOpen]=useState(false),[sourceStatus,setSourceStatus]=useState(""),[sourceBase,setSourceBase]=useState(""),[integrationText,setIntegrationText]=useState("");
  const canonical=frame.compositionVersion===1;
  function commit(p:Partial<StudioDocument>){setHistory(h=>[...h,doc]);setFuture([]);onChange({...doc,...p});}
  function undo(){if(!history.length)return;setFuture(f=>[doc,...f]);onChange(history.at(-1)!);setHistory(h=>h.slice(0,-1));setSelected([]);}
@@ -550,6 +605,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
    commit({frames:[...frames,{...acquired.frame,name}],nodes:[...doc.nodes,...next]});changeScreen(name);setSourceStatus("Imported source composition");
   }catch(error){setSourceStatus(String(error));}
  }
+ function exportIntegration(){try{setIntegrationText(exportCompositionIntegration(frame,local));setSourceStatus("Integration module ready");}catch(error){setSourceStatus(String(error));}}
  function captureSourceBase(){try{const base=exportCompositionSource(frame,local);setSourceBase(base);setSourceText(base);setSourceStatus("Current source copied as common baseline");}catch(error){setSourceStatus(String(error));}}
  function mergeSource(){
   try{
@@ -612,7 +668,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     <div className="studio-section-heading"><strong>Screens</strong><Button presentation="icon" aria-label="Add screen" title="Add screen" onClick={()=>addFrame()}><Icon name="add"/></Button></div>
     {frames.map(f=><Button key={f.name} aria-pressed={f.name===frame.name} onClick={()=>changeScreen(f.name)}>{f.name}{f.name===doc.initialScreen?" · Start":""}</Button>)}
     <div className="studio-toolbar"><Button size="small" onClick={()=>addFrame(true)}>Duplicate</Button><Button size="small" disabled={frames.length<2} onClick={removeFrame}>Remove</Button></div>
-    <Button size="small" disabled={!catalogue.some(item=>Object.hasOwn(compositionKinds,item.key)&&item.available!==false)} onClick={addComposition}>New composition</Button><Button size="small" disabled={!workspaceComposition().nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={importWorkspace}>Import Workspace source</Button>{sourceDocuments.map(source=><Button key={source.frames?.[0]?.name} size="small" disabled={!source.nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={()=>importDocument(source)}>Import {source.frames?.[0]?.name} source</Button>)}<Button size="small" onClick={()=>setSourceOpen(v=>!v)}>Composition source</Button>{sourceOpen&&<><FieldLabel>Source JSON<textarea className="wb-input ar-native-textarea" aria-label="Composition source JSON" rows={6} value={sourceText} onChange={e=>setSourceText(e.target.value)}/></FieldLabel><Button size="small" onClick={()=>importSource(sourceText)}>Import composition JSON</Button><Button size="small" disabled={!canonical} onClick={exportSource}>Export composition JSON</Button>{canonical&&<><FieldLabel>Common base JSON<textarea className="wb-input ar-native-textarea" aria-label="Common base JSON" rows={4} value={sourceBase} onChange={e=>setSourceBase(e.target.value)}/></FieldLabel><Button size="small" onClick={captureSourceBase}>Use current as merge base</Button><Button size="small" disabled={!sourceBase.trim()||!sourceText.trim()} onClick={mergeSource}>Merge incoming source</Button></>}</>}{sourceStatus&&<Text role="status">{sourceStatus}</Text>}
+    <Button size="small" disabled={!catalogue.some(item=>Object.hasOwn(compositionKinds,item.key)&&item.available!==false)} onClick={addComposition}>New composition</Button><Button size="small" disabled={!workspaceComposition().nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={importWorkspace}>Import Workspace source</Button>{sourceDocuments.map(source=><Button key={source.frames?.[0]?.name} size="small" disabled={!source.nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={()=>importDocument(source)}>Import {source.frames?.[0]?.name} source</Button>)}<Button size="small" onClick={()=>setSourceOpen(v=>!v)}>Composition source</Button>{sourceOpen&&<><FieldLabel>Source JSON<textarea className="wb-input ar-native-textarea" aria-label="Composition source JSON" rows={6} value={sourceText} onChange={e=>setSourceText(e.target.value)}/></FieldLabel><Button size="small" onClick={()=>importSource(sourceText)}>Import composition JSON</Button><Button size="small" disabled={!canonical} onClick={exportSource}>Export composition JSON</Button>{canonical&&<><Button size="small" onClick={exportIntegration}>Export TypeScript integration</Button>{integrationText&&<FieldLabel>Integration module<textarea className="wb-input ar-native-textarea" aria-label="Integration module" rows={6} readOnly value={integrationText}/></FieldLabel>}<FieldLabel>Common base JSON<textarea className="wb-input ar-native-textarea" aria-label="Common base JSON" rows={4} value={sourceBase} onChange={e=>setSourceBase(e.target.value)}/></FieldLabel><Button size="small" onClick={captureSourceBase}>Use current as merge base</Button><Button size="small" disabled={!sourceBase.trim()||!sourceText.trim()} onClick={mergeSource}>Merge incoming source</Button></>}</>}{sourceStatus&&<Text role="status">{sourceStatus}</Text>}
     <ButtonGroup label="Studio palette" joined><Button aria-pressed={paletteMode==="library"} onClick={()=>setPaletteMode("library")}>Library</Button><Button disabled={canonical} aria-pressed={!canonical&&paletteMode==="concept"} onClick={()=>setPaletteMode("concept")}>Concept shapes</Button></ButtonGroup>
     {!canonical&&paletteMode==="concept"?<div className="studio-palette">{studioKinds.map(kind=><Button size="small" key={kind} aria-label={"Insert "+kind} onClick={()=>addNode(kind)}>{kind}</Button>)}</div>:<>
     <FieldInput aria-label="Find catalogue component" placeholder="Find component" value={query} onChange={e=>setQuery(e.target.value)}/>
