@@ -34,10 +34,21 @@ app.whenReady().then(async()=>{
   assert.equal(parity.comparison,"prototype-to-implementation");
   assert.ok(parity.exactRatio<0.001,"Unexpected visual difference: "+JSON.stringify(parity));
   console.log("UCS_LAB_ACQUIRED_SOURCE PASS",JSON.stringify(parity));
+  const chronology=await lab.capture({scenario:"chronology",theme:"light",viewport:"1320x850"});
+  const chronologySource=(await lab.call("ui.inspect",{id:chronology.id})).compositionSource;
+  assert.ok(chronologySource?.nodes.some(n=>n.componentKey==="component.architect-shell"&&n.nativeTitle==="timeline"));
+  assert.ok(chronologySource.nodes.some(n=>n.componentKey==="component.checkbox"&&n.actionLabel==="chronology:archive"));
+  assert.ok(chronologySource.nodes.some(n=>n.componentKey==="component.text"&&n.label.includes("Fixture decision")));
+  record={revision:"1",archived:false,model:{ui:{subtype:"Prototype",key:"prototype.lab-native",frames:[chronologySource.frame],nodes:chronologySource.nodes,initialScreen:chronologySource.frame.name}}};
+  const chronologyPreview=await lab.capturePrototype({...args,screen:chronologySource.frame.name});
+  const chronologyParity=await lab.call("ui.compare",{id:chronologyPreview.id,baselineId:chronology.id});
+  assert.equal(chronologyParity.comparison,"prototype-to-implementation");
+  assert.ok(chronologyParity.exactRatio<0.001,"Unexpected Chronology visual difference: "+JSON.stringify(chronologyParity));
+  console.log("UCS_LAB_CHRONOLOGY_SOURCE PASS",JSON.stringify(chronologyParity));
   const png=await lab.call("ui.screenshot",{id:result.id});mkdirSync("artifacts/ucs-lab",{recursive:true});writeFileSync(join("artifacts/ucs-lab","canonical.png"),Buffer.from(png.imageBase64,"base64"));
-  writeFileSync(join("artifacts/ucs-lab","diagnostics.json"),JSON.stringify({result,inspection,comparison,parity},null,2));
+  writeFileSync(join("artifacts/ucs-lab","diagnostics.json"),JSON.stringify({result,inspection,comparison,parity,chronologyParity},null,2));
   writeFileSync(join("artifacts/ucs-lab","acquired-composition.json"),JSON.stringify(source,null,2));
   console.log("UCS_LAB_NATIVE PASS",JSON.stringify({result,comparison,controls:inspection.coverage.controls}));
  }finally{lab.dispose();}
 }).then(()=>app.exit(0),error=>{console.error(error);app.exit(1);});
-setTimeout(()=>{console.error("UCS Lab smoke timeout");app.exit(1);},60000).unref();
+setTimeout(()=>{console.error("UCS Lab smoke timeout");app.exit(1);},100000).unref();

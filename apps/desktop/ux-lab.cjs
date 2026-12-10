@@ -157,8 +157,8 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
    image=image.resize({width:Math.floor(size.width*.8)});bytes=image.toPNG();
   }
   let compositionSource;
-  if(!prototype&&["ui-ux","ui-ux-catalogue","ui-ux-data-table"].includes(scenario)){
-   await press(w,scenario==="ui-ux-catalogue"?"Design catalogue from source":"Design from source",false,deadline);
+  if(!prototype&&["ui-ux","ui-ux-catalogue","ui-ux-data-table","chronology"].includes(scenario)){
+   await press(w,scenario==="chronology"?"Design chronology from source":scenario==="ui-ux-catalogue"?"Design catalogue from source":"Design from source",false,deadline);
    await press(w,"Open Prototype Studio",false,deadline);
    await press(w,"Composition source",false,deadline);
    await press(w,"Export composition JSON",false,deadline);
