@@ -153,7 +153,7 @@ fn studio_slots(node:&Value)->&'static [&'static str]{
         "component.architect-shell"=>&["body","status"],
         "component.application-frame"=>&["body","header","inspector","bottom","status"],
         "component.split-pane"=>&["first","second"],
-        "component.form"|"component.field-group"|"component.scrollable-content"|"component.setting-row"|"component.selectable-card"|"component.field-label"|"component.field-select"|"component.accordion"|"component.list-row"|"component.action-menu"|"component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.field-group"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
+        "component.tooltip"|"component.rich-tooltip"|"component.interactive-popover"|"component.split-button"|"component.overflow-toolbar"|"component.breadcrumb"|"component.secondary-navigation"|"component.context-menu"|"component.form"|"component.field-group"|"component.scrollable-content"|"component.setting-row"|"component.selectable-card"|"component.field-label"|"component.field-select"|"component.accordion"|"component.list-row"|"component.action-menu"|"component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.field-group"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
         "" if node["kind"]=="Frame"&&node.get("layout").is_some()=>&["body"],
         _=>&[]
     }

@@ -105,16 +105,16 @@ function renderBlock(block:Block,index:number,prefix:string,documentScope:object
 }
 /** Read-only rendering of the existing Library Markdown projection. No HTML injection,
  * external fetches, active destinations or additional document representation. */
-export function MarkdownView({source,label="Markdown document"}:{source:string;label?:string}){
+export function MarkdownView({source,label="Markdown document",instanceId}:{instanceId?:string;source:string;label?:string}){
   const blocks=useMemo(()=>parseMarkdown(source),[source]);
-  return <MarkdownBlocks blocks={blocks} label={label}/>;
+  return <MarkdownBlocks instanceId={instanceId} blocks={blocks} label={label}/>;
 }
 
 /** Render the same existing S11 parsed projection (e.g. an exact Page section).
  * No reserialization, HTML injection, new parser or active link destinations. */
-export function MarkdownBlocks({blocks,label="Markdown document"}:{blocks:readonly Block[];label?:string}){
+export function MarkdownBlocks({blocks,label="Markdown document",instanceId}:{instanceId?:string;blocks:readonly Block[];label?:string}){
   const prefix=useId();
   const documentScope=useMemo(()=>({}),[blocks,label]);
   const headings=blocks.flatMap((block,index)=>block.kind==="heading"?[{index,level:block.level,text:block.text}]:[]);
-  return <article className="wb-markdown" aria-label={label}>{headings.length>0&&<details className="wb-md-outline"><summary>Contents</summary><div className="wb-md-outline-items">{headings.map(h=><Button key={h.index} size="small" aria-label={"Go to heading level "+h.level+": "+h.text} style={{paddingInlineStart:(Math.min(h.level,3)-1)*12+8}} onClick={()=>{const target=document.getElementById(prefix+"-heading-"+h.index);target?.scrollIntoView({block:"start"});target?.focus({preventScroll:true});}}>{h.text}</Button>)}</div></details>}{blocks.map((block,index)=>renderBlock(block,index,prefix,documentScope))}</article>;
+  return <article data-composition-id={instanceId} className="wb-markdown" aria-label={label}>{headings.length>0&&<details className="wb-md-outline"><summary>Contents</summary><div className="wb-md-outline-items">{headings.map(h=><Button key={h.index} size="small" aria-label={"Go to heading level "+h.level+": "+h.text} style={{paddingInlineStart:(Math.min(h.level,3)-1)*12+8}} onClick={event=>{const target=event.currentTarget.ownerDocument.getElementById(prefix+"-heading-"+h.index);target?.scrollIntoView({block:"start"});target?.focus({preventScroll:true});}}>{h.text}</Button>)}</div></details>}{blocks.map((block,index)=>renderBlock(block,index,prefix,documentScope))}</article>;
 }
