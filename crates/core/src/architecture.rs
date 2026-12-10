@@ -203,6 +203,7 @@ fn validate_ui(model:&Value)->Result<Value>{
         let width=studio_int(frame,"width",320,i64::from(i32::MAX))?;let height=studio_int(frame,"height",240,i64::from(i32::MAX))?;
         let mut normalized=json!({"name":name,"width":width,"height":height,"background":studio_color(frame,"background")?});
         if let Some(layout)=frame.get("layout"){normalized["layout"]=studio_layout(layout)?;}
+        if let Some(version)=frame.get("compositionVersion"){ensure!(version.as_u64()==Some(1),"Unsupported composition version");normalized["compositionVersion"]=json!(1);}
         frames.push(normalized);
     }
     let spatial=!frames.is_empty();
