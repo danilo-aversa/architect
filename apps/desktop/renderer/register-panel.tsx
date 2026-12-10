@@ -2,7 +2,7 @@ import { ActionMenu, ModalWindow, Checkbox, ScrollableContent, Icon, Layout, Tex
 import {useEffect,useRef,useState} from "react";
 type Scalar=string|number|boolean|null;
 type Cell={value:Scalar;revision:string};
-type Column={id:string;name:string;kind:string;options:string[]};
+type Column={id:string;name:string;kind:string;options:string[];defaultValue?:Scalar};
 type Register={id:string;name:string;revision:string;columns:Column[]};
 type Row={id:string;position:number;cells:Record<string,Cell>};
 type Result={register:Register;items:Row[];totalRows:number;nextOffset:number|null};
@@ -159,6 +159,39 @@ function RegisterViewDialog({target,columns,onSave,onClose}: {
  </ModalWindow>;
 }
 
+function optionLines(options:string){return options.split("\n").map(v=>v.trim()).filter(Boolean);}
+function configuredValue(kind:string,options:string[],input:string):Scalar{
+ if(kind==="Number"){
+  const value=Number(input);
+  if(!input.trim()||!Number.isFinite(value)||Math.abs(value)>Number.MAX_SAFE_INTEGER)throw Error("Enter a supported number.");
+  return value;
+ }
+ if(kind==="Boolean"){
+  if(input!=="true"&&input!=="false")throw Error("Choose true or false.");
+  return input==="true";
+ }
+ if(kind==="Select"&&!options.includes(input))throw Error("Choose a column option.");
+ if(kind==="Date"&&!input)throw Error("Choose a date.");
+ if(input.includes("\0")||new TextEncoder().encode(input).length>4096)throw Error("Enter valid text up to 4096 bytes.");
+ if(kind==="Link"&&input&&!/^https?:\/\/[^\s]*$/.test(input))throw Error("Enter an HTTP(S) URL.");
+ return input;
+}
+function RegisterValueField({label,kind,options,value,onChange}:{
+ label:string;kind:string;options:string[];value:string;onChange:(value:string)=>void;
+}){
+ return kind==="Boolean"||kind==="Select"?<FieldSelect aria-label={label} value={value} onChange={e=>onChange(e.target.value)}>
+  <FieldOption value="" disabled>Choose</FieldOption>
+  {(kind==="Boolean"?["true","false"]:options).map(v=><FieldOption key={v}>{v}</FieldOption>)}
+ </FieldSelect>:kind==="Long text"?<FieldTextArea aria-label={label} value={value} onChange={e=>onChange(e.target.value)}/>:
+ <FieldInput aria-label={label} value={value} onChange={e=>onChange(e.target.value)} type={kind==="Date"?"date":"text"} inputMode={kind==="Number"?"decimal":undefined}/>;
+}
+function ColumnDefaultFields({kind,options,enabled,input,onChange}:{
+ kind:string;options:string[];enabled:boolean;input:string;onChange:(enabled:boolean,input:string)=>void;
+}){
+ return <Layout className="arch-block"><Checkbox label="Use a default for new rows" checked={enabled} onChange={next=>onChange(next,input)}/>
+  {enabled&&<FieldLabel>Default value<RegisterValueField label="Default value" kind={kind} options={options} value={input} onChange={value=>onChange(true,value)}/></FieldLabel>}
+ </Layout>;
+}
 type ColumnPreview={
  blockedViews:string[];token:string;converted:number;incompatible:number;
  examples:{row:number;before:Scalar;after:Scalar}[];
@@ -170,6 +203,7 @@ function ColumnEditDialog({projectId,register,onBusy,onSaved,onClose}:{
  const initial=register.columns[0];
  const [draft,setDraft]=useState(initial);
  const [options,setOptions]=useState(initial.options.join("\n"));
+ const [defaultOn,setDefaultOn]=useState(initial.defaultValue!=null),[defaultInput,setDefaultInput]=useState(display(initial.defaultValue??null));
  const [preview,setPreview]=useState<ColumnPreview|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
  const lock=useRef(false);
@@ -179,9 +213,12 @@ function ColumnEditDialog({projectId,register,onBusy,onSaved,onClose}:{
  async function submit(apply:boolean){
   if(lock.current||!draft.name.trim()||(apply&&(!preview||preview.incompatible||preview.blockedViews.length)))return;
   lock.current=true;setBusy(true);onBusy(true);setError("");
-  const input={projectId,registerId:register.id,columnId:draft.id,revision:register.revision,
-   name:draft.name,kind:draft.kind,options:draft.kind==="Select"?options.split("\n").map(v=>v.trim()).filter(Boolean):[]};
   try{
+   const source=register.columns.find(c=>c.id===draft.id);
+   const selectedOptions=draft.kind==="Select"?optionLines(options):[];
+   const explicitDefault=defaultOn!==(source?.defaultValue!=null)||defaultOn&&defaultInput!==display(source?.defaultValue??null);
+   const input={projectId,registerId:register.id,columnId:draft.id,revision:register.revision,
+    name:draft.name,kind:draft.kind,options:selectedOptions,...(explicitDefault?{defaultValue:defaultOn?configuredValue(draft.kind,selectedOptions,defaultInput):null}:{})};
    if(apply&&preview){
     const updated=await api.call<Register>("register.column.update",{...input,token:preview.token});
     await onSaved(updated,draft.id);onClose();
@@ -197,7 +234,7 @@ function ColumnEditDialog({projectId,register,onBusy,onSaved,onClose}:{
   <FieldGroup disabled={busy}>
    <FieldLabel>Column<FieldSelect aria-label="Column to edit" value={draft.id} onChange={e=>{
     const col=register.columns.find(c=>c.id===e.target.value);
-    if(col){revise(col);setOptions(col.options.join("\n"));}
+    if(col){revise(col);setOptions(col.options.join("\n"));setDefaultOn(col.defaultValue!=null);setDefaultInput(display(col.defaultValue??null));}
    }}>{register.columns.map(col=><FieldOption key={col.id} value={col.id}>{col.name}</FieldOption>)}</FieldSelect></FieldLabel>
    <FieldLabel>Name<FieldInput aria-label="Column name" value={draft.name} onChange={e=>revise({...draft,name:e.target.value})} maxLength={128}/></FieldLabel>
    <FieldLabel>Type<FieldSelect aria-label="New column type" value={draft.kind} onChange={e=>revise({...draft,kind:e.target.value})}>
@@ -206,6 +243,9 @@ function ColumnEditDialog({projectId,register,onBusy,onSaved,onClose}:{
    {draft.kind==="Select"&&<FieldLabel>Options (one per line)<FieldTextArea aria-label="Column options" value={options} onChange={e=>{
     setOptions(e.target.value);setPreview(null);setError("");
    }}/></FieldLabel>}
+   <ColumnDefaultFields kind={draft.kind} options={optionLines(options)} enabled={defaultOn} input={defaultInput} onChange={(enabled,value)=>{
+    setDefaultOn(enabled);setDefaultInput(value);setPreview(null);setError("");
+   }}/>
   </FieldGroup>
   {preview&&<ScrollableContent label="Column conversion preview">
    <Text as="p" role="status">{preview.converted} cells to convert · {preview.incompatible} incompatible</Text>
@@ -236,18 +276,7 @@ function RegisterFilterDialog({columns,filters,onApply,onClose}:{
    onApply(drafts.map(f=>{
     const col=columns.find(c=>c.id===f.columnId);
     if(!col)throw Error("Choose a column.");
-    let value:Scalar=f.input;
-    if(f.operator==="null"||f.operator==="notNull")value=null;
-    else if(col.kind==="Number"){
-     value=Number(f.input);
-     if(!f.input.trim()||!Number.isFinite(value)||Math.abs(value)>Number.MAX_SAFE_INTEGER)throw Error("Enter a supported number.");
-    }else if(col.kind==="Boolean"){
-     if(f.input!=="true"&&f.input!=="false")throw Error("Choose true or false.");
-     value=f.input==="true";
-    }else if(col.kind==="Select"&&!col.options.includes(f.input))throw Error("Choose a column option.");
-    else if(col.kind==="Date"&&!f.input)throw Error("Choose a date.");
-    if(typeof value==="string"&&(value.includes("\0")||new TextEncoder().encode(value).length>4096))throw Error("Enter valid text up to 4096 bytes.");
-    if(col.kind==="Link"&&typeof value==="string"&&value&&!/^https?:\/\/[^\s]*$/.test(value))throw Error("Enter an HTTP(S) URL.");
+    const value=f.operator==="null"||f.operator==="notNull"?null:configuredValue(col.kind,col.options,f.input);
     return {columnId:f.columnId,operator:f.operator,value};
    }));
   }catch(e){setError(e instanceof Error?e.message:String(e));}
@@ -271,13 +300,8 @@ function RegisterFilterDialog({columns,filters,onApply,onClose}:{
      <FieldLabel>Condition<FieldSelect aria-label={label+" operation"} value={f.operator} onChange={e=>revise(f.id,{operator:e.target.value})}>
       {choices.map(([op,text])=><FieldOption key={op} value={op}>{text}</FieldOption>)}
      </FieldSelect></FieldLabel>
-     {takesValue&&<FieldLabel>Value{col?.kind==="Boolean"||col?.kind==="Select"?
-      <FieldSelect aria-label={label+" value"} value={f.input} onChange={e=>revise(f.id,{input:e.target.value})}>
-       <FieldOption value="" disabled>Choose</FieldOption>
-       {(col.kind==="Boolean"?["true","false"]:col.options).map(v=><FieldOption key={v}>{v}</FieldOption>)}
-      </FieldSelect>:
-      <FieldInput aria-label={label+" value"} value={f.input} onChange={e=>revise(f.id,{input:e.target.value})} type={col?.kind==="Date"?"date":"text"} inputMode={col?.kind==="Number"?"decimal":undefined}/>
-     }</FieldLabel>}
+     {takesValue&&col&&<FieldLabel>Value<RegisterValueField label={label+" value"} kind={col.kind} options={col.options}
+      value={f.input} onChange={input=>revise(f.id,{input})}/></FieldLabel>}
      <Button presentation="icon" aria-label={"Remove "+label.toLowerCase()} onClick={()=>{setDrafts(p=>p.filter(d=>d.id!==f.id));setError("");}}><Icon name="remove"/></Button>
     </Layout>;
    })}
@@ -291,6 +315,7 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
  const [tables,setTables]=useState<Register[]>([]),[tableMore,setTableMore]=useState<number|null>(null),[active,setActive]=useState<string|null>(null),[result,setResult]=useState<Result|null>(null);
  const [query,setQuery]=useState(""),[sort,setSort]=useState(""),[direction,setDirection]=useState("asc"),[offset,setOffset]=useState(0),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
  const [mode,setMode]=useState(""),[name,setName]=useState(""),[kind,setKind]=useState("Text"),[options,setOptions]=useState("");
+ const [defaultOn,setDefaultOn]=useState(false),[defaultInput,setDefaultInput]=useState("");
  const [views,setViews]=useState<RegisterView[]>([]),[viewId,setViewId]=useState("");
  const [viewEdit,setViewEdit]=useState<{target:RegisterView|null}|null>(null);
  const activeView=views.find(view=>view.id===viewId);
@@ -320,10 +345,15 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
  function resetPaging(){setOffset(0);setPrevious([]);}
  useEffect(()=>{const handler=(e:BeforeUnloadEvent)=>{if(hasDraft()||hasPending()||writeLock.current){e.preventDefault();e.returnValue="";}};window.addEventListener("beforeunload",handler);return()=>window.removeEventListener("beforeunload",handler);},[]);
  function choose(id:string){if(id===active||writeLock.current||!canLeave())return;setResult(null);setMode("");setQuery("");setSort("");setDirection("asc");setFilters([]);resetPaging();setActive(id);}
- function form(m:string){if(!canLeave())return;setMode(m);setName(m==="rename"?result?.register.name||"":"");setKind("Text");setOptions("");setMessage("");}
+ function form(m:string){if(!canLeave())return;setMode(m);setName(m==="rename"?result?.register.name||"":"");setKind("Text");setOptions("");setDefaultOn(false);setDefaultInput("");setMessage("");}
  async function mutate(){if(writeLock.current||!name.trim())return;writeLock.current=true;setBusy(true);setMessage("");try{
     let id=active;if(mode==="new"){id=crypto.randomUUID();await api.call("register.create",{projectId,registerId:id,name});}
-    else if(result&&id){await api.call(mode==="rename"?"register.rename":"register.column.add",{projectId,registerId:id,revision:result.register.revision,name,...(mode==="column"?{columnId:crypto.randomUUID(),kind,options:kind==="Select"?options.split("\n").map(v=>v.trim()).filter(Boolean):[]}: {})});}
+    else if(result&&id){
+     const choices=kind==="Select"?optionLines(options):[];
+     await api.call(mode==="rename"?"register.rename":"register.column.add",{projectId,registerId:id,revision:result.register.revision,name,...(mode==="column"?{
+      columnId:crypto.randomUUID(),kind,options:choices,defaultValue:defaultOn?configuredValue(kind,choices,defaultInput):null
+     }:{})});
+    }
     setMode("");await list();if(id!==active&&id){setResult(null);setQuery("");setSort("");setFilters([]);resetPaging();setActive(id);}else await load();setMessage("Register saved");
  }catch(e){setMessage(String(e));}finally{writeLock.current=false;setBusy(false);}}
  async function addRow(){if(!active||writeLock.current||!canLeave())return;writeLock.current=true;setBusy(true);try{const r=await api.call<Row>("register.row.add",{projectId,registerId:active,rowId:crypto.randomUUID()});setQuery("");setSort("");setDirection("asc");setFilters([]);const target=r.position-1;setPrevious(target>0?[0]:[]);setOffset(target);if(!query&&!sort&&!filters.length&&direction==="asc"&&target===offset)await load(active,target);setMessage("Row added");}catch(e){setMessage(String(e));}finally{writeLock.current=false;setBusy(false);}}
@@ -398,7 +428,7 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
  <FieldGroup disabled={busy||loading} className="register-fieldset"><Layout className="register-scroll"><EditableGrid className="register-table"><GridHead><GridRow><GridHeader>#</GridHeader>{visibleColumns.map(c=><GridHeader key={c.id} columnWidth={c.width}>{c.name}<Text as="small">{c.kind}</Text></GridHeader>)}</GridRow></GridHead><GridBody>{result.items.map(r=><GridRow key={r.id}><GridHeader>{r.position}</GridHeader>{visibleColumns.map(c=><GridCell key={c.id}><CellEditor key={editorEpoch} row={r} col={c} cell={r.cells[c.id]||blank} onSave={(v,rev)=>save(r,c,v,rev)}/></GridCell>)}</GridRow>)}</GridBody></EditableGrid></Layout></FieldGroup>
  <Layout className="context-tools"><Text>{result.totalRows} total rows · {result.items.length?offset+1:0}–{offset+result.items.length} in query</Text><Button disabled={loading||offset===0} onClick={()=>{if(canLeave()){setOffset(previous.at(-1)??Math.max(0,offset-10));setPrevious(v=>v.slice(0,-1));}}}>Previous</Button><Button disabled={loading||result.nextOffset===null} onClick={()=>{if(canLeave()){setPrevious(v=>[...v,offset]);setOffset(result.nextOffset!);}}}>Next</Button></Layout></>}
  {!active&&!mode&&<WorkspaceEmpty icon="office" message={tables.length?"Select a register":"No registers"}/>}
- {mode&&<Form className="register-form" onSubmit={e=>{e.preventDefault();void mutate();}}><Text as="h2">{mode==="new"?"New register":mode==="rename"?"Rename register":"Add column"}</Text><FieldLabel className="edit-label">Name<FieldInput aria-label="Register or column name" value={name} onChange={e=>setName(e.target.value)} required/></FieldLabel>{mode==="column"&&<><FieldLabel className="edit-label">Type<FieldSelect aria-label="Column type" value={kind} onChange={e=>setKind(e.target.value)}>{kinds.map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect></FieldLabel>{kind==="Select"&&<FieldLabel className="edit-label">Options (one per line)<FieldTextArea value={options} onChange={e=>setOptions(e.target.value)}/></FieldLabel>}</>}<Layout className="context-tools"><Button type="button" onClick={()=>setMode("")}>Cancel</Button><Button type="submit" variant="primary" disabled={busy||!name.trim()}>Save register</Button></Layout></Form>}
+ {mode&&<Form className="register-form" onSubmit={e=>{e.preventDefault();void mutate();}}><Text as="h2">{mode==="new"?"New register":mode==="rename"?"Rename register":"Add column"}</Text><FieldLabel className="edit-label">Name<FieldInput aria-label="Register or column name" value={name} onChange={e=>setName(e.target.value)} required/></FieldLabel>{mode==="column"&&<><FieldLabel className="edit-label">Type<FieldSelect aria-label="Column type" value={kind} onChange={e=>setKind(e.target.value)}>{kinds.map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect></FieldLabel>{kind==="Select"&&<FieldLabel className="edit-label">Options (one per line)<FieldTextArea value={options} onChange={e=>setOptions(e.target.value)}/></FieldLabel>}<ColumnDefaultFields kind={kind} options={optionLines(options)} enabled={defaultOn} input={defaultInput} onChange={(enabled,value)=>{setDefaultOn(enabled);setDefaultInput(value);}}/></>}<Layout className="context-tools"><Button type="button" onClick={()=>setMode("")}>Cancel</Button><Button type="submit" variant="primary" disabled={busy||!name.trim()}>Save register</Button></Layout></Form>}
  {columnEdit&&<ColumnEditDialog projectId={projectId} register={columnEdit} onClose={()=>setColumnEdit(null)}
   onBusy={value=>{writeLock.current=value;setBusy(value);}} onSaved={async(updated,columnId)=>{
    const previous=columnEdit.columns.find(c=>c.id===columnId),next=updated.columns.find(c=>c.id===columnId);

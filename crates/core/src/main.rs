@@ -23,7 +23,7 @@ mod coordinator_api;
 mod github_cache;
 mod chronology;
 
-const SCHEMA_VERSION:i64=17;
+const SCHEMA_VERSION:i64=18;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const PROJECT: &str = "id,name,root,updated_at,seq";
@@ -99,6 +99,7 @@ PRAGMA user_version=1;
     if version < 15 && target >= 15 { architecture::migrate_map(&mut c)?; }
     if version < 16 && target >= 16 { registers::migrate_views(&mut c)?; }
     if version < 17 && target >= 17 { chronology::migrate_event_sources(&mut c)?; }
+    if version < 18 && target >= 18 { registers::migrate_defaults(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}

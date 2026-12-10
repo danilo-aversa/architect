@@ -24,7 +24,9 @@ fn copy_rows(source:&Connection,destination:&Connection,table:&str,selection:&st
  let mut st=source.prepare(&format!("SELECT * FROM {table} WHERE {selection}"))?;
  let n=st.column_count();
  let marks=vec!["?";n].join(",");
- let mut insert=destination.prepare(&format!("INSERT INTO {table} VALUES({marks})"))?;
+ let columns=st.column_names().into_iter()
+  .map(|column|format!("\"{}\"",column.replace('"',"\"\""))).collect::<Vec<_>>().join(",");
+ let mut insert=destination.prepare(&format!("INSERT INTO {table}({columns}) VALUES({marks})"))?;
  let mut rows=st.query([p])?;let mut count=0usize;
  while let Some(row)=rows.next()?{
   let values=(0..n).map(|i|row.get::<_,SqlValue>(i)).collect::<rusqlite::Result<Vec<_>>>()?;
@@ -73,7 +75,7 @@ fn validate_scope(c:&Connection,p:&str)->Result<()>{
  if version>=16{
   let mut statement=c.prepare("SELECT id FROM registers WHERE project_id=?")?;
   let rows=statement.query_map([p],|row|row.get::<_,String>(0))?;
-  for register in rows{registers::validate_views(c,&register?)?;}
+  for register in rows{let register=register?;registers::validate_views(c,&register)?;if version>=18{registers::validate_defaults(c,&register)?;}}
  }
  Ok(())
 }
@@ -202,7 +204,8 @@ mod tests{
         dispatch(&mut source,"register.create",&json!({"projectId":p,"registerId":register,"name":"Inventory"})).unwrap();
         for (rev,column,name,kind) in [("1",&code,"Code","Text"),("2",&number,"Quantity","Number")] {
             dispatch(&mut source,"register.column.add",&json!({
-                "projectId":p,"registerId":register,"columnId":column,"name":name,"kind":kind,"revision":rev
+                "projectId":p,"registerId":register,"columnId":column,"name":name,"kind":kind,"revision":rev,
+                "defaultValue":if kind=="Number"{json!(0)}else{Value::Null}
             })).unwrap();
         }
         let mut request=json!({
@@ -227,6 +230,30 @@ mod tests{
         import(&mut target,&path).unwrap();
         let listed=dispatch(&mut target,"register.views.list",&json!({"projectId":p,"registerId":register})).unwrap();
         assert_eq!(listed["items"][0],updated);
+        let row=dispatch(&mut target,"register.row.add",&json!({"projectId":p,"registerId":register,"rowId":Uuid::new_v4().to_string()})).unwrap();
+        assert_eq!(row["cells"][&number]["value"],0);
+    }
+
+    #[test]
+    fn imports_pre_default_register_columns_and_views() {
+        let scratch=Scratch::create().unwrap();
+        let old=init_to_version(Connection::open_in_memory().unwrap(),17).unwrap();
+        let (p,r,c,v)=(Uuid::new_v4().to_string(),Uuid::new_v4().to_string(),Uuid::new_v4().to_string(),Uuid::new_v4().to_string());
+        old.execute(&format!("INSERT INTO projects(id,name,updated_at) VALUES(?,'Old project',{NOW})"),[&p]).unwrap();
+        old.execute(&format!("INSERT INTO registers(id,project_id,name,updated_at) VALUES(?,?,'Old register',{NOW})"),params![r,p]).unwrap();
+        old.execute("INSERT INTO register_columns(id,register_id,name,kind,position) VALUES(?,?,'Quantity','Number',1)",params![c,r]).unwrap();
+        let view=json!({"query":"","sortColumnId":"","direction":"asc","columns":[{"id":c,"width":null}],
+            "filters":[{"columnId":c,"operator":"eq","value":0}]});
+        old.execute(&format!("INSERT INTO register_views(id,register_id,name,settings,updated_at) VALUES(?,?,'Zero',?,{NOW})"),params![v,r,view.to_string()]).unwrap();
+        old.pragma_update(None,"application_id",MAGIC).unwrap();
+        let path=scratch.0.join("old-registers.sqlite");backup::create(&old,&path).unwrap();
+        let mut target=init(Connection::open_in_memory().unwrap()).unwrap();
+        import(&mut target,&path).unwrap();
+        let register=dispatch(&mut target,"register.get",&json!({"projectId":p,"registerId":r})).unwrap();
+        assert_eq!(register["columns"][0]["id"],c);
+        assert!(register["columns"][0]["defaultValue"].is_null());
+        let views=dispatch(&mut target,"register.views.list",&json!({"projectId":p,"registerId":r})).unwrap();
+        assert_eq!(views["items"][0]["settings"],view);
     }
 
     #[test]

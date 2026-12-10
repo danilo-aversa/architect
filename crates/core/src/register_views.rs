@@ -40,7 +40,11 @@ fn normalize(c: &Connection, register: &str, data: &Value) -> Result<Value> {
     let direction = s(data, "direction")?;
     ensure!(matches!(direction, "asc" | "desc"), "Invalid view sort direction");
     let sort = field(data, "sortColumnId", 64, false)?;
-    let allowed = columns(c, register)?;
+    // The filter contract also applies to portable packages made before defaults.
+    let mut statement=c.prepare("SELECT id,kind,options FROM register_columns WHERE register_id=?")?;
+    let allowed=statement.query_map([register],|row|Ok(json!({
+        "id":row.get::<_,String>(0)?,"kind":row.get::<_,String>(1)?,"options":parse_json(2,&row.get::<_,String>(2)?)?,
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let known: HashSet<_> = allowed.iter().filter_map(|column| column["id"].as_str()).collect();
     ensure!(sort.is_empty() || known.contains(sort), "View sort column is outside this register");
 

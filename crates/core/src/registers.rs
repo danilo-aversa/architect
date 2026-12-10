@@ -12,7 +12,7 @@ const MAX_ROWS:i64=20;
 const MAX_FILTERS:usize=8;
 const MAX_QUERY_BYTES:usize=2*1024*1024;
 const TABLE:&str="id,project_id,name,revision,updated_at";
-const COLUMN:&str="id,name,kind,position,options";
+const COLUMN:&str="id,name,kind,position,options,default_value";
 
 pub(super) fn migrate(c:&mut Connection)->Result<()> {
     let tx=c.transaction()?;
@@ -35,12 +35,28 @@ PRAGMA user_version=4;
 "#)?;
     tx.commit()?;Ok(())
 }
+pub(super) fn migrate_defaults(c:&mut Connection)->Result<()> {
+    let tx=c.transaction()?;
+    tx.execute_batch("ALTER TABLE register_columns ADD COLUMN default_value TEXT; PRAGMA user_version=18;")?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(super) fn validate_defaults(c:&Connection,register:&str)->Result<()> {
+    for column in columns(c,register)? {
+        validate_cell(&column,&column["defaultValue"]).context("Invalid column default in package")?;
+    }
+    Ok(())
+}
+
 fn table_row(r:&Row<'_>)->rusqlite::Result<Value>{
     Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,"revision":r.get::<_,i64>(3)?.to_string(),"updatedAt":r.get::<_,String>(4)?}))
 }
 fn parse_json(col:usize,s:&str)->rusqlite::Result<Value>{serde_json::from_str(s).map_err(|e|rusqlite::Error::FromSqlConversionFailure(col,rusqlite::types::Type::Text,Box::new(e)))}
 fn column_row(r:&Row<'_>)->rusqlite::Result<Value>{
-    Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"position":r.get::<_,i64>(3)?,"options":parse_json(4,&r.get::<_,String>(4)?)?}))
+    let stored=r.get::<_,Option<String>>(5)?;
+    let default=stored.as_deref().map(|value|parse_json(5,value)).transpose()?;
+    Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"position":r.get::<_,i64>(3)?,"options":parse_json(4,&r.get::<_,String>(4)?)?,"defaultValue":default}))
 }
 fn table(c:&Connection,p:&str,t:&str)->Result<Value>{
     c.query_row(&format!("SELECT {TABLE} FROM registers WHERE project_id=? AND id=?"),params![p,t],table_row).optional()?.ok_or_else(||anyhow!("Register not found in this project"))
@@ -120,7 +136,10 @@ fn add_column(tx:&Transaction<'_>,t:&str,a:&Value)->Result<()>{
     ensure!(pos<=MAX_COLS,"Register column limit reached");
     let duplicate:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM register_columns WHERE register_id=? AND name=? COLLATE NOCASE)",params![t,name],|r|r.get(0))?;
     ensure!(!duplicate,"A column with this name exists");
-    tx.execute("INSERT INTO register_columns(id,register_id,name,kind,position,options) VALUES(?,?,?,?,?,?)",params![k,t,name,kind,pos,opts.to_string()])?;Ok(())
+    let default=a.get("defaultValue").unwrap_or(&Value::Null);
+    validate_cell(&json!({"kind":kind,"options":opts}),default).context("Invalid column default")?;
+    let stored=(!default.is_null()).then(||default.to_string());
+    tx.execute("INSERT INTO register_columns(id,register_id,name,kind,position,options,default_value) VALUES(?,?,?,?,?,?,?)",params![k,t,name,kind,pos,opts.to_string(),stored])?;Ok(())
 }
 fn convert_column_value(target: &Value, value: &Value) -> Result<Value> {
     let original_error = match validate_cell(target,value) {
@@ -164,8 +183,14 @@ fn edit_column(c:&mut Connection,p:&str,t:&str,a:&Value,apply:bool)->Result<Valu
         params![t,id,name], |row| row.get(0),
     )?;
     ensure!(!duplicate,"A column with this name exists");
-    let target = json!({"name":name,"kind":kind,"options":options});
-    let schema_changed = ["name","kind","options"].iter().any(|key| original[*key] != target[*key]);
+    let mut target=json!({"name":name,"kind":kind,"options":options});
+    let default=match a.get("defaultValue"){
+        Some(value)=>value.clone(),
+        None=>convert_column_value(&target,&original["defaultValue"]).context("Choose a compatible column default")?,
+    };
+    validate_cell(&target,&default).context("Invalid column default")?;
+    target["defaultValue"]=default;
+    let schema_changed=["name","kind","options","defaultValue"].iter().any(|key|original[*key]!=target[*key]);
 
     let mut digest = Sha256::new();
     digest.update(serde_json::to_vec(&json!([p,t,id,expected,target]))?);
@@ -220,8 +245,9 @@ fn edit_column(c:&mut Connection,p:&str,t:&str,a:&Value,apply:bool)->Result<Valu
             ))?;
             for (row_id,value) in converted { update.execute(params![value,t,id,row_id])?; }
             drop(update);
-            tx.execute("UPDATE register_columns SET name=?,kind=?,options=? WHERE register_id=? AND id=?",
-                params![name,kind,options.to_string(),t,id])?;
+            let stored=(!target["defaultValue"].is_null()).then(||target["defaultValue"].to_string());
+            tx.execute("UPDATE register_columns SET name=?,kind=?,options=?,default_value=? WHERE register_id=? AND id=?",
+                params![name,kind,options.to_string(),stored,t,id])?;
             for (id,settings) in view_updates {
                 tx.execute(&format!("UPDATE register_views SET settings=?,revision=revision+1,updated_at={NOW} WHERE register_id=? AND id=?"),
                     params![settings.to_string(),t,id])?;
@@ -501,7 +527,13 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "register.row.add"=>{let r=id(a,"rowId")?;let tx=c.transaction()?;table(&tx,p,t)?;
             let position:i64=tx.query_row("SELECT COALESCE(max(position),0)+1 FROM register_rows WHERE register_id=?",[t],|r|r.get(0))?;
             tx.execute("INSERT INTO register_rows VALUES(?,?,?)",params![r,t,position])?;
-            touch(&tx,p,t,m,"",false)?;tx.commit()?;Ok(json!({"id":r,"position":position,"cells":{}}))},
+            tx.execute(&format!("INSERT INTO register_cells(register_id,row_id,column_id,value,revision,updated_at)
+                SELECT register_id,?,id,default_value,1,{NOW} FROM register_columns
+                WHERE register_id=? AND default_value IS NOT NULL AND json_type(default_value)<>'null'"),params![r,t])?;
+            let cells=columns(&tx,t)?.into_iter().filter(|col|!col["defaultValue"].is_null()).map(|col|
+                (col["id"].as_str().unwrap().to_owned(),json!({"value":col["defaultValue"],"revision":"1"})))
+                .collect::<serde_json::Map<_,_>>();
+            touch(&tx,p,t,m,"",false)?;tx.commit()?;Ok(json!({"id":r,"position":position,"cells":cells}))},
         "register.cell.set"=>{let tx=c.transaction()?;table(&tx,p,t)?;let v=set_cell(&tx,t,a)?;touch(&tx,p,t,m,s(&v,"revision")?,false)?;tx.commit()?;Ok(v)},
         "register.cells.set"=>{let edits=a.get("edits").and_then(Value::as_array).ok_or_else(||anyhow!("Edits required"))?;ensure!(!edits.is_empty()&&edits.len()<=100,"Batch requires 1–100 edits");
             let tx=c.transaction()?;table(&tx,p,t)?;let mut result=Vec::new();let mut seen=HashSet::new();
@@ -541,6 +573,43 @@ mod tests{
     use super::*;
     fn uid()->String{Uuid::new_v4().to_string()}
     fn project(c:&mut Connection)->String{super::super::dispatch(c,"project.create",&json!({"name":"Test"})).unwrap()["id"].as_str().unwrap().to_string()}
+    #[test]
+    fn typed_defaults_affect_only_future_rows_and_remain_editable() {
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=project(&mut c);
+        let (t,flag,count,label,before,after,latest)=(uid(),uid(),uid(),uid(),uid(),uid(),uid());
+        dispatch(&mut c,"register.create",&json!({"projectId":p,"registerId":t,"name":"Defaults"})).unwrap();
+        let add_row=|c:&mut Connection,row:&str|
+            dispatch(c,"register.row.add",&json!({"projectId":p,"registerId":t,"rowId":row})).unwrap();
+        assert_eq!(add_row(&mut c,&before)["cells"],json!({}));
+        for (i,column,name,kind,value) in [(1,&flag,"Ready","Boolean",json!(false)),
+            (2,&count,"Count","Number",json!(0)),(3,&label,"Label","Text",json!(""))] {
+            dispatch(&mut c,"register.column.add",&json!({"projectId":p,"registerId":t,"columnId":column,
+                "name":name,"kind":kind,"revision":i.to_string(),"defaultValue":value})).unwrap();
+        }
+        let created=add_row(&mut c,&after);
+        assert_eq!(created["cells"][&flag],json!({"value":false,"revision":"1"}));
+        assert_eq!(created["cells"][&count],json!({"value":0,"revision":"1"}));
+        assert_eq!(created["cells"][&label],json!({"value":"","revision":"1"}));
+        let mut change=json!({"projectId":p,"registerId":t,"columnId":count,"name":"Count","kind":"Number","revision":"4","defaultValue":"8"});
+        assert!(dispatch(&mut c,"register.column.preview",&change).is_err());
+        change["defaultValue"]=json!(8);
+        let preview=dispatch(&mut c,"register.column.preview",&change).unwrap();
+        assert_eq!(preview["converted"],0);
+        change["token"]=preview["token"].clone();
+        dispatch(&mut c,"register.column.update",&change).unwrap();
+        assert_eq!(add_row(&mut c,&latest)["cells"][&count]["value"],8);
+        let state=dispatch(&mut c,"register.query",&json!({"projectId":p,"registerId":t})).unwrap();
+        assert!(state["items"][0]["cells"][&count].is_null());
+        assert_eq!(state["items"][1]["cells"][&count]["value"],0);
+        assert_eq!(state["items"][2]["cells"][&count]["value"],8);
+        dispatch(&mut c,"register.cell.set",&json!({"projectId":p,"registerId":t,"rowId":latest,
+            "columnId":count,"revision":"1","value":null})).unwrap();
+        let recorded=dispatch(&mut c,"register.cell.get",&json!({"projectId":p,"registerId":t,
+            "rowId":latest,"columnId":count})).unwrap();
+        assert_eq!(recorded,json!({"value":null,"revision":"2"}));
+    }
+
     #[test]
     fn typed_filters_distinguish_zero_false_empty_and_null_before_paging() {
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
