@@ -35,14 +35,15 @@ try{
  const project=await page.evaluate(async()=>{const r=await window.architect.call("project.list",{limit:10});return r.items.find(p=>p.name==="AI UI project");});assert.ok(project.id);
  // Actual packaged worker, Core inventory and graphical renderer.
  const manifest=await page.evaluate(p=>window.architect.externalPreviewDiscover(p),project.id);assert.equal(manifest.libraryId,"auto.project");
- const libraryId=randomUUID();await page.evaluate(async ({p,id,m})=>window.architect.call("architecture.save",{projectId:p,id,name:"Project UI library",kind:"UI pattern",status:"Implemented",description:"Discovered from ordinary project",model:{ui:{subtype:"Design system",key:"library.external",provenance:"Declared",externalLibrary:m,nodes:[]}}}),{p:project.id,id:libraryId,m:manifest});
+ const library=await page.evaluate(async p=>{const list=await window.architect.call("architecture.list",{projectId:p,domain:"ui",query:"library.external",limit:30});const found=list.items.find(i=>i.uiKey==="library.external");if(!found)throw Error("Discovery did not register the project library");return window.architect.call("architecture.get",{projectId:p,id:found.id});},project.id);const libraryId=library.id;assert.equal(library.revision,"1");assert.deepEqual(library.model.ui.externalLibrary,manifest);
+ const repeated=await page.evaluate(p=>window.architect.externalPreviewDiscover(p),project.id);assert.deepEqual(repeated,manifest);const same=await page.evaluate(({p,id})=>window.architect.call("architecture.get",{projectId:p,id}),{p:project.id,id:libraryId});assert.equal(same.revision,"1");
  const routes=await page.evaluate(p=>window.architect.externalPreviewScreens(p),project.id);assert.equal(routes.length,1);
  const acquired=await page.evaluate(({p,k})=>window.architect.externalPreviewAcquire(p,k),{p:project.id,k:routes[0].key});
  const frame=await page.evaluate(({p,r})=>window.architect.externalPreviewRender(p,r.composition,r.scenario),{p:project.id,r:acquired});assert.ok(frame.pngBase64.length>1000);
  console.log("UCS_INSTALLED_DISCOVERY PASS");
  const status=await page.evaluate(p=>window.architect.mcpEnable(p,false,{architectureShared:true,architectureWrite:true},"local"),project.id);
  assert.equal(status.architectureWrite,true);const mcp=bridge(join(cfg.paths.mcp,"mcp-local.json"));await mcp.initialize();
- const overview=await mcp.tool("project_overview",{});assert.equal(overview.projectId,project.id);
+ const overview=await mcp.tool("project_overview",{});assert.equal(overview.projectId,project.id);assert.equal(overview.uiUcs.protocol,"external-ucs-v1");assert.equal(overview.uiUcs.architectureWrite,true);assert.ok(overview.uiUcs.readSections.includes("library"));
  const libs=await mcp.tool("search_architecture",{domain:"ui",query:"library.external"});assert.equal(libs.items[0].id,libraryId);
  let offset=0,components=[];do{const r=await mcp.tool("read_prototype",{id:libraryId,revision:"1",section:"library",offset,limit:10,budgetBytes:16000});components.push(...r.items);offset=r.nextOffset;}while(offset!==null);
  assert.equal(components.length,manifest.components.length);

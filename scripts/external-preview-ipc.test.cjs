@@ -27,3 +27,15 @@ test("source application requires explicit approval and project scope",async()=>
  const controller=registerExternalPreview({ipcMain:{handle:(name,fn)=>methods.set(name,fn)},trusted:e=>e===event,selected:()=>selected,approve:async()=>true,approveApply:async()=>permit,client});const invoke=(name,...args)=>methods.get("architect:external-preview-"+name)(event,...args);
  assert.equal((await invoke("screens",p))[0].key,"home");assert.equal((await invoke("acquire",p,"home")).key,"home");await assert.rejects(invoke("apply",p,{key:"home",expectedRevision:null}),/declined/);assert.equal(applied,0);permit=true;await assert.rejects(invoke("apply",q,{key:"home",expectedRevision:null}),/unavailable/);assert.equal(applied,0);assert.equal((await invoke("apply",p,{key:"home",expectedRevision:null})).key,"home");assert.equal(applied,1);
 });
+
+ test("approved starter registers exactly one canonical library and preserves saved revisions",async()=>{
+ const p=randomUUID(),event={},methods=new Map();let selected=p,records=[],saves=0,active=false;
+ const {StarterPreviewClient}=require("../apps/desktop/ucs-web-starter.cjs");const starter=new StarterPreviewClient();const core={async call(method,a){assert.equal(a.projectId,p);if(method==="architecture.list")return {items:records.map(r=>({id:r.id,uiKey:"library.external"})),nextOffset:null};assert.equal(method,"architecture.save");saves++;const saved={...a,revision:"1"};records.push(saved);return saved;}};
+ const controller=registerExternalPreview({ipcMain:{handle:(name,fn)=>methods.set(name,fn)},trusted:e=>e===event,selected:()=>selected,approve:async()=>true,core,starter,client:{disconnect(){},status(){return null;}}});const invoke=(name,...args)=>methods.get("architect:external-preview-"+name)(event,...args);
+ const manifest=await invoke("starter",p);assert.equal(manifest.libraryId,"web.starter");assert.equal(saves,1);assert.deepEqual(records[0].model.ui.externalLibrary,manifest);await invoke("starter",p);assert.equal(saves,1);assert.equal(records[0].revision,"1");controller.disconnect();
+ });
+ test("project switch during discovery prevents library registration",async()=>{
+ const p=randomUUID(),q=randomUUID(),event={},methods=new Map();let selected=p,finish,saves=0;const waiting=new Promise(r=>finish=r);
+ const {StarterPreviewClient}=require("../apps/desktop/ucs-web-starter.cjs");const starter=new StarterPreviewClient(),manifest=starter.connect(p);const automatic={disconnect(){},discover(){return waiting;},status(){return null;}};const core={async call(){saves++;throw Error("Unexpected core call");}};
+ const controller=registerExternalPreview({ipcMain:{handle:(name,fn)=>methods.set(name,fn)},trusted:e=>e===event,selected:()=>selected,approve:async()=>true,core,automatic,client:{disconnect(){},status(){return null;}}});const pending=methods.get("architect:external-preview-discover")(event,p);controller.projectChanged(q);selected=q;finish(manifest);await assert.rejects(pending,/unavailable|changed/);assert.equal(saves,0);
+ });
