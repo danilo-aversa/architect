@@ -1,3 +1,7 @@
 # Performance measurements
 
 Run npm run benchmark:core after building the release Rust core. The script starts a fresh core with a temporary SQLite database, scans the actual checkout read-only, then scans a controlled 2,000-file TypeScript corpus. It measures startup, full scan, unchanged incremental scan, one-file delta, and 60 path/symbol queries with p50/p95/max. Windows working set and peak working set are sampled from the actual core process. Output is benchmark-results.json and ARCHITECT_BENCHMARK in Actions logs. The synthetic fixture checks expected files, symbols and delta results to avoid measuring a broken path. Numbers depend on disk, hardware, cache and corpus, and do not certify other workloads. The measurement is not a new development authorization gate. Use it to identify bottlenecks before optimizing and compare like-for-like workloads.
+
+## Search within an indexed file
+
+For an exact file path, syntax and text search use a binary lookup in the sorted snapshot. Searches without a file path still traverse eligible entries in source order. In a Windows microbenchmark, five batches of 4,000 exact lookups on 30,000 sorted paths took a median of 74.85 ms with a linear scan and 1.20 ms with binary lookup. The generated list reused names from the Architect checkout, and one in four paths was missing. These timings cover file selection only. They exclude parsing, disk, IPC and response serialization.

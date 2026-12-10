@@ -160,6 +160,7 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  const [status,setStatus]=useState<Status|null>(null),[files,setFiles]=useState<FileRef[]>([]),[facts,setFacts]=useState<Fact[]>([]);
  const [mode,setMode]=useState<Mode>("files"),[exact,setExact]=useState(false),[query,setQuery]=useState(""),[scope,setScope]=useState<string|null>(null),[more,setMore]=useState<number|null>(null);
  const [incompleteOnly,setIncompleteOnly]=useState(false);
+ const [scopedPartial,setScopedPartial]=useState(false);
  const [preview,setPreview]=useState<Preview|null>(null),[selected,setSelected]=useState<Fact|null>(null),[info,setInfo]=useState<FileInfo|null>(null);
  const [message,setMessage]=useState(""),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
  const [gitChangesOpen,setGitChangesOpen]=useState(false);
@@ -221,14 +222,14 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
        const r=await api.call<{items:FileRef[];nextOffset:number|null;generation:string}>("repository.list",{projectId,query,limit:60,offset,generation,incompleteSyntaxOnly:incompleteOnly});
        if(ticket===listTicket.current){setFiles(v=>offset?[...v,...r.items]:r.items);setFacts([]);setMore(r.nextOffset);}
      }else{
-       const r=await api.call<{items:Fact[];nextOffset:number|null;generation:string}>("repository.semantic.search",{projectId,query,kind:mode,matchMode:exact?"exact":"contains",limit:25,offset,generation,...(scope?{path:scope}:{})});
-       if(ticket===listTicket.current){setFacts(v=>offset?[...v,...r.items]:r.items);setFiles([]);setMore(r.nextOffset);}
+       const r=await api.call<{items:Fact[];nextOffset:number|null;generation:string;partial:boolean}>("repository.semantic.search",{projectId,query,kind:mode,matchMode:exact?"exact":"contains",limit:25,offset,generation,...(scope?{path:scope}:{})});
+       if(ticket===listTicket.current){setFacts(v=>offset?[...v,...r.items]:r.items);setFiles([]);setMore(r.nextOffset);setScopedPartial(!!scope&&r.partial);}
      }
    }catch(e){if(ticket===listTicket.current)setMessage(formatError(e));}
    finally{if(ticket===listTicket.current)setLoading(false);}
  }
  useEffect(()=>{
-   listTicket.current++;setFiles([]);setFacts([]);setMore(null);setLoading(false);
+   listTicket.current++;setFiles([]);setFacts([]);setMore(null);setScopedPartial(false);setLoading(false);
    if(!generation)return;
    const timer=setTimeout(()=>void load(),180);return()=>{clearTimeout(timer);listTicket.current++;};
  },[generation,mode,query,scope,exact,incompleteOnly]);
@@ -261,7 +262,8 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  
  {scope&&<Layout className="context-tools"><Text as="small" className="muted">{scope}</Text><Button onClick={()=>setScope(null)}>All files</Button></Layout>}
  <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label={mode==="files"?"Search repository files":mode==="text"?"Search text terms":"Search syntax observations"} value={query} onChange={e=>setQuery(e.target.value)} placeholder={mode==="files"?"Search file paths":mode==="text"?"Enter a text term":"Search name or path"}/></FieldLabel> <Layout className="collection-modes">{(Object.keys(repositoryModes) as Mode[]).map(m=><Button key={m} aria-pressed={mode===m} onClick={()=>chooseMode(m)}>{repositoryModes[m]}</Button>)}</Layout>
- {mode!=="files"&&<><Button variant={exact?"primary":"secondary"} onClick={()=>setExact(!exact)}>{mode==="text"?"Exact term":"Exact name"}</Button>{mode==="calls"&&status.callPartialFiles>0&&<Text as="small" className="muted">{status.callPartialFiles} incomplete call indexes</Text>}{mode==="references"&&status.incompleteReferenceFiles>0&&<Text as="small" className="muted">{status.incompleteReferenceFiles} files with incomplete type uses</Text>}{mode==="text"&&status.incompleteTextFiles>0&&<Text as="small" className="muted">{status.incompleteTextFiles} files with incomplete text indexing</Text>}</>}
+ {mode!=="files"&&<><Button variant={exact?"primary":"secondary"} onClick={()=>setExact(!exact)}>{mode==="text"?"Exact term":"Exact name"}</Button>{!scope&&mode==="calls"&&status.callPartialFiles>0&&<Text as="small" className="muted">{status.callPartialFiles} incomplete call indexes</Text>}{!scope&&mode==="references"&&status.incompleteReferenceFiles>0&&<Text as="small" className="muted">{status.incompleteReferenceFiles} files with incomplete type uses</Text>}{!scope&&mode==="text"&&status.incompleteTextFiles>0&&<Text as="small" className="muted">{status.incompleteTextFiles} files with incomplete text indexing</Text>}</>}
+ {scope&&scopedPartial&&<Text as="small" className="muted">Search results may be incomplete.</Text>}
  {files.map(f=><ListRow key={f.path} selected={preview?.path===f.path} onClick={()=>open(f.path)}><Text as="strong">{f.path}</Text><Text className="muted">{f.kind} · {f.size.toLocaleString()} B</Text>{f.syntaxIssue&&<Text className="muted">{syntaxIssueLabels[f.syntaxIssue]??"Analysis incomplete"}</Text>}</ListRow>)}
  {facts.map(f=><ListRow key={f.path+":"+f.range.startByte+":"+f.kind} selected={selected?.path===f.path&&selected.range.startByte===f.range.startByte} onClick={()=>open(f.path,0,f.hash,f)}><Text as="strong">{f.name}</Text><Text className="muted">{f.kind} · {f.path}:{f.range.line}</Text>{f.resolution&&<Text className="muted">{f.resolution.status}</Text>}</ListRow>)}
  {loading&&<Text as="small" className="muted">Loading…</Text>}{!loading&&generation&&!files.length&&!facts.length&&(mode!=="text"||query.trim())&&<Text as="p" className="muted">No matching results.</Text>}

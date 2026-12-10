@@ -4,6 +4,9 @@ on:
     branches: [main, 'qa/**']
     paths:
       - "apps/desktop/ucs-auto-*.cjs"
+      - "crates/core/src/repository.rs"
+      - "crates/core/src/architecture/external_ucs.rs"
+      - "Cargo.lock"
       - "scripts/ucs-auto-electron.cjs"
       - ".github/workflows/ucs-automatic-acquisition.yml"
   workflow_dispatch:

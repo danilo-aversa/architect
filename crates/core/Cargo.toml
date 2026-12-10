@@ -24,3 +24,4 @@ gix = { version = "=0.90.0", default-features = false, features = ["sha1", "sha2
 filetime = "=0.2.30"
 
 jsonc-parser = { version = "=0.34.2", features = ["serde"] }
+pulldown-cmark = { version = "=0.13.6", default-features = false }
