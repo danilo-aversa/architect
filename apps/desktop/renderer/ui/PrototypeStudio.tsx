@@ -1,6 +1,7 @@
 // Shared visual editor and player for bounded, declarative prototype documents.
 // This is a simulation: no imported code, network requests or executable markup.
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent as ReactPointerEvent,type CSSProperties} from "react";
+import {createPortal} from "react-dom";
 import {Button,ButtonGroup,type ButtonVariant,type ButtonSize} from "./Buttons.js";
 import {Icon,icons,type IconName} from "./Icon.js";
 import {FieldInput,FieldLabel,FieldSelect,FieldOption,Text} from "./Structure.js";
@@ -245,14 +246,45 @@ function CompositionCanvas({frame,nodes,edit,selected,onSelect,onAction,darkThem
   const observer=new ResizeObserver(measure);observer.observe(root);elements.forEach(e=>observer.observe(e));measure();
   return()=>observer.disconnect();
  },[frame,nodes,edit,selected]);
- return <div className="composition-preview-root" ref={host} onClickCapture={edit?e=>{const target=e.target instanceof Element?e.target.closest("[data-composition-id]"):null;e.preventDefault();e.stopPropagation();if(target&&host.current?.contains(target))onSelect?.(target.getAttribute("data-composition-id")!,e.ctrlKey||e.shiftKey||e.metaKey);}:undefined} onKeyDownCapture={edit?e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();e.stopPropagation();}}:undefined}>
+ return <div className="composition-preview-root" ref={host} onClickCapture={edit?e=>{const target=(e.target as Element)?.closest?.("[data-composition-id]")??null;e.preventDefault();e.stopPropagation();if(target&&host.current?.contains(target))onSelect?.(target.getAttribute("data-composition-id")!,e.ctrlKey||e.shiftKey||e.metaKey);}:undefined} onKeyDownCapture={edit?e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();e.stopPropagation();}}:undefined}>
   <CompositionRenderer frame={frame} nodes={nodes} onAction={onAction} darkTheme={darkTheme}/>
   {edit&&bounds.map((rect,i)=><div key={i} aria-hidden="true" className="composition-selection-overlay" style={{left:rect.x,top:rect.y,width:rect.width,height:rect.height}}/>)}
  </div>;
 }
+// The iframe has no src, no executable markup and no script permission.
+// Its initial same-origin blank document receives only trusted compiled styles
+// and the React portal. Browser media queries and viewport units are now local.
+function CompositionViewport({frame,nodes,edit,selected,onSelect,onAction,onEscape,darkTheme}:{frame:StudioFrame;nodes:StudioNode[];edit:boolean;selected:string[];onSelect?:(id:string,multi:boolean)=>void;onAction?:(label:string)=>void;onEscape?:()=>void;darkTheme:boolean}){
+ const ref=useRef<HTMLIFrameElement>(null),[mount,setMount]=useState<HTMLElement|null>(null),[failure,setFailure]=useState("");
+ const escape=useRef(onEscape);escape.current=onEscape;
+ const initialized=useRef<Document|null>(null);
+ function prepare(){
+  const doc=ref.current?.contentDocument;
+  if(!doc||!doc.body||!doc.head||initialized.current===doc)return;
+  initialized.current=doc;
+  try{
+   doc.documentElement.lang=document.documentElement.lang||"en";
+   const sheets=Array.from(document.querySelectorAll<HTMLLinkElement|HTMLStyleElement>("link[rel=stylesheet],style"));
+   const pending:Promise<void>[]=[];
+   for(const sheet of sheets){
+    const cloned=doc.importNode(sheet,true);
+    if(sheet.tagName==="LINK"){
+     const link=cloned as HTMLLinkElement;link.href=(sheet as HTMLLinkElement).href;
+     pending.push(new Promise((resolve,reject)=>{link.addEventListener("load",()=>resolve(),{once:true});link.addEventListener("error",()=>reject(Error("Compiled stylesheet unavailable in composition viewport")),{once:true});}));
+    }
+    doc.head.appendChild(cloned);
+   }
+   const root=doc.createElement("div");root.id="root";doc.body.appendChild(root);
+   doc.addEventListener("keydown",event=>{if(event.key==="Escape"&&escape.current){event.preventDefault();escape.current();}});
+   void Promise.all(pending).then(()=>{if(initialized.current===doc)setMount(root);}).catch(error=>{if(initialized.current===doc)setFailure(String(error));});
+  }catch(error){setFailure(String(error));}
+ }
+ useLayoutEffect(()=>{prepare();return()=>{initialized.current=null;};},[]);
+ return <><iframe ref={ref} title="Composition viewport" sandbox="allow-same-origin" className="composition-viewport" onLoad={prepare}/>{failure&&<Text role="alert">{failure}</Text>}{mount&&createPortal(<ShellSurface fullLayout appearance={{theme:darkTheme?"dark":"light",density:"comfortable",accent:"blue",scale:{heading:1,description:1,detail:1}}}><CompositionCanvas frame={frame} nodes={nodes} edit={edit} selected={selected} onSelect={onSelect} onAction={onAction} darkTheme={darkTheme}/></ShellSurface>,mount)}</>;
+}
 function frameTheme(theme:string):"light"|"dark"|"current"{return theme==="Light"?"light":theme==="Dark"?"dark":"current";}
 type Transform={id:string;rect:StudioRect};
-function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,presentation="fit",onSelect,onTransform,onAction}:{frame:StudioFrame;nodes:StudioNode[];theme:string;selected?:string[];zoom?:number;edit?:boolean;presentation?:"fit"|"actual"|"adaptive";onSelect?:(id:string,multi:boolean)=>void;onTransform?:(moves:Transform[])=>void;onAction?:(label:string,target?:string)=>void}){
+function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,presentation="fit",onSelect,onTransform,onAction,onEscape}:{frame:StudioFrame;nodes:StudioNode[];theme:string;selected?:string[];zoom?:number;edit?:boolean;presentation?:"fit"|"actual"|"adaptive";onSelect?:(id:string,multi:boolean)=>void;onTransform?:(moves:Transform[])=>void;onAction?:(label:string,target?:string)=>void;onEscape?:()=>void}){
  const host=useRef<HTMLDivElement>(null),[size,setSize]=useState({width:800,height:540}),[moving,setMoving]=useState<Transform[]>([]);
  const drag=useRef<{pointer:number;startX:number;startY:number;scale:number;rects:Transform[];resize:boolean;limits:{x0:number;x1:number;y0:number;y1:number}}|null>(null);
  useLayoutEffect(()=>{const el=host.current;if(!el)return;const update=()=>setSize({width:el.clientWidth,height:el.clientHeight});const observer=new ResizeObserver(update);observer.observe(el);update();return()=>observer.disconnect();},[]);
@@ -311,7 +343,7 @@ function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,presentati
  return <div className="studio-stage-scroll" ref={host} data-edit={edit} data-adaptive={adaptive||undefined}>
   <div className="studio-stage-size" style={{width:canvasWidth*scale,height:canvasHeight*scale}}>
    <div className="studio-frame" data-preview-theme={frameTheme(theme)} aria-label={"Prototype screen "+frame.name} style={{width:canvasWidth,height:canvasHeight,transform:"scale("+scale+")",backgroundColor:color(frame.background)}}>
-    {frame.compositionVersion===1?<ShellSurface fullLayout appearance={{theme:theme==="Light"?"light":theme==="Dark"?"dark":host.current?.closest("[data-wb-theme]")?.getAttribute("data-wb-theme")==="light"?"light":"dark",density:"comfortable",accent:"blue",scale:{heading:1,description:1,detail:1}}}><CompositionCanvas frame={frame} nodes={local} edit={edit} selected={selected} onSelect={onSelect} onAction={label=>onAction?.(label)} darkTheme={theme==="Dark"||(theme!=="Light"&&host.current?.closest("[data-wb-theme]")?.getAttribute("data-wb-theme")!=="light")}/></ShellSurface>:frame.layout?<AutoLayout layout={frame.layout} root>{roots}</AutoLayout>:roots}
+    {frame.compositionVersion===1?<CompositionViewport frame={frame} nodes={local} edit={edit} selected={selected} onSelect={onSelect} onAction={label=>onAction?.(label)} onEscape={onEscape} darkTheme={theme==="Dark"||(theme!=="Light"&&host.current?.closest("[data-wb-theme]")?.getAttribute("data-wb-theme")!=="light")}/>:frame.layout?<AutoLayout layout={frame.layout} root>{roots}</AutoLayout>:roots}
    </div>
   </div>
  </div>;
@@ -335,7 +367,7 @@ export function StudioPlayer({value,theme,initialScreen,fullscreen=false,onClose
  const body=<div className="studio-player" data-fullscreen={fullscreen}>
   {!fullscreen&&<div className="studio-toolbar"><FieldLabel>Screen<FieldSelect aria-label="Studio playback screen" value={frame.name} onChange={e=>{setScreen(e.target.value);setLast("");}}>{frames.map(f=><FieldOption key={f.name}>{f.name}</FieldOption>)}</FieldSelect></FieldLabel><Button onClick={()=>{setScreen(initial);setLast("");}}>Reset flow</Button></div>}
   {fullscreen&&<div className="studio-player-sizing"><ButtonGroup label="Preview sizing" joined>{(["fit","actual","adaptive"] as const).map(mode=><Button key={mode} size="small" aria-pressed={sizing===mode} disabled={mode==="adaptive"&&!frame.layout&&!frame.compositionVersion} onClick={()=>setSizing(mode)}>{mode==="fit"?"Fit":mode==="actual"?"100%":"Adaptive"}</Button>)}</ButtonGroup></div>}
-  <StudioStage frame={frame} nodes={value.nodes} theme={theme} presentation={fullscreen?(sizing==="adaptive"&&!frame.layout&&!frame.compositionVersion?"fit":sizing):"fit"} onAction={(label,target)=>{setLast(label);if(target&&frames.some(f=>f.name===target))setScreen(target);}}/>
+  <StudioStage frame={frame} nodes={value.nodes} theme={theme} onEscape={fullscreen?onClose:undefined} presentation={fullscreen?(sizing==="adaptive"&&!frame.layout&&!frame.compositionVersion?"fit":sizing):"fit"} onAction={(label,target)=>{setLast(label);if(target&&frames.some(f=>f.name===target))setScreen(target);}}/>
   {!fullscreen&&last&&<small role="status">Action: {last}</small>}
  </div>;
  return fullscreen?<StudioWindow title="Full screen prototype" presentation onClose={onClose||(()=>{})}>{body}</StudioWindow>:body;
@@ -447,7 +479,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     {filtered.map(item=><Button key={item.key} size="small" disabled={item.available===false} onClick={()=>addNode(item.kind,item)} title={item.key+" · r"+item.revision+(item.available===false?" · No standalone native instance":"")}>{item.name}{item.available===false?" · Unavailable":""}</Button>)}
     {!filtered.length&&<small>No matching catalogue entries</small>}</>}
    </aside>
-   <main className="studio-workspace"><div className="studio-frame-label">{frame.name} · {frame.width} × {frame.height}{canonical?" · UCS v1":""}</div><StudioStage frame={frame} nodes={doc.nodes} theme={previewTheme} zoom={zoom} edit selected={selected} onSelect={select} onTransform={updateNodes}/></main>
+   <main className="studio-workspace"><div className="studio-frame-label">{frame.name} · {frame.width} × {frame.height}{canonical?" · UCS v1":""}</div><StudioStage frame={frame} nodes={doc.nodes} theme={previewTheme} onEscape={onClose} zoom={zoom} edit selected={selected} onSelect={select} onTransform={updateNodes}/></main>
    <aside className="studio-inspector">
     <div className="studio-section-heading"><strong>Screen</strong></div>
     <FieldLabel>Name<FieldInput aria-label="Screen name" placeholder={frame.name} value={rename} maxLength={64} onChange={e=>setRename(e.target.value)}/></FieldLabel><Button size="small" disabled={!rename.trim()||frames.some(f=>f.name===rename.trim())} onClick={renameFrame}>Rename screen</Button>
