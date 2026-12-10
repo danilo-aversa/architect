@@ -96,6 +96,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
    }
   }
   await wait(w,()=>!!window.__uxLabFixture&&document.body?.innerText.includes("Online"),null,"fixture startup",deadline);
+  const canonicalPrototype=!!prototype?.model?.ui?.frames?.some(f=>f.name===screen&&f.compositionVersion===1);
   if(prototype){
    await evaluate(w,record=>{window.__uxLabFixture.setPrototype(record);return true;},prototype);
    await press(w,"UI/UX",false,deadline);
@@ -103,7 +104,11 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
    await press(w,"Concept",false,deadline);
    await press(w,"Full screen preview",false,deadline);
    await wait(w,name=>[...document.querySelectorAll(".studio-window[data-presentation=true][open] .studio-frame")].some(el=>el.getAttribute("aria-label")==="Prototype screen "+name&&el.getBoundingClientRect().width>0),screen,"saved prototype presentation",deadline);
-   await w.webContents.insertCSS(".studio-window[data-presentation=true] .studio-exit,.studio-window[data-presentation=true] .studio-monitor{display:none!important}");
+   if(canonicalPrototype){
+    await wait(w,expected=>{const frame=document.querySelector('.studio-window[data-presentation=true][open] iframe[title="Composition viewport"]'),doc=frame?.contentDocument,root=doc?.querySelector(".composition-preview-root");return !!root?.querySelector("[data-composition-id]")&&frame.contentWindow.innerWidth===expected.width&&frame.contentWindow.innerHeight===expected.height;},{width,height},"mounted canonical composition at exact viewport",deadline);
+    await evaluate(w,async()=>{const doc=document.querySelector('.studio-window[data-presentation=true][open] iframe[title="Composition viewport"]').contentDocument;await doc.fonts.ready;return true;},null);
+   }
+   await w.webContents.insertCSS(".studio-window[data-presentation=true] .studio-exit,.studio-window[data-presentation=true] .studio-monitor,.studio-window[data-presentation=true] .studio-player-sizing{visibility:hidden!important}");
   }else{
   const [nav,steps,mode]=VIEWS[scenario];
   if(nav!=="Knowledge")await press(w,nav,false,deadline);
@@ -122,13 +127,13 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   await evaluate(w,async()=>{if(document.fonts)await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return true;},null);
   const errors=await evaluate(w,()=>window.__uxLabFixture.errors(),null);
   if(errors.length)throw Error("Fixture rejected renderer calls: "+errors.join("; ").slice(0,350));
-  const inspection=await evaluate(w,analyzeDom,{deep:true,maxNodes:3500,maxFindings:80});
+  const inspection=await evaluate(w,analyzeDom,{deep:true,maxNodes:3500,maxFindings:80,canonicalPrototype});
   inspection.findings=inspection.findings.map(normalizeFinding);
   if(inspection.theme!==theme)throw Error("Fixture theme did not match requested theme");
   if(!interactive&&(inspection.viewport.width!==width||inspection.viewport.height!==height))throw Error("Renderer did not reach requested viewport "+viewport);
   // Verify the visible workspace rather than the mounted hidden Knowledge page.
   const expectedPage=prototype?"UI/UX":({"documents":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","archive":"Archive"})[scenario]||VIEWS[scenario][0];
-  if(inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
+  if(!canonicalPrototype&&inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
   if(interactive){if(liveReference&&!liveReference.isDestroyed())liveReference.destroy();liveReference=w;w.once("closed",()=>{parent?.removeListener("closed",closeWithParent);if(liveReference===w)liveReference=null;});w.setTitle("Architect — Live reference (synthetic data)");if(w.getParentWindow()?.id!==parent.id)throw Error("Live reference owner mismatch");w.show();keep=true;return {opened:true,scenario,version:app.getVersion(),windowId:w.id};}
   let crop;
   if(prototype)crop=await evaluate(w,()=>{const el=document.querySelector(".studio-window[data-presentation=true][open] .studio-frame");const r=el.getBoundingClientRect(),x=Math.max(0,Math.ceil(r.left)),y=Math.max(0,Math.ceil(r.top));return{x,y,width:Math.floor(Math.min(innerWidth,r.right))-x,height:Math.floor(Math.min(innerHeight,r.bottom))-y};},null);

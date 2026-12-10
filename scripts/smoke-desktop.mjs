@@ -965,6 +965,13 @@ try{
  await mkdir("artifacts/ui",{recursive:true});await writeFile("artifacts/ui/prototype-studio-mcp.png",Buffer.from(renderedPng.content[1].data,"base64"));
  assert.equal((await tool("ui_capture_prototype",{id:cloudEntity.id,revision:"1",screen:"Missing",theme:"dark",viewport:"1320x850"})).isError,true);
  console.log("PROTOTYPE_STUDIO_MCP PASS exact-revision PNG and missing-screen denial");
+ const canonicalEntity={id:randomUUID(),name:"Canonical Lab smoke",kind:"UI pattern",status:"Planned",description:"Inspect native iframe, not editor chrome",model:{ui:{subtype:"Prototype",key:"prototype.cloud-canonical-smoke",provenance:"Declared",frames:[{name:"Main",width:800,height:500,background:"",compositionVersion:1}],initialScreen:"Main",nodes:[{id:randomUUID(),kind:"Button",label:"Canonical Lab button",value:"",variant:"primary",state:"Default",screen:"Main",rect:{x:0,y:0,width:1,height:1},componentKey:"component.button",componentRevision:"1"}]}}};
+ const canonicalReceipt=await readTool("create_architecture_entity",canonicalEntity);
+ const canonicalCapture=await readTool("ui_capture_prototype",{id:canonicalEntity.id,revision:canonicalReceipt.revision,screen:"Main",theme:"light",viewport:"1320x850"});
+ assert.equal(canonicalCapture.imageSize.width,1320);assert.equal(canonicalCapture.imageSize.height,850);
+ const canonicalInspection=await readTool("ui_inspect",{id:canonicalCapture.id});assert.equal(canonicalInspection.coverage.controls,1);assert.equal(canonicalInspection.viewport.width,1320);
+ const canonicalPng=await tool("ui_screenshot",{id:canonicalCapture.id});assert.equal(canonicalPng.isError,false);await writeFile("artifacts/ui/prototype-ucs-mcp.png",Buffer.from(canonicalPng.content[1].data,"base64"));
+ console.log("UCS_LAB_NATIVE PASS exact viewport, actual canonical iframe diagnostics and PNG");
  const capture=await readTool("ui_capture",{scenario:"knowledge",theme:"dark",viewport:"1320x850"});assert.equal(capture.source,"electron-renderer-fixture");
  assert.ok(capture.imageSize.width>800&&capture.imageSize.height>500);
  const screen=await tool("ui_screenshot",{id:capture.id});assert.equal(screen.isError,false,JSON.stringify(screen).slice(0,300));assert.equal(screen.content[1].type,"image");assert.equal(screen.content[1].mimeType,"image/png");

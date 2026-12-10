@@ -33,7 +33,14 @@ const RULES={
  "axe":["warning","Review the specific accessibility rule and its failing nodes."],
  "visual-change":["review","Inspect the visual diff against the explicitly selected approved reference; differences are not inherently defects."]
 };
-function analyzeDom({deep=false,maxNodes=5000,maxFindings=250}={}){
+function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype=false}={}){
+ const outerDocument=globalThis.document;
+ const viewportFrame=canonicalPrototype?outerDocument.querySelector('.studio-window[data-presentation=true][open] iframe[title="Composition viewport"]'):null;
+ if(canonicalPrototype&&(!viewportFrame?.contentDocument?.querySelector(".composition-preview-root")||!viewportFrame.contentWindow))throw Error("Canonical prototype is not mounted");
+ const document=viewportFrame?.contentDocument||outerDocument;
+ const view=document.defaultView;
+ const {Element,HTMLElement,NodeFilter,CSS,innerWidth,innerHeight}=view;
+ const getComputedStyle=view.getComputedStyle.bind(view);
  const root=document.querySelector(".wb-shell")||document.body;
  const vp={x:0,y:0,width:innerWidth,height:innerHeight};
  const findings=[],keys=new Set(),counts={},unknownContrast={count:0};
