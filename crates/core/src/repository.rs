@@ -67,6 +67,63 @@ fn attached(c:&Connection,p:&str)->Result<Option<PathBuf>>{
     ensure!(path.is_dir(),"Attached root is not a directory");
     Ok(Some(path))
 }
+// Read only explicitly permitted Git metadata; .git remains excluded from the source index.
+fn git_metadata_file(root:&Path,rel:&Path,cap:u64)->Result<Option<String>>{
+    let mut path=root.to_path_buf();
+    for part in rel.components(){
+        let Component::Normal(name)=part else{bail!("Invalid Git metadata path")};
+        let name_text=name.to_str().ok_or_else(||anyhow!("Unsupported metadata path"))?;
+        ensure!(!name_text.contains([':', '\\'])&&!name_text.ends_with(['.',' ']),"Invalid Git metadata path");
+        let device=name_text.split('.').next().unwrap_or("").to_ascii_uppercase();
+        ensure!(!["CON","PRN","AUX","NUL","CONIN$","CONOUT$"].contains(&device.as_str())&&!(device.len()==4&&(device.starts_with("COM")||device.starts_with("LPT"))&&device.as_bytes()[3].is_ascii_digit()),"Unsupported metadata path");
+        path.push(name);
+        let meta=match fs::symlink_metadata(&path){Ok(v)=>v,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(None),Err(e)=>return Err(e.into())};
+        ensure!(!linked(&meta),"Linked Git metadata is excluded");
+    }
+    let canonical=path.canonicalize()?;
+    ensure!(canonical.starts_with(root),"Git metadata is outside attached root");
+    let mut file=fs::File::open(canonical)?;let meta=file.metadata()?;
+    ensure!(meta.is_file()&&!linked(&meta)&&meta.len()<=cap,"Git metadata unavailable or exceeds read limit");
+    let mut bytes=Vec::new();(&mut file).take(cap+1).read_to_end(&mut bytes)?;
+    let after=file.metadata()?;
+    ensure!(bytes.len() as u64<=cap&&bytes.len() as u64==after.len()&&meta.len()==after.len()&&meta.modified().ok()==after.modified().ok(),"Git metadata changed during read");
+    Ok(Some(String::from_utf8(bytes).context("Unsupported Git metadata encoding")?))
+}
+fn git_oid(v:&str)->bool{matches!(v.len(),40|64)&&v.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))}
+fn git_branch_ref(v:&str)->bool{
+    v.starts_with("refs/heads/")&&v.len()<=1024&&!v.contains("..")&&!v.contains("@{")&&!v.chars().any(|c|c.is_control()||matches!(c,' '|'~'|'^'|':'|'?'|'*'|'['|'\\'))&&
+    v.split('/').all(|c|!c.is_empty()&&!c.starts_with('.')&&!c.ends_with('.')&&!c.ends_with(".lock"))
+}
+fn git_head(root:&Path)->Value{
+    let checked=SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    let make=|state:&str,branch:Option<&str>,commit:Option<&str>,detail:&str|json!({"state":state,"branch":branch,"commit":commit,"detail":detail,"checkedAtMs":checked});
+    let read=||->Result<Value>{
+        let dir=root.join(".git");
+        let meta=match fs::symlink_metadata(&dir){Ok(v)=>v,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(make("not-git",None,None,"No .git directory at the attached root")),Err(e)=>return Err(e.into())};
+        if linked(&meta)||!meta.is_dir(){return Ok(make("unsupported",None,None,"Linked metadata and external worktree pointers are not read"));}
+        let Some(head)=git_metadata_file(root,Path::new(".git/HEAD"),4096)? else{return Ok(make("unresolved",None,None,"Git HEAD is missing"));};
+        let head=head.trim_end_matches(['\r','\n']);
+        if git_oid(head){return Ok(make("detached",None,Some(head),"Detached HEAD"));}
+        let Some(reference)=head.strip_prefix("ref: ") else{return Ok(make("unresolved",None,None,"Unrecognized HEAD format"));};
+        if !git_branch_ref(reference){return Ok(make("unsupported",None,None,"Unsupported symbolic HEAD reference"));}
+        let branch=&reference["refs/heads/".len()..];
+        let reference_path=Path::new(".git").join(reference);
+        if let Some(loose)=git_metadata_file(root,&reference_path,4096)?{
+            let oid=loose.trim_end_matches(['\r','\n']);
+            if git_oid(oid){return Ok(make("branch",Some(branch),Some(oid),"Loose reference"));}
+            return Ok(make("unresolved",Some(branch),None,"Unsupported or invalid loose reference"));
+        }
+        if let Some(packed)=git_metadata_file(root,Path::new(".git/packed-refs"),4*1024*1024)?{
+            for line in packed.lines(){
+                if let Some((oid,name))=line.split_once(' '){
+                    if name==reference&&git_oid(oid){return Ok(make("branch",Some(branch),Some(oid),"Packed reference"));}
+                }
+            }
+        }
+        Ok(make("unresolved",Some(branch),None,"No supported reference found; branch may be unborn"))
+    };
+    read().unwrap_or_else(|_|make("unavailable",None,None,"Git metadata unavailable, unsafe, changing or above the read limit"))
+}
 fn read_source(root:&Path,relative:&str)->Result<(Vec<u8>,fs::Metadata)>{
     let path=checked_path(root,relative)?;
     let mut f=fs::File::open(path)?;let meta=f.metadata()?;
@@ -464,6 +521,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     if m=="repository.status"{let all=lock()?;return Ok(status(all.get(p).filter(|s|Some(&s.root)==root.as_ref()),root.is_some()));}
     let root=root.ok_or_else(||anyhow!("Attach a local source root in project settings first"))?;
     match m{
+        "repository.git.head"=>Ok(git_head(&root)),
         "repository.scan"=>start(p,root,a.get("full").and_then(Value::as_bool).unwrap_or(false)),
         "repository.watch"=>set_watch(p,&root,a.get("enabled").and_then(Value::as_bool).ok_or_else(||anyhow!("Explicit enabled flag required"))?),
         "repository.cancel"=>{let all=lock()?;if let Some(s)=all.get(p).filter(|s|s.root==root){if let Some(j)=&s.job{j.cancel.store(true,Ordering::Relaxed);}}Ok(json!({"cancelRequested":true}))},
@@ -481,6 +539,24 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
 mod tests{
     use super::*;
     fn job()->Job{Job{cancel:Arc::new(AtomicBool::new(false)),visited:Arc::new(AtomicU64::new(0)),found:Arc::new(AtomicU64::new(0))}}
+    #[test]fn git_head_is_bounded_read_only_and_resolves_loose_packed_and_detached(){
+        let temp=std::env::temp_dir().join(format!("architect-git-{}",Uuid::new_v4()));
+        fs::create_dir_all(temp.join(".git/refs/heads/feature")).unwrap();let root=temp.canonicalize().unwrap();
+        let sha="a".repeat(40);let sha256="b".repeat(64);
+        fs::write(root.join(".git/HEAD"),"ref: refs/heads/feature/map\n").unwrap();
+        fs::write(root.join(".git/refs/heads/feature/map"),format!("{sha}\n")).unwrap();
+        let v=git_head(&root);assert_eq!(v["state"],"branch");assert_eq!(v["branch"],"feature/map");assert_eq!(v["commit"],sha);
+        fs::remove_file(root.join(".git/refs/heads/feature/map")).unwrap();
+        fs::write(root.join(".git/packed-refs"),format!("# pack-refs with: peeled\n{sha256} refs/heads/feature/map\n")).unwrap();
+        let v=git_head(&root);assert_eq!(v["commit"],sha256);assert_eq!(v["detail"],"Packed reference");
+        fs::write(root.join(".git/HEAD"),format!("{sha256}\n")).unwrap();assert_eq!(git_head(&root)["state"],"detached");
+        fs::write(root.join(".git/HEAD"),"ref: refs/heads/unborn\n").unwrap();assert_eq!(git_head(&root)["state"],"unresolved");
+        fs::write(root.join(".git/HEAD"),"ref: refs/heads/../../outside\n").unwrap();assert_eq!(git_head(&root)["state"],"unsupported");
+        fs::write(root.join(".git/HEAD"),"x".repeat(4097)).unwrap();assert_eq!(git_head(&root)["state"],"unavailable");
+        fs::remove_dir_all(root.join(".git")).unwrap();assert_eq!(git_head(&root)["state"],"not-git");
+        fs::write(root.join(".git"),"gitdir: ../outside/.git\n").unwrap();assert_eq!(git_head(&root)["state"],"unsupported");
+        fs::remove_dir_all(temp).unwrap();
+    }
     #[test]fn ignored_files_safe_preview_incremental(){
         let temp=std::env::temp_dir().join(format!("architect-repo-{}",Uuid::new_v4()));fs::create_dir_all(temp.join("src")).unwrap();let root=temp.canonicalize().unwrap();
         fs::write(root.join(".gitignore"),"ignored.txt\n").unwrap();fs::write(root.join("ignored.txt"),"no").unwrap();fs::write(root.join(".env"),"secret").unwrap();fs::write(root.join("mcp-local.json"),"private grant").unwrap();fs::write(root.join("mcp-remote.json.tmp"),"private grant").unwrap();

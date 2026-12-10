@@ -26,3 +26,7 @@ Optional native filesystem notifications via notify 8.2.0. Enable after a comple
 ## Call-site navigation
 
 The syntax index also records named call expressions in Rust, JavaScript and TypeScript. Search Calls or select a declaration and choose Find call sites by name. MCP repository search accepts `kind: calls` and `matchMode: exact` for case-sensitive name matching. Results are observed source ranges, not compiler-resolved references; same-name methods and indirect dispatch cannot be disambiguated. Calls have a separate 256-per-file / 100,000-per-snapshot budget. Incomplete coverage is reported explicitly; absent results do not prove absence of callers.
+
+## Local Git HEAD
+
+Repository → Local Git reads the attached root's ordinary `.git/HEAD` and resolves loose or packed branch references, or displays detached HEAD. Supports SHA-1 and SHA-256 identifiers. Refresh is explicit; the display includes its observation time, not a claim that the source snapshot matches that commit. No Git executable, shell, configuration, hooks, filters, objects or remote calls. Symlinks/junctions, out-of-root pointers, oversized files and unsupported metadata formats fail closed; `.git` remains excluded from indexed or MCP-shared source. External worktrees, reftable resolution, history and diff are subsequent increments. An unresolved branch may be unborn; no inference is made from absent references.
