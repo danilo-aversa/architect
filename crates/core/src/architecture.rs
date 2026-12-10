@@ -537,6 +537,7 @@ fn save_entity_at(c:&mut Connection,p:&str,a:&Value,map_position:bool)->Result<V
     let tx=c.transaction()?;get_project(&tx,p)?;
     let validated:Value=serde_json::from_str(&model)?;
     external_ucs::scope(&validated["ui"],p)?;
+    external_ucs::registered_library(&tx,p,i,&validated["ui"])?;
     validate_reusable_references(&tx,p,&validated["ui"])?;
     for item in model_list(&validated["ui"], "assets", usize::MAX)? {
         let hash = s(item, "hash")?;
@@ -563,7 +564,7 @@ fn save_entity_at(c:&mut Connection,p:&str,a:&Value,map_position:bool)->Result<V
         "architecture.entity.created"
     }else{
         let old=entity(&tx,p,i)?;
-        if old["model"]["ui"]["key"].as_str().is_some_and(|k|k.starts_with("component.composed.")){ensure!(old["model"]["ui"]["key"]==validated["ui"]["key"],"Reusable component identity cannot change");}
+        if old["model"]["ui"]["key"].as_str().is_some_and(|k|k.starts_with("component.composed.")||k.starts_with("component.external-composed.")||k=="library.external"){ensure!(old["model"]["ui"]["key"]==validated["ui"]["key"],"Reusable component identity cannot change");}
         if old["kind"]!=kind{
             let incompatible:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM architecture_edges WHERE project_id=?1 AND archived=0 AND ((cardinality_json IS NOT NULL AND (from_id=?2 OR (target_kind='entity' AND target_id=?2)) AND ?3<>'Data entity') OR (target_kind='entity' AND target_id=?2 AND relation IN ('produces','consumes') AND ?3<>'Event')))",params![p,i,kind],|r|r.get(0))?;
             ensure!(!incompatible,"Archive incompatible relationships before changing entity type");

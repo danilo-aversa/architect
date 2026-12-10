@@ -85,6 +85,29 @@ pub(super) fn scope(ui:&Value,p:&str)->Result<()>{
     if let Some(v)=ui.get("externalComposition"){ensure!(v["manifest"]["projectId"]==p,"External UCS: design belongs to another project");}
     Ok(())
 }
+// The project has one independently revisioned library. The manifest in a
+// design is an immutable rendering snapshot, not another authoritative library.
+pub(super) fn registered_library(c:&Connection,p:&str,id:&str,ui:&Value)->Result<()>{
+    let old_model:Option<String>=c.query_row("SELECT model_json FROM architecture_entities WHERE project_id=?1 AND id=?2",params![p,id],|row|row.get(0)).optional()?;
+    let old:Value=old_model.map(|m|serde_json::from_str(&m)).transpose()?.unwrap_or(Value::Null);
+    let previous=&old["ui"];
+    if let Some(m)=ui.get("externalLibrary"){
+        if let Some(prior)=previous.get("externalLibrary"){ensure!(prior["libraryId"]==m["libraryId"],"Project UI library identity cannot change");}
+        let prior:Option<String>=c.query_row("SELECT json_extract(snapshot,'$.model.ui.externalLibrary') FROM architecture_history WHERE project_id=?1 AND entity_type='entity' AND id=?2 AND json_extract(snapshot,'$.model.ui.externalLibrary.revision')=?3 LIMIT 1",params![p,id,s(m,"revision")?],|r|r.get(0)).optional()?;
+        if let Some(prior)=prior{ensure!(serde_json::from_str::<Value>(&prior)?==*m,"Library revision already identifies different component contracts");}
+    }else if previous.get("externalLibrary").is_some(){bail!("Cannot remove the registered project UI library");}
+    if let Some(d)=ui.get("externalComposition"){
+        let m=&d["manifest"];
+        // Existing pre-registry designs remain editable on their exact historic
+        // snapshot. New designs and changed libraries must come from the registry.
+        if previous["externalComposition"]["manifest"]==*m{return Ok(());}
+        let registered:Option<String>=c.query_row("SELECT id FROM architecture_entities WHERE project_id=?1 AND archived=0 AND json_extract(model_json,'$.ui.key')='library.external' AND json_extract(model_json,'$.ui.externalLibrary.libraryId')=?2",params![p,s(m,"libraryId")?],|r|r.get(0)).optional()?;
+        let library=registered.ok_or_else(||anyhow!("Register the project UI library before saving this design"))?;
+        let known:Option<String>=c.query_row("SELECT json_extract(snapshot,'$.model.ui.externalLibrary') FROM architecture_history WHERE project_id=?1 AND entity_type='entity' AND id=?2 AND json_extract(snapshot,'$.model.ui.externalLibrary.revision')=?3 LIMIT 1",params![p,library,s(m,"revision")?],|r|r.get(0)).optional()?;
+        ensure!(known.map(|v|serde_json::from_str::<Value>(&v)).transpose()?.as_ref()==Some(m),"Design library revision is not registered in this project");
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -102,6 +125,10 @@ mod tests{
         let mut duplicate=library_request.clone();duplicate["id"]=json!(Uuid::new_v4().to_string());assert!(super::super::dispatch(&mut db,"architecture.save",&duplicate).is_err());
         let record=Uuid::new_v4().to_string();let mut request=json!({"projectId":project,"id":record,"name":"External design","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.external.persist","provenance":"Declared","externalComposition":stored}}});
         let first=super::super::dispatch(&mut db,"architecture.save",&request).unwrap();assert_eq!(first["model"]["ui"]["externalComposition"],stored);
+        let mut unregistered=request.clone();unregistered["id"]=json!(Uuid::new_v4().to_string());unregistered["model"]["ui"]["key"]=json!("prototype.external.invalid");unregistered["model"]["ui"]["externalComposition"]["manifest"]["components"][0]["label"]=json!("Different component contract");assert!(super::super::dispatch(&mut db,"architecture.save",&unregistered).is_err());
+        let mut revision_collision=library_request.clone();revision_collision["revision"]=json!("1");revision_collision["model"]["ui"]["externalLibrary"]["components"][0]["label"]=json!("Different component contract");assert!(super::super::dispatch(&mut db,"architecture.save",&revision_collision).is_err());
+        let mut next=library_request.clone();next["revision"]=json!("1");next["model"]["ui"]["externalLibrary"]["revision"]=json!("b".repeat(64));next["model"]["ui"]["externalLibrary"]["components"][0]["label"]=json!("Updated panel");assert_eq!(super::super::dispatch(&mut db,"architecture.save",&next).unwrap()["revision"],"2");
+        let mut historic=request.clone();historic["id"]=json!(Uuid::new_v4().to_string());historic["model"]["ui"]["key"]=json!("prototype.external.historical");assert_eq!(super::super::dispatch(&mut db,"architecture.save",&historic).unwrap()["revision"],"1");
         let reloaded=super::super::dispatch(&mut db,"architecture.get",&json!({"projectId":project,"id":record})).unwrap();assert_eq!(reloaded["model"]["ui"]["externalComposition"],stored);
         request["revision"]=json!("1");request["model"]["ui"]["externalComposition"]["screens"][0]["composition"]["nodes"][1]["props"]["text"]=json!("Edited");let revised=super::super::dispatch(&mut db,"architecture.save",&request).unwrap();assert_eq!(revised["revision"],"2");
         let prior=super::super::dispatch(&mut db,"architecture.revision",&json!({"projectId":project,"id":record,"revision":"1"})).unwrap();assert_eq!(prior["model"]["ui"]["externalComposition"],stored);

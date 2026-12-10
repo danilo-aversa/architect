@@ -31,9 +31,9 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
    await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();
    await page.locator(".arch-list").getByRole("button").filter({hasText:"Project UI library — web.starter"}).first().click();
    await page.getByRole("combobox",{name:"Project library component",exact:true}).selectOption("web.starter.button");
-   const specimen=page.getByRole("img",{name:"Actual project renderer output"});await specimen.waitFor();const before=await specimen.getAttribute("src");
+   const specimen=page.getByRole("img",{name:"Actual project renderer output"}),library=client.status(projectId),component=library.components.find(c=>c.key==="web.starter.button"),rootId=randomUUID();const node={id:rootId,componentKey:component.key,componentRevision:component.revision,props:Object.fromEntries(component.props.map(p=>[p.name,p.default])),slots:{}};const graph={format:"architect-project-composition-v1",projectId,libraryId:library.libraryId,libraryRevision:library.revision,rootId,nodes:[node]};const scenario={width:800,height:500,theme:"light"};const initial=await client.render(projectId,graph,scenario);await page.waitForFunction(src=>document.querySelector('img[alt="Actual project renderer output"]')?.src===src,"data:image/png;base64,"+initial.pngBase64);
    await page.getByRole("combobox",{name:"Preview variant",exact:true}).selectOption("danger");
-   await page.waitForFunction(old=>{const img=document.querySelector('img[alt="Actual project renderer output"]');return !!img&&img.src!==old;},before);
+   graph.nodes[0].props.variant="danger";const changed=await client.render(projectId,graph,scenario);assert.notEqual(changed.pngBase64,initial.pngBase64);await page.waitForFunction(src=>document.querySelector('img[alt="Actual project renderer output"]')?.src===src,"data:image/png;base64,"+changed.pngBase64);
    assert.deepEqual(errors,[]);console.log("UCS_WEB_STUDIO PASS",JSON.stringify({createdLibrary:true,registered:true,authoredScreen:true,exportedHtmlExecuted:true,visualVariant:true}));
   }finally{client.disconnect();if(browser)await browser.close();await new Promise(r=>server.close(r));}
  }
