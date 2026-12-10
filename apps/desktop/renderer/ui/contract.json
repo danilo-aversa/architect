@@ -456,6 +456,7 @@
     "Input",
     "LocalMcp",
     "RegisterPanel",
+    "RegisterPasteDialog",
     "RelationshipForm",
     "RepositoryPanel",
     "LocalGitChangesDialog",

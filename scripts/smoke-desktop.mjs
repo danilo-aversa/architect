@@ -148,6 +148,35 @@ try{
  await page.getByRole("status").filter({hasText:"Exported 2 rows"}).waitFor();
  assert.ok((await readFile(csvOutput,"utf8")).includes("\"'=1+1\""));
  console.log("Register CSV: real import and export, text preservation and spreadsheet formula protection PASS (picker stubbed)");
+ const pasteDialog=page.getByRole("dialog",{name:"Paste TSV",exact:true});
+ const openPaste=async()=>{
+  await page.getByRole("button",{name:"Paste TSV",exact:true}).click();
+  await pasteDialog.getByRole("textbox",{name:"Tab-separated cells",exact:true}).fill('007\t"hello ""world"""\n008\t');
+  await pasteDialog.getByRole("button",{name:"Preview paste",exact:true}).click();
+  await pasteDialog.getByText("4 cells · 2 rows · 2 columns",{exact:true}).waitFor();
+ };
+ const registerProject=await page.evaluate(async()=>(await window.architect.call("project.list",{})).items[0].id);
+ await openPaste();
+ await page.evaluate(async projectId=>{
+  const list=await window.architect.call("register.list",{projectId,limit:40});
+  const registerId=list.items.find(table=>table.name==="Imported data").id;
+  const state=await window.architect.call("register.query",{projectId,registerId});
+  const row=state.items[1],columnId=state.register.columns[1].id;
+  await window.architect.call("register.cell.set",{projectId,registerId,rowId:row.id,columnId,value:"Concurrent edit",revision:row.cells[columnId].revision});
+ },registerProject);
+ await pasteDialog.getByRole("button",{name:"Apply paste",exact:true}).click();
+ await pasteDialog.getByRole("alert").filter({hasText:"Cell changed"}).waitFor();
+ await pasteDialog.getByRole("button",{name:"Cancel",exact:true}).click();
+ assert.equal(await page.getByRole("textbox",{name:"Code row 1",exact:true}).inputValue(),"001");
+ await page.getByRole("button",{name:"Refresh",exact:true}).click();
+ await page.getByRole("textbox",{name:"Description row 2",exact:true}).waitFor();
+ await openPaste();
+ await pasteDialog.getByRole("button",{name:"Apply paste",exact:true}).click();
+ await page.getByText("Pasted 4 cells",{exact:true}).waitFor();
+ assert.equal(await page.getByRole("textbox",{name:"Code row 1",exact:true}).inputValue(),"007");
+ assert.equal(await page.getByRole("textbox",{name:"Description row 1",exact:true}).inputValue(),'hello "world"');
+ assert.equal(await page.getByRole("textbox",{name:"Description row 2",exact:true}).inputValue(),"");
+ console.log("Register TSV: preview, conflict rollback, atomic paste and empty cell clearing PASS");
  const xlsxInput=join(data,"Workbook fixture.xlsx");await writeFile(xlsxInput,workbookFixture.zip(workbookFixture.fixture()));
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});dialog.showMessageBox=async()=>({response:1});},xlsxInput);
  await page.getByRole("button",{name:"Import Excel workbook",exact:true}).click();
