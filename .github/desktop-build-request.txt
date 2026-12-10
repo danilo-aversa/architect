@@ -7,3 +7,5 @@ Build request: Prototype Studio native-instance parity, source 10b0c883041c29de3
 Build request: native hierarchical layout, shared Architect shell, adaptive fullscreen; source a4643310e33af20de9c2f8fc4613485f169fea564af78c5c3f913834a2f6f37f; publish Windows installer after smoke.
 
 Build request: UCS native registry, source linking, native flows and selected screen acquisition; source 547a1dad7a3e83b5e59d72d23e9af561af89ab4cc9e535f1e5ac0769906f6969; publish Windows installer after smoke.
+
+Build request: UCS project reusable composition definitions, selected native screen acquisition and source flow; source 0251719a2b6f94b121060294e2fe89d3030dca3446e060bc36c3f5ae3196b17b; publish Windows installer after smoke.
