@@ -468,6 +468,8 @@
     "ColumnEditDialog",
     "RegisterFilterDialog",
     "RegisterPasteDialog",
+    "RegisterReferenceCell",
+    "RegisterReferencePicker",
     "RegisterValueField",
     "RegisterViewDialog",
     "RelationshipForm",

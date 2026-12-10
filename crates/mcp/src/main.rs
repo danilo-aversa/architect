@@ -165,7 +165,23 @@ struct RegisterInfo { limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u
 struct RegisterColumn { register_id:String,column_id:String,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct RegisterQuery { register_id:String,column_ids:Vec<String>,query:Option<String>,sort_column_id:Option<String>,direction:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+struct RegisterQuery {
+    register_id:String,column_ids:Vec<String>,query:Option<String>,sort_column_id:Option<String>,direction:Option<String>,
+    /// Up to eight typed conditions, combined with AND and applied before paging.
+    filters:Option<Vec<RegisterFilter>>,
+    limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>,
+}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct RegisterFilter {
+    column_id:String,
+    operator:RegisterOperator,
+    /// Use the column's scalar type. Omit for null and notNull conditions.
+    value:Option<Scalar>,
+}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+enum RegisterOperator { Eq, Ne, Lt, Lte, Gt, Gte, Null, NotNull }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct RegisterCell { register_id:String,row_id:String,column_id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32> }
@@ -457,6 +473,23 @@ async fn main()->Result<()>{
 mod selected_project_tests {
     use super::*;
     use tokio::net::TcpListener;
+    #[test]
+    fn register_query_preserves_filter_scalar_types() -> Result<()> {
+        let q:RegisterQuery=serde_json::from_value(json!({"registerId":"register","columnIds":["code"],"filters":[
+            {"columnId":"code","operator":"eq","value":"007"},
+            {"columnId":"amount","operator":"gte","value":0},
+            {"columnId":"ready","operator":"eq","value":false},
+            {"columnId":"closed","operator":"notNull"}
+        ]}))?;
+        let filters=serde_json::to_value(q)?["filters"].clone();
+        assert_eq!(filters[0]["value"],"007");
+        assert_eq!(filters[1]["value"].as_f64(),Some(0.0));
+        assert_eq!(filters[2]["value"],false);
+        assert_eq!(filters[3]["operator"],"notNull");
+        assert!(filters[3]["value"].is_null());
+        Ok(())
+    }
+
     #[test]
     fn response_budget_includes_mcp_envelope_and_preserves_access_errors() {
         let reply = || CallToolResult::success(vec![ContentBlock::text(r#"quotes: " and Unicode: 🌊"#)]);

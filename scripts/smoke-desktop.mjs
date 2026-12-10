@@ -353,6 +353,21 @@ try{
  },registerProject);
  assert.deepEqual(defaultsRead,{defaultValue:8,values:[0,8]});
  console.log("Register column defaults: zero and changed default apply only to new rows PASS");
+ await page.getByRole("button",{name:"Add column",exact:true}).click();
+ await page.getByRole("textbox",{name:"Register or column name",exact:true}).fill("Evidence");
+ await page.getByRole("combobox",{name:"Column type",exact:true}).selectOption("Record reference");
+ await page.getByRole("button",{name:"Save register",exact:true}).click();
+ await page.getByRole("button",{name:"Choose reference for Evidence row 2",exact:true}).click();
+ const referenceDialog=page.getByRole("dialog",{name:"Choose record reference",exact:true});
+ await referenceDialog.getByRole("textbox",{name:"Find a reference",exact:true}).fill("Repository decision");
+ await referenceDialog.getByRole("button",{name:/^Repository decision/}).click();
+ await referenceDialog.getByRole("button",{name:"Set reference",exact:true}).click();
+ await page.getByRole("button",{name:"Repository decision",exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('[aria-label="Record title"]')?.value==="Repository decision");
+ await page.getByRole("button",{name:"Registers",exact:true}).click();
+ await page.getByRole("button",{name:"Default fixture",exact:true}).click();
+ await page.getByRole("button",{name:"Repository decision",exact:true}).waitFor();
+ console.log("Register references: scoped Knowledge picker, native navigation and row persistence PASS");
  await assertSharedUi(page,"registers",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  const source=join(data,"source-fixture");await mkdir(source);await writeFile(join(source,"example.rs"),"fn smoke() {}\n");
  const git=(...args)=>execFileSync("git",["-C",source,"-c","user.name=Architect Fixture","-c","user.email=fixture@example.invalid","-c","commit.gpgsign=false","-c","core.hooksPath=disabled-hooks",...args],{encoding:"utf8",windowsHide:true}).trim();
@@ -854,6 +869,17 @@ try{
  const reg=JSON.parse((await tool("shared_register_info",{})).content[0].text);const columnId=reg.items[0].id;
  const rows=JSON.parse((await tool("query_register",{registerId:reg.registerId,columnIds:[columnId]})).content[0].text);const rowId=rows.items[0].rowId;
  assert.equal(rows.items[0].cells[columnId].value,"Rust");
+ const filterArgs={registerId:reg.registerId,columnIds:[columnId],budgetBytes:768};
+ const matchFilter=await tool("query_register",{...filterArgs,filters:[{columnId,operator:"eq",value:"Rust"},{columnId,operator:"notNull"}]});
+ assert.equal(matchFilter.isError,false);
+ assert.ok(Buffer.byteLength(JSON.stringify(matchFilter))<=768);
+ assert.equal(JSON.parse(matchFilter.content[0].text).items[0].rowId,rowId);
+ const noMatch=await tool("query_register",{...filterArgs,filters:[{columnId,operator:"null"}]});
+ assert.equal(noMatch.isError,false);
+ assert.deepEqual(JSON.parse(noMatch.content[0].text).items,[]);
+ assert.equal((await tool("query_register",{...filterArgs,filters:[{columnId,operator:"eq",value:false}]})).isError,true);
+ assert.equal((await tool("query_register",{...filterArgs,filters:[{columnId:randomUUID(),operator:"notNull"}]})).isError,true);
+ console.log("MCP register filters: typed predicates, bounded output and invalid column/type rejection PASS");
  const denied=await tool("query_register",{registerId:randomUUID(),columnIds:[columnId]});assert.equal(denied.isError,true);
  const cell=JSON.parse((await tool("set_register_cell",{registerId:reg.registerId,rowId,columnId,revision:rows.items[0].cells[columnId].revision,value:"Rust + SQLite"})).content[0].text);assert.equal(cell.saved,true);
  const read=JSON.parse((await tool("get_register_cell",{registerId:reg.registerId,rowId,columnId})).content[0].text);assert.equal(read.value,"Rust + SQLite");
@@ -1171,7 +1197,16 @@ try{
  const imported=await page.evaluate(p=>window.architect.call("project.list",{limit:40}),project.id);
  assert.equal(imported.items.length,2);assert.equal(imported.items.find(v=>v.id===project.id).root,null);
  const importedGitHub=await page.evaluate(p=>window.architect.call("github.status",{projectId:p}),project.id);assert.equal(importedGitHub.link,null);assert.deepEqual(importedGitHub.pages,[]);assert.equal(importedGitHub.counts.issues,0);assert.equal(importedGitHub.counts.commits,0);
- console.log("Portable project: real export, duplicate refusal, new workspace import, notes/documents retained, existing destination preserved, root and GitHub cache excluded PASS");
+ const carriedReference=await page.evaluate(async projectId=>{
+  const list=await window.architect.call("register.list",{projectId,limit:40});
+  const reg=list.items.find(table=>table.name==="Default fixture");
+  const state=await window.architect.call("register.query",{projectId,registerId:reg.id});
+  const evidence=state.register.columns.find(col=>col.name==="Evidence");
+  return state.items[1].cells[evidence.id].reference;
+ },project.id);
+ assert.equal(carriedReference.name,"Repository decision");
+ assert.equal(carriedReference.targetKind,"note");
+ console.log("Portable project: real export, duplicate refusal, new workspace import, notes/documents and register references retained, existing destination preserved, root and GitHub cache excluded PASS");
 
  await page.getByRole("button",{name:"UI/UX",exact:true}).click();
  const libraryMenu=page.getByRole("button",{name:"Catalogue transfer",exact:true});

@@ -1,13 +1,14 @@
 import { ActionMenu, ModalWindow, Checkbox, ScrollableContent, Icon, Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, EditableGrid, GridHead, GridBody, GridRow, GridHeader, GridCell, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 type Scalar=string|number|boolean|null;
-type Cell={value:Scalar;revision:string};
+export type RegisterTarget={id:string;name:string;targetKind:"note"|"work"|"document"|"section"|"entity";archived:boolean;documentId?:string;kind?:string};
+type Cell={value:Scalar;revision:string;reference?:RegisterTarget};
 type Column={id:string;name:string;kind:string;options:string[];defaultValue?:Scalar};
 type Register={id:string;name:string;revision:string;columns:Column[]};
 type Row={id:string;position:number;cells:Record<string,Cell>};
 type Result={register:Register;items:Row[];totalRows:number;nextOffset:number|null};
 const api=window.architect;
-const kinds=["Text","Long text","Number","Date","Boolean","Select","Link"];
+const kinds=["Text","Long text","Number","Date","Boolean","Select","Link","Record reference"];
 const blank:Cell={value:null,revision:"0"};
 const display=(v:Scalar)=>v===null?"":String(v);
 function CellEditor({row,col,cell,onSave}:{row:Row;col:Column;cell:Cell;onSave:(v:Scalar,revision:string)=>Promise<void>}){
@@ -27,6 +28,74 @@ function CellEditor({row,col,cell,onSave}:{row:Row;col:Column;cell:Cell;onSave:(
   <Layout className="cell-actions">{dirty&&<Button presentation="icon" size="small" title="Save cell" disabled={busy||changed} aria-label={"Save "+label} onClick={()=>save()}><Icon name="check"/></Button>}{(base.value!==null||dirty)&&<Button presentation="icon" size="small" title="Clear cell" disabled={busy||changed} aria-label={"Clear "+label} onClick={()=>save(true)}><Icon name="remove"/></Button>}{(dirty||changed)&&<Button presentation="icon" size="small" title="Reset cell" aria-label={"Reset "+label} disabled={busy} onClick={()=>{setDraft(display(cell.value));setBase(cell);setDirty(false);setError("");}}><Icon name="clock"/></Button>}</Layout>
   {changed&&dirty&&<Text as="small" className="cell-error">Changed elsewhere; reset to latest.</Text>}{error&&<Text as="small" className="cell-error" role="alert">{error}</Text>}
  </Layout>
+}
+const targetKinds=[["note","Knowledge"],["work","Work items"],["document","Documents"],["section","Document sections"],["entity","Architecture"]];
+type ReferenceChoice={id:string;name:string;detail:string};
+function RegisterReferencePicker({projectId,initialKind,onChoose,onClose}:{
+ projectId:string;initialKind?:string;onChoose:(value:string)=>Promise<void>;onClose:()=>void;
+}){
+ const [kind,setKind]=useState(initialKind??"note"),[query,setQuery]=useState("");
+ const [items,setItems]=useState<ReferenceChoice[]>([]),[next,setNext]=useState<number|null>(null);
+ const [selected,setSelected]=useState<ReferenceChoice|null>(null),[error,setError]=useState("");
+ const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
+ const ticket=useRef(0);
+ async function load(offset=0){
+  const n=++ticket.current;setLoading(true);setError("");
+  try{
+   const result=await api.call<{items:ReferenceChoice[];nextOffset:number|null}>("register.reference.search",{projectId,targetKind:kind,query,offset,limit:12});
+   if(n===ticket.current){setItems(old=>offset?[...old,...result.items]:result.items);setNext(result.nextOffset);}
+  }catch(e){if(n===ticket.current)setError(String(e));}
+  finally{if(n===ticket.current)setLoading(false);}
+ }
+ useEffect(()=>{
+  setSelected(null);setItems([]);setNext(null);setLoading(true);
+  const timer=setTimeout(()=>void load(),110);return()=>{clearTimeout(timer);ticket.current++;};
+ },[projectId,kind,query]);
+ async function choose(){
+  if(!selected||busy||loading)return;
+  setBusy(true);setError("");
+  try{await onChoose(kind+":"+selected.id);onClose();}catch(e){setError(String(e));}finally{setBusy(false);}
+ }
+ return <ModalWindow open title="Choose record reference" onClose={()=>{if(!busy)onClose();}} footer={<>
+  <Button disabled={busy} onClick={onClose}>Cancel</Button>
+  <Button variant="primary" disabled={!selected||busy||loading} onClick={()=>void choose()}>Set reference</Button>
+ </>}>
+  <FieldGroup disabled={busy}>
+   <FieldLabel>Record type<FieldSelect aria-label="Reference type" value={kind} onChange={e=>{setSelected(null);setLoading(true);setKind(e.target.value);}}>
+    {targetKinds.map(([id,label])=><FieldOption key={id} value={id}>{label}</FieldOption>)}
+   </FieldSelect></FieldLabel>
+   <FieldLabel>Find a record<FieldInput aria-label="Find a reference" value={query} onChange={e=>{setSelected(null);setLoading(true);setQuery(e.target.value);}}/></FieldLabel>
+  </FieldGroup>
+  <ScrollableContent label="Matching records">
+   {items.map(item=><ListRow key={item.id} disabled={busy||loading} selected={selected?.id===item.id} onClick={()=>setSelected(item)}><Text as="strong">{item.name}</Text>{item.detail&&<Text as="small">{item.detail}</Text>}</ListRow>)}
+   {!loading&&!items.length&&<Text as="p">No matching records.</Text>}
+   {next!==null&&<Button disabled={busy||loading} onClick={()=>void load(next)}>More records</Button>}
+  </ScrollableContent>
+  {error&&<Text role="alert">{error}</Text>}
+ </ModalWindow>;
+}
+
+function RegisterReferenceCell({projectId,row,col,cell,onSave,onOpen}:{
+ projectId:string;row:Row;col:Column;cell:Cell;
+ onSave:(value:Scalar,revision:string)=>Promise<void>;onOpen:(target:RegisterTarget)=>void;
+}){
+ const [pick,setPick]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const label=col.name+" row "+row.position;
+ const target=cell.reference;
+ async function save(value:Scalar){
+  setBusy(true);setError("");
+  try{await onSave(value,cell.revision);}finally{setBusy(false);}
+ }
+ return <Layout className="register-cell" data-saving={busy?"true":"false"}>
+  {target&&<Button size="small" disabled={busy} onClick={()=>onOpen(target)}>{target.name}{target.archived?" (archived)":""}</Button>}
+  <Layout className="cell-actions">
+   <Button presentation="icon" size="small" disabled={busy} aria-label={"Choose reference for "+label} onClick={()=>setPick(true)}><Icon name="search"/></Button>
+   {typeof cell.value==="string"&&<Button presentation="icon" size="small" disabled={busy} aria-label={"Copy reference for "+label} onClick={()=>void api.copyText(cell.value as string).catch(e=>setError(String(e)))}><Icon name="copy"/></Button>}
+   {cell.value!==null&&<Button presentation="icon" size="small" disabled={busy} aria-label={"Clear "+label} onClick={()=>void save(null).catch(e=>setError(String(e)))}><Icon name="remove"/></Button>}
+  </Layout>
+  {pick&&<RegisterReferencePicker projectId={projectId} initialKind={target?.targetKind} onChoose={save} onClose={()=>setPick(false)}/>}
+  {error&&<Text role="alert">{error}</Text>}
+ </Layout>;
 }
 type CellEdit={rowId:string;columnId:string;revision:string;value:Scalar};
 
@@ -311,7 +380,7 @@ function RegisterFilterDialog({columns,filters,onApply,onClose}:{
  </ModalWindow>;
 }
 
-export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>void}){
+export function RegisterPanel({projectId,onClose,onOpenReference}:{projectId:string;onClose:()=>void;onOpenReference:(target:RegisterTarget)=>void}){
  const [tables,setTables]=useState<Register[]>([]),[tableMore,setTableMore]=useState<number|null>(null),[active,setActive]=useState<string|null>(null),[result,setResult]=useState<Result|null>(null);
  const [query,setQuery]=useState(""),[sort,setSort]=useState(""),[direction,setDirection]=useState("asc"),[offset,setOffset]=useState(0),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
  const [mode,setMode]=useState(""),[name,setName]=useState(""),[kind,setKind]=useState("Text"),[options,setOptions]=useState("");
@@ -425,7 +494,7 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
   ...(activeView?[{id:"edit",label:"Edit saved view",icon:"edit" as const,run:()=>{if(canLeave())setViewEdit({target:activeView});}},
    {id:"remove",label:"Remove saved view",icon:"remove" as const,run:()=>void removeView()}]:[]),
  ]}/><ActionMenu label="Export register" disabled={busy} actions={[{id:"copy",label:"Copy page CSV",icon:"copy",run:()=>{void copyPage();}},{id:"export",label:"Export entire CSV",icon:"save",run:()=>{void exportCsv();}}]}/></Layout>
- <FieldGroup disabled={busy||loading} className="register-fieldset"><Layout className="register-scroll"><EditableGrid className="register-table"><GridHead><GridRow><GridHeader>#</GridHeader>{visibleColumns.map(c=><GridHeader key={c.id} columnWidth={c.width}>{c.name}<Text as="small">{c.kind}</Text></GridHeader>)}</GridRow></GridHead><GridBody>{result.items.map(r=><GridRow key={r.id}><GridHeader>{r.position}</GridHeader>{visibleColumns.map(c=><GridCell key={c.id}><CellEditor key={editorEpoch} row={r} col={c} cell={r.cells[c.id]||blank} onSave={(v,rev)=>save(r,c,v,rev)}/></GridCell>)}</GridRow>)}</GridBody></EditableGrid></Layout></FieldGroup>
+ <FieldGroup disabled={busy||loading} className="register-fieldset"><Layout className="register-scroll"><EditableGrid className="register-table"><GridHead><GridRow><GridHeader>#</GridHeader>{visibleColumns.map(c=><GridHeader key={c.id} columnWidth={c.width}>{c.name}<Text as="small">{c.kind}</Text></GridHeader>)}</GridRow></GridHead><GridBody>{result.items.map(r=><GridRow key={r.id}><GridHeader>{r.position}</GridHeader>{visibleColumns.map(c=><GridCell key={c.id}>{c.kind==="Record reference"?<RegisterReferenceCell projectId={projectId} row={r} col={c} cell={r.cells[c.id]||blank} onSave={(v,rev)=>save(r,c,v,rev)} onOpen={target=>{if(canLeave())onOpenReference(target);}}/>:<CellEditor key={editorEpoch} row={r} col={c} cell={r.cells[c.id]||blank} onSave={(v,rev)=>save(r,c,v,rev)}/>}</GridCell>)}</GridRow>)}</GridBody></EditableGrid></Layout></FieldGroup>
  <Layout className="context-tools"><Text>{result.totalRows} total rows · {result.items.length?offset+1:0}–{offset+result.items.length} in query</Text><Button disabled={loading||offset===0} onClick={()=>{if(canLeave()){setOffset(previous.at(-1)??Math.max(0,offset-10));setPrevious(v=>v.slice(0,-1));}}}>Previous</Button><Button disabled={loading||result.nextOffset===null} onClick={()=>{if(canLeave()){setPrevious(v=>[...v,offset]);setOffset(result.nextOffset!);}}}>Next</Button></Layout></>}
  {!active&&!mode&&<WorkspaceEmpty icon="office" message={tables.length?"Select a register":"No registers"}/>}
  {mode&&<Form className="register-form" onSubmit={e=>{e.preventDefault();void mutate();}}><Text as="h2">{mode==="new"?"New register":mode==="rename"?"Rename register":"Add column"}</Text><FieldLabel className="edit-label">Name<FieldInput aria-label="Register or column name" value={name} onChange={e=>setName(e.target.value)} required/></FieldLabel>{mode==="column"&&<><FieldLabel className="edit-label">Type<FieldSelect aria-label="Column type" value={kind} onChange={e=>setKind(e.target.value)}>{kinds.map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect></FieldLabel>{kind==="Select"&&<FieldLabel className="edit-label">Options (one per line)<FieldTextArea value={options} onChange={e=>setOptions(e.target.value)}/></FieldLabel>}<ColumnDefaultFields kind={kind} options={optionLines(options)} enabled={defaultOn} input={defaultInput} onChange={(enabled,value)=>{setDefaultOn(enabled);setDefaultInput(value);}}/></>}<Layout className="context-tools"><Button type="button" onClick={()=>setMode("")}>Cancel</Button><Button type="submit" variant="primary" disabled={busy||!name.trim()}>Save register</Button></Layout></Form>}
