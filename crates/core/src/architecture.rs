@@ -1356,7 +1356,7 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
         let seed=json!({"projectId":p});
-        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],120);
+        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],122);
         let contract:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/contract.json")).unwrap();
         for name in contract["components"].as_array().unwrap(){let found:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND kind='UI pattern' AND name=?2)",params![p,name.as_str().unwrap()],|r|r.get(0)).unwrap();assert!(found,"Missing UI catalogue component {}",name);}
         assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);
