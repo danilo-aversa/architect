@@ -1,3 +1,5 @@
 Build Windows installer with qualified persistent warm syntax cache and native SHA-1/SHA-256 commit history, tree changes and bounded text diff.
 Source before request: 4ec21867c4c4a68c03006996cb17393a2b9bb39e173c392c1af93cd9e36e887e.
 Requested 2026-12-10.
+
+Build request: Prototype Studio native-instance parity, source 10b0c883041c29de35d27cf6812cb99519788927078bfcd60e30df85c4793aed; publish Windows installer after smoke.
