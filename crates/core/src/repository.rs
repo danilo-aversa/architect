@@ -82,6 +82,8 @@ fn git_metadata_file(root:&Path,rel:&Path,cap:u64)->Result<Option<String>>{
     }
     let canonical=path.canonicalize()?;
     ensure!(canonical.starts_with(root),"Git metadata is outside attached root");
+    let before=fs::symlink_metadata(&canonical)?;
+    ensure!(before.is_file()&&!linked(&before)&&before.len()<=cap,"Git metadata unavailable or exceeds read limit");
     let mut file=fs::File::open(canonical)?;let meta=file.metadata()?;
     ensure!(meta.is_file()&&!linked(&meta)&&meta.len()<=cap,"Git metadata unavailable or exceeds read limit");
     let mut bytes=Vec::new();(&mut file).take(cap+1).read_to_end(&mut bytes)?;
