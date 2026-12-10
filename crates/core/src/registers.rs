@@ -1,5 +1,8 @@
 //! User registers. Cell-level revisions; no formula execution.
 use super::*;
+#[path="register_views.rs"] mod register_views;
+pub(super) use register_views::migrate as migrate_views;
+pub(super) use register_views::validate as validate_views;
 use std::collections::{HashMap,HashSet};
 
 const MAX_COLS: i64=32;
@@ -308,6 +311,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let t=id(a,"registerId")?;
     match m{
         "register.get"=>detail(c,p,t),
+        "register.views.list"|"register.view.save"|"register.view.delete"=>register_views::dispatch(c,p,t,m,a),
         "register.tsv.parse"=>{
             table(c,p,t)?;
             let rows=parse_delimited_fields(field(a,"text",64*1024,false)?,'\t')?;
@@ -341,7 +345,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
 pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
     write!(out,",\"registers\":[")?;let mut st=c.prepare(&format!("SELECT {TABLE} FROM registers WHERE project_id=? ORDER BY id"))?;
     let mut rows=st.query([p])?;let mut first=true;
-    while let Some(row)=rows.next()?{if !first{write!(out,",")?;}first=false;let mut meta=table_row(row)?;let t=s(&meta,"id")?.to_owned();meta["columns"]=json!(columns(c,&t)?);
+    while let Some(row)=rows.next()?{if !first{write!(out,",")?;}first=false;let mut meta=table_row(row)?;let t=s(&meta,"id")?.to_owned();meta["columns"]=json!(columns(c,&t)?);meta["views"]=json!(register_views::list(c,&t)?);
         write!(out,"{{\"metadata\":")?;serde_json::to_writer(&mut *out,&meta)?;write!(out,",\"rows\":[")?;
         let mut rs=c.prepare("SELECT id,position FROM register_rows WHERE register_id=? ORDER BY position")?;let mut rr=rs.query([&t])?;
         let mut first_row=true;let mut cs=c.prepare("SELECT column_id,value,revision FROM register_cells WHERE register_id=? AND row_id=? ORDER BY column_id")?;

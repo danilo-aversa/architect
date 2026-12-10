@@ -50,5 +50,7 @@ export function EditableGrid(props:Omit<ComponentPropsWithoutRef<"table">,"style
 export function GridHead(props:ComponentPropsWithoutRef<"thead">){return <thead {...props}/>;}
 export function GridBody(props:ComponentPropsWithoutRef<"tbody">){return <tbody {...props}/>;}
 export function GridRow(props:ComponentPropsWithoutRef<"tr">){return <tr {...props}/>;}
-export function GridHeader(props:ComponentPropsWithoutRef<"th">){return <th {...props}/>;}
+export function GridHeader({columnWidth,...props}:ComponentPropsWithoutRef<"th">&{columnWidth?:number}){
+ return <th {...props} style={columnWidth===undefined?props.style:{...props.style,width:columnWidth,minWidth:columnWidth}}/>;
+}
 export function GridCell(props:ComponentPropsWithoutRef<"td">){return <td {...props}/>;}

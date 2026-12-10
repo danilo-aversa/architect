@@ -7,7 +7,7 @@ const MAGIC:i64=0x4152504b;
 const TABLES:&[(&str,&str)]=&[
  ("notes","project_id=?1"),("note_history","project_id=?1"),("changes","project_id=?1"),("ai_changes","project_id=?1"),
  ("work_items","project_id=?1"),("chat_slots","project_id=?1"),("chat_conversations","project_id=?1"),("chat_events","project_id=?1"),
- ("registers","project_id=?1"),("register_columns","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),
+ ("registers","project_id=?1"),("register_views","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),("register_columns","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),
  ("register_rows","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),("register_cells","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),
  ("architecture_entities","project_id=?1"),("architecture_edges","project_id=?1"),("architecture_history","project_id=?1"),
  ("architecture_map_layout","project_id=?1"),("architecture_map_nodes","project_id=?1"),
@@ -39,9 +39,11 @@ fn copy_project(source:&Connection,destination:&mut Connection,p:&str,include_as
  // Fixed columns, not a transfer of local filesystem attachment.
  let row=source.query_row("SELECT id,name,updated_at,seq,ai_seq,root_revision FROM projects WHERE id=?",[p],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?)))?;
  tx.execute("INSERT INTO projects(id,name,root,updated_at,seq,ai_seq,root_revision) VALUES(?,?,NULL,?,?,?,?)",params![row.0,row.1,row.2,row.3,row.4,row.5])?;
+ let source_version:i64=source.query_row("PRAGMA user_version",[],|row|row.get(0))?;
  let mut counts=serde_json::Map::new();
  for (table,selection) in TABLES{
   if *table=="ui_assets"&&!include_assets{continue;}
+  if *table=="register_views"&&source_version<16{continue;}
   counts.insert((*table).into(),json!(copy_rows(source,&tx,table,selection,p)?));
  }
  validate_scope(&tx,p)?;
@@ -63,6 +65,12 @@ fn validate_scope(c:&Connection,p:&str)->Result<()>{
  "SELECT 1 FROM work_github_links l WHERE l.project_id=?1 AND NOT EXISTS(SELECT 1 FROM work_items w WHERE w.id=l.work_id AND w.project_id=?1)"
  ];
  for q in queries{ensure!(!c.query_row(&format!("SELECT EXISTS({q})"),[p],|r|r.get::<_,bool>(0))?,"Project contains a reference outside its scope");}
+ let version:i64=c.query_row("PRAGMA user_version",[],|row|row.get(0))?;
+ if version>=16{
+  let mut statement=c.prepare("SELECT id FROM registers WHERE project_id=?")?;
+  let rows=statement.query_map([p],|row|row.get::<_,String>(0))?;
+  for register in rows{registers::validate_views(c,&register?)?;}
+ }
  Ok(())
 }
 pub(super) fn export(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<Value>{
@@ -76,7 +84,7 @@ pub(super) fn export(c:&Connection,p:&str,path:&Path,include_assets:bool)->Resul
 }
 pub(super) fn import(c:&mut Connection,path:&Path)->Result<Value>{
  let (source,info)=backup::verified(path)?;
- ensure!(info["schemaVersion"]==SCHEMA_VERSION,"Project package requires the same Architect schema version");
+ ensure!(info["schemaVersion"].as_i64().is_some_and(|version|(15..=SCHEMA_VERSION).contains(&version)),"Unsupported portable project schema version");
  ensure!(source.query_row("PRAGMA application_id",[],|r|r.get::<_,i64>(0))?==MAGIC,"Choose an Architect portable project package, not a workspace backup");
  ensure!(info["projects"]==1,"A portable package must contain exactly one project");
  let p=source.query_row("SELECT id FROM projects WHERE root IS NULL",[],|r|r.get::<_,String>(0))?;
@@ -177,4 +185,57 @@ mod tests{
     record["revision"] = saved["revision"].clone();
     assert!(dispatch(&mut source, "architecture.save", &record).is_ok());
  }
+    #[test]
+    fn saved_register_views_preserve_column_layout_and_revisions_in_portable_packages() {
+        let scratch=Scratch::create().unwrap();
+        let mut source=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=dispatch(&mut source,"project.create",&json!({"name":"Register layouts"})).unwrap()["id"].clone();
+        let q=dispatch(&mut source,"project.create",&json!({"name":"Other workspace project"})).unwrap()["id"].clone();
+        let register=Uuid::new_v4().to_string();
+        let code=Uuid::new_v4().to_string();
+        let number=Uuid::new_v4().to_string();
+        let view=Uuid::new_v4().to_string();
+        dispatch(&mut source,"register.create",&json!({"projectId":p,"registerId":register,"name":"Inventory"})).unwrap();
+        for (rev,column,name,kind) in [("1",&code,"Code","Text"),("2",&number,"Quantity","Number")] {
+            dispatch(&mut source,"register.column.add",&json!({
+                "projectId":p,"registerId":register,"columnId":column,"name":name,"kind":kind,"revision":rev
+            })).unwrap();
+        }
+        let mut request=json!({
+            "projectId":p,"registerId":register,"viewId":view,"name":"Quantity first",
+            "settings":{"query":"mat","direction":"desc","sortColumnId":number,
+                "columns":[{"id":number,"width":240},{"id":code,"width":null}]}
+        });
+        let saved=dispatch(&mut source,"register.view.save",&request).unwrap();
+        request["revision"]=saved["revision"].clone();
+        request["settings"]["columns"][0]["width"]=json!(4096);
+        assert!(dispatch(&mut source,"register.view.save",&request).is_err());
+        request["settings"]["columns"][0]["width"]=json!(260);
+        let updated=dispatch(&mut source,"register.view.save",&request).unwrap();
+        assert_ne!(saved["revision"],updated["revision"]);
+        assert!(dispatch(&mut source,"register.view.save",&request).is_err());
+        assert!(dispatch(&mut source,"register.views.list",&json!({"projectId":q,"registerId":register})).is_err());
+
+        let path=scratch.0.join("views.sqlite");
+        export(&source,p.as_str().unwrap(),&path,false).unwrap();
+        let mut target=init(Connection::open_in_memory().unwrap()).unwrap();
+        import(&mut target,&path).unwrap();
+        let listed=dispatch(&mut target,"register.views.list",&json!({"projectId":p,"registerId":register})).unwrap();
+        assert_eq!(listed["items"][0],updated);
+    }
+
+    #[test]
+    fn imports_version_fifteen_portable_packages_after_register_views_migration() {
+        let scratch=Scratch::create().unwrap();
+        let previous=init_to_version(Connection::open_in_memory().unwrap(),15).unwrap();
+        let p=Uuid::new_v4().to_string();
+        previous.execute(&format!("INSERT INTO projects(id,name,updated_at) VALUES(?,?,{NOW})"),params![p,"Legacy package"]).unwrap();
+        previous.pragma_update(None,"application_id",MAGIC).unwrap();
+        let path=scratch.0.join("legacy.sqlite");
+        backup::create(&previous,&path).unwrap();
+        let mut target=init(Connection::open_in_memory().unwrap()).unwrap();
+        let receipt=import(&mut target,&path).unwrap();
+        assert_eq!(receipt["project"]["id"],p);
+        assert_eq!(receipt["project"]["name"],"Legacy package");
+    }
 }
