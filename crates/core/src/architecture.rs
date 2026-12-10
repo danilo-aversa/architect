@@ -148,11 +148,12 @@ fn studio_layout(v:&Value)->Result<Value>{
 }
 fn studio_slots(node:&Value)->&'static [&'static str]{
     match node["componentKey"].as_str().unwrap_or(""){
-        "component.panel"|"layout.workspace-page"=>&["body","actions"],
+        "component.panel"|"layout.workspace-page"|"component.modal"=>&["body","actions"],
+        "component.banner"|"component.empty-state"=>&["actions"],
         "component.architect-shell"=>&["body","status"],
         "component.application-frame"=>&["body","header","inspector","bottom","status"],
         "component.split-pane"=>&["first","second"],
-        "component.field-label"|"component.field-select"|"component.accordion"|"component.list-row"|"component.action-menu"|"component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.field-group"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
+        "component.setting-row"|"component.selectable-card"|"component.field-label"|"component.field-select"|"component.accordion"|"component.list-row"|"component.action-menu"|"component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.field-group"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
         "" if node["kind"]=="Frame"&&node.get("layout").is_some()=>&["body"],
         _=>&[]
     }
@@ -188,14 +189,17 @@ fn validate_ucs_frames(frames:&[Value],nodes:&[Value])->Result<()>{
             let key=node["componentKey"].as_str().unwrap_or("");
             let d=descriptors.get(key).ok_or_else(||anyhow!("Unsupported UCS component {key}"))?;
             ensure!(node["kind"]==d["kind"]&&node["componentRevision"].as_str().is_some_and(|r|r.parse::<u64>().is_ok_and(|v|v>0)),"Invalid UCS component identity");
-            ensure!(node["group"]==""&&node["targetScreen"]==""&&["visual","appearance","widthMode","heightMode","tone"].iter().all(|k|node.get(*k).is_none()),"Unsupported UCS spatial override");
+            ensure!(node["group"]==""&&node["targetScreen"]==""&&["visual","appearance","widthMode","heightMode"].iter().all(|k|node.get(*k).is_none()),"Unsupported UCS spatial override");
             ensure!(contains(&d["states"],&node["state"])&&(d["variants"]==true||node["variant"]=="secondary"),"Unsupported UCS state or variant");
-            for prop in ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome"]{
+            for prop in ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome","tone","tableData"]{
                 if let Some(value)=node.get(prop){if value!=""{ensure!(contains(&d["props"],&json!(prop)),"Unsupported UCS property {prop}");}}
             }
             if node["nativeTitle"].as_str().is_some_and(|v|!v.is_empty()){
                 ensure!(d["freeRole"]==true||contains(&d["roles"],&node["nativeTitle"]),"Unsupported UCS layout role");
             }
+            if key=="component.banner"{ensure!(node["tone"].is_null()||["info","success","warning","danger"].contains(&node["tone"].as_str().unwrap_or("")),"Invalid banner tone");}
+            if ["component.slider","component.progress-bar","component.loading-badge"].contains(&key){let value=node["value"].as_str().unwrap_or("");ensure!(value.is_empty()||value.bytes().all(|b|b.is_ascii_digit()||b==b'.')&&value.parse::<f64>().is_ok_and(|v|v.is_finite()&&(0.0..=100.0).contains(&v)),"Invalid percentage");}
+            if key=="component.loading-state"{ensure!(["","spinner","skeleton"].contains(&node["value"].as_str().unwrap_or("")),"Invalid loading state");}
             if key=="component.layout"&&node.get("layout").is_some(){ensure!(node["nativeTitle"].as_str().unwrap_or("").is_empty(),"Registered role cannot override layout");}
             if key=="component.architect-shell"{ensure!(node["value"]==""||node["value"]=="project","Invalid UCS shell state");}
             if let Some(parent_id)=node["parentId"].as_str().filter(|v|!v.is_empty()){
@@ -289,6 +293,29 @@ fn validate_ui(model:&Value)->Result<Value>{
             for key in ["selected","expanded","collapsible"]{if let Some(value)=row.get(key){node[key]=json!(value.as_bool().ok_or_else(||anyhow!("Invalid native instance boolean"))?);}}
             if row.get("tone").is_some(){node["tone"]=json!(ui_choice(row,"tone",&["info","success","warning","danger","neutral","running"])?);}
             for key in ["nativeTitle","actionLabel"]{if row.get(key).is_some(){node[key]=ui_text(row,key,512)?;}}
+            if let Some(table)=row.get("tableData"){
+                ensure!(node["componentKey"]=="component.data-table"&&table.is_object(),"Invalid native table");
+                let keys=["id","name","status","category","reference","progress","updated"];
+                let mut columns=Vec::new();let mut column_ids=std::collections::HashSet::new();
+                for col in model_list(table,"columns",7)?{
+                    let id=field(col,"id",32,true)?;ensure!(keys.contains(&id.as_str())&&column_ids.insert(id.clone()),"Invalid native table column");
+                    let mut v=json!({"id":id,"label":field(col,"label",128,true)?});
+                    if let Some(numeric)=col.get("numeric"){v["numeric"]=json!(numeric.as_bool().ok_or_else(||anyhow!("Invalid numeric flag"))?);}
+                    ensure!(col.as_object().is_some_and(|o|o.keys().all(|k|["id","label","numeric"].contains(&k.as_str()))),"Unexpected table column property");columns.push(v);
+                }
+                ensure!(!columns.is_empty(),"Table needs a column");
+                let mut rows=Vec::new();let mut row_ids=std::collections::HashSet::new();
+                for record in model_list(table,"rows",1000)?{
+                    ensure!(record.as_object().is_some_and(|o|o.len()==7),"Invalid table row");
+                    let id=field(record,"id",512,true)?;ensure!(row_ids.insert(id.clone()),"Duplicate native table row");
+                    let progress=record["progress"].as_f64().filter(|v|v.is_finite()&&(0.0..=100.0).contains(v)).ok_or_else(||anyhow!("Invalid progress"))?;
+                    let updated=record["updated"].as_f64().filter(|v|v.is_finite()&&v.abs()<=8640000000000000.0).ok_or_else(||anyhow!("Invalid timestamp"))?;
+                    let mut v=json!({"id":id,"progress":progress,"updated":updated});
+                    for key in ["name","status","category","reference"]{ensure!(record[key].is_string(),"Invalid table text");v[key]=ui_text(record,key,512)?;}
+                    rows.push(v);
+                }
+                node["tableData"]=json!({"columns":columns,"rows":rows});
+            }
             if let Some(chrome)=row.get("shellChrome"){
                 ensure!(node["componentKey"]=="component.architect-shell"&&chrome.is_object(),"Invalid shell data");
                 let mut normalized=json!({});let mut project_ids=std::collections::HashSet::new();let mut projects=Vec::new();

@@ -18,14 +18,14 @@ export function statusTone(state:string):StatusTone {
     default: return "info";
   }
 }
-export function StatusBadge({label,tone="info"}:{label:string;tone?:StatusTone}){
+export function StatusBadge({label,tone="info",instanceId}:{instanceId?:string;label:string;tone?:StatusTone}){
   const name:Record<StatusTone,IconName>={info:"info",success:"success",warning:"warning",danger:"error",neutral:"clock",running:"busy"};
-  return <span className="wb-data-badge" data-tone={tone}><Icon name={name[tone]} busy={tone==="running"}/>{label}</span>;
+  return <span className="wb-data-badge" data-composition-id={instanceId} data-tone={tone}><Icon name={name[tone]} busy={tone==="running"}/>{label}</span>;
 }
-export function Tag({children}:{children:ReactNode}){return <span className="wb-data-tag">{children}</span>;}
-export function ProgressBar({label,value,context}:{label:string;value:number;context?:string}){
+export function Tag({children,instanceId}:{instanceId?:string;children:ReactNode}){return <span className="wb-data-tag" data-composition-id={instanceId}>{children}</span>;}
+export function ProgressBar({label,value,context,instanceId}:{instanceId?:string;label:string;value:number;context?:string}){
   const n=Number.isFinite(value)?Math.min(100,Math.max(0,value)):undefined;
-  return <div className="wb-progress"><div className="wb-progress-caption"><span>{label}{context?" · "+context:""}</span><span className="wb-numeric">{n===undefined?"Unknown":n+"%"}</span></div><progress aria-label={label} max={100} {...(n===undefined?{}:{value:n})}/></div>;
+  return <div className="wb-progress" data-composition-id={instanceId}><div className="wb-progress-caption"><span>{label}{context?" · "+context:""}</span><span className="wb-numeric">{n===undefined?"Unknown":n+"%"}</span></div><progress aria-label={label} max={100} {...(n===undefined?{}:{value:n})}/></div>;
 }
 export function relativeDateText(value:number,now=Date.now(),locale="en-GB"){
   if(!Number.isFinite(value)||!Number.isFinite(now)||!Number.isFinite(new Date(value).getTime()))return "Unknown date";
@@ -52,7 +52,7 @@ export function SeriesBars({items,label,multicolor=false}:{items:readonly {label
 }
 type Saved=ViewConfig&{name:string};
 
-export function DataTable({rows,columns}:{rows:readonly DataRow[];columns:readonly DataColumn[]}){
+export function DataTable({rows,columns,instanceId}:{instanceId?:string;rows:readonly DataRow[];columns:readonly DataColumn[]}){
   const id=useId(),scroll=useRef<HTMLDivElement>(null),table=useRef<HTMLTableElement>(null),header=useRef<HTMLTableRowElement>(null),searchInput=useRef<HTMLInputElement>(null);
   const [query,setQuery]=useState(""),[filters,setFilters]=useState<Record<string,string>>({}),[sort,setSort]=useState<SortKey[]>([]);
   const [order,setOrder]=useState(()=>columns.map(c=>String(c.id))),[hidden,setHidden]=useState<string[]>([]),[saved,setSaved]=useState<Saved[]>([]),[preset,setPreset]=useState("");
@@ -95,7 +95,7 @@ export function DataTable({rows,columns}:{rows:readonly DataRow[];columns:readon
       <Dropdown label="Restore saved view" value="" options={[{value:"",label:"Restore view…"},...saved.map(p=>({value:p.name,label:p.name}))]} onChange={name=>{if(name)restore(name);}}/>
       <Button onClick={()=>{setSort([]);setHidden([]);setOrder(columns.map(c=>String(c.id)));setFilters({});setQuery("");setColumnWidths({});}}>Reset view</Button>
     </div></div></div>;
-  return <div>
+  return <div data-composition-id={instanceId}>
     <div className="wb-data-toolbar"><input ref={searchInput} className="wb-input" aria-label="Search all rows" placeholder="Search all rows…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<IconButton name="close" label="Clear table search" onClick={()=>{setQuery("");searchInput.current?.focus();}}/>}
       <ToggleButton pressed={view==="list"} onToggle={()=>setView("list")}>List</ToggleButton><ToggleButton pressed={view==="cards"} onToggle={()=>setView("cards")}>Cards</ToggleButton>
       <Button disabled={!current} icon="view" onClick={()=>setInspector(current)}>Inspector</Button>

@@ -261,6 +261,246 @@
       "states": [
         "Default"
       ]
+    },
+    "component.checkbox": {
+      "kind": "Checkbox",
+      "slots": [],
+      "props": [
+        "selected",
+        "actionLabel"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ]
+    },
+    "component.switch": {
+      "kind": "Checkbox",
+      "slots": [],
+      "props": [
+        "selected",
+        "actionLabel"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.toggle-button": {
+      "kind": "Button",
+      "slots": [],
+      "props": [
+        "selected",
+        "actionLabel",
+        "icon",
+        "size",
+        "presentation"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ],
+      "variants": true
+    },
+    "component.nav-button": {
+      "kind": "Button",
+      "slots": [],
+      "props": [
+        "selected",
+        "actionLabel",
+        "icon"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ]
+    },
+    "component.text-field": {
+      "kind": "Input",
+      "slots": [],
+      "props": [
+        "actionLabel"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ]
+    },
+    "component.field-text-area": {
+      "kind": "Input",
+      "slots": [],
+      "props": [
+        "actionLabel"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ]
+    },
+    "component.text-area": {
+      "kind": "Input",
+      "slots": [],
+      "props": [
+        "actionLabel"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ]
+    },
+    "component.slider": {
+      "kind": "Input",
+      "slots": [],
+      "props": [
+        "actionLabel"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.read-only-value": {
+      "kind": "Text",
+      "slots": [],
+      "props": [],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.setting-row": {
+      "kind": "Frame",
+      "slots": [
+        "body"
+      ],
+      "props": [],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.status-badge": {
+      "kind": "Text",
+      "slots": [],
+      "props": [
+        "tone"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.tag": {
+      "kind": "Text",
+      "slots": [],
+      "props": [],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.progress-bar": {
+      "kind": "Text",
+      "slots": [],
+      "props": [],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.banner": {
+      "kind": "Card",
+      "slots": [
+        "actions"
+      ],
+      "props": [
+        "tone",
+        "actionLabel"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.empty-state": {
+      "kind": "Card",
+      "slots": [
+        "actions"
+      ],
+      "props": [
+        "icon"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.scroll-region": {
+      "kind": "Frame",
+      "slots": [
+        "body"
+      ],
+      "props": [],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.split-pane": {
+      "kind": "Frame",
+      "slots": [
+        "first",
+        "second"
+      ],
+      "props": [
+        "expanded"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.selectable-card": {
+      "kind": "Card",
+      "slots": [
+        "body"
+      ],
+      "props": [
+        "selected",
+        "actionLabel"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.data-table": {
+      "kind": "Table",
+      "slots": [],
+      "props": [
+        "tableData"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.loading-badge": {
+      "kind": "Text",
+      "slots": [],
+      "props": [],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.loading-state": {
+      "kind": "Text",
+      "slots": [],
+      "props": [],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.modal": {
+      "kind": "Modal",
+      "slots": [
+        "body",
+        "actions"
+      ],
+      "props": [
+        "expanded",
+        "actionLabel"
+      ],
+      "states": [
+        "Default"
+      ]
     }
   }
 }

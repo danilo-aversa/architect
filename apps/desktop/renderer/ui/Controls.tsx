@@ -4,10 +4,10 @@ import { Button } from "./Buttons.js";
 import { Tooltip } from "./Tooltip.js";
 import { nextOptionIndex,isNumberValueInvalid,normalizeNumberStep } from "./interaction-model.js";
 
-export function TextField({ label, value, onChange, help, error, disabled = false, fieldSize = "compact", inlineError = false }: { label: string; value: string; onChange: (v: string) => void; help?: string; error?: string; disabled?: boolean; fieldSize?: "compact"|"regular"; inlineError?: boolean }) {
+export function TextField({ label, value, onChange, help, error, disabled = false, fieldSize = "compact", inlineError = false, instanceId }: { instanceId?:string; label: string; value: string; onChange: (v: string) => void; help?: string; error?: string; disabled?: boolean; fieldSize?: "compact"|"regular"; inlineError?: boolean }) {
   const id = useId();
   const message=error||help;
-  return <div className="wb-floating-field">
+  return <div className="wb-floating-field" data-composition-id={instanceId}>
     <div className="wb-floating-input" data-field-size={fieldSize} data-affordance={!!message}>
       <input id={id} className="wb-input" placeholder=" " value={value} disabled={disabled} aria-invalid={!!error} aria-describedby={message?id+"-description":undefined} onChange={e => onChange(e.target.value)} />
       <label htmlFor={id} className="wb-floating-label">{label}</label>
@@ -20,18 +20,18 @@ export function TextField({ label, value, onChange, help, error, disabled = fals
   </div>;
 }
 
-export function Checkbox({ label, checked, onChange, disabled = false }: { label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
-  return <label className="wb-choice"><span className="wb-choice-mark"><input type="checkbox" checked={checked} disabled={disabled} onChange={e => onChange(e.target.checked)} /><Icon name="check" /></span><span className="wb-control-label">{label}</span></label>;
+export function Checkbox({ label, checked, onChange, disabled = false, instanceId }: { instanceId?:string; label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return <label className="wb-choice" data-composition-id={instanceId}><span className="wb-choice-mark"><input type="checkbox" checked={checked} disabled={disabled} onChange={e => onChange(e.target.checked)} /><Icon name="check" /></span><span className="wb-control-label">{label}</span></label>;
 }
 export function RadioGroup({ label, options, value, onChange }: { label: string; options: readonly string[]; value: string; onChange: (v: string) => void }) {
   const name = useId();
   return <div role="radiogroup" aria-label={label} className="wb-toolbar">{options.map(option => <label className="wb-choice" key={option}><span className="wb-choice-mark"><input type="radio" name={name} value={option} checked={value === option} onChange={() => onChange(option)} /></span>{option}</label>)}</div>;
 }
-export function Switch({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return <label className="wb-choice"><input className="wb-switch" type="checkbox" role="switch" checked={checked} onChange={e => onChange(e.target.checked)} /><span className="wb-control-label">{label}</span></label>;
+export function Switch({ label, checked, onChange, instanceId }: { instanceId?:string; label: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return <label className="wb-choice" data-composition-id={instanceId}><input className="wb-switch" type="checkbox" role="switch" checked={checked} onChange={e => onChange(e.target.checked)} /><span className="wb-control-label">{label}</span></label>;
 }
-export function Slider({ label, value, min = 0, max = 100, onChange }: { label: string; value: number; min?: number; max?: number; onChange: (v: number) => void }) {
-  return <label className="wb-field"><span className="wb-control-label">{label}</span><input className="wb-slider" type="range" min={min} max={max} value={value} onChange={e => onChange(Number(e.target.value))} /></label>;
+export function Slider({ label, value, min = 0, max = 100, onChange, instanceId }: { instanceId?:string; label: string; value: number; min?: number; max?: number; onChange: (v: number) => void }) {
+  return <label className="wb-field" data-composition-id={instanceId}><span className="wb-control-label">{label}</span><input className="wb-slider" type="range" min={min} max={max} value={value} onChange={e => onChange(Number(e.target.value))} /></label>;
 }
 
 export type SelectOption = { value: string; label: string };
@@ -110,15 +110,15 @@ export function NumberField({ label, value, onChange, min, max, step = 1 }: { la
     <IconButton name="add" label={"Increase "+label} disabled={Number.isFinite(n) && n >= max} onClick={() => adjust(1)} />
   </div>{invalid && <span className="wb-field-error" id={id}><Icon name="error" tone="danger" />Enter a value between {min} and {max}{` in steps of ${safeStep}`}.</span>}</div>;
 }
-export function TextArea({ label, value, onChange, auto = false, disabled = false }: { label: string; value: string; onChange: (v: string) => void; auto?: boolean; disabled?: boolean }) {
+export function TextArea({ label, value, onChange, auto = false, disabled = false, instanceId }: { instanceId?:string; label: string; value: string; onChange: (v: string) => void; auto?: boolean; disabled?: boolean }) {
   const id = useId();
-  return <div className="wb-field"><label htmlFor={id}>{label}</label><textarea id={id} className="wb-input wb-textarea" data-auto={auto} disabled={disabled} value={value} onChange={e => onChange(e.target.value)} /></div>;
+  return <div className="wb-field" data-composition-id={instanceId}><label htmlFor={id}>{label}</label><textarea id={id} className="wb-input wb-textarea" data-auto={auto} disabled={disabled} value={value} onChange={e => onChange(e.target.value)} /></div>;
 }
-export function ReadOnlyValue({ label, value }: { label: string; value: string }) {
+export function ReadOnlyValue({ label, value, instanceId }: { instanceId?:string; label: string; value: string }) {
   const [copyState,setCopyState] = useState<{value:string;status:string}|null>(null);
   async function copy() {try {await navigator.clipboard.writeText(value);setCopyState({value,status:"Copied."});} catch {setCopyState({value,status:"Copy unavailable; select and copy the text manually."});}}
-  return <div><span className="wb-detail">{label}</span><div className="wb-readonly"><span>{value}</span><IconButton name="copy" label={"Copy "+label} onClick={() => {void copy();}} /></div><span className="wb-caption" role="status">{copyState?.value===value?copyState.status:""}</span></div>;
+  return <div data-composition-id={instanceId}><span className="wb-detail">{label}</span><div className="wb-readonly"><span>{value}</span><IconButton name="copy" label={"Copy "+label} onClick={() => {void copy();}} /></div><span className="wb-caption" role="status">{copyState?.value===value?copyState.status:""}</span></div>;
 }
-export function SettingRow({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="wb-setting-row"><span>{label}</span><div>{children}</div></div>;
+export function SettingRow({ label, children, instanceId }: { instanceId?:string; label: string; children: ReactNode }) {
+  return <div className="wb-setting-row" data-composition-id={instanceId}><span>{label}</span><div>{children}</div></div>;
 }
