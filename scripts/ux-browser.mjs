@@ -310,7 +310,7 @@ async function nativeCatalogueAudit(){
   // Exercise every actual catalogue-bound authoring adapter through the same
   // insertion UI used by the user. Remove each probe to avoid overlap.
   let authorable=0,unavailable=0;
-  const registry=await fs.readFile(path.join(root,"apps/desktop/renderer/ui/NativeInstances.tsx"),"utf8");
+  const registry=await readFile(resolve("apps/desktop/renderer/ui/NativeInstances.tsx"),"utf8");
   const supported=JSON.parse(registry.match(/const kinds:Readonly<Record<string,string>>=(\{[^\n]+\});/)[1]);
   for(const [key,name] of specimens){
    await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill(key);
