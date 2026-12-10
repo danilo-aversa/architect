@@ -169,7 +169,8 @@
     "workspaceComposition",
     "renderComposition",
     "exportCompositionSource",
-    "importCompositionSource"
+    "importCompositionSource",
+    "catalogueComposition"
   ],
   "components": [
     "Accordion",
