@@ -45,7 +45,7 @@ class AutomaticPreviewClient{
   this.disconnect();const epoch=this.epoch,info=await inventory(this.core,projectId);ensure(epoch===this.epoch,"Project changed");
   // No target package code has run before the user approves this exact root.
   ensure(await this.approve(info.root),"Project execution declined");ensure(epoch===this.epoch,"Project changed");
-  const work=path.join(this.cache,"ucs-auto",projectId,randomUUID()),root=path.join(work,"source");await fsp.mkdir(root,{recursive:true});
+  let work=path.join(this.cache,"ucs-auto",projectId,randomUUID()),root=path.join(work,"source");await fsp.mkdir(root,{recursive:true});work=fs.realpathSync.native(work);root=fs.realpathSync.native(root);
   const files=[];let total=0;
   try{
    for(const f of info.files){if(!safeRelative(f.path)||!f.hash||f.size>16*1024*1024)continue;total+=f.size;ensure(total<=MAX_BYTES,"Project exceeds staging size limit");const actual=await safeFile(info.root,f.path),bytes=await fsp.readFile(actual);ensure(hash(bytes)===f.hash,"Source changed since indexing: "+f.path);const dest=path.join(root,f.path);await fsp.mkdir(path.dirname(dest),{recursive:true});await fsp.writeFile(dest,bytes,{flag:"wx"});files.push({path:f.path,hash:f.hash});}
