@@ -45,10 +45,27 @@ app.whenReady().then(async()=>{
   assert.equal(chronologyParity.comparison,"prototype-to-implementation");
   assert.ok(chronologyParity.exactRatio<0.001,"Unexpected Chronology visual difference: "+JSON.stringify(chronologyParity));
   console.log("UCS_LAB_CHRONOLOGY_SOURCE PASS",JSON.stringify(chronologyParity));
+  // Study 01 replacement must come from the three actual native route
+  // states, not visual reconstruction or the old spatial reference.
+  const studySources={Button:source},studyParity={Button:parity};
+  for(const [name,scenario] of [["Catalogue","ui-ux-catalogue"],["Table","ui-ux-data-table"]]){
+   const actual=await lab.capture({scenario,theme:"light",viewport:"1320x850"});
+   const acquired=(await lab.call("ui.inspect",{id:actual.id})).compositionSource;
+   assert.ok(acquired?.nodes.some(n=>n.componentKey==="component.architect-shell"));
+   if(name==="Table")assert.ok(acquired.nodes.some(n=>n.componentKey==="component.native-component-preview"&&n.value==="component.data-table"));
+   else assert.ok(acquired.nodes.some(n=>n.actionLabel==="catalogue:design"));
+   record={revision:"1",archived:false,model:{ui:{subtype:"Prototype",key:"prototype.lab-native",frames:[acquired.frame],nodes:acquired.nodes,initialScreen:acquired.frame.name}}};
+   const preview=await lab.capturePrototype({...args,screen:acquired.frame.name});
+   const comparison=await lab.call("ui.compare",{id:preview.id,baselineId:actual.id});
+   assert.ok(comparison.exactRatio<0.001,"Unexpected Study 01 visual difference: "+JSON.stringify(comparison));
+   studySources[name]=acquired;studyParity[name]=comparison;
+   console.log("UCS_LAB_STUDY01_"+name.toUpperCase()+" PASS",JSON.stringify(comparison));
+  }
   const png=await lab.call("ui.screenshot",{id:result.id});mkdirSync("artifacts/ucs-lab",{recursive:true});writeFileSync(join("artifacts/ucs-lab","canonical.png"),Buffer.from(png.imageBase64,"base64"));
   writeFileSync(join("artifacts/ucs-lab","diagnostics.json"),JSON.stringify({result,inspection,comparison,parity,chronologyParity},null,2));
   writeFileSync(join("artifacts/ucs-lab","acquired-composition.json"),JSON.stringify(source,null,2));
+  writeFileSync(join("artifacts/ucs-lab","study01-acquired.json"),JSON.stringify({sources:studySources,parity:studyParity},null,2));
   console.log("UCS_LAB_NATIVE PASS",JSON.stringify({result,comparison,controls:inspection.coverage.controls}));
  }finally{lab.dispose();}
 }).then(()=>app.exit(0),error=>{console.error(error);app.exit(1);});
-setTimeout(()=>{console.error("UCS Lab smoke timeout");app.exit(1);},100000).unref();
+setTimeout(()=>{console.error("UCS Lab smoke timeout");app.exit(1);},150000).unref();
