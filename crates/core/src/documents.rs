@@ -200,29 +200,81 @@ fn update_fence(line: &str, state: &mut Option<(u8, usize)>) {
         }
     }
 }
-fn parse_markdown(text:&str)->Result<Vec<Imported>>{
-    ensure!(!text.contains('\0'),"Markdown contains NUL bytes");
-    let mut items:Vec<Imported>=Vec::new();let mut stack:Vec<usize>=Vec::new();let mut preamble=String::new();
-    let mut fenced:Option<(u8,usize)>=None;
-    for raw in markdown_lines(text){
-        let line=raw.trim_end_matches(['\r','\n']);
-        let was_fenced=fenced.is_some();
-        update_fence(line, &mut fenced);
-        let h=if was_fenced||fenced.is_some(){None}else{heading(line)};
-        if let Some((level,title))=h{
-            if items.is_empty()&&!preamble.is_empty(){
-                items.push(Imported{title:"Introduction".into(),level:1,parent:None,body:std::mem::take(&mut preamble)});
-            }
-            ensure!(title.len()<=256,"Markdown heading too long");
-            while stack.last().is_some_and(|i|items[*i].level>=level){stack.pop();}
-            let parent=stack.last().copied();let index=items.len();
-            items.push(Imported{title,level,parent,body:String::new()});stack.push(index);
-            ensure!(items.len()<=MAX_SECTIONS as usize,"Too many Markdown sections");
-        }else if let Some(last)=items.last_mut(){last.body.push_str(raw);ensure!(last.body.len()<=MAX_BODY,"Markdown section too large");}
-        else{preamble.push_str(raw);ensure!(preamble.len()<=MAX_BODY,"Markdown introduction too large");}
+fn parse_markdown(text: &str) -> Result<Vec<Imported>> {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+
+    ensure!(!text.contains('\0'), "Markdown contains NUL bytes");
+    // The parser expects LF or CRLF. Normalize lone CR for parsing only and keep byte offsets.
+    let bytes = text.as_bytes();
+    let mut normalized = None;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if byte == b'\r' && bytes.get(index + 1) != Some(&b'\n') {
+            normalized.get_or_insert_with(|| bytes.to_vec())[index] = b'\n';
+        }
     }
-    if items.is_empty(){items.push(Imported{title:"Introduction".into(),level:1,parent:None,body:preamble});}
+    let syntax = match normalized.as_deref() {
+        Some(bytes) => std::str::from_utf8(bytes)?,
+        None => text,
+    };
+    let options = Options::ENABLE_YAML_STYLE_METADATA_BLOCKS | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
+    let mut items: Vec<Imported> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut nesting = 0;
+    let mut body_start = 0;
+    for (event, span) in Parser::new_ext(syntax, options).into_offset_iter() {
+        let level = match event {
+            Event::Start(tag) => {
+                let top_level = nesting == 0;
+                nesting += 1;
+                match tag {
+                    Tag::Heading { level, .. } if top_level => level as usize,
+                    _ => continue,
+                }
+            }
+            Event::End(_) => {
+                nesting -= 1;
+                continue;
+            }
+            _ => continue,
+        };
+        let start = text[..span.start].rfind(['\r', '\n']).map_or(0, |i| i + 1);
+        let raw = text[start..span.end].trim_end_matches(['\r', '\n']);
+        let end = start + raw.len();
+        let ending = if text[end..].starts_with("\r\n") { 2 }
+            else if text[end..].starts_with(['\r', '\n']) { 1 } else { 0 };
+        let title = match heading(raw) {
+            Some((_, title)) => title,
+            None => {
+                let (title, _) = raw.rsplit_once(['\r', '\n']).context("Invalid Setext heading")?;
+                title.split(['\r', '\n']).map(str::trim).filter(|line| !line.is_empty())
+                    .collect::<Vec<_>>().join(" ")
+            }
+        };
+        ensure!(title.len() <= 256, "Markdown heading too long");
+        finish_markdown_body(&mut items, &text[body_start..start])?;
+        body_start = end + ending;
+
+        while stack.last().is_some_and(|i| items[*i].level >= level) { stack.pop(); }
+        let parent = stack.last().copied();
+        stack.push(items.len());
+        items.push(Imported { title, level, parent, body: String::new() });
+        ensure!(items.len() <= MAX_SECTIONS as usize, "Too many Markdown sections");
+    }
+    finish_markdown_body(&mut items, &text[body_start..])?;
+    if items.is_empty() {
+        items.push(Imported { title: "Introduction".into(), level: 1, parent: None, body: String::new() });
+    }
     Ok(items)
+}
+
+fn finish_markdown_body(items: &mut Vec<Imported>, body: &str) -> Result<()> {
+    ensure!(body.len() <= MAX_BODY, "Markdown section too large");
+    if let Some(last) = items.last_mut() {
+        last.body = body.to_owned();
+    } else if !body.is_empty() {
+        items.push(Imported { title: "Introduction".into(), level: 1, parent: None, body: body.to_owned() });
+    }
+    Ok(())
 }
 enum ImportSections {
     Architect(document_markdown::Reader<std::io::BufReader<fs::File>>, fs::Metadata),
@@ -582,6 +634,46 @@ mod tests{
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn imports_top_level_atx_and_setext_headings_without_losing_body_bytes() {
+        let input = concat!(
+            "---\r\n", "title: Field notes\r\n", "---\r\n", "\r\n",
+            "Overview of\r\n", "the café\r\n", "============\r\n",
+            "Body α\r\n", "\r\n",
+            "---\r\n",
+            "<!--\r\n", "# Comment heading\r\n", "-->\r\n", "\r\n",
+            "    # Code heading\r\n", "\r\n",
+            "> # Quoted heading\r\n", "\r\n",
+            "- # List heading\r\n", "\r\n", "***\r\n", "\r\n",
+            "  Details\r\n", "  -------\r\n",
+            "First paragraph\r\n", "\r\n",
+            "   # Final ###\r\n", "End"
+        );
+        let temp = std::env::temp_dir().join(format!("architect-heading-import-{}.md", uid()));
+        fs::write(&temp, input).unwrap();
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let result = import_markdown(&mut c, &p, &temp).unwrap();
+        fs::remove_file(temp).unwrap();
+        let id = result["document"]["id"].as_str().unwrap();
+        let outline = dispatch(&mut c, "document.sections", &json!({"projectId":p,"documentId":id})).unwrap();
+        let rows = outline["items"].as_array().unwrap();
+        assert_eq!(rows.iter().map(|row| row["title"].as_str().unwrap()).collect::<Vec<_>>(),
+            ["Introduction", "Overview of the café", "Details", "Final"]);
+        assert_eq!(rows[2]["parentId"], rows[1]["id"]);
+        assert!(rows[3]["parentId"].is_null());
+        let body = |index: usize| section(&c, id, rows[index]["id"].as_str().unwrap()).unwrap()["body"].clone();
+        assert_eq!(body(0), "---\r\ntitle: Field notes\r\n---\r\n\r\n");
+        assert_eq!(body(1), concat!(
+            "Body α\r\n\r\n---\r\n",
+            "<!--\r\n# Comment heading\r\n-->\r\n\r\n",
+            "    # Code heading\r\n\r\n",
+            "> # Quoted heading\r\n\r\n",
+            "- # List heading\r\n\r\n***\r\n\r\n"
+        ));
+        assert_eq!(body(2), "First paragraph\r\n\r\n");
+        assert_eq!(body(3), "End");
+    }
     #[test]fn markdown_accepts_mixed_line_endings_without_changing_bodies(){
         let input="Intro\r# First\rBody one\r\n~~~\r# Fenced\r~~~\r## Child\nBody two\r# Last\rFinal body";
         let parsed=parse_markdown(input).unwrap();
