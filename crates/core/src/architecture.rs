@@ -1174,6 +1174,21 @@ mod tests{
         let saved=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(saved["model"]["ui"]["frames"][0]["compositionVersion"],1);
         req["revision"]=json!("1");req["model"]["ui"]["frames"][0]["compositionVersion"]=json!(2);assert!(dispatch(&mut c,"architecture.save",&req).is_err());
     }
+    #[test]fn ucs_registry_rejects_unrenderable_drafts_at_save_boundary(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let root=uid();let child=uid();
+        let mut req=json!({"projectId":p,"id":entity,"name":"Registry contract","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.ucs.registry","provenance":"Declared","frames":[{"name":"Main","width":900,"height":600,"background":"","compositionVersion":1}],"nodes":[
+            {"id":root,"kind":"Input","label":"Select","value":"a","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.field-select","componentRevision":"1"},
+            {"id":child,"kind":"Input","label":"A","value":"a","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.field-option","componentRevision":"1","parentId":root,"slot":"body"}
+        ],"initialScreen":"Main"}}});
+        let saved=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(saved["revision"],"1");req["revision"]=json!("1");
+        let mut invalid=req.clone();invalid["model"]["ui"]["nodes"][1]["componentKey"]=json!("component.not-installed");assert!(dispatch(&mut c,"architecture.save",&invalid).is_err());
+        let mut invalid=req.clone();invalid["model"]["ui"]["nodes"][1]["componentKey"]=json!("component.field-input");assert!(dispatch(&mut c,"architecture.save",&invalid).is_err());
+        let mut invalid=req.clone();invalid["model"]["ui"]["nodes"][1]["presentation"]=json!("icon");assert!(dispatch(&mut c,"architecture.save",&invalid).is_err());
+        let mut invalid=req.clone();invalid["model"]["ui"]["nodes"][0]["appearance"]=json!({"background":"#ff0000"});assert!(dispatch(&mut c,"architecture.save",&invalid).is_err());
+        let mut invalid=req.clone();invalid["model"]["ui"]["nodes"][0]["state"]=json!("Loading");assert!(dispatch(&mut c,"architecture.save",&invalid).is_err());
+        let mut invalid=req.clone();invalid["model"]["ui"]["frames"][0]["background"]=json!("#ffffff");assert!(dispatch(&mut c,"architecture.save",&invalid).is_err());
+        req["model"]["ui"]["nodes"]=json!([]);assert_eq!(dispatch(&mut c,"architecture.save",&req).unwrap()["revision"],"2");
+    }
     #[test]fn ucs_catalogue_shell_and_native_slots_roundtrip(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let shell=uid();let select=uid();let option=uid();
         let chrome=json!({"projects":[{"id":p,"name":"Fixture project"}],"selectedProjectId":p,"moreProjects":false,"busy":false,"ready":true,"backupBusy":false,"error":"","message":"Ready","mcpActive":false,"remoteActive":false,"darkTheme":true});
