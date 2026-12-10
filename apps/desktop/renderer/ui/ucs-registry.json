@@ -651,6 +651,16 @@
       "states": [
         "Default"
       ]
+    },
+    "component.composed": {
+      "kind": "Frame",
+      "slots": [],
+      "props": [
+        "definition"
+      ],
+      "states": [
+        "Default"
+      ]
     }
   }
 }
