@@ -47,4 +47,5 @@ jobs:
           "UCS_SESSION_COMPANION_ROOT=$target" >> $env:GITHUB_ENV
       - run: node --check apps/desktop/ucs-auto-analysis.cjs
       - run: node --check apps/desktop/ucs-auto-preview.cjs
+      - run: node --check apps/desktop/ucs-auto-html.cjs
       - run: node scripts/ucs-auto-electron.cjs
