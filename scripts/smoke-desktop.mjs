@@ -117,7 +117,7 @@ try{
  assert.equal((await tool("document_outline",{})).isError,true);
  assert.equal((await tool("search_project",{query:"Smoke",domains:["architecture"]})).isError,true);
  for(const domain of ["references","text"]) assert.equal((await tool("search_project",{query:"Smoke",domains:[domain]})).isError,true);
- assert.equal((await tool("repository_overview",{})).isError,true);assert.equal((await tool("search_architecture",{query:"Smoke"})).isError,true);
+ assert.equal((await tool("repository_overview",{})).isError,true);assert.equal((await tool("repository_changes",{})).isError,true);assert.equal((await tool("search_architecture",{query:"Smoke"})).isError,true);
  assert.equal((await tool("list_work_items",{})).isError,true);assert.equal((await tool("shared_register_info",{})).isError,true);
  const overview=await tool("project_overview",{});assert.equal(JSON.parse(overview.content[0].text).projectId,cfg.projectId);
  const search=await tool("search_knowledge",{query:"delta",budgetBytes:1024});assert.equal(JSON.parse(search.content[0].text).items.length,1);
@@ -408,6 +408,8 @@ try{
  console.log("Register chat reference: stable slot navigation after handoff PASS");
  await assertSharedUi(page,"registers",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  const source=join(data,"source-fixture");await mkdir(source);await writeFile(join(source,"example.rs"),"fn smoke() {}\n");
+ await writeFile(join(source,"retired-source.rs"),"fn retired_source() {}\n");
+ await writeFile(join(source,"concealed.rs"),"fn concealed_source() {}\n");
  const git=(...args)=>execFileSync("git",["-C",source,"-c","user.name=Architect Fixture","-c","user.email=fixture@example.invalid","-c","commit.gpgsign=false","-c","core.hooksPath=disabled-hooks",...args],{encoding:"utf8",windowsHide:true}).trim();
  git("init","-b","main","--object-format=sha256");await writeFile(join(source,"history.txt"),"old\n");git("add","history.txt");git("commit","-m","Initial history fixture");const firstGit=git("rev-parse","HEAD");
  await writeFile(join(source,"history.txt"),"new\n");git("add","history.txt");git("commit","-m","Second history fixture");const secondGit=git("rev-parse","HEAD");git("gc","--prune=now");
@@ -969,10 +971,47 @@ try{
  assert.equal((await tool("read_source",{...sourceArgs,path:".env"})).isError,true);
  await writeFile(join(source,"example.rs"),"fn stale_smoke() {}\n");
  assert.equal((await tool("read_source",sourceArgs)).isError,true);
+ const deltaBase=JSON.parse((await tool("repository_overview",{})).content[0].text).generation;
+ await writeFile(join(source,"added-delta.rs"),"pub fn added_delta() {}\n");
+ await rm(join(source,"retired-source.rs"));
+ await writeFile(join(source,".ignore"),"concealed.rs\n");
+ await page.getByRole("button",{name:"Repository",exact:true}).click();
+ await page.getByRole("button",{name:"Full rescan",exact:true}).click();
+ await page.waitForFunction(async({id,deltaBase})=>{
+  const status=await window.architect.call("repository.status",{projectId:id});
+  return status.status==="ready"&&status.generation!==deltaBase;
+ },{id:project.id,deltaBase});
+ await page.locator("button:enabled").filter({hasText:/^Full rescan$/}).waitFor();
+ const changesPage=async query=>{
+  const result=await tool("repository_changes",query);
+  assert.equal(result.isError,false,result.content[0]?.text);
+  return JSON.parse(result.content[0].text);
+ };
+ const deltaStart=await changesPage({sinceGeneration:deltaBase,limit:1,budgetBytes:2048});
+ assert.equal(deltaStart.nextOffset,1);
+ assert.equal(deltaStart.removed,1);
+ assert.equal(deltaStart.partial,true);
+ assert.equal((await tool("repository_changes",{offset:1})).isError,true);
+ const remaining=await changesPage({generation:deltaStart.generation,sinceGeneration:deltaBase,offset:deltaStart.nextOffset});
+ const changes=[...deltaStart.items,...remaining.items];
+ for(const [path,kind] of [["added-delta.rs","added"],["example.rs","modified"],["retired-source.rs","removed"]]){
+  assert.equal(changes.find(item=>item.path===path)?.kind,kind);
+ }
+ assert.equal(changes.some(item=>item.path==="concealed.rs"),false);
+ const findIndexChanges=page.getByRole("button",{name:"Index changes",exact:true});
+ if(!await findIndexChanges.isVisible())await page.getByText("Index details",{exact:true}).click();
+ await findIndexChanges.click();
+ const indexChanges=page.getByRole("dialog",{name:"Index changes",exact:true});
+ await indexChanges.getByText("retired-source.rs · Removed",{exact:true}).waitFor();
+ await indexChanges.getByRole("button",{name:/^added-delta.rs.*Added/}).click();
+ await page.locator(".source-code").filter({hasText:"pub fn added_delta()"}).waitFor();
+ await page.getByRole("button",{name:"Knowledge",exact:true}).click();
+ console.log("Repository index changes: paginated scoped delta, hidden path protection and desktop source navigation PASS");
  // Reattaching the same path after a different root cannot resurrect a grant.
  const otherRoot=join(data,"different-root");await mkdir(otherRoot);
  await page.evaluate(async({project,otherRoot,source})=>{await window.architect.call("project.update",{projectId:project.id,name:project.name,root:otherRoot});await window.architect.call("project.update",{projectId:project.id,name:project.name,root:source});},{project,otherRoot,source});
  assert.equal((await tool("repository_overview",{})).isError,true);
+ assert.equal((await tool("repository_changes",{generation:deltaStart.generation})).isError,true);
  console.log("MCP source scope: opt-in, bounded syntax search, exact source range, excluded/stale source denial, attachment revocation PASS");
  const work=JSON.parse((await tool("list_work_items",{})).content[0].text);assert.equal(work.items[0].title,"Smoke implementation");
  const coreArch=JSON.parse((await tool("search_architecture",{query:"Smoke core"})).content[0].text).items[0].id;

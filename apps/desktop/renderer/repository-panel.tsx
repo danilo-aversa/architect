@@ -4,6 +4,8 @@ import {useEffect,useMemo,useRef,useState} from "react";
 type GitCommit={sha:string;parent:string|null;parents:string[];merge:boolean;subject:string;author:string;committedAt:number;message:string;messageTruncated:boolean};
 type GitChange={path:string;status:string;beforeMode:string|null;afterMode:string|null;textEligible:boolean};
 type GitChanges={head:string;sha:string;items:GitChange[];partial:boolean;excluded:number};
+type ScanChange={path:string;kind:"added"|"modified"|"removed";hash:string|null;canPreview:boolean};
+type ScanChangesPage={generation:string;sinceGeneration:string|null;added:number;modified:number;removed:number;partial:boolean;detailTruncated:boolean;nextOffset:number|null;items:ScanChange[]};
 type GitPatch={path:string;patch:string;before:string|null;after:string|null};
 type GitHistory={head:string;items:GitCommit[];nextOffset:number|null;partial:boolean;reason:string|null};
 export type GitHead={state:string;branch:string|null;commit:string|null;detail:string;checkedAtMs:number;metadataAccess?:"ordinary"|"required"|"granted"};
@@ -31,6 +33,42 @@ const syntaxIssueLabels:Record<string,string>={
 const api=window.architect;
 const encoder=new TextEncoder();
 const formatError=(e:unknown)=>e instanceof Error?e.message:String(e);
+function RepositoryScanChangesDialog({projectId,generation,stale,onClose,onOpen}:{
+ projectId:string;generation:string;stale:boolean;onClose:()=>void;onOpen:(path:string,hash:string)=>void;
+}){
+ const [page,setPage]=useState<ScanChangesPage|null>(null);
+ const [offset,setOffset]=useState(0),[busy,setBusy]=useState(true),[error,setError]=useState("");
+ useEffect(()=>{
+  let active=true;
+  setBusy(true);
+  setError("");
+  void api.call<ScanChangesPage>("repository.changes",{projectId,generation,offset,limit:25,budgetBytes:32768})
+   .then(next=>{if(active)setPage(previous=>offset&&previous?{...next,items:[...previous.items,...next.items]}:next);})
+   .catch(error=>{if(active)setError(formatError(error));})
+   .finally(()=>{if(active)setBusy(false);});
+  return()=>{active=false;};
+ },[projectId,generation,offset]);
+ return <ModalWindow open title="Index changes" onClose={onClose} footer={<Button onClick={onClose}>Close</Button>}>
+  {stale&&<Text as="p" role="status">A newer scan has finished. Reopen Index changes to see it.</Text>}
+  {busy&&<Text as="p" role="status">Loading changes…</Text>}
+  {error&&<Text as="p" role="alert">{error}</Text>}
+  {page&&(page.sinceGeneration?<>
+   <Metrics label="Observed changes" items={[{label:"Added",value:page.added},{label:"Modified",value:page.modified},{label:"Removed",value:page.removed}]}/>
+   {page.partial&&<Text as="p">The comparison is incomplete. Some changes could not be verified.</Text>}
+   {page.detailTruncated&&<Text as="p">The list reached its detail limit.</Text>}
+   {!page.items.length&&<Text as="p">No file changes were observed.</Text>}
+   <ScrollableContent label="Observed file changes">{page.items.map(change=>{
+    const label=change.kind[0].toUpperCase()+change.kind.slice(1);
+    const hash=change.hash;
+    return change.canPreview&&hash&&!stale
+     ?<ListRow key={change.path} onClick={()=>onOpen(change.path,hash)}><Text as="strong">{change.path}</Text><Text>{label}</Text></ListRow>
+     :<Text as="p" key={change.path}>{change.path} · {label}</Text>;
+   })}</ScrollableContent>
+   {page.nextOffset!==null&&<Button disabled={busy||stale} onClick={()=>setOffset(page.nextOffset!)}>More changes</Button>}
+  </>:<Text as="p">Scan again to compare with this baseline.</Text>)}
+ </ModalWindow>;
+}
+
 function SourceLines({preview,range}:{preview:Preview;range:Range|null}){
  return useMemo(()=>{
   let offset=preview.offset;
@@ -160,6 +198,8 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  }
  async function refreshGit(){const t=++gitTicket.current;setGitBusy(true);try{const v=await api.call<GitHead>("repository.git.head",{projectId});if(t===gitTicket.current)setGit(v);}catch(e){if(t===gitTicket.current){setGit(null);setMessage(formatError(e));}}finally{if(t===gitTicket.current)setGitBusy(false);}}
  useEffect(()=>{setGit(null);if(status?.attached&&status.status!=="unavailable")void refreshGit();return()=>{gitTicket.current++;};},[projectId,status?.attached,status?.status==="unavailable"]);
+ const [scanChangesGeneration,setScanChangesGeneration]=useState<string|null>(null);
+ useEffect(()=>setScanChangesGeneration(null),[projectId]);
  const mounted=useRef(false),listTicket=useRef(0),previewTicket=useRef(0),statusTicket=useRef(0);
  async function refresh(){
    const ticket=++statusTicket.current;
@@ -231,6 +271,7 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  <AccordionSection label="Index details">{preview&&<Metrics label="Repository index" items={[{label:"Status",value:status.status+(status.partial?" · partial":"")},{label:"Files",value:status.files.toLocaleString()},{label:"Syntax observations",value:status.semanticFacts.toLocaleString()},{label:"Call sites",value:status.callSites.toLocaleString()}]}/>}{status.hasSnapshot&&<Metrics label="Last scan" items={[{label:"Changed",value:status.changed},{label:"Removed",value:status.removed},{label:"Read errors",value:status.errors},{label:"Warm cache hits",value:status.warmCacheHits},{label:"Duration",value:(status.elapsedMs/1000).toFixed(2)+" s"}]}/>}{status.snapshotAtMs!==null&&<Text as="p" className="muted">Snapshot: {new Date(status.snapshotAtMs).toLocaleString()}. {status.watchEnabled?"":"Manual refresh; changes may not yet be indexed."}</Text>}
  {status.watchEnabled&&<Text as="p" className="muted">{status.watchFaulted?"Auto refresh degraded; disable and re-enable to restore notifications. Periodic reconciliation continues.":status.watchPending?"File changes pending; displayed snapshot may be stale.":"Auto refresh enabled while Architect is running."}</Text>}
  {status.partial&&<Text as="p" className="muted">Inventory is incomplete. Deletion counts are suppressed; missing paths are not proof of deletion.</Text>}
+ {generation&&<Button onClick={()=>setScanChangesGeneration(generation)}>Index changes</Button>}
  {(status.semanticPartialFiles>0||incompleteOnly)&&<Button aria-pressed={mode==="files"&&incompleteOnly} onClick={()=>{
   const active=mode==="files"&&incompleteOnly;
   chooseMode("files");
@@ -245,6 +286,7 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  {selected.resolution&&<><Text as="p">Module path: {selected.resolution.status}. {selected.resolution.reason||(selected.resolution.config?"Configured in "+selected.resolution.config:selected.kind==="use"?selected.resolution.evidence:"Candidates from indexed paths.")}</Text>{selected.resolution.partialInventory&&<Text as="p" className="muted">Inventory incomplete.</Text>}{selected.resolution.conditional&&<Text as="small" className="muted">Conditional module declaration.</Text>}{selected.resolution.partialResolution&&<Text as="small" className="muted">Some Rust paths were unresolved or coverage was incomplete.</Text>}{selected.resolution.candidates?.map(path=><ListRow  key={path} onClick={()=>open(path)}>{path}</ListRow>)}</>}
  </Layout>}
  <SourceLines preview={preview} range={selected?.range??null}/><Layout className="context-tools"><Text>Byte {preview.offset.toLocaleString()} · {preview.size.toLocaleString()} bytes total</Text>{preview.nextOffset!==null&&<Button onClick={()=>open(preview.path,preview.nextOffset!,preview.hash)}>Next window</Button>}</Layout></>:<WorkspaceEmpty icon="studio" message="Select a source record"/>}</Layout></Layout></>}
+ {scanChangesGeneration&&<RepositoryScanChangesDialog key={scanChangesGeneration} projectId={projectId} generation={scanChangesGeneration} stale={scanChangesGeneration!==generation} onClose={()=>setScanChangesGeneration(null)} onOpen={(path,hash)=>{setScanChangesGeneration(null);void open(path,0,hash);}}/>}
  {gitChangesOpen&&git?.commit&&<LocalGitChangesDialog key={projectId + git.commit} projectId={projectId} head={git.commit} onClose={()=>setGitChangesOpen(false)}/>}
  {historyOpen&&<ModalWindow open title="Local Git history" onClose={closeHistory} footer={<Button onClick={closeHistory}>Close</Button>}>
   <Layout className="context-tools"><Button aria-pressed={historyOrder==="first-parent"} disabled={historyBusy} onClick={()=>void loadHistory(0,"first-parent")}>First parent</Button><Button aria-pressed={historyOrder==="all-parents"} disabled={historyBusy} onClick={()=>void loadHistory(0,"all-parents")}>All parents</Button><Text as="small" className="muted">{history?.head.slice(0,12)||git?.commit?.slice(0,12)}</Text></Layout>

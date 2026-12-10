@@ -195,6 +195,17 @@ struct RegisterSet { register_id:String,row_id:String,column_id:String,revision:
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
+struct RepositoryChanges {
+    /// Target snapshot generation from the first page, required when continuing.
+    generation:Option<String>,
+    /// Optional previous generation to confirm a contiguous comparison.
+    since_generation:Option<String>,
+    limit:Option<u32>,
+    offset:Option<u32>,
+    budget_bytes:Option<u32>,
+}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
 struct RepositorySearch {
     /// Targeted path, syntax name or text term; never enumerate an entire project by default.
     query:String,
@@ -388,6 +399,8 @@ impl Architect {
 
     #[tool(description="Inspect availability and completeness of the explicitly shared repository snapshot. Returns no absolute paths or source contents.")]
     async fn repository_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("repository.shared.status",a).await}
+    #[tool(description="Read bounded file changes between the two latest completed scans of the explicitly shared repository. An incomplete comparison cannot prove that a path was removed.")]
+    async fn repository_changes(&self, Parameters(a):Parameters<RepositoryChanges>)->CallToolResult {self.call("repository.shared.changes",a).await}
     #[tool(description="Search the explicitly shared repository by path, symbol or static import. Returns syntax observations and path candidates, not compiler resolution. Follow a returned snapshot generation and offset only when needed.")]
     async fn search_repository(&self, Parameters(a):Parameters<RepositorySearch>)->CallToolResult {self.call("repository.shared.search",a).await}
     #[tool(description="Read a requested UTF-8 byte range from an indexed text file using its exact path, fingerprint and snapshot generation. Bounded response; continue only at nextOffset. Refuses changed or unindexed content. Read-only.")]

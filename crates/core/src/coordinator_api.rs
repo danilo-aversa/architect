@@ -58,7 +58,7 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
         "context.overview"|"context.search"|"context.get"|"context.changes"|"context.create"|"context.update"|"context.unified"|"context.decision.links"|"context.rules"|
         "shared.work.list"|"shared.work.get"|"shared.chat.list"|"shared.chat.get"|
         "shared.register.info"|"shared.register.column"|"shared.register.query"|"shared.register.cell"|"shared.register.set"|
-        "repository.shared.status"|"repository.shared.search"|"repository.shared.read"|
+        "repository.shared.status"|"repository.shared.changes"|"repository.shared.search"|"repository.shared.read"|
         "architecture.shared.search"|"architecture.shared.get"|"architecture.shared.relations"|
         "architecture.shared.create"|"architecture.shared.update"|"architecture.shared.archive"|"architecture.shared.restore"|"architecture.shared.edge.create"|"architecture.shared.edge.update"|"architecture.shared.edge.archive"|"architecture.shared.edge.restore"|
         "document.shared.outline"|"document.shared.get"|"document.shared.update"|"document.shared.create"|"github.shared.status"|"github.shared.search"|"github.shared.get"=>super::dispatch(c,method,params),

@@ -5,6 +5,7 @@ use git_worktree::Location as GitLocation;
 #[path="repository_aliases.rs"] mod repository_aliases;
 #[path="git_history.rs"] mod git_history;
 #[path="repository_text.rs"] mod repository_text;
+#[path="repository_delta.rs"] mod repository_delta;
 #[path="rust_modules.rs"] mod rust_modules;
 use semantic::{Analysis,Grammar,MAX_FACTS_TOTAL,MAX_CALLS_TOTAL,MAX_REFERENCES_TOTAL};
 use repository_watch::{DirtyPaths,RepoWatch};
@@ -125,7 +126,7 @@ fn write_disk_cache(path:&Path,identity:&str,s:&Snapshot)->Result<()>{
 }
 #[derive(Clone,Debug)]
 struct Entry{path:String,path_words:Option<Box<str>>,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,syntax_issue:Option<&'static str>,text_index:Option<Arc<repository_text::Index>>,analysis:Option<Arc<Analysis>>,aliases:Option<Arc<std::result::Result<repository_aliases::Config,&'static str>>>}
-struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,rust_modules:rust_modules::Graph,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,reference_count:usize,reference_partial:usize,text_count:usize,text_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64,warm_hits:u64}
+struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,delta:Option<repository_delta::Delta>,rust_modules:rust_modules::Graph,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,reference_count:usize,reference_partial:usize,text_count:usize,text_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64,warm_hits:u64}
 #[derive(Clone)]
 struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
 struct State{scope_id:String,root:PathBuf,watch:Option<RepoWatch>,snapshot:Option<Arc<Snapshot>>,job:Option<Job>,status:&'static str,error:Option<String>,last_used:Instant}
@@ -550,8 +551,11 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
     files.sort_by(|a,b|a.path.cmp(&b.path));
     load_alias_parents(&mut files, root, job, start + Duration::from_secs(90), &mut read_bytes)?;
     let removed=if partial||errors>0{0}else{previous.len() as u64};
+    let delta = old.map(|old| repository_delta::Delta::between(root, old, &files, partial || errors > 0,
+        &job.cancel, start + Duration::from_secs(90)));
+    if job.cancel.load(Ordering::Relaxed){bail!("Scan cancelled");}
     let rust_modules=rust_modules::Graph::build(&files);
-    Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,rust_modules,semantic_count,semantic_partial,call_count,call_partial,reference_count,reference_partial,text_count,text_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64,warm_hits})
+    Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,delta,rust_modules,semantic_count,semantic_partial,call_count,call_partial,reference_count,reference_partial,text_count,text_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64,warm_hits})
 }
 fn status(state:Option<&State>,attached:bool)->Value{
     let s=state.and_then(|s|s.snapshot.as_ref());
@@ -886,6 +890,43 @@ pub(super) fn shared_reference_index(c:&Connection,p:&str,a:&Value)->Result<Shar
     Ok(SharedReferenceIndex(snapshot))
 }
 
+fn snapshot_changes(snapshot: &Snapshot, a: &Value) -> Result<Value> {
+    check_generation(a, snapshot)?;
+    let (limit, offset) = page(a);
+    ensure!(offset == 0 || a["generation"].is_string(), "Continue with the original snapshot generation");
+    let delta = snapshot.delta.as_ref();
+    let since = delta.map(|d| d.since_generation.as_str());
+    if let Some(expected) = a["sinceGeneration"].as_str() {
+        ensure!(since == Some(expected), "Previous repository snapshot is no longer available for comparison");
+    }
+    let changes = delta.map_or(&[][..], |d| d.items.as_slice());
+    let mut result = json!({
+        "generation": snapshot.generation, "sinceGeneration": since, "snapshotAtMs": snapshot.created_at_ms,
+        "added": delta.map_or(0, |d| d.added), "modified": delta.map_or(0, |d| d.modified),
+        "removed": delta.map_or(0, |d| d.removed), "partial": delta.map_or(snapshot.partial, |d| d.partial),
+        "detailTruncated": delta.is_some_and(|d| d.detail_truncated),
+        "nextOffset": null, "items": [],
+    });
+    let b = context::budget(a);
+    let set_next = |result: &mut Value, next: usize| {
+        result["nextOffset"] = json!((next < changes.len()).then_some(next));
+    };
+    let first = offset as usize;
+    for (i, change) in changes.iter().enumerate().skip(first).take(limit as usize) {
+        result["items"].as_array_mut().expect("change array").push(json!({
+            "path": change.path, "kind": change.kind, "hash": change.hash, "canPreview": change.can_preview,
+        }));
+        set_next(&mut result, i + 1);
+        if !context::fits(&result, b)? {
+            let items = result["items"].as_array_mut().expect("change array");
+            items.pop();
+            ensure!(!items.is_empty(), "Change result cannot fit budget; increase it");
+            set_next(&mut result, i);
+            break;
+        }
+    }
+    context::bounded(result, b)
+}
 fn shared_status(p:&str,root:&Path,a:&Value)->Result<Value>{
     let snapshot=authorized_snapshot(p,root,a)?;
     let all=lock()?;let state=all.get(p).filter(|s|s.scope_id==a["repositoryScope"].as_str().unwrap_or(""));
@@ -1015,10 +1056,12 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "repository.watch"=>set_watch(p,&root,a.get("enabled").and_then(Value::as_bool).ok_or_else(||anyhow!("Explicit enabled flag required"))?),
         "repository.cancel"=>{let all=lock()?;if let Some(s)=all.get(p).filter(|s|s.root==root){if let Some(j)=&s.job{j.cancel.store(true,Ordering::Relaxed);}}Ok(json!({"cancelRequested":true}))},
         "repository.list"=>list(p,&root,a),
+        "repository.changes"=>snapshot_changes(snapshot(p,&root)?.as_ref(),a),
         "repository.preview"=>preview(p,&root,a),
         "repository.semantic.search"=>semantic_search(p,&root,a),
         "repository.semantic.file"=>file_semantics(p,&root,a),
         "repository.shared.status"=>shared_status(p,&root,a),
+        "repository.shared.changes"=>snapshot_changes(authorized_snapshot(p,&root,a)?.as_ref(),a),
         "repository.shared.search"=>shared_search(p,&root,a),
         "repository.shared.read"=>shared_read(p,&root,a),
         _=>bail!("Unknown repository operation")
@@ -1102,6 +1145,22 @@ mod tests{
         let full=scan(&root,Some(&next),&job(),true).unwrap();assert_eq!(full.changed,0);assert!(full.read_bytes>0);
         fs::write(root.join("src/main.rs"),"fn updated() {}\n// new length").unwrap();fs::remove_file(root.join("src/bin.dat")).unwrap();
         let updated=scan(&root,Some(&next),&job(),false).unwrap();assert_eq!(updated.changed,1);assert_eq!(updated.removed,1);
+        assert!(snapshot_changes(&first,&json!({})).unwrap()["sinceGeneration"].is_null());
+        let delta_first = snapshot_changes(&updated,&json!({"sinceGeneration":next.generation,"limit":1})).unwrap();
+        assert_eq!(delta_first["generation"],updated.generation);
+        assert_eq!(delta_first["removed"],1);
+        assert_eq!(delta_first["items"][0]["kind"],"removed");
+        assert!(delta_first["items"][0]["hash"].is_null());
+        assert_eq!(delta_first["nextOffset"],1);
+        let delta_second = snapshot_changes(&updated,&json!({"generation":updated.generation,"offset":1})).unwrap();
+        assert_eq!(delta_second["items"][0]["path"],"src/main.rs");
+        assert_eq!(delta_second["items"][0]["kind"],"modified");
+        assert!(delta_second["nextOffset"].is_null());
+        assert!(snapshot_changes(&updated,&json!({"offset":1})).is_err());
+        assert!(snapshot_changes(&updated,&json!({"sinceGeneration":first.generation})).is_err());
+        let incomplete = repository_delta::Delta::between(&root,&next,&updated.files,true,&AtomicBool::new(false),Instant::now()+Duration::from_secs(5));
+        assert_eq!(incomplete.removed,0);
+        assert!(incomplete.partial);
         let cancelled=job();cancelled.cancel.store(true,Ordering::Relaxed);assert!(scan(&root,None,&cancelled,false).is_err());
         fs::remove_dir_all(temp).unwrap();
     }
