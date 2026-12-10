@@ -6,6 +6,7 @@ on:
       - "apps/desktop/ucs-auto-*.cjs"
       - "crates/core/src/repository.rs"
       - "crates/core/src/architecture/external_ucs.rs"
+      - "crates/core/src/architecture.rs"
       - "Cargo.lock"
       - "scripts/ucs-auto-electron.cjs"
       - ".github/workflows/ucs-automatic-acquisition.yml"
