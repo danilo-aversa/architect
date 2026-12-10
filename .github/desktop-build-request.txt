@@ -24,3 +24,5 @@ Build request: UCS 68 native components, real Lab source acquisition and Chronol
 2026-12-10 — Correct actual Architect source appearance context and stylesheet cascade in UCS previews; verify complete seven-component composition in both themes.
 
 2026-12-10 — Resume saved UCS renderer automatically after cold launch, coalesce concurrent preview/studio startup, gate render on compatible connection, installed cold-restart regression.
+
+2026-12-10 — Ensure passive connection checks cannot block saved-study runtime startup; include cold-restart smoke in installer.

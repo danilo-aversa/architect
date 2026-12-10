@@ -64,6 +64,10 @@ function shareRuntimeStart(projectId:string,start:()=>Promise<Manifest|null>){
 }
 function notifyRuntime(projectId:string,m:Manifest|null){for(const callback of runtimeObservers.get(projectId)||[])callback(m);}
 function restoreRuntime(projectId:string,manifest:Manifest|undefined,autoDiscover:boolean){
+ const pending=runtimeStarts.get(projectId);if(pending)return pending;
+ // A status-only view must not occupy the launch slot: a saved study may
+ // mount concurrently and need to start the renderer rather than just probe.
+ if(!autoDiscover&&manifest?.libraryId!=="auto.project"&&manifest?.libraryId!=="web.starter")return Promise.resolve(api().externalPreviewStatus?.(projectId)??null);
  return shareRuntimeStart(projectId,async()=>{
   const existing=await api().externalPreviewStatus?.(projectId);if(existing)return existing;
   if((manifest?.libraryId==="auto.project"||!manifest&&autoDiscover)&&api().externalPreviewDiscover)return api().externalPreviewDiscover!(projectId);
