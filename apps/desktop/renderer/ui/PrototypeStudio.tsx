@@ -2,6 +2,7 @@
 // This is a simulation: no imported code, network requests or executable markup.
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent as ReactPointerEvent,type CSSProperties} from "react";
 import {createPortal} from "react-dom";
+import ucsRegistry from "./ucs-registry.json";
 import {Button,ButtonGroup,type ButtonVariant,type ButtonSize} from "./Buttons.js";
 import {Icon,icons,type IconName} from "./Icon.js";
 import {FieldInput,FieldLabel,FieldSelect,FieldOption,Text} from "./Structure.js";
@@ -122,18 +123,14 @@ function StudioNodeContent({node:n,onAction,slots}:{node:StudioNode;onAction:(la
 /** UCS v1: canonical, editable presentation compositions. Both the application
  * and Studio render these same native instances. Legacy spatial documents
  * retain their original semantics; they are not silently qualified as UCS. */
-const compositionKeys=["component.architect-shell","layout.workspace-page","component.layout","component.workspace-empty","component.panel","component.text","component.button","component.button-group","component.divider","component.collection-header","component.field-label","component.field-input","component.field-select","component.field-option","component.accordion","component.list-row","component.action-menu","component.icon"] as const;
-// Use the existing native kind registry, never a competing type catalogue.
-const compositionKinds:Readonly<Record<string,string>>=Object.freeze(Object.fromEntries(compositionKeys.map(key=>[key,nativeInstanceKind(key)||""])));
-function compositionSlots(n:StudioNode):string[]{
- switch(n.componentKey){
-  case "component.architect-shell":return ["body"];
-  case "layout.workspace-page":case "component.panel":return ["body","actions"];
-  case "component.layout":case "component.button-group":case "component.collection-header":case "component.field-label":case "component.field-select":case "component.accordion":case "component.list-row":case "component.action-menu":return ["body"];
-  default:return [];
- }
-}
-const compositionFormat="architect-composition-v1";
+type CompositionDescriptor={kind:string;slots:string[];props:string[];states:string[];variants?:boolean;rootOnly?:boolean;onlyChildren?:string[];onlyParent?:string;roles?:string[];freeRole?:boolean};
+const compositionRegistry:Readonly<Record<string,CompositionDescriptor>>=Object.freeze(ucsRegistry.components);
+const compositionKeys=Object.keys(compositionRegistry);
+// A descriptor cannot advertise a component absent from the compiled library.
+const compositionKinds:Readonly<Record<string,string>>=Object.freeze(Object.fromEntries(compositionKeys.filter(key=>nativeInstanceKind(key)===compositionRegistry[key].kind).map(key=>[key,compositionRegistry[key].kind])));
+function descriptorFor(key:string){return Object.hasOwn(compositionRegistry,key)?compositionRegistry[key]:undefined;}
+function compositionSlots(n:StudioNode):string[]{return descriptorFor(n.componentKey||"")?.slots||[];}
+const compositionFormat=ucsRegistry.format;
 const inputKeys=["component.field-input","component.field-select"];
 const actionKeys=["component.button","component.collection-header","component.list-row",...inputKeys];
 const layoutRoles=["knowledge-workspace","arch-layout","arch-list","arch-detail"];
@@ -141,16 +138,8 @@ const validChrome=(c:ArchitectShellChrome):boolean=>!!c&&Array.isArray(c.project
 function copyChrome(c:ArchitectShellChrome):ArchitectShellChrome{return {projects:c.projects.map(p=>({id:p.id,name:p.name})),selectedProjectId:c.selectedProjectId,moreProjects:c.moreProjects,busy:c.busy,ready:c.ready,backupBusy:c.backupBusy,error:c.error,message:c.message,mcpActive:c.mcpActive,remoteActive:c.remoteActive,darkTheme:c.darkTheme};}
 function validRole(n:StudioNode){
  if(!n.nativeTitle)return true;
- switch(n.componentKey){
-  case "component.architect-shell":return architectRouteOptions().some(r=>r.id===n.nativeTitle);
-  case "layout.workspace-page":return ["knowledge-page","architecture-dialog"].includes(n.nativeTitle);
-  case "component.layout":return layoutRoles.includes(n.nativeTitle);
-  case "component.field-label":return n.nativeTitle==="search";
-  case "component.field-select":return n.nativeTitle==="collection-filter";
-  case "component.field-input":return typeof n.nativeTitle==="string"&&n.nativeTitle.length<=512;
-  case "component.text":return ["muted","status","alert"].includes(n.nativeTitle);
-  default:return false;
- }
+ const descriptor=descriptorFor(n.componentKey||"");
+ return typeof n.nativeTitle==="string"&&n.nativeTitle.length<=512&&!!(descriptor?.freeRole||descriptor?.roles?.includes(n.nativeTitle));
 }
 function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
  const issues:string[]=[],byId=new Map<string,StudioNode>();
@@ -175,6 +164,14 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
   if(n.expanded!==undefined&&typeof n.expanded!=="boolean"||n.collapsible!==undefined&&typeof n.collapsible!=="boolean"||n.selected!==undefined&&(typeof n.selected!=="boolean"||n.componentKey!=="component.list-row")||n.tone!==undefined)issues.push("Unsupported instance state");
   if(n.icon&&!["component.button","component.workspace-empty","component.icon"].includes(n.componentKey||"")||n.textRole&&n.componentKey!=="component.text"||n.presentation&&n.componentKey!=="component.button"||n.size&&n.componentKey!=="component.button")issues.push("Unsupported component property");
   if(n.componentKey!=="component.button"&&(n.state!=="Default"&&!(n.state==="Disabled"&&[...actionKeys,"component.action-menu"].includes(n.componentKey||""))||n.variant!=="secondary"))issues.push("Unsupported component variant or state");
+  const descriptor=descriptorFor(n.componentKey||"");
+  if(descriptor){
+   for(const prop of ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome"] as const){
+    const value=n[prop];if(value!==undefined&&value!==""&&!descriptor.props.includes(prop))issues.push("Unregistered property "+prop+": "+n.label);
+   }
+   if(!descriptor.states.includes(n.state)||!descriptor.variants&&n.variant!=="secondary")issues.push("Unsupported registry state or variant: "+n.label);
+   if(descriptor.rootOnly&&n.parentId||descriptor.onlyParent&&!n.parentId)issues.push("Invalid registry root: "+n.label);
+  }
   if(n.shellChrome&&(n.componentKey!=="component.architect-shell"||!validChrome(n.shellChrome)))issues.push("Invalid shell data");
   if(n.componentKey==="component.architect-shell"&&(n.parentId||!["","project"].includes(n.value)))issues.push("Shell must be the root; use empty content or project state");
   const rect=n.rect;
@@ -186,8 +183,7 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
   if(!n.parentId)continue;
   const parent=byId.get(n.parentId);
   if(!parent||!compositionSlots(parent).includes(n.slot||"body"))issues.push("Invalid slot: "+n.label);
-  if(parent?.componentKey==="component.field-select"&&n.componentKey!=="component.field-option"||parent?.componentKey==="component.action-menu"&&n.componentKey!=="component.button")issues.push("Invalid typed child: "+n.label);
-  if(n.componentKey==="component.field-option"&&parent?.componentKey!=="component.field-select")issues.push("Option requires a native select");
+  if(parent&&!compositionAccepts(parent,n.componentKey||""))issues.push("Invalid typed child: "+n.label);
   const visited=new Set([n.id]);let current:StudioNode|undefined=n;
   while(current?.parentId){if(visited.has(current.parentId)||visited.size>64){issues.push("Cyclic or too deeply nested composition");break;}visited.add(current.parentId);current=byId.get(current.parentId);}
  }
@@ -241,11 +237,11 @@ export function catalogueComposition(data:CatalogueCompositionData,scope:"screen
 }
 export function exportCompositionSource(frame:StudioFrame,nodes:StudioNode[]):string{
  const issues=compositionIssues(frame,nodes);if(issues.length)throw Error(issues.join("; "));
- return JSON.stringify({format:compositionFormat,library:"architect.native.v1",frame:{name:frame.name,width:frame.width,height:frame.height,background:"",compositionVersion:1},nodes:nodes.map(canonicalNode)},null,2);
+ return JSON.stringify({format:compositionFormat,library:ucsRegistry.library,frame:{name:frame.name,width:frame.width,height:frame.height,background:"",compositionVersion:1},nodes:nodes.map(canonicalNode)},null,2);
 }
 export function importCompositionSource(source:string):{frame:StudioFrame;nodes:StudioNode[]}{
  const data=JSON.parse(source);
- if(!data||typeof data!=="object"||data.format!==compositionFormat||data.library!=="architect.native.v1"||!data.frame||!Array.isArray(data.nodes)||data.nodes.some((n:unknown)=>!n||typeof n!=="object"||Array.isArray(n)))throw Error("Expected an Architect UCS v1 source document");
+ if(!data||typeof data!=="object"||data.format!==compositionFormat||data.library!==ucsRegistry.library||!data.frame||!Array.isArray(data.nodes)||data.nodes.some((n:unknown)=>!n||typeof n!=="object"||Array.isArray(n)))throw Error("Expected an Architect UCS v1 source document");
  const frame=data.frame as StudioFrame,nodes=data.nodes as StudioNode[];
  const issues=compositionIssues(frame,nodes);if(issues.length)throw Error(issues.join("; "));
  return {frame:{name:frame.name,width:frame.width,height:frame.height,background:"",compositionVersion:1},nodes:nodes.map(canonicalNode)};
@@ -302,11 +298,10 @@ function reconcileComposition(baseText:string,designText:string,sourceText:strin
  return importCompositionSource(exportCompositionSource(frame,nodes));
 }
 function compositionAccepts(parent:StudioNode|undefined,key:string):boolean{
- if(!parent)return key!=="component.field-option";
- if(key==="component.architect-shell"||!compositionSlots(parent).length)return false;
- if(parent.componentKey==="component.field-select")return key==="component.field-option";
- if(parent.componentKey==="component.action-menu")return key==="component.button";
- return key!=="component.field-option";
+ const child=descriptorFor(key);if(!child)return false;
+ if(!parent)return !child.onlyParent;
+ const parentKey=parent.componentKey||"",container=descriptorFor(parentKey);
+ return !!container?.slots.length&&!child.rootOnly&&(!child.onlyParent||child.onlyParent===parentKey)&&(!container.onlyChildren||container.onlyChildren.includes(key));
 }
 function compositionLayerOrder(nodes:StudioNode[]):{node:StudioNode;depth:number}[]{
  const out:{node:StudioNode;depth:number}[]=[],seen=new Set<string>(),byParent=new Map<string,StudioNode[]>();
