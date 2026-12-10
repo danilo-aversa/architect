@@ -1,5 +1,7 @@
 //! Read-only repository inventory. Disposable, bounded in-memory cache.
 use super::*;
+#[path="git_worktree.rs"] mod git_worktree;
+use git_worktree::Location as GitLocation;
 #[path="repository_aliases.rs"] mod repository_aliases;
 #[path="git_history.rs"] mod git_history;
 use semantic::{Analysis,Grammar,MAX_FACTS_TOTAL,MAX_CALLS_TOTAL};
@@ -172,36 +174,141 @@ fn git_branch_ref(v:&str)->bool{
     v.starts_with("refs/heads/")&&v.len()<=1024&&!v.contains("..")&&!v.contains("@{")&&!v.chars().any(|c|c.is_control()||matches!(c,' '|'~'|'^'|':'|'?'|'*'|'['|'\\'))&&
     v.split('/').all(|c|!c.is_empty()&&!c.starts_with('.')&&!c.ends_with('.')&&!c.ends_with(".lock"))
 }
-fn git_head(root:&Path)->Value{
-    let checked=SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-    let make=|state:&str,branch:Option<&str>,commit:Option<&str>,detail:&str|json!({"state":state,"branch":branch,"commit":commit,"detail":detail,"checkedAtMs":checked});
-    let read=||->Result<Value>{
-        let dir=root.join(".git");
-        let meta=match fs::symlink_metadata(&dir){Ok(v)=>v,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(make("not-git",None,None,"No .git directory at the attached root")),Err(e)=>return Err(e.into())};
-        if linked(&meta)||!meta.is_dir(){return Ok(make("unsupported",None,None,"Linked metadata and external worktree pointers are not read"));}
-        let Some(head)=git_metadata_file(root,Path::new(".git/HEAD"),4096)? else{return Ok(make("unresolved",None,None,"Git HEAD is missing"));};
-        let head=head.trim_end_matches(['\r','\n']);
-        if git_oid(head){return Ok(make("detached",None,Some(head),"Detached HEAD"));}
-        let Some(reference)=head.strip_prefix("ref: ") else{return Ok(make("unresolved",None,None,"Unrecognized HEAD format"));};
-        if !git_branch_ref(reference){return Ok(make("unsupported",None,None,"Unsupported symbolic HEAD reference"));}
-        let branch=&reference["refs/heads/".len()..];
-        let reference_path=Path::new(".git").join(reference);
-        if let Some(loose)=git_metadata_file(root,&reference_path,4096)?{
-            let oid=loose.trim_end_matches(['\r','\n']);
-            if git_oid(oid){return Ok(make("branch",Some(branch),Some(oid),"Loose reference"));}
-            return Ok(make("unresolved",Some(branch),None,"Unsupported or invalid loose reference"));
+struct GitMetadataGrant {
+    source: PathBuf,
+    root_revision: i64,
+    main_root: PathBuf,
+}
+
+static GIT_METADATA_GRANTS: OnceLock<Mutex<HashMap<String, GitMetadataGrant>>> = OnceLock::new();
+
+fn git_grants() -> Result<std::sync::MutexGuard<'static, HashMap<String, GitMetadataGrant>>> {
+    GIT_METADATA_GRANTS.get_or_init(|| Mutex::new(HashMap::new()))
+        .lock().map_err(|_| anyhow!("Git metadata approval is unavailable"))
+}
+
+fn git_location(root: &Path, approved: Option<&Path>) -> Result<GitLocation> {
+    let entry = fs::symlink_metadata(root.join(".git"))?;
+    ensure!(!linked(&entry), "Linked Git metadata is excluded");
+    if entry.is_dir() {
+        return Ok(GitLocation::ordinary(root));
+    }
+    ensure!(entry.is_file(), "Unsupported Git metadata entry");
+    let anchor = approved.ok_or_else(|| anyhow!("Approve this worktree's main repository to read Git metadata"))?;
+    GitLocation::linked(root, anchor)
+}
+
+fn git_dispatch(c: &Connection, project: &str, root: &Path, method: &str, a: &Value) -> Result<Value> {
+    let revision: i64 = c.query_row("SELECT root_revision FROM projects WHERE id=?", [project], |row| row.get(0))?;
+    if method == "repository.git.metadata.approve" {
+        ensure!(a["rootRevision"] == revision.to_string(), "Attached root changed; reopen the selector");
+        let path = Path::new(field(a, "mainRoot", 16384, true)?);
+        let anchor = path.canonicalize().context("Approved main repository is unavailable")?;
+        let location = git_location(root, Some(&anchor))?;
+        ensure!(location.linked_worktree, "This source root already has its own Git metadata");
+        let observed = observe_git_head(&location);
+        ensure!(observed["state"] != "unavailable", "Git worktree metadata is unavailable");
+        git_grants()?.insert(project.to_owned(), GitMetadataGrant {
+            source: root.to_owned(), root_revision: revision, main_root: anchor,
+        });
+        return Ok(observed);
+    }
+    if method == "repository.git.metadata.revoke" {
+        git_grants()?.remove(project);
+        return Ok(git_head_view(root, None));
+    }
+    let approved = {
+        let mut grants = git_grants()?;
+        if grants.get(project).is_some_and(|grant| grant.source != root || grant.root_revision != revision) {
+            grants.remove(project);
         }
-        if let Some(packed)=git_metadata_file(root,Path::new(".git/packed-refs"),4*1024*1024)?{
-            for line in packed.lines(){
-                if let Some((oid,name))=line.split_once(' '){
-                    if name==reference&&git_oid(oid){return Ok(make("branch",Some(branch),Some(oid),"Packed reference"));}
+        grants.get(project).map(|grant| grant.main_root.clone())
+    };
+    if method == "repository.git.head" {
+        let mut observed = git_head_view(root, approved.as_deref());
+        observed["rootRevision"] = json!(revision.to_string());
+        return Ok(observed);
+    }
+    let location = git_location(root, approved.as_deref())?;
+    match method {
+        "repository.git.staged" => git_history::staged(&location, a),
+        "repository.git.staged.patch" => git_history::staged_patch(&location, a),
+        "repository.git.unstaged" => git_history::unstaged(&location, a),
+        "repository.git.unstaged.patch" => git_history::unstaged_patch(&location, a),
+        "repository.git.history" => git_history::history(&location, a),
+        "repository.git.changes" => git_history::changes(&location, a),
+        "repository.git.patch" => git_history::patch(&location, a),
+        _ => bail!("Unknown Git operation"),
+    }
+}
+
+fn git_view(state: &str, branch: Option<&str>, commit: Option<&str>, detail: &str, metadata_access: &str) -> Value {
+    let checked = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+    json!({"state":state,"branch":branch,"commit":commit,"detail":detail,
+        "checkedAtMs":checked,"metadataAccess":metadata_access})
+}
+
+fn git_head_view(root: &Path, approved: Option<&Path>) -> Value {
+    match fs::symlink_metadata(root.join(".git")) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound =>
+            git_view("not-git", None, None, "No .git entry at the attached root", "ordinary"),
+        Ok(meta) if linked(&meta) =>
+            git_view("unsupported", None, None, "Symbolic links and junctions are excluded", "ordinary"),
+        Ok(meta) if meta.is_file() && approved.is_none() => {
+            let marker = git_metadata_file(root, Path::new(".git"), 4096);
+            if marker.ok().flatten().is_some_and(|text| text.starts_with("gitdir: ")) {
+                git_view("unsupported", None, None, "Approve the main repository to read linked worktree metadata", "required")
+            } else {
+                git_view("unsupported", None, None, "Unrecognized Git metadata marker", "ordinary")
+            }
+        },
+        _ => match git_location(root, approved) {
+            Ok(location) => observe_git_head(&location),
+            Err(_) => git_view("unavailable", None, None, "Git metadata unavailable or outside the approved repository",
+                if approved.is_some() { "required" } else { "ordinary" }),
+        },
+    }
+}
+
+#[cfg(test)]
+fn git_head(root: &Path) -> Value {
+    git_head_view(root, None)
+}
+
+fn observe_git_head(location: &GitLocation) -> Value {
+    let access = if location.linked_worktree { "granted" } else { "ordinary" };
+    let make = |state: &str, branch, commit, message| git_view(state, branch, commit, message, access);
+    let read = || -> Result<Value> {
+        let Some(head) = location.read_head()? else {
+            return Ok(make("unresolved", None, None, "Git HEAD is missing"));
+        };
+        let head = head.trim_end_matches(['\r','\n']);
+        if git_oid(head) { return Ok(git_view("detached", None, Some(head), "Detached HEAD", access)); }
+        let Some(reference) = head.strip_prefix("ref: ") else {
+            return Ok(make("unresolved", None, None, "Unrecognized HEAD format"));
+        };
+        if !git_branch_ref(reference) { return Ok(make("unsupported", None, None, "Unsupported symbolic HEAD reference")); }
+        let branch = &reference["refs/heads/".len()..];
+        if let Some(loose) = git_metadata_file(&location.anchor, &Path::new(".git").join(reference), 4096)? {
+            let oid = loose.trim_end_matches(['\r','\n']);
+            if git_oid(oid) { return Ok(git_view("branch", Some(branch), Some(oid), "Loose reference", access)); }
+            return Ok(git_view("unresolved", Some(branch), None, "Unsupported or invalid loose reference", access));
+        }
+        if let Some(packed) = git_metadata_file(&location.anchor, Path::new(".git/packed-refs"), 4*1024*1024)? {
+            for line in packed.lines() {
+                if let Some((oid, name)) = line.split_once(' ') {
+                    if name == reference && git_oid(oid) {
+                        return Ok(git_view("branch", Some(branch), Some(oid), "Packed reference", access));
+                    }
                 }
             }
         }
-        Ok(make("unresolved",Some(branch),None,"No supported reference found; branch may be unborn"))
+        Ok(git_view("unresolved", Some(branch), None, "No supported reference found; branch may be unborn", access))
     };
-    read().unwrap_or_else(|_|make("unavailable",None,None,"Git metadata unavailable, unsafe, changing or above the read limit"))
+    read().unwrap_or_else(|_| git_view("unavailable", None, None,
+        "Git metadata unavailable, unsafe, changing or above the read limit", access))
 }
+
 fn read_source(root:&Path,relative:&str)->Result<(Vec<u8>,fs::Metadata)>{
     let path=checked_path(root,relative)?;
     let mut f=fs::File::open(path)?;let meta=f.metadata()?;
@@ -755,14 +862,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     if m=="repository.status"{let all=lock()?;return Ok(status(all.get(p).filter(|s|Some(&s.root)==root.as_ref()),root.is_some()));}
     let root=root.ok_or_else(||anyhow!("Attach a local source root in project settings first"))?;
     match m{
-        "repository.git.head"=>Ok(git_head(&root)),
-        "repository.git.staged"=>git_history::staged(&root,a),
-        "repository.git.staged.patch"=>git_history::staged_patch(&root,a),
-        "repository.git.unstaged"=>git_history::unstaged(&root,a),
-        "repository.git.unstaged.patch"=>git_history::unstaged_patch(&root,a),
-        "repository.git.history"=>git_history::history(&root,a),
-        "repository.git.changes"=>git_history::changes(&root,a),
-        "repository.git.patch"=>git_history::patch(&root,a),
+        m if m.starts_with("repository.git.")=>git_dispatch(c,p,&root,m,a),
         "repository.scan"=>start(p,root,a.get("full").and_then(Value::as_bool).unwrap_or(false)),
         "repository.watch"=>set_watch(p,&root,a.get("enabled").and_then(Value::as_bool).ok_or_else(||anyhow!("Explicit enabled flag required"))?),
         "repository.cancel"=>{let all=lock()?;if let Some(s)=all.get(p).filter(|s|s.root==root){if let Some(j)=&s.job{j.cancel.store(true,Ordering::Relaxed);}}Ok(json!({"cancelRequested":true}))},
