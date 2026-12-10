@@ -60,14 +60,14 @@ export function NotificationCenter({notices,onRead,onReadAll}:{notices:readonly 
 export function Banner({title,message,tone="info",action,onDismiss,instanceId}:{instanceId?:string;title:string;message:string;tone?:FeedbackTone;action?:ReactNode;onDismiss?:()=>void}){
   return <div data-composition-id={instanceId} className="wb-banner wb-feedback-tone" data-tone={tone}><Icon name={toneIcons[tone]} tone={tone}/><div className="wb-banner-content"><strong className="wb-feedback-title">{title}</strong><p className="wb-feedback-message">{message}</p>{action&&<div className="wb-toast-actions">{action}</div>}</div>{onDismiss&&<IconButton name="close" className="wb-feedback-dismiss" data-variant="secondary" label={"Dismiss "+title} onClick={onDismiss}/>}</div>;
 }
-export function ArmedAction({label,onConfirm,disabled=false,timeout=5000}:{label:string;onConfirm:()=>void;disabled?:boolean;timeout?:number}){
+export function ArmedAction({label,onConfirm,disabled=false,timeout=5000,instanceId}:{instanceId?:string;label:string;onConfirm:()=>void;disabled?:boolean;timeout?:number}){
   const [armed,setArmed]=useState(false);
   const deadline=useRef(0),root=useRef<HTMLDivElement>(null),button=useRef<HTMLButtonElement>(null);
-  useEffect(()=>{if(!armed)return;const timer=setTimeout(()=>setArmed(false),timeout);const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!root.current?.contains(e.target))setArmed(false);};document.addEventListener("pointerdown",outside);return()=>{clearTimeout(timer);document.removeEventListener("pointerdown",outside);};},[armed,timeout]);
+  useEffect(()=>{if(!armed)return;const timer=setTimeout(()=>setArmed(false),timeout);const outside=(e:PointerEvent)=>{if(e.target&&!root.current?.contains(e.target as Node))setArmed(false);};const doc=root.current?.ownerDocument;doc?.addEventListener("pointerdown",outside);return()=>{clearTimeout(timer);doc?.removeEventListener("pointerdown",outside);};},[armed,timeout]);
   useEffect(()=>{if(disabled)setArmed(false);},[disabled]);
   const ready=armed&&!disabled;
   function cancel(){setArmed(false);button.current?.focus();}
-  return <div ref={root} className="wb-confirm-arm" data-armed={ready} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setArmed(false);}}
+  return <div data-composition-id={instanceId} ref={root} className="wb-confirm-arm" data-armed={ready} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setArmed(false);}}
     onKeyDown={e=>{if(e.key==="Escape"&&ready){e.stopPropagation();cancel();}if(e.repeat&&(e.key==="Enter"||e.key===" "))e.preventDefault();}}>
     <button ref={button} type="button" className="wb-button wb-button-with-icon" data-variant="danger" disabled={disabled} onClick={e=>{
       if(disabled||e.detail>1)return;
@@ -112,11 +112,11 @@ export function ModalWindow({open,onClose,title,children,footer,size="medium",cu
     </header><div className="wb-modal-body">{children}</div>{footer&&<footer className="wb-modal-footer">{footer}</footer>}
   </dialog>;
 }
-export function InteractivePopover({label,children}:{label:string;children:ReactNode}){
+export function InteractivePopover({label,children,instanceId}:{instanceId?:string;label:string;children:ReactNode}){
   const [open,setOpen]=useState(false),root=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null),id=useId();
   function close(restore=false){setOpen(false);if(restore)trigger.current?.focus();}
-  useEffect(()=>{if(!open)return;const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!root.current?.contains(e.target))setOpen(false);};document.addEventListener("pointerdown",outside);return()=>document.removeEventListener("pointerdown",outside);},[open]);
-  return <div ref={root} className="wb-popover-anchor" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))close();}} onKeyDown={e=>{if(e.key==="Escape"&&open){e.stopPropagation();close(true);}}}>
+  useEffect(()=>{if(!open)return;const outside=(e:PointerEvent)=>{if(e.target&&!root.current?.contains(e.target as Node))setOpen(false);};const doc=root.current?.ownerDocument;doc?.addEventListener("pointerdown",outside);return()=>doc?.removeEventListener("pointerdown",outside);},[open]);
+  return <div data-composition-id={instanceId} ref={root} className="wb-popover-anchor" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))close();}} onKeyDown={e=>{if(e.key==="Escape"&&open){e.stopPropagation();close(true);}}}>
     <button ref={trigger} type="button" className="wb-button wb-button-with-icon" aria-expanded={open} aria-controls={id} onClick={()=>setOpen(v=>!v)}><Icon name="info"/>{label}</button>
     <div id={id} hidden={!open} className={open?"wb-interactive-popover wb-floating-surface":undefined} role="group" aria-label={label}>{children}</div>
   </div>;
