@@ -1,14 +1,14 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent } from "react";
 import { Icon, type IconName } from "./Icon.js";
 
-type PanelProps = { title: string; children: ReactNode; collapsible?: boolean; defaultOpen?: boolean; actions?: ReactNode; moreActions?: ReactNode };
-export function Panel({ title, children, collapsible = false, defaultOpen = true, actions, moreActions }: PanelProps) {
+type PanelProps = { instanceId?:string; title: string; children: ReactNode; collapsible?: boolean; defaultOpen?: boolean; actions?: ReactNode; moreActions?: ReactNode };
+export function Panel({ title, children, collapsible = false, defaultOpen = true, actions, moreActions, instanceId }: PanelProps) {
   const [open, setOpen] = useState(defaultOpen),[menuOpen,setMenuOpen]=useState(false);
   const menuRef=useRef<HTMLDetailsElement>(null);
   useEffect(()=>{if(!menuOpen)return;const outside=(e:globalThis.PointerEvent)=>{const menu=menuRef.current;if(menu&&e.target instanceof Node&&!menu.contains(e.target))menu.open=false;};document.addEventListener("pointerdown",outside);return()=>document.removeEventListener("pointerdown",outside);},[menuOpen]);
   const id = useId();
   const expanded = !collapsible || open;
-  return <section className="wb-panel wb-panel-framed" aria-labelledby={id + "-title"}>
+  return <section data-composition-id={instanceId} className="wb-panel wb-panel-framed" aria-labelledby={id + "-title"}>
     <header className="wb-panel-header">
       <h3 className="wb-panel-title wb-section-heading" id={id + "-title"}>
         {collapsible ? <button type="button" className="wb-panel-toggle" aria-expanded={expanded} aria-controls={id + "-body"} onClick={() => setOpen(v => !v)}>
