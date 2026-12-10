@@ -496,6 +496,11 @@ try{
  const sectionBody=JSON.parse((await tool("get_document_section",{documentId:outline.documentId,id:section.id,revision:section.revision,bodyOffset:0,budgetBytes:1024})).content[0].text);
  assert.equal(sectionBody.value,"Revised configuration.");
  assert.equal((await tool("document_outline",{documentId:randomUUID()})).isError,true);
+ await page.getByRole("button",{name:"Knowledge",exact:true}).click();
+ await page.getByRole("button",{name:"Documents",exact:true}).click();
+ await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual r1/}).click();
+ await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r2/}).click();
+ await page.getByRole("textbox",{name:"Section Markdown",exact:true}).waitFor();
  const updateArgs={documentId:outline.documentId,id:section.id,revision:section.revision,body:"MCP updated configuration."};
  const savedSection=JSON.parse((await tool("update_document_section",updateArgs)).content[0].text);
  assert.equal(savedSection.saved,true);assert.notEqual(savedSection.revision,section.revision);
@@ -503,8 +508,17 @@ try{
  assert.equal((await tool("update_document_section",{...updateArgs,documentId:randomUUID()})).isError,true);
  const editedSection=JSON.parse((await tool("get_document_section",{documentId:outline.documentId,id:section.id,revision:savedSection.revision,bodyOffset:0})).content[0].text);
  assert.equal(editedSection.value,"MCP updated configuration.");
+ await page.waitForFunction(()=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value==="MCP updated configuration.");
+ await page.getByRole("textbox",{name:"Section Markdown",exact:true}).fill("Unsaved desktop draft.");
  const restoredSection=JSON.parse((await tool("update_document_section",{...updateArgs,revision:savedSection.revision,body:"Revised configuration."})).content[0].text);
  assert.equal(restoredSection.saved,true);
+ await page.getByText("AI updated this section. Your draft is preserved; reload before saving.",{exact:true}).waitFor();
+ assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Unsaved desktop draft.");
+ await page.evaluate(()=>{window.__documentConfirm=window.confirm;window.confirm=()=>true;});
+ await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r4/}).click();
+ await page.waitForFunction(()=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value==="Revised configuration.");
+ await page.evaluate(()=>{window.confirm=window.__documentConfirm;delete window.__documentConfirm;});
+ await page.getByRole("button",{name:"AI context",exact:true}).click();
  console.log("Documents MCP: scoped outline, exact revision body window, authorized section update, stale and foreign-document denial PASS");
  const unified=JSON.parse((await tool("search_project",{query:"Smoke",domains:["architecture","work"],budgetBytes:2048})).content[0].text);
  assert.ok(unified.items.some(v=>v.domain==="architecture"&&v.title==="Smoke API"));
@@ -742,7 +756,7 @@ try{
  assert.equal(await page.evaluate(()=>window.architect.dataPath()),restoreDirectory);
  await page.getByRole("button",{name:"Documents",exact:true}).click();
  await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual r1/}).click();
- await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r2/}).click();
+ await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r4/}).click();
  await page.getByRole("textbox",{name:"Section Markdown",exact:true}).waitFor();
  assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
  await assertSharedUi(page,"documents",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
