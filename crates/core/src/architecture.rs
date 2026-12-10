@@ -765,8 +765,10 @@ fn prototype_read(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let i=id(a,"id")?;let current=entity(c,p,i)?;active(&current)?;
     let v=if a["historical"]==true{historical_entity(c,p,i,s(a,"revision")?)?}else{current};
     if let Some(revision)=a["revision"].as_str(){ensure!(v["revision"]==revision,"Prototype changed; reload");}
-    ensure!(v["model"]["ui"]["subtype"]=="Prototype","Choose a Prototype");
-    let ui=&v["model"]["ui"];let section=a["section"].as_str().unwrap_or("frames");let (_,offset)=page(a);
+    let ui=&v["model"]["ui"];
+    if ui.get("externalLibrary").is_some()||ui.get("externalComposition").is_some(){return external_ucs::read_mcp(a,&v);}
+    ensure!(ui["subtype"]=="Prototype","Choose a Prototype");
+    let section=a["section"].as_str().unwrap_or("frames");let (_,offset)=page(a);
     ensure!(offset==0||a["revision"]==v["revision"],"Supply exact revision for continuation");
     let nodes=ui["nodes"].as_array().ok_or_else(||anyhow!("Invalid prototype nodes"))?;
     let frames=ui["frames"].as_array();
@@ -787,6 +789,11 @@ fn prototype_edit(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let i=id(a,"id")?;let mut v=entity(c,p,i)?;active(&v)?;ensure!(v["revision"]==s(a,"revision")?,"Prototype changed; reload");
     let ui=&mut v["model"]["ui"];ensure!(ui["subtype"]=="Prototype","Choose a Prototype");
     let ops=a["operations"].as_array().ok_or_else(||anyhow!("Operations must be an array"))?;ensure!(!ops.is_empty(),"No operations");
+    if ui.get("externalComposition").is_some()||ops.first().is_some_and(|op|op["op"]=="useProjectLibrary"){
+        external_ucs::edit_mcp(c,p,ui,ops)?;
+        let saved=save_entity(c,p,&v)?;
+        return Ok(json!({"saved":true,"id":saved["id"],"revision":saved["revision"],"projectId":p,"kind":"UI pattern"}));
+    }
     if ui["frames"].as_array().is_none(){
         ensure!(ui["nodes"].as_array().is_some_and(|n|n.is_empty()),"Convert legacy prototype in Studio before incremental editing");
         ui["frames"]=json!([]);ui["initialScreen"]=json!("");
