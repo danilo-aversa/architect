@@ -5,6 +5,7 @@ use git_worktree::Location as GitLocation;
 #[path="repository_aliases.rs"] mod repository_aliases;
 #[path="git_history.rs"] mod git_history;
 #[path="repository_text.rs"] mod repository_text;
+#[path="rust_modules.rs"] mod rust_modules;
 use semantic::{Analysis,Grammar,MAX_FACTS_TOTAL,MAX_CALLS_TOTAL};
 use repository_watch::{DirtyPaths,RepoWatch};
 use ignore::WalkBuilder;
@@ -57,7 +58,7 @@ fn cache_fact(v:&Value,data:&[u8])->Option<semantic::Fact>{
         std::str::from_utf8(data.get(start..end)?).ok()?;
         Some(semantic::Range{start,end,line,column})
     };
-    let name=v["name"].as_str()?;if name.is_empty()||name.len()>256||name.chars().any(char::is_control){return None;}
+    let name=v["name"].as_str()?;if name.is_empty()||name.len()>256||name.chars().any(|ch|ch.is_control()&&!(kind=="use"&&matches!(ch,'\r'|'\n'|'\t'))){return None;}
     let r=range(&v["range"])?;let declaration=range(&v["declarationRange"])?;
     if r.start<declaration.start||r.end>declaration.end{return None;}
     let observed=std::str::from_utf8(&data[r.start..r.end]).ok()?;
@@ -65,7 +66,28 @@ fn cache_fact(v:&Value,data:&[u8])->Option<semantic::Fact>{
     let matches=if matches!(kind,"import"|"re-export"){observed.len()>=2&&observed.get(1..observed.len()-1)==Some(name)}else{observed==name};
     if !matches{return None;}
     let relative_literal=is_import&&kind!="use"&&!name.contains('\\')&&(name.starts_with("./")||name.starts_with("../"));
-    Some(semantic::Fact{kind,name:name.to_owned(),range:r,declaration,is_import,relative_literal})
+    let rust_scope=if let Some(value)=v.get("rustScope") {
+        let raw=value["modules"].as_array()?;
+        if raw.len()>24{return None;}
+        let modules=raw.iter().map(|name|semantic::rust_name(name.as_str()?).map(str::to_owned)).collect::<Option<Vec<_>>>()?;
+        let data=&value["module"];
+        let module=if data.is_null(){None}else{
+            if kind!="module" {return None;}
+            let path=match data.get("path") {
+                None|Some(Value::Null)=>None,
+                Some(value)=>{
+                    let path=value.as_str()?;
+                    if path.is_empty()||path.len()>512||path.starts_with('/')||path.contains(['\\',':','\0']){return None;}
+                    Some(path.to_owned())
+                }
+            };
+            Some(semantic::RustModule{inline:data["inline"].as_bool()?,path,
+                conditional:data["conditional"].as_bool()?,opaque:data["opaque"].as_bool()?})
+        };
+        if (kind=="module")!=module.is_some(){return None;}
+        Some(semantic::RustScope{modules,module})
+    }else{None};
+    Some(semantic::Fact{kind,name:name.to_owned(),range:r,declaration,is_import,relative_literal,rust_scope})
 }
 fn cached_analysis(v:&Value,digest:&str,g:Grammar,data:&[u8],remaining:usize)->Option<Analysis>{
     if v["hash"]!=digest||v["language"]!=g.label()||data.len()>semantic::MAX_PARSE_BYTES{return None;}
@@ -82,7 +104,7 @@ fn write_disk_cache(path:&Path,identity:&str,s:&Snapshot)->Result<()>{
     for e in &s.files{
         let (Some(a),Some(digest))=(&e.analysis,&e.hash)else{continue;};
         if a.status!="complete"||a.syntax_errors||a.calls_partial{continue;}
-        let v=json!({"hash":digest,"language":a.grammar.label(),"facts":a.facts.iter().map(|f|f.json()).collect::<Vec<_>>(),"calls":a.calls.iter().map(|f|f.json()).collect::<Vec<_>>()});
+        let v=json!({"hash":digest,"language":a.grammar.label(),"facts":a.facts.iter().map(semantic::Fact::cache_json).collect::<Vec<_>>(),"calls":a.calls.iter().map(|f|f.json()).collect::<Vec<_>>()});
         size+=serde_json::to_vec(&v)?.len() as u64+serde_json::to_vec(&e.path)?.len() as u64+8;
         if size>MAX_DISK_CACHE-1024{break;}
         entries.insert(e.path.clone(),v);
@@ -96,7 +118,7 @@ fn write_disk_cache(path:&Path,identity:&str,s:&Snapshot)->Result<()>{
 }
 #[derive(Clone,Debug)]
 struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,syntax_issue:Option<&'static str>,text_index:Option<Arc<repository_text::Index>>,analysis:Option<Arc<Analysis>>,aliases:Option<Arc<std::result::Result<repository_aliases::Config,&'static str>>>}
-struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,text_count:usize,text_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64,warm_hits:u64}
+struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,rust_modules:rust_modules::Graph,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,text_count:usize,text_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64,warm_hits:u64}
 #[derive(Clone)]
 struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
 struct State{scope_id:String,root:PathBuf,watch:Option<RepoWatch>,snapshot:Option<Arc<Snapshot>>,job:Option<Job>,status:&'static str,error:Option<String>,last_used:Instant}
@@ -505,7 +527,8 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
     files.sort_by(|a,b|a.path.cmp(&b.path));
     load_alias_parents(&mut files, root, job, start + Duration::from_secs(90), &mut read_bytes)?;
     let removed=if partial||errors>0{0}else{previous.len() as u64};
-    Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,semantic_count,semantic_partial,call_count,call_partial,text_count,text_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64,warm_hits})
+    let rust_modules=rust_modules::Graph::build(&files);
+    Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,rust_modules,semantic_count,semantic_partial,call_count,call_partial,text_count,text_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64,warm_hits})
 }
 fn status(state:Option<&State>,attached:bool)->Value{
     let s=state.and_then(|s|s.snapshot.as_ref());
@@ -686,8 +709,11 @@ fn resolution(s: &Snapshot, from: &str, f: &semantic::Fact) -> Value {
         return json!({"status":import_status(&matches),"candidates":matches,
             "evidence":"path heuristic","partialInventory":s.partial});
     }
-    if f.kind == "use" || f.name.contains('\\') {
-        return json!({"status":"unresolved","reason":"Escaped literal or Rust use; no compiler resolution"});
+    if f.kind == "use" {
+        return rust_modules::resolve(s,from,f);
+    }
+    if f.name.contains('\\') {
+        return json!({"status":"unresolved","reason":"Escaped import literal"});
     }
     let Some(entry) = closest_alias_config(s, from) else {
         return json!({"status":"unresolved","reason":"No applicable indexed alias configuration","partialInventory":s.partial});
@@ -1163,6 +1189,84 @@ mod tests{
         fs::write(root.join("app/tsconfig.json"), r#"{"extends":"@vendor/tsconfig"}"#).unwrap();
         let fourth = scan(&root, Some(&third), &job(), false).unwrap();
         assert_eq!(query(&fourth)["reason"], "External alias configuration is unsupported");
+        fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn rust_module_candidates_follow_declarations_scopes_and_path_attributes() {
+        let temp=std::env::temp_dir().join(format!("architect-rust-modules-{}",Uuid::new_v4()));
+        let root=temp.join("repo");
+        for dir in ["src/regular","src/inline","src/nested","src/ambiguous"]{
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let root=root.canonicalize().unwrap();
+        fs::write(root.join("Cargo.toml"),"[package]\nname=\"fixture\"\nversion=\"0.1.0\"").unwrap();
+        fs::write(root.join("src/lib.rs"),r#"
+mod regular;
+#[path="nested/other.rs"]
+mod alias;
+mod inline {
+    pub mod nested;
+    use super::regular::Here;
+}
+mod ambiguous;
+#[cfg(unix)]
+mod possible;
+#[cfg_attr(unix, path = "other.rs")]
+mod opaque;
+use crate::regular::Here;
+use crate::{regular::{self, Here as Renamed}, alias::Else, inline::nested::Nested};
+use crate::{
+    regular::Here,
+    alias::Else,
+};
+use crate::ambiguous::Both;
+use crate::possible::Conditional;
+use crate::unlisted::Here;
+use crate::opaque::Opaque;
+use vendor::Here;
+"#).unwrap();
+        fs::write(root.join("src/regular.rs"),"pub struct Here; mod own; use self::own::Child;").unwrap();
+        fs::write(root.join("src/regular/own.rs"),"pub struct Child;").unwrap();
+        fs::write(root.join("src/nested/other.rs"),"pub struct Else;").unwrap();
+        fs::write(root.join("src/inline/nested.rs"),"pub struct Nested;").unwrap();
+        for path in ["src/ambiguous.rs","src/ambiguous/mod.rs"] {
+            fs::write(root.join(path),"pub struct Both;").unwrap();
+        }
+        fs::write(root.join("src/possible.rs"),"pub struct Conditional;").unwrap();
+        fs::write(root.join("src/unlisted.rs"),"pub struct Here;").unwrap();
+        fs::write(root.join("src/opaque.rs"),"pub struct Opaque;").unwrap();
+        let initial=scan(&root,None,&job(),true).unwrap();
+        let query=|snapshot:&Snapshot,path:&str,import:&str| {
+            let item=snapshot.files.iter().find(|e|e.path==path).unwrap();
+            let fact=item.analysis.as_ref().unwrap().facts.iter().find(|f|f.name==import&&f.is_import).unwrap();
+            resolution(snapshot,path,fact)
+        };
+        let query_lib=|snapshot:&Snapshot,import:&str|query(snapshot,"src/lib.rs",import);
+        assert_eq!(query_lib(&initial,"crate::regular::Here")["candidates"],json!(["src/regular.rs"]));
+        assert_eq!(query(&initial,"src/regular.rs","self::own::Child")["candidates"],json!(["src/regular/own.rs"]));
+        assert_eq!(query_lib(&initial,"super::regular::Here")["candidates"],json!(["src/regular.rs"]));
+        let group="crate::{regular::{self, Here as Renamed}, alias::Else, inline::nested::Nested}";
+        assert_eq!(query_lib(&initial,group)["candidates"],json!(["src/inline/nested.rs","src/nested/other.rs","src/regular.rs"]));
+        assert_eq!(query_lib(&initial,group)["status"],"candidate");
+        let multiline="crate::{\n    regular::Here,\n    alias::Else,\n}";
+        assert_eq!(query_lib(&initial,multiline)["candidates"],json!(["src/nested/other.rs","src/regular.rs"]));
+        assert_eq!(query_lib(&initial,"crate::ambiguous::Both")["status"],"ambiguous");
+        assert_eq!(query_lib(&initial,"crate::possible::Conditional")["conditional"],true);
+        for unknown in ["crate::unlisted::Here","crate::opaque::Opaque","vendor::Here"]{
+            assert_eq!(query_lib(&initial,unknown)["status"],"unresolved");
+        }
+
+        let file=temp.join("cache.json");
+        write_disk_cache(&file,"rust fixture",&initial).unwrap();
+        let warm=load_disk_cache(&file,"rust fixture");
+        let restarted=scan_cached(&root,None,&job(),false,&DirtyPaths::default(),&warm).unwrap();
+        assert!(restarted.warm_hits>0);
+        assert_eq!(query_lib(&initial,group),query_lib(&restarted,group));
+        assert_eq!(query_lib(&initial,multiline),query_lib(&restarted,multiline));
+        fs::remove_file(root.join("src/nested/other.rs")).unwrap();
+        let updated=scan(&root,Some(&restarted),&job(),false).unwrap();
+        assert_eq!(query_lib(&updated,group)["partialResolution"],true);
+        assert_eq!(query_lib(&updated,group)["candidates"],json!(["src/inline/nested.rs","src/regular.rs"]));
         fs::remove_dir_all(temp).unwrap();
     }
     #[test]fn shared_source_scope_budget_and_invalidation(){

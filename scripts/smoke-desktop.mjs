@@ -413,6 +413,10 @@ try{
  await writeFile(join(source,".env"),"DO_NOT_INDEX=1");
  await writeFile(join(source,"main.ts"),"import {helper} from './helper';\nimport '@fixture/helper';\nexport const run=()=>helper();\n");await writeFile(join(source,"helper.ts"),"export function helper(){return 1;}\n");
  await writeFile(join(source,"settings.yml"),"🌊 ÉnergieCircuit\n");
+ await mkdir(join(source,"src"));
+ await writeFile(join(source,"Cargo.toml"),'[package]\nname="smoke"\nversion="0.1.0"\n');
+ await writeFile(join(source,"src","lib.rs"),"mod store;\nuse crate::store::StoreEntry;\n");
+ await writeFile(join(source,"src","store.rs"),"pub struct StoreEntry;\n");
  await writeFile(join(source,"broken.ts"),"export function incomplete( {\n");
  await writeFile(join(source,"tsconfig.json"),'{ "extends": "./alias-base.json" }');
  await writeFile(join(source,"alias-base.json"),'{ "compilerOptions": { "paths": { "@fixture/*": ["./*"] }, }, }');
@@ -435,6 +439,12 @@ try{
  await page.getByRole("textbox",{name:"Search text terms",exact:true}).fill("énergiecircuit");
  await page.getByRole("button",{name:/^ÉnergieCircuit.*settings\.yml/}).click();
  await page.locator(".source-highlight").filter({hasText:"ÉnergieCircuit"}).waitFor();
+ await page.getByRole("button",{name:"Imports",exact:true}).click();
+ await page.getByRole("textbox",{name:"Search syntax observations",exact:true}).fill("crate::store::StoreEntry");
+ await page.getByRole("button",{name:/^crate::store::StoreEntry/}).click();
+ await page.getByRole("button",{name:"src/store.rs",exact:true}).click();
+ await page.locator(".source-code").filter({hasText:"pub struct StoreEntry"}).waitFor();
+ console.log("Repository Rust modules: candidate from declared mod and native source navigation PASS");
  await page.getByRole("button",{name:"Files",exact:true}).click();
  await page.getByRole("button",{name:/example.rs/}).click();
  console.log("Repository text terms: case-insensitive Unicode match with exact source navigation PASS");
@@ -909,6 +919,12 @@ try{
   startByte:termHit.range.startByte,endByte:termHit.range.endByte});
  assert.equal(JSON.parse(termSource.content[0].text).text,"ÉnergieCircuit");
  console.log("MCP text terms: scoped lexical search and exact UTF-8 read PASS");
+ const rustUseReply=await tool("search_repository",{query:"crate::store::StoreEntry",kind:"imports",matchMode:"exact",path:"src/lib.rs",budgetBytes:1024});
+ assert.equal(rustUseReply.isError,false);
+ const rustUse=JSON.parse(rustUseReply.content[0].text).items[0];
+ assert.deepEqual(rustUse.resolution.candidates,["src/store.rs"]);
+ assert.equal(rustUse.resolution.status,"candidate");
+ console.log("MCP Rust modules: scoped import query returns the declared candidate PASS");
  const fact=symbols.items[0],sourceArgs={path:fact.path,hash:fact.hash,generation:symbols.generation,startByte:fact.declarationRange.startByte,endByte:fact.declarationRange.endByte,budgetBytes:1024};
  const evidence=JSON.parse((await tool("read_source",sourceArgs)).content[0].text);assert.equal(evidence.text,"fn changed_smoke() {}");
  assert.equal((await tool("read_source",{...sourceArgs,path:".env"})).isError,true);

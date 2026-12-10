@@ -17,6 +17,10 @@ The repository snapshot includes bounded per-file syntax observations parsed wit
 
 In the desktop Repository view, open **Index details** and select **Incomplete syntax** to filter the current snapshot to affected files. The ordinary path search and pagination still apply. Each result shows the available reason, such as a syntax error, size limit or file change during scanning. Select a readable file to inspect its source.
 
+## Rust module paths
+
+For Rust imports rooted at crate, self or super, Architect follows indexed mod declarations from conventional Cargo library, binary, example, test and benchmark entry files. It supports nested inline modules, module.rs and module/mod.rs files, literal path attributes on external declarations, groups, aliases and glob paths. Results are candidate files with the original use range and hash. Competing file candidates are reported as ambiguous. Conditional module declarations are marked and cfg expressions are left unevaluated. Custom Cargo targets, conditional path overrides, top-level re-export chains, external crates and uses outside module scope can remain unresolved. Candidate paths come exclusively from the indexed snapshot.
+
 ## Text terms
 
 Choose **Text** in the Repository index to find terms in UTF-8 files outside the supported syntax grammars. Common examples are Markdown, YAML, and sources in other programming languages. Search a term or use **Exact name** for case-sensitive matching. Each file contributes the first occurrence of up to 512 distinct terms. Terms can include letters, digits and underscores, up to 96 UTF-8 bytes. The index reads the first 256 KiB for lexical evidence and retains at most 100,000 terms per snapshot. The desktop and MCP report incomplete coverage. Selecting a result uses its original UTF-8 range and indexed fingerprint. An authorized `search_repository` call can request `kind: text` under the same approved repository scope. Text terms are lexical evidence.
