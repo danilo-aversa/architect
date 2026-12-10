@@ -137,7 +137,7 @@ async function contextFor(viewport,theme,empty=false,variant="normal",motion="re
   // addInitScript is registered for every frame by Playwright, including
   // the deliberately scriptless UCS iframe. Chromium's security rejection
   // of that fixture injection is expected; never grant allow-scripts.
-  if(m.text()==="Blocked script execution in 'about:blank' because the document's frame is sandboxed and the 'allow-scripts' permission is not set."){
+  if(["about:blank","about:srcdoc"].some(url=>m.text()===`Blocked script execution in '${url}' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.`)){
    console.log("UX_SCRIPTLESS_FRAME_FIXTURE_BLOCKED");return;
   }
   errors.push(m.text());
