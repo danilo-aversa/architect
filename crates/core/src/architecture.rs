@@ -470,6 +470,30 @@ fn snapshot_record(tx:&Transaction<'_>,p:&str,i:&str,typ:&str,action:&str)->Resu
     tx.execute("INSERT INTO architecture_history VALUES(?,?,?,?,?)",params![p,typ,i,revision.parse::<i64>()?,v.to_string()])?;
     log(tx,p,i,action,revision)?;Ok(v)
 }
+// A portable snapshot is evidence of a particular local library revision,
+// not permission to invent a component or to resolve another project's data.
+fn validate_reusable_references(c:&Connection,p:&str,ui:&Value)->Result<()>{
+    let mut verified=std::collections::HashMap::<(String,String),Value>::new();
+    for node in model_list(ui,"nodes",usize::MAX)?{
+        let Some(def)=node.get("definition")else{continue};
+        let key=s(def,"key")?;let revision=s(def,"revision")?;
+        let cache_key=(key.to_owned(),revision.to_owned());
+        if !verified.contains_key(&cache_key){
+            let target:String=c.query_row("SELECT id FROM architecture_entities WHERE project_id=?1 AND json_extract(model_json,'$.ui.key')=?2",params![p,key],|r|r.get(0)).optional()?.ok_or_else(||anyhow!("Reusable component is not registered in this project: {key}"))?;
+            let historical=historical_entity(c,p,&target,revision)?;
+            let expected=&historical["model"]["ui"];
+            ensure!(expected["key"]==key&&expected["subtype"]=="Prototype"&&expected["frames"].as_array().is_some_and(|v|v.len()==1),"Invalid reusable component revision");
+            let mut frame=expected["frames"][0].clone();
+            frame.as_object_mut().ok_or_else(||anyhow!("Invalid reusable frame"))?.remove("sourceLink");
+            verified.insert(cache_key.clone(),json!({"frames":[frame],"nodes":expected["nodes"].clone()}));
+        }
+        let source:Value=serde_json::from_str(s(def,"source")?)?;
+        let normalized=validate_ui(&json!({"ui":{"subtype":"Prototype","key":"prototype.reusable.verify","provenance":"Declared","frames":[source["frame"].clone()],"nodes":source["nodes"].clone(),"initialScreen":source["frame"]["name"].clone()}}))?;
+        let normalized=&normalized["ui"];
+        ensure!(verified[&cache_key]["frames"]==normalized["frames"]&&verified[&cache_key]["nodes"]==normalized["nodes"],"Reusable component snapshot differs from its registered revision: {key} r{revision}");
+    }
+    Ok(())
+}
 fn save_entity(c:&mut Connection,p:&str,a:&Value)->Result<Value>{save_entity_at(c,p,a,false)}
 fn save_entity_at(c:&mut Connection,p:&str,a:&Value,map_position:bool)->Result<Value>{
     let i=id(a,"id")?;let name=field(a,"name",256,true)?.trim();
@@ -479,6 +503,7 @@ fn save_entity_at(c:&mut Connection,p:&str,a:&Value,map_position:bool)->Result<V
     let description=field(a,"description",16*1024,false)?;
     let tx=c.transaction()?;get_project(&tx,p)?;
     let validated:Value=serde_json::from_str(&model)?;
+    validate_reusable_references(&tx,p,&validated["ui"])?;
     for item in model_list(&validated["ui"], "assets", usize::MAX)? {
         let hash = s(item, "hash")?;
         if ui_assets::exists(&tx, p, hash)? { continue; }
@@ -504,6 +529,7 @@ fn save_entity_at(c:&mut Connection,p:&str,a:&Value,map_position:bool)->Result<V
         "architecture.entity.created"
     }else{
         let old=entity(&tx,p,i)?;
+        if old["model"]["ui"]["key"].as_str().is_some_and(|k|k.starts_with("component.composed.")){ensure!(old["model"]["ui"]["key"]==validated["ui"]["key"],"Reusable component identity cannot change");}
         if old["kind"]!=kind{
             let incompatible:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM architecture_edges WHERE project_id=?1 AND archived=0 AND ((cardinality_json IS NOT NULL AND (from_id=?2 OR (target_kind='entity' AND target_id=?2)) AND ?3<>'Data entity') OR (target_kind='entity' AND target_id=?2 AND relation IN ('produces','consumes') AND ?3<>'Event')))",params![p,i,kind],|r|r.get(0))?;
             ensure!(!incompatible,"Archive incompatible relationships before changing entity type");
@@ -1330,12 +1356,22 @@ mod tests{
         let prior=dispatch(&mut c,"architecture.revision",&json!({"projectId":p,"id":proto,"revision":"1"})).unwrap();assert_eq!(prior["model"]["ui"]["nodes"].as_array().unwrap().len(),4096);
     }
     #[test]fn reusable_ucs_definition_is_validated_and_persisted(){
-        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let child=uid();let instance=uid();let definition_key=format!("component.composed.{}",uid());
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let child=uid();let instance=uid();let definition_id=uid();let definition_key=format!("component.composed.{}",definition_id);
         let rect=json!({"x":0,"y":0,"width":1,"height":1});
         let source=json!({"format":"architect-composition-v1","library":"architect.native.v1","frame":{"name":"Shared","width":900,"height":600,"background":"","compositionVersion":1},"nodes":[{"id":child,"kind":"Text","label":"Reusable text","value":"","variant":"secondary","state":"Default","screen":"Shared","rect":rect,"componentKey":"component.text","componentRevision":"1"}]}).to_string();
         let mut req=json!({"projectId":p,"id":entity,"name":"Reusable instances","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.reuse","provenance":"Declared","frames":[{"name":"Main","width":900,"height":600,"background":"","compositionVersion":1}],"nodes":[{"id":instance,"kind":"Frame","label":"Shared","value":"","variant":"secondary","state":"Default","screen":"Main","rect":rect,"componentKey":"component.composed","componentRevision":"1","definition":{"key":definition_key,"revision":"1","source":source}}]}}});
+        assert!(dispatch(&mut c,"architecture.save",&req).is_err(),"Unregistered definition must fail");
+        let decoded:Value=serde_json::from_str(&source).unwrap();
+        let mut definition=json!({"projectId":p,"id":definition_id,"name":"Reusable text","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":definition_key,"provenance":"Declared","frames":[decoded["frame"].clone()],"nodes":decoded["nodes"].clone(),"initialScreen":"Shared"}}});
+        dispatch(&mut c,"architecture.save",&definition).unwrap();
         let saved=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(saved["model"]["ui"]["nodes"][0]["definition"]["source"],source);
-        req["revision"]=json!("1");req["model"]["ui"]["nodes"][0]["componentRevision"]=json!("2");assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+        definition["revision"]=json!("1");definition["model"]["ui"]["nodes"][0]["label"]=json!("New revision");
+        dispatch(&mut c,"architecture.save",&definition).unwrap();
+        let mut historical=req.clone();historical["revision"]=json!("1");assert!(dispatch(&mut c,"architecture.save",&historical).is_ok(),"Pinned r1 remains valid after r2");
+        req["revision"]=json!("2");
+        let mut forged=req.clone();let mut changed=decoded.clone();changed["nodes"][0]["label"]=json!("Forged");forged["model"]["ui"]["nodes"][0]["definition"]["source"]=json!(changed.to_string());assert!(dispatch(&mut c,"architecture.save",&forged).is_err());
+        let q=project(&mut c);let mut foreign=req.clone();foreign["projectId"]=json!(q);foreign["id"]=json!(uid());foreign["revision"]=Value::Null;assert!(dispatch(&mut c,"architecture.save",&foreign).is_err());
+        req["revision"]=json!("2");req["model"]["ui"]["nodes"][0]["componentRevision"]=json!("2");assert!(dispatch(&mut c,"architecture.save",&req).is_err());
         req["model"]["ui"]["nodes"][0]["componentRevision"]=json!("1");
         let mut recursive:Value=serde_json::from_str(&source).unwrap();recursive["nodes"][0]["definition"]=json!({"key":definition_key,"revision":"1","source":source});
         req["model"]["ui"]["nodes"][0]["definition"]["source"]=json!(recursive.to_string());assert!(dispatch(&mut c,"architecture.save",&req).is_err());
