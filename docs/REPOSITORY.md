@@ -34,3 +34,5 @@ Repository → Local Git reads the attached root's ordinary `.git/HEAD` and reso
 ## Disposable warm syntax cache
 
 Desktop passes the explicitly configured Cache directory to Rust Core. A bounded, versioned, workspace/root/project-specific syntax cache (four replaceable slots, at most 32 MiB per slot) persists complete observations and fingerprints, never raw source bodies. A new process still requires a normal scan: each reused syntax result must match newly read source bytes, SHA-256, parser version and grammar; an explicit full rescan ignores the disk cache. Incomplete syntax/call observations are not persisted. Malformed, stale, unavailable and linked cache files are ignored. Janitor removes recognized cache files after seven days. The authored database, backups, source grant IDs and MCP permissions do not contain this cache, and no restored stale snapshot is exposed. This optimizes re-parsing after restart, not file traversal or hashing; performance improvement is unmeasured.
+
+The Index details → Last scan section exposes Warm cache hits for the most recent scan; the count excludes in-memory reuse and does not imply a performance benchmark.

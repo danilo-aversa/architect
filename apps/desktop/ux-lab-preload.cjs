@@ -77,7 +77,7 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
    case"chat.list":v=page(variant==="empty-project"?[]:[slot],a);break;
    case"chat.get":v=slot;break;
    case"chat.history":v=page([{id:uid(612),conversationId:slot.conversationId,kind:"Delivery",at:stamp,payload:{outcome:"Partial",result:"Updated renderer",nextAction:"Review screenshots"}}],a);break;
-   case"repository.status":v={watchEnabled:true,watchPending:false,watchFaulted:false,attached:true,status:"ready",hasSnapshot:true,generation,snapshotAtMs:Date.parse(stamp),files:files.length,semanticFacts:2,semanticPartialFiles:0,callSites:1,callPartialFiles:0,parserVersion:"fixture",partial:false,errors:0,changed:0,removed:0,readBytes:8032,elapsedMs:30,visited:2,found:2};break;
+   case"repository.status":v={watchEnabled:true,watchPending:false,watchFaulted:false,attached:true,status:"ready",hasSnapshot:true,generation,snapshotAtMs:Date.parse(stamp),files:files.length,semanticFacts:2,semanticPartialFiles:0,callSites:1,callPartialFiles:0,parserVersion:"fixture",partial:false,errors:0,changed:0,removed:0,readBytes:8032,warmCacheHits:0,elapsedMs:30,visited:2,found:2};break;
    case"repository.git.head":v={state:"branch",branch:"main",commit:"a".repeat(40),detail:"Loose reference",checkedAtMs:Date.parse(stamp)};break;
    case"repository.share.info":v={ready:true,root,scopeId:uid(702)};break;
    case"repository.list":v={...page(variant==="empty-project"?[]:filter(files,a),a),generation};break;

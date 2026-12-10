@@ -91,7 +91,7 @@ fn write_disk_cache(path:&Path,identity:&str,s:&Snapshot)->Result<()>{
 }
 #[derive(Clone,Debug)]
 struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,analysis:Option<Arc<Analysis>>}
-struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64}
+struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64,warm_hits:u64}
 #[derive(Clone)]
 struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
 struct State{scope_id:String,root:PathBuf,watch:Option<RepoWatch>,snapshot:Option<Arc<Snapshot>>,job:Option<Job>,status:&'static str,error:Option<String>,last_used:Instant}
@@ -113,6 +113,7 @@ fn cache()->&'static Mutex<Cache>{CACHE.get_or_init(||Mutex::new(HashMap::new())
 fn lock()->Result<std::sync::MutexGuard<'static,Cache>>{cache().lock().map_err(|_|anyhow!("Repository cache unavailable"))}
 fn denied(name:&str)->bool{
     let n=name.to_ascii_lowercase();
+    if n.starts_with("architect-repository-")&&(n.ends_with(".json")||n.ends_with(".tmp")){return true;}
     [".git",".svn",".hg","node_modules","target","dist","build","out","vendor",".next",".nuxt",".cache","coverage",".venv","venv","__pycache__",".idea",".terraform",".ssh",".aws",".gnupg",".npmrc",".pypirc","credentials","credentials.json","secrets","secrets.json","id_rsa","id_ed25519"].contains(&n.as_str())
       ||n.starts_with("mcp-chat-")||n=="mcp-local.json"||n.starts_with("mcp-local.json.")||n=="mcp-remote.json"||n.starts_with("mcp-remote.json.")||n==".env"||n.starts_with(".env.")||n.ends_with(".pem")||n.ends_with(".pfx")||n.ends_with(".p12")||n.ends_with(".key")||n.ends_with(".sqlite")||n.ends_with(".sqlite-wal")||n.ends_with(".sqlite-shm")
 }
@@ -215,7 +216,7 @@ fn scan_dirty(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPa
 fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPaths,warm:&HashMap<String,Value>)->Result<Snapshot>{
     let full=full||dirty.full;
     let start=Instant::now();let mut previous:HashMap<&str,&Entry>=old.map(|v|v.files.iter().map(|e|(e.path.as_str(),e)).collect()).unwrap_or_default();
-    let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut path_bytes=0usize;let mut semantic_count=0usize;let mut semantic_partial=0usize;let mut call_count=0usize;let mut call_partial=0usize;
+    let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut warm_hits=0u64;let mut path_bytes=0usize;let mut semantic_count=0usize;let mut semantic_partial=0usize;let mut call_count=0usize;let mut call_partial=0usize;
     let mut builder=WalkBuilder::new(root);
     builder.hidden(false).follow_links(false).require_git(false).git_global(false).git_exclude(true).git_ignore(true).ignore(true).parents(false).max_depth(Some(64));
     builder.filter_entry(|e|e.depth()==0||(!denied(e.file_name().to_str().unwrap_or(""))&&e.metadata().map(|m|!linked(&m)).unwrap_or(false)));
@@ -247,7 +248,7 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
                 else{let kind=if data.contains(&0)||std::str::from_utf8(&data).is_err(){"binary"}else{"text"};let digest=hash(&data);
                     if kind=="text"{if let Some(g)=grammar{
                         if let Some(prior)=old_entry.filter(|o|!full&&o.hash.as_deref()==Some(&digest)).and_then(|o|o.analysis.clone()).filter(|a|a.status=="complete"){analysis=Some(prior);}
-                        else if let Some(cached)=warm.get(&rel).filter(|_|!full).and_then(|v|cached_analysis(v,&digest,g,&data,MAX_FACTS_TOTAL.saturating_sub(semantic_count))){analysis=Some(Arc::new(cached));}
+                        else if let Some(cached)=warm.get(&rel).filter(|_|!full).and_then(|v|cached_analysis(v,&digest,g,&data,MAX_FACTS_TOTAL.saturating_sub(semantic_count))){warm_hits+=1;analysis=Some(Arc::new(cached));}
                         else{analysis=Some(Arc::new(semantic::analyze(g,&data,&job.cancel,MAX_FACTS_TOTAL.saturating_sub(semantic_count))));}
                     }}(kind,Some(digest))}
             },
@@ -266,7 +267,7 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
     if job.cancel.load(Ordering::Relaxed){bail!("Scan cancelled");}
     files.sort_by(|a,b|a.path.cmp(&b.path));
     let removed=if partial||errors>0{0}else{previous.len() as u64};
-    Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,semantic_count,semantic_partial,call_count,call_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64})
+    Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,semantic_count,semantic_partial,call_count,call_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64,warm_hits})
 }
 fn status(state:Option<&State>,attached:bool)->Value{
     let s=state.and_then(|s|s.snapshot.as_ref());
@@ -275,7 +276,7 @@ fn status(state:Option<&State>,attached:bool)->Value{
     json!({"attached":attached,"status":state.map(|s|s.status).unwrap_or("idle"),"error":state.and_then(|s|s.error.as_deref()),
        "watchEnabled":watch.is_some(),"watchPending":pending,"watchFaulted":faulted,"hasSnapshot":s.is_some(),"generation":s.map(|s|&s.generation),"snapshotAtMs":s.map(|s|s.created_at_ms),"semanticFacts":s.map(|s|s.semantic_count).unwrap_or(0),"semanticPartialFiles":s.map(|s|s.semantic_partial).unwrap_or(0),"callSites":s.map(|s|s.call_count).unwrap_or(0),"callPartialFiles":s.map(|s|s.call_partial).unwrap_or(0),"parserVersion":semantic::VERSION,"files":s.map(|s|s.files.len()).unwrap_or(0),"partial":s.is_some_and(|s|s.partial),
        "errors":s.map(|s|s.errors).unwrap_or(0),"changed":s.map(|s|s.changed).unwrap_or(0),"removed":s.map(|s|s.removed).unwrap_or(0),
-       "readBytes":s.map(|s|s.read_bytes).unwrap_or(0),"elapsedMs":s.map(|s|s.elapsed).unwrap_or(0),
+       "warmCacheHits":s.map(|s|s.warm_hits).unwrap_or(0),"readBytes":s.map(|s|s.read_bytes).unwrap_or(0),"elapsedMs":s.map(|s|s.elapsed).unwrap_or(0),
        "visited":j.map(|j|j.visited.load(Ordering::Relaxed)).unwrap_or(0),"found":j.map(|j|j.found.load(Ordering::Relaxed)).unwrap_or(0)})
 }
 fn start(p:&str,root:PathBuf,full:bool)->Result<Value>{start_scan(p,root,full,None)}
@@ -305,7 +306,7 @@ fn start_scan(p:&str,root:PathBuf,full:bool,automatic:Option<&str>)->Result<Valu
             let path=disk_cache_file(&project,&root);let identity=cache_identity(&project,&root);
             let warm=if previous.is_none()&&!full{path.as_deref().map(|p|load_disk_cache(p,&identity)).unwrap_or_default()}else{HashMap::new()};
             let result=scan_cached(&root,previous.as_deref(),&worker,full,&dirty,&warm);
-            if let (Ok(snapshot),Some(path))=(&result,&path){if !worker.cancel.load(Ordering::Relaxed)&&!snapshot.partial{let _=write_disk_cache(path,&identity,snapshot);}}
+            if let (Ok(snapshot),Some(path))=(&result,&path){if !worker.cancel.load(Ordering::Relaxed)&&!snapshot.partial&&(previous.is_none()||full||snapshot.changed>0||snapshot.removed>0){let _=write_disk_cache(path,&identity,snapshot);}}
             result
         });
         if let Ok(mut all)=lock(){if let Some(s)=all.get_mut(&project){if s.job.as_ref().is_some_and(|j|Arc::ptr_eq(&j.cancel,&worker.cancel)){
@@ -646,6 +647,7 @@ mod tests{
         let first=scan(&root,None,&job(),true).unwrap();let file=root.join("cache.json");
         write_disk_cache(&file,"fixture",&first).unwrap();let warm=load_disk_cache(&file,"fixture");
         assert_eq!(warm.len(),1);assert!(load_disk_cache(&file,"other").is_empty());
+        let hit=scan_cached(&root,None,&job(),false,&DirtyPaths::default(),&warm).unwrap();assert_eq!(hit.warm_hits,1);assert!(hit.read_bytes>0);
         let data=fs::read(&source).unwrap();let original=cached_analysis(&warm["main.rs"],&hash(&data),Grammar::Rust,&data,100).unwrap();
         assert_eq!(original.facts[0].name,"original");assert!(cached_analysis(&warm["main.rs"],&hash(&data),Grammar::TypeScript,&data,100).is_none());
         let mut tampered=warm["main.rs"].clone();tampered["facts"][0]["name"]=json!("fabricated");assert!(cached_analysis(&tampered,&hash(&data),Grammar::Rust,&data,100).is_none());
