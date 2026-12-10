@@ -11,9 +11,11 @@ const MAX_NODES: usize = 120_000;
 pub(crate) const MAX_FACTS_PER_FILE: usize = 512;
 pub(crate) const MAX_FACTS_TOTAL: usize = 100_000;
 pub(crate) const MAX_CALLS_TOTAL: usize = 100_000;
-const MAX_CALLS_PER_FILE: usize = 256;
+pub(crate) const MAX_CALLS_PER_FILE: usize = 256;
+pub(crate) const MAX_REFERENCES_PER_FILE: usize = 256;
+pub(crate) const MAX_REFERENCES_TOTAL: usize = 100_000;
 const MAX_NAME_BYTES: usize = 256;
-pub(crate) const VERSION: &str = "syntax-v2/ts0.25.10-rs0.24.2-js0.23.1-ts0.23.2";
+pub(crate) const VERSION: &str = "syntax-v4/ts0.25.10-rs0.24.2-js0.23.1-ts0.23.2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Grammar { Rust, JavaScript, TypeScript, Tsx }
@@ -58,25 +60,110 @@ pub(crate) struct Fact {
     pub declaration: Range,
     pub is_import: bool,
     pub relative_literal: bool,
+    pub rust_scope: Option<RustScope>,
 }
 impl Fact {
+    pub(crate) fn cache_json(&self) -> Value {
+        let mut value=self.json();
+        if let Some(scope)=&self.rust_scope {
+            value["rustScope"]=json!({"modules":scope.modules,"module":scope.module.as_ref().map(|m|json!({
+                "inline":m.inline,"path":m.path,"conditional":m.conditional,"opaque":m.opaque
+            }))});
+        }
+        value
+    }
     pub(crate) fn json(&self)->Value {
         json!({"kind":self.kind,"name":self.name,"range":self.range.json(),"declarationRange":self.declaration.json(),
             "evidence":"syntax","isImport":self.is_import})
     }
 }
+#[derive(Clone, Debug)]
+pub(crate) struct RustScope {
+    pub modules: Vec<String>,
+    pub module: Option<RustModule>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RustModule {
+    pub inline: bool,
+    pub path: Option<String>,
+    pub conditional: bool,
+    pub opaque: bool,
+}
+
+pub(crate) fn rust_name(value: &str) -> Option<&str> {
+    let value = value.strip_prefix("r#").unwrap_or(value);
+    let mut chars = value.chars();
+    let first = chars.next()?;
+    ((first == '_' || first.is_alphabetic())
+        && chars.all(|ch| ch == '_' || ch.is_alphanumeric())
+        && value.len() <= MAX_NAME_BYTES)
+        .then_some(value)
+}
+
+fn rust_scope(n: Node<'_>, source: &[u8]) -> Option<RustScope> {
+    let mut scope = Vec::new();
+    let mut ancestor = n.parent()?;
+    loop {
+        match ancestor.kind() {
+            "source_file" => break,
+            "declaration_list" => {
+                let owner = ancestor.parent()?;
+                if owner.kind() != "mod_item" || scope.len() >= 24 { return None; }
+                scope.push(rust_name(text(owner.child_by_field_name("name")?, source)?)?.to_owned());
+                ancestor = owner.parent()?;
+            }
+            _ => return None,
+        }
+    }
+    scope.reverse();
+    let module = (n.kind() == "mod_item").then(|| {
+        let inline = n.child_by_field_name("body").is_some();
+        let mut info = RustModule { inline, path: None, conditional: false, opaque: false };
+        let mut previous = n.prev_named_sibling();
+        while let Some(node) = previous {
+            previous = node.prev_named_sibling();
+            if matches!(node.kind(), "line_comment" | "block_comment") { continue; }
+            if node.kind() != "attribute_item" { break; }
+            let Some(attr) = node.named_child(0) else { continue; };
+            let attr_name = attr.named_child(0).and_then(|name| text(name, source));
+            match attr_name {
+                Some("cfg") => info.conditional = true,
+                Some("cfg_attr") => { info.conditional = true; info.opaque = true; }
+                Some("path") => {
+                    let path = attr.child_by_field_name("value")
+                        .and_then(|value| text(value, source))
+                        .and_then(|value| value.strip_prefix('"')?.strip_suffix('"'))
+                        .filter(|value| !value.is_empty() && value.len()<=512
+                            && !value.contains(['\\',':','\0']) && !value.starts_with('/'));
+                    if inline || path.is_none() || info.path.is_some() {
+                        info.opaque = true;
+                    } else {
+                        info.path = path.map(str::to_owned);
+                    }
+                }
+                _ => {}
+            }
+        }
+        info
+    });
+    Some(RustScope { modules: scope, module })
+}
+
 #[derive(Clone,Debug)]
 pub(crate) struct Analysis {
     pub grammar: Grammar,
     pub facts: Vec<Fact>,
     pub calls: Vec<Fact>,
     pub calls_partial: bool,
+    pub references: Vec<Fact>,
+    pub references_partial: bool,
     pub status: &'static str,
     pub syntax_errors: bool,
 }
 impl Analysis {
     fn empty(grammar:Grammar,status:&'static str)->Self {
-        Self{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:true,status,syntax_errors:false}
+        Self{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:true,references:Vec::new(),references_partial:grammar==Grammar::Rust,status,syntax_errors:false}
     }
 }
 fn text<'a>(n:Node<'_>,source:&'a [u8])->Option<&'a str>{
@@ -111,7 +198,7 @@ fn symbol(n:Node<'_>,g:Grammar,source:&[u8])->Option<Fact>{
     let ident=n.child_by_field_name("name")?;
     // Destructuring and computed properties require a different model. Do not invent names.
     if !matches!(ident.kind(),"identifier"|"type_identifier"|"property_identifier"|"private_property_identifier"){return None;}
-    Some(Fact{kind:k,name:name(ident,source)?,range:Range::of(ident),declaration:Range::of(n),is_import:false,relative_literal:false})
+    Some(Fact{kind:k,name:name(ident,source)?,range:Range::of(ident),declaration:Range::of(n),is_import:false,relative_literal:false,rust_scope:None})
 }
 fn literal(n:Node<'_>,source:&[u8])->Option<(String,bool)>{
     if n.kind()!="string"{return None;}
@@ -129,7 +216,10 @@ fn import(n:Node<'_>,g:Grammar,source:&[u8])->Option<Fact>{
         Grammar::Rust=>{
             if n.kind()!="use_declaration"{return None;}
             let target=n.child_by_field_name("argument")?;
-            ("use",target,name(target,source)?,false)
+            let value=text(target,source)?;
+            if value.is_empty() || value.len()>MAX_NAME_BYTES
+                || value.chars().any(|ch|ch.is_control()&&!matches!(ch,'\r'|'\n'|'\t')){return None;}
+            ("use",target,value.to_owned(),false)
         },
         _=>{
             // ESM import/export-from only. Dynamic import and require may be shadowed
@@ -140,7 +230,7 @@ fn import(n:Node<'_>,g:Grammar,source:&[u8])->Option<Fact>{
             (kind,target,value,relative)
         }
     };
-    Some(Fact{kind,name:value,range:Range::of(target),declaration:Range::of(n),is_import:true,relative_literal:relative})
+    Some(Fact{kind,name:value,range:Range::of(target),declaration:Range::of(n),is_import:true,relative_literal:relative,rust_scope:None})
 }
 // The terminal name is observed syntax, not a resolved function identity.
 // Computed, indirect, macro and dynamically selected callees are omitted.
@@ -150,7 +240,7 @@ fn call(n:Node<'_>,source:&[u8])->Option<Fact>{
     for _ in 0..8{
         match callee.kind(){
             "identifier"|"field_identifier"|"property_identifier"|"private_property_identifier"=>{
-                return Some(Fact{kind:"call",name:name(callee,source)?,range:Range::of(callee),declaration:Range::of(n),is_import:false,relative_literal:false});
+                return Some(Fact{kind:"call",name:name(callee,source)?,range:Range::of(callee),declaration:Range::of(n),is_import:false,relative_literal:false,rust_scope:None});
             }
             "scoped_identifier"=>callee=callee.child_by_field_name("name")?,
             "field_expression"=>callee=callee.child_by_field_name("field")?,
@@ -161,6 +251,47 @@ fn call(n:Node<'_>,source:&[u8])->Option<Fact>{
     }
     None
 }
+/// Identify a Rust type spelling in the AST, including named constructions and patterns.
+fn rust_reference(node: Node<'_>, source: &[u8]) -> Option<Fact> {
+    if !matches!(node.kind(), "type_identifier" | "identifier") {
+        return None;
+    }
+
+    let mut expression = node;
+    let mut parent = expression.parent()?;
+    // Only climb fields that wrap the same name. Generic arguments are separate uses.
+    for _ in 0..4 {
+        let field = match parent.kind() {
+            "scoped_type_identifier" | "scoped_identifier" => "name",
+            "generic_type" | "generic_type_with_turbofish" => "type",
+            _ => break,
+        };
+        if parent.child_by_field_name(field) != Some(expression) {
+            break;
+        }
+        expression = parent;
+        parent = expression.parent()?;
+    }
+
+    let kind = match parent.kind() {
+        "struct_expression" if parent.child_by_field_name("name") == Some(expression) => "struct construction",
+        "struct_pattern" | "tuple_struct_pattern" if parent.child_by_field_name("type") == Some(expression) => "struct pattern",
+        "struct_item" | "enum_item" | "union_item" | "trait_item" | "type_item" | "associated_type"
+        | "type_parameter" | "enum_variant" if parent.child_by_field_name("name") == Some(expression) => return None,
+        _ if node.kind() == "type_identifier" => "type use",
+        _ => return None,
+    };
+    Some(Fact {
+        kind,
+        name: name(node, source)?,
+        range: Range::of(node),
+        declaration: Range::of(expression),
+        is_import: false,
+        relative_literal: false,
+        rust_scope: None,
+    })
+}
+
 #[allow(deprecated)]
 pub(crate) fn analyze(grammar:Grammar,source:&[u8],cancel:&AtomicBool,max_facts:usize)->Analysis{
     if source.len()>MAX_PARSE_BYTES{return Analysis::empty(grammar,"too-large");}
@@ -173,13 +304,13 @@ pub(crate) fn analyze(grammar:Grammar,source:&[u8],cancel:&AtomicBool,max_facts:
     parser.set_timeout_micros(150_000);
     let Some(tree)=parser.parse(source,None)else{return Analysis::empty(grammar,"parse-timeout");};
     let root=tree.root_node();let syntax_errors=root.has_error();
-    let mut result=Analysis{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:syntax_errors,status:"complete",syntax_errors};
+    let mut result=Analysis{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:syntax_errors,references:Vec::new(),references_partial:grammar==Grammar::Rust&&syntax_errors,status:"complete",syntax_errors};
     let max=max_facts.min(MAX_FACTS_PER_FILE);
     let start=Instant::now();
     // Iterative cursor traversal: memory use does not depend on nesting depth.
     let mut cursor=root.walk();let mut count=0usize;
     loop {
-        if count>=MAX_NODES||start.elapsed()>Duration::from_millis(150)||cancel.load(Ordering::Relaxed){result.status="partial";result.calls_partial=true;break;}
+        if count>=MAX_NODES||start.elapsed()>Duration::from_millis(150)||cancel.load(Ordering::Relaxed){result.status="partial";result.calls_partial=true;result.references_partial=grammar==Grammar::Rust;break;}
         count+=1;
         let n=cursor.node();
         // Skip error subtrees, comments and literal contents. Recovered valid
@@ -187,10 +318,20 @@ pub(crate) fn analyze(grammar:Grammar,source:&[u8],cancel:&AtomicBool,max_facts:
         let skip=n.is_error()||n.is_missing()||matches!(n.kind(),"comment"|"line_comment"|"block_comment"|"string"|"string_literal"|"raw_string_literal"|"template_string"|"token_tree");
         if !skip{
             let fact=if !n.has_error(){import(n,grammar,source).or_else(||symbol(n,grammar,source))}else{None};
-            if let Some(f)=fact{
+            if let Some(mut f)=fact{
+                if grammar==Grammar::Rust { f.rust_scope=rust_scope(n,source); }
                 if result.facts.len()>=max{result.status="partial";}else{result.facts.push(f);}
             }
             if !n.has_error(){if let Some(f)=call(n,source){if result.calls.len()<MAX_CALLS_PER_FILE{result.calls.push(f);}else{result.calls_partial=true;}}}
+            if grammar == Grammar::Rust && !n.has_error() {
+                if let Some(reference) = rust_reference(n, source) {
+                    if result.references.len() < MAX_REFERENCES_PER_FILE {
+                        result.references.push(reference);
+                    } else {
+                        result.references_partial = true;
+                    }
+                }
+            }
             if cursor.goto_first_child(){continue;}
         }
         loop{
@@ -242,6 +383,36 @@ mod tests{
         assert_eq!(a.calls.iter().map(|f|f.name.as_str()).collect::<Vec<_>>(),vec!["save","save"]);
         let a=parse(Grammar::JavaScript,&format!("{} function later(){{}}","go();".repeat(300)));
         assert_eq!(a.calls.len(),256);assert!(a.calls_partial);assert!(a.facts.iter().any(|f|f.name=="later"));
+    }
+    #[test]
+    fn rust_references_keep_usage_ranges_and_exclude_declared_names() {
+        let src = r#"
+struct Hölder<T>(T);
+type Alias<T> = Hölder<T>;
+fn make<T: Clone>(input: lib::Hölder<T>) -> Hölder<T> {
+    let _ = lib::Hölder::<T> { value: input };
+    let lib::Hölder { value: _ } = input;
+    let lib::Hölder(_) = input;
+    // Hölder
+    let _ = "Hölder";
+    input
+}
+"#;
+        let analysis = parse(Grammar::Rust, src);
+        assert!(!analysis.syntax_errors);
+        assert!(!analysis.references_partial);
+        assert!(!analysis.references.iter().any(|reference| reference.name == "Alias"));
+        let holders: Vec<_> = analysis.references.iter().filter(|reference| reference.name == "Hölder").collect();
+        assert_eq!(holders.iter().map(|reference| reference.kind).collect::<Vec<_>>(),
+            ["type use", "type use", "type use", "struct construction", "struct pattern", "struct pattern"]);
+        for reference in holders {
+            assert_eq!(&src[reference.range.start..reference.range.end], "Hölder");
+        }
+        let many = format!("type Alias = ({});", "Hölder,".repeat(MAX_REFERENCES_PER_FILE + 1));
+        let bounded = parse(Grammar::Rust, &many);
+        assert_eq!(bounded.references.len(), MAX_REFERENCES_PER_FILE);
+        assert!(bounded.references_partial);
+        assert!(parse(Grammar::TypeScript, "type Alias = Holder;").references.is_empty());
     }
     #[test]fn js_tsx_and_recovery_limits(){
         let js=parse(Grammar::JavaScript,"export function launch() { return 1; }");
