@@ -8,6 +8,7 @@ import {AccordionSection,ListRow,Divider} from "./Collections.js";
 import {Checkbox,Switch,TextField,TextArea,Dropdown,NumberField,ReadOnlyValue,RadioGroup} from "./Controls.js";
 import {PasswordField,FieldCounter} from "./FieldExtras.js";
 import {StatusBadge,Tag,ProgressBar,DataTable} from "./DataDisplay.js";
+import type {DataRow,DataColumn} from "./data-model.js";
 import {LoadingBadge,LoadingState,ModalWindow} from "./Feedback.js";
 import {Panel,SelectableCard} from "./Surfaces.js";
 import {RecordToolbar,CollectionHeader} from "./Workspace.js";
@@ -104,7 +105,7 @@ function StudioNodeContent({node:n,onAction}:{node:StudioNode;onAction:(label:st
   case "component.selectable-card":control=<SelectableCard title={n.label} selected={checked} onSelect={()=>{setChecked(v=>!v);action();}}>{n.value}</SelectableCard>;break;
   case "component.record-toolbar":control=<RecordToolbar label={n.label}><Button variant={n.variant} onClick={action}>Save</Button></RecordToolbar>;break;
   case "component.collection-header":control=<CollectionHeader label={n.label} addLabel="Add" onAdd={action} disabled={disabled}/>;break;
-  case "component.data-table":{const data=items.map(line=>line.split("|").map(v=>v.trim()));const headings=data.shift()||["Name","Status"];const columns=headings.map((label,i)=>({id:"c"+i,label}));const rows=data.map((cells,i)=>({id:"r"+i,...Object.fromEntries(columns.map((c,j)=>[c.id,cells[j]||""]))}));control=<DataTable columns={columns} rows={rows}/>;break;}
+  case "component.data-table":{const data=items.map(line=>line.split("|").map(v=>v.trim()));const headings=data.shift()||["Name","Status"];const keys:DataColumn["id"][]=["name","status","category","reference","progress","updated"];const columns:DataColumn[]=headings.slice(0,keys.length).map((label,i)=>({id:keys[i],label,display:(row:DataRow)=>data[Number(row.id.slice(1))]?.[i]||""}));const rows:DataRow[]=data.map((cells,i)=>({id:"r"+i,name:cells[0]||"",status:cells[1]||"",category:"",reference:"",progress:0,updated:0}));control=<DataTable columns={columns} rows={rows}/>;break;}
   case "component.modal":control=<><Button variant={n.variant} disabled={disabled} onClick={()=>setOpen(true)}>{n.label}</Button><ModalWindow open={open} title={n.label} onClose={()=>setOpen(false)} footer={<Button variant="primary" onClick={()=>{setOpen(false);action();}}>Apply</Button>}><Text as="p">{n.value}</Text></ModalWindow></>;break;
   }
   return <div className="studio-native-binding" data-native-binding={key}>{control}</div>;
