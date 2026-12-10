@@ -45,7 +45,8 @@ test("local and remote packaging share skills, version and distinct identities w
 
 
 test("worker packages preserve the copied grant scope and coexist with the general Local package",async()=>{
- const root=await mkdtemp(join(tmpdir(),"architect-worker-package-test-"));
+ // The binder requires its output outside AppData, even if Windows TEMP points there.
+ const root=await mkdtemp(resolve(".architect-worker-package-test-"));
  try{
   const bridge=join(root,"architect-mcp.exe");
   await writeFile(bridge,"fixture, never executed");

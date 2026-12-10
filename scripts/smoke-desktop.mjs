@@ -1159,11 +1159,11 @@ try{
  const second=await page.evaluate(async({p,id,req})=>window.architect.call("chat.create",{projectId:p,id,requestId:req,label:"Smoke worker 2",role:"QA",area:"Verification",provider:"ChatGPT",link:""}),{p:project.id,id:randomUUID(),req:randomUUID()});
  const secondGrant=await page.evaluate(({p,s})=>window.architect.workerEnable(p,{workerSlotId:s.id,workerConversationId:s.conversationId},"local"),{p:project.id,s:second});
  const secondCfg=JSON.parse(await readFile(secondGrant.configPath,"utf8"));assert.notEqual(secondCfg.token,workerCfg.token);assert.notEqual(secondCfg.port,workerCfg.port);
- const setup=join(data,"worker-plugin-setup");
- execFileSync(process.execPath,[resolve("scripts/prepare-remote-plugin.mjs"),setup,"local"],{windowsHide:true,stdio:"pipe"});
+ const workerBundles=await mkdtemp(resolve(".architect-worker-bundles-"));
+ const setup=join(workerBundles,"setup");
  async function bindWorker(grant){
   const suffix=grant.grantId.slice(0,8),name="architect-worker-"+suffix;
-  const descriptor=join(data,name+".json"),archive=join(data,name+".zip"),expanded=join(data,name);
+  const descriptor=join(workerBundles,name+".json"),archive=join(workerBundles,name+".zip"),expanded=join(workerBundles,name);
   const command={command:grant.bridge,args:["--config",grant.configPath]};
   await writeFile(descriptor,JSON.stringify({mcpServers:{[name]:command}}));
   execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-File",join(setup,"Bind-ArchitectLocal.ps1"),
@@ -1176,7 +1176,11 @@ try{
   assert.deepEqual(mcp.mcpServers,{[name]:{...command,type:"stdio"}});
   return mcp.mcpServers[name];
  }
- const firstBinding=await bindWorker(workerGrant),secondBinding=await bindWorker(secondGrant);
+ let firstBinding,secondBinding;
+ try{
+  execFileSync(process.execPath,[resolve("scripts/prepare-remote-plugin.mjs"),setup,"local"],{windowsHide:true,stdio:"pipe"});
+  firstBinding=await bindWorker(workerGrant);secondBinding=await bindWorker(secondGrant);
+ }finally{await rm(workerBundles,{recursive:true,force:true});}
  const firstPeer=createBridge(firstBinding.args[1],firstBinding.command),secondPeer=createBridge(secondBinding.args[1],secondBinding.command);
  try{
   await Promise.all([firstPeer.initialize(),secondPeer.initialize()]);
