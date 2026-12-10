@@ -485,6 +485,7 @@ try{
  await page.getByRole("checkbox",{name:"Share indexed repository source (read only)"}).check();
  await page.getByRole("checkbox",{name:"Share authored architecture",exact:true}).check();
  await page.getByRole("combobox",{name:"Shared document"}).selectOption({label:"Smoke manual"});
+ await page.getByRole("checkbox",{name:"Allow updating sections in this document"}).check();
  await page.getByRole("combobox",{name:"Shared register"}).selectOption({label:"Technology register"});
  await page.getByRole("checkbox",{name:"Allow updating cells in this register"}).check();
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
@@ -495,7 +496,16 @@ try{
  const sectionBody=JSON.parse((await tool("get_document_section",{documentId:outline.documentId,id:section.id,revision:section.revision,bodyOffset:0,budgetBytes:1024})).content[0].text);
  assert.equal(sectionBody.value,"Revised configuration.");
  assert.equal((await tool("document_outline",{documentId:randomUUID()})).isError,true);
- console.log("Documents MCP: scoped outline, exact revision body window and foreign-document denial PASS");
+ const updateArgs={documentId:outline.documentId,id:section.id,revision:section.revision,body:"MCP updated configuration."};
+ const savedSection=JSON.parse((await tool("update_document_section",updateArgs)).content[0].text);
+ assert.equal(savedSection.saved,true);assert.notEqual(savedSection.revision,section.revision);
+ assert.equal((await tool("update_document_section",updateArgs)).isError,true);
+ assert.equal((await tool("update_document_section",{...updateArgs,documentId:randomUUID()})).isError,true);
+ const editedSection=JSON.parse((await tool("get_document_section",{documentId:outline.documentId,id:section.id,revision:savedSection.revision,bodyOffset:0})).content[0].text);
+ assert.equal(editedSection.value,"MCP updated configuration.");
+ const restoredSection=JSON.parse((await tool("update_document_section",{...updateArgs,revision:savedSection.revision,body:"Revised configuration."})).content[0].text);
+ assert.equal(restoredSection.saved,true);
+ console.log("Documents MCP: scoped outline, exact revision body window, authorized section update, stale and foreign-document denial PASS");
  const unified=JSON.parse((await tool("search_project",{query:"Smoke",domains:["architecture","work"],budgetBytes:2048})).content[0].text);
  assert.ok(unified.items.some(v=>v.domain==="architecture"&&v.title==="Smoke API"));
  assert.ok(unified.items.some(v=>v.domain==="work"&&v.title==="Smoke implementation"));
