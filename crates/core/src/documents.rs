@@ -1,5 +1,6 @@
 //! Local authored documents. Stable section identity and independent revisions.
 use super::*;
+#[path="document_markdown.rs"] mod document_markdown;
 use sha2::{Digest,Sha256};
 const DOC:&str="id,project_id,title,summary,revision,archived,updated_at,origin";
 const SECTION:&str="id,document_id,parent_id,position,title,body,revision,archived,updated_at";
@@ -190,6 +191,15 @@ fn markdown_lines(mut text:&str)->impl Iterator<Item=&str>{
         Some(line)
     })
 }
+fn update_fence(line: &str, state: &mut Option<(u8, usize)>) {
+    if let Some((ch, n, rest)) = fence(line) {
+        if let Some((open, min)) = *state {
+            if ch == open && n >= min && rest.trim().is_empty() { *state = None; }
+        } else if ch != b'\x60' || !rest.contains('\x60') {
+            *state = Some((ch, n));
+        }
+    }
+}
 fn parse_markdown(text:&str)->Result<Vec<Imported>>{
     ensure!(!text.contains('\0'),"Markdown contains NUL bytes");
     let mut items:Vec<Imported>=Vec::new();let mut stack:Vec<usize>=Vec::new();let mut preamble=String::new();
@@ -197,10 +207,7 @@ fn parse_markdown(text:&str)->Result<Vec<Imported>>{
     for raw in markdown_lines(text){
         let line=raw.trim_end_matches(['\r','\n']);
         let was_fenced=fenced.is_some();
-        if let Some((ch,n,rest))=fence(line){
-            if let Some((open,min))=fenced{if ch==open&&n>=min&&rest.trim().is_empty(){fenced=None;}}
-            else if ch!=b'\x60'||!rest.contains('\x60'){fenced=Some((ch,n));}
-        }
+        update_fence(line, &mut fenced);
         let h=if was_fenced||fenced.is_some(){None}else{heading(line)};
         if let Some((level,title))=h{
             if items.is_empty()&&!preamble.is_empty(){
@@ -217,49 +224,115 @@ fn parse_markdown(text:&str)->Result<Vec<Imported>>{
     if items.is_empty(){items.push(Imported{title:"Introduction".into(),level:1,parent:None,body:preamble});}
     Ok(items)
 }
-fn import_markdown(c:&mut Connection,p:&str,path:&Path)->Result<Value>{
-    let file=fs::File::open(path)?;ensure!(file.metadata()?.is_file(),"Choose a regular Markdown file");
-    let mut bytes=Vec::new();file.take(MAX_IMPORT+1).read_to_end(&mut bytes)?;ensure!(bytes.len() as u64<=MAX_IMPORT,"Markdown import is limited to 1 MiB");
-    let hash=format!("{:x}",Sha256::digest(&bytes));
-    let text=std::str::from_utf8(&bytes).context("Markdown must be UTF-8")?.trim_start_matches('\u{feff}');
-    let title=path.file_stem().and_then(|v|v.to_str()).ok_or_else(||anyhow!("Invalid filename"))?.trim();
-    ensure!(!title.is_empty()&&title.len()<=256,"Invalid document title");
-    let origin=path.file_name().and_then(|v|v.to_str()).ok_or_else(||anyhow!("Invalid filename"))?;
-    let items=parse_markdown(text)?;
-    let tx=c.transaction()?;get_project(&tx,p)?;
-    let existing:Option<String>=tx.query_row("SELECT id FROM documents WHERE project_id=? AND import_digest=?",params![p,hash],|r|r.get(0)).optional()?;
-    if let Some(id)=existing{let v=doc(&tx,p,&id)?;return Ok(json!({"document":v,"alreadyImported":true}));}
-    let d=Uuid::new_v4().to_string();
-    tx.execute(&format!("INSERT INTO documents(id,project_id,title,summary,origin,import_digest,updated_at) VALUES(?,?,?,'',?,?,{NOW})"),params![d,p,title,origin,hash])?;
-    history(&tx,p,&d,&d,"document","document.imported")?;
-    let ids:Vec<String>=items.iter().map(|_|Uuid::new_v4().to_string()).collect();
-    for (index,item) in items.iter().enumerate(){
-        let id=&ids[index];let parent=item.parent.map(|i|ids[i].as_str());
-        tx.execute(&format!("INSERT INTO document_sections(id,document_id,parent_id,position,title,body,updated_at) VALUES(?,?,?,?,?,?,{NOW})"),params![id,d,parent,index as i64+1,item.title,item.body])?;
-        history(&tx,p,&d,id,"section","document.section.imported")?;
+fn import_markdown(c: &mut Connection, p: &str, path: &Path) -> Result<Value> {
+    use std::io::{BufRead, BufReader, Seek};
+
+    enum Input {
+        Architect(document_markdown::Reader<BufReader<fs::File>>),
+        Plain(std::vec::IntoIter<document_markdown::Section>),
     }
-    let v=doc(&tx,p,&d)?;tx.commit()?;
-    Ok(json!({"document":v,"alreadyImported":false,"sections":items.len()}))
+
+    let file = fs::File::open(path)?;
+    let before = file.metadata()?;
+    ensure!(before.is_file(), "Choose a regular Markdown file");
+    let mut reader = BufReader::new(file);
+    let origin = path.file_name().and_then(|v| v.to_str()).ok_or_else(|| anyhow!("Invalid filename"))?;
+
+    let (document, mut input, digest) = if document_markdown::marked(reader.fill_buf()?) {
+        ensure!(before.len() <= document_markdown::MAX_BYTES, "Architect Markdown export exceeds document limits");
+        let mut hashed = Sha256::new();
+        let mut buffer = [0; 32 * 1024];
+        let mut bounded = (&mut reader).take(document_markdown::MAX_BYTES + 1);
+        while let size @ 1.. = bounded.read(&mut buffer)? { hashed.update(&buffer[..size]); }
+        ensure!(bounded.limit() > 0, "Architect Markdown export exceeds document limits");
+        reader.rewind()?;
+        let (document, contents) = document_markdown::Reader::open(reader)?;
+        (document, Input::Architect(contents), format!("{:x}", hashed.finalize()))
+    } else {
+        let mut bytes = Vec::new();
+        reader.take(MAX_IMPORT + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() as u64 <= MAX_IMPORT, "Markdown import is limited to 1 MiB");
+        let text = std::str::from_utf8(&bytes).context("Markdown must be UTF-8")?.trim_start_matches('\u{feff}');
+        let title = path.file_stem().and_then(|v| v.to_str()).ok_or_else(|| anyhow!("Invalid filename"))?.trim();
+        ensure!(!title.is_empty() && title.len() <= 256, "Invalid document title");
+        let items = parse_markdown(text)?;
+        let ids = (0..items.len()).map(|_| Uuid::new_v4().to_string()).collect::<Vec<_>>();
+        let sections = items.into_iter().zip(&ids).map(|(item, id)| document_markdown::Section {
+            id: id.clone(),
+            parent: item.parent.map(|parent| ids[parent].clone()),
+            title: item.title,
+            body: item.body,
+        }).collect::<Vec<_>>();
+        let document = document_markdown::Document {
+            id: Uuid::new_v4().to_string(), title: title.to_owned(), summary: String::new(),
+        };
+        (document, Input::Plain(sections.into_iter()), format!("{:x}", Sha256::digest(&bytes)))
+    };
+
+    let tx = c.transaction()?;
+    get_project(&tx, p)?;
+    let existing: Option<String> = tx.query_row(
+        "SELECT id FROM documents WHERE project_id=? AND import_digest=?", params![p, digest], |row| row.get(0),
+    ).optional()?;
+    if let Some(id) = existing {
+        return Ok(json!({"document":doc(&tx,p,&id)?,"alreadyImported":true}));
+    }
+    let d = &document.id;
+    let collision: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM documents WHERE id=?)", [d], |row| row.get(0),
+    )?;
+    ensure!(!collision, "Document ID already exists in this workspace");
+    tx.execute(&format!("INSERT INTO documents(id,project_id,title,summary,origin,import_digest,updated_at)
+        VALUES(?,?,?,?,?,?,{NOW})"), params![d,p,document.title,document.summary,origin,digest])?;
+    history(&tx, p, d, d, "document", "document.imported")?;
+    let mut position = 0;
+    loop {
+        let section = match &mut input {
+            Input::Architect(reader) => reader.next()?,
+            Input::Plain(iter) => iter.next(),
+        };
+        let Some(section) = section else { break; };
+        position += 1;
+        tx.execute(&format!("INSERT INTO document_sections(id,document_id,parent_id,position,title,body,updated_at)
+            VALUES(?,?,?,?,?,?,{NOW})"), params![section.id,d,section.parent,position,section.title,section.body])?;
+        history(&tx, p, d, &section.id, "section", "document.section.imported")?;
+    }
+    if let Input::Architect(reader) = input {
+        let after = reader.into_inner().get_ref().metadata()?;
+        ensure!(before.len() == after.len() && before.modified()? == after.modified()?,
+            "Markdown export changed during import");
+    }
+    let value = doc(&tx, p, d)?;
+    tx.commit()?;
+    Ok(json!({"document":value,"alreadyImported":false,"sections":position}))
 }
-fn export_markdown(c:&Connection,p:&str,d:&str,path:&Path)->Result<Value>{
-    doc(c,p,d)?;
-    let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new export filename; existing files are never overwritten")?;
-    let result=(||->Result<()>{
-        let mut out=BufWriter::new(file);
-        let mut st=c.prepare(&format!("{TREE} SELECT s.title,s.body,t.depth FROM tree t JOIN document_sections s ON t.id=s.id WHERE s.archived=0 ORDER BY t.sort_key"))?;
-        let mut rows=st.query([d])?;
-        while let Some(row)=rows.next()?{
-            let title:String=row.get(0)?;let body:String=row.get(1)?;let depth:i64=row.get(2)?;
-            // Heading titles are one line; normalize user-entered line breaks.
-            let title=title.replace(['\r','\n']," ");
-            // A final delimiter keeps authored trailing hashes inside the title.
-            let closing=if title.trim_end().ends_with('#'){" #"}else{""};
-            writeln!(out,"{} {title}{closing}","#".repeat(depth as usize))?;
-            write!(out,"{body}")?;if !body.ends_with('\n'){writeln!(out)?;}writeln!(out)?;
+
+fn export_markdown(c: &Connection, p: &str, d: &str, path: &Path) -> Result<Value> {
+    let document = doc(c, p, d)?;
+    let file = OpenOptions::new().write(true).create_new(true).open(path)
+        .context("Choose a new export filename; existing files are never overwritten")?;
+    let result = (|| -> Result<()> {
+        let mut out = BufWriter::new(file);
+        out.write_all(document_markdown::document_marker(&document)?.as_bytes())?;
+        let mut st = c.prepare(&format!("{TREE} SELECT s.id,s.parent_id,s.title,s.body,t.depth
+            FROM tree t JOIN document_sections s ON t.id=s.id WHERE s.archived=0 ORDER BY t.sort_key"))?;
+        let mut rows = st.query([d])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let parent: Option<String> = row.get(1)?;
+            let title: String = row.get(2)?;
+            let body: String = row.get(3)?;
+            let level: usize = row.get(4)?;
+            out.write_all(document_markdown::section_marker(&id, parent.as_deref(), &title, body.len(), level)?.as_bytes())?;
+            out.write_all(document_markdown::heading_line(&title, level).as_bytes())?;
+            out.write_all(body.as_bytes())?;
+            out.write_all(document_markdown::section_separator(&body).as_bytes())?;
         }
-        out.flush()?;out.get_ref().sync_all()?;Ok(())
+        out.flush()?;
+        out.get_ref().sync_all()?;
+        Ok(())
     })();
-    if let Err(e)=result{let _=fs::remove_file(path);return Err(e);}
+    if let Err(e) = result { let _ = fs::remove_file(path); return Err(e); }
     Ok(json!({"exported":true}))
 }
 
@@ -486,7 +559,64 @@ mod tests{
         export_markdown(&c,&p,&d,&path).unwrap();
         let exported=fs::read_to_string(&path).unwrap();
         fs::remove_file(path).unwrap();
-        let parsed=parse_markdown(&exported).unwrap();
-        assert_eq!(parsed.iter().map(|section|section.title.as_str()).collect::<Vec<_>>(),titles);
+        let (_, mut reader) = document_markdown::Reader::open(std::io::Cursor::new(exported.as_bytes())).unwrap();
+        let mut restored = Vec::new();
+        while let Some(section) = reader.next().unwrap() { restored.push(section.title); }
+        assert_eq!(restored, titles);
+        for title in titles {
+            assert_eq!(heading(document_markdown::heading_line(title, 1).trim_end()).unwrap().1, title);
+        }
+    }
+
+    #[test]
+    fn exported_markdown_restores_stable_section_links_and_exact_bodies() {
+        let mut source = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut source);
+        let document_id = uid();
+        let root = uid();
+        let child = uid();
+        let body = format!("Intro 🌊\r\n## Authored heading\n[Jump](#{child})\n~~~text\n# Inside fence");
+        dispatch(&mut source, "document.save", &json!({
+            "projectId":p,"id":document_id,"title":"Reference -- Guide","summary":"Summary 🌊"
+        })).unwrap();
+        for (id, parent, title, text) in [
+            (&root, None, "Primary #", body.as_str()),
+            (&child, Some(root.as_str()), "Nested", "Body without final newline"),
+        ] {
+            dispatch(&mut source, "document.section.save", &json!({
+                "projectId":p,"documentId":document_id,"id":id,"parentId":parent,"title":title,"body":text
+            })).unwrap();
+        }
+
+        let temp = std::env::temp_dir().join(format!("architect-document-roundtrip-{}", uid()));
+        fs::create_dir(&temp).unwrap();
+        let path = temp.join("Renamed on disk.md");
+        export_markdown(&source, &p, &document_id, &path).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("# Inside fence\n~~~\n\n<!-- architect-section-v1"));
+
+        let mut target = init(Connection::open_in_memory().unwrap()).unwrap();
+        let q = project(&mut target);
+        let restored = import_markdown(&mut target, &q, &path).unwrap();
+        assert_eq!(restored["document"]["id"], document_id);
+        assert_eq!(restored["document"]["title"], "Reference -- Guide");
+        assert_eq!(restored["document"]["summary"], "Summary 🌊");
+        assert_eq!(restored["sections"], 2);
+        let restored_root = section(&target, &document_id, &root).unwrap();
+        let restored_child = section(&target, &document_id, &child).unwrap();
+        assert_eq!(restored_root["body"], body);
+        assert_eq!(restored_child["parentId"], root);
+        assert_eq!(restored_child["body"], "Body without final newline");
+        assert!(import_markdown(&mut target, &q, &path).unwrap()["alreadyImported"].as_bool().unwrap());
+
+        let other_project = project(&mut target);
+        assert!(import_markdown(&mut target, &other_project, &path).is_err());
+        assert_eq!(target.query_row("SELECT count(*) FROM documents", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+        let truncated = temp.join("Interrupted export.md");
+        let mut bytes = fs::read(&path).unwrap();
+        bytes.truncate(bytes.len() - 3);
+        fs::write(&truncated, bytes).unwrap();
+        assert!(import_markdown(&mut target, &other_project, &truncated).is_err());
+        assert_eq!(target.query_row("SELECT count(*) FROM document_sections", [], |row| row.get::<_, i64>(0)).unwrap(), 2);
+        fs::remove_dir_all(temp).unwrap();
     }
 }

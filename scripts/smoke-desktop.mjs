@@ -806,6 +806,18 @@ try{
  await page.getByRole("button",{name:"Export portable project",exact:true}).click();
  await page.getByText(/Portable project exported/).waitFor();
  await access(portableFile);
+
+ const destination=await page.evaluate(async()=>(await window.architect.call("project.list",{limit:40})).items.find(v=>v.name==="Destination retained"));
+ assert.ok(destination);
+ await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},markdownPath);
+ await page.getByRole("button",{name:"Documents",exact:true}).click();
+ await page.getByRole("button",{name:"Import Markdown",exact:true}).click();
+ await page.getByText("Markdown imported · 1 sections",{exact:true}).waitFor();
+ const stableMarkdown=await page.evaluate(({projectId,documentId,id})=>window.architect.call("document.section.get",{projectId,documentId,id}),
+  {projectId:destination.id,documentId:transferredDoc,id:transferredSection});
+ assert.equal(stableMarkdown.body,transferredBody);
+ assert.equal(stableMarkdown.title,"Original section #");
+ console.log("Markdown round trip: installed IPC export and UI import, stable section IDs and exact bodies PASS");
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},portableFile);
  await page.getByRole("button",{name:"Import portable project",exact:true}).click();
  await page.getByText(/Project already exists/).waitFor();
@@ -867,6 +879,17 @@ try{
  assert.equal(await page.evaluate(()=>window.architect.dataPath()),moved);
  assert.ok((await readFile(join(initialStorage.paths.data,"architect.sqlite"))).length>0);
  console.log("Storage: configured Electron paths, persisted locator, SQLite copy, normal relaunch and original preservation PASS");
+
+ const markdownPath=join(data,"Renamed exported guide.md");
+ const transferredDoc=randomUUID(),transferredSection=randomUUID();
+ const transferredBody="## Heading inside the section\r\nText with Unicode 🌊";
+ await page.evaluate(async({projectId,documentId,sectionId,body})=>{
+  await window.architect.call("document.save",{projectId,id:documentId,title:"Markdown transfer fixture",summary:"Stable outline"});
+  await window.architect.call("document.section.save",{projectId,documentId,id:sectionId,title:"Original section #",body});
+ },{projectId:project.id,documentId:transferredDoc,sectionId:transferredSection,body:transferredBody});
+ await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},markdownPath);
+ assert.equal((await page.evaluate(({projectId,documentId})=>window.architect.exportDocument(projectId,documentId),
+  {projectId:project.id,documentId:transferredDoc})).exported,true);
  const separate=join(data,"portable-target");await mkdir(separate);
  await app.close();app=undefined;
  storageApi.saveConfig(locator,{...initialStorage,paths:{...initialStorage.paths,data:separate}});

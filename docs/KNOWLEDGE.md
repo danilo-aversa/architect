@@ -16,3 +16,8 @@ Knowledge records of kind Decision and Event form a separate editorial chronolog
 ### Standing Rule records
 
 Create a Rule in the Knowledge editor, specify the scope (empty for whole project, or exact Work Item area), write the rule body and deliberately choose visibility. Rules require declared provenance. Amendments create ordinary revisions; archive retires outdated rules. Only the local editor may author these records. The AI receives active shared rule pointers through standing_rules or context_for_task; it must read relevant full text before applying it as project guidance.
+
+
+## Documents and Markdown interchange
+
+Markdown exports from Documents carry a readable outline and metadata for the document title, summary and stable document and section IDs. Importing an intact export into another workspace restores the hierarchy and exact section bodies. An existing ID is a collision unless the same file has already been imported into that project. Use a portable project package to transfer complete revision history and other project records. Ordinary Markdown files are accepted and assigned new IDs.
