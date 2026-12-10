@@ -683,6 +683,46 @@ async function nativeCatalogueAudit(){
   assert.deepEqual(errors,[],"Native component specimen console errors");
   assert.deepEqual(await p.evaluate(()=>window.__uxFixture.errors.slice()),[],"Native component specimen fixture errors");
   report.journeys.push({name:"All active source-defined native component specimens, actual Button variants, themes, interaction and metadata isolation",status:"PASS",source:"renderer-fixture",components:specimens.length});
+  // Real selected record acquisition: same native library, same full route.
+  // Run at two different viewports/themes, with no second hand-built screen.
+  for(const scenario of [{key:"component.button",name:"Button",theme:"dark",width:1320,height:850},{key:"component.data-table",name:"DataTable",theme:"light",width:850,height:580}]){
+   const isolated=await contextFor({width:scenario.width,height:scenario.height},scenario.theme);
+   try{
+    const page=isolated.p;await boot(page);await page.evaluate(records=>window.__uxFixture.setCatalogue(records),records);await click(page,"UI/UX");
+    await field(page,"Search UI/UX").fill(scenario.key);
+    await page.locator(".arch-list").getByRole("button").filter({hasText:scenario.name}).first().click();
+    await page.locator('[data-native-component="'+scenario.key+'"]').waitFor();await page.getByRole("button",{name:"Design from source",exact:true}).waitFor();
+    await page.evaluate(()=>document.activeElement?.blur());await page.mouse.move(0,0);await settle(page);
+    const production=page.locator(".app");
+    const shape=e=>{const r=e.getBoundingClientRect();return [e,...e.querySelectorAll("*")].filter(n=>!n.closest("[hidden]")&&n.getClientRects().length).map(n=>{const b=n.getBoundingClientRect(),s=getComputedStyle(n);return{tag:n.tagName,cls:n.getAttribute("class"),role:n.getAttribute("role"),text:n.childElementCount?null:n.textContent,rect:[b.x-r.x,b.y-r.y,b.width,b.height].map(v=>Math.round(v*10)/10),style:[s.color,s.backgroundColor,s.fontFamily,s.fontSize,s.fontWeight,s.borderColor,s.padding,s.display,s.flexDirection]};});};
+    const expected=await production.evaluate(shape);
+    await production.screenshot({path:join(output,"ucs-selected-"+scenario.name+"-production.png"),animations:"disabled",caret:"hide"});
+    await click(page,"Design from source");await click(page,"Open Prototype Studio");
+    const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true});
+    await studio.getByRole("button",{name:"Composition source",exact:true}).click();
+    await studio.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+    const exported=JSON.parse(await studio.getByRole("textbox",{name:"Composition source JSON",exact:true}).inputValue());
+    assert.equal(exported.frame.width,scenario.width);assert.equal(exported.frame.height,scenario.height);
+    assert.ok(exported.nodes.some(n=>n.componentKey==="component.record-toolbar"));
+    assert.ok(exported.nodes.some(n=>n.componentKey==="component.native-component-preview"&&n.value===scenario.key));
+    assert.ok(exported.nodes.every(n=>n.componentKey&&!n.appearance&&!n.visual));
+    await studio.getByRole("combobox",{name:"Studio theme",exact:true}).selectOption(scenario.theme==="dark"?"Dark":"Light");
+    await studio.getByRole("button",{name:"Preview full screen",exact:true}).click();
+    const full=page.getByRole("dialog",{name:"Full screen prototype",exact:true});await full.getByRole("button",{name:"100%",exact:true}).click();
+    const mirror=full.frameLocator('iframe[title="Composition viewport"]').locator(".composition-preview-root>.app");
+    await mirror.locator('[data-native-component="'+scenario.key+'"]').waitFor();await settle(page);
+    assert.deepEqual(await mirror.evaluate(shape),expected,"Selected native "+scenario.name+" must match production DOM, geometry and styles at "+scenario.width+"x"+scenario.height);
+    const controls=full.locator(".studio-player-sizing,.studio-monitor,.studio-exit");
+    const before=await controls.evaluateAll(elements=>elements.map(e=>{const s=e.getAttribute("style");e.style.setProperty("visibility","hidden","important");return s;}));
+    try{await mirror.screenshot({path:join(output,"ucs-selected-"+scenario.name+"-import.png"),animations:"disabled",caret:"hide"});}
+    finally{await controls.evaluateAll((elements,styles)=>elements.forEach((e,i)=>{if(styles[i]===null)e.removeAttribute("style");else e.setAttribute("style",styles[i]);}),before);}
+    await page.keyboard.press("Escape");await full.waitFor({state:"detached"});
+    await studio.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
+    assert.deepEqual(isolated.errors,[]);
+    report.journeys.push({name:"UCS actual selected "+scenario.name+" full screen acquisition and matching layout at "+scenario.width+"x"+scenario.height+" "+scenario.theme,status:"PASS",source:"renderer-fixture"});
+   }finally{await isolated.context.close();}
+  }
+
  }catch(e){report.errors.push({state:"native-catalogue",stage:"interaction",message:String(e).slice(0,2000)});}
  finally{await context.close();}
 }
