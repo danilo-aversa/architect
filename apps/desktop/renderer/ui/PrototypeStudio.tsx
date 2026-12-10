@@ -4,11 +4,12 @@ import {useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEve
 import {createPortal} from "react-dom";
 import ucsRegistry from "./ucs-registry.json";
 import {Button,ButtonGroup,ToggleButton,type ButtonVariant,type ButtonSize} from "./Buttons.js";
-import {Icon,icons,type IconName} from "./Icon.js";
-import {FieldInput,FieldLabel,FieldSelect,FieldOption,FieldTextArea,NavButton,Text} from "./Structure.js";
-import {AccordionSection,ListRow} from "./Collections.js";
+import {Icon,IconButton,icons,type IconName} from "./Icon.js";
+import {FieldInput,FieldLabel,FieldSelect,FieldOption,FieldTextArea,NavButton,Text,RecordTitleInput,Form,FieldGroup,ScrollableContent,ConnectionDot} from "./Structure.js";
+import {AccordionSection,ListRow,FilterChip,Pagination} from "./Collections.js";
 import {ActionMenu} from "./Navigation.js";
-import {Checkbox,Switch,TextField,TextArea,Slider,ReadOnlyValue,SettingRow} from "./Controls.js";
+import {Checkbox,Switch,TextField,TextArea,Slider,ReadOnlyValue,SettingRow,RadioGroup,Dropdown,NumberField,SearchField} from "./Controls.js";
+import {PasswordField,FieldCounter} from "./FieldExtras.js";
 import {StatusBadge,Tag,ProgressBar,DataTable} from "./DataDisplay.js";
 import {Banner,LoadingBadge,LoadingState,ModalWindow} from "./Feedback.js";
 import type {DataRow,DataColumn} from "./data-model.js";
@@ -27,7 +28,9 @@ export type StudioLayout={direction:"row"|"column"|"grid";gap:number;padding:num
 export type StudioSizeMode="fixed"|"fill"|"hug";
 export type StudioTableData={columns:Omit<DataColumn,"display">[];rows:DataRow[]};
 export type StudioComponentDefinition={key:string;revision:string;source:string};
-export type StudioNode={definition?:StudioComponentDefinition;tableData?:StudioTableData;parentId?:string;slot?:string;layout?:StudioLayout;widthMode?:StudioSizeMode;heightMode?:StudioSizeMode;id:string;kind:string;label:string;value:string;variant:ButtonVariant;state:string;screen?:string;targetScreen?:string;rect?:StudioRect;appearance?:StudioAppearance;group?:string;componentKey?:string;componentRevision?:string;visual?:"text"|"box"|"button"|"input"|"checkbox"|"select"|"icon";icon?:string;size?:ButtonSize;presentation?:"standard"|"icon";textRole?:"span"|"p"|"h1"|"h2"|"h3"|"small"|"code"|"strong";selected?:boolean;expanded?:boolean;collapsible?:boolean;tone?:"info"|"success"|"warning"|"danger"|"neutral"|"running";nativeTitle?:string;actionLabel?:string;shellChrome?:ArchitectShellChrome};
+export type StudioChoice={value:string;label:string};
+export type StudioRange={min:number;max:number;step:number};
+export type StudioNode={choices?:StudioChoice[];range?:StudioRange;filterValue?:string;definition?:StudioComponentDefinition;tableData?:StudioTableData;parentId?:string;slot?:string;layout?:StudioLayout;widthMode?:StudioSizeMode;heightMode?:StudioSizeMode;id:string;kind:string;label:string;value:string;variant:ButtonVariant;state:string;screen?:string;targetScreen?:string;rect?:StudioRect;appearance?:StudioAppearance;group?:string;componentKey?:string;componentRevision?:string;visual?:"text"|"box"|"button"|"input"|"checkbox"|"select"|"icon";icon?:string;size?:ButtonSize;presentation?:"standard"|"icon";textRole?:"span"|"p"|"h1"|"h2"|"h3"|"small"|"code"|"strong";selected?:boolean;expanded?:boolean;collapsible?:boolean;tone?:"info"|"success"|"warning"|"danger"|"neutral"|"running";nativeTitle?:string;actionLabel?:string;shellChrome?:ArchitectShellChrome};
 export type StudioSourceLink={sourceName:string;baseline:string;origins:{source:string;local:string}[]};
 export type StudioFrame={sourceLink?:StudioSourceLink;name:string;width:number;height:number;background:string;layout?:StudioLayout;compositionVersion?:1};
 export type StudioDocument={frames?:StudioFrame[];nodes:StudioNode[];initialScreen?:string};
@@ -139,7 +142,7 @@ function descriptorFor(key:string){return Object.hasOwn(compositionRegistry,key)
 function compositionSlots(n:StudioNode):string[]{return descriptorFor(n.componentKey||"")?.slots||[];}
 const compositionFormat=ucsRegistry.format;
 const actionKeys=Object.entries(compositionRegistry).filter(([,d])=>d.props.includes("actionLabel")).map(([key])=>key);
-const contentKeys=["component.panel","component.field-input","component.field-label","component.field-select","component.field-option","component.collection-header","component.text-field","component.field-text-area","component.text-area","component.slider","component.read-only-value","component.progress-bar","component.banner","component.empty-state","component.loading-badge","component.loading-state"];
+const contentKeys=["component.panel","component.field-input","component.field-label","component.field-select","component.field-option","component.collection-header","component.text-field","component.field-text-area","component.text-area","component.slider","component.read-only-value","component.progress-bar","component.banner","component.empty-state","component.loading-badge","component.loading-state","component.dropdown","component.radio-group","component.search-field","component.number-field","component.record-title-input","component.field-counter","component.pagination"];
 const layoutRoles=["knowledge-workspace","arch-layout","arch-list","arch-detail"];
 const validChrome=(c:ArchitectShellChrome):boolean=>!!c&&Array.isArray(c.projects)&&c.projects.length<=1000&&c.projects.every(p=>!!p&&typeof p.id==="string"&&p.id.length>0&&p.id.length<=128&&typeof p.name==="string"&&p.name.length<=512)&&new Set(c.projects.map(p=>p.id)).size===c.projects.length&&(c.selectedProjectId===null||c.projects.some(p=>p.id===c.selectedProjectId))&&["moreProjects","busy","ready","backupBusy","mcpActive","remoteActive","darkTheme"].every(k=>typeof c[k as keyof ArchitectShellChrome]==="boolean")&&typeof c.error==="string"&&c.error.length<=4096&&typeof c.message==="string"&&c.message.length<=4096;
 function copyChrome(c:ArchitectShellChrome):ArchitectShellChrome{return {projects:c.projects.map(p=>({id:p.id,name:p.name})),selectedProjectId:c.selectedProjectId,moreProjects:c.moreProjects,busy:c.busy,ready:c.ready,backupBusy:c.backupBusy,error:c.error,message:c.message,mcpActive:c.mcpActive,remoteActive:c.remoteActive,darkTheme:c.darkTheme};}
@@ -172,11 +175,18 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
   if(n.tone&&!(n.componentKey==="component.banner"?["info","success","warning","danger"]:["info","success","warning","danger","neutral","running"]).includes(n.tone))issues.push("Invalid tone");
   if(["component.slider","component.progress-bar","component.loading-badge"].includes(n.componentKey||"")&&n.value!==""&&(!/^[0-9]+(?:[.][0-9]+)?$/.test(n.value)||Number(n.value)>100))issues.push("Invalid percentage");
   if(n.componentKey==="component.loading-state"&&!["","spinner","skeleton"].includes(n.value))issues.push("Invalid loading presentation");
+  if(n.choices!==undefined&&!validChoices(n.choices))issues.push("Invalid choice options: "+n.label);
+  if(n.range!==undefined&&!validRange(n.range))issues.push("Invalid numeric range: "+n.label);
+  if(n.filterValue!==undefined&&(typeof n.filterValue!=="string"||n.filterValue.length>128))issues.push("Invalid search filter");
+  if(n.componentKey==="component.password-field"&&n.value!=="")issues.push("Password specimens must not persist credentials");
+  if(["component.dropdown","component.radio-group"].includes(n.componentKey||"")&&n.value!==""&&!choicesFor(n).some(c=>c.value===n.value))issues.push("Selected value is not a choice");
+  if(n.componentKey==="component.search-field"&&n.filterValue&&!choicesFor(n).some(c=>c.value===n.filterValue))issues.push("Unknown search filter");
+  if(["component.field-counter","component.pagination"].includes(n.componentKey||"")&&n.value!==""&&(!/^[0-9]+$/.test(n.value)||Number(n.value)>1000000))issues.push("Invalid count");
   if(n.tableData!==undefined&&!validTableData(n.tableData))issues.push("Invalid native table data");
   if(n.componentKey==="component.composed"){try{readComponentDefinition(n.definition);if(n.componentRevision!==n.definition?.revision)throw Error("Revision mismatch");}catch{issues.push("Invalid reusable component revision: "+n.label);}}else if(n.definition!==undefined)issues.push("Unexpected component definition");
   const descriptor=descriptorFor(n.componentKey||"");
   if(descriptor){
-   for(const prop of ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome","tone","tableData","definition"] as const){
+   for(const prop of ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome","tone","tableData","definition","choices","range","filterValue"] as const){
     const value=n[prop];if(value!==undefined&&value!==""&&!descriptor.props.includes(prop))issues.push("Unregistered property "+prop+": "+n.label);
    }
    if(descriptor.valueOptions&&!descriptor.valueOptions.includes(n.value))issues.push("Invalid component value: "+n.label);
@@ -200,6 +210,11 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
  }
  return issues;
 }
+const defaultChoices=():StudioChoice[]=>[{value:"one",label:"First option"},{value:"two",label:"Second option"}];
+function validChoices(choices:StudioChoice[]){return Array.isArray(choices)&&choices.length>0&&choices.length<=100&&choices.every(c=>!!c&&typeof c.value==="string"&&c.value.length>0&&c.value.length<=128&&typeof c.label==="string"&&c.label.trim().length>0&&c.label.length<=128&&Object.keys(c).length===2)&&new Set(choices.map(c=>c.value)).size===choices.length&&new Set(choices.map(c=>c.label)).size===choices.length;}
+function validRange(range:StudioRange){return !!range&&Object.keys(range).length===3&&[range.min,range.max,range.step].every(Number.isFinite)&&range.min>=-1000000&&range.max<=1000000&&range.min<=range.max&&range.step>0&&range.step<=1000000;}
+const choicesFor=(n:StudioNode)=>n.choices||defaultChoices();
+const rangeFor=(n:StudioNode)=>n.range||{min:0,max:100,step:1};
 function validTableData(data:StudioTableData):boolean{
  if(!data||typeof data!=="object"||!Array.isArray(data.columns)||data.columns.length<1||data.columns.length>7||!Array.isArray(data.rows)||data.rows.length>1000)return false;
  const keys=["id","name","status","category","reference","progress","updated"];
@@ -209,8 +224,8 @@ const defaultTableData=():StudioTableData=>({columns:[{id:"name",label:"Name"},{
 function copyTableData(data:StudioTableData):StudioTableData{return {columns:data.columns.map(c=>({id:c.id,label:c.label,...(c.numeric===undefined?{}:{numeric:c.numeric})})),rows:data.rows.map(r=>({id:r.id,name:r.name,status:r.status,category:r.category,reference:r.reference,progress:r.progress,updated:r.updated}))};}
 function canonicalNode(n:StudioNode):StudioNode{
  // Preserve the actual presentation contract, not editor selection or CSS.
- const {id,kind,label,value,variant,state,screen,componentKey,componentRevision,parentId,slot,rect,layout,icon,size,presentation,textRole,expanded,collapsible,nativeTitle,actionLabel,selected,shellChrome,tone,tableData,definition}=n;
- return {id,kind,label,value,variant,state,screen,componentKey,componentRevision,parentId:parentId||undefined,slot:parentId?slot||"body":undefined,rect:rect?{x:rect.x,y:rect.y,width:rect.width,height:rect.height}:undefined,layout:layout?{direction:layout.direction,gap:layout.gap,padding:layout.padding,align:layout.align,columns:layout.columns}:undefined,icon:icon||undefined,size,presentation,textRole,expanded,collapsible,selected,tone,definition:definition?{key:definition.key,revision:definition.revision,source:definition.source}:undefined,tableData:tableData?copyTableData(tableData):undefined,nativeTitle:nativeTitle||undefined,actionLabel:actionLabel||undefined,shellChrome:shellChrome?copyChrome(shellChrome):undefined,targetScreen:n.targetScreen||""};
+ const {id,kind,label,value,variant,state,screen,componentKey,componentRevision,parentId,slot,rect,layout,icon,size,presentation,textRole,expanded,collapsible,nativeTitle,actionLabel,selected,shellChrome,tone,tableData,definition,choices,range,filterValue}=n;
+ return {id,kind,label,value,variant,state,screen,componentKey,componentRevision,parentId:parentId||undefined,slot:parentId?slot||"body":undefined,rect:rect?{x:rect.x,y:rect.y,width:rect.width,height:rect.height}:undefined,layout:layout?{direction:layout.direction,gap:layout.gap,padding:layout.padding,align:layout.align,columns:layout.columns}:undefined,icon:icon||undefined,size,presentation,textRole,expanded,collapsible,selected,tone,choices:choices?.map(c=>({value:c.value,label:c.label})),range:range?{min:range.min,max:range.max,step:range.step}:undefined,filterValue,definition:definition?{key:definition.key,revision:definition.revision,source:definition.source}:undefined,tableData:tableData?copyTableData(tableData):undefined,nativeTitle:nativeTitle||undefined,actionLabel:actionLabel||undefined,shellChrome:shellChrome?copyChrome(shellChrome):undefined,targetScreen:n.targetScreen||""};
 }
 /** Only declarative, non-recursive native definitions; no JS or external code. */
 function readComponentDefinition(definition:StudioComponentDefinition|undefined){
@@ -413,12 +428,19 @@ function CompositionField({node,children,onAction,controlled}:{node:StudioNode;c
  return <FieldInput data-composition-id={node.id} aria-label={node.label} placeholder={node.nativeTitle} value={value} disabled={node.state==="Disabled"} onChange={e=>change(e.target.value)}/>;
 }
 function CompositionControl({node:n,onAction,onNavigate,controlled,children,actions}:{node:StudioNode;onAction:ArchitectShellAction;onNavigate?:(screen:string,action:string)=>void;controlled:boolean;children?:ReactNode;actions?:ReactNode}){
- const [local,setLocal]=useState(n.value),[checked,setChecked]=useState(n.selected??false),[open,setOpen]=useState(n.expanded??true);
- useEffect(()=>{setLocal(n.value);setChecked(n.selected??false);setOpen(n.expanded??true);},[n.id,n.value,n.selected,n.expanded]);
+ const [local,setLocal]=useState(n.value),[checked,setChecked]=useState(n.selected??false),[open,setOpen]=useState(n.expanded??true),[filter,setFilter]=useState(n.filterValue||choicesFor(n)[0]?.value||"");
+ useEffect(()=>{setLocal(n.value);setChecked(n.selected??false);setOpen(n.expanded??true);setFilter(n.filterValue||choicesFor(n)[0]?.value||"");},[n.id,n.value,n.selected,n.expanded,n.filterValue,n.choices]);
  const value=controlled?n.value:local,selected=controlled?n.selected??false:checked,disabled=n.state==="Disabled",id=n.actionLabel||n.label;
  const change=(v:string)=>{if(!controlled)setLocal(v);onAction(id,v);},toggle=(v:boolean)=>{if(!controlled)setChecked(v);onAction(id,v);};
  const icon=n.icon&&Object.hasOwn(icons,n.icon)?n.icon as IconName:undefined;
  switch(n.componentKey){
+  case "component.radio-group":return <RadioGroup instanceId={n.id} label={n.label} options={choicesFor(n).map(c=>c.label)} value={choicesFor(n).find(c=>c.value===value)?.label||""} onChange={label=>change(choicesFor(n).find(c=>c.label===label)!.value)}/>;
+  case "component.dropdown":return <Dropdown instanceId={n.id} label={n.label} options={choicesFor(n)} value={value} onChange={change} searchable={n.expanded??false} disabled={disabled}/>;
+  case "component.search-field":return <SearchField instanceId={n.id} label={n.label} value={value} onChange={change} filter={controlled?n.filterValue||choicesFor(n)[0].value:filter} filters={choicesFor(n)} onFilter={v=>{if(!controlled)setFilter(v);onAction(id+":filter",v);}}/>;
+  case "component.number-field":return <NumberField instanceId={n.id} label={n.label} value={value} onChange={change} {...rangeFor(n)}/>;
+  case "component.password-field":return <PasswordField instanceId={n.id} label={n.label} value={value} onChange={change} disabled={disabled} autoComplete="off"/>;
+  case "component.record-title-input":return <RecordTitleInput instanceId={n.id} label={n.label} value={value} onChange={change} maxLength={512}/>;
+  case "component.pagination":return <Pagination instanceId={n.id} label={n.label} page={value===""?1:Number(value)} pageCount={n.range?.max??10} onPage={v=>change(String(v))} disabled={disabled}/>;
   case "component.checkbox":return <Checkbox instanceId={n.id} label={n.label} checked={selected} onChange={toggle} disabled={disabled}/>;
   case "component.switch":return <Switch instanceId={n.id} label={n.label} checked={selected} onChange={toggle}/>;
   case "component.toggle-button":return <ToggleButton data-composition-id={n.id} variant={n.variant} size={n.size} presentation={n.presentation} aria-label={n.presentation==="icon"?n.label:undefined} icon={icon} pressed={selected} onToggle={toggle} disabled={disabled}>{n.presentation==="icon"?undefined:n.label}</ToggleButton>;
@@ -442,7 +464,14 @@ function CompositionRenderer({frame,nodes,hidden=false,onAction=()=>{},onNavigat
   const action=()=>{const id=n.actionLabel||n.label;onAction(id);if(n.targetScreen)onNavigate?.(n.targetScreen,id);};
   switch(n.componentKey){
    case "component.composed":{const definition=instanceNodes(n);return <CompositionRenderer key={n.id} frame={definition.frame} nodes={definition.nodes} darkTheme={darkTheme} controlled={false} embedded={!!n.parentId||embedded} onAction={(action,value)=>onAction(n.id+":"+action,value)}/>;}
-   case "component.checkbox":case "component.switch":case "component.toggle-button":case "component.nav-button":case "component.text-field":case "component.field-text-area":case "component.text-area":case "component.slider":case "component.selectable-card":case "component.modal":return <CompositionControl key={n.id} node={n} onAction={onAction} onNavigate={onNavigate} controlled={controlled} actions={actions.length?actions:undefined}>{body}</CompositionControl>;
+   case "component.radio-group":case "component.dropdown":case "component.search-field":case "component.number-field":case "component.password-field":case "component.record-title-input":case "component.pagination":case "component.checkbox":case "component.switch":case "component.toggle-button":case "component.nav-button":case "component.text-field":case "component.field-text-area":case "component.text-area":case "component.slider":case "component.selectable-card":case "component.modal":return <CompositionControl key={n.id} node={n} onAction={onAction} onNavigate={onNavigate} controlled={controlled} actions={actions.length?actions:undefined}>{body}</CompositionControl>;
+   case "component.icon-button":return <IconButton key={n.id} data-composition-id={n.id} name={icon||"add"} label={n.label} variant={n.variant} size={n.size} disabled={n.state==="Disabled"} onClick={action}/>;
+   case "component.field-counter":return <FieldCounter key={n.id} instanceId={n.id} label={n.label} count={Number(n.value)||0} max={n.range?.max}/>;
+   case "component.filter-chip":return <FilterChip key={n.id} instanceId={n.id} label={n.label} disabled={n.state==="Disabled"} onRemove={action}/>;
+   case "component.connection-dot":return <ConnectionDot key={n.id} instanceId={n.id} className={n.selected?"online":""}/>;
+   case "component.form":return <Form key={n.id} data-composition-id={n.id} onSubmit={event=>{event.preventDefault();action();}}>{body}</Form>;
+   case "component.field-group":return <FieldGroup key={n.id} data-composition-id={n.id} disabled={n.state==="Disabled"}>{body}</FieldGroup>;
+   case "component.scrollable-content":return <ScrollableContent key={n.id} instanceId={n.id} label={n.label}>{body}</ScrollableContent>;
    case "component.read-only-value":return <ReadOnlyValue key={n.id} instanceId={n.id} label={n.label} value={n.value}/>;
    case "component.setting-row":return <SettingRow key={n.id} instanceId={n.id} label={n.label}>{body}</SettingRow>;
    case "component.status-badge":return <StatusBadge key={n.id} instanceId={n.id} label={n.label} tone={n.tone}/>;
@@ -491,7 +520,7 @@ export function bindCompositionData(frame:StudioFrame,nodes:StudioNode[],binding
   if(supplied===undefined)return n;
   if(!supplied||typeof supplied!=="object"||Array.isArray(supplied))throw Error("Invalid composition binding: "+n.id);
   const props=Object.entries(supplied),descriptor=descriptorFor(n.componentKey||"");
-  const allowed=["label","value","state",...["selected","expanded","shellChrome","tableData"].filter(key=>descriptor?.props.includes(key))];
+  const allowed=["label","value","state",...["selected","expanded","shellChrome","tableData","choices","range","filterValue"].filter(key=>descriptor?.props.includes(key))];
   for(const [key,value] of props){
    if(!allowed.includes(key))throw Error("Cannot bind structural property "+key);
    if(["label","value","state"].includes(key)&&typeof value!=="string"||["selected","expanded"].includes(key)&&typeof value!=="boolean"||key==="shellChrome"&&(!value||typeof value!=="object"||!validChrome(value as ArchitectShellChrome)))throw Error("Invalid binding "+key+": "+n.id);
@@ -547,6 +576,7 @@ export function exportCompositionIntegration(frame:StudioFrame,nodes:StudioNode[
  for(const n of nodes){
   if(n.componentKey==="component.composed"){for(const child of instanceNodes(n).nodes)if(actionKeys.includes(child.componentKey||""))actions.add(n.id+":"+(child.actionLabel||child.label));}
   if(actionKeys.includes(n.componentKey||"")&&(n.componentKey!=="component.collection-header"||n.actionLabel))actions.add(n.actionLabel||n.label);
+  if(n.componentKey==="component.search-field")actions.add((n.actionLabel||n.label)+":filter");
   if(n.componentKey==="component.architect-shell"){
    for(const route of architectRouteOptions())actions.add(route.id);
    for(const id of ["new-project","import-project","select-project","more-projects","dismiss","retry","theme","settings","minimize","maximize","close"])actions.add(id);
@@ -559,6 +589,9 @@ export function exportCompositionIntegration(frame:StudioFrame,nodes:StudioNode[
   const props=["label?: string","value?: string","state?: "+state];
   for(const key of ["selected","expanded"])if(d.props.includes(key))props.push(key+"?: boolean");
   if(d.props.includes("shellChrome"))props.push("shellChrome?: ArchitectShellChrome");
+  if(d.props.includes("choices"))props.push("choices?: NonNullable<StudioNode[\"choices\"]>");
+  if(d.props.includes("range"))props.push("range?: NonNullable<StudioNode[\"range\"]>");
+  if(d.props.includes("filterValue"))props.push("filterValue?: string");
   if(d.props.includes("tableData"))props.push("tableData?: NonNullable<StudioNode[\"tableData\"]>");
   return "  "+JSON.stringify(n.id)+"?: { "+props.join("; ")+" };";
  }).join("\n");
@@ -715,6 +748,11 @@ export function StudioPlayer({value,theme,initialScreen,fullscreen=false,onClose
  </div>;
  return fullscreen?<StudioWindow title="Full screen prototype" presentation onClose={onClose||(()=>{})}>{body}</StudioWindow>:body;
 }
+function ChoiceEditor({node,onChange}:{node:StudioNode;onChange:(patch:Partial<StudioNode>)=>void}){
+ const options=choicesFor(node),[draft,setDraft]=useState(JSON.stringify(options,null,2)),[error,setError]=useState("");
+ useEffect(()=>{setDraft(JSON.stringify(options,null,2));setError("");},[node.id,node.choices]);
+ return <><FieldLabel>Options JSON<FieldTextArea aria-label="Choice options JSON" rows={6} value={draft} onChange={e=>setDraft(e.target.value)}/></FieldLabel><Button size="small" onClick={()=>{try{const choices=JSON.parse(draft);if(!validChoices(choices))throw Error("Use unique option labels and values");onChange({choices,...(node.componentKey==="component.search-field"?{filterValue:choices.some((c:StudioChoice)=>c.value===node.filterValue)?node.filterValue:choices[0].value}:{value:choices.some((c:StudioChoice)=>c.value===node.value)?node.value:choices[0].value})});setError("");}catch(e){setError(String(e));}}}>Apply options</Button>{error&&<Text role="alert">{error}</Text>}</>;
+}
 function TableDataEditor({data,onChange}:{data:StudioTableData;onChange:(data:StudioTableData)=>void}){
  const serialized=JSON.stringify(data,null,2),[draft,setDraft]=useState(serialized),[error,setError]=useState("");
  useEffect(()=>{setDraft(serialized);setError("");},[serialized]);
@@ -842,7 +880,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
   const parent=active&&compositionAccepts(active,key)?active:root&&compositionAccepts(root,key)?root:undefined;
   if(root&&item.key==="component.architect-shell"){setSourceStatus("ArchitectShell must be the root");return;}
   if(root&&!parent||!root&&!compositionAccepts(undefined,key)){setSourceStatus("Select a compatible container with an available slot");return;}
-  const n:StudioNode={id:crypto.randomUUID(),kind:compositionKinds[key],label:item.name,value:"",variant:"secondary",state:"Default",screen:frame.name,componentKey:key,componentRevision:item.revision,definition:item.definition,targetScreen:"",parentId:parent?.id,slot:parent?compositionSlots(parent)[0]:undefined,rect:{x:0,y:0,width:1,height:1},...(item.key==="component.layout"?{layout:defaultLayout()}:{}),...(item.key==="component.button"?{size:"medium" as const,presentation:"standard" as const}:{}),...(item.key==="component.data-table"?{tableData:defaultTableData()}:{}),...(item.key==="component.modal"?{expanded:true}:{}),...(item.key==="component.native-component-preview"?{value:"component.button",nativeTitle:"current"}:{})};
+  const n:StudioNode={id:crypto.randomUUID(),kind:compositionKinds[key],label:item.name,value:"",variant:"secondary",state:"Default",screen:frame.name,componentKey:key,componentRevision:item.revision,definition:item.definition,targetScreen:"",parentId:parent?.id,slot:parent?compositionSlots(parent)[0]:undefined,rect:{x:0,y:0,width:1,height:1},...(item.key==="component.layout"?{layout:defaultLayout()}:{}),...(item.key==="component.button"?{size:"medium" as const,presentation:"standard" as const}:{}),...(item.key==="component.data-table"?{tableData:defaultTableData()}:{}),...(item.key==="component.modal"?{expanded:true}:{}),...(item.key==="component.native-component-preview"?{value:"component.button",nativeTitle:"current"}:{}),...(["component.radio-group","component.dropdown","component.search-field"].includes(item.key)?{choices:defaultChoices(),...(["component.radio-group","component.dropdown"].includes(item.key)?{value:"one"}:{filterValue:"one"})}:{}),...(item.key==="component.number-field"?{value:"0",range:{min:0,max:100,step:1}}:{}),...(item.key==="component.pagination"?{value:"1",range:{min:0,max:10,step:1}}:{})};
   commit({nodes:[...doc.nodes,n]});setSelected([n.id]);setSourceStatus("");return;
  }
  const n:StudioNode={id:crypto.randomUUID(),kind,label:item?.name|| (kind==="Button"?"Action":kind),value:kind==="Table"?"Name | Status\nExample | Ready":kind==="Sidebar"||kind==="Navigation"?"Home\nSettings":"",variant:"primary",state:"Default",screen:frame.name,targetScreen:"",...(item?{componentKey:item.key,componentRevision:item.revision,size:"medium" as const,presentation:"standard" as const}:{})};if(!item&&kind==="Frame")n.layout=defaultLayout();if(item?.sample&&!item.key){const sample=item.sample;Object.assign(n,{...sample,id:n.id,screen:frame.name,targetScreen:"",componentKey:item.key,componentRevision:item.revision});n.rect=fitRect({...sample.rect!,x:16,y:Math.min(24+local.length*32,frame.height-1)},frame);}else n.rect=placeNewRect(defaultRect(n,local.length,frame),frame,local);commit({nodes:[...doc.nodes,n]});setSelected([n.id]);}
@@ -916,6 +954,9 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
      {(!canonical||(descriptorFor(active.componentKey||"")?.states.length||0)>1)&&<FieldLabel>State<FieldSelect aria-label="Studio element state" value={active.state} onChange={e=>updateActive({state:e.target.value})}>{(canonical?descriptorFor(active.componentKey||"")?.states||["Default"]:["Default","Disabled","Loading"]).map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>}
      {(canonical?["component.button","component.nav-button"].includes(active.componentKey||""):["Button","Navigation","Sidebar","Modal"].includes(active.kind))&&<FieldLabel>Navigate to<FieldSelect aria-label="Navigate to screen" value={active.targetScreen||""} onChange={e=>updateActive({targetScreen:e.target.value})}><FieldOption value="">No transition</FieldOption>{frames.map(f=><FieldOption key={f.name}>{f.name}</FieldOption>)}</FieldSelect></FieldLabel>}
      {canonical&&active.componentKey==="component.native-component-preview"&&<><FieldLabel>Native component<FieldSelect aria-label="Native preview component" value={active.value} onChange={e=>updateActive({value:e.target.value})}>{descriptorFor(active.componentKey)?.valueOptions?.filter(hasNativeSpecimen).map(key=><FieldOption key={key}>{key}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Native theme<FieldSelect aria-label="Native preview theme" value={active.nativeTitle||"current"} onChange={e=>updateActive({nativeTitle:e.target.value})}>{["current","light","dark"].map(theme=><FieldOption key={theme}>{theme}</FieldOption>)}</FieldSelect></FieldLabel></>}
+     {canonical&&descriptorFor(active.componentKey||"")?.props.includes("choices")&&<ChoiceEditor key={active.id} node={active} onChange={updateActive}/>}
+     {canonical&&descriptorFor(active.componentKey||"")?.props.includes("range")&&<div className="studio-property-grid">{(["min","max","step"] as const).map(key=><FieldLabel key={key}>{key}<FieldInput type="number" aria-label={"Numeric "+key} value={rangeFor(active)[key]} onChange={e=>{const range={...rangeFor(active),[key]:Number(e.target.value)};if(validRange(range))updateActive({range});}}/></FieldLabel>)}</div>}
+     {canonical&&active.componentKey==="component.search-field"&&<FieldLabel>Initial filter<FieldSelect aria-label="Initial search filter" value={active.filterValue||choicesFor(active)[0].value} onChange={e=>updateActive({filterValue:e.target.value})}>{choicesFor(active).map(c=><FieldOption key={c.value} value={c.value}>{c.label}</FieldOption>)}</FieldSelect></FieldLabel>}
      {canonical&&active.componentKey==="component.data-table"&&<TableDataEditor key={active.id} data={active.tableData||defaultTableData()} onChange={tableData=>updateActive({tableData})}/>}
      {canonical&&actionKeys.includes(active.componentKey||"")&&<FieldLabel>Action ID<FieldInput aria-label="Composition action ID" value={active.actionLabel||""} onChange={e=>updateActive({actionLabel:e.target.value})}/></FieldLabel>}
      {active.componentKey&&<small>{active.componentKey} · r{active.componentRevision} · {active.visual?"Observed reconstruction; not a native instance":studioNativeKind(active.componentKey)?"Current compiled control; catalogue revision is a reference, not a historical binary":"Unavailable native instance"}</small>}

@@ -153,7 +153,7 @@ fn studio_slots(node:&Value)->&'static [&'static str]{
         "component.architect-shell"=>&["body","status"],
         "component.application-frame"=>&["body","header","inspector","bottom","status"],
         "component.split-pane"=>&["first","second"],
-        "component.setting-row"|"component.selectable-card"|"component.field-label"|"component.field-select"|"component.accordion"|"component.list-row"|"component.action-menu"|"component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.field-group"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
+        "component.form"|"component.field-group"|"component.scrollable-content"|"component.setting-row"|"component.selectable-card"|"component.field-label"|"component.field-select"|"component.accordion"|"component.list-row"|"component.action-menu"|"component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.field-group"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
         "" if node["kind"]=="Frame"&&node.get("layout").is_some()=>&["body"],
         _=>&[]
     }
@@ -191,9 +191,13 @@ fn validate_ucs_frames(frames:&[Value],nodes:&[Value])->Result<()>{
             ensure!(node["kind"]==d["kind"]&&node["componentRevision"].as_str().is_some_and(|r|r.parse::<u64>().is_ok_and(|v|v>0)),"Invalid UCS component identity");
             ensure!(node["group"]==""&&(node["targetScreen"]==""||["component.button","component.nav-button"].contains(&key))&&["visual","appearance","widthMode","heightMode"].iter().all(|k|node.get(*k).is_none()),"Unsupported UCS spatial override");
             ensure!(contains(&d["states"],&node["state"])&&(d["variants"]==true||node["variant"]=="secondary"),"Unsupported UCS state or variant");
-            for prop in ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome","tone","tableData","definition"]{
+            for prop in ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome","tone","tableData","definition","choices","range","filterValue"]{
                 if let Some(value)=node.get(prop){if value!=""{ensure!(contains(&d["props"],&json!(prop)),"Unsupported UCS property {prop}");}}
             }
+            if key=="component.password-field"{ensure!(node["value"]=="","Password specimens cannot store credentials");}
+            if ["component.dropdown","component.radio-group"].contains(&key)&&node["value"]!=""{ensure!(node["choices"].as_array().map_or_else(||["one","two"].contains(&node["value"].as_str().unwrap_or("")),|v|v.iter().any(|c|c["value"]==node["value"])),"Unknown selected choice");}
+            if key=="component.search-field"&&!node["filterValue"].is_null()&&node["filterValue"]!=""{ensure!(node["choices"].as_array().map_or_else(||["one","two"].contains(&node["filterValue"].as_str().unwrap_or("")),|v|v.iter().any(|c|c["value"]==node["filterValue"])),"Unknown search filter");}
+            if ["component.field-counter","component.pagination"].contains(&key)&&node["value"]!=""{ensure!(node["value"].as_str().and_then(|v|v.parse::<u64>().ok()).is_some_and(|v|v<=1000000),"Invalid count");}
             if key=="component.composed"{ensure!(node["definition"]["revision"]==node["componentRevision"],"Reusable component revision mismatch");}
             if !d["valueOptions"].is_null(){ensure!(contains(&d["valueOptions"],&node["value"]),"Invalid registered component value");}
             if node["nativeTitle"].as_str().is_some_and(|v|!v.is_empty()){
@@ -315,6 +319,21 @@ fn validate_ui(model:&Value)->Result<Value>{
             for key in ["selected","expanded","collapsible"]{if let Some(value)=row.get(key){node[key]=json!(value.as_bool().ok_or_else(||anyhow!("Invalid native instance boolean"))?);}}
             if row.get("tone").is_some(){node["tone"]=json!(ui_choice(row,"tone",&["info","success","warning","danger","neutral","running"])?);}
             for key in ["nativeTitle","actionLabel"]{if row.get(key).is_some(){node[key]=ui_text(row,key,512)?;}}
+            if let Some(choices)=row.get("choices"){
+                let mut values=std::collections::HashSet::new();let mut labels=std::collections::HashSet::new();let mut options=Vec::new();
+                for choice in choices.as_array().ok_or_else(||anyhow!("Invalid choice options"))?{
+                    ensure!(choice.as_object().is_some_and(|v|v.len()==2),"Invalid choice option");let value=field(choice,"value",128,true)?;let label=field(choice,"label",128,true)?;ensure!(values.insert(value)&&labels.insert(label),"Duplicate choice option");options.push(json!({"value":value,"label":label}));
+                }
+                ensure!(!options.is_empty()&&options.len()<=100,"Invalid choice count");node["choices"]=json!(options);
+            }
+            if let Some(range)=row.get("range"){
+                ensure!(range.as_object().is_some_and(|v|v.len()==3),"Invalid numeric range");
+                let min=range["min"].as_f64().filter(|v|v.is_finite()&&*v>=-1000000.0).ok_or_else(||anyhow!("Invalid range minimum"))?;
+                let max=range["max"].as_f64().filter(|v|v.is_finite()&&*v<=1000000.0).ok_or_else(||anyhow!("Invalid range maximum"))?;
+                let step=range["step"].as_f64().filter(|v|v.is_finite()&&*v>0.0&&*v<=1000000.0).ok_or_else(||anyhow!("Invalid range step"))?;
+                ensure!(min<=max,"Reversed numeric range");node["range"]=json!({"min":min,"max":max,"step":step});
+            }
+            if row.get("filterValue").is_some(){node["filterValue"]=ui_text(row,"filterValue",128)?;}
             if let Some(definition)=row.get("definition"){
                 ensure!(node["componentKey"]=="component.composed"&&definition.is_object(),"Unexpected reusable definition");
                 let key=field(definition,"key",128,true)?;let suffix=key.strip_prefix("component.composed.").ok_or_else(||anyhow!("Invalid reusable key"))?;ensure!(suffix.len()==36&&suffix.bytes().all(|b|b.is_ascii_hexdigit()||b==b'-'),"Invalid reusable key");
