@@ -4,6 +4,8 @@ on:
     branches: [main, 'qa/**']
     paths:
       - "apps/desktop/external-preview.cjs"
+      - "apps/desktop/external-preview-ipc.cjs"
+      - "scripts/external-preview-ipc.test.cjs"
       - "examples/external-ucs/**"
       - "scripts/external-ucs-electron.cjs"
       - ".github/workflows/ucs-external-runtime.yml"
@@ -34,4 +36,5 @@ jobs:
       - run: npm ci --no-audit --no-fund
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - run: node --test scripts/external-preview-ipc.test.cjs
       - run: node scripts/external-ucs-electron.cjs
