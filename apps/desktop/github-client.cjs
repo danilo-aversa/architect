@@ -70,4 +70,53 @@ async function fetchPage(meta,kind,page,options={}){
  });
  return {records,etag:r.etag,hasMore:r.hasMore,notModified:false};
 }
-module.exports={repositoryName,metadata,fetchPage,request};
+// Details are explicitly requested, transient and bounded. No renderer-supplied URL.
+function detailRequest(record,view,page){
+ if(!["body","comments","changes"].includes(view)||!Number.isInteger(page)||page<1||page>20||view==="body"&&page!==1)throw Error("Invalid GitHub detail request");
+ if(record.kind==="Commit"){
+  if(view!=="changes"||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(record.key)||record.externalId!==record.key)throw Error("Invalid commit detail request");
+ }else{
+  if(!["Issue","Pull request"].includes(record.kind)||!/^\d{1,15}$/.test(record.key)||!/^\d{1,16}$/.test(record.externalId)||view==="changes"&&record.kind!=="Pull request")throw Error("Invalid issue detail request");
+ }
+}
+function boundedText(value,max){const text=clip(value,max);return {text,truncated:typeof value==="string"&&Buffer.byteLength(value)>Buffer.byteLength(text)};}
+function fileDetail(v){
+ if(typeof v.filename!=="string"||!Number.isSafeInteger(v.additions)||v.additions<0||!Number.isSafeInteger(v.deletions)||v.deletions<0)throw Error("Invalid changed file");
+ const patch=typeof v.patch==="string"?boundedText(v.patch,16384):null;
+ return {path:clip(v.filename,1024),previousPath:clip(v.previous_filename,1024),status:clip(v.status,40),additions:v.additions,deletions:v.deletions,patch:patch?.text??null,truncated:patch?.truncated??false};
+}
+async function fetchDetail(meta,record,view,page,options={}){
+ detailRequest(record,view,page);
+ const base="/repos/"+repositoryName(meta.fullName),query="?per_page=10&page="+page;
+ const stamp=()=>new Date().toISOString();
+ const next=r=>r.hasMore&&page<20;
+ if(record.kind==="Commit"){
+  const r=await request(base+"/commits/"+record.key+query,options);
+  if(r.data?.sha!==record.key||!Array.isArray(r.data.files)||r.data.files.length>10)throw Error("Unexpected commit detail or page");
+  return {view,page,hasMore:next(r),pageLimit:r.hasMore&&page===20,checkedAt:stamp(),files:r.data.files.map(fileDetail)};
+ }
+ const issue=(await request(base+"/issues/"+record.key,options)).data;
+ if(!issue||String(issue.number)!==record.key||numericId(issue.id)!==record.externalId||!!issue.pull_request!==(record.kind==="Pull request"))throw Error("GitHub observation identity changed; refresh the cache");
+ if(view==="body")return {view,page,hasMore:false,pageLimit:false,checkedAt:stamp(),body:boundedText(issue.body,32768),state:clip(issue.state,40),updatedAt:clip(issue.updated_at,64)};
+ const r=await request(base+(view==="comments"?"/issues/"+record.key+"/comments":"/pulls/"+record.key+"/files")+query,options);
+ if(!Array.isArray(r.data)||r.data.length>10)throw Error("Unexpected GitHub detail page");
+ const info={view,page,hasMore:next(r),pageLimit:r.hasMore&&page===20,checkedAt:stamp()};
+ if(view==="changes")return {...info,files:r.data.map(fileDetail)};
+ return {...info,comments:r.data.map(v=>({id:numericId(v.id),author:clip(v.user?.login,128),createdAt:clip(v.created_at,64),updatedAt:clip(v.updated_at,64),body:boundedText(v.body,8192)}))};
+}
+async function readAttachedDetail(core,projectId,input,{getToken=()=>"",fetchImpl=globalThis.fetch}={}){
+ if(!input||typeof input!=="object"||!["issues","commits"].includes(input.kind)||typeof input.repositoryId!=="string"||typeof input.externalId!=="string"||typeof input.key!=="string"||input.key.length>64)throw Error("Invalid GitHub observation request");
+ const {link}=await core.call("github.status",{projectId});
+ if(!link||link.providerId!==input.repositoryId)throw Error("GitHub attachment changed");
+ const record=await core.call("github.record.get",{projectId,kind:input.kind,key:input.key,repositoryId:input.repositoryId,externalId:input.externalId});
+ if(record.repositoryId!==link.providerId||record.externalId!==input.externalId||record.key!==input.key)throw Error("GitHub observation identity changed");
+ detailRequest(record,input.view,input.page);
+ const token=getToken(link)||"",options={token,fetchImpl};
+ const meta=await metadata(link.fullName,options);
+ if(meta.providerId!==link.providerId)throw Error("GitHub repository identity changed; refresh the attachment");
+ const result=await fetchDetail(meta,record,input.view,input.page,options);
+ const current=(await core.call("github.status",{projectId})).link;
+ if(!current||current.providerId!==link.providerId||current.scopeId!==link.scopeId||current.revision!==link.revision)throw Error("GitHub attachment changed during detail read");
+ return result;
+}
+module.exports={repositoryName,metadata,fetchPage,request,fetchDetail,readAttachedDetail};
