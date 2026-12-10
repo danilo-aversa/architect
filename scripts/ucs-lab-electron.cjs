@@ -1,4 +1,5 @@
 // Real Electron offscreen Lab smoke. No database or project credentials.
+process.env.ARCHITECT_UCS_LAB_SMOKE="1";
 const {app}=require("electron");
 const assert=require("node:assert/strict");
 const {randomUUID}=require("node:crypto");

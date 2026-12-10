@@ -42,10 +42,12 @@ function previewSession(interactive=false){
   try{
    const u=new URL(d.url);
    if(u.protocol==="data:"||u.protocol==="blob:")return cb({cancel:false});
-   if(u.protocol!=="file:")return cb({cancel:true});
+   if(u.protocol!=="file:"){if(process.env.ARCHITECT_UCS_LAB_SMOKE==="1")console.log("LAB_DENY_PROTOCOL",u.protocol,d.resourceType);return cb({cancel:true});}
    const rel=relative(ROOT,fileURLToPath(u));
-   cb({cancel:!rel||rel===".."||rel.startsWith(".."+require("node:path").sep)||isAbsolute(rel)});
-  }catch{cb({cancel:true});}
+   const cancel=!rel||rel===".."||rel.startsWith(".."+require("node:path").sep)||isAbsolute(rel);
+   if(process.env.ARCHITECT_UCS_LAB_SMOKE==="1")console.log("LAB_FILE_REQUEST",{rel,cancel,root:ROOT,resource:d.resourceType});
+   cb({cancel});
+  }catch(error){if(process.env.ARCHITECT_UCS_LAB_SMOKE==="1")console.log("LAB_REQUEST_ERROR",String(error));cb({cancel:true});}
  });
  isolated.set(partition,isolatedSession);return isolatedSession;
 }
@@ -82,7 +84,8 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
  const work=async()=>{
   if(interactive){w.on("page-title-updated",e=>e.preventDefault());if(!parent||parent.isDestroyed())throw Error("Missing live reference owner");w.setParentWindow(parent);}
   w.webContents.setWindowOpenHandler(()=>({action:"deny"}));
-  w.webContents.on("will-navigate",e=>e.preventDefault());
+  w.webContents.on("will-navigate",(e,url)=>{if(process.env.ARCHITECT_UCS_LAB_SMOKE==="1")console.log("LAB_NAVIGATE_DENIED",url);e.preventDefault();});
+  if(process.env.ARCHITECT_UCS_LAB_SMOKE==="1")w.webContents.on("did-fail-load",(_e,code,description,url)=>console.log("LAB_LOAD_FAILED",{code,description,url}));
   w.webContents.on("will-attach-webview",e=>e.preventDefault());
   await w.loadURL(pathToFileURL(join(ROOT,"index.html")).href);w.webContents.setZoomFactor(1);
   if(!interactive){
