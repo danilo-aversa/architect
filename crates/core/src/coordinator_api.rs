@@ -61,7 +61,7 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
         "repository.shared.status"|"repository.shared.search"|"repository.shared.read"|
         "architecture.shared.search"|"architecture.shared.get"|"architecture.shared.relations"|
         "architecture.shared.create"|"architecture.shared.update"|"architecture.shared.archive"|"architecture.shared.restore"|"architecture.shared.edge.create"|"architecture.shared.edge.update"|"architecture.shared.edge.archive"|"architecture.shared.edge.restore"|
-        "document.shared.outline"|"document.shared.get"|"github.shared.status"|"github.shared.search"|"github.shared.get"=>super::dispatch(c,method,params),
+        "document.shared.outline"|"document.shared.get"|"document.shared.update"|"github.shared.status"|"github.shared.search"|"github.shared.get"=>super::dispatch(c,method,params),
         _=>bail!("Operation not available to worker grants")
     }
 }
