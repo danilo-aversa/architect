@@ -4,6 +4,8 @@ on:
     branches: [main, 'qa/**']
     paths:
       - "apps/desktop/external-preview.cjs"
+      - "apps/desktop/ucs-web-starter.cjs"
+      - "scripts/ucs-web-starter-electron.cjs"
       - "apps/desktop/external-preview-ipc.cjs"
       - "apps/desktop/renderer/ui/ExternalStudio.tsx"
       - "apps/desktop/renderer/ui-design.tsx"
@@ -41,3 +43,4 @@ jobs:
       - run: node --test scripts/external-preview-ipc.test.cjs
       - run: npm run build
       - run: node scripts/external-ucs-electron.cjs
+      - run: node scripts/ucs-web-starter-electron.cjs
