@@ -46,7 +46,7 @@ function TooltipSurface({instanceId,text,children,className="",focusable=false,d
   },[focusOwner]);
   useLayoutEffect(()=>{
     const el=tip.current,a=anchor.current;if(!visible||!el||!a)return;
-    const doc=a.ownerDocument,view=doc.defaultView;if(!view)return;
+    const doc=a.ownerDocument,ownerView=doc.defaultView;if(!ownerView)return;const view:Window=ownerView;
     if(typeof el.showPopover==="function"){try{el.showPopover();}catch{/* fixed fallback */}}
     function place(){
       if(!el||!a)return;
