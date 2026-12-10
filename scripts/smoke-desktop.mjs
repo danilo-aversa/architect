@@ -812,17 +812,6 @@ try{
  await page.getByText(/Portable project exported/).waitFor();
  await access(portableFile);
 
- const destination=await page.evaluate(async()=>(await window.architect.call("project.list",{limit:40})).items.find(v=>v.name==="Destination retained"));
- assert.ok(destination);
- await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},markdownPath);
- await page.getByRole("button",{name:"Documents",exact:true}).click();
- await page.getByRole("button",{name:"Import Markdown",exact:true}).click();
- await page.getByText("Markdown imported · 1 sections",{exact:true}).waitFor();
- const stableMarkdown=await page.evaluate(({projectId,documentId,id})=>window.architect.call("document.section.get",{projectId,documentId,id}),
-  {projectId:destination.id,documentId:transferredDoc,id:transferredSection});
- assert.equal(stableMarkdown.body,transferredBody);
- assert.equal(stableMarkdown.title,"Original section #");
- console.log("Markdown round trip: installed IPC export and UI import, stable section IDs and exact bodies PASS");
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},portableFile);
  await page.getByRole("button",{name:"Import portable project",exact:true}).click();
  await page.getByText(/Project already exists/).waitFor();
@@ -900,6 +889,18 @@ try{
  storageApi.saveConfig(locator,{...initialStorage,paths:{...initialStorage.paths,data:separate}});
  app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Online",{exact:true}).waitFor();
  await page.getByRole("button",{name:"New project",exact:true}).first().click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Destination retained");await page.getByRole("button",{name:"Create project",exact:true}).click();
+ await page.getByRole("button",{name:"Destination retained",exact:true}).waitFor();
+ const destination=await page.evaluate(async()=>(await window.architect.call("project.list",{limit:40})).items.find(v=>v.name==="Destination retained"));
+ assert.ok(destination);
+ await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},markdownPath);
+ await page.getByRole("button",{name:"Documents",exact:true}).click();
+ await page.getByRole("button",{name:"Import Markdown",exact:true}).click();
+ await page.getByText("Markdown imported · 1 sections",{exact:true}).waitFor();
+ const stableMarkdown=await page.evaluate(({projectId,documentId,id})=>window.architect.call("document.section.get",{projectId,documentId,id}),
+  {projectId:destination.id,documentId:transferredDoc,id:transferredSection});
+ assert.equal(stableMarkdown.body,transferredBody);
+ assert.equal(stableMarkdown.title,"Original section #");
+ console.log("Markdown round trip: installed IPC export and UI import, stable section IDs and exact bodies PASS");
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},portableFile);
  await page.getByRole("button",{name:"Import portable project",exact:true}).click();await page.getByText(/Project imported · Smoke project/).waitFor();
  const importedNotes=await page.evaluate(projectId=>window.architect.call("note.list",{projectId,limit:40}),project.id);
