@@ -1,7 +1,7 @@
 import { ActionMenu, ModalWindow, Checkbox, ScrollableContent, Icon, Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, EditableGrid, GridHead, GridBody, GridRow, GridHeader, GridCell, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 type Scalar=string|number|boolean|null;
-export type RegisterTarget={id:string;name:string;targetKind:"note"|"work"|"document"|"section"|"entity";archived:boolean;documentId?:string;kind?:string};
+export type RegisterTarget={id:string;name:string;targetKind:"note"|"work"|"document"|"section"|"entity"|"chat";archived:boolean;documentId?:string;kind?:string};
 type Cell={value:Scalar;revision:string;reference?:RegisterTarget;sourceLink?:string};
 type Column={id:string;name:string;kind:string;options:string[];defaultValue?:Scalar;sourceLink?:string};
 type Register={id:string;name:string;revision:string;columns:Column[]};
@@ -29,7 +29,7 @@ function CellEditor({row,col,cell,onSave}:{row:Row;col:Column;cell:Cell;onSave:(
   {changed&&dirty&&<Text as="small" className="cell-error">Changed elsewhere; reset to latest.</Text>}{error&&<Text as="small" className="cell-error" role="alert">{error}</Text>}
  </Layout>
 }
-const targetKinds=[["note","Knowledge"],["work","Work items"],["document","Documents"],["section","Document sections"],["entity","Architecture"]];
+const targetKinds=[["note","Knowledge"],["work","Work items"],["document","Documents"],["section","Document sections"],["entity","Architecture"],["chat","Chat Coordinator"]];
 type ReferenceChoice={id:string;name:string;detail:string};
 function RegisterReferencePicker({projectId,initialKind,onChoose,onClose}:{
  projectId:string;initialKind?:string;onChoose:(value:string)=>Promise<void>;onClose:()=>void;

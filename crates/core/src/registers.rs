@@ -702,6 +702,40 @@ mod tests{
     fn uid()->String{Uuid::new_v4().to_string()}
     fn project(c:&mut Connection)->String{super::super::dispatch(c,"project.create",&json!({"name":"Test"})).unwrap()["id"].as_str().unwrap().to_string()}
     #[test]
+    fn chat_register_references_follow_the_slot_through_handoff() {
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=project(&mut c);
+        let other=project(&mut c);
+        let (t,col,row,slot_id)=(uid(),uid(),uid(),uid());
+        let slot=crate::dispatch(&mut c,"chat.create",&json!({
+            "projectId":p,"requestId":uid(),"id":slot_id,"label":"Build review","role":"Reviewer","area":"","provider":"ChatGPT","link":""
+        })).unwrap();
+        dispatch(&mut c,"register.create",&json!({"projectId":p,"registerId":t,"name":"Chat references"})).unwrap();
+        dispatch(&mut c,"register.column.add",&json!({"projectId":p,"registerId":t,"revision":"1","name":"Slot","kind":"Record reference","columnId":col})).unwrap();
+        dispatch(&mut c,"register.row.add",&json!({"projectId":p,"registerId":t,"rowId":row})).unwrap();
+        let value=format!("chat:{slot_id}");
+        let mut cell=json!({"projectId":p,"registerId":t,"columnId":col,"rowId":row,"revision":"0","value":value});
+        let denied=crate::dispatch(&mut c,"shared.register.set",&cell).unwrap_err();
+        assert!(denied.is::<crate::discovery::DomainAccessDenied>());
+        cell["referenceGrant"]=json!({"collaboration":true});
+        assert_eq!(crate::dispatch(&mut c,"shared.register.set",&cell).unwrap()["saved"],true);
+        let successor=crate::dispatch(&mut c,"chat.handoff",&json!({
+            "projectId":p,"requestId":uid(),"id":slot_id,"conversationId":slot["conversationId"],
+            "revision":slot["revision"],"note":"Continue review","provider":"ChatGPT","link":""
+        })).unwrap();
+        assert_ne!(successor["conversationId"],slot["conversationId"]);
+        let received=dispatch(&mut c,"register.cell.get",&cell).unwrap();
+        assert_eq!(received["reference"]["id"],slot_id);
+        assert_eq!(received["reference"]["name"],"Build review");
+        assert_eq!(received["value"],value);
+        assert!(references::resolve(&c,&other,&cell["value"]).is_err());
+        let found=references::search(&c,&p,&json!({"targetKind":"chat","query":"Reviewer"})).unwrap();
+        assert_eq!(found["items"][0]["id"],slot_id);
+        let hidden=references::search(&c,&other,&json!({"targetKind":"chat","query":"Reviewer"})).unwrap();
+        assert_eq!(hidden["items"],json!([]));
+    }
+
+    #[test]
     fn register_references_are_scoped_and_follow_archived_records() {
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let other=project(&mut c);
