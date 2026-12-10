@@ -442,6 +442,9 @@ async function nativeCatalogueAudit(){
    await settle(baselineCatalogue.p);
    const production=baselineCatalogue.p.locator(".app");
    const expectedRows=catalogueSource.nodes.filter(n=>n.componentKey==="component.list-row").map(n=>n.label);
+   await baselineCatalogue.p.waitForFunction(expected=>JSON.stringify([...document.querySelectorAll(".arch-list .wb-list-row strong")].map(e=>e.textContent))===JSON.stringify(expected),expectedRows);
+   await baselineCatalogue.p.evaluate(()=>document.activeElement?.blur());
+   await baselineCatalogue.p.mouse.move(0,0);await settle(baselineCatalogue.p);
    const actualRows=await production.locator(".arch-list .wb-list-row strong").allTextContents();
    assert.deepEqual(actualRows,expectedRows,"Source must include the same live visible catalogue rows");
    await editor.getByRole("combobox",{name:"Studio theme",exact:true}).selectOption("Dark");
