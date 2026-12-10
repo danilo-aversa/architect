@@ -1,0 +1,47 @@
+{
+  "format": "sample-project-screens-v1",
+  "screens": [
+    {
+      "key": "dashboard",
+      "label": "Existing dashboard",
+      "scenario": {
+        "width": 800,
+        "height": 500,
+        "theme": "light"
+      },
+      "rootId": "10000000-0000-4000-8000-000000000001",
+      "nodes": [
+        {
+          "id": "10000000-0000-4000-8000-000000000001",
+          "componentKey": "sample.project.panel",
+          "props": {
+            "title": "Customer dashboard"
+          },
+          "slots": {
+            "body": [
+              "10000000-0000-4000-8000-000000000002",
+              "10000000-0000-4000-8000-000000000003"
+            ]
+          }
+        },
+        {
+          "id": "10000000-0000-4000-8000-000000000002",
+          "componentKey": "sample.project.counter",
+          "props": {
+            "label": "Orders",
+            "initial": 3
+          },
+          "slots": {}
+        },
+        {
+          "id": "10000000-0000-4000-8000-000000000003",
+          "componentKey": "sample.project.text",
+          "props": {
+            "text": "Existing application content."
+          },
+          "slots": {}
+        }
+      ]
+    }
+  ]
+}

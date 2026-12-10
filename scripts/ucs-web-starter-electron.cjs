@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),{randomUUID}=require("node:crypto"),{spawnSync}=require("node:child_process"),{join}=require("node:path"),{mkdtempSync,writeFileSync,rmSync}=require("node:fs"),{tmpdir}=require("node:os");
 if(!process.versions.electron){const result=spawnSync(require("electron"),[__filename],{stdio:"inherit",windowsHide:true,timeout:150000});if(result.error)throw result.error;process.exitCode=result.status??1;}else{
- const {app,BrowserWindow}=require("electron"),{StarterPreviewClient,standaloneHtml}=require("../apps/desktop/ucs-web-starter.cjs");
+ const {app,BrowserWindow}=require("electron"),{StarterPreviewClient,standaloneHtml,importStandaloneHtml}=require("../apps/desktop/ucs-web-starter.cjs");
  app.on("window-all-closed",()=>{});
  async function authorInStudio(dir){
   const {chromium}=require("playwright"),{createServer}=require("node:http"),{resolve,sep,extname}=require("node:path"),{readFileSync}=require("node:fs"),{installFixture}=require("../apps/desktop/ux-lab-preload.cjs");
@@ -14,7 +14,7 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
    browser=await chromium.launch({channel:process.platform==="win32"?"msedge":undefined,headless:true});
    const page=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:1});page.setDefaultTimeout(18000);
    const errors=[];page.on("pageerror",e=>errors.push(String(e)));
-   const methods={starter:p=>client.connect(p),starterExport:(p,c,s)=>{writeFileSync(output,standaloneHtml(p,c,s));return {saved:true};},manifest:(p,m)=>validateManifest(m,p),status:p=>client.status(p),disconnect:p=>{assert.equal(p,projectId);client.disconnect();return true;},validate:(p,m,c)=>validateComposition(validateManifest(m,p),c),render:(p,c,s)=>client.render(p,c,s),interact:(p,id,i)=>client.interact(p,id,i)};
+   const methods={importSource:(p,m)=>importStandaloneHtml(p,readFileSync(output,"utf8")),starter:p=>client.connect(p),starterExport:(p,c,s)=>{writeFileSync(output,standaloneHtml(p,c,s));return {saved:true};},manifest:(p,m)=>validateManifest(m,p),status:p=>client.status(p),disconnect:p=>{assert.equal(p,projectId);client.disconnect();return true;},validate:(p,m,c)=>validateComposition(validateManifest(m,p),c),render:(p,c,s)=>client.render(p,c,s),interact:(p,id,i)=>client.interact(p,id,i)};
    for(const [name,fn] of Object.entries(methods))await page.exposeFunction("__starter_"+name,fn);
    await page.addInitScript("("+installFixture.toString()+")({theme:'light'});Object.assign(window.architect,{"+Object.keys(methods).map(name=>"externalPreview"+name[0].toUpperCase()+name.slice(1)+":(...a)=>window.__starter_"+name+"(...a)").join(",")+"});");
    await page.goto("http://127.0.0.1:"+server.address().port+"/");
@@ -28,6 +28,7 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
    await click(studio,"Export web page");await studio.getByText("Web page exported",{exact:true}).waitFor();
    const authored=readFileSync(output,"utf8");assert.ok(authored.includes("My new application")&&authored.includes("Start now"));
    const production=await browser.newPage({viewport:{width:800,height:500},deviceScaleFactor:1});await production.goto(require("node:url").pathToFileURL(output).href);await production.getByRole("heading",{name:"My new application"}).waitFor();assert.equal(await production.getByRole("button",{name:"Start now"}).getAttribute("data-variant"),"outline");await production.close();
+   await click(studio,"Acquire composition file");await studio.getByText("Composition file acquired",{exact:true}).waitFor();await click(inspector,"↳ Heading");assert.equal(await field(inspector,"text").inputValue(),"My new application");await field(inspector,"text").fill("Refactored standalone page");await click(studio,"Export web page");await studio.getByText("Web page exported",{exact:true}).waitFor();const reapplied=await browser.newPage({viewport:{width:800,height:500},deviceScaleFactor:1});await reapplied.goto(require("node:url").pathToFileURL(output).href);await reapplied.getByRole("heading",{name:"Refactored standalone page"}).waitFor();await reapplied.close();console.log("UCS_WEB_FILE_ROUNDTRIP PASS");
    await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();
    await page.locator(".arch-list").getByRole("button").filter({hasText:"Project UI library — web.starter"}).first().click();
    await page.getByRole("combobox",{name:"Project library component",exact:true}).selectOption("web.starter.button");
@@ -53,7 +54,7 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
    const counter=await client.interact(projectId,preview.sessionId,{nodeId:ids[4],event:"activate"});assert.notEqual(counter.pngBase64,preview.pngBase64);
    const changed=await client.interact(projectId,preview.sessionId,{nodeId:ids[3],event:"change",value:"Edited"});assert.notEqual(counter.pngBase64,changed.pngBase64);
    const dark=await client.render(projectId,composition,{...scenario,theme:"dark"});assert.notEqual(dark.pngBase64,preview.pngBase64);
-   const hostile=structuredClone(composition);hostile.nodes[1].props.text="</script><script>window.injected=true</script>";const safe=standaloneHtml(projectId,hostile,scenario);assert.ok(!safe.includes("</script><script>window.injected=true"));
+   const hostile=structuredClone(composition);hostile.nodes[1].props.text="</script><script>window.injected=true</script>";const safe=standaloneHtml(projectId,hostile,scenario);assert.ok(!safe.includes("</script><script>window.injected=true"));assert.deepEqual(importStandaloneHtml(projectId,safe).composition.nodes[1].props.text,hostile.nodes[1].props.text);assert.throws(()=>importStandaloneHtml(projectId,safe.replace("Project screen","Modified implementation")),/differs/);assert.throws(()=>importStandaloneHtml(randomUUID(),safe));
    await assert.rejects(client.render(randomUUID(),composition,scenario));client.disconnect();assert.equal(client.status(projectId),null);
    console.log("UCS_WEB_STARTER PASS",JSON.stringify({components:m.components.length,standaloneHtmlExact:true,interaction:true,dark:true,scope:true}));
    await authorInStudio(dir);
