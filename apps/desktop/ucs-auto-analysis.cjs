@@ -79,7 +79,7 @@ function inspect({root,files,projectId,compilerPath}){
    for(const field of fields){const n=field.getName();if(n==="children"){children=true;continue;}if(!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(n)||["constructor","prototype","__proto__","ref","key"].includes(n))continue;
     const t=checker.getTypeOfSymbolAtLocation(field,fn),required=!(field.flags&ts.SymbolFlags.Optional)&&dfl[n]===undefined;
     if(t.getCallSignatures().length||t.isUnion()&&t.types.some(x=>x.getCallSignatures().length)){callbacks.push(n);if(required)fixture[n]={$callback:true};continue;}
-    const sc=scalar(t);if(sc){let value=dfl[n];if(value===undefined&&required){value=sc.type==="enum"?sc.options[0]:sc.type==="boolean"?false:sc.type==="number"?0:/label|title|text/i.test(n)?label:"";}if(value!==undefined)fixture[n]=value;if(common.includes(n)||required||dfl[n]!==undefined)props.push(typed(n,sc.type,value,sc.options));continue;}
+    const sc=scalar(t);if(sc){let value=dfl[n];if(value===undefined&&required){value=sc.type==="enum"?sc.options[0]:sc.type==="boolean"?false:sc.type==="number"?0:/error$/i.test(n)?"Example preview state":/label|title|text/i.test(n)?label:"";}if(value!==undefined)fixture[n]=value;if(common.includes(n)||required||dfl[n]!==undefined)props.push(typed(n,sc.type,value,sc.options));continue;}
     if(required){const f=recipe(t,n);if(f.ok)fixture[n]=f.value;else missing.push(n);}
    }
    if(children&&!props.some(x=>x.name==="content"))props.push(typed("content","string",label));

@@ -82,9 +82,13 @@
       "apps/desktop/ux-design-pack.cjs",
       "apps/desktop/external-preview.cjs",
       "apps/desktop/external-preview-ipc.cjs",
-      "apps/desktop/ucs-web-starter.cjs"
+      "apps/desktop/ucs-web-starter.cjs",
+      "apps/desktop/ucs-auto-analysis.cjs",
+      "apps/desktop/ucs-auto-worker.cjs",
+      "apps/desktop/ucs-auto-preview.cjs"
     ],
     "extraResources": [
+      {"from":"node_modules/typescript/lib","to":"ucs-typescript","filter":["typescript.js","lib*.d.ts"]},
       {
         "from": "target/release/architect-core.exe",
         "to": "core/architect-core.exe"
