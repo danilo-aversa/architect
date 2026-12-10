@@ -171,7 +171,9 @@
     "renderComposition",
     "exportCompositionSource",
     "importCompositionSource",
-    "catalogueComposition"
+    "catalogueComposition",
+    "bindCompositionData",
+    "exportCompositionIntegration"
   ],
   "components": [
     "Accordion",
