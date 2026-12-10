@@ -1,3 +1,3 @@
-Build Windows installer from MAIN with local Git metadata and corrected Architecture native-reference capture.
-Source before request: fc8e3fd5f2c19d2a9f7849c1381dbfefa0ee0ace828413ec1ae986378cc167d4.
+Build Windows installer with qualified MCP document section creation and editing, Local Git and native Architecture Map references.
+Source before request: bd300d8098b62105e084cf3794702891e39ebdac02badec5cd6b03dd9cfad7c1.
 Requested 2026-12-10.
