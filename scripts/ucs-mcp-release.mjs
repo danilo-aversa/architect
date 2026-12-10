@@ -30,8 +30,8 @@ try{
  // only the expected local developer preview consent in this isolated test.
  await app.evaluate(({dialog},root)=>{const old=dialog.showMessageBox.bind(dialog);dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root]});dialog.showMessageBox=async(...args)=>{const o=args.at(-1);return o.title==="Discover project UI"?{response:1,checkboxChecked:false}:old(...args);};},root);
  const click=(p,name)=>p.getByRole("button",{name,exact:true}).click();
- await page.getByRole("button",{name:"New project",exact:true}).first().click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("AI UI project");await click(page,"Browse");await click(page,"Create project");
- await click(page,"UI/UX");await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
+ await click(page,"Select project");await page.getByRole("menuitem",{name:"New project",exact:true}).click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("AI UI project");await click(page,"Browse");await click(page,"Create project");
+ await click(page,"UI/UX");await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();await click(page,"Design library");
  const project=await page.evaluate(async()=>{const r=await window.architect.call("project.list",{limit:10});return r.items.find(p=>p.name==="AI UI project");});assert.ok(project.id);
  // Actual packaged worker, Core inventory and graphical renderer.
  const manifest=await page.evaluate(p=>window.architect.externalPreviewDiscover(p),project.id);assert.equal(manifest.libraryId,"auto.project");
@@ -80,7 +80,7 @@ try{
  const reopened=await app.firstWindow();reopened.setDefaultTimeout(45000);await reopened.getByText("Online",{exact:true}).waitFor();
  await app.evaluate(({dialog})=>{const old=dialog.showMessageBox.bind(dialog);globalThis.__ucsResumePrompts=0;dialog.showMessageBox=async(...args)=>{const o=args.at(-1);if(o.title==="Discover project UI"){globalThis.__ucsResumePrompts++;return {response:1,checkboxChecked:false};}return old(...args);};});
  assert.equal(await reopened.evaluate(p=>window.architect.externalPreviewStatus(p),project.id),null);
- await click(reopened,"UI/UX");await reopened.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.ai.installed");await reopened.getByRole("button",{name:/AI authored screen/}).click();
+ await click(reopened,"UI/UX");await click(reopened,"Design library");await reopened.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.ai.installed");await reopened.getByRole("button",{name:/AI authored screen/}).click();
  await click(reopened,"Open Prototype Studio");const reopenedStudio=reopened.getByRole("dialog",{name:"Prototype Studio",exact:true});await reopenedStudio.getByRole("img",{name:"Actual project renderer output"}).waitFor();
  assert.equal((await reopened.evaluate(p=>window.architect.externalPreviewStatus(p),project.id)).revision,manifest.revision);
  await click(reopenedStudio,"Preview full screen");const full=reopened.getByRole("dialog",{name:"Full screen project preview",exact:true});await full.getByRole("img",{name:"Actual project renderer output"}).waitFor();

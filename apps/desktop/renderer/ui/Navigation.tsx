@@ -152,7 +152,7 @@ export function BrowserTabs({ tabs, active, onSelect, onClose, onMove, onAdd }: 
 }
 
 export type NavAction = {id:string;label:string;icon:IconName;run:()=>void;shortcut?:string;group?:string;iconOnly?:boolean;priority?:number};
-export function ActionMenu({label,actions,context=false,disabled=false,instanceId}: {instanceId?:string;label:string;actions:readonly NavAction[];context?:boolean;disabled?:boolean}) {
+export function ActionMenu({label,actions,context=false,disabled=false,instanceId,triggerLabel}: {instanceId?:string;label:string;triggerLabel?:string;actions:readonly NavAction[];context?:boolean;disabled?:boolean}) {
   const [open,setOpen]=useState(false);
   const root=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null);
   const id=useId();
@@ -165,7 +165,7 @@ export function ActionMenu({label,actions,context=false,disabled=false,instanceI
     if(!["ArrowDown","ArrowUp","Home","End"].includes(e.key))return;
     e.preventDefault();const nodes=Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')??[]);if(!nodes.length)return;const index=nodes.indexOf(root.current?.ownerDocument.activeElement as HTMLButtonElement);nodes[e.key==="Home"?0:e.key==="End"?nodes.length-1:(index+(e.key==="ArrowDown"?1:-1)+nodes.length)%nodes.length]?.focus();
   }}>
-    <button ref={trigger} type="button" className={context?"wb-button wb-button-with-icon":"wb-button wb-icon-button"} aria-label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={id} disabled={disabled} onClick={()=>open?close(true):setOpen(true)}><Icon name={context?"menu":"more"}/>{context&&label}</button>
+    <button ref={trigger} type="button" className={context||triggerLabel?"wb-button wb-button-with-icon":"wb-button wb-icon-button"} aria-label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={id} disabled={disabled} onClick={()=>open?close(true):setOpen(true)}><Icon name={context?"menu":triggerLabel?"expand":"more"}/>{triggerLabel??(context&&label)}</button>
     <div id={id} hidden={!open} className={open?"wb-nav-menu wb-floating-surface":undefined} data-context={context} role="menu" aria-label={label}>
       {actions.map(a=><button key={a.id} type="button" role="menuitem" tabIndex={-1} disabled={disabled} className="wb-button" data-variant="secondary" onClick={()=>{close(true);a.run();}}><Icon name={a.icon}/><span>{a.label}</span>{a.shortcut&&<kbd>{a.shortcut}</kbd>}</button>)}
     </div>

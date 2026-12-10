@@ -465,6 +465,7 @@
     "WorkspacePage"
   ],
   "featureComposition": [
+    "Overview",
     "App",
     "ArchitectureBacklinks",
     "ArchitectureModel",

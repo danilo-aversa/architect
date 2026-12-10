@@ -101,10 +101,11 @@ type MapData={nodes:MapNode[];edges:MapEdge[];layoutRevision:string};
 type LayoutChange={id:string;x?:number|null;y?:number|null;collapsed?:boolean};
 type MapNodeDraft={id:string;name:string;kind:string;status:string;x:number;y:number};
 type MapLinkDraft={id:string;revision?:string;fromId:string;targetId:string;relation:string;rationale:string;cardinality:Cardinality|null};
-function ArchitectureMapView({projectId,query,onQuery,railHidden,onOpen,onBusy,onChanged}:{projectId:string;query:string;onQuery:(q:string)=>void;railHidden:boolean;onOpen:(id:string)=>void;onBusy:(busy:boolean)=>void;onChanged:()=>void}){
+function ArchitectureMapView({projectId,query,onQuery,railHidden,editing,onOpen,onBusy,onChanged}:{projectId:string;query:string;onQuery:(q:string)=>void;railHidden:boolean;editing:boolean;onOpen:(id:string)=>void;onBusy:(busy:boolean)=>void;onChanged:()=>void}){
  const [data,setData]=useState<MapData|null>(null),[error,setError]=useState(""),[loadError,setLoadError]=useState(""),[loading,setLoading]=useState(true),[reload,setReload]=useState(0);
  const [selectedIds,setSelectedIds]=useState<string[]>([]),[selectedEdge,setSelectedEdge]=useState<string|null>(null),[kind,setKind]=useState(""),[relation,setRelation]=useState(""),[lifecycle,setLifecycle]=useState(""),[focus,setFocus]=useState(false),[snap,setSnap]=useState(false);
  const [busy,setBusy]=useState(false),[draft,setDraft]=useState<MapLinkDraft|null>(null),[linkError,setLinkError]=useState(""),[nodeDraft,setNodeDraft]=useState<MapNodeDraft|null>(null);
+ const [expandedGroups,setExpandedGroups]=useState<ReadonlySet<string>>(()=>new Set());
  const ticket=useRef(0),mutation=useRef(false),mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;ticket.current++;};},[]);
  useEffect(()=>{const t=++ticket.current;setLoading(true);setLoadError("");(async()=>{
@@ -124,7 +125,13 @@ function ArchitectureMapView({projectId,query,onQuery,railHidden,onOpen,onBusy,o
  const allNodes=useMemo(()=>new Map((data?.nodes||[]).map(n=>[n.id,n])),[data?.nodes]);
  const selected=useMemo(()=>new Set(selectedIds),[selectedIds]),chosen=selectedIds.length===1?allNodes.get(selectedIds[0]):undefined;
  const q=query.trim().toLocaleLowerCase();
- const projected=useMemo(()=>projectGraph(data?.nodes||[],data?.edges||[],Boolean(q)||focus),[data?.nodes,data?.edges,q,focus]);
+
+ const projected=useMemo(()=>{
+  const edges=data?.edges??[],nodes=data?.nodes??[];
+  if(editing)return projectGraph(nodes,edges,Boolean(q)||focus);
+  const groups=new Set(edges.filter(edge=>edge.relation==="contains").map(edge=>edge.fromId));
+  return projectGraph(nodes.map(node=>({...node,collapsed:groups.has(node.id)&&!expandedGroups.has(node.id)})),edges,Boolean(q)||focus);
+ },[data,editing,expandedGroups,q,focus]);
  const focusIds=focus?selectedIds:null;
  const filtered=useMemo(()=>{
   const connected=new Set(focusIds||[]);if(focusIds?.length)for(const e of data?.edges||[]){if(focusIds.includes(e.fromId))connected.add(e.targetId);if(focusIds.includes(e.targetId))connected.add(e.fromId);}
@@ -138,7 +145,7 @@ function ArchitectureMapView({projectId,query,onQuery,railHidden,onOpen,onBusy,o
  function choose(ids:string[]){setSelectedIds(ids);if(!ids.length)setFocus(false);}
  function refresh(){setReload(v=>v+1);}
  async function mutate<T>(fn:()=>Promise<T>,after?:(v:T)=>void,dialog=false){
-  if(mutation.current||loading||loadError)return false;mutation.current=true;ticket.current++;setBusy(true);onBusy(true);setError("");setLinkError("");
+  if(!editing||mutation.current||loading||loadError)return false;mutation.current=true;ticket.current++;setBusy(true);onBusy(true);setError("");setLinkError("");
   try{const value=await fn();if(mounted.current)after?.(value);return true;}
   catch(e){if(mounted.current)(dialog?setLinkError:setError)(err(e));return false;}
   finally{mutation.current=false;onBusy(false);if(mounted.current){setBusy(false);refresh();}}
@@ -151,7 +158,7 @@ function ArchitectureMapView({projectId,query,onQuery,railHidden,onOpen,onBusy,o
   });
  }
  function newNode(point:{x:number;y:number}){
-  if(blocked)return;setLinkError("");setNodeDraft({id:crypto.randomUUID(),name:"",kind:"Component",status:"Planned",x:snap?Math.round(point.x/16)*16:point.x,y:snap?Math.round(point.y/16)*16:point.y});
+  if(!editing||blocked)return;setLinkError("");setNodeDraft({id:crypto.randomUUID(),name:"",kind:"Component",status:"Planned",x:snap?Math.round(point.x/16)*16:point.x,y:snap?Math.round(point.y/16)*16:point.y});
  }
  function saveNode(){
   if(!nodeDraft||!data||!nodeDraft.name.trim())return;
@@ -184,27 +191,27 @@ function ArchitectureMapView({projectId,query,onQuery,railHidden,onOpen,onBusy,o
  if(loadError&&!data)return <Layout className="architecture-map-view"><Text role="alert">{loadError}</Text><Button onClick={refresh}>Reload map</Button></Layout>;
  if(!data||!data.nodes.length)return <WorkspaceEmpty icon="map" message={loading?"Loading architecture map":"No entities"}/>;
  return <Layout className="architecture-map-view">
-  <Layout className="architecture-map-toolbar">{railHidden&&<FieldInput className="architecture-map-search" aria-label="Search architecture" placeholder="Search architecture" value={query} onChange={e=>onQuery(e.target.value)}/>}<FieldSelect aria-label="Map entity type" value={kind} onChange={e=>setKind(e.target.value)}><FieldOption value="">All entity types</FieldOption>{types.filter(t=>t!=="UI pattern").map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>
+  <Layout className="architecture-map-toolbar">{railHidden&&<FieldInput className="architecture-map-search" aria-label="Search architecture" placeholder="Search architecture" value={query} onChange={e=>onQuery(e.target.value)}/>}{editing&&<><FieldSelect aria-label="Map entity type" value={kind} onChange={e=>setKind(e.target.value)}><FieldOption value="">All entity types</FieldOption>{types.filter(t=>t!=="UI pattern").map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>
    <FieldSelect aria-label="Map lifecycle" value={lifecycle} onChange={e=>setLifecycle(e.target.value)}><FieldOption value="">All lifecycles</FieldOption>{states.map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>
-   <FieldSelect aria-label="Map relationship type" value={relation} onChange={e=>setRelation(e.target.value)}><FieldOption value="">All relationships</FieldOption>{relations.entity.map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>
+   <FieldSelect aria-label="Map relationship type" value={relation} onChange={e=>setRelation(e.target.value)}><FieldOption value="">All relationships</FieldOption>{relations.entity.map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect></>}
    <Button size="small" aria-pressed={focus} disabled={!selectedIds.length} onClick={()=>setFocus(v=>!v)}>Focus</Button>
-   <ActionMenu label="Map layout" disabled={blocked} actions={[
+   {editing&&<ActionMenu label="Map layout" disabled={blocked} actions={[
     {id:"snap",label:snap?"Disable grid snap":"Snap to grid",icon:"settings",run:()=>setSnap(v=>!v)},
     {id:"select",label:"Select all visible nodes",icon:"check",run:()=>{setSelectedIds(filtered.nodes.map(n=>n.id));setSelectedEdge(null);}},
     {id:"expand",label:"Expand all groups",icon:"view",run:()=>changeLayout([],{expandAll:true})},
     {id:"reset",label:"Reset automatic layout",icon:"view",run:()=>{if(confirm("Reset all manual node positions?"))changeLayout([],{resetPositions:true});}}
-   ]}/>
+   ]}/>}
    <Text as="small">{filtered.nodes.length}/{data.nodes.length} entities · {data.edges.length} links{projected.hidden?" · "+projected.hidden+" hidden":""}{loading?" · Refreshing":busy?" · Saving":""}</Text>
   </Layout>
-  {filtered.nodes.length?<ArchitectureGraph nodes={filtered.nodes} edges={filtered.edges} selectedIds={selectedIds} selectedEdgeId={selectedEdge} onSelection={choose} onEdgeSelect={setSelectedEdge} onOpen={onOpen} onMove={(positions:MapPosition[])=>changeLayout(expandGroupMove(positions,data.nodes,projected.ownerByHidden))} onCreate={newNode} busy={blocked} snap={snap} viewKey={[projectId,kind,lifecycle,q,focus?selectedIds.join(","):""].join("|")}/>:<WorkspaceEmpty icon="map" message="No matching entities"/>}
+  {filtered.nodes.length?<ArchitectureGraph nodes={filtered.nodes} edges={filtered.edges} selectedIds={selectedIds} selectedEdgeId={selectedEdge} onSelection={choose} onEdgeSelect={setSelectedEdge} onOpen={onOpen} onMove={editing?(positions:MapPosition[])=>changeLayout(expandGroupMove(positions,data.nodes,projected.ownerByHidden)):undefined} onCreate={editing?newNode:undefined} busy={blocked} snap={snap} viewKey={[projectId,kind,lifecycle,q,focus?selectedIds.join(","):""].join("|")}/>:<WorkspaceEmpty icon="map" message="No matching entities"/>}
   <Layout className="architecture-map-selection">
    <Text as="small">{chosen?chosen.name+" · "+chosen.kind:visibleSelection.length?visibleSelection.length+" selected":currentEdge?currentEdge.relation:"Select nodes or a relationship"}</Text>
    {chosen&&<Button size="small" disabled={blocked} onClick={()=>onOpen(chosen.id)}>Open entity</Button>}
-   {chosen&&<Button size="medium" disabled={blocked} aria-label="Archive map entity" presentation="icon" title="Archive map entity" onClick={archiveNode}><Icon name="folder"/></Button>}
-   {canCollapse&&<Button size="small" disabled={blocked} onClick={()=>changeLayout([{id:chosen!.id,collapsed:!chosen!.collapsed}])}>{chosen!.collapsed?"Expand group":"Collapse group"}</Button>}
-   {visibleSelection.length===2&&<Button size="small" disabled={blocked} onClick={createLink}>Connect nodes</Button>}
+   {editing&&chosen&&<Button size="medium" disabled={blocked} aria-label="Archive map entity" presentation="icon" title="Archive map entity" onClick={archiveNode}><Icon name="folder"/></Button>}
+   {canCollapse&&chosen&&<Button size="small" disabled={blocked} onClick={()=>{if(editing)changeLayout([{id:chosen.id,collapsed:!chosen.collapsed}]);else setExpandedGroups(previous=>{const next=new Set(previous);if(!next.delete(chosen.id))next.add(chosen.id);return next;});}}>{(editing?!chosen.collapsed:expandedGroups.has(chosen.id))?"Collapse group":"Expand group"}</Button>}
+   {editing&&visibleSelection.length===2&&<Button size="small" disabled={blocked} onClick={createLink}>Connect nodes</Button>}
    {(incident.length>0||currentEdge)&&<FieldSelect aria-label="Selected map relationship" value={selectedEdge||""} onChange={e=>setSelectedEdge(e.target.value||null)}><FieldOption value="">Select relationship</FieldOption>{(currentEdge&&!incident.some(e=>e.id===currentEdge.id)?[currentEdge,...incident]:incident).map(e=><FieldOption key={e.id} value={e.id}>{(allNodes.get(e.fromId)?.name||"")+" → "+e.relation+" → "+(allNodes.get(e.targetId)?.name||"")}</FieldOption>)}</FieldSelect>}
-   {currentEdge&&<Button size="small" disabled={blocked} onClick={()=>void editLink()}>Edit relationship</Button>}
+   {editing&&currentEdge&&<Button size="small" disabled={blocked} onClick={()=>void editLink()}>Edit relationship</Button>}
    {(selectedIds.length>0||currentEdge)&&<Button size="small" onClick={()=>{choose([]);setSelectedEdge(null);}}>Clear selection</Button>}
   </Layout>
   {(error||loadError)&&<Layout className="architecture-map-toolbar"><Text role="alert">{error||loadError}</Text>{loadError&&<Button size="small" onClick={refresh}>Reload map</Button>}</Layout>}
@@ -228,18 +235,59 @@ function ArchitectureMapView({projectId,query,onQuery,railHidden,onOpen,onBusy,o
 }
 
 export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,onClose,onOpenNote,onOpenExternal,initialEntityId,initialArchived=false,initialSource,domain,onOpenDomain}:{projectId:string;projectName:string;chrome:ArchitectShellChrome;shellExpanded:boolean;domain:"model"|"ui";onOpenDomain:(domain:"model"|"ui",id:string,archived:boolean)=>void;onClose:()=>void;onOpenNote:(id:string,archived:boolean)=>void;onOpenExternal:(kind:ExternalKind,id:string,documentId?:string)=>void;initialEntityId?:string;initialArchived?:boolean;initialSource?:StudioDocument}){
+ const [gallery,setGallery]=useState(domain==="ui"&&!initialEntityId&&!initialArchived&&!initialSource);
+ const [galleryQuery,setGalleryQuery]=useState(""),[gallerySearch,setGallerySearch]=useState(false);
+ const [galleryPages,setGalleryPages]=useState<{Study:Page<Entity>|null;Prototype:Page<Entity>|null}>({Study:null,Prototype:null});
+ const [galleryEpoch,setGalleryEpoch]=useState(0),[galleryError,setGalleryError]=useState("");
+ const [galleryPaging,setGalleryPaging]=useState(false),galleryLoad=useRef(0);
  const [subtype,setSubtype]=useState(""),[surface,setSurface]=useState(""),[task,setTask]=useState(""),[scenarioState,setScenarioState]=useState(""),[viewport,setViewport]=useState(""),[modality,setModality]=useState("");
  const [items,setItems]=useState<Entity[]>([]),[query,setQuery]=useState(""),[archived,setArchived]=useState(initialArchived),[more,setMore]=useState<number|null>(null);
  const [draft,setDraft]=useState<Entity|null>(()=>{if(domain!=="ui"||!initialSource)return null;const next=fresh(projectId);return {...next,name:("Design — "+(initialSource.initialScreen||"Screen")).slice(0,256),kind:"UI pattern",description:"Editable source composition acquired from the native screen.",model:{ui:{...newUiDesign("Prototype"),...initialSource,key:"prototype.ucs."+next.id}}};}),[dirty,setDirty]=useState(domain==="ui"&&!!initialSource),[busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
  const [edges,setEdges]=useState<Edge[]>([]),[edgeMore,setEdgeMore]=useState<number|null>(null),[oldEdges,setOldEdges]=useState(false),[adding,setAdding]=useState(false);
  const [nativeTheme,setNativeTheme]=useState<"Current"|"Light"|"Dark">("Current"),[nativeFull,setNativeFull]=useState(false);
  useEffect(()=>{const theme=draft?.model?.ui?.theme?.toLowerCase();setNativeTheme(theme==="light"?"Light":theme==="dark"?"Dark":"Current");setNativeFull(false);},[draft?.id]);
- const [graph,setGraph]=useState(false),[visualMode,setVisualMode]=useState<"preview"|"details"|"concept">(domain==="ui"&&initialSource?"concept":"preview"),[mapMode,setMapMode]=useState(domain==="model"&&!initialEntityId&&!initialArchived),[mapRailHidden,setMapRailHidden]=useState(false);
+ const [graph,setGraph]=useState(false),[visualMode,setVisualMode]=useState<"preview"|"details"|"concept">(domain==="ui"&&initialSource?"concept":"preview"),[mapMode,setMapMode]=useState(domain==="model"&&!initialEntityId&&!initialArchived),[mapRailHidden,setMapRailHidden]=useState(true),[mapEditing,setMapEditing]=useState(false);
  const [history,setHistory]=useState<{items:Entity[];nextOffset:number|null}|null>(null),[inspection,setInspection]=useState<{edge:Edge;result:Inspection}|null>(null),[note,setNote]=useState<{id:string;title:string;body:string;summary:string;archived:boolean}|null>(null);
  const listTicket=useRef(0),detailTicket=useRef(0),edgeTicket=useRef(0),inspectTicket=useRef(0),action=useRef(false);
  const blocked=busy||adding;
  function canLeave(){return !action.current&&(!dirty||confirm("Discard unsaved architecture changes?"))&&(!adding||confirm("Discard unsaved relationship?"));}
  function clean(){setVisualMode("preview");setGraph(false);detailTicket.current++;edgeTicket.current++;inspectTicket.current++;setDraft(null);setDirty(false);setEdges([]);setEdgeMore(null);setAdding(false);setHistory(null);setInspection(null);setNote(null);}
+
+ useEffect(()=>{
+  if(!gallery)return;
+  let live=true;
+  galleryLoad.current++;
+  setGalleryPaging(false);
+  const timer=setTimeout(()=>void (async()=>{
+   try{
+    const read=(subtype:"Study"|"Prototype")=>api.call<Page<Entity>>("architecture.list",{projectId,domain:"ui",subtype,query:galleryQuery,limit:16,offset:0});
+    const [Study,Prototype]=await Promise.all([read("Study"),read("Prototype")]);
+    if(live){setGalleryPages({Study,Prototype});setGalleryError("");}
+   }catch(e){if(live)setGalleryError(err(e));}
+  })(),galleryQuery?150:0);
+  return()=>{live=false;clearTimeout(timer);};
+ },[projectId,gallery,galleryQuery,galleryEpoch]);
+ async function moreGallery(subtype:"Study"|"Prototype"){
+  const offset=galleryPages[subtype]?.nextOffset;
+  if(offset==null||galleryPaging)return;
+  const serial=++galleryLoad.current;
+  setGalleryPaging(true);
+  try{
+   const next=await api.call<Page<Entity>>("architecture.list",{projectId,domain:"ui",subtype,query:galleryQuery,limit:16,offset});
+   if(serial===galleryLoad.current)setGalleryPages(old=>({...old,[subtype]:{...next,items:[...(old[subtype]?.items??[]),...next.items]}}));
+  }catch(e){if(serial===galleryLoad.current)setGalleryError(err(e));}
+  finally{if(serial===galleryLoad.current)setGalleryPaging(false);}
+ }
+ useEffect(()=>{
+  if(!gallery)return;
+  let timer:ReturnType<typeof setTimeout>;
+  const off=api.onArchitectureChanged(change=>{
+   if(change.projectId!==projectId)return;
+   clearTimeout(timer);
+   timer=setTimeout(()=>setGalleryEpoch(v=>v+1),100);
+  });
+  return()=>{clearTimeout(timer);off();};
+ },[projectId,gallery]);
  async function load(offset=0){
    const t=++listTicket.current;try{const p=await api.call<Page<Entity>>("architecture.list",{projectId,query,archived,domain,subtype:domain==="ui"?subtype:"",surface:domain==="ui"?surface:"",task:domain==="ui"?task:"",state:domain==="ui"?scenarioState:"",viewport:domain==="ui"?viewport:"",modality:domain==="ui"?modality:"",limit:30,offset});if(t===listTicket.current){setItems(v=>offset?[...v,...p.items]:p.items);setMore(p.nextOffset);}}catch(e){if(t===listTicket.current)setError(err(e));}
  }
@@ -330,6 +378,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    case "record:save":void save();break;
    case "record:theme":if(v==="Current"||v==="Light"||v==="Dark")setNativeTheme(v);break;
    case "record:full":setNativeFull(true);break;
+   case "catalogue:gallery":if(canLeave()){clean();setGallery(true);}break;
    case "catalogue:design":case "record:design":{
     if((id==="record:design"?(!nativeDetail||!draft):!!draft)||blocked||!canLeave())break;
     try{const source=linkCompositionSource(catalogueComposition({...catalogueData,viewport:{width:Math.max(320,window.innerWidth),height:Math.max(240,window.innerHeight)}})),next=fresh(projectId);const name=("Design — "+(draft?.name||"UI/UX catalogue")).slice(0,256);clean();setDraft({...next,name,kind:"UI pattern",description:"Editable source composition acquired from the native UI/UX screen.",model:{ui:{...newUiDesign("Prototype"),...source,key:"prototype.ucs."+next.id}}});setDirty(true);setVisualMode("concept");setNativeFull(false);setMessage("");setError("");}catch(e){setError(err(e));}break;}
@@ -338,13 +387,27 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
   }
  }
  const catalogueSource=domain==="ui"?catalogueComposition({...catalogueData,detail:undefined,selectedId:undefined,dirty:false}):undefined;
+
+ if(gallery){
+  const cards=[...(galleryPages.Study?.items??[]),...(galleryPages.Prototype?.items??[])].sort((a,b)=>(b.updatedAt??"").localeCompare(a.updatedAt??"")||a.name.localeCompare(b.name));
+  return <WorkspacePage title="UI/UX" className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy} headerActions={<ButtonGroup label="Design gallery actions"><Button size="small" presentation="icon" aria-label="Search designs" aria-expanded={gallerySearch} onClick={()=>{setGallerySearch(v=>!v);if(gallerySearch)setGalleryQuery("");}}><Icon name="search"/></Button><Button size="small" onClick={()=>{setGallery(false);clean();}}>Design library</Button></ButtonGroup>}>
+   <RecordBody>{gallerySearch&&<FieldInput autoFocus aria-label="Search designs" placeholder="Search designs" value={galleryQuery} onChange={e=>{galleryLoad.current++;setGalleryQuery(e.target.value);}}/>}
+    {galleryError&&<Layout className="context-tools"><Text role="alert">{galleryError}</Text><Button onClick={()=>setGalleryEpoch(v=>v+1)}>Retry</Button></Layout>}
+    {draft?.model?.ui?<><Button variant="link" onClick={()=>{if(canLeave())clean();}}>Back to design gallery</Button><Button size="small" onClick={()=>{setGallery(false);setVisualMode(defaultUiView(draft.model?.ui));}}>Open design tools</Button>
+     <UiVisualView key={draft.id+":"+draft.revision} projectId={projectId} name={draft.name} value={draft.model.ui} concept={defaultUiView(draft.model.ui)==="concept"} disabled onChange={()=>{}}/>
+    </>:cards.length?<Layout className="settings-grid">{cards.map(item=><ListRow key={item.id} onClick={()=>void select(item.id)} disabled={busy}><Text as="strong">{item.name}</Text><Text as="small">{item.uiSubtype==="Study"?"Study":"Design"}</Text>{item.description&&<Text className="excerpt">{item.description}</Text>}</ListRow>)}</Layout>:!galleryError&&<WorkspaceEmpty icon="lab" message={!galleryPages.Study?"Loading designs":galleryQuery?"No matching designs":"No designs yet"}/>}
+    {!draft&&(["Study","Prototype"] as const).map(subtype=>galleryPages[subtype]?.nextOffset!=null&&<Button key={subtype} disabled={galleryPaging} onClick={()=>void moreGallery(subtype)}>{subtype==="Study"?"More studies":"More designs"}</Button>)}
+    {error&&<Text role="alert">{error}</Text>}
+   </RecordBody>
+  </WorkspacePage>;
+ }
  if(nativeDetail){const page=catalogueComposition(catalogueData,"page");return <>{renderComposition({frame:page.frames![0],nodes:page.nodes,controlled:true,onAction:catalogueAction,pageRuntime:{onClose,canLeave,closeDisabled:busy}})}{nativeFull&&<StudioWindow title="Full screen native component" presentation onClose={()=>setNativeFull(false)}><NativeComponentPreview componentKey={nativeDetail.key} theme={nativeTheme==="Light"?"light":nativeTheme==="Dark"?"dark":"current"}/></StudioWindow>}</>;}
  if(domain==="ui"&&!draft){
   const page=catalogueComposition(catalogueData,"page");
   return renderComposition({frame:page.frames![0],nodes:page.nodes,controlled:true,onAction:catalogueAction,pageRuntime:{onClose,canLeave,closeDisabled:busy}});
  }
  const catalogueRail=domain==="ui"?catalogueComposition(catalogueData,"rail"):undefined;
- return <WorkspacePage title={domain==="ui"?"UI/UX":"Architecture"} className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy} headerActions={domain==="model"&&<ButtonGroup label="Architecture views">{mapMode&&<Button presentation="icon" aria-label={mapRailHidden?"Show entity list":"Hide entity list"} title={mapRailHidden?"Show entity list":"Hide entity list"} aria-pressed={!mapRailHidden} onClick={()=>setMapRailHidden(v=>!v)}><Icon name="menu"/></Button>}<Button aria-pressed={mapMode} onClick={()=>{if(!mapMode&&canLeave()){clean();setArchived(false);setMapMode(true);}}}>Map</Button><Button aria-pressed={!mapMode} disabled={busy} onClick={()=>{if(!busy)setMapMode(false);}}>Records</Button></ButtonGroup>}>
+ return <WorkspacePage title={domain==="ui"?"UI/UX":"Architecture"} className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy} headerActions={domain==="model"&&<ButtonGroup label="Architecture views">{mapMode&&<Button presentation="icon" aria-label={mapRailHidden?"Show entity list":"Hide entity list"} title={mapRailHidden?"Show entity list":"Hide entity list"} aria-pressed={!mapRailHidden} onClick={()=>setMapRailHidden(v=>!v)}><Icon name="menu"/></Button>}{mapMode&&<Button aria-pressed={mapEditing} disabled={busy} onClick={()=>setMapEditing(v=>!v)}>{mapEditing?"Explore map":"Edit map"}</Button>}<Button aria-pressed={mapMode} onClick={()=>{if(!mapMode&&canLeave()){clean();setArchived(false);setMapEditing(false);setMapMode(true);}}}>Map</Button><Button aria-pressed={!mapMode} disabled={busy} onClick={()=>{if(!busy)setMapMode(false);}}>Records</Button></ButtonGroup>}>
  <Layout className={mapMode&&mapRailHidden?"arch-layout arch-map-wide":"arch-layout"}>{catalogueRail?renderComposition({frame:catalogueRail.frames![0],nodes:catalogueRail.nodes,controlled:true,onAction:catalogueAction}):<Layout as="section" aria-label="Architecture records" className="arch-list" hidden={domain==="model"&&mapMode&&mapRailHidden}>
  <CollectionHeader label={domain==="ui"?"UI/UX catalogue":"Entities"} addLabel="New entity" onAdd={create} disabled={blocked}>{domain==="ui"&&<Button presentation="icon" title="Import Architect UI catalogue" aria-label="Import Architect UI catalogue" disabled={blocked||dirty} onClick={()=>void mutate("architecture.ui.seed",{},async v=>{setMessage("Imported "+v.created+" catalogue entries");await load();})}><Icon name="library"/></Button>}{domain==="ui"&&<ActionMenu label="Catalogue transfer" disabled={blocked||dirty} actions={[{id:"design-pack",label:"Import Architect screen library",icon:"library",run:()=>void transferCatalogue("design-pack")},{id:"import",label:"Import catalogue bundle",icon:"file",run:()=>void transferCatalogue("import")},{id:"export",label:"Export catalogue bundle",icon:"copy",run:()=>void transferCatalogue("export")}]}/>}</CollectionHeader>
  <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label={domain==="ui"?"Search UI/UX":"Search architecture"} placeholder={domain==="ui"?"Search UI/UX":"Search architecture"} value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>
@@ -352,7 +415,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  {domain==="ui"&&<><FieldSelect aria-label="UI/UX subtype filter" value={subtype} onChange={e=>setSubtype(e.target.value)}><FieldOption value="">All UI/UX types</FieldOption>{uiTypes.map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect><AccordionSection label="Usage filters"><FieldLabel>Surface<FieldInput aria-label="Usage surface filter" value={surface} onChange={e=>setSurface(e.target.value)}/></FieldLabel><FieldLabel>Task<FieldInput aria-label="Usage task filter" value={task} onChange={e=>setTask(e.target.value)}/></FieldLabel><FieldLabel>State<FieldInput aria-label="Usage state filter" value={scenarioState} onChange={e=>setScenarioState(e.target.value)}/></FieldLabel><FieldLabel>Viewport<FieldInput aria-label="Usage viewport filter" value={viewport} onChange={e=>setViewport(e.target.value)}/></FieldLabel><FieldLabel>Modality<FieldInput aria-label="Usage modality filter" value={modality} onChange={e=>setModality(e.target.value)}/></FieldLabel></AccordionSection></>}
  {items.map(e=><ListRow key={e.id} selected={draft?.id===e.id} disabled={busy} onClick={()=>select(e.id)}><Text as="strong">{e.name}</Text><Text as="small">{e.uiSubtype||e.kind}{domain!=="ui"?" · "+e.status:e.status==="Retired"?" · Retired":""}</Text>{domain==="ui"&&(surface||task||scenarioState||viewport||modality)&&e.usageMatches?.map((m,i)=><Text as="small" key={i}>{m.directive}: {m.context}</Text>)}</ListRow>)}
  {more!==null&&<Button onClick={()=>load(more)}>More entities</Button>}{query&&!items.length&&<Text as="p" className="muted">No results</Text>}</Layout>}
- <Layout as="section" className="arch-detail">{domain==="model"&&mapMode?<ArchitectureMapView projectId={projectId} query={query} onQuery={setQuery} railHidden={mapRailHidden} onOpen={id=>void select(id)} onBusy={v=>{action.current=v;setBusy(v);}} onChanged={()=>void load()}/>:draft?<><RecordToolbar label={(draft.archived?"Archived":draft.revision?"Revision "+draft.revision:"New entity")+(dirty?" · Unsaved":"")}>
+ <Layout as="section" className="arch-detail">{domain==="model"&&mapMode?<ArchitectureMapView projectId={projectId} query={query} onQuery={setQuery} railHidden={mapRailHidden} editing={mapEditing} onOpen={id=>void select(id)} onBusy={v=>{action.current=v;setBusy(v);}} onChanged={()=>void load()}/>:draft?<><RecordToolbar label={(draft.archived?"Archived":draft.revision?"Revision "+draft.revision:"New entity")+(dirty?" · Unsaved":"")}>
  {domain==="ui"&&<><Button aria-pressed={visualMode==="preview"} onClick={()=>setVisualMode("preview")}><Icon name="view"/>Visual</Button>{draft.model?.ui?.subtype==="Prototype"&&<Button aria-pressed={visualMode==="concept"} onClick={()=>setVisualMode("concept")}><Icon name="lab"/>Concept</Button>}<Button aria-pressed={visualMode==="details"} onClick={()=>setVisualMode("details")}><Icon name="document"/>Details</Button></>}
  {draft.revision&&domain==="ui"&&visualMode!=="details"&&<ActionMenu label="Record actions" disabled={blocked} actions={[{id:"map",label:"Relationships map",icon:"map",run:()=>{setVisualMode("details");setGraph(true);}},{id:"history",label:"Entity history",icon:"clock",run:()=>{setVisualMode("details");void showHistory();}},{id:"archive",label:draft.archived?"Restore entity":"Archive entity",icon:"archive",run:archiveEntity}]}/>}
  {draft.revision&&(domain!=="ui"||visualMode==="details")&&<><Button onClick={()=>{setVisualMode("details");setGraph(v=>!v);}}>{graph?"Hide map":"Show map"}</Button><Button presentation="icon" aria-label="Entity history" title="Entity history" disabled={blocked} onClick={()=>{setVisualMode("details");if(history)setHistory(null);else void showHistory();}}><Icon name="clock"/></Button><Button presentation="icon" title={draft.archived?"Restore entity":"Archive entity"} aria-label={draft.archived?"Restore entity":"Archive entity"} disabled={blocked} onClick={archiveEntity}><Icon name="folder"/></Button></>}

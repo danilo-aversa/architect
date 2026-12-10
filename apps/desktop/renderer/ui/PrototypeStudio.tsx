@@ -265,8 +265,8 @@ export function workspaceComposition(includeShell=true):StudioDocument{
  const page="29190001-2026-4dec-8000-000000000001",body="29190001-2026-4dec-8000-000000000002",shell="29190001-2026-4dec-8000-000000000004";
  const base={value:"",variant:"secondary" as const,state:"Default",screen:frame.name,componentRevision:"1",targetScreen:"",rect:{x:0,y:0,width:1,height:1}};
  return {frames:[frame],initialScreen:frame.name,nodes:[
-  ...(includeShell?[{...base,id:shell,kind:"Frame",label:"Workspace",componentKey:"component.architect-shell",expanded:false}]:[]),
-  {...base,id:page,kind:"Frame",label:"Workspace",componentKey:"layout.workspace-page",nativeTitle:"knowledge-page",...(includeShell?{parentId:shell,slot:"body"}:{})},
+  ...(includeShell?[{...base,id:shell,kind:"Frame",label:"Workspace",componentKey:"component.architect-shell",expanded:false,nativeTitle:"overview"}]:[]),
+  {...base,id:page,kind:"Frame",label:"Overview",componentKey:"layout.workspace-page",nativeTitle:"knowledge-page",...(includeShell?{parentId:shell,slot:"body"}:{})},
   {...base,id:body,kind:"Frame",label:"Workspace content",componentKey:"component.layout",nativeTitle:"knowledge-workspace",parentId:page,slot:"body"},
   {...base,id:"29190001-2026-4dec-8000-000000000003",kind:"Card",label:"No project selected",componentKey:"component.workspace-empty",icon:"workbench",parentId:body,slot:"body"}
  ]};
@@ -286,6 +286,7 @@ export function catalogueComposition(data:CatalogueCompositionData,scope:"screen
  const layout=page?put("layout","component.layout","Catalogue layout",page,{nativeTitle:"arch-layout"}):undefined;
  const rail=put("rail","component.layout","Architecture records",layout,{nativeTitle:"arch-list"});
  const header=put("header","component.collection-header","UI/UX catalogue",rail,{value:"New entity",actionLabel:"create",state:data.blocked?"Disabled":"Default"});
+ if(page)put("gallery","component.button","Design gallery",page,{slot:"actions",actionLabel:"catalogue:gallery",state:data.blocked||data.dirty?"Disabled":"Default"});
  if(data.discoverAvailable)put("discover","component.button","Discover UI",header,{presentation:"icon",icon:"search",actionLabel:"catalogue:discover",state:data.blocked||data.dirty?"Disabled":"Default"});
  put("seed","component.button","Import Architect UI catalogue",header,{presentation:"icon",icon:"library",actionLabel:"seed",state:data.blocked||data.dirty?"Disabled":"Default"});
  const transfer=put("transfer","component.action-menu","Catalogue transfer",header,{state:data.blocked||data.dirty?"Disabled":"Default"});

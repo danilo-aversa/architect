@@ -30,7 +30,34 @@ const server=createServer(async(req,res)=>{
 await new Promise((ok,fail)=>{server.once("error",fail);server.listen(0,"127.0.0.1",ok);});
 const url="http://127.0.0.1:"+server.address().port+"/";
 let browser;
-const click=(page,name)=>page.getByRole("button",{name,exact:true}).click();
+
+const advancedTools=new Set(["Archive","Chronology","Repository","GitHub","Work items","Chat Coordinator","Registers"]);
+async function click(page,name){
+ const button=page.getByRole("button",{name,exact:true});
+ if(name==="Documents"&&!await button.first().isVisible())await click(page,"Knowledge");
+ if(name==="New project"){await click(page,"Select project");return page.getByRole("menuitem",{name,exact:true}).click();}
+ if(name==="AI context"){await click(page,"Settings");return click(page,"Permissions and transport");}
+ if(name==="Project settings"&&!await button.first().isVisible()){await click(page,"Settings");return click(page,name);}
+ if(advancedTools.has(name)&&!await button.first().isVisible()){
+  await click(page,"Settings");
+  const section=page.getByRole("button",{name:"Open workspace tools",exact:true});
+  if(await section.getAttribute("aria-expanded")!=="true")await section.click();
+ }
+ if(name==="History"&&!await button.first().isVisible())await editRecord(page);
+ if(name==="New map node"&&!await button.first().isVisible())await click(page,"Edit map");
+ if(name==="New entity"&&!await button.first().isVisible()&&await page.getByRole("button",{name:"Design library",exact:true}).isVisible())await click(page,"Design library");
+ if(name==="UI/UX"){
+  await button.first().click();
+  const library=page.getByRole("button",{name:"Design library",exact:true});
+  if(await library.isVisible())await library.click();
+  return;
+ }
+ return button.first().click();
+}
+async function editRecord(page){
+ const actions=page.getByRole("button",{name:"Record actions",exact:true});
+ if(await actions.isVisible()){await actions.click();await page.getByRole("menuitem",{name:"Edit or view details",exact:true}).click();}
+}
 const field=(page,name)=>page.getByRole("textbox",{name,exact:true});
 /** Build the actual exported module in a separate external fixture. This
  * exercises the public project library, not the Studio's own preview path. */
@@ -95,11 +122,31 @@ async function selftest(){
   report.journeys.push({name:"Detector negative and positive browser fixtures",status:"PASS",rules:[...rules]});
  }finally{await p.close();}
 }
+
+async function openFixtureGallery(page){
+ await page.evaluate(()=>window.__uxFixture.setPrototype({revision:"1",model:{ui:{
+  key:"prototype.fixture.read-first",subtype:"Prototype",provenance:"Declared",initialScreen:"Concept",
+  nodes:[{id:"00000000-0000-4000-8000-000000000900",kind:"Heading",label:"Saved concept preview",value:"",screen:"Concept",targetScreen:"",variant:"secondary",state:"Default"}]
+ }}}));
+ await page.getByRole("button",{name:"UI/UX",exact:true}).click();
+ await page.getByRole("button",{name:"Design library",exact:true}).waitFor();
+}
 const scenarios=[
- {id:"knowledge",nav:"Knowledge",prepare:async p=>{await pick(p,/Fixture decision/);await field(p,"Record title").waitFor();}},
- {id:"documents",nav:"Documents",prepare:async p=>{await pick(p,/Fixture design document/);await pick(p,/Fixture section/);await field(p,"Section Markdown").waitFor();}},
+ {id:"overview",nav:"Overview",prepare:async p=>{await p.getByRole("heading",{name:"Overview",exact:true}).waitFor();await p.getByRole("heading",{name:"Current work"}).waitFor();}},
+
+ {id:"design-gallery",nav:"Overview",prepare:async p=>{await openFixtureGallery(p);await p.getByRole("button",{name:/^Prototype capture/}).waitFor();}},
+ {id:"design-viewer",nav:"Overview",prepare:async p=>{
+   await openFixtureGallery(p);await pick(p,/^Prototype capture/);
+   await p.getByRole("heading",{name:"Concept simulation",exact:true}).waitFor();
+   assert.equal(await p.getByRole("button",{name:"Save entity",exact:true}).count(),0);
+   assert.equal(await p.getByRole("button",{name:"Open Prototype Studio",exact:true}).count(),0);
+ }},
+ {id:"knowledge",nav:"Knowledge",prepare:async p=>{await pick(p,/Fixture decision/);await p.getByRole("button",{name:"Record actions",exact:true}).waitFor();}},
+ {id:"documents",nav:"Documents",prepare:async p=>{await pick(p,/Fixture design document/);await pick(p,/Fixture section/);await p.getByLabel("Section content").waitFor();}},
  {id:"architecture",nav:"Architecture",prepare:async p=>{
    const graph=p.getByRole("region",{name:"Architecture graph canvas"});await graph.waitFor();
+   await graph.getByRole("button",{name:/^Fixture data entity/}).click();
+   await click(p,"Expand group");
    await graph.getByRole("button",{name:"Fixture related component · Component",exact:true}).click();
    await p.getByRole("button",{name:"Open entity",exact:true}).waitFor();
    await click(p,"Zoom in");await click(p,"Fit to view");
@@ -113,7 +160,7 @@ const scenarios=[
  {id:"work-items",nav:"Work items",prepare:async p=>{await pick(p,/Fixture work item/);await field(p,"Work title").waitFor();}},
  {id:"chat-coordinator",nav:"Chat Coordinator",prepare:async p=>{await pick(p,/Fixture development slot/);await click(p,"Chat history");await p.locator(".collab-record").first().waitFor();}},
  {id:"github",nav:"GitHub",prepare:async p=>{await pick(p,/Fixture observed issue/);await p.getByRole("button",{name:"Copy GitHub link",exact:true}).waitFor();await click(p,"Read full description");await p.getByText("Fixture live issue description",{exact:true}).waitFor();await click(p,"Read comments");await p.getByText("Fixture live comment page 1",{exact:true}).waitFor();await click(p,"Next detail page");await p.getByText("Fixture live comment page 2",{exact:true}).waitFor();await click(p,"Previous detail page");await p.getByText("Fixture live comment page 1",{exact:true}).waitFor();}},
- {id:"chronology",nav:"Chronology",prepare:async p=>{await pick(p,/Fixture decision/);await field(p,"Record title").waitFor();await click(p,"Chronology");await p.getByRole("button",{name:/Fixture decision/}).waitFor();}},
+ {id:"chronology",nav:"Chronology",prepare:async p=>{await pick(p,/Fixture decision/);await editRecord(p);await field(p,"Record title").waitFor();await click(p,"Chronology");await p.getByRole("button",{name:/Fixture decision/}).waitFor();}},
  {id:"ai-local",nav:"AI context",prepare:async p=>{await click(p,"Local connection");await p.getByRole("combobox",{name:"Shared register"}).waitFor();}},
  {id:"ai-remote",nav:"AI context",prepare:async p=>{await click(p,"Remote connection");await p.getByRole("combobox",{name:"Shared document"}).waitFor();}},
  {id:"ai-inspector",nav:"AI context",prepare:async p=>{await click(p,"Context inspector");await field(p,"Context query").fill("fixture");await click(p,"Search");await p.getByRole("button",{name:"Details",exact:true}).first().waitFor();}},
@@ -125,7 +172,7 @@ if(selected&&!scenarios.some(s=>s.id===selected))throw Error("Unknown UX scenari
 if(selectedTheme&&!["dark","light"].includes(selectedTheme))throw Error("Unknown UX theme");
 if(selectedSize&&!/^(850x580|1024x640|1320x850|1920x1080)$/.test(selectedSize))throw Error("Unknown UX viewport");
 const sizes=selectedSize?[{width:Number(selectedSize.split("x")[0]),height:Number(selectedSize.split("x")[1])}]:deep?[{width:850,height:580},{width:1024,height:640},{width:1320,height:850},{width:1920,height:1080}]:[{width:1320,height:850},{width:850,height:580}];
-const quickIds=new Set(["knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"]);
+const quickIds=new Set(["overview","design-gallery","design-viewer","knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"]);
 async function contextFor(viewport,theme,empty=false,variant="normal",motion="reduce"){
  const context=await browser.newContext({viewport,deviceScaleFactor:1,locale:"en-US",timezoneId:"UTC",reducedMotion:motion,bypassCSP:!!axeSource});
  await context.route("**/*",route=>route.request().url().startsWith(url)?route.continue():route.abort());
@@ -182,7 +229,7 @@ async function buildPrototypePack(){
   const {context,p,errors}=await contextFor({width:1320,height:850},theme);
   try{
    for(const scenario of all){
-    await boot(p);if(scenario.nav!=="Knowledge")await click(p,scenario.nav);
+    await boot(p);await click(p,scenario.nav);
     await scenario.prepare(p);await settle(p);
     const calls=await p.evaluate(()=>window.__uxFixture.errors.slice());if(calls.length)throw Error(scenario.id+": "+calls.join("; "));
     const geometry=await p.evaluate(reconstruction.captureLayout);
@@ -209,7 +256,7 @@ async function scanMatrix(){
     const label=scenario.id+"-"+theme+"-"+viewport.width+"x"+viewport.height;
     try{
      await boot(p);const t=performance.now();
-     if(scenario.nav!=="Knowledge")await click(p,scenario.nav);
+     await click(p,scenario.nav);
      await scenario.prepare(p);
      await settle(p);
      // Report-only audit observations; scenario execution is asserted separately.
@@ -235,6 +282,8 @@ async function themeAndMenus(){
   await click(p,"Registers");await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();
   await click(p,"Export register");await p.getByRole("menuitem",{name:"Export entire CSV",exact:true}).waitFor();
   await p.keyboard.press("Escape");assert.equal(await p.getByRole("button",{name:"Export register",exact:true}).getAttribute("aria-expanded"),"false");
+  assert.equal(await p.locator(".register-scroll input").count(),0,"Register starts in read mode");
+  await click(p,"Manage registers");
   // Exercise actual keyboard traversal in the horizontally and vertically scrollable grid.
   const grid=p.locator(".register-scroll");await grid.evaluate(e=>{e.scrollTop=Math.min(170,e.scrollHeight-e.clientHeight);e.scrollLeft=0;});
   const firstCell=grid.getByRole("textbox",{name:"Name row 1",exact:true});await firstCell.focus();await p.keyboard.press("Tab");
@@ -257,17 +306,17 @@ async function compositionAudit(){
   const pages=["Knowledge","Documents","Architecture","UI/UX","Registers","Work items","Chat Coordinator","Repository","GitHub"];
   let canonical;
   for(const name of pages){
-   if(name!=="Knowledge")await click(p,name);
+   await click(p,name);
    if(name==="Documents"){assert.equal(await p.locator(".sidebar").getByRole("button",{name:"Documents",exact:true}).count(),0);assert.equal(await p.getByRole("group",{name:"Knowledge views"}).getByRole("button",{name:"Documents",exact:true}).getAttribute("aria-pressed"),"true");}
    const pane=p.locator(".ar-workspace-page:visible");await pane.getByRole("heading",{level:1,name:name==="Documents"?"Knowledge":name,exact:true}).waitFor();await settle(p);
    const result=await p.evaluate(()=>{
     const page=document.querySelector(".ar-workspace-page:not([hidden])"),header=page.querySelector(".ar-page-header"),h=header.querySelector("h1"),rail=page.querySelector(".collection,.docs-list,.arch-list,.register-list,.collab-list,.repository-list"),collection=rail?.querySelector(".ar-collection-header"),empty=page.querySelector(".ar-workspace-empty"),sidebar=document.querySelector(".sidebar"),bottom=document.querySelector(".status");
     const box=e=>{const b=e.getBoundingClientRect();return{x:Math.round(b.x),y:Math.round(b.y),w:Math.round(b.width),h:Math.round(b.height)};};
     const style=e=>{const s=getComputedStyle(e);return[s.fontSize,s.fontWeight,s.lineHeight];};
-    return{header:box(header),heading:box(h),headingStyle:style(h),rail:box(rail),collection:box(collection),collectionStyle:style(collection.querySelector(".ar-collection-label")),add:!!collection.querySelector('button[aria-label^="New"] svg[data-icon-name="add"]'),addText:collection.querySelector('button[aria-label^="New"]')?.textContent?.trim()||"",closeButtons:header.querySelectorAll('button[aria-label^="Close"],button[title^="Close"]').length,empty:!!empty,emptyStyle:empty?style(empty.querySelector("strong")):null,sidebarWidth:box(sidebar).w,compact:sidebar.classList.contains("sidebar-compact"),bottomControls:!!bottom.querySelector('[role=switch]')&&!!bottom.querySelector('[aria-label="Minimize window"]')&&!!bottom.querySelector('[aria-label="Maximize or restore window"]')&&!!bottom.querySelector('[aria-label="Close application"]'),legacyDisclosure:page.querySelectorAll("details.ar-disclosure").length};
+    return{header:box(header),heading:box(h),headingStyle:style(h),rail:rail?box(rail):null,collection:collection?box(collection):null,collectionStyle:collection?style(collection.querySelector(".ar-collection-label")):null,add:!!collection?.querySelector('button[aria-label^="New"] svg[data-icon-name="add"]'),addText:collection?.querySelector('button[aria-label^="New"]')?.textContent?.trim()||"",closeButtons:header.querySelectorAll('button[aria-label^="Close"],button[title^="Close"]').length,empty:!!empty,emptyStyle:empty?style(empty.querySelector("strong")):null,sidebarWidth:box(sidebar).w,compact:sidebar.classList.contains("sidebar-compact"),bottomControls:!!bottom.querySelector('[role=switch]')&&!!bottom.querySelector('[aria-label="Minimize window"]')&&!!bottom.querySelector('[aria-label="Maximize or restore window"]')&&!!bottom.querySelector('[aria-label="Close application"]'),legacyDisclosure:page.querySelectorAll("details.ar-disclosure").length};
    });
-   assert.equal(result.closeButtons,0,name+": page close action");if(!["Repository","GitHub"].includes(name))assert.ok(result.add&&!result.addText,name+": creation must be icon-only");assert.ok(result.empty,name+": common empty state missing");assert.ok(result.compact&&result.sidebarWidth<=64,name+": default compact navigation");assert.ok(result.bottomControls,name+": missing bottom controls");assert.equal(result.legacyDisclosure,0,name+": legacy disclosure");
-   const invariant={header:result.header,heading:[result.heading.x,result.heading.y,result.heading.h],headingStyle:result.headingStyle,rail:[result.rail.x,result.rail.y,result.rail.w],collection:[result.collection.x,result.collection.y,result.collection.h],collectionStyle:result.collectionStyle,emptyStyle:result.emptyStyle};
+   assert.equal(result.closeButtons,0,name+": page close action");if(result.add)assert.equal(result.addText,"",name+": immediate creation must be icon-only");assert.ok(result.empty,name+": common empty state missing");assert.ok(result.compact&&result.sidebarWidth<=64,name+": default compact navigation");assert.ok(result.bottomControls,name+": missing bottom controls");assert.equal(result.legacyDisclosure,0,name+": legacy disclosure");
+   const invariant={header:result.header,heading:[result.heading.x,result.heading.y,result.heading.h],headingStyle:result.headingStyle,emptyStyle:result.emptyStyle};
    if(!canonical)canonical=invariant;else assert.deepEqual(invariant,canonical,name+": shared page composition diverges from Knowledge");
    if(deep||["Documents","Architecture"].includes(name))await capture(p,"composition-empty-"+name.toLowerCase().replaceAll(" ","-"));
   }
@@ -412,21 +461,21 @@ async function nativeCatalogueAudit(){
   // UCS uses a single editor for source acquisition and greenfield creation.
   await editor.getByRole("button",{name:"Import Workspace source",exact:true}).click();
   const canonical=editor.frameLocator('iframe[title="Composition viewport"]').locator(".composition-preview-root");
-  await canonical.getByRole("heading",{name:"Workspace",exact:true}).waitFor();
+  await canonical.getByRole("heading",{name:"Overview",exact:true}).waitFor();
   await canonical.getByText("No project selected",{exact:true}).waitFor();
   assert.equal(await canonical.locator(".studio-node,.studio-native-binding").count(),0);
   // Compare the unmodified imported source against the actual no-project
   // production page at identical geometry and theme, not a second specimen.
   const baseline=await contextFor({width:1320,height:850},"dark",true);
   try{
-   await boot(baseline.p);const production=baseline.p.locator(".app");await production.getByRole("heading",{name:"Workspace",exact:true}).waitFor();
+   await boot(baseline.p);const production=baseline.p.locator(".app");await production.getByRole("heading",{name:"Overview",exact:true}).waitFor();
    const dimensions=await production.boundingBox();assert.ok(dimensions);
    await editor.getByRole("spinbutton",{name:"Screen width",exact:true}).fill(String(Math.round(dimensions.width)));
    await editor.getByRole("spinbutton",{name:"Screen height",exact:true}).fill(String(Math.round(dimensions.height)));
    await editor.getByRole("combobox",{name:"Studio theme",exact:true}).selectOption("Dark");
    await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
    await player.getByRole("button",{name:"100%",exact:true}).click();
-   const mirror=player.frameLocator('iframe[title="Composition viewport"]').locator(".composition-preview-root>.app");await mirror.getByRole("heading",{name:"Workspace",exact:true}).waitFor();await settle(p);
+   const mirror=player.frameLocator('iframe[title="Composition viewport"]').locator(".composition-preview-root>.app");await mirror.getByRole("heading",{name:"Overview",exact:true}).waitFor();await settle(p);
    const shape=e=>{const r=e.getBoundingClientRect();return [e,...e.querySelectorAll("*")].map(n=>{const b=n.getBoundingClientRect(),s=getComputedStyle(n);return{tag:n.tagName,cls:n.getAttribute("class"),role:n.getAttribute("role"),text:n.childElementCount?null:n.textContent,rect:[b.x-r.x,b.y-r.y,b.width,b.height].map(v=>Math.round(v*10)/10),style:[s.color,s.backgroundColor,s.fontFamily,s.fontSize,s.fontWeight,s.borderColor,s.padding,s.display,s.flexDirection]};});};
    assert.deepEqual(await mirror.evaluate(shape),await production.evaluate(shape),"Unmodified imported Workspace including native chrome must match production DOM, geometry and styles");
    await production.screenshot({path:join(output,"ucs-workspace-production.png"),animations:"disabled",caret:"hide"});
@@ -811,7 +860,7 @@ async function journeys(){
  // Separate bounded keyboard/data-interaction scenarios on fixtures.
  const {context,p,errors}=await contextFor({width:1320,height:850},"dark");
  try{
-  await boot(p);await pick(p,/Fixture decision/);
+  await boot(p);await click(p,"Knowledge");await pick(p,/Fixture decision/);await editRecord(p);
   const title=field(p,"Record title");await title.waitFor();const before=await title.inputValue();
   const wraps=await title.evaluate(e=>({h:e.clientHeight,scroll:e.scrollHeight,overflow:e.scrollWidth-e.clientWidth}));assert.ok(wraps.overflow<=2&&wraps.scroll<=wraps.h+3,"Long record title must wrap rather than clip: "+JSON.stringify(wraps));
   await title.fill(before+" — draft");
@@ -829,7 +878,7 @@ async function journeys(){
   const history=await capture(p,"knowledge-history-guard-dark-1320x850",{keyboard:deep,axe:deep});
   assert.ok(!history.findings.some(f=>["covered-control","control-overlap","focus-obscured"].includes(f.rule)),"Revision panel must not cover editor controls or obscure focus");
   await click(p,"Close history");
-  await click(p,"Documents");await p.locator(".documents-dialog[aria-label=Knowledge]").waitFor();await pick(p,/Fixture design document/);await pick(p,/Fixture section/);await field(p,"Section Markdown").fill("Unsaved document draft");
+  await click(p,"Documents");await p.locator(".documents-dialog[aria-label=Knowledge]").waitFor();await pick(p,/Fixture design document/);await pick(p,/Fixture section/);await click(p,"Document details");await field(p,"Section Markdown").fill("Unsaved document draft");
   p.once("dialog",d=>d.dismiss());await click(p,"Records");assert.equal(await field(p,"Section Markdown").inputValue(),"Unsaved document draft");
   p.once("dialog",d=>d.accept());await click(p,"Records");assert.equal(await title.inputValue(),before+" — draft");
   assert.equal(await p.locator(".sidebar").getByRole("button",{name:"Documents",exact:true}).count(),0);
@@ -866,7 +915,7 @@ async function journeys(){
   await p.getByText("Current source",{exact:true}).waitFor();
   report.journeys.push({name:"Discard delayed source preview after repository snapshot changes",status:"PASS",source:"renderer-fixture"});
   if(deep){
-   await boot(p);await field(p,"Search knowledge").fill("not-a-matching-record");await p.getByText("No matching records",{exact:true}).waitFor();await capture(p,"knowledge-no-results-dark-1320x850",{axe:true});
+   await boot(p);await click(p,"Knowledge");await click(p,"Search knowledge");await field(p,"Search knowledge").fill("not-a-matching-record");await p.getByText("No matching records",{exact:true}).waitFor();await capture(p,"knowledge-no-results-dark-1320x850",{axe:true});
    await field(p,"Search knowledge").fill("");await pick(p,/Fixture decision/);await click(p,"History");await p.getByText("REVISION HISTORY",{exact:true}).waitFor();await capture(p,"knowledge-history-dark-1320x850",{keyboard:true,axe:true});
    await boot(p);await click(p,"New project");await field(p,"Project name").waitFor();await capture(p,"new-project-dialog-dark-1320x850",{keyboard:true,axe:true});
    await click(p,"Close dialog");
@@ -888,7 +937,12 @@ async function graphJourneys(){
  const parent=graph.getByRole("button",{name:/^Fixture data entity/}),child=graph.getByRole("button",{name:/^Fixture related component/});
  const status=()=>p.getByText("2/2 entities · 1 links",{exact:true});
  try{
-  await boot(p);await click(p,"Architecture");await graph.waitFor();await status().waitFor();
+  await boot(p);await click(p,"Architecture");await graph.waitFor();
+  await parent.click();await click(p,"Expand group");await status().waitFor();await child.click();
+  await child.press("ArrowRight");await graph.click({button:"right",position:{x:12,y:12}});
+  assert.equal(await p.getByRole("button",{name:"New map node",exact:true}).count(),0);
+  assert.deepEqual(await p.evaluate(()=>window.__uxFixture.calls.filter(m=>m==="architecture.map.layout"||m==="architecture.map.node.create")),[]);
+  await click(p,"Edit map");await status().waitFor();
   console.log("GRAPH_JOURNEY collapse");await parent.click();await click(p,"Collapse group");await p.getByText("1/2 entities · 1 links · 1 hidden",{exact:true}).waitFor();assert.equal(await child.count(),0);
   await click(p,"Expand group");await status().waitFor();await child.waitFor();
   console.log("GRAPH_JOURNEY multiselect");await parent.click();await child.click({modifiers:["Control"]});await p.getByText("2 selected",{exact:true}).waitFor();
@@ -910,7 +964,7 @@ async function graphJourneys(){
   await status().waitFor();await settle(p);
   const moved=await p.evaluate(async()=>{const v=await window.architect.call("architecture.map",{projectId:"00000000-0000-4000-8000-000000000001"});return v.nodes.find(n=>n.name==="Fixture related component");});
   assert.equal(moved.manual,true);assert.equal(moved.x%16,0);assert.equal(moved.y%16,0);
-  await click(p,"Records");await p.getByRole("group",{name:"Architecture views"}).getByRole("button",{name:"Map",exact:true}).click();await status().waitFor();
+  await click(p,"Records");await p.getByRole("group",{name:"Architecture views"}).getByRole("button",{name:"Map",exact:true}).click();await click(p,"Edit map");await status().waitFor();
   const retained=await p.evaluate(async()=>{const v=await window.architect.call("architecture.map",{projectId:"00000000-0000-4000-8000-000000000001"});return v.nodes.find(n=>n.name==="Fixture related component");});
   assert.equal(retained.x,moved.x);assert.equal(retained.y,moved.y);
   await click(p,"Map layout");p.once("dialog",d=>d.accept());await p.getByRole("menuitem",{name:"Reset automatic layout",exact:true}).click();await status().waitFor();
@@ -919,7 +973,7 @@ async function graphJourneys(){
   await create.getByRole("textbox",{name:"Map entity name"}).fill("New graph component");
   await create.getByRole("button",{name:"Create entity",exact:true}).click();await p.getByText("3/3 entities · 1 links",{exact:true}).waitFor();
   await p.getByRole("button",{name:"Archive map entity",exact:true}).waitFor();p.once("dialog",d=>d.accept());await click(p,"Archive map entity");await status().waitFor();
-  await click(p,"Hide entity list");await field(p,"Search architecture").fill("Fixture related");await p.getByText("1/2 entities · 1 links",{exact:true}).waitFor();await field(p,"Search architecture").fill("");await status().waitFor();await click(p,"Show entity list");
+  if(await p.getByRole("button",{name:"Hide entity list",exact:true}).isVisible())await click(p,"Hide entity list");await field(p,"Search architecture").fill("Fixture related");await p.getByText("1/2 entities · 1 links",{exact:true}).waitFor();await field(p,"Search architecture").fill("");await status().waitFor();await click(p,"Show entity list");
   console.log("GRAPH_JOURNEY marquee and grouped motion");
   const mapSnapshot=()=>p.evaluate(()=>window.architect.call("architecture.map",{projectId:"00000000-0000-4000-8000-000000000001"}));
   const moveCount=()=>p.evaluate(()=>window.__uxFixture.calls.filter(m=>m==="architecture.map.layout").length);

@@ -303,6 +303,12 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .wb-shell[data-wb-full-layout=true]{--ar-rail:clamp(224px,22vw,300px);--ar-page-padding:20px;--ar-header-height:52px;--wb-base-body:.9375rem;--wb-base-control:.875rem;--wb-base-detail:.8125rem;--wb-base-caption:.75rem}
 .top{height:42px;min-height:42px;-webkit-app-region:drag}
 .top .brand{width:auto}.top-title{margin-left:14px}
+.top .wb-nav-menu-anchor{-webkit-app-region:no-drag;z-index:10;min-width:0}
+.top .wb-nav-menu-anchor>button{max-width:min(54vw,26rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ar-record-body:has(>.ar-reader-article){min-height:0;min-width:0;overflow:auto;flex:1}
+.ar-reader-article{max-width:76ch;margin-inline:auto;padding:var(--ar-editor-inset);overflow-wrap:anywhere}
+.ar-reader-article>.wb-markdown{padding-inline:0}
+.top .wb-nav-menu{inset-inline-start:0;inset-inline-end:auto;max-height:min(65vh,26rem);overflow:auto}
 .sidebar.sidebar-compact{flex-basis:60px;padding:8px 6px;gap:12px}
 .sidebar.sidebar-expanded{flex-basis:216px;padding:10px;gap:12px}
 .sidebar.sidebar-compact .nav-item-label,.sidebar.sidebar-compact .nav-project-label,.sidebar.sidebar-compact .nav-group>.section-heading{display:none}
