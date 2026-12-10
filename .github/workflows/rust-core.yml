@@ -50,15 +50,5 @@ jobs:
           key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-1.100.1-
-      - name: Resolve native Git history dependencies (branch-only lockfile generation)
-        shell: pwsh
-        run: |
-          cargo +1.100.1 tree -p architect-core --depth 0
-          if ($LASTEXITCODE -ne 0) { throw 'Dependency resolution failed' }
-          $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path Cargo.lock)))
-          for ($i=0; $i -lt $encoded.Length; $i+=2048) {
-            Write-Host ("ARCHITECT_LOCK_PART:" + $encoded.Substring($i,[Math]::Min(2048,$encoded.Length-$i)))
-          }
-          Write-Host "ARCHITECT_LOCK_END"
       - name: Core tests
         run: cargo +1.100.1 test --locked --workspace -- --show-output
