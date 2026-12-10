@@ -32,7 +32,7 @@ async function studioJourney(port,manifest,temp){
   console.log("UCS_EXTERNAL_STUDIO_CONNECTED");await click(studio,"Register project library");await studio.getByText("Project library registered",{exact:true}).waitFor();await click(rail,"Project panel");await field(inspector,"title").fill("Authored from zero");
   await click(rail,"Project counter");await field(inspector,"label").fill("Count");
   await inspector.getByRole("spinbutton",{name:"initial",exact:true}).fill("2");
-  await click(inspector,"Project panel");await click(rail,"Project text");await field(inspector,"text").fill("Original copy");
+  await click(inspector,"Project panel");await click(rail,"Project text");await field(inspector,"text").fill("Original copy");await click(inspector,"Project panel");await field(rail,"Reusable component name").fill("Counter panel");await click(rail,"Save selection as reusable component");await rail.getByText("Reusable component saved",{exact:true}).waitFor();
   const image=studio.getByRole("img",{name:"Actual project renderer output"});await image.waitFor();
   const sourceBox=field(studio,"External composition JSON");
   await click(studio,"Export composition JSON");await studio.getByText("Canonical source ready",{exact:true}).waitFor();
@@ -62,9 +62,9 @@ async function studioJourney(port,manifest,temp){
   await click(page,"Open Prototype Studio");await studio.waitFor();await click(rail,"Imported screen");await click(inspector,"↳ Project text");assert.equal(await field(inspector,"text").inputValue(),"Local edit");
   await click(studio,"Close Prototype Studio");await click(page,"New entity");
   await field(page,"Architecture name").fill("Second independent external study");await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await field(page,"Canonical key").fill("prototype.external.second");await click(page,"Concept");
-  uiClient.disconnect();await click(page,"Use project library");await studio.waitFor();await click(studio,"Use saved project library");await click(rail,"Project counter");await field(inspector,"label").fill("Second study");
-  await click(studio,"Export composition JSON");await studio.getByText("Canonical source ready",{exact:true}).waitFor();const second=JSON.parse(await field(studio,"External composition JSON").inputValue());assert.equal(second.libraryRevision,exported.libraryRevision);assert.equal(second.nodes[0].componentKey,"sample.project.counter");assert.notEqual(second.nodes[0].id,exported.nodes[1].id);
-  await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();assert.deepEqual(errors,[]);console.log("UCS_PROJECT_LIBRARY_REUSE PASS");
+  uiClient.disconnect();await click(page,"Use project library");await studio.waitFor();await click(studio,"Use saved project library");await click(rail,"Counter panel");await click(inspector,"↳ Project counter");await field(inspector,"label").fill("Second study");
+  await click(studio,"Export composition JSON");await studio.getByText("Canonical source ready",{exact:true}).waitFor();const second=JSON.parse(await field(studio,"External composition JSON").inputValue());assert.equal(second.libraryRevision,exported.libraryRevision);assert.equal(second.nodes.length,3);assert.equal(second.nodes[0].componentKey,"sample.project.panel");assert.equal(second.nodes.find(n=>n.componentKey==="sample.project.counter").props.label,"Second study");assert.ok(second.nodes.every(n=>!exported.nodes.some(old=>old.id===n.id)));
+  await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();assert.deepEqual(errors,[]);console.log("UCS_PROJECT_LIBRARY_REUSE PASS");console.log("UCS_REUSABLE_COMPONENT PASS");
   console.log("UCS_EXTERNAL_STUDIO PASS",JSON.stringify({greenfield:true,exactProductionPng:true,interaction:true,import:true,threeWayMerge:true,undoRedo:true,saveReopen:true,scope:"real external Electron renderer; browser fixture for Architecture storage"}));
  }finally{uiClient.disconnect();if(browser)await browser.close();await new Promise(r=>server.close(r));}
 }
