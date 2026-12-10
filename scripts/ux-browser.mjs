@@ -715,6 +715,35 @@ async function nativeCatalogueAudit(){
   for(const instance of reuses)await shared.locator('[data-composition-id="'+instance.id+'"]').waitFor();
   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
   report.journeys.push({name:"UCS reusable project definition publication, two pinned instances, canonical export and shared native rendering",status:"PASS",source:"renderer-fixture"});
+  // Publish a native parent that contains two pinned reusable children, then
+  // instantiate the parent twice in a fresh greenfield composition.
+  await editor.getByRole("button",{name:"Close Prototype Studio",exact:true}).isEnabled();
+  await editor.getByRole("button",{name:"New composition",exact:true}).click();
+  await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.panel");
+  await editor.getByRole("button",{name:"Panel",exact:true}).click();
+  await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("Shared panel QA");
+  await editor.getByRole("button",{name:"Shared panel QA",exact:true}).click();
+  await editor.getByRole("button",{name:"Shared panel QA",exact:true}).click();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  const nestedBase=JSON.parse(await source.inputValue());
+  const nestedRoot=nestedBase.nodes.find(n=>!n.parentId);
+  await editor.locator('[data-studio-layer-id="'+nestedRoot.id+'"]').count().then(async count=>{
+    if(count)await editor.locator('[data-studio-layer-id="'+nestedRoot.id+'"]').click();
+    else await editor.getByRole("button",{name:"Panel",exact:false}).filter({hasText:"Panel"}).first().click();
+  });
+  await editor.getByRole("textbox",{name:"Reusable component name",exact:true}).fill("Nested panel QA");
+  await editor.getByRole("button",{name:"Publish selected subtree",exact:true}).click();
+  await editor.getByText("Reusable component saved in project library",{exact:true}).waitFor();
+  await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("Nested panel QA");
+  await editor.getByRole("button",{name:"Nested panel QA",exact:true}).click();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  const nestedExport=JSON.parse(await source.inputValue()),nestedInstance=nestedExport.nodes.find(n=>n.definition&&JSON.parse(n.definition.source).nodes.some(child=>child.definition));
+  assert.ok(nestedInstance,"Nested definition is included in canonical export");
+  await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
+  await player.frameLocator('iframe[title="Composition viewport"]').locator('[data-composition-id="'+nestedInstance.id+'"]').waitFor();
+  await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
+  report.journeys.push({name:"UCS nested registered composition publication and shared native rendering",status:"PASS",source:"renderer-fixture"});
+
 
 
   }
