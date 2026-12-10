@@ -173,7 +173,10 @@
     "importCompositionSource",
     "catalogueComposition",
     "bindCompositionData",
-    "exportCompositionIntegration"
+    "exportCompositionIntegration",
+    "exportCompositionFlow",
+    "importCompositionFlow",
+    "exportCompositionFlowIntegration"
   ],
   "components": [
     "Accordion",

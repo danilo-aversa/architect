@@ -34,21 +34,21 @@ export function Panel({ title, children, collapsible = false, defaultOpen = true
   </section>;
 }
 
-export function SelectableCard({ selected, onSelect, title, children }: { selected: boolean; onSelect: () => void; title: string; children?: ReactNode }) {
-  return <button type="button" className="wb-card wb-card-selectable" aria-pressed={selected} onClick={onSelect}>
+export function SelectableCard({ selected, onSelect, title, children, instanceId }: { instanceId?:string; selected: boolean; onSelect: () => void; title: string; children?: ReactNode }) {
+  return <button data-composition-id={instanceId} type="button" className="wb-card wb-card-selectable" aria-pressed={selected} onClick={onSelect}>
     <span className="wb-h3" style={{ display: "block" }}>{title}</span>
     {children && <span className="wb-detail">{children}</span>}
   </button>;
 }
 
-export function EmptyState({ icon = "folder", message, description, action }: { icon?: IconName; message: string; description?: string; action?: ReactNode }) {
-  return <div className="wb-empty-state"><Icon name={icon} size="navigation" /><strong>{message}</strong>
+export function EmptyState({ icon = "folder", message, description, action, instanceId }: { instanceId?:string; icon?: IconName; message: string; description?: string; action?: ReactNode }) {
+  return <div className="wb-empty-state" data-composition-id={instanceId}><Icon name={icon} size="navigation" /><strong>{message}</strong>
     {description && <p className="wb-description">{description}</p>}{action}
   </div>;
 }
 
 const clamp = (value: number) => Math.min(75, Math.max(25, value));
-export function SplitPane({ first, second, resizable = false, label = "Resize panels", initialPercent = 50, firstSide, secondSide }: { first: ReactNode; second: ReactNode; resizable?: boolean; label?: string; initialPercent?: number; firstSide?: "left"|"right"; secondSide?: "left"|"right" }) {
+export function SplitPane({ first, second, resizable = false, label = "Resize panels", initialPercent = 50, firstSide, secondSide, instanceId }: { instanceId?:string; first: ReactNode; second: ReactNode; resizable?: boolean; label?: string; initialPercent?: number; firstSide?: "left"|"right"; secondSide?: "left"|"right" }) {
   const [percent, setPercent] = useState(()=>clamp(Number.isFinite(initialPercent)?initialPercent:50));
   const [dragging, setDragging] = useState(false);
   const container = useRef<HTMLDivElement>(null);
@@ -66,7 +66,7 @@ export function SplitPane({ first, second, resizable = false, label = "Resize pa
     pointer.current = null; setDragging(false);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
-  return <div className="wb-split" ref={container} data-resizable={resizable} style={{ "--wb-split-ratio": percent / 100 } as CSSProperties}>
+  return <div data-composition-id={instanceId} className="wb-split" ref={container} data-resizable={resizable} style={{ "--wb-split-ratio": percent / 100 } as CSSProperties}>
     <div id={firstId} data-panel-side={firstSide}>{first}</div>
     {resizable && <div role="separator" className="wb-split-separator" tabIndex={0} aria-label={label} aria-orientation="vertical" aria-controls={firstId} aria-valuemin={25} aria-valuemax={75} aria-valuenow={percent} data-dragging={dragging}
       onPointerDown={event => { if (event.button !== 0 || pointer.current !== null) return; pointer.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); event.currentTarget.focus(); setDragging(true); move(event); }}
@@ -80,10 +80,10 @@ export function SplitPane({ first, second, resizable = false, label = "Resize pa
   </div>;
 }
 
-export function ScrollRegion({ label, children, maxHeight = "12rem" }: { label: string; children: ReactNode; maxHeight?: string }) {
+export function ScrollRegion({ label, children, maxHeight = "12rem", instanceId }: { instanceId?:string; label: string; children: ReactNode; maxHeight?: string }) {
   const [scrolling, setScrolling] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  return <div className="wb-scroll-region" role="region" aria-label={label} tabIndex={0} style={{ maxBlockSize: maxHeight }} data-scrolling={scrolling}
+  return <div data-composition-id={instanceId} className="wb-scroll-region" role="region" aria-label={label} tabIndex={0} style={{ maxBlockSize: maxHeight }} data-scrolling={scrolling}
     onScroll={() => { setScrolling(true); clearTimeout(timer.current); timer.current = setTimeout(() => setScrolling(false), 600); }}>{children}</div>;
 }
