@@ -1,7 +1,7 @@
 import { Icon, ModalWindow, Layout, Text, ScrollableContent, FieldLabel, FieldInput, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, Metrics, RecordToolbar } from "./ui/index.js";
 import {useEffect,useMemo,useRef,useState} from "react";
 
-type GitCommit={sha:string;parent:string|null;merge:boolean;subject:string;author:string;committedAt:number;message:string;messageTruncated:boolean};
+type GitCommit={sha:string;parent:string|null;parents:string[];merge:boolean;subject:string;author:string;committedAt:number;message:string;messageTruncated:boolean};
 type GitChange={path:string;status:string;beforeMode:string|null;afterMode:string|null;textEligible:boolean};
 type GitChanges={head:string;sha:string;items:GitChange[];partial:boolean;excluded:number};
 type GitPatch={path:string;patch:string;before:string|null;after:string|null};
@@ -36,22 +36,24 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  const [git,setGit]=useState<GitHead|null>(null),[gitBusy,setGitBusy]=useState(false);const gitTicket=useRef(0);
  const [historyOpen,setHistoryOpen]=useState(false),[history,setHistory]=useState<GitHistory|null>(null),[historyBusy,setHistoryBusy]=useState(false),[historyError,setHistoryError]=useState(""),[commitDetail,setCommitDetail]=useState<GitCommit|null>(null);
  const historyTicket=useRef(0),diffTicket=useRef(0);
+ const [historyOrder,setHistoryOrder]=useState<"first-parent"|"all-parents">("first-parent"),[parentIndex,setParentIndex]=useState(0);
  const [changes,setChanges]=useState<GitChanges|null>(null),[patch,setPatch]=useState<GitPatch|null>(null),[diffBusy,setDiffBusy]=useState(false),[diffError,setDiffError]=useState("");
  function clearDiff(){diffTicket.current++;setChanges(null);setPatch(null);setDiffBusy(false);setDiffError("");}
- function selectCommit(c:GitCommit){setCommitDetail(c);clearDiff();}
+ function selectCommit(c:GitCommit){setCommitDetail(c);setParentIndex(0);clearDiff();}
  async function loadChanges(){
   if(!git?.commit||!commitDetail)return;const ticket=++diffTicket.current;setDiffBusy(true);setDiffError("");setPatch(null);setChanges(null);
-  try{const r=await api.call<GitChanges>("repository.git.changes",{projectId,head:git.commit,sha:commitDetail.sha});if(ticket===diffTicket.current)setChanges(r);}catch(e){if(ticket===diffTicket.current)setDiffError(formatError(e));}finally{if(ticket===diffTicket.current)setDiffBusy(false);}
+  try{const r=await api.call<GitChanges>("repository.git.changes",{projectId,head:git.commit,sha:commitDetail.sha,order:historyOrder,parentIndex});if(ticket===diffTicket.current)setChanges(r);}catch(e){if(ticket===diffTicket.current)setDiffError(formatError(e));}finally{if(ticket===diffTicket.current)setDiffBusy(false);}
  }
  async function loadPatch(path:string){
   if(!git?.commit||!commitDetail)return;const ticket=++diffTicket.current;setDiffBusy(true);setDiffError("");setPatch(null);
-  try{const r=await api.call<GitPatch>("repository.git.patch",{projectId,head:git.commit,sha:commitDetail.sha,path});if(ticket===diffTicket.current)setPatch(r);}catch(e){if(ticket===diffTicket.current)setDiffError(formatError(e));}finally{if(ticket===diffTicket.current)setDiffBusy(false);}
+  try{const r=await api.call<GitPatch>("repository.git.patch",{projectId,head:git.commit,sha:commitDetail.sha,path,order:historyOrder,parentIndex});if(ticket===diffTicket.current)setPatch(r);}catch(e){if(ticket===diffTicket.current)setDiffError(formatError(e));}finally{if(ticket===diffTicket.current)setDiffBusy(false);}
  }
  function closeHistory(){clearDiff();historyTicket.current++;setHistoryOpen(false);setHistory(null);setHistoryBusy(false);setCommitDetail(null);setHistoryError("");}
- async function loadHistory(offset=0){
+ async function loadHistory(offset=0,order=historyOrder){
+  setHistoryOrder(order);
   if(!git?.commit)return;const ticket=++historyTicket.current;setHistoryOpen(true);setHistoryBusy(true);setHistoryError("");
   if(!offset){setHistory(null);setCommitDetail(null);clearDiff();}
-  try{const r=await api.call<GitHistory>("repository.git.history",{projectId,head:git.commit,offset,limit:25});if(ticket===historyTicket.current)setHistory(old=>offset&&old?{...r,items:[...old.items,...r.items]}:r);}
+  try{const r=await api.call<GitHistory>("repository.git.history",{projectId,head:git.commit,offset,limit:25,order});if(ticket===historyTicket.current)setHistory(old=>offset&&old?{...r,items:[...old.items,...r.items]}:r);}
   catch(e){if(ticket===historyTicket.current)setHistoryError(formatError(e));}
   finally{if(ticket===historyTicket.current)setHistoryBusy(false);}
  }
@@ -138,12 +140,12 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  </Layout>}
  <SourceLines preview={preview} range={selected?.range??null}/><Layout className="context-tools"><Text>Byte {preview.offset.toLocaleString()} · {preview.size.toLocaleString()} bytes total</Text>{preview.nextOffset!==null&&<Button onClick={()=>open(preview.path,preview.nextOffset!,preview.hash)}>Next window</Button>}</Layout></>:<WorkspaceEmpty icon="studio" message="Select a source record"/>}</Layout></Layout></>}
  {historyOpen&&<ModalWindow open title="Local Git history" onClose={closeHistory} footer={<Button onClick={closeHistory}>Close</Button>}>
-  <Text as="small" className="muted">First-parent history · {history?.head.slice(0,12)||git?.commit?.slice(0,12)}</Text>
+  <Layout className="context-tools"><Button aria-pressed={historyOrder==="first-parent"} disabled={historyBusy} onClick={()=>void loadHistory(0,"first-parent")}>First parent</Button><Button aria-pressed={historyOrder==="all-parents"} disabled={historyBusy} onClick={()=>void loadHistory(0,"all-parents")}>All parents</Button><Text as="small" className="muted">{history?.head.slice(0,12)||git?.commit?.slice(0,12)}</Text></Layout>
   {historyError&&<Text role="alert">{historyError}</Text>}{historyBusy&&<Text role="status">Reading commits…</Text>}
   {history?.items.map(c=><ListRow key={c.sha} selected={commitDetail?.sha===c.sha} onClick={()=>selectCommit(c)}><Text as="strong">{c.subject||"(No subject)"}</Text><Text className="muted">{c.sha.slice(0,12)} · {c.author} · {new Date(c.committedAt*1000).toLocaleDateString()}{c.merge?" · Merge":""}</Text></ListRow>)}
   {history?.partial&&<Text as="small" className="muted">{history.reason}</Text>}
   {history?.nextOffset!==null&&history?.nextOffset!==undefined&&<Button disabled={historyBusy} onClick={()=>void loadHistory(history.nextOffset!)}>More commits</Button>}
-  {commitDetail&&<><RecordToolbar label={commitDetail.sha.slice(0,12)}><Button presentation="icon" aria-label="Copy history commit" title="Copy history commit" onClick={()=>void api.copyText(commitDetail.sha).catch(e=>setHistoryError(formatError(e)))}><Icon name="copy"/></Button><Button disabled={diffBusy} onClick={()=>void loadChanges()}>Changed files</Button></RecordToolbar><ScrollableContent format="pre" label="Commit message" className="arch-source">{commitDetail.message}</ScrollableContent>{commitDetail.messageTruncated&&<Text as="small">Message truncated</Text>}</>}
+  {commitDetail&&<><RecordToolbar label={commitDetail.sha.slice(0,12)}><Button presentation="icon" aria-label="Copy history commit" title="Copy history commit" onClick={()=>void api.copyText(commitDetail.sha).catch(e=>setHistoryError(formatError(e)))}><Icon name="copy"/></Button><Button disabled={diffBusy} onClick={()=>void loadChanges()}>Changed files</Button></RecordToolbar><ScrollableContent format="pre" label="Commit message" className="arch-source">{commitDetail.message}</ScrollableContent>{commitDetail.messageTruncated&&<Text as="small">Message truncated</Text>}{commitDetail.parents.length>1&&<Layout className="context-tools">{commitDetail.parents.map((id,i)=><Button key={i} aria-pressed={i===parentIndex} onClick={()=>{setParentIndex(i);clearDiff();}}>Parent {i+1} · {id.slice(0,12)}</Button>)}</Layout>}</>}
   {diffError&&<Text role="alert">{diffError}</Text>}{diffBusy&&<Text role="status">Reading commit changes…</Text>}
   {changes&&<><Text as="h3">Changed files ({changes.items.length})</Text>{(changes.partial||changes.excluded>0)&&<Text as="small" className="muted">{changes.partial?"Incomplete comparison. ":""}{changes.excluded>0?changes.excluded+" excluded or unsupported entries":""}</Text>}
   {changes.items.map(c=><ListRow key={c.path} selected={patch?.path===c.path} disabled={diffBusy||!c.textEligible} onClick={()=>void loadPatch(c.path)}><Text as="strong">{c.path}</Text><Text className="muted">{c.status} · {c.beforeMode||"—"} → {c.afterMode||"—"}</Text></ListRow>)}</>}
