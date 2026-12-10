@@ -407,7 +407,7 @@ function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,presentati
  const roots=frame.compositionVersion===1?[]:(byParent.get("")||[]).map(renderNode);
  return <div className="studio-stage-scroll" ref={host} data-edit={edit} data-adaptive={adaptive||undefined}>
   <div className="studio-stage-size" style={{width:canvasWidth*scale,height:canvasHeight*scale}}>
-   <div className="studio-frame" data-preview-theme={frameTheme(theme)} aria-label={"Prototype screen "+frame.name} style={{width:canvasWidth,height:canvasHeight,transform:"scale("+scale+")",backgroundColor:color(frame.background)}}>
+   <div className="studio-frame" data-preview-theme={frameTheme(theme)} aria-label={"Prototype screen "+frame.name} style={{width:canvasWidth,height:canvasHeight,transform:scale===1?undefined:"scale("+scale+")",backgroundColor:color(frame.background)}}>
     {frame.compositionVersion===1?<CompositionViewport frame={frame} nodes={local} edit={edit} selected={selected} onSelect={onSelect} onAction={label=>onAction?.(label)} onEscape={onEscape} darkTheme={theme==="Dark"||(theme!=="Light"&&host.current?.closest("[data-wb-theme]")?.getAttribute("data-wb-theme")!=="light")}/>:frame.layout?<AutoLayout layout={frame.layout} root>{roots}</AutoLayout>:roots}
    </div>
   </div>
