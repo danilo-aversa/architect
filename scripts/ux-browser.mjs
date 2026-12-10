@@ -727,10 +727,7 @@ async function nativeCatalogueAudit(){
   await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
   const nestedBase=JSON.parse(await source.inputValue());
   const nestedRoot=nestedBase.nodes.find(n=>!n.parentId);
-  await editor.locator('[data-studio-layer-id="'+nestedRoot.id+'"]').count().then(async count=>{
-    if(count)await editor.locator('[data-studio-layer-id="'+nestedRoot.id+'"]').click();
-    else await editor.getByRole("button",{name:"Panel",exact:false}).filter({hasText:"Panel"}).first().click();
-  });
+  await editor.getByRole("button",{name:nestedRoot.kind+" · "+nestedRoot.label,exact:true}).click();
   await editor.getByRole("textbox",{name:"Reusable component name",exact:true}).fill("Nested panel QA");
   await editor.getByRole("button",{name:"Publish selected subtree",exact:true}).click();
   await editor.getByText("Reusable component saved in project library",{exact:true}).waitFor();
