@@ -349,6 +349,61 @@ async function nativeCatalogueAudit(){
   await composed.getByRole("button",{name:"Composed Save",exact:true}).waitFor();await composed.getByRole("button",{name:"Composed Save",exact:true}).click();
   const frameSize=await player.locator(".studio-frame").evaluate(e=>({width:e.clientWidth,host:e.closest(".studio-stage-scroll").clientWidth}));assert.equal(frameSize.width,frameSize.host,"Adaptive presentation must use the viewport without zooming the components");
   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
+  // UCS uses a single editor for source acquisition and greenfield creation.
+  await editor.getByRole("button",{name:"Import Workspace source",exact:true}).click();
+  const canonical=editor.locator(".composition-preview-root");
+  await canonical.getByRole("heading",{name:"Workspace",exact:true}).waitFor();
+  await canonical.getByText("No project selected",{exact:true}).waitFor();
+  assert.equal(await canonical.locator(".studio-node,.studio-native-binding").count(),0);
+  // Compare the unmodified imported source against the actual no-project
+  // production page at identical geometry and theme, not a second specimen.
+  const baseline=await contextFor({width:1320,height:850},"dark",true);
+  try{
+   await boot(baseline.p);const production=baseline.p.locator(".knowledge-page");await production.getByRole("heading",{name:"Workspace",exact:true}).waitFor();
+   const dimensions=await production.boundingBox();assert.ok(dimensions);
+   await editor.getByRole("spinbutton",{name:"Screen width",exact:true}).fill(String(Math.round(dimensions.width)));
+   await editor.getByRole("spinbutton",{name:"Screen height",exact:true}).fill(String(Math.round(dimensions.height)));
+   await editor.getByRole("combobox",{name:"Studio theme",exact:true}).selectOption("Dark");
+   await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
+   await player.getByRole("button",{name:"100%",exact:true}).click();
+   const mirror=player.locator(".knowledge-page");await mirror.getByRole("heading",{name:"Workspace",exact:true}).waitFor();await settle(p);
+   const shape=e=>{const r=e.getBoundingClientRect();return [e,...e.querySelectorAll("*")].map(n=>{const b=n.getBoundingClientRect(),s=getComputedStyle(n);return{tag:n.tagName,cls:n.getAttribute("class"),role:n.getAttribute("role"),text:n.childElementCount?null:n.textContent,rect:[b.x-r.x,b.y-r.y,b.width,b.height].map(v=>Math.round(v*10)/10),style:[s.color,s.backgroundColor,s.fontFamily,s.fontSize,s.fontWeight,s.borderColor,s.padding,s.display,s.flexDirection]};});};
+   assert.deepEqual(await mirror.evaluate(shape),await production.evaluate(shape),"Unmodified imported Workspace content must match production DOM, geometry and styles");
+   await production.screenshot({path:join(output,"ucs-workspace-production.png"),animations:"disabled",caret:"hide"});
+   await mirror.screenshot({path:join(output,"ucs-workspace-import.png"),animations:"disabled",caret:"hide"});
+   assert.deepEqual(baseline.errors,[]);
+   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
+  }finally{await baseline.context.close();}
+  await editor.getByRole("button",{name:"Composition source",exact:true}).click();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  const source=editor.getByRole("textbox",{name:"Composition source JSON",exact:true});
+  const exported=JSON.parse(await source.inputValue());
+  assert.equal(exported.format,"architect-composition-v1");assert.equal(exported.library,"architect.native.v1");
+  assert.equal(exported.nodes.length,3);
+  assert.equal(exported.frame.compositionVersion,1);
+  await editor.getByRole("button",{name:"Import composition JSON",exact:true}).click();
+  await canonical.getByText("No project selected",{exact:true}).waitFor();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  const reimported=JSON.parse(await source.inputValue());
+  assert.deepEqual(reimported.nodes.map(n=>[n.componentKey,n.label,n.slot]),exported.nodes.map(n=>[n.componentKey,n.label,n.slot]));
+  await editor.getByRole("button",{name:"New composition",exact:true}).click();
+  await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.panel");
+  await editor.locator(".studio-rail").getByRole("button",{name:"Panel",exact:true}).click();
+  await editor.getByRole("textbox",{name:"Element label",exact:true}).fill("Greenfield");
+  await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.button");
+  await editor.locator(".studio-rail").getByRole("button",{name:"Button",exact:true}).click();
+  await editor.getByRole("textbox",{name:"Element label",exact:true}).fill("Greenfield save");
+  await canonical.getByRole("button",{name:"Greenfield save",exact:true}).waitFor();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  const greenfield=JSON.parse(await source.inputValue());
+  assert.equal(greenfield.nodes[1].parentId,greenfield.nodes[0].id);
+  await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
+  await player.getByRole("button",{name:"Greenfield save",exact:true}).click();
+  await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
+  await source.fill(JSON.stringify({...greenfield,nodes:greenfield.nodes.map((n,i)=>i===1?{...n,componentKey:"component.unknown"}:n)}));
+  await editor.getByRole("button",{name:"Import composition JSON",exact:true}).click();
+  await editor.getByText(/Unsupported UCS instance/).waitFor();
+  report.journeys.push({name:"UCS source acquisition, shared renderer, greenfield authoring and explicit unknown component rejection",status:"PASS",source:"renderer-fixture"});
   await editor.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
   assert.deepEqual(errors,[],"Native component specimen console errors");
   assert.deepEqual(await p.evaluate(()=>window.__uxFixture.errors.slice()),[],"Native component specimen fixture errors");

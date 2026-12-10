@@ -165,7 +165,11 @@
     "nativeSpecimenKeys",
     "studioNativeKind",
     "ArchitectureGraph",
-    "ArchitectShell"
+    "ArchitectShell",
+    "workspaceComposition",
+    "renderComposition",
+    "exportCompositionSource",
+    "importCompositionSource"
   ],
   "components": [
     "Accordion",

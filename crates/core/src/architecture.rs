@@ -203,6 +203,7 @@ fn validate_ui(model:&Value)->Result<Value>{
         let width=studio_int(frame,"width",320,i64::from(i32::MAX))?;let height=studio_int(frame,"height",240,i64::from(i32::MAX))?;
         let mut normalized=json!({"name":name,"width":width,"height":height,"background":studio_color(frame,"background")?});
         if let Some(layout)=frame.get("layout"){normalized["layout"]=studio_layout(layout)?;}
+        if let Some(version)=frame.get("compositionVersion"){ensure!(version.as_u64()==Some(1),"Unsupported composition version");normalized["compositionVersion"]=json!(1);}
         frames.push(normalized);
     }
     let spatial=!frames.is_empty();
@@ -1113,6 +1114,12 @@ mod tests{
         assert!(dispatch(&mut c,"architecture.shared.search",&json!({"projectId":p,"query":"prototype.cloud","archived":true})).is_err());
         assert_eq!(dispatch(&mut c,"architecture.shared.search",&json!({"projectId":p,"architectureWrite":true,"query":"prototype.cloud","archived":true})).unwrap()["items"][0]["id"],x);
         assert_eq!(dispatch(&mut c,"architecture.shared.restore",&json!({"projectId":p,"architectureWrite":true,"id":x,"revision":"3"})).unwrap()["revision"],"4");
+    }
+    #[test]fn ucs_frame_version_survives_revisioned_save(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let node=uid();
+        let mut req=json!({"projectId":p,"id":entity,"name":"Canonical","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.ucs","provenance":"Declared","frames":[{"name":"Main","width":900,"height":600,"background":"","compositionVersion":1}],"nodes":[{"id":node,"kind":"Text","label":"Example","value":"","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.text","componentRevision":"1"}],"initialScreen":"Main"}}});
+        let saved=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(saved["model"]["ui"]["frames"][0]["compositionVersion"],1);
+        req["revision"]=json!("1");req["model"]["ui"]["frames"][0]["compositionVersion"]=json!(2);assert!(dispatch(&mut c,"architecture.save",&req).is_err());
     }
     #[test]fn ui_catalogue_revision_scope_and_validation(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();

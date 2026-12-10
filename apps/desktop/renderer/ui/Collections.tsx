@@ -28,8 +28,8 @@ export function Accordion({label,items,opened,onChange,multiple=false}:{
   })}</div>;
 }
 
-export function Divider({orientation="horizontal"}:{orientation?:"horizontal"|"vertical"}){
-  return <span className="wb-divider" role="separator" aria-orientation={orientation} data-orientation={orientation}/>;
+export function Divider({orientation="horizontal",instanceId}:{orientation?:"horizontal"|"vertical";instanceId?:string}){
+  return <span data-composition-id={instanceId} className="wb-divider" role="separator" aria-orientation={orientation} data-orientation={orientation}/>;
 }
 
 export function FilterChip({label,onRemove,disabled=false}:{label:string;onRemove:()=>void;disabled?:boolean}){

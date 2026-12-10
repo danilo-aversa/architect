@@ -24,8 +24,8 @@ export function Button({ children, variant = "secondary", size = "medium", icon,
   return <Tooltip text={reason} className="wb-button-disabled-wrap" focusable descriptionId={id}>{button}</Tooltip>;
 }
 
-export function ButtonGroup({ children, label, joined = false, uniform = false }: { children: ReactNode; label: string; joined?: boolean; uniform?: boolean }) {
-  return <div className="wb-button-row" role="group" aria-label={label} data-joined={joined} data-uniform={uniform}>{children}</div>;
+export function ButtonGroup({ children, label, joined = false, uniform = false, instanceId }: { children: ReactNode; label: string; joined?: boolean; uniform?: boolean; instanceId?:string }) {
+  return <div data-composition-id={instanceId} className="wb-button-row" role="group" aria-label={label} data-joined={joined} data-uniform={uniform}>{children}</div>;
 }
 
 export function ToggleButton({ pressed, onToggle, ...props }: Omit<ButtonProps,"aria-pressed"|"onClick"|"onToggle"> & { pressed: boolean; onToggle: (pressed: boolean) => void }) {
