@@ -37,6 +37,22 @@ function fitRect(rect:StudioRect,frame:StudioFrame):StudioRect{
  const width=clamp(rect.width,1,frame.width),height=clamp(rect.height,1,frame.height);
  return {width,height,x:clamp(rect.x,0,frame.width-width),y:clamp(rect.y,0,frame.height-height)};
 }
+// New elements should start in free space instead of overlapping the prior
+// element simply because its native height exceeds the old fixed row stride.
+// Existing authored placements are never moved by insertion.
+function placeNewRect(rect:StudioRect,frame:StudioFrame,nodes:StudioNode[]):StudioRect{
+ const occupied=nodes.map((node,i)=>node.rect||defaultRect(node,i,frame)),right=frame.width-rect.width,bottom=frame.height-rect.height;
+ const xs=[...new Set([Math.min(16,right),...occupied.map(r=>r.x+r.width+12).filter(x=>x<=right)])].sort((a,b)=>a-b);
+ for(const x of xs.slice(0,128)){
+  let y=Math.min(24,bottom);
+  for(let tries=0;tries<=occupied.length&&y<=bottom;tries++){
+   const collisions=occupied.filter(r=>x<r.x+r.width+8&&x+rect.width+8>r.x&&y<r.y+r.height+8&&y+rect.height+8>r.y);
+   if(!collisions.length)return {...rect,x,y};
+   y=Math.max(...collisions.map(r=>r.y+r.height+12));
+  }
+ }
+ return rect; // A full canvas still allows intentional layering.
+}
 export function normalizeStudio(value:StudioDocument):StudioDocument{
  const frames=studioFrames(value),byName=new Map(frames.map(f=>[f.name,f])),counts=new Map<string,number>();
  return {frames,initialScreen:frames.some(f=>f.name===value.initialScreen)?value.initialScreen:frames[0].name,nodes:value.nodes.map(n=>{
@@ -192,7 +208,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  function renameFrame(){const name=rename.trim();if(!name||name===frame.name||name.length>64||frames.some(f=>f.name===name))return;commit({frames:frames.map(f=>f.name===frame.name?{...f,name}:f),nodes:doc.nodes.map(n=>({...n,screen:nodeScreen(n)===frame.name?name:nodeScreen(n),targetScreen:n.targetScreen===frame.name?name:n.targetScreen})),initialScreen:doc.initialScreen===frame.name?name:doc.initialScreen});changeScreen(name);}
  function removeFrame(){if(frames.length<2||!confirm("Remove this screen and its elements?"))return;const next=frames.filter(f=>f.name!==frame.name);commit({frames:next,nodes:doc.nodes.filter(n=>nodeScreen(n)!==frame.name).map(n=>n.targetScreen===frame.name?{...n,targetScreen:""}:n),initialScreen:doc.initialScreen===frame.name?next[0].name:doc.initialScreen});changeScreen(next[0].name);}
  function updateFrame(p:Partial<StudioFrame>){const next={...frame,...p};commit({frames:frames.map(f=>f.name===frame.name?next:f),nodes:doc.nodes.map(n=>nodeScreen(n)===frame.name?{...n,rect:fitRect(n.rect!,next)}:n)});}
- function addNode(kind:string,item?:StudioCatalogueItem){const n:StudioNode={id:crypto.randomUUID(),kind,label:item?.name|| (kind==="Button"?"Action":kind),value:kind==="Table"?"Name | Status\nExample | Ready":kind==="Sidebar"||kind==="Navigation"?"Home\nSettings":"",variant:"primary",state:"Default",screen:frame.name,targetScreen:"",...(item?{componentKey:item.key,componentRevision:item.revision,size:"medium" as const,presentation:"standard" as const}:{})};if(item?.sample&&!item.key){const sample=item.sample;Object.assign(n,{...sample,id:n.id,screen:frame.name,targetScreen:"",componentKey:item.key,componentRevision:item.revision});n.rect=fitRect({...sample.rect!,x:16,y:Math.min(24+local.length*32,frame.height-1)},frame);}else n.rect=defaultRect(n,local.length,frame);commit({nodes:[...doc.nodes,n]});setSelected([n.id]);}
+ function addNode(kind:string,item?:StudioCatalogueItem){const n:StudioNode={id:crypto.randomUUID(),kind,label:item?.name|| (kind==="Button"?"Action":kind),value:kind==="Table"?"Name | Status\nExample | Ready":kind==="Sidebar"||kind==="Navigation"?"Home\nSettings":"",variant:"primary",state:"Default",screen:frame.name,targetScreen:"",...(item?{componentKey:item.key,componentRevision:item.revision,size:"medium" as const,presentation:"standard" as const}:{})};if(item?.sample&&!item.key){const sample=item.sample;Object.assign(n,{...sample,id:n.id,screen:frame.name,targetScreen:"",componentKey:item.key,componentRevision:item.revision});n.rect=fitRect({...sample.rect!,x:16,y:Math.min(24+local.length*32,frame.height-1)},frame);}else n.rect=placeNewRect(defaultRect(n,local.length,frame),frame,local);commit({nodes:[...doc.nodes,n]});setSelected([n.id]);}
  function removeNodes(){if(!selection.length)return;commit({nodes:doc.nodes.filter(n=>!selected.includes(n.id))});setSelected([]);}
  function group(ungroup=false){if(!selection.length)return;const group=ungroup?"":crypto.randomUUID();commit({nodes:doc.nodes.map(n=>selected.includes(n.id)?{...n,group}:n)});}
  function align(axis:"x"|"y"){if(selection.length<2)return;const at=Math.min(...selection.map(n=>n.rect![axis]));updateNodes(selection.map(n=>({id:n.id,rect:fitRect({...n.rect!,[axis]:at},frame)})));}
