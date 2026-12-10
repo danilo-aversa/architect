@@ -4,6 +4,7 @@ use super::*;
 pub(super) use register_views::migrate as migrate_views;
 pub(super) use register_views::validate as validate_views;
 use std::collections::{HashMap,HashSet};
+use sha2::{Digest,Sha256};
 
 const MAX_COLS: i64=32;
 const MAX_CELL_BYTES:usize=4096;
@@ -76,18 +77,131 @@ fn validate_cell(col:&Value,v:&Value)->Result<()>{
     }
     Ok(())
 }
-fn add_column(tx:&Transaction<'_>,t:&str,a:&Value)->Result<()>{
-    let k=id(a,"columnId")?;let name=field(a,"name",128,true)?.trim();let kind=s(a,"kind")?;
+fn column_definition(a:&Value)->Result<(&str,&str,Value)>{
+    let name=field(a,"name",128,true)?.trim();let kind=s(a,"kind")?;
+    ensure!(!name.is_empty(),"Column name is required");
     ensure!(["Text","Long text","Number","Date","Boolean","Select","Link"].contains(&kind),"Invalid column type");
     let opts=a.get("options").cloned().unwrap_or(json!([]));let list=opts.as_array().ok_or_else(||anyhow!("Options must be an array"))?;
     if kind=="Select"{let mut seen=HashSet::new();ensure!(!list.is_empty()&&list.len()<=32,"Select needs 1–32 options");for v in list{let s=v.as_str().ok_or_else(||anyhow!("Invalid option"))?;ensure!(!s.trim().is_empty()&&s.len()<=128&&!s.contains('\0')&&seen.insert(s),"Invalid or duplicate option");}}
     else{ensure!(list.is_empty(),"Options are valid only for Select");}
+    Ok((name,kind,opts))
+}
+fn add_column(tx:&Transaction<'_>,t:&str,a:&Value)->Result<()>{
+    let k=id(a,"columnId")?;let (name,kind,opts)=column_definition(a)?;
     let pos:i64=tx.query_row("SELECT COALESCE(max(position),0)+1 FROM register_columns WHERE register_id=?",[t],|r|r.get(0))?;
     ensure!(pos<=MAX_COLS,"Register column limit reached");
     let duplicate:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM register_columns WHERE register_id=? AND name=? COLLATE NOCASE)",params![t,name],|r|r.get(0))?;
     ensure!(!duplicate,"A column with this name exists");
     tx.execute("INSERT INTO register_columns(id,register_id,name,kind,position,options) VALUES(?,?,?,?,?,?)",params![k,t,name,kind,pos,opts.to_string()])?;Ok(())
 }
+fn convert_column_value(target: &Value, value: &Value) -> Result<Value> {
+    let original_error = match validate_cell(target,value) {
+        Ok(()) => return Ok(value.clone()),
+        Err(error) => error,
+    };
+    let kind = s(target,"kind")?;
+    let converted = match (kind, value) {
+        ("Number", Value::String(text)) => {
+            let number: serde_json::Number = text.parse().context("Expected canonical numeric text")?;
+            ensure!(number.to_string() == *text, "Numeric conversion would change the original text");
+            Value::Number(number)
+        }
+        ("Boolean", Value::String(text)) if text == "true" || text == "false" => json!(text == "true"),
+        ("Text" | "Long text" | "Select", Value::Number(_) | Value::Bool(_)) => json!(value.to_string()),
+        _ => return Err(original_error),
+    };
+    validate_cell(target, &converted)?;
+    Ok(converted)
+}
+
+fn preview_cell(value: &Value) -> Value {
+    match value.as_str() {
+        Some(text) => json!(if text.len()>100 { format!("{}…",context::clip(text,100)) } else { text.to_owned() }),
+        None => value.clone(),
+    }
+}
+
+fn edit_column(c:&mut Connection,p:&str,t:&str,a:&Value,apply:bool)->Result<Value>{
+    use rusqlite::TransactionBehavior;
+    let behavior = if apply { TransactionBehavior::Immediate } else { TransactionBehavior::Deferred };
+    let tx = c.transaction_with_behavior(behavior)?;
+    let expected = rev(a)?;
+    let meta = table(&tx,p,t)?;
+    ensure!(s(&meta,"revision")?.parse::<i64>()? == expected, "Register schema changed; reload");
+    let id = id(a,"columnId")?;
+    let original = column(&tx,t,id)?;
+    let (name,kind,options) = column_definition(a)?;
+    let duplicate: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM register_columns WHERE register_id=? AND id<>? AND name=? COLLATE NOCASE)",
+        params![t,id,name], |row| row.get(0),
+    )?;
+    ensure!(!duplicate,"A column with this name exists");
+    let target = json!({"name":name,"kind":kind,"options":options});
+    let schema_changed = ["name","kind","options"].iter().any(|key| original[*key] != target[*key]);
+
+    let mut digest = Sha256::new();
+    digest.update(serde_json::to_vec(&json!([p,t,id,expected,target]))?);
+    let mut converted = Vec::new();
+    let mut examples = Vec::new();
+    let mut conflicts = Vec::new();
+    let mut changes = 0usize;
+    let mut invalid = 0usize;
+    {
+        let mut stm = tx.prepare(
+            "SELECT c.row_id,r.position,c.value,c.revision FROM register_cells c
+             JOIN register_rows r ON r.register_id=c.register_id AND r.id=c.row_id
+             WHERE c.register_id=? AND c.column_id=? ORDER BY c.row_id",
+        )?;
+        let mut rows = stm.query(params![t,id])?;
+        while let Some(row) = rows.next()? {
+            let row_id: String = row.get(0)?;
+            let position: i64 = row.get(1)?;
+            let raw: String = row.get(2)?;
+            let revision: i64 = row.get(3)?;
+            digest.update(serde_json::to_vec(&json!([row_id,position,raw,revision]))?);
+            let before = parse_json(2,&raw)?;
+            match convert_column_value(&target,&before) {
+                Ok(after) if after != before && revision<i64::MAX => {
+                    changes += 1;
+                    if examples.len()<4 {
+                        examples.push(json!({"row":position,"before":preview_cell(&before),"after":preview_cell(&after)}));
+                    }
+                    if apply { converted.push((row_id,after.to_string())); }
+                },
+                Ok(after) if after == before => {},
+                outcome => {
+                    let error = outcome.err().map(|error| error.to_string()).unwrap_or_else(|| "Cell revision is exhausted".to_owned());
+                    invalid += 1;
+                    if conflicts.len()<4 {
+                        conflicts.push(json!({"row":position,"before":preview_cell(&before),"reason":error}));
+                    }
+                }
+            }
+        }
+    }
+    let token = format!("{:x}",digest.finalize());
+    let result = if apply {
+        ensure!(s(a,"token")?==token, "Column or cells changed; preview the conversion again");
+        ensure!(invalid==0,"Column contains incompatible values");
+        if schema_changed {
+            let next=expected.checked_add(1).context("Register revision is exhausted")?;
+            let mut update = tx.prepare(&format!(
+                "UPDATE register_cells SET value=?,revision=revision+1,updated_at={NOW} WHERE register_id=? AND column_id=? AND row_id=?"
+            ))?;
+            for (row_id,value) in converted { update.execute(params![value,t,id,row_id])?; }
+            drop(update);
+            tx.execute("UPDATE register_columns SET name=?,kind=?,options=? WHERE register_id=? AND id=?",
+                params![name,kind,options.to_string(),t,id])?;
+            touch(&tx,p,t,"register.column.update",&next.to_string(),true)?;
+        }
+        detail(&tx,p,t)?
+    } else {
+        json!({"token":token,"converted":changes,"incompatible":invalid,"examples":examples,"conflicts":conflicts})
+    };
+    tx.commit()?;
+    Ok(result)
+}
+
 fn touch(tx:&Transaction<'_>,p:&str,t:&str,action:&str,r:&str,schema:bool)->Result<()>{
     tx.execute(&format!("UPDATE registers SET updated_at={NOW},revision=revision+? WHERE id=? AND project_id=?"),params![if schema{1}else{0},t,p])?;
     log(tx,p,t,action,r)
@@ -321,6 +435,8 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         },
         "register.export.csv"=>export_csv(c,p,t,Path::new(field(a,"path",16384,true)?)),
         "register.query"=>query(c,p,t,a),
+        "register.column.preview"=>edit_column(c,p,t,a,false),
+        "register.column.update"=>edit_column(c,p,t,a,true),
         "register.cell.get"=>{table(c,p,t)?;let r=id(a,"rowId")?;let k=id(a,"columnId")?;ensure_row(c,t,r)?;column(c,t,k)?;
             let v=c.query_row("SELECT value,revision FROM register_cells WHERE register_id=? AND row_id=? AND column_id=?",params![t,r,k],|r|Ok(json!({"value":parse_json(0,&r.get::<_,String>(0)?)?,"revision":r.get::<_,i64>(1)?.to_string()}))).optional()?.unwrap_or(json!({"value":null,"revision":"0"}));Ok(v)},
         "register.create"=>{let name=field(a,"name",256,true)?.trim();let tx=c.transaction()?;get_project(&tx,p)?;
@@ -373,6 +489,57 @@ mod tests{
     use super::*;
     fn uid()->String{Uuid::new_v4().to_string()}
     fn project(c:&mut Connection)->String{super::super::dispatch(c,"project.create",&json!({"name":"Test"})).unwrap()["id"].as_str().unwrap().to_string()}
+    #[test]
+    fn column_conversion_preserves_ids_and_revalidates_exact_cells() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let other = project(&mut c);
+        let (t,col,row,row2) = (uid(),uid(),uid(),uid());
+        dispatch(&mut c,"register.create",&json!({"projectId":p,"registerId":t,"name":"Costs"})).unwrap();
+        dispatch(&mut c,"register.column.add",&json!({"projectId":p,"registerId":t,"columnId":col,"name":"Cost text","kind":"Text","revision":"1"})).unwrap();
+        for row_id in [&row,&row2] {
+            dispatch(&mut c,"register.row.add",&json!({"projectId":p,"registerId":t,"rowId":row_id})).unwrap();
+        }
+        let mut cell = json!({"projectId":p,"registerId":t,"rowId":row,"columnId":col,"revision":"0","value":"42"});
+        let mut cell2 = json!({"projectId":p,"registerId":t,"rowId":row2,"columnId":col,"revision":"0","value":"007"});
+        dispatch(&mut c,"register.cell.set",&cell).unwrap();
+        dispatch(&mut c,"register.cell.set",&cell2).unwrap();
+        let mut change = json!({"projectId":other,"registerId":t,"columnId":col,"revision":"2","name":"Cost","kind":"Number"});
+        assert!(dispatch(&mut c,"register.column.preview",&change).is_err());
+        change["projectId"] = json!(p);
+        let invalid = dispatch(&mut c,"register.column.preview",&change).unwrap();
+        assert_eq!(invalid["incompatible"],1);
+        assert_eq!(invalid["conflicts"][0]["before"],"007");
+        change["token"] = invalid["token"].clone();
+        assert!(dispatch(&mut c,"register.column.update",&change).is_err());
+        assert_eq!(dispatch(&mut c,"register.cell.get",&cell2).unwrap()["value"],"007");
+        assert_eq!(table(&c,&p,&t).unwrap()["revision"],"2");
+
+        cell2["revision"] = json!("1");
+        cell2["value"] = Value::Null;
+        dispatch(&mut c,"register.cell.set",&cell2).unwrap();
+        let preview = dispatch(&mut c,"register.column.preview",&change).unwrap();
+        assert_eq!(preview["incompatible"],0);
+        assert_eq!(preview["examples"][0]["after"],42);
+        cell["revision"] = json!("1");
+        cell["value"] = json!("17");
+        dispatch(&mut c,"register.cell.set",&cell).unwrap();
+        change["token"] = preview["token"].clone();
+        assert!(dispatch(&mut c,"register.column.update",&change).unwrap_err().to_string().contains("preview"));
+        let refreshed = dispatch(&mut c,"register.column.preview",&change).unwrap();
+        change["token"] = refreshed["token"].clone();
+        let saved = dispatch(&mut c,"register.column.update",&change).unwrap();
+        assert_eq!(saved["revision"],"3");
+        assert_eq!(saved["columns"][0]["id"],col);
+        assert_eq!(saved["columns"][0]["name"],"Cost");
+        assert_eq!(saved["columns"][0]["kind"],"Number");
+        assert_eq!(dispatch(&mut c,"register.cell.get",&cell).unwrap(),json!({"value":17,"revision":"3"}));
+        assert_eq!(dispatch(&mut c,"register.cell.get",&cell2).unwrap(),json!({"value":null,"revision":"2"}));
+        cell["revision"] = json!("2");
+        cell["value"] = json!(25);
+        assert!(dispatch(&mut c,"register.cell.set",&cell).is_err());
+    }
+
     #[test]fn independent_cells_atomic_batch_scope_and_types(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let other=project(&mut c);let t=uid();let a=uid();let b=uid();let row=uid();
         dispatch(&mut c,"register.create",&json!({"projectId":p,"registerId":t,"name":"Technologies"})).unwrap();

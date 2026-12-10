@@ -158,6 +158,64 @@ function RegisterViewDialog({target,columns,onSave,onClose}: {
  </ModalWindow>;
 }
 
+type ColumnPreview={
+ token:string;converted:number;incompatible:number;
+ examples:{row:number;before:Scalar;after:Scalar}[];
+ conflicts:{row:number;before:Scalar;reason:string}[];
+};
+function ColumnEditDialog({projectId,register,onBusy,onSaved,onClose}:{
+ projectId:string;register:Register;onBusy:(busy:boolean)=>void;onSaved:()=>Promise<void>;onClose:()=>void;
+}){
+ const initial=register.columns[0];
+ const [draft,setDraft]=useState(initial);
+ const [options,setOptions]=useState(initial.options.join("\n"));
+ const [preview,setPreview]=useState<ColumnPreview|null>(null);
+ const [busy,setBusy]=useState(false),[error,setError]=useState("");
+ const lock=useRef(false);
+ function revise(next:Column){
+  setDraft(next);setPreview(null);setError("");
+ }
+ async function submit(apply:boolean){
+  if(lock.current||!draft.name.trim()||(apply&&(!preview||preview.incompatible)))return;
+  lock.current=true;setBusy(true);onBusy(true);setError("");
+  const input={projectId,registerId:register.id,columnId:draft.id,revision:register.revision,
+   name:draft.name,kind:draft.kind,options:draft.kind==="Select"?options.split("\n").map(v=>v.trim()).filter(Boolean):[]};
+  try{
+   if(apply&&preview){
+    await api.call("register.column.update",{...input,token:preview.token});
+    await onSaved();onClose();
+   }else setPreview(await api.call<ColumnPreview>("register.column.preview",input));
+  }catch(e){setPreview(null);setError(String(e));}
+  finally{lock.current=false;setBusy(false);onBusy(false);}
+ }
+ return <ModalWindow open title="Edit register column" onClose={()=>{if(!busy)onClose();}} footer={<>
+  <Button disabled={busy} onClick={onClose}>Cancel</Button>
+  <Button disabled={busy||!draft.name.trim()} onClick={()=>void submit(false)}>Preview changes</Button>
+  <Button variant="primary" disabled={busy||!preview||preview.incompatible>0} onClick={()=>void submit(true)}>Apply column change</Button>
+ </>}>
+  <FieldGroup disabled={busy}>
+   <FieldLabel>Column<FieldSelect aria-label="Column to edit" value={draft.id} onChange={e=>{
+    const col=register.columns.find(c=>c.id===e.target.value);
+    if(col){revise(col);setOptions(col.options.join("\n"));}
+   }}>{register.columns.map(col=><FieldOption key={col.id} value={col.id}>{col.name}</FieldOption>)}</FieldSelect></FieldLabel>
+   <FieldLabel>Name<FieldInput aria-label="Column name" value={draft.name} onChange={e=>revise({...draft,name:e.target.value})} maxLength={128}/></FieldLabel>
+   <FieldLabel>Type<FieldSelect aria-label="New column type" value={draft.kind} onChange={e=>revise({...draft,kind:e.target.value})}>
+    {kinds.map(k=><FieldOption key={k}>{k}</FieldOption>)}
+   </FieldSelect></FieldLabel>
+   {draft.kind==="Select"&&<FieldLabel>Options (one per line)<FieldTextArea aria-label="Column options" value={options} onChange={e=>{
+    setOptions(e.target.value);setPreview(null);setError("");
+   }}/></FieldLabel>}
+  </FieldGroup>
+  {preview&&<ScrollableContent label="Column conversion preview">
+   <Text as="p" role="status">{preview.converted} cells to convert · {preview.incompatible} incompatible</Text>
+   {preview.conflicts.map(row=><Text as="p" key={row.row}>Row {row.row} · {JSON.stringify(row.before)} · {row.reason}</Text>)}
+   {preview.examples.map(row=><Text as="p" key={row.row}>Row {row.row} · {JSON.stringify(row.before)} → {JSON.stringify(row.after)}</Text>)}
+   {preview.incompatible>0&&<Text as="p">Edit incompatible cells before applying the change.</Text>}
+  </ScrollableContent>}
+  {error&&<Text role="alert">{error}</Text>}
+ </ModalWindow>;
+}
+
 export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>void}){
  const [tables,setTables]=useState<Register[]>([]),[tableMore,setTableMore]=useState<number|null>(null),[active,setActive]=useState<string|null>(null),[result,setResult]=useState<Result|null>(null);
  const [query,setQuery]=useState(""),[sort,setSort]=useState(""),[direction,setDirection]=useState("asc"),[offset,setOffset]=useState(0),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
@@ -166,6 +224,7 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
  const [viewEdit,setViewEdit]=useState<{target:RegisterView|null}|null>(null);
  const activeView=views.find(view=>view.id===viewId);
  const [paste,setPaste]=useState<Result|null>(null);
+ const [columnEdit,setColumnEdit]=useState<Register|null>(null);
  const [delimiter,setDelimiter]=useState("comma");
  const ticket=useRef(0);const writeLock=useRef(false);
  const [loading,setLoading]=useState(false),[previous,setPrevious]=useState<number[]>([]),[editorEpoch,setEditorEpoch]=useState(0);
@@ -255,7 +314,7 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
  async function copyPage(){if(!result)return;if(hasDraft()||hasPending()){setMessage("Save or reset cell drafts before copying.");return;}const c=visibleColumns;const output=[c.map(x=>csv(x.name)).join(","),...result.items.map(r=>c.map(x=>csv((r.cells[x.id]||blank).value)).join(","))].join("\r\n");try{if(new TextEncoder().encode(output).length>65536)throw Error("Page exceeds clipboard limit; use the project JSON export or filter rows");await api.copyText(output);setMessage("Current page CSV copied");}catch(e){setMessage(String(e));}}
  return <WorkspacePage title="Registers" className="register-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}>
  <Layout className="register-layout"><Layout as="section" aria-label="Register collection" className="register-list"><CollectionHeader label="Registers" addLabel="New register" onAdd={()=>form("new")} disabled={busy}/><AccordionSection label="Import data"><FieldLabel className="edit-label">Import delimiter<FieldSelect aria-label="Import delimiter" value={delimiter} disabled={busy} onChange={e=>setDelimiter(e.target.value)}><FieldOption value="comma">Comma (CSV)</FieldOption><FieldOption value="semicolon">Semicolon (CSV)</FieldOption><FieldOption value="tab">Tab (TSV)</FieldOption></FieldSelect></FieldLabel><Button disabled={busy} onClick={()=>importCsv()}>Import CSV / TSV</Button><Button disabled={busy} onClick={()=>importCsv("xlsx")}>Import Excel workbook</Button></AccordionSection>{tables.map(t=><ListRow key={t.id} selected={t.id===active} onClick={()=>choose(t.id)} disabled={busy}>{t.name}</ListRow>)}{tableMore!==null&&<Button onClick={()=>list(tableMore)}>More registers</Button>}</Layout>
- <Layout as="section" className="register-main">{result&&<><RecordToolbar label={result.register.name}><Button presentation="icon" aria-label="Rename" title="Rename" onClick={()=>form("rename")} disabled={busy}><Icon name="edit"/></Button><Button onClick={()=>form("column")} disabled={busy}>Add column</Button><Button variant="primary" onClick={addRow} disabled={busy||!result.register.columns.length}>Add row</Button><Button disabled={busy||loading||!result.items.length||!result.register.columns.length} onClick={()=>{if(hasDraft()||hasPending()){setMessage("Save or reset cell drafts before pasting.");return;}setPaste({...result,register:{...result.register,columns:visibleColumns}});}}>Paste TSV</Button><Button presentation="icon" aria-label="Refresh" title="Refresh" onClick={()=>{if(canLeave())void load();}}><Icon name="clock"/></Button></RecordToolbar>
+ <Layout as="section" className="register-main">{result&&<><RecordToolbar label={result.register.name}><Button presentation="icon" aria-label="Rename" title="Rename" onClick={()=>form("rename")} disabled={busy}><Icon name="edit"/></Button><Button onClick={()=>form("column")} disabled={busy}>Add column</Button><Button disabled={busy||loading||!allColumns.length} onClick={()=>{if(canLeave())setColumnEdit(result.register);}}>Edit column</Button><Button variant="primary" onClick={addRow} disabled={busy||!result.register.columns.length}>Add row</Button><Button disabled={busy||loading||!result.items.length||!result.register.columns.length} onClick={()=>{if(hasDraft()||hasPending()){setMessage("Save or reset cell drafts before pasting.");return;}setPaste({...result,register:{...result.register,columns:visibleColumns}});}}>Paste TSV</Button><Button presentation="icon" aria-label="Refresh" title="Refresh" onClick={()=>{if(canLeave())void load();}}><Icon name="clock"/></Button></RecordToolbar>
  <Layout className="context-tools register-filters"><FieldInput aria-label="Search rows" placeholder="Search rows" value={query} onChange={e=>{if(canLeave()){setQuery(e.target.value);resetPaging();}}}/><FieldSelect aria-label="Sort column" value={sort} onChange={e=>{if(canLeave()){setSort(e.target.value);resetPaging();}}}><FieldOption value="">Row order</FieldOption>{result.register.columns.map(c=><FieldOption key={c.id} value={c.id}>{c.name}</FieldOption>)}</FieldSelect><FieldSelect aria-label="Sort direction" value={direction} onChange={e=>{if(canLeave()){setDirection(e.target.value);resetPaging();}}}><FieldOption value="asc">Ascending</FieldOption><FieldOption value="desc">Descending</FieldOption></FieldSelect><ActionMenu label={activeView?.name??"Saved views"} context disabled={busy||!allColumns.length} actions={[
   ...(activeView?[{id:"default",label:"Default view",icon:"filter" as const,run:()=>{if(canLeave())applyView(null);}}]:[]),
   ...views.map(view=>({id:view.id,label:view.name,icon:view.id===viewId?"check" as const:"filter" as const,run:()=>{if(canLeave())applyView(view);}})),
@@ -267,6 +326,8 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
  <Layout className="context-tools"><Text>{result.totalRows} total rows · {result.items.length?offset+1:0}–{offset+result.items.length} in query</Text><Button disabled={loading||offset===0} onClick={()=>{if(canLeave()){setOffset(previous.at(-1)??Math.max(0,offset-10));setPrevious(v=>v.slice(0,-1));}}}>Previous</Button><Button disabled={loading||result.nextOffset===null} onClick={()=>{if(canLeave()){setPrevious(v=>[...v,offset]);setOffset(result.nextOffset!);}}}>Next</Button></Layout></>}
  {!active&&!mode&&<WorkspaceEmpty icon="office" message={tables.length?"Select a register":"No registers"}/>}
  {mode&&<Form className="register-form" onSubmit={e=>{e.preventDefault();void mutate();}}><Text as="h2">{mode==="new"?"New register":mode==="rename"?"Rename register":"Add column"}</Text><FieldLabel className="edit-label">Name<FieldInput aria-label="Register or column name" value={name} onChange={e=>setName(e.target.value)} required/></FieldLabel>{mode==="column"&&<><FieldLabel className="edit-label">Type<FieldSelect aria-label="Column type" value={kind} onChange={e=>setKind(e.target.value)}>{kinds.map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect></FieldLabel>{kind==="Select"&&<FieldLabel className="edit-label">Options (one per line)<FieldTextArea value={options} onChange={e=>setOptions(e.target.value)}/></FieldLabel>}</>}<Layout className="context-tools"><Button type="button" onClick={()=>setMode("")}>Cancel</Button><Button type="submit" variant="primary" disabled={busy||!name.trim()}>Save register</Button></Layout></Form>}
+ {columnEdit&&<ColumnEditDialog projectId={projectId} register={columnEdit} onClose={()=>setColumnEdit(null)}
+  onBusy={value=>{writeLock.current=value;setBusy(value);}} onSaved={async()=>{await load();setMessage("Column updated");}}/>}
  {viewEdit&&<RegisterViewDialog target={viewEdit.target} columns={allColumns} onSave={saveView} onClose={()=>setViewEdit(null)}/>}
  {paste&&<RegisterPasteDialog key={projectId+paste.register.id} projectId={projectId} result={paste} onApply={applyPaste} onClose={()=>setPaste(null)}/>}
  <Text as="p" role="status">{message}</Text></Layout></Layout></WorkspacePage>

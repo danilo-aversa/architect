@@ -460,6 +460,7 @@
     "Input",
     "LocalMcp",
     "RegisterPanel",
+    "ColumnEditDialog",
     "RegisterPasteDialog",
     "RegisterViewDialog",
     "RelationshipForm",
