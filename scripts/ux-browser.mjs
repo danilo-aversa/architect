@@ -370,17 +370,20 @@ async function nativeCatalogueAudit(){
    const shape=e=>{const r=e.getBoundingClientRect();return [e,...e.querySelectorAll("*")].map(n=>{const b=n.getBoundingClientRect(),s=getComputedStyle(n);return{tag:n.tagName,cls:n.getAttribute("class"),role:n.getAttribute("role"),text:n.childElementCount?null:n.textContent,rect:[b.x-r.x,b.y-r.y,b.width,b.height].map(v=>Math.round(v*10)/10),style:[s.color,s.backgroundColor,s.fontFamily,s.fontSize,s.fontWeight,s.borderColor,s.padding,s.display,s.flexDirection]};});};
    assert.deepEqual(await mirror.evaluate(shape),await production.evaluate(shape),"Unmodified imported Workspace including native chrome must match production DOM, geometry and styles");
    await production.screenshot({path:join(output,"ucs-workspace-production.png"),animations:"disabled",caret:"hide"});
-   await mirror.screenshot({path:join(output,"ucs-workspace-import.png"),animations:"disabled",caret:"hide"});
+   // The outer player controls are editor UI, not part of the authored screen.
+   // Hide only those controls during evidence capture; all iframe pixels remain tested.
+   await mirror.screenshot({path:join(output,"ucs-workspace-import.png"),animations:"disabled",caret:"hide",style:".studio-player-sizing,.studio-monitor,.studio-exit{visibility:hidden!important}"});
    const captures=await Promise.all(["ucs-workspace-production.png","ucs-workspace-import.png"].map(async name=>(await readFile(join(output,name))).toString("base64")));
    const pixelDiff=await p.evaluate(async captures=>{
     const images=await Promise.all(captures.map(async data=>{const image=new Image();image.src="data:image/png;base64,"+data;await image.decode();return image;}));
     if(images[0].width!==images[1].width||images[0].height!==images[1].height)return -1;
     const canvas=document.createElement("canvas");canvas.width=images[0].width;canvas.height=images[0].height;
     const ctx=canvas.getContext("2d");const bytes=images.map(image=>{ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0);return ctx.getImageData(0,0,canvas.width,canvas.height).data;});
-    let pixels=0;for(let i=0;i<bytes[0].length;i+=4)if(bytes[0][i]!==bytes[1][i]||bytes[0][i+1]!==bytes[1][i+1]||bytes[0][i+2]!==bytes[1][i+2]||bytes[0][i+3]!==bytes[1][i+3])pixels++;
-    return pixels;
+    let pixels=0,minX=canvas.width,minY=canvas.height,maxX=-1,maxY=-1;for(let i=0;i<bytes[0].length;i+=4)if(bytes[0][i]!==bytes[1][i]||bytes[0][i+1]!==bytes[1][i+1]||bytes[0][i+2]!==bytes[1][i+2]||bytes[0][i+3]!==bytes[1][i+3]){pixels++;const x=(i/4)%canvas.width,y=Math.floor(i/4/canvas.width);minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);}
+    return {pixels,bounds:[minX,minY,maxX,maxY]};
    },captures);
-   assert.equal(pixelDiff,0,"Imported full Workspace must match actual application pixels");
+   assert.equal(pixelDiff.pixels,0,"Imported full Workspace must match actual application pixels: "+JSON.stringify(pixelDiff));
+   assert.deepEqual(await mirror.evaluate(e=>[e.ownerDocument.defaultView.innerWidth,e.ownerDocument.defaultView.innerHeight]),[1320,850],"Composition must have its own viewport");
    assert.deepEqual(baseline.errors,[]);
    await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
   }finally{await baseline.context.close();}
