@@ -22,7 +22,7 @@ The default project-facing language is English (as used in Workbench); direct co
 |---|---|---|
 | Plugin ID | architect-local | architect-remote |
 | Transport | stdio bridge, private local hop | authenticated Streamable HTTP / supported secure tunnel |
-| Host | supported local Desktop/Codex clients | supported ChatGPT/AI remote clients |
+| Host | Codex on Windows | ChatGPT with custom remote MCP access |
 | Data | same local Architect core | same local Architect core |
 | Skills | shared version | shared version |
 
