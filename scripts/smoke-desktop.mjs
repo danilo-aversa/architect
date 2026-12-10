@@ -436,7 +436,7 @@ try{
  await page.getByRole("button",{name:/example\.rs/}).waitFor();
  console.log("Repository syntax coverage: incomplete files and diagnostic reason PASS");
  await page.getByRole("button",{name:"Text",exact:true}).click();
- await page.getByRole("textbox",{name:"Search text terms",exact:true}).fill("énergiecircuit");
+ await page.getByRole("textbox",{name:"Search text terms",exact:true}).fill("énergie circuit");
  await page.getByRole("button",{name:/^ÉnergieCircuit.*settings\.yml/}).click();
  await page.locator(".source-highlight").filter({hasText:"ÉnergieCircuit"}).waitFor();
  await page.getByRole("button",{name:"Imports",exact:true}).click();
@@ -446,7 +446,7 @@ try{
  await page.locator(".source-code").filter({hasText:"pub struct StoreEntry"}).waitFor();
  console.log("Repository Rust modules: candidate from declared mod and native source navigation PASS");
  await page.getByRole("button",{name:"Rust uses",exact:true}).click();
- await page.getByRole("textbox",{name:"Search syntax observations",exact:true}).fill("StoreEntry");
+ await page.getByRole("textbox",{name:"Search syntax observations",exact:true}).fill("store entry");
  await page.getByRole("button",{name:/^StoreEntry.*struct construction/}).click();
  await page.locator(".source-highlight").filter({hasText:"StoreEntry"}).waitFor();
  await page.getByText("struct construction · StoreEntry",{exact:true}).waitFor();
@@ -942,7 +942,16 @@ try{
  const constructionText=await tool("read_source",{path:rustConstruction.path,hash:rustConstruction.hash,generation:rustRefs.generation,
   startByte:rustConstruction.range.startByte,endByte:rustConstruction.range.endByte});
  assert.equal(JSON.parse(constructionText.content[0].text).text,"StoreEntry");
- console.log("MCP Rust uses: scoped type and construction observations with exact source read PASS");
+ const compoundRustReply=await tool("search_repository",{query:"store entry",kind:"references",path:"src/lib.rs",budgetBytes:4096});
+ assert.equal(compoundRustReply.isError,false,compoundRustReply.content[0]?.text);
+ assert.deepEqual(JSON.parse(compoundRustReply.content[0].text).items,rustRefs.items);
+ const literalRustReply=await tool("search_repository",{query:"store entry",kind:"references",matchMode:"exact",path:"src/lib.rs",budgetBytes:4096});
+ assert.equal(literalRustReply.isError,false,literalRustReply.content[0]?.text);
+ assert.deepEqual(JSON.parse(literalRustReply.content[0].text).items,[]);
+ const compoundPathReply=await tool("search_repository",{query:"src store",kind:"files",budgetBytes:2048});
+ assert.equal(compoundPathReply.isError,false,compoundPathReply.content[0]?.text);
+ assert.deepEqual(JSON.parse(compoundPathReply.content[0].text).items.map(item=>item.path),["src/store.rs"]);
+ console.log("MCP Rust uses: scoped observations, compound name and path search, exact source read PASS");
  const fact=symbols.items[0],sourceArgs={path:fact.path,hash:fact.hash,generation:symbols.generation,startByte:fact.declarationRange.startByte,endByte:fact.declarationRange.endByte,budgetBytes:1024};
  const evidence=JSON.parse((await tool("read_source",sourceArgs)).content[0].text);assert.equal(evidence.text,"fn changed_smoke() {}");
  assert.equal((await tool("read_source",{...sourceArgs,path:".env"})).isError,true);

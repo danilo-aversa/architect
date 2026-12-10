@@ -27,6 +27,10 @@ Choose **Rust uses** in Repository to find type names, named struct construction
 
 Observations are capped at 256 uses per file and 100,000 per snapshot. Incomplete Rust coverage is reported separately from call and declaration coverage. Same-name uses may refer to different types. Macro expansion, general identifier uses and compiler-resolved identities are outside this search.
 
+## Compound names and paths
+
+Default repository search matches literal substrings and contiguous words in names split at case changes, numeric transitions and separators. For example, `rust scope` matches `RustScope`, `rust_scope` and `rust-scope` where those spellings are indexed. Paths can match words across directory boundaries. Queries containing punctuation such as dots, slashes or quotes retain their literal behavior. Exact name and Exact term retain case-sensitive comparison with the original indexed value. Results keep the original spelling, source range, and fingerprint.
+
 ## Text terms
 
 Choose **Text** in the Repository index to find terms in UTF-8 files outside the supported syntax grammars. Common examples are Markdown, YAML, and sources in other programming languages. Search a term or use **Exact name** for case-sensitive matching. Each file contributes the first occurrence of up to 512 distinct terms. Terms can include letters, digits and underscores, up to 96 UTF-8 bytes. The index reads the first 256 KiB for lexical evidence and retains at most 100,000 terms per snapshot. The desktop and MCP report incomplete coverage. Selecting a result uses its original UTF-8 range and indexed fingerprint. An authorized `search_repository` call can request `kind: text` under the same approved repository scope. Text terms are lexical evidence.

@@ -87,7 +87,7 @@ fn cache_fact(v:&Value,data:&[u8])->Option<semantic::Fact>{
         if (kind=="module")!=module.is_some(){return None;}
         Some(semantic::RustScope{modules,module})
     }else{None};
-    Some(semantic::Fact{kind,name:name.to_owned(),range:r,declaration,is_import,relative_literal,rust_scope})
+    Some(semantic::Fact{kind,name_words:crate::identifier_search::words(name),name:name.to_owned(),range:r,declaration,is_import,relative_literal,rust_scope})
 }
 fn cached_analysis(v:&Value,digest:&str,g:Grammar,data:&[u8],remaining:usize)->Option<Analysis>{
     if v["hash"]!=digest||v["language"]!=g.label()||data.len()>semantic::MAX_PARSE_BYTES{return None;}
@@ -124,7 +124,7 @@ fn write_disk_cache(path:&Path,identity:&str,s:&Snapshot)->Result<()>{
         fs::rename(&temp,path)?;Ok(())})();let _=fs::remove_file(&temp);result
 }
 #[derive(Clone,Debug)]
-struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,syntax_issue:Option<&'static str>,text_index:Option<Arc<repository_text::Index>>,analysis:Option<Arc<Analysis>>,aliases:Option<Arc<std::result::Result<repository_aliases::Config,&'static str>>>}
+struct Entry{path:String,path_words:Option<Box<str>>,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,syntax_issue:Option<&'static str>,text_index:Option<Arc<repository_text::Index>>,analysis:Option<Arc<Analysis>>,aliases:Option<Arc<std::result::Result<repository_aliases::Config,&'static str>>>}
 struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,rust_modules:rust_modules::Graph,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,reference_count:usize,reference_partial:usize,text_count:usize,text_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64,warm_hits:u64}
 #[derive(Clone)]
 struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
@@ -542,7 +542,7 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
             if let Some(index)=&text_index { text_count+=index.terms.len(); }
             if text_index.as_ref().is_none_or(|index|index.partial){text_partial+=1;}
         }
-        let e=Entry{path:rel,size,modified,kind,hash:digest,syntax_issue,text_index,analysis,aliases};
+        let e=Entry{path_words:crate::identifier_search::words(&rel),path:rel,size,modified,kind,hash:digest,syntax_issue,text_index,analysis,aliases};
         if old_entry.map_or(true,|o|o.size!=e.size||o.modified!=e.modified||o.hash!=e.hash||o.kind!=e.kind){changed+=1;}
         files.push(e);job.found.store(files.len() as u64,Ordering::Relaxed);
     }
@@ -643,11 +643,12 @@ fn snapshot(p:&str,root:&Path)->Result<Arc<Snapshot>>{
     s.snapshot.clone().ok_or_else(||anyhow!("No completed repository scan"))
 }
 fn list(p:&str,root:&Path,a:&Value)->Result<Value>{
-    let s=snapshot(p,root)?;check_generation(a,&s)?;let q=a.get("query").and_then(Value::as_str).unwrap_or("").to_lowercase();
-    ensure!(q.len()<=512,"Search too long");
+    let s=snapshot(p,root)?;check_generation(a,&s)?;
+    let query=crate::identifier_search::Query::new(a.get("query").and_then(Value::as_str).unwrap_or(""));
+    ensure!(query.len()<=512,"Search too long");
     let incomplete_only=a["incompleteSyntaxOnly"]==true;
     let (l,o)=page(a);
-    let matching=s.files.iter().filter(|e|(!incomplete_only||e.syntax_issue.is_some())&&(q.is_empty()||e.path.to_lowercase().contains(&q)));
+    let matching=s.files.iter().filter(|e|(!incomplete_only||e.syntax_issue.is_some())&&query.matches(&e.path,e.path_words.as_deref()));
     let mut items:Vec<_>=matching.skip(o as usize).take((l+1) as usize).map(|e|{
         let mut item=json!({"path":e.path,"size":e.size,"kind":e.kind,"hash":e.hash});
         if incomplete_only{item["syntaxIssue"]=json!(e.syntax_issue);}
@@ -772,23 +773,24 @@ fn resolution(s: &Snapshot, from: &str, f: &semantic::Fact) -> Value {
 fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let s=snapshot(p,root)?;check_generation(a,&s)?;
     let query=a.get("query").and_then(Value::as_str).unwrap_or("").trim();
-    let q=query.to_lowercase();
-    ensure!(q.len()<=512,"Search too long");
+    let terms=crate::identifier_search::Query::new(query);
+    ensure!(terms.len()<=512,"Search too long");
     let path=a.get("path").and_then(Value::as_str);if let Some(path)=path{ensure!(path.len()<=4096,"Path too long");}
     let kind=a.get("kind").and_then(Value::as_str).unwrap_or("symbols");ensure!(["symbols","imports","calls","references","text"].contains(&kind),"Invalid semantic kind");
     let match_mode=a.get("matchMode").and_then(Value::as_str).unwrap_or("contains");ensure!(["contains","exact"].contains(&match_mode),"Invalid match mode");
+    let exact=match_mode=="exact";
     let (l,o)=page(a);let l=l.min(30);let mut items=Vec::new();let mut skipped=0i64;let mut more=false;let mut response_bytes=0usize;
-    if kind=="text" { return text_search(&s,query,&q,match_mode=="exact",path,l,o); }
+    if kind=="text" { return text_search(&s,query,&terms,exact,path,l,o); }
     // Search in stable path and source order. No unbounded sort or full JSON construction.
     'files:for e in &s.files{
         if path.is_some_and(|path|path!=e.path){continue;}
-        let path_matches=q.is_empty()||e.path.to_lowercase().contains(&q);
+        let path_matches=!exact&&terms.matches(&e.path,e.path_words.as_deref());
         let Some(analysis)=&e.analysis else{continue;};
         let Some(hash)=&e.hash else{continue;};
         let observations=match kind{"calls"=>&analysis.calls,"references"=>&analysis.references,_=>&analysis.facts};
         for fact in observations{
             if fact.is_import!=(kind=="imports"){continue;}
-            let matches=if match_mode=="exact"{fact.name==a["query"].as_str().unwrap_or("").trim()}else{path_matches||fact.name.to_lowercase().contains(&q)};if !matches{continue;}
+            let matches=if exact{fact.name==query}else{path_matches||terms.matches(&fact.name,fact.name_words.as_deref())};if !matches{continue;}
             if skipped<o{skipped+=1;continue;}
             if items.len()>=l as usize{more=true;break 'files;}
             let mut item=fact.json();
@@ -804,7 +806,7 @@ fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
         "parserVersion":semantic::VERSION,"partial":s.partial||match kind{"calls"=>s.call_partial>0,"references"=>s.reference_partial>0,_=>s.semantic_partial>0},"evidence":"syntax"}))
 }
 fn text_search(
-    snapshot: &Snapshot, query: &str, folded: &str, exact: bool, path: Option<&str>, limit: i64, offset: i64,
+    snapshot: &Snapshot, query: &str, terms: &crate::identifier_search::Query, exact: bool, path: Option<&str>, limit: i64, offset: i64,
 ) -> Result<Value> {
     let mut items=Vec::new();
     let mut skipped=0;
@@ -815,7 +817,7 @@ fn text_search(
             if path.is_some_and(|path|path!=entry.path){continue;}
             let (Some(index),Some(hash))=(&entry.text_index,&entry.hash)else{continue;};
             for term in &index.terms {
-                let matches=if exact{term.name==query}else{term.name.to_lowercase().contains(folded)};
+                let matches=if exact{term.name==query}else{terms.matches(&term.name,term.name_words.as_deref())};
                 if !matches{continue;}
                 if skipped<offset{skipped+=1;continue;}
                 if items.len()>=limit as usize{more=true;break 'files;}
@@ -1289,7 +1291,11 @@ fn inspect(_: Here) {}
         let restarted=scan_cached(&root,None,&job(),false,&DirtyPaths::default(),&warm).unwrap();
         assert!(restarted.warm_hits>0);
         let cached_lib = restarted.files.iter().find(|entry| entry.path=="src/lib.rs").unwrap();
-        let cached_references = &cached_lib.analysis.as_ref().unwrap().references;
+        let cached_analysis = cached_lib.analysis.as_ref().unwrap();
+        let cached_references = &cached_analysis.references;
+        let query = crate::identifier_search::Query::new("regular here");
+        assert!(cached_analysis.facts.iter().any(|fact| fact.is_import
+            && query.matches(&fact.name, fact.name_words.as_deref())));
         assert_eq!(cached_references.iter().map(|fact| (fact.name.as_str(), fact.kind)).collect::<Vec<_>>(), [("Here","type use")]);
         assert_eq!(query_lib(&initial,group),query_lib(&restarted,group));
         assert_eq!(query_lib(&initial,multiline),query_lib(&restarted,multiline));

@@ -56,6 +56,7 @@ impl Range {
 pub(crate) struct Fact {
     pub kind: &'static str,
     pub name: String,
+    pub name_words: Option<Box<str>>,
     pub range: Range,
     pub declaration: Range,
     pub is_import: bool,
@@ -198,7 +199,8 @@ fn symbol(n:Node<'_>,g:Grammar,source:&[u8])->Option<Fact>{
     let ident=n.child_by_field_name("name")?;
     // Destructuring and computed properties require a different model. Do not invent names.
     if !matches!(ident.kind(),"identifier"|"type_identifier"|"property_identifier"|"private_property_identifier"){return None;}
-    Some(Fact{kind:k,name:name(ident,source)?,range:Range::of(ident),declaration:Range::of(n),is_import:false,relative_literal:false,rust_scope:None})
+    let name = name(ident, source)?;
+    Some(Fact{kind:k,name_words:crate::identifier_search::words(&name),name,range:Range::of(ident),declaration:Range::of(n),is_import:false,relative_literal:false,rust_scope:None})
 }
 fn literal(n:Node<'_>,source:&[u8])->Option<(String,bool)>{
     if n.kind()!="string"{return None;}
@@ -230,7 +232,7 @@ fn import(n:Node<'_>,g:Grammar,source:&[u8])->Option<Fact>{
             (kind,target,value,relative)
         }
     };
-    Some(Fact{kind,name:value,range:Range::of(target),declaration:Range::of(n),is_import:true,relative_literal:relative,rust_scope:None})
+    Some(Fact{kind,name_words:crate::identifier_search::words(&value),name:value,range:Range::of(target),declaration:Range::of(n),is_import:true,relative_literal:relative,rust_scope:None})
 }
 // The terminal name is observed syntax, not a resolved function identity.
 // Computed, indirect, macro and dynamically selected callees are omitted.
@@ -240,7 +242,8 @@ fn call(n:Node<'_>,source:&[u8])->Option<Fact>{
     for _ in 0..8{
         match callee.kind(){
             "identifier"|"field_identifier"|"property_identifier"|"private_property_identifier"=>{
-                return Some(Fact{kind:"call",name:name(callee,source)?,range:Range::of(callee),declaration:Range::of(n),is_import:false,relative_literal:false,rust_scope:None});
+                let name = name(callee, source)?;
+                return Some(Fact{kind:"call",name_words:crate::identifier_search::words(&name),name,range:Range::of(callee),declaration:Range::of(n),is_import:false,relative_literal:false,rust_scope:None});
             }
             "scoped_identifier"=>callee=callee.child_by_field_name("name")?,
             "field_expression"=>callee=callee.child_by_field_name("field")?,
@@ -281,9 +284,11 @@ fn rust_reference(node: Node<'_>, source: &[u8]) -> Option<Fact> {
         _ if node.kind() == "type_identifier" => "type use",
         _ => return None,
     };
+    let name = name(node, source)?;
     Some(Fact {
         kind,
-        name: name(node, source)?,
+        name_words: crate::identifier_search::words(&name),
+        name,
         range: Range::of(node),
         declaration: Range::of(expression),
         is_import: false,
