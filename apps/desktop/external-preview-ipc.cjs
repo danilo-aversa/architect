@@ -1,14 +1,16 @@
 "use strict";
 const {ExternalPreviewClient,validateManifest,validateComposition}=require("./external-preview.cjs");
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function registerExternalPreview({ipcMain,trusted,selected,approve,client=new ExternalPreviewClient(),starter=null,saveHtml=null,approveApply=null,saveSource=null,readSource=null}){
+function registerExternalPreview({ipcMain,trusted,selected,approve,client=new ExternalPreviewClient(),starter=null,saveHtml=null,approveApply=null,saveSource=null,readSource=null,automatic=null,approveDiscovery=null}){
  let epoch=0,active=client;
- function disconnect(){epoch++;client.disconnect();starter?.disconnect();active=client;}
+ function disconnect(){epoch++;client.disconnect();starter?.disconnect();automatic?.disconnect();active=client;}
  function guard(event,projectId){if(!trusted(event)||typeof projectId!=="string"||!UUID.test(projectId)||selected()!==projectId)throw Error("External preview unavailable for this project");}
  function handle(name,callback){ipcMain.handle("architect:external-preview-"+name,callback);}
  handle("manifest",(e,p,m)=>{guard(e,p);return validateManifest(m,p);});
  handle("validate",(e,p,m,c)=>{guard(e,p);return validateComposition(validateManifest(m,p),c);});
  handle("status",(e,p)=>{guard(e,p);return active.status(p);});
+ handle("discover",async(e,p)=>{guard(e,p);if(!automatic||!approveDiscovery)throw Error("Automatic UI acquisition unavailable");const before=epoch;if(!await approveDiscovery(p))throw Error("Automatic UI execution declined");guard(e,p);if(epoch!==before)throw Error("Selected project changed");disconnect();const started=epoch;active=automatic;try{const result=await automatic.connect(p);guard(e,p);if(epoch!==started)throw Error("Selected project changed");return result;}catch(e){if(epoch===started)disconnect();throw e;}});
+ handle("plan",async(e,p,input)=>{guard(e,p);if(!active.plan)throw Error("Source diff unavailable for this renderer");const started=epoch,result=await active.plan(p,input);guard(e,p);if(epoch!==started)throw Error("Selected project changed");return result;});
  handle("starter",(e,p)=>{guard(e,p);if(!starter)throw Error("Web starter unavailable");disconnect();active=starter;return starter.connect(p);});
  handle("starter-export",async(e,p,c,s)=>{guard(e,p);if(!starter||!saveHtml)throw Error("Web starter export unavailable");const started=epoch;const html=require("./ucs-web-starter.cjs").standaloneHtml(p,c,s);return saveHtml(html,()=>{guard(e,p);if(started!==epoch)throw Error("Selected project changed");});});
  handle("connect",async(e,p,options)=>{
@@ -17,7 +19,7 @@ function registerExternalPreview({ipcMain,trusted,selected,approve,client=new Ex
   const started=++epoch;
   if(!await approve(p,options.port))throw Error("External runner connection declined");
   guard(e,p);if(started!==epoch)throw Error("Selected project changed");
-  starter?.disconnect();active=client;const manifest=await client.connect({projectId:p,port:options.port,token:options.token});
+  starter?.disconnect();automatic?.disconnect();active=client;const manifest=await client.connect({projectId:p,port:options.port,token:options.token});
   guard(e,p);if(started!==epoch)throw Error("Selected project changed");
   return manifest;
  });

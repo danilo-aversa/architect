@@ -82,7 +82,9 @@
       "apps/desktop/ux-design-pack.cjs",
       "apps/desktop/external-preview.cjs",
       "apps/desktop/external-preview-ipc.cjs",
-      "apps/desktop/ucs-web-starter.cjs"
+      "apps/desktop/ucs-web-starter.cjs",
+      "apps/desktop/ucs-auto-client.cjs",
+      "apps/desktop/ucs-auto-worker.cjs"
     ],
     "extraResources": [
       {
