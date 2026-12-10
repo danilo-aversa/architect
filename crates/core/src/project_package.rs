@@ -119,4 +119,62 @@ mod tests{
   c.execute("INSERT INTO architecture_map_nodes(project_id,entity_id) VALUES(?,?)",params![p,id]).unwrap();
   assert!(export(&c,&p,&file,false).is_err());assert!(!file.exists());
  }
+
+ #[test]
+ fn metadata_only_packages_preserve_editable_ui_records_and_relationships() {
+    let scratch = Scratch::create().unwrap();
+    let mut source = init(Connection::open_in_memory().unwrap()).unwrap();
+    let project = dispatch(&mut source, "project.create", &json!({"name":"Portable UI"})).unwrap();
+    let p = project["id"].as_str().unwrap();
+    let image_hex = ui_assets::tests::PNG_HEX;
+    let asset = ui_assets::insert(&source, p, &ui_assets::decode(image_hex).unwrap()).unwrap();
+    let note = Uuid::new_v4().to_string();
+    dispatch(&mut source, "note.save", &json!({
+        "projectId":p,"id":note,"title":"UI requirements","kind":"Note",
+        "summary":"","body":"Persist evidence","provenance":"Declared","visibility":"Local"
+    })).unwrap();
+    let entity = Uuid::new_v4().to_string();
+    let mut record = json!({
+        "projectId":p,"id":entity,"name":"Prototype","kind":"UI pattern","status":"Planned","description":"",
+        "model":{"ui":{"subtype":"Prototype","key":"prototype.portable","provenance":"Declared",
+            "assets":[{"hash":asset["hash"],"caption":"Example","markers":[]}]}}
+    });
+    let saved = dispatch(&mut source, "architecture.save", &record).unwrap();
+    let edge = Uuid::new_v4().to_string();
+    dispatch(&mut source, "architecture.edge.create", &json!({
+        "projectId":p,"id":edge,"fromId":entity,"targetKind":"note","targetId":note,
+        "relation":"justified-by","rationale":"Requirements"
+    })).unwrap();
+
+    for include_assets in [false, true] {
+        let path = scratch.0.join(format!("assets-{include_assets}.sqlite"));
+        export(&source, p, &path, include_assets).unwrap();
+        let mut target = init(Connection::open_in_memory().unwrap()).unwrap();
+        import(&mut target, &path).unwrap();
+        let image = ui_assets::get(&target, p, asset["hash"].as_str().unwrap());
+        if include_assets {
+            assert_eq!(image.unwrap()["hex"], image_hex);
+        } else {
+            assert!(image.is_err());
+        }
+        let relationships = dispatch(&mut target, "architecture.edges", &json!({"projectId":p,"entityId":entity})).unwrap();
+        assert!(relationships["items"].as_array().unwrap().iter().any(|rel|
+            rel["id"] == edge && rel["targetId"] == note
+        ));
+
+        let mut update = record.clone();
+        update["revision"] = saved["revision"].clone();
+        update["name"] = json!("Edited after transport");
+        let edited = dispatch(&mut target, "architecture.save", &update).unwrap();
+        assert_eq!(edited["model"]["ui"]["assets"][0]["hash"], asset["hash"]);
+        assert_ne!(edited["revision"], saved["revision"]);
+
+        update["revision"] = edited["revision"].clone();
+        update["model"]["ui"]["assets"][0]["hash"] = json!("1".repeat(64));
+        assert!(dispatch(&mut target, "architecture.save", &update).is_err());
+    }
+    record["description"] = json!("The original remains editable");
+    record["revision"] = saved["revision"].clone();
+    assert!(dispatch(&mut source, "architecture.save", &record).is_ok());
+ }
 }

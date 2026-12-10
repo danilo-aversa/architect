@@ -320,7 +320,17 @@ fn save_entity_at(c:&mut Connection,p:&str,a:&Value,map_position:bool)->Result<V
     let description=field(a,"description",16*1024,false)?;
     let tx=c.transaction()?;get_project(&tx,p)?;
     let validated:Value=serde_json::from_str(&model)?;
-    for item in model_list(&validated["ui"],"assets",usize::MAX)?{ensure!(ui_assets::exists(&tx,p,s(item,"hash")?)?,"Reference image not found in this project");}
+    for item in model_list(&validated["ui"], "assets", usize::MAX)? {
+        let hash = s(item, "hash")?;
+        if ui_assets::exists(&tx, p, hash)? { continue; }
+        // Metadata-only transfers preserve references on the imported entity.
+        let retained: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM architecture_entities e, json_each(e.model_json,'$.ui.assets') a
+              WHERE e.project_id=?1 AND e.id=?2 AND json_extract(a.value,'$.hash')=?3)",
+            params![p, i, hash], |row| row.get(0),
+        )?;
+        ensure!(retained, "Reference image not found in this project");
+    }
     for item in model_list(&validated["ui"],"alternatives",12)?{
         let target=id(item,"entityId")?;ensure!(target!=i,"A study cannot reference itself as an alternative");
         let ref_entity=historical_entity(&tx,p,target,s(item,"revision")?)?;
