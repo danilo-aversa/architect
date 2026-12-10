@@ -68,6 +68,7 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
    case"document.history":v=page();break;
    case"register.list":v=page(variant==="empty-project"?[]:[register],a);break;
    case"register.get":v=register;break;
+   case"register.views.list":v={items:[]};break;
    case"register.query":v={register,...page(filter(rows,a),a),totalRows:rows.length};break;
    case"register.cell.set":v={value:a.value,revision:"2"};break;
    case"register.cell.get":v={value:"Fixture cell",revision:"1"};break;
