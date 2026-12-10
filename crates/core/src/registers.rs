@@ -43,6 +43,36 @@ pub(super) fn migrate_defaults(c:&mut Connection)->Result<()> {
     Ok(())
 }
 
+pub(super) fn migrate_source_links(c: &mut Connection) -> Result<()> {
+    let tx = c.transaction()?;
+    tx.execute_batch("ALTER TABLE register_columns ADD COLUMN source_link TEXT;
+        ALTER TABLE register_cells ADD COLUMN source_link TEXT;
+        PRAGMA user_version=19;")?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn validate_source_link(target: &str) -> Result<()> {
+    ensure!(target.len()<=2048 && !target.chars().any(char::is_control),"Invalid workbook link");
+    if let Some(location)=target.strip_prefix('#') {
+        ensure!(!location.trim().is_empty(),"Invalid workbook location");
+        return Ok(());
+    }
+    let rest=target.strip_prefix("https://").or_else(||target.strip_prefix("http://")).context("Expected an HTTP(S) workbook link")?;
+    let authority=rest.split(['/','?','#']).next().unwrap_or("");
+    ensure!(!authority.is_empty()&&!authority.contains('@')&&!target.contains('\\')&&!target.chars().any(char::is_whitespace),"Invalid HTTP(S) workbook link");
+    Ok(())
+}
+
+pub(super) fn validate_source_links(c: &Connection, p: &str) -> Result<()> {
+    let mut statement=c.prepare("SELECT co.source_link FROM register_columns co JOIN registers r ON r.id=co.register_id WHERE r.project_id=?1 AND co.source_link IS NOT NULL
+        UNION ALL SELECT cell.source_link FROM register_cells cell JOIN registers r ON r.id=cell.register_id WHERE r.project_id=?1 AND cell.source_link IS NOT NULL")?;
+    for target in statement.query_map([p],|row|row.get::<_,String>(0))? {
+        validate_source_link(&target?).context("Invalid source link in portable project")?;
+    }
+    Ok(())
+}
+
 pub(super) fn validate_defaults(c:&Connection,register:&str)->Result<()> {
     for column in columns(c,register)? {
         validate_cell(&column,&column["defaultValue"]).context("Invalid column default in package")?;
@@ -68,6 +98,16 @@ fn columns(c:&Connection,t:&str)->Result<Vec<Value>>{
 }
 fn detail(c:&Connection,p:&str,t:&str)->Result<Value>{
     let mut v=table(c,p,t)?;v["columns"]=json!(columns(c,t)?);Ok(v)
+}
+fn add_column_source_links(c: &Connection, t: &str, meta: &mut Value) -> Result<()> {
+    let mut st=c.prepare("SELECT id,source_link FROM register_columns WHERE register_id=? AND source_link IS NOT NULL")?;
+    let links=st.query_map([t],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?.collect::<rusqlite::Result<HashMap<_,_>>>()?;
+    for column in meta["columns"].as_array_mut().unwrap() {
+        if let Some(target)=links.get(s(column,"id")?) {
+            column["sourceLink"]=json!(target);
+        }
+    }
+    Ok(())
 }
 fn column(c:&Connection,t:&str,k:&str)->Result<Value>{
     c.query_row(&format!("SELECT {COLUMN} FROM register_columns WHERE register_id=? AND id=?"),params![t,k],column_row).optional()?.ok_or_else(||anyhow!("Column not found in this register"))
@@ -278,17 +318,20 @@ fn set_cell(tx:&Transaction<'_>,p:&str,t:&str,a:&Value)->Result<Value>{
     let r=id(a,"rowId")?;let k=id(a,"columnId")?;ensure_row(tx,t,r)?;let col=column(tx,t,k)?;
     let v=a.get("value").ok_or_else(||anyhow!("Cell value required"))?;validate_cell(&col,v)?;
     let expected=s(a,"revision")?.parse::<i64>().context("Invalid cell revision")?;ensure!(expected>=0&&expected<i64::MAX,"Invalid cell revision");
-    let old:Option<(String,i64)>=tx.query_row("SELECT value,revision FROM register_cells WHERE register_id=? AND row_id=? AND column_id=?",params![t,r,k],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-    let current=old.as_ref().map(|(_,r)|*r).unwrap_or(0);
+    let old:Option<(String,i64,Option<String>)>=tx.query_row("SELECT value,revision,source_link FROM register_cells WHERE register_id=? AND row_id=? AND column_id=?",params![t,r,k],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+    let current=old.as_ref().map(|(_,r,_)|*r).unwrap_or(0);
     let receipt=|revision:i64|->Result<Value>{
         let mut result=json!({"rowId":r,"columnId":k,"value":v,"revision":revision.to_string()});
+        if a["includeReferences"]!=false {
+            if let Some(target)=old.as_ref().and_then(|cell|cell.2.as_ref()) { result["sourceLink"]=json!(target); }
+        }
         if a.get("referenceGrant").is_none()&&col["kind"]=="Record reference"&&!v.is_null(){
             result["reference"]=references::resolve(tx,p,v)?;
         }
         Ok(result)
     };
     ensure!(current==expected,"Cell changed; reload current value and revision before saving");
-    if old.as_ref().is_some_and(|(s,_)|serde_json::from_str::<Value>(s).ok().as_ref()==Some(v))||old.is_none()&&v.is_null(){return receipt(current);}
+    if old.as_ref().is_some_and(|(s,_,_)|serde_json::from_str::<Value>(s).ok().as_ref()==Some(v))||old.is_none()&&v.is_null(){return receipt(current);}
     if col["kind"]=="Record reference"{
         if let Some(grant)=a.get("referenceGrant"){references::shared_allowed(tx,p,v,grant)?;}else{references::active(tx,p,v)?;}
     }
@@ -298,7 +341,9 @@ fn set_cell(tx:&Transaction<'_>,p:&str,t:&str,a:&Value)->Result<Value>{
     receipt(next)
 }
 fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
-    let meta=detail(c,p,t)?;
+    let mut meta=detail(c,p,t)?;
+    let include_references=a["includeReferences"]!=false;
+    if include_references { add_column_source_links(c,t,&mut meta)?; }
     let cols=meta["columns"].as_array().unwrap();let valid:HashSet<&str>=cols.iter().filter_map(|v|v["id"].as_str()).collect();
     let selected:HashSet<&str>=if let Some(v)=a.get("columnIds"){
         let arr=v.as_array().ok_or_else(||anyhow!("Invalid column selection"))?;ensure!(!arr.is_empty()&&arr.len()<=MAX_COLS as usize,"Invalid column selection");
@@ -347,9 +392,8 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
         let rows=st.query_map(params![sort,t,q,limit+1,offset,serde_json::to_string(&filters)?],row_position)?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    let include_references=a["includeReferences"]!=false;
     let refs:HashSet<&str>=cols.iter().filter(|col|col["kind"]=="Record reference").filter_map(|col|col["id"].as_str()).collect();
-    let mut items=Vec::new();let mut response_bytes=serde_json::to_vec(&meta)?.len()+512;let mut cellq=c.prepare("SELECT column_id,value,revision FROM register_cells WHERE register_id=? AND row_id=?")?;
+    let mut items=Vec::new();let mut response_bytes=serde_json::to_vec(&meta)?.len()+512;let mut cellq=c.prepare("SELECT column_id,value,revision,source_link FROM register_cells WHERE register_id=? AND row_id=?")?;
     for (r,pos) in ids.iter().take(limit as usize){
         let mut cells=cellq.query(params![t,r])?;
         let mut map=HashMap::new();
@@ -359,6 +403,9 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
                 let v=parse_json(1,&cell.get::<_,String>(1)?)?;
                 let revision:i64=cell.get(2)?;
                 let mut value=json!({"value":v,"revision":revision.to_string()});
+                if include_references {
+                    if let Some(target)=cell.get::<_,Option<String>>(3)? { value["sourceLink"]=json!(target); }
+                }
                 if include_references && refs.contains(k.as_str()) && !v.is_null() {
                     let info=references::resolve(c,p,&v)?;
                     value["reference"]=info;
@@ -446,26 +493,33 @@ fn import_preview(c:&Connection,p:&str,a:&Value)->Result<Value>{
     Ok(json!({"digest":digest,"name":name,"columns":rows[0],"rows":rows.len()-1,
       "sample":rows.iter().skip(1).take(3).map(|row|row.iter().map(|v|context::clip(v,80)).collect::<Vec<_>>()).collect::<Vec<_>>()}))
 }
-fn import_rows(tx:&Transaction<'_>,p:&str,name:&str,rows:&[Vec<String>])->Result<Value>{
+fn import_rows(tx:&Transaction<'_>,p:&str,name:&str,rows:&[Vec<String>],links:&HashMap<(usize,usize),String>)->Result<Value>{
     let t=Uuid::new_v4().to_string();
     tx.execute(&format!("INSERT INTO registers(id,project_id,name,updated_at) VALUES(?,?,?,{NOW})"),params![t,p,name])?;
     let mut col_ids=Vec::new();
-    for header in &rows[0]{
-        let id=Uuid::new_v4().to_string();add_column(tx,p,&t,&json!({"columnId":id,"name":header,"kind":"Long text"}))?;col_ids.push(id);
+    for (index,header) in rows[0].iter().enumerate(){
+        let id=Uuid::new_v4().to_string();
+        add_column(tx,p,&t,&json!({"columnId":id,"name":header,"kind":"Long text"}))?;
+        if let Some(target)=links.get(&(0,index)) {
+            tx.execute("UPDATE register_columns SET source_link=? WHERE register_id=? AND id=?",params![target,t,id])?;
+        }
+        col_ids.push(id);
     }
     {
         let mut row_insert=tx.prepare("INSERT INTO register_rows VALUES(?,?,?)")?;
-        let mut cell_insert=tx.prepare(&format!("INSERT INTO register_cells(register_id,row_id,column_id,value,revision,updated_at) VALUES(?,?,?,?,1,{NOW})"))?;
+        let mut cell_insert=tx.prepare(&format!("INSERT INTO register_cells(register_id,row_id,column_id,value,revision,updated_at,source_link) VALUES(?,?,?,?,1,{NOW},?)"))?;
         for (i,row) in rows.iter().skip(1).enumerate(){
             let id=Uuid::new_v4().to_string();row_insert.execute(params![id,t,i as i64+1])?;
-            for (col,value) in col_ids.iter().zip(row){cell_insert.execute(params![t,id,col,serde_json::to_string(value)?])?;}
+            for (index,(col,value)) in col_ids.iter().zip(row).enumerate(){
+                cell_insert.execute(params![t,id,col,serde_json::to_string(value)?,links.get(&(i+1,index))])?;
+            }
         }
     }
     log(tx,p,&t,"register.imported","1")?;detail(tx,p,&t)
 }
 fn import_commit(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let(digest,name,rows)=import_input(a)?;ensure!(s(a,"digest")?==digest,"File changed since preview; select it again");
-    let tx=c.transaction()?;get_project(&tx,p)?;let v=import_rows(&tx,p,&name,&rows)?;tx.commit()?;
+    let tx=c.transaction()?;get_project(&tx,p)?;let v=import_rows(&tx,p,&name,&rows,&HashMap::new())?;tx.commit()?;
     Ok(json!({"register":v,"rows":rows.len()-1,"imported":true}))
 }
 fn import_workbook(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
@@ -482,10 +536,23 @@ fn import_workbook(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         for row in &rows{ensure!(row.len()==width&&row.iter().all(|v|v.len()<=MAX_CELL_BYTES&&!v.contains('\0')),"Invalid workbook cell or row width");}
         let mut headers=HashSet::new();
         for v in &mut rows[0]{*v=v.trim().to_owned();ensure!(!v.is_empty()&&v.len()<=128&&!v.contains(['\r','\n'])&&headers.insert(v.to_ascii_lowercase()),"Invalid or duplicate column name");}
-        parsed.push((name,rows));
+        let mut links=HashMap::new();
+        if let Some(input)=sheet.get("links") {
+            let input=input.as_array().context("Workbook links must be a list")?;
+            ensure!(input.len()<=4096,"Worksheet exceeds 4096 linked cells");
+            for link in input {
+                let row=link["row"].as_u64().context("Invalid workbook link row")?;
+                let col=link["col"].as_u64().context("Invalid workbook link column")?;
+                ensure!(row<rows.len() as u64 && col<width as u64,"Workbook link is outside the imported table");
+                let target=field(link,"target",2048,true)?;
+                validate_source_link(target)?;
+                ensure!(links.insert((row as usize,col as usize),target.to_owned()).is_none(),"Overlapping worksheet hyperlinks");
+            }
+        }
+        parsed.push((name,rows,links));
     }
     let tx=c.transaction()?;get_project(&tx,p)?;let mut created=Vec::new();
-    for (name,rows) in &parsed{created.push(import_rows(&tx,p,name,rows)?);}
+    for (name,rows,links) in &parsed{created.push(import_rows(&tx,p,name,rows,links)?);}
     let first=created[0].clone();tx.commit()?;
     Ok(json!({"register":first,"registers":created,"rows":total,"imported":true}))
 }
@@ -532,7 +599,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         let v=st.query_map(params![p,l+1,o],table_row)?.collect::<rusqlite::Result<Vec<_>>>()?;return Ok(paged(v,l,o));}
     let t=id(a,"registerId")?;
     match m{
-        "register.get"=>detail(c,p,t),
+        "register.get"=>{let mut result=detail(c,p,t)?;if a["includeReferences"]!=false { add_column_source_links(c,t,&mut result)?; } Ok(result)},
         "register.views.list"|"register.view.save"|"register.view.delete"=>register_views::dispatch(c,p,t,m,a),
         "register.tsv.parse"=>{
             table(c,p,t)?;
@@ -546,7 +613,14 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "register.column.preview"=>edit_column(c,p,t,a,false),
         "register.column.update"=>edit_column(c,p,t,a,true),
         "register.cell.get"=>{table(c,p,t)?;let r=id(a,"rowId")?;let k=id(a,"columnId")?;ensure_row(c,t,r)?;let col=column(c,t,k)?;
-            let mut v=c.query_row("SELECT value,revision FROM register_cells WHERE register_id=? AND row_id=? AND column_id=?",params![t,r,k],|r|Ok(json!({"value":parse_json(0,&r.get::<_,String>(0)?)?,"revision":r.get::<_,i64>(1)?.to_string()}))).optional()?.unwrap_or(json!({"value":null,"revision":"0"}));
+            let include_references=a["includeReferences"]!=false;
+            let mut v=c.query_row("SELECT value,revision,source_link FROM register_cells WHERE register_id=? AND row_id=? AND column_id=?",params![t,r,k],|r|{
+                let mut cell=json!({"value":parse_json(0,&r.get::<_,String>(0)?)?,"revision":r.get::<_,i64>(1)?.to_string()});
+                if include_references {
+                    if let Some(target)=r.get::<_,Option<String>>(2)? { cell["sourceLink"]=json!(target); }
+                }
+                Ok(cell)
+            }).optional()?.unwrap_or(json!({"value":null,"revision":"0"}));
             if a["includeReferences"]!=false&&col["kind"]=="Record reference"&&!v["value"].is_null(){
                 v["reference"]=references::resolve(c,p,&v["value"])?;
             }
@@ -580,11 +654,16 @@ pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
     write!(out,",\"registers\":[")?;let mut st=c.prepare(&format!("SELECT {TABLE} FROM registers WHERE project_id=? ORDER BY id"))?;
     let mut rows=st.query([p])?;let mut first=true;
     while let Some(row)=rows.next()?{if !first{write!(out,",")?;}first=false;let mut meta=table_row(row)?;let t=s(&meta,"id")?.to_owned();meta["columns"]=json!(columns(c,&t)?);meta["views"]=json!(register_views::list(c,&t)?);
+        add_column_source_links(c,&t,&mut meta)?;
         write!(out,"{{\"metadata\":")?;serde_json::to_writer(&mut *out,&meta)?;write!(out,",\"rows\":[")?;
         let mut rs=c.prepare("SELECT id,position FROM register_rows WHERE register_id=? ORDER BY position")?;let mut rr=rs.query([&t])?;
-        let mut first_row=true;let mut cs=c.prepare("SELECT column_id,value,revision FROM register_cells WHERE register_id=? AND row_id=? ORDER BY column_id")?;
+        let mut first_row=true;let mut cs=c.prepare("SELECT column_id,value,revision,source_link FROM register_cells WHERE register_id=? AND row_id=? ORDER BY column_id")?;
         while let Some(r)=rr.next()?{if !first_row{write!(out,",")?;}first_row=false;let rid:String=r.get(0)?;let pos:i64=r.get(1)?;
-            let cells=cs.query_map(params![&t,&rid],|r|Ok(json!({"columnId":r.get::<_,String>(0)?,"value":parse_json(1,&r.get::<_,String>(1)?)?,"revision":r.get::<_,i64>(2)?.to_string()})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let cells=cs.query_map(params![&t,&rid],|r|{
+                let mut cell=json!({"columnId":r.get::<_,String>(0)?,"value":parse_json(1,&r.get::<_,String>(1)?)?,"revision":r.get::<_,i64>(2)?.to_string()});
+                if let Some(target)=r.get::<_,Option<String>>(3)?{cell["sourceLink"]=json!(target);}
+                Ok(cell)
+            })?.collect::<rusqlite::Result<Vec<_>>>()?;
             serde_json::to_writer(&mut *out,&json!({"id":rid,"position":pos,"cells":cells}))?;
         }write!(out,"]}}")?;
     }write!(out,"]")?;Ok(())
@@ -598,10 +677,25 @@ mod tests{
         a["sheets"][1]["rows"][0][0]=json!("");
         assert!(dispatch(&mut c,"register.import.workbook",&a).is_err());assert_eq!(dispatch(&mut c,"register.list",&json!({"projectId":p})).unwrap()["items"],json!([]));
         a["sheets"][1]["rows"][0][0]=json!("Name");
+        a["sheets"][0]["links"]=json!([{"row":0,"col":0,"target":"#Second!A1"},{"row":1,"col":0,"target":"https://example.test/record/007"}]);
         let v=dispatch(&mut c,"register.import.workbook",&a).unwrap();assert_eq!(v["registers"].as_array().unwrap().len(),2);
         let id=v["register"]["id"].clone();let rows=dispatch(&mut c,"register.query",&json!({"projectId":p,"registerId":id})).unwrap();
         let col=v["register"]["columns"][0]["id"].as_str().unwrap();let formula=v["register"]["columns"][1]["id"].as_str().unwrap();
         assert_eq!(rows["items"][0]["cells"][col]["value"],"007");assert_eq!(rows["items"][0]["cells"][formula]["value"],"=1+2");
+        assert_eq!(rows["register"]["columns"][0]["sourceLink"],"#Second!A1");
+        assert_eq!(rows["items"][0]["cells"][col]["sourceLink"],"https://example.test/record/007");
+        let mut cell=json!({"projectId":p,"registerId":id,"rowId":rows["items"][0]["id"],"columnId":col,"revision":"1","value":"Title"});
+        assert_eq!(dispatch(&mut c,"register.cell.set",&cell).unwrap()["sourceLink"],"https://example.test/record/007");
+        cell["revision"]=json!("2");
+        let shared=crate::dispatch(&mut c,"shared.register.cell",&cell).unwrap();
+        assert_eq!(shared["value"],"Title");
+        assert!(shared.get("sourceLink").is_none());
+        let mut output=b"{\"project\":null".to_vec();
+        export(&c,&p,&mut output).unwrap();
+        output.push(b'}');
+        let exported:Value=serde_json::from_slice(&output).unwrap();
+        assert!(exported.to_string().contains("https://example.test/record/007"));
+        assert!(exported.to_string().contains("#Second!A1"));
     }
 
     use super::*;

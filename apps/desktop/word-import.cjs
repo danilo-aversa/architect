@@ -2,7 +2,7 @@
 const {createHash}=require("node:crypto");
 const {posix,basename,extname}=require("node:path");
 const {
- openPackage,readPackage,check,children,child,attr,relationships,resolveRel,REL
+ openPackage,readPackage,check,children,child,attr,relationships,resolveRel,webLink,REL
 }=require("./office-package.cjs");
 
 const WORD=[
@@ -13,15 +13,6 @@ const isWord=node=>WORD.includes(node.uri);
 const value=(node,name="val")=>node&&attr(node,name,node.uri);
 const escapeText=text=>text.replace(/[\\[\]<>*_~|`]/g,"\\$&").replace(/^([#>+-]|\d+[.)])(?=\s)/gm,"\\$1");
 const inlineContainers=new Set(["r","ins","smartTag","sdt","sdtContent","fldSimple"]);
-
-function safeLink(target){
- if(typeof target!=="string"||target.length>2048||/[\u0000-\u001f\u007f]/.test(target))return null;
- try{
-  const url=new URL(target);
-  if(!["https:","http:"].includes(url.protocol)||url.username||url.password)return null;
-  return url.href.replace(/[()]/g,ch=>ch==="("?"%28":"%29");
- }catch{return null;}
-}
 
 function inline(node,rels,markdown){
  if(!isWord(node))return "";
@@ -34,7 +25,7 @@ function inline(node,rels,markdown){
  if(!markdown||!label)return label;
  const id=REL.map(ns=>attr(node,"id",ns)).find(Boolean);
  const rel=rels.get(id);
- const href=rel?.type.endsWith("/hyperlink")&&rel.external?safeLink(rel.target):null;
+ const href=rel?.type.endsWith("/hyperlink")&&rel.external?webLink(rel.target)?.href.replace(/[()]/g,ch=>ch==="("?"%28":"%29"):null;
  if(href)return "["+label.replace(/\n/g," ")+"]("+href+")";
  const anchor=value(node,"anchor");
  return anchor?label+" (#"+escapeText(anchor)+")":label;

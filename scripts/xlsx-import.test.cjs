@@ -1,7 +1,7 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
 const {parseWorkbook,readWorkbook}=require("../apps/desktop/xlsx-import.cjs");
-const {zip,fixture,inline,sheet}=require("./xlsx-fixture.cjs");
+const {zip,fixture,linkedFixture,inline,sheet}=require("./xlsx-fixture.cjs");
 const {mkdtemp,writeFile,rm,truncate}=require("node:fs/promises");
 const {join}=require("node:path");
 const {tmpdir}=require("node:os");
@@ -33,4 +33,18 @@ test("reads an XLSX from disk and enforces the file size limit",async t=>{
  assert.deepEqual(await readWorkbook(file),await parseWorkbook(source));
  await truncate(file,4*1024*1024+1);
  await assert.rejects(readWorkbook(file),/at most 4 MiB/);
+});
+
+test("preserves linked cells and headers separately from displayed text",async()=>{
+ const result=await parseWorkbook(zip(linkedFixture()));
+ assert.equal(result.sheets[0].rows[1][0],"007");
+ assert.equal(result.sheets[0].rows[1][1],"=1+2");
+ assert.deepEqual(result.sheets[0].links,[
+  {row:0,col:0,target:"https://example.test/columns"},
+  {row:1,col:0,target:"https://example.test/record/007"},
+  {row:2,col:1,target:"#'Second'!A2"},
+  {row:3,col:1,target:"#'Second'!A2"}
+ ]);
+ assert.equal(result.linkedCells,4);
+ assert.equal(result.omittedLinks,1);
 });
