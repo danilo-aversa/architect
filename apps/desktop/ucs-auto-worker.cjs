@@ -1,0 +1,130 @@
+"use strict";
+// This process runs only after local developer execution consent. It reads a
+// staged copy; no project config, npm scripts or code run during discovery.
+const fs=require("node:fs"),path=require("node:path"),{createRequire}=require("node:module"),{pathToFileURL}=require("node:url"),{createHash}=require("node:crypto");
+const hash=v=>createHash("sha256").update(typeof v==="string"||Buffer.isBuffer(v)?v:JSON.stringify(v)).digest("hex");
+const slash=p=>p.split(path.sep).join("/"),key=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,".").replace(/^\.+|\.+$/g,"").slice(0,100);
+const ensure=(v,m)=>{if(!v)throw Error(m);};
+const literal=v=>JSON.stringify(v).replace(/</g,"\\u003c");
+const read=(root,p)=>fs.readFileSync(path.join(root,p),"utf8");
+const inside=(root,p)=>{const r=path.relative(root,p);return r&&!r.startsWith(".."+path.sep)&&r!==".."&&!path.isAbsolute(r);};
+function stableId(v){const h=hash(v).slice(0,32);return h.slice(0,8)+"-"+h.slice(8,12)+"-4"+h.slice(13,16)+"-8"+h.slice(17,20)+"-"+h.slice(20);}
+function discover(cfg){
+ const {root,projectId,files}=cfg,req=createRequire(path.join(root,"package.json")),ts=req("typescript"),pkg=JSON.parse(read(root,"package.json"));
+ ensure(pkg.dependencies?.react||pkg.devDependencies?.react,"React project required");
+ const fileSet=new Set(files),sources=files.filter(p=>/\.[cm]?[jt]sx?$/.test(p)&&!/(?:^|\/)(?:tests?|__tests__|scripts|node_modules)(?:\/|$)|\.(?:test|spec)\./i.test(p));
+ const config=ts.findConfigFile(root,ts.sys.fileExists,"tsconfig.json");
+ let opts={jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ESNext,module:ts.ModuleKind.ESNext,moduleResolution:ts.ModuleResolutionKind.Bundler,allowJs:true,skipLibCheck:true};
+ if(config){const parsed=ts.readConfigFile(config,ts.sys.readFile);if(!parsed.error)opts={...opts,...ts.parseJsonConfigFileContent(parsed.config,ts.sys,root).options,noEmit:true};}
+ const program=ts.createProgram(sources.map(p=>path.join(root,p)),opts),checker=program.getTypeChecker();
+ const sfList=program.getSourceFiles().filter(sf=>inside(root,sf.fileName)&&fileSet.has(slash(path.relative(root,sf.fileName))));
+ const relative=sf=>slash(path.relative(root,sf.fileName)),walk=(n,fn)=>{fn(n);ts.forEachChild(n,c=>walk(c,fn));};
+ const entries={},components=[],skipped=[],seen=new Set();
+ const actual=s=>s.flags&ts.SymbolFlags.Alias?checker.getAliasedSymbol(s):s;
+ const exportsOf=sf=>{const m=checker.getSymbolAtLocation(sf);return m?checker.getExportsOfModule(m):[];};
+ function getFn(sym){const decl=sym.valueDeclaration||sym.declarations?.[0];if(!decl)return null;let n=ts.isVariableDeclaration(decl)?decl.initializer:decl;if(n&&ts.isCallExpression(n)&&/^(memo|forwardRef)$/.test(n.expression.getText().split(".").at(-1)))n=n.arguments[0];return n&&(ts.isFunctionDeclaration(n)||ts.isFunctionExpression(n)||ts.isArrowFunction(n))?n:null;}
+ function isVisual(fn){let found=false;walk(fn,n=>{if(ts.isJsxElement(n)||ts.isJsxSelfClosingElement(n)||ts.isJsxFragment(n))found=true;});return found;}
+ function primitive(type){
+  const values=type.isUnion()?type.types.filter(t=>!(t.flags&(ts.TypeFlags.Undefined|ts.TypeFlags.Null))):[type];
+  if(values.length&&values.every(t=>t.isStringLiteral())){const options=[...new Set(values.map(t=>t.value))];return options.length<=128?{type:"enum",options}:null;}
+  if(values.length&&values.every(t=>t.flags&(ts.TypeFlags.Boolean|ts.TypeFlags.BooleanLiteral)))return {type:"boolean"};
+  if(values.length&&values.every(t=>t.flags&(ts.TypeFlags.String|ts.TypeFlags.StringLiteral)))return {type:"string"};
+  if(values.length&&values.every(t=>t.flags&(ts.TypeFlags.Number|ts.TypeFlags.NumberLiteral)))return {type:"number"};
+  return null;
+ }
+ function simpleDefault(n){if(!n)return undefined;if(ts.isStringLiteral(n)||ts.isNoSubstitutionTemplateLiteral(n))return n.text;if(ts.isNumericLiteral(n))return Number(n.text);if(n.kind===ts.SyntaxKind.TrueKeyword)return true;if(n.kind===ts.SyntaxKind.FalseKeyword)return false;return undefined;}
+ function contract(fn,name){
+  const signature=checker.getSignatureFromDeclaration(fn),param=signature?.parameters[0],decl=fn.parameters[0],type=param&&checker.getTypeOfSymbolAtLocation(param,decl||fn),bindings=new Map();
+  if(decl&&ts.isObjectBindingPattern(decl.name))for(const e of decl.name.elements)if(!e.dotDotDotToken&&ts.isIdentifier(e.name))bindings.set((e.propertyName||e.name).getText(),simpleDefault(e.initializer));
+  const props=[],callbacks=[],slots=[],common=new Set(["children","disabled","className","title","type","value","placeholder","onClick","onChange","checked","id","role"]);
+  for(const s of type?checker.getPropertiesOfType(type):[]){
+   const n=s.name;if(!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(n)||["ref","key","constructor","prototype"].includes(n))continue;
+   const own=s.declarations?.some(d=>inside(root,d.getSourceFile().fileName)&&!relative(d.getSourceFile()).startsWith("node_modules/"));
+   if(!bindings.has(n)&&!own&&!common.has(n))continue;
+   const t=checker.getTypeOfSymbolAtLocation(s,s.valueDeclaration||s.declarations?.[0]||fn),required=!(s.flags&ts.SymbolFlags.Optional)&&bindings.get(n)===undefined;
+   if(n==="children"){slots.push({name:"body",min:0,max:200,accepts:[]});props.push({name:"childrenText",type:"string",required:false,default:name});continue;}
+   if(checker.getNonNullableType(t).getCallSignatures().length&&/^on[A-Z]/.test(n)){callbacks.push({name:n,event:n==="onClick"?"activate":null});continue;}
+   const d=primitive(t);if(!d){if(required)return {reason:"Required complex property "+n};continue;}
+   let v=bindings.get(n);if(v===undefined&&required)v=d.type==="enum"?d.options[0]:d.type==="boolean"?false:d.type==="number"?0:name;
+   props.push({name:n,...d,required,...(v!==undefined&&(d.type!=="enum"||d.options.includes(v))?{default:v}:{})});
+  }
+  return {props:props.slice(0,64),slots,callbacks,events:callbacks.filter(x=>x.event).slice(0,1).map(x=>({name:x.event,payload:"none"}))};
+ }
+ const ordered=sfList.filter(sf=>/(?:^|\/)(?:ui|components?|design-system)(?:\/|$)/i.test(relative(sf))).sort((a,b)=>Number(/\/index\.[jt]sx?$/.test(relative(b)))-Number(/\/index\.[jt]sx?$/.test(relative(a)))||relative(a).localeCompare(relative(b)));
+ for(const sf of ordered){for(const e of exportsOf(sf)){
+  const sym=actual(e),fn=getFn(sym),n=e.name==="default"?sym.name:e.name;
+  if(!/^[A-Z][A-Za-z0-9_]*$/.test(n)||!fn||!isVisual(fn)||seen.has(sym))continue;
+  const f=relative(fn.getSourceFile());if(!fileSet.has(f))continue;seen.add(sym);
+  const c=contract(fn,n);if(c.reason){skipped.push({name:n,path:f,reason:c.reason});continue;}
+  const id="auto.react."+key(f.replace(/\.[^.]+$/,"")+"."+n);if(entries[id])continue;
+  components.push({key:id,label:n,revision:hash(read(root,f)),props:c.props,slots:c.slots,events:c.events});
+  entries[id]={file:relative(sf),exportName:e.name,callbacks:c.callbacks,definition:f};
+  if(components.length>=160)break;
+ }if(components.length>=160)break;}
+ let application=null;
+ for(const sf of sfList.filter(sf=>/(?:main|entry|index)\.[jt]sx?$/.test(relative(sf))))walk(sf,n=>{if(application||!ts.isCallExpression(n)||!ts.isPropertyAccessExpression(n.expression)||n.expression.name.text!=="render")return;const arg=n.arguments[0];if(!arg||!(ts.isJsxSelfClosingElement(arg)||ts.isJsxElement(arg)))return;const tag=ts.isJsxElement(arg)?arg.openingElement.tagName:arg.tagName,sym=checker.getSymbolAtLocation(tag);if(!sym)return;const fn=getFn(actual(sym));if(!fn||!isVisual(fn))return;const file=relative(fn.getSourceFile()),exp=exportsOf(fn.getSourceFile()).find(e=>actual(e)===actual(sym));if(exp&&fileSet.has(file))application={file,exportName:exp.name,entry:relative(sf),entryTag:tag.getText()};});
+ const routeNames=new Set(),associations=new Map();
+ for(const sf of sfList.filter(sf=>/(?:router|route|app)\.[jt]sx?$/i.test(relative(sf))))walk(sf,n=>{if(ts.isStringLiteral(n)&&/^#\/[a-z][a-z0-9-]{0,35}$/.test(n.text))routeNames.add(n.text);});
+ for(const sf of sfList){
+  const aliases=new Map();
+  walk(sf,n=>{if(ts.isVariableDeclaration(n)&&ts.isIdentifier(n.name)&&n.initializer&&ts.isBinaryExpression(n.initializer)&&n.initializer.operatorToken.kind===ts.SyntaxKind.EqualsEqualsEqualsToken&&ts.isStringLiteral(n.initializer.right)&&/\.page$/.test(n.initializer.left.getText()))aliases.set(n.name.text,n.initializer.right.text);});
+  walk(sf,n=>{if(!ts.isConditionalExpression(n)||!ts.isIdentifier(n.condition)||!aliases.has(n.condition.text))return;const child=n.whenTrue,tag=ts.isJsxElement(child)?child.openingElement.tagName:ts.isJsxSelfClosingElement(child)?child.tagName:null;if(!tag)return;const sym=checker.getSymbolAtLocation(tag);if(!sym)return;const fn=getFn(actual(sym));if(fn&&isVisual(fn))associations.set("#/"+aliases.get(n.condition.text),fn);});
+ }
+ const routeEntries=[],routeDefs=[];
+ function anchors(fn){
+  if(!fn)return [];const sf=fn.getSourceFile(),file=relative(sf),list=[];let serial=0;
+  function add(kind,node,value,extra={}){if(list.length>=48)return;list.push({name:kind+"_"+serial++,kind,file,start:node.getStart(sf),end:node.end,value,...extra});}
+  walk(fn,n=>{
+   if(ts.isJsxText(n)){const raw=n.getFullText(sf),v=raw.trim();if(v&&v.length<=256&&!/[\r\n]/.test(v))add("text",n,v,{start:n.pos,end:n.end,raw});}
+   if(ts.isJsxExpression(n)&&n.expression&&ts.isStringLiteral(n.expression)&&!ts.isJsxAttribute(n.parent)&&n.expression.text.length<=256)add("text",n,n.expression.text);
+   if(ts.isJsxAttribute(n)&&n.initializer&&["label","title","placeholder","aria-label","alt"].includes(n.name.getText())){const v=ts.isStringLiteral(n.initializer)?n.initializer:ts.isJsxExpression(n.initializer)&&n.initializer.expression&&ts.isStringLiteral(n.initializer.expression)?n.initializer.expression:null;if(v&&v.text.length<=256)add("label",n.initializer,v.text);}
+  });
+  walk(fn,n=>{if(list.length>=50||!ts.isJsxElement(n)||list.some(a=>a.kind==="order"))return;const siblings=n.children.filter(c=>!(ts.isJsxText(c)&&!c.getFullText(sf).trim()));for(let i=0;i+1<siblings.length;i++){const a=siblings[i],b=siblings[i+1];if(!(ts.isJsxElement(a)&&ts.isJsxElement(b)))continue;const start=a.getStart(sf),end=b.end,between=sf.text.slice(a.end,b.getStart(sf));if(!/^\s*$/.test(between)||end-start>30000)continue;list.push({name:"order_"+serial++,kind:"order",file,start,end,firstEnd:a.end,secondStart:b.getStart(sf),value:"original"});break;}});
+  return list;
+ }
+ if(application)for(const route of [...routeNames].sort().slice(0,24)){
+  const target=associations.get(route),a=anchors(target),id="auto.react.screen."+key(route);
+  const desc={key:id,revision:hash([application.file,route,a.map(x=>[x.name,x.kind])]),label:"Screen "+route.slice(2),props:a.map(x=>x.kind==="order"?{name:x.name,type:"enum",required:true,options:["original","reversed"],default:"original"}:{name:x.name,type:"string",required:true,default:""}),slots:[],events:[]};
+  const sourceFile=target?relative(target.getSourceFile()):application.file,sourceHash=hash(read(root,sourceFile));
+  routeDefs.push(desc);routeEntries.push({key:key(route),label:desc.label,componentKey:id,hashRoute:route,anchors:a,sourceHash,editable:a.length>0,sourceFile});
+ }
+ const css=files.filter(f=>/(?:^|\/)(?:ui|components?|styles?|app|src)(?:\/|$)/i.test(f)&&/(?:^|\/)(?:styles?|root|index|global|theme)\.css$/i.test(f)).slice(0,16);
+ let wrapperClass="";for(const f of css){const matches=[...read(root,f).matchAll(/\.([a-zA-Z_][\w-]*)\s*\[\s*data-theme\s*=/g)];if(matches.length){wrapperClass=matches[0][1];break;}}
+ ensure(components.length||routeEntries.length,"No supported exported UI components or screen routes found");
+ const libraryId="auto.react",all=[...components,...routeDefs],revision=hash([all.map(c=>[c.key,c.revision,c.props,c.slots,c.events]),css.map(f=>[f,hash(read(root,f))]),files.filter(f=>/^(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|package\.json|tsconfig\.json)$/.test(f)).map(f=>[f,hash(read(root,f))])]);
+ const manifest={format:"architect-project-library-v1",projectId,libraryId,revision,components:all};
+ const routes=routeEntries.map(r=>{const c=all.find(c=>c.key===r.componentKey),rootId=stableId(projectId+":"+r.key);const composition={format:"architect-project-composition-v1",projectId,libraryId,libraryRevision:revision,rootId,nodes:[{id:rootId,componentKey:c.key,componentRevision:c.revision,props:Object.fromEntries(r.anchors.map(a=>[a.name,a.value])),slots:{}}]};return {...r,revision:hash([r.sourceHash,r.key]),composition,scenario:{width:1320,height:850,theme:"light"}};});
+ return {manifest,entries,routes,application,css,wrapperClass,skipped,aliases:opts.paths||{},baseUrl:opts.baseUrl?slash(path.relative(root,opts.baseUrl)):""};
+}
+function patches(root,discovery,route,composition){
+ ensure(route&&route.editable,"This screen has no supported editable source mapping");
+ const n=composition.nodes[0];ensure(composition.nodes.length===1&&n.componentKey===route.componentKey,"Opaque route root cannot be structurally replaced");
+ const files=new Map();for(const a of route.anchors)if(n.props[a.name]!==a.value){if(!files.has(a.file))files.set(a.file,[]);files.get(a.file).push(a);}
+ return [...files].map(([file,changes])=>{
+  const original=read(root,file);ensure(hash(original)===route.sourceHash,"Source revision changed; rediscover before applying");
+  const order=changes.filter(a=>a.kind==="order"),text=changes.filter(a=>a.kind!=="order"),edits=text.map(a=>({start:a.start,end:a.end,value:"{"+literal(n.props[a.name])+"}"}));
+  for(const a of order){ensure(n.props[a.name]==="reversed","Unsupported sibling order");const part=(start,end)=>{let v=original.slice(start,end);for(const e of edits.filter(e=>e.start>=start&&e.end<=end).sort((a,b)=>b.start-a.start))v=v.slice(0,e.start-start)+e.value+v.slice(e.end-start);return v;};const replacement=part(a.secondStart,a.end)+original.slice(a.firstEnd,a.secondStart)+part(a.start,a.firstEnd);for(let i=edits.length-1;i>=0;i--)if(edits[i].start>=a.start&&edits[i].end<=a.end)edits.splice(i,1);edits.push({start:a.start,end:a.end,value:replacement});}
+  let modified=original;for(const e of edits.sort((a,b)=>b.start-a.start))modified=modified.slice(0,e.start)+e.value+modified.slice(e.end);
+  return {path:file,hash:hash(original),before:original,after:modified};
+ });
+}
+async function build(cfg){
+ const {root,discovery,composition,scenario,out,routeKey}=cfg,req=createRequire(path.join(root,"package.json")),vite=await import(pathToFileURL(req.resolve("vite")).href);
+ const route=routeKey?discovery.routes.find(r=>r.key===routeKey):discovery.routes.find(r=>r.componentKey===composition?.nodes?.[0]?.componentKey);
+ const entry=path.join(root,".architect-ucs-entry.tsx"),html=path.join(root,".architect-ucs-preview.html"),imports=['import React from "react";','import {createRoot} from "react-dom/client";'];
+ let body,overrides=[];
+ if(route){ensure(discovery.application,"Missing application entry");imports.push("import * as Application from "+literal("./"+discovery.application.file)+";");if(composition&&route.editable)overrides=patches(root,discovery,route,composition);body="const App=Application["+literal(discovery.application.exportName)+"];location.hash="+literal(route.hashRoute)+";createRoot(document.getElementById('root')).render(React.createElement(App));";}
+ else{
+  const used=new Set((composition?.nodes||[]).map(n=>n.componentKey)),bindings=[];
+  for(const [id,e] of Object.entries(discovery.entries))if(used.has(id)){const alias="C"+bindings.length;imports.push("import * as "+alias+" from "+literal("./"+e.file)+";");bindings.push(literal(id)+":{component:"+alias+"["+literal(e.exportName)+"],callbacks:"+literal(e.callbacks)+"}");}
+  for(const f of discovery.css)imports.push("import "+literal("./"+f)+";");
+  body="const definitions={"+bindings.join(",")+"},composition="+literal(composition)+",nodes=new Map(composition.nodes.map(n=>[n.id,n]));function render(id){const n=nodes.get(id),d=definitions[n.componentKey];if(!d)throw Error('Unknown component');const props={...n.props};const text=props.childrenText;delete props.childrenText;for(const c of d.callbacks)props[c.name]=()=>{};const children=(n.slots.body||[]).map(render);return React.createElement('span',{key:id,'data-ucs-node':id,style:{display:'contents'}},React.createElement(d.component,props,...(children.length?children:text!==undefined?[text]:[])));}createRoot(document.getElementById('root')).render(React.createElement('div',{className:"+literal(discovery.wrapperClass)+",'data-theme':"+literal(scenario.theme)+",'data-app-theme':"+literal(scenario.theme)+"},render(composition.rootId)));";
+ }
+ fs.writeFileSync(entry,imports.join("\n")+"\n"+body,{encoding:"utf8",flag:"wx"});fs.writeFileSync(html,'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0"><div id="root"></div><script type="module" src="/.architect-ucs-entry.tsx"></script></body></html>',{encoding:"utf8",flag:"wx"});
+ const alias=[];for(const [k,v] of Object.entries(discovery.aliases||{})){if(k.endsWith("/*")&&Array.isArray(v)&&v[0]?.endsWith("/*"))alias.push({find:k.slice(0,-2),replacement:path.resolve(root,discovery.baseUrl||"",v[0].slice(0,-2))});}
+ try{await vite.build({root,configFile:false,envFile:false,publicDir:false,base:"./",logLevel:"error",resolve:{alias},plugins:[{name:"ucs-source-overlay",enforce:"pre",transform(code,id){const f=slash(path.relative(root,id.split("?")[0])),p=overrides.find(x=>x.path===f);if(p){ensure(hash(code)===p.hash,"Staged source changed");return p.after;}return null;}}],build:{outDir:out,emptyOutDir:true,minify:false,target:"esnext",rollupOptions:{input:html}}});}
+ finally{fs.rmSync(entry,{force:true});fs.rmSync(html,{force:true});}
+ return {entry:".architect-ucs-preview.html",route:route?.key||null,patches:overrides};
+}
+async function main(){const config=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));let result;if(config.op==="discover")result=discover(config);else if(config.op==="build")result=await build(config);else if(config.op==="patch")result=patches(config.root,config.discovery,config.discovery.routes.find(r=>r.key===config.routeKey),config.composition);else throw Error("Unknown acquisition operation");fs.writeFileSync(process.argv[3],JSON.stringify(result),"utf8");}
+main().catch(e=>{console.error(e.stack||String(e));process.exitCode=1;});
