@@ -397,6 +397,18 @@ fn effective_aliases<'a>(
     Ok(effective)
 }
 
+fn reusable_analysis(analysis: &Analysis, remaining_facts: usize) -> bool {
+    match analysis.status {
+        "complete" => analysis.facts.len() <= remaining_facts,
+        "too-large" => true,
+        // A full per-file fact window cannot expand on an incremental scan.
+        // Partial results from a smaller aggregate allowance still get retried.
+        "partial" => analysis.facts.len() == semantic::MAX_FACTS_PER_FILE
+            && remaining_facts >= semantic::MAX_FACTS_PER_FILE,
+        _ => false,
+    }
+}
+
 fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPaths,warm:&HashMap<String,Value>)->Result<Snapshot>{
     let full=full||dirty.full;
     let start=Instant::now();let mut previous:HashMap<&str,&Entry>=old.map(|v|v.files.iter().map(|e|(e.path.as_str(),e)).collect()).unwrap_or_default();
@@ -428,8 +440,9 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
         if is_alias_config{alias_configs+=1;}
         let mut aliases=None;
         let mut analysis=None;
+        let remaining_facts=MAX_FACTS_TOTAL.saturating_sub(semantic_count);
         let (kind,digest)=if size>MAX_FILE{("large",None)}
-          else if let Some(old)=old_entry.filter(|o|!full&&!dirty.matches(&rel)&&modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()&&(!parse_aliases||o.aliases.is_some())&&(grammar.is_none()||o.kind!="text"||o.analysis.as_ref().is_some_and(|a|a.status=="complete"||a.status=="too-large"))){{analysis=old.analysis.clone();aliases=old.aliases.clone();(old.kind,old.hash.clone())}}
+          else if let Some(old)=old_entry.filter(|o|!full&&!dirty.matches(&rel)&&modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()&&(!parse_aliases||o.aliases.is_some())&&(grammar.is_none()||o.kind!="text"||o.analysis.as_ref().is_some_and(|a|reusable_analysis(a,remaining_facts)))){{analysis=old.analysis.clone();aliases=old.aliases.clone();(old.kind,old.hash.clone())}}
           else if read_bytes+size>MAX_SCAN_BYTES{partial=true;("uninspected",None)}
           else{match read_source(root,&rel){
             Ok((data,read_meta))=>{read_bytes+=data.len() as u64;
@@ -437,9 +450,9 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
                 else{let kind=if data.contains(&0)||std::str::from_utf8(&data).is_err(){"binary"}else{"text"};let digest=hash(&data);
                     if parse_aliases{aliases=Some(Arc::new(repository_aliases::Config::parse(&rel,&data)));}
                     if kind=="text"{if let Some(g)=grammar{
-                        if let Some(prior)=old_entry.filter(|o|!full&&o.hash.as_deref()==Some(&digest)).and_then(|o|o.analysis.clone()).filter(|a|a.status=="complete"){analysis=Some(prior);}
-                        else if let Some(cached)=warm.get(&rel).filter(|_|!full).and_then(|v|cached_analysis(v,&digest,g,&data,MAX_FACTS_TOTAL.saturating_sub(semantic_count))){warm_hits+=1;analysis=Some(Arc::new(cached));}
-                        else{analysis=Some(Arc::new(semantic::analyze(g,&data,&job.cancel,MAX_FACTS_TOTAL.saturating_sub(semantic_count))));}
+                        if let Some(prior)=old_entry.filter(|o|!full&&o.hash.as_deref()==Some(&digest)).and_then(|o|o.analysis.clone()).filter(|a|reusable_analysis(a,remaining_facts)){analysis=Some(prior);}
+                        else if let Some(cached)=warm.get(&rel).filter(|_|!full).and_then(|v|cached_analysis(v,&digest,g,&data,remaining_facts)){warm_hits+=1;analysis=Some(Arc::new(cached));}
+                        else{analysis=Some(Arc::new(semantic::analyze(g,&data,&job.cancel,remaining_facts)));}
                     }}(kind,Some(digest))}
             },
             Err(_)=>{errors+=1;("unreadable",None)}
@@ -911,6 +924,33 @@ mod tests{
         fs::write(&source,"fn modified() {}\n").unwrap();let fresh=scan_cached(&root,None,&job(),false,&DirtyPaths::default(),&warm).unwrap();
         assert_eq!(fresh.files.iter().find(|e|e.path=="main.rs").unwrap().analysis.as_ref().unwrap().facts[0].name,"modified");
         fs::write(&file,"not JSON").unwrap();assert!(load_disk_cache(&file,"fixture").is_empty());fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn unchanged_files_at_the_fact_limit_reuse_partial_analysis_until_a_full_scan() {
+        let temp = std::env::temp_dir().join(format!("architect-reuse-limited-{}", Uuid::new_v4()));
+        fs::create_dir(&temp).unwrap();
+        let root = temp.canonicalize().unwrap();
+        let source=(0..540).map(|i|format!("export function observed_{i}() {{}}\n")).collect::<String>();
+        fs::write(root.join("limited.ts"), &source).unwrap();
+
+        let initial=scan(&root,None,&job(),true).unwrap();
+        let entry=initial.files.iter().find(|file|file.path=="limited.ts").unwrap();
+        let analysis=entry.analysis.as_ref().unwrap();
+        assert_eq!(analysis.status,"partial");
+        assert_eq!(analysis.facts.len(),semantic::MAX_FACTS_PER_FILE);
+        assert!(reusable_analysis(analysis,semantic::MAX_FACTS_PER_FILE));
+        assert!(!reusable_analysis(analysis,semantic::MAX_FACTS_PER_FILE-1));
+
+        let unchanged=scan(&root,Some(&initial),&job(),false).unwrap();
+        assert_eq!(unchanged.read_bytes,0);
+        assert_eq!(unchanged.semantic_partial,1);
+        assert!(Arc::ptr_eq(analysis,unchanged.files[0].analysis.as_ref().unwrap()));
+
+        let fresh=scan(&root,Some(&unchanged),&job(),true).unwrap();
+        assert_eq!(fresh.read_bytes,source.len() as u64);
+        assert_eq!(fresh.semantic_partial,1);
+        assert!(!Arc::ptr_eq(analysis,fresh.files[0].analysis.as_ref().unwrap()));
+        fs::remove_dir_all(temp).unwrap();
     }
     #[test]fn ignored_files_safe_preview_incremental(){
         let temp=std::env::temp_dir().join(format!("architect-repo-{}",Uuid::new_v4()));fs::create_dir_all(temp.join("src")).unwrap();let root=temp.canonicalize().unwrap();
