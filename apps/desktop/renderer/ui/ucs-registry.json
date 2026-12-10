@@ -661,6 +661,162 @@
       "states": [
         "Default"
       ]
+    },
+    "component.icon-button": {
+      "kind": "Button",
+      "slots": [],
+      "props": [
+        "icon",
+        "actionLabel"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ]
+    },
+    "component.radio-group": {
+      "kind": "Checkbox",
+      "slots": [],
+      "props": [
+        "choices",
+        "actionLabel"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.dropdown": {
+      "kind": "Input",
+      "slots": [],
+      "props": [
+        "choices",
+        "actionLabel",
+        "expanded"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ]
+    },
+    "component.search-field": {
+      "kind": "Input",
+      "slots": [],
+      "props": [
+        "choices",
+        "filterValue",
+        "actionLabel"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.number-field": {
+      "kind": "Input",
+      "slots": [],
+      "props": [
+        "range",
+        "actionLabel"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.password-field": {
+      "kind": "Input",
+      "slots": [],
+      "props": [
+        "actionLabel"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ]
+    },
+    "component.record-title-input": {
+      "kind": "Input",
+      "slots": [],
+      "props": [
+        "actionLabel"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.field-counter": {
+      "kind": "Text",
+      "slots": [],
+      "props": [
+        "range"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.filter-chip": {
+      "kind": "Button",
+      "slots": [],
+      "props": [
+        "actionLabel"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ]
+    },
+    "component.pagination": {
+      "kind": "Frame",
+      "slots": [],
+      "props": [
+        "range",
+        "actionLabel"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ]
+    },
+    "component.connection-dot": {
+      "kind": "Text",
+      "slots": [],
+      "props": [
+        "selected"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.form": {
+      "kind": "Frame",
+      "slots": [
+        "body"
+      ],
+      "props": [
+        "actionLabel"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.field-group": {
+      "kind": "Frame",
+      "slots": [
+        "body"
+      ],
+      "props": [],
+      "states": [
+        "Default",
+        "Disabled"
+      ]
+    },
+    "component.scrollable-content": {
+      "kind": "Frame",
+      "slots": [
+        "body"
+      ],
+      "props": [],
+      "states": [
+        "Default"
+      ]
     }
   }
 }

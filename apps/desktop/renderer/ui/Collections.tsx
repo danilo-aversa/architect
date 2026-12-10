@@ -32,16 +32,16 @@ export function Divider({orientation="horizontal",instanceId}:{orientation?:"hor
   return <span data-composition-id={instanceId} className="wb-divider" role="separator" aria-orientation={orientation} data-orientation={orientation}/>;
 }
 
-export function FilterChip({label,onRemove,disabled=false}:{label:string;onRemove:()=>void;disabled?:boolean}){
-  return <span className="wb-filter-chip"><span>{label}</span><IconButton name="close" label={"Remove filter "+label} disabled={disabled} onClick={onRemove}/></span>;
+export function FilterChip({label,onRemove,disabled=false,instanceId}:{instanceId?:string;label:string;onRemove:()=>void;disabled?:boolean}){
+  return <span data-composition-id={instanceId} className="wb-filter-chip"><span>{label}</span><IconButton name="close" label={"Remove filter "+label} disabled={disabled} onClick={onRemove}/></span>;
 }
 
 /** One-based page numbers; zero pages is a distinct empty state, not page 1. */
-export function Pagination({label="Pagination",page,pageCount,onPage,disabled=false}:{
+export function Pagination({label="Pagination",page,pageCount,onPage,disabled=false,instanceId}:{instanceId?:string;
   label?:string;page:number;pageCount:number;onPage:(page:number)=>void;disabled?:boolean;
 }){
   const valid=Number.isInteger(pageCount)&&pageCount>=0&&Number.isInteger(page)&&((pageCount===0&&page===0)||(page>=1&&page<=pageCount));
-  return <nav className="wb-toolbar wb-pagination" aria-label={label}>
+  return <nav data-composition-id={instanceId} className="wb-toolbar wb-pagination" aria-label={label}>
     <Button size="small" disabled={disabled||!valid||page<=1} onClick={()=>onPage(page-1)}>Previous</Button>
     <span role="status" className="wb-detail">{!valid?"Page unavailable":pageCount===0?"No pages":"Page "+page+" of "+pageCount}</span>
     <Button size="small" disabled={disabled||!valid||pageCount===0||page>=pageCount} onClick={()=>onPage(page+1)}>Next</Button>
