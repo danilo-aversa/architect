@@ -115,7 +115,7 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             let cols=a.get("columnIds").and_then(Value::as_array).ok_or_else(||anyhow!("Explicit columnIds required"))?;
             ensure!(!cols.is_empty()&&cols.len()<=8,"Select 1–8 columns per request");
             let(l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);args["columnIds"]=json!(cols);
-            for k in ["query","sortColumnId","direction"]{if let Some(v)=a.get(k){args[k]=v.clone();}}
+            for k in ["query","sortColumnId","direction","filters"]{if let Some(v)=a.get(k){args[k]=v.clone();}}
             let r=super::registers::dispatch(c,"register.query",&args)?;
             let items=r["items"].as_array().unwrap().iter().map(|row|{
                 let mut cells=serde_json::Map::new();

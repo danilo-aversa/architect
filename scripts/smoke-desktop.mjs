@@ -854,6 +854,17 @@ try{
  const reg=JSON.parse((await tool("shared_register_info",{})).content[0].text);const columnId=reg.items[0].id;
  const rows=JSON.parse((await tool("query_register",{registerId:reg.registerId,columnIds:[columnId]})).content[0].text);const rowId=rows.items[0].rowId;
  assert.equal(rows.items[0].cells[columnId].value,"Rust");
+ const filterArgs={registerId:reg.registerId,columnIds:[columnId],budgetBytes:768};
+ const matchFilter=await tool("query_register",{...filterArgs,filters:[{columnId,operator:"eq",value:"Rust"},{columnId,operator:"notNull"}]});
+ assert.equal(matchFilter.isError,false);
+ assert.ok(Buffer.byteLength(JSON.stringify(matchFilter))<=768);
+ assert.equal(JSON.parse(matchFilter.content[0].text).items[0].rowId,rowId);
+ const noMatch=await tool("query_register",{...filterArgs,filters:[{columnId,operator:"null"}]});
+ assert.equal(noMatch.isError,false);
+ assert.deepEqual(JSON.parse(noMatch.content[0].text).items,[]);
+ assert.equal((await tool("query_register",{...filterArgs,filters:[{columnId,operator:"eq",value:false}]})).isError,true);
+ assert.equal((await tool("query_register",{...filterArgs,filters:[{columnId:randomUUID(),operator:"notNull"}]})).isError,true);
+ console.log("MCP register filters: typed predicates, bounded output and invalid column/type rejection PASS");
  const denied=await tool("query_register",{registerId:randomUUID(),columnIds:[columnId]});assert.equal(denied.isError,true);
  const cell=JSON.parse((await tool("set_register_cell",{registerId:reg.registerId,rowId,columnId,revision:rows.items[0].cells[columnId].revision,value:"Rust + SQLite"})).content[0].text);assert.equal(cell.saved,true);
  const read=JSON.parse((await tool("get_register_cell",{registerId:reg.registerId,rowId,columnId})).content[0].text);assert.equal(read.value,"Rust + SQLite");
