@@ -67,14 +67,19 @@ class AutomaticPreviewClient{
  async acquire(p,key){const s=this.require(p),r=s.analysis.routes.find(r=>r.key===key);ensure(r,"Unknown discovered screen");const live=await safeFile(s.sourceRoot,r.path);ensure(hash(await fsp.readFile(live))===r.sourceHash,"Source changed; run Discover UI again");return structuredClone({key:r.key,label:r.label,revision:r.revision,composition:r.composition,scenario:r.scenario});}
  entry(stage,composition,scenario,route){
   const a=stage.analysis,used=new Set(composition.nodes.map(n=>n.componentKey)),components=route?[]:a.components.filter(c=>used.has(c.key)),imports=components.map((c,i)=>"import {"+(c.exportName==="default"?"default":c.exportName)+" as C"+i+"} from "+json("./"+c.path)+";").join("\n");
-  const css=a.styles.map(p=>"import "+json("./"+p)+";").join("\n"),defs=components.map((c,i)=>json(c.key)+":{component:C"+i+",fixture:"+json(c.fixture)+",callbacks:"+json(c.callbacks)+",children:"+c.children+"}").join(",");
+  const appearance=a.sourceAppearance,css=(appearance?.styles||a.styles).map(p=>"import "+json("./"+p)+";").join("\n"),defs=components.map((c,i)=>json(c.key)+":{component:C"+i+",fixture:"+json(c.fixture)+",callbacks:"+json(c.callbacks)+",children:"+c.children+"}").join(",");
   const routeImport=route?"import {"+(route.exportName==="default"?"default":route.exportName)+" as ActualView} from "+json("./"+route.path)+";\n":"";
-  const code="import React from 'react'; import {createRoot} from 'react-dom/client';\n"+imports+"\n"+css+"\n"+routeImport+"\n"+
+  const appearanceImport=appearance?.kind==="architect-shell"?"import {ShellSurface as SourceAppearance} from "+json("./"+appearance.path)+";\n":"";
+  const rootNode=composition.nodes.find(n=>n.id===composition.rootId);
+  const ownShell=appearance?.componentKey===rootNode?.componentKey;
+  const renderView=route?"h(ActualView,props)":"tree(graph.rootId)";
+  const wrap=appearance?.kind==="architect-shell"&&!ownShell?"h(SourceAppearance,{fullLayout:true,appearance:{theme:scenario.theme,density:'comfortable',accent:'blue',scale:{heading:1,description:1,detail:1}}},"+renderView+")":route?renderView:"h('div',{className:"+json(a.themeClass)+",'data-theme':scenario.theme},"+renderView+")";
+  const code="import React from 'react'; import {createRoot} from 'react-dom/client';\n"+css+"\n"+imports+"\n"+appearanceImport+routeImport+"\n"+
    "const components={"+defs+"};const graph="+json(composition)+",scenario="+json(scenario)+",byId=new Map(graph.nodes.map(n=>[n.id,n]));const h=React.createElement;const native="+json(nativeAttrs)+";const library="+json(LIB)+";\n"+
    "function revive(v){if(v&&typeof v==='object'){if(v.$callback===true)return ()=>{};if(Array.isArray(v))return v.map(revive);return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,revive(x)]));}return v;}\n"+
    "function tree(id){const n=byId.get(id),children=(n.slots.body||[]).map(tree);if(n.componentKey==="+json(TEXT)+")return n.props.text;if(n.componentKey==="+json(FRAGMENT)+")return h(React.Fragment,{key:id},...children);if(n.componentKey==="+json(SRC)+"||n.componentKey==="+json(OPAQUE)+")throw Error('Source-only node cannot be used in a new composition');const tag=n.componentKey.slice((library+'.native-').length);if(n.componentKey.startsWith(library+'.native-')){const p=Object.fromEntries(Object.entries(n.props).map(([k,v])=>[native[k]||k,v]));return h(tag,{...p,key:id,'data-external-node':id},...children);}const d=components[n.componentKey];if(!d)throw Error('Unknown component');const p={...revive(d.fixture),...n.props,key:id,'data-external-node':id};delete p.content;for(const name of d.callbacks)p[name]??=()=>{};if(d.children&&!children.length&&n.props.content!==undefined)children.push(n.props.content);return h(d.component,p,...children);}\n"+
    "document.documentElement.dataset.theme=scenario.theme;document.body.dataset.theme=scenario.theme;const root=createRoot(document.getElementById('root'));"+
-   (route?"const props=revive("+json(route.fixture)+");if(Object.hasOwn(props,'theme'))props.theme=scenario.theme;root.render(h(ActualView,props));":"root.render(h('div',{className:"+json(a.themeClass)+",'data-theme':scenario.theme},tree(graph.rootId)));")+
+   (route?"const props=revive("+json(route.fixture)+");if(Object.hasOwn(props,'theme'))props.theme=scenario.theme;":"")+"root.render("+wrap+");"+
    "window.__ucsReady=true;";
   return code;
  }

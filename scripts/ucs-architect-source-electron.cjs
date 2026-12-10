@@ -22,6 +22,22 @@ if(!process.versions.electron){
    const actual=await client.states.get(second.sessionId).window.webContents.executeJavaScript("(()=>{const b=document.querySelector('button.wb-button');return b&&{text:b.textContent,variant:b.dataset.variant,display:getComputedStyle(b).display}})()");
    assert.equal(actual?.text,"Real Architect Button");assert.equal(actual.variant,"secondary");assert.equal(actual.display,"inline-flex");
    assert.equal(hash(fs.readFileSync(path.join(root,source.path))),files.find(f=>f.path===source.path).hash);
+   assert.equal(client.current.analysis.sourceAppearance?.kind,"architect-shell");
+   const defFor=label=>{const c=m.components.find(c=>c.label===label&&c.key.startsWith("auto.project.component-"));assert.ok(c,label);return c;};
+   const node=(label,props,children)=>{const c=defFor(label);return {id:randomUUID(),componentKey:c.key,componentRevision:c.revision,props,slots:children?{body:children.map(n=>n.id)}:{}};};
+   const heading=node("Text",{as:"h2",content:"Remote authoring"},[]),field=node("TextField",{label:"Study name",value:"UCS verification",fieldSize:"regular"}),save=node("Button",{variant:"primary",content:"Save study",icon:"save"},[]),cancel=node("Button",{variant:"secondary",content:"Cancel"},[]),group=node("ButtonGroup",{label:"Actions"},[save,cancel]),badge=node("StatusBadge",{label:"MCP authoring verified",tone:"success"}),panel=node("Panel",{title:"UCS — Real project components"},[heading,field,group,badge]);
+   const form={format:"architect-project-composition-v1",projectId,libraryId:m.libraryId,libraryRevision:m.revision,rootId:panel.id,nodes:[panel,heading,field,group,save,cancel,badge]};
+   const evidence={};
+   for(const theme of ["light","dark"]){
+    const frame=await client.render(projectId,form,{...screen,theme}),window=client.states.get(frame.sessionId).window;
+    const observed=await window.webContents.executeJavaScript("(()=>{const shell=document.querySelector('.wb-shell'),panel=document.querySelector('.wb-panel'),body=document.querySelector('.wb-panel-body'),heading=body?.querySelector('h2'),field=body?.querySelector('.wb-field'),input=field?.querySelector('input'),button=body?.querySelector('button[data-variant=primary]');if(!shell||!panel||!body||!heading||!field||!input||!button)return null;const css=e=>getComputedStyle(e),rect=e=>e.getBoundingClientRect();return {theme:shell.dataset.wbTheme,full:shell.dataset.wbFullLayout,background:css(shell).backgroundColor,panel:css(panel).backgroundColor,font:css(shell).fontFamily,bodyPadding:parseFloat(css(body).paddingTop),inputHeight:rect(input).height,buttonHeight:rect(button).height,headingBottom:rect(heading).bottom,fieldTop:rect(field).top,fieldBottom:rect(field).bottom,buttonTop:rect(button).top,buttonBg:css(button).backgroundColor,scheme:css(shell).colorScheme};})()");
+    assert.ok(observed,"The real composition must mount under the actual appearance boundary");assert.equal(observed.theme,theme);assert.equal(observed.full,"true");assert.equal(observed.scheme,theme);
+    assert.equal(observed.background,theme==="dark"?"rgb(23, 25, 29)":"rgb(255, 255, 255)");
+    assert.equal(observed.panel,theme==="dark"?"rgb(29, 32, 37)":"rgb(247, 248, 250)");
+    assert.match(observed.font,/Inter|Segoe UI|system-ui/i);assert.ok(observed.bodyPadding>=8);assert.ok(observed.inputHeight>=28);assert.ok(observed.buttonHeight>=28);assert.ok(observed.headingBottom<=observed.fieldTop+.5);assert.ok(observed.fieldBottom<=observed.buttonTop+.5);
+    evidence[theme]={...observed,sha:hash(Buffer.from(frame.pngBase64,"base64"))};
+   }
+   assert.notEqual(evidence.light.sha,evidence.dark.sha);console.log("UCS_ARCHITECT_APPEARANCE PASS",JSON.stringify(evidence));
    console.log("UCS_ARCHITECT_REAL_SOURCE PASS",JSON.stringify({components:m.components.length,library:m.libraryId,actualSource:source.path,actualButton:true,variantPixelsDiffer:true,noSourceWrite:true}));
   }finally{client.disconnect();await client.queue.catch(()=>{});try{fs.rmSync(cache,{recursive:true,force:true});}catch{}}
  }).then(()=>app.exit(0),e=>{console.error(e);app.exit(1);});setTimeout(()=>app.exit(1),175000).unref();

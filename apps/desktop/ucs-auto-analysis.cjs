@@ -90,6 +90,12 @@ function inspect({root,files,projectId,compilerPath}){
  if(!ui.length){for(const r of records.filter(r=>!r.missing.length&&!/(^|\/)(views|pages|routes|screens|app)(\/|$)/.test(r.path)).slice(0,MAX_COMPONENTS))ui.push(r);}
  const sourceStyles=[...styles].sort();let themeClass="";
  for(const file of sourceStyles){const css=read(file),match=css.match(/\.([a-zA-Z][\w-]*)\s*\[data-theme\s*=\s*["']dark["']\]/);if(match){themeClass=match[1];break;}}
+ // Use the actual source-defined application appearance boundary when detected.
+ const shellPath="apps/desktop/renderer/ui/ShellSurface.tsx",shellEntry="apps/desktop/renderer/main.tsx",shellBarrel="apps/desktop/renderer/ui/index.ts";
+ const shellCss=["apps/desktop/renderer/styles/foundation.css","apps/desktop/renderer/styles/architect-layout.css"];
+ const shellRecord=ui.find(r=>r.path===shellPath&&r.exportName==="ShellSurface");
+ const sourceAppearance=shellRecord&&names.has(shellEntry)&&names.has(shellBarrel)&&shellCss.every(f=>styles.has(f))&&read(shellPath).includes('data-wb-theme={safe.theme}')&&read(shellPath).includes('data-wb-full-layout={fullLayout}')&&read(shellEntry).includes('<ShellSurface fullLayout appearance=')&&read(shellBarrel).indexOf('import "../styles/foundation.css"')>=0&&read(shellBarrel).indexOf('import "../styles/architect-layout.css"')>read(shellBarrel).indexOf('import "../styles/foundation.css"')?{kind:"architect-shell",path:shellPath,componentKey:shellRecord.key,styles:[...shellCss,...sourceStyles.filter(f=>!shellCss.includes(f))]}:null;
+ // Runtime context does not alter component contracts or saved library identity.
  const libraryRevision=hash(JSON.stringify({components:ui.map(r=>[r.identity,r.componentRevision,r.props]),styles:sourceStyles.map(f=>[f,hash(read(f))]),lock:names.has("package-lock.json")?hash(read("package-lock.json")):"",adapter:1}));
  const native=nativeDescriptors(libraryRevision),byIdentity=new Map(ui.map(r=>[r.identity,r])),descriptors=[...native,...ui.map(r=>({key:r.key,revision:r.componentRevision,label:r.label,props:r.props,slots:r.children?[slot]:[],events:r.callbacks.includes("onClick")?[{name:"activate",payload:"none"}]:[]}))];
  const manifest=validateManifest({format:"architect-project-library-v1",projectId,libraryId:LIB,revision:libraryRevision,components:descriptors},projectId);
@@ -131,7 +137,7 @@ function inspect({root,files,projectId,compilerPath}){
    routes.push({key:routeKey,label:declaration?.label||r.label,revision:hash(sourceHash+libraryRevision+routeKey),path:r.path,exportName:r.exportName,rootId,sourceHash,start:r.jsx.getStart(r.sf),end:r.jsx.getEnd(),composition,scenario,maps,aliases,fixture:r.fixture,observedUse:uses.has(r.identity)});
   }catch(e){diagnostics.push(r.label+": "+String(e.message).slice(0,180));}
  }
- return {manifest,styles:sourceStyles,themeClass,components:ui.map(r=>({key:r.key,path:r.path,exportName:r.exportName,fixture:r.fixture,callbacks:r.callbacks,children:r.children})),routes,diagnostics,framework:"react-vite",sourceFiles:inventory.length};
+ return {manifest,styles:sourceStyles,themeClass,sourceAppearance,components:ui.map(r=>({key:r.key,path:r.path,exportName:r.exportName,fixture:r.fixture,callbacks:r.callbacks,children:r.children})),routes,diagnostics,framework:"react-vite",sourceFiles:inventory.length};
 }
 function sourceText(value){return "{"+JSON.stringify(value).replace(/</g,"\\u003c")+"}";}
 function attr(name,value){return name+"="+sourceText(value);}
