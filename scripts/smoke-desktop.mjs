@@ -826,7 +826,12 @@ try{
  await page.getByRole("button",{name:"New project",exact:true}).first().click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Destination retained");await page.getByRole("button",{name:"Create project",exact:true}).click();
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},portableFile);
  await page.getByRole("button",{name:"Import portable project",exact:true}).click();await page.getByText(/Project imported · Smoke project/).waitFor();
- await page.getByRole("button",{name:"Smoke project",exact:true}).click();await page.getByRole("button",{name:/^Repository decision/}).click();
+ const importedNotes=await page.evaluate(projectId=>window.architect.call("note.list",{projectId,limit:40}),project.id);
+ assert.ok(importedNotes.items.some(note=>note.title==="Repository decision"),"Portable import must persist the original note");
+ const indexedNotes=await page.evaluate(projectId=>window.architect.call("note.list",{projectId,query:"delta",limit:40}),project.id);
+ assert.ok(indexedNotes.items.some(note=>note.title==="Repository decision"),"Portable import must update the Knowledge search index");
+ await page.getByRole("button",{name:"Smoke project",exact:true}).click();
+ await page.locator(".notes-list").getByRole("button").filter({has:page.getByText("Repository decision",{exact:true})}).click();
  assert.equal(await page.getByRole("textbox",{name:"Content",exact:true}).inputValue(),"A persistent delta and UTF-8 🌊");
  await page.getByRole("button",{name:"Documents",exact:true}).click();await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual r1/}).click();await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r4/}).click();
  assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
