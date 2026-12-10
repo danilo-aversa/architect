@@ -1329,6 +1329,17 @@ mod tests{
         let again=dispatch(&mut c,"architecture.get",&json!({"projectId":p,"id":proto})).unwrap();assert_eq!(again["model"]["ui"]["nodes"].as_array().unwrap().len(),4097);
         let prior=dispatch(&mut c,"architecture.revision",&json!({"projectId":p,"id":proto,"revision":"1"})).unwrap();assert_eq!(prior["model"]["ui"]["nodes"].as_array().unwrap().len(),4096);
     }
+    #[test]fn reusable_ucs_definition_is_validated_and_persisted(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let child=uid();let instance=uid();let definition_key=format!("component.composed.{}",uid());
+        let rect=json!({"x":0,"y":0,"width":1,"height":1});
+        let source=json!({"format":"architect-composition-v1","library":"architect.native.v1","frame":{"name":"Shared","width":900,"height":600,"background":"","compositionVersion":1},"nodes":[{"id":child,"kind":"Text","label":"Reusable text","value":"","variant":"secondary","state":"Default","screen":"Shared","rect":rect,"componentKey":"component.text","componentRevision":"1"}]}).to_string();
+        let mut req=json!({"projectId":p,"id":entity,"name":"Reusable instances","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.reuse","provenance":"Declared","frames":[{"name":"Main","width":900,"height":600,"background":"","compositionVersion":1}],"nodes":[{"id":instance,"kind":"Frame","label":"Shared","value":"","variant":"secondary","state":"Default","screen":"Main","rect":rect,"componentKey":"component.composed","componentRevision":"1","definition":{"key":definition_key,"revision":"1","source":source}}]}}});
+        let saved=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(saved["model"]["ui"]["nodes"][0]["definition"]["source"],source);
+        req["revision"]=json!("1");req["model"]["ui"]["nodes"][0]["componentRevision"]=json!("2");assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+        req["model"]["ui"]["nodes"][0]["componentRevision"]=json!("1");
+        let mut recursive:Value=serde_json::from_str(&source).unwrap();recursive["nodes"][0]["definition"]=json!({"key":definition_key,"revision":"1","source":source});
+        req["model"]["ui"]["nodes"][0]["definition"]["source"]=json!(recursive.to_string());assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+    }
     #[test]fn composed_prototype_parent_slots_and_layout_are_validated(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let id=uid();let parent=uid();let child=uid();
         let layout=json!({"direction":"grid","gap":3,"padding":4,"align":"stretch","columns":3});
