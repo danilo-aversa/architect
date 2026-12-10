@@ -8,14 +8,14 @@ impl std::fmt::Display for DomainAccessDenied {
     fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.write_str("Requested domain is not shared")}
 }
 impl std::error::Error for DomainAccessDenied {}
-const DOMAINS:[&str;11]=["knowledge","architecture","documents","work","files","symbols","imports","calls","register","githubIssues","githubCommits"];
+const DOMAINS:[&str;13]=["knowledge","architecture","documents","work","files","symbols","imports","calls","references","text","register","githubIssues","githubCommits"];
 fn enabled(scope:&Value,domain:&str)->bool{
     match domain{
         "knowledge"=>true,
         "architecture"=>scope["architecture"].as_bool()==Some(true),
         "documents"=>scope["documentId"].is_string(),
         "work"=>scope["collaboration"].as_bool()==Some(true),
-        "files"|"symbols"|"imports"|"calls"=>scope["repositoryScope"].is_string(),
+        "files"|"symbols"|"imports"|"calls"|"references"|"text"=>scope["repositoryScope"].is_string(),
         "register"=>scope["registerId"].is_string(),
         "githubIssues"|"githubCommits"=>scope["githubScope"].is_string(),
         _=>false
@@ -30,6 +30,8 @@ fn hit(domain:&str,v:&Value,r:&Value,scope:&Value)->Value{
         "work"=>json!({"domain":domain,"title":title("title"),"id":v["id"],"workId":v["workId"],"status":v["status"],"revision":v["revision"]}),
         "files"=>json!({"domain":domain,"path":v["path"],"hash":v["hash"],"generation":r["generation"],"kind":v["kind"]}),
         "symbols"|"imports"|"calls"=>json!({"domain":domain,"title":title("name"),"kind":v["kind"],"path":v["path"],"hash":v["hash"],"generation":r["generation"],"range":v["declarationRange"],"parseStatus":v["parseStatus"]}),
+        "references"|"text"=>json!({"domain":domain,"title":title("name"),"kind":v["kind"],"path":v["path"],"hash":v["hash"],
+            "generation":r["generation"],"range":v["range"],"parseStatus":v["parseStatus"],"evidence":v["evidence"]}),
         "register"=>json!({"domain":domain,"registerId":scope["registerId"],"rowId":v["id"],"position":v["position"]}),
         "githubIssues"|"githubCommits"=>json!({"domain":domain,"repositoryId":r["repositoryId"],"key":v["key"],"title":title("title"),"kind":v["kind"],"state":v["state"],"url":v["url"],"provenance":"Observed"}),
         _=>Value::Null
@@ -42,7 +44,7 @@ fn query_domain(c:&mut Connection,p:&str,q:&str,domain:&str,scope:&Value,n:i64)-
         "architecture"=>architecture::dispatch(c,"architecture.shared.search",&a)?,
         "documents"=>{a["documentId"]=scope["documentId"].clone();documents::dispatch(c,"document.shared.outline",&a)?},
         "work"=>shared::dispatch(c,"shared.work.list",&a)?,
-        "files"|"symbols"|"imports"|"calls"=>{
+        "files"|"symbols"|"imports"|"calls"|"references"|"text"=>{
             a["repositoryScope"]=scope["repositoryScope"].clone();a["kind"]=json!(domain);
             repository::dispatch(c,"repository.shared.search",&a)?
         },
@@ -59,7 +61,14 @@ fn query_domain(c:&mut Connection,p:&str,q:&str,domain:&str,scope:&Value,n:i64)-
     };
     let items=r["items"].as_array().ok_or_else(||anyhow!("Invalid discovery response"))?.iter().map(|v|hit(domain,v,&r,scope)).collect();
     let more=r["nextOffset"].is_number()||r["nextCursor"].is_string();
-    let partial=r["partialInventory"]==true||(if domain=="calls"{r["incompleteCallFiles"].as_u64()}else{r["incompleteSyntaxFiles"].as_u64()}).unwrap_or(0)>0||r["watchPending"]==true||r["watchFaulted"]==true||r["scanStatus"]=="scanning";
+    let incomplete_key = match domain {
+        "calls" => "incompleteCallFiles",
+        "references" => "incompleteReferenceFiles",
+        "text" => "incompleteTextFiles",
+        _ => "incompleteSyntaxFiles",
+    };
+    let partial=r["partialInventory"]==true||r[incomplete_key].as_u64().unwrap_or(0)>0
+        ||r["watchPending"]==true||r["watchFaulted"]==true||r["scanStatus"]=="scanning";
     Ok((items,more,partial))
 }
 pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
@@ -77,7 +86,7 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
                 if !enabled(scope,d){return Err(DomainAccessDenied.into());}result.push(d);}
             result
         },
-        _=>DOMAINS.iter().copied().filter(|d|*d!="imports"&&*d!="calls"&&enabled(scope,d)).collect()
+        _=>DOMAINS.iter().copied().filter(|d|!matches!(*d,"imports"|"calls"|"references"|"text")&&enabled(scope,d)).collect()
     };
     let n=a.get("perDomain").and_then(Value::as_i64).unwrap_or(3).clamp(1,5);
     let b=context::budget(a);let mut groups=Vec::new();let mut status=Vec::new();let mut upstream=Vec::new();

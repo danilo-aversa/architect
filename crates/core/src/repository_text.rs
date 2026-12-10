@@ -10,6 +10,7 @@ const MAX_TERM_BYTES: usize = 96;
 #[derive(Debug)]
 pub(super) struct Term {
     pub name: String,
+    pub name_words: Option<Box<str>>,
     pub range: Range,
 }
 
@@ -61,6 +62,7 @@ pub(super) fn index(source: &str, remaining: usize) -> Index {
                 }
                 result.terms.push(Term {
                     name: name.to_owned(),
+                    name_words: crate::identifier_search::words(name),
                     range: Range { start, end: offset, line, column: start - line_start + 1 },
                 });
             }

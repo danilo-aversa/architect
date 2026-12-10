@@ -116,7 +116,8 @@ try{
  const list=await request("tools/list");assert.ok(list.result?.tools.some(t=>t.name==="search_knowledge"),JSON.stringify(list));
  assert.equal((await tool("document_outline",{})).isError,true);
  assert.equal((await tool("search_project",{query:"Smoke",domains:["architecture"]})).isError,true);
- assert.equal((await tool("repository_overview",{})).isError,true);assert.equal((await tool("search_architecture",{query:"Smoke"})).isError,true);
+ for(const domain of ["references","text"]) assert.equal((await tool("search_project",{query:"Smoke",domains:[domain]})).isError,true);
+ assert.equal((await tool("repository_overview",{})).isError,true);assert.equal((await tool("repository_changes",{})).isError,true);assert.equal((await tool("search_architecture",{query:"Smoke"})).isError,true);
  assert.equal((await tool("list_work_items",{})).isError,true);assert.equal((await tool("shared_register_info",{})).isError,true);
  const overview=await tool("project_overview",{});assert.equal(JSON.parse(overview.content[0].text).projectId,cfg.projectId);
  const search=await tool("search_knowledge",{query:"delta",budgetBytes:1024});assert.equal(JSON.parse(search.content[0].text).items.length,1);
@@ -407,6 +408,8 @@ try{
  console.log("Register chat reference: stable slot navigation after handoff PASS");
  await assertSharedUi(page,"registers",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  const source=join(data,"source-fixture");await mkdir(source);await writeFile(join(source,"example.rs"),"fn smoke() {}\n");
+ await writeFile(join(source,"retired-source.rs"),"fn retired_source() {}\n");
+ await writeFile(join(source,"concealed.rs"),"fn concealed_source() {}\n");
  const git=(...args)=>execFileSync("git",["-C",source,"-c","user.name=Architect Fixture","-c","user.email=fixture@example.invalid","-c","commit.gpgsign=false","-c","core.hooksPath=disabled-hooks",...args],{encoding:"utf8",windowsHide:true}).trim();
  git("init","-b","main","--object-format=sha256");await writeFile(join(source,"history.txt"),"old\n");git("add","history.txt");git("commit","-m","Initial history fixture");const firstGit=git("rev-parse","HEAD");
  await writeFile(join(source,"history.txt"),"new\n");git("add","history.txt");git("commit","-m","Second history fixture");const secondGit=git("rev-parse","HEAD");git("gc","--prune=now");
@@ -417,6 +420,7 @@ try{
  await writeFile(join(source,"Cargo.toml"),'[package]\nname="smoke"\nversion="0.1.0"\n');
  await writeFile(join(source,"src","lib.rs"),"mod store;\nuse crate::store::StoreEntry;\npub fn entry() -> StoreEntry { StoreEntry {} }\n");
  await writeFile(join(source,"src","store.rs"),"pub struct StoreEntry {}\n");
+ await writeFile(join(source,"view.tsx"),"export interface RecordView { id: string }\nexport function render(row: RecordView) { return <span>{row.id}</span>; }\n");
  await writeFile(join(source,"broken.ts"),"export function incomplete( {\n");
  await writeFile(join(source,"tsconfig.json"),'{ "extends": "./alias-base.json" }');
  await writeFile(join(source,"alias-base.json"),'{ "compilerOptions": { "paths": { "@fixture/*": ["./*"] }, }, }');
@@ -436,7 +440,7 @@ try{
  await page.getByRole("button",{name:/example\.rs/}).waitFor();
  console.log("Repository syntax coverage: incomplete files and diagnostic reason PASS");
  await page.getByRole("button",{name:"Text",exact:true}).click();
- await page.getByRole("textbox",{name:"Search text terms",exact:true}).fill("énergiecircuit");
+ await page.getByRole("textbox",{name:"Search text terms",exact:true}).fill("énergie circuit");
  await page.getByRole("button",{name:/^ÉnergieCircuit.*settings\.yml/}).click();
  await page.locator(".source-highlight").filter({hasText:"ÉnergieCircuit"}).waitFor();
  await page.getByRole("button",{name:"Imports",exact:true}).click();
@@ -445,8 +449,8 @@ try{
  await page.getByRole("button",{name:"src/store.rs",exact:true}).click();
  await page.locator(".source-code").filter({hasText:"pub struct StoreEntry"}).waitFor();
  console.log("Repository Rust modules: candidate from declared mod and native source navigation PASS");
- await page.getByRole("button",{name:"Rust uses",exact:true}).click();
- await page.getByRole("textbox",{name:"Search syntax observations",exact:true}).fill("StoreEntry");
+ await page.getByRole("button",{name:"Type uses",exact:true}).click();
+ await page.getByRole("textbox",{name:"Search syntax observations",exact:true}).fill("store entry");
  await page.getByRole("button",{name:/^StoreEntry.*struct construction/}).click();
  await page.locator(".source-highlight").filter({hasText:"StoreEntry"}).waitFor();
  await page.getByText("struct construction · StoreEntry",{exact:true}).waitFor();
@@ -454,6 +458,12 @@ try{
  await page.getByRole("button",{name:/^StoreEntry.*struct.*store\.rs/}).click();
  await page.locator(".source-highlight").filter({hasText:"StoreEntry"}).waitFor();
  console.log("Repository Rust uses: indexed construction and exact source highlight PASS");
+ await page.getByRole("button",{name:"Type uses",exact:true}).click();
+ await page.getByRole("textbox",{name:"Search syntax observations",exact:true}).fill("record view");
+ await page.getByRole("button",{name:/^RecordView.*type use.*view[.]tsx/}).click();
+ await page.locator(".source-highlight").filter({hasText:"RecordView"}).waitFor();
+ await page.getByText("type use · RecordView",{exact:true}).waitFor();
+ console.log("Repository TypeScript uses: observed TSX type and exact source highlight PASS");
  await page.getByRole("button",{name:"Files",exact:true}).click();
  await page.getByRole("button",{name:/example.rs/}).click();
  console.log("Repository text terms: case-insensitive Unicode match with exact source navigation PASS");
@@ -942,16 +952,88 @@ try{
  const constructionText=await tool("read_source",{path:rustConstruction.path,hash:rustConstruction.hash,generation:rustRefs.generation,
   startByte:rustConstruction.range.startByte,endByte:rustConstruction.range.endByte});
  assert.equal(JSON.parse(constructionText.content[0].text).text,"StoreEntry");
- console.log("MCP Rust uses: scoped type and construction observations with exact source read PASS");
+ const compoundRustReply=await tool("search_repository",{query:"store entry",kind:"references",path:"src/lib.rs",budgetBytes:4096});
+ assert.equal(compoundRustReply.isError,false,compoundRustReply.content[0]?.text);
+ assert.deepEqual(JSON.parse(compoundRustReply.content[0].text).items,rustRefs.items);
+ const literalRustReply=await tool("search_repository",{query:"store entry",kind:"references",matchMode:"exact",path:"src/lib.rs",budgetBytes:4096});
+ assert.equal(literalRustReply.isError,false,literalRustReply.content[0]?.text);
+ assert.deepEqual(JSON.parse(literalRustReply.content[0].text).items,[]);
+ const compoundPathReply=await tool("search_repository",{query:"src store",kind:"files",budgetBytes:2048});
+ assert.equal(compoundPathReply.isError,false,compoundPathReply.content[0]?.text);
+ assert.deepEqual(JSON.parse(compoundPathReply.content[0].text).items.map(item=>item.path),["src/store.rs"]);
+ for(const [domain,query,original,proof] of [["references","store entry","StoreEntry","syntax"],["text","énergie circuit","ÉnergieCircuit","lexical"]]){
+  const discoveryReply=await tool("search_project",{query,domains:[domain],budgetBytes:4096});
+  assert.equal(discoveryReply.isError,false,discoveryReply.content[0]?.text);
+  const discovered=JSON.parse(discoveryReply.content[0].text).items.find(item=>item.title===original);
+  assert.equal(discovered?.domain,domain);
+  assert.equal(discovered?.evidence,proof);
+  const bytes=await tool("read_source",{path:discovered.path,hash:discovered.hash,generation:discovered.generation,
+   startByte:discovered.range.startByte,endByte:discovered.range.endByte});
+  assert.equal(JSON.parse(bytes.content[0].text).text,original);
+ }
+ console.log("MCP Rust uses: scoped observations, compound name and path search, exact source read PASS");
+ const tsUsesReply=await tool("search_repository",{query:"RecordView",kind:"references",matchMode:"exact",path:"view.tsx",budgetBytes:4096});
+ assert.equal(tsUsesReply.isError,false,tsUsesReply.content[0]?.text);
+ const tsUses=JSON.parse(tsUsesReply.content[0].text);
+ assert.deepEqual(tsUses.items.map(item=>[item.language,item.kind,item.range.line]),[["TSX","type use",2]]);
+ const tsType=tsUses.items[0];
+ const tsTypeBytes=await tool("read_source",{path:tsType.path,hash:tsType.hash,generation:tsUses.generation,
+  startByte:tsType.range.startByte,endByte:tsType.range.endByte});
+ assert.equal(JSON.parse(tsTypeBytes.content[0].text).text,"RecordView");
+ console.log("MCP TypeScript uses: scoped type observation with exact source read PASS");
+ console.log("MCP project discovery: explicitly scoped reference and text domains with exact source read PASS");
  const fact=symbols.items[0],sourceArgs={path:fact.path,hash:fact.hash,generation:symbols.generation,startByte:fact.declarationRange.startByte,endByte:fact.declarationRange.endByte,budgetBytes:1024};
  const evidence=JSON.parse((await tool("read_source",sourceArgs)).content[0].text);assert.equal(evidence.text,"fn changed_smoke() {}");
  assert.equal((await tool("read_source",{...sourceArgs,path:".env"})).isError,true);
  await writeFile(join(source,"example.rs"),"fn stale_smoke() {}\n");
  assert.equal((await tool("read_source",sourceArgs)).isError,true);
+ await page.getByRole("button",{name:"Repository",exact:true}).click();
+ const completeRepoRescan=async previous=>{
+  await page.getByRole("button",{name:"Full rescan",exact:true}).click();
+  await page.waitForFunction(async({id,previous})=>{
+   const status=await window.architect.call("repository.status",{projectId:id});
+   return status.status==="ready"&&status.generation!==previous;
+  },{id:project.id,previous});
+  await page.locator("button:enabled").filter({hasText:/^Full rescan$/}).waitFor();
+  return JSON.parse((await tool("repository_overview",{})).content[0].text).generation;
+ };
+ // Reconcile edits from the earlier repository journeys before measuring this delta.
+ const deltaBase=await completeRepoRescan(JSON.parse((await tool("repository_overview",{})).content[0].text).generation);
+ await writeFile(join(source,"example.rs"),"fn stale_smoke() {}\n// delta modification\n");
+ await writeFile(join(source,"added-delta.rs"),"pub fn added_delta() {}\n");
+ await rm(join(source,"retired-source.rs"));
+ await writeFile(join(source,".ignore"),"concealed.rs\n");
+ await completeRepoRescan(deltaBase);
+ const changesPage=async query=>{
+  const result=await tool("repository_changes",query);
+  assert.equal(result.isError,false,result.content[0]?.text);
+  return JSON.parse(result.content[0].text);
+ };
+ const deltaStart=await changesPage({sinceGeneration:deltaBase,limit:1,budgetBytes:2048});
+ assert.equal(deltaStart.nextOffset,1);
+ assert.equal(deltaStart.removed,1,JSON.stringify(deltaStart));
+ assert.equal(deltaStart.partial,true);
+ assert.equal((await tool("repository_changes",{offset:1})).isError,true);
+ const remaining=await changesPage({generation:deltaStart.generation,sinceGeneration:deltaBase,offset:deltaStart.nextOffset});
+ const changes=[...deltaStart.items,...remaining.items];
+ for(const [path,kind] of [["added-delta.rs","added"],["example.rs","modified"],["retired-source.rs","removed"]]){
+  assert.equal(changes.find(item=>item.path===path)?.kind,kind);
+ }
+ assert.equal(changes.some(item=>item.path==="concealed.rs"),false);
+ const findIndexChanges=page.getByRole("button",{name:"Index changes",exact:true});
+ if(!await findIndexChanges.isVisible())await page.getByText("Index details",{exact:true}).click();
+ await findIndexChanges.click();
+ const indexChanges=page.getByRole("dialog",{name:"Index changes",exact:true});
+ await indexChanges.getByText("retired-source.rs · Removed",{exact:true}).waitFor();
+ await indexChanges.getByRole("button",{name:/^added-delta.rs.*Added/}).click();
+ await page.locator(".source-code").filter({hasText:"pub fn added_delta()"}).waitFor();
+ await page.getByRole("button",{name:"AI context",exact:true}).click();
+ console.log("Repository index changes: paginated scoped delta, hidden path protection and desktop source navigation PASS");
  // Reattaching the same path after a different root cannot resurrect a grant.
  const otherRoot=join(data,"different-root");await mkdir(otherRoot);
  await page.evaluate(async({project,otherRoot,source})=>{await window.architect.call("project.update",{projectId:project.id,name:project.name,root:otherRoot});await window.architect.call("project.update",{projectId:project.id,name:project.name,root:source});},{project,otherRoot,source});
  assert.equal((await tool("repository_overview",{})).isError,true);
+ assert.equal((await tool("repository_changes",{generation:deltaStart.generation})).isError,true);
  console.log("MCP source scope: opt-in, bounded syntax search, exact source range, excluded/stale source denial, attachment revocation PASS");
  const work=JSON.parse((await tool("list_work_items",{})).content[0].text);assert.equal(work.items[0].title,"Smoke implementation");
  const coreArch=JSON.parse((await tool("search_architecture",{query:"Smoke core"})).content[0].text).items[0].id;

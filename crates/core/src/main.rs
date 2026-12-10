@@ -10,6 +10,7 @@ mod context;
 mod collaboration;
 mod registers;
 mod repository;
+mod identifier_search;
 mod repository_watch;
 mod semantic;
 mod shared;
