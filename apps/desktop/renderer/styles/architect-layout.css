@@ -632,3 +632,9 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .studio-stage-scroll[data-adaptive=true]>.studio-stage-size{flex:1}
 .studio-player-sizing{position:absolute;top:8px;right:84px;z-index:10;opacity:.28;display:flex;gap:4px}
 .studio-player-sizing:hover,.studio-player-sizing:focus-within{opacity:1}
+
+.studio-auto-layout[data-direction=column]>.studio-node[data-height-mode=fill]{flex:1 1 0;height:auto}
+.studio-auto-layout[data-direction=row]>.studio-node[data-width-mode=fill]{flex:1 1 0;width:auto}
+.studio-auto-layout[data-direction=row]>.studio-node[data-height-mode=fill]{height:auto;align-self:stretch}
+.studio-auto-layout[data-direction=grid]>.studio-node[data-height-mode=fill]{height:auto;align-self:stretch}
+.studio-native-binding .workspace>.studio-auto-layout>.studio-node[data-height-mode=fill]{min-height:0}

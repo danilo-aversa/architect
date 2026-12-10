@@ -326,7 +326,11 @@ async function nativeCatalogueAudit(){
   assert.equal(authorable,Object.keys(supported).length,"Every registered adapter must be exercised through the real catalogue");
   report.journeys.push({name:"Native Studio insertion and explicit unavailable classification",status:"PASS",source:"renderer-fixture",authorable,unavailable});
   // Real editor: native production shell + native Panel with nested Save.
+  // Remove earlier standalone probes so the shell is the sole root.
+  await editor.locator('.studio-inspector').getByRole("button",{name:"Input · FieldSelect",exact:true}).click();await editor.getByRole("button",{name:"Remove selected elements",exact:true}).click();
+  await editor.locator('.studio-inspector').getByRole("button",{name:"Button · Save",exact:true}).click();await editor.getByRole("button",{name:"Remove selected elements",exact:true}).click();
   await editor.getByRole("combobox",{name:"Screen layout",exact:true}).selectOption("column");
+  await editor.getByRole("combobox",{name:"Screen layout padding",exact:true}).selectOption("0");
   await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.architect-shell");
   await editor.locator(".studio-rail").getByRole("button",{name:"ArchitectShell",exact:true}).click();
   await editor.getByRole("combobox",{name:"Width sizing",exact:true}).selectOption("fill");

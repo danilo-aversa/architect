@@ -955,7 +955,7 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("pattern.record-actions","Record actions","Pattern","Place revision and actions in RecordToolbar outside the editor body scroll region.","editor","edit","apps/desktop/renderer/ui/Workspace.tsx"),
       ("pattern.progressive-disclosure","Progressive disclosure","Pattern","Use AccordionSection for optional detail while leaving primary task controls accessible.","detail","expand","apps/desktop/renderer/ui/Collections.tsx"),
       ("layout.collection-detail","Collection and detail","Layout","Use a consistent collection rail, detail editor, shared title and action toolbar.","workspace","edit","apps/desktop/renderer/styles/architect-layout.css"),
-      ("screen.architecture-ui","Architecture UI/UX","Screen/flow","Inspect native components and current implementation in the independent UI/UX workspace; edit concepts and metadata separately.","workspace","design","apps/desktop/renderer/architecture-panel.tsx")
+      ("screen.architecture-ui","Architecture UI/UX","Screen/flow","Inspect native components and current implementation in the independent UI/UX workspace; edit concepts and metadata separately.","workspace","design","apps/desktop/renderer/architecture-panel.tsx"),
       ("component.architect-shell","ArchitectShell","Layout","Reuse the actual Architect production shell, navigation and status regions with composed page content.","app-shell","compose","apps/desktop/renderer/ui/ArchitectShell.tsx"),
     ];
     let mut created=0;let mut entities=std::collections::HashMap::new();

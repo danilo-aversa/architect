@@ -18,6 +18,7 @@ export function ArchitectShell({projectName,expanded,onExpanded,hasProject,proje
  </aside>{children}</div>
  <footer className="status">{status}</footer>{overlay}</div>;
 }
+export function architectRouteOptions(){return [...groups.flatMap(g=>[...g.routes]),...footerRoutes].map(([id,label])=>({id,label}));}
 export function prototypeRoutes(active:string,onSelect:(id:string)=>void):ArchitectRoutes{
  return Object.fromEntries([...groups.flatMap(g=>[...g.routes]),...footerRoutes].map(([id])=>[id,{active:id===active,run:()=>onSelect(id)}]));
 }
