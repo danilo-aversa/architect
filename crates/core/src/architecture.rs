@@ -206,6 +206,9 @@ fn validate_ui(model:&Value)->Result<Value>{
             let component=ui_text(row,"componentKey",128)?;let revision=ui_text(row,"componentRevision",32)?;
             ensure!(component==""&&revision==""||component.as_str().is_some_and(|k|!k.is_empty()&&k.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'.'||b==b'-'||b==b'_'))&&revision.as_str().is_some_and(|r|r.parse::<u64>().is_ok_and(|n|n>0)),"Invalid catalogue component reference");
             node["componentKey"]=component;node["componentRevision"]=revision;
+            if row.get("size").is_some(){node["size"]=json!(ui_choice(row,"size",&["small","medium","large"])?);}
+            if row.get("presentation").is_some(){node["presentation"]=json!(ui_choice(row,"presentation",&["standard","icon"])?);}
+            if row.get("textRole").is_some(){node["textRole"]=json!(ui_choice(row,"textRole",&["span","p","h1","h2","h3","small","code"])?);}
         }
         nodes.push(node);
     }

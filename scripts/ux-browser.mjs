@@ -289,6 +289,17 @@ async function nativeCatalogueAudit(){
   await player.getByRole("combobox",{name:"FieldSelect",exact:true}).selectOption("1");
   assert.equal(await player.getByRole("combobox",{name:"FieldSelect",exact:true}).inputValue(),"1");
   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
+  await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.button");
+  await editor.getByRole("button",{name:"Button",exact:true}).click();
+  await editor.getByRole("combobox",{name:"Instance size",exact:true}).selectOption("large");
+  await editor.getByRole("combobox",{name:"Instance icon",exact:true}).selectOption("save");
+  assert.equal(await editor.getByLabel("Element background",{exact:true}).count(),0);
+  const instance=editor.locator('[data-native-binding="component.button"] button');
+  await instance.waitFor();assert.equal(await instance.getAttribute("data-size"),"large");assert.equal(await instance.locator("svg").count(),1);
+  assert.equal(await instance.evaluate(e=>e.closest(".studio-node").hasAttribute("data-native-instance")),true);
+  await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
+  await player.locator('[data-native-binding="component.button"] button[data-size=large]').waitFor();
+  await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
   await editor.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
   assert.deepEqual(errors,[],"Native component specimen console errors");
   assert.deepEqual(await p.evaluate(()=>window.__uxFixture.errors.slice()),[],"Native component specimen fixture errors");

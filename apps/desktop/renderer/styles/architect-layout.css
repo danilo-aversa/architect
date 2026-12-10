@@ -534,8 +534,10 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .arch-visual-heading>h2{font-size:var(--wb-h1)!important;color:var(--wb-fg)}
 
 .studio-native-binding{min-width:0;width:100%;height:100%;padding:0;margin:0;border:0;overflow:hidden}
-.studio-native-binding>.wb-button,.studio-native-binding>.ar-nav-button,.studio-native-binding>.wb-list-row{width:100%;height:100%;font-size:inherit}
-.studio-native-binding>.ar-field-label{padding:2px;min-width:0}
+.studio-node[data-native-instance=true]{background:transparent;border:0;border-radius:0;box-shadow:none}
+.studio-native-binding{display:block}
+.studio-native-binding>.wb-button,.studio-native-binding>.ar-nav-button,.studio-native-binding>.wb-list-row{max-width:100%}
+.studio-native-binding>.ar-field-label{min-width:0}
 
 /* Fit the complete image into the actual preview region, not into a height
    estimated from the outer viewport. Never clip a reference or distort it. */

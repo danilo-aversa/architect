@@ -20,7 +20,7 @@ import {ShellSurface} from "./ShellSurface.js";
 import {defaultSectionLayout} from "./layout-model.js";
 import {Layout,Text,ScrollableContent,RecordTitleInput,Form,FieldGroup,FieldLabel,FieldInput,FieldSelect,FieldOption,FieldTextArea,NavButton,ConnectionDot,EditableGrid,GridHead,GridBody,GridRow,GridHeader,GridCell} from "./Structure.js";
 import {CollectionHeader,WorkspaceEmpty,Metrics,RecordToolbar,RecordBody,PrototypeCanvas,PrototypeImage,PrototypeComparison,WorkspacePage,WorkspaceNavigation} from "./Workspace.js";
-import {StudioEditor,StudioPlayer,StudioWindow,type StudioDocument} from "./PrototypeStudio.js";
+import {StudioEditor,StudioPlayer,StudioWindow,StudioNativeButton,type StudioDocument} from "./PrototypeStudio.js";
 import {MarkdownView,MarkdownBlocks} from "./MarkdownView.js";
 import {SourceEditor} from "./SourceEditor.js";
 import type {DataRow,DataColumn} from "./data-model.js";
@@ -57,7 +57,7 @@ function Specimen({componentKey}:{componentKey:string}){
  let specimen:ReactNode;
  switch(k){
  case "native-component-preview":specimen=<NativeComponentPreview componentKey="component.button" theme="current"/>;break;
- case "button":specimen=<>{variants.map(v=><div className="native-specimen-row" key={v}><span>{v}</span><Button variant={v} onClick={()=>act(v)}>Button</Button><Button variant={v} icon="save" onClick={()=>act(v+" icon")}>Save</Button><Button variant={v} disabled>Disabled</Button><Button variant={v} loading>Loading</Button></div>)}<Divider/>{sizes.map(s=><div className="native-specimen-row" key={s}><span>{s}</span><Button variant="primary" size={s} onClick={()=>act(s)}>Button</Button><Button size={s} presentation="icon" aria-label={s+" icon"} icon="add">{null}</Button></div>)}</>;break;
+ case "button":specimen=<>{variants.map(v=><div className="native-specimen-row" key={v}><span>{v}</span><StudioNativeButton label="Button" variant={v} state="Default" onAction={()=>act(v)}/><StudioNativeButton label="Save" variant={v} state="Default" icon="save" onAction={()=>act(v+" icon")}/><StudioNativeButton label="Disabled" variant={v} state="Disabled" onAction={()=>{}}/><StudioNativeButton label="Loading" variant={v} state="Loading" onAction={()=>{}}/></div>)}<Divider/>{sizes.map(s=><div className="native-specimen-row" key={s}><span>{s}</span><StudioNativeButton label="Button" variant="primary" size={s} state="Default" onAction={()=>act(s)}/><StudioNativeButton label={s+" icon"} variant="secondary" size={s} presentation="icon" icon="add" state="Default" onAction={()=>{}}/></div>)}</>;break;
  case "nav-button":specimen=<div className="native-specimen-row">{nav.map(i=><NavButton key={i.id} active={active===i.id} onClick={()=>setActive(i.id)}><Icon name={i.icon}/>{i.label}</NavButton>)}</div>;break;
  case "list-row":specimen=<div className="native-specimen-column"><ListRow selected={checked} onClick={()=>setChecked(true)} label="Selected record" detail="Decision · r2"/><ListRow selected={!checked} onClick={()=>setChecked(false)} label="Other record" detail="Note · r1"/><ListRow disabled label="Disabled record"/></div>;break;
  case "collection-header":specimen=<CollectionHeader label="Records" addLabel="New specimen" onAdd={()=>act("New record")}><IconButton name="library" label="Library" onClick={()=>act("Library")}/></CollectionHeader>;break;

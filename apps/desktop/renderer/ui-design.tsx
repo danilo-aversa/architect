@@ -70,8 +70,8 @@ function StudioLaunch({projectId,value,onChange}:{projectId:string;value:UiDesig
      const page:{items:Array<{uiKey?:string;uiSubtype?:string;name:string;revision:string;status:string}>;nextOffset:number|null}=await window.architect.call("architecture.list",{projectId,domain:"ui",query:"",limit:30,offset});
      for(const v of page.items){
       if(!v.uiKey||!["Primitive","Component","Pattern","Layout"].includes(v.uiSubtype||"")||v.status==="Retired")continue;
-      const kind=studioNativeKind(v.uiKey);if(!kind)continue;
-      all.push({key:v.uiKey,name:v.name,revision:v.revision,kind});
+      const kind=studioNativeKind(v.uiKey);
+      all.push({key:v.uiKey,name:v.name,revision:v.revision,kind:kind||"Frame",available:!!kind});
      }
      if(page.nextOffset!==null&&page.nextOffset<=offset)throw Error("Invalid catalogue pagination");offset=page.nextOffset;if(!active)return;
     }
