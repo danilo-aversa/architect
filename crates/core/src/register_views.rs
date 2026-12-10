@@ -58,7 +58,41 @@ fn normalize(c: &Connection, register: &str, data: &Value) -> Result<Value> {
         };
         result.push(json!({"id":key,"width":width}));
     }
-    Ok(json!({"query":query,"direction":direction,"sortColumnId":sort,"columns":result}))
+    let filters=normalize_filters(&allowed,data.get("filters"))?;
+    let mut settings=json!({"query":query,"direction":direction,"sortColumnId":sort,"columns":result});
+    if !filters.is_empty() { settings["filters"]=json!(filters); }
+    Ok(settings)
+}
+
+pub(super) fn convert_column_filters(
+    c:&Connection, register:&str, column:&str, target:&Value, digest:&mut Sha256,
+)->Result<(Vec<(String,Value)>,Vec<String>)> {
+    let mut updates=Vec::new();
+    let mut blocked=Vec::new();
+    for view in list(c,register)? {
+        let Some(filters)=view["settings"]["filters"].as_array() else { continue; };
+        if !filters.iter().any(|f| f["columnId"]==column) { continue; }
+        digest.update(serde_json::to_vec(&view)?);
+        let mut settings=view["settings"].clone();
+        let mut failed=false;
+        for filter in settings["filters"].as_array_mut().unwrap().iter_mut().filter(|f|f["columnId"]==column) {
+            let op=s(filter,"operator")?;
+            match convert_column_value(target,&filter["value"]).and_then(|value|{
+                validate_filter(target,op,&value)?;
+                Ok(value)
+            }) {
+                Ok(value)=>filter["value"]=value,
+                Err(_)=>{failed=true;break;}
+            }
+        }
+        if failed {
+            blocked.push(s(&view,"name")?.to_owned());
+        } else if settings!=view["settings"] {
+            ensure!(rev(&view)?<i64::MAX,"Saved view revision is exhausted");
+            updates.push((s(&view,"id")?.to_owned(),settings));
+        }
+    }
+    Ok((updates,blocked))
 }
 
 pub(crate) fn validate(c: &Connection, register: &str) -> Result<()> {

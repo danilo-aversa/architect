@@ -9,6 +9,7 @@ use sha2::{Digest,Sha256};
 const MAX_COLS: i64=32;
 const MAX_CELL_BYTES:usize=4096;
 const MAX_ROWS:i64=20;
+const MAX_FILTERS:usize=8;
 const MAX_QUERY_BYTES:usize=2*1024*1024;
 const TABLE:&str="id,project_id,name,revision,updated_at";
 const COLUMN:&str="id,name,kind,position,options";
@@ -77,6 +78,33 @@ fn validate_cell(col:&Value,v:&Value)->Result<()>{
     }
     Ok(())
 }
+fn validate_filter(column:&Value, op:&str, value:&Value)->Result<()> {
+    match op {
+        "null"|"notNull"=>ensure!(value.is_null(),"Null checks do not take a value"),
+        "eq"|"ne"=>ensure!(!value.is_null(),"Use a null check for missing values"),
+        "lt"|"lte"|"gt"|"gte"=>{
+            ensure!(matches!(column["kind"].as_str(),Some("Number"|"Date")),"Ordering filters require a number or date column");
+            ensure!(!value.is_null(),"Filter value is required");
+        }
+        _=>bail!("Unknown filter condition")
+    }
+    validate_cell(column,value)
+}
+
+fn normalize_filters(columns:&[Value], raw:Option<&Value>)->Result<Vec<Value>> {
+    let Some(raw)=raw else { return Ok(Vec::new()); };
+    let items=raw.as_array().ok_or_else(||anyhow!("Filters must be an array"))?;
+    ensure!(items.len()<=MAX_FILTERS,"Use at most {MAX_FILTERS} filters");
+    items.iter().map(|filter|{
+        let key=id(filter,"columnId")?;
+        let column=columns.iter().find(|column| column["id"]==key).context("Filter column is outside this register")?;
+        let op=s(filter,"operator")?;
+        let value=filter.get("value").unwrap_or(&Value::Null);
+        validate_filter(column,op,value)?;
+        Ok(json!({"columnId":key,"operator":op,"value":value}))
+    }).collect()
+}
+
 fn column_definition(a:&Value)->Result<(&str,&str,Value)>{
     let name=field(a,"name",128,true)?.trim();let kind=s(a,"kind")?;
     ensure!(!name.is_empty(),"Column name is required");
@@ -179,10 +207,12 @@ fn edit_column(c:&mut Connection,p:&str,t:&str,a:&Value,apply:bool)->Result<Valu
             }
         }
     }
+    let (view_updates,blocked_views)=register_views::convert_column_filters(&tx,t,id,&target,&mut digest)?;
     let token = format!("{:x}",digest.finalize());
     let result = if apply {
         ensure!(s(a,"token")?==token, "Column or cells changed; preview the conversion again");
         ensure!(invalid==0,"Column contains incompatible values");
+        ensure!(blocked_views.is_empty(),"Edit the incompatible filters in the saved views first");
         if schema_changed {
             let next=expected.checked_add(1).context("Register revision is exhausted")?;
             let mut update = tx.prepare(&format!(
@@ -192,11 +222,15 @@ fn edit_column(c:&mut Connection,p:&str,t:&str,a:&Value,apply:bool)->Result<Valu
             drop(update);
             tx.execute("UPDATE register_columns SET name=?,kind=?,options=? WHERE register_id=? AND id=?",
                 params![name,kind,options.to_string(),t,id])?;
+            for (id,settings) in view_updates {
+                tx.execute(&format!("UPDATE register_views SET settings=?,revision=revision+1,updated_at={NOW} WHERE register_id=? AND id=?"),
+                    params![settings.to_string(),t,id])?;
+            }
             touch(&tx,p,t,"register.column.update",&next.to_string(),true)?;
         }
         detail(&tx,p,t)?
     } else {
-        json!({"token":token,"converted":changes,"incompatible":invalid,"examples":examples,"conflicts":conflicts})
+        json!({"token":token,"converted":changes,"incompatible":invalid,"examples":examples,"conflicts":conflicts,"blockedViews":blocked_views})
     };
     tx.commit()?;
     Ok(result)
@@ -229,9 +263,10 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
     let sort=a.get("sortColumnId").and_then(Value::as_str).unwrap_or("");ensure!(sort.is_empty()||valid.contains(sort),"Unknown sort column");
     let direction=a.get("direction").and_then(Value::as_str).unwrap_or("asc");ensure!(["asc","desc"].contains(&direction),"Invalid sort direction");
     let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
+    let filters=normalize_filters(cols,a.get("filters"))?;
     let (limit,offset)=page(a);let limit=limit.min(MAX_ROWS);
     let row_position=|r:&Row<'_>|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?));
-    let ids=if sort.is_empty()&&q.is_empty(){
+    let ids=if sort.is_empty()&&q.is_empty()&&filters.is_empty(){
         let mut st=c.prepare("SELECT id,position FROM register_rows WHERE register_id=? ORDER BY position LIMIT ? OFFSET ?")?;
         let rows=st.query_map(params![t,limit+1,offset],row_position)?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -241,10 +276,27 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
         let sql=format!("SELECT r.id,r.position FROM register_rows r
             LEFT JOIN register_cells sc ON sc.register_id=r.register_id AND sc.row_id=r.id AND sc.column_id=?1
             WHERE r.register_id=?2 AND (?3='' OR EXISTS(SELECT 1 FROM register_cells f WHERE f.register_id=r.register_id AND f.row_id=r.id AND json_type(f.value)!='null' AND instr(lower(CAST(json_extract(f.value,'$') AS TEXT)),lower(?3))>0))
+            AND NOT EXISTS (
+                SELECT 1 FROM json_each(?6) rule
+                LEFT JOIN register_cells fc ON fc.register_id=r.register_id AND fc.row_id=r.id AND fc.column_id=json_extract(rule.value,'$.columnId')
+                WHERE (CASE json_extract(rule.value,'$.operator')
+                    WHEN 'null' THEN COALESCE(json_type(fc.value),'null')='null'
+                    WHEN 'notNull' THEN json_type(fc.value)<>'null'
+                    ELSE (json_type(fc.value)=json_type(rule.value,'$.value')
+                          OR (json_type(fc.value) IN ('integer','real') AND json_type(rule.value,'$.value') IN ('integer','real')))
+                         AND (CASE json_extract(rule.value,'$.operator')
+                            WHEN 'eq' THEN json_extract(fc.value,'$')=json_extract(rule.value,'$.value')
+                            WHEN 'ne' THEN json_extract(fc.value,'$')<>json_extract(rule.value,'$.value')
+                            WHEN 'lt' THEN json_extract(fc.value,'$')<json_extract(rule.value,'$.value')
+                            WHEN 'lte' THEN json_extract(fc.value,'$')<=json_extract(rule.value,'$.value')
+                            WHEN 'gt' THEN json_extract(fc.value,'$')>json_extract(rule.value,'$.value')
+                            WHEN 'gte' THEN json_extract(fc.value,'$')>=json_extract(rule.value,'$.value')
+                         END)
+                END) IS NOT TRUE)
             ORDER BY CASE WHEN ?1='' THEN 0 WHEN sc.value IS NULL OR json_type(sc.value)='null' THEN 1 ELSE 0 END,
             json_extract(sc.value,'$') {order},r.position,r.id LIMIT ?4 OFFSET ?5");
         let mut st=c.prepare(&sql)?;
-        let rows=st.query_map(params![sort,t,q,limit+1,offset],row_position)?;
+        let rows=st.query_map(params![sort,t,q,limit+1,offset,serde_json::to_string(&filters)?],row_position)?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     let mut items=Vec::new();let mut response_bytes=serde_json::to_vec(&meta)?.len()+512;let mut cellq=c.prepare("SELECT column_id,value,revision FROM register_cells WHERE register_id=? AND row_id=?")?;
@@ -490,6 +542,42 @@ mod tests{
     fn uid()->String{Uuid::new_v4().to_string()}
     fn project(c:&mut Connection)->String{super::super::dispatch(c,"project.create",&json!({"name":"Test"})).unwrap()["id"].as_str().unwrap().to_string()}
     #[test]
+    fn typed_filters_distinguish_zero_false_empty_and_null_before_paging() {
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=project(&mut c);
+        let (t,num,flag,code)=(uid(),uid(),uid(),uid());
+        dispatch(&mut c,"register.create",&json!({"projectId":p,"registerId":t,"name":"Inventory"})).unwrap();
+        for (i,column,name,kind) in [(1,&num,"Quantity","Number"),(2,&flag,"Ready","Boolean"),(3,&code,"Code","Text")] {
+            dispatch(&mut c,"register.column.add",&json!({"projectId":p,"registerId":t,"columnId":column,"name":name,"kind":kind,"revision":i.to_string()})).unwrap();
+        }
+        let rows: Vec<_>=(0..4).map(|_|uid()).collect();
+        for (i,row) in rows.iter().enumerate() {
+            dispatch(&mut c,"register.row.add",&json!({"projectId":p,"registerId":t,"rowId":row})).unwrap();
+            let values=[(json!(0),json!(false),json!("")),(json!(0),json!(true),json!("001")),
+                (json!(2),json!(false),json!("001")),(Value::Null,Value::Null,Value::Null)];
+            let (n,f,s)=&values[i];
+            for (column,value) in [(&num,n),(&flag,f),(&code,s)] {
+                dispatch(&mut c,"register.cell.set",&json!({"projectId":p,"registerId":t,"columnId":column,"rowId":row,"value":value,"revision":"0"})).unwrap();
+            }
+        }
+        let filter=|column:&str,operator:&str,value:Value|json!({"columnId":column,"operator":operator,"value":value});
+        let mut read=|filters:Vec<Value>|dispatch(&mut c,"register.query",&json!({
+            "projectId":p,"registerId":t,"filters":filters,"columnIds":[code],"limit":1
+        }));
+        let zero=read(vec![filter(&num,"eq",json!(0)),filter(&flag,"eq",json!(false))]).unwrap();
+        assert_eq!(zero["items"][0]["id"],rows[0]);
+        assert_eq!(zero["items"][0]["cells"][&code]["value"],"");
+        assert!(zero["items"][0]["cells"][&flag].is_null());
+        let next=read(vec![filter(&num,"gte",json!(0)),filter(&code,"eq",json!("001"))]).unwrap();
+        assert_eq!(next["items"][0]["id"],rows[1]);
+        assert_eq!(next["nextOffset"],1);
+        assert_eq!(read(vec![filter(&code,"null",Value::Null)]).unwrap()["items"][0]["id"],rows[3]);
+        assert_eq!(read(vec![filter(&code,"eq",json!(""))]).unwrap()["items"][0]["id"],rows[0]);
+        assert!(read(vec![filter(&flag,"eq",json!(0))]).is_err());
+        assert!(read(vec![filter(&code,"gte",json!("001"))]).is_err());
+    }
+
+    #[test]
     fn column_conversion_preserves_ids_and_revalidates_exact_cells() {
         let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
         let p = project(&mut c);
@@ -518,6 +606,19 @@ mod tests{
         cell2["revision"] = json!("1");
         cell2["value"] = Value::Null;
         dispatch(&mut c,"register.cell.set",&cell2).unwrap();
+        let view=uid();
+        let mut view_req=json!({"projectId":p,"registerId":t,"viewId":view,"name":"Filtered",
+            "settings":{"query":"","direction":"asc","sortColumnId":"","columns":[{"id":col}],
+            "filters":[{"columnId":col,"operator":"eq","value":"007"}]}});
+        dispatch(&mut c,"register.view.save",&view_req).unwrap();
+        let blocked=dispatch(&mut c,"register.column.preview",&change).unwrap();
+        assert_eq!(blocked["incompatible"],0);
+        assert_eq!(blocked["blockedViews"],json!(["Filtered"]));
+        change["token"]=blocked["token"].clone();
+        assert!(dispatch(&mut c,"register.column.update",&change).is_err());
+        view_req["revision"]=json!("1");
+        view_req["settings"]["filters"][0]["value"]=json!("17");
+        dispatch(&mut c,"register.view.save",&view_req).unwrap();
         let preview = dispatch(&mut c,"register.column.preview",&change).unwrap();
         assert_eq!(preview["incompatible"],0);
         assert_eq!(preview["examples"][0]["after"],42);
@@ -533,6 +634,9 @@ mod tests{
         assert_eq!(saved["columns"][0]["id"],col);
         assert_eq!(saved["columns"][0]["name"],"Cost");
         assert_eq!(saved["columns"][0]["kind"],"Number");
+        let saved_view=register_views::list(&c,&t).unwrap().remove(0);
+        assert_eq!(saved_view["settings"]["filters"][0]["value"],17);
+        assert_eq!(saved_view["revision"],"3");
         assert_eq!(dispatch(&mut c,"register.cell.get",&cell).unwrap(),json!({"value":17,"revision":"3"}));
         assert_eq!(dispatch(&mut c,"register.cell.get",&cell2).unwrap(),json!({"value":null,"revision":"2"}));
         cell["revision"] = json!("2");

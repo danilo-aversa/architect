@@ -101,7 +101,8 @@ function RegisterPasteDialog({projectId,result,onApply,onClose}: {
 }
 
 type ViewColumn={id:string;width:number|null};
-type ViewSettings={query:string;direction:string;sortColumnId:string;columns:ViewColumn[]};
+type Filter={columnId:string;operator:string;value:Scalar};
+type ViewSettings={filters?:Filter[];query:string;direction:string;sortColumnId:string;columns:ViewColumn[]};
 type RegisterView={id:string;name:string;revision:string;settings:ViewSettings};
 type ViewDraftColumn={column:Column;visible:boolean;width:string};
 
@@ -159,12 +160,12 @@ function RegisterViewDialog({target,columns,onSave,onClose}: {
 }
 
 type ColumnPreview={
- token:string;converted:number;incompatible:number;
+ blockedViews:string[];token:string;converted:number;incompatible:number;
  examples:{row:number;before:Scalar;after:Scalar}[];
  conflicts:{row:number;before:Scalar;reason:string}[];
 };
 function ColumnEditDialog({projectId,register,onBusy,onSaved,onClose}:{
- projectId:string;register:Register;onBusy:(busy:boolean)=>void;onSaved:()=>Promise<void>;onClose:()=>void;
+ projectId:string;register:Register;onBusy:(busy:boolean)=>void;onSaved:(register:Register,columnId:string)=>Promise<void>;onClose:()=>void;
 }){
  const initial=register.columns[0];
  const [draft,setDraft]=useState(initial);
@@ -176,14 +177,14 @@ function ColumnEditDialog({projectId,register,onBusy,onSaved,onClose}:{
   setDraft(next);setPreview(null);setError("");
  }
  async function submit(apply:boolean){
-  if(lock.current||!draft.name.trim()||(apply&&(!preview||preview.incompatible)))return;
+  if(lock.current||!draft.name.trim()||(apply&&(!preview||preview.incompatible||preview.blockedViews.length)))return;
   lock.current=true;setBusy(true);onBusy(true);setError("");
   const input={projectId,registerId:register.id,columnId:draft.id,revision:register.revision,
    name:draft.name,kind:draft.kind,options:draft.kind==="Select"?options.split("\n").map(v=>v.trim()).filter(Boolean):[]};
   try{
    if(apply&&preview){
-    await api.call("register.column.update",{...input,token:preview.token});
-    await onSaved();onClose();
+    const updated=await api.call<Register>("register.column.update",{...input,token:preview.token});
+    await onSaved(updated,draft.id);onClose();
    }else setPreview(await api.call<ColumnPreview>("register.column.preview",input));
   }catch(e){setPreview(null);setError(String(e));}
   finally{lock.current=false;setBusy(false);onBusy(false);}
@@ -191,7 +192,7 @@ function ColumnEditDialog({projectId,register,onBusy,onSaved,onClose}:{
  return <ModalWindow open title="Edit register column" onClose={()=>{if(!busy)onClose();}} footer={<>
   <Button disabled={busy} onClick={onClose}>Cancel</Button>
   <Button disabled={busy||!draft.name.trim()} onClick={()=>void submit(false)}>Preview changes</Button>
-  <Button variant="primary" disabled={busy||!preview||preview.incompatible>0} onClick={()=>void submit(true)}>Apply column change</Button>
+  <Button variant="primary" disabled={busy||!preview||preview.incompatible>0||preview.blockedViews.length>0} onClick={()=>void submit(true)}>Apply column change</Button>
  </>}>
   <FieldGroup disabled={busy}>
    <FieldLabel>Column<FieldSelect aria-label="Column to edit" value={draft.id} onChange={e=>{
@@ -211,7 +212,77 @@ function ColumnEditDialog({projectId,register,onBusy,onSaved,onClose}:{
    {preview.conflicts.map(row=><Text as="p" key={row.row}>Row {row.row} · {JSON.stringify(row.before)} · {row.reason}</Text>)}
    {preview.examples.map(row=><Text as="p" key={row.row}>Row {row.row} · {JSON.stringify(row.before)} → {JSON.stringify(row.after)}</Text>)}
    {preview.incompatible>0&&<Text as="p">Edit incompatible cells before applying the change.</Text>}
+   {preview.blockedViews.length>0&&<Text as="p">Edit incompatible filters in these saved views: {preview.blockedViews.join(", ")}.</Text>}
   </ScrollableContent>}
+  {error&&<Text role="alert">{error}</Text>}
+ </ModalWindow>;
+}
+
+const filterOperators=[
+ ["eq","Equals"],["ne","Does not equal"],["lt","Less than"],["lte","At most"],["gt","Greater than"],["gte","At least"],
+ ["null","Is null"],["notNull","Is set"],
+];
+type FilterDraft={id:string;columnId:string;operator:string;input:string};
+function RegisterFilterDialog({columns,filters,onApply,onClose}:{
+ columns:Column[];filters:Filter[];onApply:(filters:Filter[])=>void;onClose:()=>void;
+}){
+ const [drafts,setDrafts]=useState<FilterDraft[]>(()=>filters.map(f=>({...f,id:crypto.randomUUID(),input:display(f.value)})));
+ const [error,setError]=useState("");
+ function revise(id:string,patch:Partial<FilterDraft>){
+  setDrafts(previous=>previous.map(f=>f.id===id?{...f,...patch}:f));setError("");
+ }
+ function submit(){
+  try{
+   onApply(drafts.map(f=>{
+    const col=columns.find(c=>c.id===f.columnId);
+    if(!col)throw Error("Choose a column.");
+    let value:Scalar=f.input;
+    if(f.operator==="null"||f.operator==="notNull")value=null;
+    else if(col.kind==="Number"){
+     value=Number(f.input);
+     if(!f.input.trim()||!Number.isFinite(value)||Math.abs(value)>Number.MAX_SAFE_INTEGER)throw Error("Enter a supported number.");
+    }else if(col.kind==="Boolean"){
+     if(f.input!=="true"&&f.input!=="false")throw Error("Choose true or false.");
+     value=f.input==="true";
+    }else if(col.kind==="Select"&&!col.options.includes(f.input))throw Error("Choose a column option.");
+    else if(col.kind==="Date"&&!f.input)throw Error("Choose a date.");
+    if(typeof value==="string"&&(value.includes("\0")||new TextEncoder().encode(value).length>4096))throw Error("Enter valid text up to 4096 bytes.");
+    if(col.kind==="Link"&&typeof value==="string"&&value&&!/^https?:\/\/[^\s]*$/.test(value))throw Error("Enter an HTTP(S) URL.");
+    return {columnId:f.columnId,operator:f.operator,value};
+   }));
+  }catch(e){setError(e instanceof Error?e.message:String(e));}
+ }
+ return <ModalWindow open title="Filter register rows" onClose={onClose} footer={<>
+  <Button onClick={onClose}>Cancel</Button>
+  <Button variant="primary" onClick={submit}>Apply filters</Button>
+ </>}>
+  {!drafts.length&&<Text as="p">No column filters.</Text>}
+  <ScrollableContent label="Filter conditions">
+   {drafts.map((f,i)=>{
+    const col=columns.find(c=>c.id===f.columnId);
+    const label="Condition "+(i+1);
+    const ordered=col?.kind==="Number"||col?.kind==="Date";
+    const choices=ordered?filterOperators:filterOperators.filter(([op])=>["eq","ne","null","notNull"].includes(op));
+    const takesValue=f.operator!=="null"&&f.operator!=="notNull";
+    return <Layout key={f.id} className="arch-block">
+     <FieldLabel>Column<FieldSelect aria-label={label+" column"} value={f.columnId} onChange={e=>revise(f.id,{columnId:e.target.value,operator:"eq",input:""})}>
+      {columns.map(column=><FieldOption key={column.id} value={column.id}>{column.name}</FieldOption>)}
+     </FieldSelect></FieldLabel>
+     <FieldLabel>Condition<FieldSelect aria-label={label+" operation"} value={f.operator} onChange={e=>revise(f.id,{operator:e.target.value})}>
+      {choices.map(([op,text])=><FieldOption key={op} value={op}>{text}</FieldOption>)}
+     </FieldSelect></FieldLabel>
+     {takesValue&&<FieldLabel>Value{col?.kind==="Boolean"||col?.kind==="Select"?
+      <FieldSelect aria-label={label+" value"} value={f.input} onChange={e=>revise(f.id,{input:e.target.value})}>
+       <FieldOption value="" disabled>Choose</FieldOption>
+       {(col.kind==="Boolean"?["true","false"]:col.options).map(v=><FieldOption key={v}>{v}</FieldOption>)}
+      </FieldSelect>:
+      <FieldInput aria-label={label+" value"} value={f.input} onChange={e=>revise(f.id,{input:e.target.value})} type={col?.kind==="Date"?"date":"text"} inputMode={col?.kind==="Number"?"decimal":undefined}/>
+     }</FieldLabel>}
+     <Button presentation="icon" aria-label={"Remove "+label.toLowerCase()} onClick={()=>{setDrafts(p=>p.filter(d=>d.id!==f.id));setError("");}}><Icon name="remove"/></Button>
+    </Layout>;
+   })}
+  </ScrollableContent>
+  <Button disabled={drafts.length>=8||!columns.length} onClick={()=>{setDrafts(p=>[...p,{id:crypto.randomUUID(),columnId:columns[0].id,operator:"eq",input:""}]);setError("");}}>Add condition</Button>
   {error&&<Text role="alert">{error}</Text>}
  </ModalWindow>;
 }
@@ -225,13 +296,14 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
  const activeView=views.find(view=>view.id===viewId);
  const [paste,setPaste]=useState<Result|null>(null);
  const [columnEdit,setColumnEdit]=useState<Register|null>(null);
+ const [filters,setFilters]=useState<Filter[]>([]),[filterEdit,setFilterEdit]=useState(false);
  const [delimiter,setDelimiter]=useState("comma");
  const ticket=useRef(0);const writeLock=useRef(false);
  const [loading,setLoading]=useState(false),[previous,setPrevious]=useState<number[]>([]),[editorEpoch,setEditorEpoch]=useState(0);
  async function list(o=0){const r=await api.call<{items:Register[];nextOffset:number|null}>("register.list",{projectId,limit:40,offset:o});setTables(v=>o?[...v,...r.items]:r.items);setTableMore(r.nextOffset);}
- async function load(id=active,o=offset){if(!id){setLoading(false);return;}const n=++ticket.current;setLoading(true);try{const r=await api.call<Result>("register.query",{projectId,registerId:id,query,sortColumnId:sort,direction,limit:10,offset:o,...(activeView?{columnIds:activeView.settings.columns.map(column=>column.id)}:{})});if(n===ticket.current)setResult(r);}catch(e){if(n===ticket.current)setMessage(String(e));}finally{if(n===ticket.current)setLoading(false);}}
+ async function load(id=active,o=offset,conditions=filters){if(!id){setLoading(false);return;}const n=++ticket.current;setLoading(true);try{const r=await api.call<Result>("register.query",{projectId,registerId:id,query,sortColumnId:sort,direction,filters:conditions,limit:10,offset:o,...(activeView?{columnIds:activeView.settings.columns.map(column=>column.id)}:{})});if(n===ticket.current)setResult(r);}catch(e){if(n===ticket.current)setMessage(String(e));}finally{if(n===ticket.current)setLoading(false);}}
  useEffect(()=>{void list().catch(e=>setMessage(String(e)));},[projectId]);
- useEffect(()=>{setLoading(!!active);const timer=setTimeout(()=>void load(),120);return()=>{clearTimeout(timer);ticket.current++;};},[active,query,sort,direction,offset,activeView?.id,activeView?.revision]);
+ useEffect(()=>{setLoading(!!active);const timer=setTimeout(()=>void load(),120);return()=>{clearTimeout(timer);ticket.current++;};},[active,query,sort,direction,filters,offset,activeView?.id,activeView?.revision]);
  useEffect(()=>{
   setViews([]);setViewId("");setViewEdit(null);
   if(!active)return;
@@ -241,29 +313,29 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
    .catch(error=>{if(current)setMessage(String(error));});
   return()=>{current=false;};
  },[projectId,active]);
- useEffect(()=>api.onRegisterChanged(change=>{if(change.projectId===projectId&&change.registerId===active){if(hasDraft()||hasPending()){setMessage("Register updated by AI. Draft preserved; refresh after saving or resetting.");}else{void load();setMessage("Register updated by AI");}}}),[projectId,active,query,sort,direction,offset,activeView?.id,activeView?.revision]);
+ useEffect(()=>api.onRegisterChanged(change=>{if(change.projectId===projectId&&change.registerId===active){if(hasDraft()||hasPending()){setMessage("Register updated by AI. Draft preserved; refresh after saving or resetting.");}else{void load();setMessage("Register updated by AI");}}}),[projectId,active,query,sort,direction,filters,offset,activeView?.id,activeView?.revision]);
  function hasDraft(){return !!document.querySelector('.register-dialog [data-dirty="true"]');}
  function hasPending(){return !!document.querySelector('.register-dialog [data-saving="true"]');}
  function canLeave(){if(hasPending()||writeLock.current){setMessage("A save is in progress.");return false;}if(!hasDraft())return true;if(!confirm("Discard unsaved cell edits?"))return false;setEditorEpoch(v=>v+1);return true;}
  function resetPaging(){setOffset(0);setPrevious([]);}
  useEffect(()=>{const handler=(e:BeforeUnloadEvent)=>{if(hasDraft()||hasPending()||writeLock.current){e.preventDefault();e.returnValue="";}};window.addEventListener("beforeunload",handler);return()=>window.removeEventListener("beforeunload",handler);},[]);
- function choose(id:string){if(id===active||writeLock.current||!canLeave())return;setResult(null);setMode("");setQuery("");setSort("");setDirection("asc");resetPaging();setActive(id);}
+ function choose(id:string){if(id===active||writeLock.current||!canLeave())return;setResult(null);setMode("");setQuery("");setSort("");setDirection("asc");setFilters([]);resetPaging();setActive(id);}
  function form(m:string){if(!canLeave())return;setMode(m);setName(m==="rename"?result?.register.name||"":"");setKind("Text");setOptions("");setMessage("");}
  async function mutate(){if(writeLock.current||!name.trim())return;writeLock.current=true;setBusy(true);setMessage("");try{
     let id=active;if(mode==="new"){id=crypto.randomUUID();await api.call("register.create",{projectId,registerId:id,name});}
     else if(result&&id){await api.call(mode==="rename"?"register.rename":"register.column.add",{projectId,registerId:id,revision:result.register.revision,name,...(mode==="column"?{columnId:crypto.randomUUID(),kind,options:kind==="Select"?options.split("\n").map(v=>v.trim()).filter(Boolean):[]}: {})});}
-    setMode("");await list();if(id!==active&&id){setResult(null);setQuery("");setSort("");resetPaging();setActive(id);}else await load();setMessage("Register saved");
+    setMode("");await list();if(id!==active&&id){setResult(null);setQuery("");setSort("");setFilters([]);resetPaging();setActive(id);}else await load();setMessage("Register saved");
  }catch(e){setMessage(String(e));}finally{writeLock.current=false;setBusy(false);}}
- async function addRow(){if(!active||writeLock.current||!canLeave())return;writeLock.current=true;setBusy(true);try{const r=await api.call<Row>("register.row.add",{projectId,registerId:active,rowId:crypto.randomUUID()});setQuery("");setSort("");setDirection("asc");const target=r.position-1;setPrevious(target>0?[0]:[]);setOffset(target);if(!query&&!sort&&direction==="asc"&&target===offset)await load(active,target);setMessage("Row added");}catch(e){setMessage(String(e));}finally{writeLock.current=false;setBusy(false);}}
+ async function addRow(){if(!active||writeLock.current||!canLeave())return;writeLock.current=true;setBusy(true);try{const r=await api.call<Row>("register.row.add",{projectId,registerId:active,rowId:crypto.randomUUID()});setQuery("");setSort("");setDirection("asc");setFilters([]);const target=r.position-1;setPrevious(target>0?[0]:[]);setOffset(target);if(!query&&!sort&&!filters.length&&direction==="asc"&&target===offset)await load(active,target);setMessage("Row added");}catch(e){setMessage(String(e));}finally{writeLock.current=false;setBusy(false);}}
  async function save(row:Row,col:Column,v:Scalar,revision:string){if(!active)throw Error("Register not selected");const id=active;
     try{const updated=await api.call<Cell&{rowId:string;columnId:string}>("register.cell.set",{projectId,registerId:id,rowId:row.id,columnId:col.id,value:v,revision});
     setResult(prev=>prev?.register.id===id?{...prev,items:prev.items.map(r=>r.id===row.id?{...r,cells:{...r.cells,[col.id]:updated}}:r)}:prev);
-    if(query||sort)setMessage("Cell saved. Refresh to reapply search or sort.");
+    if(query||sort||filters.length)setMessage("Cell saved. Refresh to reapply the query.");
     }catch(e){try{const current=await api.call<Cell>("register.cell.get",{projectId,registerId:id,rowId:row.id,columnId:col.id});setResult(prev=>prev?.register.id===id?{...prev,items:prev.items.map(r=>r.id===row.id?{...r,cells:{...r.cells,[col.id]:current}}:r)}:prev);}catch{}throw e;}
  }
  async function importCsv(format=delimiter){
     if(!canLeave())return;writeLock.current=true;setBusy(true);setMessage("");
-    try{const r=await api.importRegister(projectId,format);if(r?.imported){setResult(null);setMode("");setQuery("");setSort("");setDirection("asc");resetPaging();setActive(r.register.id);await list();setMessage("Imported "+r.rows+" rows as text"+(r.registers?" across "+r.registers.length+" registers":""));}}
+    try{const r=await api.importRegister(projectId,format);if(r?.imported){setResult(null);setMode("");setQuery("");setSort("");setDirection("asc");setFilters([]);resetPaging();setActive(r.register.id);await list();setMessage("Imported "+r.rows+" rows as text"+(r.registers?" across "+r.registers.length+" registers":""));}}
     catch(e){setMessage(String(e));}finally{writeLock.current=false;setBusy(false);}
  }
  async function applyPaste(edits:CellEdit[]){
@@ -280,6 +352,7 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
   setQuery(next?.settings.query??"");
   setSort(next?.settings.sortColumnId??"");
   setDirection(next?.settings.direction??"asc");
+  setFilters(next?.settings.filters??[]);
   resetPaging();
  }
  async function saveView(name:string,columns:ViewColumn[]){
@@ -289,7 +362,7 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
    const target=viewEdit.target;
    const saved=await api.call<RegisterView>("register.view.save",{
     projectId,registerId:active,viewId:target?.id??crypto.randomUUID(),revision:target?.revision,name,
-    settings:{query,sortColumnId:sort,direction,columns}
+    settings:{query,sortColumnId:sort,direction,columns,filters}
    });
    setViews(items=>[...items.filter(item=>item.id!==saved.id),saved].sort((a,b)=>a.name.localeCompare(b.name)));
    applyView(saved);setMessage("Register view saved");
@@ -315,7 +388,7 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
  return <WorkspacePage title="Registers" className="register-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}>
  <Layout className="register-layout"><Layout as="section" aria-label="Register collection" className="register-list"><CollectionHeader label="Registers" addLabel="New register" onAdd={()=>form("new")} disabled={busy}/><AccordionSection label="Import data"><FieldLabel className="edit-label">Import delimiter<FieldSelect aria-label="Import delimiter" value={delimiter} disabled={busy} onChange={e=>setDelimiter(e.target.value)}><FieldOption value="comma">Comma (CSV)</FieldOption><FieldOption value="semicolon">Semicolon (CSV)</FieldOption><FieldOption value="tab">Tab (TSV)</FieldOption></FieldSelect></FieldLabel><Button disabled={busy} onClick={()=>importCsv()}>Import CSV / TSV</Button><Button disabled={busy} onClick={()=>importCsv("xlsx")}>Import Excel workbook</Button></AccordionSection>{tables.map(t=><ListRow key={t.id} selected={t.id===active} onClick={()=>choose(t.id)} disabled={busy}>{t.name}</ListRow>)}{tableMore!==null&&<Button onClick={()=>list(tableMore)}>More registers</Button>}</Layout>
  <Layout as="section" className="register-main">{result&&<><RecordToolbar label={result.register.name}><Button presentation="icon" aria-label="Rename" title="Rename" onClick={()=>form("rename")} disabled={busy}><Icon name="edit"/></Button><Button onClick={()=>form("column")} disabled={busy}>Add column</Button><Button disabled={busy||loading||!allColumns.length} onClick={()=>{if(canLeave())setColumnEdit(result.register);}}>Edit column</Button><Button variant="primary" onClick={addRow} disabled={busy||!result.register.columns.length}>Add row</Button><Button disabled={busy||loading||!result.items.length||!result.register.columns.length} onClick={()=>{if(hasDraft()||hasPending()){setMessage("Save or reset cell drafts before pasting.");return;}setPaste({...result,register:{...result.register,columns:visibleColumns}});}}>Paste TSV</Button><Button presentation="icon" aria-label="Refresh" title="Refresh" onClick={()=>{if(canLeave())void load();}}><Icon name="clock"/></Button></RecordToolbar>
- <Layout className="context-tools register-filters"><FieldInput aria-label="Search rows" placeholder="Search rows" value={query} onChange={e=>{if(canLeave()){setQuery(e.target.value);resetPaging();}}}/><FieldSelect aria-label="Sort column" value={sort} onChange={e=>{if(canLeave()){setSort(e.target.value);resetPaging();}}}><FieldOption value="">Row order</FieldOption>{result.register.columns.map(c=><FieldOption key={c.id} value={c.id}>{c.name}</FieldOption>)}</FieldSelect><FieldSelect aria-label="Sort direction" value={direction} onChange={e=>{if(canLeave()){setDirection(e.target.value);resetPaging();}}}><FieldOption value="asc">Ascending</FieldOption><FieldOption value="desc">Descending</FieldOption></FieldSelect><ActionMenu label={activeView?.name??"Saved views"} context disabled={busy||!allColumns.length} actions={[
+ <Layout className="context-tools register-filters"><FieldInput aria-label="Search rows" placeholder="Search rows" value={query} onChange={e=>{if(canLeave()){setQuery(e.target.value);resetPaging();}}}/><FieldSelect aria-label="Sort column" value={sort} onChange={e=>{if(canLeave()){setSort(e.target.value);resetPaging();}}}><FieldOption value="">Row order</FieldOption>{result.register.columns.map(c=><FieldOption key={c.id} value={c.id}>{c.name}</FieldOption>)}</FieldSelect><FieldSelect aria-label="Sort direction" value={direction} onChange={e=>{if(canLeave()){setDirection(e.target.value);resetPaging();}}}><FieldOption value="asc">Ascending</FieldOption><FieldOption value="desc">Descending</FieldOption></FieldSelect><Button disabled={busy||!allColumns.length} onClick={()=>{if(canLeave())setFilterEdit(true);}}>{filters.length?"Filters ("+filters.length+")":"Filters"}</Button><ActionMenu label={activeView?.name??"Saved views"} context disabled={busy||!allColumns.length} actions={[
   ...(activeView?[{id:"default",label:"Default view",icon:"filter" as const,run:()=>{if(canLeave())applyView(null);}}]:[]),
   ...views.map(view=>({id:view.id,label:view.name,icon:view.id===viewId?"check" as const:"filter" as const,run:()=>{if(canLeave())applyView(view);}})),
   {id:"new",label:"Save as new view",icon:"add",run:()=>{if(canLeave())setViewEdit({target:null});}},
@@ -327,7 +400,22 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
  {!active&&!mode&&<WorkspaceEmpty icon="office" message={tables.length?"Select a register":"No registers"}/>}
  {mode&&<Form className="register-form" onSubmit={e=>{e.preventDefault();void mutate();}}><Text as="h2">{mode==="new"?"New register":mode==="rename"?"Rename register":"Add column"}</Text><FieldLabel className="edit-label">Name<FieldInput aria-label="Register or column name" value={name} onChange={e=>setName(e.target.value)} required/></FieldLabel>{mode==="column"&&<><FieldLabel className="edit-label">Type<FieldSelect aria-label="Column type" value={kind} onChange={e=>setKind(e.target.value)}>{kinds.map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect></FieldLabel>{kind==="Select"&&<FieldLabel className="edit-label">Options (one per line)<FieldTextArea value={options} onChange={e=>setOptions(e.target.value)}/></FieldLabel>}</>}<Layout className="context-tools"><Button type="button" onClick={()=>setMode("")}>Cancel</Button><Button type="submit" variant="primary" disabled={busy||!name.trim()}>Save register</Button></Layout></Form>}
  {columnEdit&&<ColumnEditDialog projectId={projectId} register={columnEdit} onClose={()=>setColumnEdit(null)}
-  onBusy={value=>{writeLock.current=value;setBusy(value);}} onSaved={async()=>{await load();setMessage("Column updated");}}/>}
+  onBusy={value=>{writeLock.current=value;setBusy(value);}} onSaved={async(updated,columnId)=>{
+   const previous=columnEdit.columns.find(c=>c.id===columnId),next=updated.columns.find(c=>c.id===columnId);
+   if(previous?.kind!==next?.kind||JSON.stringify(previous?.options)!==JSON.stringify(next?.options)){
+    const found=await api.call<{items:RegisterView[]}>("register.views.list",{projectId,registerId:updated.id});
+    setViews(found.items);
+    const currentSaved=found.items.find(v=>v.id===viewId);
+    const fromSaved=activeView&&JSON.stringify(filters)===JSON.stringify(activeView.settings.filters??[]);
+    const remaining=fromSaved?currentSaved?.settings.filters??[]:filters.filter(f=>f.columnId!==columnId);
+    setFilters(remaining);resetPaging();
+    if(!fromSaved&&remaining.length!==filters.length){setMessage("Column updated. Its unsaved filters were cleared.");return;}
+   }else await load();
+   setMessage("Column updated");
+  }}/>}
+ {filterEdit&&<RegisterFilterDialog columns={allColumns} filters={filters} onClose={()=>setFilterEdit(false)} onApply={next=>{
+  setFilters(next);resetPaging();setFilterEdit(false);
+ }}/> }
  {viewEdit&&<RegisterViewDialog target={viewEdit.target} columns={allColumns} onSave={saveView} onClose={()=>setViewEdit(null)}/>}
  {paste&&<RegisterPasteDialog key={projectId+paste.register.id} projectId={projectId} result={paste} onApply={applyPaste} onClose={()=>setPaste(null)}/>}
  <Text as="p" role="status">{message}</Text></Layout></Layout></WorkspacePage>

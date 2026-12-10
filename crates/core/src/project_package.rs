@@ -208,7 +208,8 @@ mod tests{
         let mut request=json!({
             "projectId":p,"registerId":register,"viewId":view,"name":"Quantity first",
             "settings":{"query":"mat","direction":"desc","sortColumnId":number,
-                "columns":[{"id":number,"width":240},{"id":code,"width":null}]}
+                "columns":[{"id":number,"width":240},{"id":code,"width":null}],
+                "filters":[{"columnId":number,"operator":"gte","value":0}]}
         });
         let saved=dispatch(&mut source,"register.view.save",&request).unwrap();
         request["revision"]=saved["revision"].clone();
