@@ -76,6 +76,7 @@ fn validate_scope(c:&Connection,p:&str)->Result<()>{
   let mut statement=c.prepare("SELECT id FROM registers WHERE project_id=?")?;
   let rows=statement.query_map([p],|row|row.get::<_,String>(0))?;
   for register in rows{let register=register?;registers::validate_views(c,&register)?;if version>=18{registers::validate_defaults(c,&register)?;}}
+  if version>=18{registers::references::validate_package(c,p)?;}
  }
  Ok(())
 }
