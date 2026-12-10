@@ -13,3 +13,5 @@ Build request: UCS project reusable composition definitions, selected native scr
 Build request: UCS project-local definition integrity and qualified native form controls, source a154c63c6d13f00ffc565254c3f2acd12c7b65889ec9bf961abf0eeb082a59f5; publish Windows installer after smoke.
 
 Build request: UCS nested native definitions and real Electron Lab exact visual comparisons; source 171052aa258961272dd459c51cae13a117784cbcf72a06a9bfa69b44693ac54d; publish Windows installer after smoke.
+
+Build request: UCS 68 native components, real Lab source acquisition and Chronology canonical source; source 61d06db38538bc78afc2921acca1b1d0fe376d0d782fb92e41975cb74cc65167; publish Windows installer after smoke.
