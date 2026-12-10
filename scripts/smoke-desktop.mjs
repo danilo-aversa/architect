@@ -3,7 +3,7 @@ import {mkdtemp,rm,readFile,mkdir,writeFile,utimes,access} from "node:fs/promise
 import {tmpdir} from "node:os";
 import {resolve,join} from "node:path";
 import assert from "node:assert/strict";
-import {spawn} from "node:child_process";
+import {spawn,execFileSync} from "node:child_process";
 import {createInterface} from "node:readline";
 import {randomUUID} from "node:crypto";
 import workbookFixture from "./xlsx-fixture.cjs";
@@ -162,7 +162,9 @@ try{
  console.log("Packaged XLSX: multi-sheet transactional import and literal formula preservation PASS");
  await assertSharedUi(page,"registers",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  const source=join(data,"source-fixture");await mkdir(source);await writeFile(join(source,"example.rs"),"fn smoke() {}\n");
- await mkdir(join(source,".git","refs","heads"),{recursive:true});await writeFile(join(source,".git","HEAD"),"ref: refs/heads/main\n");await writeFile(join(source,".git","refs","heads","main"),"a".repeat(40)+"\n");
+ const git=(...args)=>execFileSync("git",["-C",source,"-c","user.name=Architect Fixture","-c","user.email=fixture@example.invalid","-c","commit.gpgsign=false","-c","core.hooksPath=disabled-hooks",...args],{encoding:"utf8",windowsHide:true}).trim();
+ git("init","-b","main","--object-format=sha256");await writeFile(join(source,"history.txt"),"old\n");git("add","history.txt");git("commit","-m","Initial history fixture");const firstGit=git("rev-parse","HEAD");
+ await writeFile(join(source,"history.txt"),"new\n");git("add","history.txt");git("commit","-m","Second history fixture");const secondGit=git("rev-parse","HEAD");git("gc","--prune=now");
  await writeFile(join(source,".env"),"DO_NOT_INDEX=1");
  await writeFile(join(source,"main.ts"),"import {helper} from './helper';\nexport const run=()=>helper();\n");await writeFile(join(source,"helper.ts"),"export function helper(){return 1;}\n");
  // Use the real Electron IPC contract to attach the fixture; the native folder picker is not automated.
@@ -177,9 +179,14 @@ try{
  await page.getByRole("button",{name:"Reload file",exact:true}).click();
  await page.locator(".source-code").filter({hasText:"fn changed_smoke()"}).waitFor();
  console.log("Repository: background scan, excluded secret, read-only UTF-8 preview, changed file PASS");
- const gitHead=page.getByRole("group",{name:"Local Git HEAD",exact:true});await gitHead.getByText("aaaaaaaaaaaa",{exact:true}).waitFor();await gitHead.getByText("main",{exact:true}).waitFor();
- await writeFile(join(source,".git","HEAD"),"b".repeat(64)+"\n");await page.getByRole("button",{name:"Refresh Git HEAD",exact:true}).click();await gitHead.getByText("bbbbbbbbbbbb",{exact:true}).waitFor();await gitHead.getByText("Detached HEAD",{exact:true}).waitFor();
- assert.equal(await page.evaluate(async p=>(await window.architect.call("repository.git.head",{projectId:p})).commit,project.id),"b".repeat(64));
+ const gitHead=page.getByRole("group",{name:"Local Git HEAD",exact:true});await gitHead.getByText(secondGit.slice(0,12),{exact:true}).waitFor();await gitHead.getByText("main",{exact:true}).waitFor();
+ await page.getByRole("button",{name:"Git history",exact:true}).click();const historyDialog=page.getByRole("dialog",{name:"Local Git history",exact:true});await historyDialog.getByRole("button",{name:/^Second history fixture/}).click();await historyDialog.getByLabel("Commit message",{exact:true}).waitFor();
+ await historyDialog.getByRole("button",{name:"Changed files",exact:true}).click();await historyDialog.getByRole("button",{name:/^history.txt modified/}).click();const patch=historyDialog.getByLabel("Local commit diff",{exact:true});await patch.waitFor();assert.ok((await patch.innerText()).includes("-old"));assert.ok((await patch.innerText()).includes("+new"));
+ await page.keyboard.press("Escape");await historyDialog.waitFor({state:"detached"});
+ const nativeChanges=await page.evaluate(({p,head})=>window.architect.call("repository.git.changes",{projectId:p,head,sha:head}),{p:project.id,head:secondGit});assert.equal(nativeChanges.items.length,1);assert.equal(nativeChanges.items[0].path,"history.txt");
+ await writeFile(join(source,".git","HEAD"),firstGit+"\n");await page.getByRole("button",{name:"Refresh Git HEAD",exact:true}).click();await gitHead.getByText(firstGit.slice(0,12),{exact:true}).waitFor();await gitHead.getByText("Detached HEAD",{exact:true}).waitFor();
+ assert.equal(await page.evaluate(async p=>(await window.architect.call("repository.git.head",{projectId:p})).commit,project.id),firstGit);
+ console.log("Local Git history and diff: packed SHA-256 commits, actual native object tree, desktop history and text comparison PASS");
  assert.equal(await page.getByRole("button",{name:/\.git\/HEAD/}).count(),0);console.log("Local Git HEAD: real Core metadata, explicit desktop refresh, detached SHA-256 and excluded .git PASS");
  await page.getByRole("button",{name:"Symbols",exact:true}).click();
  await page.getByRole("textbox",{name:"Search syntax observations"}).fill("smoke");
