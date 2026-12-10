@@ -351,7 +351,7 @@ async function nativeCatalogueAudit(){
   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
   // UCS uses a single editor for source acquisition and greenfield creation.
   await editor.getByRole("button",{name:"Import Workspace source",exact:true}).click();
-  const canonical=editor.locator(".composition-preview-root");
+  const canonical=editor.frameLocator('iframe[title="Composition viewport"]').locator(".composition-preview-root");
   await canonical.getByRole("heading",{name:"Workspace",exact:true}).waitFor();
   await canonical.getByText("No project selected",{exact:true}).waitFor();
   assert.equal(await canonical.locator(".studio-node,.studio-native-binding").count(),0);
@@ -366,11 +366,21 @@ async function nativeCatalogueAudit(){
    await editor.getByRole("combobox",{name:"Studio theme",exact:true}).selectOption("Dark");
    await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
    await player.getByRole("button",{name:"100%",exact:true}).click();
-   const mirror=player.locator(".composition-preview-root>.app");await mirror.getByRole("heading",{name:"Workspace",exact:true}).waitFor();await settle(p);
+   const mirror=player.frameLocator('iframe[title="Composition viewport"]').locator(".composition-preview-root>.app");await mirror.getByRole("heading",{name:"Workspace",exact:true}).waitFor();await settle(p);
    const shape=e=>{const r=e.getBoundingClientRect();return [e,...e.querySelectorAll("*")].map(n=>{const b=n.getBoundingClientRect(),s=getComputedStyle(n);return{tag:n.tagName,cls:n.getAttribute("class"),role:n.getAttribute("role"),text:n.childElementCount?null:n.textContent,rect:[b.x-r.x,b.y-r.y,b.width,b.height].map(v=>Math.round(v*10)/10),style:[s.color,s.backgroundColor,s.fontFamily,s.fontSize,s.fontWeight,s.borderColor,s.padding,s.display,s.flexDirection]};});};
    assert.deepEqual(await mirror.evaluate(shape),await production.evaluate(shape),"Unmodified imported Workspace including native chrome must match production DOM, geometry and styles");
    await production.screenshot({path:join(output,"ucs-workspace-production.png"),animations:"disabled",caret:"hide"});
    await mirror.screenshot({path:join(output,"ucs-workspace-import.png"),animations:"disabled",caret:"hide"});
+   const captures=await Promise.all(["ucs-workspace-production.png","ucs-workspace-import.png"].map(async name=>(await readFile(join(output,name))).toString("base64")));
+   const pixelDiff=await p.evaluate(async captures=>{
+    const images=await Promise.all(captures.map(async data=>{const image=new Image();image.src="data:image/png;base64,"+data;await image.decode();return image;}));
+    if(images[0].width!==images[1].width||images[0].height!==images[1].height)return -1;
+    const canvas=document.createElement("canvas");canvas.width=images[0].width;canvas.height=images[0].height;
+    const ctx=canvas.getContext("2d");const bytes=images.map(image=>{ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0);return ctx.getImageData(0,0,canvas.width,canvas.height).data;});
+    let pixels=0;for(let i=0;i<bytes[0].length;i+=4)if(bytes[0][i]!==bytes[1][i]||bytes[0][i+1]!==bytes[1][i+1]||bytes[0][i+2]!==bytes[1][i+2]||bytes[0][i+3]!==bytes[1][i+3])pixels++;
+    return pixels;
+   },captures);
+   assert.equal(pixelDiff,0,"Imported full Workspace must match actual application pixels");
    assert.deepEqual(baseline.errors,[]);
    await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
   }finally{await baseline.context.close();}
@@ -398,7 +408,7 @@ async function nativeCatalogueAudit(){
   const greenfield=JSON.parse(await source.inputValue());
   assert.equal(greenfield.nodes[1].parentId,greenfield.nodes[0].id);
   await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
-  await player.getByRole("button",{name:"Greenfield save",exact:true}).click();
+  await player.frameLocator('iframe[title="Composition viewport"]').getByRole("button",{name:"Greenfield save",exact:true}).click();
   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
   await source.fill(JSON.stringify({...greenfield,nodes:greenfield.nodes.map((n,i)=>i===1?{...n,componentKey:"component.unknown"}:n)}));
   await editor.getByRole("button",{name:"Import composition JSON",exact:true}).click();
