@@ -191,9 +191,10 @@ fn validate_ucs_frames(frames:&[Value],nodes:&[Value])->Result<()>{
             ensure!(node["kind"]==d["kind"]&&node["componentRevision"].as_str().is_some_and(|r|r.parse::<u64>().is_ok_and(|v|v>0)),"Invalid UCS component identity");
             ensure!(node["group"]==""&&(node["targetScreen"]==""||["component.button","component.nav-button"].contains(&key))&&["visual","appearance","widthMode","heightMode"].iter().all(|k|node.get(*k).is_none()),"Unsupported UCS spatial override");
             ensure!(contains(&d["states"],&node["state"])&&(d["variants"]==true||node["variant"]=="secondary"),"Unsupported UCS state or variant");
-            for prop in ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome","tone","tableData"]{
+            for prop in ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome","tone","tableData","definition"]{
                 if let Some(value)=node.get(prop){if value!=""{ensure!(contains(&d["props"],&json!(prop)),"Unsupported UCS property {prop}");}}
             }
+            if key=="component.composed"{ensure!(node["definition"]["revision"]==node["componentRevision"],"Reusable component revision mismatch");}
             if !d["valueOptions"].is_null(){ensure!(contains(&d["valueOptions"],&node["value"]),"Invalid registered component value");}
             if node["nativeTitle"].as_str().is_some_and(|v|!v.is_empty()){
                 ensure!(d["freeRole"]==true||contains(&d["roles"],&node["nativeTitle"]),"Unsupported UCS layout role");
@@ -314,6 +315,16 @@ fn validate_ui(model:&Value)->Result<Value>{
             for key in ["selected","expanded","collapsible"]{if let Some(value)=row.get(key){node[key]=json!(value.as_bool().ok_or_else(||anyhow!("Invalid native instance boolean"))?);}}
             if row.get("tone").is_some(){node["tone"]=json!(ui_choice(row,"tone",&["info","success","warning","danger","neutral","running"])?);}
             for key in ["nativeTitle","actionLabel"]{if row.get(key).is_some(){node[key]=ui_text(row,key,512)?;}}
+            if let Some(definition)=row.get("definition"){
+                ensure!(node["componentKey"]=="component.composed"&&definition.is_object(),"Unexpected reusable definition");
+                let key=field(definition,"key",128,true)?;let suffix=key.strip_prefix("component.composed.").ok_or_else(||anyhow!("Invalid reusable key"))?;ensure!(suffix.len()==36&&suffix.bytes().all(|b|b.is_ascii_hexdigit()||b==b'-'),"Invalid reusable key");
+                let revision=field(definition,"revision",32,true)?;ensure!(revision.parse::<u64>().is_ok_and(|n|n>0),"Invalid reusable revision");
+                let source=definition["source"].as_str().ok_or_else(||anyhow!("Missing reusable source"))?;ensure!(source.len()<=250000,"Reusable source too large");
+                let v:Value=serde_json::from_str(source)?;ensure!(v["format"]=="architect-composition-v1"&&v["library"]=="architect.native.v1"&&v["frame"]["compositionVersion"]==1&&v["frame"].get("sourceLink").is_none(),"Invalid reusable source");
+                ensure!(v["nodes"].as_array().is_some_and(|nodes|!nodes.is_empty()&&nodes.len()<=250&&nodes.iter().all(|n|n.get("definition").is_none()&&n["componentKey"]!="component.composed"&&n["componentKey"]!="component.architect-shell"&&n["componentKey"]!="layout.workspace-page"&&n["targetScreen"].as_str().unwrap_or("").is_empty())),"Reusable source must be standalone and non-recursive");
+                validate_ui(&json!({"ui":{"subtype":"Prototype","key":"prototype.reusable.validation","provenance":"Declared","frames":[v["frame"].clone()],"nodes":v["nodes"].clone(),"initialScreen":v["frame"]["name"].clone()}}))?;
+                node["definition"]=json!({"key":key,"revision":revision,"source":source});
+            }
             if let Some(table)=row.get("tableData"){
                 ensure!(node["componentKey"]=="component.data-table"&&table.is_object(),"Invalid native table");
                 let keys=["id","name","status","category","reference","progress","updated"];

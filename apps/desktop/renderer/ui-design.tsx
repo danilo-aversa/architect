@@ -1,4 +1,4 @@
-import { AccordionSection, Button, CollectionHeader, FieldGroup, FieldInput, FieldLabel, FieldOption, FieldSelect, FieldTextArea, Icon, Layout, Text, ListRow, PrototypeCanvas, PrototypeImage, PrototypeComparison, StudioEditor, StudioPlayer, StudioWindow, NativeComponentPreview, hasNativeSpecimen, normalizeStudio, studioFrames, studioNativeKind, type StudioDocument, type StudioNode, type StudioCatalogueItem } from "./ui/index.js";
+import { AccordionSection, Button, CollectionHeader, FieldGroup, FieldInput, FieldLabel, FieldOption, FieldSelect, FieldTextArea, Icon, Layout, Text, ListRow, PrototypeCanvas, PrototypeImage, PrototypeComparison, StudioEditor, StudioPlayer, StudioWindow, NativeComponentPreview, hasNativeSpecimen, normalizeStudio, studioFrames, studioNativeKind, reusableComponentSource, importCompositionSource, type StudioDocument, type StudioNode, type StudioCatalogueItem } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 
 export const uiTypes=["Design system","Foundation token","Primitive","Component","Pattern","Layout","Screen/flow","Study","Prototype","Guideline"];
@@ -67,9 +67,11 @@ function StudioLaunch({projectId,value,onChange,sourceDocuments=[]}:{projectId:s
    try{
     const all:StudioCatalogueItem[]=[];let offset:number|null=0;
     while(offset!==null){
-     const page:{items:Array<{uiKey?:string;uiSubtype?:string;name:string;revision:string;status:string}>;nextOffset:number|null}=await window.architect.call("architecture.list",{projectId,domain:"ui",query:"",limit:30,offset});
+     const page:{items:Array<{id:string;uiKey?:string;uiSubtype?:string;name:string;revision:string;status:string}>;nextOffset:number|null}=await window.architect.call("architecture.list",{projectId,domain:"ui",query:"",limit:30,offset});
      for(const v of page.items){
-      if(!v.uiKey||!["Primitive","Component","Pattern","Layout"].includes(v.uiSubtype||"")||v.status==="Retired")continue;
+      if(!v.uiKey||v.status==="Retired")continue;
+      if(v.uiSubtype==="Prototype"&&v.uiKey.startsWith("component.composed.")){const record=await window.architect.call<PrototypeRecord>("architecture.get",{projectId,id:v.id}),ui=record.model?.ui;try{if(!ui||ui.frames?.length!==1)continue;const root=ui.nodes.find(n=>!n.parentId);if(!root)continue;const source=reusableComponentSource(ui.frames[0],ui.nodes,root.id,ui.frames[0].name);all.push({key:v.uiKey,name:v.name,revision:v.revision,kind:"Frame",available:true,definition:{key:v.uiKey,revision:v.revision,source}});}catch{/* an invalid definition is not offered as a native component */}continue;}
+      if(!["Primitive","Component","Pattern","Layout"].includes(v.uiSubtype||""))continue;
       const kind=studioNativeKind(v.uiKey);
       all.push({key:v.uiKey,name:v.name,revision:v.revision,kind:kind||"Frame",available:!!kind});
      }
@@ -79,7 +81,8 @@ function StudioLaunch({projectId,value,onChange,sourceDocuments=[]}:{projectId:s
    }catch(e){if(active)setError(String(e));}
   })();return()=>{active=false;};
  },[projectId,open]);
- return <Layout className="context-tools"><Button variant="primary" onClick={()=>{if(!value.frames?.length)onChange(normalizeStudio(value));setOpen(true);}}><Icon name="lab"/>Open Prototype Studio</Button>{error&&<Text role="alert">{error}</Text>}{open&&<StudioEditor value={value} onChange={onChange} onClose={()=>setOpen(false)} catalogue={catalogue} theme={value.theme||"Current"} sourceDocuments={sourceDocuments}/>}</Layout>;
+ async function publishComponent(name:string,source:string){const parsed=importCompositionSource(source),id=crypto.randomUUID(),key="component.composed."+id;const saved=await window.architect.call<PrototypeRecord>("architecture.save",{projectId,id,name,kind:"UI pattern",status:"Planned",description:"Reusable canonical component",revision:null,model:{ui:{...newUiDesign("Prototype"),key,frames:[parsed.frame],nodes:parsed.nodes,initialScreen:parsed.frame.name}}});setCatalogue(v=>[...v,{key,name,revision:saved.revision,kind:"Frame",available:true,definition:{key,revision:saved.revision,source}}]);}
+ return <Layout className="context-tools"><Button variant="primary" onClick={()=>{if(!value.frames?.length)onChange(normalizeStudio(value));setOpen(true);}}><Icon name="lab"/>Open Prototype Studio</Button>{error&&<Text role="alert">{error}</Text>}{open&&<StudioEditor value={value} onChange={onChange} onClose={()=>setOpen(false)} catalogue={catalogue} theme={value.theme||"Current"} sourceDocuments={sourceDocuments} onPublishComponent={publishComponent}/>}</Layout>;
 }
 // Known built-in records only. A source path, record title, or arbitrary
 // project-provided string is never evaluated as an implementation.
