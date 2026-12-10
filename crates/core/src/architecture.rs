@@ -172,6 +172,46 @@ fn validate_studio_tree(nodes:&[Value])->Result<()>{
     }
     Ok(())
 }
+// The same descriptor manifest is consumed by the compiled Studio renderer.
+fn validate_ucs_frames(frames:&[Value],nodes:&[Value])->Result<()>{
+    let registry:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/ucs-registry.json"))?;
+    let descriptors=registry["components"].as_object().ok_or_else(||anyhow!("Invalid UCS registry"))?;
+    let index:std::collections::HashMap<&str,&Value>=nodes.iter().filter_map(|n|Some((n["id"].as_str()?,n))).collect();
+    let contains=|array:&Value,value:&Value|array.as_array().is_some_and(|a|a.contains(value));
+    for frame in frames.iter().filter(|f|f["compositionVersion"]==1){
+        ensure!(frame["background"]==""&&frame.get("layout").is_none(),"Canonical composition cannot override screen styling");
+        let local:Vec<&Value>=nodes.iter().filter(|n|n["screen"]==frame["name"]).collect();
+        // An empty frame is a valid unfinished authoring draft.
+        let roots=local.iter().filter(|n|n["parentId"].as_str().unwrap_or("").is_empty()).count();
+        ensure!(local.is_empty()||roots==1,"Canonical composition requires one root");
+        for node in local{
+            let key=node["componentKey"].as_str().unwrap_or("");
+            let d=descriptors.get(key).ok_or_else(||anyhow!("Unsupported UCS component {key}"))?;
+            ensure!(node["kind"]==d["kind"]&&node["componentRevision"].as_str().is_some_and(|r|r.parse::<u64>().is_ok_and(|v|v>0)),"Invalid UCS component identity");
+            ensure!(node["group"]==""&&node["targetScreen"]==""&&["visual","appearance","widthMode","heightMode","tone"].iter().all(|k|node.get(*k).is_none()),"Unsupported UCS spatial override");
+            ensure!(contains(&d["states"],&node["state"])&&(d["variants"]==true||node["variant"]=="secondary"),"Unsupported UCS state or variant");
+            for prop in ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome"]{
+                if let Some(value)=node.get(prop){if value!=""{ensure!(contains(&d["props"],&json!(prop)),"Unsupported UCS property {prop}");}}
+            }
+            if node["nativeTitle"].as_str().is_some_and(|v|!v.is_empty()){
+                ensure!(d["freeRole"]==true||contains(&d["roles"],&node["nativeTitle"]),"Unsupported UCS layout role");
+            }
+            if key=="component.layout"&&node.get("layout").is_some(){ensure!(node["nativeTitle"].as_str().unwrap_or("").is_empty(),"Registered role cannot override layout");}
+            if key=="component.architect-shell"{ensure!(node["value"]==""||node["value"]=="project","Invalid UCS shell state");}
+            if let Some(parent_id)=node["parentId"].as_str().filter(|v|!v.is_empty()){
+                ensure!(d["rootOnly"]!=true,"UCS component must be root");
+                let parent=index.get(parent_id).ok_or_else(||anyhow!("Unknown UCS parent"))?;
+                let parent_key=parent["componentKey"].as_str().unwrap_or("");
+                let container=descriptors.get(parent_key).ok_or_else(||anyhow!("Unsupported UCS parent"))?;
+                let slot=node["slot"].as_str().unwrap_or("body");
+                ensure!(contains(&container["slots"],&json!(slot)),"Unsupported UCS slot");
+                ensure!(d["onlyParent"].is_null()||d["onlyParent"]==parent["componentKey"],"Invalid UCS child parent");
+                ensure!(container["onlyChildren"].is_null()||contains(&container["onlyChildren"],&node["componentKey"]),"Invalid UCS typed child");
+            }else{ensure!(d["onlyParent"].is_null(),"UCS component requires a parent");}
+        }
+    }
+    Ok(())
+}
 fn validate_ui(model:&Value)->Result<Value>{
     let mut result=json!({"tokens":ui_text(model,"tokens",2048)?,"usage":ui_text(model,"usage",2048)?});
     let Some(ui)=model.get("ui")else{return Ok(result)};
@@ -219,6 +259,7 @@ fn validate_ui(model:&Value)->Result<Value>{
         let mut node=json!({"id":i,"kind":k,"label":field(row,"label",512,true)?,"value":ui_text(row,"value",512)?,"variant":ui_choice(row,"variant",&["primary","secondary","outline","danger","link"])?, "state":ui_choice(row,"state",&["Default","Disabled","Loading"])?, "screen":screen,"targetScreen":target});
         if spatial {
             let frame=frame_index.get(screen).ok_or_else(||anyhow!("Unknown prototype screen"))?;
+            if frame["compositionVersion"]==1{ensure!(row.get("appearance").is_none()&&row.get("visual").is_none(),"Canonical composition cannot contain visual overrides");}
             let w=frame["width"].as_i64().unwrap();let h=frame["height"].as_i64().unwrap();
             let rect=row.get("rect").ok_or_else(||anyhow!("Spatial element requires bounds"))?;
             let width=studio_int(rect,"width",1,w)?;let height=studio_int(rect,"height",1,h)?;
@@ -267,7 +308,7 @@ fn validate_ui(model:&Value)->Result<Value>{
         }
         nodes.push(node);
     }
-    if spatial{validate_studio_tree(&nodes)?;}
+    if spatial{validate_studio_tree(&nodes)?;validate_ucs_frames(&frames,&nodes)?;}
     let screens:std::collections::HashSet<&str>=if spatial{frames.iter().filter_map(|f|f["name"].as_str()).collect()}else{nodes.iter().filter_map(|n|n["screen"].as_str()).collect()};
     for node in &nodes{let target=node["targetScreen"].as_str().unwrap_or("");ensure!(target.is_empty()||screens.contains(target),"Prototype transition references an unknown screen");}
     let initial=ui.get("initialScreen").and_then(Value::as_str).filter(|s|!s.is_empty()).or_else(||if spatial{frames.first().and_then(|f|f["name"].as_str())}else{nodes.first().and_then(|n|n["screen"].as_str())}).unwrap_or("");
