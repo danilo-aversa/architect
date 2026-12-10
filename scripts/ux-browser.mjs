@@ -1,6 +1,8 @@
 import {chromium} from "playwright";
 import {createServer} from "node:http";
-import {readFile,mkdir,stat,writeFile} from "node:fs/promises";
+import {readFile,mkdir,stat,writeFile,mkdtemp,rm} from "node:fs/promises";
+import {build as buildVite} from "vite";
+import ts from "typescript";
 import {resolve,join,extname,sep} from "node:path";
 import {performance} from "node:perf_hooks";
 import assert from "node:assert/strict";
@@ -30,6 +32,55 @@ const url="http://127.0.0.1:"+server.address().port+"/";
 let browser;
 const click=(page,name)=>page.getByRole("button",{name,exact:true}).click();
 const field=(page,name)=>page.getByRole("textbox",{name,exact:true});
+/** Build the actual exported module in a separate external fixture. This
+ * exercises the public project library, not the Studio's own preview path. */
+async function runExportedScreen(moduleText,expected){
+ const fixture=await mkdtemp(join(resolve("build"),"ucs-integration-"));let localServer,context;
+ try{
+  const diagnostics=ts.transpileModule(moduleText,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX},reportDiagnostics:true}).diagnostics||[];
+  assert.deepEqual(diagnostics.filter(d=>d.category===ts.DiagnosticCategory.Error),[]);
+  await mkdir(join(fixture,"ui"));
+  await writeFile(join(fixture,"ui/index.ts"),'export * from "../../../apps/desktop/renderer/ui/index.js";\n');
+  await writeFile(join(fixture,"screen.tsx"),moduleText);
+  await writeFile(join(fixture,"index.html"),'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; style-src \'self\'; img-src \'self\' data:; connect-src \'none\'; object-src \'none\'; base-uri \'none\'; frame-src \'none\'"></head><body><div id="root"></div><script type="module" src="/main.tsx"></script></body></html>');
+  const button=expected.nodes.find(n=>n.componentKey==="component.button");
+  assert.ok(button);
+  await writeFile(join(fixture,"main.tsx"),[
+   'import {createRoot} from "react-dom/client";',
+   'import {useState} from "react";',
+   'import {ShellSurface,Text} from "./ui/index.js";',
+   'import {Screen,composition,type Bindings,type ActionId} from "./screen.js";',
+   'const root=document.getElementById("root")!;',
+   'function App(){const [bindings,setBindings]=useState<Bindings>({});const [action,setAction]=useState("");return <ShellSurface fullLayout appearance={{theme:"dark",density:"comfortable",accent:"blue",scale:{heading:1,description:1,detail:1}}}><div id="integration-screen"><Screen bindings={bindings} onAction={(id:ActionId)=>{setAction(id);setBindings({['+JSON.stringify(button.id)+']:{label:"Controller updated"}});}}/></div>{action&&<Text role="status">{action}</Text>}</ShellSurface>;}',
+   'createRoot(root).render(<App/>);'
+  ].join("\n"));
+  // Typecheck the generated module in the same project TypeScript environment,
+  // then build the complete isolated app using the installed actual library.
+  const program=ts.createProgram([join(fixture,"main.tsx"),join(fixture,"screen.tsx")],{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,moduleResolution:ts.ModuleResolutionKind.Bundler,jsx:ts.JsxEmit.ReactJSX,strict:true,skipLibCheck:true,noEmit:true,allowSyntheticDefaultImports:true,resolveJsonModule:true});
+  // The trusted shared library also references host globals declared by its
+  // main application; limit this standalone check to the generated/consumer modules.
+  const problems=ts.getPreEmitDiagnostics(program).filter(d=>d.category===ts.DiagnosticCategory.Error&&d.file&&d.file.fileName.startsWith(fixture)&&!d.file.fileName.includes("ui/index.ts"));
+  assert.deepEqual(problems.map(d=>ts.flattenDiagnosticMessageText(d.messageText,"\n")),[]);
+  await buildVite({configFile:false,root:fixture,base:"./",logLevel:"error",build:{outDir:join(fixture,"dist"),emptyOutDir:true}});
+  const dist=join(fixture,"dist");
+  localServer=createServer(async(req,res)=>{try{const pathname=decodeURIComponent(new URL(req.url,"http://localhost").pathname);const target=resolve(dist,"."+(pathname==="/"?"/index.html":pathname));if(!target.startsWith(dist+sep)){res.writeHead(403).end();return;}res.writeHead(200,{"content-type":mime[extname(target)]||"application/octet-stream"});res.end(await readFile(target));}catch{res.end();}});
+  await new Promise((ok,fail)=>{localServer.once("error",fail);localServer.listen(0,"127.0.0.1",ok);});
+  const address="http://127.0.0.1:"+localServer.address().port+"/";
+  context=await browser.newContext({viewport:{width:expected.frame.width,height:expected.frame.height},deviceScaleFactor:1,reducedMotion:"reduce"});
+  await context.route("**/*",route=>route.request().url().startsWith(address)?route.continue():route.abort());
+  const p=await context.newPage();p.setDefaultTimeout(7500);const errors=[];p.on("pageerror",error=>errors.push(String(error)));
+  await p.goto(address);
+  const control=p.locator("#integration-screen").getByRole("button",{name:button.label,exact:true});
+  await control.waitFor();
+  assert.equal(await control.getAttribute("data-composition-id"),button.id);
+  assert.equal(await control.getAttribute("data-variant"),button.variant);
+  await control.click();
+  await p.getByRole("status").filter({hasText:button.actionLabel||button.label}).waitFor();
+  await p.locator("#integration-screen").getByRole("button",{name:"Controller updated",exact:true}).waitFor();
+  assert.deepEqual(errors,[]);
+  await p.locator("#integration-screen").screenshot({path:join(output,"ucs-exported-screen.png"),animations:"disabled",caret:"hide"});
+ }finally{if(context)await context.close();if(localServer)await new Promise(ok=>localServer.close(ok));await rm(fixture,{recursive:true,force:true});}
+}
 const pick=(page,pattern)=>page.getByRole("button",{name:pattern}).first().click();
 const settle=page=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
 async function selftest(){
@@ -450,6 +501,14 @@ async function nativeCatalogueAudit(){
   await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
   assert.deepEqual(JSON.parse(await source.inputValue()),combined);
   report.journeys.push({name:"UCS source reconciliation of independent edits, explicit conflict, stable IDs and undo/redo",status:"PASS",source:"renderer-fixture"});
+  await editor.getByRole("button",{name:"Export TypeScript integration",exact:true}).click();
+  const moduleField=editor.getByRole("textbox",{name:"Integration module",exact:true});
+  const moduleText=await moduleField.inputValue();
+  assert.ok(moduleText.includes('export type ActionId = "design-save"'));
+  await editor.getByRole("button",{name:"Export TypeScript integration",exact:true}).click();
+  assert.equal(await moduleField.inputValue(),moduleText);
+  await runExportedScreen(moduleText,combined);
+  report.journeys.push({name:"UCS deterministic TypeScript export, external build, native instance and controller binding",status:"PASS",source:"external-built-renderer-fixture"});
   await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
   await player.frameLocator('iframe[title="Composition viewport"]').getByRole("button",{name:"Greenfield save",exact:true}).click();
   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
