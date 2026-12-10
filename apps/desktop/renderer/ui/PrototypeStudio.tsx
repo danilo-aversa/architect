@@ -168,7 +168,7 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
   if(n.actionLabel&&(typeof n.actionLabel!=="string"||n.actionLabel.length>512))issues.push("Invalid action binding");
   if(["expanded","collapsible","selected"].some(k=>n[k as "expanded"]!==undefined&&typeof n[k as "expanded"]!=="boolean"))issues.push("Invalid boolean instance property");
   if(n.tone&&!(n.componentKey==="component.banner"?["info","success","warning","danger"]:["info","success","warning","danger","neutral","running"]).includes(n.tone))issues.push("Invalid tone");
-  if(["component.slider","component.progress-bar","component.loading-badge"].includes(n.componentKey||"")&&n.value!==""&&(!/^\\d+(?:\\.\\d+)?$/.test(n.value)||Number(n.value)>100))issues.push("Invalid percentage");
+  if(["component.slider","component.progress-bar","component.loading-badge"].includes(n.componentKey||"")&&n.value!==""&&(!/^[0-9]+(?:[.][0-9]+)?$/.test(n.value)||Number(n.value)>100))issues.push("Invalid percentage");
   if(n.componentKey==="component.loading-state"&&!["","spinner","skeleton"].includes(n.value))issues.push("Invalid loading presentation");
   if(n.tableData!==undefined&&!validTableData(n.tableData))issues.push("Invalid native table data");
   const descriptor=descriptorFor(n.componentKey||"");
