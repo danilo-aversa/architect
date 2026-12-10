@@ -28,7 +28,8 @@
     "PrototypeStudio.tsx",
     "NativeSpecimens.tsx",
     "NativeInstances.tsx",
-    "ArchitectShell.tsx"
+    "ArchitectShell.tsx",
+    "ucs-registry.json"
   ],
   "styles": [
     "styles/foundation.css",
