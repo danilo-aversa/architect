@@ -384,6 +384,27 @@ try{
  await page.getByRole("button",{name:"Default fixture",exact:true}).click();
  await page.getByRole("button",{name:"Repository decision",exact:true}).waitFor();
  console.log("Register references: scoped Knowledge picker, native navigation and row persistence PASS");
+ await page.getByRole("button",{name:"Choose reference for Evidence row 1",exact:true}).click();
+ await referenceDialog.getByRole("combobox",{name:"Reference type",exact:true}).selectOption("chat");
+ await referenceDialog.getByRole("textbox",{name:"Find a reference",exact:true}).fill("UI development");
+ await referenceDialog.getByRole("button",{name:/^UI development/}).click();
+ await referenceDialog.getByRole("button",{name:"Set reference",exact:true}).click();
+ const registerChatHandoff=await page.evaluate(async projectId=>{
+  const list=await window.architect.call("chat.list",{projectId,limit:40});
+  const slot=list.items.find(item=>item.label==="UI development");
+  const successor=await window.architect.call("chat.handoff",{projectId,id:slot.id,conversationId:slot.conversationId,
+   revision:slot.revision,requestId:crypto.randomUUID(),note:"Continue from the register reference",provider:"ChatGPT",link:""});
+  return {slot:slot.id,previous:slot.conversationId,current:successor.conversationId};
+ },registerProject);
+ assert.notEqual(registerChatHandoff.current,registerChatHandoff.previous);
+ await page.getByRole("button",{name:"UI development",exact:true}).click();
+ await page.getByRole("heading",{name:"UI development",exact:true}).waitFor();
+ await page.getByText("Latest delivery · Partial",{exact:true}).waitFor();
+ assert.ok(await page.getByText("Conversation "+registerChatHandoff.current,{exact:false}).isVisible());
+ await page.getByRole("button",{name:"Registers",exact:true}).click();
+ await page.getByRole("button",{name:"Default fixture",exact:true}).click();
+ await page.getByRole("button",{name:"UI development",exact:true}).waitFor();
+ console.log("Register chat reference: stable slot navigation after handoff PASS");
  await assertSharedUi(page,"registers",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  const source=join(data,"source-fixture");await mkdir(source);await writeFile(join(source,"example.rs"),"fn smoke() {}\n");
  const git=(...args)=>execFileSync("git",["-C",source,"-c","user.name=Architect Fixture","-c","user.email=fixture@example.invalid","-c","commit.gpgsign=false","-c","core.hooksPath=disabled-hooks",...args],{encoding:"utf8",windowsHide:true}).trim();
@@ -1260,10 +1281,12 @@ try{
   const reg=list.items.find(table=>table.name==="Default fixture");
   const state=await window.architect.call("register.query",{projectId,registerId:reg.id});
   const evidence=state.register.columns.find(col=>col.name==="Evidence");
-  return state.items[1].cells[evidence.id].reference;
+  return {note:state.items[1].cells[evidence.id].reference,chat:state.items[0].cells[evidence.id].reference};
  },project.id);
- assert.equal(carriedReference.name,"Repository decision");
- assert.equal(carriedReference.targetKind,"note");
+ assert.equal(carriedReference.note.name,"Repository decision");
+ assert.equal(carriedReference.note.targetKind,"note");
+ assert.equal(carriedReference.chat.id,registerChatHandoff.slot);
+ assert.equal(carriedReference.chat.targetKind,"chat");
  const carriedSheetLink=await page.evaluate(async projectId=>{
   const list=await window.architect.call("register.list",{projectId,limit:40});
   const reg=list.items.find(table=>table.name==="First");

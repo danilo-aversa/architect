@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) fn split(value:&Value)->Result<(&str,&str)> {
     let (kind,id)=value.as_str().and_then(|v|v.split_once(':')).context("Expected a record reference")?;
-    ensure!(matches!(kind,"note"|"entity"|"work"|"document"|"section"),"Unknown reference kind");
+    ensure!(matches!(kind,"note"|"entity"|"work"|"document"|"section"|"chat"),"Unknown reference kind");
     ensure!(Uuid::parse_str(id).is_ok(),"Invalid reference ID");
     Ok((kind,id))
 }
@@ -21,6 +21,9 @@ pub(super) fn resolve(c:&Connection,p:&str,value:&Value)->Result<Value> {
                 "id":id,"name":row.get::<_,String>(0)?,"archived":row.get::<_,bool>(1)?,"kind":row.get::<_,String>(2)?
             }))).optional()?.context("Referenced record not found in this project")?
         },
+        "chat"=>c.query_row("SELECT label FROM chat_slots WHERE project_id=? AND id=?",params![p,id],|row|Ok(json!({
+            "id":id,"name":row.get::<_,String>(0)?,"archived":false,"kind":"Chat slot"
+        }))).optional()?.context("Referenced chat slot not found in this project")?,
         _=>architecture::external_target(c,p,kind,id)?,
     };
     target["targetKind"]=json!(kind);
@@ -41,7 +44,7 @@ pub(super) fn shared_allowed(c:&Connection,p:&str,value:&Value,grant:&Value)->Re
         "note"=>c.query_row("SELECT EXISTS(SELECT 1 FROM notes WHERE project_id=? AND id=? AND visibility='AI' AND archived=0)",
             params![p,id],|row|row.get::<_,bool>(0))?,
         "entity"=>grant["architecture"]==true,
-        "work"=>grant["collaboration"]==true,
+        "work"|"chat"=>grant["collaboration"]==true,
         "document"=>grant["documentId"]==id,
         "section"=>match grant["documentId"].as_str(){
             Some(document)=>c.query_row("SELECT EXISTS(SELECT 1 FROM document_sections s JOIN documents d ON d.id=s.document_id
@@ -66,6 +69,8 @@ pub(super) fn search(c:&Connection,p:&str,a:&Value)->Result<Value> {
             AND (?2='' OR instr(lower(title||' '||summary),lower(?2))>0) ORDER BY title,id LIMIT ?3 OFFSET ?4",
         "entity"=>"SELECT id,name,kind FROM architecture_entities WHERE project_id=?1 AND archived=0
             AND (?2='' OR instr(lower(name||' '||description),lower(?2))>0) ORDER BY name,id LIMIT ?3 OFFSET ?4",
+        "chat"=>"SELECT id,label,role FROM chat_slots WHERE project_id=?1
+            AND (?2='' OR instr(lower(label||' '||role||' '||area),lower(?2))>0) ORDER BY label,id LIMIT ?3 OFFSET ?4",
         _=>return architecture::external_candidates(c,p,a),
     };
     let mut statement=c.prepare(sql)?;
