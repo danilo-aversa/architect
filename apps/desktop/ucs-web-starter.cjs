@@ -58,7 +58,17 @@ function standaloneHtml(projectId,raw,rawScenario){
  const m=manifest(projectId),composition=validateComposition(m,raw),scenario=validateScenario(rawScenario);
  const script=("("+mountWeb.toString()+")("+literal(composition)+","+literal(scenario)+");").replace(/\r\n?/g,"\n");
  const hash=createHash("sha256").update(script).digest("base64");
- return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'sha256-'+hash+'\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><title>Project screen</title><style>'+css+'</style></head><body><main id="root"></main><script>'+script+'</script></body></html>';
+ const source=Buffer.from(JSON.stringify({composition,scenario}),"utf8").toString("base64");
+ return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'sha256-'+hash+'\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><title>Project screen</title><style>'+css+'</style></head><body><main id="root"></main><script>'+script+'</script><!-- UCS-SOURCE-V1:'+source+' --></body></html>';
+}
+function importStandaloneHtml(projectId,html){
+ if(typeof html!=="string"||Buffer.byteLength(html,"utf8")>4*1024*1024)throw Error("Invalid or oversized web source");
+ const matches=[...html.matchAll(/<!-- UCS-SOURCE-V1:([A-Za-z0-9+/]+={0,2}) -->/g)];
+ if(matches.length!==1)throw Error("This HTML page does not contain a supported canonical web source");
+ const source=Buffer.from(matches[0][1],"base64");if(source.toString("base64")!==matches[0][1])throw Error("Invalid embedded source");
+ const raw=JSON.parse(source.toString("utf8")),m=manifest(projectId),composition=validateComposition(m,raw.composition),scenario=validateScenario(raw.scenario);
+ if(standaloneHtml(projectId,composition,scenario)!==html.replace(/\r\n?/g,"\n"))throw Error("HTML implementation differs from its canonical source; manual code changes require a project adapter");
+ return {composition,scenario};
 }
 const settle=async w=>w.webContents.executeJavaScript("document.fonts.ready.then(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))");
 class StarterPreviewClient{
@@ -96,4 +106,4 @@ class StarterPreviewClient{
   const m=this.require(projectId),epoch=this.epoch;return this.enqueue(async()=>{if(epoch!==this.epoch)throw Error("Project changed");const state=this.states.get(id);if(!state)throw Error("Preview session unavailable");const action=validateInteraction(m,state.composition,raw);await state.window.webContents.executeJavaScript("window.ucsProject.interact("+literal(action)+")");const frame=await this.capture(m,state,id);if(epoch!==this.epoch)throw Error("Project changed");return frame;});
  }
 }
-module.exports={StarterPreviewClient,manifest,standaloneHtml};
+module.exports={StarterPreviewClient,manifest,standaloneHtml,importStandaloneHtml};
