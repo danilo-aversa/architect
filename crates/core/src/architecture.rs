@@ -684,6 +684,8 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let query=a.get("query").and_then(Value::as_str).unwrap_or("").trim();ensure!(query.len()<=512,"Search too long");
     let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);
     let domain=a.get("domain").and_then(Value::as_str).unwrap_or("all");ensure!(["all","model","ui"].contains(&domain),"Invalid architecture domain");
+    let kind=a.get("entityKind").and_then(Value::as_str).unwrap_or("");
+    ensure!(kind.is_empty()||KINDS.contains(&kind),"Invalid architecture kind");
     let subtype=a.get("subtype").and_then(Value::as_str).unwrap_or("");ensure!(subtype.is_empty()||UI_TYPES.contains(&subtype),"Invalid UI/UX subtype");
     let facet=|key:&str|a.get(key).and_then(Value::as_str).unwrap_or("");
     let (surface,task,state,viewport,modality)=(facet("surface"),facet("task"),facet("state"),facet("viewport"),facet("modality"));
@@ -697,8 +699,9 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
       AND (?8='' OR COALESCE(json_extract(s.value,'$.state'),'')='' OR lower(json_extract(s.value,'$.state'))=lower(?8))
       AND (?9='' OR COALESCE(json_extract(s.value,'$.viewport'),'')='' OR lower(json_extract(s.value,'$.viewport'))=lower(?9))
       AND (?10='' OR COALESCE(json_extract(s.value,'$.modality'),'')='' OR lower(json_extract(s.value,'$.modality'))=lower(?10)))))
-      ORDER BY CASE WHEN ?3<>'' AND json_extract(model_json,'$.ui.key')=?3 THEN 0 ELSE 1 END,CASE WHEN status='Retired' THEN 1 ELSE 0 END,name COLLATE NOCASE,id LIMIT ?11 OFFSET ?12"))?;
-    let mut rows=st.query_map(params![p,archived,query,domain,subtype,surface,task,state,viewport,modality,l+1,o],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+      AND (?11='' OR kind=?11)
+      ORDER BY CASE WHEN ?3<>'' AND json_extract(model_json,'$.ui.key')=?3 THEN 0 ELSE 1 END,CASE WHEN status='Retired' THEN 1 ELSE 0 END,name COLLATE NOCASE,id LIMIT ?12 OFFSET ?13"))?;
+    let mut rows=st.query_map(params![p,archived,query,domain,subtype,surface,task,state,viewport,modality,kind,l+1,o],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     for v in &mut rows{
         let description=v["description"].as_str().unwrap_or("");let short=context::clip(description,320).to_owned();v["description"]=json!(short);
         if v["kind"]=="UI pattern"{
@@ -1574,6 +1577,42 @@ mod tests{
     }
     fn link(c:&mut Connection,p:&str,from:&Value,to:&Value,relation:&str)->Result<Value>{
         dispatch(c,"architecture.edge.create",&json!({"projectId":p,"id":uid(),"fromId":from["id"],"targetId":to["id"],"targetKind":"entity","relation":relation,"rationale":""}))
+    }
+    #[test]
+    fn model_inventory_filters_project_kind_and_archive_before_paging() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let other = project(&mut c);
+        create(&mut c, &p, "A database client");
+        let technology = |c: &mut Connection, project: &str, name: &str| {
+            dispatch(c, "architecture.save", &json!({
+                "projectId":project,"id":uid(),"name":name,"kind":"Technology",
+                "status":"Implemented","description":"Database runtime"
+            })).unwrap()
+        };
+        let first = technology(&mut c, &p, "B engine");
+        let second = technology(&mut c, &p, "C engine");
+        let archived = technology(&mut c, &p, "D engine");
+        technology(&mut c, &other, "Foreign engine");
+        dispatch(&mut c, "architecture.archive", &json!({
+            "projectId":p,"id":archived["id"],"revision":archived["revision"]
+        })).unwrap();
+
+        let mut input = json!({"projectId":p,"domain":"model","entityKind":"Technology","query":"database","limit":1});
+        let page = dispatch(&mut c, "architecture.list", &input).unwrap();
+        assert_eq!(page["items"][0]["id"], first["id"]);
+        assert_eq!(page["nextOffset"], 1);
+        input["offset"] = page["nextOffset"].clone();
+        let page = dispatch(&mut c, "architecture.list", &input).unwrap();
+        assert_eq!(page["items"][0]["id"], second["id"]);
+        assert!(page["nextOffset"].is_null());
+        input["offset"] = json!(0);
+        input["archived"] = json!(true);
+        let page = dispatch(&mut c, "architecture.list", &input).unwrap();
+        assert_eq!(page["items"][0]["id"], archived["id"]);
+        assert!(page["nextOffset"].is_null());
+        input["entityKind"] = json!("Unknown");
+        assert!(dispatch(&mut c, "architecture.list", &input).is_err());
     }
     #[test]fn relationships_scope_cycles_revision_and_archive(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);
