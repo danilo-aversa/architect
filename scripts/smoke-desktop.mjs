@@ -832,6 +832,6 @@ try{
  assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
  const imported=await page.evaluate(p=>window.architect.call("project.list",{limit:40}),project.id);
  assert.equal(imported.items.length,2);assert.equal(imported.items.find(v=>v.id===project.id).root,null);
- const importedGitHub=await page.evaluate(p=>window.architect.call("github.status",{projectId:p}),project.id);assert.ok(!importedGitHub.attached);
+ const importedGitHub=await page.evaluate(p=>window.architect.call("github.status",{projectId:p}),project.id);assert.equal(importedGitHub.link,null);assert.deepEqual(importedGitHub.pages,[]);assert.equal(importedGitHub.counts.issues,0);assert.equal(importedGitHub.counts.commits,0);
  console.log("Portable project: real export, duplicate refusal, new workspace import, notes/documents retained, existing destination preserved, root and GitHub cache excluded PASS");
 }finally{if(client){client.stdin.end();client.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}
