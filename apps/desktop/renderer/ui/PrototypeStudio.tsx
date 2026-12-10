@@ -1,6 +1,7 @@
 // Shared visual editor and player for bounded, declarative prototype documents.
 // This is a simulation: no imported code, network requests or executable markup.
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent as ReactPointerEvent,type CSSProperties} from "react";
+import {createPortal} from "react-dom";
 import {Button,ButtonGroup,type ButtonVariant,type ButtonSize} from "./Buttons.js";
 import {Icon,icons,type IconName} from "./Icon.js";
 import {FieldInput,FieldLabel,FieldSelect,FieldOption,Text} from "./Structure.js";
@@ -12,7 +13,7 @@ import {Layout} from "./Structure.js";
 import {Panel} from "./Surfaces.js";
 import {Divider} from "./Collections.js";
 import {ShellSurface} from "./ShellSurface.js";
-import {architectRouteOptions} from "./ArchitectShell.js";
+import {ArchitectShell,architectRouteOptions,prototypeRoutes,type ArchitectShellChrome,type ArchitectShellAction} from "./ArchitectShell.js";
 
 export type StudioRect={x:number;y:number;width:number;height:number};
 export type StudioAppearance={background?:string;color?:string;fontSize?:number;radius?:number;borderColor?:string;borderWidth?:number;fontWeight?:number;align?:"left"|"center"|"right"};
@@ -120,11 +121,12 @@ function StudioNodeContent({node:n,onAction,slots}:{node:StudioNode;onAction:(la
 /** UCS v1: canonical, editable presentation compositions. Both the application
  * and Studio render these same native instances. Legacy spatial documents
  * retain their original semantics; they are not silently qualified as UCS. */
-const compositionKeys=["layout.workspace-page","component.layout","component.workspace-empty","component.panel","component.text","component.button","component.button-group","component.divider"] as const;
+const compositionKeys=["component.architect-shell","layout.workspace-page","component.layout","component.workspace-empty","component.panel","component.text","component.button","component.button-group","component.divider"] as const;
 // Use the existing native kind registry, never a competing type catalogue.
 const compositionKinds:Readonly<Record<string,string>>=Object.freeze(Object.fromEntries(compositionKeys.map(key=>[key,nativeInstanceKind(key)||""])));
 function compositionSlots(n:StudioNode):string[]{
  switch(n.componentKey){
+  case "component.architect-shell":return ["body"];
   case "layout.workspace-page":case "component.panel":return ["body","actions"];
   case "component.layout":case "component.button-group":return ["body"];
   default:return [];
@@ -146,7 +148,7 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
   if(n.size&&!["small","medium","large"].includes(n.size))issues.push("Invalid button size");
   if(n.presentation&&!["standard","icon"].includes(n.presentation))issues.push("Invalid presentation");
   if(n.textRole&&!["span","p","h1","h2","h3","small","code"].includes(n.textRole))issues.push("Invalid text role");
-  if(n.nativeTitle&&!(n.componentKey==="layout.workspace-page"&&n.nativeTitle==="knowledge-page")&&!(n.componentKey==="component.layout"&&n.nativeTitle==="knowledge-workspace"))issues.push("Unregistered layout role: "+n.nativeTitle);
+  if(n.nativeTitle&&!(n.componentKey==="component.architect-shell"&&architectRouteOptions().some(r=>r.id===n.nativeTitle))&&!(n.componentKey==="layout.workspace-page"&&n.nativeTitle==="knowledge-page")&&!(n.componentKey==="component.layout"&&n.nativeTitle==="knowledge-workspace"))issues.push("Unregistered layout role: "+n.nativeTitle);
   if(n.layout&&(n.componentKey!=="component.layout"||n.nativeTitle||!["row","column","grid"].includes(n.layout.direction)||!["start","center","end","stretch"].includes(n.layout.align)||![n.layout.gap,n.layout.padding,n.layout.columns].every(Number.isInteger)||n.layout.gap<0||n.layout.gap>5||n.layout.padding<0||n.layout.padding>5||n.layout.columns<1||n.layout.columns>6))issues.push("Invalid layout contract: "+n.label);
   if(n.targetScreen)issues.push("UCS v1 source export supports one screen; use a symbolic action instead");
   if(n.parentId&&typeof n.parentId!=="string"||n.slot&&!(["body","actions"].includes(n.slot)))issues.push("Invalid parent or slot");
@@ -154,6 +156,7 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
   if(n.expanded!==undefined&&typeof n.expanded!=="boolean"||n.collapsible!==undefined&&typeof n.collapsible!=="boolean"||n.selected!==undefined||n.tone!==undefined)issues.push("Unsupported instance state");
   if(n.icon&&!["component.button","component.workspace-empty"].includes(n.componentKey||"")||n.textRole&&n.componentKey!=="component.text"||n.presentation&&n.componentKey!=="component.button"||n.size&&n.componentKey!=="component.button")issues.push("Unsupported component property");
   if(n.componentKey!=="component.button"&&(n.state!=="Default"||n.variant!=="secondary"))issues.push("Unsupported component variant or state");
+  if(n.componentKey==="component.architect-shell"&&(n.parentId||!["","project"].includes(n.value)))issues.push("Shell must be the root; use empty content or project state");
   const rect=n.rect;
   if(!rect||![rect.x,rect.y,rect.width,rect.height].every(Number.isInteger)||rect.x<0||rect.y<0||rect.width<1||rect.height<1||rect.x+rect.width>frame.width||rect.y+rect.height>frame.height)issues.push("Invalid editor bounds: "+n.label);
  }
@@ -173,14 +176,15 @@ function canonicalNode(n:StudioNode):StudioNode{
  const {id,kind,label,value,variant,state,screen,componentKey,componentRevision,parentId,slot,rect,layout,icon,size,presentation,textRole,expanded,collapsible,nativeTitle,actionLabel}=n;
  return {id,kind,label,value,variant,state,screen,componentKey,componentRevision,parentId:parentId||undefined,slot:parentId?slot||"body":undefined,rect:rect?{x:rect.x,y:rect.y,width:rect.width,height:rect.height}:undefined,layout:layout?{direction:layout.direction,gap:layout.gap,padding:layout.padding,align:layout.align,columns:layout.columns}:undefined,icon:icon||undefined,size,presentation,textRole,expanded,collapsible,nativeTitle:nativeTitle||undefined,actionLabel:actionLabel||undefined,targetScreen:""};
 }
-export function workspaceComposition():StudioDocument{
+export function workspaceComposition(includeShell=true):StudioDocument{
  // This is the source of the production no-project Workspace page, not a
  // manually recreated visual specimen. The application consumes it below.
  const frame:StudioFrame={name:"Workspace",width:1320,height:850,background:"",compositionVersion:1};
- const page="29190001-2026-4dec-8000-000000000001",body="29190001-2026-4dec-8000-000000000002";
+ const page="29190001-2026-4dec-8000-000000000001",body="29190001-2026-4dec-8000-000000000002",shell="29190001-2026-4dec-8000-000000000004";
  const base={value:"",variant:"secondary" as const,state:"Default",screen:frame.name,componentRevision:"1",targetScreen:"",rect:{x:0,y:0,width:1,height:1}};
  return {frames:[frame],initialScreen:frame.name,nodes:[
-  {...base,id:page,kind:"Frame",label:"Workspace",componentKey:"layout.workspace-page",nativeTitle:"knowledge-page"},
+  ...(includeShell?[{...base,id:shell,kind:"Frame",label:"Workspace",componentKey:"component.architect-shell",expanded:false}]:[]),
+  {...base,id:page,kind:"Frame",label:"Workspace",componentKey:"layout.workspace-page",nativeTitle:"knowledge-page",...(includeShell?{parentId:shell,slot:"body"}:{})},
   {...base,id:body,kind:"Frame",label:"Workspace content",componentKey:"component.layout",nativeTitle:"knowledge-workspace",parentId:page,slot:"body"},
   {...base,id:"29190001-2026-4dec-8000-000000000003",kind:"Card",label:"No project selected",componentKey:"component.workspace-empty",icon:"workbench",parentId:body,slot:"body"}
  ]};
@@ -198,7 +202,15 @@ export function importCompositionSource(source:string):{frame:StudioFrame;nodes:
 }
 /** Same renderer in both production and Studio. No studio-node/content
  * wrappers, sample data or visual fallback are inserted into the tree. */
-function CompositionRenderer({frame,nodes,hidden=false,onAction=()=>{}}:{frame:StudioFrame;nodes:StudioNode[];hidden?:boolean;onAction?:(action:string)=>void}){
+type ShellRuntime={chrome:ArchitectShellChrome;expanded:boolean;onExpanded:(v:boolean)=>void;onAction:ArchitectShellAction};
+function CompositionShell({node,children,onAction,runtime,darkTheme}:{node:StudioNode;children:ReactNode;onAction:(action:string)=>void;runtime?:ShellRuntime;darkTheme:boolean}){
+ const [expanded,setExpanded]=useState(node.expanded??false),[route,setRoute]=useState(node.nativeTitle||"knowledge");
+ useEffect(()=>{setExpanded(node.expanded??false);setRoute(node.nativeTitle||"knowledge");},[node.id,node.expanded,node.nativeTitle]);
+ const hasProject=node.value==="project";
+ const chrome:ArchitectShellChrome=runtime?.chrome??{projects:hasProject?[{id:"preview-project",name:node.label}]:[],selectedProjectId:hasProject?"preview-project":null,moreProjects:false,busy:false,ready:true,backupBusy:false,error:"",message:"",mcpActive:false,remoteActive:false,darkTheme};
+ return <ArchitectShell instanceId={node.id} projectName={node.label} expanded={runtime?.expanded??expanded} onExpanded={runtime?.onExpanded??setExpanded} hasProject={hasProject} routes={prototypeRoutes(route,id=>{setRoute(id);onAction(id);})} chrome={chrome} onChromeAction={runtime?.onAction??((id)=>onAction(id))}>{children}</ArchitectShell>;
+}
+function CompositionRenderer({frame,nodes,hidden=false,onAction=()=>{},shellRuntime,darkTheme=true}:{frame:StudioFrame;nodes:StudioNode[];hidden?:boolean;onAction?:(action:string)=>void;shellRuntime?:ShellRuntime;darkTheme?:boolean}){
  const local=nodes.filter(n=>nodeScreen(n)===frame.name),issues=compositionIssues(frame,local);
  if(issues.length)return <Text role="status">{local.length?issues.join("; "):"Insert a root component to start the composition."}</Text>;
  function render(n:StudioNode):ReactNode{
@@ -207,6 +219,7 @@ function CompositionRenderer({frame,nodes,hidden=false,onAction=()=>{}}:{frame:S
   const body=slot("body"),actions=slot("actions"),icon=n.icon&&Object.hasOwn(icons,n.icon)?n.icon as IconName:undefined;
   const action=()=>onAction(n.actionLabel||n.label);
   switch(n.componentKey){
+   case "component.architect-shell":return <CompositionShell key={n.id} node={n} runtime={shellRuntime} darkTheme={darkTheme} onAction={onAction}>{body}</CompositionShell>;
    case "layout.workspace-page":return <WorkspacePage key={n.id} instanceId={n.id} title={n.label} managed={false} hidden={hidden&&!n.parentId} className={n.nativeTitle==="knowledge-page"?"knowledge-page":""} headerActions={actions.length?actions:undefined}>{body}</WorkspacePage>;
    case "component.layout":return n.layout?<AutoLayout key={n.id} instanceId={n.id} layout={n.layout} root={!n.parentId}>{body}</AutoLayout>:<Layout key={n.id} data-composition-id={n.id} className={n.nativeTitle==="knowledge-workspace"?"knowledge-workspace":""}>{body}</Layout>;
    case "component.workspace-empty":return <WorkspaceEmpty key={n.id} instanceId={n.id} icon={icon||"folder"} message={n.label}/>;
@@ -223,7 +236,7 @@ function CompositionRenderer({frame,nodes,hidden=false,onAction=()=>{}}:{frame:S
 
 /** Public runtime function, not an authorable visual component. */
 export function renderComposition(props:Parameters<typeof CompositionRenderer>[0]){return <CompositionRenderer {...props}/>;}
-function CompositionCanvas({frame,nodes,edit,selected,onSelect,onAction}:{frame:StudioFrame;nodes:StudioNode[];edit:boolean;selected:string[];onSelect?:(id:string,multi:boolean)=>void;onAction?:(label:string)=>void}){
+function CompositionCanvas({frame,nodes,edit,selected,onSelect,onAction,darkTheme}:{frame:StudioFrame;nodes:StudioNode[];edit:boolean;selected:string[];onSelect?:(id:string,multi:boolean)=>void;onAction?:(label:string)=>void;darkTheme:boolean}){
  const host=useRef<HTMLDivElement>(null),[bounds,setBounds]=useState<StudioRect[]>([]);
  useLayoutEffect(()=>{
   if(!edit||!host.current){setBounds([]);return;}
@@ -233,14 +246,45 @@ function CompositionCanvas({frame,nodes,edit,selected,onSelect,onAction}:{frame:
   const observer=new ResizeObserver(measure);observer.observe(root);elements.forEach(e=>observer.observe(e));measure();
   return()=>observer.disconnect();
  },[frame,nodes,edit,selected]);
- return <div className="composition-preview-root" ref={host} onClickCapture={edit?e=>{const target=e.target instanceof Element?e.target.closest("[data-composition-id]"):null;e.preventDefault();e.stopPropagation();if(target&&host.current?.contains(target))onSelect?.(target.getAttribute("data-composition-id")!,e.ctrlKey||e.shiftKey||e.metaKey);}:undefined} onKeyDownCapture={edit?e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();e.stopPropagation();}}:undefined}>
-  <CompositionRenderer frame={frame} nodes={nodes} onAction={onAction}/>
+ return <div className="composition-preview-root" ref={host} onClickCapture={edit?e=>{const target=(e.target as Element)?.closest?.("[data-composition-id]")??null;e.preventDefault();e.stopPropagation();if(target&&host.current?.contains(target))onSelect?.(target.getAttribute("data-composition-id")!,e.ctrlKey||e.shiftKey||e.metaKey);}:undefined} onKeyDownCapture={edit?e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();e.stopPropagation();}}:undefined}>
+  <CompositionRenderer frame={frame} nodes={nodes} onAction={onAction} darkTheme={darkTheme}/>
   {edit&&bounds.map((rect,i)=><div key={i} aria-hidden="true" className="composition-selection-overlay" style={{left:rect.x,top:rect.y,width:rect.width,height:rect.height}}/>)}
  </div>;
 }
+// The iframe has no src, no executable markup and no script permission.
+// Its initial same-origin blank document receives only trusted compiled styles
+// and the React portal. Browser media queries and viewport units are now local.
+function CompositionViewport({frame,nodes,edit,selected,onSelect,onAction,onEscape,darkTheme}:{frame:StudioFrame;nodes:StudioNode[];edit:boolean;selected:string[];onSelect?:(id:string,multi:boolean)=>void;onAction?:(label:string)=>void;onEscape?:()=>void;darkTheme:boolean}){
+ const ref=useRef<HTMLIFrameElement>(null),[mount,setMount]=useState<HTMLElement|null>(null),[failure,setFailure]=useState("");
+ const escape=useRef(onEscape);escape.current=onEscape;
+ const initialized=useRef<Document|null>(null);
+ function prepare(){
+  const doc=ref.current?.contentDocument;
+  if(!doc||!doc.body||!doc.head||initialized.current===doc)return;
+  initialized.current=doc;
+  try{
+   doc.documentElement.lang=document.documentElement.lang||"en";
+   const sheets=Array.from(document.querySelectorAll<HTMLLinkElement|HTMLStyleElement>("link[rel=stylesheet],style"));
+   const pending:Promise<void>[]=[];
+   for(const sheet of sheets){
+    const cloned=doc.importNode(sheet,true);
+    if(sheet.tagName==="LINK"){
+     const link=cloned as HTMLLinkElement;link.href=(sheet as HTMLLinkElement).href;
+     pending.push(new Promise((resolve,reject)=>{link.addEventListener("load",()=>resolve(),{once:true});link.addEventListener("error",()=>reject(Error("Compiled stylesheet unavailable in composition viewport")),{once:true});}));
+    }
+    doc.head.appendChild(cloned);
+   }
+   const root=doc.createElement("div");root.id="root";doc.body.appendChild(root);
+   doc.addEventListener("keydown",event=>{if(event.key==="Escape"&&escape.current){event.preventDefault();escape.current();}});
+   void Promise.all(pending).then(()=>{if(initialized.current===doc)setMount(root);}).catch(error=>{if(initialized.current===doc)setFailure(String(error));});
+  }catch(error){setFailure(String(error));}
+ }
+ useLayoutEffect(()=>{prepare();return()=>{initialized.current=null;};},[]);
+ return <><iframe ref={ref} title="Composition viewport" sandbox="allow-same-origin" className="composition-viewport" onLoad={prepare}/>{failure&&<Text role="alert">{failure}</Text>}{mount&&createPortal(<ShellSurface fullLayout appearance={{theme:darkTheme?"dark":"light",density:"comfortable",accent:"blue",scale:{heading:1,description:1,detail:1}}}><CompositionCanvas frame={frame} nodes={nodes} edit={edit} selected={selected} onSelect={onSelect} onAction={onAction} darkTheme={darkTheme}/></ShellSurface>,mount)}</>;
+}
 function frameTheme(theme:string):"light"|"dark"|"current"{return theme==="Light"?"light":theme==="Dark"?"dark":"current";}
 type Transform={id:string;rect:StudioRect};
-function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,presentation="fit",onSelect,onTransform,onAction}:{frame:StudioFrame;nodes:StudioNode[];theme:string;selected?:string[];zoom?:number;edit?:boolean;presentation?:"fit"|"actual"|"adaptive";onSelect?:(id:string,multi:boolean)=>void;onTransform?:(moves:Transform[])=>void;onAction?:(label:string,target?:string)=>void}){
+function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,presentation="fit",onSelect,onTransform,onAction,onEscape}:{frame:StudioFrame;nodes:StudioNode[];theme:string;selected?:string[];zoom?:number;edit?:boolean;presentation?:"fit"|"actual"|"adaptive";onSelect?:(id:string,multi:boolean)=>void;onTransform?:(moves:Transform[])=>void;onAction?:(label:string,target?:string)=>void;onEscape?:()=>void}){
  const host=useRef<HTMLDivElement>(null),[size,setSize]=useState({width:800,height:540}),[moving,setMoving]=useState<Transform[]>([]);
  const drag=useRef<{pointer:number;startX:number;startY:number;scale:number;rects:Transform[];resize:boolean;limits:{x0:number;x1:number;y0:number;y1:number}}|null>(null);
  useLayoutEffect(()=>{const el=host.current;if(!el)return;const update=()=>setSize({width:el.clientWidth,height:el.clientHeight});const observer=new ResizeObserver(update);observer.observe(el);update();return()=>observer.disconnect();},[]);
@@ -299,7 +343,7 @@ function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,presentati
  return <div className="studio-stage-scroll" ref={host} data-edit={edit} data-adaptive={adaptive||undefined}>
   <div className="studio-stage-size" style={{width:canvasWidth*scale,height:canvasHeight*scale}}>
    <div className="studio-frame" data-preview-theme={frameTheme(theme)} aria-label={"Prototype screen "+frame.name} style={{width:canvasWidth,height:canvasHeight,transform:"scale("+scale+")",backgroundColor:color(frame.background)}}>
-    {frame.compositionVersion===1?<ShellSurface fullLayout appearance={{theme:theme==="Light"?"light":theme==="Dark"?"dark":host.current?.closest("[data-wb-theme]")?.getAttribute("data-wb-theme")==="light"?"light":"dark",density:"comfortable",accent:"blue",scale:{heading:1,description:1,detail:1}}}><CompositionCanvas frame={frame} nodes={local} edit={edit} selected={selected} onSelect={onSelect} onAction={label=>onAction?.(label)}/></ShellSurface>:frame.layout?<AutoLayout layout={frame.layout} root>{roots}</AutoLayout>:roots}
+    {frame.compositionVersion===1?<CompositionViewport frame={frame} nodes={local} edit={edit} selected={selected} onSelect={onSelect} onAction={label=>onAction?.(label)} onEscape={onEscape} darkTheme={theme==="Dark"||(theme!=="Light"&&host.current?.closest("[data-wb-theme]")?.getAttribute("data-wb-theme")!=="light")}/>:frame.layout?<AutoLayout layout={frame.layout} root>{roots}</AutoLayout>:roots}
    </div>
   </div>
  </div>;
@@ -323,7 +367,7 @@ export function StudioPlayer({value,theme,initialScreen,fullscreen=false,onClose
  const body=<div className="studio-player" data-fullscreen={fullscreen}>
   {!fullscreen&&<div className="studio-toolbar"><FieldLabel>Screen<FieldSelect aria-label="Studio playback screen" value={frame.name} onChange={e=>{setScreen(e.target.value);setLast("");}}>{frames.map(f=><FieldOption key={f.name}>{f.name}</FieldOption>)}</FieldSelect></FieldLabel><Button onClick={()=>{setScreen(initial);setLast("");}}>Reset flow</Button></div>}
   {fullscreen&&<div className="studio-player-sizing"><ButtonGroup label="Preview sizing" joined>{(["fit","actual","adaptive"] as const).map(mode=><Button key={mode} size="small" aria-pressed={sizing===mode} disabled={mode==="adaptive"&&!frame.layout&&!frame.compositionVersion} onClick={()=>setSizing(mode)}>{mode==="fit"?"Fit":mode==="actual"?"100%":"Adaptive"}</Button>)}</ButtonGroup></div>}
-  <StudioStage frame={frame} nodes={value.nodes} theme={theme} presentation={fullscreen?(sizing==="adaptive"&&!frame.layout&&!frame.compositionVersion?"fit":sizing):"fit"} onAction={(label,target)=>{setLast(label);if(target&&frames.some(f=>f.name===target))setScreen(target);}}/>
+  <StudioStage frame={frame} nodes={value.nodes} theme={theme} onEscape={fullscreen?onClose:undefined} presentation={fullscreen?(sizing==="adaptive"&&!frame.layout&&!frame.compositionVersion?"fit":sizing):"fit"} onAction={(label,target)=>{setLast(label);if(target&&frames.some(f=>f.name===target))setScreen(target);}}/>
   {!fullscreen&&last&&<small role="status">Action: {last}</small>}
  </div>;
  return fullscreen?<StudioWindow title="Full screen prototype" presentation onClose={onClose||(()=>{})}>{body}</StudioWindow>:body;
@@ -398,6 +442,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
   if(!item||!Object.hasOwn(compositionKinds,item.key))return;
   const root=local.find(n=>!n.parentId);
   const parent=active&&compositionSlots(active).length?active:root&&compositionSlots(root).length?root:undefined;
+  if(root&&item.key==="component.architect-shell"){setSourceStatus("ArchitectShell must be the root");return;}
   if(root&&!parent){setSourceStatus("Select a container with an available slot");return;}
   const n:StudioNode={id:crypto.randomUUID(),kind:compositionKinds[item.key],label:item.name,value:"",variant:"secondary",state:"Default",screen:frame.name,componentKey:item.key,componentRevision:item.revision,targetScreen:"",parentId:parent?.id,slot:parent?compositionSlots(parent)[0]:undefined,rect:{x:0,y:0,width:1,height:1},...(item.key==="component.layout"?{layout:defaultLayout()}:{}),...(item.key==="component.button"?{size:"medium" as const,presentation:"standard" as const}:{})};
   commit({nodes:[...doc.nodes,n]});setSelected([n.id]);setSourceStatus("");return;
@@ -434,7 +479,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     {filtered.map(item=><Button key={item.key} size="small" disabled={item.available===false} onClick={()=>addNode(item.kind,item)} title={item.key+" · r"+item.revision+(item.available===false?" · No standalone native instance":"")}>{item.name}{item.available===false?" · Unavailable":""}</Button>)}
     {!filtered.length&&<small>No matching catalogue entries</small>}</>}
    </aside>
-   <main className="studio-workspace"><div className="studio-frame-label">{frame.name} · {frame.width} × {frame.height}{canonical?" · UCS v1":""}</div><StudioStage frame={frame} nodes={doc.nodes} theme={previewTheme} zoom={zoom} edit selected={selected} onSelect={select} onTransform={updateNodes}/></main>
+   <main className="studio-workspace"><div className="studio-frame-label">{frame.name} · {frame.width} × {frame.height}{canonical?" · UCS v1":""}</div><StudioStage frame={frame} nodes={doc.nodes} theme={previewTheme} onEscape={onClose} zoom={zoom} edit selected={selected} onSelect={select} onTransform={updateNodes}/></main>
    <aside className="studio-inspector">
     <div className="studio-section-heading"><strong>Screen</strong></div>
     <FieldLabel>Name<FieldInput aria-label="Screen name" placeholder={frame.name} value={rename} maxLength={64} onChange={e=>setRename(e.target.value)}/></FieldLabel><Button size="small" disabled={!rename.trim()||frames.some(f=>f.name===rename.trim())} onClick={renameFrame}>Rename screen</Button>
@@ -460,10 +505,11 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
      {["component.button","component.split-button"].includes(active.componentKey||"")&&!active.visual&&<><FieldLabel>Size<FieldSelect aria-label="Instance size" value={active.size||"medium"} onChange={e=>updateActive({size:e.target.value as ButtonSize})}>{["small","medium","large"].map(size=><FieldOption key={size}>{size}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Presentation<FieldSelect aria-label="Instance presentation" value={active.presentation||"standard"} onChange={e=>updateActive({presentation:e.target.value as StudioNode["presentation"]})}>{["standard","icon"].map(p=><FieldOption key={p}>{p}</FieldOption>)}</FieldSelect></FieldLabel></>}
      {active.componentKey==="component.text"&&!active.visual&&<FieldLabel>Text role<FieldSelect aria-label="Instance text role" value={active.textRole||"p"} onChange={e=>updateActive({textRole:e.target.value as StudioNode["textRole"]})}>{["span","p","h1","h2","h3","small","code"].map(role=><FieldOption key={role}>{role}</FieldOption>)}</FieldSelect></FieldLabel>}
      {active.componentKey&&!active.visual&&["component.nav-button","component.toggle-button","component.list-row","component.checkbox","component.switch","component.selectable-card","component.connection-dot","component.setting-row"].includes(active.componentKey)&&<FieldLabel>Selected / checked<FieldSelect aria-label="Instance selected" value={String(active.selected??active.value==="true")} onChange={e=>updateActive({selected:e.target.value==="true"})}><FieldOption value="false">No</FieldOption><FieldOption value="true">Yes</FieldOption></FieldSelect></FieldLabel>}
-     {active.componentKey&&!active.visual&&["component.accordion","component.accordion-group","component.panel"].includes(active.componentKey)&&<FieldLabel>Expanded<FieldSelect aria-label="Instance expanded" value={String(active.expanded??active.componentKey==="component.panel")} onChange={e=>updateActive({expanded:e.target.value==="true"})}><FieldOption value="false">No</FieldOption><FieldOption value="true">Yes</FieldOption></FieldSelect></FieldLabel>}
+     {active.componentKey&&!active.visual&&["component.accordion","component.accordion-group","component.panel","component.architect-shell"].includes(active.componentKey)&&<FieldLabel>Expanded<FieldSelect aria-label="Instance expanded" value={String(active.expanded??active.componentKey==="component.panel")} onChange={e=>updateActive({expanded:e.target.value==="true"})}><FieldOption value="false">No</FieldOption><FieldOption value="true">Yes</FieldOption></FieldSelect></FieldLabel>}
      {active.componentKey==="component.panel"&&!active.visual&&<FieldLabel>Collapsible<FieldSelect aria-label="Instance collapsible" value={String(active.collapsible??false)} onChange={e=>updateActive({collapsible:e.target.value==="true"})}><FieldOption value="false">No</FieldOption><FieldOption value="true">Yes</FieldOption></FieldSelect></FieldLabel>}
      {active.componentKey&&!active.visual&&["component.status-badge","component.banner"].includes(active.componentKey)&&<FieldLabel>Tone<FieldSelect aria-label="Instance tone" value={active.tone||"info"} onChange={e=>updateActive({tone:e.target.value as StudioNode["tone"]})}>{(active.componentKey==="component.banner"?["info","success","warning","danger"]:["info","success","warning","danger","neutral","running"]).map(tone=><FieldOption key={tone}>{tone}</FieldOption>)}</FieldSelect></FieldLabel>}
-     {active.componentKey==="component.architect-shell"&&!active.visual&&<FieldLabel>Active page<FieldSelect aria-label="Shell active page" value={active.nativeTitle||"ui-ux"} onChange={e=>updateActive({nativeTitle:e.target.value})}>{architectRouteOptions().map(route=><FieldOption key={route.id} value={route.id}>{route.label}</FieldOption>)}</FieldSelect></FieldLabel>}
+     {canonical&&active.componentKey==="component.architect-shell"&&<FieldLabel>Project state<FieldSelect aria-label="Shell project state" value={active.value} onChange={e=>updateActive({value:e.target.value})}><FieldOption value="">No project</FieldOption><FieldOption value="project">Project selected</FieldOption></FieldSelect></FieldLabel>}
+     {active.componentKey==="component.architect-shell"&&!active.visual&&<FieldLabel>Active page<FieldSelect aria-label="Shell active page" value={active.nativeTitle||(canonical?"knowledge":"ui-ux")} onChange={e=>updateActive({nativeTitle:e.target.value})}>{architectRouteOptions().map(route=><FieldOption key={route.id} value={route.id}>{route.label}</FieldOption>)}</FieldSelect></FieldLabel>}
      {active.componentKey==="component.modal"&&!active.visual&&<><FieldLabel>Modal title<FieldInput aria-label="Instance modal title" value={active.nativeTitle||""} onChange={e=>updateActive({nativeTitle:e.target.value})}/></FieldLabel><FieldLabel>Action label<FieldInput aria-label="Instance action label" value={active.actionLabel||""} onChange={e=>updateActive({actionLabel:e.target.value})}/></FieldLabel></>}
      {(!canonical||active.componentKey==="component.button")&&<><FieldLabel>Variant<FieldSelect aria-label="Studio element variant" value={active.variant} onChange={e=>updateActive({variant:e.target.value as ButtonVariant})}>{["primary","secondary","outline","danger","link"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
      <FieldLabel>State<FieldSelect aria-label="Studio element state" value={active.state} onChange={e=>updateActive({state:e.target.value})}>{["Default","Disabled","Loading"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel></>}
