@@ -142,6 +142,36 @@ fn studio_color(v:&Value,key:&str)->Result<Value>{
     ensure!(color.is_empty()||color.len()==7&&color.starts_with('#')&&color.as_bytes()[1..].iter().all(|b|b.is_ascii_hexdigit()),"Invalid prototype color");
     Ok(value)
 }
+fn studio_layout(v:&Value)->Result<Value>{
+    ensure!(v.is_object(),"Invalid auto layout");
+    Ok(json!({"direction":ui_choice(v,"direction",&["row","column","grid"])?,"gap":studio_int(v,"gap",0,5)?,"padding":studio_int(v,"padding",0,5)?,"align":ui_choice(v,"align",&["start","center","end","stretch"])?,"columns":studio_int(v,"columns",1,6)?}))
+}
+fn studio_slots(node:&Value)->&'static [&'static str]{
+    match node["componentKey"].as_str().unwrap_or(""){
+        "component.panel"|"layout.workspace-page"=>&["body","actions"],
+        "component.architect-shell"=>&["body","status"],
+        "component.application-frame"=>&["body","header","inspector","bottom","status"],
+        "component.split-pane"=>&["first","second"],
+        "component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.field-group"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
+        "" if node["kind"]=="Frame"&&node.get("layout").is_some()=>&["body"],
+        _=>&[]
+    }
+}
+fn validate_studio_tree(nodes:&[Value])->Result<()>{
+    let by_id:std::collections::HashMap<&str,&Value>=nodes.iter().map(|n|(n["id"].as_str().unwrap(),n)).collect();
+    for node in nodes{
+        if node.get("layout").is_some(){ensure!(!studio_slots(node).is_empty()&&node.get("visual").is_none(),"Auto layout requires a composable container");}
+        let mut current=node;let mut depth=0;
+        while let Some(parent_id)=current["parentId"].as_str().filter(|v|!v.is_empty()){
+            let parent=by_id.get(parent_id).ok_or_else(||anyhow!("Unknown prototype parent"))?;
+            ensure!(parent["screen"]==current["screen"]&&parent["id"]!=current["id"],"Invalid prototype parent");
+            let slot=current["slot"].as_str().unwrap_or("body");
+            ensure!(parent.get("visual").is_none()&&studio_slots(parent).contains(&slot),"Unsupported container slot");
+            depth+=1;ensure!(depth<=64,"Prototype hierarchy is cyclic or too deeply nested");current=parent;
+        }
+    }
+    Ok(())
+}
 fn validate_ui(model:&Value)->Result<Value>{
     let mut result=json!({"tokens":ui_text(model,"tokens",2048)?,"usage":ui_text(model,"usage",2048)?});
     let Some(ui)=model.get("ui")else{return Ok(result)};
@@ -171,7 +201,9 @@ fn validate_ui(model:&Value)->Result<Value>{
         ensure!(subtype=="Prototype","Frames require a Prototype");
         let name=field(frame,"name",64,true)?;ensure!(frame_names.insert(name),"Duplicate screen name");
         let width=studio_int(frame,"width",320,i64::from(i32::MAX))?;let height=studio_int(frame,"height",240,i64::from(i32::MAX))?;
-        frames.push(json!({"name":name,"width":width,"height":height,"background":studio_color(frame,"background")?}));
+        let mut normalized=json!({"name":name,"width":width,"height":height,"background":studio_color(frame,"background")?});
+        if let Some(layout)=frame.get("layout"){normalized["layout"]=studio_layout(layout)?;}
+        frames.push(normalized);
     }
     let spatial=!frames.is_empty();
     let frame_index:std::collections::HashMap<&str,&Value>=frames.iter().map(|f|(f["name"].as_str().unwrap(),f)).collect();
@@ -215,9 +247,14 @@ fn validate_ui(model:&Value)->Result<Value>{
             for key in ["selected","expanded","collapsible"]{if let Some(value)=row.get(key){node[key]=json!(value.as_bool().ok_or_else(||anyhow!("Invalid native instance boolean"))?);}}
             if row.get("tone").is_some(){node["tone"]=json!(ui_choice(row,"tone",&["info","success","warning","danger","neutral","running"])?);}
             for key in ["nativeTitle","actionLabel"]{if row.get(key).is_some(){node[key]=ui_text(row,key,512)?;}}
+            if row.get("parentId").is_some(){node["parentId"]=ui_text(row,"parentId",64)?;}
+            if row.get("slot").is_some(){node["slot"]=json!(ui_choice(row,"slot",&["body","actions","header","inspector","bottom","status","first","second"])?);}
+            for key in ["widthMode","heightMode"]{if row.get(key).is_some(){node[key]=json!(ui_choice(row,key,&["fixed","fill","hug"])?);}}
+            if let Some(layout)=row.get("layout"){node["layout"]=studio_layout(layout)?;}
         }
         nodes.push(node);
     }
+    if spatial{validate_studio_tree(&nodes)?;}
     let screens:std::collections::HashSet<&str>=if spatial{frames.iter().filter_map(|f|f["name"].as_str()).collect()}else{nodes.iter().filter_map(|n|n["screen"].as_str()).collect()};
     for node in &nodes{let target=node["targetScreen"].as_str().unwrap_or("");ensure!(target.is_empty()||screens.contains(target),"Prototype transition references an unknown screen");}
     let initial=ui.get("initialScreen").and_then(Value::as_str).filter(|s|!s.is_empty()).or_else(||if spatial{frames.first().and_then(|f|f["name"].as_str())}else{nodes.first().and_then(|n|n["screen"].as_str())}).unwrap_or("");
@@ -608,7 +645,7 @@ fn prototype_edit(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
                 let node=op.get("node").ok_or_else(||anyhow!("Node required"))?;let node_id=id(node,"id")?;
                 let nodes=ui["nodes"].as_array_mut().unwrap();if let Some(slot)=nodes.iter_mut().find(|n|n["id"]==node_id){*slot=node.clone();}else{nodes.push(node.clone());}
             },
-            "removeNode"=>{let node_id=id(op,"nodeId")?;let nodes=ui["nodes"].as_array_mut().unwrap();let len=nodes.len();nodes.retain(|n|n["id"]!=node_id);ensure!(nodes.len()<len,"Unknown element");},
+            "removeNode"=>{let node_id=id(op,"nodeId")?;let nodes=ui["nodes"].as_array_mut().unwrap();let len=nodes.len();let mut remove=std::collections::HashSet::from([node_id.to_string()]);loop{let before=remove.len();for n in nodes.iter(){if n["parentId"].as_str().is_some_and(|p|remove.contains(p)){remove.insert(n["id"].as_str().unwrap().to_string());}}if remove.len()==before{break;}}nodes.retain(|n|!remove.contains(n["id"].as_str().unwrap()));ensure!(nodes.len()<len,"Unknown element");},
             "setInitial"=>{ui["initialScreen"]=json!(s(op,"name")?);},
             _=>bail!("Unknown prototype edit operation")
         }
@@ -918,7 +955,8 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("pattern.record-actions","Record actions","Pattern","Place revision and actions in RecordToolbar outside the editor body scroll region.","editor","edit","apps/desktop/renderer/ui/Workspace.tsx"),
       ("pattern.progressive-disclosure","Progressive disclosure","Pattern","Use AccordionSection for optional detail while leaving primary task controls accessible.","detail","expand","apps/desktop/renderer/ui/Collections.tsx"),
       ("layout.collection-detail","Collection and detail","Layout","Use a consistent collection rail, detail editor, shared title and action toolbar.","workspace","edit","apps/desktop/renderer/styles/architect-layout.css"),
-      ("screen.architecture-ui","Architecture UI/UX","Screen/flow","Inspect native components and current implementation in the independent UI/UX workspace; edit concepts and metadata separately.","workspace","design","apps/desktop/renderer/architecture-panel.tsx")
+      ("screen.architecture-ui","Architecture UI/UX","Screen/flow","Inspect native components and current implementation in the independent UI/UX workspace; edit concepts and metadata separately.","workspace","design","apps/desktop/renderer/architecture-panel.tsx"),
+      ("component.architect-shell","ArchitectShell","Layout","Reuse the actual Architect production shell, navigation and status regions with composed page content.","app-shell","compose","apps/desktop/renderer/ui/ArchitectShell.tsx"),
     ];
     let mut created=0;let mut entities=std::collections::HashMap::new();
     for (key,name,subtype,usage,surface,task,source) in rows{
@@ -1080,7 +1118,7 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
         let seed=json!({"projectId":p});
-        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],119);
+        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],120);
         let contract:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/contract.json")).unwrap();
         for name in contract["components"].as_array().unwrap(){let found:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND kind='UI pattern' AND name=?2)",params![p,name.as_str().unwrap()],|r|r.get(0)).unwrap();assert!(found,"Missing UI catalogue component {}",name);}
         assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);
@@ -1112,6 +1150,20 @@ mod tests{
         req["projectId"]=json!(other);let mut denied=read.clone();denied["projectId"]=req["projectId"].clone();assert!(dispatch(&mut c,"architecture.shared.prototype.read",&denied).is_err());
         let again=dispatch(&mut c,"architecture.get",&json!({"projectId":p,"id":proto})).unwrap();assert_eq!(again["model"]["ui"]["nodes"].as_array().unwrap().len(),4097);
         let prior=dispatch(&mut c,"architecture.revision",&json!({"projectId":p,"id":proto,"revision":"1"})).unwrap();assert_eq!(prior["model"]["ui"]["nodes"].as_array().unwrap().len(),4096);
+    }
+    #[test]fn composed_prototype_parent_slots_and_layout_are_validated(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let id=uid();let parent=uid();let child=uid();
+        let layout=json!({"direction":"grid","gap":3,"padding":4,"align":"stretch","columns":3});
+        let rect=json!({"x":0,"y":0,"width":200,"height":100});
+        let mut req=json!({"projectId":p,"id":id,"name":"Composed prototype","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.composed","provenance":"Declared","frames":[{"name":"Main","width":900,"height":600,"background":"","layout":layout},{"name":"Other","width":900,"height":600,"background":""}],"nodes":[{"id":parent,"kind":"Card","label":"Panel","value":"","variant":"secondary","state":"Default","screen":"Main","rect":rect,"componentKey":"component.panel","componentRevision":"1","layout":layout,"widthMode":"fill","heightMode":"hug"},{"id":child,"kind":"Button","label":"Save","value":"","variant":"primary","state":"Default","screen":"Main","rect":rect,"componentKey":"component.button","componentRevision":"1","parentId":parent,"slot":"actions","widthMode":"hug","heightMode":"fixed"}]}}});
+        let saved=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(saved["model"]["ui"]["frames"][0]["layout"],layout);assert_eq!(saved["model"]["ui"]["nodes"][1]["parentId"],parent);assert_eq!(saved["model"]["ui"]["nodes"][1]["slot"],"actions");
+        req["revision"]=json!("1");let original=req.clone();
+        req["model"]["ui"]["nodes"][1]["slot"]=json!("inspector");assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+        req=original.clone();req["model"]["ui"]["nodes"][1]["screen"]=json!("Other");assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+        req=original.clone();req["model"]["ui"]["nodes"][0]["parentId"]=json!(child);assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+        req=original.clone();req["model"]["ui"]["nodes"][0]["parentId"]=json!(parent);assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+        req=original.clone();req["model"]["ui"]["nodes"][0]["layout"]["padding"]=json!(99);assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+        req=original;req["model"]["ui"]["nodes"][1]["parentId"]=json!(uid());assert!(dispatch(&mut c,"architecture.save",&req).is_err());
     }
     #[test]fn spatial_prototype_bounds_roundtrip_and_revision(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);

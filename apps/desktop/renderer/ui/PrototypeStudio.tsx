@@ -7,11 +7,14 @@ import {FieldInput,FieldLabel,FieldSelect,FieldOption,Text} from "./Structure.js
 import {AccordionSection} from "./Collections.js";
 import {Checkbox} from "./Controls.js";
 import {NativeInstance,nativeInstanceKind} from "./NativeInstances.js";
+import {architectRouteOptions} from "./ArchitectShell.js";
 
 export type StudioRect={x:number;y:number;width:number;height:number};
 export type StudioAppearance={background?:string;color?:string;fontSize?:number;radius?:number;borderColor?:string;borderWidth?:number;fontWeight?:number;align?:"left"|"center"|"right"};
-export type StudioNode={id:string;kind:string;label:string;value:string;variant:ButtonVariant;state:string;screen?:string;targetScreen?:string;rect?:StudioRect;appearance?:StudioAppearance;group?:string;componentKey?:string;componentRevision?:string;visual?:"text"|"box"|"button"|"input"|"checkbox"|"select"|"icon";icon?:string;size?:ButtonSize;presentation?:"standard"|"icon";textRole?:"span"|"p"|"h1"|"h2"|"h3"|"small"|"code";selected?:boolean;expanded?:boolean;collapsible?:boolean;tone?:"info"|"success"|"warning"|"danger"|"neutral"|"running";nativeTitle?:string;actionLabel?:string};
-export type StudioFrame={name:string;width:number;height:number;background:string};
+export type StudioLayout={direction:"row"|"column"|"grid";gap:number;padding:number;align:"start"|"center"|"end"|"stretch";columns:number};
+export type StudioSizeMode="fixed"|"fill"|"hug";
+export type StudioNode={parentId?:string;slot?:string;layout?:StudioLayout;widthMode?:StudioSizeMode;heightMode?:StudioSizeMode;id:string;kind:string;label:string;value:string;variant:ButtonVariant;state:string;screen?:string;targetScreen?:string;rect?:StudioRect;appearance?:StudioAppearance;group?:string;componentKey?:string;componentRevision?:string;visual?:"text"|"box"|"button"|"input"|"checkbox"|"select"|"icon";icon?:string;size?:ButtonSize;presentation?:"standard"|"icon";textRole?:"span"|"p"|"h1"|"h2"|"h3"|"small"|"code";selected?:boolean;expanded?:boolean;collapsible?:boolean;tone?:"info"|"success"|"warning"|"danger"|"neutral"|"running";nativeTitle?:string;actionLabel?:string};
+export type StudioFrame={name:string;width:number;height:number;background:string;layout?:StudioLayout};
 export type StudioDocument={frames?:StudioFrame[];nodes:StudioNode[];initialScreen?:string};
 export type StudioCatalogueItem={key:string;name:string;revision:string;kind:string;sample?:StudioNode;available?:boolean};
 export const studioKinds=["Heading","Text","Button","Input","Checkbox","Accordion","Frame","Card","Sidebar","Navigation","Table","Modal"];
@@ -22,13 +25,34 @@ const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,Math.round(v
 const color=(v:string|undefined)=>v&&/^#[0-9a-f]{6}$/i.test(v)?v:undefined;
 const blankFrame=(name:string,width=1440,height=900):StudioFrame=>({name,width,height,background:""});
 const nodeScreen=(n:StudioNode)=>n.screen||"Main";
+const defaultLayout=(direction:StudioLayout["direction"]="column"):StudioLayout=>({direction,gap:3,padding:3,align:"stretch",columns:3});
+function containerSlots(n:StudioNode):string[]{
+ if(n.visual)return [];
+ switch(n.componentKey){
+  case "component.panel":case "layout.workspace-page":return ["body","actions"];
+  case "component.architect-shell":return ["body","status"];
+  case "component.application-frame":return ["body","header","inspector","bottom","status"];
+  case "component.split-pane":return ["first","second"];
+  case "component.layout":case "component.button-group":case "component.scroll-region":case "component.record-body":case "component.record-toolbar":case "component.collection-header":case "component.field-group":case "component.navigation-frame":case "component.prototype-canvas":case "component.workspace-navigation":return ["body"];
+  default:return !n.componentKey&&n.kind==="Frame"&&n.layout?["body"]:[];
+ }
+}
+function layoutStyle(layout:StudioLayout):CSSProperties{
+ const space=(n:number)=>n===0?"0px":"var(--wb-space-"+Math.min(5,Math.max(1,n))+")";
+ return {"--studio-gap":space(layout.gap),"--studio-padding":space(layout.padding),"--studio-align":layout.align,"--studio-columns":layout.columns} as CSSProperties;
+}
+function AutoLayout({layout,children,root=false}:{layout:StudioLayout;children:ReactNode;root?:boolean}){
+ return <div className="studio-auto-layout" data-direction={layout.direction} data-root={root||undefined} style={layoutStyle(layout)}>{children}</div>;
+}
+function descendants(nodes:StudioNode[],id:string){const result=new Set([id]);let changed=true;while(changed){changed=false;for(const node of nodes)if(node.parentId&&result.has(node.parentId)&&!result.has(node.id)){result.add(node.id);changed=true;}}return result;}
+
 export function studioFrames(value:StudioDocument):StudioFrame[]{
  if(value.frames?.length)return value.frames;
  const names=[...new Set(value.nodes.map(nodeScreen))];
  return (names.length?names:["Main"]).map(name=>blankFrame(name,1440,Math.max(900,100+value.nodes.filter(n=>nodeScreen(n)===name).length*62)));
 }
 function defaultRect(n:StudioNode,i:number,frame:StudioFrame):StudioRect{
- const shell=["component.application-frame","component.navigation-frame","layout.workspace-page","component.workspace-navigation","component.architecture-graph"].includes(n.componentKey||"");
+ const shell=["component.architect-shell","component.application-frame","component.navigation-frame","layout.workspace-page","component.workspace-navigation","component.architecture-graph"].includes(n.componentKey||"");
  const width=shell?Math.min(900,frame.width-32):n.kind==="Heading"||n.kind==="Text"?Math.min(480,frame.width-32):n.kind==="Table"?Math.min(560,frame.width-32):n.kind==="Sidebar"?180:n.kind==="Frame"||n.kind==="Card"||n.kind==="Modal"?Math.min(340,frame.width-32):Math.min(220,frame.width-32);
  const height=shell?Math.min(600,frame.height-32):n.componentKey==="component.source-editor"?220:n.componentKey==="component.data-table"?400:n.componentKey==="component.editable-grid"?220:n.componentKey==="component.modal"?64:n.componentKey==="component.field-text-area"||n.componentKey==="component.text-area"?120:n.kind==="Input"?88:["Frame","Card","Sidebar","Modal","Table"].includes(n.kind)?160:n.kind==="Accordion"?90:48;
  return fitRect({x:16,y:Math.min(24+i*62,frame.height-height),width,height},frame);
@@ -60,7 +84,7 @@ export function normalizeStudio(value:StudioDocument):StudioDocument{
   return {...n,screen:frame.name,rect:fitRect(n.rect||defaultRect(n,index,frame),frame)};
  })};
 }
-function StudioNodeContent({node:n,onAction}:{node:StudioNode;onAction:(label:string,target?:string)=>void}){
+function StudioNodeContent({node:n,onAction,slots}:{node:StudioNode;onAction:(label:string,target?:string)=>void;slots?:Record<string,ReactNode>}){
  const [value,setValue]=useState(n.value),[checked,setChecked]=useState(n.value==="true");
  const items=n.value.split("\n").filter(Boolean);
  const disabled=n.state==="Disabled";
@@ -74,7 +98,7 @@ function StudioNodeContent({node:n,onAction}:{node:StudioNode;onAction:(label:st
   if(n.visual==="checkbox")return <Checkbox label={n.label} checked={checked} disabled={disabled} onChange={setChecked}/>;
   return <Text className="studio-observed-text">{text}</Text>;
  }
- if(studioNativeKind(key))return <div className="studio-native-binding" data-native-binding={key}><NativeInstance node={n} onAction={onAction}/></div>;
+ if(studioNativeKind(key))return <div className="studio-native-binding" data-native-binding={key}><NativeInstance node={n} onAction={onAction} slots={slots}/></div>;
  if(key)return <Text role="status">Unavailable native instance: {key}</Text>;
  if(n.kind==="Button")return <Button variant={n.variant} disabled={disabled} loading={n.state==="Loading"} onClick={()=>onAction(n.label,n.targetScreen)}>{n.label}</Button>;
  if(n.kind==="Heading")return <h2>{n.label}</h2>;
@@ -84,22 +108,25 @@ function StudioNodeContent({node:n,onAction}:{node:StudioNode;onAction:(label:st
  if(n.kind==="Accordion")return <AccordionSection label={n.label}><p>{n.value}</p></AccordionSection>;
  if(n.kind==="Navigation"||n.kind==="Sidebar")return <div className={"studio-structure studio-"+n.kind.toLowerCase()}><strong>{n.label}</strong>{items.map((item,i)=><Button key={i} size="small" variant="secondary" disabled={disabled} onClick={()=>onAction(item,i===0?n.targetScreen:undefined)}>{item}</Button>)}</div>;
  if(n.kind==="Table")return <div className="studio-structure"><strong>{n.label}</strong><table><tbody>{items.map((row,i)=><tr key={i}>{row.split("|").map((cell,j)=>i===0?<th key={j}>{cell.trim()}</th>:<td key={j}>{cell.trim()}</td>)}</tr>)}</tbody></table></div>;
- if(n.kind==="Frame")return <div className="studio-structure">{n.label}</div>;
+ if(n.kind==="Frame")return slots?.body??<div className="studio-structure">{n.label}</div>;
  return <div className="studio-structure"><strong>{n.label}</strong><p>{n.value}</p>{n.kind==="Modal"&&<Button size="small" onClick={()=>onAction(n.label,n.targetScreen)}>Continue</Button>}</div>;
 }
 function frameTheme(theme:string):"light"|"dark"|"current"{return theme==="Light"?"light":theme==="Dark"?"dark":"current";}
 type Transform={id:string;rect:StudioRect};
-function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,onSelect,onTransform,onAction}:{frame:StudioFrame;nodes:StudioNode[];theme:string;selected?:string[];zoom?:number;edit?:boolean;onSelect?:(id:string,multi:boolean)=>void;onTransform?:(moves:Transform[])=>void;onAction?:(label:string,target?:string)=>void}){
+function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,presentation="fit",onSelect,onTransform,onAction}:{frame:StudioFrame;nodes:StudioNode[];theme:string;selected?:string[];zoom?:number;edit?:boolean;presentation?:"fit"|"actual"|"adaptive";onSelect?:(id:string,multi:boolean)=>void;onTransform?:(moves:Transform[])=>void;onAction?:(label:string,target?:string)=>void}){
  const host=useRef<HTMLDivElement>(null),[size,setSize]=useState({width:800,height:540}),[moving,setMoving]=useState<Transform[]>([]);
  const drag=useRef<{pointer:number;startX:number;startY:number;scale:number;rects:Transform[];resize:boolean;limits:{x0:number;x1:number;y0:number;y1:number}}|null>(null);
  useLayoutEffect(()=>{const el=host.current;if(!el)return;const update=()=>setSize({width:el.clientWidth,height:el.clientHeight});const observer=new ResizeObserver(update);observer.observe(el);update();return()=>observer.disconnect();},[]);
- const scale=zoom||Math.max(Number.EPSILON,Math.min(1,(size.width-24)/frame.width,(size.height-24)/frame.height));
+ const adaptive=presentation==="adaptive"&&!!frame.layout&&!edit;
+ const hostPadding=host.current?Number.parseFloat(getComputedStyle(host.current).paddingLeft)*2:24;
+ const scale=adaptive||presentation==="actual"?1:zoom||Math.max(.01,Math.min(edit?1:Infinity,(size.width-hostPadding)/frame.width,(size.height-hostPadding)/frame.height));
+ const canvasWidth=adaptive?Math.max(1,size.width):frame.width,canvasHeight=adaptive?Math.max(1,size.height):frame.height;
  const local=nodes.filter(n=>nodeScreen(n)===frame.name);
  function begin(e:ReactPointerEvent<HTMLButtonElement>,n:StudioNode,resize:boolean){
   if(e.button!==0)return;e.preventDefault();e.stopPropagation();e.currentTarget.focus();e.currentTarget.setPointerCapture(e.pointerId);
   const multi=e.ctrlKey||e.metaKey||e.shiftKey;
   onSelect?.(n.id,multi);
-  if(multi)return;
+  if(multi||n.parentId||frame.layout)return;
   const ids=resize?[n.id]:selected.includes(n.id)?selected:n.group?local.filter(x=>x.group===n.group).map(x=>x.id):[n.id];
   const rects=local.filter(x=>ids.includes(x.id)).map(x=>({id:x.id,rect:x.rect||defaultRect(x,local.indexOf(x),frame)}));
   const minX=Math.min(...rects.map(v=>v.rect.x)),minY=Math.min(...rects.map(v=>v.rect.y)),maxX=Math.max(...rects.map(v=>v.rect.x+v.rect.width)),maxY=Math.max(...rects.map(v=>v.rect.y+v.rect.height));
@@ -123,30 +150,34 @@ function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,onSelect,o
   return e.clientX>=b.right-Math.min(24,b.width/3)&&e.clientY>=b.bottom-Math.min(24,b.height/2);
  }
  const handlers={onPointerMove:move,onPointerUp:(e:ReactPointerEvent<HTMLButtonElement>)=>finish(e,true),onPointerCancel:(e:ReactPointerEvent<HTMLButtonElement>)=>finish(e,false),onLostPointerCapture:(e:ReactPointerEvent<HTMLButtonElement>)=>finish(e,false)};
- return <div className="studio-stage-scroll" ref={host} data-edit={edit}>
-  <div className="studio-stage-size" style={{width:frame.width*scale,height:frame.height*scale}}>
-   <div className="studio-frame" data-preview-theme={frameTheme(theme)} aria-label={"Prototype screen "+frame.name} style={{width:frame.width,height:frame.height,transform:"scale("+scale+")",backgroundColor:color(frame.background)}}>
-    {local.map((n,i)=>{const rect=moving.find(m=>m.id===n.id)?.rect||n.rect||defaultRect(n,i,frame);const native=!!n.componentKey&&!n.visual, a=native?{}:n.appearance||{},active=selected.includes(n.id);
-     const style:CSSProperties={left:rect.x,top:rect.y,width:rect.width,height:rect.height,zIndex:i+1,backgroundColor:color(a.background),color:color(a.color),fontSize:a.fontSize,borderRadius:a.radius,borderColor:color(a.borderColor),borderWidth:a.borderWidth,borderStyle:a.borderWidth?"solid":undefined,fontWeight:a.fontWeight,textAlign:a.align};
-     return <div key={n.id} data-node-id={n.id} data-kind={n.kind} data-visual={n.visual} data-native-instance={native||undefined} data-instance-mode={n.visual?"observed":native?"native":"concept"} data-selected={active} className="studio-node" style={style}>
-      <div className="studio-node-content" inert={edit}><StudioNodeContent key={n.id+":"+n.kind+":"+n.value+":"+n.icon+":"+n.size+":"+n.presentation+":"+n.textRole+":"+n.selected+":"+n.expanded+":"+n.collapsible+":"+n.tone+":"+n.componentKey} node={n} onAction={(label,target)=>onAction?.(label,target)}/></div>
+ const byParent=new Map<string,StudioNode[]>();for(const n of local){const key=n.parentId||"";const list=byParent.get(key)||[];list.push(n);byParent.set(key,list);}
+ function renderNode(n:StudioNode,i:number):ReactNode{const flow=!!n.parentId||!!frame.layout,children=byParent.get(n.id)||[],slots=children.length||n.layout?Object.fromEntries(containerSlots(n).flatMap(slot=>{const list=children.filter(child=>(child.slot||"body")===slot);return list.length||slot==="body"&&n.layout?[[slot,<AutoLayout layout={slot==="actions"?{...defaultLayout("row"),padding:0,gap:2}:n.layout||defaultLayout()}>{list.map((child,index)=>renderNode(child,index))}</AutoLayout>]]:[];})):undefined;const rect=moving.find(m=>m.id===n.id)?.rect||n.rect||defaultRect(n,i,frame);const native=!!n.componentKey&&!n.visual, a=native?{}:n.appearance||{},active=selected.includes(n.id);
+     const style:CSSProperties={left:flow?undefined:rect.x,top:flow?undefined:rect.y,width:flow&&n.widthMode!=="fixed"&&n.widthMode?undefined:rect.width,height:flow&&n.heightMode!=="fixed"&&n.heightMode?undefined:rect.height,zIndex:flow?undefined:i+1,backgroundColor:color(a.background),color:color(a.color),fontSize:a.fontSize,borderRadius:a.radius,borderColor:color(a.borderColor),borderWidth:a.borderWidth,borderStyle:a.borderWidth?"solid":undefined,fontWeight:a.fontWeight,textAlign:a.align};
+     return <div key={n.id} data-node-id={n.id} data-flow={flow||undefined} data-width-mode={n.widthMode||"fixed"} data-height-mode={n.heightMode||"fixed"} data-container={!!slots||undefined} data-kind={n.kind} data-visual={n.visual} data-native-instance={native||undefined} data-instance-mode={n.visual?"observed":native?"native":"concept"} data-selected={active} className="studio-node" style={style}>
+      <div className="studio-node-content" inert={edit&&!slots}><StudioNodeContent key={n.id+":"+n.kind+":"+n.value+":"+n.icon+":"+n.size+":"+n.presentation+":"+n.textRole+":"+n.selected+":"+n.expanded+":"+n.collapsible+":"+n.tone+":"+n.componentKey+":"+n.nativeTitle} node={n} slots={slots} onAction={(label,target)=>{if(!edit)onAction?.(label,target);}}/></div>
       {edit&&<button type="button" className="studio-node-select" aria-label={"Select "+n.label} aria-description="Drag to move; drag the bottom-right corner to resize. Arrow keys move; Alt plus arrow keys resize." aria-pressed={active}
        onPointerDown={e=>{const resize=resizeCorner(e,active);e.currentTarget.style.cursor=resize?"nwse-resize":"move";begin(e,n,resize);}}
        {...handlers} onPointerMove={e=>{move(e);if(!drag.current)e.currentTarget.style.cursor=resizeCorner(e,active)?"nwse-resize":"move";}}
        onPointerLeave={e=>{if(!drag.current)e.currentTarget.style.removeProperty("cursor");}}
        onClick={e=>{if(e.detail===0)onSelect?.(n.id,e.ctrlKey||e.shiftKey);}}
        onKeyDown={e=>{
-        if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();
+        if(flow||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;e.preventDefault();
         const step=e.altKey?8:e.shiftKey?10:1;
         const dx=e.key==="ArrowLeft"?-step:e.key==="ArrowRight"?step:0,dy=e.key==="ArrowUp"?-step:e.key==="ArrowDown"?step:0;
         onTransform?.([{id:n.id,rect:fitRect(e.altKey?{...rect,width:rect.width+dx,height:rect.height+dy}:{...rect,x:rect.x+dx,y:rect.y+dy},frame)}]);
        }}/>} 
      </div>;
-    })}
+ }
+ const roots=(byParent.get("")||[]).map(renderNode);
+ return <div className="studio-stage-scroll" ref={host} data-edit={edit} data-adaptive={adaptive||undefined}>
+  <div className="studio-stage-size" style={{width:canvasWidth*scale,height:canvasHeight*scale}}>
+   <div className="studio-frame" data-preview-theme={frameTheme(theme)} aria-label={"Prototype screen "+frame.name} style={{width:canvasWidth,height:canvasHeight,transform:"scale("+scale+")",backgroundColor:color(frame.background)}}>
+    {frame.layout?<AutoLayout layout={frame.layout} root>{roots}</AutoLayout>:roots}
    </div>
   </div>
  </div>;
 }
+
 export function StudioWindow({title,onClose,children,presentation=false}:{title:string;onClose:()=>void;children:ReactNode;presentation?:boolean}){
  const ref=useRef<HTMLDialogElement>(null),closer=useRef(onClose),ownedFullscreen=useRef(false);closer.current=onClose;
  const [monitorError,setMonitorError]=useState("");
@@ -160,11 +191,12 @@ export function StudioWindow({title,onClose,children,presentation=false}:{title:
 }
 export function StudioPlayer({value,theme,initialScreen,fullscreen=false,onClose}:{value:StudioDocument;theme:string;initialScreen?:string;fullscreen?:boolean;onClose?:()=>void}){
  const frames=studioFrames(value),initial=frames.find(f=>f.name===initialScreen)?.name||frames.find(f=>f.name===value.initialScreen)?.name||frames[0].name;
- const [screen,setScreen]=useState(initial),[last,setLast]=useState("");
+ const [screen,setScreen]=useState(initial),[last,setLast]=useState(""),[sizing,setSizing]=useState<"fit"|"actual"|"adaptive">("adaptive");
  const frame=frames.find(f=>f.name===screen)||frames[0];
  const body=<div className="studio-player" data-fullscreen={fullscreen}>
   {!fullscreen&&<div className="studio-toolbar"><FieldLabel>Screen<FieldSelect aria-label="Studio playback screen" value={frame.name} onChange={e=>{setScreen(e.target.value);setLast("");}}>{frames.map(f=><FieldOption key={f.name}>{f.name}</FieldOption>)}</FieldSelect></FieldLabel><Button onClick={()=>{setScreen(initial);setLast("");}}>Reset flow</Button></div>}
-  <StudioStage frame={frame} nodes={value.nodes} theme={theme} onAction={(label,target)=>{setLast(label);if(target&&frames.some(f=>f.name===target))setScreen(target);}}/>
+  {fullscreen&&<div className="studio-player-sizing"><ButtonGroup label="Preview sizing" joined>{(["fit","actual","adaptive"] as const).map(mode=><Button key={mode} size="small" aria-pressed={sizing===mode} disabled={mode==="adaptive"&&!frame.layout} onClick={()=>setSizing(mode)}>{mode==="fit"?"Fit":mode==="actual"?"100%":"Adaptive"}</Button>)}</ButtonGroup></div>}
+  <StudioStage frame={frame} nodes={value.nodes} theme={theme} presentation={fullscreen?(sizing==="adaptive"&&!frame.layout?"fit":sizing):"fit"} onAction={(label,target)=>{setLast(label);if(target&&frames.some(f=>f.name===target))setScreen(target);}}/>
   {!fullscreen&&last&&<small role="status">Action: {last}</small>}
  </div>;
  return fullscreen?<StudioWindow title="Full screen prototype" presentation onClose={onClose||(()=>{})}>{body}</StudioWindow>:body;
@@ -174,6 +206,12 @@ function NumberProperty({label,value,min,max,onChange}:{label:string;value:numbe
 }
 function ColorProperty({label,value,onChange}:{label:string;value:string;onChange:(v:string)=>void}){
  return <div className="studio-color"><FieldLabel>{label}<FieldInput type="color" aria-label={label} value={color(value)||"#808080"} onChange={e=>onChange(e.target.value)}/></FieldLabel><Button size="small" onClick={()=>onChange("")} disabled={!value}>Reset</Button></div>;
+}
+function LayoutProperties({value,onChange,prefix}:{value:StudioLayout;onChange:(v:StudioLayout)=>void;prefix:string}){
+ return <><FieldLabel>Direction<FieldSelect aria-label={prefix+" direction"} value={value.direction} onChange={e=>onChange({...value,direction:e.target.value as StudioLayout["direction"]})}>{["row","column","grid"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
+ <div className="studio-property-grid"><FieldLabel>Gap<FieldSelect aria-label={prefix+" gap"} value={String(value.gap)} onChange={e=>onChange({...value,gap:Number(e.target.value)})}>{[0,1,2,3,4,5].map(v=><FieldOption key={v} value={v}>{[0,4,8,12,16,24][v]} px</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Padding<FieldSelect aria-label={prefix+" padding"} value={String(value.padding)} onChange={e=>onChange({...value,padding:Number(e.target.value)})}>{[0,1,2,3,4,5].map(v=><FieldOption key={v} value={v}>{[0,4,8,12,16,24][v]} px</FieldOption>)}</FieldSelect></FieldLabel></div>
+ <FieldLabel>Alignment<FieldSelect aria-label={prefix+" alignment"} value={value.align} onChange={e=>onChange({...value,align:e.target.value as StudioLayout["align"]})}>{["start","center","end","stretch"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
+ {value.direction==="grid"&&<NumberProperty label={prefix+" columns"} value={value.columns} min={1} max={6} onChange={columns=>onChange({...value,columns})}/>}</>;
 }
 export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current"}:{value:StudioDocument;onChange:(v:StudioDocument)=>void;onClose:()=>void;catalogue?:StudioCatalogueItem[];theme?:string}){
  const [screen,setScreen]=useState(value.initialScreen||studioFrames(value)[0].name),[selected,setSelected]=useState<string[]>([]),[zoom,setZoom]=useState(0),[preview,setPreview]=useState(false),[previewTheme,setPreviewTheme]=useState(theme),[query,setQuery]=useState(""),[rename,setRename]=useState(""),[paletteMode,setPaletteMode]=useState<"library"|"concept">("library");
@@ -202,26 +240,29 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  function addFrame(duplicate=false){
   const name=unique(duplicate?frame.name+" copy":"Screen "+(frames.length+1)).slice(0,64);
   const groups=new Map<string,string>();for(const n of local)if(n.group&&!groups.has(n.group))groups.set(n.group,crypto.randomUUID());
-  const copied=duplicate?local.map(n=>({...n,id:crypto.randomUUID(),screen:name,group:n.group?groups.get(n.group):"",targetScreen:n.targetScreen===frame.name?name:n.targetScreen})):[];
+  const ids=new Map(local.map(n=>[n.id,crypto.randomUUID()]));
+  const copied=duplicate?local.map(n=>({...n,id:ids.get(n.id)!,parentId:n.parentId?ids.get(n.parentId):undefined,screen:name,group:n.group?groups.get(n.group):"",targetScreen:n.targetScreen===frame.name?name:n.targetScreen})):[];
   commit({frames:[...frames,duplicate?{...frame,name}:blankFrame(name)],nodes:[...doc.nodes,...copied]});changeScreen(name);
  }
  function renameFrame(){const name=rename.trim();if(!name||name===frame.name||name.length>64||frames.some(f=>f.name===name))return;commit({frames:frames.map(f=>f.name===frame.name?{...f,name}:f),nodes:doc.nodes.map(n=>({...n,screen:nodeScreen(n)===frame.name?name:nodeScreen(n),targetScreen:n.targetScreen===frame.name?name:n.targetScreen})),initialScreen:doc.initialScreen===frame.name?name:doc.initialScreen});changeScreen(name);}
  function removeFrame(){if(frames.length<2||!confirm("Remove this screen and its elements?"))return;const next=frames.filter(f=>f.name!==frame.name);commit({frames:next,nodes:doc.nodes.filter(n=>nodeScreen(n)!==frame.name).map(n=>n.targetScreen===frame.name?{...n,targetScreen:""}:n),initialScreen:doc.initialScreen===frame.name?next[0].name:doc.initialScreen});changeScreen(next[0].name);}
  function updateFrame(p:Partial<StudioFrame>){const next={...frame,...p};commit({frames:frames.map(f=>f.name===frame.name?next:f),nodes:doc.nodes.map(n=>nodeScreen(n)===frame.name?{...n,rect:fitRect(n.rect!,next)}:n)});}
- function addNode(kind:string,item?:StudioCatalogueItem){const n:StudioNode={id:crypto.randomUUID(),kind,label:item?.name|| (kind==="Button"?"Action":kind),value:kind==="Table"?"Name | Status\nExample | Ready":kind==="Sidebar"||kind==="Navigation"?"Home\nSettings":"",variant:"primary",state:"Default",screen:frame.name,targetScreen:"",...(item?{componentKey:item.key,componentRevision:item.revision,size:"medium" as const,presentation:"standard" as const}:{})};if(item?.sample&&!item.key){const sample=item.sample;Object.assign(n,{...sample,id:n.id,screen:frame.name,targetScreen:"",componentKey:item.key,componentRevision:item.revision});n.rect=fitRect({...sample.rect!,x:16,y:Math.min(24+local.length*32,frame.height-1)},frame);}else n.rect=placeNewRect(defaultRect(n,local.length,frame),frame,local);commit({nodes:[...doc.nodes,n]});setSelected([n.id]);}
- function removeNodes(){if(!selection.length)return;commit({nodes:doc.nodes.filter(n=>!selected.includes(n.id))});setSelected([]);}
+ function addNode(kind:string,item?:StudioCatalogueItem){const n:StudioNode={id:crypto.randomUUID(),kind,label:item?.name|| (kind==="Button"?"Action":kind),value:kind==="Table"?"Name | Status\nExample | Ready":kind==="Sidebar"||kind==="Navigation"?"Home\nSettings":"",variant:"primary",state:"Default",screen:frame.name,targetScreen:"",...(item?{componentKey:item.key,componentRevision:item.revision,size:"medium" as const,presentation:"standard" as const}:{})};if(!item&&kind==="Frame")n.layout=defaultLayout();if(item?.sample&&!item.key){const sample=item.sample;Object.assign(n,{...sample,id:n.id,screen:frame.name,targetScreen:"",componentKey:item.key,componentRevision:item.revision});n.rect=fitRect({...sample.rect!,x:16,y:Math.min(24+local.length*32,frame.height-1)},frame);}else n.rect=placeNewRect(defaultRect(n,local.length,frame),frame,local);commit({nodes:[...doc.nodes,n]});setSelected([n.id]);}
+ function removeNodes(){if(!selection.length)return;const removed=new Set(selection.flatMap(n=>[...descendants(local,n.id)]));commit({nodes:doc.nodes.filter(n=>!removed.has(n.id))});setSelected([]);}
  function group(ungroup=false){if(!selection.length)return;const group=ungroup?"":crypto.randomUUID();commit({nodes:doc.nodes.map(n=>selected.includes(n.id)?{...n,group}:n)});}
- function align(axis:"x"|"y"){if(selection.length<2)return;const at=Math.min(...selection.map(n=>n.rect![axis]));updateNodes(selection.map(n=>({id:n.id,rect:fitRect({...n.rect!,[axis]:at},frame)})));}
+ function align(axis:"x"|"y"){if(selection.length<2||frame.layout||selection.some(n=>n.parentId))return;const at=Math.min(...selection.map(n=>n.rect![axis]));updateNodes(selection.map(n=>({id:n.id,rect:fitRect({...n.rect!,[axis]:at},frame)})));}
  function layer(front:boolean){const a=doc.nodes.filter(n=>selected.includes(n.id)),b=doc.nodes.filter(n=>!selected.includes(n.id));commit({nodes:front?[...b,...a]:[...a,...b]});}
+ function reparent(parentId:string){if(!active)return;const parent=local.find(n=>n.id===parentId),slots=parent?containerSlots(parent):[];if(parentId&&(!parent||!slots.length||descendants(local,active.id).has(parentId)))return;updateActive({parentId:parentId||undefined,slot:parentId?slots[0]:undefined,widthMode:parentId?"fill":active.widthMode,heightMode:parentId?"hug":active.heightMode});}
+ function wrapSelection(){if(!selection.length||selection.some(n=>(n.parentId||"")!==(selection[0].parentId||"")||(n.slot||"body")!==(selection[0].slot||"body")))return;const id=crypto.randomUUID(),first=selection[0],rect=first.rect!;const container:StudioNode={id,kind:"Frame",label:"Auto layout",value:"",variant:"secondary",state:"Default",screen:frame.name,parentId:first.parentId,slot:first.slot,layout:defaultLayout(),rect:fitRect({...rect,width:Math.max(rect.width,240),height:Math.max(rect.height,180)},frame),widthMode:"fill",heightMode:"hug"};commit({nodes:[...doc.nodes.map(n=>selected.includes(n.id)?{...n,parentId:id,slot:"body",widthMode:"fill" as const,heightMode:"hug" as const}:n),container]});setSelected([id]);}
  const filtered=catalogue.filter(v=>(v.name+" "+v.key).toLowerCase().includes(query.toLowerCase()));
  return <StudioWindow title="Prototype Studio" onClose={onClose}>
   <div className="studio-toolbar studio-main-toolbar">
    <Button presentation="icon" aria-label="Undo studio edit" title="Undo" disabled={!history.length} onClick={undo}><Icon name="up"/></Button><Button presentation="icon" aria-label="Redo studio edit" title="Redo" disabled={!future.length} onClick={redo}><Icon name="down"/></Button>
-   <Button disabled={selection.length<2} onClick={()=>align("x")}>Align left</Button><Button disabled={selection.length<2} onClick={()=>align("y")}>Align top</Button>
+   <Button disabled={selection.length<2||!!frame.layout||selection.some(n=>n.parentId)} onClick={()=>align("x")}>Align left</Button><Button disabled={selection.length<2||!!frame.layout||selection.some(n=>n.parentId)} onClick={()=>align("y")}>Align top</Button>
    <Button disabled={selection.length<2} onClick={()=>group()}>Group</Button><Button disabled={!selection.some(n=>n.group)} onClick={()=>group(true)}>Ungroup</Button>
    <Button disabled={!selection.length} onClick={()=>layer(true)}>Front</Button><Button disabled={!selection.length} onClick={()=>layer(false)}>Back</Button>
    <Button presentation="icon" aria-label="Remove selected elements" title="Remove selected elements" disabled={!selection.length} onClick={removeNodes}><Icon name="remove"/></Button>
-   <span className="studio-toolbar-spacer"/>
+   <Button disabled={!selection.length||selection.some(n=>(n.parentId||"")!==(selection[0].parentId||"")||(n.slot||"body")!==(selection[0].slot||"body"))} onClick={wrapSelection}>Auto layout</Button><span className="studio-toolbar-spacer"/>
    <FieldLabel>Zoom<FieldSelect aria-label="Studio zoom" value={String(zoom)} onChange={e=>setZoom(Number(e.target.value))}><FieldOption value="0">Fit</FieldOption>{[.25,.5,.75,1,1.5].map(z=><FieldOption key={z} value={z}>{Math.round(z*100)}%</FieldOption>)}</FieldSelect></FieldLabel>
    <FieldLabel>Theme<FieldSelect aria-label="Studio theme" value={previewTheme} onChange={e=>setPreviewTheme(e.target.value)}>{["Current","Light","Dark"].map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect></FieldLabel>
    <Button variant="primary" onClick={()=>setPreview(true)}><Icon name="maximize"/>Preview full screen</Button>
@@ -243,14 +284,20 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     <FieldLabel>Name<FieldInput aria-label="Screen name" placeholder={frame.name} value={rename} maxLength={64} onChange={e=>setRename(e.target.value)}/></FieldLabel><Button size="small" disabled={!rename.trim()||frames.some(f=>f.name===rename.trim())} onClick={renameFrame}>Rename screen</Button>
     <div className="studio-property-grid"><NumberProperty label="Screen width" value={frame.width} min={320} max={2147483647} onChange={width=>updateFrame({width})}/><NumberProperty label="Screen height" value={frame.height} min={240} max={2147483647} onChange={height=>updateFrame({height})}/></div>
     <div className="studio-toolbar">{[["Desktop",1440,900],["Tablet",768,1024],["Mobile",390,844]].map(([label,width,height])=><Button key={label} size="small" onClick={()=>updateFrame({width:Number(width),height:Number(height)})}>{label}</Button>)}</div>
+    <FieldLabel>Screen layout<FieldSelect aria-label="Screen layout" value={frame.layout?.direction||"absolute"} onChange={e=>updateFrame({layout:e.target.value==="absolute"?undefined:{...frame.layout||defaultLayout(),direction:e.target.value as StudioLayout["direction"]}})}>{["absolute","row","column","grid"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
+    {frame.layout&&<LayoutProperties prefix="Screen layout" value={frame.layout} onChange={layout=>updateFrame({layout})}/>}
     <ColorProperty label="Screen background" value={frame.background} onChange={background=>updateFrame({background})}/>
     <Button size="small" disabled={doc.initialScreen===frame.name} onClick={()=>commit({initialScreen:frame.name})}>Set as start screen</Button>
     <div className="studio-section-heading"><strong>Layers</strong><small>{local.length} / {doc.nodes.length}</small></div>
-    {[...local].reverse().map(n=><Button key={n.id} size="small" aria-pressed={selected.includes(n.id)} onClick={e=>select(n.id,e.ctrlKey||e.shiftKey)}>{n.kind} · {n.label}</Button>)}
+    {local.map(n=><Button key={n.id} size="small" aria-pressed={selected.includes(n.id)} onClick={e=>select(n.id,e.ctrlKey||e.shiftKey)}>{n.parentId?"↳ ":""}{n.kind} · {n.label}</Button>)}
     {active&&<><div className="studio-section-heading"><strong>Properties</strong></div><Text as="small">{active.visual?"Observed reconstruction":active.componentKey?"Native library instance":"Concept shape"}</Text>
      <FieldLabel>Label<FieldInput aria-label="Element label" value={active.label} maxLength={512} onChange={e=>updateActive({label:e.target.value})}/></FieldLabel>
      <FieldLabel>Content<textarea className="wb-input ar-native-textarea" aria-label="Element content" value={active.value} maxLength={512} rows={3} onChange={e=>updateActive({value:e.target.value})}/></FieldLabel>
-     <div className="studio-property-grid">{(["x","y","width","height"] as const).map(k=><NumberProperty key={k} label={"Element "+k} value={active.rect![k]} min={k==="x"||k==="y"?0:1} max={k==="x"||k==="width"?frame.width:frame.height} onChange={v=>updateActive({rect:fitRect({...active.rect!,[k]:v},frame)})}/>)}</div>
+     <FieldLabel>Parent container<FieldSelect aria-label="Parent container" value={active.parentId||""} onChange={e=>reparent(e.target.value)}><FieldOption value="">Screen</FieldOption>{local.filter(n=>containerSlots(n).length&&!descendants(local,active.id).has(n.id)).map(n=><FieldOption key={n.id} value={n.id}>{n.label}</FieldOption>)}</FieldSelect></FieldLabel>
+     {active.parentId&&<FieldLabel>Container slot<FieldSelect aria-label="Container slot" value={active.slot||"body"} onChange={e=>updateActive({slot:e.target.value})}>{containerSlots(local.find(n=>n.id===active.parentId)!).map(slot=><FieldOption key={slot}>{slot}</FieldOption>)}</FieldSelect></FieldLabel>}
+     {(active.parentId||frame.layout)&&<div className="studio-property-grid">{(["widthMode","heightMode"] as const).map(key=><FieldLabel key={key}>{key==="widthMode"?"Width":"Height"}<FieldSelect aria-label={key==="widthMode"?"Width sizing":"Height sizing"} value={active[key]||"fixed"} onChange={e=>updateActive({[key]:e.target.value as StudioSizeMode})}>{["fixed","fill","hug"].map(mode=><FieldOption key={mode}>{mode}</FieldOption>)}</FieldSelect></FieldLabel>)}</div>}
+     {containerSlots(active).length>0&&<LayoutProperties prefix="Container layout" value={active.layout||defaultLayout()} onChange={layout=>updateActive({layout})}/>}
+     <div className="studio-property-grid">{(["x","y","width","height"] as const).filter(k=>!(active.parentId||frame.layout)||k==="width"||k==="height").map(k=><NumberProperty key={k} label={"Element "+k} value={active.rect![k]} min={k==="x"||k==="y"?0:1} max={k==="x"||k==="width"?frame.width:frame.height} onChange={v=>updateActive({rect:fitRect({...active.rect!,[k]:v},frame)})}/>)}</div>
      {(!active.componentKey||active.visual)&&<><ColorProperty label="Element background" value={active.appearance?.background||""} onChange={background=>updateActive({appearance:{...active.appearance,background}})}/><ColorProperty label="Text color" value={active.appearance?.color||""} onChange={color=>updateActive({appearance:{...active.appearance,color}})}/>
      <div className="studio-property-grid"><NumberProperty label="Font size" value={active.appearance?.fontSize||14} min={1} max={512} onChange={fontSize=>updateActive({appearance:{...active.appearance,fontSize}})}/><NumberProperty label="Corner radius" value={active.appearance?.radius||0} min={0} max={1024} onChange={radius=>updateActive({appearance:{...active.appearance,radius}})}/></div></>}
      {active.componentKey&&!active.visual&&["component.button","component.split-button","component.nav-button","component.icon-button","component.icon","component.list-row","component.workspace-empty","component.empty-state","component.tree-view","component.secondary-navigation"].includes(active.componentKey)&&<FieldLabel>Icon<FieldSelect aria-label="Instance icon" value={active.icon||""} onChange={e=>updateActive({icon:e.target.value})}><FieldOption value="">No icon</FieldOption>{Object.keys(icons).map(icon=><FieldOption key={icon}>{icon}</FieldOption>)}</FieldSelect></FieldLabel>}
@@ -260,6 +307,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
      {active.componentKey&&!active.visual&&["component.accordion","component.accordion-group","component.panel"].includes(active.componentKey)&&<FieldLabel>Expanded<FieldSelect aria-label="Instance expanded" value={String(active.expanded??active.componentKey==="component.panel")} onChange={e=>updateActive({expanded:e.target.value==="true"})}><FieldOption value="false">No</FieldOption><FieldOption value="true">Yes</FieldOption></FieldSelect></FieldLabel>}
      {active.componentKey==="component.panel"&&!active.visual&&<FieldLabel>Collapsible<FieldSelect aria-label="Instance collapsible" value={String(active.collapsible??false)} onChange={e=>updateActive({collapsible:e.target.value==="true"})}><FieldOption value="false">No</FieldOption><FieldOption value="true">Yes</FieldOption></FieldSelect></FieldLabel>}
      {active.componentKey&&!active.visual&&["component.status-badge","component.banner"].includes(active.componentKey)&&<FieldLabel>Tone<FieldSelect aria-label="Instance tone" value={active.tone||"info"} onChange={e=>updateActive({tone:e.target.value as StudioNode["tone"]})}>{(active.componentKey==="component.banner"?["info","success","warning","danger"]:["info","success","warning","danger","neutral","running"]).map(tone=><FieldOption key={tone}>{tone}</FieldOption>)}</FieldSelect></FieldLabel>}
+     {active.componentKey==="component.architect-shell"&&!active.visual&&<FieldLabel>Active page<FieldSelect aria-label="Shell active page" value={active.nativeTitle||"ui-ux"} onChange={e=>updateActive({nativeTitle:e.target.value})}>{architectRouteOptions().map(route=><FieldOption key={route.id} value={route.id}>{route.label}</FieldOption>)}</FieldSelect></FieldLabel>}
      {active.componentKey==="component.modal"&&!active.visual&&<><FieldLabel>Modal title<FieldInput aria-label="Instance modal title" value={active.nativeTitle||""} onChange={e=>updateActive({nativeTitle:e.target.value})}/></FieldLabel><FieldLabel>Action label<FieldInput aria-label="Instance action label" value={active.actionLabel||""} onChange={e=>updateActive({actionLabel:e.target.value})}/></FieldLabel></>}
      <FieldLabel>Variant<FieldSelect aria-label="Studio element variant" value={active.variant} onChange={e=>updateActive({variant:e.target.value as ButtonVariant})}>{["primary","secondary","outline","danger","link"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
      <FieldLabel>State<FieldSelect aria-label="Studio element state" value={active.state} onChange={e=>updateActive({state:e.target.value})}>{["Default","Disabled","Loading"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>

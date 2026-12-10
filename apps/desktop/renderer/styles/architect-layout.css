@@ -62,6 +62,8 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .ar-record-row[data-depth="4"]{margin-inline-start:48px;inline-size:calc(100% - 48px)}
 .ar-record-row[data-depth="5"]{margin-inline-start:60px;inline-size:calc(100% - 60px)}
 .app{height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+.studio-native-binding .app,.native-specimen-frame .app{height:100%;min-height:0;width:100%;}
+.studio-native-binding .top,.native-specimen-frame .top{-webkit-app-region:no-drag}
 .top{display:flex;align-items:center;gap:16px;height:48px;min-height:48px;padding:0 16px;background:var(--wb-surface);border-bottom:1px solid var(--wb-border-subtle)}
 .brand,.top-actions,.connection,.note-line,.collection-title,.record-footer,.path-control{display:flex;align-items:center;gap:8px}
 .brand{width:184px;flex:none;gap:9px}.brand>.wb-icon{color:var(--wb-accent);font-size:17px}.brand>b{font-size:16px;letter-spacing:-.025em;font-weight:650}
@@ -603,3 +605,36 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .studio-observed-control{display:flex;align-items:center;justify-content:center;gap:5px;width:100%;height:100%;min-width:0;min-height:0;margin:0;padding:0 4px;box-sizing:border-box;border:0;background:transparent;color:inherit;font:inherit;text-align:inherit;border-radius:inherit;overflow:hidden}
 input.studio-observed-control,select.studio-observed-control{display:block}
 .studio-observed-control .wb-icon{flex-shrink:0;width:1em;height:1em}
+
+/* Declarative layout geometry. All spacing uses the central design tokens. */
+.studio-auto-layout{display:flex;min-width:0;min-height:0;box-sizing:border-box;gap:var(--studio-gap);padding:var(--studio-padding);align-items:var(--studio-align);overflow:auto}
+.studio-auto-layout[data-direction=column]{flex-direction:column}
+.studio-auto-layout[data-direction=row]{flex-direction:row;flex-wrap:wrap}
+.studio-auto-layout[data-direction=grid]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(200px,calc((100% - (var(--studio-columns) - 1) * var(--studio-gap)) / var(--studio-columns)))),1fr));align-content:start}
+.studio-auto-layout[data-root=true]{height:100%;width:100%}
+.studio-node[data-flow=true]{position:relative;inset:auto;z-index:auto;flex-shrink:0;max-width:100%}
+.studio-auto-layout[data-direction=row]>.studio-node[data-width-mode=fill]{flex:1 1 0;min-width:min(160px,100%);width:auto}
+.studio-auto-layout[data-direction=column]>.studio-node[data-height-mode=fill]{flex:1 1 0;min-height:0;height:auto}
+.studio-node[data-flow=true][data-width-mode=fill]{width:100%;justify-self:stretch}
+.studio-node[data-flow=true][data-height-mode=fill]{height:100%;align-self:stretch}
+.studio-node[data-flow=true][data-width-mode=hug]{width:max-content;max-width:100%;justify-self:start}
+.studio-node[data-flow=true][data-height-mode=hug]{height:auto;align-self:start}
+.studio-node[data-height-mode=hug]>.studio-node-content,.studio-node[data-height-mode=hug]>.studio-node-content>.studio-native-binding{height:auto;overflow:visible}
+.studio-node[data-container=true]>.studio-node-content{overflow:auto;display:block}
+.studio-node[data-container=true]>.studio-node-content>.studio-native-binding{overflow:visible}
+.studio-node[data-container=true]>.studio-node-select{inset:0 auto auto 0;width:22px;height:22px;background:var(--wb-selection);border:1px dashed var(--wb-border-subtle);border-radius:var(--wb-radius-sm)}
+.studio-node[data-container=true]>.studio-node-select:hover{border-color:var(--wb-accent)}
+.studio-node[data-flow=true]>.studio-node-select{cursor:pointer}
+.studio-native-binding .workspace>.studio-auto-layout{flex:1;min-width:0;min-height:0}
+.studio-native-binding .ar-page-body>.studio-auto-layout{flex:1;margin:0}
+.studio-native-binding .wb-panel .studio-auto-layout{width:100%}
+.studio-stage-scroll[data-adaptive=true]{padding:0;align-items:stretch;justify-content:stretch}
+.studio-stage-scroll[data-adaptive=true]>.studio-stage-size{flex:1}
+.studio-player-sizing{position:absolute;top:8px;right:84px;z-index:10;opacity:.28;display:flex;gap:4px}
+.studio-player-sizing:hover,.studio-player-sizing:focus-within{opacity:1}
+
+.studio-auto-layout[data-direction=column]>.studio-node[data-height-mode=fill]{flex:1 1 0;height:auto}
+.studio-auto-layout[data-direction=row]>.studio-node[data-width-mode=fill]{flex:1 1 0;width:auto}
+.studio-auto-layout[data-direction=row]>.studio-node[data-height-mode=fill]{height:auto;align-self:stretch}
+.studio-auto-layout[data-direction=grid]>.studio-node[data-height-mode=fill]{height:auto;align-self:stretch}
+.studio-native-binding .workspace>.studio-auto-layout>.studio-node[data-height-mode=fill]{min-height:0}

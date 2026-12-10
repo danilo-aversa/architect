@@ -440,7 +440,7 @@ try{
  await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
  assert.equal(await page.getByRole("group",{name:"Architecture views"}).count(),0);
  await page.getByRole("button",{name:"Import Architect UI catalogue",exact:true}).click();
- await page.getByRole("status").filter({hasText:"Imported 119 catalogue entries"}).waitFor();
+ await page.getByRole("status").filter({hasText:"Imported 120 catalogue entries"}).waitFor();
  await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("component.button");
  await page.getByRole("button",{name:/^Button Primitive/}).click();
  await page.locator('[data-native-component="component.button"]').waitFor();
@@ -535,6 +535,24 @@ try{
  await presentation.getByRole("button",{name:"Action",exact:true}).click();
  await presentation.getByRole("heading",{name:"Destination screen",exact:true}).waitFor();
  await page.keyboard.press("Escape");await presentation.waitFor({state:"detached"});
+ // A separate screen exercises real Core persistence of native composition.
+ await studio.getByRole("button",{name:"Add screen",exact:true}).click();
+ await studio.getByRole("combobox",{name:"Screen layout",exact:true}).selectOption("column");
+ await studio.getByRole("combobox",{name:"Screen layout padding",exact:true}).selectOption("0");
+ await studio.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.architect-shell");
+ await studio.locator(".studio-rail").getByRole("button",{name:"ArchitectShell",exact:true}).click();
+ await studio.getByRole("combobox",{name:"Width sizing",exact:true}).selectOption("fill");
+ await studio.getByRole("combobox",{name:"Height sizing",exact:true}).selectOption("fill");
+ await studio.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("layout.workspace-page");
+ await studio.locator(".studio-rail").getByRole("button",{name:"WorkspacePage",exact:true}).click();
+ await studio.getByRole("combobox",{name:"Parent container",exact:true}).selectOption({label:"ArchitectShell"});
+ await studio.getByRole("combobox",{name:"Height sizing",exact:true}).selectOption("fill");
+ await studio.getByRole("textbox",{name:"Element label",exact:true}).fill("Composed workspace");
+ await studio.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.button");
+ await studio.locator(".studio-rail").getByRole("button",{name:"Button",exact:true}).click();
+ await studio.getByRole("combobox",{name:"Parent container",exact:true}).selectOption({label:"Composed workspace"});
+ await studio.getByRole("textbox",{name:"Element label",exact:true}).fill("Native composed action");
+ await studio.locator('[data-native-binding="component.architect-shell"] [data-native-binding="layout.workspace-page"] [data-native-binding="component.button"]').waitFor();
  await studio.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
  await page.getByRole("button",{name:"Save entity",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Architecture saved"}).waitFor();
@@ -550,6 +568,11 @@ try{
  await page.getByRole("dialog",{name:"Prototype Studio",exact:true}).getByRole("button",{name:"Select Action",exact:true}).click();
  assert.equal(await page.getByRole("dialog",{name:"Prototype Studio",exact:true}).getByRole("spinbutton",{name:"Element x",exact:true}).inputValue(),"120");
  const nativeSaved=page.getByRole("dialog",{name:"Prototype Studio",exact:true}).locator('[data-native-binding="component.button"] button[data-size=large]');await nativeSaved.waitFor();assert.equal(await nativeSaved.locator("svg").count(),1);
+ await page.getByRole("dialog",{name:"Prototype Studio",exact:true}).getByRole("button",{name:"Screen 3",exact:true}).click();
+ const persistedShell=page.getByRole("dialog",{name:"Prototype Studio",exact:true}).locator('[data-native-binding="component.architect-shell"]');
+ await persistedShell.locator('[data-native-binding="layout.workspace-page"] [data-native-binding="component.button"]').waitFor();
+ assert.ok(await persistedShell.locator(".sidebar").count());
+ console.log("COMPOSED_STUDIO PASS native shared shell, nested page and action persisted through Core save/reopen");
  await page.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
  console.log("PROTOTYPE_STUDIO PASS screen creation, geometry, interactive fullscreen navigation and persisted reopen");
  console.log("UI/UX: independent navigation, imported catalogue, exact key, native composer and persisted preview PASS");
