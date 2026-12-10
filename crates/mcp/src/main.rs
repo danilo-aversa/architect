@@ -236,6 +236,9 @@ struct DocumentSection {document_id:String,id:String,revision:Option<String>,bod
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct DocumentSectionUpdate {document_id:String,id:String,revision:String,title:Option<String>,body:Option<String>}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct DocumentSectionCreate {document_id:String,id:String,outline_revision:String,parent_id:Option<String>,title:String,body:String}
 
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -394,6 +397,8 @@ impl Architect {
     async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
     #[tool(description="Document write grant: update title and/or body of an existing active section in the explicitly selected document. Supply exact current revision. Omitted fields and hierarchy are preserved. Returns compact saved revision.")]
     async fn update_document_section(&self, Parameters(a):Parameters<DocumentSectionUpdate>)->CallToolResult {self.call("document.shared.update",a).await}
+    #[tool(description="Document write grant: create a root or child section in the selected active document, using a fresh client UUID, exact current outlineRevision, optional active parentId, title and Markdown body. Exact unchanged creation retries return the same record; reread outline after conflicts.")]
+    async fn create_document_section(&self, Parameters(a):Parameters<DocumentSectionCreate>)->CallToolResult {self.call("document.shared.create",a).await}
     #[tool(description="Discover relevant pointers across the explicitly shared project domains using one total response budget. Returns compact results, not full bodies. If a domain has more results, use its dedicated search tool; unavailable or partial domains are not proof of absence.")]
     async fn search_project(&self, Parameters(a):Parameters<UnifiedSearch>)->CallToolResult {self.call("context.unified",a).await}
     #[tool(description="Read scope and freshness of the explicitly shared GitHub cache. No live network access or GitHub mutation.")]

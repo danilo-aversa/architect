@@ -11,7 +11,7 @@ const registerWrite="shared.register.set";
 const workerMethods=new Set(["coordinator.current","coordinator.assigned","coordinator.start","coordinator.deliver","context.task"]);
 const directionMethods=new Set(["coordinator.reserve","coordinator.work.save"]);
 const documentReads=new Set(["document.shared.outline","document.shared.get"]);
-const documentWrite="document.shared.update";
+const documentWrites=new Set(["document.shared.update","document.shared.create"]);
 const githubReads=new Set(["github.shared.status","github.shared.search","github.shared.get"]);
 const architectureReads=new Set(["architecture.shared.search","architecture.shared.get","architecture.shared.relations","architecture.shared.prototype.read"]);
 const architectureWrites=new Set(["architecture.shared.create","architecture.shared.update","architecture.shared.prototype.edit","architecture.shared.archive","architecture.shared.restore","architecture.shared.edge.create","architecture.shared.edge.update","architecture.shared.edge.archive","architecture.shared.edge.restore"]);
@@ -76,8 +76,8 @@ class LocalAccess {
      if(this.session!==s)return deny("Connection disabled");
      s.lastSuccess=new Date().toISOString();this.changed(this.status());return reply({ok:true,result});
     }
-    const isRegister=registerReads.has(r.method)||r.method===registerWrite,isRepository=repositoryReads.has(r.method),isArchitecture=architectureReads.has(r.method)||architectureWrites.has(r.method),isDocument=documentReads.has(r.method)||r.method===documentWrite,isGithub=githubReads.has(r.method);
-    if(!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&(architectureReads.has(r.method)||s.architectureWrite&&architectureWrites.has(r.method)))&&!(s.documentId&&(documentReads.has(r.method)||(s.documentWrite&&r.method===documentWrite)))&&!(s.githubScope&&isGithub)&&!(s.workerSlotId&&workerMethods.has(r.method))&&!(s.direction&&directionMethods.has(r.method)))return deny("Operation not enabled for this connection");
+    const isRegister=registerReads.has(r.method)||r.method===registerWrite,isRepository=repositoryReads.has(r.method),isArchitecture=architectureReads.has(r.method)||architectureWrites.has(r.method),isDocument=documentReads.has(r.method)||documentWrites.has(r.method),isGithub=githubReads.has(r.method);
+    if(!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&(architectureReads.has(r.method)||s.architectureWrite&&architectureWrites.has(r.method)))&&!(s.documentId&&(documentReads.has(r.method)||(s.documentWrite&&documentWrites.has(r.method))))&&!(s.githubScope&&isGithub)&&!(s.workerSlotId&&workerMethods.has(r.method))&&!(s.direction&&directionMethods.has(r.method)))return deny("Operation not enabled for this connection");
     if(isRegister&&r.params.registerId!=null&&r.params.registerId!==s.registerId)return deny("Register scope mismatch");
     if(isDocument&&r.params.documentId!=null&&r.params.documentId!==s.documentId)return deny("Document scope mismatch");
     const supplied=["context.unified","context.task"].includes(r.method)?{id:r.params.id,query:r.params.query,domains:r.params.domains,perDomain:r.params.perDomain,budgetBytes:r.params.budgetBytes,grant:{architecture:s.architectureShared,documentId:s.documentId,collaboration:s.collaboration,repositoryScope:s.repositoryScope,registerId:s.registerId,githubScope:s.githubScope}}:r.params;
@@ -86,7 +86,7 @@ class LocalAccess {
     if(architectureWrites.has(r.method))this.mutated({type:"architecture",projectId:s.projectId,id:result.id,revision:result.revision,fromId:result.fromId??null});
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});
     if(["coordinator.reserve","coordinator.work.save","coordinator.start","coordinator.deliver"].includes(r.method))this.mutated({type:"collaboration",kind:r.method==="coordinator.work.save"?"work":"chat",projectId:s.projectId,id:result.id,revision:result.revision});
-    if(r.method===documentWrite)this.mutated({type:"document",projectId:s.projectId,documentId:s.documentId,id:result.id,revision:result.revision});
+    if(documentWrites.has(r.method))this.mutated({type:"document",projectId:s.projectId,documentId:s.documentId,id:result.id,revision:result.revision});
     if(r.method===registerWrite)this.mutated({type:"register",projectId:s.projectId,registerId:s.registerId,rowId:result.rowId,columnId:result.columnId,revision:result.revision});
     if(this.session!==s)return deny("Connection disabled");
     s.lastSuccess=new Date().toISOString();this.changed(this.status());reply({ok:true,result});

@@ -310,6 +310,22 @@ fn shared_section_update(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let saved=save_section(c,p,&req)?;
     Ok(json!({"saved":true,"documentId":d,"id":i,"revision":saved["revision"]}))
 }
+// Create only within the selected active document; a stable ID makes an exact retry safe.
+fn shared_section_create(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let d=id(a,"documentId")?;let i=id(a,"id")?;let expected=field(a,"outlineRevision",80,true)?;
+    let title=field(a,"title",256,true)?.trim();let body=field(a,"body",MAX_BODY,false)?;let parent=optional_id(a,"parentId")?;
+    active(&doc(c,p,d)?)?;
+    let receipt=|v:&Value,c:&Connection|->Result<Value>{Ok(json!({"saved":true,"documentId":d,"id":i,"revision":v["revision"],"outlineRevision":outline_stamp(c,d)?}))};
+    // Do not mistake unrelated IDs, changed payloads or archived sections for a retry.
+    let existing:Option<Value>=c.query_row(&format!("SELECT {SECTION} FROM document_sections WHERE document_id=? AND id=?"),params![d,i],section_row).optional()?;
+    if let Some(v)=existing{
+        ensure!(v["revision"]=="1"&&v["archived"]==false&&v["title"]==title&&v["body"]==body&&v["parentId"].as_str()==parent,"Section ID already exists with different content or revision");
+        return receipt(&v,c);
+    }
+    ensure!(outline_stamp(c,d)?==expected,"Document outline changed; retrieve current outline");
+    let req=json!({"documentId":d,"id":i,"title":title,"body":body,"parentId":parent});
+    let v=save_section(c,p,&req)?;receipt(&v,c)
+}
 fn outline_stamp(c:&Connection,d:&str)->Result<String>{
     // Stable across restarts and changes to other documents. Sum of monotonic
     // revisions plus count changes on every supported section mutation.
@@ -322,6 +338,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
         "document.shared.outline"|"document.shared.get"=>shared_document(c,p,m,a),
         "document.shared.update"=>shared_section_update(c,p,a),
+        "document.shared.create"=>shared_section_create(c,p,a),
         "document.list"=>{
             get_project(c,p)?;let(l,o)=page(a);let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
             let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);
@@ -402,6 +419,21 @@ mod tests{
         assert_eq!(body,expected);
         dispatch(&mut c,"document.archive",&json!({"projectId":p,"id":d,"revision":"1"})).unwrap();
         assert!(dispatch(&mut c,"document.shared.get",&args).is_err());
+    }
+    #[test]fn shared_section_create_is_scoped_revisioned_and_retry_safe(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);let d=uid();let private=uid();
+        for (project,doc) in [(&p,&d),(&q,&private)]{dispatch(&mut c,"document.save",&json!({"projectId":project,"id":doc,"title":"Manual","summary":""})).unwrap();}
+        let parent=create(&mut c,&p,&d,"Parent",None);let hidden=create(&mut c,&q,&private,"Private",None);
+        let stamp=outline_stamp(&c,&d).unwrap();let id=uid();
+        let args=json!({"projectId":p,"documentId":d,"id":id,"outlineRevision":stamp,"parentId":parent["id"],"title":"New section","body":"Body"});
+        let first=dispatch(&mut c,"document.shared.create",&args).unwrap();assert_eq!(first["revision"],"1");assert_ne!(first["outlineRevision"],args["outlineRevision"]);
+        assert_eq!(dispatch(&mut c,"document.shared.create",&args).unwrap(),first);
+        let mut stale=args.clone();stale["id"]=json!(uid());assert!(dispatch(&mut c,"document.shared.create",&stale).is_err());
+        let mut collision=args.clone();collision["body"]=json!("Different");assert!(dispatch(&mut c,"document.shared.create",&collision).is_err());
+        let mut foreign=args.clone();foreign["id"]=json!(uid());foreign["outlineRevision"]=first["outlineRevision"].clone();foreign["parentId"]=hidden["id"].clone();assert!(dispatch(&mut c,"document.shared.create",&foreign).is_err());
+        foreign["documentId"]=json!(private);assert!(dispatch(&mut c,"document.shared.create",&foreign).is_err());
+        let v=section(&c,&d,&id).unwrap();assert_eq!(v["parentId"],parent["id"]);assert_eq!(v["body"],"Body");
+        let history=dispatch(&mut c,"document.history",&json!({"projectId":p,"documentId":d,"id":id,"recordKind":"section"})).unwrap();assert_eq!(history["items"].as_array().unwrap().len(),1);
     }
     #[test]fn shared_section_write_is_revisioned_scoped_and_preserves_history(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);let d=uid();let private=uid();
