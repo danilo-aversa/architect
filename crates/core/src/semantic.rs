@@ -11,9 +11,11 @@ const MAX_NODES: usize = 120_000;
 pub(crate) const MAX_FACTS_PER_FILE: usize = 512;
 pub(crate) const MAX_FACTS_TOTAL: usize = 100_000;
 pub(crate) const MAX_CALLS_TOTAL: usize = 100_000;
-const MAX_CALLS_PER_FILE: usize = 256;
+pub(crate) const MAX_CALLS_PER_FILE: usize = 256;
+pub(crate) const MAX_REFERENCES_PER_FILE: usize = 256;
+pub(crate) const MAX_REFERENCES_TOTAL: usize = 100_000;
 const MAX_NAME_BYTES: usize = 256;
-pub(crate) const VERSION: &str = "syntax-v3/ts0.25.10-rs0.24.2-js0.23.1-ts0.23.2";
+pub(crate) const VERSION: &str = "syntax-v4/ts0.25.10-rs0.24.2-js0.23.1-ts0.23.2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Grammar { Rust, JavaScript, TypeScript, Tsx }
@@ -154,12 +156,14 @@ pub(crate) struct Analysis {
     pub facts: Vec<Fact>,
     pub calls: Vec<Fact>,
     pub calls_partial: bool,
+    pub references: Vec<Fact>,
+    pub references_partial: bool,
     pub status: &'static str,
     pub syntax_errors: bool,
 }
 impl Analysis {
     fn empty(grammar:Grammar,status:&'static str)->Self {
-        Self{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:true,status,syntax_errors:false}
+        Self{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:true,references:Vec::new(),references_partial:grammar==Grammar::Rust,status,syntax_errors:false}
     }
 }
 fn text<'a>(n:Node<'_>,source:&'a [u8])->Option<&'a str>{
@@ -247,6 +251,47 @@ fn call(n:Node<'_>,source:&[u8])->Option<Fact>{
     }
     None
 }
+/// Identify a Rust type spelling in the AST, including named constructions and patterns.
+fn rust_reference(node: Node<'_>, source: &[u8]) -> Option<Fact> {
+    if !matches!(node.kind(), "type_identifier" | "identifier") {
+        return None;
+    }
+
+    let mut expression = node;
+    let mut parent = expression.parent()?;
+    // Only climb fields that wrap the same name. Generic arguments are separate uses.
+    for _ in 0..4 {
+        let field = match parent.kind() {
+            "scoped_type_identifier" | "scoped_identifier" => "name",
+            "generic_type" | "generic_type_with_turbofish" => "type",
+            _ => break,
+        };
+        if parent.child_by_field_name(field) != Some(expression) {
+            break;
+        }
+        expression = parent;
+        parent = expression.parent()?;
+    }
+
+    let kind = match parent.kind() {
+        "struct_expression" if parent.child_by_field_name("name") == Some(expression) => "struct construction",
+        "struct_pattern" | "tuple_struct_pattern" if parent.child_by_field_name("type") == Some(expression) => "struct pattern",
+        "struct_item" | "enum_item" | "union_item" | "trait_item" | "type_item" | "associated_type"
+        | "type_parameter" | "enum_variant" if parent.child_by_field_name("name") == Some(expression) => return None,
+        _ if node.kind() == "type_identifier" => "type use",
+        _ => return None,
+    };
+    Some(Fact {
+        kind,
+        name: name(node, source)?,
+        range: Range::of(node),
+        declaration: Range::of(expression),
+        is_import: false,
+        relative_literal: false,
+        rust_scope: None,
+    })
+}
+
 #[allow(deprecated)]
 pub(crate) fn analyze(grammar:Grammar,source:&[u8],cancel:&AtomicBool,max_facts:usize)->Analysis{
     if source.len()>MAX_PARSE_BYTES{return Analysis::empty(grammar,"too-large");}
@@ -259,13 +304,13 @@ pub(crate) fn analyze(grammar:Grammar,source:&[u8],cancel:&AtomicBool,max_facts:
     parser.set_timeout_micros(150_000);
     let Some(tree)=parser.parse(source,None)else{return Analysis::empty(grammar,"parse-timeout");};
     let root=tree.root_node();let syntax_errors=root.has_error();
-    let mut result=Analysis{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:syntax_errors,status:"complete",syntax_errors};
+    let mut result=Analysis{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:syntax_errors,references:Vec::new(),references_partial:grammar==Grammar::Rust&&syntax_errors,status:"complete",syntax_errors};
     let max=max_facts.min(MAX_FACTS_PER_FILE);
     let start=Instant::now();
     // Iterative cursor traversal: memory use does not depend on nesting depth.
     let mut cursor=root.walk();let mut count=0usize;
     loop {
-        if count>=MAX_NODES||start.elapsed()>Duration::from_millis(150)||cancel.load(Ordering::Relaxed){result.status="partial";result.calls_partial=true;break;}
+        if count>=MAX_NODES||start.elapsed()>Duration::from_millis(150)||cancel.load(Ordering::Relaxed){result.status="partial";result.calls_partial=true;result.references_partial=grammar==Grammar::Rust;break;}
         count+=1;
         let n=cursor.node();
         // Skip error subtrees, comments and literal contents. Recovered valid
@@ -278,6 +323,15 @@ pub(crate) fn analyze(grammar:Grammar,source:&[u8],cancel:&AtomicBool,max_facts:
                 if result.facts.len()>=max{result.status="partial";}else{result.facts.push(f);}
             }
             if !n.has_error(){if let Some(f)=call(n,source){if result.calls.len()<MAX_CALLS_PER_FILE{result.calls.push(f);}else{result.calls_partial=true;}}}
+            if grammar == Grammar::Rust && !n.has_error() {
+                if let Some(reference) = rust_reference(n, source) {
+                    if result.references.len() < MAX_REFERENCES_PER_FILE {
+                        result.references.push(reference);
+                    } else {
+                        result.references_partial = true;
+                    }
+                }
+            }
             if cursor.goto_first_child(){continue;}
         }
         loop{
@@ -329,6 +383,36 @@ mod tests{
         assert_eq!(a.calls.iter().map(|f|f.name.as_str()).collect::<Vec<_>>(),vec!["save","save"]);
         let a=parse(Grammar::JavaScript,&format!("{} function later(){{}}","go();".repeat(300)));
         assert_eq!(a.calls.len(),256);assert!(a.calls_partial);assert!(a.facts.iter().any(|f|f.name=="later"));
+    }
+    #[test]
+    fn rust_references_keep_usage_ranges_and_exclude_declared_names() {
+        let src = r#"
+struct Hölder<T>(T);
+type Alias<T> = Hölder<T>;
+fn make<T: Clone>(input: lib::Hölder<T>) -> Hölder<T> {
+    let _ = lib::Hölder::<T> { value: input };
+    let lib::Hölder { value: _ } = input;
+    let lib::Hölder(_) = input;
+    // Hölder
+    let _ = "Hölder";
+    input
+}
+"#;
+        let analysis = parse(Grammar::Rust, src);
+        assert!(!analysis.syntax_errors);
+        assert!(!analysis.references_partial);
+        assert!(!analysis.references.iter().any(|reference| reference.name == "Alias"));
+        let holders: Vec<_> = analysis.references.iter().filter(|reference| reference.name == "Hölder").collect();
+        assert_eq!(holders.iter().map(|reference| reference.kind).collect::<Vec<_>>(),
+            ["type use", "type use", "type use", "struct construction", "struct pattern", "struct pattern"]);
+        for reference in holders {
+            assert_eq!(&src[reference.range.start..reference.range.end], "Hölder");
+        }
+        let many = format!("type Alias = ({});", "Hölder,".repeat(MAX_REFERENCES_PER_FILE + 1));
+        let bounded = parse(Grammar::Rust, &many);
+        assert_eq!(bounded.references.len(), MAX_REFERENCES_PER_FILE);
+        assert!(bounded.references_partial);
+        assert!(parse(Grammar::TypeScript, "type Alias = Holder;").references.is_empty());
     }
     #[test]fn js_tsx_and_recovery_limits(){
         let js=parse(Grammar::JavaScript,"export function launch() { return 1; }");

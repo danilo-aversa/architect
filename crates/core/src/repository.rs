@@ -6,7 +6,7 @@ use git_worktree::Location as GitLocation;
 #[path="git_history.rs"] mod git_history;
 #[path="repository_text.rs"] mod repository_text;
 #[path="rust_modules.rs"] mod rust_modules;
-use semantic::{Analysis,Grammar,MAX_FACTS_TOTAL,MAX_CALLS_TOTAL};
+use semantic::{Analysis,Grammar,MAX_FACTS_TOTAL,MAX_CALLS_TOTAL,MAX_REFERENCES_TOTAL};
 use repository_watch::{DirtyPaths,RepoWatch};
 use ignore::WalkBuilder;
 use sha2::{Digest,Sha256};
@@ -50,7 +50,7 @@ fn load_disk_cache(path:&Path,identity:&str)->HashMap<String,Value>{
 }
 fn cache_fact(v:&Value,data:&[u8])->Option<semantic::Fact>{
     let kind=match v["kind"].as_str()?{
-        "function"=>"function","struct"=>"struct","enum"=>"enum","union"=>"union","trait"=>"trait","type"=>"type","constant"=>"constant","static"=>"static","module"=>"module","macro"=>"macro","class"=>"class","interface"=>"interface","method"=>"method","variable"=>"variable","use"=>"use","import"=>"import","re-export"=>"re-export","call"=>"call",_=>return None};
+        "function"=>"function","struct"=>"struct","enum"=>"enum","union"=>"union","trait"=>"trait","type"=>"type","constant"=>"constant","static"=>"static","module"=>"module","macro"=>"macro","class"=>"class","interface"=>"interface","method"=>"method","variable"=>"variable","use"=>"use","import"=>"import","re-export"=>"re-export","call"=>"call","type use"=>"type use","struct construction"=>"struct construction","struct pattern"=>"struct pattern",_=>return None};
     let range=|v:&Value|->Option<semantic::Range>{
         let start=usize::try_from(v["startByte"].as_u64()?).ok()?;let end=usize::try_from(v["endByte"].as_u64()?).ok()?;
         let line=usize::try_from(v["line"].as_u64()?).ok()?;let column=usize::try_from(v["byteColumn"].as_u64()?).ok()?;
@@ -92,10 +92,16 @@ fn cache_fact(v:&Value,data:&[u8])->Option<semantic::Fact>{
 fn cached_analysis(v:&Value,digest:&str,g:Grammar,data:&[u8],remaining:usize)->Option<Analysis>{
     if v["hash"]!=digest||v["language"]!=g.label()||data.len()>semantic::MAX_PARSE_BYTES{return None;}
     let facts=v["facts"].as_array()?;let calls=v["calls"].as_array()?;
-    if facts.len()>semantic::MAX_FACTS_PER_FILE||facts.len()>remaining||calls.len()>256{return None;}
-    let facts=facts.iter().map(|f|cache_fact(f,data).filter(|f|f.kind!="call")).collect::<Option<Vec<_>>>()?;
+    let references = v["references"].as_array()?;
+    if facts.len()>semantic::MAX_FACTS_PER_FILE || facts.len()>remaining || calls.len()>semantic::MAX_CALLS_PER_FILE
+        || references.len()>semantic::MAX_REFERENCES_PER_FILE || (g!=Grammar::Rust && !references.is_empty()) {
+        return None;
+    }
+    let is_reference = |f: &semantic::Fact| matches!(f.kind,"type use"|"struct construction"|"struct pattern");
+    let facts=facts.iter().map(|f|cache_fact(f,data).filter(|f|f.kind!="call"&&!is_reference(f))).collect::<Option<Vec<_>>>()?;
     let calls=calls.iter().map(|f|cache_fact(f,data).filter(|f|f.kind=="call")).collect::<Option<Vec<_>>>()?;
-    Some(Analysis{grammar:g,facts,calls,calls_partial:false,status:"complete",syntax_errors:false})
+    let references=references.iter().map(|f|cache_fact(f,data).filter(is_reference)).collect::<Option<Vec<_>>>()?;
+    Some(Analysis{grammar:g,facts,calls,calls_partial:false,references,references_partial:false,status:"complete",syntax_errors:false})
 }
 fn write_disk_cache(path:&Path,identity:&str,s:&Snapshot)->Result<()>{
     let parent=path.parent().ok_or_else(||anyhow!("Missing cache parent"))?;
@@ -103,8 +109,9 @@ fn write_disk_cache(path:&Path,identity:&str,s:&Snapshot)->Result<()>{
     let mut entries=serde_json::Map::new();let mut size=1024u64;
     for e in &s.files{
         let (Some(a),Some(digest))=(&e.analysis,&e.hash)else{continue;};
-        if a.status!="complete"||a.syntax_errors||a.calls_partial{continue;}
-        let v=json!({"hash":digest,"language":a.grammar.label(),"facts":a.facts.iter().map(semantic::Fact::cache_json).collect::<Vec<_>>(),"calls":a.calls.iter().map(|f|f.json()).collect::<Vec<_>>()});
+        if a.status!="complete"||a.syntax_errors||a.calls_partial||a.references_partial{continue;}
+        let v=json!({"hash":digest,"language":a.grammar.label(),"facts":a.facts.iter().map(semantic::Fact::cache_json).collect::<Vec<_>>(),"calls":a.calls.iter().map(semantic::Fact::json).collect::<Vec<_>>(),
+            "references":a.references.iter().map(semantic::Fact::json).collect::<Vec<_>>()});
         size+=serde_json::to_vec(&v)?.len() as u64+serde_json::to_vec(&e.path)?.len() as u64+8;
         if size>MAX_DISK_CACHE-1024{break;}
         entries.insert(e.path.clone(),v);
@@ -118,7 +125,7 @@ fn write_disk_cache(path:&Path,identity:&str,s:&Snapshot)->Result<()>{
 }
 #[derive(Clone,Debug)]
 struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,syntax_issue:Option<&'static str>,text_index:Option<Arc<repository_text::Index>>,analysis:Option<Arc<Analysis>>,aliases:Option<Arc<std::result::Result<repository_aliases::Config,&'static str>>>}
-struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,rust_modules:rust_modules::Graph,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,text_count:usize,text_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64,warm_hits:u64}
+struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,rust_modules:rust_modules::Graph,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,reference_count:usize,reference_partial:usize,text_count:usize,text_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64,warm_hits:u64}
 #[derive(Clone)]
 struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
 struct State{scope_id:String,root:PathBuf,watch:Option<RepoWatch>,snapshot:Option<Arc<Snapshot>>,job:Option<Job>,status:&'static str,error:Option<String>,last_used:Instant}
@@ -435,7 +442,7 @@ fn reusable_analysis(analysis: &Analysis, remaining_facts: usize) -> bool {
 fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPaths,warm:&HashMap<String,Value>)->Result<Snapshot>{
     let full=full||dirty.full;
     let start=Instant::now();let mut previous:HashMap<&str,&Entry>=old.map(|v|v.files.iter().map(|e|(e.path.as_str(),e)).collect()).unwrap_or_default();
-    let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut warm_hits=0u64;let mut path_bytes=0usize;let mut semantic_count=0usize;let mut semantic_partial=0usize;let mut call_count=0usize;let mut call_partial=0usize;
+    let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut warm_hits=0u64;let mut path_bytes=0usize;let mut semantic_count=0usize;let mut semantic_partial=0usize;let mut call_count=0usize;let mut call_partial=0usize;let mut reference_count=0usize;let mut reference_partial=0usize;
     let mut text_count=0;let mut text_partial=0;
     let mut alias_configs=0;
     let mut builder=WalkBuilder::new(root);
@@ -513,8 +520,24 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
             _=>None,
         };
         if syntax_issue.is_some(){semantic_partial+=1;}
-        if let Some(a)=&analysis{semantic_count+=a.facts.len();call_count+=a.calls.len();if a.calls_partial{call_partial+=1;}}
-        else if syntax_issue.is_some(){call_partial+=1;}
+        if let Some(a) = &mut analysis {
+            let remaining = MAX_REFERENCES_TOTAL.saturating_sub(reference_count);
+            if a.references.len() > remaining {
+                let a = Arc::make_mut(a);
+                a.references.truncate(remaining);
+                a.references_partial = true;
+            }
+        }
+        if let Some(a)=&analysis{
+            semantic_count+=a.facts.len();
+            call_count+=a.calls.len();
+            reference_count+=a.references.len();
+            if a.calls_partial{call_partial+=1;}
+            if a.references_partial{reference_partial+=1;}
+        } else if syntax_issue.is_some(){
+            call_partial+=1;
+            if grammar==Some(Grammar::Rust){reference_partial+=1;}
+        }
         if grammar.is_none()&&kind!="binary" {
             if let Some(index)=&text_index { text_count+=index.terms.len(); }
             if text_index.as_ref().is_none_or(|index|index.partial){text_partial+=1;}
@@ -528,14 +551,14 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
     load_alias_parents(&mut files, root, job, start + Duration::from_secs(90), &mut read_bytes)?;
     let removed=if partial||errors>0{0}else{previous.len() as u64};
     let rust_modules=rust_modules::Graph::build(&files);
-    Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,rust_modules,semantic_count,semantic_partial,call_count,call_partial,text_count,text_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64,warm_hits})
+    Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,rust_modules,semantic_count,semantic_partial,call_count,call_partial,reference_count,reference_partial,text_count,text_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64,warm_hits})
 }
 fn status(state:Option<&State>,attached:bool)->Value{
     let s=state.and_then(|s|s.snapshot.as_ref());
     let j=state.and_then(|s|s.job.as_ref());
     let watch=state.and_then(|s|s.watch.as_ref());let (pending,faulted)=watch.map(|w|w.state()).unwrap_or((false,false));
     json!({"attached":attached,"status":state.map(|s|s.status).unwrap_or("idle"),"error":state.and_then(|s|s.error.as_deref()),
-       "watchEnabled":watch.is_some(),"watchPending":pending,"watchFaulted":faulted,"hasSnapshot":s.is_some(),"generation":s.map(|s|&s.generation),"snapshotAtMs":s.map(|s|s.created_at_ms),"semanticFacts":s.map(|s|s.semantic_count).unwrap_or(0),"semanticPartialFiles":s.map(|s|s.semantic_partial).unwrap_or(0),"textTerms":s.map(|s|s.text_count).unwrap_or(0),"incompleteTextFiles":s.map(|s|s.text_partial).unwrap_or(0),"callSites":s.map(|s|s.call_count).unwrap_or(0),"callPartialFiles":s.map(|s|s.call_partial).unwrap_or(0),"parserVersion":semantic::VERSION,"files":s.map(|s|s.files.len()).unwrap_or(0),"partial":s.is_some_and(|s|s.partial),
+       "watchEnabled":watch.is_some(),"watchPending":pending,"watchFaulted":faulted,"hasSnapshot":s.is_some(),"generation":s.map(|s|&s.generation),"snapshotAtMs":s.map(|s|s.created_at_ms),"semanticFacts":s.map(|s|s.semantic_count).unwrap_or(0),"semanticPartialFiles":s.map(|s|s.semantic_partial).unwrap_or(0),"textTerms":s.map(|s|s.text_count).unwrap_or(0),"incompleteTextFiles":s.map(|s|s.text_partial).unwrap_or(0),"callSites":s.map(|s|s.call_count).unwrap_or(0),"callPartialFiles":s.map(|s|s.call_partial).unwrap_or(0),"referenceUses":s.map(|s|s.reference_count).unwrap_or(0),"incompleteReferenceFiles":s.map(|s|s.reference_partial).unwrap_or(0),"parserVersion":semantic::VERSION,"files":s.map(|s|s.files.len()).unwrap_or(0),"partial":s.is_some_and(|s|s.partial),
        "errors":s.map(|s|s.errors).unwrap_or(0),"changed":s.map(|s|s.changed).unwrap_or(0),"removed":s.map(|s|s.removed).unwrap_or(0),
        "warmCacheHits":s.map(|s|s.warm_hits).unwrap_or(0),"readBytes":s.map(|s|s.read_bytes).unwrap_or(0),"elapsedMs":s.map(|s|s.elapsed).unwrap_or(0),
        "visited":j.map(|j|j.visited.load(Ordering::Relaxed)).unwrap_or(0),"found":j.map(|j|j.found.load(Ordering::Relaxed)).unwrap_or(0)})
@@ -752,7 +775,7 @@ fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let q=query.to_lowercase();
     ensure!(q.len()<=512,"Search too long");
     let path=a.get("path").and_then(Value::as_str);if let Some(path)=path{ensure!(path.len()<=4096,"Path too long");}
-    let kind=a.get("kind").and_then(Value::as_str).unwrap_or("symbols");ensure!(["symbols","imports","calls","text"].contains(&kind),"Invalid semantic kind");
+    let kind=a.get("kind").and_then(Value::as_str).unwrap_or("symbols");ensure!(["symbols","imports","calls","references","text"].contains(&kind),"Invalid semantic kind");
     let match_mode=a.get("matchMode").and_then(Value::as_str).unwrap_or("contains");ensure!(["contains","exact"].contains(&match_mode),"Invalid match mode");
     let (l,o)=page(a);let l=l.min(30);let mut items=Vec::new();let mut skipped=0i64;let mut more=false;let mut response_bytes=0usize;
     if kind=="text" { return text_search(&s,query,&q,match_mode=="exact",path,l,o); }
@@ -762,7 +785,7 @@ fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
         let path_matches=q.is_empty()||e.path.to_lowercase().contains(&q);
         let Some(analysis)=&e.analysis else{continue;};
         let Some(hash)=&e.hash else{continue;};
-        let observations=if kind=="calls"{&analysis.calls}else{&analysis.facts};
+        let observations=match kind{"calls"=>&analysis.calls,"references"=>&analysis.references,_=>&analysis.facts};
         for fact in observations{
             if fact.is_import!=(kind=="imports"){continue;}
             let matches=if match_mode=="exact"{fact.name==a["query"].as_str().unwrap_or("").trim()}else{path_matches||fact.name.to_lowercase().contains(&q)};if !matches{continue;}
@@ -778,7 +801,7 @@ fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
         }
     }
     Ok(json!({"items":items,"nextOffset":if more{Some(o+items.len() as i64)}else{None},"generation":s.generation,
-        "parserVersion":semantic::VERSION,"partial":s.partial||if kind=="calls"{s.call_partial>0}else{s.semantic_partial>0},"evidence":"syntax"}))
+        "parserVersion":semantic::VERSION,"partial":s.partial||match kind{"calls"=>s.call_partial>0,"references"=>s.reference_partial>0,_=>s.semantic_partial>0},"evidence":"syntax"}))
 }
 fn text_search(
     snapshot: &Snapshot, query: &str, folded: &str, exact: bool, path: Option<&str>, limit: i64, offset: i64,
@@ -824,7 +847,7 @@ fn file_semantics(p:&str,root:&Path,a:&Value)->Result<Value>{
       "parseStatus":analysis.map(|a|a.status).unwrap_or("not-indexed"),"syntaxErrors":analysis.map(|a|a.syntax_errors),
       "textTerms":e.text_index.as_ref().map(|index|index.terms.len()).unwrap_or(0),"textPartial":e.text_index.as_ref().is_some_and(|index|index.partial),
       "symbols":analysis.map(|a|a.facts.iter().filter(|f|!f.is_import).count()).unwrap_or(0),
-      "imports":analysis.map(|a|a.facts.iter().filter(|f|f.is_import).count()).unwrap_or(0),"calls":analysis.map(|a|a.calls.len()).unwrap_or(0),"callsPartial":analysis.is_none_or(|a|a.calls_partial),"parserVersion":semantic::VERSION}))
+      "imports":analysis.map(|a|a.facts.iter().filter(|f|f.is_import).count()).unwrap_or(0),"calls":analysis.map(|a|a.calls.len()).unwrap_or(0),"callsPartial":analysis.is_none_or(|a|a.calls_partial),"references":analysis.map(|a|a.references.len()).unwrap_or(0),"parserVersion":semantic::VERSION}))
 }
 
 
@@ -876,7 +899,7 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let (limit,offset)=page(a);
     ensure!(offset==0||a.get("generation").and_then(Value::as_str).is_some(),"Continue with the original snapshot generation");
     let kind=a.get("kind").and_then(Value::as_str).unwrap_or("files");
-    ensure!(["files","symbols","imports","calls","text"].contains(&kind),"Invalid repository search kind");
+    ensure!(["files","symbols","imports","calls","references","text"].contains(&kind),"Invalid repository search kind");
     let query=field(a,"query",512,true)?;
     ensure!(!query.trim().is_empty(),"Use a targeted repository search");
     let mut request=a.clone();request["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20).min(limit));
@@ -885,10 +908,13 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let items=response["items"].as_array().ok_or_else(||anyhow!("Invalid search response"))?;
     let b=context::budget(a);
     let (scan_status,watch_pending,watch_faulted)={let all=lock()?;let state=all.get(p);let flags=state.and_then(|s|s.watch.as_ref()).map(|w|w.state()).unwrap_or((false,false));(state.map(|s|s.status).unwrap_or("unavailable"),flags.0,flags.1)};
-    let envelope=|included:&Vec<Value>|json!({"generation":snapshot.generation,"snapshotAtMs":snapshot.created_at_ms,"scanStatus":scan_status,"watchPending":watch_pending,"watchFaulted":watch_faulted,"kind":kind,"items":included,
+    let envelope=|included:&Vec<Value>|{ let mut response=json!({"generation":snapshot.generation,"snapshotAtMs":snapshot.created_at_ms,"scanStatus":scan_status,"watchPending":watch_pending,"watchFaulted":watch_faulted,"kind":kind,"items":included,
       "nextOffset":if included.len()<items.len()||response["nextOffset"].is_number(){Some(offset+included.len() as i64)}else{None},
       "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,"incompleteCallFiles":snapshot.call_partial,
       "incompleteTextFiles":snapshot.text_partial,"parserVersion":semantic::VERSION});
+      if kind=="references"{response["incompleteReferenceFiles"]=json!(snapshot.reference_partial);}
+      response
+    };
     let mut out=Vec::new();
     for item in items{
         out.push(item.clone());
@@ -1224,6 +1250,7 @@ use crate::possible::Conditional;
 use crate::unlisted::Here;
 use crate::opaque::Opaque;
 use vendor::Here;
+fn inspect(_: Here) {}
 "#).unwrap();
         fs::write(root.join("src/regular.rs"),"pub struct Here; mod own; use self::own::Child;").unwrap();
         fs::write(root.join("src/regular/own.rs"),"pub struct Child;").unwrap();
@@ -1261,6 +1288,9 @@ use vendor::Here;
         let warm=load_disk_cache(&file,"rust fixture");
         let restarted=scan_cached(&root,None,&job(),false,&DirtyPaths::default(),&warm).unwrap();
         assert!(restarted.warm_hits>0);
+        let cached_lib = restarted.files.iter().find(|entry| entry.path=="src/lib.rs").unwrap();
+        let cached_references = &cached_lib.analysis.as_ref().unwrap().references;
+        assert_eq!(cached_references.iter().map(|fact| (fact.name.as_str(), fact.kind)).collect::<Vec<_>>(), [("Here","type use")]);
         assert_eq!(query_lib(&initial,group),query_lib(&restarted,group));
         assert_eq!(query_lib(&initial,multiline),query_lib(&restarted,multiline));
         fs::remove_file(root.join("src/nested/other.rs")).unwrap();
