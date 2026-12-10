@@ -24,13 +24,21 @@ const api=window.architect,kinds=["Note","Requirement","Feature","Decision","Pro
 const fresh=(p:string):Note=>({id:crypto.randomUUID(),projectId:p,title:"",kind:"Note",summary:"",body:"",provenance:"Declared",visibility:"Local",revision:null,archived:false});
 const date=(v?:string)=>v?new Date(v).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Not saved";
 
-type OverviewWork={id:string;title:string;workId?:string;status:string;nextAction?:string};
+type OverviewWork={id:string;title:string;workId?:string;status:string;nextAction?:string;objective?:string;owner?:string};
 type OverviewSnapshot={work?:OverviewWork[];entries?:TimelineItem[]};
 function Overview({projectId,ready,error,connections,lastRequest,onConnections,onWork,onNote}:{
  projectId:string|null;ready:boolean;error:string;connections:Partial<Record<"local"|"remote",McpStatus>>;
  lastRequest?:{mode:string;at:string};onConnections:()=>void;onWork:(id:string|null)=>void;onNote:(id:string)=>void;
 }){
  const [snapshot,setSnapshot]=useState<OverviewSnapshot>({});
+ const [selectedWork,setSelectedWork]=useState<string|null>(null),[workDetail,setWorkDetail]=useState<OverviewWork|null>(null),[workError,setWorkError]=useState("");
+ useEffect(()=>{
+  if(!projectId||!selectedWork)return;
+  let live=true;
+  setWorkDetail(null);setWorkError("");
+  void api.call<OverviewWork>("work.get",{projectId,id:selectedWork}).then(value=>{if(live)setWorkDetail(value);}).catch(e=>{if(live)setWorkError(String(e));});
+  return()=>{live=false;};
+ },[projectId,selectedWork,snapshot.work]);
  useEffect(()=>{
   if(!projectId||!ready)return;
   let live=true,ticket=0;
@@ -72,13 +80,13 @@ function Overview({projectId,ready,error,connections,lastRequest,onConnections,o
     </Layout>
     {(blocked.length>0||error)&&<Layout className="settings-section"><Text as="h2">Needs attention</Text>
      {error&&<Text className="error">{error}</Text>}
-     {blocked.map(item=><ListRow key={item.id} onClick={()=>onWork(item.id)}><Text as="strong">{item.title}</Text>{item.nextAction&&<Text>{item.nextAction}</Text>}</ListRow>)}
+     {blocked.map(item=><ListRow key={item.id} onClick={()=>setSelectedWork(item.id)}><Text as="strong">{item.title}</Text>{item.nextAction&&<Text>{item.nextAction}</Text>}</ListRow>)}
     </Layout>}
     <Layout className="settings-section">
      <Text as="h2">Current work</Text>
-     {snapshot.work?pending.slice(0,6).map(item=><ListRow key={item.id} onClick={()=>onWork(item.id)}><Text as="strong">{item.title}</Text><Text className="muted">{item.workId} · {item.status}</Text></ListRow>):<Text className="muted">Work items unavailable.</Text>}
+     {snapshot.work?pending.slice(0,6).map(item=><ListRow key={item.id} onClick={()=>setSelectedWork(item.id)}><Text as="strong">{item.title}</Text><Text className="muted">{item.workId} · {item.status}</Text></ListRow>):<Text className="muted">Work items unavailable.</Text>}
      {snapshot.work&&pending.length===0&&<Text className="muted">No current work recorded.</Text>}
-     <Button variant="link" onClick={()=>onWork(null)}>View work items</Button>
+     <Button variant="link" onClick={()=>onWork(null)}>View all work items</Button>
     </Layout>
     <Layout className="settings-section">
      <Text as="h2">Recent project history</Text>
@@ -86,6 +94,9 @@ function Overview({projectId,ready,error,connections,lastRequest,onConnections,o
      {snapshot.entries?.length===0&&<Text className="muted">No history recorded.</Text>}
     </Layout>
    </Layout>
+   {selectedWork&&<Layout className="settings-section"><Button variant="link" onClick={()=>setSelectedWork(null)}>Close work item</Button>
+    {workError?<Text role="alert">{workError}</Text>:workDetail?<><Text as="h2">{workDetail.title}</Text><Text as="p">{workDetail.status}{workDetail.owner?" · "+workDetail.owner:""}</Text>{workDetail.objective&&<MarkdownView source={workDetail.objective} label="Work item objective"/>}{workDetail.nextAction&&<Text as="p">{workDetail.nextAction}</Text>}<Button onClick={()=>onWork(workDetail.id)}>Open work item tools</Button></>:<Text role="status">Loading work item…</Text>}
+   </Layout>}
   </ScrollableContent>}
  </WorkspacePage>;
 }

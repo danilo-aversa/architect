@@ -31,7 +31,7 @@ try{
  await app.evaluate(({dialog},root)=>{const old=dialog.showMessageBox.bind(dialog);dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root]});dialog.showMessageBox=async(...args)=>{const o=args.at(-1);return o.title==="Discover project UI"?{response:1,checkboxChecked:false}:old(...args);};},root);
  const click=(p,name)=>p.getByRole("button",{name,exact:true}).click();
  await click(page,"Select project");await page.getByRole("menuitem",{name:"New project",exact:true}).click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("AI UI project");await click(page,"Browse");await click(page,"Create project");
- await click(page,"UI/UX");await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();await click(page,"Design library");
+ await click(page,"UI/UX");await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
  const project=await page.evaluate(async()=>{const r=await window.architect.call("project.list",{limit:10});return r.items.find(p=>p.name==="AI UI project");});assert.ok(project.id);
  // Actual packaged worker, Core inventory and graphical renderer.
  const manifest=await page.evaluate(p=>window.architect.externalPreviewDiscover(p),project.id);assert.equal(manifest.libraryId,"auto.project");
@@ -64,8 +64,11 @@ try{
  await mcp.tool("edit_prototype",{id,revision:"2",operations:[set]},true);
  const read=await mcp.tool("read_prototype",{id,revision:"3",section:"externalNodes",screen:screenId});assert.equal(read.items.find(n=>n.id===textId).props.text,"Edited by AI");
  // Open the same saved prototype through real app navigation.
- await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.ai.installed");
+ await click(page,"Search designs");await page.getByRole("textbox",{name:"Search designs",exact:true}).fill("prototype.ai.installed");
  await page.getByRole("button",{name:/AI authored screen/}).click();
+ await page.getByRole("heading",{name:"Project renderer preview",exact:true}).waitFor();
+ await page.getByRole("img",{name:"Actual project renderer output"}).waitFor();
+ await click(page,"Open design tools");
  await click(page,"Open Prototype Studio");const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true});await studio.waitFor();
  const img=studio.getByRole("img",{name:"Actual project renderer output"});await img.waitFor();
  await studio.locator(".studio-inspector").getByRole("button",{name:"↳ ↳ Text content",exact:true}).click();
