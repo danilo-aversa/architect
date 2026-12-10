@@ -151,7 +151,7 @@ function validRole(n:StudioNode){
  const descriptor=descriptorFor(n.componentKey||"");
  return typeof n.nativeTitle==="string"&&n.nativeTitle.length<=512&&!!(descriptor?.freeRole||descriptor?.roles?.includes(n.nativeTitle));
 }
-function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
+function compositionIssues(frame:StudioFrame,nodes:StudioNode[],ancestors:readonly string[]=[]):string[]{
  const issues:string[]=[],byId=new Map<string,StudioNode>();
  if(frame.compositionVersion!==1||frame.background||frame.layout)issues.push("Expected a UCS v1 frame without spatial overrides");
  if(typeof frame.name!=="string"||!frame.name||frame.name.length>64||!Number.isInteger(frame.width)||!Number.isInteger(frame.height)||frame.width<320||frame.height<240||frame.width>2147483647||frame.height>2147483647)issues.push("Invalid screen geometry");
@@ -184,7 +184,7 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
   if(["component.field-counter","component.pagination"].includes(n.componentKey||"")&&n.value!==""&&(!/^[0-9]+$/.test(n.value)||Number(n.value)>1000000))issues.push("Invalid count");
   if(["component.field-counter","component.pagination"].includes(n.componentKey||"")&&n.range&&(!Number.isInteger(n.range.max)||n.range.max<0))issues.push("Count limit must be a nonnegative integer");
   if(n.tableData!==undefined&&!validTableData(n.tableData))issues.push("Invalid native table data");
-  if(n.componentKey==="component.composed"){try{readComponentDefinition(n.definition);if(n.componentRevision!==n.definition?.revision)throw Error("Revision mismatch");}catch{issues.push("Invalid reusable component revision: "+n.label);}}else if(n.definition!==undefined)issues.push("Unexpected component definition");
+  if(n.componentKey==="component.composed"){try{readComponentDefinition(n.definition,ancestors);if(n.componentRevision!==n.definition?.revision)throw Error("Revision mismatch");}catch{issues.push("Invalid reusable component revision: "+n.label);}}else if(n.definition!==undefined)issues.push("Unexpected component definition");
   const descriptor=descriptorFor(n.componentKey||"");
   if(descriptor){
    for(const prop of ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome","tone","tableData","definition","choices","range","filterValue"] as const){
@@ -229,11 +229,12 @@ function canonicalNode(n:StudioNode):StudioNode{
  return {id,kind,label,value,variant,state,screen,componentKey,componentRevision,parentId:parentId||undefined,slot:parentId?slot||"body":undefined,rect:rect?{x:rect.x,y:rect.y,width:rect.width,height:rect.height}:undefined,layout:layout?{direction:layout.direction,gap:layout.gap,padding:layout.padding,align:layout.align,columns:layout.columns}:undefined,icon:icon||undefined,size,presentation,textRole,expanded,collapsible,selected,tone,choices:choices?.map(c=>({value:c.value,label:c.label})),range:range?{min:range.min,max:range.max,step:range.step}:undefined,filterValue,definition:definition?{key:definition.key,revision:definition.revision,source:definition.source}:undefined,tableData:tableData?copyTableData(tableData):undefined,nativeTitle:nativeTitle||undefined,actionLabel:actionLabel||undefined,shellChrome:shellChrome?copyChrome(shellChrome):undefined,targetScreen:n.targetScreen||""};
 }
 /** Only declarative, non-recursive native definitions; no JS or external code. */
-function readComponentDefinition(definition:StudioComponentDefinition|undefined){
+function readComponentDefinition(definition:StudioComponentDefinition|undefined,ancestors:readonly string[]=[]):CanonicalComposition{
  if(!definition||!/^component\.composed\.[0-9a-f-]{36}$/.test(definition.key)||!/^\d+$/.test(definition.revision)||Number(definition.revision)<1||typeof definition.source!=="string"||definition.source.length>250000)throw Error("Invalid reusable definition identity");
+ if(ancestors.length>=8||ancestors.includes(definition.key))throw Error("Cyclic or too deeply nested reusable component");
  const raw=JSON.parse(definition.source);
- if(!Array.isArray(raw?.nodes)||raw.nodes.length<1||raw.nodes.length>250||raw.nodes.some((n:StudioNode)=>n.definition!==undefined||n.componentKey==="component.composed"||n.componentKey==="component.architect-shell"||n.componentKey==="layout.workspace-page"||n.targetScreen))throw Error("Reusable definitions must contain only standalone native components");
- return importCompositionSource(definition.source);
+ if(!Array.isArray(raw?.nodes)||raw.nodes.length<1||raw.nodes.length>250||raw.nodes.some((n:StudioNode)=>!n||n.componentKey==="component.architect-shell"||n.componentKey==="layout.workspace-page"||n.targetScreen))throw Error("Reusable definitions must contain only standalone native components");
+ return decodeCompositionSource(definition.source,[...ancestors,definition.key]);
 }
 export function reusableComponentSource(frame:StudioFrame,nodes:StudioNode[],id:string,name:string):string{
  const root=nodes.find(n=>n.id===id);if(!root)throw Error("Select a component root");
@@ -250,6 +251,9 @@ function instanceNodes(n:StudioNode){
  const definition=readComponentDefinition(n.definition),root=definition.nodes.find(x=>!x.parentId)!;
  const ids=new Map(definition.nodes.map(x=>[x.id,x.id===root.id?n.id:stableInstanceId(n.id+":"+x.id)]));
  return {...definition,nodes:definition.nodes.map(x=>({...x,id:ids.get(x.id)!,parentId:x.parentId?ids.get(x.parentId):undefined}))};
+}
+function instanceActionIds(n:StudioNode):string[]{
+ return instanceNodes(n).nodes.flatMap(child=>child.componentKey==="component.composed"?instanceActionIds(child).map(id=>n.id+":"+id):[...(actionKeys.includes(child.componentKey||"")?[n.id+":"+(child.actionLabel||child.label)]:[]),...(child.componentKey==="component.search-field"?[n.id+":"+(child.actionLabel||child.label)+":filter"]:[])]);
 }
 function stableInstanceId(key:string){const parts=[2166136261,2246822507,3266489909,668265263].map(seed=>{let h=seed;for(const c of key)h=Math.imul(h^c.charCodeAt(0),16777619)>>>0;return h.toString(16).padStart(8,"0");}).join("");return parts.slice(0,8)+"-"+parts.slice(8,12)+"-"+parts.slice(12,16)+"-"+parts.slice(16,20)+"-"+parts.slice(20,32);}
 export function workspaceComposition(includeShell=true):StudioDocument{
@@ -326,11 +330,12 @@ export function exportCompositionSource(frame:StudioFrame,nodes:StudioNode[]):st
  const issues=compositionIssues(frame,nodes);if(issues.length)throw Error(issues.join("; "));
  return JSON.stringify({format:compositionFormat,library:ucsRegistry.library,frame:{name:frame.name,width:frame.width,height:frame.height,background:"",compositionVersion:1},nodes:nodes.map(canonicalNode)},null,2);
 }
-export function importCompositionSource(source:string):{frame:StudioFrame;nodes:StudioNode[]}{
+export function importCompositionSource(source:string):{frame:StudioFrame;nodes:StudioNode[]}{return decodeCompositionSource(source,[]);}
+function decodeCompositionSource(source:string,ancestors:readonly string[]):{frame:StudioFrame;nodes:StudioNode[]}{
  const data=JSON.parse(source);
  if(!data||typeof data!=="object"||data.format!==compositionFormat||data.library!==ucsRegistry.library||!data.frame||!Array.isArray(data.nodes)||data.nodes.some((n:unknown)=>!n||typeof n!=="object"||Array.isArray(n)))throw Error("Expected an Architect UCS v1 source document");
  const frame=data.frame as StudioFrame,nodes=data.nodes as StudioNode[];
- const issues=compositionIssues(frame,nodes);if(issues.length)throw Error(issues.join("; "));
+ const issues=compositionIssues(frame,nodes,ancestors);if(issues.length)throw Error(issues.join("; "));
  return {frame:{name:frame.name,width:frame.width,height:frame.height,background:"",compositionVersion:1},nodes:nodes.map(canonicalNode)};
 }
 /** Conservative three-way synchronization of trusted canonical data. No
@@ -575,7 +580,7 @@ export function exportCompositionIntegration(frame:StudioFrame,nodes:StudioNode[
  const source=exportCompositionSource(frame,nodes);
  const actions=new Set<string>();
  for(const n of nodes){
-  if(n.componentKey==="component.composed"){for(const child of instanceNodes(n).nodes)if(actionKeys.includes(child.componentKey||""))actions.add(n.id+":"+(child.actionLabel||child.label));}
+  if(n.componentKey==="component.composed"){for(const action of instanceActionIds(n))actions.add(action);}
   if(actionKeys.includes(n.componentKey||"")&&(n.componentKey!=="component.collection-header"||n.actionLabel))actions.add(n.actionLabel||n.label);
   if(n.componentKey==="component.search-field")actions.add((n.actionLabel||n.label)+":filter");
   if(n.componentKey==="component.architect-shell"){

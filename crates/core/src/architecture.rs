@@ -223,7 +223,8 @@ fn validate_ucs_frames(frames:&[Value],nodes:&[Value])->Result<()>{
     }
     Ok(())
 }
-fn validate_ui(model:&Value)->Result<Value>{
+fn validate_ui(model:&Value)->Result<Value>{validate_ui_at(model,&[])}
+fn validate_ui_at(model:&Value,ancestors:&[String])->Result<Value>{
     let mut result=json!({"tokens":ui_text(model,"tokens",2048)?,"usage":ui_text(model,"usage",2048)?});
     let Some(ui)=model.get("ui")else{return Ok(result)};
     ensure!(ui.is_object(),"UI/UX metadata must be an object");
@@ -265,7 +266,7 @@ fn validate_ui(model:&Value)->Result<Value>{
             ensure!(source["nodes"].is_array()&&source["nodes"].as_array().is_some_and(|v|!v.is_empty()&&v.len()<=4000),"Invalid source baseline nodes");
             let mut baseline_frames=vec![source["frame"].clone()];let mut names=std::collections::HashSet::new();names.insert(source["frame"]["name"].as_str().unwrap_or("").to_string());for node in source["nodes"].as_array().unwrap(){if let Some(target)=node["targetScreen"].as_str().filter(|v|!v.is_empty()){if names.insert(target.to_string()){baseline_frames.push(json!({"name":target,"width":320,"height":240,"background":"","compositionVersion":1}));}}}
             let candidate=json!({"ui":{"subtype":"Prototype","key":"prototype.ucs.baseline","provenance":"Declared","frames":baseline_frames,"nodes":source["nodes"].clone(),"initialScreen":source["frame"]["name"].clone()}});
-            let checked=validate_ui(&candidate)?;
+            let checked=validate_ui_at(&candidate,ancestors)?;
             let mut origins=Vec::new();let mut original=std::collections::HashSet::new();let mut local=std::collections::HashSet::new();
             for entry in model_list(link,"origins",4000)?{
                 let from=id(entry,"source")?;let to=id(entry,"local")?;
@@ -341,8 +342,10 @@ fn validate_ui(model:&Value)->Result<Value>{
                 let revision=field(definition,"revision",32,true)?;ensure!(revision.parse::<u64>().is_ok_and(|n|n>0),"Invalid reusable revision");
                 let source=definition["source"].as_str().ok_or_else(||anyhow!("Missing reusable source"))?;ensure!(source.len()<=250000,"Reusable source too large");
                 let v:Value=serde_json::from_str(source)?;ensure!(v["format"]=="architect-composition-v1"&&v["library"]=="architect.native.v1"&&v["frame"]["compositionVersion"]==1&&v["frame"].get("sourceLink").is_none(),"Invalid reusable source");
-                ensure!(v["nodes"].as_array().is_some_and(|nodes|!nodes.is_empty()&&nodes.len()<=250&&nodes.iter().all(|n|n.get("definition").is_none()&&n["componentKey"]!="component.composed"&&n["componentKey"]!="component.architect-shell"&&n["componentKey"]!="layout.workspace-page"&&n["targetScreen"].as_str().unwrap_or("").is_empty())),"Reusable source must be standalone and non-recursive");
-                validate_ui(&json!({"ui":{"subtype":"Prototype","key":"prototype.reusable.validation","provenance":"Declared","frames":[v["frame"].clone()],"nodes":v["nodes"].clone(),"initialScreen":v["frame"]["name"].clone()}}))?;
+                ensure!(ancestors.len()<8&&!ancestors.iter().any(|k|k==key),"Cyclic or too deeply nested reusable component");
+                ensure!(v["nodes"].as_array().is_some_and(|nodes|!nodes.is_empty()&&nodes.len()<=250&&nodes.iter().all(|n|n.is_object()&&n["componentKey"]!="component.architect-shell"&&n["componentKey"]!="layout.workspace-page"&&n["targetScreen"].as_str().unwrap_or("").is_empty())),"Reusable source must be standalone");
+                let mut chain=ancestors.to_vec();chain.push(key.to_owned());
+                validate_ui_at(&json!({"ui":{"subtype":"Prototype","key":"prototype.reusable.validation","provenance":"Declared","frames":[v["frame"].clone()],"nodes":v["nodes"].clone(),"initialScreen":v["frame"]["name"].clone()}}),&chain)?;
                 node["definition"]=json!({"key":key,"revision":revision,"source":source});
             }
             if let Some(table)=row.get("tableData"){
@@ -494,8 +497,13 @@ fn snapshot_record(tx:&Transaction<'_>,p:&str,i:&str,typ:&str,action:&str)->Resu
 // not permission to invent a component or to resolve another project's data.
 fn validate_reusable_references(c:&Connection,p:&str,ui:&Value)->Result<()>{
     let mut verified=std::collections::HashMap::<(String,String),Value>::new();
-    for node in model_list(ui,"nodes",usize::MAX)?{
-        let Some(def)=node.get("definition")else{continue};
+    let mut pending=model_list(ui,"nodes",usize::MAX)?.iter().filter_map(|node|node.get("definition").cloned()).collect::<Vec<_>>();
+    let mut inspected=std::collections::HashSet::<(String,String,String)>::new();
+    while let Some(def)=pending.pop(){
+        let def=&def;
+        let fingerprint=(s(def,"key")?.to_owned(),s(def,"revision")?.to_owned(),s(def,"source")?.to_owned());
+        if !inspected.insert(fingerprint){continue;}
+        ensure!(inspected.len()<=4096,"Too many distinct reusable definitions");
         let key=s(def,"key")?;let revision=s(def,"revision")?;
         let cache_key=(key.to_owned(),revision.to_owned());
         if !verified.contains_key(&cache_key){
@@ -510,6 +518,7 @@ fn validate_reusable_references(c:&Connection,p:&str,ui:&Value)->Result<()>{
         let source:Value=serde_json::from_str(s(def,"source")?)?;
         let normalized=validate_ui(&json!({"ui":{"subtype":"Prototype","key":"prototype.reusable.verify","provenance":"Declared","frames":[source["frame"].clone()],"nodes":source["nodes"].clone(),"initialScreen":source["frame"]["name"].clone()}}))?;
         let normalized=&normalized["ui"];
+        pending.extend(model_list(normalized,"nodes",usize::MAX)?.iter().filter_map(|node|node.get("definition").cloned()));
         ensure!(verified[&cache_key]["frames"]==normalized["frames"]&&verified[&cache_key]["nodes"]==normalized["nodes"],"Reusable component snapshot differs from its registered revision: {key} r{revision}");
     }
     Ok(())
@@ -1411,6 +1420,15 @@ mod tests{
         let q=project(&mut c);let mut foreign=req.clone();foreign["projectId"]=json!(q);foreign["id"]=json!(uid());foreign["revision"]=Value::Null;assert!(dispatch(&mut c,"architecture.save",&foreign).is_err());
         req["revision"]=json!("2");req["model"]["ui"]["nodes"][0]["componentRevision"]=json!("2");assert!(dispatch(&mut c,"architecture.save",&req).is_err());
         req["model"]["ui"]["nodes"][0]["componentRevision"]=json!("1");
+        // A registered second-level component may contain the pinned first-level component.
+        let nested_id=uid();let nested_key=format!("component.composed.{}",nested_id);
+        let nested_node=req["model"]["ui"]["nodes"][0].clone();
+        let nested_frame=req["model"]["ui"]["frames"][0].clone();
+        let nested_source=json!({"format":"architect-composition-v1","library":"architect.native.v1","frame":nested_frame,"nodes":[nested_node]}).to_string();
+        let nested=json!({"projectId":p,"id":nested_id,"name":"Nested definition","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":nested_key,"provenance":"Declared","frames":[nested_frame],"nodes":[nested_node],"initialScreen":"Main"}}});
+        dispatch(&mut c,"architecture.save",&nested).unwrap();
+        let mut outer=req.clone();outer["model"]["ui"]["nodes"][0]["definition"]=json!({"key":nested_key,"revision":"1","source":nested_source});assert!(dispatch(&mut c,"architecture.save",&outer).is_ok(),"Registered nested definition must persist");
+        req["revision"]=json!("3");
         let mut recursive:Value=serde_json::from_str(&source).unwrap();recursive["nodes"][0]["definition"]=json!({"key":definition_key,"revision":"1","source":source});
         req["model"]["ui"]["nodes"][0]["definition"]["source"]=json!(recursive.to_string());assert!(dispatch(&mut c,"architecture.save",&req).is_err());
     }
