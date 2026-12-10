@@ -2,13 +2,15 @@
 // This is a simulation: no imported code, network requests or executable markup.
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent as ReactPointerEvent,type CSSProperties} from "react";
 import {createPortal} from "react-dom";
+import ucsRegistry from "./ucs-registry.json";
 import {Button,ButtonGroup,type ButtonVariant,type ButtonSize} from "./Buttons.js";
 import {Icon,icons,type IconName} from "./Icon.js";
 import {FieldInput,FieldLabel,FieldSelect,FieldOption,Text} from "./Structure.js";
-import {AccordionSection} from "./Collections.js";
+import {AccordionSection,ListRow} from "./Collections.js";
+import {ActionMenu} from "./Navigation.js";
 import {Checkbox} from "./Controls.js";
 import {NativeInstance,nativeInstanceKind,NativeButton} from "./NativeInstances.js";
-import {WorkspacePage,WorkspaceEmpty} from "./Workspace.js";
+import {WorkspacePage,WorkspaceEmpty,CollectionHeader} from "./Workspace.js";
 import {Layout} from "./Structure.js";
 import {Panel} from "./Surfaces.js";
 import {Divider} from "./Collections.js";
@@ -19,7 +21,7 @@ export type StudioRect={x:number;y:number;width:number;height:number};
 export type StudioAppearance={background?:string;color?:string;fontSize?:number;radius?:number;borderColor?:string;borderWidth?:number;fontWeight?:number;align?:"left"|"center"|"right"};
 export type StudioLayout={direction:"row"|"column"|"grid";gap:number;padding:number;align:"start"|"center"|"end"|"stretch";columns:number};
 export type StudioSizeMode="fixed"|"fill"|"hug";
-export type StudioNode={parentId?:string;slot?:string;layout?:StudioLayout;widthMode?:StudioSizeMode;heightMode?:StudioSizeMode;id:string;kind:string;label:string;value:string;variant:ButtonVariant;state:string;screen?:string;targetScreen?:string;rect?:StudioRect;appearance?:StudioAppearance;group?:string;componentKey?:string;componentRevision?:string;visual?:"text"|"box"|"button"|"input"|"checkbox"|"select"|"icon";icon?:string;size?:ButtonSize;presentation?:"standard"|"icon";textRole?:"span"|"p"|"h1"|"h2"|"h3"|"small"|"code";selected?:boolean;expanded?:boolean;collapsible?:boolean;tone?:"info"|"success"|"warning"|"danger"|"neutral"|"running";nativeTitle?:string;actionLabel?:string};
+export type StudioNode={parentId?:string;slot?:string;layout?:StudioLayout;widthMode?:StudioSizeMode;heightMode?:StudioSizeMode;id:string;kind:string;label:string;value:string;variant:ButtonVariant;state:string;screen?:string;targetScreen?:string;rect?:StudioRect;appearance?:StudioAppearance;group?:string;componentKey?:string;componentRevision?:string;visual?:"text"|"box"|"button"|"input"|"checkbox"|"select"|"icon";icon?:string;size?:ButtonSize;presentation?:"standard"|"icon";textRole?:"span"|"p"|"h1"|"h2"|"h3"|"small"|"code"|"strong";selected?:boolean;expanded?:boolean;collapsible?:boolean;tone?:"info"|"success"|"warning"|"danger"|"neutral"|"running";nativeTitle?:string;actionLabel?:string;shellChrome?:ArchitectShellChrome};
 export type StudioFrame={name:string;width:number;height:number;background:string;layout?:StudioLayout;compositionVersion?:1};
 export type StudioDocument={frames?:StudioFrame[];nodes:StudioNode[];initialScreen?:string};
 export type StudioCatalogueItem={key:string;name:string;revision:string;kind:string;sample?:StudioNode;available?:boolean};
@@ -121,18 +123,24 @@ function StudioNodeContent({node:n,onAction,slots}:{node:StudioNode;onAction:(la
 /** UCS v1: canonical, editable presentation compositions. Both the application
  * and Studio render these same native instances. Legacy spatial documents
  * retain their original semantics; they are not silently qualified as UCS. */
-const compositionKeys=["component.architect-shell","layout.workspace-page","component.layout","component.workspace-empty","component.panel","component.text","component.button","component.button-group","component.divider"] as const;
-// Use the existing native kind registry, never a competing type catalogue.
-const compositionKinds:Readonly<Record<string,string>>=Object.freeze(Object.fromEntries(compositionKeys.map(key=>[key,nativeInstanceKind(key)||""])));
-function compositionSlots(n:StudioNode):string[]{
- switch(n.componentKey){
-  case "component.architect-shell":return ["body"];
-  case "layout.workspace-page":case "component.panel":return ["body","actions"];
-  case "component.layout":case "component.button-group":return ["body"];
-  default:return [];
- }
+type CompositionDescriptor={kind:string;slots:string[];props:string[];states:string[];variants?:boolean;rootOnly?:boolean;onlyChildren?:string[];onlyParent?:string;roles?:string[];freeRole?:boolean};
+const compositionRegistry:Readonly<Record<string,CompositionDescriptor>>=Object.freeze(ucsRegistry.components);
+const compositionKeys=Object.keys(compositionRegistry);
+// A descriptor cannot advertise a component absent from the compiled library.
+const compositionKinds:Readonly<Record<string,string>>=Object.freeze(Object.fromEntries(compositionKeys.filter(key=>nativeInstanceKind(key)===compositionRegistry[key].kind).map(key=>[key,compositionRegistry[key].kind])));
+function descriptorFor(key:string){return Object.hasOwn(compositionRegistry,key)?compositionRegistry[key]:undefined;}
+function compositionSlots(n:StudioNode):string[]{return descriptorFor(n.componentKey||"")?.slots||[];}
+const compositionFormat=ucsRegistry.format;
+const inputKeys=["component.field-input","component.field-select"];
+const actionKeys=["component.button","component.collection-header","component.list-row",...inputKeys];
+const layoutRoles=["knowledge-workspace","arch-layout","arch-list","arch-detail"];
+const validChrome=(c:ArchitectShellChrome):boolean=>!!c&&Array.isArray(c.projects)&&c.projects.length<=1000&&c.projects.every(p=>!!p&&typeof p.id==="string"&&p.id.length>0&&p.id.length<=128&&typeof p.name==="string"&&p.name.length<=512)&&new Set(c.projects.map(p=>p.id)).size===c.projects.length&&(c.selectedProjectId===null||c.projects.some(p=>p.id===c.selectedProjectId))&&["moreProjects","busy","ready","backupBusy","mcpActive","remoteActive","darkTheme"].every(k=>typeof c[k as keyof ArchitectShellChrome]==="boolean")&&typeof c.error==="string"&&c.error.length<=4096&&typeof c.message==="string"&&c.message.length<=4096;
+function copyChrome(c:ArchitectShellChrome):ArchitectShellChrome{return {projects:c.projects.map(p=>({id:p.id,name:p.name})),selectedProjectId:c.selectedProjectId,moreProjects:c.moreProjects,busy:c.busy,ready:c.ready,backupBusy:c.backupBusy,error:c.error,message:c.message,mcpActive:c.mcpActive,remoteActive:c.remoteActive,darkTheme:c.darkTheme};}
+function validRole(n:StudioNode){
+ if(!n.nativeTitle)return true;
+ const descriptor=descriptorFor(n.componentKey||"");
+ return typeof n.nativeTitle==="string"&&n.nativeTitle.length<=512&&!!(descriptor?.freeRole||descriptor?.roles?.includes(n.nativeTitle));
 }
-const compositionFormat="architect-composition-v1";
 function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
  const issues:string[]=[],byId=new Map<string,StudioNode>();
  if(frame.compositionVersion!==1||frame.background||frame.layout)issues.push("Expected a UCS v1 frame without spatial overrides");
@@ -147,15 +155,24 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
   if(n.icon&&(typeof n.icon!=="string"||!Object.hasOwn(icons,n.icon)))issues.push("Unknown icon: "+n.icon);
   if(n.size&&!["small","medium","large"].includes(n.size))issues.push("Invalid button size");
   if(n.presentation&&!["standard","icon"].includes(n.presentation))issues.push("Invalid presentation");
-  if(n.textRole&&!["span","p","h1","h2","h3","small","code"].includes(n.textRole))issues.push("Invalid text role");
-  if(n.nativeTitle&&!(n.componentKey==="component.architect-shell"&&architectRouteOptions().some(r=>r.id===n.nativeTitle))&&!(n.componentKey==="layout.workspace-page"&&n.nativeTitle==="knowledge-page")&&!(n.componentKey==="component.layout"&&n.nativeTitle==="knowledge-workspace"))issues.push("Unregistered layout role: "+n.nativeTitle);
+  if(n.textRole&&!["span","p","h1","h2","h3","small","code","strong"].includes(n.textRole))issues.push("Invalid text role");
+  if(!validRole(n))issues.push("Unregistered layout role: "+n.nativeTitle);
   if(n.layout&&(n.componentKey!=="component.layout"||n.nativeTitle||!["row","column","grid"].includes(n.layout.direction)||!["start","center","end","stretch"].includes(n.layout.align)||![n.layout.gap,n.layout.padding,n.layout.columns].every(Number.isInteger)||n.layout.gap<0||n.layout.gap>5||n.layout.padding<0||n.layout.padding>5||n.layout.columns<1||n.layout.columns>6))issues.push("Invalid layout contract: "+n.label);
   if(n.targetScreen)issues.push("UCS v1 source export supports one screen; use a symbolic action instead");
   if(n.parentId&&typeof n.parentId!=="string"||n.slot&&!(["body","actions"].includes(n.slot)))issues.push("Invalid parent or slot");
-  if(n.actionLabel&&(typeof n.actionLabel!=="string"||n.actionLabel.length>512||n.componentKey!=="component.button"))issues.push("Invalid action binding");
-  if(n.expanded!==undefined&&typeof n.expanded!=="boolean"||n.collapsible!==undefined&&typeof n.collapsible!=="boolean"||n.selected!==undefined||n.tone!==undefined)issues.push("Unsupported instance state");
-  if(n.icon&&!["component.button","component.workspace-empty"].includes(n.componentKey||"")||n.textRole&&n.componentKey!=="component.text"||n.presentation&&n.componentKey!=="component.button"||n.size&&n.componentKey!=="component.button")issues.push("Unsupported component property");
-  if(n.componentKey!=="component.button"&&(n.state!=="Default"||n.variant!=="secondary"))issues.push("Unsupported component variant or state");
+  if(n.actionLabel&&(typeof n.actionLabel!=="string"||n.actionLabel.length>512||!actionKeys.includes(n.componentKey||"")))issues.push("Invalid action binding");
+  if(n.expanded!==undefined&&typeof n.expanded!=="boolean"||n.collapsible!==undefined&&typeof n.collapsible!=="boolean"||n.selected!==undefined&&(typeof n.selected!=="boolean"||n.componentKey!=="component.list-row")||n.tone!==undefined)issues.push("Unsupported instance state");
+  if(n.icon&&!["component.button","component.workspace-empty","component.icon"].includes(n.componentKey||"")||n.textRole&&n.componentKey!=="component.text"||n.presentation&&n.componentKey!=="component.button"||n.size&&n.componentKey!=="component.button")issues.push("Unsupported component property");
+  if(n.componentKey!=="component.button"&&(n.state!=="Default"&&!(n.state==="Disabled"&&[...actionKeys,"component.action-menu"].includes(n.componentKey||""))||n.variant!=="secondary"))issues.push("Unsupported component variant or state");
+  const descriptor=descriptorFor(n.componentKey||"");
+  if(descriptor){
+   for(const prop of ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome"] as const){
+    const value=n[prop];if(value!==undefined&&value!==""&&!descriptor.props.includes(prop))issues.push("Unregistered property "+prop+": "+n.label);
+   }
+   if(!descriptor.states.includes(n.state)||!descriptor.variants&&n.variant!=="secondary")issues.push("Unsupported registry state or variant: "+n.label);
+   if(descriptor.rootOnly&&n.parentId||descriptor.onlyParent&&!n.parentId)issues.push("Invalid registry root: "+n.label);
+  }
+  if(n.shellChrome&&(n.componentKey!=="component.architect-shell"||!validChrome(n.shellChrome)))issues.push("Invalid shell data");
   if(n.componentKey==="component.architect-shell"&&(n.parentId||!["","project"].includes(n.value)))issues.push("Shell must be the root; use empty content or project state");
   const rect=n.rect;
   if(!rect||![rect.x,rect.y,rect.width,rect.height].every(Number.isInteger)||rect.x<0||rect.y<0||rect.width<1||rect.height<1||rect.x+rect.width>frame.width||rect.y+rect.height>frame.height)issues.push("Invalid editor bounds: "+n.label);
@@ -166,6 +183,7 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
   if(!n.parentId)continue;
   const parent=byId.get(n.parentId);
   if(!parent||!compositionSlots(parent).includes(n.slot||"body"))issues.push("Invalid slot: "+n.label);
+  if(parent&&!compositionAccepts(parent,n.componentKey||""))issues.push("Invalid typed child: "+n.label);
   const visited=new Set([n.id]);let current:StudioNode|undefined=n;
   while(current?.parentId){if(visited.has(current.parentId)||visited.size>64){issues.push("Cyclic or too deeply nested composition");break;}visited.add(current.parentId);current=byId.get(current.parentId);}
  }
@@ -173,8 +191,8 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
 }
 function canonicalNode(n:StudioNode):StudioNode{
  // Preserve the actual presentation contract, not editor selection or CSS.
- const {id,kind,label,value,variant,state,screen,componentKey,componentRevision,parentId,slot,rect,layout,icon,size,presentation,textRole,expanded,collapsible,nativeTitle,actionLabel}=n;
- return {id,kind,label,value,variant,state,screen,componentKey,componentRevision,parentId:parentId||undefined,slot:parentId?slot||"body":undefined,rect:rect?{x:rect.x,y:rect.y,width:rect.width,height:rect.height}:undefined,layout:layout?{direction:layout.direction,gap:layout.gap,padding:layout.padding,align:layout.align,columns:layout.columns}:undefined,icon:icon||undefined,size,presentation,textRole,expanded,collapsible,nativeTitle:nativeTitle||undefined,actionLabel:actionLabel||undefined,targetScreen:""};
+ const {id,kind,label,value,variant,state,screen,componentKey,componentRevision,parentId,slot,rect,layout,icon,size,presentation,textRole,expanded,collapsible,nativeTitle,actionLabel,selected,shellChrome}=n;
+ return {id,kind,label,value,variant,state,screen,componentKey,componentRevision,parentId:parentId||undefined,slot:parentId?slot||"body":undefined,rect:rect?{x:rect.x,y:rect.y,width:rect.width,height:rect.height}:undefined,layout:layout?{direction:layout.direction,gap:layout.gap,padding:layout.padding,align:layout.align,columns:layout.columns}:undefined,icon:icon||undefined,size,presentation,textRole,expanded,collapsible,selected,nativeTitle:nativeTitle||undefined,actionLabel:actionLabel||undefined,shellChrome:shellChrome?copyChrome(shellChrome):undefined,targetScreen:""};
 }
 export function workspaceComposition(includeShell=true):StudioDocument{
  // This is the source of the production no-project Workspace page, not a
@@ -189,16 +207,110 @@ export function workspaceComposition(includeShell=true):StudioDocument{
   {...base,id:"29190001-2026-4dec-8000-000000000003",kind:"Card",label:"No project selected",componentKey:"component.workspace-empty",icon:"workbench",parentId:body,slot:"body"}
  ]};
 }
+/** Source-defined UI/UX catalogue. The owner supplies visible data and
+ * symbolic actions; the same editable nodes are used by the running route. */
+export type CatalogueCompositionData={projectName:string;chrome:ArchitectShellChrome;expanded:boolean;query:string;archived:boolean;subtype:string;types:readonly string[];filters:readonly {label:string;value:string}[];items:readonly {id:string;name:string;type:string;matches:readonly string[]}[];selectedId?:string;more:boolean;busy:boolean;blocked:boolean;dirty:boolean;message:string;error:string};
+export function catalogueComposition(data:CatalogueCompositionData,scope:"screen"|"page"|"rail"="screen"):StudioDocument{
+ const frame:StudioFrame={name:"UI/UX catalogue",width:1320,height:850,background:"",compositionVersion:1},nodes:StudioNode[]=[];
+ function stableId(key:string){const parts=[2166136261,2246822507,3266489909,668265263].map(seed=>{let h=seed;for(const c of key)h=Math.imul(h^c.charCodeAt(0),16777619)>>>0;return h.toString(16).padStart(8,"0");}).join("");return parts.slice(0,8)+"-"+parts.slice(8,12)+"-"+parts.slice(12,16)+"-"+parts.slice(16,20)+"-"+parts.slice(20,32);}
+ function put(key:string,componentKey:string,label:string,parentId?:string,props:Partial<StudioNode>={}){
+  const id=stableId("architect.catalogue.v1:"+key);nodes.push({id,kind:compositionKinds[componentKey],label,value:"",variant:"secondary",state:"Default",screen:frame.name,componentKey,componentRevision:"1",targetScreen:"",rect:{x:0,y:0,width:1,height:1},...(parentId?{parentId,slot:"body"}:{}),...props});return id;
+ }
+ const shell=scope==="screen"?put("shell","component.architect-shell",data.projectName,undefined,{value:"project",expanded:data.expanded,nativeTitle:"ui-ux",shellChrome:copyChrome(data.chrome)}):undefined;
+ const page=scope!=="rail"?put("page","layout.workspace-page","UI/UX",shell,{nativeTitle:"architecture-dialog"}):undefined;
+ const layout=page?put("layout","component.layout","Catalogue layout",page,{nativeTitle:"arch-layout"}):undefined;
+ const rail=put("rail","component.layout","Architecture records",layout,{nativeTitle:"arch-list"});
+ const header=put("header","component.collection-header","UI/UX catalogue",rail,{value:"New entity",actionLabel:"create",state:data.blocked?"Disabled":"Default"});
+ put("seed","component.button","Import Architect UI catalogue",header,{presentation:"icon",icon:"library",actionLabel:"seed",state:data.blocked||data.dirty?"Disabled":"Default"});
+ const transfer=put("transfer","component.action-menu","Catalogue transfer",header,{state:data.blocked||data.dirty?"Disabled":"Default"});
+ for(const [id,label,icon] of [["design-pack","Import Architect screen library","library"],["import","Import catalogue bundle","file"],["export","Export catalogue bundle","copy"]])put("transfer:"+id,"component.button",label,transfer,{icon,actionLabel:"transfer:"+id});
+ const search=put("search","component.field-label","Search",rail,{nativeTitle:"search"});put("search-icon","component.icon","Search icon",search,{icon:"search"});put("query","component.field-input","Search UI/UX",search,{nativeTitle:"Search UI/UX",value:data.query,actionLabel:"query"});
+ const archived=put("archived","component.field-select","Archived entities",rail,{nativeTitle:"collection-filter",value:data.archived?"archived":"active",actionLabel:"archived",state:data.busy?"Disabled":"Default"});put("active","component.field-option","Active entities",archived,{value:"active"});put("archived-option","component.field-option","Archived entities",archived,{value:"archived"});
+ const subtype=put("subtype","component.field-select","UI/UX subtype filter",rail,{value:data.subtype,actionLabel:"subtype"});put("all-types","component.field-option","All UI/UX types",subtype);for(const type of data.types)put("type:"+type,"component.field-option",type,subtype,{value:type});
+ const usage=put("usage","component.accordion","Usage filters",rail);
+ for(const filter of data.filters){const field=put("filter:"+filter.label,"component.field-label",filter.label,usage,{value:filter.label});put("filter-input:"+filter.label,"component.field-input","Usage "+filter.label.toLowerCase()+" filter",field,{value:filter.value,actionLabel:"filter:"+filter.label});}
+ for(const item of data.items){const row=put("row:"+item.id,"component.list-row",item.name,rail,{actionLabel:"select:"+item.id,selected:item.id===data.selectedId,state:data.busy?"Disabled":"Default"});put("row-name:"+item.id,"component.text",item.name,row,{textRole:"strong"});put("row-type:"+item.id,"component.text",item.type,row,{textRole:"small"});item.matches.forEach((match,i)=>put("row-match:"+item.id+":"+i,"component.text",match,row,{textRole:"small"}));}
+ if(data.more)put("more","component.button","More entities",rail,{actionLabel:"more"});
+ if(data.query&&!data.items.length)put("no-results","component.text","No results",rail,{textRole:"p",nativeTitle:"muted"});
+ if(layout){const detail=put("detail","component.layout","Entity detail",layout,{nativeTitle:"arch-detail"});put("empty","component.workspace-empty",data.items.length?"Select an entity":"No entities",detail,{icon:"map"});if(data.message)put("message","component.text",data.message,detail,{textRole:"p",nativeTitle:"status"});if(data.error)put("error","component.text",data.error,detail,{textRole:"p",nativeTitle:"alert"});}
+ return {frames:[frame],initialScreen:frame.name,nodes};
+}
 export function exportCompositionSource(frame:StudioFrame,nodes:StudioNode[]):string{
  const issues=compositionIssues(frame,nodes);if(issues.length)throw Error(issues.join("; "));
- return JSON.stringify({format:compositionFormat,library:"architect.native.v1",frame:{name:frame.name,width:frame.width,height:frame.height,background:"",compositionVersion:1},nodes:nodes.map(canonicalNode)},null,2);
+ return JSON.stringify({format:compositionFormat,library:ucsRegistry.library,frame:{name:frame.name,width:frame.width,height:frame.height,background:"",compositionVersion:1},nodes:nodes.map(canonicalNode)},null,2);
 }
 export function importCompositionSource(source:string):{frame:StudioFrame;nodes:StudioNode[]}{
  const data=JSON.parse(source);
- if(!data||typeof data!=="object"||data.format!==compositionFormat||data.library!=="architect.native.v1"||!data.frame||!Array.isArray(data.nodes)||data.nodes.some((n:unknown)=>!n||typeof n!=="object"||Array.isArray(n)))throw Error("Expected an Architect UCS v1 source document");
+ if(!data||typeof data!=="object"||data.format!==compositionFormat||data.library!==ucsRegistry.library||!data.frame||!Array.isArray(data.nodes)||data.nodes.some((n:unknown)=>!n||typeof n!=="object"||Array.isArray(n)))throw Error("Expected an Architect UCS v1 source document");
  const frame=data.frame as StudioFrame,nodes=data.nodes as StudioNode[];
  const issues=compositionIssues(frame,nodes);if(issues.length)throw Error(issues.join("; "));
  return {frame:{name:frame.name,width:frame.width,height:frame.height,background:"",compositionVersion:1},nodes:nodes.map(canonicalNode)};
+}
+/** Conservative three-way synchronization of trusted canonical data. No
+ * code evaluation, repository writes, generated JSX inversion or silent
+ * conflict resolution. A caller must supply the actual common baseline. */
+type CanonicalComposition=ReturnType<typeof importCompositionSource>;
+function reconcileComposition(baseText:string,designText:string,sourceText:string):CanonicalComposition{
+ const base=importCompositionSource(baseText),design=importCompositionSource(designText),source=importCompositionSource(sourceText);
+ const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+ const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
+ const conflicts:string[]=[];
+ function mergeValue(base:unknown,design:unknown,source:unknown,path:string):unknown{
+  if(same(design,source))return design;
+  if(same(base,design))return source;
+  if(same(base,source))return design;
+  if(object(base)&&object(design)&&object(source)){
+   const out:Record<string,unknown>={};
+   for(const key of new Set([...Object.keys(base),...Object.keys(design),...Object.keys(source)])){
+    // All keys come from canonicalNode or normalized frame, but also avoid
+    // inherited properties if the schema expands in the future.
+    if(["__proto__","constructor","prototype"].includes(key)){conflicts.push(path+"."+key);continue;}
+    const v=mergeValue(base[key],design[key],source[key],path+"."+key);
+    if(v!==undefined)out[key]=v;
+   }
+   return out;
+  }
+  conflicts.push(path);return design;
+ }
+ const root=(d:CanonicalComposition)=>d.nodes.find(n=>!n.parentId)?.id;
+ if(root(base)!==root(design)||root(base)!==root(source))throw Error("Source conflict: common root instance ID is required");
+ const frame=mergeValue(base.frame,design.frame,source.frame,"frame") as StudioFrame;
+ // Screen names are derived from the merged frame, rather than producing a
+ // conflict for every node on a screen rename.
+ const index=(d:CanonicalComposition)=>new Map(d.nodes.map(n=>[n.id,{...canonicalNode(n),screen:undefined}]));
+ const b=index(base),d=index(design),t=index(source),merged=new Map<string,StudioNode>();
+ for(const id of new Set([...b.keys(),...d.keys(),...t.keys()])){
+  const node=mergeValue(b.get(id),d.get(id),t.get(id),"instance "+id) as StudioNode|undefined;
+  if(node)merged.set(id,{...node,screen:frame.name});
+ }
+ // Preserve authored slot order. Concurrent structural edits are reported
+ // as conflicts when their sequence is ambiguous, not guessed from pixels.
+ const sequence=(d:CanonicalComposition)=>d.nodes.map(n=>n.id).filter(id=>merged.has(id));
+ const baseOrder=sequence(base),designOrder=sequence(design),sourceOrder=sequence(source);
+ let order:string[];
+ if(same(designOrder,sourceOrder))order=designOrder;
+ else if(same(baseOrder,designOrder))order=sourceOrder;
+ else if(same(baseOrder,sourceOrder))order=designOrder;
+ else {conflicts.push("instance order");order=designOrder;}
+ if(conflicts.length)throw Error("Source conflict: "+conflicts.join("; "));
+ const nodes=order.map(id=>merged.get(id)!);
+ if(nodes.length!==merged.size)throw Error("Source conflict: unresolved instance ordering");
+ return importCompositionSource(exportCompositionSource(frame,nodes));
+}
+function compositionAccepts(parent:StudioNode|undefined,key:string):boolean{
+ const child=descriptorFor(key);if(!child)return false;
+ if(!parent)return !child.onlyParent;
+ const parentKey=parent.componentKey||"",container=descriptorFor(parentKey);
+ return !!container?.slots.length&&!child.rootOnly&&(!child.onlyParent||child.onlyParent===parentKey)&&(!container.onlyChildren||container.onlyChildren.includes(key));
+}
+function compositionLayerOrder(nodes:StudioNode[]):{node:StudioNode;depth:number}[]{
+ const out:{node:StudioNode;depth:number}[]=[],seen=new Set<string>(),byParent=new Map<string,StudioNode[]>();
+ for(const n of nodes){const key=n.parentId||"";const siblings=byParent.get(key)||[];siblings.push(n);byParent.set(key,siblings);}
+ function visit(n:StudioNode,depth:number){if(seen.has(n.id))return;seen.add(n.id);out.push({node:n,depth});for(const child of byParent.get(n.id)||[])visit(child,depth+1);}
+ for(const n of byParent.get("")||[])visit(n,0);
+ // Invalid or disconnected drafts remain visible and repairable.
+ for(const n of nodes)if(!seen.has(n.id))visit(n,0);
+ return out;
 }
 /** Same renderer in both production and Studio. No studio-node/content
  * wrappers, sample data or visual fallback are inserted into the tree. */
@@ -207,10 +319,17 @@ function CompositionShell({node,children,onAction,runtime,darkTheme}:{node:Studi
  const [expanded,setExpanded]=useState(node.expanded??false),[route,setRoute]=useState(node.nativeTitle||"knowledge");
  useEffect(()=>{setExpanded(node.expanded??false);setRoute(node.nativeTitle||"knowledge");},[node.id,node.expanded,node.nativeTitle]);
  const hasProject=node.value==="project";
- const chrome:ArchitectShellChrome=runtime?.chrome??{projects:hasProject?[{id:"preview-project",name:node.label}]:[],selectedProjectId:hasProject?"preview-project":null,moreProjects:false,busy:false,ready:true,backupBusy:false,error:"",message:"",mcpActive:false,remoteActive:false,darkTheme};
- return <ArchitectShell instanceId={node.id} projectName={node.label} expanded={runtime?.expanded??expanded} onExpanded={runtime?.onExpanded??setExpanded} hasProject={hasProject} routes={prototypeRoutes(route,id=>{setRoute(id);onAction(id);})} chrome={chrome} onChromeAction={runtime?.onAction??((id)=>onAction(id))}>{children}</ArchitectShell>;
+ const chrome:ArchitectShellChrome=runtime?.chrome??node.shellChrome??{projects:hasProject?[{id:"preview-project",name:node.label}]:[],selectedProjectId:hasProject?"preview-project":null,moreProjects:false,busy:false,ready:true,backupBusy:false,error:"",message:"",mcpActive:false,remoteActive:false,darkTheme};
+ return <ArchitectShell instanceId={node.id} projectName={node.label} expanded={runtime?.expanded??expanded} onExpanded={runtime?.onExpanded??setExpanded} hasProject={hasProject} routes={prototypeRoutes(route,id=>{setRoute(id);onAction(id);})} chrome={{...chrome,darkTheme:runtime?chrome.darkTheme:darkTheme}} onChromeAction={runtime?.onAction??((id)=>onAction(id))}>{children}</ArchitectShell>;
 }
-function CompositionRenderer({frame,nodes,hidden=false,onAction=()=>{},shellRuntime,darkTheme=true}:{frame:StudioFrame;nodes:StudioNode[];hidden?:boolean;onAction?:(action:string)=>void;shellRuntime?:ShellRuntime;darkTheme?:boolean}){
+type PageRuntime={onClose:()=>void;canLeave:()=>boolean;closeDisabled:boolean};
+function CompositionField({node,children,onAction,controlled}:{node:StudioNode;children:ReactNode;onAction:ArchitectShellAction;controlled:boolean}){
+ const [local,setLocal]=useState(node.value);useEffect(()=>setLocal(node.value),[node.id,node.value]);
+ const value=controlled?node.value:local,change=(v:string)=>{if(!controlled)setLocal(v);onAction(node.actionLabel||node.label,v);};
+ if(node.componentKey==="component.field-select")return <FieldSelect data-composition-id={node.id} className={node.nativeTitle||""} aria-label={node.label} value={value} disabled={node.state==="Disabled"} onChange={e=>change(e.target.value)}>{children}</FieldSelect>;
+ return <FieldInput data-composition-id={node.id} aria-label={node.label} placeholder={node.nativeTitle} value={value} disabled={node.state==="Disabled"} onChange={e=>change(e.target.value)}/>;
+}
+function CompositionRenderer({frame,nodes,hidden=false,onAction=()=>{},shellRuntime,darkTheme=true,controlled=false,pageRuntime}:{frame:StudioFrame;nodes:StudioNode[];hidden?:boolean;onAction?:ArchitectShellAction;shellRuntime?:ShellRuntime;darkTheme?:boolean;controlled?:boolean;pageRuntime?:PageRuntime}){
  const local=nodes.filter(n=>nodeScreen(n)===frame.name),issues=compositionIssues(frame,local);
  if(issues.length)return <Text role="status">{local.length?issues.join("; "):"Insert a root component to start the composition."}</Text>;
  function render(n:StudioNode):ReactNode{
@@ -220,14 +339,22 @@ function CompositionRenderer({frame,nodes,hidden=false,onAction=()=>{},shellRunt
   const action=()=>onAction(n.actionLabel||n.label);
   switch(n.componentKey){
    case "component.architect-shell":return <CompositionShell key={n.id} node={n} runtime={shellRuntime} darkTheme={darkTheme} onAction={onAction}>{body}</CompositionShell>;
-   case "layout.workspace-page":return <WorkspacePage key={n.id} instanceId={n.id} title={n.label} managed={false} hidden={hidden&&!n.parentId} className={n.nativeTitle==="knowledge-page"?"knowledge-page":""} headerActions={actions.length?actions:undefined}>{body}</WorkspacePage>;
-   case "component.layout":return n.layout?<AutoLayout key={n.id} instanceId={n.id} layout={n.layout} root={!n.parentId}>{body}</AutoLayout>:<Layout key={n.id} data-composition-id={n.id} className={n.nativeTitle==="knowledge-workspace"?"knowledge-workspace":""}>{body}</Layout>;
+   case "layout.workspace-page":return <WorkspacePage key={n.id} instanceId={n.id} title={n.label} managed={!!pageRuntime} onClose={pageRuntime?.onClose} canLeave={pageRuntime?.canLeave} closeDisabled={pageRuntime?.closeDisabled} hidden={hidden&&!n.parentId} className={n.nativeTitle||""} headerActions={actions.length?actions:undefined}>{body}</WorkspacePage>;
+   case "component.layout":return n.layout?<AutoLayout key={n.id} instanceId={n.id} layout={n.layout} root={!n.parentId}>{body}</AutoLayout>:<Layout key={n.id} data-composition-id={n.id} as={["arch-list","arch-detail"].includes(n.nativeTitle||"")?"section":"div"} aria-label={n.nativeTitle==="arch-list"?"Architecture records":undefined} className={n.nativeTitle||""}>{body}</Layout>;
    case "component.workspace-empty":return <WorkspaceEmpty key={n.id} instanceId={n.id} icon={icon||"folder"} message={n.label}/>;
    case "component.panel":return <Panel key={n.id} instanceId={n.id} title={n.label} collapsible={n.collapsible} defaultOpen={n.expanded??true} actions={actions.length?actions:undefined}>{body.length?body:n.value}</Panel>;
    case "component.button":return <NativeButton key={n.id} instanceId={n.id} label={n.label} variant={n.variant} size={n.size} icon={n.icon} presentation={n.presentation} state={n.state} onAction={action}/>;
    case "component.button-group":return <ButtonGroup key={n.id} instanceId={n.id} label={n.label}>{body}</ButtonGroup>;
-   case "component.text":return <Text key={n.id} data-composition-id={n.id} as={n.textRole||"p"}>{n.label}</Text>;
+   case "component.text":return <Text key={n.id} data-composition-id={n.id} as={n.textRole||"p"} className={n.nativeTitle==="muted"?"muted":""} role={n.nativeTitle==="status"||n.nativeTitle==="alert"?n.nativeTitle:undefined}>{n.label}</Text>;
    case "component.divider":return <Divider key={n.id} instanceId={n.id}/>;
+   case "component.collection-header":return <CollectionHeader key={n.id} instanceId={n.id} label={n.label} addLabel={n.value} onAdd={n.actionLabel?action:undefined} disabled={n.state==="Disabled"}>{body}</CollectionHeader>;
+   case "component.field-label":return <FieldLabel key={n.id} data-composition-id={n.id} className={n.nativeTitle||""}>{n.value}{body}</FieldLabel>;
+   case "component.field-input":case "component.field-select":return <CompositionField key={n.id} node={n} onAction={onAction} controlled={controlled}>{body}</CompositionField>;
+   case "component.field-option":return <FieldOption key={n.id} data-composition-id={n.id} value={n.value}>{n.label}</FieldOption>;
+   case "component.accordion":return <AccordionSection key={n.id} instanceId={n.id} label={n.label} defaultOpen={n.expanded??false}>{body}</AccordionSection>;
+   case "component.list-row":return <ListRow key={n.id} data-composition-id={n.id} selected={n.selected} disabled={n.state==="Disabled"} onClick={action}>{body}</ListRow>;
+   case "component.icon":return <Icon key={n.id} instanceId={n.id} name={icon||"file"}/>;
+   case "component.action-menu":return <ActionMenu key={n.id} instanceId={n.id} label={n.label} disabled={n.state==="Disabled"} actions={children.map(item=>({id:item.id,label:item.label,icon:(item.icon&&Object.hasOwn(icons,item.icon)?item.icon:"file") as IconName,run:()=>onAction(item.actionLabel||item.label)}))}/>;
    default:return null; // rejected by compositionIssues before rendering
   }
  }
@@ -342,7 +469,7 @@ function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,presentati
  const roots=frame.compositionVersion===1?[]:(byParent.get("")||[]).map(renderNode);
  return <div className="studio-stage-scroll" ref={host} data-edit={edit} data-adaptive={adaptive||undefined}>
   <div className="studio-stage-size" style={{width:canvasWidth*scale,height:canvasHeight*scale}}>
-   <div className="studio-frame" data-preview-theme={frameTheme(theme)} aria-label={"Prototype screen "+frame.name} style={{width:canvasWidth,height:canvasHeight,transform:"scale("+scale+")",backgroundColor:color(frame.background)}}>
+   <div className="studio-frame" data-preview-theme={frameTheme(theme)} aria-label={"Prototype screen "+frame.name} style={{width:canvasWidth,height:canvasHeight,transform:scale===1?undefined:"scale("+scale+")",backgroundColor:color(frame.background)}}>
     {frame.compositionVersion===1?<CompositionViewport frame={frame} nodes={local} edit={edit} selected={selected} onSelect={onSelect} onAction={label=>onAction?.(label)} onEscape={onEscape} darkTheme={theme==="Dark"||(theme!=="Light"&&host.current?.closest("[data-wb-theme]")?.getAttribute("data-wb-theme")!=="light")}/>:frame.layout?<AutoLayout layout={frame.layout} root>{roots}</AutoLayout>:roots}
    </div>
   </div>
@@ -384,11 +511,11 @@ function LayoutProperties({value,onChange,prefix}:{value:StudioLayout;onChange:(
  <FieldLabel>Alignment<FieldSelect aria-label={prefix+" alignment"} value={value.align} onChange={e=>onChange({...value,align:e.target.value as StudioLayout["align"]})}>{["start","center","end","stretch"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
  {value.direction==="grid"&&<NumberProperty label={prefix+" columns"} value={value.columns} min={1} max={6} onChange={columns=>onChange({...value,columns})}/>}</>;
 }
-export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current"}:{value:StudioDocument;onChange:(v:StudioDocument)=>void;onClose:()=>void;catalogue?:StudioCatalogueItem[];theme?:string}){
+export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current",sourceDocuments=[]}:{value:StudioDocument;onChange:(v:StudioDocument)=>void;onClose:()=>void;catalogue?:StudioCatalogueItem[];theme?:string;sourceDocuments?:StudioDocument[]}){
  const [screen,setScreen]=useState(value.initialScreen||studioFrames(value)[0].name),[selected,setSelected]=useState<string[]>([]),[zoom,setZoom]=useState(0),[preview,setPreview]=useState(false),[previewTheme,setPreviewTheme]=useState(theme),[query,setQuery]=useState(""),[rename,setRename]=useState(""),[paletteMode,setPaletteMode]=useState<"library"|"concept">("library");
  const doc=value.frames?.length?value:normalizeStudio(value),frames=doc.frames!,frame=frames.find(f=>f.name===screen)||frames[0],local=doc.nodes.filter(n=>nodeScreen(n)===frame.name),active=local.find(n=>n.id===selected.at(-1)),selection=local.filter(n=>selected.includes(n.id));
  const [history,setHistory]=useState<StudioDocument[]>([]),[future,setFuture]=useState<StudioDocument[]>([]);
- const [sourceText,setSourceText]=useState(""),[sourceOpen,setSourceOpen]=useState(false),[sourceStatus,setSourceStatus]=useState("");
+ const [sourceText,setSourceText]=useState(""),[sourceOpen,setSourceOpen]=useState(false),[sourceStatus,setSourceStatus]=useState(""),[sourceBase,setSourceBase]=useState("");
  const canonical=frame.compositionVersion===1;
  function commit(p:Partial<StudioDocument>){setHistory(h=>[...h,doc]);setFuture([]);onChange({...doc,...p});}
  function undo(){if(!history.length)return;setFuture(f=>[doc,...f]);onChange(history.at(-1)!);setHistory(h=>h.slice(0,-1));setSelected([]);}
@@ -423,10 +550,22 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
    commit({frames:[...frames,{...acquired.frame,name}],nodes:[...doc.nodes,...next]});changeScreen(name);setSourceStatus("Imported source composition");
   }catch(error){setSourceStatus(String(error));}
  }
+ function captureSourceBase(){try{const base=exportCompositionSource(frame,local);setSourceBase(base);setSourceText(base);setSourceStatus("Current source copied as common baseline");}catch(error){setSourceStatus(String(error));}}
+ function mergeSource(){
+  try{
+   const merged=reconcileComposition(sourceBase,exportCompositionSource(frame,local),sourceText);
+   if(frames.some(f=>f.name!==frame.name&&f.name===merged.frame.name))throw Error("Source conflict: screen name already exists");
+   const other=doc.nodes.filter(n=>nodeScreen(n)!==frame.name),ids=new Set(other.map(n=>n.id));
+   if(merged.nodes.some(n=>ids.has(n.id)))throw Error("Source conflict: instance ID already used by another screen");
+   for(const n of merged.nodes)if(!catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))throw Error("Project catalogue revision unavailable: "+n.componentKey+" r"+n.componentRevision);
+   commit({frames:frames.map(f=>f.name===frame.name?merged.frame:f),nodes:[...other,...merged.nodes],initialScreen:doc.initialScreen===frame.name?merged.frame.name:doc.initialScreen});changeScreen(merged.frame.name);setSourceStatus("Source merged; review and export the result");
+  }catch(error){setSourceStatus(String(error));}
+ }
  function exportSource(){
   try{setSourceText(exportCompositionSource(frame,local));setSourceOpen(true);setSourceStatus("Source ready");}catch(error){setSourceOpen(true);setSourceStatus(String(error));}
  }
- function importWorkspace(){const source=workspaceComposition();importSource(exportCompositionSource(source.frames![0],source.nodes));}
+ function importWorkspace(){importDocument(workspaceComposition());}
+ function importDocument(source:StudioDocument){try{importSource(exportCompositionSource(source.frames![0],source.nodes));}catch(error){setSourceStatus(String(error));}}
  function addFrame(duplicate=false){
   const name=unique(duplicate?frame.name+" copy":"Screen "+(frames.length+1)).slice(0,64);
   const groups=new Map<string,string>();for(const n of local)if(n.group&&!groups.has(n.group))groups.set(n.group,crypto.randomUUID());
@@ -441,9 +580,9 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  if(canonical){
   if(!item||!Object.hasOwn(compositionKinds,item.key))return;
   const root=local.find(n=>!n.parentId);
-  const parent=active&&compositionSlots(active).length?active:root&&compositionSlots(root).length?root:undefined;
+  const parent=active&&compositionAccepts(active,item.key)?active:root&&compositionAccepts(root,item.key)?root:undefined;
   if(root&&item.key==="component.architect-shell"){setSourceStatus("ArchitectShell must be the root");return;}
-  if(root&&!parent){setSourceStatus("Select a container with an available slot");return;}
+  if(root&&!parent||!root&&!compositionAccepts(undefined,item.key)){setSourceStatus("Select a compatible container with an available slot");return;}
   const n:StudioNode={id:crypto.randomUUID(),kind:compositionKinds[item.key],label:item.name,value:"",variant:"secondary",state:"Default",screen:frame.name,componentKey:item.key,componentRevision:item.revision,targetScreen:"",parentId:parent?.id,slot:parent?compositionSlots(parent)[0]:undefined,rect:{x:0,y:0,width:1,height:1},...(item.key==="component.layout"?{layout:defaultLayout()}:{}),...(item.key==="component.button"?{size:"medium" as const,presentation:"standard" as const}:{})};
   commit({nodes:[...doc.nodes,n]});setSelected([n.id]);setSourceStatus("");return;
  }
@@ -452,7 +591,8 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  function group(ungroup=false){if(!selection.length)return;const group=ungroup?"":crypto.randomUUID();commit({nodes:doc.nodes.map(n=>selected.includes(n.id)?{...n,group}:n)});}
  function align(axis:"x"|"y"){if(selection.length<2||frame.layout||selection.some(n=>n.parentId))return;const at=Math.min(...selection.map(n=>n.rect![axis]));updateNodes(selection.map(n=>({id:n.id,rect:fitRect({...n.rect!,[axis]:at},frame)})));}
  function layer(front:boolean){const a=doc.nodes.filter(n=>selected.includes(n.id)),b=doc.nodes.filter(n=>!selected.includes(n.id));commit({nodes:front?[...b,...a]:[...a,...b]});}
- function reparent(parentId:string){if(!active||canonical&&!parentId&&!!active.parentId)return;const parent=local.find(n=>n.id===parentId),slots=parent?(canonical?compositionSlots(parent):containerSlots(parent)):[];if(parentId&&(!parent||!slots.length||descendants(local,active.id).has(parentId)))return;updateActive({parentId:parentId||undefined,slot:parentId?slots[0]:undefined,widthMode:canonical?undefined:parentId?"fill":active.widthMode,heightMode:canonical?undefined:parentId?"hug":active.heightMode});}
+ function reparent(parentId:string){if(!active||canonical&&!parentId&&!!active.parentId)return;const parent=local.find(n=>n.id===parentId),slots=parent?(canonical?compositionSlots(parent):containerSlots(parent)):[];if(parentId&&(!parent||!slots.length||descendants(local,active.id).has(parentId)||canonical&&!compositionAccepts(parent,active.componentKey||"")))return;updateActive({parentId:parentId||undefined,slot:parentId?slots[0]:undefined,widthMode:canonical?undefined:parentId?"fill":active.widthMode,heightMode:canonical?undefined:parentId?"hug":active.heightMode});}
+ function moveSibling(direction:-1|1){if(!active||!canonical||!active.parentId)return;const siblings=local.filter(n=>n.parentId===active.parentId&&(n.slot||"body")===(active.slot||"body"));const target=siblings[siblings.indexOf(active)+direction];if(!target)return;const nodes=[...doc.nodes],a=nodes.indexOf(active),b=nodes.indexOf(target);[nodes[a],nodes[b]]=[nodes[b],nodes[a]];commit({nodes});}
  function wrapSelection(){if(!selection.length||selection.some(n=>(n.parentId||"")!==(selection[0].parentId||"")||(n.slot||"body")!==(selection[0].slot||"body")))return;const id=crypto.randomUUID(),first=selection[0],rect=first.rect!;const container:StudioNode={id,kind:"Frame",label:"Auto layout",value:"",variant:"secondary",state:"Default",screen:frame.name,parentId:first.parentId,slot:first.slot,layout:defaultLayout(),rect:fitRect({...rect,width:Math.max(rect.width,240),height:Math.max(rect.height,180)},frame),widthMode:"fill",heightMode:"hug"};commit({nodes:[...doc.nodes.map(n=>selected.includes(n.id)?{...n,parentId:id,slot:"body",widthMode:"fill" as const,heightMode:"hug" as const}:n),container]});setSelected([id]);}
  const filtered=catalogue.filter(v=>(!canonical||Object.hasOwn(compositionKinds,v.key))&&(v.name+" "+v.key).toLowerCase().includes(query.toLowerCase()));
  return <StudioWindow title="Prototype Studio" onClose={onClose}>
@@ -472,7 +612,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     <div className="studio-section-heading"><strong>Screens</strong><Button presentation="icon" aria-label="Add screen" title="Add screen" onClick={()=>addFrame()}><Icon name="add"/></Button></div>
     {frames.map(f=><Button key={f.name} aria-pressed={f.name===frame.name} onClick={()=>changeScreen(f.name)}>{f.name}{f.name===doc.initialScreen?" · Start":""}</Button>)}
     <div className="studio-toolbar"><Button size="small" onClick={()=>addFrame(true)}>Duplicate</Button><Button size="small" disabled={frames.length<2} onClick={removeFrame}>Remove</Button></div>
-    <Button size="small" disabled={!catalogue.some(item=>Object.hasOwn(compositionKinds,item.key)&&item.available!==false)} onClick={addComposition}>New composition</Button><Button size="small" disabled={!workspaceComposition().nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={importWorkspace}>Import Workspace source</Button><Button size="small" onClick={()=>setSourceOpen(v=>!v)}>Composition source</Button>{sourceOpen&&<><FieldLabel>Source JSON<textarea className="wb-input ar-native-textarea" aria-label="Composition source JSON" rows={6} value={sourceText} onChange={e=>setSourceText(e.target.value)}/></FieldLabel><Button size="small" onClick={()=>importSource(sourceText)}>Import composition JSON</Button><Button size="small" disabled={!canonical} onClick={exportSource}>Export composition JSON</Button></>}{sourceStatus&&<Text role="status">{sourceStatus}</Text>}
+    <Button size="small" disabled={!catalogue.some(item=>Object.hasOwn(compositionKinds,item.key)&&item.available!==false)} onClick={addComposition}>New composition</Button><Button size="small" disabled={!workspaceComposition().nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={importWorkspace}>Import Workspace source</Button>{sourceDocuments.map(source=><Button key={source.frames?.[0]?.name} size="small" disabled={!source.nodes.every(n=>catalogue.some(item=>item.key===n.componentKey&&item.revision===n.componentRevision&&item.available!==false))} onClick={()=>importDocument(source)}>Import {source.frames?.[0]?.name} source</Button>)}<Button size="small" onClick={()=>setSourceOpen(v=>!v)}>Composition source</Button>{sourceOpen&&<><FieldLabel>Source JSON<textarea className="wb-input ar-native-textarea" aria-label="Composition source JSON" rows={6} value={sourceText} onChange={e=>setSourceText(e.target.value)}/></FieldLabel><Button size="small" onClick={()=>importSource(sourceText)}>Import composition JSON</Button><Button size="small" disabled={!canonical} onClick={exportSource}>Export composition JSON</Button>{canonical&&<><FieldLabel>Common base JSON<textarea className="wb-input ar-native-textarea" aria-label="Common base JSON" rows={4} value={sourceBase} onChange={e=>setSourceBase(e.target.value)}/></FieldLabel><Button size="small" onClick={captureSourceBase}>Use current as merge base</Button><Button size="small" disabled={!sourceBase.trim()||!sourceText.trim()} onClick={mergeSource}>Merge incoming source</Button></>}</>}{sourceStatus&&<Text role="status">{sourceStatus}</Text>}
     <ButtonGroup label="Studio palette" joined><Button aria-pressed={paletteMode==="library"} onClick={()=>setPaletteMode("library")}>Library</Button><Button disabled={canonical} aria-pressed={!canonical&&paletteMode==="concept"} onClick={()=>setPaletteMode("concept")}>Concept shapes</Button></ButtonGroup>
     {!canonical&&paletteMode==="concept"?<div className="studio-palette">{studioKinds.map(kind=><Button size="small" key={kind} aria-label={"Insert "+kind} onClick={()=>addNode(kind)}>{kind}</Button>)}</div>:<>
     <FieldInput aria-label="Find catalogue component" placeholder="Find component" value={query} onChange={e=>setQuery(e.target.value)}/>
@@ -490,20 +630,21 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     <ColorProperty label="Screen background" value={frame.background} onChange={background=>updateFrame({background})}/></>}
     <Button size="small" disabled={doc.initialScreen===frame.name} onClick={()=>commit({initialScreen:frame.name})}>Set as start screen</Button>
     <div className="studio-section-heading"><strong>Layers</strong><small>{local.length} / {doc.nodes.length}</small></div>
-    {local.map(n=><Button key={n.id} size="small" aria-pressed={selected.includes(n.id)} onClick={e=>select(n.id,e.ctrlKey||e.shiftKey)}>{n.parentId?"↳ ":""}{n.kind} · {n.label}</Button>)}
+    {(canonical?compositionLayerOrder(local):local.map(node=>({node,depth:node.parentId?1:0}))).map(({node:n,depth})=><Button key={n.id} size="small" aria-pressed={selected.includes(n.id)} onClick={e=>select(n.id,e.ctrlKey||e.shiftKey)}>{depth?"↳ ".repeat(Math.min(depth,8)):""}{n.kind} · {n.label}</Button>)}
     {active&&<><div className="studio-section-heading"><strong>Properties</strong></div><Text as="small">{active.visual?"Observed reconstruction":active.componentKey?"Native library instance":"Concept shape"}</Text>
      <FieldLabel>Label<FieldInput aria-label="Element label" value={active.label} maxLength={512} onChange={e=>updateActive({label:e.target.value})}/></FieldLabel>
-     {(!canonical||active.componentKey==="component.panel")&&<FieldLabel>Content<textarea className="wb-input ar-native-textarea" aria-label="Element content" value={active.value} maxLength={512} rows={3} onChange={e=>updateActive({value:e.target.value})}/></FieldLabel>}
-     <FieldLabel>Parent container<FieldSelect aria-label="Parent container" value={active.parentId||""} onChange={e=>reparent(e.target.value)}><FieldOption value="" disabled={canonical&&!!active.parentId}>Screen</FieldOption>{local.filter(n=>(canonical?compositionSlots(n):containerSlots(n)).length&&!descendants(local,active.id).has(n.id)).map(n=><FieldOption key={n.id} value={n.id}>{n.label}</FieldOption>)}</FieldSelect></FieldLabel>
+     {(!canonical||["component.panel","component.field-input","component.field-label","component.field-select","component.field-option","component.collection-header"].includes(active.componentKey||""))&&<FieldLabel>Content<textarea className="wb-input ar-native-textarea" aria-label="Element content" value={active.value} maxLength={512} rows={3} onChange={e=>updateActive({value:e.target.value})}/></FieldLabel>}
+     <FieldLabel>Parent container<FieldSelect aria-label="Parent container" value={active.parentId||""} onChange={e=>reparent(e.target.value)}><FieldOption value="" disabled={canonical&&!!active.parentId}>Screen</FieldOption>{local.filter(n=>(canonical?compositionAccepts(n,active.componentKey||""):containerSlots(n).length>0)&&!descendants(local,active.id).has(n.id)).map(n=><FieldOption key={n.id} value={n.id}>{n.label}</FieldOption>)}</FieldSelect></FieldLabel>
+     {canonical&&active.parentId&&<ButtonGroup label="Sibling order"><Button size="small" onClick={()=>moveSibling(-1)}>Move earlier</Button><Button size="small" onClick={()=>moveSibling(1)}>Move later</Button></ButtonGroup>}
      {active.parentId&&<FieldLabel>Container slot<FieldSelect aria-label="Container slot" value={active.slot||"body"} onChange={e=>updateActive({slot:e.target.value})}>{(canonical?compositionSlots:containerSlots)(local.find(n=>n.id===active.parentId)!).map(slot=><FieldOption key={slot}>{slot}</FieldOption>)}</FieldSelect></FieldLabel>}
      {!canonical&&(active.parentId||frame.layout)&&<div className="studio-property-grid">{(["widthMode","heightMode"] as const).map(key=><FieldLabel key={key}>{key==="widthMode"?"Width":"Height"}<FieldSelect aria-label={key==="widthMode"?"Width sizing":"Height sizing"} value={active[key]||"fixed"} onChange={e=>updateActive({[key]:e.target.value as StudioSizeMode})}>{["fixed","fill","hug"].map(mode=><FieldOption key={mode}>{mode}</FieldOption>)}</FieldSelect></FieldLabel>)}</div>}
      {(canonical?active.componentKey==="component.layout"&&!active.nativeTitle:containerSlots(active).length>0)&&<LayoutProperties prefix="Container layout" value={active.layout||defaultLayout()} onChange={layout=>updateActive({layout})}/>}
      {!canonical&&<div className="studio-property-grid">{(["x","y","width","height"] as const).filter(k=>!(active.parentId||frame.layout)||k==="width"||k==="height").map(k=><NumberProperty key={k} label={"Element "+k} value={active.rect![k]} min={k==="x"||k==="y"?0:1} max={k==="x"||k==="width"?frame.width:frame.height} onChange={v=>updateActive({rect:fitRect({...active.rect!,[k]:v},frame)})}/>)}</div>}
      {(!active.componentKey||active.visual)&&<><ColorProperty label="Element background" value={active.appearance?.background||""} onChange={background=>updateActive({appearance:{...active.appearance,background}})}/><ColorProperty label="Text color" value={active.appearance?.color||""} onChange={color=>updateActive({appearance:{...active.appearance,color}})}/>
      <div className="studio-property-grid"><NumberProperty label="Font size" value={active.appearance?.fontSize||14} min={1} max={512} onChange={fontSize=>updateActive({appearance:{...active.appearance,fontSize}})}/><NumberProperty label="Corner radius" value={active.appearance?.radius||0} min={0} max={1024} onChange={radius=>updateActive({appearance:{...active.appearance,radius}})}/></div></>}
-     {active.componentKey&&!active.visual&&["component.button","component.split-button","component.nav-button","component.icon-button","component.icon","component.list-row","component.workspace-empty","component.empty-state","component.tree-view","component.secondary-navigation"].includes(active.componentKey)&&<FieldLabel>Icon<FieldSelect aria-label="Instance icon" value={active.icon||""} onChange={e=>updateActive({icon:e.target.value})}><FieldOption value="">No icon</FieldOption>{Object.keys(icons).map(icon=><FieldOption key={icon}>{icon}</FieldOption>)}</FieldSelect></FieldLabel>}
+     {active.componentKey&&!active.visual&&(canonical?["component.button","component.icon","component.workspace-empty"]:["component.button","component.split-button","component.nav-button","component.icon-button","component.icon","component.list-row","component.workspace-empty","component.empty-state","component.tree-view","component.secondary-navigation"]).includes(active.componentKey)&&<FieldLabel>Icon<FieldSelect aria-label="Instance icon" value={active.icon||""} onChange={e=>updateActive({icon:e.target.value})}><FieldOption value="">No icon</FieldOption>{Object.keys(icons).map(icon=><FieldOption key={icon}>{icon}</FieldOption>)}</FieldSelect></FieldLabel>}
      {["component.button","component.split-button"].includes(active.componentKey||"")&&!active.visual&&<><FieldLabel>Size<FieldSelect aria-label="Instance size" value={active.size||"medium"} onChange={e=>updateActive({size:e.target.value as ButtonSize})}>{["small","medium","large"].map(size=><FieldOption key={size}>{size}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Presentation<FieldSelect aria-label="Instance presentation" value={active.presentation||"standard"} onChange={e=>updateActive({presentation:e.target.value as StudioNode["presentation"]})}>{["standard","icon"].map(p=><FieldOption key={p}>{p}</FieldOption>)}</FieldSelect></FieldLabel></>}
-     {active.componentKey==="component.text"&&!active.visual&&<FieldLabel>Text role<FieldSelect aria-label="Instance text role" value={active.textRole||"p"} onChange={e=>updateActive({textRole:e.target.value as StudioNode["textRole"]})}>{["span","p","h1","h2","h3","small","code"].map(role=><FieldOption key={role}>{role}</FieldOption>)}</FieldSelect></FieldLabel>}
+     {active.componentKey==="component.text"&&!active.visual&&<FieldLabel>Text role<FieldSelect aria-label="Instance text role" value={active.textRole||"p"} onChange={e=>updateActive({textRole:e.target.value as StudioNode["textRole"]})}>{["span","p","h1","h2","h3","small","code","strong"].map(role=><FieldOption key={role}>{role}</FieldOption>)}</FieldSelect></FieldLabel>}
      {active.componentKey&&!active.visual&&["component.nav-button","component.toggle-button","component.list-row","component.checkbox","component.switch","component.selectable-card","component.connection-dot","component.setting-row"].includes(active.componentKey)&&<FieldLabel>Selected / checked<FieldSelect aria-label="Instance selected" value={String(active.selected??active.value==="true")} onChange={e=>updateActive({selected:e.target.value==="true"})}><FieldOption value="false">No</FieldOption><FieldOption value="true">Yes</FieldOption></FieldSelect></FieldLabel>}
      {active.componentKey&&!active.visual&&["component.accordion","component.accordion-group","component.panel","component.architect-shell"].includes(active.componentKey)&&<FieldLabel>Expanded<FieldSelect aria-label="Instance expanded" value={String(active.expanded??active.componentKey==="component.panel")} onChange={e=>updateActive({expanded:e.target.value==="true"})}><FieldOption value="false">No</FieldOption><FieldOption value="true">Yes</FieldOption></FieldSelect></FieldLabel>}
      {active.componentKey==="component.panel"&&!active.visual&&<FieldLabel>Collapsible<FieldSelect aria-label="Instance collapsible" value={String(active.collapsible??false)} onChange={e=>updateActive({collapsible:e.target.value==="true"})}><FieldOption value="false">No</FieldOption><FieldOption value="true">Yes</FieldOption></FieldSelect></FieldLabel>}
@@ -512,9 +653,10 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
      {active.componentKey==="component.architect-shell"&&!active.visual&&<FieldLabel>Active page<FieldSelect aria-label="Shell active page" value={active.nativeTitle||(canonical?"knowledge":"ui-ux")} onChange={e=>updateActive({nativeTitle:e.target.value})}>{architectRouteOptions().map(route=><FieldOption key={route.id} value={route.id}>{route.label}</FieldOption>)}</FieldSelect></FieldLabel>}
      {active.componentKey==="component.modal"&&!active.visual&&<><FieldLabel>Modal title<FieldInput aria-label="Instance modal title" value={active.nativeTitle||""} onChange={e=>updateActive({nativeTitle:e.target.value})}/></FieldLabel><FieldLabel>Action label<FieldInput aria-label="Instance action label" value={active.actionLabel||""} onChange={e=>updateActive({actionLabel:e.target.value})}/></FieldLabel></>}
      {(!canonical||active.componentKey==="component.button")&&<><FieldLabel>Variant<FieldSelect aria-label="Studio element variant" value={active.variant} onChange={e=>updateActive({variant:e.target.value as ButtonVariant})}>{["primary","secondary","outline","danger","link"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
-     <FieldLabel>State<FieldSelect aria-label="Studio element state" value={active.state} onChange={e=>updateActive({state:e.target.value})}>{["Default","Disabled","Loading"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel></>}
+     </>}
+     {(!canonical||[...actionKeys,"component.action-menu"].includes(active.componentKey||""))&&<FieldLabel>State<FieldSelect aria-label="Studio element state" value={active.state} onChange={e=>updateActive({state:e.target.value})}>{(canonical&&active.componentKey!=="component.button"?["Default","Disabled"]:["Default","Disabled","Loading"]).map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>}
      {!canonical&&["Button","Navigation","Sidebar","Modal"].includes(active.kind)&&<FieldLabel>Navigate to<FieldSelect aria-label="Navigate to screen" value={active.targetScreen||""} onChange={e=>updateActive({targetScreen:e.target.value})}><FieldOption value="">No transition</FieldOption>{frames.map(f=><FieldOption key={f.name}>{f.name}</FieldOption>)}</FieldSelect></FieldLabel>}
-     {canonical&&active.componentKey==="component.button"&&<FieldLabel>Action ID<FieldInput aria-label="Composition action ID" value={active.actionLabel||""} onChange={e=>updateActive({actionLabel:e.target.value})}/></FieldLabel>}
+     {canonical&&actionKeys.includes(active.componentKey||"")&&<FieldLabel>Action ID<FieldInput aria-label="Composition action ID" value={active.actionLabel||""} onChange={e=>updateActive({actionLabel:e.target.value})}/></FieldLabel>}
      {active.componentKey&&<small>{active.componentKey} · r{active.componentRevision} · {active.visual?"Observed reconstruction; not a native instance":studioNativeKind(active.componentKey)?"Current compiled control; catalogue revision is a reference, not a historical binary":"Unavailable native instance"}</small>}
     </>}
    </aside>

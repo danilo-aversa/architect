@@ -59,7 +59,7 @@ export function UiPrototypePreview({projectId,value,showAssets=true}:{projectId:
  const [theme,setTheme]=useState(value.theme==="Light"?"Light":value.theme==="Dark"?"Dark":"Current"),[viewport,setViewport]=useState(value.viewport==="Compact"?"Compact":value.viewport==="Tablet"?"Tablet":"Full"),[fullscreen,setFullscreen]=useState(false),[screen,setScreen]=useState(value.initialScreen||studioFrames(value)[0].name);
  return <Layout className="arch-block"><Layout className="context-tools"><Text as="h2">Concept simulation</Text><Button onClick={()=>setFullscreen(true)}><Icon name="maximize"/>Full screen preview</Button></Layout><Layout className="arch-fields"><SelectField label="Preview theme" value={theme} options={["Current","Light","Dark"]} onChange={setTheme}/><SelectField label="Preview width" value={viewport} options={["Compact","Tablet","Full"]} onChange={setViewport}/></Layout><SelectField label="Full screen start screen" value={studioFrames(value).some(f=>f.name===screen)?screen:studioFrames(value)[0].name} options={studioFrames(value).map(f=>f.name)} onChange={setScreen}/><PrototypePlayback value={value} theme={theme} viewport={viewport}/>{fullscreen&&<StudioPlayer value={normalizeStudio(value)} theme={theme} initialScreen={screen} fullscreen onClose={()=>setFullscreen(false)}/>} {showAssets&&(value.assets||[]).map(asset=><AssetPreview key={asset.hash} projectId={projectId} asset={asset}/>)}</Layout>;
 }
-function StudioLaunch({projectId,value,onChange}:{projectId:string;value:UiDesign;onChange:(v:StudioDocument)=>void}){
+function StudioLaunch({projectId,value,onChange,sourceDocuments=[]}:{projectId:string;value:UiDesign;onChange:(v:StudioDocument)=>void;sourceDocuments?:StudioDocument[]}){
  const [open,setOpen]=useState(false),[catalogue,setCatalogue]=useState<StudioCatalogueItem[]>([]),[error,setError]=useState("");
  useEffect(()=>{
   if(!open)return;let active=true;
@@ -79,7 +79,7 @@ function StudioLaunch({projectId,value,onChange}:{projectId:string;value:UiDesig
    }catch(e){if(active)setError(String(e));}
   })();return()=>{active=false;};
  },[projectId,open]);
- return <Layout className="context-tools"><Button variant="primary" onClick={()=>{if(!value.frames?.length)onChange(normalizeStudio(value));setOpen(true);}}><Icon name="lab"/>Open Prototype Studio</Button>{error&&<Text role="alert">{error}</Text>}{open&&<StudioEditor value={value} onChange={onChange} onClose={()=>setOpen(false)} catalogue={catalogue} theme={value.theme||"Current"}/>}</Layout>;
+ return <Layout className="context-tools"><Button variant="primary" onClick={()=>{if(!value.frames?.length)onChange(normalizeStudio(value));setOpen(true);}}><Icon name="lab"/>Open Prototype Studio</Button>{error&&<Text role="alert">{error}</Text>}{open&&<StudioEditor value={value} onChange={onChange} onClose={()=>setOpen(false)} catalogue={catalogue} theme={value.theme||"Current"} sourceDocuments={sourceDocuments}/>}</Layout>;
 }
 // Known built-in records only. A source path, record title, or arbitrary
 // project-provided string is never evaluated as an implementation.
@@ -123,7 +123,7 @@ function NativeScreenPreview({screen,theme,viewport}:{screen:string;theme:"dark"
   {capture&&full&&<StudioWindow title="Full screen native reference" presentation onClose={()=>setFull(false)}><Layout className="arch-visual-image arch-visual-full"><PrototypeImage mime={capture.mime} hex={capture.hex} alt={caption}/></Layout></StudioWindow>}
  </Layout>;
 }
-export function UiVisualView({projectId,name,value,onChange,disabled=false,concept=false}:{projectId:string;name:string;value:UiDesign;onChange:(v:UiDesign)=>void;disabled?:boolean;concept?:boolean}){
+export function UiVisualView({projectId,name,value,onChange,disabled=false,concept=false,sourceDocuments=[]}:{projectId:string;sourceDocuments?:StudioDocument[];name:string;value:UiDesign;onChange:(v:UiDesign)=>void;disabled?:boolean;concept?:boolean}){
  const [theme,setTheme]=useState(value.theme?.toLowerCase()==="light"?"Light":value.theme?.toLowerCase()==="dark"?"Dark":"Current");
  const [viewport,setViewport]=useState("1320x850"),[selected,setSelected]=useState(value.initialScreen||""),[full,setFull]=useState(false);
  const binding=installedBinding(value),nativeKey=hasNativeSpecimen(value.key)?value.key:"";
@@ -136,7 +136,7 @@ export function UiVisualView({projectId,name,value,onChange,disabled=false,conce
  const rendererTheme=actualTheme==="current"?shellTheme:actualTheme;
  return <Layout className="arch-visual-body" aria-label={concept?"Concept workspace":"Visual workspace"}>
   <Layout className="arch-visual-heading"><Text as="h2">{name||"Untitled UI element"}</Text>{!concept&&(componentKey||binding?.kind==="screen")&&<Layout className="arch-visual-controls"><SelectField label="Visual theme" value={theme} options={["Current","Light","Dark"]} onChange={setTheme}/>{binding?.kind==="screen"&&<SelectField label="Native viewport" value={viewport} options={["850x580","1024x640","1320x850","1920x1080"]} onChange={setViewport}/>}</Layout>}</Layout>
-  {concept?<Layout className="arch-visual-surface"><Text as="small" className="arch-visual-identity">Concept simulation · not the implemented application</Text>{!disabled&&<StudioLaunch projectId={projectId} value={value} onChange={v=>onChange({...value,...v})}/>}<UiPrototypePreview key={value.key} projectId={projectId} value={value} showAssets={false}/></Layout>:
+  {concept?<Layout className="arch-visual-surface"><Text as="small" className="arch-visual-identity">Concept simulation · not the implemented application</Text>{!disabled&&<StudioLaunch projectId={projectId} value={value} onChange={v=>onChange({...value,...v})} sourceDocuments={sourceDocuments}/>}<UiPrototypePreview key={value.key} projectId={projectId} value={value} showAssets={false}/></Layout>:
    componentKey?<Layout className="arch-visual-surface"><Layout className="arch-visual-controls"><Text as="small" className="arch-visual-identity">Native component · compiled Architect UI</Text>{binding?.kind==="library"&&names.length>0&&<SelectField label="Native component" value={nameSelected} options={names} onChange={setSelected}/>}<Button onClick={()=>setFull(true)}><Icon name="maximize"/>Full screen component</Button></Layout><NativeComponentPreview componentKey={componentKey} theme={actualTheme}/>{full&&<StudioWindow title="Full screen native component" presentation onClose={()=>setFull(false)}><NativeComponentPreview componentKey={componentKey} theme={actualTheme}/></StudioWindow>}</Layout>:
    binding?.kind==="screen"?<>{names.length>1&&<Layout className="arch-visual-controls"><SelectField label="Native screen" value={nameSelected} options={names} onChange={setSelected}/></Layout>}<NativeScreenPreview key={nameSelected+":"+rendererTheme+":"+viewport} screen={nameSelected} theme={rendererTheme} viewport={viewport}/></>:
    (value.assets||[]).length?<Layout className="arch-visual-surface"><Text as="small" className="arch-visual-identity">Saved reference · historical evidence, not current implementation</Text>{value.assets!.map(asset=><AssetPreview key={asset.hash} projectId={projectId} asset={asset} initiallyVisible/>)}</Layout>:

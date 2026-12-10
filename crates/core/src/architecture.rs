@@ -152,7 +152,7 @@ fn studio_slots(node:&Value)->&'static [&'static str]{
         "component.architect-shell"=>&["body","status"],
         "component.application-frame"=>&["body","header","inspector","bottom","status"],
         "component.split-pane"=>&["first","second"],
-        "component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.field-group"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
+        "component.field-label"|"component.field-select"|"component.accordion"|"component.list-row"|"component.action-menu"|"component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.field-group"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
         "" if node["kind"]=="Frame"&&node.get("layout").is_some()=>&["body"],
         _=>&[]
     }
@@ -168,6 +168,46 @@ fn validate_studio_tree(nodes:&[Value])->Result<()>{
             let slot=current["slot"].as_str().unwrap_or("body");
             ensure!(parent.get("visual").is_none()&&studio_slots(parent).contains(&slot),"Unsupported container slot");
             depth+=1;ensure!(depth<=64,"Prototype hierarchy is cyclic or too deeply nested");current=parent;
+        }
+    }
+    Ok(())
+}
+// The same descriptor manifest is consumed by the compiled Studio renderer.
+fn validate_ucs_frames(frames:&[Value],nodes:&[Value])->Result<()>{
+    let registry:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/ucs-registry.json"))?;
+    let descriptors=registry["components"].as_object().ok_or_else(||anyhow!("Invalid UCS registry"))?;
+    let index:std::collections::HashMap<&str,&Value>=nodes.iter().filter_map(|n|Some((n["id"].as_str()?,n))).collect();
+    let contains=|array:&Value,value:&Value|array.as_array().is_some_and(|a|a.contains(value));
+    for frame in frames.iter().filter(|f|f["compositionVersion"]==1){
+        ensure!(frame["background"]==""&&frame.get("layout").is_none(),"Canonical composition cannot override screen styling");
+        let local:Vec<&Value>=nodes.iter().filter(|n|n["screen"]==frame["name"]).collect();
+        // An empty frame is a valid unfinished authoring draft.
+        let roots=local.iter().filter(|n|n["parentId"].as_str().unwrap_or("").is_empty()).count();
+        ensure!(local.is_empty()||roots==1,"Canonical composition requires one root");
+        for node in local{
+            let key=node["componentKey"].as_str().unwrap_or("");
+            let d=descriptors.get(key).ok_or_else(||anyhow!("Unsupported UCS component {key}"))?;
+            ensure!(node["kind"]==d["kind"]&&node["componentRevision"].as_str().is_some_and(|r|r.parse::<u64>().is_ok_and(|v|v>0)),"Invalid UCS component identity");
+            ensure!(node["group"]==""&&node["targetScreen"]==""&&["visual","appearance","widthMode","heightMode","tone"].iter().all(|k|node.get(*k).is_none()),"Unsupported UCS spatial override");
+            ensure!(contains(&d["states"],&node["state"])&&(d["variants"]==true||node["variant"]=="secondary"),"Unsupported UCS state or variant");
+            for prop in ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome"]{
+                if let Some(value)=node.get(prop){if value!=""{ensure!(contains(&d["props"],&json!(prop)),"Unsupported UCS property {prop}");}}
+            }
+            if node["nativeTitle"].as_str().is_some_and(|v|!v.is_empty()){
+                ensure!(d["freeRole"]==true||contains(&d["roles"],&node["nativeTitle"]),"Unsupported UCS layout role");
+            }
+            if key=="component.layout"&&node.get("layout").is_some(){ensure!(node["nativeTitle"].as_str().unwrap_or("").is_empty(),"Registered role cannot override layout");}
+            if key=="component.architect-shell"{ensure!(node["value"]==""||node["value"]=="project","Invalid UCS shell state");}
+            if let Some(parent_id)=node["parentId"].as_str().filter(|v|!v.is_empty()){
+                ensure!(d["rootOnly"]!=true,"UCS component must be root");
+                let parent=index.get(parent_id).ok_or_else(||anyhow!("Unknown UCS parent"))?;
+                let parent_key=parent["componentKey"].as_str().unwrap_or("");
+                let container=descriptors.get(parent_key).ok_or_else(||anyhow!("Unsupported UCS parent"))?;
+                let slot=node["slot"].as_str().unwrap_or("body");
+                ensure!(contains(&container["slots"],&json!(slot)),"Unsupported UCS slot");
+                ensure!(d["onlyParent"].is_null()||d["onlyParent"]==parent["componentKey"],"Invalid UCS child parent");
+                ensure!(container["onlyChildren"].is_null()||contains(&container["onlyChildren"],&node["componentKey"]),"Invalid UCS typed child");
+            }else{ensure!(d["onlyParent"].is_null(),"UCS component requires a parent");}
         }
     }
     Ok(())
@@ -219,6 +259,7 @@ fn validate_ui(model:&Value)->Result<Value>{
         let mut node=json!({"id":i,"kind":k,"label":field(row,"label",512,true)?,"value":ui_text(row,"value",512)?,"variant":ui_choice(row,"variant",&["primary","secondary","outline","danger","link"])?, "state":ui_choice(row,"state",&["Default","Disabled","Loading"])?, "screen":screen,"targetScreen":target});
         if spatial {
             let frame=frame_index.get(screen).ok_or_else(||anyhow!("Unknown prototype screen"))?;
+            if frame["compositionVersion"]==1{ensure!(row.get("appearance").is_none()&&row.get("visual").is_none(),"Canonical composition cannot contain visual overrides");}
             let w=frame["width"].as_i64().unwrap();let h=frame["height"].as_i64().unwrap();
             let rect=row.get("rect").ok_or_else(||anyhow!("Spatial element requires bounds"))?;
             let width=studio_int(rect,"width",1,w)?;let height=studio_int(rect,"height",1,h)?;
@@ -244,10 +285,22 @@ fn validate_ui(model:&Value)->Result<Value>{
             node["componentKey"]=component;node["componentRevision"]=revision;
             if row.get("size").is_some(){node["size"]=json!(ui_choice(row,"size",&["small","medium","large"])?);}
             if row.get("presentation").is_some(){node["presentation"]=json!(ui_choice(row,"presentation",&["standard","icon"])?);}
-            if row.get("textRole").is_some(){node["textRole"]=json!(ui_choice(row,"textRole",&["span","p","h1","h2","h3","small","code"])?);}
+            if row.get("textRole").is_some(){node["textRole"]=json!(ui_choice(row,"textRole",&["span","p","h1","h2","h3","small","code","strong"])?);}
             for key in ["selected","expanded","collapsible"]{if let Some(value)=row.get(key){node[key]=json!(value.as_bool().ok_or_else(||anyhow!("Invalid native instance boolean"))?);}}
             if row.get("tone").is_some(){node["tone"]=json!(ui_choice(row,"tone",&["info","success","warning","danger","neutral","running"])?);}
             for key in ["nativeTitle","actionLabel"]{if row.get(key).is_some(){node[key]=ui_text(row,key,512)?;}}
+            if let Some(chrome)=row.get("shellChrome"){
+                ensure!(node["componentKey"]=="component.architect-shell"&&chrome.is_object(),"Invalid shell data");
+                let mut normalized=json!({});let mut project_ids=std::collections::HashSet::new();let mut projects=Vec::new();
+                for project in model_list(chrome,"projects",1000)?{
+                    let project_id=field(project,"id",128,true)?;ensure!(project_ids.insert(project_id.clone()),"Duplicate shell project");
+                    projects.push(json!({"id":project_id,"name":field(project,"name",512,true)?}));
+                }
+                normalized["projects"]=json!(projects);let selected=chrome.get("selectedProjectId").ok_or_else(||anyhow!("Missing selected project"))?;
+                ensure!(selected.is_null()||selected.as_str().is_some_and(|id|project_ids.contains(id)),"Unknown selected shell project");normalized["selectedProjectId"]=selected.clone();
+                for key in ["moreProjects","busy","ready","backupBusy","mcpActive","remoteActive","darkTheme"]{normalized[key]=json!(chrome[key].as_bool().ok_or_else(||anyhow!("Invalid shell state"))?);}
+                for key in ["error","message"]{normalized[key]=ui_text(chrome,key,4096)?;}node["shellChrome"]=normalized;
+            }
             if row.get("parentId").is_some(){node["parentId"]=ui_text(row,"parentId",64)?;}
             if row.get("slot").is_some(){node["slot"]=json!(ui_choice(row,"slot",&["body","actions","header","inspector","bottom","status","first","second"])?);}
             for key in ["widthMode","heightMode"]{if row.get(key).is_some(){node[key]=json!(ui_choice(row,key,&["fixed","fill","hug"])?);}}
@@ -255,7 +308,7 @@ fn validate_ui(model:&Value)->Result<Value>{
         }
         nodes.push(node);
     }
-    if spatial{validate_studio_tree(&nodes)?;}
+    if spatial{validate_studio_tree(&nodes)?;validate_ucs_frames(&frames,&nodes)?;}
     let screens:std::collections::HashSet<&str>=if spatial{frames.iter().filter_map(|f|f["name"].as_str()).collect()}else{nodes.iter().filter_map(|n|n["screen"].as_str()).collect()};
     for node in &nodes{let target=node["targetScreen"].as_str().unwrap_or("");ensure!(target.is_empty()||screens.contains(target),"Prototype transition references an unknown screen");}
     let initial=ui.get("initialScreen").and_then(Value::as_str).filter(|s|!s.is_empty()).or_else(||if spatial{frames.first().and_then(|f|f["name"].as_str())}else{nodes.first().and_then(|n|n["screen"].as_str())}).unwrap_or("");
@@ -1120,6 +1173,34 @@ mod tests{
         let mut req=json!({"projectId":p,"id":entity,"name":"Canonical","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.ucs","provenance":"Declared","frames":[{"name":"Main","width":900,"height":600,"background":"","compositionVersion":1}],"nodes":[{"id":node,"kind":"Text","label":"Example","value":"","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.text","componentRevision":"1"}],"initialScreen":"Main"}}});
         let saved=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(saved["model"]["ui"]["frames"][0]["compositionVersion"],1);
         req["revision"]=json!("1");req["model"]["ui"]["frames"][0]["compositionVersion"]=json!(2);assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+    }
+    #[test]fn ucs_registry_rejects_unrenderable_drafts_at_save_boundary(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let root=uid();let child=uid();
+        let mut req=json!({"projectId":p,"id":entity,"name":"Registry contract","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.ucs.registry","provenance":"Declared","frames":[{"name":"Main","width":900,"height":600,"background":"","compositionVersion":1}],"nodes":[
+            {"id":root,"kind":"Input","label":"Select","value":"a","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.field-select","componentRevision":"1"},
+            {"id":child,"kind":"Input","label":"A","value":"a","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.field-option","componentRevision":"1","parentId":root,"slot":"body"}
+        ],"initialScreen":"Main"}}});
+        let saved=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(saved["revision"],"1");req["revision"]=json!("1");
+        let mut invalid=req.clone();invalid["model"]["ui"]["nodes"][1]["componentKey"]=json!("component.not-installed");assert!(dispatch(&mut c,"architecture.save",&invalid).is_err());
+        let mut invalid=req.clone();invalid["model"]["ui"]["nodes"][1]["componentKey"]=json!("component.field-input");assert!(dispatch(&mut c,"architecture.save",&invalid).is_err());
+        let mut invalid=req.clone();invalid["model"]["ui"]["nodes"][1]["presentation"]=json!("icon");assert!(dispatch(&mut c,"architecture.save",&invalid).is_err());
+        let mut invalid=req.clone();invalid["model"]["ui"]["nodes"][0]["appearance"]=json!({"background":"#ff0000"});assert!(dispatch(&mut c,"architecture.save",&invalid).is_err());
+        let mut invalid=req.clone();invalid["model"]["ui"]["nodes"][0]["state"]=json!("Loading");assert!(dispatch(&mut c,"architecture.save",&invalid).is_err());
+        let mut invalid=req.clone();invalid["model"]["ui"]["frames"][0]["background"]=json!("#ffffff");assert!(dispatch(&mut c,"architecture.save",&invalid).is_err());
+        req["model"]["ui"]["nodes"]=json!([]);assert_eq!(dispatch(&mut c,"architecture.save",&req).unwrap()["revision"],"2");
+    }
+    #[test]fn ucs_catalogue_shell_and_native_slots_roundtrip(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let shell=uid();let select=uid();let option=uid();
+        let chrome=json!({"projects":[{"id":p,"name":"Fixture project"}],"selectedProjectId":p,"moreProjects":false,"busy":false,"ready":true,"backupBusy":false,"error":"","message":"Ready","mcpActive":false,"remoteActive":false,"darkTheme":true});
+        let mut req=json!({"projectId":p,"id":entity,"name":"Catalogue composition","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.ucs.catalogue","provenance":"Declared","frames":[{"name":"Main","width":900,"height":600,"background":"","compositionVersion":1}],"nodes":[
+            {"id":shell,"kind":"Frame","label":"Fixture project","value":"project","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.architect-shell","componentRevision":"1","shellChrome":chrome},
+            {"id":select,"kind":"Input","label":"Catalogue filter","value":"active","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.field-select","componentRevision":"1","parentId":shell,"slot":"body","actionLabel":"filter"},
+            {"id":option,"kind":"Input","label":"Active","value":"active","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.field-option","componentRevision":"1","parentId":select,"slot":"body"}
+        ],"initialScreen":"Main"}}});
+        let saved=dispatch(&mut c,"architecture.save",&req).unwrap();
+        assert_eq!(saved["model"]["ui"]["nodes"][0]["shellChrome"],chrome);
+        assert_eq!(saved["model"]["ui"]["nodes"][2]["parentId"],select);
+        req["revision"]=json!("1");req["model"]["ui"]["nodes"][0]["shellChrome"]["selectedProjectId"]=json!("unknown");assert!(dispatch(&mut c,"architecture.save",&req).is_err());
     }
     #[test]fn ui_catalogue_revision_scope_and_validation(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();

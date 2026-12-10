@@ -152,18 +152,18 @@ export function BrowserTabs({ tabs, active, onSelect, onClose, onMove, onAdd }: 
 }
 
 export type NavAction = {id:string;label:string;icon:IconName;run:()=>void;shortcut?:string;group?:string;iconOnly?:boolean;priority?:number};
-export function ActionMenu({label,actions,context=false,disabled=false}: {label:string;actions:readonly NavAction[];context?:boolean;disabled?:boolean}) {
+export function ActionMenu({label,actions,context=false,disabled=false,instanceId}: {instanceId?:string;label:string;actions:readonly NavAction[];context?:boolean;disabled?:boolean}) {
   const [open,setOpen]=useState(false);
   const root=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null);
   const id=useId();
   function close(restore=false){setOpen(false);if(restore)trigger.current?.focus();}
   useEffect(()=>{if(disabled)setOpen(false);},[disabled]);
-  useEffect(()=>{if(!open)return;root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();const outside=(e:PointerEvent)=>{if(e.target instanceof Node&&!root.current?.contains(e.target))setOpen(false);};document.addEventListener("pointerdown",outside);return()=>document.removeEventListener("pointerdown",outside);},[open]);
-  return <div ref={root} className="wb-nav-menu-anchor" onContextMenu={e=>{if(context&&!disabled){e.preventDefault();setOpen(true);}}} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))close();}} onKeyDown={e=>{
+  useEffect(()=>{if(!open)return;root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();const owner=root.current?.ownerDocument;if(!owner)return;const outside=(e:PointerEvent)=>{if(e.target&&!root.current?.contains(e.target as Node))setOpen(false);};owner.addEventListener("pointerdown",outside);return()=>owner.removeEventListener("pointerdown",outside);},[open]);
+  return <div ref={root} data-composition-id={instanceId} className="wb-nav-menu-anchor" onContextMenu={e=>{if(context&&!disabled){e.preventDefault();setOpen(true);}}} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))close();}} onKeyDown={e=>{
     if(!open)return;
     if(e.key==="Escape"){e.preventDefault();e.stopPropagation();close(true);return;}
     if(!["ArrowDown","ArrowUp","Home","End"].includes(e.key))return;
-    e.preventDefault();const nodes=Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')??[]);if(!nodes.length)return;const index=nodes.indexOf(document.activeElement as HTMLButtonElement);nodes[e.key==="Home"?0:e.key==="End"?nodes.length-1:(index+(e.key==="ArrowDown"?1:-1)+nodes.length)%nodes.length]?.focus();
+    e.preventDefault();const nodes=Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')??[]);if(!nodes.length)return;const index=nodes.indexOf(root.current?.ownerDocument.activeElement as HTMLButtonElement);nodes[e.key==="Home"?0:e.key==="End"?nodes.length-1:(index+(e.key==="ArrowDown"?1:-1)+nodes.length)%nodes.length]?.focus();
   }}>
     <button ref={trigger} type="button" className={context?"wb-button wb-button-with-icon":"wb-button wb-icon-button"} aria-label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={id} disabled={disabled} onClick={()=>open?close(true):setOpen(true)}><Icon name={context?"menu":"more"}/>{context&&label}</button>
     <div id={id} hidden={!open} className={open?"wb-nav-menu wb-floating-surface":undefined} data-context={context} role="menu" aria-label={label}>

@@ -29,7 +29,7 @@ const kinds:Readonly<Record<string,string>>={"component.button":"Button","compon
 export function nativeInstanceKind(key:string):string|null{return Object.hasOwn(kinds,key)?kinds[key]:null;}
 export function NativeButton({label,variant,size,icon,presentation,state,onAction,instanceId}:{label:string;instanceId?:string;variant:ButtonVariant;size?:ButtonSize;icon?:string;presentation?:"standard"|"icon";state:string;onAction:()=>void}){
  const glyph=icon&&Object.hasOwn(icons,icon)?icon as IconName:undefined;
- return <Button data-composition-id={instanceId} variant={variant} size={size} icon={glyph} presentation={presentation} aria-label={presentation==="icon"?label:undefined} disabled={state==="Disabled"} loading={state==="Loading"} onClick={onAction}>{presentation==="icon"?null:label}</Button>;
+ return <Button data-composition-id={instanceId} variant={variant} size={size} icon={glyph} presentation={presentation} aria-label={presentation==="icon"?label:undefined} title={presentation==="icon"?label:undefined} disabled={state==="Disabled"} loading={state==="Loading"} onClick={onAction}>{presentation==="icon"?null:label}</Button>;
 }
 export function NativeInstance({node:n,onAction=()=>{},slots}:{node:StudioNode;onAction?:(label:string,target?:string)=>void;slots?:Record<string,ReactNode>}){
  const key=n.componentKey||"",action=()=>onAction(n.label,n.targetScreen);

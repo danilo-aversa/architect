@@ -19,8 +19,8 @@ export const icons = {
 export type IconName = keyof typeof icons;
 type Tone = "info" | "success" | "warning" | "danger";
 
-export function Icon({ name, size = "standard", tone, busy = false }: { name: IconName; size?: "standard" | "navigation"; tone?: Tone; busy?: boolean }) {
-  return <FontAwesomeIcon icon={icons[name]} className="wb-icon" data-icon-name={name} data-size={size} data-tone={tone} data-busy={busy || undefined} aria-hidden="true" focusable="false" />;
+export function Icon({ name, size = "standard", tone, busy = false, instanceId }: { instanceId?:string; name: IconName; size?: "standard" | "navigation"; tone?: Tone; busy?: boolean }) {
+  return <FontAwesomeIcon data-composition-id={instanceId} icon={icons[name]} className="wb-icon" data-icon-name={name} data-size={size} data-tone={tone} data-busy={busy || undefined} aria-hidden="true" focusable="false" />;
 }
 
 type ButtonProps = Omit<ComponentPropsWithoutRef<"button">, "children" | "title" | "aria-label">;

@@ -28,7 +28,8 @@
     "PrototypeStudio.tsx",
     "NativeSpecimens.tsx",
     "NativeInstances.tsx",
-    "ArchitectShell.tsx"
+    "ArchitectShell.tsx",
+    "ucs-registry.json"
   ],
   "styles": [
     "styles/foundation.css",
@@ -169,7 +170,8 @@
     "workspaceComposition",
     "renderComposition",
     "exportCompositionSource",
-    "importCompositionSource"
+    "importCompositionSource",
+    "catalogueComposition"
   ],
   "components": [
     "Accordion",
@@ -468,8 +470,6 @@
     "ColumnEditDialog",
     "RegisterFilterDialog",
     "RegisterPasteDialog",
-    "RegisterReferenceCell",
-    "RegisterReferencePicker",
     "RegisterValueField",
     "RegisterViewDialog",
     "RelationshipForm",
@@ -493,6 +493,8 @@
     "LegacyPrototypePlayback",
     "UiVisualView",
     "NativeScreenPreview",
-    "ArchitectureMapView"
+    "ArchitectureMapView",
+    "RegisterReferenceCell",
+    "RegisterReferencePicker"
   ]
 }
