@@ -2,6 +2,9 @@ import { Icon, ModalWindow, Layout, Text, ScrollableContent, FieldLabel, FieldIn
 import {useEffect,useMemo,useRef,useState} from "react";
 
 type GitCommit={sha:string;parent:string|null;merge:boolean;subject:string;author:string;committedAt:number;message:string;messageTruncated:boolean};
+type GitChange={path:string;status:string;beforeMode:string|null;afterMode:string|null;textEligible:boolean};
+type GitChanges={head:string;sha:string;items:GitChange[];partial:boolean;excluded:number};
+type GitPatch={path:string;patch:string;before:string|null;after:string|null};
 type GitHistory={head:string;items:GitCommit[];nextOffset:number|null;partial:boolean;reason:string|null};
 type GitHead={state:string;branch:string|null;commit:string|null;detail:string;checkedAtMs:number};
 type Status={watchEnabled:boolean;watchPending:boolean;watchFaulted:boolean;attached:boolean;status:string;hasSnapshot:boolean;generation:string|null;snapshotAtMs:number|null;files:number;semanticFacts:number;semanticPartialFiles:number;callSites:number;callPartialFiles:number;parserVersion:string;partial:boolean;errors:number;changed:number;removed:number;readBytes:number;elapsedMs:number;visited:number;found:number;error?:string};
@@ -32,11 +35,22 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  const [message,setMessage]=useState(""),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
  const [git,setGit]=useState<GitHead|null>(null),[gitBusy,setGitBusy]=useState(false);const gitTicket=useRef(0);
  const [historyOpen,setHistoryOpen]=useState(false),[history,setHistory]=useState<GitHistory|null>(null),[historyBusy,setHistoryBusy]=useState(false),[historyError,setHistoryError]=useState(""),[commitDetail,setCommitDetail]=useState<GitCommit|null>(null);
- const historyTicket=useRef(0);
- function closeHistory(){historyTicket.current++;setHistoryOpen(false);setHistory(null);setHistoryBusy(false);setCommitDetail(null);setHistoryError("");}
+ const historyTicket=useRef(0),diffTicket=useRef(0);
+ const [changes,setChanges]=useState<GitChanges|null>(null),[patch,setPatch]=useState<GitPatch|null>(null),[diffBusy,setDiffBusy]=useState(false),[diffError,setDiffError]=useState("");
+ function clearDiff(){diffTicket.current++;setChanges(null);setPatch(null);setDiffBusy(false);setDiffError("");}
+ function selectCommit(c:GitCommit){setCommitDetail(c);clearDiff();}
+ async function loadChanges(){
+  if(!git?.commit||!commitDetail)return;const ticket=++diffTicket.current;setDiffBusy(true);setDiffError("");setPatch(null);setChanges(null);
+  try{const r=await api.call<GitChanges>("repository.git.changes",{projectId,head:git.commit,sha:commitDetail.sha});if(ticket===diffTicket.current)setChanges(r);}catch(e){if(ticket===diffTicket.current)setDiffError(formatError(e));}finally{if(ticket===diffTicket.current)setDiffBusy(false);}
+ }
+ async function loadPatch(path:string){
+  if(!git?.commit||!commitDetail)return;const ticket=++diffTicket.current;setDiffBusy(true);setDiffError("");setPatch(null);
+  try{const r=await api.call<GitPatch>("repository.git.patch",{projectId,head:git.commit,sha:commitDetail.sha,path});if(ticket===diffTicket.current)setPatch(r);}catch(e){if(ticket===diffTicket.current)setDiffError(formatError(e));}finally{if(ticket===diffTicket.current)setDiffBusy(false);}
+ }
+ function closeHistory(){clearDiff();historyTicket.current++;setHistoryOpen(false);setHistory(null);setHistoryBusy(false);setCommitDetail(null);setHistoryError("");}
  async function loadHistory(offset=0){
   if(!git?.commit)return;const ticket=++historyTicket.current;setHistoryOpen(true);setHistoryBusy(true);setHistoryError("");
-  if(!offset){setHistory(null);setCommitDetail(null);}
+  if(!offset){setHistory(null);setCommitDetail(null);clearDiff();}
   try{const r=await api.call<GitHistory>("repository.git.history",{projectId,head:git.commit,offset,limit:25});if(ticket===historyTicket.current)setHistory(old=>offset&&old?{...r,items:[...old.items,...r.items]}:r);}
   catch(e){if(ticket===historyTicket.current)setHistoryError(formatError(e));}
   finally{if(ticket===historyTicket.current)setHistoryBusy(false);}
@@ -126,10 +140,14 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  {historyOpen&&<ModalWindow open title="Local Git history" onClose={closeHistory} footer={<Button onClick={closeHistory}>Close</Button>}>
   <Text as="small" className="muted">First-parent history · {history?.head.slice(0,12)||git?.commit?.slice(0,12)}</Text>
   {historyError&&<Text role="alert">{historyError}</Text>}{historyBusy&&<Text role="status">Reading commits…</Text>}
-  {history?.items.map(c=><ListRow key={c.sha} selected={commitDetail?.sha===c.sha} onClick={()=>setCommitDetail(c)}><Text as="strong">{c.subject||"(No subject)"}</Text><Text className="muted">{c.sha.slice(0,12)} · {c.author} · {new Date(c.committedAt*1000).toLocaleDateString()}{c.merge?" · Merge":""}</Text></ListRow>)}
+  {history?.items.map(c=><ListRow key={c.sha} selected={commitDetail?.sha===c.sha} onClick={()=>selectCommit(c)}><Text as="strong">{c.subject||"(No subject)"}</Text><Text className="muted">{c.sha.slice(0,12)} · {c.author} · {new Date(c.committedAt*1000).toLocaleDateString()}{c.merge?" · Merge":""}</Text></ListRow>)}
   {history?.partial&&<Text as="small" className="muted">{history.reason}</Text>}
   {history?.nextOffset!==null&&history?.nextOffset!==undefined&&<Button disabled={historyBusy} onClick={()=>void loadHistory(history.nextOffset!)}>More commits</Button>}
-  {commitDetail&&<><RecordToolbar label={commitDetail.sha.slice(0,12)}><Button presentation="icon" aria-label="Copy history commit" title="Copy history commit" onClick={()=>void api.copyText(commitDetail.sha).catch(e=>setHistoryError(formatError(e)))}><Icon name="copy"/></Button></RecordToolbar><ScrollableContent format="pre" label="Commit message" className="arch-source">{commitDetail.message}</ScrollableContent>{commitDetail.messageTruncated&&<Text as="small">Message truncated</Text>}</>}
+  {commitDetail&&<><RecordToolbar label={commitDetail.sha.slice(0,12)}><Button presentation="icon" aria-label="Copy history commit" title="Copy history commit" onClick={()=>void api.copyText(commitDetail.sha).catch(e=>setHistoryError(formatError(e)))}><Icon name="copy"/></Button><Button disabled={diffBusy} onClick={()=>void loadChanges()}>Changed files</Button></RecordToolbar><ScrollableContent format="pre" label="Commit message" className="arch-source">{commitDetail.message}</ScrollableContent>{commitDetail.messageTruncated&&<Text as="small">Message truncated</Text>}</>}
+  {diffError&&<Text role="alert">{diffError}</Text>}{diffBusy&&<Text role="status">Reading commit changes…</Text>}
+  {changes&&<><Text as="h3">Changed files ({changes.items.length})</Text>{(changes.partial||changes.excluded>0)&&<Text as="small" className="muted">{changes.partial?"Incomplete comparison. ":""}{changes.excluded>0?changes.excluded+" excluded or unsupported entries":""}</Text>}
+  {changes.items.map(c=><ListRow key={c.path} selected={patch?.path===c.path} disabled={diffBusy||!c.textEligible} onClick={()=>void loadPatch(c.path)}><Text as="strong">{c.path}</Text><Text className="muted">{c.status} · {c.beforeMode||"—"} → {c.afterMode||"—"}</Text></ListRow>)}</>}
+  {patch&&<><Text as="h3">{patch.path}</Text><ScrollableContent format="pre" label="Local commit diff" className="arch-source">{patch.patch||"No textual changes"}</ScrollableContent></>}
  </ModalWindow>}
  <Text as="p" role="status">{message||status?.error}</Text></WorkspacePage>
 }

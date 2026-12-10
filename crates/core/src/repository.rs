@@ -526,6 +526,8 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
         "repository.git.head"=>Ok(git_head(&root)),
         "repository.git.history"=>git_history::history(&root,a),
+        "repository.git.changes"=>git_history::changes(&root,a),
+        "repository.git.patch"=>git_history::patch(&root,a),
         "repository.scan"=>start(p,root,a.get("full").and_then(Value::as_bool).unwrap_or(false)),
         "repository.watch"=>set_watch(p,&root,a.get("enabled").and_then(Value::as_bool).ok_or_else(||anyhow!("Explicit enabled flag required"))?),
         "repository.cancel"=>{let all=lock()?;if let Some(s)=all.get(p).filter(|s|s.root==root){if let Some(j)=&s.job{j.cancel.store(true,Ordering::Relaxed);}}Ok(json!({"cancelRequested":true}))},

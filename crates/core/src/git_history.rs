@@ -83,6 +83,140 @@ pub(super) fn history(root:&Path,a:&Value)->Result<Value>{
     let next=if reason.is_none()&&current.is_some()&&at>=offset+limit{Some(at)}else{None};
     Ok(json!({"head":head,"branch":observed["branch"],"items":items,"nextOffset":next,"partial":reason.is_some(),"reason":reason,"order":"first-parent"}))
 }
+
+fn selected_commit<'r>(repo:&'r gix::Repository,head:&str,wanted:&str)->Result<gix::Commit<'r>>{
+    let wanted=commit_id(wanted)?;let mut next=Some(commit_id(head)?);
+    let deadline=Instant::now()+Duration::from_secs(4);
+    let mut seen=std::collections::HashSet::new();
+    for _ in 0..MAX_HISTORY_OFFSET{
+        ensure!(Instant::now()<deadline,"History lookup limit reached");
+        let Some(id)=next else{break;};
+        ensure!(seen.insert(id),"Cyclic Git commit history");
+        let c=repo.find_commit(id).map_err(|_|anyhow!("Commit unavailable"))?;
+        ensure!(c.data.len()<=16*1024*1024,"Commit exceeds local object limit");
+        if id==wanted{return Ok(c);}
+        next=c.parent_ids().next().map(|p|p.detach());
+    }
+    bail!("Commit is not in the bounded first-parent history of HEAD")
+}
+fn comparison<'r>(repo:&'r gix::Repository,head:&str,wanted:&str)->Result<(Option<gix::ObjectId>,gix::ObjectId,Option<String>)>{
+    let commit=selected_commit(repo,head,wanted)?;
+    let new=commit.tree_id().map_err(|_|anyhow!("Commit tree unavailable"))?.detach();
+    let parent=commit.parent_ids().next().map(|p|p.detach());
+    let old=parent.map(|p|repo.find_commit(p).map_err(|_|anyhow!("Parent commit unavailable")).and_then(|v|v.tree_id().map(|id|id.detach()).map_err(|_|anyhow!("Parent tree unavailable")))).transpose()?;
+    Ok((old,new,parent.map(|p|p.to_string())))
+}
+#[derive(Clone,Debug,PartialEq,Eq)]
+struct Item{id:gix::ObjectId,kind:String,tree:bool,blob:bool}
+fn safe_component(name:&str)->bool{
+    !name.is_empty()&&name.len()<=4096&&name!="."&&name!=".."&&!name.contains(['/', '\\', ':'])&&!name.chars().any(char::is_control)&&!denied(name)
+}
+struct TreeDiff<'r>{
+    repo:&'r gix::Repository,deadline:Instant,visited:usize,excluded:usize,items:Vec<Value>,partial:bool
+}
+impl TreeDiff<'_>{
+    fn entries(&mut self,tree:Option<gix::ObjectId>)->Result<std::collections::BTreeMap<String,Item>>{
+        let mut map=std::collections::BTreeMap::new();
+        let Some(id)=tree else{return Ok(map);};
+        let tree=self.repo.find_tree(id).map_err(|_|anyhow!("Git tree unavailable"))?;
+        ensure!(tree.data.len()<=16*1024*1024,"Git tree exceeds local object limit");
+        for e in tree.iter(){
+            self.visited+=1;
+            if self.visited>100_000||Instant::now()>=self.deadline{self.partial=true;break;}
+            let e=e.map_err(|_|anyhow!("Invalid Git tree entry"))?;
+            let bytes:&[u8]=e.filename().as_ref();
+            let Ok(name)=std::str::from_utf8(bytes) else{self.excluded+=1;continue;};
+            if !safe_component(name){self.excluded+=1;continue;}
+            let mode=e.mode();
+            ensure!(map.insert(name.to_owned(),Item{id:e.object_id(),kind:format!("{:?}",mode.kind()),tree:mode.is_tree(),blob:mode.is_blob()}).is_none(),"Duplicate Git tree entry");
+        }
+        Ok(map)
+    }
+    fn walk(&mut self,old:Option<gix::ObjectId>,new:Option<gix::ObjectId>,prefix:&str,depth:usize)->Result<()>{
+        if old==new||self.partial{return Ok(());}
+        if depth>=64||self.items.len()>=500||Instant::now()>=self.deadline{self.partial=true;return Ok(());}
+        let mut before=self.entries(old)?;let after=self.entries(new)?;
+        if self.partial{return Ok(());}
+        for (name,b) in after{
+            let a=before.remove(&name);
+            self.compare(a,Some(b),prefix,&name,depth)?;
+            if self.partial{return Ok(());}
+        }
+        for (name,a) in before{
+            self.compare(Some(a),None,prefix,&name,depth)?;
+            if self.partial{return Ok(());}
+        }
+        Ok(())
+    }
+    fn compare(&mut self,a:Option<Item>,b:Option<Item>,prefix:&str,name:&str,depth:usize)->Result<()>{
+        if a==b{return Ok(());}
+        let path=if prefix.is_empty(){name.to_owned()}else{format!("{prefix}/{name}")};
+        if path.len()>4096{self.excluded+=1;return Ok(());}
+        if self.items.len()>=500||Instant::now()>=self.deadline{self.partial=true;return Ok(());}
+        let at=a.as_ref().filter(|v|v.tree).map(|v|v.id);
+        let bt=b.as_ref().filter(|v|v.tree).map(|v|v.id);
+        let af=a.as_ref().filter(|v|!v.tree);
+        let bf=b.as_ref().filter(|v|!v.tree);
+        if af.is_some()||bf.is_some(){
+            let status=match (af,bf){(None,Some(_))=>"added",(Some(_),None)=>"deleted",_=>"modified"};
+            self.items.push(json!({"path":path,"status":status,"before":af.map(|v|v.id.to_string()),"after":bf.map(|v|v.id.to_string()),
+                "beforeMode":af.map(|v|&v.kind),"afterMode":bf.map(|v|&v.kind),"textEligible":af.map_or(true,|v|v.blob)&&bf.map_or(true,|v|v.blob)}));
+        }
+        if at.is_some()||bt.is_some(){self.walk(at,bt,&path,depth+1)?;}
+        Ok(())
+    }
+}
+pub(super) fn changes(root:&Path,a:&Value)->Result<Value>{
+    let head=field(a,"head",64,true)?;let sha=field(a,"sha",64,true)?;
+    ensure!(git_head(root)["commit"]==head,"Git HEAD changed; refresh history");
+    let repo=open_local(root)?;
+    let (old,new,parent)=comparison(&repo,head,sha)?;
+    let mut diff=TreeDiff{repo:&repo,deadline:Instant::now()+Duration::from_secs(4),visited:0,excluded:0,items:Vec::new(),partial:false};
+    diff.walk(old,Some(new),"",0)?;
+    diff.items.sort_by(|a,b|a["path"].as_str().cmp(&b["path"].as_str()));
+    ensure!(git_head(root)["commit"]==head,"Git HEAD changed; refresh history");
+    Ok(json!({"head":head,"sha":sha,"parent":parent,"items":diff.items,"partial":diff.partial,"excluded":diff.excluded}))
+}
+fn text_at(repo:&gix::Repository,tree:Option<gix::ObjectId>,path:&str)->Result<Option<(String,gix::ObjectId)>>{
+    let Some(tree)=tree else{return Ok(None);};
+    let tree=repo.find_tree(tree).map_err(|_|anyhow!("Git tree unavailable"))?;
+    let Some(entry)=tree.lookup_entry_by_path(path).map_err(|_|anyhow!("Git path unavailable"))? else{return Ok(None);};
+    if entry.mode().is_tree(){return Ok(None);}
+    ensure!(entry.mode().is_blob(),"Binary mode, symbolic link or submodule; text comparison unavailable");
+    let id=entry.object_id();
+    let blob=repo.find_blob(id).map_err(|_|anyhow!("Git blob unavailable"))?;
+    ensure!(blob.data.len()<=64*1024&&!blob.data.contains(&0),"Binary or large blob; text comparison unavailable");
+    let value=std::str::from_utf8(&blob.data).context("Non-UTF-8 blob; text comparison unavailable")?;
+    Ok(Some((value.to_owned(),id)))
+}
+fn line_diff(old:&str,new:&str)->Result<String>{
+    let before=old.split_inclusive('\n').collect::<Vec<_>>();let after=new.split_inclusive('\n').collect::<Vec<_>>();
+    ensure!(before.len()<=1200&&after.len()<=1200,"Text comparison exceeds 1200 lines per side");
+    let cols=after.len()+1;let mut table=vec![0u16;(before.len()+1)*cols];
+    for i in (0..before.len()).rev(){for j in (0..after.len()).rev(){
+        table[i*cols+j]=if before[i]==after[j]{1+table[(i+1)*cols+j+1]}else{table[(i+1)*cols+j].max(table[i*cols+j+1])};
+    }}
+    let mut result=String::new();let (mut i,mut j)=(0,0);
+    let mut emit=|prefix:char,line:&str|{result.push(prefix);result.push_str(line);if !line.ends_with('\n'){result.push_str("\n\\ No newline at end of file\n");}};
+    while i<before.len()||j<after.len(){
+        if i<before.len()&&j<after.len()&&before[i]==after[j]{emit(' ',before[i]);i+=1;j+=1;}
+        else if i<before.len()&&(j==after.len()||table[(i+1)*cols+j]>=table[i*cols+j+1]){emit('-',before[i]);i+=1;}
+        else{emit('+',after[j]);j+=1;}
+    }
+    Ok(result)
+}
+pub(super) fn patch(root:&Path,a:&Value)->Result<Value>{
+    let head=field(a,"head",64,true)?;let sha=field(a,"sha",64,true)?;let path=field(a,"path",4096,true)?;
+    ensure!(path.split('/').all(safe_component),"Excluded or unsupported Git path");
+    ensure!(git_head(root)["commit"]==head,"Git HEAD changed; refresh history");
+    let repo=open_local(root)?;let (old,new,parent)=comparison(&repo,head,sha)?;
+    let before=text_at(&repo,old,path)?;let after=text_at(&repo,Some(new),path)?;
+    ensure!(before.is_some()||after.is_some(),"File is unavailable in commit trees");
+    let patch=line_diff(before.as_ref().map(|v|v.0.as_str()).unwrap_or(""),after.as_ref().map(|v|v.0.as_str()).unwrap_or(""))?;
+    ensure!(git_head(root)["commit"]==head,"Git HEAD changed; refresh history");
+    Ok(json!({"head":head,"sha":sha,"parent":parent,"path":path,"before":before.map(|v|v.1.to_string()),"after":after.map(|v|v.1.to_string()),"patch":patch}))
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -97,14 +231,21 @@ mod tests{
             let dir=std::env::temp_dir().join(format!("architect-history-{}",Uuid::new_v4()));
             fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();
             git(&root,&["init","-b","main",&format!("--object-format={format}")]);
-            fs::write(root.join("a.txt"),"one\n").unwrap();git(&root,&["add","a.txt"]);git(&root,&["commit","-m","Initial fixture"]);
-            fs::write(root.join("a.txt"),"two\n").unwrap();git(&root,&["add","a.txt"]);git(&root,&["commit","-m","Second fixture"]);
+            fs::write(root.join("a.txt"),"one\n").unwrap();fs::write(root.join("removed.txt"),"remove\n").unwrap();git(&root,&["add","."]);git(&root,&["commit","-m","Initial fixture"]);
+            fs::write(root.join("a.txt"),"two\n").unwrap();fs::remove_file(root.join("removed.txt")).unwrap();fs::create_dir(root.join("nested")).unwrap();fs::write(root.join("nested/new.txt"),"new\n").unwrap();fs::write(root.join(".env"),"PRIVATE=1\n").unwrap();git(&root,&["add","-A"]);git(&root,&["commit","-m","Second fixture"]);
             git(&root,&["gc","--prune=now"]);
             let a=history(&root,&json!({"limit":1})).unwrap();
             assert_eq!(a["items"][0]["subject"],"Second fixture");assert_eq!(a["nextOffset"],1);
             let b=history(&root,&json!({"limit":1,"offset":1,"head":a["head"]})).unwrap();
             assert_eq!(b["items"][0]["subject"],"Initial fixture");assert_eq!(b["nextOffset"],Value::Null);
             assert_eq!(a["head"].as_str().unwrap().len(),if format=="sha256"{64}else{40});
+            let args=json!({"head":a["head"],"sha":a["head"],"path":"a.txt"});
+            let changes=changes(&root,&args).unwrap();assert_eq!(changes["items"].as_array().unwrap().len(),3);
+            assert!(changes["items"].as_array().unwrap().iter().any(|v|v["path"]=="nested/new.txt"&&v["status"]=="added"));
+            assert!(changes["items"].as_array().unwrap().iter().any(|v|v["path"]=="removed.txt"&&v["status"]=="deleted"));
+            assert_eq!(patch(&root,&args).unwrap()["patch"],"-one\n+two\n");
+            let mut secret=args.clone();secret["path"]=json!(".env");assert!(patch(&root,&secret).is_err());
+            let mut added=args.clone();added["path"]=json!("nested/new.txt");assert_eq!(patch(&root,&added).unwrap()["patch"],"+new\n");
             assert!(history(&root,&json!({"offset":1,"head":"other"})).is_err());
             fs::write(root.join(".git/objects/info/alternates"),"../other\n").unwrap();
             assert!(history(&root,&json!({})).is_err());
