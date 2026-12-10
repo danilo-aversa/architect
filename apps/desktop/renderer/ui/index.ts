@@ -31,3 +31,5 @@ export {renderComposition,workspaceComposition,catalogueComposition,chronologyCo
 export {NativeComponentPreview,hasNativeSpecimen,nativeSpecimenKeys} from "./NativeSpecimens.js";
 
 export {ArchitectShell,type ArchitectRoutes,type ArchitectRoute,type ArchitectShellChrome} from "./ArchitectShell.js";
+
+export {ExternalStudio,ExternalPlayer,type ExternalDesign} from "./ExternalStudio.js";
