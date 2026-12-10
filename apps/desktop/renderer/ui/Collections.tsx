@@ -14,14 +14,14 @@ export function ListRow({label,detail,icon,selected,onClick,extra,className="",c
 
 export type AccordionItem={id:string;label:string;content:ReactNode;disabled?:boolean};
 /** The consumer owns open IDs; no owner data is mutated by expanding a group. */
-export function Accordion({label,items,opened,onChange,multiple=false}:{
+export function Accordion({label,items,opened,onChange,multiple=false,instanceId}:{instanceId?:string;
   label:string;items:readonly AccordionItem[];opened:readonly string[];onChange:(ids:string[])=>void;multiple?:boolean;
 }){
   const prefix=useId();
   const valid=items.filter(item=>opened.includes(item.id)).map(item=>item.id);
   const expanded=multiple?valid:valid.slice(0,1);
   function toggle(id:string){onChange(expanded.includes(id)?expanded.filter(x=>x!==id):multiple?[...expanded,id]:[id]);}
-  return <div className="wb-accordion wb-section-stack" role="group" aria-label={label}>{items.map((item,index)=>{
+  return <div className="wb-accordion wb-section-stack" data-composition-id={instanceId} role="group" aria-label={label}>{items.map((item,index)=>{
     const active=expanded.includes(item.id),id=prefix+"-"+index;
     return <div className="wb-accordion-item" key={item.id}><Button id={id+"-trigger"} className="wb-accordion-trigger" aria-expanded={active} aria-controls={id} icon="expand" disabled={item.disabled} onClick={()=>toggle(item.id)}>{item.label}</Button>
       <div id={id} className="wb-accordion-content" role="region" aria-labelledby={id+"-trigger"} hidden={!active}>{item.content}</div></div>;
@@ -49,7 +49,7 @@ export function Pagination({label="Pagination",page,pageCount,onPage,disabled=fa
 }
 
 /** A single section uses the canonical Accordion, retaining mounted content. */
-export function AccordionSection({label,defaultOpen=false,children}:{label:string;defaultOpen?:boolean;children:ReactNode}){
+export function AccordionSection({label,defaultOpen=false,children,instanceId}:{instanceId?:string;label:string;defaultOpen?:boolean;children:ReactNode}){
  const [opened,setOpened]=useState<string[]>(()=>defaultOpen?["section"]:[]);
- return <Accordion label={label} items={[{id:"section",label,content:children}]} opened={opened} onChange={setOpened}/>;
+ return <Accordion instanceId={instanceId} label={label} items={[{id:"section",label,content:children}]} opened={opened} onChange={setOpened}/>;
 }

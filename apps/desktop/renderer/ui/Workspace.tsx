@@ -28,8 +28,8 @@ export function WorkspacePage({title,onClose,canLeave,closeDisabled=false,childr
  </section>;
 }
 
-export function CollectionHeader({label,addLabel,onAdd,disabled=false,children}:{label:string;addLabel?:string;onAdd?:()=>void;disabled?:boolean;children?:ReactNode}){
- return <div className="ar-collection-header"><span className="ar-collection-label">{label}</span><div className="ar-collection-actions">{children}{onAdd&&<Button variant="primary" presentation="icon" aria-label={addLabel} title={addLabel} disabled={disabled} onClick={onAdd}><Icon name="add"/></Button>}</div></div>;
+export function CollectionHeader({label,addLabel,onAdd,disabled=false,children,instanceId}:{instanceId?:string;label:string;addLabel?:string;onAdd?:()=>void;disabled?:boolean;children?:ReactNode}){
+ return <div className="ar-collection-header" data-composition-id={instanceId}><span className="ar-collection-label">{label}</span><div className="ar-collection-actions">{children}{onAdd&&<Button variant="primary" presentation="icon" aria-label={addLabel} title={addLabel} disabled={disabled} onClick={onAdd}><Icon name="add"/></Button>}</div></div>;
 }
 export function WorkspaceEmpty({icon,message,instanceId}:{icon:IconName;message:string;instanceId?:string}){
  return <div className="ar-workspace-empty" data-composition-id={instanceId}><EmptyState icon={icon} message={message}/></div>;

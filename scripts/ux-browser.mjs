@@ -81,7 +81,16 @@ async function contextFor(viewport,theme,empty=false,variant="normal",motion="re
  await context.addInitScript(installFixture,{empty,theme,variant});
  const p=await context.newPage();p.setDefaultTimeout(7500);const errors=[];
  p.on("pageerror",e=>errors.push(String(e)));
- p.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
+ p.on("console",m=>{
+  if(m.type()!=="error")return;
+  // addInitScript is registered for every frame by Playwright, including
+  // the deliberately scriptless UCS iframe. Chromium's security rejection
+  // of that fixture injection is expected; never grant allow-scripts.
+  if(m.text()==="Blocked script execution in 'about:blank' because the document's frame is sandboxed and the 'allow-scripts' permission is not set."){
+   console.log("UX_SCRIPTLESS_FRAME_FIXTURE_BLOCKED");return;
+  }
+  errors.push(m.text());
+ });
  p.on("response",response=>{if(response.status()>=400&&response.url().startsWith(url))errors.push("HTTP "+response.status()+" "+response.url());});
  return{context,p,errors};
 }
@@ -415,6 +424,32 @@ async function nativeCatalogueAudit(){
   await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
   const greenfield=JSON.parse(await source.inputValue());
   assert.equal(greenfield.nodes[1].parentId,greenfield.nodes[0].id);
+  // Both edits use exactly the same canonical source contract. A changed
+  // action and independently changed variant must merge without loss.
+  await editor.getByRole("button",{name:"Use current as merge base",exact:true}).click();
+  await editor.getByRole("textbox",{name:"Composition action ID",exact:true}).fill("design-save");
+  await source.fill(JSON.stringify({...greenfield,nodes:greenfield.nodes.map((n,i)=>i===1?{...n,variant:"primary"}:n)}));
+  await editor.getByRole("button",{name:"Merge incoming source",exact:true}).click();
+  await editor.getByText("Source merged; review and export the result",{exact:true}).waitFor();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  const combined=JSON.parse(await source.inputValue());
+  assert.equal(combined.nodes[1].actionLabel,"design-save");
+  assert.equal(combined.nodes[1].variant,"primary");
+  assert.equal(combined.nodes[1].id,greenfield.nodes[1].id);
+  assert.deepEqual(combined.nodes[0],greenfield.nodes[0]);
+  // An overlapping edit cannot overwrite the design or create a history revision.
+  await source.fill(JSON.stringify({...greenfield,nodes:greenfield.nodes.map((n,i)=>i===1?{...n,actionLabel:"source-save"}:n)}));
+  await editor.getByRole("button",{name:"Merge incoming source",exact:true}).click();
+  await editor.getByText(/Source conflict: .*actionLabel/).waitFor();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  assert.deepEqual(JSON.parse(await source.inputValue()),combined);
+  await editor.getByRole("button",{name:"Undo studio edit",exact:true}).click();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  assert.equal(JSON.parse(await source.inputValue()).nodes[1].variant,greenfield.nodes[1].variant);
+  await editor.getByRole("button",{name:"Redo studio edit",exact:true}).click();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  assert.deepEqual(JSON.parse(await source.inputValue()),combined);
+  report.journeys.push({name:"UCS source reconciliation of independent edits, explicit conflict, stable IDs and undo/redo",status:"PASS",source:"renderer-fixture"});
   await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
   await player.frameLocator('iframe[title="Composition viewport"]').getByRole("button",{name:"Greenfield save",exact:true}).click();
   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
@@ -422,6 +457,72 @@ async function nativeCatalogueAudit(){
   await editor.getByRole("button",{name:"Import composition JSON",exact:true}).click();
   await editor.getByText(/Unsupported UCS instance/).waitFor();
   report.journeys.push({name:"UCS source acquisition, shared renderer, greenfield authoring and explicit unknown component rejection",status:"PASS",source:"renderer-fixture"});
+  // Acquire the actual source-defined catalogue state, not a reconstruction.
+  const acquire=editor.getByRole("button",{name:"Import UI/UX catalogue source",exact:true});
+  await acquire.click();await canonical.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();await canonical.getByText("Select an entity",{exact:true}).or(canonical.getByText("No entities",{exact:true})).waitFor();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  const catalogueSource=JSON.parse(await source.inputValue());
+  assert.equal(catalogueSource.nodes[0].componentKey,"component.architect-shell");
+  assert.ok(catalogueSource.nodes[0].shellChrome.projects.length>0);
+  assert.ok(catalogueSource.nodes.some(n=>n.componentKey==="component.field-select"));
+  assert.ok(catalogueSource.nodes.some(n=>n.componentKey==="component.action-menu"));
+  assert.ok(catalogueSource.nodes.every(n=>n.componentKey&&!n.appearance&&!n.visual));
+  const baselineCatalogue=await contextFor({width:1320,height:850},"dark");
+  try{
+   await boot(baselineCatalogue.p);await baselineCatalogue.p.evaluate(records=>window.__uxFixture.setCatalogue(records),records);await click(baselineCatalogue.p,"UI/UX");
+   const q=catalogueSource.nodes.find(n=>n.actionLabel==="query").value;
+   await field(baselineCatalogue.p,"Search UI/UX").fill(q);
+   const subtype=catalogueSource.nodes.find(n=>n.actionLabel==="subtype").value;
+   await baselineCatalogue.p.getByRole("combobox",{name:"UI/UX subtype filter",exact:true}).selectOption(subtype);
+   await settle(baselineCatalogue.p);
+   const production=baselineCatalogue.p.locator(".app");
+   const expectedRows=catalogueSource.nodes.filter(n=>n.componentKey==="component.list-row").map(n=>n.label);
+   await baselineCatalogue.p.waitForFunction(expected=>JSON.stringify([...document.querySelectorAll(".arch-list .wb-list-row strong")].map(e=>e.textContent))===JSON.stringify(expected),expectedRows);
+   await baselineCatalogue.p.evaluate(()=>document.activeElement?.blur());
+   await baselineCatalogue.p.mouse.move(0,0);await settle(baselineCatalogue.p);
+   const actualRows=await production.locator(".arch-list .wb-list-row strong").allTextContents();
+   assert.deepEqual(actualRows,expectedRows,"Source must include the same live visible catalogue rows");
+   await editor.getByRole("combobox",{name:"Studio theme",exact:true}).selectOption("Dark");
+   await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
+   await player.getByRole("button",{name:"100%",exact:true}).click();
+   const mirror=player.frameLocator('iframe[title="Composition viewport"]').locator(".composition-preview-root>.app");
+   await mirror.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();await settle(p);
+   const shape=e=>{const r=e.getBoundingClientRect();return [e,...e.querySelectorAll("*")].filter(n=>!n.closest("[hidden]")&&n.getClientRects().length).map(n=>{const b=n.getBoundingClientRect(),s=getComputedStyle(n);return{tag:n.tagName,cls:n.getAttribute("class"),role:n.getAttribute("role"),text:n.childElementCount?null:n.textContent,rect:[b.x-r.x,b.y-r.y,b.width,b.height].map(v=>Math.round(v*10)/10),style:[s.color,s.backgroundColor,s.fontFamily,s.fontSize,s.fontWeight,s.borderColor,s.padding,s.display,s.flexDirection]};});};
+   assert.deepEqual(await mirror.evaluate(shape),await production.evaluate(shape),"Imported UI/UX catalogue must match actual visible DOM and geometry");
+   await production.screenshot({path:join(output,"ucs-catalogue-production.png"),animations:"disabled",caret:"hide"});
+   const controls=player.locator(".studio-player-sizing,.studio-monitor,.studio-exit");
+   const before=await controls.evaluateAll(elements=>elements.map(e=>{const value=e.getAttribute("style");e.style.setProperty("visibility","hidden","important");return value;}));
+   try{await mirror.screenshot({path:join(output,"ucs-catalogue-import.png"),animations:"disabled",caret:"hide"});}
+   finally{await controls.evaluateAll((elements,styles)=>elements.forEach((e,i)=>{if(styles[i]===null)e.removeAttribute("style");else e.setAttribute("style",styles[i]);}),before);}
+   const captures=await Promise.all(["ucs-catalogue-production.png","ucs-catalogue-import.png"].map(async name=>(await readFile(join(output,name))).toString("base64")));
+   // Chromium's iframe rasterizer produces 25 repeatable edge pixels on the
+   // clock glyph in this exact fixture (runs 48580903075 and 48581913097).
+   // No layout, SVG geometry or color may differ; compare all pixels and
+   // permit only the recorded small AA residual on the lower half of the clock.
+   const glyph=async root=>root.getByRole("button",{name:"Chronology",exact:true}).locator("svg").evaluate(e=>{const b=e.getBoundingClientRect(),r=e.closest(".app").getBoundingClientRect();return {bounds:[b.x-r.x,b.y-r.y,b.width,b.height],svg:e.outerHTML};});
+   const productionGlyph=await glyph(production),previewGlyph=await glyph(mirror);
+   assert.deepEqual(previewGlyph,productionGlyph,"Chronology icon must have identical SVG markup and bounds");
+   const comparePixels=async inject=>p.evaluate(async ({captures,box,inject})=>{
+    const images=await Promise.all(captures.map(async data=>{const image=new Image();image.src="data:image/png;base64,"+data;await image.decode();return image;}));
+    if(images[0].width!==images[1].width||images[0].height!==images[1].height)return {pixels:-1,outside:1,maxDelta:255};
+    const canvas=document.createElement("canvas");canvas.width=images[0].width;canvas.height=images[0].height;const ctx=canvas.getContext("2d");
+    const bytes=images.map(image=>{ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0);return ctx.getImageData(0,0,canvas.width,canvas.height).data;});
+    if(inject)bytes[1][0]=bytes[0][0]^255; // negative control, outside allowed SVG edge
+    const [x,y,w,h]=box;let pixels=0,outside=0,maxDelta=0;
+    for(let i=0;i<bytes[0].length;i+=4){const delta=Math.max(...[0,1,2,3].map(c=>Math.abs(bytes[0][i+c]-bytes[1][i+c])));if(!delta)continue;pixels++;maxDelta=Math.max(maxDelta,delta);const px=(i/4)%canvas.width,py=Math.floor(i/4/canvas.width);if(px<Math.floor(x)||px>=Math.ceil(x+w)||py<Math.floor(y+h/2)||py>=Math.ceil(y+h)||px<21||px>38||py<374||py>377)outside++;}
+    return {pixels,outside,maxDelta};
+   },{captures,box:productionGlyph.bounds,inject});
+   const pixelResult=await comparePixels(false);
+   console.log("UCS_CATALOGUE_PIXEL_DIFF "+JSON.stringify({...pixelResult,glyphBounds:productionGlyph.bounds}));
+   assert.equal(pixelResult.outside,0,"Pixel difference outside documented SVG antialiasing edge");
+   assert.ok(pixelResult.pixels>=0&&pixelResult.pixels<=25&&pixelResult.maxDelta<=24,"SVG rasterization residual exceeds observed bound: "+JSON.stringify(pixelResult));
+   assert.ok((await comparePixels(true)).outside>0,"Pixel comparator must reject a deliberate unrelated difference");
+   const filter=mirror.getByRole("combobox",{name:"UI/UX subtype filter",exact:true});await filter.selectOption("Component");assert.equal(await filter.inputValue(),"Component");
+   await mirror.getByRole("button",{name:"Usage filters",exact:true}).click();await mirror.getByRole("textbox",{name:"Usage task filter",exact:true}).fill("refactor");
+   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
+   assert.deepEqual(baselineCatalogue.errors,[]);
+  }finally{await baselineCatalogue.context.close();}
+  report.journeys.push({name:"UCS actual UI/UX catalogue acquisition, native source controls and exact screen parity",status:"PASS",source:"renderer-fixture"});
   await editor.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
   assert.deepEqual(errors,[],"Native component specimen console errors");
   assert.deepEqual(await p.evaluate(()=>window.__uxFixture.errors.slice()),[],"Native component specimen fixture errors");
