@@ -152,7 +152,7 @@ fn studio_slots(node:&Value)->&'static [&'static str]{
         "component.architect-shell"=>&["body","status"],
         "component.application-frame"=>&["body","header","inspector","bottom","status"],
         "component.split-pane"=>&["first","second"],
-        "component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.field-group"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
+        "component.field-label"|"component.field-select"|"component.accordion"|"component.list-row"|"component.action-menu"|"component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.field-group"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
         "" if node["kind"]=="Frame"&&node.get("layout").is_some()=>&["body"],
         _=>&[]
     }
@@ -244,10 +244,22 @@ fn validate_ui(model:&Value)->Result<Value>{
             node["componentKey"]=component;node["componentRevision"]=revision;
             if row.get("size").is_some(){node["size"]=json!(ui_choice(row,"size",&["small","medium","large"])?);}
             if row.get("presentation").is_some(){node["presentation"]=json!(ui_choice(row,"presentation",&["standard","icon"])?);}
-            if row.get("textRole").is_some(){node["textRole"]=json!(ui_choice(row,"textRole",&["span","p","h1","h2","h3","small","code"])?);}
+            if row.get("textRole").is_some(){node["textRole"]=json!(ui_choice(row,"textRole",&["span","p","h1","h2","h3","small","code","strong"])?);}
             for key in ["selected","expanded","collapsible"]{if let Some(value)=row.get(key){node[key]=json!(value.as_bool().ok_or_else(||anyhow!("Invalid native instance boolean"))?);}}
             if row.get("tone").is_some(){node["tone"]=json!(ui_choice(row,"tone",&["info","success","warning","danger","neutral","running"])?);}
             for key in ["nativeTitle","actionLabel"]{if row.get(key).is_some(){node[key]=ui_text(row,key,512)?;}}
+            if let Some(chrome)=row.get("shellChrome"){
+                ensure!(node["componentKey"]=="component.architect-shell"&&chrome.is_object(),"Invalid shell data");
+                let mut normalized=json!({});let mut project_ids=std::collections::HashSet::new();let mut projects=Vec::new();
+                for project in model_list(chrome,"projects",1000)?{
+                    let project_id=field(project,"id",128,true)?;ensure!(project_ids.insert(project_id.clone()),"Duplicate shell project");
+                    projects.push(json!({"id":project_id,"name":field(project,"name",512,true)?}));
+                }
+                normalized["projects"]=json!(projects);let selected=chrome.get("selectedProjectId").ok_or_else(||anyhow!("Missing selected project"))?;
+                ensure!(selected.is_null()||selected.as_str().is_some_and(|id|project_ids.contains(id)),"Unknown selected shell project");normalized["selectedProjectId"]=selected.clone();
+                for key in ["moreProjects","busy","ready","backupBusy","mcpActive","remoteActive","darkTheme"]{normalized[key]=json!(chrome[key].as_bool().ok_or_else(||anyhow!("Invalid shell state"))?);}
+                for key in ["error","message"]{normalized[key]=ui_text(chrome,key,4096)?;}node["shellChrome"]=normalized;
+            }
             if row.get("parentId").is_some(){node["parentId"]=ui_text(row,"parentId",64)?;}
             if row.get("slot").is_some(){node["slot"]=json!(ui_choice(row,"slot",&["body","actions","header","inspector","bottom","status","first","second"])?);}
             for key in ["widthMode","heightMode"]{if row.get(key).is_some(){node[key]=json!(ui_choice(row,key,&["fixed","fill","hug"])?);}}
