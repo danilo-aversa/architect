@@ -1192,6 +1192,7 @@ try{
  assert.equal(stableMarkdown.body,transferredBody);
  assert.equal(stableMarkdown.title,"Original section #");
  console.log("Markdown round trip: installed IPC export and UI import, stable section IDs and exact bodies PASS");
+ {
  const wordPath=join(data,"Imported field guide.docx");
  await writeFile(wordPath,wordFixture.zip(wordFixture.fixture()));
  await app.evaluate(({dialog},path)=>{
@@ -1224,6 +1225,7 @@ try{
  await page.getByText("Identical document already imported",{exact:true}).waitFor();
  assert.deepEqual((await wordResult()).map(item=>item.id),[wordDocument.id]);
  console.log("Word import: preview cancellation, hierarchy, safe link, source filename and deduplication PASS");
+ }
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},portableFile);
  await page.getByRole("button",{name:"Import portable project",exact:true}).click();await page.getByText(/Project imported · Smoke project/).waitFor();
  const importedNotes=await page.evaluate(projectId=>window.architect.call("note.list",{projectId,limit:40}),project.id);

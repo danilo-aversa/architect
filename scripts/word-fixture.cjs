@@ -8,6 +8,7 @@ const heading=(style,text)=>'<w:p><w:pPr><w:pStyle w:val="'+style+'"/></w:pPr><w
 
 function fixture(){
  return {
+  "[Content_Types].xml":'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>',
   "_rels/.rels":'<Relationships xmlns="'+pkg+'"><Relationship Id="main" Type="'+rel+'/officeDocument" Target="word/document.xml"/></Relationships>',
   "word/document.xml":'<w:document xmlns:w="'+word+'" xmlns:r="'+rel+'"><w:body>'+
    p("Intro à è # literal")+heading("Heading1","Overview")+
