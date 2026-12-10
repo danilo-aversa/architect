@@ -1010,7 +1010,7 @@ try{
  const reserveArgs={requestId:randomUUID(),id:target.id,conversationId:target.conversationId,revision:target.revision,workIds:[coordinatorWorkId],brief:"Implement and deliver"};
  const reservation=JSON.parse((await tool("reserve_chat",reserveArgs)).content[0].text);assert.equal(reservation.availability,"Reserved");
  await page.getByRole("button",{name:"New worker grant",exact:true}).click();
- await page.getByRole("combobox",{name:"Worker chat slot"}).selectOption(target.id);
+ await page.getByRole("combobox",{name:"Worker chat slot"}).selectOption(target.conversationId);
  await page.getByRole("button",{name:"Create worker grant",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Worker grant created"}).waitFor();
  const workerGrants=await page.evaluate(p=>window.architect.workerList(p,"local"),project.id);
@@ -1051,6 +1051,9 @@ try{
   workerSlotId:s.id,workerConversationId:s.conversationId,remoteAcknowledged:true
  },"remote"),{p:project.id,s:target});
  await access(retiredRemote.configPath);
+ await page.getByRole("button",{name:"New worker grant",exact:true}).click();
+ const pendingGrantPicker=page.getByRole("combobox",{name:"Worker chat slot"});
+ await pendingGrantPicker.selectOption(target.conversationId);
  const handoffArgs={projectId:project.id,id:target.id,conversationId:target.conversationId,revision:delivered.revision,
   requestId:randomUUID(),provider:"ChatGPT",link:"",note:"Successor"};
  const doHandoff=args=>page.evaluate(a=>window.architect.call("chat.handoff",a),args);
@@ -1062,10 +1065,18 @@ try{
  const remainingAfterHandoff=await page.evaluate(p=>window.architect.workerList(p,"local"),project.id);
  assert.deepEqual(remainingAfterHandoff.map(grant=>grant.grantId),[secondGrant.grantId]);
  await page.getByText("Conversation grants (1)",{exact:true}).waitFor();
+ await page.waitForFunction(()=>document.querySelector('[aria-label="Worker chat slot"]')?.value==="");
+ const confirmWorkerGrant=page.getByRole("button",{name:"Create worker grant",exact:true});
+ assert.equal(await confirmWorkerGrant.isEnabled(),false,"Retired conversation must clear the pending grant selection");
+ await pendingGrantPicker.selectOption(successor.conversationId);
+ await confirmWorkerGrant.click();
+ await page.getByText("Worker grant created",{exact:true}).waitFor();
+ const intermediateGrant=(await page.evaluate(p=>window.architect.workerList(p,"local"),project.id))
+  .find(grant=>grant.workerConversationId===successor.conversationId);
+ assert.ok(intermediateGrant);
  const authorizeSuccessor=slot=>page.evaluate(({p,s})=>window.architect.workerEnable(p,{
   workerSlotId:s.id,workerConversationId:s.conversationId
  },"local"),{p:project.id,s:slot});
- const intermediateGrant=await authorizeSuccessor(successor);
  const latestSlot=await doHandoff({...handoffArgs,conversationId:successor.conversationId,revision:successor.revision,requestId:randomUUID()});
  await assert.rejects(access(intermediateGrant.configPath),{code:"ENOENT"});
  const latestGrant=await authorizeSuccessor(latestSlot);

@@ -11,7 +11,7 @@ export function WorkerGrants({projectId,mode,documents,registers,repo,github,mor
  const [shareGithub,setShareGithub]=useState(false);
  useEffect(()=>{setShareGithub(false);},[github?.scopeId]);
  const [doc,setDoc]=useState(""),[docWrite,setDocWrite]=useState(false),[reg,setReg]=useState(""),[regWrite,setRegWrite]=useState(false),[ack,setAck]=useState(false);
- const chosen=slots.find(v=>v.id===selected),remote=mode==="remote";
+ const chosen=slots.find(v=>v.conversationId===selected),remote=mode==="remote";
  const refreshRequest=useRef(0);
  async function refresh(offset=0){
   const request=++refreshRequest.current;
@@ -45,7 +45,8 @@ export function WorkerGrants({projectId,mode,documents,registers,repo,github,mor
  
  {grants.map(s=><Layout className="worker-grant" key={s.grantId}><Layout><Text as="strong">{s.workerLabel}</Text><Text as="small">{s.workerConversationId}</Text><Text as="small">Architecture: {s.architectureShared?(s.architectureWrite?"Read / write":"Read only"):"Private"}</Text><Text as="small">Document: {s.documentId?(s.documentTitle||"Selected")+(s.documentWrite?" · R/W":" · R/O"):"Private"}</Text><Text as="small">{s.lastSuccess?"Last request "+new Date(s.lastSuccess).toLocaleString():"No successful request yet"}</Text></Layout><Layout className="context-tools"><Button onClick={()=>copy(s)}>Copy worker configuration</Button><Button disabled={busy} onClick={()=>revoke(s.grantId!)}>Revoke worker grant</Button></Layout></Layout>)}
  {open&&<FieldGroup disabled={busy} className="worker-form">
- <FieldLabel className="edit-label">Conversation<FieldSelect aria-label="Worker chat slot" value={selected} onChange={e=>setSelected(e.target.value)}><FieldOption value="">Select a chat slot</FieldOption>{slots.map(s=><FieldOption key={s.id} value={s.id}>{s.label} · {s.role} · {s.availability}</FieldOption>)}</FieldSelect></FieldLabel>
+ <FieldLabel className="edit-label">Conversation<FieldSelect aria-label="Worker chat slot" value={chosen?.conversationId||""} onChange={e=>setSelected(e.target.value)}><FieldOption value="">Select a chat slot</FieldOption>{slots.map(s=><FieldOption key={s.id} value={s.conversationId}>{s.label} · {s.role} · {s.availability}</FieldOption>)}</FieldSelect></FieldLabel>
+ {chosen&&<Text as="small" className="muted">{chosen.conversationId}</Text>}
  {more!==null&&<Button onClick={()=>refresh(more)}>More chat slots</Button>}
  {chosen&&<Text as="p" className="muted">Bound to {chosen.conversationId}. Current assignment, assigned work, start and delivery are included.</Text>}
  <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={write} onChange={e=>setWrite(e.target.checked)}/> Worker can update AI-visible Knowledge</FieldLabel>
