@@ -375,6 +375,7 @@ try{
  await writeFile(join(source,"history.txt"),"new\n");git("add","history.txt");git("commit","-m","Second history fixture");const secondGit=git("rev-parse","HEAD");git("gc","--prune=now");
  await writeFile(join(source,".env"),"DO_NOT_INDEX=1");
  await writeFile(join(source,"main.ts"),"import {helper} from './helper';\nimport '@fixture/helper';\nexport const run=()=>helper();\n");await writeFile(join(source,"helper.ts"),"export function helper(){return 1;}\n");
+ await writeFile(join(source,"broken.ts"),"export function incomplete( {\n");
  await writeFile(join(source,"tsconfig.json"),'{ "extends": "./alias-base.json" }');
  await writeFile(join(source,"alias-base.json"),'{ "compilerOptions": { "paths": { "@fixture/*": ["./*"] }, }, }');
  // Use the real Electron IPC contract to attach the fixture; the native folder picker is not automated.
@@ -385,6 +386,13 @@ try{
  await page.getByRole("button",{name:/example.rs/}).click();
  await page.locator(".source-code").filter({hasText:"fn smoke()"}).waitFor();
  assert.equal(await page.getByRole("button",{name:/\.env/}).count(),0);
+ await page.getByText("Index details",{exact:true}).click();
+ await page.getByRole("button",{name:"Incomplete syntax (1)",exact:true}).click();
+ await page.getByRole("button",{name:/broken\.ts.*Syntax errors/}).waitFor();
+ assert.equal(await page.getByRole("button",{name:/example\.rs/}).count(),0);
+ await page.getByRole("button",{name:"Incomplete syntax (1)",exact:true}).click();
+ await page.getByRole("button",{name:/example\.rs/}).waitFor();
+ console.log("Repository syntax coverage: incomplete files and diagnostic reason PASS");
  await writeFile(join(source,"example.rs"),"fn changed_smoke() {}\n");
  await page.getByRole("button",{name:"Reload file",exact:true}).click();
  await page.locator(".source-code").filter({hasText:"fn changed_smoke()"}).waitFor();

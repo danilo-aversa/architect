@@ -8,12 +8,25 @@ type GitPatch={path:string;patch:string;before:string|null;after:string|null};
 type GitHistory={head:string;items:GitCommit[];nextOffset:number|null;partial:boolean;reason:string|null};
 export type GitHead={state:string;branch:string|null;commit:string|null;detail:string;checkedAtMs:number;metadataAccess?:"ordinary"|"required"|"granted"};
 type Status={watchEnabled:boolean;watchPending:boolean;watchFaulted:boolean;attached:boolean;status:string;hasSnapshot:boolean;generation:string|null;snapshotAtMs:number|null;files:number;semanticFacts:number;semanticPartialFiles:number;callSites:number;callPartialFiles:number;parserVersion:string;partial:boolean;errors:number;changed:number;removed:number;readBytes:number;warmCacheHits:number;elapsedMs:number;visited:number;found:number;error?:string};
-type FileRef={path:string;size:number;kind:string};
+type FileRef={path:string;size:number;kind:string;syntaxIssue?:string};
 type Range={startByte:number;endByte:number;line:number;byteColumn:number};
 type Fact={path:string;hash:string;name:string;kind:string;range:Range;declarationRange:Range;language:string;parseStatus:string;syntaxErrors:boolean;resolution?:{status:string;candidates?:string[];reason?:string;config?:string;partialInventory?:boolean}};
 type Preview={path:string;hash:string;size:number;offset:number;firstLine:number;text:string;nextOffset:number|null;changedSinceScan:boolean;generation:string};
 type FileInfo={path:string;hash:string|null;generation:string;language:string|null;parseStatus:string;syntaxErrors:boolean|null;symbols:number;imports:number;calls:number;callsPartial:boolean};
 type Mode="files"|"symbols"|"imports"|"calls";
+const syntaxIssueLabels:Record<string,string>={
+ "syntax-errors":"Syntax errors",
+ "too-large":"File exceeds parser size limit",
+ large:"File exceeds index size limit",
+ budget:"Syntax extraction budget reached",
+ partial:"Parser limits reached",
+ "grammar-error":"Parser unavailable",
+ "parse-timeout":"Parser timed out",
+ cancelled:"Analysis cancelled",
+ uninspected:"Scan read limit reached",
+ changed:"File changed during scan",
+ unreadable:"File could not be read",
+};
 const api=window.architect;
 const encoder=new TextEncoder();
 const formatError=(e:unknown)=>e instanceof Error?e.message:String(e);
@@ -106,6 +119,7 @@ function LocalGitChangesDialog({projectId, head, onClose}: {projectId: string; h
 export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()=>void}){
  const [status,setStatus]=useState<Status|null>(null),[files,setFiles]=useState<FileRef[]>([]),[facts,setFacts]=useState<Fact[]>([]);
  const [mode,setMode]=useState<Mode>("files"),[exact,setExact]=useState(false),[query,setQuery]=useState(""),[scope,setScope]=useState<string|null>(null),[more,setMore]=useState<number|null>(null);
+ const [incompleteOnly,setIncompleteOnly]=useState(false);
  const [preview,setPreview]=useState<Preview|null>(null),[selected,setSelected]=useState<Fact|null>(null),[info,setInfo]=useState<FileInfo|null>(null);
  const [message,setMessage]=useState(""),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
  const [gitChangesOpen,setGitChangesOpen]=useState(false);
@@ -162,7 +176,7 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
    const ticket=++listTicket.current;setLoading(true);
    try{
      if(mode==="files"){
-       const r=await api.call<{items:FileRef[];nextOffset:number|null;generation:string}>("repository.list",{projectId,query,limit:60,offset,generation});
+       const r=await api.call<{items:FileRef[];nextOffset:number|null;generation:string}>("repository.list",{projectId,query,limit:60,offset,generation,incompleteSyntaxOnly:incompleteOnly});
        if(ticket===listTicket.current){setFiles(v=>offset?[...v,...r.items]:r.items);setFacts([]);setMore(r.nextOffset);}
      }else{
        const r=await api.call<{items:Fact[];nextOffset:number|null;generation:string}>("repository.semantic.search",{projectId,query,kind:mode,matchMode:exact?"exact":"contains",limit:25,offset,generation,...(scope?{path:scope}:{})});
@@ -175,7 +189,7 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
    listTicket.current++;setFiles([]);setFacts([]);setMore(null);setLoading(false);
    if(!generation)return;
    const timer=setTimeout(()=>void load(),180);return()=>{clearTimeout(timer);listTicket.current++;};
- },[generation,mode,query,scope,exact]);
+ },[generation,mode,query,scope,exact,incompleteOnly]);
  useEffect(()=>{
    previewTicket.current++;
    if(preview&&generation!==preview.generation){setPreview(null);setInfo(null);setSelected(null);setMessage("Repository snapshot changed. Select a current result.");}
@@ -197,8 +211,8 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
      if(ticket===previewTicket.current)setInfo(meta);
    }catch(e){if(ticket===previewTicket.current)setMessage(formatError(e));}
  }
- function chooseMode(next:Mode){setExact(false);setMode(next);setScope(null);setQuery("");}
- function inFile(next:Mode){if(!preview)return;setExact(false);setMode(next);setScope(preview.path);setQuery("");}
+ function chooseMode(next:Mode){setIncompleteOnly(false);setExact(false);setMode(next);setScope(null);setQuery("");}
+ function inFile(next:Mode){if(!preview)return;setIncompleteOnly(false);setExact(false);setMode(next);setScope(preview.path);setQuery("");}
  return <WorkspacePage title="Repository" className="repository-dialog" onClose={onClose}>
  {!status?<Text as="p" className="muted">Loading repository status…</Text>:!status.attached?<WorkspaceEmpty icon="studio" message="No repository attached"/>:<>
 <Layout className="repository-grid"><Layout as="section" aria-label="Indexed files and symbols" className="repository-list"><CollectionHeader label="Index"/>
@@ -206,7 +220,7 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  {scope&&<Layout className="context-tools"><Text as="small" className="muted">{scope}</Text><Button onClick={()=>setScope(null)}>All files</Button></Layout>}
  <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label={mode==="files"?"Search repository files":"Search syntax observations"} value={query} onChange={e=>setQuery(e.target.value)} placeholder={mode==="files"?"Search file paths":"Search name or path"}/></FieldLabel> <Layout className="collection-modes">{(["files","symbols","imports","calls"] as Mode[]).map(m=><Button key={m} aria-pressed={mode===m} onClick={()=>chooseMode(m)}>{m==="files"?"Files":m==="symbols"?"Symbols":m==="imports"?"Imports":"Calls"}</Button>)}</Layout>
  {mode!=="files"&&<><Button variant={exact?"primary":"secondary"} onClick={()=>setExact(!exact)}>Exact name</Button>{mode==="calls"&&status.callPartialFiles>0&&<Text as="small" className="muted">{status.callPartialFiles} incomplete call indexes</Text>}</>}
- {files.map(f=><ListRow key={f.path} selected={preview?.path===f.path} onClick={()=>open(f.path)}><Text as="strong">{f.path}</Text><Text className="muted">{f.kind} · {f.size.toLocaleString()} B</Text></ListRow>)}
+ {files.map(f=><ListRow key={f.path} selected={preview?.path===f.path} onClick={()=>open(f.path)}><Text as="strong">{f.path}</Text><Text className="muted">{f.kind} · {f.size.toLocaleString()} B</Text>{f.syntaxIssue&&<Text className="muted">{syntaxIssueLabels[f.syntaxIssue]??"Analysis incomplete"}</Text>}</ListRow>)}
  {facts.map(f=><ListRow key={f.path+":"+f.range.startByte+":"+f.kind} selected={selected?.path===f.path&&selected.range.startByte===f.range.startByte} onClick={()=>open(f.path,0,f.hash,f)}><Text as="strong">{f.name}</Text><Text className="muted">{f.kind} · {f.path}:{f.range.line}</Text>{f.resolution&&<Text className="muted">{f.resolution.status}</Text>}</ListRow>)}
  {loading&&<Text as="small" className="muted">Loading…</Text>}{!loading&&generation&&!files.length&&!facts.length&&<Text as="p" className="muted">No matching results.</Text>}
  {more!==null&&<Button disabled={loading} onClick={()=>load(more)}>More results</Button>}</Layout>
@@ -216,7 +230,11 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  <AccordionSection label="Index details">{preview&&<Metrics label="Repository index" items={[{label:"Status",value:status.status+(status.partial?" · partial":"")},{label:"Files",value:status.files.toLocaleString()},{label:"Syntax observations",value:status.semanticFacts.toLocaleString()},{label:"Call sites",value:status.callSites.toLocaleString()}]}/>}{status.hasSnapshot&&<Metrics label="Last scan" items={[{label:"Changed",value:status.changed},{label:"Removed",value:status.removed},{label:"Read errors",value:status.errors},{label:"Warm cache hits",value:status.warmCacheHits},{label:"Duration",value:(status.elapsedMs/1000).toFixed(2)+" s"}]}/>}{status.snapshotAtMs!==null&&<Text as="p" className="muted">Snapshot: {new Date(status.snapshotAtMs).toLocaleString()}. {status.watchEnabled?"":"Manual refresh; changes may not yet be indexed."}</Text>}
  {status.watchEnabled&&<Text as="p" className="muted">{status.watchFaulted?"Auto refresh degraded; disable and re-enable to restore notifications. Periodic reconciliation continues.":status.watchPending?"File changes pending; displayed snapshot may be stale.":"Auto refresh enabled while Architect is running."}</Text>}
  {status.partial&&<Text as="p" className="muted">Inventory is incomplete. Deletion counts are suppressed; missing paths are not proof of deletion.</Text>}
- {status.semanticPartialFiles>0&&<Text as="p" className="muted">{status.semanticPartialFiles} supported files have incomplete syntax evidence (size, parser limits or syntax errors).</Text>}</AccordionSection>
+ {(status.semanticPartialFiles>0||incompleteOnly)&&<Button aria-pressed={mode==="files"&&incompleteOnly} onClick={()=>{
+  const active=mode==="files"&&incompleteOnly;
+  chooseMode("files");
+  setIncompleteOnly(!active);
+ }}>{"Incomplete syntax ("+status.semanticPartialFiles+")"}</Button>}</AccordionSection>
 {!preview&&<Metrics label="Repository index" items={[{label:"Status",value:status.status+(status.partial?" · partial":"")},{label:"Files",value:status.files.toLocaleString()},{label:"Syntax observations",value:status.semanticFacts.toLocaleString()},{label:"Call sites",value:status.callSites.toLocaleString()}]}/>}{preview?<><RecordToolbar label={<Text as="strong" title={preview.path}>{preview.path}</Text>}><Button presentation="icon" aria-label="Reload file" title="Reload file" onClick={()=>open(preview.path)}><Icon name="clock"/></Button><Button presentation="icon" aria-label="Copy" title="Copy" onClick={async()=>{try{await api.copyText(preview.text);setMessage("Preview copied");}catch(e){setMessage(formatError(e));}}}><Icon name="copy"/></Button></RecordToolbar>
  {preview.changedSinceScan?<Text as="p" className="muted">Current bytes differ from indexed snapshot. Rescan before using syntax references.</Text>:info?.hash===preview.hash&&<Layout className="context-tools"><Text>{info.language??"Unsupported language"} · {info.parseStatus}{info.syntaxErrors?" · syntax errors":""}</Text><Button onClick={()=>inFile("symbols")}>File symbols ({info.symbols})</Button><Button onClick={()=>inFile("imports")}>File imports ({info.imports})</Button><Button onClick={()=>inFile("calls")}>File calls ({info.calls})</Button></Layout>}
  {selected&&<Layout className="syntax-evidence"><Text as="strong">{selected.kind} · {selected.name}</Text><Text as="p" className="muted">Line {selected.range.line}, UTF-8 byte column {selected.range.byteColumn} · {selected.language} · {selected.parseStatus}{selected.syntaxErrors?" · recovered syntax":""}</Text>

@@ -94,7 +94,7 @@ fn write_disk_cache(path:&Path,identity:&str,s:&Snapshot)->Result<()>{
         fs::rename(&temp,path)?;Ok(())})();let _=fs::remove_file(&temp);result
 }
 #[derive(Clone,Debug)]
-struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,analysis:Option<Arc<Analysis>>,aliases:Option<Arc<std::result::Result<repository_aliases::Config,&'static str>>>}
+struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,syntax_issue:Option<&'static str>,analysis:Option<Arc<Analysis>>,aliases:Option<Arc<std::result::Result<repository_aliases::Config,&'static str>>>}
 struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64,warm_hits:u64}
 #[derive(Clone)]
 struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
@@ -461,9 +461,16 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
         // previously truncated analysis is retried during full reconciliation.
         if analysis.as_ref().is_some_and(|a|a.facts.len()>MAX_FACTS_TOTAL.saturating_sub(semantic_count)){analysis=None;}
         if let Some(a)=&mut analysis{let remaining=MAX_CALLS_TOTAL.saturating_sub(call_count);if a.calls.len()>remaining{let a=Arc::make_mut(a);a.calls.truncate(remaining);a.calls_partial=true;}}
-        if let Some(a)=&analysis{semantic_count+=a.facts.len();call_count+=a.calls.len();if a.status!="complete"||a.syntax_errors{semantic_partial+=1;}if a.calls_partial{call_partial+=1;}}
-        else if grammar.is_some()&&kind!="binary"{semantic_partial+=1;call_partial+=1;}
-        let e=Entry{path:rel,size,modified,kind,hash:digest,analysis,aliases};
+        let syntax_issue=match analysis.as_ref(){
+            Some(a) if a.status!="complete"=>Some(a.status),
+            Some(a) if a.syntax_errors=>Some("syntax-errors"),
+            None if grammar.is_some()&&kind!="binary"=>Some(if kind=="text"{"budget"}else{kind}),
+            _=>None,
+        };
+        if syntax_issue.is_some(){semantic_partial+=1;}
+        if let Some(a)=&analysis{semantic_count+=a.facts.len();call_count+=a.calls.len();if a.calls_partial{call_partial+=1;}}
+        else if syntax_issue.is_some(){call_partial+=1;}
+        let e=Entry{path:rel,size,modified,kind,hash:digest,syntax_issue,analysis,aliases};
         if old_entry.map_or(true,|o|o.size!=e.size||o.modified!=e.modified||o.hash!=e.hash||o.kind!=e.kind){changed+=1;}
         files.push(e);job.found.store(files.len() as u64,Ordering::Relaxed);
     }
@@ -565,8 +572,14 @@ fn snapshot(p:&str,root:&Path)->Result<Arc<Snapshot>>{
 fn list(p:&str,root:&Path,a:&Value)->Result<Value>{
     let s=snapshot(p,root)?;check_generation(a,&s)?;let q=a.get("query").and_then(Value::as_str).unwrap_or("").to_lowercase();
     ensure!(q.len()<=512,"Search too long");
-    let (l,o)=page(a);let matching=s.files.iter().filter(|e|q.is_empty()||e.path.to_lowercase().contains(&q));
-    let mut items:Vec<_>=matching.skip(o as usize).take((l+1) as usize).map(|e|json!({"path":e.path,"size":e.size,"kind":e.kind,"hash":e.hash})).collect();
+    let incomplete_only=a["incompleteSyntaxOnly"]==true;
+    let (l,o)=page(a);
+    let matching=s.files.iter().filter(|e|(!incomplete_only||e.syntax_issue.is_some())&&(q.is_empty()||e.path.to_lowercase().contains(&q)));
+    let mut items:Vec<_>=matching.skip(o as usize).take((l+1) as usize).map(|e|{
+        let mut item=json!({"path":e.path,"size":e.size,"kind":e.kind,"hash":e.hash});
+        if incomplete_only{item["syntaxIssue"]=json!(e.syntax_issue);}
+        item
+    }).collect();
     let more=items.len()>l as usize;items.truncate(l as usize);
     Ok(json!({"items":items,"nextOffset":if more{Some(o+l)}else{None},"partial":s.partial,"generation":s.generation}))
 }
@@ -937,6 +950,7 @@ mod tests{
         let entry=initial.files.iter().find(|file|file.path=="limited.ts").unwrap();
         let analysis=entry.analysis.as_ref().unwrap();
         assert_eq!(analysis.status,"partial");
+        assert_eq!(entry.syntax_issue,Some("partial"));
         assert_eq!(analysis.facts.len(),semantic::MAX_FACTS_PER_FILE);
         assert!(reusable_analysis(analysis,semantic::MAX_FACTS_PER_FILE));
         assert!(!reusable_analysis(analysis,semantic::MAX_FACTS_PER_FILE-1));
