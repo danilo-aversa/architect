@@ -158,7 +158,7 @@ const MAX_IMPORT_ROWS:usize=5000;
 fn delimiter(a:&Value)->Result<char>{
     match s(a,"delimiter")?{"comma"=>Ok(','),"semicolon"=>Ok(';'),"tab"=>Ok('\t'),_=>bail!("Unknown delimiter")}
 }
-fn parse_delimited(text:&str,separator:char)->Result<Vec<Vec<String>>>{
+fn parse_delimited_fields(text:&str,separator:char)->Result<Vec<Vec<String>>>{
     ensure!(!text.contains('\0'),"Delimited file contains NUL bytes");
     #[derive(PartialEq,Eq)]enum State{Start,Plain,Quoted,Closed}
     let mut state=State::Start;let mut field=String::new();let mut row=Vec::new();let mut rows=Vec::new();let mut chars=text.trim_start_matches('\u{feff}').chars().peekable();
@@ -195,6 +195,10 @@ fn parse_delimited(text:&str,separator:char)->Result<Vec<Vec<String>>>{
     }
     ensure!(state!=State::Quoted,"Unclosed quoted field");
     if pending{push_field(&mut row,&mut field)?;push_row(&mut rows,&mut row)?;}
+    Ok(rows)
+}
+fn parse_delimited(text:&str,separator:char)->Result<Vec<Vec<String>>>{
+    let mut rows=parse_delimited_fields(text,separator)?;
     ensure!(!rows.is_empty(),"File has no header row");
     let mut names=HashSet::new();
     for h in &mut rows[0]{*h=h.trim().to_owned();ensure!(!h.is_empty()&&h.len()<=128&&!h.contains(['\r','\n']),"Column names must be nonempty, single-line and at most 128 bytes");ensure!(names.insert(h.to_ascii_lowercase()),"Duplicate column name: {}",h);}
@@ -304,6 +308,13 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let t=id(a,"registerId")?;
     match m{
         "register.get"=>detail(c,p,t),
+        "register.tsv.parse"=>{
+            table(c,p,t)?;
+            let rows=parse_delimited_fields(field(a,"text",64*1024,false)?,'\t')?;
+            let cells:usize=rows.iter().map(Vec::len).sum();
+            ensure!((1..=100).contains(&cells),"Paste requires 1–100 cells");
+            Ok(json!({"rows":rows}))
+        },
         "register.export.csv"=>export_csv(c,p,t,Path::new(field(a,"path",16384,true)?)),
         "register.query"=>query(c,p,t,a),
         "register.cell.get"=>{table(c,p,t)?;let r=id(a,"rowId")?;let k=id(a,"columnId")?;ensure_row(c,t,r)?;column(c,t,k)?;
@@ -431,5 +442,30 @@ mod tests{
         assert_eq!(a["items"][0]["cells"][&n]["value"],0);assert_eq!(a["items"][1]["cells"][&n]["value"],2);assert_eq!(a["nextOffset"],2);
         let b=dispatch(&mut c,"register.query",&json!({"projectId":p,"registerId":t,"sortColumnId":n,"limit":2,"offset":2})).unwrap();
         assert_eq!(b["items"][0]["cells"][&n]["value"],10);assert_eq!(b["nextOffset"],Value::Null);
+    }
+    #[test]
+    fn register_paste_parses_grids_without_headers_or_cell_writes() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let other = project(&mut c);
+        let register = uid();
+        dispatch(&mut c, "register.create", &json!({
+            "projectId":p,"registerId":register,"name":"Clipboard"
+        })).unwrap();
+        let mut args = json!({
+            "projectId":p,"registerId":register,"text":"001\t\"quoted\tcell\"\r\n002\t\r\n"
+        });
+        let result=dispatch(&mut c,"register.tsv.parse",&args).unwrap();
+        assert_eq!(result["rows"],json!([["001","quoted\tcell"],["002",""]]));
+        args["text"] = json!("one\ttwo\nthree");
+        assert!(dispatch(&mut c,"register.tsv.parse",&args).is_err());
+        args["text"] = json!("x\n".repeat(101));
+        assert!(dispatch(&mut c,"register.tsv.parse",&args).is_err());
+        args["text"] = json!("x");
+        args["projectId"] = json!(other);
+        assert!(dispatch(&mut c,"register.tsv.parse",&args).is_err());
+        assert_eq!(dispatch(&mut c,"register.query",&json!({
+            "projectId":p,"registerId":register
+        })).unwrap()["totalRows"],0);
     }
 }
