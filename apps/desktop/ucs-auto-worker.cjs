@@ -50,7 +50,7 @@ function discover(cfg){
   }
   return {props:props.slice(0,64),slots,callbacks,events:callbacks.filter(x=>x.event).slice(0,1).map(x=>({name:x.event,payload:"none"}))};
  }
- const ordered=sfList.filter(sf=>/(?:^|\/)(?:ui|components?|design-system)(?:\/|$)/i.test(relative(sf))).sort((a,b)=>Number(/\/index\.[jt]sx?$/.test(relative(b)))-Number(/\/index\.[jt]sx?$/.test(relative(a)))||relative(a).localeCompare(relative(b)));
+ const uiSources=sfList.filter(sf=>/(?:^|\/)(?:ui|components?|design-system)(?:\/|$)/i.test(relative(sf)));const ordered=(uiSources.length?uiSources:sfList.filter(sf=>/\.[jt]sx$/.test(relative(sf))&&!/(?:main|entry|router)\.[jt]sx?$/.test(relative(sf)))).sort((a,b)=>Number(/\/index\.[jt]sx?$/.test(relative(b)))-Number(/\/index\.[jt]sx?$/.test(relative(a)))||relative(a).localeCompare(relative(b)));
  for(const sf of ordered){for(const e of exportsOf(sf)){
   const sym=actual(e),fn=getFn(sym),n=e.name==="default"?sym.name:e.name;
   if(!/^[A-Z][A-Za-z0-9_]*$/.test(n)||!fn||!isVisual(fn)||seen.has(sym))continue;
@@ -74,19 +74,21 @@ function discover(cfg){
  const generated=application?readGenerated(read(root,application.file)):null;
  for(const r of generated?.routes||[])routeNames.delete("#/"+r.key);
  function anchors(fn){
-  if(!fn)return [];const sf=fn.getSourceFile(),file=relative(sf),list=[];let serial=0;
-  function add(kind,node,value,extra={}){if(list.length>=48)return;list.push({name:kind+"_"+serial++,kind,file,start:node.getStart(sf),end:node.end,value,...extra});}
+  if(!fn)return [];const sf=fn.getSourceFile(),file=relative(sf),list=[],seen=new Map();
+  const isElement=n=>ts.isJsxElement(n)||ts.isJsxSelfClosingElement(n),tag=n=>ts.isJsxElement(n)?n.openingElement.tagName.getText(sf):ts.isJsxSelfClosingElement(n)?n.tagName.getText(sf):"";
+  function identity(node,kind,field=""){const parts=[kind,field];for(let n=node;n&&n!==fn;n=n.parent){if(isElement(n)){const t=tag(n),parent=n.parent,siblings=parent&&(ts.isJsxElement(parent)||ts.isJsxFragment(parent))?parent.children.filter(c=>isElement(c)&&tag(c)===t):[];parts.push(t+":"+Math.max(0,siblings.indexOf(n)));}else if(ts.isConditionalExpression(n))parts.push("conditional:"+hash(n.condition.getText(sf)).slice(0,10));}return kind+"_"+hash(parts).slice(0,12);}
+  function add(kind,node,value,extra={}){if(list.length>=256)return;const base=identity(node,kind,extra.field||""),count=seen.get(base)||0;seen.set(base,count+1);list.push({name:base+(count?"_"+count:""),kind,file,start:node.getStart(sf),end:node.end,value,...extra});}
   walk(fn,n=>{
-   if(ts.isJsxText(n)){const raw=n.getFullText(sf),v=raw.trim();if(v&&v.length<=256&&!/[\r\n]/.test(v))add("text",n,v,{start:n.pos,end:n.end,raw});}
+   if(ts.isJsxText(n)){const raw=n.getFullText(sf),v=raw.trim();if(v&&v.length<=256&&!/[\r\n]/.test(v))add("text",n,v,{start:n.pos,end:n.end});}
    if(ts.isJsxExpression(n)&&n.expression&&ts.isStringLiteral(n.expression)&&!ts.isJsxAttribute(n.parent)&&n.expression.text.length<=256)add("text",n,n.expression.text);
-   if(ts.isJsxAttribute(n)&&n.initializer&&["label","title","placeholder","aria-label","alt"].includes(n.name.getText())){const v=ts.isStringLiteral(n.initializer)?n.initializer:ts.isJsxExpression(n.initializer)&&n.initializer.expression&&ts.isStringLiteral(n.initializer.expression)?n.initializer.expression:null;if(v&&v.text.length<=256)add("label",n.initializer,v.text);}
+   if(ts.isJsxAttribute(n)&&n.initializer&&["label","title","placeholder","aria-label","alt","className","variant"].includes(n.name.getText())){const v=ts.isStringLiteral(n.initializer)?n.initializer:ts.isJsxExpression(n.initializer)&&n.initializer.expression&&ts.isStringLiteral(n.initializer.expression)?n.initializer.expression:null;if(v&&v.text.length<=256){const field=n.name.getText(),opening=n.parent.parent,sym=checker.getSymbolAtLocation(opening.tagName),target=sym&&getFn(actual(sym)),d=target&&contract(target,opening.tagName.getText()).props?.find(p=>p.name===field);add(field==="variant"||field==="className"?"property":"label",n.initializer,v.text,{field,...(d?.type==="enum"?{options:d.options}:{})});}}
   });
-  walk(fn,n=>{if(list.length>=50||!ts.isJsxElement(n)||list.some(a=>a.kind==="order"))return;const siblings=n.children.filter(c=>!(ts.isJsxText(c)&&!c.getFullText(sf).trim()));for(let i=0;i+1<siblings.length;i++){const a=siblings[i],b=siblings[i+1];if(!(ts.isJsxElement(a)&&ts.isJsxElement(b)))continue;const start=a.getStart(sf),end=b.end,between=sf.text.slice(a.end,b.getStart(sf));if(!/^\s*$/.test(between)||end-start>30000)continue;list.push({name:"order_"+serial++,kind:"order",file,start,end,firstEnd:a.end,secondStart:b.getStart(sf),value:"original"});break;}});
-  return list;
+  let reorder=null;walk(fn,n=>{if(reorder||!ts.isJsxElement(n))return;const siblings=n.children.filter(c=>!(ts.isJsxText(c)&&!c.getFullText(sf).trim()));for(let i=0;i+1<siblings.length;i++){const a=siblings[i],b=siblings[i+1];if(!(ts.isJsxElement(a)&&ts.isJsxElement(b))||tag(a)===tag(b))continue;const start=a.getStart(sf),end=b.end,between=sf.text.slice(a.end,b.getStart(sf));if(!/^\s*$/.test(between)||end-start>30000)continue;reorder={name:identity(n,"order",[tag(a),tag(b)].sort().join(":")),kind:"order",file,start,end,firstEnd:a.end,secondStart:b.getStart(sf),value:"original"};break;}});
+  const result=list.sort((a,b)=>a.name.localeCompare(b.name)).slice(0,reorder?63:64);if(reorder)result.push(reorder);return result.sort((a,b)=>a.name.localeCompare(b.name));
  }
  if(application)for(const route of [...routeNames].sort().slice(0,24)){
   const target=associations.get(route),a=anchors(target),id="auto.react.screen."+key(route);
-  const desc={key:id,revision:hash([application.file,route,a.map(x=>[x.name,x.kind])]),label:"Screen "+route.slice(2),props:a.map(x=>x.kind==="order"?{name:x.name,type:"enum",required:true,options:["original","reversed"],default:"original"}:{name:x.name,type:"string",required:true,default:""}),slots:[],events:[]};
+  const desc={key:id,revision:hash([application.file,route,a.map(x=>[x.name,x.kind,x.options])]),label:"Screen "+route.slice(2)+(a.length?"":" · preview only"),props:a.map(x=>x.kind==="order"?{name:x.name,type:"enum",required:true,options:["original","reversed"],default:"original"}:x.options?{name:x.name,type:"enum",required:true,options:x.options,default:x.options[0]}:{name:x.name,type:"string",required:true,default:""}),slots:[],events:[]};
   const sourceFile=target?relative(target.getSourceFile()):application.file,sourceHash=hash(read(root,sourceFile));
   routeDefs.push(desc);routeEntries.push({key:key(route),label:desc.label,componentKey:id,hashRoute:route,anchors:a,sourceHash,editable:a.length>0,sourceFile});
  }
@@ -108,7 +110,7 @@ function generateBlock(discovery,routes,originalName,exportName){
  function relative(f){const p=path.posix.relative(from,f).replace(/\.[cm]?[jt]sx?$/,"");return p.startsWith(".")?p:"./"+p;}
  for(const id of [...used].sort()){const e=discovery.entries[id];ensure(e,"A new screen must use actual project library components, not an opaque route");const alias="ArchitectUcsComponent"+Object.keys(aliases).length;aliases[id]={alias,callbacks:e.callbacks};imports.push("import * as "+alias+" from "+literal(relative(e.file))+";");}
  // The original application imports its own global styles; do not reorder them.
- function jsx(composition,id){const n=composition.nodes.find(n=>n.id===id),d=aliases[n.componentKey];ensure(d,"Unknown generated component");const props={...n.props},text=props.childrenText;delete props.childrenText;const children=(n.slots.body||[]).map(c=>jsx(composition,c));const cb=d.callbacks.map(c=>literal(c.name)+":()=>{}");const expr="ArchitectUcsReact.createElement("+d.alias+"["+literal(discovery.entries[n.componentKey].exportName)+"],{..."+literal(props)+(cb.length?","+cb.join(","):"")+"}"+(children.length?","+children.join(","):text!==undefined?","+literal(text):"")+")";return expr;}
+ function jsx(composition,id){const n=composition.nodes.find(n=>n.id===id),d=aliases[n.componentKey];ensure(d,"Unknown generated component");const props={...n.props},text=props.childrenText;delete props.childrenText;const children=(n.slots.body||[]).map(c=>jsx(composition,c));const cb=d.callbacks.map(c=>literal(c.name)+":()=>{}");const expr="ArchitectUcsReact.createElement("+d.alias+"["+literal(discovery.entries[n.componentKey].exportName)+"],{..."+literal(props)+" as const"+(cb.length?","+cb.join(","):"")+"}"+(children.length?","+children.join(","):text!==undefined?","+literal(text):"")+")";return expr;}
  const views=routes.map((r,i)=>"function ArchitectUcsView"+i+"(){return ArchitectUcsReact.createElement('div',{className:"+literal(discovery.wrapperClass)+",'data-theme':"+literal(r.scenario.theme)+",'data-app-theme':"+literal(r.scenario.theme)+"},"+jsx(r.composition,r.composition.rootId)+");}");
  const meta=Buffer.from(JSON.stringify({routes,originalName,exportName}),"utf8").toString("base64");
  return BEGIN+meta+" */\n"+imports.join("\n")+"\n"+views.join("\n")+"\nexport function "+exportName+"(){const hash=ArchitectUcsReact.useSyncExternalStore(cb=>{window.addEventListener('hashchange',cb);return()=>window.removeEventListener('hashchange',cb)},()=>location.hash,()=>\"\");"+routes.map((r,i)=>"if(hash==="+literal("#/"+r.key)+")return <ArchitectUcsView"+i+"/>;").join("")+"return <"+originalName+"/>;}\n";

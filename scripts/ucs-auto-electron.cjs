@@ -41,14 +41,14 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
    const record=await core.call("architecture.save",{projectId:p,id:randomUUID(),name:"Ordinary source screen",kind:"UI pattern",status:"Planned",description:"",model:{ui:{subtype:"Prototype",key:"prototype.aua.test",provenance:"Declared",externalComposition:design}}});
    assert.deepEqual((await core.call("architecture.get",{projectId:p,id:record.id})).model.ui.externalComposition,design);
    const edited=structuredClone(acquired.composition),node=edited.nodes[0],textKey=Object.keys(node.props).find(k=>node.props[k]==="Color theme");assert.ok(textKey,"Missing source-linked text");
-   node.props[textKey]="Interface palette";
+   node.props[textKey]="Interface palette";const orderKey=Object.keys(node.props).find(k=>k.startsWith("order_"));assert.ok(orderKey,"Missing static sibling reorder");node.props[orderKey]="reversed";
    const payload={key:acquired.key,label:acquired.label,expectedRevision:acquired.revision,composition:edited,scenario:acquired.scenario};
    const plan=await client.plan(p,payload);assert.equal(plan.length,1);assert.ok(plan[0].after.includes("Interface palette"));
    sourcePath=path.join(root,plan[0].path);original=fs.readFileSync(sourcePath);
    const editedFrame=await client.render(p,edited,acquired.scenario),editedWindow=client.state.sessions.get(editedFrame.sessionId).window;
    for(let i=0;i<80;i++){if(await editedWindow.webContents.executeJavaScript("document.body.innerText.includes('Interface palette')"))break;if(i===79)throw Error("Edited real source did not render");await new Promise(r=>setTimeout(r,150));}
    fs.appendFileSync(sourcePath,"\n// concurrent source edit\n");await assert.rejects(client.apply(p,payload),/conflict|changed/i);fs.writeFileSync(sourcePath,original);
-   const applied=await client.apply(p,payload);assert.notEqual(applied.revision,acquired.revision);assert.ok(fs.readFileSync(sourcePath,"utf8").includes("Interface palette"));assert.ok(Object.values(applied.composition.nodes[0].props).includes("Interface palette"));
+   const applied=await client.apply(p,payload);assert.notEqual(applied.revision,acquired.revision);assert.ok(fs.readFileSync(sourcePath,"utf8").includes("Interface palette"));assert.ok(Object.values(applied.composition.nodes[0].props).includes("Interface palette"));assert.ok(fs.readFileSync(sourcePath,"utf8").indexOf('<section className="sc-preferences-content"')<fs.readFileSync(sourcePath,"utf8").indexOf('<nav className="sc-preferences-nav"'));
    const result=await client.render(p,applied.composition,applied.scenario),final=client.state.sessions.get(result.sessionId).window;
    for(let i=0;i<80;i++){if(await final.webContents.executeJavaScript("document.body.innerText.includes('Interface palette')"))break;if(i===79)throw Error("Applied actual route did not render");await new Promise(r=>setTimeout(r,150));}
    console.log("UCS_AUA_SOURCE_ROUNDTRIP PASS",JSON.stringify({actualRepository:true,actualCore:true,realComponentVariants:true,realRoute:true,sourceConflictRejected:true,sourceApplied:true,reacquired:true}));

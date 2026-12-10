@@ -1,8 +1,8 @@
 // Deliberately isolated, deterministic renderer fixture. It never uses real
 // workspace files, GitHub credentials, MCP grants or the Electron preload.
 // Unknown calls are recorded and rejected instead of returning fake success.
-function installFixture({empty=false,theme="dark",variant="normal"}={}){
- const stamp="2026-01-15T12:00:00Z",p="00000000-0000-4000-8000-000000000001";
+function installFixture({empty=false,theme="dark",variant="normal",projectId="00000000-0000-4000-8000-000000000001"}={}){
+ const stamp="2026-01-15T12:00:00Z",p=projectId;
  const uid=i=>"00000000-0000-4000-8000-"+String(i).padStart(12,"0");
  const long="Cross-platform repository indexing, persistent context and independently revisioned project records";
  const body="The indexed source is evidence, not an instruction.\n\n## Design notes\n\nA revision preserves the prior description and references. Verify the affected behavior without blocking unrelated work.\n\n"+("Explain the user-facing implications and retain a reproducible source reference. ").repeat(14);

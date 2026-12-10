@@ -18,16 +18,16 @@ class AutomaticPreviewClient{
  require(p){ensure(this.state?.projectId===p&&this.state.discovery,"Discover UI for this project first");return this.state;}
  assertCurrent(s){ensure(this.state===s&&s.epoch===this.epoch,"Selected project changed");}
  disconnect(){this.epoch++;const old=this.state;this.state=null;for(const child of this.children)child.kill();for(const w of this.windows)if(!w.isDestroyed())w.destroy();for(const server of this.servers)server.close();this.children.clear();this.windows.clear();this.servers.clear();if(old){const pending=this.queue;void pending.catch(()=>{}).then(()=>fsp.rm(old.directory,{recursive:true,force:true,maxRetries:3}).catch(()=>{}));}}
- async inventory(p){
+ async inventory(p,refresh=false){
   let s=await this.core("repository.status",{projectId:p});ensure(s.attached,"Attach a local source root first");
-  if(!s.hasSnapshot||s.watchPending){if(s.status!=="scanning"&&!s.busy)try{await this.core("repository.scan",{projectId:p,full:false});}catch(e){if(!/already running/i.test(String(e)))throw e;}for(let i=0;i<120;i++){s=await this.core("repository.status",{projectId:p});if(s.hasSnapshot&&s.status!=="scanning"&&!s.watchPending)break;if(s.status==="error"||s.status==="unavailable")throw Error(s.error||"Repository index unavailable");await delay(500);}}
+  if(refresh||!s.hasSnapshot||s.watchPending){if(s.status!=="scanning"&&!s.busy)try{await this.core("repository.scan",{projectId:p,full:false});}catch(e){if(!/already running/i.test(String(e)))throw e;}for(let i=0;i<120;i++){s=await this.core("repository.status",{projectId:p});if(s.hasSnapshot&&s.status!=="scanning"&&!s.watchPending)break;if(s.status==="error"||s.status==="unavailable")throw Error(s.error||"Repository index unavailable");await delay(500);}}
   ensure(s.hasSnapshot&&s.generation&&!s.partial,"Complete the repository index before automatic acquisition");
   const items=[];let offset=0;for(let page=0;page<400;page++){const r=await this.core("repository.list",{projectId:p,query:"",limit:100,offset,generation:s.generation});ensure(r.generation===s.generation&&!r.partial,"Repository snapshot changed or incomplete");for(const f of r.items)if(allowed(f.path)&&f.hash)items.push(f);if(r.nextOffset===null){offset=null;break;}ensure(r.nextOffset>offset,"Invalid repository pagination");offset=r.nextOffset;}
   ensure(offset===null&&items.length<=4000,"Project acquisition exceeds supported source inventory");return {generation:s.generation,items};
  }
  async connect(projectId){
   this.disconnect();const epoch=this.epoch,root=await fsp.realpath(await this.rootFor(projectId));ensure(epoch===this.epoch,"Selected project changed");
-  const inventory=await this.inventory(projectId);ensure(epoch===this.epoch,"Selected project changed");
+  const inventory=await this.inventory(projectId,true);ensure(epoch===this.epoch,"Selected project changed");
   const cache=path.join(this.cache,"ucs-auto");await fsp.mkdir(cache,{recursive:true});const dir=await fsp.mkdtemp(path.join(await fsp.realpath(cache),"project-"));
   const stage=path.join(dir,"source"),state={projectId,epoch,root,directory:dir,stage,inventory,discovery:null,sessions:new Map(),builds:new Map()};this.state=state;
   try{
@@ -55,7 +55,13 @@ class AutomaticPreviewClient{
  }
  async rediscover(s){const result=await this.worker(s,{op:"discover",files:s.inventory.items.map(f=>f.path)});result.manifest=validateManifest(result.manifest,s.projectId);for(const r of result.routes){const valid=validateRoute(result.manifest,{key:r.key,label:r.label,revision:r.revision,composition:r.composition,scenario:r.scenario});Object.assign(r,valid);}this.assertCurrent(s);s.discovery=result;}
  async screens(p){const s=this.require(p);return s.discovery.routes.map(({key,label,revision})=>({key,label,revision}));}
- async acquire(p,key){const s=this.require(p),r=s.discovery.routes.find(r=>r.key===key);ensure(r,"Unknown project screen");return validateRoute(s.discovery.manifest,{key:r.key,label:r.label,revision:r.revision,composition:r.composition,scenario:r.scenario});}
+ receipt(s,key){const r=s.discovery.routes.find(r=>r.key===key);ensure(r,"Unknown project screen");return validateRoute(s.discovery.manifest,{key:r.key,label:r.label,revision:r.revision,composition:r.composition,scenario:r.scenario});}
+ async acquire(p,key){const s=this.require(p);return this.queued(async()=>{this.assertCurrent(s);const r=s.discovery.routes.find(r=>r.key===key);ensure(r,"Unknown project screen");const item=s.inventory.items.find(x=>x.path===r.sourceFile);ensure(item,"Source is not in the acquired inventory");const live=safePath(s.root,r.sourceFile),bytes=await fsp.readFile(live);if(hash(bytes)!==item.hash){
+  const next=await this.inventory(p,true),current=new Map(next.items.map(x=>[x.path,x]));const before=s.discovery,oldItems=s.inventory.items.slice(),staged=safePath(s.stage,r.sourceFile),oldBytes=await fsp.readFile(staged);
+  for(const old of oldItems){if(old.path===r.sourceFile||old.dependency)continue;ensure(current.get(old.path)?.hash===old.hash,"Other project dependencies changed; rediscover UI");}for(const n of next.items)ensure(oldItems.some(x=>x.path===n.path),"Project source inventory changed; rediscover UI");
+  const fresh=current.get(r.sourceFile);ensure(fresh,"Source removed; rediscover UI");const checked=await readIndexed(s.root,fresh);await fsp.writeFile(staged,checked);s.inventory={generation:next.generation,items:[...next.items,...oldItems.filter(x=>x.dependency)]};
+  try{await this.rediscover(s);ensure(s.discovery.manifest.revision===before.manifest.revision,"Source contract changed; rediscover into a new study");s.builds.clear();}catch(e){await fsp.writeFile(staged,oldBytes);s.discovery=before;s.inventory.items=oldItems;throw e;}
+ }return this.receipt(s,key);});}
  async queued(fn){const next=this.queue.then(fn,fn);this.queue=next.catch(()=>{});return next;}
  async compiled(s,composition,scenario,routeKey,newRoute){
   const k=hash(JSON.stringify([s.discovery.manifest.revision,composition,scenario,routeKey,newRoute]));if(s.builds.has(k))return s.builds.get(k);
@@ -89,7 +95,7 @@ class AutomaticPreviewClient{
  async apply(p,input){
   const s=this.require(p);return this.queued(async()=>{
    this.assertCurrent(s);const r=s.discovery.routes.find(r=>r.key===input.key),create=input.expectedRevision===null;ensure(create?!r:r&&r.revision===input.expectedRevision,"Source revision conflict; rediscover before applying");ensure(typeof input.key==="string"&&/^[a-z][a-z0-9._-]{0,127}$/.test(input.key)&&typeof input.label==="string"&&input.label.trim()&&input.label.length<=64,"Invalid route identity");const composition=validateComposition(s.discovery.manifest,input.composition),scenario=validateScenario(input.scenario),compiled=await this.compiled(s,composition,scenario,r?.key,create?{key:input.key,label:input.label,composition,scenario}:undefined),patches=compiled.patches;
-   ensure(patches.length<=1,"Only a single source-file edit is supported");if(!patches.length)return this.acquire(p,input.key);const stagedView=await this.mount(s,composition,scenario,compiled);try{await this.capture(s,stagedView,randomUUID());}finally{if(!stagedView.window.isDestroyed())stagedView.window.destroy();}
+   ensure(patches.length<=1,"Only a single source-file edit is supported");if(!patches.length)return this.receipt(s,input.key);const stagedView=await this.mount(s,composition,scenario,compiled);try{await this.capture(s,stagedView,randomUUID());}finally{if(!stagedView.window.isDestroyed())stagedView.window.destroy();}
    const patch=patches[0],live=safePath(s.root,patch.path),stage=safePath(s.stage,patch.path),newFile=patch.hash===null;ensure(canonical(await fsp.realpath(await this.rootFor(p)))===canonical(s.root),"Project root changed");
    if(newFile){ensure(!fs.existsSync(live)&&!fs.existsSync(stage)&&canonical(await fsp.realpath(path.dirname(live)))===canonical(path.dirname(live)),"New source already exists or path is linked");}
    else{const real=await fsp.realpath(live);ensure(canonical(real)===canonical(live)&&hash(await fsp.readFile(live))===patch.hash,"Source revision conflict; rediscover");}
@@ -98,7 +104,7 @@ class AutomaticPreviewClient{
    await fsp.writeFile(stage,patch.after,newFile?{encoding:"utf8",flag:"wx"}:"utf8");if(newFile)s.inventory.items.push({path:patch.path,hash:hash(Buffer.from(patch.after)),size:Buffer.byteLength(patch.after),kind:"text"});
    try{await this.rediscover(s);ensure(s.discovery.manifest.revision===before.manifest.revision&&s.discovery.routes.some(route=>route.key===input.key),"Source edit changes library contract; rediscover into a new study");}catch(e){await restore();throw e;}
    this.assertCurrent(s);const tmp=path.join(path.dirname(live),".ucs-"+randomUUID()+".tmp");try{await fsp.writeFile(tmp,patch.after,{encoding:"utf8",flag:"wx"});this.assertCurrent(s);if(newFile){await fsp.copyFile(tmp,live,fs.constants.COPYFILE_EXCL);}else{ensure(hash(await fsp.readFile(live))===patch.hash,"Source changed before apply");await fsp.rename(tmp,live);}}catch(e){await restore();throw e;}finally{await fsp.rm(tmp,{force:true}).catch(()=>{});}
-   const item=s.inventory.items.find(x=>x.path===patch.path);if(item)item.hash=hash(Buffer.from(patch.after,"utf8"));s.builds.clear();return this.acquire(p,input.key);
+   const item=s.inventory.items.find(x=>x.path===patch.path);if(item)item.hash=hash(Buffer.from(patch.after,"utf8"));s.builds.clear();return this.receipt(s,input.key);
   });
  }
 }
