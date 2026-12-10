@@ -2,7 +2,7 @@
 // This is a simulation: no imported code, network requests or executable markup.
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent as ReactPointerEvent,type CSSProperties} from "react";
 import {Button,ToggleButton,type ButtonVariant} from "./Buttons.js";
-import {Icon,IconButton} from "./Icon.js";
+import {Icon,IconButton,icons,type IconName} from "./Icon.js";
 import {FieldInput,FieldLabel,FieldSelect,FieldOption,FieldTextArea,FieldGroup,NavButton,RecordTitleInput,Text} from "./Structure.js";
 import {AccordionSection,ListRow,Divider} from "./Collections.js";
 import {Checkbox,Switch,TextField,TextArea,Dropdown,NumberField,ReadOnlyValue,RadioGroup} from "./Controls.js";
@@ -13,11 +13,11 @@ import {Panel,SelectableCard} from "./Surfaces.js";
 import {RecordToolbar,CollectionHeader} from "./Workspace.js";
 
 export type StudioRect={x:number;y:number;width:number;height:number};
-export type StudioAppearance={background?:string;color?:string;fontSize?:number;radius?:number};
-export type StudioNode={id:string;kind:string;label:string;value:string;variant:ButtonVariant;state:string;screen?:string;targetScreen?:string;rect?:StudioRect;appearance?:StudioAppearance;group?:string;componentKey?:string;componentRevision?:string};
+export type StudioAppearance={background?:string;color?:string;fontSize?:number;radius?:number;borderColor?:string;borderWidth?:number;fontWeight?:number;align?:"left"|"center"|"right"};
+export type StudioNode={id:string;kind:string;label:string;value:string;variant:ButtonVariant;state:string;screen?:string;targetScreen?:string;rect?:StudioRect;appearance?:StudioAppearance;group?:string;componentKey?:string;componentRevision?:string;visual?:"text"|"box"|"button"|"input"|"checkbox"|"select"|"icon";icon?:string};
 export type StudioFrame={name:string;width:number;height:number;background:string};
 export type StudioDocument={frames?:StudioFrame[];nodes:StudioNode[];initialScreen?:string};
-export type StudioCatalogueItem={key:string;name:string;revision:string;kind:string};
+export type StudioCatalogueItem={key:string;name:string;revision:string;kind:string;sample?:StudioNode};
 export const studioKinds=["Heading","Text","Button","Input","Checkbox","Accordion","Frame","Card","Sidebar","Navigation","Table","Modal"];
 
 // An explicit mapping replaces heuristic name-to-placeholder conversion.
@@ -38,7 +38,7 @@ function defaultRect(n:StudioNode,i:number,frame:StudioFrame):StudioRect{
  return {x:16,y:Math.min(24+i*62,frame.height-height),width,height};
 }
 function fitRect(rect:StudioRect,frame:StudioFrame):StudioRect{
- const width=clamp(rect.width,16,frame.width),height=clamp(rect.height,16,frame.height);
+ const width=clamp(rect.width,1,frame.width),height=clamp(rect.height,1,frame.height);
  return {width,height,x:clamp(rect.x,0,frame.width-width),y:clamp(rect.y,0,frame.height-height)};
 }
 export function normalizeStudio(value:StudioDocument):StudioDocument{
@@ -55,6 +55,15 @@ function StudioNodeContent({node:n,onAction}:{node:StudioNode;onAction:(label:st
  const key=n.componentKey||"",action=()=>onAction(n.label,n.targetScreen);
  const choices=(items.length?items:["Option A","Option B","Option C"]).map((label,i)=>({label,value:String(i)}));
  const [choice,setChoice]=useState(choices[0].value);
+ if(n.visual){const glyph=n.icon&&Object.hasOwn(icons,n.icon)?<Icon name={n.icon as IconName}/>:null;const text=n.value;
+  if(n.visual==="box")return null;
+  if(n.visual==="icon")return glyph;
+  if(n.visual==="button")return <Button className="studio-observed-control" aria-label={n.label} disabled={disabled} onClick={()=>onAction(n.label,n.targetScreen)}>{glyph}{text}</Button>;
+  if(n.visual==="input")return <FieldInput className="studio-observed-control" aria-label={n.label} disabled={disabled} value={value} onChange={e=>setValue(e.target.value)}/>;
+  if(n.visual==="select")return <FieldSelect className="studio-observed-control" aria-label={n.label} disabled={disabled}><FieldOption value={text}>{text}</FieldOption></FieldSelect>;
+  if(n.visual==="checkbox")return <Checkbox label={n.label} checked={checked} disabled={disabled} onChange={setChecked}/>;
+  return <Text className="studio-observed-text">{text}</Text>;
+ }
  if(studioNativeKind(key)){
   let control:ReactNode;
   switch(key){
@@ -143,8 +152,8 @@ function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,onSelect,o
   <div className="studio-stage-size" style={{width:frame.width*scale,height:frame.height*scale}}>
    <div className="studio-frame" data-preview-theme={frameTheme(theme)} aria-label={"Prototype screen "+frame.name} style={{width:frame.width,height:frame.height,transform:"scale("+scale+")",backgroundColor:color(frame.background)}}>
     {local.map((n,i)=>{const rect=moving.find(m=>m.id===n.id)?.rect||n.rect||defaultRect(n,i,frame);const a=n.appearance||{},active=selected.includes(n.id);
-     const style:CSSProperties={left:rect.x,top:rect.y,width:rect.width,height:rect.height,zIndex:i+1,backgroundColor:color(a.background),color:color(a.color),fontSize:a.fontSize,borderRadius:a.radius};
-     return <div key={n.id} data-node-id={n.id} data-kind={n.kind} data-selected={active} className="studio-node" style={style}>
+     const style:CSSProperties={left:rect.x,top:rect.y,width:rect.width,height:rect.height,zIndex:i+1,backgroundColor:color(a.background),color:color(a.color),fontSize:a.fontSize,borderRadius:a.radius,borderColor:color(a.borderColor),borderWidth:a.borderWidth,borderStyle:a.borderWidth?"solid":undefined,fontWeight:a.fontWeight,textAlign:a.align};
+     return <div key={n.id} data-node-id={n.id} data-kind={n.kind} data-visual={n.visual} data-selected={active} className="studio-node" style={style}>
       <div className="studio-node-content" inert={edit}><StudioNodeContent key={n.id+":"+n.kind+":"+n.value} node={n} onAction={(label,target)=>onAction?.(label,target)}/></div>
       {edit&&<button type="button" className="studio-node-select" aria-label={"Select "+n.label} aria-description="Drag to move; drag the bottom-right corner to resize. Arrow keys move; Alt plus arrow keys resize." aria-pressed={active}
        onPointerDown={e=>{const resize=resizeCorner(e,active);e.currentTarget.style.cursor=resize?"nwse-resize":"move";begin(e,n,resize);}}
@@ -224,7 +233,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  function renameFrame(){const name=rename.trim();if(!name||name===frame.name||name.length>64||frames.some(f=>f.name===name))return;commit({frames:frames.map(f=>f.name===frame.name?{...f,name}:f),nodes:doc.nodes.map(n=>({...n,screen:nodeScreen(n)===frame.name?name:nodeScreen(n),targetScreen:n.targetScreen===frame.name?name:n.targetScreen})),initialScreen:doc.initialScreen===frame.name?name:doc.initialScreen});changeScreen(name);}
  function removeFrame(){if(frames.length<2||!confirm("Remove this screen and its elements?"))return;const next=frames.filter(f=>f.name!==frame.name);commit({frames:next,nodes:doc.nodes.filter(n=>nodeScreen(n)!==frame.name).map(n=>n.targetScreen===frame.name?{...n,targetScreen:""}:n),initialScreen:doc.initialScreen===frame.name?next[0].name:doc.initialScreen});changeScreen(next[0].name);}
  function updateFrame(p:Partial<StudioFrame>){const next={...frame,...p};commit({frames:frames.map(f=>f.name===frame.name?next:f),nodes:doc.nodes.map(n=>nodeScreen(n)===frame.name?{...n,rect:fitRect(n.rect!,next)}:n)});}
- function addNode(kind:string,item?:StudioCatalogueItem){const n:StudioNode={id:crypto.randomUUID(),kind,label:item?.name|| (kind==="Button"?"Action":kind),value:kind==="Table"?"Name | Status\nExample | Ready":kind==="Sidebar"||kind==="Navigation"?"Home\nSettings":"",variant:"primary",state:"Default",screen:frame.name,targetScreen:"",...(item?{componentKey:item.key,componentRevision:item.revision}:{})};n.rect=defaultRect(n,local.length,frame);commit({nodes:[...doc.nodes,n]});setSelected([n.id]);}
+ function addNode(kind:string,item?:StudioCatalogueItem){const n:StudioNode={id:crypto.randomUUID(),kind,label:item?.name|| (kind==="Button"?"Action":kind),value:kind==="Table"?"Name | Status\nExample | Ready":kind==="Sidebar"||kind==="Navigation"?"Home\nSettings":"",variant:"primary",state:"Default",screen:frame.name,targetScreen:"",...(item?{componentKey:item.key,componentRevision:item.revision}:{})};if(item?.sample){const sample=item.sample;Object.assign(n,{...sample,id:n.id,screen:frame.name,targetScreen:"",componentKey:item.key,componentRevision:item.revision});n.rect=fitRect({...sample.rect!,x:16,y:Math.min(24+local.length*32,frame.height-1)},frame);}else n.rect=defaultRect(n,local.length,frame);commit({nodes:[...doc.nodes,n]});setSelected([n.id]);}
  function removeNodes(){if(!selection.length)return;commit({nodes:doc.nodes.filter(n=>!selected.includes(n.id))});setSelected([]);}
  function group(ungroup=false){if(!selection.length)return;const group=ungroup?"":crypto.randomUUID();commit({nodes:doc.nodes.map(n=>selected.includes(n.id)?{...n,group}:n)});}
  function align(axis:"x"|"y"){if(selection.length<2)return;const at=Math.min(...selection.map(n=>n.rect![axis]));updateNodes(selection.map(n=>({id:n.id,rect:fitRect({...n.rect!,[axis]:at},frame)})));}
@@ -267,9 +276,9 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     {active&&<><div className="studio-section-heading"><strong>Properties</strong></div>
      <FieldLabel>Label<FieldInput aria-label="Element label" value={active.label} maxLength={512} onChange={e=>updateActive({label:e.target.value})}/></FieldLabel>
      <FieldLabel>Content<textarea className="wb-input ar-native-textarea" aria-label="Element content" value={active.value} maxLength={512} rows={3} onChange={e=>updateActive({value:e.target.value})}/></FieldLabel>
-     <div className="studio-property-grid">{(["x","y","width","height"] as const).map(k=><NumberProperty key={k} label={"Element "+k} value={active.rect![k]} min={k==="x"||k==="y"?0:16} max={k==="x"||k==="width"?frame.width:frame.height} onChange={v=>updateActive({rect:fitRect({...active.rect!,[k]:v},frame)})}/>)}</div>
+     <div className="studio-property-grid">{(["x","y","width","height"] as const).map(k=><NumberProperty key={k} label={"Element "+k} value={active.rect![k]} min={k==="x"||k==="y"?0:1} max={k==="x"||k==="width"?frame.width:frame.height} onChange={v=>updateActive({rect:fitRect({...active.rect!,[k]:v},frame)})}/>)}</div>
      <ColorProperty label="Element background" value={active.appearance?.background||""} onChange={background=>updateActive({appearance:{...active.appearance,background}})}/><ColorProperty label="Text color" value={active.appearance?.color||""} onChange={color=>updateActive({appearance:{...active.appearance,color}})}/>
-     <div className="studio-property-grid"><NumberProperty label="Font size" value={active.appearance?.fontSize||14} min={8} max={96} onChange={fontSize=>updateActive({appearance:{...active.appearance,fontSize}})}/><NumberProperty label="Corner radius" value={active.appearance?.radius||0} min={0} max={64} onChange={radius=>updateActive({appearance:{...active.appearance,radius}})}/></div>
+     <div className="studio-property-grid"><NumberProperty label="Font size" value={active.appearance?.fontSize||14} min={1} max={512} onChange={fontSize=>updateActive({appearance:{...active.appearance,fontSize}})}/><NumberProperty label="Corner radius" value={active.appearance?.radius||0} min={0} max={1024} onChange={radius=>updateActive({appearance:{...active.appearance,radius}})}/></div>
      <FieldLabel>Variant<FieldSelect aria-label="Studio element variant" value={active.variant} onChange={e=>updateActive({variant:e.target.value as ButtonVariant})}>{["primary","secondary","outline","danger","link"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
      <FieldLabel>State<FieldSelect aria-label="Studio element state" value={active.state} onChange={e=>updateActive({state:e.target.value})}>{["Default","Disabled","Loading"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
      {["Button","Navigation","Sidebar","Modal"].includes(active.kind)&&<FieldLabel>Navigate to<FieldSelect aria-label="Navigate to screen" value={active.targetScreen||""} onChange={e=>updateActive({targetScreen:e.target.value})}><FieldOption value="">No transition</FieldOption>{frames.map(f=><FieldOption key={f.name}>{f.name}</FieldOption>)}</FieldSelect></FieldLabel>}

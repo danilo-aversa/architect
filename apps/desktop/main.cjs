@@ -124,6 +124,26 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     if(r.canceled||!r.filePath)return {exported:false};
     return core.call("document.export",{projectId,documentId,path:r.filePath});
   });
+
+  const importingDesignPacks = new Set();
+  ipcMain.handle("architect:ui-design-pack-import", async (event, projectId) => {
+    if (!trusted(event) || typeof projectId !== "string") throw Error("Operation not available.");
+    if (importingDesignPacks.has(projectId)) throw Error("Design library import already in progress.");
+    const instance = core;
+    importingDesignPacks.add(projectId);
+    try {
+      return await require("./ux-design-pack.cjs").importPack({
+        projectId, temp: activeTemp, core: {
+          call(method, args) {
+            if (!trusted(event) || core !== instance) throw Error("Workspace changed during import.");
+            return instance.call(method, args);
+          }
+        }
+      });
+    } finally {
+      importingDesignPacks.delete(projectId);
+    }
+  });
   ipcMain.handle("architect:ui-bundle-import",async(e,projectId)=>{
     if(!trusted(e))throw Error("Operation not available.");
     const r=await dialog.showOpenDialog(win,{title:"Import UI/UX catalogue",properties:["openFile"],filters:[{name:"Architect catalogue",extensions:["json"]}]});

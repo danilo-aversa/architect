@@ -892,4 +892,25 @@ try{
  assert.equal(imported.items.length,2);assert.equal(imported.items.find(v=>v.id===project.id).root,null);
  const importedGitHub=await page.evaluate(p=>window.architect.call("github.status",{projectId:p}),project.id);assert.equal(importedGitHub.link,null);assert.deepEqual(importedGitHub.pages,[]);assert.equal(importedGitHub.counts.issues,0);assert.equal(importedGitHub.counts.commits,0);
  console.log("Portable project: real export, duplicate refusal, new workspace import, notes/documents retained, existing destination preserved, root and GitHub cache excluded PASS");
+
+ await page.getByRole("button",{name:"UI/UX",exact:true}).click();
+ const libraryMenu=page.getByRole("button",{name:"Catalogue transfer",exact:true});
+ const importLibrary=page.getByRole("menuitem",{name:"Import Architect screen library",exact:true});
+ await libraryMenu.click();await importLibrary.click();
+ await page.getByText("Imported 4 design records · existing 0",{exact:true}).waitFor();
+ const library=await page.evaluate(async projectId=>{
+  const list=await window.architect.call("architecture.list",{projectId,domain:"ui",subtype:"Prototype",query:"prototype.architect.",limit:30});
+  const imported=list.items.filter(record=>record.uiKey?.startsWith("prototype.architect."));
+  return await Promise.all(imported.map(async record=>{
+   const full=await window.architect.call("architecture.get",{projectId,id:record.id});
+   const ui=full.model.ui;
+   return {key:ui.key,frames:ui.frames?.length??0,images:ui.assets?.length??0};
+  }));
+ },project.id);
+ assert.equal(library.length,4);
+ assert.equal(library.filter(item=>item.key.endsWith(".screens")&&item.frames===19&&item.images===19).length,2);
+ assert.equal(library.filter(item=>item.key.endsWith(".elements")&&item.frames>80).length,2);
+ await libraryMenu.click();await importLibrary.click();
+ await page.getByText("Imported 0 design records · existing 4",{exact:true}).waitFor();
+ console.log("Bundled Architect design library: installed UI import, both themes, image evidence and repeat import PASS");
 }finally{if(client){client.stdin.end();client.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}
