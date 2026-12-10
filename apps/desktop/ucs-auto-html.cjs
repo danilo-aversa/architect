@@ -9,7 +9,7 @@ const tags=["body","main","section","article","header","footer","nav","aside","d
 const voids=new Set(["input","img","hr","br"]),attrMap={className:"class",id:"id",title:"title",ariaLabel:"aria-label",style:"style",type:"type",value:"value",placeholder:"placeholder",href:"href",src:"src",alt:"alt",disabled:"disabled"};
 const escape=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 function decode(s){return s.replace(/&(#x[a-f0-9]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi,(_,v)=>v[0]==="#"?String.fromCodePoint(v[1].toLowerCase()==="x"?parseInt(v.slice(2),16):Number(v.slice(1))):({amp:"&",lt:"<",gt:">",quot:'"',apos:"'",nbsp:"\u00a0"})[v.toLowerCase()]);}
-const attrs=(open,tag)=>{const rest=open.slice(tag.length+1,-1).replace(/\/$/,""),result={};for(const match of rest.matchAll(/([^\s=<>/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g)){const k=match[1].toLowerCase();ensure(!Object.hasOwn(result,k),"Duplicate HTML attribute");result[k]=match[2]??match[3]??match[4]??null;}return result;};
+const attrs=(open,tag)=>{const rest=open.slice(tag.length+1,-1).replace(/\/$/,""),result=Object.create(null);for(const match of rest.matchAll(/([^\s=<>/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g)){const k=match[1].toLowerCase();ensure(!Object.hasOwn(result,k),"Duplicate HTML attribute");result[k]=match[2]??match[3]??match[4]??null;}return result;};
 const token=/<(?:!--[\s\S]*?--|\/?[a-zA-Z][\w:-]*(?:[^"'<>]|"[^"]*"|'[^']*')*)>/g;
 function parse(source,file,projectId,manifest){
  const body=/<body\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/i.exec(source),close=/<\/body\s*>/i.exec(source);ensure(body&&close&&body.index<close.index,"Static HTML requires an explicit body");
@@ -26,7 +26,7 @@ function parse(source,file,projectId,manifest){
  function visit(n,trail){const ident=n.attrs.id?file+"#"+n.attrs.id:file+":"+trail.join("."),uuid=id(projectId+":"+ident);ensure(!ids.has(uuid),"Duplicate HTML source identity");ids.add(uuid);
   const component=manifest.components.find(c=>c.key==="auto.html."+n.tag),props={};
   for(const p of component.props){if(p.name==="text")continue;const a=attrMap[p.name];if(Object.hasOwn(n.attrs,a))props[p.name]=p.type==="boolean"?true:decode(n.attrs[a]??"");}
-  if(!n.children.length&&!voids.has(n.tag)){const raw=source.slice(n.openEnd,n.closeStart);ensure(!raw.includes("<")||/^<!--[\s\S]*?-->$/.test(raw.trim()),"Unsupported mixed markup");if(raw.trim()&&!raw.includes("<"))props.text=decode(raw.trim());}
+  if(!n.children.length&&!voids.has(n.tag)){const raw=source.slice(n.openEnd,n.closeStart);ensure(!raw.includes("<")||/^<!--[\s\S]*?-->$/.test(raw.trim()),"Unsupported mixed markup");if(raw.trim()&&!raw.includes("<")){ensure(n.tag!=="body","A text-only body is not structurally editable");props.text=decode(raw.trim());}}
   else if(n.children.length){let cursor=n.openEnd;for(const child of n.children){ensure(/^\s*(?:<!--[\s\S]*?-->\s*)*$/.test(source.slice(cursor,child.start)),"Mixed HTML content requires a dedicated adapter");cursor=child.end;}ensure(/^\s*(?:<!--[\s\S]*?-->\s*)*$/.test(source.slice(cursor,n.closeStart)),"Mixed HTML content requires a dedicated adapter");}
   const children=n.children.map((c,i)=>visit(c,[...trail,i]));nodes.push({id:uuid,componentKey:component.key,componentRevision:component.revision,props,slots:component.slots.length?{body:children}:{}});
   anchors[uuid]={...n,children,props};return uuid;
@@ -46,6 +46,7 @@ function discover(cfg){
  return {kind:"html",manifest,routes,css,skipped,entries:{},files};
 }
 function stringify(discovery,composition,source,route,instrument=false){
+ const equal=(a,b)=>JSON.stringify(Object.entries(a||{}).sort(([x],[y])=>x.localeCompare(y)))===JSON.stringify(Object.entries(b||{}).sort(([x],[y])=>x.localeCompare(y)));
  const byId=new Map(composition.nodes.map(n=>[n.id,n])),anchors=route?.anchors||{};
  const original=route?route.composition:null,old=new Map((original?.nodes||[]).map(n=>[n.id,n]));
  function render(id){
@@ -56,7 +57,7 @@ function stringify(discovery,composition,source,route,instrument=false){
   if(instrument)open+=' data-ucs-node="'+id+'"';open+=">";
   if(voids.has(tag))return open;
   const children=n.slots.body||[],same=prior&&previous&&children.join("|")===(previous.slots.body||[]).join("|"),oldProps=previous?.props||{};
-  if(prior&&!instrument&&JSON.stringify(props)===JSON.stringify(oldProps)&&same&&children.every(c=>render(c)===source.slice(anchors[c].start,anchors[c].end)))return source.slice(prior.start,prior.end);
+  if(prior&&!instrument&&equal(props,oldProps)&&same&&children.every(c=>render(c)===source.slice(anchors[c].start,anchors[c].end)))return source.slice(prior.start,prior.end);
   let inner="";
   if(children.length){ensure(!props.text,"Use either text or child elements");if(same){let cursor=prior.openEnd;for(const child of children){inner+=source.slice(cursor,anchors[child].start)+render(child);cursor=anchors[child].end;}inner+=source.slice(cursor,prior.closeStart);}else inner="\n"+children.map(render).join("\n")+"\n";}
   else inner=prior&&props.text===oldProps.text?source.slice(prior.openEnd,prior.closeStart):escape(props.text??"");

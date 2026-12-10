@@ -33,11 +33,18 @@ jobs:
           if ((git rev-parse HEAD) -ne $expected) { throw 'Wrong source' }
       - uses: actions/setup-node@v4
         with:
-          node-version: "24.22.3"
+          node-version: "24.23.0"
           cache: npm
       - run: npm ci --no-audit --no-fund
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: ${{ runner.os }}-aua-core-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**') }}
       - name: Build real core
         shell: pwsh
         run: |

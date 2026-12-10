@@ -84,7 +84,8 @@
       "apps/desktop/external-preview-ipc.cjs",
       "apps/desktop/ucs-web-starter.cjs",
       "apps/desktop/ucs-auto-client.cjs",
-      "apps/desktop/ucs-auto-worker.cjs"
+      "apps/desktop/ucs-auto-worker.cjs",
+      "apps/desktop/ucs-auto-html.cjs"
     ],
     "extraResources": [
       {
