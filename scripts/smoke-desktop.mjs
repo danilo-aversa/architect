@@ -777,6 +777,15 @@ try{
  await app.close();app=undefined;storageApi.saveConfig(locator,initialStorage);app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
  await page.getByRole("button",{name:"Changed after backup",exact:true}).waitFor();
  console.log("Backup restoration: real IPC, verified copy, restored workspace launch, document persistence and original workspace unchanged PASS (native picker stubbed)");
+ // The original workspace is a new process. Restore its explicitly attached root,
+ // then observe real warm syntax reuse without trusting a previous source hash.
+ await page.evaluate(({p,root})=>window.architect.call("project.update",{projectId:p,name:"Changed after backup",root}),{p:project.id,root:source});
+ const cold=await page.evaluate(p=>window.architect.call("repository.status",{projectId:p}),project.id);assert.equal(cold.hasSnapshot,false);
+ await page.evaluate(p=>window.architect.call("repository.scan",{projectId:p,full:false}),project.id);
+ let warm;for(let i=0;i<100;i++){warm=await page.evaluate(p=>window.architect.call("repository.status",{projectId:p}),project.id);if(warm.status!=="scanning")break;await new Promise(r=>setTimeout(r,100));}
+ assert.equal(warm.status,"ready");assert.ok(warm.warmCacheHits>0,"Expected real cache reuse after original workspace relaunch");assert.ok(warm.readBytes>0);
+ const fresh=await page.evaluate(p=>window.architect.call("repository.semantic.search",{projectId:p,query:"stale_smoke",kind:"symbols",limit:5}),project.id);assert.ok(fresh.items.some(v=>v.name==="stale_smoke"));
+ console.log("Repository warm cache: installed application restart, same workspace/root, fresh source hash and current syntax evidence PASS");
  const configured=await page.evaluate(()=>window.architect.storageInfo());assert.equal(configured.locator,locator);assert.deepEqual(configured.paths,initialStorage.paths);
  const effective=await app.evaluate(({app})=>({appData:app.getPath("appData"),userData:app.getPath("userData"),sessionData:app.getPath("sessionData"),temp:app.getPath("temp"),crashes:app.getPath("crashDumps"),logs:app.getPath("logs")}));
  const activeJanitor=await page.evaluate(()=>window.architect.janitorStatus());assert.ok(activeJanitor.activeTemp.startsWith(initialStorage.paths.temp));
