@@ -352,8 +352,9 @@ fn read_source(root:&Path,relative:&str)->Result<(Vec<u8>,fs::Metadata)>{
 }
 fn hash(data:&[u8])->String{format!("{:x}",Sha256::digest(data))}
 #[cfg(test)]
-fn scan(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool)->Result<Snapshot>{scan_dirty(root,old,job,full,&DirtyPaths::default())}
-fn scan_dirty(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPaths)->Result<Snapshot>{scan_cached(root,old,job,full,dirty,&HashMap::new())}
+fn scan(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool)->Result<Snapshot>{
+    scan_cached(root,old,job,full,&DirtyPaths::default(),&HashMap::new())
+}
 fn load_alias_parents(
     files: &mut [Entry], root: &Path, job: &Job, deadline: Instant, read_bytes: &mut u64
 ) -> Result<()> {
@@ -1032,14 +1033,7 @@ fn shared_read(p:&str,root:&Path,a:&Value)->Result<Value>{
     let make=|part:&str|json!({"path":path,"hash":expected,"generation":generation,"startByte":start,
       "endByte":start+part.len(),"requestedEndByte":requested_end,"firstLine":line,"firstByteColumn":start-line_start+1,
       "text":part,"nextOffset":if start+part.len()<requested_end{Some(start+part.len())}else{None},"evidence":"indexed source bytes"});
-    let mut low=0usize;let mut high=remain.len().min(b);let mut best=None;
-    while low<=high{
-        let mid=low+(high-low)/2;let part=context::clip(remain,mid);let candidate=make(part);
-        if context::fits(&candidate,b)?{best=Some(candidate);low=mid+1;}else{if mid==0{break;}high=mid-1;}
-    }
-    let v=best.ok_or_else(||anyhow!("Budget too small for source metadata"))?;
-    ensure!(remain.is_empty()||v["text"].as_str().is_some_and(|s|!s.is_empty()),"Budget too small for source content");
-    Ok(v)
+    context::bounded_text(remain, b, make, "source window")
 }
 
 

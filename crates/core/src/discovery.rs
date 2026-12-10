@@ -99,7 +99,7 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
         }
     }
     let mut result=json!({"items":[],"domains":status,"query":context::clip(q,128)});
-    ensure!(context::fits(&result,b.saturating_sub(16))?,"Budget too small for selected domains; choose fewer domains");
+    ensure!(context::fits(&result,b)?,"Budget too small for selected domains; choose fewer domains");
     // Interleave instead of exhausting the budget on the first domain.
     let mut consumed=vec![0usize;groups.len()];
     for rank in 0..n as usize{
@@ -107,11 +107,16 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
             let Some(item)=group.get(rank)else{continue;};
             if consumed[i]!=rank{continue;}
             result["items"].as_array_mut().unwrap().push(item.clone());
-            if !context::fits(&result,b)?{result["items"].as_array_mut().unwrap().pop();continue;}
+            // Count the final pagination flag with the item it describes.
+            result["domains"][i]["more"] = json!(upstream[i] || rank + 1 < group.len());
+            if !context::fits(&result,b)?{
+                result["items"].as_array_mut().unwrap().pop();
+                result["domains"][i]["more"] = json!(true);
+                continue;
+            }
             consumed[i]+=1;
         }
     }
-    for (i,group) in groups.iter().enumerate(){result["domains"][i]["more"]=json!(upstream[i]||consumed[i]<group.len());}
     context::bounded(result,b)
 }
 // Explicit task context: authoritative Work Item plus direct authored links,
@@ -224,5 +229,18 @@ mod tests{
         assert!(r["items"].as_array().unwrap().iter().any(|v|v["id"]==entity));
         assert!(r["domains"].as_array().unwrap().iter().any(|v|v["domain"]=="files"&&v["state"]=="unavailable"));
         assert!(!r.to_string().contains("private"));
+
+        a["domains"] = json!(["knowledge", "architecture"]);
+        let full = search(&mut c, &a).unwrap();
+        assert_eq!(full["items"].as_array().unwrap().len(), 2);
+        let exact = (1..=2048).find(|budget| context::fits(&full, *budget).unwrap()).unwrap();
+        a["budgetBytes"] = json!(exact);
+        assert_eq!(search(&mut c, &a).unwrap(), full);
+        a["budgetBytes"] = json!(exact - 1);
+        let partial = search(&mut c, &a).unwrap();
+        assert_eq!(partial["items"].as_array().unwrap().len(), 1);
+        assert_eq!(partial["domains"][0]["more"], false);
+        assert_eq!(partial["domains"][1]["more"], true);
+        assert!(context::fits(&partial, exact - 1).unwrap());
     }
 }

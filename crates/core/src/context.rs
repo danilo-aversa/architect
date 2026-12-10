@@ -73,10 +73,53 @@ fn sequence(c:&Connection,p:&str)->Result<i64>{
     c.query_row("SELECT ai_seq FROM projects WHERE id=?",[p],|r|r.get(0)).optional()?.ok_or_else(||anyhow!("Project not found"))
 }
 pub(super) fn budget(a:&Value)->usize{a.get("budgetBytes").and_then(Value::as_u64).unwrap_or(6144).min(32768) as usize}
-fn wire_size(v:&Value)->Result<usize>{Ok(serde_json::to_vec(&json!({"content":[{"type":"text","text":serde_json::to_string(v)?}],"isError":false}))?.len())}
+fn wire_size(v:&Value)->Result<usize>{
+    // The bridge checks the SDK result before protocol negotiation strips
+    // resultType for older peers. Size pages against that complete envelope.
+    Ok(serde_json::to_vec(&json!({
+        "resultType":"complete",
+        "content":[{"type":"text","text":serde_json::to_string(v)?}],
+        "isError":false
+    }))?.len())
+}
 pub(super) fn fits(v:&Value,b:usize)->Result<bool>{Ok(wire_size(v)?<=b)}
 pub(super) fn bounded(v:Value,b:usize)->Result<Value>{ensure!(fits(&v,b)?,"Response exceeds budget; request a larger budget or smaller scope");Ok(v)}
 pub(super) fn clip(v:&str,max:usize)->&str{let mut n=v.len().min(max);while !v.is_char_boundary(n){n-=1;}&v[..n]}
+/// Fit the largest UTF-8 prefix into a bounded response. The final window
+/// must be checked separately because a null cursor can be shorter than a
+/// numeric cursor on the preceding window.
+pub(super) fn bounded_text(
+    text: &str,
+    budget: usize,
+    make: impl Fn(&str) -> Value,
+    field_name: &str,
+) -> Result<Value> {
+    if text.len() <= budget {
+        let complete = make(text);
+        if fits(&complete, budget)? {
+            return Ok(complete);
+        }
+    }
+
+    let mut low = 1;
+    let mut high = text.len().saturating_sub(1).min(budget);
+    let mut best = None;
+    while low <= high {
+        let mid = low + (high - low) / 2;
+        let part = clip(text, mid);
+        let candidate = make(part);
+        if fits(&candidate, budget)? {
+            if !part.is_empty() {
+                best = Some(candidate);
+            }
+            low = mid + 1;
+        } else {
+            high = mid - 1;
+        }
+    }
+
+    best.ok_or_else(|| anyhow!("Budget too small for {field_name}"))
+}
 fn cursor(p:&str,q:&str,seq:i64,offset:i64)->String{
     let mut h=DefaultHasher::new();p.hash(&mut h);q.hash(&mut h);seq.hash(&mut h);offset.hash(&mut h);
     format!("{offset}:{:016x}",h.finish())
@@ -137,15 +180,15 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
     if let Some(offset)=a.get("bodyOffset"){
         let start=offset.as_u64().ok_or_else(||anyhow!("Invalid body offset"))? as usize;
         ensure!(start<=body.len()&&body.is_char_boundary(start),"Invalid UTF-8 body offset");
-        let remain=&body[start..];let mut low=0usize;let mut high=remain.len().min(b);let mut best=None;
-        while low<=high{
-            let mid=low+(high-low)/2;let text=clip(remain,mid);let end=start+text.len();
-            let mut candidate=base.clone();candidate["body"]=json!(text);candidate["bodyOffset"]=json!(start);
-            candidate["nextOffset"]=json!(if end<body.len(){Some(end)}else{None});candidate["totalBytes"]=json!(body.len());
-            if fits(&candidate,b)?{best=Some(candidate);low=mid+1;}else{if mid==0{break;}high=mid-1;}
-        }
-        let v=best.ok_or_else(||anyhow!("Budget too small for body window"))?;
-        ensure!(remain.is_empty()||v["body"].as_str().is_some_and(|s|!s.is_empty()),"Budget too small for body window");Ok(v)
+        bounded_text(&body[start..], b, |text| {
+            let end = start + text.len();
+            let mut candidate = base.clone();
+            candidate["body"] = json!(text);
+            candidate["bodyOffset"] = json!(start);
+            candidate["nextOffset"] = json!((end < body.len()).then_some(end));
+            candidate["totalBytes"] = json!(body.len());
+            candidate
+        }, "body window")
     }else{
         base["bodyAvailable"]=json!(!body.is_empty());bounded(base,b)
     }
@@ -200,6 +243,36 @@ mod tests{
     fn add(c:&mut Connection,p:&str,name:&str,visibility:&str,body:&str)->Value{
         let n=Uuid::new_v4().to_string();save_note(c,&json!({"id":n,"projectId":p,"title":name,"kind":"Note","summary":"Summary","body":body,"visibility":visibility,"provenance":"Declared","revision":null})).unwrap()
     }
+    #[test]
+    fn bounded_text_keeps_escaping_utf8_and_the_final_cursor_within_budget() -> Result<()> {
+        let text = "\n🌊\u{0003}\"\\a";
+        let start = 100_000;
+        let make = |part: &str| json!({
+            "body": part,
+            "nextOffset": (part.len() < text.len()).then_some(start + part.len())
+        });
+        let whole = wire_size(&make(text))?;
+        let preceding = wire_size(&make(&text[..text.len() - 1]))?;
+        assert!(preceding > whole);
+        assert_eq!(bounded_text(text, whole, make, "body window")?, make(text));
+
+        let first = &text[..1];
+        let exact = wire_size(&make(first))?;
+        assert!(bounded_text(text, exact - 1, make, "body window").is_err());
+        assert_eq!(bounded_text(text, exact, make, "body window")?, make(first));
+        let with_unicode = &text[..5];
+        let with_unicode_size = wire_size(&make(with_unicode))?;
+        assert_eq!(
+            bounded_text(text, with_unicode_size - 1, make, "body window")?,
+            make(first)
+        );
+        assert_eq!(bounded_text(text, with_unicode_size, make, "body window")?, make(with_unicode));
+
+        let empty = |part: &str| json!({"body": part, "nextOffset": null});
+        assert_eq!(bounded_text("", wire_size(&empty(""))?, empty, "body window")?, empty(""));
+        Ok(())
+    }
+
     #[test]fn standing_rules_are_scoped_revisioned_and_desktop_authored(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c,"One");let other=project(&mut c,"Other");
         let mut visible=Vec::new();

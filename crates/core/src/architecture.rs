@@ -851,18 +851,8 @@ fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
     }
     ensure!(a.get("field").and_then(Value::as_str).is_none_or(|f|f=="description"),"Unknown architecture detail field");
     if a.get("bodyOffset").is_none(){return context::bounded(json!({"record":compact_entity(&e),"descriptionBytes":e["description"].as_str().unwrap_or("").len(),"modelBytes":e["model"].to_string().len()}),context::budget(a));}
-    let text=e["description"].as_str().unwrap_or("");
-    let offset=a["bodyOffset"].as_u64().ok_or_else(||anyhow!("Invalid bodyOffset"))?;
-    ensure!(offset<=text.len() as u64&&text.is_char_boundary(offset as usize),"Invalid UTF-8 byte offset");
-    let at=offset as usize;let remain=&text[at..];let budget=context::budget(a);
-    let make=|part:&str|json!({"id":e["id"],"revision":e["revision"],"field":"description","value":part,
-      "bodyOffset":at,"totalBytes":text.len(),"nextOffset":if at+part.len()<text.len(){Some(at+part.len())}else{None}});
-    let mut low=0usize;let mut high=remain.len().min(budget);let mut best=None;
-    while low<=high{let mid=low+(high-low)/2;let part=context::clip(remain,mid);let candidate=make(part);
-      if context::fits(&candidate,budget)?{best=Some(candidate);low=mid+1;}else{if mid==0{break;}high=mid-1;}}
-    let v=best.ok_or_else(||anyhow!("Budget too small"))?;
-    ensure!(remain.is_empty()||v["value"].as_str().is_some_and(|s|!s.is_empty()),"Budget too small");
-    Ok(v)
+    ensure!(a["bodyOffset"].is_u64(), "Invalid bodyOffset");
+    shared::field_window(a,"description",&e["description"],json!({"id":e["id"],"revision":e["revision"]}))
 }
 // Architecture write access never expands the independently authorized target scopes.
 fn shared_edge_scope(c:&Connection,p:&str,a:&Value,e:&Value)->Result<()>{
