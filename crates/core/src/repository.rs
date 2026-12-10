@@ -647,8 +647,8 @@ fn snapshot(p:&str,root:&Path)->Result<Arc<Snapshot>>{
     let mut all=lock()?;let s=all.get_mut(p).filter(|s|s.root==root).ok_or_else(||anyhow!("Scan this repository first"))?;s.last_used=Instant::now();
     s.snapshot.clone().ok_or_else(||anyhow!("No completed repository scan"))
 }
-fn list(p:&str,root:&Path,a:&Value)->Result<Value>{
-    let s=snapshot(p,root)?;check_generation(a,&s)?;
+fn list(s:&Snapshot,a:&Value)->Result<Value>{
+    check_generation(a,s)?;
     let query=crate::identifier_search::Query::new(a.get("query").and_then(Value::as_str).unwrap_or(""));
     ensure!(query.len()<=512,"Search too long");
     let incomplete_only=a["incompleteSyntaxOnly"]==true;
@@ -791,8 +791,16 @@ fn resolution(s: &Snapshot, from: &str, f: &semantic::Fact) -> Value {
         "configHash":source.hash,"scopeConfig":entry.path,"partialInventory":s.partial||truncated,
         "reason":matches.is_empty().then_some("No indexed target for this specifier")})
 }
-fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
-    let s=snapshot(p,root)?;check_generation(a,&s)?;
+impl Snapshot {
+    fn search_entries(&self, path: Option<&str>) -> &[Entry] {
+        let Some(path) = path else { return &self.files; };
+        self.files.binary_search_by(|entry| entry.path.as_str().cmp(path))
+            .map_or(&[], |index| std::slice::from_ref(&self.files[index]))
+    }
+}
+
+fn semantic_search(s:&Snapshot,a:&Value)->Result<Value>{
+    check_generation(a,s)?;
     let query=a.get("query").and_then(Value::as_str).unwrap_or("").trim();
     let terms=crate::identifier_search::Query::new(query);
     ensure!(terms.len()<=512,"Search too long");
@@ -801,10 +809,10 @@ fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let match_mode=a.get("matchMode").and_then(Value::as_str).unwrap_or("contains");ensure!(["contains","exact"].contains(&match_mode),"Invalid match mode");
     let exact=match_mode=="exact";
     let (l,o)=page(a);let l=l.min(30);let mut items=Vec::new();let mut skipped=0i64;let mut more=false;let mut response_bytes=0usize;
-    if kind=="text" { return text_search(&s,query,&terms,exact,path,l,o); }
+    if kind=="text" { return text_search(s,query,&terms,exact,path,l,o); }
+    let entries = s.search_entries(path);
     // Search in stable path and source order. No unbounded sort or full JSON construction.
-    'files:for e in &s.files{
-        if path.is_some_and(|path|path!=e.path){continue;}
+    'files:for e in entries{
         let path_matches=!exact&&terms.matches(&e.path,e.path_words.as_deref());
         let Some(analysis)=&e.analysis else{continue;};
         let Some(hash)=&e.hash else{continue;};
@@ -817,25 +825,40 @@ fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
             let mut item=fact.json();
             item["path"]=json!(e.path);item["hash"]=json!(hash);item["language"]=json!(analysis.grammar.label());
             item["parseStatus"]=json!(analysis.status);item["syntaxErrors"]=json!(analysis.syntax_errors);
-            if fact.is_import{item["resolution"]=resolution(&s,&e.path,fact);}
+            if fact.is_import{item["resolution"]=resolution(s,&e.path,fact);}
             let cost=serde_json::to_vec(&item)?.len();
             if !items.is_empty()&&response_bytes+cost>512*1024{more=true;break 'files;}
             response_bytes+=cost;items.push(item);
         }
     }
+    let incomplete = if path.is_some() {
+        entries.first().is_some_and(|entry| match (kind, &entry.analysis) {
+            ("calls", Some(analysis)) => analysis.calls_partial,
+            ("references", Some(analysis)) => analysis.references_partial,
+            ("references", None) => entry.syntax_issue.is_some()
+                && Grammar::for_path(&entry.path).is_some_and(Grammar::supports_type_references),
+            _ => entry.syntax_issue.is_some(),
+        })
+    } else {
+        match kind {
+            "calls" => s.call_partial > 0,
+            "references" => s.reference_partial > 0,
+            _ => s.semantic_partial > 0,
+        }
+    };
     Ok(json!({"items":items,"nextOffset":if more{Some(o+items.len() as i64)}else{None},"generation":s.generation,
-        "parserVersion":semantic::VERSION,"partial":s.partial||match kind{"calls"=>s.call_partial>0,"references"=>s.reference_partial>0,_=>s.semantic_partial>0},"evidence":"syntax"}))
+        "parserVersion":semantic::VERSION,"partial":s.partial||incomplete,"evidence":"syntax"}))
 }
 fn text_search(
     snapshot: &Snapshot, query: &str, terms: &crate::identifier_search::Query, exact: bool, path: Option<&str>, limit: i64, offset: i64,
 ) -> Result<Value> {
+    let entries = snapshot.search_entries(path);
     let mut items=Vec::new();
     let mut skipped=0;
     let mut more=false;
     let mut bytes=0;
     if !query.is_empty() {
-        'files:for entry in &snapshot.files {
-            if path.is_some_and(|path|path!=entry.path){continue;}
+        'files:for entry in entries {
             let (Some(index),Some(hash))=(&entry.text_index,&entry.hash)else{continue;};
             for term in &index.terms {
                 let matches=if exact{term.name==query}else{terms.matches(&term.name,term.name_words.as_deref())};
@@ -853,10 +876,8 @@ fn text_search(
         }
     }
     let partial=snapshot.partial||path.map_or(snapshot.text_partial>0,|path|{
-        snapshot.files.binary_search_by(|entry|entry.path.as_str().cmp(path)).ok()
-            .is_some_and(|i|{let entry=&snapshot.files[i];
-                Grammar::for_path(path).is_none()&&entry.kind!="binary"&&entry.text_index.as_ref().is_none_or(|index|index.partial)
-            })
+        entries.first().is_some_and(|entry| Grammar::for_path(path).is_none()
+            && entry.kind!="binary" && entry.text_index.as_ref().is_none_or(|index|index.partial))
     });
     let next=more.then_some(offset+items.len() as i64);
     Ok(json!({"items":items,"nextOffset":next,"generation":snapshot.generation,"partial":partial,"evidence":"lexical"}))
@@ -963,8 +984,7 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let query=field(a,"query",512,true)?;
     ensure!(!query.trim().is_empty(),"Use a targeted repository search");
     let mut request=a.clone();request["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20).min(limit));
-    request["generation"]=json!(snapshot.generation);
-    let response=if kind=="files"{list(p,root,&request)?}else{semantic_search(p,root,&request)?};
+    let response=if kind=="files"{list(&snapshot,&request)?}else{semantic_search(&snapshot,&request)?};
     let items=response["items"].as_array().ok_or_else(||anyhow!("Invalid search response"))?;
     let b=context::budget(a);
     let (scan_status,watch_pending,watch_faulted)={let all=lock()?;let state=all.get(p);let flags=state.and_then(|s|s.watch.as_ref()).map(|w|w.state()).unwrap_or((false,false));(state.map(|s|s.status).unwrap_or("unavailable"),flags.0,flags.1)};
@@ -1072,10 +1092,10 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "repository.scan"=>start(p,root,a.get("full").and_then(Value::as_bool).unwrap_or(false)),
         "repository.watch"=>set_watch(p,&root,a.get("enabled").and_then(Value::as_bool).ok_or_else(||anyhow!("Explicit enabled flag required"))?),
         "repository.cancel"=>{let all=lock()?;if let Some(s)=all.get(p).filter(|s|s.root==root){if let Some(j)=&s.job{j.cancel.store(true,Ordering::Relaxed);}}Ok(json!({"cancelRequested":true}))},
-        "repository.list"=>list(p,&root,a),
+        "repository.list"=>list(snapshot(p,&root)?.as_ref(),a),
         "repository.changes"=>snapshot_changes(snapshot(p,&root)?.as_ref(),a),
         "repository.preview"=>preview(p,&root,a),
-        "repository.semantic.search"=>semantic_search(p,&root,a),
+        "repository.semantic.search"=>semantic_search(snapshot(p,&root)?.as_ref(),a),
         "repository.semantic.file"=>file_semantics(p,&root,a),
         "repository.shared.status"=>shared_status(p,&root,a),
         "repository.shared.changes"=>snapshot_changes(authorized_snapshot(p,&root,a)?.as_ref(),a),
@@ -1422,6 +1442,54 @@ fn inspect(_: Here) {}
         let updated=scan(&root,Some(&restarted),&job(),false).unwrap();
         assert_eq!(query_lib(&updated,group)["partialResolution"],true);
         assert_eq!(query_lib(&updated,group)["candidates"],json!(["src/inline/nested.rs","src/regular.rs"]));
+        fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn file_scoped_search_keeps_source_order_and_reports_its_own_coverage() {
+        let temp = std::env::temp_dir().join(format!("architect-scoped-search-{}", Uuid::new_v4()));
+        fs::create_dir(&temp).unwrap();
+        let root = temp.canonicalize().unwrap();
+        fs::write(root.join("a-broken.ts"), "const = ;").unwrap();
+        fs::write(root.join("b-other.ts"), "function target() {}").unwrap();
+        fs::write(root.join("z-selected.ts"), "function target() {}\nfunction again() {}\n").unwrap();
+        fs::write(root.join("z-notes.yml"), "needle another\n").unwrap();
+        let project = Uuid::new_v4().to_string();
+        let scope = Uuid::new_v4().to_string();
+        let snap = Arc::new(scan(&root, None, &job(), false).unwrap());
+        let generation = snap.generation.clone();
+        assert!(snap.semantic_partial > 0);
+        lock().unwrap().insert(project.clone(), State {
+            scope_id: scope.clone(), root: root.clone(), watch: None, snapshot: Some(snap),
+            job: None, status: "ready", error: None, last_used: Instant::now(),
+        });
+
+        let current = snapshot(&project, &root).unwrap();
+        let query = |args: &Value| semantic_search(&current, args).unwrap();
+        let mut args = json!({"kind":"symbols","path":"z-selected.ts","limit":1,"generation":generation});
+        let first = query(&args);
+        assert_eq!(first["partial"], false);
+        assert_eq!(first["items"][0]["name"], "target");
+        assert_eq!(first["nextOffset"], 1);
+        args["offset"] = json!(1);
+        let second = query(&args);
+        assert_eq!(second["items"][0]["name"], "again");
+        assert!(second["nextOffset"].is_null());
+        args["offset"] = json!(0);
+        args["path"] = json!("a-broken.ts");
+        assert_eq!(query(&args)["partial"], true);
+        args["path"] = json!("invalid/path.ts");
+        let missing = query(&args);
+        assert_eq!(missing["items"], json!([]));
+        assert_eq!(missing["partial"], false);
+        args.as_object_mut().unwrap().remove("path");
+        assert_eq!(query(&args)["partial"], true);
+
+        let shared = shared_search(&project, &root, &json!({
+            "repositoryScope":scope,"generation":generation,"kind":"text","query":"needle","path":"z-notes.yml"
+        })).unwrap();
+        assert_eq!(shared["items"][0]["path"], "z-notes.yml");
+        assert_eq!(shared["generation"], generation);
+        invalidate(&project);
         fs::remove_dir_all(temp).unwrap();
     }
     #[test]fn shared_source_scope_budget_and_invalidation(){
