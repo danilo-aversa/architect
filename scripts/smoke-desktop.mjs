@@ -216,7 +216,8 @@ try{
  assert.equal(await page.getByRole("textbox",{name:"Description row 2",exact:true}).inputValue(),"");
  console.log("Register TSV: preview, conflict rollback, atomic paste and empty cell clearing PASS");
  await page.getByRole("textbox",{name:"Search rows",exact:true}).fill("007");
- await page.getByText(/^1 total rows/).waitFor();
+ await page.getByRole("textbox",{name:"Code row 2",exact:true}).waitFor({state:"detached"});
+ assert.equal(await page.getByRole("textbox",{name:"Code row 1",exact:true}).inputValue(),"007");
  await page.getByRole("button",{name:"Saved views",exact:true}).click();
  await page.getByRole("menuitem",{name:"Save as new view",exact:true}).click();
  const savedViewDialog=page.getByRole("dialog",{name:"Save register view",exact:true});
@@ -233,7 +234,8 @@ try{
  await page.getByRole("button",{name:"Imported data",exact:true}).click();
  await page.getByRole("button",{name:"Saved views",exact:true}).click();
  await page.getByRole("menuitem",{name:"Filtered fixture",exact:true}).click();
- await page.getByText(/^1 total rows/).waitFor();
+ await page.getByRole("textbox",{name:"Description row 2",exact:true}).waitFor({state:"detached"});
+ await page.getByRole("textbox",{name:"Description row 1",exact:true}).waitFor();
  const descriptionHeader=page.getByRole("columnheader",{name:/^Description/});
  await descriptionHeader.waitFor();
  assert.equal(await descriptionHeader.evaluate(header=>header.style.width),"260px");
