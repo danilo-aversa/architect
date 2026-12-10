@@ -81,7 +81,16 @@ async function contextFor(viewport,theme,empty=false,variant="normal",motion="re
  await context.addInitScript(installFixture,{empty,theme,variant});
  const p=await context.newPage();p.setDefaultTimeout(7500);const errors=[];
  p.on("pageerror",e=>errors.push(String(e)));
- p.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
+ p.on("console",m=>{
+  if(m.type()!=="error")return;
+  // addInitScript is registered for every frame by Playwright, including
+  // the deliberately scriptless UCS iframe. Chromium's security rejection
+  // of that fixture injection is expected; never grant allow-scripts.
+  if(m.text()==="Blocked script execution in 'about:blank' because the document's frame is sandboxed and the 'allow-scripts' permission is not set."){
+   console.log("UX_SCRIPTLESS_FRAME_FIXTURE_BLOCKED");return;
+  }
+  errors.push(m.text());
+ });
  p.on("response",response=>{if(response.status()>=400&&response.url().startsWith(url))errors.push("HTTP "+response.status()+" "+response.url());});
  return{context,p,errors};
 }
