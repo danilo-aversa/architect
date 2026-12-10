@@ -2,7 +2,7 @@
 // repository, credentials, arbitrary commands, URLs or caller-provided selectors.
 const {BrowserWindow,app,session,nativeImage}=require("electron");
 const {join,resolve,relative,isAbsolute}=require("node:path");
-const {fileURLToPath}=require("node:url");
+const {fileURLToPath,pathToFileURL}=require("node:url");
 const {randomUUID,createHash}=require("node:crypto");
 const {analyzeDom,normalizeFinding}=require("./ux-dom.cjs");
 const {mkdtemp,writeFile,rm}=require("node:fs/promises");
@@ -84,7 +84,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   w.webContents.setWindowOpenHandler(()=>({action:"deny"}));
   w.webContents.on("will-navigate",e=>e.preventDefault());
   w.webContents.on("will-attach-webview",e=>e.preventDefault());
-  await w.loadFile(join(ROOT,"index.html"));w.webContents.setZoomFactor(1);
+  await w.loadURL(pathToFileURL(join(ROOT,"index.html")).href);w.webContents.setZoomFactor(1);
   if(!interactive){
    // The monitor work area must not silently change the requested renderer viewport.
    w.setContentSize(width,height);
