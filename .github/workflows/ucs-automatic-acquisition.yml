@@ -74,5 +74,6 @@ jobs:
           try { npm ci --ignore-scripts --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { throw 'Target dependency install failed' } } finally { Pop-Location }
           "UCS_TARGET_ROOT=$target" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "UCS_CORE_EXE=$PWD\target\debug\architect-core.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - run: npm run build
       - name: Real project acquisition and source edit
         run: node scripts/ucs-auto-electron.cjs

@@ -1,8 +1,39 @@
 "use strict";
 const assert=require("node:assert/strict"),path=require("node:path"),fs=require("node:fs"),{spawnSync}=require("node:child_process"),{randomUUID}=require("node:crypto"),{tmpdir}=require("node:os");
-if(!process.versions.electron){const result=spawnSync(require("electron"),[__filename],{stdio:"inherit",windowsHide:true,env:process.env,timeout:480000});if(result.error)throw result.error;process.exitCode=result.status??1;}else{
+if(!process.versions.electron){const result=spawnSync(require("electron"),[__filename],{stdio:"inherit",windowsHide:true,env:process.env,timeout:600000});if(result.error)throw result.error;process.exitCode=result.status??1;}else{
  const {app}=require("electron"),{AutomaticPreviewClient}=require("../apps/desktop/ucs-auto-client.cjs"),{CoreClient}=require("../apps/desktop/core-client.cjs"),{validateComposition}=require("../apps/desktop/external-preview.cjs");
  app.on("window-all-closed",()=>{});
+ async function serveFiles(root,prefix="/"){
+  const http=require("node:http"),mime={".html":"text/html",".js":"application/javascript",".mjs":"application/javascript",".css":"text/css",".svg":"image/svg+xml",".png":"image/png",".json":"application/json",".woff2":"font/woff2"};
+  const server=http.createServer((req,res)=>{try{const url=new URL(req.url,"http://127.0.0.1");if(!url.pathname.startsWith(prefix))throw Error("Path");const relative=decodeURIComponent(url.pathname.slice(prefix.length))||"index.html",file=path.resolve(root,relative);if(!file.startsWith(root+path.sep))throw Error("Path");const bytes=fs.readFileSync(file);res.writeHead(200,{"Content-Type":mime[path.extname(file)]||"application/octet-stream","Cache-Control":"no-store"});res.end(bytes);}catch{if(!res.headersSent)res.writeHead(404);res.end();}});
+  await new Promise(r=>server.listen(0,"127.0.0.1",r));return {url:"http://127.0.0.1:"+server.address().port+prefix,close:()=>new Promise(r=>server.close(r))};
+ }
+ async function studioJourney(core,client,projectId){
+  const {chromium}=require("playwright"),{installFixture}=require("../apps/desktop/ux-lab-preload.cjs"),{validateManifest,validateComposition}=require("../apps/desktop/external-preview.cjs");
+  const server=await serveFiles(path.resolve("build/renderer"));let browser;
+  try{
+   browser=await chromium.launch({channel:process.platform==="win32"?"msedge":undefined,headless:true});const page=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:1});page.setDefaultTimeout(90000);const errors=[];page.on("pageerror",e=>errors.push(String(e)));
+   const methods={discover:p=>client.connect(p),status:p=>client.status(p),screens:p=>client.screens(p),acquire:(p,k)=>client.acquire(p,k),render:(p,c,s)=>client.render(p,c,s),interact:(p,i,e)=>client.interact(p,i,e),validate:(p,m,c)=>validateComposition(validateManifest(m,p),c),plan:(p,i)=>client.plan(p,i),apply:(p,i)=>client.apply(p,i)};
+   for(const [name,fn] of Object.entries(methods))await page.exposeFunction("__aua_"+name,fn);
+   await page.exposeFunction("__realCore",(m,a)=>core.call(m,a));
+   await page.addInitScript("("+installFixture.toString()+")("+JSON.stringify({theme:"light",projectId})+");const oldCall=window.architect.call;window.architect.call=(m,a)=>['architecture.list','architecture.get','architecture.save','architecture.revision','architecture.edges','architecture.history'].includes(m)?window.__realCore(m,a):oldCall(m,a);Object.assign(window.architect,{"+Object.keys(methods).map(name=>"externalPreview"+name[0].toUpperCase()+name.slice(1)+":(...a)=>window.__aua_"+name+"(...a)").join(",")+"});");
+   await page.goto(server.url);const click=(p,n)=>p.getByRole("button",{name:n,exact:true}).click();
+   await page.getByText("Online",{exact:true}).waitFor();await click(page,"UI/UX");await click(page,"Discover UI");await page.getByRole("button",{name:"Open Prototype Studio",exact:true}).waitFor();
+   const manifest=client.status(projectId);assert.ok(manifest);const record=(await core.call("architecture.list",{projectId,domain:"ui",query:"library.external",limit:30})).items.find(x=>x.uiKey==="library.external");assert.ok(record);
+   await click(page,"Open Prototype Studio");const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true});await studio.waitFor();const rail=studio.locator(".studio-rail"),inspector=studio.locator(".studio-inspector");await click(rail,"Button");await inspector.getByRole("textbox",{name:"childrenText",exact:true}).fill("Actual Studio acquisition");await inspector.getByRole("combobox",{name:"variant",exact:true}).selectOption("primary");await studio.getByRole("img",{name:"Actual project renderer output"}).waitFor();
+   await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();const saved=(await core.call("architecture.list",{projectId,domain:"ui",query:"Discovered project UI"})).items.find(x=>x.name==="Discovered project UI");assert.ok(saved);const full=await core.call("architecture.get",{projectId,id:saved.id});assert.equal(full.model.ui.externalComposition.screens[0].composition.nodes[0].props.childrenText,"Actual Studio acquisition");
+   assert.deepEqual(errors,[]);console.log("UCS_AUA_STUDIO_DISCOVERY PASS");return manifest;
+  }finally{if(browser)await browser.close();await server.close();}
+ }
+ async function productionJourney(root){
+  const build=spawnSync(process.platform==="win32"?process.env.ComSpec:"npm",process.platform==="win32"?["/d","/s","/c","npm run build"]:["run","build"],{cwd:root,stdio:"inherit",windowsHide:true,timeout:180000});
+  if(build.error)throw build.error;assert.equal(build.status,0,"Actual target application's own build failed");
+  const {chromium}=require("playwright"),server=await serveFiles(path.join(root,"dist"),"/session-companion/");let browser;
+  try{browser=await chromium.launch({channel:process.platform==="win32"?"msedge":undefined,headless:true});const page=await browser.newPage({viewport:{width:800,height:500},deviceScaleFactor:1});page.setDefaultTimeout(20000);
+   await page.goto(server.url+"#/ucs-new-page");await page.getByRole("button",{name:"New project route",exact:true}).waitFor();assert.equal(await page.getByRole("button",{name:"New project route",exact:true}).evaluate(el=>el.classList.contains("sc-button--primary")),true);
+   await page.goto(server.url+"#/settings");await page.getByText("Interface palette",{exact:true}).waitFor();assert.ok(await page.locator(".sc-preferences").evaluate(el=>el.firstElementChild.classList.contains("sc-preferences-content")));console.log("UCS_AUA_ACTUAL_PRODUCTION PASS");
+  }finally{if(browser)await browser.close();await server.close();}
+ }
  async function htmlJourney(core,dir){
   const root=path.join(dir,"ordinary-html");fs.mkdirSync(root);fs.writeFileSync(path.join(root,"index.html"),'<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><main id="content"><h1 id="heading">Existing site</h1><p id="copy">Original content</p><button id="action">Continue</button></main></body></html>');fs.writeFileSync(path.join(root,"style.css"),'body{margin:0;background:#e6e9f1;color:#18233a}main{display:flex;flex-direction:column;gap:12px;padding:24px}button{background:#4367a5;color:#fff;padding:12px}');
   const project=await core.call("project.create",{name:"Ordinary static HTML site",root}),p=project.id,c=new AutomaticPreviewClient({cache:dir,core:(m,a)=>core.call(m,a),rootFor:async()=>root});
@@ -18,7 +49,7 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
   try{
    const project=await core.call("project.create",{name:"Unmodified Session Companion",root}),p=project.id;
    client=new AutomaticPreviewClient({cache:dir,core:(m,a)=>core.call(m,a),rootFor:async()=>root});
-   const manifest=await client.connect(p);const button=manifest.components.find(x=>x.label==="Button"),icon=manifest.components.find(x=>x.label==="IconButton");
+   const manifest=await studioJourney(core,client,p);const button=manifest.components.find(x=>x.label==="Button"),icon=manifest.components.find(x=>x.label==="IconButton");
    assert.ok(button&&icon,"Real public component exports missing: "+manifest.components.map(c=>c.label).join(", "));
    assert.ok(button.props.find(x=>x.name==="variant")?.options.includes("primary"));assert.ok(icon.props.find(x=>x.name==="icon")?.options.length>1);
    console.log("UCS_AUA_DISCOVERY",JSON.stringify({components:manifest.components.length,button:button.key,icon:icon.key,screens:(await client.screens(p)).map(x=>x.key)}));
@@ -36,7 +67,7 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
    for(let i=0;i<80;i++){if(await state.window.webContents.executeJavaScript("document.body.innerText.includes('Color theme')"))break;if(i===79)throw Error("Actual settings screen failed: "+await state.window.webContents.executeJavaScript("document.body.innerText.slice(0,600)"));await new Promise(r=>setTimeout(r,150));}
    console.log("UCS_AUA_REAL_ROUTE PASS");
    const ui={subtype:"Design system",key:"library.external",provenance:"Declared",externalLibrary:manifest};
-   await core.call("architecture.save",{projectId:p,id:randomUUID(),name:"Discovered library",kind:"UI pattern",status:"Implemented",description:"",model:{ui}});
+   const libraries=await core.call("architecture.list",{projectId:p,domain:"ui",query:"library.external"});if(!libraries.items.some(x=>x.uiKey==="library.external"))await core.call("architecture.save",{projectId:p,id:randomUUID(),name:"Discovered library",kind:"UI pattern",status:"Implemented",description:"",model:{ui}});
    const design={format:"architect-project-design-v1",manifest,screens:[{id:randomUUID(),name:acquired.label,scenario:acquired.scenario,composition:acquired.composition,baseline:acquired.composition,source:{key:acquired.key,revision:acquired.revision,label:acquired.label,scenario:acquired.scenario}}]};design.initialScreen=design.screens[0].id;
    const record=await core.call("architecture.save",{projectId:p,id:randomUUID(),name:"Ordinary source screen",kind:"UI pattern",status:"Planned",description:"",model:{ui:{subtype:"Prototype",key:"prototype.aua.test",provenance:"Declared",externalComposition:design}}});
    assert.deepEqual((await core.call("architecture.get",{projectId:p,id:record.id})).model.ui.externalComposition,design);
@@ -56,7 +87,7 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
    const newPlan=await client.plan(p,newPayload);assert.equal(newPlan.length,1);appPath=path.join(root,newPlan[0].path);appOriginal=fs.readFileSync(appPath);
    const newScreen=await client.apply(p,newPayload);assert.equal(newScreen.key,"ucs-new-page");assert.deepEqual(newScreen.composition,newGraph);const newFrame=await client.render(p,newScreen.composition,scenario);const newWindow=client.state.sessions.get(newFrame.sessionId).window;assert.equal(await newWindow.webContents.executeJavaScript("!!document.querySelector('.sc-button--primary')"),true);
    assert.ok(fs.readFileSync(appPath,"utf8").includes("ArchitectUcsOriginalApp"));console.log("UCS_AUA_GREENFIELD PASS");
-   await htmlJourney(core,dir);
+   await productionJourney(root);await htmlJourney(core,dir);
   }finally{if(appOriginal&&appPath)fs.writeFileSync(appPath,appOriginal);if(original&&sourcePath)fs.writeFileSync(sourcePath,original);client?.disconnect();core.stop();await new Promise(r=>setTimeout(r,1200));fs.rmSync(dir,{recursive:true,force:true,maxRetries:5});}
  }).then(()=>app.exit(0),e=>{console.error(e);app.exit(1);});
 }
