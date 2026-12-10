@@ -1201,6 +1201,25 @@ mod tests{
         let saved=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(saved["model"]["ui"]["frames"][0]["compositionVersion"],1);
         req["revision"]=json!("1");req["model"]["ui"]["frames"][0]["compositionVersion"]=json!(2);assert!(dispatch(&mut c,"architecture.save",&req).is_err());
     }
+    #[test]fn ucs_native_table_data_and_modal_persist(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let root=uid();let child=uid();let modal=uid();let button=uid();
+        let data=json!({"columns":[{"id":"name","label":"Name"},{"id":"progress","label":"Progress","numeric":true}],"rows":[{"id":"a","name":"First","status":"Ready","category":"","reference":"","progress":42,"updated":0}]});
+        let mut req=json!({"projectId":p,"id":entity,"name":"Native table and modal","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.ucs.native.table","provenance":"Declared","frames":[{"name":"Main","width":900,"height":600,"background":"","compositionVersion":1}],"nodes":[
+            {"id":root,"kind":"Frame","label":"Layout","value":"","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.layout","componentRevision":"1"},
+            {"id":child,"kind":"Table","label":"Table","value":"","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.data-table","componentRevision":"1","parentId":root,"slot":"body","tableData":data},
+            {"id":modal,"kind":"Modal","label":"Dialog","value":"","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.modal","componentRevision":"1","parentId":root,"slot":"body","expanded":true},
+            {"id":button,"kind":"Button","label":"OK","value":"","variant":"primary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.button","componentRevision":"1","parentId":modal,"slot":"actions"}
+        ],"initialScreen":"Main"}}});
+        let saved=dispatch(&mut c,"architecture.save",&req).unwrap();
+        assert_eq!(saved["model"]["ui"]["nodes"][1]["tableData"]["rows"][0]["name"],"First");
+        assert_eq!(saved["model"]["ui"]["nodes"][1]["tableData"]["rows"][0]["progress"].as_f64(),Some(42.0));
+        assert_eq!(saved["model"]["ui"]["nodes"][3]["slot"],"actions");
+        req["revision"]=json!("1");
+        let mut bad=req.clone();bad["model"]["ui"]["nodes"][1]["tableData"]["rows"][0]["progress"]=json!(101);assert!(dispatch(&mut c,"architecture.save",&bad).is_err());
+        let mut bad=req.clone();bad["model"]["ui"]["nodes"][1]["tableData"]["columns"][0]["display"]=json!("function");assert!(dispatch(&mut c,"architecture.save",&bad).is_err());
+        let mut bad=req.clone();bad["model"]["ui"]["nodes"][1]["tone"]=json!("success");assert!(dispatch(&mut c,"architecture.save",&bad).is_err());
+        let mut bad=req.clone();bad["model"]["ui"]["nodes"][3]["parentId"]=json!(child);assert!(dispatch(&mut c,"architecture.save",&bad).is_err());
+    }
     #[test]fn ucs_registry_rejects_unrenderable_drafts_at_save_boundary(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let root=uid();let child=uid();
         let mut req=json!({"projectId":p,"id":entity,"name":"Registry contract","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.ucs.registry","provenance":"Declared","frames":[{"name":"Main","width":900,"height":600,"background":"","compositionVersion":1}],"nodes":[

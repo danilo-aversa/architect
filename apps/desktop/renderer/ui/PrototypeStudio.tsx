@@ -169,7 +169,7 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
   if(n.tone&&!(n.componentKey==="component.banner"?["info","success","warning","danger"]:["info","success","warning","danger","neutral","running"]).includes(n.tone))issues.push("Invalid tone");
   if(["component.slider","component.progress-bar","component.loading-badge"].includes(n.componentKey||"")&&n.value!==""&&(!/^\\d+(?:\\.\\d+)?$/.test(n.value)||Number(n.value)>100))issues.push("Invalid percentage");
   if(n.componentKey==="component.loading-state"&&!["","spinner","skeleton"].includes(n.value))issues.push("Invalid loading presentation");
-  if(n.tableData&&!validTableData(n.tableData))issues.push("Invalid native table data");
+  if(n.tableData!==undefined&&!validTableData(n.tableData))issues.push("Invalid native table data");
   const descriptor=descriptorFor(n.componentKey||"");
   if(descriptor){
    for(const prop of ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome","tone","tableData"] as const){
@@ -504,7 +504,7 @@ function CompositionViewport({frame,nodes,edit,selected,onSelect,onAction,onEsca
     doc.head.appendChild(cloned);
    }
    const root=doc.createElement("div");root.id="root";doc.body.appendChild(root);
-   doc.addEventListener("keydown",event=>{if(event.key==="Escape"&&escape.current){event.preventDefault();escape.current();}});
+   doc.addEventListener("keydown",event=>{if(event.key==="Escape"&&escape.current&&!event.defaultPrevented&&!doc.querySelector("dialog[open]")){event.preventDefault();escape.current();}});
    void Promise.all(pending).then(()=>{if(initialized.current===doc)setMount(root);}).catch(error=>{if(initialized.current===doc)setFailure(String(error));});
   }catch(error){setFailure(String(error));}
  }

@@ -460,6 +460,11 @@
       ],
       "states": [
         "Default"
+      ],
+      "onlyChildren": [
+        "component.text",
+        "component.tag",
+        "component.icon"
       ]
     },
     "component.data-table": {
