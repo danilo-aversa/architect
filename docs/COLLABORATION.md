@@ -12,6 +12,8 @@ Coordinator/Direction can reserve only Free slot, atomically by current slot rev
 
 ## Registers (issue #10)
 
+Open **Work queue** in Registers for a table of the current project’s Work Items. Search and filter by status, then open a title to edit the original Work Item. The queue reads project records directly and refreshes when a Work Item changes through MCP.
+
 Use **Saved views** to save the current row search and sorting with a named column layout. A saved view also restores the visible columns, their order and widths. The Default view restores the full register. Views travel with portable project packages.
 
 Use **Filters** to combine up to eight column conditions with the current row search. Equality and inequality use the column type. Number and Date columns also support ordering comparisons. **Is null** matches missing cells, while **Is set** includes empty text, zero and false. Saved views retain conditions on visible and hidden columns. For an explicitly shared register, MCP `query_register` accepts the same optional `filters` array. Use `columnId`, `operator` and the typed `value`. Omit the value for `null` and `notNull`. The response returns only the requested `columnIds` within the normal MCP byte budget. Compatible conditions follow column type changes. If a saved condition cannot be converted, change it in the view before applying the new column type.
