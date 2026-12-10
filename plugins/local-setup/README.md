@@ -12,4 +12,6 @@ Questo archivio contiene le otto Skill canoniche e un binder PowerShell. Non è 
 4. Usa la procedura di installazione privata/local-executor del client Desktop supportato, se disponibile per il tuo account. Verifica una chiamata reale project_overview. Architect deve essere aperto e il grant locale attivo. Quando cambi progetto, Architect applica le sue autorizzazioni salvate senza riavviare il client. Richiedi nuovamente project_overview prima di operare sul nuovo progetto.
 5. Il plugin Remote e il tunnel Cloud sono indipendenti; non sono richiesti per la connessione Local.
 
+Per una chat worker, crea una concessione in **AI context → Local connection → Conversation grants** e usa **Copy worker configuration**. Esegui lo stesso binder con un nome ZIP a tua scelta. Ogni grant worker ha un'identità di plugin distinta, così puoi mantenere installato anche Architect Local per la Direzione. Nella chat worker, seleziona il plugin corrispondente e verifica `current_chat`. Dopo un handoff usa il nuovo grant del successore.
+
 Non occorre Node.js per il binder. Il pacchetto non installa o registra automaticamente il plugin in ChatGPT; il supporto effettivo del client e l'attivazione vanno verificati separatamente.

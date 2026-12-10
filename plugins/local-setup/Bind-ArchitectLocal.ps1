@@ -22,21 +22,38 @@ function ExactProperties($object,[string[]]$expected) {
     $actual = @($object.PSObject.Properties.Name | Sort-Object)
     return (($actual -join '|') -ceq (($expected | Sort-Object) -join '|'))
 }
-if (-not (ExactProperties $inputConfig @('mcpServers')) -or -not (ExactProperties $inputConfig.mcpServers @('architect'))) { throw 'Use the exact Architect Local client configuration.' }
-$server = $inputConfig.mcpServers.architect
+if (-not (ExactProperties $inputConfig @('mcpServers'))) { throw 'Use the exact Architect Local client configuration.' }
+$servers = @($inputConfig.mcpServers.PSObject.Properties)
+if ($servers.Count -ne 1) { throw 'Use one Architect Local connection.' }
+$serverName = $servers[0].Name
+$server = $servers[0].Value
 if (-not (ExactProperties $server @('command','args')) -or $server.command -isnot [string] -or $server.args -isnot [array] -or $server.args.Count -ne 2 -or $server.args[0] -cne '--config' -or $server.args[1] -isnot [string]) { throw 'Unexpected client configuration fields.' }
 $bridge = $server.command
 $config = $server.args[1]
-if (-not [IO.Path]::IsPathRooted($bridge) -or -not [IO.Path]::IsPathRooted($config) -or [IO.Path]::GetFileName($bridge) -ine 'architect-mcp.exe' -or [IO.Path]::GetFileName($config) -ine 'mcp-local.json') { throw 'Select the actual Architect Local bridge and configuration paths.' }
+if (-not [IO.Path]::IsPathRooted($bridge) -or -not [IO.Path]::IsPathRooted($config) -or [IO.Path]::GetFileName($bridge) -ine 'architect-mcp.exe') { throw 'Select the actual Architect Local bridge and configuration paths.' }
+$configName = [IO.Path]::GetFileName($config)
+$workerId = $null
+if ($configName -ieq 'mcp-local.json' -and $serverName -ceq 'architect') {
+    # Preserve the general Local package identity.
+} elseif ($configName -match '^mcp-chat-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[.]json$') {
+    $workerId = $Matches[1].ToLowerInvariant()
+    $workerLabel = $workerId.Substring(0, 8)
+    if ($serverName -cne ('architect-worker-' + $workerLabel)) { throw 'Worker configuration does not match the grant filename.' }
+} else { throw 'Use the exact Local or Local worker configuration copied from Architect.' }
 if (-not (Test-Path -LiteralPath $bridge -PathType Leaf) -or -not (Test-Path -LiteralPath ([IO.Path]::GetDirectoryName($config)) -PathType Container)) { throw 'The bridge or configured MCP directory is missing. Open Architect first.' }
 $source = Join-Path $PSScriptRoot 'plugin'
 $manifest = Get-Content -LiteralPath (Join-Path $source 'plugin.json') -Raw | ConvertFrom-Json
 if ($manifest.name -ne 'architect-local' -or -not $manifest.extensions.'com.openai'.requires_local_executor -or $manifest.extensions.'com.openai'.apps) { throw 'Unexpected Local plugin identity.' }
+if ($workerId) {
+    $manifest.name = 'architect-local-worker-' + $workerId
+    $manifest.extensions.'com.openai'.interface.displayName = 'Architect Local Worker ' + $workerLabel
+}
 # Only paths, not the contents of the private grant file. Never execute the bridge.
 $mcp = @{
     '$schema' = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json'
-    mcpServers = @{ architect = @{ type = 'stdio'; command = $bridge; args = @('--config',$config) } }
+    mcpServers = @{}
 }
+$mcp.mcpServers[$serverName] = @{ type = 'stdio'; command = $bridge; args = @('--config',$config) }
 $parent = [IO.Path]::GetDirectoryName($target)
 [IO.Directory]::CreateDirectory($parent) | Out-Null
 $staging = Join-Path $parent ('.architect-local-' + [Guid]::NewGuid().ToString('N'))

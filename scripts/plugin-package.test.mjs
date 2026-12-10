@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp,readFile,readdir,rm,writeFile} from "node:fs/promises";
+import {mkdtemp,mkdir,readFile,readdir,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {execFileSync} from "node:child_process";
@@ -40,5 +40,61 @@ test("local and remote packaging share skills, version and distinct identities w
   assert.throws(()=>run("local","--bridge",process.execPath,"--out",local));
   assert.throws(()=>run("remote","--url","http://example.invalid/mcp","--out",join(root,"bad")));
   assert.throws(()=>run("remote","--url","https://example.invalid/mcp?token=fixture","--out",join(root,"bad")));
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+
+test("worker packages preserve the copied grant scope and coexist with the general Local package",async()=>{
+ const root=await mkdtemp(join(tmpdir(),"architect-worker-package-test-"));
+ try{
+  const bridge=join(root,"architect-mcp.exe");
+  await writeFile(bridge,"fixture, never executed");
+  const prep=resolve("scripts/prepare-remote-plugin.mjs"),setup=join(root,"setup");
+  const generate=(...args)=>execFileSync(process.execPath,[script,...args],{stdio:"pipe"});
+  const json=async path=>JSON.parse(await readFile(path,"utf8"));
+  const make=(config,out)=>generate("local","--bridge",bridge,"--config",config,"--out",out);
+  const localConfig=join(root,"mcp-local.json"),localPackage=join(root,"general");
+  await writeFile(localConfig,JSON.stringify({token:"PRIVATE_FIXTURE_ONLY"}));
+  make(localConfig,localPackage);
+  const general=await json(join(localPackage,"plugin.json"));
+  const identities=new Set([general.name]);
+  if(process.platform==="win32")execFileSync(process.execPath,[prep,setup,"local"],{stdio:"pipe"});
+  for(const id of ["40cf2165-64b7-46b9-847b-9d88047bdf19","1fcd9b33-6227-4af9-aee1-665bc429d3db"]){
+   const label=id.slice(0,8),name="architect-worker-"+label;
+   const config=join(root,"mcp-chat-"+id+".json"),pkg=join(root,label);
+   await writeFile(config,JSON.stringify({token:"PRIVATE_FIXTURE_ONLY"}));
+   make(config,pkg);
+   const meta=await json(join(pkg,"plugin.json")),mcp=await json(join(pkg,"mcp.json"));
+   assert.equal(meta.name,"architect-local-worker-"+id);
+   assert.equal(meta.extensions["com.openai"].interface.displayName,"Architect Local Worker "+label);
+   assert.equal(meta.extensions["com.openai"].requires_local_executor,true);
+   assert.equal(meta.version,general.version);
+   assert.deepEqual(mcp.mcpServers,{[name]:{type:"stdio",command:bridge,args:["--config",config]}});
+   assert.deepEqual(await contents(join(pkg,"skills")),await contents(join(localPackage,"skills")));
+   assert.deepEqual((await readdir(pkg)).sort(),["mcp.json","plugin.json","skills"]);
+   assert.ok(!JSON.stringify(mcp).includes("PRIVATE_FIXTURE_ONLY"));
+   assert.ok(!identities.has(meta.name));
+   identities.add(meta.name);
+   if(process.platform!=="win32")continue;
+   const descriptor=join(root,label+".json"),zip=join(root,label+".zip"),expanded=join(root,label+"-expanded");
+   const bind=()=>execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-File",join(setup,"Bind-ArchitectLocal.ps1"),
+    "-OutputZip",zip,"-ClientConfigPath",descriptor],{stdio:"pipe"});
+   const command={command:bridge,args:["--config",config]};
+   await writeFile(descriptor,JSON.stringify({mcpServers:{"architect-worker-deadbeef":command}}));
+   assert.throws(bind,error=>String(error.stderr).includes("does not match the grant filename"));
+   await writeFile(descriptor,JSON.stringify({mcpServers:{[name]:command}}));
+   bind();
+   await mkdir(expanded);
+   execFileSync("tar.exe",["-xf",zip,"-C",expanded],{stdio:"pipe"});
+   const bound=await json(join(expanded,"plugin.json"));
+   assert.equal(bound.name,meta.name);
+   assert.equal(bound.version,meta.version);
+   assert.equal(bound.extensions["com.openai"].interface.displayName,meta.extensions["com.openai"].interface.displayName);
+   assert.equal(bound.extensions["com.openai"].requires_local_executor,true);
+   assert.deepEqual(await json(join(expanded,"mcp.json")),mcp);
+   assert.deepEqual((await readdir(expanded)).sort(),["mcp.json","plugin.json","skills"]);
+   assert.deepEqual(await contents(join(expanded,"skills")),await contents(join(pkg,"skills")));
+  }
+  assert.equal(identities.size,3);
  }finally{await rm(root,{recursive:true,force:true});}
 });
