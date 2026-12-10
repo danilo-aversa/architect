@@ -662,6 +662,10 @@ async function nativeCatalogueAudit(){
   await view.getByRole("button",{name:"Choice: First choice",exact:true}).click();await view.getByRole("button",{name:"Second choice",exact:true}).click();await view.getByRole("button",{name:"Choice: Second choice",exact:true}).waitFor();
   await view.getByRole("button",{name:"Increase Quantity",exact:true}).click();assert.equal(await view.getByRole("spinbutton",{name:"Quantity",exact:true}).inputValue(),"4");
   await view.getByRole("navigation",{name:"Results pages",exact:true}).getByRole("button",{name:"Next",exact:true}).click();await view.getByText("Page 2 of 3",{exact:true}).waitFor();
+  await view.getByLabel("Sample password",{exact:true}).fill("temporary fixture");assert.equal(await view.getByLabel("Sample password",{exact:true}).inputValue(),"temporary fixture");
+  await view.getByRole("textbox",{name:"Record name",exact:true}).fill("New record");
+  await view.getByRole("textbox",{name:"Search projects",exact:true}).fill("search query");
+  await view.getByRole("button",{name:"Filter: All",exact:true}).click();await view.getByRole("button",{name:"Active",exact:true}).click();await view.getByRole("button",{name:"Filter: Active",exact:true}).waitFor();
   await view.getByRole("textbox",{name:"Search all rows",exact:true}).fill("Alpha");
   await view.getByText("Alpha",{exact:true}).first().waitFor();
   assert.equal(await view.getByText("Beta",{exact:true}).count(),0);

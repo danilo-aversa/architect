@@ -182,6 +182,7 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
   if(["component.dropdown","component.radio-group"].includes(n.componentKey||"")&&n.value!==""&&!choicesFor(n).some(c=>c.value===n.value))issues.push("Selected value is not a choice");
   if(n.componentKey==="component.search-field"&&n.filterValue&&!choicesFor(n).some(c=>c.value===n.filterValue))issues.push("Unknown search filter");
   if(["component.field-counter","component.pagination"].includes(n.componentKey||"")&&n.value!==""&&(!/^[0-9]+$/.test(n.value)||Number(n.value)>1000000))issues.push("Invalid count");
+  if(["component.field-counter","component.pagination"].includes(n.componentKey||"")&&n.range&&(!Number.isInteger(n.range.max)||n.range.max<0))issues.push("Count limit must be a nonnegative integer");
   if(n.tableData!==undefined&&!validTableData(n.tableData))issues.push("Invalid native table data");
   if(n.componentKey==="component.composed"){try{readComponentDefinition(n.definition);if(n.componentRevision!==n.definition?.revision)throw Error("Revision mismatch");}catch{issues.push("Invalid reusable component revision: "+n.label);}}else if(n.definition!==undefined)issues.push("Unexpected component definition");
   const descriptor=descriptorFor(n.componentKey||"");
@@ -213,8 +214,8 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
 const defaultChoices=():StudioChoice[]=>[{value:"one",label:"First option"},{value:"two",label:"Second option"}];
 function validChoices(choices:StudioChoice[]){return Array.isArray(choices)&&choices.length>0&&choices.length<=100&&choices.every(c=>!!c&&typeof c.value==="string"&&c.value.length>0&&c.value.length<=128&&typeof c.label==="string"&&c.label.trim().length>0&&c.label.length<=128&&Object.keys(c).length===2)&&new Set(choices.map(c=>c.value)).size===choices.length&&new Set(choices.map(c=>c.label)).size===choices.length;}
 function validRange(range:StudioRange){return !!range&&Object.keys(range).length===3&&[range.min,range.max,range.step].every(Number.isFinite)&&range.min>=-1000000&&range.max<=1000000&&range.min<=range.max&&range.step>0&&range.step<=1000000;}
-const choicesFor=(n:StudioNode)=>n.choices||defaultChoices();
-const rangeFor=(n:StudioNode)=>n.range||{min:0,max:100,step:1};
+const choicesFor=(n:StudioNode)=>n.choices&&validChoices(n.choices)?n.choices:defaultChoices();
+const rangeFor=(n:StudioNode)=>n.range&&validRange(n.range)?n.range:{min:0,max:100,step:1};
 function validTableData(data:StudioTableData):boolean{
  if(!data||typeof data!=="object"||!Array.isArray(data.columns)||data.columns.length<1||data.columns.length>7||!Array.isArray(data.rows)||data.rows.length>1000)return false;
  const keys=["id","name","status","category","reference","progress","updated"];
@@ -438,9 +439,9 @@ function CompositionControl({node:n,onAction,onNavigate,controlled,children,acti
   case "component.dropdown":return <Dropdown instanceId={n.id} label={n.label} options={choicesFor(n)} value={value} onChange={change} searchable={n.expanded??false} disabled={disabled}/>;
   case "component.search-field":return <SearchField instanceId={n.id} label={n.label} value={value} onChange={change} filter={controlled?n.filterValue||choicesFor(n)[0].value:filter} filters={choicesFor(n)} onFilter={v=>{if(!controlled)setFilter(v);onAction(id+":filter",v);}}/>;
   case "component.number-field":return <NumberField instanceId={n.id} label={n.label} value={value} onChange={change} {...rangeFor(n)}/>;
-  case "component.password-field":return <PasswordField instanceId={n.id} label={n.label} value={value} onChange={change} disabled={disabled} autoComplete="off"/>;
+  case "component.password-field":return <PasswordField instanceId={n.id} label={n.label} value={local} onChange={v=>{setLocal(v);onAction(id,v);}} disabled={disabled} autoComplete="off"/>;
   case "component.record-title-input":return <RecordTitleInput instanceId={n.id} label={n.label} value={value} onChange={change} maxLength={512}/>;
-  case "component.pagination":return <Pagination instanceId={n.id} label={n.label} page={value===""?1:Number(value)} pageCount={n.range?.max??10} onPage={v=>change(String(v))} disabled={disabled}/>;
+  case "component.pagination":return <Pagination instanceId={n.id} label={n.label} page={value===""?(n.range?.max===0?0:1):Number(value)} pageCount={n.range?.max??10} onPage={v=>change(String(v))} disabled={disabled}/>;
   case "component.checkbox":return <Checkbox instanceId={n.id} label={n.label} checked={selected} onChange={toggle} disabled={disabled}/>;
   case "component.switch":return <Switch instanceId={n.id} label={n.label} checked={selected} onChange={toggle}/>;
   case "component.toggle-button":return <ToggleButton data-composition-id={n.id} variant={n.variant} size={n.size} presentation={n.presentation} aria-label={n.presentation==="icon"?n.label:undefined} icon={icon} pressed={selected} onToggle={toggle} disabled={disabled}>{n.presentation==="icon"?undefined:n.label}</ToggleButton>;
@@ -780,12 +781,13 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  async function publishComponent(){if(!active||!onPublishComponent||publishingComponent)return;setPublishingComponent(true);try{const name=componentName.trim();if(!name)throw Error("Enter a component name");await onPublishComponent(name,reusableComponentSource(frame,local,active.id,name));setComponentName("");setSourceStatus("Reusable component saved in project library");}catch(error){setSourceStatus(String(error));}finally{setPublishingComponent(false);}}
  const sourceBase=sourceBaseDraft??frame.sourceLink?.baseline??"";
  const liveValue=useRef(value);liveValue.current=value;
+ const studioMounted=useRef(true);useEffect(()=>{studioMounted.current=true;return()=>{studioMounted.current=false;};},[]);
  const [checkingSource,setCheckingSource]=useState(false);
  const sourceBusy=useRef(false);
  async function verifyComponents(nodes:StudioNode[]){
   const checked=new Set<string>();
   for(const node of nodes){if(componentAvailable(node,catalogue))continue;const definition=node.definition;const token=definition?JSON.stringify(definition):"";if(definition&&checked.has(token))continue;if(!definition||!onResolveDefinition||!(await onResolveDefinition(definition)))throw Error("Project catalogue revision unavailable: "+(definition?.key||node.componentKey)+" r"+node.componentRevision);checked.add(token);}
-  if(liveValue.current!==value)throw Error("Design changed during source verification; retry with the current draft");
+  if(!studioMounted.current||liveValue.current!==value)throw Error("Design changed during source verification; retry with the current draft");
  }
  async function sourceOperation(action:()=>Promise<void>){if(sourceBusy.current)return;sourceBusy.current=true;setCheckingSource(true);try{await action();}catch(error){setSourceStatus(String(error));}finally{sourceBusy.current=false;setCheckingSource(false);}}
  function commit(p:Partial<StudioDocument>){setHistory(h=>[...h,doc]);setFuture([]);onChange({...doc,...p});}

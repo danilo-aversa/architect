@@ -198,6 +198,7 @@ fn validate_ucs_frames(frames:&[Value],nodes:&[Value])->Result<()>{
             if ["component.dropdown","component.radio-group"].contains(&key)&&node["value"]!=""{ensure!(node["choices"].as_array().map_or_else(||["one","two"].contains(&node["value"].as_str().unwrap_or("")),|v|v.iter().any(|c|c["value"]==node["value"])),"Unknown selected choice");}
             if key=="component.search-field"&&!node["filterValue"].is_null()&&node["filterValue"]!=""{ensure!(node["choices"].as_array().map_or_else(||["one","two"].contains(&node["filterValue"].as_str().unwrap_or("")),|v|v.iter().any(|c|c["value"]==node["filterValue"])),"Unknown search filter");}
             if ["component.field-counter","component.pagination"].contains(&key)&&node["value"]!=""{ensure!(node["value"].as_str().and_then(|v|v.parse::<u64>().ok()).is_some_and(|v|v<=1000000),"Invalid count");}
+            if ["component.field-counter","component.pagination"].contains(&key)&&!node["range"].is_null(){ensure!(node["range"]["max"].as_f64().is_some_and(|v|v>=0.0&&v.fract()==0.0),"Count limit must be a nonnegative integer");}
             if key=="component.composed"{ensure!(node["definition"]["revision"]==node["componentRevision"],"Reusable component revision mismatch");}
             if !d["valueOptions"].is_null(){ensure!(contains(&d["valueOptions"],&node["value"]),"Invalid registered component value");}
             if node["nativeTitle"].as_str().is_some_and(|v|!v.is_empty()){
@@ -1373,6 +1374,24 @@ mod tests{
         req["projectId"]=json!(other);let mut denied=read.clone();denied["projectId"]=req["projectId"].clone();assert!(dispatch(&mut c,"architecture.shared.prototype.read",&denied).is_err());
         let again=dispatch(&mut c,"architecture.get",&json!({"projectId":p,"id":proto})).unwrap();assert_eq!(again["model"]["ui"]["nodes"].as_array().unwrap().len(),4097);
         let prior=dispatch(&mut c,"architecture.revision",&json!({"projectId":p,"id":proto,"revision":"1"})).unwrap();assert_eq!(prior["model"]["ui"]["nodes"].as_array().unwrap().len(),4096);
+    }
+    #[test]fn ucs_form_choices_ranges_and_secrets_are_validated(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let dropdown=uid();let number=uid();let root=uid();let secret=uid();
+        let rect=json!({"x":0,"y":0,"width":1,"height":1});
+        let mut req=json!({"projectId":p,"id":entity,"name":"Native form","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.form.native","provenance":"Declared","frames":[{"name":"Main","width":900,"height":600,"background":"","compositionVersion":1}],"nodes":[
+            {"id":root,"kind":"Frame","label":"Form","value":"","variant":"secondary","state":"Default","screen":"Main","rect":rect,"componentKey":"component.form","componentRevision":"1"},
+            {"id":dropdown,"kind":"Input","label":"Choice","value":"b","variant":"secondary","state":"Default","screen":"Main","rect":rect,"componentKey":"component.dropdown","componentRevision":"1","parentId":root,"slot":"body","choices":[{"value":"a","label":"Alpha"},{"value":"b","label":"Beta"}]},
+            {"id":number,"kind":"Input","label":"Quantity","value":"2.5","variant":"secondary","state":"Default","screen":"Main","rect":rect,"componentKey":"component.number-field","componentRevision":"1","parentId":root,"slot":"body","range":{"min":0,"max":10,"step":0.5}},
+            {"id":secret,"kind":"Input","label":"Password","value":"","variant":"secondary","state":"Default","screen":"Main","rect":rect,"componentKey":"component.password-field","componentRevision":"1","parentId":root,"slot":"body"}
+        ],"initialScreen":"Main"}}});
+        let saved=dispatch(&mut c,"architecture.save",&req).unwrap();
+        assert_eq!(saved["model"]["ui"]["nodes"][1]["choices"][1]["label"],"Beta");
+        assert_eq!(saved["model"]["ui"]["nodes"][2]["range"]["step"].as_f64(),Some(0.5));
+        req["revision"]=json!("1");
+        let mut bad=req.clone();bad["model"]["ui"]["nodes"][1]["value"]=json!("unknown");assert!(dispatch(&mut c,"architecture.save",&bad).is_err());
+        let mut bad=req.clone();bad["model"]["ui"]["nodes"][1]["choices"][1]["value"]=json!("a");assert!(dispatch(&mut c,"architecture.save",&bad).is_err());
+        let mut bad=req.clone();bad["model"]["ui"]["nodes"][2]["range"]["step"]=json!(0);assert!(dispatch(&mut c,"architecture.save",&bad).is_err());
+        let mut bad=req.clone();bad["model"]["ui"]["nodes"][3]["value"]=json!("not a real credential");assert!(dispatch(&mut c,"architecture.save",&bad).is_err());
     }
     #[test]fn reusable_ucs_definition_is_validated_and_persisted(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let child=uid();let instance=uid();let definition_id=uid();let definition_key=format!("component.composed.{}",definition_id);
