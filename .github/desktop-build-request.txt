@@ -11,3 +11,5 @@ Build request: UCS native registry, source linking, native flows and selected sc
 Build request: UCS project reusable composition definitions, selected native screen acquisition and source flow; source 0251719a2b6f94b121060294e2fe89d3030dca3446e060bc36c3f5ae3196b17b; publish Windows installer after smoke.
 
 Build request: UCS project-local definition integrity and qualified native form controls, source a154c63c6d13f00ffc565254c3f2acd12c7b65889ec9bf961abf0eeb082a59f5; publish Windows installer after smoke.
+
+Build request: UCS nested native definitions and real Electron Lab exact visual comparisons; source 171052aa258961272dd459c51cae13a117784cbcf72a06a9bfa69b44693ac54d; publish Windows installer after smoke.
