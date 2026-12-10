@@ -19,7 +19,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   ipcMain.handle("architect:janitor-policy",(e,value)=>{if(!trusted(e))throw Error("Operation not available.");return janitor.configure(value);});
   for(const name of readdirSync(mcpData)){if(/^mcp-chat-[0-9a-f-]{36}\.json(?:\.[0-9a-f]+)?$/.test(name))rmSync(join(mcpData,name),{force:true});}
   const exe="architect-core"+(process.platform==="win32"?".exe":"");
-  core=new CoreClient(app.isPackaged?join(process.resourcesPath,"core",exe):join(__dirname,"../../target/release",exe),join(data,"architect.sqlite"));
+  core=new CoreClient(app.isPackaged?join(process.resourcesPath,"core",exe):join(__dirname,"../../target/release",exe),join(data,"architect.sqlite"),paths.cache);
   const bridge=app.isPackaged?join(process.resourcesPath,"core","architect-mcp.exe"):join(__dirname,"../../target/release","architect-mcp"+(process.platform==="win32"?".exe":""));
   const notify=status=>{if(win&&!win.isDestroyed())win.webContents.send("architect:mcp-status",status);};
   const mutate=change=>{if(win&&!win.isDestroyed())win.webContents.send(change.type==="architecture"?"architect:architecture-changed":change.type==="register"?"architect:register-changed":change.type==="document"?"architect:document-changed":change.type==="collaboration"?"architect:collaboration-changed":"architect:knowledge-changed",change);};

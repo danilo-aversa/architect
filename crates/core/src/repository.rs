@@ -16,6 +16,79 @@ const MAX_FILE:u64=1024*1024;
 const MAX_SCAN_BYTES:u64=128*1024*1024;
 const MAX_CACHE:usize=4;
 const PREVIEW_BYTES:usize=24*1024;
+const MAX_DISK_CACHE:u64=32*1024*1024;
+static DISK_CACHE:OnceLock<(PathBuf,String)>=OnceLock::new();
+pub(super) fn configure_cache(dir:&Path,db:&Path)->Result<()>{
+    let meta=fs::symlink_metadata(dir)?;ensure!(meta.is_dir()&&!linked(&meta),"Unsafe repository cache directory");
+    let dir=dir.canonicalize()?;let db=db.canonicalize()?;
+    let key=hash(db.to_string_lossy().as_bytes());
+    DISK_CACHE.set((dir,key)).map_err(|_|anyhow!("Repository cache already configured"))
+}
+fn disk_cache_file(p:&str,root:&Path)->Option<PathBuf>{
+    let (dir,key)=DISK_CACHE.get()?;
+    let identity=cache_identity(p,root);let slot=identity.as_bytes()[0]%4;
+    Some(dir.join(format!("architect-repository-{key}-{slot}.json")))
+}
+fn cache_identity(p:&str,root:&Path)->String{hash(format!("{p}\0{}",root.to_string_lossy()).as_bytes())}
+fn load_disk_cache(path:&Path,identity:&str)->HashMap<String,Value>{
+    let load=||->Result<HashMap<String,Value>>{
+        let meta=fs::symlink_metadata(path)?;ensure!(meta.is_file()&&!linked(&meta)&&meta.len()<=MAX_DISK_CACHE,"Unsafe or oversized repository cache");
+        let mut f=fs::File::open(path)?;let mut data=Vec::new();(&mut f).take(MAX_DISK_CACHE+1).read_to_end(&mut data)?;
+        ensure!(data.len() as u64<=MAX_DISK_CACHE,"Oversized repository cache");
+        let v:Value=serde_json::from_slice(&data)?;
+        ensure!(v["version"]==semantic::VERSION&&v["identity"]==identity,"Stale repository cache");
+        let entries=v["entries"].as_object().ok_or_else(||anyhow!("Invalid repository cache"))?;
+        ensure!(entries.len()<=MAX_FILES,"Oversized repository cache");
+        Ok(entries.iter().filter(|(k,_)|k.len()<=4096).map(|(k,v)|(k.clone(),v.clone())).collect())
+    };load().unwrap_or_default()
+}
+fn cache_fact(v:&Value,data:&[u8])->Option<semantic::Fact>{
+    let kind=match v["kind"].as_str()?{
+        "function"=>"function","struct"=>"struct","enum"=>"enum","union"=>"union","trait"=>"trait","type"=>"type","constant"=>"constant","static"=>"static","module"=>"module","macro"=>"macro","class"=>"class","interface"=>"interface","method"=>"method","variable"=>"variable","use"=>"use","import"=>"import","re-export"=>"re-export","call"=>"call",_=>return None};
+    let range=|v:&Value|->Option<semantic::Range>{
+        let start=usize::try_from(v["startByte"].as_u64()?).ok()?;let end=usize::try_from(v["endByte"].as_u64()?).ok()?;
+        let line=usize::try_from(v["line"].as_u64()?).ok()?;let column=usize::try_from(v["byteColumn"].as_u64()?).ok()?;
+        if start>end||end>data.len()||line==0||column==0||line>data.len()+1||column>data.len()+1{return None;}
+        std::str::from_utf8(data.get(start..end)?).ok()?;
+        Some(semantic::Range{start,end,line,column})
+    };
+    let name=v["name"].as_str()?;if name.is_empty()||name.len()>256||name.chars().any(char::is_control){return None;}
+    let r=range(&v["range"])?;let declaration=range(&v["declarationRange"])?;
+    if r.start<declaration.start||r.end>declaration.end{return None;}
+    let observed=std::str::from_utf8(&data[r.start..r.end]).ok()?;
+    let is_import=matches!(kind,"use"|"import"|"re-export");
+    let matches=if matches!(kind,"import"|"re-export"){observed.len()>=2&&observed.get(1..observed.len()-1)==Some(name)}else{observed==name};
+    if !matches{return None;}
+    let relative_literal=is_import&&kind!="use"&&!name.contains('\\')&&(name.starts_with("./")||name.starts_with("../"));
+    Some(semantic::Fact{kind,name:name.to_owned(),range:r,declaration,is_import,relative_literal})
+}
+fn cached_analysis(v:&Value,digest:&str,g:Grammar,data:&[u8],remaining:usize)->Option<Analysis>{
+    if v["hash"]!=digest||v["language"]!=g.label()||data.len()>semantic::MAX_PARSE_BYTES{return None;}
+    let facts=v["facts"].as_array()?;let calls=v["calls"].as_array()?;
+    if facts.len()>semantic::MAX_FACTS_PER_FILE||facts.len()>remaining||calls.len()>256{return None;}
+    let facts=facts.iter().map(|f|cache_fact(f,data).filter(|f|f.kind!="call")).collect::<Option<Vec<_>>>()?;
+    let calls=calls.iter().map(|f|cache_fact(f,data).filter(|f|f.kind=="call")).collect::<Option<Vec<_>>>()?;
+    Some(Analysis{grammar:g,facts,calls,calls_partial:false,status:"complete",syntax_errors:false})
+}
+fn write_disk_cache(path:&Path,identity:&str,s:&Snapshot)->Result<()>{
+    let parent=path.parent().ok_or_else(||anyhow!("Missing cache parent"))?;
+    let meta=fs::symlink_metadata(parent)?;ensure!(meta.is_dir()&&!linked(&meta),"Unsafe cache parent");
+    let mut entries=serde_json::Map::new();let mut size=1024u64;
+    for e in &s.files{
+        let (Some(a),Some(digest))=(&e.analysis,&e.hash)else{continue;};
+        if a.status!="complete"||a.syntax_errors||a.calls_partial{continue;}
+        let v=json!({"hash":digest,"language":a.grammar.label(),"facts":a.facts.iter().map(|f|f.json()).collect::<Vec<_>>(),"calls":a.calls.iter().map(|f|f.json()).collect::<Vec<_>>()});
+        size+=serde_json::to_vec(&v)?.len() as u64+serde_json::to_vec(&e.path)?.len() as u64+8;
+        if size>MAX_DISK_CACHE-1024{break;}
+        entries.insert(e.path.clone(),v);
+    }
+    let bytes=serde_json::to_vec(&json!({"version":semantic::VERSION,"identity":identity,"entries":entries}))?;
+    ensure!(bytes.len() as u64<=MAX_DISK_CACHE,"Repository cache limit");
+    let temp=parent.join(format!("architect-repository-{}.tmp",Uuid::new_v4()));
+    let result=(||->Result<()>{let mut f=fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;f.write_all(&bytes)?;f.sync_all()?;drop(f);
+        if let Ok(m)=fs::symlink_metadata(path){ensure!(m.is_file()&&!linked(&m),"Unsafe cache destination");}
+        fs::rename(&temp,path)?;Ok(())})();let _=fs::remove_file(&temp);result
+}
 #[derive(Clone,Debug)]
 struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,analysis:Option<Arc<Analysis>>}
 struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64}
@@ -138,7 +211,8 @@ fn read_source(root:&Path,relative:&str)->Result<(Vec<u8>,fs::Metadata)>{
 fn hash(data:&[u8])->String{format!("{:x}",Sha256::digest(data))}
 #[cfg(test)]
 fn scan(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool)->Result<Snapshot>{scan_dirty(root,old,job,full,&DirtyPaths::default())}
-fn scan_dirty(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPaths)->Result<Snapshot>{
+fn scan_dirty(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPaths)->Result<Snapshot>{scan_cached(root,old,job,full,dirty,&HashMap::new())}
+fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPaths,warm:&HashMap<String,Value>)->Result<Snapshot>{
     let full=full||dirty.full;
     let start=Instant::now();let mut previous:HashMap<&str,&Entry>=old.map(|v|v.files.iter().map(|e|(e.path.as_str(),e)).collect()).unwrap_or_default();
     let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut path_bytes=0usize;let mut semantic_count=0usize;let mut semantic_partial=0usize;let mut call_count=0usize;let mut call_partial=0usize;
@@ -173,6 +247,7 @@ fn scan_dirty(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPa
                 else{let kind=if data.contains(&0)||std::str::from_utf8(&data).is_err(){"binary"}else{"text"};let digest=hash(&data);
                     if kind=="text"{if let Some(g)=grammar{
                         if let Some(prior)=old_entry.filter(|o|!full&&o.hash.as_deref()==Some(&digest)).and_then(|o|o.analysis.clone()).filter(|a|a.status=="complete"){analysis=Some(prior);}
+                        else if let Some(cached)=warm.get(&rel).filter(|_|!full).and_then(|v|cached_analysis(v,&digest,g,&data,MAX_FACTS_TOTAL.saturating_sub(semantic_count))){analysis=Some(Arc::new(cached));}
                         else{analysis=Some(Arc::new(semantic::analyze(g,&data,&job.cancel,MAX_FACTS_TOTAL.saturating_sub(semantic_count))));}
                     }}(kind,Some(digest))}
             },
@@ -226,7 +301,13 @@ fn start_scan(p:&str,root:PathBuf,full:bool,automatic:Option<&str>)->Result<Valu
     let p=p.to_owned();let worker=job.clone();let project=p.clone();
     let spawn=std::thread::Builder::new().name("architect-repository-scan".into()).spawn(move||{
         let _permit=permit;
-        let output=std::panic::catch_unwind(||scan_dirty(&root,previous.as_deref(),&worker,full,&dirty));
+        let output=std::panic::catch_unwind(||{
+            let path=disk_cache_file(&project,&root);let identity=cache_identity(&project,&root);
+            let warm=if previous.is_none()&&!full{path.as_deref().map(|p|load_disk_cache(p,&identity)).unwrap_or_default()}else{HashMap::new()};
+            let result=scan_cached(&root,previous.as_deref(),&worker,full,&dirty,&warm);
+            if let (Ok(snapshot),Some(path))=(&result,&path){if !worker.cancel.load(Ordering::Relaxed)&&!snapshot.partial{let _=write_disk_cache(path,&identity,snapshot);}}
+            result
+        });
         if let Ok(mut all)=lock(){if let Some(s)=all.get_mut(&project){if s.job.as_ref().is_some_and(|j|Arc::ptr_eq(&j.cancel,&worker.cancel)){
             s.job=None;s.last_used=Instant::now();
             if worker.cancel.load(Ordering::Relaxed){s.status="cancelled";s.error=None;}
@@ -558,6 +639,19 @@ mod tests{
         fs::remove_dir_all(root.join(".git")).unwrap();assert_eq!(git_head(&root)["state"],"not-git");
         fs::write(root.join(".git"),"gitdir: ../outside/.git\n").unwrap();assert_eq!(git_head(&root)["state"],"unsupported");
         fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]fn disk_cache_reuses_only_current_hash_and_grammar(){
+        let dir=std::env::temp_dir().join(format!("architect-cache-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();
+        let source=root.join("main.rs");fs::write(&source,"fn original() {}\n").unwrap();
+        let first=scan(&root,None,&job(),true).unwrap();let file=root.join("cache.json");
+        write_disk_cache(&file,"fixture",&first).unwrap();let warm=load_disk_cache(&file,"fixture");
+        assert_eq!(warm.len(),1);assert!(load_disk_cache(&file,"other").is_empty());
+        let data=fs::read(&source).unwrap();let original=cached_analysis(&warm["main.rs"],&hash(&data),Grammar::Rust,&data,100).unwrap();
+        assert_eq!(original.facts[0].name,"original");assert!(cached_analysis(&warm["main.rs"],&hash(&data),Grammar::TypeScript,&data,100).is_none());
+        let mut tampered=warm["main.rs"].clone();tampered["facts"][0]["name"]=json!("fabricated");assert!(cached_analysis(&tampered,&hash(&data),Grammar::Rust,&data,100).is_none());
+        fs::write(&source,"fn modified() {}\n").unwrap();let fresh=scan_cached(&root,None,&job(),false,&DirtyPaths::default(),&warm).unwrap();
+        assert_eq!(fresh.files.iter().find(|e|e.path=="main.rs").unwrap().analysis.as_ref().unwrap().facts[0].name,"modified");
+        fs::write(&file,"not JSON").unwrap();assert!(load_disk_cache(&file,"fixture").is_empty());fs::remove_dir_all(dir).unwrap();
     }
     #[test]fn ignored_files_safe_preview_incremental(){
         let temp=std::env::temp_dir().join(format!("architect-repo-{}",Uuid::new_v4()));fs::create_dir_all(temp.join("src")).unwrap();let root=temp.canonicalize().unwrap();

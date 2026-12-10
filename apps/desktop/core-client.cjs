@@ -2,10 +2,10 @@ const {spawn}=require("node:child_process");
 const {EventEmitter}=require("node:events");
 const {StringDecoder}=require("node:string_decoder");
 class CoreClient extends EventEmitter{
- constructor(exe,db){super();this.exe=exe;this.db=db;this.child=null;this.pending=new Map();this.seq=0;}
+ constructor(exe,db,cache=null){super();this.exe=exe;this.db=db;this.cache=cache;this.child=null;this.pending=new Map();this.seq=0;}
  start(){
   if(this.child)return;
-  const child=spawn(this.exe,["--db",this.db],{stdio:["pipe","pipe","pipe"],windowsHide:true,shell:false});this.child=child;
+  const child=spawn(this.exe,["--db",this.db,...(this.cache?["--cache",this.cache]:[])],{stdio:["pipe","pipe","pipe"],windowsHide:true,shell:false});this.child=child;
   let parts=[];const decoder=new StringDecoder("utf8");
   const fail=err=>{if(this.child!==child)return;this.child=null;for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(err);}this.pending.clear();if(!child.killed)child.kill();this.emit("unavailable");};
   child.on("error",()=>fail(new Error("Cannot start Architect core.")));// The close event follows exit and the end of the stdio streams.
