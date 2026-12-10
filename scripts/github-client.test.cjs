@@ -17,3 +17,12 @@ test("reject external redirects, malformed repository and rate limit",async()=>{
  for(const name of ["https://example.com/x/y","owner/..","owner/repo?x=y"])assert.throws(()=>gh.repositoryName(name));
  await assert.rejects(gh.metadata("owner/repo",{fetchImpl:async()=>new Response(null,{status:429,headers:{"retry-after":"60"}})}),/rate limit reached/);
 });
+test("an empty Git repository has a terminal first commits page",async()=>{
+ const meta={fullName:"owner/repo",defaultBranch:"main"};
+ const empty=async()=>Response.json({message:"Git Repository is empty."},{status:409});
+ const conflict=async()=>Response.json({message:"Another conflict"},{status:409});
+ assert.deepEqual(await gh.fetchPage(meta,"commits",1,{fetchImpl:empty}),{records:[],etag:null,hasMore:false,notModified:false});
+ await assert.rejects(gh.fetchPage(meta,"commits",1,{fetchImpl:conflict}),/HTTP 409/);
+ await assert.rejects(gh.fetchPage(meta,"issues",1,{fetchImpl:empty}),/HTTP 409/);
+ await assert.rejects(gh.fetchPage(meta,"commits",2,{fetchImpl:empty}),/HTTP 409/);
+});

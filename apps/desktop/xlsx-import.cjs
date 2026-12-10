@@ -26,7 +26,7 @@ function xml(bytes){
  check(root&&!stack.length,"Empty or incomplete workbook XML");return root;
 }
 const children=(n,local,ns=n.uri)=>n.children.filter(v=>v.local===local&&v.uri===ns);
-const child=(n,local,ns=n.uri)=>children(n,local,ns)[0];
+const child=(n,local,ns=n.uri)=>n.children.find(v=>v.local===local&&v.uri===ns);
 const attr=(n,local,ns="")=>n.attributes.find(v=>v.local===local&&v.uri===ns)?.value;
 function targetPath(base,target){
  check(typeof target==="string"&&target.length<=512&&!/[\\?#\0]/.test(target)&&!target.includes(":"),"Invalid workbook part reference");
@@ -55,7 +55,7 @@ function richText(n){
 function column(ref,row){
  const m=/^([A-Z]{1,3})([1-9]\d*)$/.exec(ref||"");check(m&&Number(m[2])===row,"Invalid worksheet cell reference");
  let i=0;for(const c of m[1])i=i*26+c.charCodeAt(0)-64;
- check(i<=MAX_COLS,"Workbook exceeds 32 columns");return i-1;
+ return i-1;
 }
 function cellText(c,strings){
  const formula=child(c,"f");if(formula){check(formula.text.trim(),"Shared or array formula without explicit text is unsupported");return "="+formula.text;}
@@ -71,11 +71,15 @@ function worksheet(root,strings){
  let last=0,start=null,width=0;const rows=[];
  for(const n of children(data,"row")){
   const row=Number(attr(n,"r")||last+1);check(Number.isSafeInteger(row)&&row>last&&row<=MAX_ROWS+1,"Worksheet row limit or invalid row order");last=row;
-  const values=[];const seen=new Set();
+  const values=[];const seen=new Set();let previousColumn=-1;
   for(const c of children(n,"c")){
+   const reference=attr(c,"r");
+   const i=reference==null?previousColumn+1:column(reference,row);
+   previousColumn=i;
    // Ignore truly empty formatting-only cells, including out-of-range styles.
    if(!child(c,"v")&&!child(c,"is")&&!child(c,"f"))continue;
-   const i=column(attr(c,"r"),row);check(!seen.has(i),"Duplicate worksheet cell");seen.add(i);
+   check(i<MAX_COLS,"Workbook exceeds 32 columns");
+   check(!seen.has(i),"Duplicate worksheet cell");seen.add(i);
    const v=cellText(c,strings);check(!v.includes("\0")&&Buffer.byteLength(v)<=4096,"Workbook cell exceeds 4096 UTF-8 bytes or contains NUL");
    values[i]=v;
   }
@@ -135,9 +139,11 @@ async function readWorkbook(path){
  const f=await open(path,"r");
  try{
   const stat=await f.stat();check(stat.isFile()&&stat.size<=MAX_FILE,"Choose an XLSX file of at most 4 MiB");
-  const bytes=Buffer.alloc(MAX_FILE+1);let size=0;
+  const bytes=Buffer.alloc(stat.size+1);let size=0;
   while(size<bytes.length){const {bytesRead}=await f.read(bytes,size,bytes.length-size,size);if(!bytesRead)break;size+=bytesRead;}
-  check(size<=MAX_FILE,"XLSX input exceeds 4 MiB");return await parseWorkbook(bytes.subarray(0,size));
+  check(size<=MAX_FILE,"XLSX input exceeds 4 MiB");
+  check(size===stat.size,"Workbook changed while it was being read; select it again");
+  return await parseWorkbook(bytes.subarray(0,size));
  }finally{await f.close();}
 }
 module.exports={parseWorkbook,readWorkbook};

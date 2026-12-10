@@ -1,0 +1,102 @@
+name: Visual UI candidate
+on:
+  push:
+    branches: ["feature/visual-first-ui", "candidate/ui-*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: visual-ui-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  qualification:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+    steps:
+      - name: Checkout exact candidate
+        shell: pwsh
+        run: |
+          $expected = $env:GITHUB_SHA
+          if ($expected -match '^[0-9a-f]{64}$') { $format = 'sha256' }
+          elseif ($expected -match '^[0-9a-f]{40}$') { $format = 'sha1' }
+          else { throw 'Invalid source commit identifier' }
+          git init --object-format=$format .
+          if ($LASTEXITCODE -ne 0) { throw 'Git init failed' }
+          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          git -c protocol.version=2 fetch --no-tags --depth=1 origin $expected
+          if ($LASTEXITCODE -ne 0) { throw 'Git fetch failed' }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $expected) { throw 'Candidate checkout mismatch' }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Host regression and permission isolation
+        shell: pwsh
+        run: |
+          node --test scripts/core-client.test.cjs scripts/github-client.test.cjs scripts/xlsx-import.test.cjs scripts/storage.test.cjs scripts/janitor.test.cjs scripts/tunnel-manager.test.cjs scripts/project-access.test.cjs scripts/plugin-package.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Host regressions failed' }
+      - name: Shared UI contract
+        run: npm run test:ui
+      - name: Renderer typecheck
+        run: npm run typecheck
+      - name: Renderer build
+        run: npm run build
+      - name: Native component catalogue and browser journeys
+        run: npm run test:ux:quick -- --strict
+      - name: Rust toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-1.100.1-
+      - name: Core tests
+        run: cargo +1.100.1 test --locked --workspace
+      - name: Build candidate installer without publishing
+        run: npm run package:win
+      - name: Install exact candidate
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem dist -File -Filter '*.exe')
+          if ($installers.Count -ne 1) { throw 'Expected exactly one candidate installer' }
+          $destination = Join-Path $env:RUNNER_TEMP 'ArchitectCandidate'
+          $process = Start-Process -FilePath $installers[0].FullName -ArgumentList @('/S',"/D=$destination") -Wait -PassThru
+          if ($process.ExitCode -ne 0 -or !(Test-Path (Join-Path $destination 'Architect.exe'))) { throw 'Candidate installation failed' }
+          "ARCHITECT_SMOKE_APP_DIR=$destination" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Installed application deep integration
+        timeout-minutes: 8
+        run: npm run smoke:win
+      - name: Record exact tested installer
+        if: success()
+        shell: pwsh
+        run: |
+          $env:GITHUB_SHA | Out-File -Encoding utf8 source-commit.txt
+          Get-FileHash (Get-ChildItem dist -File -Filter '*.exe').FullName -Algorithm SHA256 | Format-List | Out-File -Encoding utf8 installer-sha256.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: Architect-Qualified-Windows-x64
+          path: |
+            dist/*.exe
+            source-commit.txt
+            installer-sha256.txt
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Visual-UI-candidate-evidence
+          path: |
+            artifacts/ui/
+            artifacts/ux/quick/
+          if-no-files-found: warn
+          retention-days: 7

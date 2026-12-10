@@ -54,8 +54,8 @@ const scenarios=[
    await p.getByLabel("Current relationship neighborhood").waitFor();
    await p.getByRole("group",{name:"Architecture views"}).getByRole("button",{name:"Map",exact:true}).click();await graph.waitFor();
  }},
- {id:"ui-ux",nav:"UI/UX",prepare:async p=>{await p.getByRole("combobox",{name:"UI/UX subtype filter"}).selectOption("Prototype");await click(p,"New entity");await p.getByRole("button",{name:"Import implementation capture",exact:true}).waitFor();}},
- {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();}},
+ {id:"ui-ux",nav:"UI/UX",prepare:async p=>{await pick(p,/Native Button/);await p.locator("[data-native-component=\"component.button\"]").waitFor();}},
+ {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor({timeout:3000});}},
  {id:"repository",nav:"Repository",prepare:async p=>{await pick(p,/VeryLongComponentNameWithoutWordBreaks/);await p.locator(".source-code").waitFor();}},
  {id:"work-items",nav:"Work items",prepare:async p=>{await pick(p,/Fixture work item/);await field(p,"Work title").waitFor();}},
  {id:"chat-coordinator",nav:"Chat Coordinator",prepare:async p=>{await pick(p,/Fixture development slot/);await click(p,"Chat history");await p.locator(".collab-record").first().waitFor();}},
@@ -177,8 +177,10 @@ async function compositionAudit(){
    if(!canonical)canonical=invariant;else assert.deepEqual(invariant,canonical,name+": shared page composition diverges from Knowledge");
    if(deep||["Documents","Architecture"].includes(name))await capture(p,"composition-empty-"+name.toLowerCase().replaceAll(" ","-"));
   }
-  await click(p,"UI/UX");await p.getByRole("combobox",{name:"UI/UX subtype filter"}).waitFor();await click(p,"New entity");await field(p,"Canonical key").waitFor();await p.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await click(p,"Add prototype element");await p.getByText("Interactive prototype",{exact:true}).waitFor();await click(p,"Action");await p.getByText("Action: Action",{exact:true}).waitFor();await p.getByRole("combobox",{name:"Preview theme",exact:true}).selectOption("Light");await p.getByRole("combobox",{name:"Preview width",exact:true}).selectOption("Compact");assert.equal(await p.locator(".ar-prototype-canvas").getAttribute("data-preview-theme"),"light");assert.equal(await p.locator(".ar-prototype-canvas").getAttribute("data-preview-width"),"compact");await click(p,"Open Prototype Studio");const studio=p.getByRole("dialog",{name:"Prototype Studio",exact:true});await studio.waitFor();
+  await click(p,"UI/UX");await p.getByRole("combobox",{name:"UI/UX subtype filter"}).waitFor();await click(p,"New entity");await field(p,"Canonical key").waitFor();await p.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await click(p,"Add prototype element");await click(p,"Concept");await p.getByText("Concept simulation",{exact:true}).waitFor();await click(p,"Action");await p.getByText("Action: Action",{exact:true}).waitFor();await p.getByRole("combobox",{name:"Preview theme",exact:true}).selectOption("Light");await p.getByRole("combobox",{name:"Preview width",exact:true}).selectOption("Compact");assert.equal(await p.locator(".ar-prototype-canvas").getAttribute("data-preview-theme"),"light");assert.equal(await p.locator(".ar-prototype-canvas").getAttribute("data-preview-width"),"compact");await click(p,"Open Prototype Studio");const studio=p.getByRole("dialog",{name:"Prototype Studio",exact:true});await studio.waitFor();
   await studio.getByRole("button",{name:"Select Action",exact:true}).click();
+  assert.equal(await studio.getByRole("button",{name:"Select Action",exact:true}).getAttribute("aria-pressed"),"true");
+  assert.ok(await studio.getByRole("button",{name:"Undo studio edit",exact:true}).isDisabled(),"Selecting a canvas element must not create an edit");
   const first=await studio.getByRole("button",{name:"Select Action",exact:true}).boundingBox();assert.ok(first);
   await p.mouse.move(first.x+first.width/2,first.y+first.height/2);await p.mouse.down();await p.mouse.move(first.x+first.width/2+30,first.y+first.height/2+25,{steps:5});await p.mouse.up();
   assert.ok(Number(await studio.getByRole("spinbutton",{name:"Element x",exact:true}).inputValue())>16);
@@ -205,6 +207,56 @@ async function compositionAudit(){
  finally{await context.close();}
 }
 
+async function nativeCatalogueAudit(){
+ const source=await readFile("crates/core/src/architecture.rs","utf8");
+ const start=source.indexOf('("system.architect"'),end=source.indexOf("    ];",start);
+ const rows=[...source.slice(start,end).matchAll(/\("([^"]*)","([^"]*)","([^"]*)","([^"]*)","([^"]*)","([^"]*)","([^"]*)"\)/g)].map(m=>m.slice(1));
+ const specimens=rows.filter(([key,name])=>(key.startsWith("component.")||key==="layout.workspace-page")&&!["Disclosure","DisclosureTitle"].includes(name));
+ assert.ok(specimens.length>=98,"Expected full native component inventory");
+ const records=specimens.map(([key,name,subtype,description])=>({name,uiKey:key,uiSubtype:subtype,description,model:{ui:{key,subtype,provenance:"Declared",nodes:[],scenarios:[]}}}));
+ const {context,p,errors}=await contextFor({width:1320,height:850},"dark");
+ try{
+  await boot(p);await p.evaluate(records=>window.__uxFixture.setCatalogue(records),records);await click(p,"UI/UX");
+  for(const [key,name] of specimens){
+   await field(p,"Search UI/UX").fill(key);
+   const item=p.locator(".arch-list").getByRole("button").filter({hasText:name}).first();
+   await item.waitFor();await item.click();
+   const specimen=p.locator('[data-native-component="'+key+'"]');await specimen.waitFor();
+   assert.ok(await specimen.evaluate(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0&&e.childElementCount>0),"Empty native specimen "+key);
+   assert.equal(await field(p,"Canonical key").count(),0,key+" exposed metadata by default");
+   assert.equal(await p.getByRole("button",{name:"Visual",exact:true}).getAttribute("aria-pressed"),"true");
+   if(key==="component.button"){
+    const primary=specimen.locator('button[data-variant=primary]').filter({hasText:/^Button$/}).first();
+    await primary.click();await specimen.getByText("Action: primary",{exact:true}).waitFor();
+    assert.equal(await specimen.locator('button[data-variant=primary][disabled]').count(),1);
+    assert.ok(await specimen.locator('button[data-variant=primary][aria-busy=true]').count()>=1);
+    await capture(p,"native-button-dark");
+    await p.getByRole("combobox",{name:"Visual theme",exact:true}).selectOption("Light");
+    await p.locator('.native-specimen-canvas[data-preview-theme=light]').waitFor();await capture(p,"native-button-light");
+    await click(p,"Details");assert.equal(await field(p,"Canonical key").inputValue(),key);await click(p,"Visual");await specimen.waitFor();
+   }
+   if(key==="component.modal"){await specimen.getByRole("button",{name:"Open modal specimen",exact:true}).click();await p.getByRole("dialog",{name:"Edit record",exact:true}).waitFor();await p.keyboard.press("Escape");await p.getByRole("dialog",{name:"Edit record",exact:true}).waitFor({state:"hidden"});}
+   if(key==="component.checkbox"){const ck=specimen.getByRole("checkbox",{name:"Checked",exact:true});assert.equal(await ck.isChecked(),true);await ck.uncheck();assert.equal(await ck.isChecked(),false);}
+  }
+  // Insert the actual FieldSelect from the catalogue rather than a generic text input.
+  await click(p,"New entity");await field(p,"Architecture name").fill("Native control concept");
+  await p.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await click(p,"Concept");await click(p,"Open Prototype Studio");
+  const editor=p.getByRole("dialog",{name:"Prototype Studio",exact:true});await editor.waitFor();
+  await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.field-select");
+  await editor.getByRole("button",{name:"FieldSelect",exact:true}).click();
+  const bound=editor.locator('[data-native-binding="component.field-select"]');await bound.locator("select").waitFor();
+  assert.equal(await bound.locator('input[type=text]').count(),0,"Catalogue select must not be a generic input");
+  await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();const player=p.getByRole("dialog",{name:"Full screen prototype",exact:true});
+  await player.getByRole("combobox",{name:"FieldSelect",exact:true}).selectOption("1");
+  assert.equal(await player.getByRole("combobox",{name:"FieldSelect",exact:true}).inputValue(),"1");
+  await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
+  await editor.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
+  assert.deepEqual(errors,[],"Native component specimen console errors");
+  assert.deepEqual(await p.evaluate(()=>window.__uxFixture.errors.slice()),[],"Native component specimen fixture errors");
+  report.journeys.push({name:"All active source-defined native component specimens, actual Button variants, themes, interaction and metadata isolation",status:"PASS",source:"renderer-fixture",components:specimens.length});
+ }catch(e){report.errors.push({state:"native-catalogue",stage:"interaction",message:String(e).slice(0,2000)});}
+ finally{await context.close();}
+}
 async function journeys(){
  // Separate bounded keyboard/data-interaction scenarios on fixtures.
  const {context,p,errors}=await contextFor({width:1320,height:850},"dark");
@@ -232,6 +284,37 @@ async function journeys(){
   p.once("dialog",d=>d.accept());await click(p,"Records");assert.equal(await title.inputValue(),before+" — draft");
   assert.equal(await p.locator(".sidebar").getByRole("button",{name:"Documents",exact:true}).count(),0);
   report.journeys.push({name:"Unified Knowledge views, document draft guard and preserved record selection",status:"PASS",source:"renderer-fixture"});
+  await click(p,"Repository");
+  const sourceRow=p.getByRole("button",{name:/VeryLongComponentNameWithoutWordBreaks/}).first();
+  await sourceRow.waitFor();
+  await p.evaluate(()=>{
+   const call=window.architect.call;
+   let generation;
+   let delayPreview=true;
+   window.architect.call=async(method,args)=>{
+    const result=await call(method,args);
+    if(method==="repository.status"||method==="repository.list"){
+     return generation?{...result,generation}:result;
+    }
+    if(method==="repository.preview"){
+     if(delayPreview){
+      delayPreview=false;
+      await new Promise(resolve=>{window.__releaseRepositoryPreview=resolve;generation="updated-snapshot";});
+     }else return {...result,generation,text:"Current source"};
+    }
+    return result;
+   };
+  });
+  await sourceRow.click();
+  await p.waitForFunction(()=>window.__releaseRepositoryPreview);
+  await p.waitForFunction(()=>!document.querySelector('[aria-label="Indexed files and symbols"] strong'));
+  await sourceRow.waitFor();
+  await p.evaluate(()=>window.__releaseRepositoryPreview());
+  await settle(p);
+  assert.equal(await p.locator(".source-code").count(),0,"A delayed preview must not reopen an obsolete snapshot");
+  await sourceRow.click();
+  await p.getByText("Current source",{exact:true}).waitFor();
+  report.journeys.push({name:"Discard delayed source preview after repository snapshot changes",status:"PASS",source:"renderer-fixture"});
   if(deep){
    await boot(p);await field(p,"Search knowledge").fill("not-a-matching-record");await p.getByText("No matching records",{exact:true}).waitFor();await capture(p,"knowledge-no-results-dark-1320x850",{axe:true});
    await field(p,"Search knowledge").fill("");await pick(p,/Fixture decision/);await click(p,"History");await p.getByText("REVISION HISTORY",{exact:true}).waitFor();await capture(p,"knowledge-history-dark-1320x850",{keyboard:true,axe:true});
@@ -359,7 +442,7 @@ async function graphBenchmark(){
 try{
  const channel=process.env.UX_BROWSER_CHANNEL||(process.platform==="win32"?"msedge":undefined);
  browser=await chromium.launch({headless:true,...(channel?{channel}:{}),...(process.env.UX_BROWSER_EXECUTABLE?{executablePath:process.env.UX_BROWSER_EXECUTABLE}:{})});
- if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await compositionAudit();await graphJourneys();if(process.argv.includes("--graph-benchmark"))await graphBenchmark();}
+ if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await compositionAudit();await nativeCatalogueAudit();await graphJourneys();if(process.argv.includes("--graph-benchmark"))await graphBenchmark();}
  if(baseline)await compareBaseline(report,browser,resolve(baseline));
 }catch(e){report.errors.push({state:"harness",stage:"execution",message:String(e).slice(0,2000)});}
 finally{if(browser)await browser.close();await new Promise(ok=>server.close(ok));const summary=await report.write();console.log("UX_SUMMARY "+JSON.stringify(summary));if(report.errors.length){for(const e of report.errors)console.error("UX_EXECUTION_ERROR "+JSON.stringify(e));}if(report.errors.length||!report.states.length||strict&&summary.findings.error)process.exitCode=1;}

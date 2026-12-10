@@ -2,6 +2,12 @@
 //! bridge, never inferred from query text or provided by the MCP caller.
 use super::*;
 use std::collections::HashSet;
+#[derive(Debug)]
+pub(super) struct DomainAccessDenied;
+impl std::fmt::Display for DomainAccessDenied {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.write_str("Requested domain is not shared")}
+}
+impl std::error::Error for DomainAccessDenied {}
 const DOMAINS:[&str;11]=["knowledge","architecture","documents","work","files","symbols","imports","calls","register","githubIssues","githubCommits"];
 fn enabled(scope:&Value,domain:&str)->bool{
     match domain{
@@ -68,7 +74,7 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
             let mut seen=HashSet::new();let mut result=Vec::new();
             for v in arr{let d=v.as_str().ok_or_else(||anyhow!("Invalid domain"))?;
                 ensure!(DOMAINS.contains(&d)&&seen.insert(d),"Unknown or repeated domain");
-                ensure!(enabled(scope,d),"Requested domain is not shared");result.push(d);}
+                if !enabled(scope,d){return Err(DomainAccessDenied.into());}result.push(d);}
             result
         },
         _=>DOMAINS.iter().copied().filter(|d|*d!="imports"&&*d!="calls"&&enabled(scope,d)).collect()
@@ -202,7 +208,8 @@ mod tests{
         architecture::dispatch(&mut c,"architecture.save",&json!({"projectId":p,"id":entity,"name":"needle component","kind":"Component","status":"Planned","description":"needle"})).unwrap();
         let mut a=json!({"projectId":p,"query":"needle","grant":{},"budgetBytes":1024});
         let r=search(&mut c,&a).unwrap();assert_eq!(r["items"].as_array().unwrap().len(),1);assert_eq!(r["items"][0]["id"],note);assert!(!r.to_string().contains("private"));
-        a["domains"]=json!(["architecture"]);assert!(search(&mut c,&a).is_err());
+        a["domains"]=json!(["architecture"]);assert!(search(&mut c,&a).unwrap_err().is::<DomainAccessDenied>());
+        a["domains"]=json!(["unknown"]);assert!(!search(&mut c,&a).unwrap_err().is::<DomainAccessDenied>());
         a.as_object_mut().unwrap().remove("domains");a["grant"]=json!({"architecture":true,"repositoryScope":Uuid::new_v4().to_string()});a["budgetBytes"]=json!(2048);
         let r=search(&mut c,&a).unwrap();assert!(context::fits(&r,2048).unwrap());
         assert!(r["items"].as_array().unwrap().iter().any(|v|v["id"]==entity));

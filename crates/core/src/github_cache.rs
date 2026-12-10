@@ -157,7 +157,7 @@ fn apply(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         tx.execute(&format!("UPDATE github_links SET full_name=?,default_branch=?,private=?,scope_id=CASE WHEN private<>? THEN ? ELSE scope_id END,revision=revision+1,checked_at={NOW} WHERE project_id=?"),params![name,branch,private,private,Uuid::new_v4().simple().to_string(),p])?;
     }
     if page>1{
-        ensure!(tx.query_row("SELECT EXISTS(SELECT 1 FROM github_pages WHERE project_id=? AND kind=? AND page=? AND has_more=1)",params![p,kind,page-1],|r|r.get::<_,bool>(0))?,"Fetch preceding pages first");
+        ensure!(tx.query_row("SELECT EXISTS(SELECT 1 FROM github_pages WHERE project_id=?1 AND kind=?2 AND page=?3 AND has_more=1) AND NOT EXISTS(SELECT 1 FROM github_pages WHERE project_id=?1 AND kind=?2 AND page<=?3 AND has_more=0)",params![p,kind,page-1],|r|r.get::<_,bool>(0))?,"Fetch preceding pages first");
     }
     if not_modified{
         ensure!(tx.execute(&format!("UPDATE github_pages SET checked_at={NOW},etag=COALESCE(?,etag) WHERE project_id=? AND kind=? AND page=?"),params![tag,p,kind,page])?==1,"No cached page for 304 response");
@@ -177,6 +177,9 @@ fn apply(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         tx.execute("DELETE FROM github_records WHERE project_id=?1 AND kind=?2 AND key IN (SELECT key FROM github_records WHERE project_id=?1 AND kind=?2 ORDER BY updated_at DESC,key LIMIT -1 OFFSET 3000)",params![p,kind])?;
         tx.execute(&format!("INSERT INTO github_pages(project_id,kind,page,etag,has_more,checked_at) VALUES(?,?,?,?,?,{NOW}) ON CONFLICT(project_id,kind,page) DO UPDATE SET etag=excluded.etag,has_more=excluded.has_more,checked_at=excluded.checked_at"),params![p,kind,page,tag,more])?;
     }
+    // A terminal page invalidates later page markers, but cached observations
+    // can still serve durable links and searches. Also repair old markers on 304.
+    tx.execute("DELETE FROM github_pages WHERE project_id=?1 AND kind=?2 AND page > (SELECT MIN(page) FROM github_pages WHERE project_id=?1 AND kind=?2 AND has_more=0)",params![p,kind])?;
     let v=status(&tx,p)?;tx.commit()?;Ok(v)
 }
 fn with_url(mut v:Value,name:&str)->Result<Value>{
@@ -276,5 +279,32 @@ mod tests{
         dispatch(&mut c,"github.work.unlink",&json!({"projectId":p,"id":link_id})).unwrap();assert_eq!(dispatch(&mut c,"github.work.links",&json!({"projectId":p,"workId":work})).unwrap()["items"],json!([]));
         assert_eq!(dispatch(&mut c,"github.work.links",&json!({"projectId":p,"workId":work,"includeArchived":true})).unwrap()["items"].as_array().unwrap().len(),1);
         dispatch(&mut c,"github.detach",&json!({"projectId":p,"revision":v["link"]["revision"]})).unwrap();assert!(status(&c,&p).unwrap()["link"].is_null());
+    }
+
+    #[test]fn terminal_page_discards_later_page_markers_but_keeps_observations(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_owned();
+        let mut a=json!({"projectId":p,"repository":{"providerId":"123","fullName":"owner/repo","defaultBranch":"main","private":false},"kind":"issues","page":1,"hasMore":true,"records":[]});
+        let first=apply(&mut c,&p,&a).unwrap();
+        a["expectedRevision"]=first["link"]["revision"].clone();
+        a["page"]=json!(2);
+        a["records"]=json!([{"key":"1","externalId":"345","kind":"Issue","title":"Observed","state":"open","updatedAt":"2026-01-01","excerpt":"","author":"owner"}]);
+        let second=apply(&mut c,&p,&a).unwrap();
+        a["expectedRevision"]=second["link"]["revision"].clone();
+        a["page"]=json!(1);
+        a["records"]=json!([]);
+        a["hasMore"]=json!(false);
+        let terminal=apply(&mut c,&p,&a).unwrap();
+        assert_eq!(terminal["pages"].as_array().unwrap().len(),1);
+        assert_eq!(terminal["counts"]["issues"],1);
+        a["expectedRevision"]=terminal["link"]["revision"].clone();
+        c.execute("INSERT INTO github_pages(project_id,kind,page,has_more,checked_at) VALUES(?,'issues',2,1,'2026-01-01')",[&p]).unwrap();
+        a["page"]=json!(3);
+        assert!(apply(&mut c,&p,&a).is_err());
+        a["page"]=json!(1);
+        a["notModified"]=json!(true);
+        let repaired=apply(&mut c,&p,&a).unwrap();
+        assert_eq!(repaired["pages"].as_array().unwrap().len(),1);
+        assert_eq!(repaired["counts"]["issues"],1);
     }
 }

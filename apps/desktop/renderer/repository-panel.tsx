@@ -1,5 +1,5 @@
 import { Icon, Layout, Text, ScrollableContent, FieldLabel, FieldInput, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, Metrics, RecordToolbar } from "./ui/index.js";
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
 
 type Status={watchEnabled:boolean;watchPending:boolean;watchFaulted:boolean;attached:boolean;status:string;hasSnapshot:boolean;generation:string|null;snapshotAtMs:number|null;files:number;semanticFacts:number;semanticPartialFiles:number;callSites:number;callPartialFiles:number;parserVersion:string;partial:boolean;errors:number;changed:number;removed:number;readBytes:number;elapsedMs:number;visited:number;found:number;error?:string};
 type FileRef={path:string;size:number;kind:string};
@@ -12,12 +12,14 @@ const api=window.architect;
 const encoder=new TextEncoder();
 const formatError=(e:unknown)=>e instanceof Error?e.message:String(e);
 function SourceLines({preview,range}:{preview:Preview;range:Range|null}){
- let offset=preview.offset;
- return <ScrollableContent className="source-code" label="Source preview">{preview.text.split("\n").map((line,i)=>{
-   const start=offset;const length=encoder.encode(line).length;offset+=length+1;
-   const hit=range!==null&&start<range.endByte&&start+length+1>range.startByte;
-   return <Layout className={hit?"source-highlight":""} key={i}><Text>{preview.firstLine+i}</Text><Text as="code">{line||" "}</Text></Layout>;
- })}</ScrollableContent>;
+ return useMemo(()=>{
+  let offset=preview.offset;
+  return <ScrollableContent className="source-code" label="Source preview">{preview.text.split("\n").map((line,i)=>{
+    const start=offset;const length=encoder.encode(line).length;offset+=length+1;
+    const hit=range!==null&&start<range.endByte&&start+length+1>range.startByte;
+    return <Layout className={hit?"source-highlight":""} key={i}><Text>{preview.firstLine+i}</Text><Text as="code">{line||" "}</Text></Layout>;
+  })}</ScrollableContent>;
+ },[preview,range]);
 }
 
 export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()=>void}){
@@ -57,7 +59,8 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
    const timer=setTimeout(()=>void load(),180);return()=>{clearTimeout(timer);listTicket.current++;};
  },[generation,mode,query,scope,exact]);
  useEffect(()=>{
-   if(preview&&generation!==preview.generation){previewTicket.current++;setPreview(null);setInfo(null);setSelected(null);setMessage("Repository snapshot changed. Select a current result.");}
+   previewTicket.current++;
+   if(preview&&generation!==preview.generation){setPreview(null);setInfo(null);setSelected(null);setMessage("Repository snapshot changed. Select a current result.");}
  },[generation]);
  async function scan(full=false){
    setBusy(true);setMessage("");statusTicket.current++;

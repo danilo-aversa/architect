@@ -1,6 +1,6 @@
 const {app,BrowserWindow,ipcMain,dialog,clipboard,Menu,safeStorage,session}=require("electron");
 const {join,resolve}=require("node:path");const {randomUUID}=require("node:crypto");const github=require("./github-client.cjs");
-const {mkdirSync,readdirSync,realpathSync,existsSync,rmSync}=require("node:fs");const {CoreClient}=require("./core-client.cjs");const {LocalAccess,ProjectAccess}=require("./local-access.cjs");
+const {mkdirSync,readdirSync,realpathSync,existsSync,rmSync}=require("node:fs");const {CoreClient}=require("./core-client.cjs");const {LocalAccess,ProjectAccess}=require("./local-access.cjs");const {installedScreen}=require("./ux-lab.cjs");
 const storageApi=require("./storage.cjs");let storage;
 try{storage=storageApi.boot({argv:process.argv,env:process.env,executable:process.execPath,packaged:app.isPackaged});if(storage)storageApi.apply(app,storage.config);}
 catch(e){storage=null;dialog.showErrorBox("Architect storage unavailable",String(e.message||e));app.exit(1);}
@@ -78,6 +78,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   });
   ipcMain.handle("architect:github-forget-token",(e,p)=>{if(!trusted(e)||githubBusy.has(p))throw Error("GitHub operation unavailable");githubTokens.delete(p);return true;});
   ipcMain.handle("architect:github-detach",async(e,p,revision)=>{if(!trusted(e)||githubBusy.has(p))throw Error("GitHub operation unavailable");const v=await core.call("github.detach",{projectId:p,revision});githubTokens.delete(p);return v;});
+  ipcMain.handle("architect:ui-screen",async(e,input)=>{if(!trusted(e)||!input||typeof input.scenario!=="string"||typeof input.theme!=="string"||typeof input.viewport!=="string")throw Error("Invalid screen request");return installedScreen({scenario:input.scenario,theme:input.theme,viewport:input.viewport},input.interactive===true,win);});
   ipcMain.handle("architect:call",(e,m,p)=>{if(!trusted(e)||!allowed.has(m))throw Error("Operation not available.");return core.call(m,p);});
   ipcMain.handle("architect:root",async e=>{if(!trusted(e))throw Error("Operation not available.");const r=await dialog.showOpenDialog(win,{properties:["openDirectory"]});return r.canceled?null:r.filePaths[0];});
   ipcMain.handle("architect:register-import",async(e,projectId,delimiter)=>{

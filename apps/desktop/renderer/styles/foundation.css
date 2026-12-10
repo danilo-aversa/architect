@@ -1,6 +1,6 @@
 /* Shared renderer foundation. Semantic roles, not feature-local colors.
    Technical visual direction and palette selected by operator; browser approval pending. */
-:root, .wb-shell[data-wb-theme="light"] {
+:root, .wb-shell[data-wb-theme="light"], [data-preview-theme="light"] {
   color-scheme: light;
   --wb-canvas: #e7edf4;
   --wb-surface: #eff3f7;
@@ -54,7 +54,7 @@
   --wb-chart-4: #a65b16;
   --wb-chart-5: #246499;
 }
-.wb-shell[data-wb-theme="dark"] {
+.wb-shell[data-wb-theme="dark"], [data-preview-theme="dark"] {
   color-scheme: dark;
   --wb-canvas: #181818;
   --wb-surface: #202327;
@@ -390,7 +390,7 @@ body { margin: 0; background: var(--wb-canvas); }
 .wb-button-with-icon { display: inline-flex; align-items: center; justify-content: center; gap: var(--wb-space-1); }
 .wb-icon-button { display: inline-flex; align-items: center; justify-content: center; padding: 0; inline-size: var(--wb-button-height); block-size: var(--wb-button-height); min-inline-size: var(--wb-button-height); min-block-size: var(--wb-button-height); flex: 0 0 auto; border-radius: 50%; }
 .wb-icon-button:not([data-size="small"]):not([data-size="large"]) { --wb-button-height: var(--wb-icon-only-height); }
-.wb-button.wb-icon-button[data-size="small"] { --wb-button-height: 22px; }
+.wb-button.wb-icon-button[data-size="small"] { --wb-button-height: 24px; }
 .wb-button.wb-icon-button[data-size="large"] { --wb-button-height: 32px; }
 .wb-icon-button > .wb-icon { inline-size: var(--wb-icon-button-size); block-size: var(--wb-icon-button-size); }
 .wb-icon-button[data-size="small"] > .wb-icon { inline-size: 14px; block-size: 14px; }

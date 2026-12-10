@@ -27,7 +27,8 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
  const page=(items=[],params={})=>{const offset=params.offset||0,limit=params.limit||40;return{items:items.slice(offset,offset+limit),nextOffset:offset+limit<items.length?offset+limit:null};};
  const filter=(items,a)=>items.filter(v=>!a.query||JSON.stringify(v).toLowerCase().includes(String(a.query).toLowerCase()));
  const clone=x=>JSON.parse(JSON.stringify(x));
- let previewPrototype=null;const errors=[],calls=[];window.__uxFixture={errors,calls,setPrototype(record){previewPrototype={...record,projectId:p,id:uid(777),name:"Prototype capture",archived:false,kind:"UI pattern",status:"Planned",description:"",uiSubtype:"Prototype",uiKey:record.model.ui.key};}};
+ const nativeButton={id:uid(776),projectId:p,name:"Native Button",kind:"UI pattern",status:"Implemented",description:"Shared Button component specimen",revision:"1",archived:false,uiSubtype:"Primitive",uiKey:"component.button",model:{ui:{subtype:"Primitive",key:"component.button",provenance:"Declared",sourceReference:"apps/desktop/renderer/ui/Buttons.tsx",scenarios:[],nodes:[]}}};
+ let previewCatalogue=[nativeButton],previewPrototype=null;const errors=[],calls=[];window.__uxFixture={errors,calls,setCatalogue(records){previewCatalogue=records.map((record,i)=>({...nativeButton,...record,id:uid(1000+i),projectId:p}));},setPrototype(record){previewPrototype={...record,projectId:p,id:uid(777),name:"Prototype capture",archived:false,kind:"UI pattern",status:"Planned",description:"",uiSubtype:"Prototype",uiKey:record.model.ui.key};}};
  localStorage.setItem("architect-theme",theme);
  const inactive=mode=>({mode,active:false,projectId:null,allowWrite:false,collaboration:false,registerId:null,registerName:null,registerWrite:false,documentId:null,documentTitle:null,architectureShared:false,architectureWrite:false,repositoryShared:false,githubShared:false,configPath:paths.mcp+"\\mcp-"+mode+".json",bridge:"H:\\Architect QA\\Program\\architect-mcp.exe"});
  const mapSize=/^map-(100|1000|10000)$/.test(variant)?Number(variant.slice(4)):0;
@@ -56,8 +57,8 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
    case"architecture.map.edge.update":{const e=mapEdges.find(e=>e.id===a.id);if(!e||e.revision!==a.revision)throw Error("Relationship changed");Object.assign(e,{relation:a.relation,rationale:a.rationale,cardinality:a.cardinality,revision:String(Number(e.revision)+1)});mapRevision++;v={...e,targetKind:"entity",projectId:p};break;}
    case"architecture.edge.create":{const e={id:a.id,fromId:a.fromId,targetId:a.targetId,relation:a.relation,rationale:a.rationale,cardinality:a.cardinality,revision:"1"};mapEdges.push(e);mapRevision++;v={...e,targetKind:"entity",projectId:p};break;}
    case"architecture.edge.archive":{mapEdges=mapEdges.filter(e=>e.id!==a.id);mapRevision++;v={id:a.id,archived:true};break;}
-   case"architecture.list":v=page(filter(variant==="empty-project"?[]:a.domain==="ui"?previewPrototype?[previewPrototype]:[]:mapEntities,a),a);break;
-   case"architecture.get":v=previewPrototype&&a.id===previewPrototype.id?previewPrototype:mapEntities.find(n=>n.id===a.id)||entity;break;
+   case"architecture.list":v=page(filter(variant==="empty-project"?[]:a.domain==="ui"?filter(previewPrototype?[previewPrototype,...previewCatalogue]:previewCatalogue,a).filter(v=>!a.subtype||v.uiSubtype===a.subtype):mapEntities,a),a);break;
+   case"architecture.get":v=previewPrototype&&a.id===previewPrototype.id?previewPrototype:previewCatalogue.find(v=>v.id===a.id)|| (mapEntities.find(n=>n.id===a.id)||entity);break;
    case"architecture.edges":v=page(mapEdges.filter(e=>e.fromId===a.entityId||e.targetId===a.entityId).map(e=>{const from=mapEntities.find(n=>n.id===e.fromId),to=mapEntities.find(n=>n.id===e.targetId);return{...e,projectId:p,targetKind:"entity",source:null,rationale:e.rationale||"",archived:false,from:{id:from.id,name:from.name,kind:from.kind,archived:false},target:{id:to.id,name:to.name,kind:to.kind,archived:false}};}),a);break;
    case"architecture.history":v=page();break;
    case"document.list":v=page(filter(variant==="empty-project"?[]:[doc],a),a);break;

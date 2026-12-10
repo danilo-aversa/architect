@@ -1,6 +1,6 @@
 {
   "name": "architect",
-  "version": "0.24.1",
+  "version": "0.24.2",
   "description": "Local-first software project memory",
   "private": true,
   "license": "MIT",
@@ -38,6 +38,9 @@
     "@fortawesome/react-fontawesome": "3.5.0",
     "sax": "1.6.1",
     "unzipper": "0.12.5"
+  },
+  "overrides": {
+    "tar": "8.1.6"
   },
   "devDependencies": {
     "electron": "45.6.2",

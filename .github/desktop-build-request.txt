@@ -1,1 +1,1 @@
-Publish selected-project MCP permissions and stable transport (0.24.1). One deliberate release build; short installed startup smoke only. 2026-12-09.
+Build the current Architect Windows release from main (source before build request: 9c43ec289f66bab935ebb3b350511d8af0ba7ae81789e1c2116d322912f68c19).

@@ -57,6 +57,7 @@ class LocalAccess {
   let chunks=[],size=0,handled=false;
   const reply=(value)=>{if(!socket.destroyed)socket.end(JSON.stringify(value)+"\n");};
   const reject=message=>reply({ok:false,error:message});
+  const deny=message=>reply({ok:false,error:message,errorCode:"ACCESS_DENIED"});
   socket.on("data",async chunk=>{
    if(handled)return;size+=chunk.length;
    if(size>MAX+1){handled=true;socket.destroy();return;}
@@ -66,18 +67,18 @@ class LocalAccess {
     const frame=Buffer.concat(chunks);chunks=[];
     const newline=frame.indexOf(10);if(newline!==frame.length-1)throw Error("Invalid request");
     const r=JSON.parse(frame.subarray(0,newline).toString("utf8"));
-    if(this.session!==s||typeof r.token!=="string"||!/^[0-9a-f]{64}$/.test(r.token)||!timingSafeEqual(Buffer.from(r.token,"utf8"),Buffer.from(s.token,"utf8")))return reject("Connection not authorized");
-    if(!r.params||typeof r.params!=="object"||Array.isArray(r.params)||r.params.projectId!==s.projectId)return reject("Project scope mismatch");
+    if(this.session!==s||typeof r.token!=="string"||!/^[0-9a-f]{64}$/.test(r.token)||!timingSafeEqual(Buffer.from(r.token,"utf8"),Buffer.from(s.token,"utf8")))return deny("Connection not authorized");
+    if(!r.params||typeof r.params!=="object"||Array.isArray(r.params)||r.params.projectId!==s.projectId)return deny("Project scope mismatch");
     if(uiLabMethods.has(r.method)){
-     if(!s.lab)return reject("Enable the UI/UX Lab on this connection");
+     if(!s.lab)return deny("Enable the UI/UX Lab on this connection");
      const result=await s.lab.call(r.method,r.params);
-     if(this.session!==s)return reject("Connection disabled");
+     if(this.session!==s)return deny("Connection disabled");
      s.lastSuccess=new Date().toISOString();this.changed(this.status());return reply({ok:true,result});
     }
     const isRegister=registerReads.has(r.method)||r.method===registerWrite,isRepository=repositoryReads.has(r.method),isArchitecture=architectureReads.has(r.method)||architectureWrites.has(r.method),isDocument=documentReads.has(r.method),isGithub=githubReads.has(r.method);
-    if(!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&(architectureReads.has(r.method)||s.architectureWrite&&architectureWrites.has(r.method)))&&!(s.documentId&&isDocument)&&!(s.githubScope&&isGithub)&&!(s.workerSlotId&&workerMethods.has(r.method))&&!(s.direction&&directionMethods.has(r.method)))return reject("Operation not enabled for this connection");
-    if(isRegister&&r.params.registerId!=null&&r.params.registerId!==s.registerId)return reject("Register scope mismatch");
-    if(isDocument&&r.params.documentId!=null&&r.params.documentId!==s.documentId)return reject("Document scope mismatch");
+    if(!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&(architectureReads.has(r.method)||s.architectureWrite&&architectureWrites.has(r.method)))&&!(s.documentId&&isDocument)&&!(s.githubScope&&isGithub)&&!(s.workerSlotId&&workerMethods.has(r.method))&&!(s.direction&&directionMethods.has(r.method)))return deny("Operation not enabled for this connection");
+    if(isRegister&&r.params.registerId!=null&&r.params.registerId!==s.registerId)return deny("Register scope mismatch");
+    if(isDocument&&r.params.documentId!=null&&r.params.documentId!==s.documentId)return deny("Document scope mismatch");
     const supplied=["context.unified","context.task"].includes(r.method)?{id:r.params.id,query:r.params.query,domains:r.params.domains,perDomain:r.params.perDomain,budgetBytes:r.params.budgetBytes,grant:{architecture:s.architectureShared,documentId:s.documentId,collaboration:s.collaboration,repositoryScope:s.repositoryScope,registerId:s.registerId,githubScope:s.githubScope}}:r.params;
     const params={...supplied,projectId:s.projectId,...(isRegister?{registerId:s.registerId}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{}),...(isArchitecture?{sharedDocumentId:s.documentId,collaborationShared:s.collaboration,architectureWrite:s.architectureWrite}:{}),...(isGithub?{githubScope:s.githubScope}:{})};
     const result=s.workerSlotId?await this.core.call("coordinator.worker",{projectId:s.projectId,slotId:s.workerSlotId,conversationId:s.workerConversationId,method:r.method,params}):await this.core.call(r.method,params);
@@ -85,9 +86,12 @@ class LocalAccess {
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});
     if(["coordinator.reserve","coordinator.work.save","coordinator.start","coordinator.deliver"].includes(r.method))this.mutated({type:"collaboration",kind:r.method==="coordinator.work.save"?"work":"chat",projectId:s.projectId,id:result.id,revision:result.revision});
     if(r.method===registerWrite)this.mutated({type:"register",projectId:s.projectId,registerId:s.registerId,rowId:result.rowId,columnId:result.columnId,revision:result.revision});
-    if(this.session!==s)return reject("Connection disabled");
+    if(this.session!==s)return deny("Connection disabled");
     s.lastSuccess=new Date().toISOString();this.changed(this.status());reply({ok:true,result});
-   }catch(e){reject(String(e?.message||"Request rejected").slice(0,512));}
+   }catch(e){
+    const message=String(e?.message||"Request rejected").slice(0,512);
+    if(e?.code==="ACCESS_DENIED")deny(message);else reject(message);
+   }
   });
  }
  disable(){this.generation++;const s=this.session;this.session=null;if(s){s.lab?.dispose();for(const socket of s.sockets)socket.destroy();s.server.close();}try{rmSync(this.path,{force:true});}catch{}this.changed(this.status());return this.status();}

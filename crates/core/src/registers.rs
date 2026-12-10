@@ -113,19 +113,35 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
     let direction=a.get("direction").and_then(Value::as_str).unwrap_or("asc");ensure!(["asc","desc"].contains(&direction),"Invalid sort direction");
     let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
     let (limit,offset)=page(a);let limit=limit.min(MAX_ROWS);
-    let order=if direction=="desc"{"DESC"}else{"ASC"};
-    // JSON preserves type and null. Sort nulls last; position is the stable tie-break.
-    let sql=format!("SELECT r.id,r.position FROM register_rows r
-        LEFT JOIN register_cells sc ON sc.register_id=r.register_id AND sc.row_id=r.id AND sc.column_id=?1
-        WHERE r.register_id=?2 AND (?3='' OR EXISTS(SELECT 1 FROM register_cells f WHERE f.register_id=r.register_id AND f.row_id=r.id AND json_type(f.value)!='null' AND instr(lower(CAST(json_extract(f.value,'$') AS TEXT)),lower(?3))>0))
-        ORDER BY CASE WHEN ?1='' THEN 0 WHEN sc.value IS NULL OR json_type(sc.value)='null' THEN 1 ELSE 0 END,
-        json_extract(sc.value,'$') {order},r.position,r.id LIMIT ?4 OFFSET ?5");
-    let mut st=c.prepare(&sql)?;
-    let ids=st.query_map(params![sort,t,q,limit+1,offset],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let row_position=|r:&Row<'_>|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?));
+    let ids=if sort.is_empty()&&q.is_empty(){
+        let mut st=c.prepare("SELECT id,position FROM register_rows WHERE register_id=? ORDER BY position LIMIT ? OFFSET ?")?;
+        let rows=st.query_map(params![t,limit+1,offset],row_position)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    }else{
+        let order=if direction=="desc"{"DESC"}else{"ASC"};
+        // JSON preserves type and null. Sort nulls last; position is the stable tie-break.
+        let sql=format!("SELECT r.id,r.position FROM register_rows r
+            LEFT JOIN register_cells sc ON sc.register_id=r.register_id AND sc.row_id=r.id AND sc.column_id=?1
+            WHERE r.register_id=?2 AND (?3='' OR EXISTS(SELECT 1 FROM register_cells f WHERE f.register_id=r.register_id AND f.row_id=r.id AND json_type(f.value)!='null' AND instr(lower(CAST(json_extract(f.value,'$') AS TEXT)),lower(?3))>0))
+            ORDER BY CASE WHEN ?1='' THEN 0 WHEN sc.value IS NULL OR json_type(sc.value)='null' THEN 1 ELSE 0 END,
+            json_extract(sc.value,'$') {order},r.position,r.id LIMIT ?4 OFFSET ?5");
+        let mut st=c.prepare(&sql)?;
+        let rows=st.query_map(params![sort,t,q,limit+1,offset],row_position)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
     let mut items=Vec::new();let mut response_bytes=serde_json::to_vec(&meta)?.len()+512;let mut cellq=c.prepare("SELECT column_id,value,revision FROM register_cells WHERE register_id=? AND row_id=?")?;
     for (r,pos) in ids.iter().take(limit as usize){
-        let cells=cellq.query_map(params![t,r],|r|Ok((r.get::<_,String>(0)?,parse_json(1,&r.get::<_,String>(1)?)?,r.get::<_,i64>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut map=HashMap::new();for (k,v,rev) in cells{if selected.contains(k.as_str()){map.insert(k,json!({"value":v,"revision":rev.to_string()}));}}
+        let mut cells=cellq.query(params![t,r])?;
+        let mut map=HashMap::new();
+        while let Some(cell)=cells.next()?{
+            let k:String=cell.get(0)?;
+            if selected.contains(k.as_str()){
+                let v=parse_json(1,&cell.get::<_,String>(1)?)?;
+                let revision:i64=cell.get(2)?;
+                map.insert(k,json!({"value":v,"revision":revision.to_string()}));
+            }
+        }
         let item=json!({"id":r,"position":pos,"cells":map});let cost=serde_json::to_vec(&item)?.len()+1;
         if response_bytes+cost>MAX_QUERY_BYTES{ensure!(!items.is_empty(),"A row exceeds the query budget; select fewer columns");break;}
         response_bytes+=cost;items.push(item);
@@ -407,6 +423,10 @@ mod tests{
         dispatch(&mut c,"register.create",&json!({"projectId":p,"registerId":t,"name":"Numbers"})).unwrap();
         dispatch(&mut c,"register.column.add",&json!({"projectId":p,"registerId":t,"columnId":n,"name":"Value","kind":"Number","revision":"1"})).unwrap();
         for v in [json!(10),json!(2),json!(0),Value::Null]{let r=uid();dispatch(&mut c,"register.row.add",&json!({"projectId":p,"registerId":t,"rowId":r})).unwrap();dispatch(&mut c,"register.cell.set",&json!({"projectId":p,"registerId":t,"rowId":r,"columnId":n,"value":v,"revision":"0"})).unwrap();}
+        let natural=dispatch(&mut c,"register.query",&json!({"projectId":p,"registerId":t,"limit":2,"offset":1,"columnIds":[n]})).unwrap();
+        assert_eq!(natural["items"][0]["cells"][&n]["value"],2);
+        assert_eq!(natural["items"][1]["cells"][&n]["value"],0);
+        assert_eq!(natural["nextOffset"],3);
         let a=dispatch(&mut c,"register.query",&json!({"projectId":p,"registerId":t,"sortColumnId":n,"limit":2,"columnIds":[n]})).unwrap();
         assert_eq!(a["items"][0]["cells"][&n]["value"],0);assert_eq!(a["items"][1]["cells"][&n]["value"],2);assert_eq!(a["nextOffset"],2);
         let b=dispatch(&mut c,"register.query",&json!({"projectId":p,"registerId":t,"sortColumnId":n,"limit":2,"offset":2})).unwrap();

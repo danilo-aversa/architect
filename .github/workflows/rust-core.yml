@@ -1,7 +1,7 @@
 name: Rust Core
 on:
   push:
-    branches: [main, feature/architecture-map]
+    branches: [main, 'qa/**']
     paths:
       - "crates/**"
       - "Cargo.toml"

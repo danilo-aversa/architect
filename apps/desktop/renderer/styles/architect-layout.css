@@ -21,7 +21,7 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
  --wb-border-subtle:#e0e4e9;--wb-border-strong:#8793a3;
  --wb-accent:#315fc6;--wb-accent-hover:#254fae;--wb-inverse:#ffffff;--wb-selection:#e9effb;
  --wb-hover:#edf0f4;--wb-field-bg:#f3f5f7;--wb-overlay:#fff;
- --wb-button-neutral:#e8ebf0;--wb-button-neutral-hover:#dfe4eb;
+ --wb-button-neutral:#e8ebf0;--wb-button-neutral-hover:#dfe4eb;--wb-disabled:#596575;
 }
 :is(.wb-shell[data-wb-full-layout="true"][data-wb-theme="dark"],.ar-prototype-canvas[data-preview-theme="dark"],.studio-frame[data-preview-theme="dark"]){
  --wb-canvas:#17191d;--wb-surface:#1d2025;--wb-raised:#20242a;--wb-sunken:#14161a;
@@ -29,7 +29,7 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
  --wb-border-subtle:#30353e;--wb-border-strong:#828c9d;
  --wb-accent:#86a8ff;--wb-accent-hover:#a2bdff;--wb-inverse:#141b2d;--wb-selection:#283a59;
  --wb-hover:#2a2f38;--wb-field-bg:#22262c;--wb-overlay:#20242a;
- --wb-button-neutral:#2b3038;--wb-button-neutral-hover:#363d48;
+ --wb-button-neutral:#2b3038;--wb-button-neutral-hover:#363d48;--wb-disabled:#a3afbf;
 }
 .wb-shell[data-wb-full-layout="true"]>.wb-page{max-inline-size:none;margin:0;height:100%}
 .wb-shell :is(h1,h2,h3){color:var(--wb-fg);margin:0;font-weight:600;letter-spacing:-.02em;line-height:1.3}
@@ -478,6 +478,74 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 @media(max-width:850px){.studio-editor{grid-template-columns:150px minmax(0,1fr) 205px}.studio-rail,.studio-inspector{padding:8px}}
 
 .studio-monitor{position:absolute!important;z-index:100;right:52px;top:12px;opacity:.2}.studio-monitor:hover,.studio-monitor:focus-visible{opacity:1}
+
+
+/* Visual-first catalogue: the actual specimen / capture is the primary surface.
+   Preserve the common workspace rail, top bar and record persistence controls. */
+.arch-visual-body{min-height:0;min-width:0;flex:1;display:flex;flex-direction:column;overflow:auto;padding:16px var(--ar-editor-inset);gap:12px}
+.arch-visual-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.arch-visual-heading h2{margin:0!important;font-size:var(--wb-h1);color:var(--wb-fg);overflow-wrap:anywhere;min-width:0}
+.arch-visual-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0}
+.arch-visual-controls .ar-field-label,.arch-visual-controls .wb-field{min-width:0;display:flex;flex-direction:row;align-items:center;gap:6px}
+.arch-visual-controls select{max-width:min(360px,100%);min-width:100px}
+.arch-visual-surface{flex:1;min-height:240px;min-width:0;display:flex;flex-direction:column;gap:10px}
+.arch-visual-surface>.native-specimen-canvas{flex:1;min-height:240px}
+.native-specimen-canvas.ar-prototype-canvas{margin:0;max-width:none;width:100%;padding:clamp(16px,3vw,40px);box-sizing:border-box;overflow:auto;align-items:stretch}
+.native-specimen-content{min-width:0;max-width:1100px;width:100%;margin:auto;display:flex;flex-direction:column;gap:14px;align-items:stretch}
+.native-specimen-content>button,.native-specimen-content>.wb-button-row,.native-specimen-content>.wb-secondary-nav{align-self:flex-start}
+.native-specimen-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
+.native-specimen-row>span:first-child{min-width:90px}
+.native-specimen-column{display:flex;flex-direction:column;gap:6px;max-width:480px}
+.native-specimen-frame{position:relative;isolation:isolate;overflow:hidden;height:420px;min-height:240px;border:1px solid var(--wb-border-subtle);border-radius:var(--wb-radius-md)}
+.native-specimen-frame>.ar-workspace-page{height:100%;min-height:0}
+.native-specimen-surface{border:1px solid var(--wb-border-subtle);border-radius:var(--wb-radius-md);min-width:0;overflow:hidden}
+.native-specimen-icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:12px}
+.native-specimen-icons>div{display:grid;justify-items:center;gap:8px;padding:12px 4px;overflow-wrap:anywhere}
+.native-specimen-icons svg{width:24px;height:24px}
+.arch-visual-image{display:flex;flex-direction:column;min-width:0;min-height:0;flex:1;align-items:center;justify-content:center;overflow:auto}
+.arch-visual-image .ar-prototype-image{margin:0;width:100%;max-width:none;min-width:0}
+.arch-visual-image .ar-prototype-image-stage{max-width:100%;margin:auto;box-shadow:0 0 0 1px var(--wb-border-subtle)}
+.arch-visual-image .ar-prototype-image-stage img{width:100%;height:auto;max-height:calc(100vh - 230px);object-fit:contain;display:block}
+.arch-visual-image[data-fullscreen=true]{height:100%;width:100%;padding:0;box-sizing:border-box;background:var(--wb-canvas)}
+.arch-visual-image[data-fullscreen=true] .ar-prototype-image-stage img{max-height:calc(100vh - 32px);max-width:100vw}
+.arch-visual-image[data-fullscreen=true] figcaption{font-size:var(--wb-detail);text-align:center;min-height:22px}
+.arch-visual-identity{font-size:var(--wb-detail);color:var(--wb-secondary);overflow-wrap:anywhere}
+.arch-visual-surface .studio-player:not([data-fullscreen=true]){flex:1;min-height:320px;height:auto;max-height:none}
+.wb-shell .arch-detail:has(>.arch-visual-body){display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:0}
+.wb-shell .arch-detail>.arch-visual-body{margin:0}
+@media(max-width:850px){.arch-visual-body{padding:10px;gap:8px}.native-specimen-canvas.ar-prototype-canvas{padding:12px}.native-specimen-row{gap:6px}.native-specimen-row>span:first-child{min-width:72px}.arch-visual-controls select{max-width:180px}}
+
+.arch-visual-image.arch-visual-full{height:100%;width:100%;padding:0;box-sizing:border-box;background:var(--wb-canvas)}
+.arch-visual-image.arch-visual-full .ar-prototype-image-stage img{max-height:calc(100vh - 32px);max-width:100vw}
+.arch-visual-image.arch-visual-full figcaption{font-size:var(--wb-detail);text-align:center;min-height:22px}
+.studio-window[data-presentation=true]>.native-specimen-canvas{height:100%;border:0;border-radius:0}
+
+/* Derived color tokens must be recomputed at the preview boundary; otherwise
+   CSS custom-property inheritance resolves aliases against the owning shell. */
+:is(.ar-prototype-canvas,.studio-frame):is([data-preview-theme="light"],[data-preview-theme="dark"]){
+ --wb-action-neutral-bg:var(--wb-raised);
+ --wb-selection-hover:color-mix(in srgb,var(--wb-selection) 90%,var(--wb-accent));
+ --wb-selection-active:color-mix(in srgb,var(--wb-selection) 83%,var(--wb-accent));
+ --wb-focus:var(--wb-accent);--wb-heading-accent:var(--wb-fg);--wb-nav-flyout-bg:var(--wb-overlay);
+ --wb-scrollbar-thumb:color-mix(in srgb,var(--wb-muted) 50%,transparent);--wb-scrollbar-hover:var(--wb-muted);
+}
+.arch-visual-controls .ar-field-label{flex-direction:row;align-items:center;white-space:nowrap;gap:8px}
+.arch-visual-controls .ar-field-label>.wb-input{width:auto;max-width:100%}
+.arch-visual-heading>h2{font-size:var(--wb-h1)!important;color:var(--wb-fg)}
+
+.studio-native-binding{min-width:0;width:100%;height:100%;padding:0;margin:0;border:0;overflow:hidden}
+.studio-native-binding>.wb-button,.studio-native-binding>.ar-nav-button,.studio-native-binding>.wb-list-row{width:100%;height:100%;font-size:inherit}
+.studio-native-binding>.ar-field-label{padding:2px;min-width:0}
+
+/* Fit the complete image into the actual preview region, not into a height
+   estimated from the outer viewport. Never clip a reference or distort it. */
+.arch-visual-surface:has(>.arch-visual-image){min-height:0}
+.arch-visual-image,.arch-visual-image.arch-visual-full{display:flex;flex:1;min-height:120px;min-width:0;width:100%;overflow:hidden;align-items:stretch;justify-content:stretch}
+.arch-visual-image>.ar-prototype-image{flex:1;min-height:0;min-width:0;height:100%;width:100%;margin:0;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:6px;overflow:hidden}
+.arch-visual-image .ar-prototype-image-stage{display:flex;justify-content:center;align-items:center;width:100%;height:100%;min-height:0;min-width:0;max-width:100%;margin:0;overflow:hidden;box-shadow:none}
+.arch-visual-image .ar-prototype-image-stage img,.arch-visual-image.arch-visual-full .ar-prototype-image-stage img{width:auto;height:auto;max-width:100%;max-height:100%;object-fit:contain;display:block;box-shadow:0 0 0 1px var(--wb-border-subtle)}
+.arch-visual-image figcaption{font-size:var(--wb-caption);text-align:center;overflow-wrap:anywhere;line-height:1.35}
+.arch-visual-image.arch-visual-full{min-height:0;height:100%;padding:0 0 4px}
 
 
 /* Architecture graph: canonical Workbench node cards over a local drawing surface. */

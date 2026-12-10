@@ -45,7 +45,7 @@ export function RegisterPanel({projectId,onClose}:{projectId:string;onClose:()=>
  function canLeave(){if(hasPending()||writeLock.current){setMessage("A save is in progress.");return false;}if(!hasDraft())return true;if(!confirm("Discard unsaved cell edits?"))return false;setEditorEpoch(v=>v+1);return true;}
  function resetPaging(){setOffset(0);setPrevious([]);}
  useEffect(()=>{const handler=(e:BeforeUnloadEvent)=>{if(hasDraft()||hasPending()||writeLock.current){e.preventDefault();e.returnValue="";}};window.addEventListener("beforeunload",handler);return()=>window.removeEventListener("beforeunload",handler);},[]);
- function choose(id:string){if(writeLock.current||!canLeave())return;setResult(null);setMode("");setQuery("");setSort("");setDirection("asc");resetPaging();setActive(id);}
+ function choose(id:string){if(id===active||writeLock.current||!canLeave())return;setResult(null);setMode("");setQuery("");setSort("");setDirection("asc");resetPaging();setActive(id);}
  function form(m:string){if(!canLeave())return;setMode(m);setName(m==="rename"?result?.register.name||"":"");setKind("Text");setOptions("");setMessage("");}
  async function mutate(){if(writeLock.current||!name.trim())return;writeLock.current=true;setBusy(true);setMessage("");try{
     let id=active;if(mode==="new"){id=crypto.randomUUID();await api.call("register.create",{projectId,registerId:id,name});}

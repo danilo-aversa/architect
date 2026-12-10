@@ -25,7 +25,8 @@
     "interaction-model.ts",
     "layout-model.ts",
     "markdown.ts",
-    "PrototypeStudio.tsx"
+    "PrototypeStudio.tsx",
+    "NativeSpecimens.tsx"
   ],
   "styles": [
     "styles/foundation.css",
@@ -157,6 +158,10 @@
     "normalizeStudio",
     "studioFrames",
     "studioKinds",
+    "NativeComponentPreview",
+    "hasNativeSpecimen",
+    "nativeSpecimenKeys",
+    "studioNativeKind",
     "ArchitectureGraph"
   ],
   "components": [
@@ -261,6 +266,7 @@
     "StudioEditor",
     "StudioPlayer",
     "StudioWindow",
+    "NativeComponentPreview",
     "ArchitectureGraph"
   ],
   "layoutClasses": [
@@ -406,6 +412,13 @@
     "worker-grant",
     "worker-grants",
     "workspace",
+    "arch-visual-body",
+    "arch-visual-heading",
+    "arch-visual-controls",
+    "arch-visual-surface",
+    "arch-visual-image",
+    "arch-visual-full",
+    "arch-visual-identity",
     "architecture-map-view",
     "architecture-map-toolbar",
     "architecture-map-selection",
@@ -461,6 +474,8 @@
     "JanitorPanel",
     "StudioLaunch",
     "LegacyPrototypePlayback",
+    "UiVisualView",
+    "NativeScreenPreview",
     "ArchitectureMapView"
   ]
 }

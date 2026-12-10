@@ -179,11 +179,22 @@ fn fence(line:&str)->Option<(u8,usize,&str)>{
     let n=stripped.bytes().take_while(|b|*b==first).count();if n<3{return None;}
     Some((first,n,&stripped[n..]))
 }
+fn markdown_lines(mut text:&str)->impl Iterator<Item=&str>{
+    std::iter::from_fn(move || {
+        if text.is_empty(){return None;}
+        let end=text.find(['\r','\n']).map_or(text.len(),|i|{
+            if text[i..].starts_with("\r\n"){i+2}else{i+1}
+        });
+        let (line,rest)=text.split_at(end);
+        text=rest;
+        Some(line)
+    })
+}
 fn parse_markdown(text:&str)->Result<Vec<Imported>>{
     ensure!(!text.contains('\0'),"Markdown contains NUL bytes");
     let mut items:Vec<Imported>=Vec::new();let mut stack:Vec<usize>=Vec::new();let mut preamble=String::new();
     let mut fenced:Option<(u8,usize)>=None;
-    for raw in text.split_inclusive('\n'){
+    for raw in markdown_lines(text){
         let line=raw.trim_end_matches(['\r','\n']);
         let was_fenced=fenced.is_some();
         if let Some((ch,n,rest))=fence(line){
@@ -241,7 +252,9 @@ fn export_markdown(c:&Connection,p:&str,d:&str,path:&Path)->Result<Value>{
             let title:String=row.get(0)?;let body:String=row.get(1)?;let depth:i64=row.get(2)?;
             // Heading titles are one line; normalize user-entered line breaks.
             let title=title.replace(['\r','\n']," ");
-            writeln!(out,"{} {}", "#".repeat(depth as usize),title)?;
+            // A final delimiter keeps authored trailing hashes inside the title.
+            let closing=if title.trim_end().ends_with('#'){" #"}else{""};
+            writeln!(out,"{} {title}{closing}","#".repeat(depth as usize))?;
             write!(out,"{body}")?;if !body.ends_with('\n'){writeln!(out)?;}writeln!(out)?;
         }
         out.flush()?;out.get_ref().sync_all()?;Ok(())
@@ -388,5 +401,30 @@ mod tests{
         let out=dir.join("out.md");export_markdown(&c,&p,first["document"]["id"].as_str().unwrap(),&out).unwrap();
         let exported=fs::read_to_string(&out).unwrap();assert!(exported.contains("## Child"));assert!(exported.contains("# Not heading"));assert!(export_markdown(&c,&p,first["document"]["id"].as_str().unwrap(),&out).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]fn markdown_accepts_mixed_line_endings_without_changing_bodies(){
+        let input="Intro\r# First\rBody one\r\n~~~\r# Fenced\r~~~\r## Child\nBody two\r# Last\rFinal body";
+        let parsed=parse_markdown(input).unwrap();
+        assert_eq!(parsed.iter().map(|section|section.title.as_str()).collect::<Vec<_>>(),["Introduction","First","Child","Last"]);
+        assert_eq!(parsed[0].body,"Intro\r");
+        assert_eq!(parsed[1].body,"Body one\r\n~~~\r# Fenced\r~~~\r");
+        assert_eq!(parsed[2].body,"Body two\r");
+        assert_eq!(parsed[2].parent,Some(1));
+        assert_eq!(parsed[3].body,"Final body");
+    }
+    #[test]fn markdown_export_round_trips_titles_with_trailing_hashes(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=project(&mut c);
+        let d=uid();
+        dispatch(&mut c,"document.save",&json!({"projectId":p,"id":d,"title":"Manual","summary":""})).unwrap();
+        let titles=["Item #","###","Language C#","Plain"];
+        for title in titles{create(&mut c,&p,&d,title,None);}
+        let path=std::env::temp_dir().join(format!("architect-heading-{}.md",uid()));
+        export_markdown(&c,&p,&d,&path).unwrap();
+        let exported=fs::read_to_string(&path).unwrap();
+        fs::remove_file(path).unwrap();
+        let parsed=parse_markdown(&exported).unwrap();
+        assert_eq!(parsed.iter().map(|section|section.title.as_str()).collect::<Vec<_>>(),titles);
     }
 }

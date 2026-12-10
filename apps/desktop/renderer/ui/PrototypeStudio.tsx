@@ -1,10 +1,16 @@
 // Shared visual editor and player for bounded, declarative prototype documents.
 // This is a simulation: no imported code, network requests or executable markup.
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent as ReactPointerEvent,type CSSProperties} from "react";
-import {Button,type ButtonVariant} from "./Buttons.js";
-import {Icon} from "./Icon.js";
-import {FieldInput,FieldLabel,FieldSelect,FieldOption} from "./Structure.js";
-import {AccordionSection} from "./Collections.js";
+import {Button,ToggleButton,type ButtonVariant} from "./Buttons.js";
+import {Icon,IconButton} from "./Icon.js";
+import {FieldInput,FieldLabel,FieldSelect,FieldOption,FieldTextArea,FieldGroup,NavButton,RecordTitleInput,Text} from "./Structure.js";
+import {AccordionSection,ListRow,Divider} from "./Collections.js";
+import {Checkbox,Switch,TextField,TextArea,Dropdown,NumberField,ReadOnlyValue,RadioGroup} from "./Controls.js";
+import {PasswordField,FieldCounter} from "./FieldExtras.js";
+import {StatusBadge,Tag,ProgressBar} from "./DataDisplay.js";
+import {LoadingBadge,LoadingState} from "./Feedback.js";
+import {Panel,SelectableCard} from "./Surfaces.js";
+import {RecordToolbar,CollectionHeader} from "./Workspace.js";
 
 export type StudioRect={x:number;y:number;width:number;height:number};
 export type StudioAppearance={background?:string;color?:string;fontSize?:number;radius?:number};
@@ -14,6 +20,9 @@ export type StudioDocument={frames?:StudioFrame[];nodes:StudioNode[];initialScre
 export type StudioCatalogueItem={key:string;name:string;revision:string;kind:string};
 export const studioKinds=["Heading","Text","Button","Input","Checkbox","Accordion","Frame","Card","Sidebar","Navigation","Table","Modal"];
 
+// An explicit mapping replaces heuristic name-to-placeholder conversion.
+const nativeKinds:Record<string,string>={"component.button":"Button","component.nav-button":"Button","component.toggle-button":"Button","component.icon-button":"Button","component.list-row":"Button","component.field-input":"Input","component.field-label":"Input","component.field-select":"Input","component.field-option":"Input","component.field-text-area":"Input","component.text-field":"Input","component.text-area":"Input","component.dropdown":"Input","component.number-field":"Input","component.password-field":"Input","component.record-title-input":"Input","component.checkbox":"Checkbox","component.switch":"Checkbox","component.radio-group":"Checkbox","component.accordion":"Accordion","component.text":"Text","component.tag":"Text","component.status-badge":"Text","component.progress-bar":"Text","component.read-only-value":"Text","component.field-counter":"Text","component.loading-badge":"Text","component.loading-state":"Text","component.divider":"Text","component.panel":"Card","component.selectable-card":"Card","component.record-toolbar":"Frame","component.collection-header":"Frame"};
+export function studioNativeKind(key:string):string|null{return Object.hasOwn(nativeKinds,key)?nativeKinds[key]:null;}
 const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,Math.round(v)));
 const color=(v:string|undefined)=>v&&/^#[0-9a-f]{6}$/i.test(v)?v:undefined;
 const blankFrame=(name:string,width=1440,height=900):StudioFrame=>({name,width,height,background:""});
@@ -25,7 +34,7 @@ export function studioFrames(value:StudioDocument):StudioFrame[]{
 }
 function defaultRect(n:StudioNode,i:number,frame:StudioFrame):StudioRect{
  const width=n.kind==="Heading"||n.kind==="Text"?Math.min(480,frame.width-32):n.kind==="Table"?Math.min(560,frame.width-32):n.kind==="Sidebar"?180:n.kind==="Frame"||n.kind==="Card"||n.kind==="Modal"?Math.min(340,frame.width-32):Math.min(220,frame.width-32);
- const height=["Frame","Card","Sidebar","Modal","Table"].includes(n.kind)?160:n.kind==="Accordion"?90:48;
+ const height=n.componentKey==="component.field-text-area"||n.componentKey==="component.text-area"?120:n.kind==="Input"?72:["Frame","Card","Sidebar","Modal","Table"].includes(n.kind)?160:n.kind==="Accordion"?90:48;
  return {x:16,y:Math.min(24+i*62,frame.height-height),width,height};
 }
 function fitRect(rect:StudioRect,frame:StudioFrame):StudioRect{
@@ -43,6 +52,46 @@ function StudioNodeContent({node:n,onAction}:{node:StudioNode;onAction:(label:st
  const [value,setValue]=useState(n.value),[checked,setChecked]=useState(n.value==="true");
  const items=n.value.split("\n").filter(Boolean);
  const disabled=n.state==="Disabled";
+ const key=n.componentKey||"",action=()=>onAction(n.label,n.targetScreen);
+ const choices=(items.length?items:["Option A","Option B","Option C"]).map((label,i)=>({label,value:String(i)}));
+ const [choice,setChoice]=useState(choices[0].value);
+ if(studioNativeKind(key)){
+  let control:ReactNode;
+  switch(key){
+  case "component.button":control=<Button variant={n.variant} disabled={disabled} loading={n.state==="Loading"} onClick={action}>{n.label}</Button>;break;
+  case "component.nav-button":control=<NavButton active={checked} disabled={disabled} onClick={()=>{setChecked(true);action();}}>{n.label}</NavButton>;break;
+  case "component.toggle-button":control=<ToggleButton pressed={checked} onToggle={v=>{setChecked(v);action();}} disabled={disabled} variant={n.variant}>{n.label}</ToggleButton>;break;
+  case "component.icon-button":control=<IconButton name="add" label={n.label} disabled={disabled} onClick={action}/>;break;
+  case "component.list-row":control=<ListRow label={n.label} detail={n.value} selected={checked} disabled={disabled} onClick={()=>{setChecked(true);action();}}/>;break;
+  case "component.field-input":case "component.field-label":control=<FieldLabel>{n.label}<FieldInput value={value} disabled={disabled} onChange={e=>setValue(e.target.value)}/></FieldLabel>;break;
+  case "component.field-select":case "component.field-option":control=<FieldLabel>{n.label}<FieldSelect aria-label={n.label} disabled={disabled} value={choice} onChange={e=>setChoice(e.target.value)}>{choices.map(o=><FieldOption key={o.value} value={o.value}>{o.label}</FieldOption>)}</FieldSelect></FieldLabel>;break;
+  case "component.field-text-area":control=<FieldLabel>{n.label}<FieldTextArea value={value} disabled={disabled} onChange={e=>setValue(e.target.value)} rows={3}/></FieldLabel>;break;
+  case "component.text-field":control=<TextField label={n.label} value={value} onChange={setValue} disabled={disabled}/>;break;
+  case "component.text-area":control=<TextArea label={n.label} value={value} onChange={setValue} disabled={disabled}/>;break;
+  case "component.dropdown":control=<Dropdown label={n.label} value={choice} options={choices} onChange={setChoice} disabled={disabled}/>;break;
+  case "component.number-field":control=<NumberField label={n.label} value={value||"0"} onChange={setValue} min={-1000000} max={1000000}/>;break;
+  case "component.password-field":control=<PasswordField label={n.label} value={value} onChange={setValue} disabled={disabled} autoComplete="off"/>;break;
+  case "component.record-title-input":control=<RecordTitleInput label={n.label} value={value} onChange={setValue} maxLength={512}/>;break;
+  case "component.checkbox":control=<Checkbox label={n.label} checked={checked} onChange={setChecked} disabled={disabled}/>;break;
+  case "component.switch":control=<Switch label={n.label} checked={checked} onChange={setChecked}/>;break;
+  case "component.radio-group":control=<RadioGroup label={n.label} options={choices.map(o=>o.label)} value={choices.find(o=>o.value===choice)?.label||choices[0].label} onChange={v=>setChoice(choices.find(o=>o.label===v)?.value||"0")}/>;break;
+  case "component.accordion":control=<AccordionSection label={n.label}><p>{n.value}</p></AccordionSection>;break;
+  case "component.text":control=<Text as="p">{n.label}</Text>;break;
+  case "component.tag":control=<Tag>{n.label}</Tag>;break;
+  case "component.status-badge":control=<StatusBadge label={n.label} tone={n.state==="Loading"?"running":disabled?"neutral":"info"}/>;break;
+  case "component.progress-bar":control=<ProgressBar label={n.label} value={Math.max(0,Math.min(100,Number(n.value)||0))}/>;break;
+  case "component.read-only-value":control=<ReadOnlyValue label={n.label} value={n.value}/>;break;
+  case "component.field-counter":control=<FieldCounter count={n.value.length} label={n.label}/>;break;
+  case "component.loading-badge":control=<LoadingBadge label={n.label}/>;break;
+  case "component.loading-state":control=<LoadingState label={n.label}/>;break;
+  case "component.divider":control=<Divider/>;break;
+  case "component.panel":control=<Panel title={n.label}>{n.value}</Panel>;break;
+  case "component.selectable-card":control=<SelectableCard title={n.label} selected={checked} onSelect={()=>{setChecked(v=>!v);action();}}>{n.value}</SelectableCard>;break;
+  case "component.record-toolbar":control=<RecordToolbar label={n.label}><Button variant={n.variant} onClick={action}>Save</Button></RecordToolbar>;break;
+  case "component.collection-header":control=<CollectionHeader label={n.label} addLabel="Add" onAdd={action} disabled={disabled}/>;break;
+  }
+  return <FieldGroup className="studio-native-binding" disabled={disabled} data-native-binding={key}>{control}</FieldGroup>;
+ }
  if(n.kind==="Button")return <Button variant={n.variant} disabled={disabled} loading={n.state==="Loading"} onClick={()=>onAction(n.label,n.targetScreen)}>{n.label}</Button>;
  if(n.kind==="Heading")return <h2>{n.label}</h2>;
  if(n.kind==="Text")return <p>{n.label}</p>;
@@ -149,7 +198,19 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  function commit(p:Partial<StudioDocument>){setHistory(h=>[...h,doc]);setFuture([]);onChange({...doc,...p});}
  function undo(){if(!history.length)return;setFuture(f=>[doc,...f]);onChange(history.at(-1)!);setHistory(h=>h.slice(0,-1));setSelected([]);}
  function redo(){if(!future.length)return;setHistory(h=>[...h,doc]);onChange(future[0]);setFuture(f=>f.slice(1));setSelected([]);}
- function updateNodes(changes:Transform[]){const byId=new Map(changes.map(c=>[c.id,c]));commit({nodes:doc.nodes.map(n=>{const c=byId.get(n.id);return c?{...n,rect:c.rect}:n;})});}
+ function updateNodes(changes:Transform[]){
+  const byId=new Map(changes.map(change=>[change.id,change.rect]));
+  let changed=false;
+  const nodes=doc.nodes.map(n=>{
+   const rect=byId.get(n.id);
+   if(!rect)return n;
+   const before=n.rect||defaultRect(n,local.indexOf(n),frame);
+   if(before.x===rect.x&&before.y===rect.y&&before.width===rect.width&&before.height===rect.height)return n;
+   changed=true;
+   return {...n,rect};
+  });
+  if(changed)commit({nodes});
+ }
  function updateActive(p:Partial<StudioNode>){if(active)commit({nodes:doc.nodes.map(n=>n.id===active.id?{...n,...p}:n)});}
  function select(id:string,multi:boolean){const n=local.find(x=>x.id===id);if(!n)return;const ids=n.group?local.filter(x=>x.group===n.group).map(x=>x.id):[id];setSelected(v=>multi?(ids.every(i=>v.includes(i))?v.filter(i=>!ids.includes(i)):[...new Set([...v,...ids])]):v.includes(id)?v:ids);}
  function changeScreen(name:string){setScreen(name);setSelected([]);setRename("");}
@@ -168,7 +229,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
  function group(ungroup=false){if(!selection.length)return;const group=ungroup?"":crypto.randomUUID();commit({nodes:doc.nodes.map(n=>selected.includes(n.id)?{...n,group}:n)});}
  function align(axis:"x"|"y"){if(selection.length<2)return;const at=Math.min(...selection.map(n=>n.rect![axis]));updateNodes(selection.map(n=>({id:n.id,rect:fitRect({...n.rect!,[axis]:at},frame)})));}
  function layer(front:boolean){const a=doc.nodes.filter(n=>selected.includes(n.id)),b=doc.nodes.filter(n=>!selected.includes(n.id));commit({nodes:front?[...b,...a]:[...a,...b]});}
- const filtered=catalogue.filter(v=>(v.name+" "+v.key).toLowerCase().includes(query.toLowerCase())).slice(0,40);
+ const filtered=catalogue.filter(v=>(v.name+" "+v.key).toLowerCase().includes(query.toLowerCase()));
  return <StudioWindow title="Prototype Studio" onClose={onClose}>
   <div className="studio-toolbar studio-main-toolbar">
    <Button presentation="icon" aria-label="Undo studio edit" title="Undo" disabled={!history.length} onClick={undo}><Icon name="up"/></Button><Button presentation="icon" aria-label="Redo studio edit" title="Redo" disabled={!future.length} onClick={redo}><Icon name="down"/></Button>
@@ -188,7 +249,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     <div className="studio-toolbar"><Button size="small" onClick={()=>addFrame(true)}>Duplicate</Button><Button size="small" disabled={frames.length<2} onClick={removeFrame}>Remove</Button></div>
     <div className="studio-section-heading"><strong>Components</strong></div>
     <div className="studio-palette">{studioKinds.map(kind=><Button size="small" key={kind} aria-label={"Insert "+kind} onClick={()=>addNode(kind)}>{kind}</Button>)}</div>
-    <div className="studio-section-heading"><strong>Catalogue</strong></div>
+    <div className="studio-section-heading"><strong>Native controls</strong></div>
     <FieldInput aria-label="Find catalogue component" placeholder="Find component" value={query} onChange={e=>setQuery(e.target.value)}/>
     {filtered.map(item=><Button key={item.key} size="small" onClick={()=>addNode(item.kind,item)} title={item.key+" · r"+item.revision}>{item.name}</Button>)}
     {!filtered.length&&<small>No matching catalogue entries</small>}
@@ -212,7 +273,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
      <FieldLabel>Variant<FieldSelect aria-label="Studio element variant" value={active.variant} onChange={e=>updateActive({variant:e.target.value as ButtonVariant})}>{["primary","secondary","outline","danger","link"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
      <FieldLabel>State<FieldSelect aria-label="Studio element state" value={active.state} onChange={e=>updateActive({state:e.target.value})}>{["Default","Disabled","Loading"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
      {["Button","Navigation","Sidebar","Modal"].includes(active.kind)&&<FieldLabel>Navigate to<FieldSelect aria-label="Navigate to screen" value={active.targetScreen||""} onChange={e=>updateActive({targetScreen:e.target.value})}><FieldOption value="">No transition</FieldOption>{frames.map(f=><FieldOption key={f.name}>{f.name}</FieldOption>)}</FieldSelect></FieldLabel>}
-     {active.componentKey&&<small>{active.componentKey} · r{active.componentRevision}</small>}
+     {active.componentKey&&<small>{active.componentKey} · r{active.componentRevision} · {studioNativeKind(active.componentKey)?"Compiled control; simulated state":"Concept fallback; no native authoring binding"}</small>}
     </>}
    </aside>
   </div>
