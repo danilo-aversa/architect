@@ -9,6 +9,8 @@ on:
       - "scripts/github-client.test.cjs"
       - "scripts/xlsx-import.test.cjs"
       - "scripts/xlsx-fixture.cjs"
+      - "scripts/word-import.test.cjs"
+      - "scripts/word-fixture.cjs"
       - "scripts/storage.test.cjs"
       - "scripts/janitor.test.cjs"
       - "scripts/tunnel-manager.test.cjs"
@@ -68,7 +70,7 @@ jobs:
       - name: Deterministic GitHub transport tests
         run: npm run test:github
       - name: Workbook import tests
-        run: npm run test:xlsx
+        run: npm run test:xlsx && npm run test:word
 
       - name: Plugin distribution format test
         run: node --test scripts/plugin-package.test.mjs

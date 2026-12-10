@@ -224,13 +224,13 @@ fn parse_markdown(text:&str)->Result<Vec<Imported>>{
     if items.is_empty(){items.push(Imported{title:"Introduction".into(),level:1,parent:None,body:preamble});}
     Ok(items)
 }
+enum ImportSections {
+    Architect(document_markdown::Reader<std::io::BufReader<fs::File>>, fs::Metadata),
+    Converted(std::vec::IntoIter<document_markdown::Section>),
+}
+
 fn import_markdown(c: &mut Connection, p: &str, path: &Path) -> Result<Value> {
     use std::io::{BufRead, BufReader, Seek};
-
-    enum Input {
-        Architect(document_markdown::Reader<BufReader<fs::File>>),
-        Plain(std::vec::IntoIter<document_markdown::Section>),
-    }
 
     let file = fs::File::open(path)?;
     let before = file.metadata()?;
@@ -238,7 +238,7 @@ fn import_markdown(c: &mut Connection, p: &str, path: &Path) -> Result<Value> {
     let mut reader = BufReader::new(file);
     let origin = path.file_name().and_then(|v| v.to_str()).ok_or_else(|| anyhow!("Invalid filename"))?;
 
-    let (document, mut input, digest) = if document_markdown::marked(reader.fill_buf()?) {
+    let (document, input, digest) = if document_markdown::marked(reader.fill_buf()?) {
         ensure!(before.len() <= document_markdown::MAX_BYTES, "Architect Markdown export exceeds document limits");
         let mut hashed = Sha256::new();
         let mut buffer = [0; 32 * 1024];
@@ -247,7 +247,7 @@ fn import_markdown(c: &mut Connection, p: &str, path: &Path) -> Result<Value> {
         ensure!(bounded.limit() > 0, "Architect Markdown export exceeds document limits");
         reader.rewind()?;
         let (document, contents) = document_markdown::Reader::open(reader)?;
-        (document, Input::Architect(contents), format!("{:x}", hashed.finalize()))
+        (document, ImportSections::Architect(contents, before), format!("{:x}", hashed.finalize()))
     } else {
         let mut bytes = Vec::new();
         reader.take(MAX_IMPORT + 1).read_to_end(&mut bytes)?;
@@ -266,9 +266,52 @@ fn import_markdown(c: &mut Connection, p: &str, path: &Path) -> Result<Value> {
         let document = document_markdown::Document {
             id: Uuid::new_v4().to_string(), title: title.to_owned(), summary: String::new(),
         };
-        (document, Input::Plain(sections.into_iter()), format!("{:x}", Sha256::digest(&bytes)))
+        (document, ImportSections::Converted(sections.into_iter()), format!("{:x}", Sha256::digest(&bytes)))
     };
+    save_import(c, p, document, input, origin, &digest)
+}
 
+fn import_word(c: &mut Connection, p: &str, args: &Value) -> Result<Value> {
+    let title = field(args, "title", 256, true)?.trim();
+    let origin = field(args, "origin", 512, true)?;
+    ensure!(!title.is_empty() && !origin.contains(['/', '\\']), "Invalid Word document filename");
+    let digest = field(args, "digest", 64, true)?;
+    ensure!(digest.len()==64 && digest.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()), "Invalid Word source digest");
+
+    let items = args["sections"].as_array().context("Word sections required")?;
+    ensure!((1..=MAX_SECTIONS as usize).contains(&items.len()), "Invalid Word section count");
+    let mut ids = Vec::<String>::with_capacity(items.len());
+    let mut depths = Vec::<i64>::with_capacity(items.len());
+    let mut sections = Vec::with_capacity(items.len());
+    let mut bytes = 0;
+    for item in items {
+        let section_title = field(item, "title", 256, true)?.trim();
+        ensure!(!section_title.is_empty(), "Invalid Word section title");
+        let body = field(item, "body", MAX_BODY, false)?;
+        bytes += section_title.len() + body.len();
+        ensure!(bytes <= MAX_IMPORT as usize, "Converted Word document exceeds 1 MiB");
+        let (parent, depth) = if item["parent"].is_null() {
+            (None, 1)
+        } else {
+            let index = item["parent"].as_u64().context("Invalid Word section parent")?;
+            ensure!(index < ids.len() as u64, "Word section parent must precede its child");
+            let index = index as usize;
+            (Some(ids[index].clone()), depths[index] + 1)
+        };
+        ensure!(depth <= MAX_DEPTH, "Word document has too many heading levels");
+        let id = Uuid::new_v4().to_string();
+        ids.push(id.clone());
+        depths.push(depth);
+        sections.push(document_markdown::Section {id, parent, title: section_title.to_owned(), body: body.to_owned()});
+    }
+    let document = document_markdown::Document {id: Uuid::new_v4().to_string(), title: title.to_owned(), summary: String::new()};
+    save_import(c, p, document, ImportSections::Converted(sections.into_iter()), origin, digest)
+}
+
+fn save_import(
+    c: &mut Connection, p: &str, document: document_markdown::Document,
+    mut input: ImportSections, origin: &str, digest: &str,
+) -> Result<Value> {
     let tx = c.transaction()?;
     get_project(&tx, p)?;
     let existing: Option<String> = tx.query_row(
@@ -288,8 +331,8 @@ fn import_markdown(c: &mut Connection, p: &str, path: &Path) -> Result<Value> {
     let mut position = 0;
     loop {
         let section = match &mut input {
-            Input::Architect(reader) => reader.next()?,
-            Input::Plain(iter) => iter.next(),
+            ImportSections::Architect(reader, _) => reader.next()?,
+            ImportSections::Converted(iter) => iter.next(),
         };
         let Some(section) = section else { break; };
         position += 1;
@@ -297,7 +340,7 @@ fn import_markdown(c: &mut Connection, p: &str, path: &Path) -> Result<Value> {
             VALUES(?,?,?,?,?,?,{NOW})"), params![section.id,d,section.parent,position,section.title,section.body])?;
         history(&tx, p, d, &section.id, "section", "document.section.imported")?;
     }
-    if let Input::Architect(reader) = input {
+    if let ImportSections::Architect(reader, before) = input {
         let after = reader.into_inner().get_ref().metadata()?;
         ensure!(before.len() == after.len() && before.modified()? == after.modified()?,
             "Markdown export changed during import");
@@ -429,6 +472,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "document.section.archive"=>archive_section(c,p,a,true),
         "document.section.restore"=>archive_section(c,p,a,false),
         "document.import"=>import_markdown(c,p,Path::new(field(a,"path",16384,true)?)),
+        "document.import.word"=>import_word(c,p,a),
         "document.export"=>export_markdown(c,p,id(a,"documentId")?,Path::new(field(a,"path",16384,true)?)),
         "document.history"=>{
             let d=id(a,"documentId")?;doc(c,p,d)?;let i=id(a,"id")?;let kind=s(a,"recordKind")?;

@@ -79,7 +79,7 @@ export function DocumentsPanel({projectId,onClose,headerActions,initialDocumentI
    void run(()=>api.call<Section>(section.archived?"document.section.restore":"document.section.archive",{projectId,documentId:doc.id,id:section.id,revision:section.revision}),async s=>{setSection(s);setSectionDirty(false);setHistory(null);setMessage(s.archived?"Section archived":"Section restored");await loadTree(doc.id);});}
  function move(mode:"up"|"down"|"parent"){if(!doc||!section?.revision||sectionDirty)return;
    void run(()=>api.call<Section>("document.section.move",{projectId,documentId:doc.id,id:section.id,revision:section.revision,mode,...(mode==="parent"?{parentId:parent||null}:{})}),async s=>{setSection(s);setParent(s.parentId||"");setHistory(null);setMessage("Section position saved");await loadTree(doc.id);});}
- function importMarkdown(){if(!confirmDoc())return;void run(()=>api.importDocument(projectId),async r=>{if(!r)return;clearDoc();setArchive(r.document.archived);setDoc(r.document);setMessage(r.alreadyImported?"Identical Markdown already imported":"Markdown imported · "+r.sections+" sections");await loadDocs(0,r.document.archived);});}
+ function importDocument(){if(!confirmDoc())return;void run(()=>api.importDocument(projectId),async r=>{if(!r)return;clearDoc();setArchive(r.document.archived);setDoc(r.document);setMessage(r.alreadyImported? "Identical document already imported":"Document imported · "+r.sections+" sections");await loadDocs(0,r.document.archived);});}
  function exportMarkdown(){if(!doc?.revision||docDirty||sectionDirty)return;void run(()=>api.exportDocument(projectId,doc.id),r=>{if(r.exported)setMessage("Markdown exported");});}
  async function showHistory(kind:"document"|"section",offset=0){
    if(!doc?.revision)return;const record=kind==="document"?doc:section;if(!record?.revision)return;
@@ -90,7 +90,7 @@ export function DocumentsPanel({projectId,onClose,headerActions,initialDocumentI
  }
  return <WorkspacePage title="Knowledge" headerActions={headerActions} className="documents-dialog" onClose={onClose} canLeave={confirmDoc} closeDisabled={busy}>
  <Layout className="docs-layout"><Layout as="section" aria-label="Documents and contents" className="docs-list">
- <CollectionHeader label="Documents" addLabel="New document" onAdd={newDoc} disabled={busy}><Button presentation="icon" aria-label="Import Markdown" title="Import Markdown" disabled={busy} onClick={importMarkdown}><Icon name="file"/></Button></CollectionHeader>
+ <CollectionHeader label="Documents" addLabel="New document" onAdd={newDoc} disabled={busy}><Button presentation="icon" aria-label="Import document" title="Import Markdown or Word document" disabled={busy} onClick={importDocument}><Icon name="file"/></Button></CollectionHeader>
  <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label="Search documents" placeholder="Search documents" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>
  <FieldSelect className="collection-filter" aria-label="Archived documents" value={archive?"archived":"active"} onChange={e=>setArchive(e.target.value==="archived")}><FieldOption value="active">Active documents</FieldOption><FieldOption value="archived">Archived documents</FieldOption></FieldSelect>
  {docs.map(d=><ListRow key={d.id} selected={doc?.id===d.id} disabled={busy} onClick={()=>selectDoc(d.id)}><Text as="strong">{d.title}</Text><Text as="small">r{d.revision}{d.origin?" · imported":""}</Text></ListRow>)}
