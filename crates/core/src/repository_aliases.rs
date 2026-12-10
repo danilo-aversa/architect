@@ -43,6 +43,13 @@ fn joined(base: &str, path: &str) -> Option<String> {
     (joined.len() <= 4096).then_some(joined)
 }
 
+pub(super) fn base_url_target(base: &str, specifier: &str) -> Option<String> {
+    if specifier.contains('*') || specifier.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return None;
+    }
+    joined(base, specifier)
+}
+
 impl Config {
     pub(super) fn parse(path: &str, bytes: &[u8]) -> Result<Self, &'static str> {
         if bytes.len() > MAX_CONFIG_BYTES { return Err("Alias configuration exceeds the 64 KiB limit"); }

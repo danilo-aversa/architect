@@ -397,7 +397,7 @@ fn load_alias_parents(
 
 #[derive(Clone, Copy, Default)]
 struct EffectiveAliases<'a> {
-    base: Option<&'a str>,
+    base: Option<(&'a Entry, &'a str)>,
     paths: Option<(&'a Entry, &'a repository_aliases::Config)>,
 }
 
@@ -423,7 +423,7 @@ fn effective_aliases<'a>(
         effective.paths = inherited.paths.or(effective.paths);
     }
     stack.pop();
-    effective.base = config.base.as_deref().or(effective.base);
+    effective.base = config.base.as_deref().map(|base| (entry, base)).or(effective.base);
     if config.has_paths() { effective.paths = Some((entry, config)); }
     memo.insert(&entry.path, effective);
     Ok(effective)
@@ -752,27 +752,43 @@ fn resolution(s: &Snapshot, from: &str, f: &semantic::Fact) -> Value {
         Err(reason) => return json!({"status":"unresolved","reason":reason,"config":entry.path,"configHash":entry.hash,
             "partialInventory":s.partial}),
     };
-    let Some((paths_entry, config)) = effective.paths else {
+    let mut matches = Vec::new();
+    let mut evidence = "configured path alias";
+    let mut source = effective.paths.map(|(paths_entry, _)| paths_entry);
+    if let Some((paths_entry, config)) = effective.paths {
+        let base = effective.base.map(|(_, base)| base)
+            .unwrap_or_else(|| paths_entry.path.rsplit_once('/').map_or("", |(dir, _)| dir));
+        for fallbacks in config.base_groups(base, &f.name) {
+            if let Some(found) = fallbacks.iter().find_map(|target| {
+                let found = candidates(s, target);
+                (!found.is_empty()).then_some(found)
+            }) {
+                matches.extend(found);
+            }
+        }
+    }
+    if matches.is_empty() {
+        if let Some((base_entry, base)) = effective.base {
+            if let Some(target) = repository_aliases::base_url_target(base, &f.name) {
+                matches = candidates(s, &target);
+                if !matches.is_empty() || source.is_none() {
+                    source = Some(base_entry);
+                    evidence = "configured baseUrl";
+                }
+            }
+        }
+    }
+    let Some(source) = source else {
         return json!({"status":"unresolved","reason":"No applicable path mappings","config":entry.path,
             "configHash":entry.hash,"partialInventory":s.partial});
     };
-    let base = effective.base.unwrap_or_else(|| paths_entry.path.rsplit_once('/').map_or("", |(dir, _)| dir));
-    let mut matches = Vec::new();
-    for fallbacks in config.base_groups(base, &f.name) {
-        if let Some(found) = fallbacks.iter().find_map(|base| {
-            let found = candidates(s, base);
-            (!found.is_empty()).then_some(found)
-        }) {
-            matches.extend(found);
-        }
-    }
     matches.sort();
     matches.dedup();
     let status = import_status(&matches);
     let truncated = matches.len() > 24;
     matches.truncate(24);
-    json!({"status":status,"candidates":matches,"evidence":"configured path alias","config":paths_entry.path,
-        "configHash":paths_entry.hash,"scopeConfig":entry.path,"partialInventory":s.partial||truncated,
+    json!({"status":status,"candidates":matches,"evidence":evidence,"config":source.path,
+        "configHash":source.hash,"scopeConfig":entry.path,"partialInventory":s.partial||truncated,
         "reason":matches.is_empty().then_some("No indexed target for this specifier")})
 }
 fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
@@ -1280,6 +1296,46 @@ mod tests{
         fs::write(root.join("app/tsconfig.json"), r#"{"extends":"@vendor/tsconfig"}"#).unwrap();
         let fourth = scan(&root, Some(&third), &job(), false).unwrap();
         assert_eq!(query(&fourth)["reason"], "External alias configuration is unsupported");
+        fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn base_url_resolves_bare_imports_with_indexed_configuration_provenance() {
+        let temp = std::env::temp_dir().join(format!("architect-base-url-{}", Uuid::new_v4()));
+        for dir in ["app", "config", "src/mapped", "src/components"] {
+            fs::create_dir_all(temp.join(dir)).unwrap();
+        }
+        let root = temp.canonicalize().unwrap();
+        fs::write(root.join("config/base.json"), r#"{"compilerOptions":{"baseUrl":"../src"}}"#).unwrap();
+        fs::write(root.join("app/tsconfig.json"), r#"{"extends":"../config/base","compilerOptions":{"paths":{"components/Button":["mapped/button"],"components/Input":["missing/input"]}}}"#).unwrap();
+        fs::write(root.join("app/main.ts"), "import 'components/Button';\nimport 'components/Input';\nimport 'components/Label';\nimport 'npm-only';\nimport 'components/../outside';").unwrap();
+        for path in ["src/mapped/button.ts","src/components/Button.ts","src/components/Input.ts","src/components/Label.ts","src/outside.ts"] {
+            fs::write(root.join(path), "export const component = true;").unwrap();
+        }
+        let first = scan(&root, None, &job(), false).unwrap();
+        let query = |snapshot: &Snapshot, specifier: &str| {
+            let main = snapshot.files.iter().find(|e| e.path == "app/main.ts").unwrap();
+            let fact = main.analysis.as_ref().unwrap().facts.iter().find(|f| f.name == specifier).unwrap();
+            resolution(snapshot, &main.path, fact)
+        };
+        let observed = query(&first, "components/Label");
+        assert_eq!(observed["status"], "candidate");
+        assert_eq!(observed["candidates"], json!(["src/components/Label.ts"]));
+        assert_eq!(observed["evidence"], "configured baseUrl");
+        assert_eq!(observed["scopeConfig"], "app/tsconfig.json");
+        assert_eq!(observed["config"], "config/base.json");
+        assert!(observed["configHash"].is_string());
+        assert_eq!(query(&first, "components/Button")["candidates"], json!(["src/mapped/button.ts"]));
+        assert_eq!(query(&first, "components/Input")["candidates"], json!(["src/components/Input.ts"]));
+        assert_eq!(query(&first, "npm-only")["status"], "unresolved");
+        assert_eq!(query(&first, "components/../outside")["status"], "unresolved");
+
+        fs::write(root.join("app/tsconfig.json"), r#"{"compilerOptions":{"baseUrl":"../src"}}"#).unwrap();
+        let second = scan(&root, Some(&first), &job(), false).unwrap();
+        let updated = query(&second, "components/Label");
+        assert_eq!(updated["candidates"], observed["candidates"]);
+        assert_eq!(updated["config"], "app/tsconfig.json");
+        let updated_config = second.files.iter().find(|entry| entry.path == "app/tsconfig.json").unwrap();
+        assert_eq!(updated["configHash"], json!(updated_config.hash));
         fs::remove_dir_all(temp).unwrap();
     }
     #[test]
