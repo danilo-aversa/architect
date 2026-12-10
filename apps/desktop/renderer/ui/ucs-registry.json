@@ -65,7 +65,11 @@
         "knowledge-workspace",
         "arch-layout",
         "arch-list",
-        "arch-detail"
+        "arch-detail",
+        "arch-visual-body",
+        "arch-visual-heading",
+        "arch-visual-controls",
+        "arch-visual-surface"
       ]
     },
     "component.workspace-empty": {
@@ -105,7 +109,8 @@
       "roles": [
         "muted",
         "status",
-        "alert"
+        "alert",
+        "arch-visual-identity"
       ]
     },
     "component.button": {
@@ -167,7 +172,8 @@
         "Default"
       ],
       "roles": [
-        "search"
+        "search",
+        "edit-label"
       ]
     },
     "component.field-input": {
@@ -503,6 +509,145 @@
         "expanded",
         "actionLabel"
       ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.native-component-preview": {
+      "kind": "Frame",
+      "slots": [],
+      "props": [
+        "nativeTitle"
+      ],
+      "states": [
+        "Default"
+      ],
+      "roles": [
+        "current",
+        "light",
+        "dark"
+      ],
+      "valueOptions": [
+        "component.native-component-preview",
+        "component.button",
+        "component.nav-button",
+        "component.list-row",
+        "component.collection-header",
+        "component.record-toolbar",
+        "component.workspace-empty",
+        "component.accordion",
+        "component.modal",
+        "component.accordion-group",
+        "component.action-menu",
+        "component.activity-panel",
+        "component.activity-status",
+        "component.application-frame",
+        "component.architect-shell",
+        "component.application-titlebar",
+        "component.armed-action",
+        "component.autocomplete",
+        "component.banner",
+        "component.breadcrumb",
+        "component.browser-tabs",
+        "component.button-group",
+        "component.checkbox",
+        "component.command-palette",
+        "component.connection-dot",
+        "component.context-menu",
+        "component.data-table",
+        "component.divider",
+        "component.dropdown",
+        "component.editable-grid",
+        "component.empty-state",
+        "component.field-counter",
+        "component.field-group",
+        "component.field-input",
+        "component.field-label",
+        "component.field-option",
+        "component.field-select",
+        "component.field-text-area",
+        "component.filter-chip",
+        "component.form",
+        "component.architecture-graph",
+        "component.graph-node-card",
+        "component.graph-node-glyph",
+        "component.grid-body",
+        "component.grid-cell",
+        "component.grid-head",
+        "component.grid-header",
+        "component.grid-row",
+        "component.icon",
+        "component.icon-button",
+        "component.interactive-popover",
+        "component.layout",
+        "component.loading-badge",
+        "component.loading-state",
+        "component.markdown-blocks",
+        "component.markdown-view",
+        "component.metrics",
+        "component.navigation-frame",
+        "component.notification-center",
+        "component.number-field",
+        "component.overflow-toolbar",
+        "component.pagination",
+        "component.panel",
+        "component.password-field",
+        "component.progress-bar",
+        "component.studio-editor",
+        "component.studio-player",
+        "component.studio-window",
+        "component.prototype-canvas",
+        "component.prototype-comparison",
+        "component.prototype-image",
+        "component.radio-group",
+        "component.read-only-value",
+        "component.record-body",
+        "component.record-title-input",
+        "component.relative-date",
+        "component.rich-tooltip",
+        "component.scroll-region",
+        "component.scrollable-content",
+        "component.search-field",
+        "component.secondary-navigation",
+        "component.selectable-card",
+        "component.series-bars",
+        "component.setting-row",
+        "component.shell-surface",
+        "component.slider",
+        "component.source-editor",
+        "component.split-button",
+        "component.split-pane",
+        "component.status-badge",
+        "component.switch",
+        "component.tag",
+        "component.text",
+        "component.text-area",
+        "component.text-field",
+        "component.toast-stack",
+        "component.toggle-button",
+        "component.token-input",
+        "component.tooltip",
+        "component.tree-view",
+        "component.workspace-navigation",
+        "layout.workspace-page"
+      ]
+    },
+    "component.record-toolbar": {
+      "kind": "Frame",
+      "slots": [
+        "body"
+      ],
+      "props": [],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.record-body": {
+      "kind": "Frame",
+      "slots": [
+        "body"
+      ],
+      "props": [],
       "states": [
         "Default"
       ]

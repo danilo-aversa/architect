@@ -1,4 +1,4 @@
-import { catalogueComposition,renderComposition,type CatalogueCompositionData,type ArchitectShellChrome, ArchitectureGraph, type MapNode, type MapEdge, type MapPosition, ModalWindow, ButtonGroup, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, GraphNodeCard, EmptyState, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody, ActionMenu } from "./ui/index.js";
+import { catalogueComposition,renderComposition,linkCompositionSource,NativeComponentPreview,hasNativeSpecimen,StudioWindow,type CatalogueCompositionData,type ArchitectShellChrome, ArchitectureGraph, type MapNode, type MapEdge, type MapPosition, ModalWindow, ButtonGroup, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, GraphNodeCard, EmptyState, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody, ActionMenu } from "./ui/index.js";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {projectGraph,expandGroupMove} from "./architecture-map-model";
 import {UiDesignEditor,UiPrototypePreview,UiVisualView,defaultUiView,type UiDesign,uiTypes,newUiDesign} from "./ui-design";
@@ -232,6 +232,8 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  const [items,setItems]=useState<Entity[]>([]),[query,setQuery]=useState(""),[archived,setArchived]=useState(initialArchived),[more,setMore]=useState<number|null>(null);
  const [draft,setDraft]=useState<Entity|null>(null),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
  const [edges,setEdges]=useState<Edge[]>([]),[edgeMore,setEdgeMore]=useState<number|null>(null),[oldEdges,setOldEdges]=useState(false),[adding,setAdding]=useState(false);
+ const [nativeTheme,setNativeTheme]=useState<"Current"|"Light"|"Dark">("Current"),[nativeFull,setNativeFull]=useState(false);
+ useEffect(()=>{const theme=draft?.model?.ui?.theme?.toLowerCase();setNativeTheme(theme==="light"?"Light":theme==="dark"?"Dark":"Current");setNativeFull(false);},[draft?.id]);
  const [graph,setGraph]=useState(false),[visualMode,setVisualMode]=useState<"preview"|"details"|"concept">("preview"),[mapMode,setMapMode]=useState(domain==="model"&&!initialEntityId&&!initialArchived),[mapRailHidden,setMapRailHidden]=useState(false);
  const [history,setHistory]=useState<{items:Entity[];nextOffset:number|null}|null>(null),[inspection,setInspection]=useState<{edge:Edge;result:Inspection}|null>(null),[note,setNote]=useState<{id:string;title:string;body:string;summary:string;archived:boolean}|null>(null);
  const listTicket=useRef(0),detailTicket=useRef(0),edgeTicket=useRef(0),inspectTicket=useRef(0),action=useRef(false);
@@ -299,7 +301,8 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  // The catalogue's initial screen and rail are authored with the same
  // source factory used by Studio. The record editor retains its existing
  // controller and is not represented as a qualified editable source yet.
- const catalogueData:CatalogueCompositionData={projectName,chrome,expanded:shellExpanded,query,archived,subtype,types:uiTypes,filters:[{label:"Surface",value:surface},{label:"Task",value:task},{label:"State",value:scenarioState},{label:"Viewport",value:viewport},{label:"Modality",value:modality}],items:items.map(e=>({id:e.id,name:e.name,type:(e.uiSubtype||e.kind)+(e.status==="Retired"?" · Retired":""),matches:(surface||task||scenarioState||viewport||modality)?(e.usageMatches||[]).map(m=>m.directive+": "+m.context):[]})),selectedId:draft?.id,more:more!==null,busy,blocked,dirty,message,error};
+ const nativeDetail=domain==="ui"&&visualMode==="preview"&&draft?.model?.ui&&hasNativeSpecimen(draft.model.ui.key)?{name:draft.name,key:draft.model.ui.key,revision:draft.revision,archived:draft.archived,theme:nativeTheme,saveDisabled:blocked||!draft.name.trim()||(!dirty&&!!draft.revision),canDesign:!draft.archived&&!!draft.revision,hasConcept:draft.model.ui.subtype==="Prototype"}:undefined;
+ const catalogueData:CatalogueCompositionData={detail:nativeDetail,projectName,chrome,expanded:shellExpanded,query,archived,subtype,types:uiTypes,filters:[{label:"Surface",value:surface},{label:"Task",value:task},{label:"State",value:scenarioState},{label:"Viewport",value:viewport},{label:"Modality",value:modality}],items:items.map(e=>({id:e.id,name:e.name,type:(e.uiSubtype||e.kind)+(e.status==="Retired"?" · Retired":""),matches:(surface||task||scenarioState||viewport||modality)?(e.usageMatches||[]).map(m=>m.directive+": "+m.context):[]})),selectedId:draft?.id,more:more!==null,busy,blocked,dirty,message,error};
  function catalogueAction(id:string,value?:string|boolean){
   const v=typeof value==="string"?value:"";
   switch(id){
@@ -317,10 +320,24 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    case "filter:Viewport":setViewport(v);break;
    case "filter:Modality":setModality(v);break;
    case "more":if(more!==null)void load(more);break;
+   case "record:visual":setVisualMode("preview");break;
+   case "record:concept":setVisualMode("concept");break;
+   case "record:details":setVisualMode("details");break;
+   case "record:map":setVisualMode("details");setGraph(true);break;
+   case "record:history":setVisualMode("details");void showHistory();break;
+   case "record:archive":archiveEntity();break;
+   case "record:save":void save();break;
+   case "record:theme":if(v==="Current"||v==="Light"||v==="Dark")setNativeTheme(v);break;
+   case "record:full":setNativeFull(true);break;
+   case "record:design":{
+    if(!nativeDetail||!draft||blocked||!canLeave())break;
+    try{const source=linkCompositionSource(catalogueComposition(catalogueData)),next=fresh(projectId);const name=("Design — "+draft.name).slice(0,256);clean();setDraft({...next,name,kind:"UI pattern",description:"Editable source composition acquired from the native UI/UX screen.",model:{ui:{...newUiDesign("Prototype"),...source,key:"prototype.ucs."+next.id}}});setDirty(true);setVisualMode("concept");setNativeFull(false);setMessage("");setError("");}catch(e){setError(err(e));}break;}
+
    default:if(id.startsWith("select:")&&items.some(e=>e.id===id.slice(7)))void select(id.slice(7));break;
   }
  }
- const catalogueSource=domain==="ui"?catalogueComposition({...catalogueData,selectedId:undefined,dirty:false}):undefined;
+ const catalogueSource=domain==="ui"?catalogueComposition({...catalogueData,detail:undefined,selectedId:undefined,dirty:false}):undefined;
+ if(nativeDetail){const page=catalogueComposition(catalogueData,"page");return <>{renderComposition({frame:page.frames![0],nodes:page.nodes,controlled:true,onAction:catalogueAction,pageRuntime:{onClose,canLeave,closeDisabled:busy}})}{nativeFull&&<StudioWindow title="Full screen native component" presentation onClose={()=>setNativeFull(false)}><NativeComponentPreview componentKey={nativeDetail.key} theme={nativeTheme==="Light"?"light":nativeTheme==="Dark"?"dark":"current"}/></StudioWindow>}</>;}
  if(domain==="ui"&&!draft){
   const page=catalogueComposition(catalogueData,"page");
   return renderComposition({frame:page.frames![0],nodes:page.nodes,controlled:true,onAction:catalogueAction,pageRuntime:{onClose,canLeave,closeDisabled:busy}});

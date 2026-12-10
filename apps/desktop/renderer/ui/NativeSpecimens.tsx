@@ -155,7 +155,7 @@ function Specimen({componentKey}:{componentKey:string}){
  }
  return <div className="native-specimen-content" data-native-component={componentKey}>{specimen}{last&&<small role="status">Action: {last}</small>}</div>;
 }
-export function NativeComponentPreview({componentKey,theme}:{componentKey:string;theme:"current"|"light"|"dark"}){
+export function NativeComponentPreview({componentKey,theme,instanceId}:{instanceId?:string;componentKey:string;theme:"current"|"light"|"dark"}){
  if(!hasNativeSpecimen(componentKey))return null;
- return <div className="native-specimen-canvas ar-prototype-canvas" data-preview-theme={theme} data-preview-width="full" aria-label="Native component preview"><Specimen key={componentKey+":"+theme} componentKey={componentKey}/></div>;
+ return <div data-composition-id={instanceId} className="native-specimen-canvas ar-prototype-canvas" data-preview-theme={theme} data-preview-width="full" aria-label="Native component preview"><Specimen key={componentKey+":"+theme} componentKey={componentKey}/></div>;
 }

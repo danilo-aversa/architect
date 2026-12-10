@@ -194,6 +194,7 @@ fn validate_ucs_frames(frames:&[Value],nodes:&[Value])->Result<()>{
             for prop in ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome","tone","tableData"]{
                 if let Some(value)=node.get(prop){if value!=""{ensure!(contains(&d["props"],&json!(prop)),"Unsupported UCS property {prop}");}}
             }
+            if !d["valueOptions"].is_null(){ensure!(contains(&d["valueOptions"],&node["value"]),"Invalid registered component value");}
             if node["nativeTitle"].as_str().is_some_and(|v|!v.is_empty()){
                 ensure!(d["freeRole"]==true||contains(&d["roles"],&node["nativeTitle"]),"Unsupported UCS layout role");
             }

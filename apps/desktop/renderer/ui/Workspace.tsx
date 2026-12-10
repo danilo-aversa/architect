@@ -39,12 +39,12 @@ export function Metrics({label,items}:{label:string;items:readonly {label:string
 }
 
 /** Revision/status occupies the start, record actions the end, in every editor. */
-export function RecordToolbar({label,children}:{label:ReactNode;children?:ReactNode}){
- return <div className="editor-toolbar ar-record-toolbar"><span className="eyebrow">{label}</span><div className="actions">{children}</div></div>;
+export function RecordToolbar({label,children,instanceId}:{instanceId?:string;label:ReactNode;children?:ReactNode}){
+ return <div data-composition-id={instanceId} className="editor-toolbar ar-record-toolbar"><span className="eyebrow">{label}</span><div className="actions">{children}</div></div>;
 }
 
 /** Keep record actions outside the scrolling content, as in Knowledge. */
-export function RecordBody({children}:{children:ReactNode}){return <div className="ar-record-body">{children}</div>;}
+export function RecordBody({children,instanceId}:{instanceId?:string;children:ReactNode}){return <div data-composition-id={instanceId} className="ar-record-body">{children}</div>;}
 
 // Bounded local-only visual preview. The data URL is constructed solely from a
 // validated raster MIME and hex bytes, never an arbitrary imported URL.
