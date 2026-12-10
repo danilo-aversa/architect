@@ -1,1 +1,4 @@
 Package and test native Windows Local binder and canonical Remote setup. 2026-12-09.
+
+
+2026-12-10 — UCS Cycle 3: integrated project discovery, source roundtrip and revisioned AI authoring; source 723fd23b42a50d4c5cd02ea9b93a0638473ebcd21382b8b09b2ba768f5c1690d; package updated local and remote skills using the existing plugin mapping.
