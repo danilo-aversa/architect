@@ -144,6 +144,7 @@
     "bindCompositionData",
     "builtInLayouts",
     "catalogueComposition",
+    "chronologyComposition",
     "clampInspector",
     "copyViewConfig",
     "defaultSectionLayout",

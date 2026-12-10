@@ -69,7 +69,7 @@
         "arch-visual-body",
         "arch-visual-heading",
         "arch-visual-controls",
-        "arch-visual-surface"
+        "arch-visual-surface", "context-tools"
       ]
     },
     "component.workspace-empty": {
