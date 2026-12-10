@@ -1,0 +1,77 @@
+// Real installed app, isolated storage, actual MCP executable, actual external
+// renderer and persisted designs. No target project source write is needed.
+import {_electron as electron} from "playwright";
+import {mkdtemp,rm,writeFile,mkdir,readFile} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {resolve,join} from "node:path";
+import {spawn} from "node:child_process";
+import {createInterface} from "node:readline";
+import {randomUUID} from "node:crypto";
+import assert from "node:assert/strict";
+import storageApi from "../apps/desktop/storage.cjs";
+const applicationDir=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpacked");
+const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-ucs-mcp-"));
+const cfg=storageApi.ensureDirs(storageApi.defaults(join(data,"Storage"))),locator=join(data,"Architect.storage.json");
+storageApi.saveConfig(locator,cfg,{create:true});
+let app,child;
+function bridge(config){
+ const proc=spawn(join(applicationDir,"resources","core","architect-mcp.exe"),["--config",config],{stdio:["pipe","pipe","pipe"],windowsHide:true});child=proc;proc.stderr.on("data",b=>console.error("MCP stderr",String(b).slice(0,300)));
+ const pending=new Map();let seq=0;const lines=createInterface({input:proc.stdout});
+ lines.on("line",line=>{try{const value=JSON.parse(line),call=pending.get(value.id);if(call){clearTimeout(call.timer);pending.delete(value.id);call.resolve(value);}}catch(e){console.error(e);}});
+ const fail=()=>{for(const call of pending.values()){clearTimeout(call.timer);call.reject(Error("MCP process stopped"));}pending.clear();};proc.on("exit",fail);proc.on("error",fail);
+ const request=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error("MCP timeout: "+method));},25000);pending.set(id,{resolve,reject,timer});proc.stdin.write(JSON.stringify({jsonrpc:"2.0",id,method,params})+"\n");});
+ return {async initialize(){const r=await request("initialize",{protocolVersion:"2025-11-25",capabilities:{},clientInfo:{name:"ucs-installed-smoke",version:"1"}});assert.ok(r.result,JSON.stringify(r));proc.stdin.write(JSON.stringify({jsonrpc:"2.0",method:"notifications/initialized"})+"\n");},async tool(name,args,deny=false){const r=await request("tools/call",{name,arguments:args});const result=r.result;assert.ok(result,JSON.stringify(r));if(deny){assert.equal(result.isError,true,JSON.stringify(result));return null;}assert.notEqual(result.isError,true,JSON.stringify(result));return JSON.parse(result.content[0].text);},close(){proc.stdin.end();proc.kill();child=undefined;}};
+}
+try{
+ const root=join(data,"ordinary-project");await mkdir(root);await writeFile(join(root,"index.html"),'<!doctype html><html><head><meta charset="utf-8"><title>Existing page</title><link rel="stylesheet" href="style.css"></head><body><main><h1>Original application</h1><button class="primary">Open</button></main></body></html>');await writeFile(join(root,"style.css"),'body{margin:0;background:#17243a;color:white;font:18px Arial}main{padding:30px}button.primary{padding:12px 25px;background:#3575ae;color:white;border:0;border-radius:8px}');
+ app=await electron.launch({executablePath:join(applicationDir,"Architect.exe"),timeout:20000,env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator,ARCHITECT_TEST_WINDOWED:"1"}});
+ const page=await app.firstWindow();page.setDefaultTimeout(25000);await page.getByText("Online",{exact:true}).waitFor();
+ // Simulate the user selecting an explicitly created local root and approving
+ // only the expected local developer preview consent in this isolated test.
+ await app.evaluate(({dialog},root)=>{const old=dialog.showMessageBox.bind(dialog);dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root]});dialog.showMessageBox=async(...args)=>{const o=args.at(-1);return o.title==="Discover project UI"?{response:1,checkboxChecked:false}:old(...args);};},root);
+ const click=(p,name)=>p.getByRole("button",{name,exact:true}).click();
+ await page.getByRole("button",{name:"New project",exact:true}).first().click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("AI UI project");await click(page,"Browse");await click(page,"Create project");
+ await click(page,"UI/UX");await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
+ const project=await page.evaluate(async()=>{const r=await window.architect.call("project.list",{limit:10});return r.items.find(p=>p.name==="AI UI project");});assert.ok(project.id);
+ // Actual packaged worker, Core inventory and graphical renderer.
+ const manifest=await page.evaluate(p=>window.architect.externalPreviewDiscover(p),project.id);assert.equal(manifest.libraryId,"auto.project");
+ const libraryId=randomUUID();await page.evaluate(async ({p,id,m})=>window.architect.call("architecture.save",{projectId:p,id,name:"Project UI library",kind:"UI pattern",status:"Implemented",description:"Discovered from ordinary project",model:{ui:{subtype:"Design system",key:"library.external",provenance:"Declared",externalLibrary:m,nodes:[]}}}),{p:project.id,id:libraryId,m:manifest});
+ const routes=await page.evaluate(p=>window.architect.externalPreviewScreens(p),project.id);assert.equal(routes.length,1);
+ const acquired=await page.evaluate(({p,k})=>window.architect.externalPreviewAcquire(p,k),{p:project.id,k:routes[0].key});
+ const frame=await page.evaluate(({p,r})=>window.architect.externalPreviewRender(p,r.composition,r.scenario),{p:project.id,r:acquired});assert.ok(frame.pngBase64.length>1000);
+ console.log("UCS_INSTALLED_DISCOVERY PASS");
+ const status=await page.evaluate(p=>window.architect.mcpEnable(p,false,{architectureShared:true,architectureWrite:true},"local"),project.id);
+ assert.equal(status.architectureWrite,true);const mcp=bridge(join(cfg.paths.mcp,"mcp-local.json"));await mcp.initialize();
+ const overview=await mcp.tool("project_overview",{});assert.equal(overview.projectId,project.id);
+ const libs=await mcp.tool("search_architecture",{domain:"ui",query:"library.external"});assert.equal(libs.items[0].id,libraryId);
+ let offset=0,components=[];do{const r=await mcp.tool("read_prototype",{id:libraryId,revision:"1",section:"library",offset,limit:10,budgetBytes:16000});components.push(...r.items);offset=r.nextOffset;}while(offset!==null);
+ assert.equal(components.length,manifest.components.length);
+ const def=k=>components.find(c=>c.key==="auto.project.native-"+k);
+ const create=async(name,key)=>{const id=randomUUID();const r=await mcp.tool("create_architecture_entity",{id,name,kind:"UI pattern",status:"Planned",description:"Authored through MCP",model:{ui:{subtype:"Prototype",key,provenance:"Declared",nodes:[]}}});assert.equal(r.revision,"1");return id;};
+ const add=(screen,node)=>({op:"putExternalNode",screenId:screen,node}),node=(id,d,props,slots)=>({id,componentKey:d.key,componentRevision:d.revision,props,slots});
+ const componentId=await create("AI reusable button","component.external-composed."+randomUUID()),componentScreen=randomUUID(),componentRoot=randomUUID(),componentText=randomUUID(),textDef=components.find(c=>c.key==="auto.project.native-text");
+ const adopt={op:"useProjectLibrary",libraryEntityId:libraryId,libraryEntityRevision:"1"};
+ const screen=(id,name)=>({op:"addExternalScreen",screenId:id,name,scenario:{width:800,height:500,theme:"light"}});
+ const componentOps=[adopt,screen(componentScreen,"Component"),add(componentScreen,node(componentRoot,def("button"),{className:"primary"},{body:[componentText]})),add(componentScreen,node(componentText,textDef,{text:"AI reusable action"},{})),{op:"setExternalRoot",screenId:componentScreen,nodeId:componentRoot}];
+ assert.equal((await mcp.tool("edit_prototype",{id:componentId,revision:"1",operations:componentOps})).revision,"2");
+ const id=await create("AI authored screen","prototype.ai.installed"),screenId=randomUUID(),rootId=randomUUID(),buttonId=randomUUID(),textId=randomUUID();
+ const ops=[adopt,screen(screenId,"Main"),add(screenId,node(rootId,def("main"),{},{body:[buttonId]})),add(screenId,node(buttonId,def("button"),{className:"primary"},{body:[textId]})),add(screenId,node(textId,textDef,{text:"AI created"},{})),{op:"setExternalRoot",screenId,nodeId:rootId}];
+ assert.equal((await mcp.tool("edit_prototype",{id,revision:"1",operations:ops})).revision,"2");
+ const screens=await mcp.tool("read_prototype",{id,revision:"2",section:"externalScreens"});assert.equal(screens.items[0].id,screenId);
+ const set={op:"setExternalProperty",screenId,nodeId:textId,property:"text",value:"Edited by AI"};
+ assert.equal((await mcp.tool("edit_prototype",{id,revision:"2",operations:[set]})).revision,"3");
+ await mcp.tool("edit_prototype",{id,revision:"2",operations:[set]},true);
+ const read=await mcp.tool("read_prototype",{id,revision:"3",section:"externalNodes",screen:screenId});assert.equal(read.items.find(n=>n.id===textId).props.text,"Edited by AI");
+ // Open the same saved prototype through real app navigation.
+ await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.ai.installed");
+ await page.getByRole("button",{name:/AI authored screen/}).click();
+ await click(page,"Open Prototype Studio");const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true});await studio.waitFor();
+ const img=studio.getByRole("img",{name:"Actual project renderer output"});await img.waitFor();
+ await studio.locator(".studio-inspector").getByRole("button",{name:"↳ ↳ Text content",exact:true}).click();
+ const value=studio.getByRole("textbox",{name:"text",exact:true});assert.equal(await value.inputValue(),"Edited by AI");await value.fill("Edited in Architect");
+ await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();
+ const final=await mcp.tool("read_prototype",{id,revision:"4",section:"externalNodes",screen:screenId});assert.equal(final.items.find(n=>n.id===textId).props.text,"Edited in Architect");
+ mcp.close();await page.evaluate(()=>window.architect.mcpDisable("local"));
+ console.log("UCS_INSTALLED_MCP PASS",JSON.stringify({realInstalled:true,automaticDiscovery:true,libraryPaged:true,componentCreated:true,screenCreated:true,mcpEdited:true,staleRejected:true,studioRendered:true,studioEditReadBack:true}));
+}catch(e){console.error("UCS_INSTALLED_MCP FAILED",e);process.exitCode=1;}
+finally{if(child)child.kill();if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:3,retryDelay:200}).catch(()=>{});}

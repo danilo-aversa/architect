@@ -115,6 +115,10 @@ jobs:
         if: github.event_name == 'push' || inputs.profile == 'release'
         timeout-minutes: 1
         run: npm run smoke:release
+      - name: Installed UCS authoring through real MCP and Prototype Studio
+        if: github.event_name == 'push' || inputs.profile == 'release'
+        timeout-minutes: 4
+        run: node scripts/ucs-mcp-release.mjs
       - name: Deep desktop integration smoke (explicit request only)
         if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         timeout-minutes: 5
