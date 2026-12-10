@@ -919,8 +919,8 @@ try{
   startByte:termHit.range.startByte,endByte:termHit.range.endByte});
  assert.equal(JSON.parse(termSource.content[0].text).text,"ÉnergieCircuit");
  console.log("MCP text terms: scoped lexical search and exact UTF-8 read PASS");
- const rustUseReply=await tool("search_repository",{query:"crate::store::StoreEntry",kind:"imports",matchMode:"exact",path:"src/lib.rs",budgetBytes:1024});
- assert.equal(rustUseReply.isError,false);
+ const rustUseReply=await tool("search_repository",{query:"crate::store::StoreEntry",kind:"imports",matchMode:"exact",path:"src/lib.rs",budgetBytes:4096});
+ assert.equal(rustUseReply.isError,false,rustUseReply.content[0]?.text);
  const rustUse=JSON.parse(rustUseReply.content[0].text).items[0];
  assert.deepEqual(rustUse.resolution.candidates,["src/store.rs"]);
  assert.equal(rustUse.resolution.status,"candidate");
