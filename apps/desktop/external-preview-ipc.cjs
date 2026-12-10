@@ -1,7 +1,28 @@
 "use strict";
 const {ExternalPreviewClient,validateManifest,validateComposition}=require("./external-preview.cjs");
+const {randomUUID}=require("node:crypto");
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function registerExternalPreview({ipcMain,trusted,selected,approve,client=new ExternalPreviewClient(),starter=null,automatic=null,saveHtml=null,approveApply=null,saveSource=null,readSource=null}){
+// Discovery is a local, explicitly authorized operation. Publish only its first
+// canonical library; subsequent revisions and other libraries require explicit
+// promotion in Studio. Core enforces uniqueness and revision history.
+async function registerDiscoveredLibrary(core,projectId,manifest,guard){
+ if(!core)return;
+ const checked=validateManifest(manifest,projectId);
+ let offset=0;
+ do{
+  guard();const page=await core.call("architecture.list",{projectId,domain:"ui",query:"library.external",limit:30,offset});guard();
+  if(page.items.some(item=>item.uiKey==="library.external"))return;
+  if(page.nextOffset==null)break;
+  if(page.nextOffset<=offset)throw Error("Invalid library catalogue pagination");
+  offset=page.nextOffset;
+ }while(true);
+ guard();
+ const saved=await core.call("architecture.save",{projectId,id:randomUUID(),revision:null,name:"Project UI library — "+checked.libraryId,kind:"UI pattern",status:"Implemented",description:"Canonical project component library; revisioned independently from studies.",model:{ui:{subtype:"Design system",key:"library.external",provenance:"Declared",nodes:[],scenarios:[],externalLibrary:checked}}});
+ guard();
+ if(!saved?.id||!saved?.revision)throw Error("Project library registration was not confirmed");
+ return saved;
+}
+function registerExternalPreview({ipcMain,trusted,selected,approve,core=null,client=new ExternalPreviewClient(),starter=null,automatic=null,saveHtml=null,approveApply=null,saveSource=null,readSource=null}){
  let epoch=0,active=client;
  function disconnect(){epoch++;client.disconnect();starter?.disconnect();automatic?.disconnect();active=client;}
  function guard(event,projectId){if(!trusted(event)||typeof projectId!=="string"||!UUID.test(projectId)||selected()!==projectId)throw Error("External preview unavailable for this project");}
@@ -9,9 +30,9 @@ function registerExternalPreview({ipcMain,trusted,selected,approve,client=new Ex
  handle("manifest",(e,p,m)=>{guard(e,p);return validateManifest(m,p);});
  handle("validate",(e,p,m,c)=>{guard(e,p);return validateComposition(validateManifest(m,p),c);});
  handle("status",(e,p)=>{guard(e,p);return active.status(p);});
- handle("discover",async(e,p)=>{guard(e,p);if(!automatic)throw Error("Automatic UI acquisition unavailable");disconnect();const started=epoch;active=automatic;try{const manifest=await automatic.discover(p);guard(e,p);if(started!==epoch)throw Error("Selected project changed");return manifest;}catch(e){if(started===epoch)disconnect();throw e;}});
+ handle("discover",async(e,p)=>{guard(e,p);if(!automatic)throw Error("Automatic UI acquisition unavailable");disconnect();const started=epoch;active=automatic;try{const manifest=await automatic.discover(p);guard(e,p);if(started!==epoch)throw Error("Selected project changed");await registerDiscoveredLibrary(core,p,manifest,()=>{guard(e,p);if(started!==epoch)throw Error("Selected project changed");});return manifest;}catch(e){if(started===epoch)disconnect();throw e;}});
  handle("plan",async(e,p,input)=>{guard(e,p);if(!active.plan)throw Error("Source diff is unavailable for this renderer");const started=epoch,result=await active.plan(p,input);guard(e,p);if(started!==epoch)throw Error("Selected project changed");return result;});
- handle("starter",(e,p)=>{guard(e,p);if(!starter)throw Error("Web starter unavailable");disconnect();active=starter;return starter.connect(p);});
+ handle("starter",async(e,p)=>{guard(e,p);if(!starter)throw Error("Web starter unavailable");disconnect();const started=epoch;active=starter;try{const manifest=await starter.connect(p);await registerDiscoveredLibrary(core,p,manifest,()=>{guard(e,p);if(started!==epoch)throw Error("Selected project changed");});return manifest;}catch(e){if(started===epoch)disconnect();throw e;}});
  handle("starter-export",async(e,p,c,s)=>{guard(e,p);if(!starter||!saveHtml)throw Error("Web starter export unavailable");const started=epoch;const html=require("./ucs-web-starter.cjs").standaloneHtml(p,c,s);return saveHtml(html,()=>{guard(e,p);if(started!==epoch)throw Error("Selected project changed");});});
  handle("connect",async(e,p,options)=>{
   guard(e,p);
@@ -33,4 +54,4 @@ function registerExternalPreview({ipcMain,trusted,selected,approve,client=new Ex
  handle("interact",async(e,p,sessionId,interaction)=>{guard(e,p);const started=epoch;const frame=await active.interact(p,sessionId,interaction);guard(e,p);if(started!==epoch)throw Error("Selected project changed");return frame;});
  return {disconnect,projectChanged(p){if(selected()!==p)disconnect();}};
 }
-module.exports={registerExternalPreview};
+module.exports={registerExternalPreview,registerDiscoveredLibrary};

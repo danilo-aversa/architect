@@ -62,3 +62,8 @@ test("document writing needs an independent persisted grant and cannot cross doc
  assert.equal(calls.filter(c=>c.method==="document.shared.update").length,1);
  assert.equal(calls.filter(c=>c.method==="document.shared.create").length,1);
 });
+
+ test("live UCS capabilities follow independent project permissions",async t=>{
+ const {access,local}=setup(t);await access.select("one");await access.enable("one",false,{},"local");let overview=(await request(config(local),"context.overview")).result;assert.equal(overview.uiUcs.protocol,"external-ucs-v1");assert.deepEqual(overview.uiUcs.readSections,[]);assert.equal(overview.uiUcs.architectureWrite,false);
+ await access.enable("one",false,{architectureShared:true,architectureWrite:true},"local");overview=(await request(config(local),"context.overview")).result;assert.equal(overview.uiUcs.architectureRead,true);assert.equal(overview.uiUcs.architectureWrite,true);assert.ok(overview.uiUcs.readSections.includes("externalNodes"));await access.select("two");await access.enable("two",false,{},"local");overview=(await request(config(local),"context.overview")).result;assert.equal(overview.uiUcs.architectureWrite,false);
+});

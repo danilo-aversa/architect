@@ -92,6 +92,8 @@ jobs:
       - name: Build unpacked Windows application
         if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         run: npm run core:build && npm run build && npm run prototype:pack && npx --no-install electron-builder --win --dir --x64 --publish never
+      - name: UCS discovery registration and live capability tests
+        run: node --test scripts/external-preview-ipc.test.cjs scripts/project-access.test.cjs
       - name: Build Windows installer
         if: github.event_name == 'push' || inputs.profile == 'release'
         run: npm run package:win

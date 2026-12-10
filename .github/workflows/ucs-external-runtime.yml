@@ -12,6 +12,8 @@ on:
       - "scripts/external-preview-ipc.test.cjs"
       - "examples/external-ucs/**"
       - "scripts/external-ucs-electron.cjs"
+      - "scripts/ucs-architect-source-electron.cjs"
+      - "apps/desktop/ucs-auto-*.cjs"
       - ".github/workflows/ucs-external-runtime.yml"
   workflow_dispatch:
 permissions:
@@ -44,3 +46,5 @@ jobs:
       - run: npm run build
       - run: node scripts/external-ucs-electron.cjs
       - run: node scripts/ucs-web-starter-electron.cjs
+
+      - run: node scripts/ucs-architect-source-electron.cjs
