@@ -1,0 +1,63 @@
+name: UCS Automatic Acquisition
+on:
+  push:
+    branches: [main, 'qa/**']
+    paths:
+      - "apps/desktop/ucs-auto-*.cjs"
+      - "crates/core/src/repository.rs"
+      - "crates/core/src/architecture/external_ucs.rs"
+      - "crates/core/src/architecture.rs"
+      - "Cargo.lock"
+      - "scripts/ucs-auto-electron.cjs"
+      - ".github/workflows/ucs-automatic-acquisition.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-project:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout Architect
+        shell: pwsh
+        run: |
+          $expected = $env:GITHUB_SHA
+          $format = if ($expected.Length -eq 64) { 'sha256' } else { 'sha1' }
+          git init --object-format=$format .
+          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin $expected
+          git checkout --detach FETCH_HEAD
+          if ((git rev-parse HEAD) -ne $expected) { throw 'Incorrect source' }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+      - run: npm ci --no-audit --no-fund
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: Checkout unmodified real Session Companion
+        shell: pwsh
+        run: |
+          $expected = '13ec9332253ae9918ed9909fe952fa448b84638fb0b6c4d673f51ddc5ac267f8'
+          $target = Join-Path $env:RUNNER_TEMP 'session-companion-ucs'
+          git init --object-format=sha256 $target
+          git -C $target remote add origin https://github.com/danilo-aversa/session-companion.git
+          git -C $target fetch --no-tags --depth=1 origin $expected
+          git -C $target checkout --detach FETCH_HEAD
+          if ((git -C $target rev-parse HEAD) -ne $expected) { throw 'Incorrect real project source' }
+          Push-Location $target
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+          Pop-Location
+          "UCS_SESSION_COMPANION_ROOT=$target" >> $env:GITHUB_ENV
+      - name: Build actual Rust repository and revision store
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo +1.100.1 build --locked -p architect-core
+      - name: Select actual core executable
+        shell: pwsh
+        run: |
+          "UCS_CORE_EXE=$(Join-Path $PWD 'target/debug/architect-core.exe')" >> $env:GITHUB_ENV
+      - run: npm run build
+      - run: node --check apps/desktop/ucs-auto-analysis.cjs
+      - run: node --check apps/desktop/ucs-auto-preview.cjs
+      - run: node --check apps/desktop/ucs-auto-html.cjs
+      - run: node scripts/ucs-auto-electron.cjs
