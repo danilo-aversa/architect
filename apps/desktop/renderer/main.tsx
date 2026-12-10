@@ -1,5 +1,5 @@
 import { renderComposition, workspaceComposition, chronologyComposition, linkCompositionSource, type StudioDocument, ArchitectShell, RecordTitleInput, ScrollableContent, Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, NavButton, ConnectionDot, Button, ButtonGroup, ListRow, Icon, ShellSurface, ModalWindow, WorkspacePage, WorkspaceNavigation, useWorkspaceNavigation, AccordionSection, CollectionHeader, WorkspaceEmpty, Switch, RecordToolbar } from "./ui/index.js";
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
 import {createRoot} from "react-dom/client";
 import {ContextPanel} from "./context-panel";
 import type {McpStatus,TunnelStatus,TunnelSettings} from "./local-mcp";
@@ -8,11 +8,12 @@ import {RegisterPanel,type RegisterTarget} from "./register-panel";
 import {RepositoryPanel} from "./repository-panel";
 import {ArchitecturePanel} from "./architecture-panel";
 import {DocumentsPanel} from "./documents-panel";
+import {KnowledgeCollectionsDialog,knowledgeCollectionOptions,type KnowledgeCollection,type NoteCollectionPosition} from "./knowledge-collections";
 import {GithubPanel} from "./github-panel";
 import {JanitorPanel} from "./janitor-panel";
 import type {JanitorStatus,JanitorPolicy} from "./janitor-panel";
 type Project={id:string;name:string;root:string|null;sequence:string;updatedAt:string};
-type Note={id:string;projectId:string;title:string;kind:string;summary:string;body:string;provenance:string;visibility:string;revision:string|null;archived:boolean;updatedAt?:string;occurredOn?:string|null;ruleArea?:string|null};
+type Note={id:string;projectId:string;title:string;kind:string;summary:string;body:string;provenance:string;visibility:string;revision:string|null;archived:boolean;updatedAt?:string;occurredOn?:string|null;ruleArea?:string|null;collectionId?:string|null};
 type KnowledgeLink={id:string;relation:string;rationale:string;archived:boolean;entityId:string;name:string;kind:string;status:string;entityArchived:boolean};
 type DecisionCandidate={id:string;title:string;revision:string};
 type DecisionLink={id:string;predecessorId:string;successorId:string;rationale:string;createdAt:string;correctedAt:string|null;correction:string|null;other:DecisionCandidate&{archived:boolean}};
@@ -26,6 +27,14 @@ function App(){
  const requestLeave=useWorkspaceNavigation();
  const [projects,setProjects]=useState<Project[]>([]),[project,setProject]=useState<Project|null>(null),[projectMore,setProjectMore]=useState<number|null>(null);
  const [notes,setNotes]=useState<Summary[]>([]),[more,setMore]=useState<number|null>(null),[query,setQuery]=useState(""),[archive,setArchive]=useState(false);
+ const [collections,setCollections]=useState<{projectId:string;items:KnowledgeCollection[]}|null>(null);
+ const [collectionSelection,setCollectionSelection]=useState<{projectId:string;value:string}|null>(null);
+ const [collectionDialog,setCollectionDialog]=useState<string|null>(null);
+ const [notePosition,setNotePosition]=useState<{noteId:string;value:NoteCollectionPosition}|null>(null);
+ const [positionReload,setPositionReload]=useState(0);
+ const collectionFilter=collectionSelection?.projectId===project?.id?collectionSelection?.value??"":"";
+ const activeCollections=collections?.projectId===project?.id?collections?.items:undefined;
+ const collectionChoices=useMemo(()=>knowledgeCollectionOptions(activeCollections??[]),[activeCollections]);
  const [note,setNote]=useState<Note|null>(null),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState(""),[ready,setReady]=useState(false);
  const [collaborationOpen,setCollaborationOpen]=useState(false),[registersOpen,setRegistersOpen]=useState(false),[repositoryOpen,setRepositoryOpen]=useState(false),[architectureOpen,setArchitectureOpen]=useState(false),[documentsOpen,setDocumentsOpen]=useState(false),[githubOpen,setGithubOpen]=useState(false);
  const [contextOpen,setContextOpen]=useState(false),[mcpActive,setMcpActive]=useState(false),[remoteActive,setRemoteActive]=useState(false);
@@ -81,19 +90,51 @@ function App(){
  useEffect(()=>{if(project)localStorage.setItem("architect-selected-project",project.id);},[project?.id]);
  useEffect(()=>{const clean=api.onUnavailable(()=>{setReady(false);setError("Core disconnected. Reconnect before retrying a write.");});void boot();void api.dataPath().then(setDataPath).catch(()=>{});void api.storageInfo().then(setStorageInfo).catch(e=>setError(String(e)));return clean;},[]);
  useEffect(()=>{const f=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue="";}};window.addEventListener("beforeunload",f);return()=>window.removeEventListener("beforeunload",f);},[dirty]);
- useEffect(()=>{const t=setTimeout(()=>void loadNotes(project,query,archive,0),180);return()=>{clearTimeout(t);listReq.current++;}},[project?.id,query,archive]);
- useEffect(()=>api.onKnowledgeChanged(change=>{if(change.projectId!==project?.id)return;void loadNotes(project,query,archive,0);if(note?.id===change.id){if(dirty||busy){setMessage("AI updated this record. Reload before saving; your draft is preserved.");}else{void selectNote(change.id);}}}),[project?.id,query,archive,note?.id,dirty,busy]);
+ useEffect(()=>{
+  if(!project)return;
+  let active=true;const projectId=project.id;
+  void api.call<{items:KnowledgeCollection[]}>("knowledge.collections.list",{projectId})
+   .then(result=>{if(active)setCollections({projectId,items:result.items});})
+   .catch(reason=>{if(active)fail(reason);});
+  return()=>{active=false;};
+ },[project?.id]);
+ useEffect(()=>{
+  if(!note?.revision)return;
+  let active=true;const noteId=note.id;
+  void api.call<NoteCollectionPosition>("knowledge.position.get",{projectId:note.projectId,id:noteId})
+   .then(value=>{if(active)setNotePosition({noteId,value});})
+   .catch(reason=>{if(active)fail(reason);});
+  return()=>{active=false;};
+ },[note?.id,note?.projectId,note?.revision,positionReload]);
+ useEffect(()=>{const t=setTimeout(()=>void loadNotes(project,query,archive,0),180);return()=>{clearTimeout(t);listReq.current++;}},[project?.id,query,archive,collectionFilter]);
+ useEffect(()=>api.onKnowledgeChanged(change=>{if(change.projectId!==project?.id)return;void loadNotes(project,query,archive,0);if(note?.id===change.id){if(dirty||busy){setMessage("AI updated this record. Reload before saving; your draft is preserved.");}else{void selectNote(change.id);}}}),[project?.id,query,archive,collectionFilter,note?.id,dirty,busy]);
  function fail(e:unknown){setError(e instanceof Error?e.message:String(e));}
  async function boot(){setError("");try{await api.call("ping");const p=await api.call<Page<Project>>("project.list",{limit:40});setProjects(p.items);setProjectMore(p.nextOffset);const selected=p.items.find(x=>x.id===localStorage.getItem("architect-selected-project"))||p.items[0]||null;const scope=await api.mcpSelectProject(selected?.id??null);setProject(selected);setReady(true);if(scope.errors.length)setMessage(scope.errors.join("; "));}catch(e){setReady(false);fail(e);}}
  async function refreshProjects(){const p=await api.call<Page<Project>>("project.list",{limit:40});setProjects(p.items);setProjectMore(p.nextOffset);}
- async function loadNotes(p:Project|null,q:string,a:boolean,offset:number){const token=++listReq.current;if(!p){setNotes([]);setMore(null);return;}try{const r=await api.call<Page<Summary>>("note.list",{projectId:p.id,query:q,archived:a,limit:40,offset});if(token===listReq.current){setNotes(v=>offset?[...v,...r.items]:r.items);setMore(r.nextOffset);}}catch(e){if(token===listReq.current)fail(e);}}
+ async function loadNotes(p:Project|null,q:string,a:boolean,offset:number){const token=++listReq.current;if(!p){setNotes([]);setMore(null);return;}try{const r=await api.call<Page<Summary>>("note.list",{projectId:p.id,query:q,archived:a,limit:40,offset,
+  ...(collectionFilter?{collectionId:collectionFilter==="unfiled"?null:collectionFilter}:{})});
+  if(token===listReq.current){setNotes(v=>offset?[...v,...r.items]:r.items);setMore(r.nextOffset);}}catch(e){if(token===listReq.current)fail(e);}}
  function discard(){return !dirty||window.confirm("Discard unsaved changes?");}
  function clear(){detailReq.current++;setNote(null);setDirty(false);setHistory(null);setOld(null);}
  async function switchProject(p:Project){if(busy||!discard())return;setBusy(true);try{const scope=await api.mcpSelectProject(p.id);clear();setProject(p);setQuery("");setArchive(false);setNotes([]);setMore(null);if(scope.errors.length)setMessage(scope.errors.join("; "));}catch(e){fail(e);}finally{setBusy(false);}}
  async function selectNote(id:string,confirmed=false){if(busy||!project||(!confirmed&&!discard()))return;const token=++detailReq.current;setError("");try{const n=await api.call<Note>("note.get",{projectId:project.id,id});if(token===detailReq.current){setNote(n);setDirty(false);setHistory(null);setOld(null);}}catch(e){if(token===detailReq.current)fail(e);}}
- function addNote(){if(!project||busy||!discard())return;detailReq.current++;setArchive(false);setNote(fresh(project.id));setDirty(false);setHistory(null);setOld(null);setMessage("");}
+ function addNote(){if(!project||busy||!discard())return;detailReq.current++;setArchive(false);setNote({...fresh(project.id),collectionId:collectionFilter&&collectionFilter!=="unfiled"?collectionFilter:null});setDirty(false);setHistory(null);setOld(null);setMessage("");}
  function field<K extends keyof Note>(k:K,v:Note[K]){setNote(n=>n?{...n,[k]:v}:n);setDirty(true);setMessage("");}
  async function save(){if(!note||busy||note.archived||!note.title.trim()||(note.kind==="Event"&&!note.occurredOn))return;setBusy(true);setError("");try{const n=await api.call<Note>("note.save",note);setNote(n);setDirty(false);setMessage("Saved locally");setHistory(null);await loadNotes(project,query,archive,0);await refreshProjects();}catch(e){fail(e);}finally{setBusy(false);}}
+ async function moveNoteToCollection(value:string){
+  if(!note||busy||note.archived)return;
+  if(!note.revision){field("collectionId",value||null);return;}
+  if(notePosition?.noteId!==note.id)return;
+  setBusy(true);setError("");
+  try{
+   const position=await api.call<NoteCollectionPosition>("knowledge.position.set",{
+    projectId:note.projectId,id:note.id,revision:notePosition.value.revision,collectionId:value||null
+   });
+   setNotePosition({noteId:note.id,value:position});setMessage("Collection updated");
+   await loadNotes(project,query,archive,0);
+  }catch(reason){fail(reason);setPositionReload(count=>count+1);}
+  finally{setBusy(false);}
+ }
  async function toggleArchive(){if(!note?.revision||busy||!discard())return;const was=note.archived;if(!was&&!window.confirm("Archive this record? Its history will be preserved."))return;setBusy(true);setError("");try{const n=await api.call<Note>(was?"note.restore":"note.archive",{projectId:note.projectId,id:note.id,revision:note.revision});setNote(n);setDirty(false);setHistory(null);setOld(null);setMessage(was?"Record restored":"Record archived");await loadNotes(project,query,archive,0);}catch(e){fail(e);}finally{setBusy(false);}}
  function openProjectDialog(edit:boolean){if(busy||(!edit&&!discard()))return;setName(edit&&project?project.name:"");setRoot(edit&&project?project.root:null);setModal(edit?"edit":"new");}
  async function submitProject(){if(busy||!name.trim())return;setBusy(true);setError("");try{const p=await api.call<Project>(modal==="edit"?"project.update":"project.create",{name,root,projectId:project?.id});if(modal==="new"){const scope=await api.mcpSelectProject(p.id);clear();setQuery("");setArchive(false);if(scope.errors.length)setMessage(scope.errors.join("; "));}setProject(p);setModal(null);await refreshProjects();setMessage("Project saved");}catch(e){fail(e);}finally{setBusy(false);}}
@@ -158,12 +199,29 @@ function App(){
       "project-settings":{disabled:busy,run:()=>{if(requestLeave())openProjectDialog(true);}},
       "export-project":{disabled:busy||dirty,run:exportProject}
     }}>{!project?renderComposition({frame:workspaceContent.frames![0],nodes:workspaceContent.nodes,hidden:activePage!=="knowledge"}):<WorkspacePage title={archive?"Archive":"Knowledge"} managed={false} hidden={activePage!=="knowledge"} className="knowledge-page" headerActions={!archive?knowledgeViews("records"):undefined}><Layout className="knowledge-workspace"><>
- <Layout as="section" className="collection"><Layout className="collection-head"><CollectionHeader label="Records" addLabel="New record" onAdd={archive?undefined:addNote} disabled={busy||!ready}/><FieldLabel className="search"><Icon name="search"/><FieldInput aria-label="Search knowledge" placeholder="Search knowledge" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel></Layout>
- <Layout className="notes-list">{notes.map(n=><ListRow selected={note?.id===n.id} key={n.id} onClick={()=>selectNote(n.id)} disabled={busy}><Layout className="note-line"><Text className="kind">{n.kind}</Text><Text className="muted">r{n.revision}</Text></Layout><Text as="strong">{n.title}</Text>{n.summary&&<Text className="excerpt">{n.summary}</Text>}</ListRow>)}{query&&!notes.length&&<Layout className="list-empty">No matching records</Layout>}{more!==null&&<Button variant="link" onClick={()=>loadNotes(project,query,archive,more)}>Load more</Button>}</Layout></Layout>
+ <Layout as="section" className="collection"><Layout className="collection-head"><CollectionHeader label="Records" addLabel="New record" onAdd={archive?undefined:addNote} disabled={busy||!ready}/><FieldLabel className="search"><Icon name="search"/><FieldInput aria-label="Search knowledge" placeholder="Search knowledge" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>
+  <Layout className="context-tools">
+   <FieldSelect aria-label="Filter by collection" value={collectionFilter} onChange={event=>setCollectionSelection({projectId:project.id,value:event.target.value})}>
+    <FieldOption value="">All collections</FieldOption><FieldOption value="unfiled">Unfiled</FieldOption>
+    {collectionChoices.map(item=><FieldOption key={item.id} value={item.id}>{item.path}</FieldOption>)}
+   </FieldSelect>
+   <Button presentation="icon" aria-label="Manage collections" title="Manage collections" disabled={busy||!activeCollections}
+    onClick={()=>setCollectionDialog(project.id)}><Icon name="folder"/></Button>
+  </Layout>
+ </Layout>
+ <Layout className="notes-list">{notes.map(n=><ListRow selected={note?.id===n.id} key={n.id} onClick={()=>selectNote(n.id)} disabled={busy}><Layout className="note-line"><Text className="kind">{n.kind}</Text><Text className="muted">r{n.revision}</Text></Layout><Text as="strong">{n.title}</Text>{n.summary&&<Text className="excerpt">{n.summary}</Text>}</ListRow>)}{(query||collectionFilter)&&!notes.length&&<Layout className="list-empty">No matching records</Layout>}{more!==null&&<Button variant="link" onClick={()=>loadNotes(project,query,archive,more)}>Load more</Button>}</Layout></Layout>
  <Layout as="section" className="editor">{!note?<WorkspaceEmpty icon="library" message={archive?"No record selected":notes.length?"Select a record":"No records"}/>:<>
  <RecordToolbar label={(note.archived?"Archived":note.revision?"Revision "+note.revision:"New record")+(dirty?" · Unsaved":"")}>{note.revision&&<><Button presentation="icon" aria-label="History" title="History" disabled={busy} onClick={()=>history?setHistory(null):loadHistory()}><Icon name="clock"/></Button><Button presentation="icon" aria-label="Architecture links" title="Architecture links" disabled={busy||linksBusy} onClick={()=>{if(links){linkReq.current++;setLinks(null);}else void loadLinks();}}><Icon name="map"/></Button>{note.kind==="Decision"&&<Button presentation="icon" aria-label="Decision links" title="Decision links" disabled={busy||dirty} onClick={()=>{if(decisions){decisionTicket.current++;candidateTicket.current++;setDecisions(null);setCandidates(null);setSuccessor(null);setLinkId("");}else void loadDecisionLinks();}}><Icon name="file"/></Button>}<Button presentation="icon" aria-label={note.archived?"Restore":"Archive"} title={note.archived?"Restore":"Archive"} disabled={busy} onClick={toggleArchive}><Icon name="folder"/></Button></>}{!note.archived&&<Button variant="primary" disabled={busy||!note.title.trim()||(!dirty&&!!note.revision)||(note.kind==="Event"&&!note.occurredOn)} onClick={save}><Icon name="save"/>Save</Button>}</RecordToolbar>
  <Layout className="editor-scroll"><FieldGroup className="record-editor" disabled={busy||note.archived}><RecordTitleInput label="Record title" placeholder="Untitled record" value={note.title} maxLength={512} onChange={v=>field("title",v)}/>
  <Layout className="metadata record-properties"><FieldLabel>Type<FieldSelect value={note.kind} onChange={e=>{field("kind",e.target.value);if(e.target.value==="Rule")field("provenance","Declared");}}>{kinds.map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Provenance<FieldSelect disabled={note.kind==="Rule"} value={note.provenance} onChange={e=>field("provenance",e.target.value)}>{["Declared","Observed","Inferred"].map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Visibility<FieldSelect value={note.visibility} onChange={e=>field("visibility",e.target.value)}><FieldOption value="Local">Local only</FieldOption><FieldOption value="AI">AI-visible</FieldOption></FieldSelect></FieldLabel></Layout>
+ <FieldLabel className="edit-label">Collection
+  <FieldSelect aria-label="Record collection" disabled={!activeCollections||(!!note.revision&&notePosition?.noteId!==note.id)}
+   value={note.revision?(notePosition?.noteId===note.id?notePosition.value.collectionId??"":""):note.collectionId??""}
+   onChange={event=>void moveNoteToCollection(event.target.value)}>
+   <FieldOption value="">Unfiled</FieldOption>
+   {collectionChoices.map(item=><FieldOption key={item.id} value={item.id}>{item.path}</FieldOption>)}
+  </FieldSelect>
+ </FieldLabel>
  {note.kind==="Rule"&&<FieldLabel className="edit-label">Rule scope (empty = entire project)<FieldInput aria-label="Rule area" value={note.ruleArea||""} maxLength={256} placeholder="Work Item area" onChange={e=>field("ruleArea",e.target.value)}/></FieldLabel>}
  {note.kind==="Event"&&<FieldLabel className="edit-label">Event date<FieldInput type="date" aria-label="Event date" value={note.occurredOn||""} onChange={e=>field("occurredOn",e.target.value)}/></FieldLabel>}
  <FieldLabel className="edit-label">Summary<FieldTextArea aria-label="Summary" className="summary-input" placeholder="Concise description" value={note.summary} maxLength={4096} onChange={e=>field("summary",e.target.value)}/></FieldLabel><FieldLabel className="edit-label">Content<FieldTextArea aria-label="Content" className="body-input" placeholder="Write in Markdown or plain text…" value={note.body} onChange={e=>field("body",e.target.value)}/></FieldLabel></FieldGroup>
@@ -180,6 +238,11 @@ function App(){
  <Layout className="record-footer"><Text>{date(note.updatedAt)}</Text><Text>{new TextEncoder().encode(note.body).length.toLocaleString()} bytes · {dirty?"Unsaved changes":"Local record"}</Text></Layout></Layout>
  {history&&<Layout as="section" aria-label="Revision history" className="history"><Layout className="section-heading">REVISION HISTORY<Button presentation="icon" aria-label="Close history" title="Close history" onClick={()=>{setHistory(null);setOld(null);}}><Icon name="close"/></Button></Layout>{history.map(h=><ListRow key={h.revision}  onClick={()=>showRevision(h.revision)}><Text as="strong">Revision {h.revision}</Text><Text>{date(h.updatedAt)}{h.archived?" · archived":""}</Text></ListRow>)}{historyMore!==null&&<Button variant="link" onClick={()=>loadHistory(historyMore)}>More</Button>}</Layout>}
  {old&&<ModalWindow open title={"Revision "+old.revision} closeLabel="Close revision" size="large" critical movable={false} onClose={()=>setOld(null)}><Text as="h2">{old.title}</Text><Text as="p">{old.summary}</Text><ScrollableContent format="pre" label="Historical record content">{old.body}</ScrollableContent><Layout className="actions"><Button onClick={()=>setOld(null)}>Close</Button>{!note.archived&&<Button variant="primary" onClick={copyRevision}>Use as draft</Button>}</Layout></ModalWindow>}</>}</Layout></>
+ {collectionDialog===project.id&&activeCollections&&<KnowledgeCollectionsDialog projectId={project.id} items={activeCollections}
+  onClose={()=>setCollectionDialog(null)} onSaved={value=>setCollections(current=>{
+   if(current?.projectId!==project.id)return current;
+   return {projectId:project.id,items:[...current.items.filter(item=>item.id!==value.id),value]};
+  })}/>}
  </Layout></WorkspacePage>}
  {chronologyPage&&renderComposition({frame:chronologyPage.frames![0],nodes:chronologyPage.nodes,controlled:true,onAction:chronologyAction,pageRuntime:{onClose:()=>setTimelineOpen(false),canLeave:()=>true,closeDisabled:false}})}
  {githubOpen&&project&&<GithubPanel key={project.id} projectId={project.id} initialRecord={githubTarget||undefined} initialWorkId={githubWork||undefined} onOpenWork={openWorkFromGithub} onClose={()=>{setGithubOpen(false);setGithubTarget(null);setGithubWork(null);}}/>}

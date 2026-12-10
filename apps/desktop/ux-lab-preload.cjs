@@ -40,6 +40,8 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
   switch(m){
    case"ping":v={ok:true};break;
    case"project.list":v=page(empty?[]:projects,a);break;
+   case"knowledge.collections.list":v={items:[]};break;
+   case"knowledge.position.get":v={collectionId:null,revision:"0"};break;
    case"note.list":v=page(filter(variant==="empty-project"?[]:a.archived?[archived]:notes,a),a);break;
    case"note.get":v=[...notes,archived].find(n=>n.id===a.id);break;
    case"note.save":{v={...a,revision:"3",updatedAt:stamp};const at=notes.findIndex(n=>n.id===a.id);if(at<0)notes.unshift(v);else notes[at]=v;break;}

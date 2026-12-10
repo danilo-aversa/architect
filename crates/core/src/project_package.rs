@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 const MAGIC:i64=0x4152504b;
 const TABLES:&[(&str,&str)]=&[
- ("notes","project_id=?1"),("note_history","project_id=?1"),("github_event_sources","project_id=?1"),("changes","project_id=?1"),("ai_changes","project_id=?1"),
+ ("knowledge_collections","project_id=?1"),("notes","project_id=?1"),("note_collection_positions","project_id=?1"),("note_history","project_id=?1"),("github_event_sources","project_id=?1"),("changes","project_id=?1"),("ai_changes","project_id=?1"),
  ("work_items","project_id=?1"),("chat_slots","project_id=?1"),("chat_conversations","project_id=?1"),("chat_events","project_id=?1"),
  ("registers","project_id=?1"),("register_views","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),("register_columns","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),
  ("register_rows","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),("register_cells","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),
@@ -47,6 +47,7 @@ fn copy_project(source:&Connection,destination:&mut Connection,p:&str,include_as
   if *table=="ui_assets"&&!include_assets{continue;}
   if *table=="register_views"&&source_version<16{continue;}
   if *table=="github_event_sources"&&source_version<17{continue;}
+  if source_version<20&&["knowledge_collections","note_collection_positions"].contains(table){continue;}
   counts.insert((*table).into(),json!(copy_rows(source,&tx,table,selection,p)?));
  }
  validate_scope(&tx,p)?;
@@ -79,6 +80,7 @@ fn validate_scope(c:&Connection,p:&str)->Result<()>{
   if version>=18{registers::references::validate_package(c,p)?;}
   if version>=19{registers::validate_source_links(c,p)?;}
  }
+ if version>=20{knowledge_collections::validate_tree(c,p)?;}
  Ok(())
 }
 pub(super) fn export(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<Value>{
