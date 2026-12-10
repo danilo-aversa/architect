@@ -8,17 +8,20 @@ function completed(child){return new Promise((resolve,reject)=>{let error="";chi
 (async()=>{const child=launch(),client=new ExternalPreviewClient(),temp=mkdtempSync(join(tmpdir(),"architect-external-"));
  try{
   const port=await ready(child);
+  child.stderr.on("data",b=>process.stderr.write(b));
+  console.log("UCS_EXTERNAL_CONNECTED",port);
   await assert.rejects(client.connect({projectId:randomUUID(),port,token}));
   await assert.rejects(client.connect({projectId,port,token:randomBytes(32).toString("hex")}));
   const manifest=await client.connect({projectId,port,token});
+  console.log("UCS_EXTERNAL_MANIFEST_OK");
   assert.equal(manifest.libraryId,"sample.project");assert.equal(manifest.components.length,3);
   const rootId=randomUUID(),counterId=randomUUID(),textId=randomUUID(),node=(id,key,props,slots={})=>({id,componentKey:manifest.libraryId+"."+key,componentRevision:manifest.revision,props,slots});
   const composition={format:"architect-project-composition-v1",projectId,libraryId:manifest.libraryId,libraryRevision:manifest.revision,rootId,nodes:[node(rootId,"panel",{title:"External project native library"},{body:[counterId,textId]}),node(counterId,"counter",{label:"Count",initial:2}),node(textId,"text",{text:"Rendered by the actual project library."})]};
   const scenario={width:800,height:500,theme:"light"};
   assert.throws(()=>validateComposition(manifest,{...composition,libraryRevision:"0".repeat(64)}));
   assert.throws(()=>validateComposition(manifest,{...composition,nodes:composition.nodes.map(n=>n.id===rootId?{...n,slots:{body:[counterId,counterId]}}:n)}));
-  const preview=await client.render(projectId,composition,scenario);assert.equal(preview.geometry.length,3);
-  const output=join(temp,"production.png");
+  console.log("UCS_EXTERNAL_RENDER_START");const preview=await client.render(projectId,composition,scenario);assert.equal(preview.geometry.length,3);
+  console.log("UCS_EXTERNAL_RENDER_OK");const output=join(temp,"production.png");
   await completed(launch({UCS_PRODUCTION_COMPOSITION:JSON.stringify(composition),UCS_PRODUCTION_SCENARIO:JSON.stringify(scenario),UCS_PRODUCTION_OUTPUT:output}));
   // Both independent processes use the actual project library and same data.
   assert.deepEqual(Buffer.from(preview.pngBase64,"base64"),readFileSync(output));

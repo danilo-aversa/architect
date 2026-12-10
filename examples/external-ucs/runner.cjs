@@ -14,12 +14,13 @@ const manifest=validateManifest({format:"architect-project-library-v1",projectId
  component("text","Project text",[{name:"text",type:"string",required:true,default:"Project library content"}])
 ]},projectId);
 const html='<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><style>html,body,#root{margin:0;width:100%;height:100%;font:16px Arial,sans-serif;background:#f4efe4;color:#2d2420}html[data-theme=dark],html[data-theme=dark] body,html[data-theme=dark] #root{background:#24232e;color:#f6e8df}.project-panel{box-sizing:border-box;padding:38px;display:flex;flex-direction:column;gap:22px;width:100%;height:100%;border:5px solid #a95050}.project-panel h1{font-size:30px;margin:0}.project-body{display:flex;flex-direction:column;align-items:flex-start;gap:20px}.project-counter{font:inherit;background:#a95050;color:white;border:0;border-radius:20px;padding:14px 28px}.project-text{margin:0;line-height:1.6}</style></head><body><div id="root"></div></body></html>';
+app.commandLine.appendSwitch("force-device-scale-factor","1");
 const sessions=new Map();
 async function bundle(){const vite=await import("vite");const result=await vite.build({configFile:false,logLevel:"error",build:{write:false,minify:false,lib:{entry:file,name:"ExternalProject",formats:["iife"]}}});const output=(Array.isArray(result)?result[0]:result).output;return output.find(x=>x.type==="chunk").code;}
 async function mount(code,composition,scenario){
  const partition=session.fromPartition("external-ucs-"+randomUUID(),{cache:false});
  partition.setPermissionRequestHandler((_w,_p,cb)=>cb(false));partition.setPermissionCheckHandler(()=>false);
- const w=new BrowserWindow({show:false,useContentSize:true,width:scenario.width,height:scenario.height,paintWhenInitiallyHidden:true,webPreferences:{session:partition,nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false}});
+ const w=new BrowserWindow({show:false,frame:false,useContentSize:true,width:scenario.width,height:scenario.height,paintWhenInitiallyHidden:true,webPreferences:{session:partition,nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false}});
  w.webContents.setWindowOpenHandler(()=>({action:"deny"}));w.webContents.on("will-navigate",e=>e.preventDefault());
  try{
   await w.loadURL("data:text/html;charset=utf-8,"+encodeURIComponent(html));
@@ -67,7 +68,7 @@ app.whenReady().then(async()=>{
    if(interaction.event!=="activate")throw Error("Unsupported sample event");
    await state.window.webContents.executeJavaScript("Array.from(document.querySelectorAll('[data-external-node]')).find(el=>el.dataset.externalNode==="+JSON.stringify(interaction.nodeId)+").click()");
    send(res,200,await capture(state,input.sessionId));
-  }catch{send(res,400,{error:"Invalid project request"});}};
+  }catch(error){console.error("UCS_EXTERNAL_REQUEST_FAILED",req.url,error?.stack||String(error));send(res,400,{error:"Invalid project request"});}};
   queue=queue.then(task,task);
  });
  server.listen(port,"127.0.0.1",()=>console.log("UCS_EXTERNAL_READY "+server.address().port));

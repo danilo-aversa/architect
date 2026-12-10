@@ -105,11 +105,13 @@ function requestJSON(connection,path,body){
  ensure(!payload||payload.length<=MAX_REQUEST,"Preview request too large");
  return new Promise((resolve,reject)=>{
   const req=http.request({hostname:"127.0.0.1",port:connection.port,path,method:payload?"POST":"GET",headers:{Authorization:"Bearer "+connection.token,"X-Architect-Project":connection.projectId,Accept:"application/json",...(payload?{"Content-Type":"application/json","Content-Length":payload.length}:{})},agent:false,timeout:15000},res=>{
-   if(res.statusCode!==200||!/^application\/json(?:;|$)/i.test(String(res.headers["content-type"]||""))){res.resume();reject(Error("External project runner rejected the request"));return;}
+   if(res.statusCode!==200||!/^application\/json(?:;|$)/i.test(String(res.headers["content-type"]||""))){res.resume();reject(Error("External project runner rejected "+path+" (HTTP "+res.statusCode+")"));return;}
    let size=0;const chunks=[];res.on("data",chunk=>{size+=chunk.length;if(size>MAX_RESPONSE){res.destroy();reject(Error("Runner response too large"));}else chunks.push(chunk);});
    res.on("error",()=>reject(Error("Runner response interrupted")));
    res.on("end",()=>{try{resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));}catch{reject(Error("Invalid runner JSON"));}});
   });
+  const deadline=setTimeout(()=>req.destroy(Error("External project runner timed out")),15000);
+  req.once("close",()=>clearTimeout(deadline));
   req.on("timeout",()=>req.destroy(Error("External project runner timed out")));
   req.on("error",()=>reject(Error("External project runner unavailable")));
   req.end(payload||undefined);
