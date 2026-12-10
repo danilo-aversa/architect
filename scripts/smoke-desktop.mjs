@@ -420,6 +420,7 @@ try{
  await writeFile(join(source,"Cargo.toml"),'[package]\nname="smoke"\nversion="0.1.0"\n');
  await writeFile(join(source,"src","lib.rs"),"mod store;\nuse crate::store::StoreEntry;\npub fn entry() -> StoreEntry { StoreEntry {} }\n");
  await writeFile(join(source,"src","store.rs"),"pub struct StoreEntry {}\n");
+ await writeFile(join(source,"view.tsx"),"export interface RecordView { id: string }\nexport function render(row: RecordView) { return <span>{row.id}</span>; }\n");
  await writeFile(join(source,"broken.ts"),"export function incomplete( {\n");
  await writeFile(join(source,"tsconfig.json"),'{ "extends": "./alias-base.json" }');
  await writeFile(join(source,"alias-base.json"),'{ "compilerOptions": { "paths": { "@fixture/*": ["./*"] }, }, }');
@@ -448,7 +449,7 @@ try{
  await page.getByRole("button",{name:"src/store.rs",exact:true}).click();
  await page.locator(".source-code").filter({hasText:"pub struct StoreEntry"}).waitFor();
  console.log("Repository Rust modules: candidate from declared mod and native source navigation PASS");
- await page.getByRole("button",{name:"Rust uses",exact:true}).click();
+ await page.getByRole("button",{name:"Type uses",exact:true}).click();
  await page.getByRole("textbox",{name:"Search syntax observations",exact:true}).fill("store entry");
  await page.getByRole("button",{name:/^StoreEntry.*struct construction/}).click();
  await page.locator(".source-highlight").filter({hasText:"StoreEntry"}).waitFor();
@@ -457,6 +458,12 @@ try{
  await page.getByRole("button",{name:/^StoreEntry.*struct.*store\.rs/}).click();
  await page.locator(".source-highlight").filter({hasText:"StoreEntry"}).waitFor();
  console.log("Repository Rust uses: indexed construction and exact source highlight PASS");
+ await page.getByRole("button",{name:"Type uses",exact:true}).click();
+ await page.getByRole("textbox",{name:"Search syntax observations",exact:true}).fill("record view");
+ await page.getByRole("button",{name:/^RecordView.*type use.*view[.]tsx/}).click();
+ await page.locator(".source-highlight").filter({hasText:"RecordView"}).waitFor();
+ await page.getByText("type use · RecordView",{exact:true}).waitFor();
+ console.log("Repository TypeScript uses: observed TSX type and exact source highlight PASS");
  await page.getByRole("button",{name:"Files",exact:true}).click();
  await page.getByRole("button",{name:/example.rs/}).click();
  console.log("Repository text terms: case-insensitive Unicode match with exact source navigation PASS");
@@ -965,6 +972,15 @@ try{
   assert.equal(JSON.parse(bytes.content[0].text).text,original);
  }
  console.log("MCP Rust uses: scoped observations, compound name and path search, exact source read PASS");
+ const tsUsesReply=await tool("search_repository",{query:"RecordView",kind:"references",matchMode:"exact",path:"view.tsx",budgetBytes:4096});
+ assert.equal(tsUsesReply.isError,false,tsUsesReply.content[0]?.text);
+ const tsUses=JSON.parse(tsUsesReply.content[0].text);
+ assert.deepEqual(tsUses.items.map(item=>[item.language,item.kind,item.range.line]),[["TSX","type use",2]]);
+ const tsType=tsUses.items[0];
+ const tsTypeBytes=await tool("read_source",{path:tsType.path,hash:tsType.hash,generation:tsUses.generation,
+  startByte:tsType.range.startByte,endByte:tsType.range.endByte});
+ assert.equal(JSON.parse(tsTypeBytes.content[0].text).text,"RecordView");
+ console.log("MCP TypeScript uses: scoped type observation with exact source read PASS");
  console.log("MCP project discovery: explicitly scoped reference and text domains with exact source read PASS");
  const fact=symbols.items[0],sourceArgs={path:fact.path,hash:fact.hash,generation:symbols.generation,startByte:fact.declarationRange.startByte,endByte:fact.declarationRange.endByte,budgetBytes:1024};
  const evidence=JSON.parse((await tool("read_source",sourceArgs)).content[0].text);assert.equal(evidence.text,"fn changed_smoke() {}");

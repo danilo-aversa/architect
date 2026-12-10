@@ -21,11 +21,11 @@ In the desktop Repository view, open **Index details** and select **Incomplete s
 
 For Rust imports rooted at crate, self or super, Architect follows indexed mod declarations from conventional Cargo library, binary, example, test and benchmark entry files. It supports nested inline modules, module.rs and module/mod.rs files, literal path attributes on external declarations, groups, aliases and glob paths. Results are candidate files with the original use range and hash. Competing file candidates are reported as ambiguous. Conditional module declarations are marked and cfg expressions are left unevaluated. Custom Cargo targets, conditional path overrides, top-level re-export chains, external crates and uses outside module scope can remain unresolved. Candidate paths come exclusively from the indexed snapshot.
 
-## Rust uses
+## Type uses
 
-Choose **Rust uses** in Repository to find type names, named struct constructions and destructuring patterns observed in Rust syntax. Search by terminal name across the snapshot or use **File Rust uses** in the source preview. From a Rust symbol, **Find Rust uses by name** searches for the same spelling. Open a result to highlight its indexed UTF-8 bytes or choose **Find declarations by name** to search declared symbols with the same spelling. Authorized MCP clients use `search_repository` with `kind: references` and can read each observed range with the original snapshot generation and file fingerprint.
+Choose **Type uses** in Repository to find type names observed in Rust, TypeScript and TSX, as well as named Rust struct constructions and destructuring patterns. Search by terminal name across the snapshot or use **File type uses** in the source preview. From a symbol in these languages, **Find type uses by name** searches for the same spelling. Open a result to highlight its indexed UTF-8 bytes or choose **Find declarations by name** to search declared symbols with the same spelling. Authorized MCP clients use `search_repository` with `kind: references` and can read each observed range with the original snapshot generation and file fingerprint.
 
-Observations are capped at 256 uses per file and 100,000 per snapshot. Incomplete Rust coverage is reported separately from call and declaration coverage. Same-name uses may refer to different types. Macro expansion, general identifier uses and compiler-resolved identities are outside this search.
+Observations are capped at 256 uses per file and 100,000 per snapshot. Incomplete type-use coverage is reported separately from call and declaration coverage. Same-name uses may refer to different types. Macro expansion, general identifier uses and compiler-resolved identities are outside this search.
 
 ## Compound names and paths
 

@@ -95,13 +95,14 @@ fn cached_analysis(v:&Value,digest:&str,g:Grammar,data:&[u8],remaining:usize)->O
     let facts=v["facts"].as_array()?;let calls=v["calls"].as_array()?;
     let references = v["references"].as_array()?;
     if facts.len()>semantic::MAX_FACTS_PER_FILE || facts.len()>remaining || calls.len()>semantic::MAX_CALLS_PER_FILE
-        || references.len()>semantic::MAX_REFERENCES_PER_FILE || (g!=Grammar::Rust && !references.is_empty()) {
+        || references.len()>semantic::MAX_REFERENCES_PER_FILE || (!g.supports_type_references() && !references.is_empty()) {
         return None;
     }
     let is_reference = |f: &semantic::Fact| matches!(f.kind,"type use"|"struct construction"|"struct pattern");
     let facts=facts.iter().map(|f|cache_fact(f,data).filter(|f|f.kind!="call"&&!is_reference(f))).collect::<Option<Vec<_>>>()?;
     let calls=calls.iter().map(|f|cache_fact(f,data).filter(|f|f.kind=="call")).collect::<Option<Vec<_>>>()?;
-    let references=references.iter().map(|f|cache_fact(f,data).filter(is_reference)).collect::<Option<Vec<_>>>()?;
+    let references=references.iter().map(|f|cache_fact(f,data).filter(|f|is_reference(f)
+        && (g==Grammar::Rust || f.kind=="type use"))).collect::<Option<Vec<_>>>()?;
     Some(Analysis{grammar:g,facts,calls,calls_partial:false,references,references_partial:false,status:"complete",syntax_errors:false})
 }
 fn write_disk_cache(path:&Path,identity:&str,s:&Snapshot)->Result<()>{
@@ -537,7 +538,7 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
             if a.references_partial{reference_partial+=1;}
         } else if syntax_issue.is_some(){
             call_partial+=1;
-            if grammar==Some(Grammar::Rust){reference_partial+=1;}
+            if grammar.is_some_and(Grammar::supports_type_references){reference_partial+=1;}
         }
         if grammar.is_none()&&kind!="binary" {
             if let Some(index)=&text_index { text_count+=index.terms.len(); }
@@ -1092,10 +1093,13 @@ mod tests{
     #[test]fn disk_cache_reuses_only_current_hash_and_grammar(){
         let dir=std::env::temp_dir().join(format!("architect-cache-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();
         let source=root.join("main.rs");fs::write(&source,"fn original() {}\n").unwrap();
+        fs::write(root.join("main.ts"),"interface Holder {} function view(row: Holder) { return row; }").unwrap();
         let first=scan(&root,None,&job(),true).unwrap();let file=root.join("cache.json");
         write_disk_cache(&file,"fixture",&first).unwrap();let warm=load_disk_cache(&file,"fixture");
-        assert_eq!(warm.len(),1);assert!(load_disk_cache(&file,"other").is_empty());
-        let hit=scan_cached(&root,None,&job(),false,&DirtyPaths::default(),&warm).unwrap();assert_eq!(hit.warm_hits,1);assert!(hit.read_bytes>0);
+        assert_eq!(warm.len(),2);assert!(load_disk_cache(&file,"other").is_empty());
+        let hit=scan_cached(&root,None,&job(),false,&DirtyPaths::default(),&warm).unwrap();assert_eq!(hit.warm_hits,2);assert!(hit.read_bytes>0);
+        let cached = hit.files.iter().find(|e|e.path=="main.ts").unwrap().analysis.as_ref().unwrap();
+        assert_eq!(cached.references.iter().map(|reference|reference.name.as_str()).collect::<Vec<_>>(),["Holder"]);
         let data=fs::read(&source).unwrap();let original=cached_analysis(&warm["main.rs"],&hash(&data),Grammar::Rust,&data,100).unwrap();
         assert_eq!(original.facts[0].name,"original");assert!(cached_analysis(&warm["main.rs"],&hash(&data),Grammar::TypeScript,&data,100).is_none());
         let mut tampered=warm["main.rs"].clone();tampered["facts"][0]["name"]=json!("fabricated");assert!(cached_analysis(&tampered,&hash(&data),Grammar::Rust,&data,100).is_none());

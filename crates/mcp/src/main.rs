@@ -209,7 +209,7 @@ struct RepositoryChanges {
 struct RepositorySearch {
     /// Targeted path, syntax name or text term; never enumerate an entire project by default.
     query:String,
-    /// files, symbols, imports, calls, references (observed Rust types, constructions and patterns), or text (lexical terms from files without a syntax grammar)
+    /// files, symbols, imports, calls, references (observed Rust and TypeScript types, Rust constructions and patterns), or text (lexical terms from files without a syntax grammar)
     kind:Option<String>,
     /// contains (default) or exact (case-sensitive syntax name or text term)
     match_mode:Option<String>,
