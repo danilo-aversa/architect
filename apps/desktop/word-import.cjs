@@ -13,7 +13,21 @@ const isWord=node=>WORD.includes(node.uri);
 const value=(node,name="val")=>node&&attr(node,name,node.uri);
 const wordChild=(node,local)=>node?.children.find(n=>n.local===local&&isWord(n));
 const escapeText=text=>text.replace(/[\\[\]<>*_~|`]/g,"\\$&").replace(/^([#>+-]|\d+[.)])(?=\s)/gm,"\\$1");
-const inlineContainers=new Set(["r","ins","smartTag","sdt","sdtContent","fldSimple"]);
+const inlineContainers=new Set(["r","ins","moveTo","customXml","smartTag","sdt","sdtContent","fldSimple"]);
+const blockContainers=new Set(["customXml","ins","moveTo"]);
+
+function* wordContent(node,kinds){
+ for(const item of node.children){
+  if(!isWord(item))continue;
+  if(kinds.includes(item.local)){yield item;continue;}
+  if(item.local==="sdt"){
+   const content=wordChild(item,"sdtContent");
+   if(content)yield* wordContent(content,kinds);
+  }else if(blockContainers.has(item.local)){
+   yield* wordContent(item,kinds);
+  }
+ }
+}
 
 function inline(node,rels,markdown){
  if(!isWord(node))return "";
@@ -67,8 +81,8 @@ function paragraph(node,rels,markdown=true){
 }
 
 function table(node,rels){
- return children(node,"tr").map(row=>children(row,"tc").map(cell=>
-  children(cell,"p").map(p=>paragraph(p,rels).trim().replace(/\s*\n\s*/g," ")).join(" / ")
+ return [...wordContent(node,["tr"])].map(row=>[...wordContent(row,["tc"])].map(cell=>
+  [...wordContent(cell,["p"])].map(p=>paragraph(p,rels).trim().replace(/\s*\n\s*/g," ")).join(" / ")
  ).join(" | ")).join("\n");
 }
 
@@ -107,8 +121,7 @@ async function parseWordDocument(bytes){
   currentBytes=0;
   return item;
  }
- for(const block of body.children){
-  if(!isWord(block)||!["p","tbl"].includes(block.local))continue;
+ for(const block of wordContent(body,["p","tbl"])){
   const level=block.local==="p"?headingLevel(block,inheritedHeading):null;
   if(level!==null){
    const title=paragraph(block,rels,false).replace(/\s+/g," ").trim();

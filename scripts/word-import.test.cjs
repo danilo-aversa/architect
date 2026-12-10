@@ -46,3 +46,24 @@ test("rejects external document parts, entity declarations and parent traversal"
  traversal["_rels/.rels"]=traversal["_rels/.rels"].replace("word/document.xml","%2e%2e/word/document.xml");
  await assert.rejects(parseWordDocument(zip(traversal)),/leaves archive/);
 });
+
+test("preserves visible content controls and tracked moves in document order",async()=>{
+ const source=fixture();
+ const p=text=>"<w:p><w:r><w:t>"+text+"</w:t></w:r></w:p>";
+ const control=content=>"<w:sdt><w:sdtPr/><w:sdtContent>"+content+"</w:sdtContent></w:sdt>";
+ const heading='<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Controlled heading</w:t></w:r></w:p>';
+ const table="<w:tbl>"+control("<w:tr>"+control("<w:tc>"+control(p("001"))+"</w:tc>")+
+  "<w:tc>"+p("Second cell")+"</w:tc></w:tr>")+"</w:tbl>";
+ source["word/document.xml"]=source["word/document.xml"].replace("</w:body>",
+  control(heading+p("Controlled paragraph"))+
+  "<w:customXml>"+p("Tagged paragraph")+"</w:customXml>"+
+  "<w:p><w:moveTo><w:r><w:t>Moved here</w:t></w:r></w:moveTo>"+
+  "<w:moveFrom><w:r><w:t>Previous location</w:t></w:r></w:moveFrom>"+
+  "<w:del><w:r><w:delText>Deleted text</w:delText></w:r></w:del></w:p>"+
+  table+"</w:body>");
+ const result=await parseWordDocument(zip(source));
+ assert.deepEqual(result.sections.at(-1),{
+  title:"Controlled heading",parent:null,
+  body:"Controlled paragraph\n\nTagged paragraph\n\nMoved here\n\n001 | Second cell\n\n"
+ });
+});
