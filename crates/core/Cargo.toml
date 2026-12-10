@@ -22,3 +22,5 @@ notify = "=8.2.0"
 gix = { version = "=0.90.0", default-features = false, features = ["sha1", "sha256", "index"] }
 
 filetime = "=0.2.30"
+
+jsonc-parser = { version = "=0.34.2", features = ["serde"] }

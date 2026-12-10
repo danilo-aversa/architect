@@ -1,5 +1,6 @@
 //! Read-only repository inventory. Disposable, bounded in-memory cache.
 use super::*;
+#[path="repository_aliases.rs"] mod repository_aliases;
 #[path="git_history.rs"] mod git_history;
 use semantic::{Analysis,Grammar,MAX_FACTS_TOTAL,MAX_CALLS_TOTAL};
 use repository_watch::{DirtyPaths,RepoWatch};
@@ -91,7 +92,7 @@ fn write_disk_cache(path:&Path,identity:&str,s:&Snapshot)->Result<()>{
         fs::rename(&temp,path)?;Ok(())})();let _=fs::remove_file(&temp);result
 }
 #[derive(Clone,Debug)]
-struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,analysis:Option<Arc<Analysis>>}
+struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,analysis:Option<Arc<Analysis>>,aliases:Option<Arc<std::result::Result<repository_aliases::Config,&'static str>>>}
 struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64,warm_hits:u64}
 #[derive(Clone)]
 struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
@@ -218,6 +219,7 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
     let full=full||dirty.full;
     let start=Instant::now();let mut previous:HashMap<&str,&Entry>=old.map(|v|v.files.iter().map(|e|(e.path.as_str(),e)).collect()).unwrap_or_default();
     let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut warm_hits=0u64;let mut path_bytes=0usize;let mut semantic_count=0usize;let mut semantic_partial=0usize;let mut call_count=0usize;let mut call_partial=0usize;
+    let mut alias_configs=0;
     let mut builder=WalkBuilder::new(root);
     builder.hidden(false).follow_links(false).require_git(false).git_global(false).git_exclude(true).git_ignore(true).ignore(true).parents(false).max_depth(Some(64));
     builder.filter_entry(|e|e.depth()==0||(!denied(e.file_name().to_str().unwrap_or(""))&&e.metadata().map(|m|!linked(&m)).unwrap_or(false)));
@@ -239,14 +241,19 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
         let modified=meta.modified().ok();let size=meta.len();
         let old_entry=previous.remove(rel.as_str());
         let grammar=Grammar::for_path(&rel);
+        let is_alias_config=repository_aliases::is_config(rel.rsplit('/').next().unwrap_or(&rel));
+        let parse_aliases=is_alias_config&&alias_configs<repository_aliases::MAX_CONFIGS;
+        if is_alias_config{alias_configs+=1;}
+        let mut aliases=None;
         let mut analysis=None;
         let (kind,digest)=if size>MAX_FILE{("large",None)}
-          else if let Some(old)=old_entry.filter(|o|!full&&!dirty.matches(&rel)&&modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()&&(grammar.is_none()||o.kind!="text"||o.analysis.as_ref().is_some_and(|a|a.status=="complete"||a.status=="too-large"))){{analysis=old.analysis.clone();(old.kind,old.hash.clone())}}
+          else if let Some(old)=old_entry.filter(|o|!full&&!dirty.matches(&rel)&&modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()&&(!parse_aliases||o.aliases.is_some())&&(grammar.is_none()||o.kind!="text"||o.analysis.as_ref().is_some_and(|a|a.status=="complete"||a.status=="too-large"))){{analysis=old.analysis.clone();if parse_aliases{aliases=old.aliases.clone();}(old.kind,old.hash.clone())}}
           else if read_bytes+size>MAX_SCAN_BYTES{partial=true;("uninspected",None)}
           else{match read_source(root,&rel){
             Ok((data,read_meta))=>{read_bytes+=data.len() as u64;
                 if read_meta.len()!=size||read_meta.modified().ok()!=modified||data.len() as u64!=size{partial=true;("changed",None)}
                 else{let kind=if data.contains(&0)||std::str::from_utf8(&data).is_err(){"binary"}else{"text"};let digest=hash(&data);
+                    if parse_aliases{aliases=Some(Arc::new(repository_aliases::Config::parse(&rel,&data)));}
                     if kind=="text"{if let Some(g)=grammar{
                         if let Some(prior)=old_entry.filter(|o|!full&&o.hash.as_deref()==Some(&digest)).and_then(|o|o.analysis.clone()).filter(|a|a.status=="complete"){analysis=Some(prior);}
                         else if let Some(cached)=warm.get(&rel).filter(|_|!full).and_then(|v|cached_analysis(v,&digest,g,&data,MAX_FACTS_TOTAL.saturating_sub(semantic_count))){warm_hits+=1;analysis=Some(Arc::new(cached));}
@@ -261,7 +268,7 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
         if let Some(a)=&mut analysis{let remaining=MAX_CALLS_TOTAL.saturating_sub(call_count);if a.calls.len()>remaining{let a=Arc::make_mut(a);a.calls.truncate(remaining);a.calls_partial=true;}}
         if let Some(a)=&analysis{semantic_count+=a.facts.len();call_count+=a.calls.len();if a.status!="complete"||a.syntax_errors{semantic_partial+=1;}if a.calls_partial{call_partial+=1;}}
         else if grammar.is_some()&&kind!="binary"{semantic_partial+=1;call_partial+=1;}
-        let e=Entry{path:rel,size,modified,kind,hash:digest,analysis};
+        let e=Entry{path:rel,size,modified,kind,hash:digest,analysis,aliases};
         if old_entry.map_or(true,|o|o.size!=e.size||o.modified!=e.modified||o.hash!=e.hash||o.kind!=e.kind){changed+=1;}
         files.push(e);job.found.store(files.len() as u64,Ordering::Relaxed);
     }
@@ -398,18 +405,85 @@ fn preview(p:&str,root:&Path,a:&Value)->Result<Value>{
 fn check_generation(a:&Value,s:&Snapshot)->Result<()>{
     if let Some(g)=a.get("generation").and_then(Value::as_str){ensure!(g==s.generation,"Repository snapshot changed; restart query");}Ok(())
 }
-fn resolution(s:&Snapshot,from:&str,f:&semantic::Fact)->Value{
-    if !f.is_import{return Value::Null;}
-    if !f.relative_literal{return json!({"status":"unresolved","reason":"Non-relative, escaped or Rust use; no compiler resolution"});}
-    let Some(base)=semantic::relative_base(from,&f.name)else{return json!({"status":"unresolved","reason":"Unsupported or outside root"});};
-    let mut names=vec![base.clone()];
-    let ext=Path::new(&base).extension().and_then(|x|x.to_str()).unwrap_or("");
-    if ext.is_empty(){for suffix in ["ts","tsx","js","jsx","mts","cts","mjs","cjs"]{names.push(format!("{base}.{suffix}"));names.push(format!("{base}/index.{suffix}"));}}
-    else if matches!(ext,"js"|"mjs"|"cjs"|"jsx"){let stem=&base[..base.len()-ext.len()-1];for suffix in match ext{"mjs"=>&["mts"][..],"cjs"=>&["cts"][..],_=>&["ts","tsx"][..]}{names.push(format!("{stem}.{suffix}"));}}
-    let mut candidates=Vec::new();
-    for name in names{if s.files.binary_search_by(|e|e.path.as_str().cmp(&name)).is_ok()&&!candidates.contains(&name){candidates.push(name);}}
-    let status=match candidates.len(){0=>"unresolved",1=>"candidate",_=>"ambiguous"};
-    json!({"status":status,"candidates":candidates,"evidence":"path heuristic","partialInventory":s.partial})
+fn candidates(s: &Snapshot, base: &str) -> Vec<String> {
+    let mut names = vec![base.to_owned()];
+    let ext = Path::new(base).extension().and_then(|x| x.to_str()).unwrap_or("");
+    if ext.is_empty() {
+        for suffix in ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"] {
+            names.push(format!("{base}.{suffix}"));
+            names.push(format!("{base}/index.{suffix}"));
+        }
+    } else if matches!(ext, "js" | "mjs" | "cjs" | "jsx") {
+        let stem = &base[..base.len() - ext.len() - 1];
+        for suffix in match ext { "mjs" => &["mts"][..], "cjs" => &["cts"][..], _ => &["ts", "tsx"][..] } {
+            names.push(format!("{stem}.{suffix}"));
+        }
+    }
+    names.into_iter().filter(|name| s.files.binary_search_by(|e| e.path.cmp(name)).is_ok()).collect()
+}
+
+fn closest_alias_config<'a>(s: &'a Snapshot, from: &str) -> Option<&'a Entry> {
+    let mut dir = from.rsplit_once('/').map_or("", |(dir, _)| dir);
+    loop {
+        for name in ["tsconfig.json", "jsconfig.json"] {
+            let path = if dir.is_empty() { name.to_owned() } else { format!("{dir}/{name}") };
+            if let Ok(index) = s.files.binary_search_by(|entry| entry.path.cmp(&path)) {
+                return Some(&s.files[index]);
+            }
+        }
+        if dir.is_empty() { return None; }
+        dir = dir.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
+}
+
+fn import_status(candidates: &[String]) -> &'static str {
+    match candidates.len() { 0 => "unresolved", 1 => "candidate", _ => "ambiguous" }
+}
+
+fn resolution(s: &Snapshot, from: &str, f: &semantic::Fact) -> Value {
+    if !f.is_import { return Value::Null; }
+    if f.relative_literal {
+        let Some(base) = semantic::relative_base(from, &f.name) else {
+            return json!({"status":"unresolved","reason":"Unsupported or outside root"});
+        };
+        let matches = candidates(s, &base);
+        return json!({"status":import_status(&matches),"candidates":matches,
+            "evidence":"path heuristic","partialInventory":s.partial});
+    }
+    if f.kind == "use" || f.name.contains('\\') {
+        return json!({"status":"unresolved","reason":"Escaped literal or Rust use; no compiler resolution"});
+    }
+    let Some(entry) = closest_alias_config(s, from) else {
+        return json!({"status":"unresolved","reason":"No applicable indexed alias configuration","partialInventory":s.partial});
+    };
+    let config = match entry.aliases.as_deref() {
+        Some(Ok(config)) => config,
+        other => {
+            let reason = match other {
+                Some(Err(reason)) => *reason,
+                _ => "Alias configuration is outside scan limits or unreadable",
+            };
+            return json!({"status":"unresolved","reason":reason,"config":entry.path,"configHash":entry.hash,
+                "partialInventory":s.partial});
+        }
+    };
+    let mut matches = Vec::new();
+    for fallbacks in config.base_groups(&f.name) {
+        if let Some(found) = fallbacks.iter().find_map(|base| {
+            let found = candidates(s, base);
+            (!found.is_empty()).then_some(found)
+        }) {
+            matches.extend(found);
+        }
+    }
+    matches.sort();
+    matches.dedup();
+    let status = import_status(&matches);
+    let truncated = matches.len() > 24;
+    matches.truncate(24);
+    json!({"status":status,"candidates":matches,"evidence":"configured path alias","config":entry.path,
+        "configHash":entry.hash,"partialInventory":s.partial||truncated,
+        "reason":matches.is_empty().then_some("No indexed target for this specifier")})
 }
 fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let s=snapshot(p,root)?;check_generation(a,&s)?;
@@ -693,6 +767,60 @@ mod tests{
         fs::remove_file(root.join("dep.ts")).unwrap();fs::remove_file(root.join("dep.js")).unwrap();
         let third=scan(&root,Some(&second),&job(),false).unwrap();assert_eq!(resolution(&third,"main.ts",dep)["status"],"unresolved");assert_eq!(third.removed,2);
         assert!(check_generation(&json!({"generation":first.generation}),&third).is_err());fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn alias_evidence_follows_the_nearest_indexed_config_and_snapshot() {
+        let temp = std::env::temp_dir().join(format!("architect-alias-{}", Uuid::new_v4()));
+        fs::create_dir_all(temp.join("app/first")).unwrap();
+        fs::create_dir_all(temp.join("app/second")).unwrap();
+        let root = temp.canonicalize().unwrap();
+        fs::write(root.join("tsconfig.json"), r#"{
+            // The nearest config is authoritative even when invalid.
+            "compilerOptions": {"paths": {"@lib/*": ["root/*"]}},
+        }"#).unwrap();
+        fs::write(root.join("app/tsconfig.json"), r#"{
+            "compilerOptions": {
+              "baseUrl": ".",
+              "paths": {
+                "@lib/*": ["missing/*", "first/*", "second/*"],
+                "@lib/special": ["second/file"],
+                "@outside/*": ["../../outside/*"],
+              },
+            },
+        }"#).unwrap();
+        let source = "import '@lib/file';\nexport {value} from '@lib/special';\nimport '@outside/file';";
+        fs::write(root.join("app/main.ts"), source).unwrap();
+        for path in ["app/first/file.ts", "app/second/file.ts"] {
+            fs::write(root.join(path), "export const value = 1;").unwrap();
+        }
+        let query = |snapshot: &Snapshot, specifier: &str| {
+            let main = snapshot.files.iter().find(|e| e.path == "app/main.ts").unwrap();
+            let fact = main.analysis.as_ref().unwrap().facts.iter().find(|f| f.name == specifier).unwrap();
+            resolution(snapshot, &main.path, fact)
+        };
+        let first = scan(&root, None, &job(), false).unwrap();
+        let observed = query(&first, "@lib/file");
+        assert_eq!(observed["status"], "candidate");
+        assert_eq!(observed["candidates"], json!(["app/first/file.ts"]));
+        assert_eq!(observed["config"], "app/tsconfig.json");
+        assert_eq!(query(&first, "@lib/special")["candidates"], json!(["app/second/file.ts"]));
+        assert_eq!(query(&first, "@outside/file")["status"], "unresolved");
+
+        let reused = scan(&root, Some(&first), &job(), false).unwrap();
+        assert_eq!(reused.read_bytes, 0);
+        assert_eq!(query(&reused, "@lib/file"), observed);
+
+        fs::write(root.join("app/tsconfig.json"), r#"{"compilerOptions":{"paths":{"@lib/*":["second/*"]}}}"#).unwrap();
+        let second = scan(&root, Some(&reused), &job(), false).unwrap();
+        let updated = query(&second, "@lib/file");
+        assert_ne!(observed["configHash"], updated["configHash"]);
+        assert_eq!(updated["candidates"], json!(["app/second/file.ts"]));
+        assert_eq!(query(&first, "@lib/file"), observed);
+
+        fs::write(root.join("app/tsconfig.json"), r#"{"extends":"../tsconfig.json"}"#).unwrap();
+        let third = scan(&root, Some(&second), &job(), false).unwrap();
+        assert_eq!(query(&third, "@lib/file")["reason"], "Inherited alias configuration is unsupported");
+        fs::remove_dir_all(temp).unwrap();
     }
     #[test]fn shared_source_scope_budget_and_invalidation(){
         let dir=std::env::temp_dir().join(format!("architect-shared-repo-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();
