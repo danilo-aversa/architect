@@ -916,6 +916,7 @@ try{
  await importedEvent.waitFor();
  assert.equal(await importedEvent.count(),1);
  await importedEvent.click();
+ await page.waitForFunction(()=>document.querySelector('[aria-label="Record title"]')?.value==="Observed smoke commit");
  assert.equal(await page.getByRole("textbox",{name:"Record title",exact:true}).inputValue(),"Observed smoke commit");
  assert.equal(await page.getByRole("combobox",{name:"Visibility",exact:true}).inputValue(),"Local");
  console.log("GitHub chronology: cached commit imported once as a local event, visible and editable in Knowledge PASS");
