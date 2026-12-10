@@ -67,6 +67,7 @@ test("worker packages preserve the copied grant scope and coexist with the gener
    const meta=await json(join(pkg,"plugin.json")),mcp=await json(join(pkg,"mcp.json"));
    assert.equal(meta.name,"architect-local-worker-"+id);
    assert.equal(meta.extensions["com.openai"].interface.displayName,"Architect Local Worker "+label);
+   assert.ok(meta.extensions["com.openai"].interface.shortDescription.length<=30);
    assert.equal(meta.extensions["com.openai"].requires_local_executor,true);
    assert.equal(meta.version,general.version);
    assert.deepEqual(mcp.mcpServers,{[name]:{type:"stdio",command:bridge,args:["--config",config]}});
@@ -90,6 +91,7 @@ test("worker packages preserve the copied grant scope and coexist with the gener
    assert.equal(bound.name,meta.name);
    assert.equal(bound.version,meta.version);
    assert.equal(bound.extensions["com.openai"].interface.displayName,meta.extensions["com.openai"].interface.displayName);
+   assert.equal(bound.extensions["com.openai"].interface.shortDescription,meta.extensions["com.openai"].interface.shortDescription);
    assert.equal(bound.extensions["com.openai"].requires_local_executor,true);
    assert.deepEqual(await json(join(expanded,"mcp.json")),mcp);
    assert.deepEqual((await readdir(expanded)).sort(),["mcp.json","plugin.json","skills"]);

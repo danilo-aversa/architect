@@ -47,6 +47,7 @@ if ($manifest.name -ne 'architect-local' -or -not $manifest.extensions.'com.open
 if ($workerId) {
     $manifest.name = 'architect-local-worker-' + $workerId
     $manifest.extensions.'com.openai'.interface.displayName = 'Architect Local Worker ' + $workerLabel
+    $manifest.extensions.'com.openai'.interface.shortDescription = 'Scoped chat assignment'
 }
 # Only paths, not the contents of the private grant file. Never execute the bridge.
 $mcp = @{

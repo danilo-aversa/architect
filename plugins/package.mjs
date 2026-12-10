@@ -29,6 +29,7 @@ if (mode==="local") {
     const id=worker[1].toLowerCase(),label=id.slice(0,8);
     manifest.name="architect-local-worker-"+id;
     meta.interface.displayName="Architect Local Worker "+label;
+    meta.interface.shortDescription="Scoped chat assignment";
     serverName="architect-worker-"+label;
   }
   mcp={type:"stdio",command:bridge,args:["--config",config]};
