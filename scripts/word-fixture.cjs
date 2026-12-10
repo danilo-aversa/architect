@@ -18,7 +18,7 @@ function fixture(){
    '<w:p><w:r><w:instrText>INCLUDETEXT &quot;secret.txt&quot;</w:instrText><w:t>Visible field result</w:t></w:r></w:p>'+
    "</w:body></w:document>",
   "word/_rels/document.xml.rels":'<Relationships xmlns="'+pkg+'"><Relationship Id="doc" Type="'+rel+'/hyperlink" Target="https://example.test/guide(a)" TargetMode="External"/><Relationship Id="local" Type="'+rel+'/hyperlink" Target="file:///C:/Secret" TargetMode="External"/><Relationship Id="styles" Type="'+rel+'/styles" Target="styles.xml"/></Relationships>',
-  "word/styles.xml":'<w:styles xmlns:w="'+word+'"><w:style w:type="paragraph" w:styleId="CustomSubheading"><w:pPr><w:outlineLvl w:val="1"/></w:pPr></w:style></w:styles>'
+  "word/styles.xml":'<w:styles xmlns:w="'+word+'"><w:style w:type="paragraph" w:styleId="CustomSubheading"><w:basedOn w:val="SharedSubheading"/></w:style><w:style w:type="paragraph" w:styleId="SharedSubheading"><w:basedOn w:val="Heading2"/></w:style></w:styles>'
  };
 }
 

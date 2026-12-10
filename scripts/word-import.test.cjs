@@ -14,6 +14,27 @@ test("imports body text, styled hierarchy, safe links and table values",async()=
  assert.equal(result.sections[2].body,"First cell | 007\n\nVisible field result\n\n");
 });
 
+test("inherits custom headings and leaves body, cyclic and non-paragraph styles out of the outline",async()=>{
+ const source=fixture();
+ source["word/styles.xml"]=source["word/styles.xml"].replace("</w:styles>",
+  '<w:style w:type="paragraph" w:styleId="Body"><w:basedOn w:val="Heading2"/><w:pPr><w:outlineLvl w:val="9"/></w:pPr></w:style>'+
+  '<w:style w:type="paragraph" w:styleId="BodyChild"><w:basedOn w:val="Body"/></w:style>'+
+  '<w:style w:type="paragraph" w:styleId="CycleA"><w:basedOn w:val="CycleB"/></w:style>'+
+  '<w:style w:type="paragraph" w:styleId="CycleB"><w:basedOn w:val="CycleA"/></w:style>'+
+  '<w:style w:type="character" w:styleId="Character"><w:pPr><w:outlineLvl w:val="1"/></w:pPr></w:style></w:styles>');
+ const p=(style,text,properties="")=>'<w:p><w:pPr><w:pStyle w:val="'+style+'"/>'+properties+'</w:pPr><w:r><w:t>'+text+'</w:t></w:r></w:p>';
+ source["word/document.xml"]=source["word/document.xml"].replace("</w:body>",
+  p("BodyChild","Inherited body")+
+  p("CustomSubheading","Explicit body",'<w:outlineLvl w:val="9"/>')+
+  p("CycleA","Cyclic style")+p("Character","Character style")+
+  p("Body","Explicit heading",'<w:outlineLvl w:val="0"/>')+"</w:body>");
+ const result=await parseWordDocument(zip(source));
+ assert.deepEqual(result.sections.map(({title,parent})=>[title,parent]),[
+  ["Introduction",null],["Overview",null],["Details",1],["Explicit heading",null]
+ ]);
+ assert.match(result.sections[2].body,/Inherited body\n\nExplicit body\n\nCyclic style\n\nCharacter style\n\n$/);
+});
+
 test("rejects external document parts, entity declarations and parent traversal",async()=>{
  const external=fixture();
  external["_rels/.rels"]=external["_rels/.rels"].replace('Target="word/document.xml"','Target="https://example.test/other.xml" TargetMode="External"');

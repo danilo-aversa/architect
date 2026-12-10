@@ -11,6 +11,7 @@ const WORD=[
 ];
 const isWord=node=>WORD.includes(node.uri);
 const value=(node,name="val")=>node&&attr(node,name,node.uri);
+const wordChild=(node,local)=>node?.children.find(n=>n.local===local&&isWord(n));
 const escapeText=text=>text.replace(/[\\[\]<>*_~|`]/g,"\\$&").replace(/^([#>+-]|\d+[.)])(?=\s)/gm,"\\$1");
 const inlineContainers=new Set(["r","ins","smartTag","sdt","sdtContent","fldSimple"]);
 
@@ -31,14 +32,34 @@ function inline(node,rels,markdown){
  return anchor?label+" (#"+escapeText(anchor)+")":label;
 }
 
-function headingLevel(node,styles){
- const properties=child(node,"pPr");
- if(!properties)return null;
- const explicit=value(child(properties,"outlineLvl"));
- if(explicit!==undefined)return /^[0-5]$/.test(explicit)?Number(explicit)+1:null;
- const style=value(child(properties,"pStyle"));
- const builtIn=/^heading([1-6])$/i.exec(style||"");
- return styles.get(style)??(builtIn?Number(builtIn[1]):null);
+function outlineLevel(properties){
+ const level=value(wordChild(properties,"outlineLvl"));
+ return level===undefined?undefined:/^[0-5]$/.test(level)?Number(level)+1:null;
+}
+
+function headingFromStyle(styles){
+ const resolved=new Map();
+ return id=>{
+  const chain=new Set();
+  let level=null;
+  while(id&&!chain.has(id)){
+   if(resolved.has(id)){level=resolved.get(id);break;}
+   chain.add(id);
+   const style=styles.get(id);
+   if(style?.level!==undefined){level=style.level;break;}
+   const builtIn=/^heading([1-9])$/i.exec(id);
+   if(builtIn){if(Number(builtIn[1])<=6)level=Number(builtIn[1]);break;}
+   id=style?.basedOn;
+  }
+  for(const name of chain)resolved.set(name,level);
+  return level;
+ };
+}
+
+function headingLevel(node,inheritedHeading){
+ const properties=wordChild(node,"pPr");
+ const level=outlineLevel(properties);
+ return level===undefined?inheritedHeading(value(wordChild(properties,"pStyle"))):level;
 }
 
 function paragraph(node,rels,markdown=true){
@@ -70,11 +91,13 @@ async function parseWordDocument(bytes){
   const sheet=await part(resolveRel(styleParts[0],"styles"));
   check(isWord(sheet)&&sheet.local==="styles","Invalid Word styles");
   for(const style of children(sheet,"style")){
-   const props=child(style,"pPr"),id=value(style,"styleId");
-   const level=props&&value(child(props,"outlineLvl"));
-   if(id&&/^[0-5]$/.test(level||""))styles.set(id,Number(level)+1);
+   if(!isWord(style))continue;
+   const type=value(style,"type"),id=value(style,"styleId");
+   if(!id||(type&&type!=="paragraph"))continue;
+   styles.set(id,{level:outlineLevel(wordChild(style,"pPr")),basedOn:value(wordChild(style,"basedOn"))});
   }
  }
+ const inheritedHeading=headingFromStyle(styles);
  const sections=[],headings=[];
  let current=null,currentBytes=0;
  function section(title,parent){
@@ -86,7 +109,7 @@ async function parseWordDocument(bytes){
  }
  for(const block of body.children){
   if(!isWord(block)||!["p","tbl"].includes(block.local))continue;
-  const level=block.local==="p"?headingLevel(block,styles):null;
+  const level=block.local==="p"?headingLevel(block,inheritedHeading):null;
   if(level!==null){
    const title=paragraph(block,rels,false).replace(/\s+/g," ").trim();
    if(title){
