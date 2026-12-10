@@ -752,6 +752,16 @@ try{
  const ghDiscovery=JSON.parse((await tool("search_project",{query:"smoke issue",domains:["githubIssues"]})).content[0].text);assert.equal(ghDiscovery.items[0].key,"1");
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  console.log("GitHub MCP: explicit cache grant, bounded observations and cross-domain search PASS");
+ const portableFile=join(data,"portable-project.sqlite");
+ await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});dialog.showMessageBox=async()=>({response:1});},portableFile);
+ await page.getByRole("button",{name:"Project settings",exact:true}).click();
+ await page.getByRole("button",{name:"Export portable project",exact:true}).click();
+ await page.getByText(/Portable project exported/).waitFor();
+ await access(portableFile);
+ await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},portableFile);
+ await page.getByRole("button",{name:"Import portable project",exact:true}).click();
+ await page.getByText(/Project already exists/).waitFor();
+ await page.getByRole("button",{name:"Dismiss",exact:true}).click();
  const backupFile=join(data,"smoke-backup.sqlite"),restoreDirectory=join(data,"restored-workspace");await mkdir(restoreDirectory);
  // Stub native file selection only. All SQLite backup/restore operations,
  // IPC and the subsequent launch of the copied workspace are real.
@@ -809,4 +819,19 @@ try{
  assert.equal(await page.evaluate(()=>window.architect.dataPath()),moved);
  assert.ok((await readFile(join(initialStorage.paths.data,"architect.sqlite"))).length>0);
  console.log("Storage: configured Electron paths, persisted locator, SQLite copy, normal relaunch and original preservation PASS");
+ const separate=join(data,"portable-target");await mkdir(separate);
+ await app.close();app=undefined;
+ storageApi.saveConfig(locator,{...initialStorage,paths:{...initialStorage.paths,data:separate}});
+ app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Online",{exact:true}).waitFor();
+ await page.getByRole("button",{name:"New project",exact:true}).first().click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Destination retained");await page.getByRole("button",{name:"Create project",exact:true}).click();
+ await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},portableFile);
+ await page.getByRole("button",{name:"Import portable project",exact:true}).click();await page.getByText(/Project imported · Smoke project/).waitFor();
+ await page.getByRole("button",{name:"Smoke project",exact:true}).click();await page.getByRole("button",{name:/^Repository decision/}).click();
+ assert.equal(await page.getByRole("textbox",{name:"Content",exact:true}).inputValue(),"A persistent delta and UTF-8 🌊");
+ await page.getByRole("button",{name:"Documents",exact:true}).click();await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual r1/}).click();await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r4/}).click();
+ assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
+ const imported=await page.evaluate(p=>window.architect.call("project.list",{limit:40}),project.id);
+ assert.equal(imported.items.length,2);assert.equal(imported.items.find(v=>v.id===project.id).root,null);
+ const importedGitHub=await page.evaluate(p=>window.architect.call("github.status",{projectId:p}),project.id);assert.ok(!importedGitHub.attached);
+ console.log("Portable project: real export, duplicate refusal, new workspace import, notes/documents retained, existing destination preserved, root and GitHub cache excluded PASS");
 }finally{if(client){client.stdin.end();client.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}
