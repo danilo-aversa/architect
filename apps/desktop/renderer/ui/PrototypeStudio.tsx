@@ -134,7 +134,7 @@ type CompositionDescriptor={kind:string;slots:string[];props:string[];states:str
 const compositionRegistry:Readonly<Record<string,CompositionDescriptor>>=Object.freeze(ucsRegistry.components);
 const compositionKeys=Object.keys(compositionRegistry);
 // A descriptor cannot advertise a component absent from the compiled library.
-const compositionKinds:Readonly<Record<string,string>>=Object.freeze(Object.fromEntries(compositionKeys.filter(key=>nativeInstanceKind(key)===compositionRegistry[key].kind).map(key=>[key,compositionRegistry[key].kind])));
+const compositionKinds:Readonly<Record<string,string>>=Object.freeze(Object.fromEntries(compositionKeys.filter(key=>key==="component.composed"||nativeInstanceKind(key)===compositionRegistry[key].kind).map(key=>[key,compositionRegistry[key].kind])));
 function descriptorFor(key:string){return Object.hasOwn(compositionRegistry,key)?compositionRegistry[key]:undefined;}
 function compositionSlots(n:StudioNode):string[]{return descriptorFor(n.componentKey||"")?.slots||[];}
 const compositionFormat=ucsRegistry.format;
