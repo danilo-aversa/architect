@@ -163,6 +163,22 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     if(assets.count){const choice=await dialog.showMessageBox(win,{type:"question",message:"Include UI/UX reference images?",detail:"Images may contain private information. Export metadata only or include original image bytes.",buttons:["Metadata only","Include images","Cancel"],defaultId:0,cancelId:2});if(choice.response===2)return {exported:false};includeAssets=choice.response===1;}
     return core.call("project.export",{projectId,path:r.filePath,includeAssets});
   });
+  ipcMain.handle("architect:project-package-export",async(e,projectId)=>{
+    if(!trusted(e))throw Error("Operation not available.");
+    const r=await dialog.showSaveDialog(win,{title:"Export portable project",defaultPath:join(paths.exports,"architect-project.sqlite"),filters:[{name:"Architect portable project",extensions:["sqlite"]}]});
+    if(r.canceled||!r.filePath)return {exported:false};
+    const assets=await core.call("architecture.ui.asset.count",{projectId});let includeAssets=false;
+    if(assets.count){const choice=await dialog.showMessageBox(win,{type:"question",message:"Include UI/UX reference images?",detail:"The package can contain private authored content. Images are optional.",buttons:["Metadata only","Include images","Cancel"],defaultId:0,cancelId:2});if(choice.response===2)return {exported:false};includeAssets=choice.response===1;}
+    if(!trusted(e))throw Error("Operation not available.");
+    return core.call("project.package.export",{projectId,path:r.filePath,includeAssets});
+  });
+  ipcMain.handle("architect:project-package-import",async e=>{
+    if(!trusted(e))throw Error("Operation not available.");
+    const r=await dialog.showOpenDialog(win,{title:"Import a trusted portable project",properties:["openFile"],filters:[{name:"Architect portable project",extensions:["sqlite"]}]});
+    if(r.canceled||!r.filePaths[0])return null;
+    if(!trusted(e))throw Error("Operation not available.");
+    return core.call("project.package.import",{path:r.filePaths[0]});
+  });
   ipcMain.handle("architect:copy",(e,text)=>{if(!trusted(e)||typeof text!=="string"||Buffer.byteLength(text)>65536)throw Error("Invalid copy request");clipboard.writeText(text);return true;});
   ipcMain.handle("architect:backup",async e=>{if(!trusted(e))throw Error("Operation not available.");
     const r=await dialog.showSaveDialog(win,{title:"Back up all Architect projects",defaultPath:join(paths.backups,"Architect-backup.sqlite"),filters:[{name:"SQLite database",extensions:["sqlite"]}]});
