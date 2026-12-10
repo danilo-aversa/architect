@@ -65,8 +65,8 @@ try{
  await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
  let config=join(mcpData,"mcp-local.json");const cfg=JSON.parse(await readFile(config,"utf8"));
  assert.equal(cfg.token.length,64);
- function createBridge(configPath){
-  const child=spawn(join(applicationDir,"resources","core","architect-mcp.exe"),["--config",configPath],
+ function createBridge(configPath,executablePath=join(applicationDir,"resources","core","architect-mcp.exe")){
+  const child=spawn(executablePath,["--config",configPath],
    {stdio:["pipe","pipe","pipe"],windowsHide:true});
   bridgeProcesses.add(child);
   child.stderr.resume();
@@ -1159,7 +1159,29 @@ try{
  const second=await page.evaluate(async({p,id,req})=>window.architect.call("chat.create",{projectId:p,id,requestId:req,label:"Smoke worker 2",role:"QA",area:"Verification",provider:"ChatGPT",link:""}),{p:project.id,id:randomUUID(),req:randomUUID()});
  const secondGrant=await page.evaluate(({p,s})=>window.architect.workerEnable(p,{workerSlotId:s.id,workerConversationId:s.conversationId},"local"),{p:project.id,s:second});
  const secondCfg=JSON.parse(await readFile(secondGrant.configPath,"utf8"));assert.notEqual(secondCfg.token,workerCfg.token);assert.notEqual(secondCfg.port,workerCfg.port);
- const firstPeer=createBridge(workerGrant.configPath),secondPeer=createBridge(secondGrant.configPath);
+ const workerBundles=await mkdtemp(resolve(".architect-worker-bundles-"));
+ const setup=join(workerBundles,"setup");
+ async function bindWorker(grant){
+  const suffix=grant.grantId.slice(0,8),name="architect-worker-"+suffix;
+  const descriptor=join(workerBundles,name+".json"),archive=join(workerBundles,name+".zip"),expanded=join(workerBundles,name);
+  const command={command:grant.bridge,args:["--config",grant.configPath]};
+  await writeFile(descriptor,JSON.stringify({mcpServers:{[name]:command}}));
+  execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-File",join(setup,"Bind-ArchitectLocal.ps1"),
+   "-OutputZip",archive,"-ClientConfigPath",descriptor],{windowsHide:true,stdio:"pipe"});
+  await mkdir(expanded);
+  execFileSync("tar.exe",["-xf",archive,"-C",expanded],{windowsHide:true,stdio:"pipe"});
+  const manifest=JSON.parse(await readFile(join(expanded,"plugin.json"),"utf8"));
+  assert.equal(manifest.name,"architect-local-worker-"+grant.grantId);
+  const mcp=JSON.parse(await readFile(join(expanded,"mcp.json"),"utf8"));
+  assert.deepEqual(mcp.mcpServers,{[name]:{...command,type:"stdio"}});
+  return mcp.mcpServers[name];
+ }
+ let firstBinding,secondBinding;
+ try{
+  execFileSync(process.execPath,[resolve("scripts/prepare-remote-plugin.mjs"),setup,"local"],{windowsHide:true,stdio:"pipe"});
+  firstBinding=await bindWorker(workerGrant);secondBinding=await bindWorker(secondGrant);
+ }finally{await rm(workerBundles,{recursive:true,force:true});}
+ const firstPeer=createBridge(firstBinding.args[1],firstBinding.command),secondPeer=createBridge(secondBinding.args[1],secondBinding.command);
  try{
   await Promise.all([firstPeer.initialize(),secondPeer.initialize()]);
   const [direction,assigned,other,denied]=await Promise.all([
@@ -1170,7 +1192,7 @@ try{
   assert.equal(JSON.parse(assigned.content[0].text).record.id,coordinatorWorkId);
   assert.equal(JSON.parse(other.content[0].text).record.id,second.id);
   assert.equal(denied.isError,true);
-  console.log("Coordinator MCP: Direction and two Worker processes served concurrently with isolated scopes PASS");
+  console.log("Coordinator MCP: Direction and two Worker processes from distinct bound archives served concurrently with isolated scopes PASS");
  }finally{
   firstPeer.child.stdin.end();firstPeer.child.kill();
   secondPeer.child.stdin.end();secondPeer.child.kill();

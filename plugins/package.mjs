@@ -1,5 +1,5 @@
 import { readFile, writeFile, mkdir, cp, stat } from "node:fs/promises";
-import { resolve, dirname } from "node:path";
+import { resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -17,12 +17,22 @@ const meta=manifest.extensions["com.openai"];
 manifest.name="architect-"+mode;
 meta.interface.displayName=mode==="local"?"Architect Local":"Architect Remote";
 let mcp, mapping;
+let serverName="architect";
 if (mode==="local") {
   if (!opts.has("--bridge") || !opts.has("--config") || opts.has("--url") || opts.has("--registered-app")) throw Error("Local requires --bridge, --config and --out");
   const bridge=resolve(opts.get("--bridge"));
   if (!(await stat(bridge)).isFile()) throw Error("Bridge must be an existing executable file");
   meta.requires_local_executor=true;
-  mcp={type:"stdio",command:bridge,args:["--config",resolve(opts.get("--config"))]};
+  const config=resolve(opts.get("--config"));
+  const worker=/^mcp-chat-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})[.]json$/i.exec(basename(config));
+  if(worker){
+    const id=worker[1].toLowerCase(),label=id.slice(0,8);
+    manifest.name="architect-local-worker-"+id;
+    meta.interface.displayName="Architect Local Worker "+label;
+    meta.interface.shortDescription="Scoped chat assignment";
+    serverName="architect-worker-"+label;
+  }
+  mcp={type:"stdio",command:bridge,args:["--config",config]};
 } else {
   if (opts.has("--bridge") || opts.has("--config") || (opts.has("--url")===opts.has("--registered-app"))) throw Error("Remote requires exactly one connection option");
   if (opts.has("--url")) {
@@ -42,6 +52,6 @@ await mkdir(out);
 const json=async(name,value)=>writeFile(resolve(out,name),JSON.stringify(value,null,2)+"\n",{flag:"wx"});
 await cp(resolve(root,"architect/skills"),resolve(out,"skills"),{recursive:true,errorOnExist:true,force:false});
 await json("plugin.json",manifest);
-if(mcp) await json("mcp.json",{$schema:"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",mcpServers:{architect:mcp}});
+if(mcp) await json("mcp.json",{$schema:"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",mcpServers:{[serverName]:mcp}});
 if(mapping) await json(".app.json",mapping);
 console.log("Created "+manifest.name+" at "+out+"; live client connection not verified.");
