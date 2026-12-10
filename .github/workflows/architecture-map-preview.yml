@@ -1,7 +1,7 @@
 name: Architecture map preview
 on:
   push:
-    branches: [feature/architecture-map]
+    branches: [feature/architecture-map, qa/architecture-map-integration]
     paths:
       - ".github/architecture-map-preview-request.txt"
       - ".github/workflows/architecture-map-preview.yml"
@@ -9,11 +9,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: architecture-map-preview-branch
+  group: architecture-map-preview-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   preview:
-    if: github.ref == 'refs/heads/feature/architecture-map'
+    if: github.ref == 'refs/heads/feature/architecture-map' || github.ref == 'refs/heads/qa/architecture-map-integration'
     runs-on: windows-latest
     timeout-minutes: 20
     env:
