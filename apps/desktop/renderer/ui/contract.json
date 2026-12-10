@@ -483,6 +483,7 @@
     "RelationshipForm",
     "RepositoryPanel",
     "LocalGitChangesDialog",
+    "RepositoryScanChangesDialog",
     "SourceLines",
     "WorkGithubLinks",
     "WorkPanel",
