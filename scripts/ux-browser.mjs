@@ -632,7 +632,8 @@ async function nativeCatalogueAudit(){
   assert.ok(instances.every(n=>registry.components[n.componentKey]));
   await source.fill(JSON.stringify({format:registry.format,library:registry.library,frame,nodes:instances}));
   await editor.getByRole("button",{name:"Import composition JSON",exact:true}).click();
-  await canonical.getByRole("checkbox",{name:"Notifications",exact:true}).waitFor();
+  await editor.getByText("Imported source composition",{exact:true}).waitFor().catch(async e=>{throw Error("Import status: "+JSON.stringify(await editor.locator('[role=status]').allTextContents())+" | "+String(e));});
+  await canonical.getByRole("checkbox",{name:"Notifications",exact:true}).waitFor().catch(async e=>{throw Error("Composition: "+(await canonical.innerText()).slice(0,2000)+" | "+String(e));});
   await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
   const native=JSON.parse(await source.inputValue());
   assert.equal(native.nodes.length,instances.length);assert.deepEqual(native.nodes.find(n=>n.id===table).tableData,tableData);
