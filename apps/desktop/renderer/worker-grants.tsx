@@ -1,5 +1,5 @@
 import { Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, Button, Icon } from "./ui/index.js";
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import type {McpStatus} from "./local-mcp";
 type Slot={id:string;label:string;role:string;availability:string;conversationId:string};
 type Props={projectId:string;mode:"local"|"remote";documents:Array<{id:string;title:string}>;registers:Array<{id:string;name:string}>;repo:{root:string|null;scopeId:string|null;ready:boolean}|null;moreDocuments:()=>void;moreRegisters:()=>void;refreshRepository:()=>void;hasMoreDocuments:boolean;hasMoreRegisters:boolean;github:{scopeId:string;fullName:string;private:boolean}|null};
@@ -12,12 +12,21 @@ export function WorkerGrants({projectId,mode,documents,registers,repo,github,mor
  useEffect(()=>{setShareGithub(false);},[github?.scopeId]);
  const [doc,setDoc]=useState(""),[docWrite,setDocWrite]=useState(false),[reg,setReg]=useState(""),[regWrite,setRegWrite]=useState(false),[ack,setAck]=useState(false);
  const chosen=slots.find(v=>v.id===selected),remote=mode==="remote";
+ const refreshRequest=useRef(0);
  async function refresh(offset=0){
+  const request=++refreshRequest.current;
   try{const [current,page]=await Promise.all([api.workerList(projectId,mode),api.call<{items:Slot[];nextOffset:number|null}>("chat.list",{projectId,offset,limit:40})]);
+   if(request!==refreshRequest.current)return;
    setGrants(current);setSlots(v=>offset?[...v,...page.items]:page.items);setMore(page.nextOffset);
-  }catch(e){setMessage(String(e));}
+  }catch(e){if(request===refreshRequest.current)setMessage(String(e));}
  }
- useEffect(()=>{void refresh();},[projectId,mode]);
+ useEffect(()=>{
+  void refresh();
+  const unsubscribe=api.onCollaborationChanged(change=>{
+   if(change.projectId===projectId&&change.retiredConversationId)void refresh();
+  });
+  return()=>{refreshRequest.current++;unsubscribe();};
+ },[projectId,mode]);
  useEffect(()=>{setSource(false);},[repo?.scopeId]);
  async function create(){
   if(!chosen||busy||remote&&!ack)return;setBusy(true);setMessage("");
