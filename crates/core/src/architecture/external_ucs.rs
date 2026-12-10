@@ -54,7 +54,7 @@ fn composition(m:&Value,c:&Value,complete:bool)->Result<()>{
     for (id,n) in &by_id{
         let desc=registry[s(n,"componentKey")?];let mut list=Vec::new();
         for slot in arr(desc,"slots",32)?{
-            let name=s(slot,"name")?;let empty=Vec::new();let values=match n["slots"].get(name){Some(v)=>v.as_array().ok_or_else(||anyhow!("External UCS: invalid slot array"))?,None=>&empty};
+            let name=s(slot,"name")?;let values:&[Value]=match n["slots"].get(name){Some(v)=>v.as_array().ok_or_else(||anyhow!("External UCS: invalid slot array"))?.as_slice(),None=>&[]};
             ensure!(values.len()<=slot["max"].as_u64().unwrap() as usize&&(!complete||values.len()>=slot["min"].as_u64().unwrap() as usize),"External UCS: slot cardinality");
             let accepted=arr(slot,"accepts",512)?;
             for child in values{let cid=child.as_str().ok_or_else(||anyhow!("External UCS: invalid child ID"))?;let cn=by_id.get(cid).ok_or_else(||anyhow!("External UCS: unknown child"))?;ensure!(cid!=root&&parents.insert(cid)&&(accepted.is_empty()||accepted.contains(&cn["componentKey"])),"External UCS: invalid child or duplicate parent");list.push(cid);}
