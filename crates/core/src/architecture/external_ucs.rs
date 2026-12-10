@@ -109,6 +109,95 @@ pub(super) fn registered_library(c:&Connection,p:&str,id:&str,ui:&Value)->Result
     }
     Ok(())
 }
+// MCP uses the same validated and revisioned external design as Studio.
+// Only declared design data is edited; no preview execution or source writes.
+pub(super) fn read_mcp(a:&Value,v:&Value)->Result<Value>{
+    let ui=&v["model"]["ui"];let design=&ui["externalComposition"];
+    let library=ui.get("externalLibrary").unwrap_or(&design["manifest"]);
+    let section=a["section"].as_str().unwrap_or("library");let (_,offset)=page(a);
+    ensure!(offset==0||a["revision"]==v["revision"],"Supply exact revision for continuation");
+    let items:Vec<Value>=match section{
+        "library"=>arr(library,"components",512)?.clone(),
+        "externalScreens"|"frames"=>arr(design,"screens",64)?.iter().map(|screen|json!({"id":screen["id"],"name":screen["name"],"scenario":screen["scenario"],"rootId":screen["composition"]["rootId"],"nodeCount":screen["composition"]["nodes"].as_array().map(|n|n.len()).unwrap_or(0),"source":screen["source"]})).collect(),
+        "externalNodes"|"nodes"=>{let screen=s(a,"screen")?;let item=arr(design,"screens",64)?.iter().find(|x|x["id"]==screen||x["name"]==screen).ok_or_else(||anyhow!("Unknown external screen"))?;arr(&item["composition"],"nodes",4000)?.clone()},
+        _=>bail!("Choose library, externalScreens or externalNodes")
+    };
+    let limit=a["limit"].as_u64().unwrap_or(20).clamp(1,100) as usize;let total=items.len();let start=(offset as usize).min(total);let end=(start+limit).min(total);
+    shared_page(a,items[start..end].to_vec(),end<total,offset,json!({"id":v["id"],"revision":v["revision"],"section":section,"initialScreen":design["initialScreen"],"total":total,"external":true,"libraryId":library["libraryId"],"libraryRevision":library["revision"]}))
+}
+fn external_screen_mut<'a>(design:&'a mut Value,op:&Value)->Result<&'a mut Value>{
+    let screen=id(op,"screenId")?;
+    design["screens"].as_array_mut().ok_or_else(||anyhow!("Invalid external screens"))?.iter_mut().find(|x|x["id"]==screen).ok_or_else(||anyhow!("Unknown external screen"))
+}
+fn external_node_mut<'a>(screen:&'a mut Value,op:&Value)->Result<&'a mut Value>{
+    let node=id(op,"nodeId")?;
+    screen["composition"]["nodes"].as_array_mut().ok_or_else(||anyhow!("Invalid external nodes"))?.iter_mut().find(|n|n["id"]==node).ok_or_else(||anyhow!("Unknown external node"))
+}
+pub(super) fn edit_mcp(c:&Connection,p:&str,ui:&mut Value,ops:&[Value])->Result<()>{
+    ensure!(ops.len()<=256,"Use bounded external edit batches");
+    let mut at=0;
+    if ops.first().is_some_and(|op|op["op"]=="useProjectLibrary"){
+        ensure!(ui.get("externalComposition").is_none()&&ui.get("frames").is_none()&&ui["nodes"].as_array().is_some_and(|n|n.is_empty()),"Only an empty prototype can adopt a project library");
+        let op=&ops[0];let library_id=id(op,"libraryEntityId")?;let revision=s(op,"libraryEntityRevision")?;
+        let current=entity(c,p,library_id)?;active(&current)?;
+        let stored=historical_entity(c,p,library_id,revision)?;
+        ensure!(stored["model"]["ui"]["key"]=="library.external","Choose the registered project library");
+        let manifest=validate_library(&stored["model"]["ui"]["externalLibrary"])?;
+        ensure!(manifest["projectId"]==p,"Library belongs to another project");
+        ui["externalComposition"]=json!({"format":"architect-project-design-v1","manifest":manifest,"screens":[],"initialScreen":""});at=1;
+    }
+    let design=ui.get_mut("externalComposition").ok_or_else(||anyhow!("Select a project library first"))?;
+    for op in &ops[at..]{
+        match s(op,"op")?{
+            "addExternalScreen"=>{
+                let i=id(op,"screenId")?;let name=field(op,"name",64,true)?;let m=&design["manifest"];
+                let screen=json!({"id":i,"name":name,"scenario":op["scenario"],"composition":{"format":"architect-project-composition-v1","projectId":p,"libraryId":m["libraryId"],"libraryRevision":m["revision"],"rootId":null,"nodes":[]}});
+                let frames=design["screens"].as_array_mut().ok_or_else(||anyhow!("Invalid screens"))?;
+                ensure!(!frames.iter().any(|f|f["id"]==i||f["name"]==name),"External screen already exists");frames.push(screen);
+                if design["initialScreen"].as_str().unwrap_or("").is_empty(){design["initialScreen"]=json!(i);}
+            },
+            "renameExternalScreen"=>{let name=field(op,"name",64,true)?;external_screen_mut(design,op)?["name"]=json!(name);},
+            "setExternalScenario"=>{external_screen_mut(design,op)?["scenario"]=op["scenario"].clone();},
+            "setExternalInitial"=>{let i=id(op,"screenId")?;external_screen_mut(design,op)?;design["initialScreen"]=json!(i);},
+            "removeExternalScreen"=>{
+                let i=id(op,"screenId")?;external_screen_mut(design,op)?;
+                let frames=design["screens"].as_array_mut().unwrap();frames.retain(|f|f["id"]!=i);
+                let next=frames.first().map(|f|f["id"].clone()).unwrap_or(Value::Null);
+                if design["initialScreen"]==i{design["initialScreen"]=next;}
+            },
+            "putExternalNode"=>{
+                let node=op.get("node").ok_or_else(||anyhow!("Node required"))?;let i=id(node,"id")?;
+                let screen=external_screen_mut(design,op)?;let nodes=screen["composition"]["nodes"].as_array_mut().unwrap();
+                if let Some(old)=nodes.iter_mut().find(|n|n["id"]==i){*old=node.clone();}else{nodes.push(node.clone());}
+            },
+            "setExternalRoot"=>{let root=op.get("nodeId").ok_or_else(||anyhow!("Root ID required"))?;ensure!(root.is_null()||root.as_str().is_some_and(uuid),"Invalid root ID");external_screen_mut(design,op)?["composition"]["rootId"]=root.clone();},
+            "setExternalProperty"=>{
+                let field=s(op,"property")?;ensure!(prop(field),"Invalid property name");
+                let node=external_node_mut(external_screen_mut(design,op)?,op)?;
+                let props=node["props"].as_object_mut().ok_or_else(||anyhow!("Invalid node properties"))?;
+                let value=op.get("value").ok_or_else(||anyhow!("Property value required; null removes it"))?;
+                if value.is_null(){props.remove(field);}else{props.insert(field.to_owned(),value.clone());}
+            },
+            "setExternalSlot"=>{
+                let field=s(op,"slot")?;ensure!(prop(field),"Invalid slot name");
+                let children=op["children"].as_array().ok_or_else(||anyhow!("Slot children must be an array"))?;
+                let node=external_node_mut(external_screen_mut(design,op)?,op)?;node["slots"][field]=json!(children);
+            },
+            "removeExternalNode"=>{
+                let i=id(op,"nodeId")?;let screen=external_screen_mut(design,op)?;let graph=&mut screen["composition"];
+                let nodes=graph["nodes"].as_array_mut().unwrap();ensure!(nodes.iter().any(|n|n["id"]==i),"Unknown external node");
+                let mut removed=HashSet::from([i.to_owned()]);
+                loop{let prior=removed.len();for n in nodes.iter(){if n["id"].as_str().is_some_and(|id|removed.contains(id)){for children in n["slots"].as_object().into_iter().flat_map(|x|x.values()){for child in children.as_array().into_iter().flatten(){if let Some(id)=child.as_str(){removed.insert(id.to_owned());}}}}}if removed.len()==prior{break;}}
+                nodes.retain(|n|!n["id"].as_str().is_some_and(|id|removed.contains(id)));
+                for n in nodes.iter_mut(){if let Some(slots)=n["slots"].as_object_mut(){for children in slots.values_mut(){if let Some(list)=children.as_array_mut(){list.retain(|child|!child.as_str().is_some_and(|id|removed.contains(id)));}}}}
+                if graph["rootId"].as_str().is_some_and(|id|removed.contains(id)){graph["rootId"]=Value::Null;}
+            },
+            _=>bail!("Unknown external prototype edit operation")
+        }
+    }
+    *design=validate(design)?;Ok(())
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -125,6 +214,23 @@ mod tests{
         let registered=super::super::dispatch(&mut db,"architecture.save",&library_request).unwrap();assert_eq!(registered["model"]["ui"]["externalLibrary"],stored["manifest"]);
         let loaded=super::super::dispatch(&mut db,"architecture.get",&json!({"projectId":project,"id":library_record})).unwrap();assert_eq!(loaded["model"]["ui"]["externalLibrary"],stored["manifest"]);
         let mut duplicate=library_request.clone();duplicate["id"]=json!(Uuid::new_v4().to_string());assert!(super::super::dispatch(&mut db,"architecture.save",&duplicate).is_err());
+        // Real project library is read incrementally by MCP; no giant manifest
+        // is supplied by the AI when it creates a design.
+        let lib_read=super::super::dispatch(&mut db,"architecture.shared.prototype.read",&json!({"projectId":project,"id":library_record,"section":"library","limit":1})).unwrap();
+        assert_eq!(lib_read["items"].as_array().unwrap().len(),1);assert_eq!(lib_read["nextOffset"],1);
+        let mcp_record=Uuid::new_v4().to_string();let mcp_screen=Uuid::new_v4().to_string();let mcp_root=Uuid::new_v4().to_string();let mcp_child=Uuid::new_v4().to_string();
+        let create=json!({"projectId":project,"architectureWrite":true,"id":mcp_record,"name":"AI authoring","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.external.mcp","provenance":"Declared","nodes":[]}}});
+        assert_eq!(super::super::dispatch(&mut db,"architecture.shared.create",&create).unwrap()["revision"],"1");
+        let mut edit=json!({"projectId":project,"architectureWrite":true,"id":mcp_record,"revision":"1","operations":[{"op":"useProjectLibrary","libraryEntityId":library_record,"libraryEntityRevision":"1"},{"op":"addExternalScreen","screenId":mcp_screen,"name":"Main","scenario":{"width":800,"height":500,"theme":"light"}},{"op":"putExternalNode","screenId":mcp_screen,"node":{"id":mcp_root,"componentKey":"test.panel","componentRevision":rev,"props":{},"slots":{"body":[mcp_child]}}},{"op":"putExternalNode","screenId":mcp_screen,"node":{"id":mcp_child,"componentKey":"test.text","componentRevision":rev,"props":{"text":"From MCP"},"slots":{}}},{"op":"setExternalRoot","screenId":mcp_screen,"nodeId":mcp_root}]});
+        assert_eq!(super::super::dispatch(&mut db,"architecture.shared.prototype.edit",&edit).unwrap()["revision"],"2");
+        assert!(super::super::dispatch(&mut db,"architecture.shared.prototype.edit",&edit).is_err());
+        let read=json!({"projectId":project,"id":mcp_record,"revision":"2","section":"externalNodes","screen":mcp_screen});
+        let nodes=super::super::dispatch(&mut db,"architecture.shared.prototype.read",&read).unwrap();assert_eq!(nodes["total"],2);assert_eq!(nodes["items"][1]["props"]["text"],"From MCP");
+        edit["revision"]=json!("2");edit["operations"]=json!([{"op":"setExternalProperty","screenId":mcp_screen,"nodeId":mcp_child,"property":"text","value":"Edited by MCP"}]);
+        edit["architectureWrite"]=json!(false);assert!(super::super::dispatch(&mut db,"architecture.shared.prototype.edit",&edit).is_err());edit["architectureWrite"]=json!(true);
+        assert_eq!(super::super::dispatch(&mut db,"architecture.shared.prototype.edit",&edit).unwrap()["revision"],"3");
+        let saved=super::super::dispatch(&mut db,"architecture.get",&json!({"projectId":project,"id":mcp_record})).unwrap();assert_eq!(saved["model"]["ui"]["externalComposition"]["screens"][0]["composition"]["nodes"][1]["props"]["text"],"Edited by MCP");
+        edit["revision"]=json!("3");edit["operations"][0]["value"]=json!(42);assert!(super::super::dispatch(&mut db,"architecture.shared.prototype.edit",&edit).is_err());
         let record=Uuid::new_v4().to_string();let mut request=json!({"projectId":project,"id":record,"name":"External design","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.external.persist","provenance":"Declared","externalComposition":stored}}});
         let first=super::super::dispatch(&mut db,"architecture.save",&request).unwrap();assert_eq!(first["model"]["ui"]["externalComposition"],stored);
         let mut unregistered=request.clone();unregistered["id"]=json!(Uuid::new_v4().to_string());unregistered["model"]["ui"]["key"]=json!("prototype.external.invalid");unregistered["model"]["ui"]["externalComposition"]["manifest"]["components"][0]["label"]=json!("Different component contract");assert!(super::super::dispatch(&mut db,"architecture.save",&unregistered).is_err());
