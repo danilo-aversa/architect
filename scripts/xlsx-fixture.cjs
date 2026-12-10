@@ -22,4 +22,17 @@ const fixture=()=>({
  "xl/worksheets/sheet2.xml":sheet('<row r="1">'+inline("A1","Name")+'</row><row r="2">'+inline("A2","R&amp;D")+'</row>')
 });
 
-module.exports={zip,fixture,inline,sheet};
+function linkedFixture(){
+ const parts=fixture();
+ const path="xl/worksheets/sheet1.xml";
+ const links='<hyperlinks><hyperlink ref="A1" r:id="header"/><hyperlink ref="A2" r:id="web"/>'+
+  '<hyperlink ref="A3" r:id="file"/><hyperlink ref="B3:B4" location="&apos;Second&apos;!A2"/></hyperlinks>';
+ parts[path]=parts[path].replace("<worksheet ","<worksheet xmlns:r=\""+rel+"\" ").replace("</worksheet>",links+"</worksheet>");
+ parts["xl/worksheets/_rels/sheet1.xml.rels"]='<Relationships xmlns="'+pkg+'">'+
+  '<Relationship Id="header" Type="'+rel+'/hyperlink" Target="https://example.test/columns" TargetMode="External"/>'+
+  '<Relationship Id="web" Type="'+rel+'/hyperlink" Target="https://example.test/record/007" TargetMode="External"/>'+
+  '<Relationship Id="file" Type="'+rel+'/hyperlink" Target="file:///C:/Secret" TargetMode="External"/>'+
+  '</Relationships>';
+ return parts;
+}
+module.exports={zip,fixture,linkedFixture,inline,sheet};

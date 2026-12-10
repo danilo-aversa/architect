@@ -255,7 +255,7 @@ try{
  assert.equal(await page.getByRole("textbox",{name:"Search rows",exact:true}).inputValue(),"007");
  await page.getByRole("button",{name:"Import data",exact:true}).click();
  console.log("Register views: persisted query, column visibility and width after reopening PASS");
- const xlsxInput=join(data,"Workbook fixture.xlsx");await writeFile(xlsxInput,workbookFixture.zip(workbookFixture.fixture()));
+ const xlsxInput=join(data,"Workbook fixture.xlsx");await writeFile(xlsxInput,workbookFixture.zip(workbookFixture.linkedFixture()));
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});dialog.showMessageBox=async()=>({response:1});},xlsxInput);
  await page.getByRole("button",{name:"Import Excel workbook",exact:true}).click();
  await page.getByRole("button",{name:/^First$/}).waitFor();await page.getByRole("button",{name:/^Second$/}).waitFor();
@@ -263,10 +263,25 @@ try{
  await page.getByRole("textbox",{name:"ID row 1",exact:true}).waitFor();
  assert.equal(await page.getByRole("textbox",{name:"ID row 1",exact:true}).inputValue(),"007");
  assert.equal(await page.getByRole("textbox",{name:"Expression row 1",exact:true}).inputValue(),"=1+2");
+ await app.evaluate(({clipboard})=>{
+  globalThis.originalRegisterClipboardWrite=clipboard.writeText;
+  clipboard.writeText=value=>{globalThis.copiedRegisterSource=value;};
+ });
+ try{
+  await page.getByRole("button",{name:"Copy source link for ID row 1",exact:true}).click();
+  await page.getByText("Source link copied",{exact:true}).waitFor();
+  assert.equal(await app.evaluate(()=>globalThis.copiedRegisterSource),"https://example.test/record/007");
+  await page.getByRole("button",{name:"Copy source link for ID header",exact:true}).click();
+  for(let retry=0;retry<30&&await app.evaluate(()=>globalThis.copiedRegisterSource)!=="https://example.test/columns";retry++)
+   await page.waitForTimeout(35);
+  assert.equal(await app.evaluate(()=>globalThis.copiedRegisterSource),"https://example.test/columns");
+ }finally{
+  await app.evaluate(({clipboard})=>{clipboard.writeText=globalThis.originalRegisterClipboardWrite;});
+ }
  await page.getByRole("button",{name:"Second",exact:true}).click();
  await page.getByRole("textbox",{name:"Name row 1",exact:true}).waitFor();
  assert.equal(await page.getByRole("textbox",{name:"Name row 1",exact:true}).inputValue(),"R&D");
- console.log("Packaged XLSX: multi-sheet transactional import and literal formula preservation PASS");
+ console.log("Packaged XLSX: multi-sheet transactional import and literal formula and source hyperlink preservation PASS");
  const columnInput=join(data,"Column conversion.csv");
  await writeFile(columnInput,"Cost,Code\n12,007\n0,000\n");
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},columnInput);
@@ -1249,6 +1264,14 @@ try{
  },project.id);
  assert.equal(carriedReference.name,"Repository decision");
  assert.equal(carriedReference.targetKind,"note");
+ const carriedSheetLink=await page.evaluate(async projectId=>{
+  const list=await window.architect.call("register.list",{projectId,limit:40});
+  const reg=list.items.find(table=>table.name==="First");
+  const sheet=await window.architect.call("register.query",{projectId,registerId:reg.id});
+  const column=sheet.register.columns.find(col=>col.name==="ID");
+  return [column.sourceLink,sheet.items[0].cells[column.id].sourceLink];
+ },project.id);
+ assert.deepEqual(carriedSheetLink,["https://example.test/columns","https://example.test/record/007"]);
  console.log("Portable project: real export, duplicate refusal, new workspace import, notes/documents and register references retained, existing destination preserved, root and GitHub cache excluded PASS");
 
  await page.getByRole("button",{name:"UI/UX",exact:true}).click();

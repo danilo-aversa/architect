@@ -77,4 +77,11 @@ async function readPackage(path,label){
   return bytes.subarray(0,size);
  }finally{await f.close();}
 }
-module.exports={openPackage,readPackage,check,children,child,attr,relationships,resolveRel,REL};
+function webLink(target){
+ if(typeof target!=="string"||target.length>2048||/[\u0000-\u001f\u007f]/.test(target))return null;
+ try{
+  const url=new URL(target);
+  return ["http:","https:"].includes(url.protocol)&&!url.username&&!url.password?url:null;
+ }catch{return null;}
+}
+module.exports={openPackage,readPackage,check,children,child,attr,relationships,resolveRel,webLink,REL};

@@ -109,13 +109,16 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   ipcMain.handle("architect:register-import",async(e,projectId,delimiter)=>{
     if(!trusted(e)||!["comma","semicolon","tab","xlsx"].includes(delimiter))throw Error("Invalid import request");
     if(delimiter==="xlsx"){
+      const instance=core;
       const selection=await dialog.showOpenDialog(win,{title:"Import Excel workbook",properties:["openFile"],filters:[{name:"Excel workbook",extensions:["xlsx"]}]});
       if(selection.canceled||!selection.filePaths[0])return null;
       const {readWorkbook}=require("./xlsx-import.cjs");const preview=await readWorkbook(selection.filePaths[0]);
-      const answer=await dialog.showMessageBox(win,{type:"question",buttons:["Cancel","Import workbook"],defaultId:0,cancelId:0,title:"Preview workbook import",message:preview.sheets.length+" worksheets · "+preview.rows+" data rows",detail:preview.sheets.map(s=>s.name+(s.hidden?" (hidden)":"")+": "+(s.rows.length-1)+" rows, "+s.rows[0].length+" columns").join("\n")+"\n\nOne new register per sheet. Cells are imported as text; formulas are inert and no existing register is overwritten."});
+      if(!trusted(e)||instance!==core)throw Error("Workspace changed during import.");
+      const answer=await dialog.showMessageBox(win,{type:"question",buttons:["Cancel","Import workbook"],defaultId:0,cancelId:0,title:"Preview workbook import",message:preview.sheets.length+" worksheets · "+preview.rows+" data rows",detail:preview.sheets.map(s=>s.name+(s.hidden?" (hidden)":"")+": "+(s.rows.length-1)+" rows, "+s.rows[0].length+" columns").join("\n")+"\n\nOne new register per sheet. Cells are imported as text; formulas are inert. "+preview.linkedCells+" linked cells and headers retain their source links."+(preview.omittedLinks?" "+preview.omittedLinks+" unsupported hyperlinks will be omitted.":"")});
       if(answer.response!==1)return null;
       const actual=await readWorkbook(selection.filePaths[0]);if(actual.digest!==preview.digest)throw Error("Workbook changed since preview; select it again");
-      return core.call("register.import.workbook",{projectId,sheets:actual.sheets});
+      if(!trusted(e)||instance!==core)throw Error("Workspace changed during import.");
+      return instance.call("register.import.workbook",{projectId,sheets:actual.sheets});
     }
     const selection=await dialog.showOpenDialog(win,{title:"Import CSV or TSV as a new register",properties:["openFile"],filters:[{name:"Delimited UTF-8",extensions:["csv","tsv","txt"]}]});
     if(selection.canceled||!selection.filePaths[0])return null;

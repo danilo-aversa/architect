@@ -91,6 +91,7 @@ fn collaboration(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
 }
 fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let mut args=project_args(a)?;args["registerId"]=json!(id(a,"registerId")?);
+    args["includeReferences"]=json!(false);
     match m{
         "shared.register.info"=>{
             let r=super::registers::dispatch(c,"register.get",&args)?;let(l,o)=paging(a,20);
@@ -114,7 +115,7 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "shared.register.query"=>{
             let cols=a.get("columnIds").and_then(Value::as_array).ok_or_else(||anyhow!("Explicit columnIds required"))?;
             ensure!(!cols.is_empty()&&cols.len()<=8,"Select 1–8 columns per request");
-            let(l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);args["columnIds"]=json!(cols);args["includeReferences"]=json!(false);
+            let(l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);args["columnIds"]=json!(cols);
             for k in ["query","sortColumnId","direction","filters"]{if let Some(v)=a.get(k){args[k]=v.clone();}}
             let r=super::registers::dispatch(c,"register.query",&args)?;
             let items=r["items"].as_array().unwrap().iter().map(|row|{
@@ -130,7 +131,6 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             page_view(a,&r,items,json!({"registerId":args["registerId"],"totalRows":r["totalRows"],"columnIds":cols}),o)
         },
         "shared.register.cell"=>{
-            args["includeReferences"]=json!(false);
             args["rowId"]=json!(id(a,"rowId")?);args["columnId"]=json!(id(a,"columnId")?);
             let r=super::registers::dispatch(c,"register.cell.get",&args)?;check_revision(a,&r)?;
             field_window(a,"value",&r["value"],json!({"registerId":args["registerId"],"rowId":args["rowId"],"columnId":args["columnId"],"revision":r["revision"]}))
