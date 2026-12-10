@@ -59,7 +59,7 @@ class AutomaticPreviewClient{
  async screens(p){const s=this.require(p);return s.analysis.routes.map(({key,label,revision})=>({key,label,revision}));}
  async acquire(p,key){const s=this.require(p),r=s.analysis.routes.find(r=>r.key===key);ensure(r,"Unknown discovered screen");const live=await safeFile(s.sourceRoot,r.path);ensure(hash(await fsp.readFile(live))===r.sourceHash,"Source changed; run Discover UI again");return structuredClone({key:r.key,label:r.label,revision:r.revision,composition:r.composition,scenario:r.scenario});}
  entry(stage,composition,scenario,route){
-  const a=stage.analysis,components=a.components,imports=components.map((c,i)=>"import {"+(c.exportName==="default"?"default":c.exportName)+" as C"+i+"} from "+json("./"+c.path)+";").join("\n");
+  const a=stage.analysis,used=new Set(composition.nodes.map(n=>n.componentKey)),components=route?[]:a.components.filter(c=>used.has(c.key)),imports=components.map((c,i)=>"import {"+(c.exportName==="default"?"default":c.exportName)+" as C"+i+"} from "+json("./"+c.path)+";").join("\n");
   const css=a.styles.map(p=>"import "+json("./"+p)+";").join("\n"),defs=components.map((c,i)=>json(c.key)+":{component:C"+i+",fixture:"+json(c.fixture)+",callbacks:"+json(c.callbacks)+",children:"+c.children+"}").join(",");
   const routeImport=route?"import {"+(route.exportName==="default"?"default":route.exportName)+" as ActualView} from "+json("./"+route.path)+";\n":"";
   const code="import React from 'react'; import {createRoot} from 'react-dom/client';\n"+imports+"\n"+css+"\n"+routeImport+"\n"+
@@ -71,24 +71,24 @@ class AutomaticPreviewClient{
    "window.__ucsReady=true;";
   return code;
  }
- async build(stage,composition,scenario,route,epoch){
+ async build(stage,composition,scenario,route,epoch,instrument=true){
   const name=".ucs-preview-"+randomUUID(),entry=name+".tsx",html=name+".html",file=route?path.join(stage.root,route.path):null,source=file?await fsp.readFile(file,"utf8"):null;
   try{
-   if(route)await fsp.writeFile(file,patchRoute(route,stage.analysis.manifest,composition,source,{instrument:true}));
+   if(route)await fsp.writeFile(file,patchRoute(route,stage.analysis.manifest,composition,source,{instrument}));
    await fsp.writeFile(path.join(stage.root,entry),this.entry(stage,composition,scenario,route),{flag:"wx"});
    await fsp.writeFile(path.join(stage.root,html),'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' data:; font-src \'self\' data:; connect-src \'none\'; object-src \'none\'; base-uri \'none\'"></head><body style="margin:0"><div id="root"></div><script type="module" src="./'+entry+'"></script></body></html>',{flag:"wx"});
    const output=await this.workerCall(stage,"build",{entry:html},epoch);return {output,file:path.join(output,html)};
   }finally{if(file)await fsp.writeFile(file,source);await fsp.rm(path.join(stage.root,entry),{force:true});await fsp.rm(path.join(stage.root,html),{force:true});}
  }
- async mount(stage,graph,scenario,route,epoch){
-  const bundle=await this.build(stage,graph,scenario,route,epoch),{BrowserWindow,session}=this.browser||require("electron");
+ async mount(stage,graph,scenario,route,epoch,instrument=true){
+  const bundle=await this.build(stage,graph,scenario,route,epoch,instrument),{BrowserWindow,session}=this.browser||require("electron");
   ensure(epoch===this.epoch,"Project changed");const partition=session.fromPartition("architect-ucs-auto-"+randomUUID(),{cache:false});
   partition.setPermissionRequestHandler((_w,_p,cb)=>cb(false));partition.setPermissionCheckHandler(()=>false);partition.on("will-download",e=>e.preventDefault());
   partition.webRequest.onBeforeRequest((d,cb)=>{try{const u=new URL(d.url);if(u.protocol==="data:"){cb({cancel:false});return;}if(u.protocol!=="file:"){cb({cancel:true});return;}const target=fs.realpathSync(fileURLToPath(u));cb({cancel:!inside(bundle.output,target)});}catch{cb({cancel:true});}});
   const w=new BrowserWindow({show:false,frame:false,useContentSize:true,width:scenario.width,height:scenario.height,paintWhenInitiallyHidden:true,webPreferences:{session:partition,nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false,offscreen:{deviceScaleFactor:1}}});
   this.windows.add(w);w.webContents.setWindowOpenHandler(()=>({action:"deny"}));w.webContents.on("will-navigate",e=>e.preventDefault());w.webContents.on("will-attach-webview",e=>e.preventDefault());
   let error="";w.webContents.on("console-message",(_event,details)=>{if(details?.level==="error")error=(error+" "+details.message).slice(-2000);});
-  try{await w.loadFile(bundle.file);const dbg=w.webContents.debugger;dbg.attach("1.3");await dbg.sendCommand("Emulation.setDeviceMetricsOverride",{width:scenario.width,height:scenario.height,deviceScaleFactor:1,mobile:false,screenWidth:scenario.width,screenHeight:scenario.height});
+  try{await w.loadFile(bundle.file);const dbg=w.webContents.debugger;dbg.attach("1.3");await dbg.sendCommand("Emulation.setDeviceMetricsOverride",{width:scenario.width,height:scenario.height,deviceScaleFactor:1,mobile:false,screenWidth:scenario.width,screenHeight:scenario.height});await dbg.sendCommand("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
    for(let i=0;i<30;i++){const ready=await w.webContents.executeJavaScript("!!window.__ucsReady && !!document.querySelector('#root')?.firstElementChild");if(ready)break;if(i===29)throw Error("Actual view failed to mount: "+error);await new Promise(r=>setTimeout(r,100));}
    return {window:w,composition:graph,scenario,bundle};
   }catch(e){this.windows.delete(w);if(!w.isDestroyed())w.destroy();await fsp.rm(bundle.output,{recursive:true,force:true});throw e;}

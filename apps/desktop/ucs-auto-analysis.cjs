@@ -158,7 +158,7 @@ function patchRoute(route,manifest,raw,source,{instrument=false}={}){
    if(!eq(n.props,old.props))fail("Dynamic expression properties are read-only");
    let text=m.raw;for(const child of [...m.children].sort((a,b)=>route.maps[b].start-route.maps[a].start)){const cm=route.maps[child];text=text.slice(0,cm.start-m.start)+render(child)+text.slice(cm.end-m.start);}return text;
   }
-  if(n.componentKey===OPAQUE&&!eq(n.props,old.props))fail("Unresolved component properties are read-only");
+  if(n.componentKey===OPAQUE&&!eq(n.props,old.props))fail("Unresolved component properties are read-only");if(!eq(n.props.content,old.props.content))fail("Edit the existing text child instead of replacing its content property");
   const originalOpening=source.slice(m.start,m.openingEnd),changes=[];
   let opening=originalOpening;
   if(m.kind==="element"){
