@@ -1,8 +1,42 @@
 "use strict";
 const assert=require("node:assert/strict"),{randomUUID}=require("node:crypto"),{spawnSync}=require("node:child_process"),{join}=require("node:path"),{mkdtempSync,writeFileSync,rmSync}=require("node:fs"),{tmpdir}=require("node:os");
-if(!process.versions.electron){const result=spawnSync(require("electron"),[__filename],{stdio:"inherit",windowsHide:true,timeout:90000});if(result.error)throw result.error;process.exitCode=result.status??1;}else{
+if(!process.versions.electron){const result=spawnSync(require("electron"),[__filename],{stdio:"inherit",windowsHide:true,timeout:150000});if(result.error)throw result.error;process.exitCode=result.status??1;}else{
  const {app,BrowserWindow}=require("electron"),{StarterPreviewClient,standaloneHtml}=require("../apps/desktop/ucs-web-starter.cjs");
  app.on("window-all-closed",()=>{});
+ async function authorInStudio(dir){
+  const {chromium}=require("playwright"),{createServer}=require("node:http"),{resolve,sep,extname}=require("node:path"),{readFileSync}=require("node:fs"),{installFixture}=require("../apps/desktop/ux-lab-preload.cjs");
+  const {validateManifest,validateComposition}=require("../apps/desktop/external-preview.cjs");
+  const projectId="00000000-0000-4000-8000-000000000001",client=new StarterPreviewClient(),output=join(dir,"authored-screen.html"),root=resolve("build/renderer");
+  const mime={".html":"text/html",".js":"application/javascript",".css":"text/css",".svg":"image/svg+xml",".png":"image/png",".woff2":"font/woff2"};
+  const server=createServer((req,res)=>{try{const pathname=new URL(req.url,"http://localhost").pathname,path=resolve(root,"."+(pathname==="/"?"/index.html":pathname));if(!path.startsWith(root+sep))throw Error("Invalid file");const bytes=readFileSync(path);res.writeHead(200,{"Content-Type":mime[extname(path)]||"application/octet-stream","Cache-Control":"no-store"});res.end(bytes);}catch{if(!res.headersSent)res.writeHead(404);res.end();}});
+  await new Promise(r=>server.listen(0,"127.0.0.1",r));let browser;
+  try{
+   browser=await chromium.launch({channel:process.platform==="win32"?"msedge":undefined,headless:true});
+   const page=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:1});page.setDefaultTimeout(18000);
+   const errors=[];page.on("pageerror",e=>errors.push(String(e)));
+   const methods={starter:p=>client.connect(p),starterExport:(p,c,s)=>{writeFileSync(output,standaloneHtml(p,c,s));return {saved:true};},manifest:(p,m)=>validateManifest(m,p),status:p=>client.status(p),disconnect:p=>{assert.equal(p,projectId);client.disconnect();return true;},validate:(p,m,c)=>validateComposition(validateManifest(m,p),c),render:(p,c,s)=>client.render(p,c,s),interact:(p,id,i)=>client.interact(p,id,i)};
+   for(const [name,fn] of Object.entries(methods))await page.exposeFunction("__starter_"+name,fn);
+   await page.addInitScript("("+installFixture.toString()+")({theme:'light'});Object.assign(window.architect,{"+Object.keys(methods).map(name=>"externalPreview"+name[0].toUpperCase()+name.slice(1)+":(...a)=>window.__starter_"+name+"(...a)").join(",")+"});");
+   await page.goto("http://127.0.0.1:"+server.address().port+"/");
+   const click=(p,name)=>p.getByRole("button",{name,exact:true}).click(),field=(p,name)=>p.getByRole("textbox",{name,exact:true});
+   await page.getByText("Online",{exact:true}).waitFor();await click(page,"UI/UX");await click(page,"New entity");
+   await field(page,"Architecture name").fill("Greenfield web study");await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await field(page,"Canonical key").fill("prototype.starter.greenfield");
+   await click(page,"Concept");await click(page,"Use project library");const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true}),rail=studio.locator(".studio-rail"),inspector=studio.locator(".studio-inspector");await studio.waitFor();
+   await click(studio,"Create web starter library");await click(studio,"Register project library");await studio.getByText("Project library registered",{exact:true}).waitFor();
+   await click(rail,"Stack");await click(rail,"Heading");await field(inspector,"text").fill("My new application");await click(inspector,"Stack");await click(rail,"Button");await field(inspector,"label").fill("Start now");await inspector.getByRole("combobox",{name:"variant",exact:true}).selectOption("outline");
+   const image=studio.getByRole("img",{name:"Actual project renderer output"});await image.waitFor();
+   await click(studio,"Export web page");await studio.getByText("Web page exported",{exact:true}).waitFor();
+   const authored=readFileSync(output,"utf8");assert.ok(authored.includes("My new application")&&authored.includes("Start now"));
+   const production=await browser.newPage({viewport:{width:800,height:500},deviceScaleFactor:1});await production.goto(require("node:url").pathToFileURL(output).href);await production.getByRole("heading",{name:"My new application"}).waitFor();assert.equal(await production.getByRole("button",{name:"Start now"}).getAttribute("data-variant"),"outline");await production.close();
+   await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();
+   await page.locator(".arch-list").getByRole("button").filter({hasText:"Project UI library — web.starter"}).first().click();
+   await page.getByRole("combobox",{name:"Project library component",exact:true}).selectOption("web.starter.button");
+   const specimen=page.getByRole("img",{name:"Actual project renderer output"});await specimen.waitFor();const before=await specimen.getAttribute("src");
+   await page.getByRole("combobox",{name:"Preview variant",exact:true}).selectOption("danger");
+   await page.waitForFunction(old=>{const img=document.querySelector('img[alt="Actual project renderer output"]');return !!img&&img.src!==old;},before);
+   assert.deepEqual(errors,[]);console.log("UCS_WEB_STUDIO PASS",JSON.stringify({createdLibrary:true,registered:true,authoredScreen:true,exportedHtmlExecuted:true,visualVariant:true}));
+  }finally{client.disconnect();if(browser)await browser.close();await new Promise(r=>server.close(r));}
+ }
  app.whenReady().then(async()=>{
   const client=new StarterPreviewClient(),projectId=randomUUID(),m=client.connect(projectId),ids=Array.from({length:5},()=>randomUUID()),scenario={width:800,height:500,theme:"light"},node=(i,key,props,slots={})=>({id:ids[i],componentKey:"web.starter."+key,componentRevision:m.revision,props,slots});
   const composition={format:"architect-project-composition-v1",projectId,libraryId:m.libraryId,libraryRevision:m.revision,rootId:ids[0],nodes:[node(0,"stack",{direction:"column"},{body:ids.slice(1)}),node(1,"heading",{text:"New project"}),node(2,"button",{label:"Continue",variant:"outline",toggle:true}),node(3,"input",{label:"Name",value:"Initial"}),node(4,"counter",{label:"Count",initial:2})]};
@@ -22,7 +56,8 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
    const hostile=structuredClone(composition);hostile.nodes[1].props.text="</script><script>window.injected=true</script>";const safe=standaloneHtml(projectId,hostile,scenario);assert.ok(!safe.includes("</script><script>window.injected=true"));
    await assert.rejects(client.render(randomUUID(),composition,scenario));client.disconnect();assert.equal(client.status(projectId),null);
    console.log("UCS_WEB_STARTER PASS",JSON.stringify({components:m.components.length,standaloneHtmlExact:true,interaction:true,dark:true,scope:true}));
+   await authorInStudio(dir);
   }finally{if(production&&!production.isDestroyed())production.destroy();client.disconnect();rmSync(dir,{recursive:true,force:true});}
  }).then(()=>app.exit(0),e=>{console.error(e);app.exit(1);});
- setTimeout(()=>app.exit(1),90000).unref();
+ setTimeout(()=>app.exit(1),150000).unref();
 }
