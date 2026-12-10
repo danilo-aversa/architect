@@ -183,6 +183,9 @@ fn correct(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
 fn timeline(c:&Connection,p:&str,a:&Value)->Result<Value>{
     get_project(c,p)?;let(l,o)=page(a);let l=l.min(30);
     let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);
+    let kind=a.get("recordKind").map(|_|field(a,"recordKind",32,false)).transpose()?.unwrap_or("");
+    ensure!(["","Decision","Event"].contains(&kind),"Invalid chronology record kind");
+    let query=a.get("query").map(|_|field(a,"query",512,false)).transpose()?.unwrap_or("").trim();
     // Event dates are authored; decisions are ordered by their first saved revision.
     // These are not inferred milestones or raw repository events.
     let mut st=c.prepare("SELECT n.id,n.title,n.kind,n.summary,n.provenance,n.archived,
@@ -191,8 +194,11 @@ fn timeline(c:&Connection,p:&str,a:&Value)->Result<Value>{
         source.url
         FROM notes n LEFT JOIN note_history h ON h.project_id=n.project_id AND h.note_id=n.id AND h.revision=1
         LEFT JOIN github_event_sources source ON source.note_id=n.id AND source.project_id=n.project_id
-        WHERE n.project_id=? AND n.kind IN ('Decision','Event') AND n.archived=? ORDER BY event_day DESC,n.id LIMIT ? OFFSET ?")?;
-    let items=st.query_map(params![p,archived,l+1,o],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"provenance":r.get::<_,String>(4)?,"archived":r.get::<_,bool>(5)?,"date":r.get::<_,Option<String>>(6)?,"superseded":r.get::<_,bool>(7)?,"sourceUrl":r.get::<_,Option<String>>(8)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        WHERE n.project_id=?1 AND n.kind IN ('Decision','Event') AND n.archived=?2
+        AND (?3='' OR n.kind=?3)
+        AND (?4='' OR instr(lower(n.title||' '||n.summary),lower(?4))>0)
+        ORDER BY event_day DESC,n.id LIMIT ?5 OFFSET ?6")?;
+    let items=st.query_map(params![p,archived,kind,query,l+1,o],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"provenance":r.get::<_,String>(4)?,"archived":r.get::<_,bool>(5)?,"date":r.get::<_,Option<String>>(6)?,"superseded":r.get::<_,bool>(7)?,"sourceUrl":r.get::<_,Option<String>>(8)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(paged(items,l,o))
 }
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
@@ -325,6 +331,40 @@ mod tests{
         let latest=get_note(&c,&p,b["id"].as_str().unwrap()).unwrap();
         archive_note(&mut c,&json!({"projectId":p,"id":b["id"],"revision":latest["revision"]}),true).unwrap();
         assert_eq!(shared_links(&c,&args).unwrap()["items"],json!([]));
+    }
+    #[test]
+    fn chronology_search_filters_before_paging_and_preserves_authored_dates() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let other = project(&mut c);
+        let event = |c: &mut Connection, project: &str, title: &str, summary: &str, date: &str| {
+            save_note(c, &json!({
+                "id":uid(),"projectId":project,"title":title,"kind":"Event","summary":summary,
+                "body":"Original rationale","provenance":"Declared","visibility":"Local","occurredOn":date
+            })).unwrap()
+        };
+        let latest = event(&mut c, &p, "Deployment confirmed", "", "2025-03-08");
+        let older = event(&mut c, &p, "Rollout opened", "Deployment rehearsal", "2025-03-07");
+        event(&mut c, &p, "Unrelated event", "", "2025-03-10");
+        event(&mut c, &other, "Foreign deployment", "", "2025-03-11");
+        let archived = event(&mut c, &p, "Archived deployment", "", "2025-03-09");
+        archive_note(&mut c, &json!({"projectId":p,"id":archived["id"],"revision":archived["revision"]}), true).unwrap();
+        record(&mut c, &p, "Decision", Value::Null);
+
+        let mut input = json!({"projectId":p,"recordKind":"Event","query":" DEPLOYMENT ","limit":1});
+        let first = dispatch(&mut c, "chronology.list", &input).unwrap();
+        assert_eq!(first["items"][0]["id"], latest["id"]);
+        assert_eq!(first["items"][0]["date"], "2025-03-08");
+        assert_eq!(first["nextOffset"], 1);
+        input["offset"] = first["nextOffset"].clone();
+        let second = dispatch(&mut c, "chronology.list", &input).unwrap();
+        assert_eq!(second["items"][0]["id"], older["id"]);
+        assert!(second["nextOffset"].is_null());
+        input["offset"] = json!(0);
+        input["archived"] = json!(true);
+        assert_eq!(dispatch(&mut c, "chronology.list", &input).unwrap()["items"][0]["id"], archived["id"]);
+        input["recordKind"] = json!("Note");
+        assert!(dispatch(&mut c, "chronology.list", &input).is_err());
     }
     #[test]fn event_dates_and_editorial_timeline(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);
