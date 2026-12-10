@@ -51,12 +51,12 @@ function mountWeb(composition,scenario){
  window.ucsProject={interact(action){const el=elements.get(action.nodeId);if(!el)throw Error("Unknown node");if(action.event==="activate"){el.click();return;}if(action.event==="change"){const input=el.querySelector("input");if(input&&!input.disabled){input.value=action.value;input.dispatchEvent(new Event("change",{bubbles:true}));}return;}throw Error("Unsupported event");}};
 }
 const digest=source=>createHash("sha256").update(source).digest("hex");
-const revision=digest(JSON.stringify(definitions)+css+mountWeb.toString());
+const revision=digest(JSON.stringify(definitions)+css+mountWeb.toString().replace(/\r\n?/g,"\n"));
 function manifest(projectId){return validateManifest({format:"architect-project-library-v1",projectId,libraryId,revision,components:definitions.map(([name,label,props,slots,events])=>({key:key(name),revision,label,props,slots,events}))},projectId);}
 function literal(value){return JSON.stringify(value).replace(/</g,"\\u003c").replace(/\u2028/g,"\\u2028").replace(/\u2029/g,"\\u2029");}
 function standaloneHtml(projectId,raw,rawScenario){
  const m=manifest(projectId),composition=validateComposition(m,raw),scenario=validateScenario(rawScenario);
- const script="("+mountWeb.toString()+")("+literal(composition)+","+literal(scenario)+");";
+ const script=("("+mountWeb.toString()+")("+literal(composition)+","+literal(scenario)+");").replace(/\r\n?/g,"\n");
  const hash=createHash("sha256").update(script).digest("base64");
  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'sha256-'+hash+'\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><title>Project screen</title><style>'+css+'</style></head><body><main id="root"></main><script>'+script+'</script></body></html>';
 }
@@ -75,9 +75,9 @@ class StarterPreviewClient{
    const {BrowserWindow,session}=require("electron"),partition=session.fromPartition("architect-ucs-web-starter",{cache:false});partition.setPermissionRequestHandler((_w,_p,cb)=>cb(false));partition.setPermissionCheckHandler(()=>false);
    const html=standaloneHtml(projectId,composition,scenario),url="data:text/html;charset=utf-8,"+encodeURIComponent(html);if(url.length>1900000)throw Error("Web starter preview is too large");
    const w=new BrowserWindow({show:false,frame:false,useContentSize:true,width:scenario.width,height:scenario.height,paintWhenInitiallyHidden:true,webPreferences:{session:partition,nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false,offscreen:{deviceScaleFactor:1}}});
-   this.windows.add(w);w.webContents.setWindowOpenHandler(()=>({action:"deny"}));w.webContents.on("will-navigate",e=>e.preventDefault());w.webContents.on("will-attach-webview",e=>e.preventDefault());
+   this.windows.add(w);w.webContents.on("console-message",(_event,details)=>{if(details?.level==="error")console.error("UCS_WEB_STARTER_RENDERER",details.message);});w.webContents.setWindowOpenHandler(()=>({action:"deny"}));w.webContents.on("will-navigate",e=>e.preventDefault());w.webContents.on("will-attach-webview",e=>e.preventDefault());
    try{
-    await w.loadURL(url);if(epoch!==this.epoch)throw Error("Project changed");
+    await w.loadURL(url);if(epoch!==this.epoch)throw Error("Project changed");if(!await w.webContents.executeJavaScript("!!window.ucsProject && !!document.querySelector(\'[data-external-node]\')"))throw Error("Web starter failed to mount the component tree");
     const dbg=w.webContents.debugger;dbg.attach("1.3");await dbg.sendCommand("Emulation.setDeviceMetricsOverride",{width:scenario.width,height:scenario.height,deviceScaleFactor:1,mobile:false,screenWidth:scenario.width,screenHeight:scenario.height});
     const id=randomUUID(),state={window:w,composition,scenario};
     const frame=await this.capture(m,state,id);if(epoch!==this.epoch)throw Error("Project changed");
