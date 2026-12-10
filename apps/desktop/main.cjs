@@ -76,6 +76,12 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
       return applied;
     }finally{githubBusy.delete(p);}
   });
+  ipcMain.handle("architect:github-detail",async(e,p,request)=>{
+    if(!trusted(e)||githubBusy.has(p))throw Error("GitHub operation unavailable");
+    githubBusy.add(p);
+    try{return await github.readAttachedDetail(core,p,request,{getToken:link=>{const value=githubTokens.get(p);return value?.name.toLowerCase()===link.fullName.toLowerCase()?value.token:"";}});}
+    finally{githubBusy.delete(p);}
+  });
   ipcMain.handle("architect:github-forget-token",(e,p)=>{if(!trusted(e)||githubBusy.has(p))throw Error("GitHub operation unavailable");githubTokens.delete(p);return true;});
   ipcMain.handle("architect:github-detach",async(e,p,revision)=>{if(!trusted(e)||githubBusy.has(p))throw Error("GitHub operation unavailable");const v=await core.call("github.detach",{projectId:p,revision});githubTokens.delete(p);return v;});
   ipcMain.handle("architect:ui-screen",async(e,input)=>{if(!trusted(e)||!input||typeof input.scenario!=="string"||typeof input.theme!=="string"||typeof input.viewport!=="string")throw Error("Invalid screen request");return installedScreen({scenario:input.scenario,theme:input.theme,viewport:input.viewport},input.interactive===true,win);});
