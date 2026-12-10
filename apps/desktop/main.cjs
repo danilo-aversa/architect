@@ -22,7 +22,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   core=new CoreClient(app.isPackaged?join(process.resourcesPath,"core",exe):join(__dirname,"../../target/release",exe),join(data,"architect.sqlite"));
   const bridge=app.isPackaged?join(process.resourcesPath,"core","architect-mcp.exe"):join(__dirname,"../../target/release","architect-mcp"+(process.platform==="win32"?".exe":""));
   const notify=status=>{if(win&&!win.isDestroyed())win.webContents.send("architect:mcp-status",status);};
-  const mutate=change=>{if(win&&!win.isDestroyed())win.webContents.send(change.type==="architecture"?"architect:architecture-changed":change.type==="register"?"architect:register-changed":change.type==="collaboration"?"architect:collaboration-changed":"architect:knowledge-changed",change);};
+  const mutate=change=>{if(win&&!win.isDestroyed())win.webContents.send(change.type==="architecture"?"architect:architecture-changed":change.type==="register"?"architect:register-changed":change.type==="document"?"architect:document-changed":change.type==="collaboration"?"architect:collaboration-changed":"architect:knowledge-changed",change);};
   local=new LocalAccess(core,mcpData,bridge,notify,mutate,"local",null,activeTemp);
   remote=new LocalAccess(core,mcpData,bridge,notify,mutate,"remote",null,activeTemp);
   const {TunnelManager}=require("./tunnel-manager.cjs");
