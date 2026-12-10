@@ -214,6 +214,23 @@ mod tests{
         let registered=super::super::dispatch(&mut db,"architecture.save",&library_request).unwrap();assert_eq!(registered["model"]["ui"]["externalLibrary"],stored["manifest"]);
         let loaded=super::super::dispatch(&mut db,"architecture.get",&json!({"projectId":project,"id":library_record})).unwrap();assert_eq!(loaded["model"]["ui"]["externalLibrary"],stored["manifest"]);
         let mut duplicate=library_request.clone();duplicate["id"]=json!(Uuid::new_v4().to_string());assert!(super::super::dispatch(&mut db,"architecture.save",&duplicate).is_err());
+        // Real project library is read incrementally by MCP; no giant manifest
+        // is supplied by the AI when it creates a design.
+        let lib_read=super::super::dispatch(&mut db,"architecture.shared.prototype.read",&json!({"projectId":project,"id":library_record,"section":"library","limit":1})).unwrap();
+        assert_eq!(lib_read["items"].as_array().unwrap().len(),1);assert_eq!(lib_read["nextOffset"],1);
+        let mcp_record=Uuid::new_v4().to_string();let mcp_screen=Uuid::new_v4().to_string();let mcp_root=Uuid::new_v4().to_string();let mcp_child=Uuid::new_v4().to_string();
+        let create=json!({"projectId":project,"architectureWrite":true,"id":mcp_record,"name":"AI authoring","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.external.mcp","provenance":"Declared","nodes":[]}}});
+        assert_eq!(super::super::dispatch(&mut db,"architecture.shared.create",&create).unwrap()["revision"],"1");
+        let mut edit=json!({"projectId":project,"architectureWrite":true,"id":mcp_record,"revision":"1","operations":[{"op":"useProjectLibrary","libraryEntityId":library_record,"libraryEntityRevision":"1"},{"op":"addExternalScreen","screenId":mcp_screen,"name":"Main","scenario":{"width":800,"height":500,"theme":"light"}},{"op":"putExternalNode","screenId":mcp_screen,"node":{"id":mcp_root,"componentKey":"test.panel","componentRevision":rev,"props":{},"slots":{"body":[mcp_child]}}},{"op":"putExternalNode","screenId":mcp_screen,"node":{"id":mcp_child,"componentKey":"test.text","componentRevision":rev,"props":{"text":"From MCP"},"slots":{}}},{"op":"setExternalRoot","screenId":mcp_screen,"nodeId":mcp_root}]});
+        assert_eq!(super::super::dispatch(&mut db,"architecture.shared.prototype.edit",&edit).unwrap()["revision"],"2");
+        assert!(super::super::dispatch(&mut db,"architecture.shared.prototype.edit",&edit).is_err());
+        let read=json!({"projectId":project,"id":mcp_record,"revision":"2","section":"externalNodes","screen":mcp_screen});
+        let nodes=super::super::dispatch(&mut db,"architecture.shared.prototype.read",&read).unwrap();assert_eq!(nodes["total"],2);assert_eq!(nodes["items"][1]["props"]["text"],"From MCP");
+        edit["revision"]=json!("2");edit["operations"]=json!([{"op":"setExternalProperty","screenId":mcp_screen,"nodeId":mcp_child,"property":"text","value":"Edited by MCP"}]);
+        edit["architectureWrite"]=json!(false);assert!(super::super::dispatch(&mut db,"architecture.shared.prototype.edit",&edit).is_err());edit["architectureWrite"]=json!(true);
+        assert_eq!(super::super::dispatch(&mut db,"architecture.shared.prototype.edit",&edit).unwrap()["revision"],"3");
+        let saved=super::super::dispatch(&mut db,"architecture.get",&json!({"projectId":project,"id":mcp_record})).unwrap();assert_eq!(saved["model"]["ui"]["externalComposition"]["screens"][0]["composition"]["nodes"][1]["props"]["text"],"Edited by MCP");
+        edit["revision"]=json!("3");edit["operations"][0]["value"]=json!(42);assert!(super::super::dispatch(&mut db,"architecture.shared.prototype.edit",&edit).is_err());
         let record=Uuid::new_v4().to_string();let mut request=json!({"projectId":project,"id":record,"name":"External design","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.external.persist","provenance":"Declared","externalComposition":stored}}});
         let first=super::super::dispatch(&mut db,"architecture.save",&request).unwrap();assert_eq!(first["model"]["ui"]["externalComposition"],stored);
         let mut unregistered=request.clone();unregistered["id"]=json!(Uuid::new_v4().to_string());unregistered["model"]["ui"]["key"]=json!("prototype.external.invalid");unregistered["model"]["ui"]["externalComposition"]["manifest"]["components"][0]["label"]=json!("Different component contract");assert!(super::super::dispatch(&mut db,"architecture.save",&unregistered).is_err());
