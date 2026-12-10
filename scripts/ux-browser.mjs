@@ -582,6 +582,7 @@ async function nativeCatalogueAudit(){
    assert.deepEqual(baselineCatalogue.errors,[]);
   }finally{await baselineCatalogue.context.close();}
   report.journeys.push({name:"UCS actual UI/UX catalogue acquisition, native source controls and exact screen parity",status:"PASS",source:"renderer-fixture"});
+  {
   // Exercise the new native registry entries as a real authored document,
   // not a gallery screenshot. Each instance must render on its real root.
   const registry=JSON.parse(await readFile("apps/desktop/renderer/ui/ucs-registry.json","utf8"));
@@ -642,6 +643,7 @@ async function nativeCatalogueAudit(){
   await dialog.getByRole("button",{name:"Close Native dialog",exact:true}).click();await dialog.waitFor({state:"hidden"});
   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
   report.journeys.push({name:"UCS expanded native registry: typed data, checkbox, switch, text, table search, modal, layout and slot interactions",status:"PASS",source:"renderer-fixture",components:new Set(instances.map(n=>n.componentKey)).size});
+  }
   await editor.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
   assert.deepEqual(errors,[],"Native component specimen console errors");
   assert.deepEqual(await p.evaluate(()=>window.__uxFixture.errors.slice()),[],"Native component specimen fixture errors");
