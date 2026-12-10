@@ -1,0 +1,26 @@
+// Real Electron offscreen Lab smoke. No database or project credentials.
+const {app}=require("electron");
+const assert=require("node:assert/strict");
+const {randomUUID}=require("node:crypto");
+const {mkdirSync,writeFileSync}=require("node:fs");
+const {join}=require("node:path");
+const {VisualLab}=require("../apps/desktop/ux-lab.cjs");
+const projectId=randomUUID(),id=randomUUID(),screen="Main";
+const rect={x:0,y:0,width:1,height:1};
+const record={revision:"1",archived:false,model:{ui:{subtype:"Prototype",key:"prototype.lab-native",frames:[{name:screen,width:800,height:500,background:"",compositionVersion:1}],nodes:[{id:randomUUID(),kind:"Button",label:"Lab native button",value:"",variant:"primary",state:"Default",screen,rect,componentKey:"component.button",componentRevision:"1"}],initialScreen:screen}}};
+app.whenReady().then(async()=>{
+ const lab=new VisualLab({core:{call:async(method,args)=>{assert.equal(method,"architecture.get");assert.equal(args.projectId,projectId);assert.equal(args.id,id);return record;}},projectId,architectureShared:true,architectureWrite:false,isActive:()=>true});
+ try{
+  const args={id,revision:"1",screen,theme:"light",viewport:"1320x850"};
+  const result=await lab.capturePrototype(args);
+  assert.deepEqual(result.imageSize,{width:1320,height:850});
+  const inspection=await lab.call("ui.inspect",{id:result.id});assert.equal(inspection.coverage.controls,1);assert.equal(inspection.viewport.width,1320);
+  const same=await lab.call("ui.compare",{id:result.id,baselineId:result.id});assert.equal(same.exactChangedPixels,0);assert.equal(same.maxDelta,0);
+  const implementation=await lab.capture({scenario:"ui-ux",theme:"light",viewport:"1320x850"});
+  const comparison=await lab.call("ui.compare",{id:result.id,baselineId:implementation.id});assert.equal(comparison.comparison,"prototype-to-implementation");assert.ok(comparison.exactChangedPixels>0);assert.ok(comparison.exactChangedPixels>=comparison.changedPixels);
+  const png=await lab.call("ui.screenshot",{id:result.id});mkdirSync("artifacts/ucs-lab",{recursive:true});writeFileSync(join("artifacts/ucs-lab","canonical.png"),Buffer.from(png.imageBase64,"base64"));
+  writeFileSync(join("artifacts/ucs-lab","diagnostics.json"),JSON.stringify({result,inspection,comparison},null,2));
+  console.log("UCS_LAB_NATIVE PASS",JSON.stringify({result,comparison,controls:inspection.coverage.controls}));
+ }finally{lab.dispose();}
+}).then(()=>app.exit(0),error=>{console.error(error);app.exit(1);});
+setTimeout(()=>{console.error("UCS Lab smoke timeout");app.exit(1);},60000).unref();

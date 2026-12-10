@@ -233,10 +233,11 @@ class VisualLab{
   if(method==="ui.screenshot")return {...meta(v),imageBase64:v.bytes.toString("base64")};
   if(method==="ui.compare"){
    const prior=this.get(a.baselineId),x=v.imageSize,y=prior.imageSize;
-   if(v.scenario!==prior.scenario||v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height||x.width!==y.width||x.height!==y.height)throw Error("Compare matching scenario, theme and dimensions");
-   const before=nativeImage.createFromBuffer(prior.bytes).toBitmap(),after=nativeImage.createFromBuffer(v.bytes).toBitmap();if(before.length!==after.length||before.length!==x.width*x.height*4)throw Error("Incompatible pixel buffers");let changed=0;
-   for(let i=0;i<before.length;i+=4)if(Math.max(Math.abs(before[i]-after[i]),Math.abs(before[i+1]-after[i+1]),Math.abs(before[i+2]-after[i+2]))>16)changed++;
-   return {id:v.id,baselineId:prior.id,changedPixels:changed,ratio:changed/(x.width*x.height),note:"Pixel changes are evidence, not design defects or approval."};
+   const crossSource=!!v.prototypeId!==!!prior.prototypeId;
+   if(!crossSource&&v.scenario!==prior.scenario||v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height||x.width!==y.width||x.height!==y.height)throw Error("Compare matching scenario (or explicit prototype/implementation pair), theme and dimensions");
+   const before=nativeImage.createFromBuffer(prior.bytes).toBitmap(),after=nativeImage.createFromBuffer(v.bytes).toBitmap();if(before.length!==after.length||before.length!==x.width*x.height*4)throw Error("Incompatible pixel buffers");let changed=0,exact=0,maxDelta=0;
+   for(let i=0;i<before.length;i+=4){const delta=Math.max(Math.abs(before[i]-after[i]),Math.abs(before[i+1]-after[i+1]),Math.abs(before[i+2]-after[i+2]),Math.abs(before[i+3]-after[i+3]));if(delta>0)exact++;if(delta>16)changed++;maxDelta=Math.max(maxDelta,delta);}
+   return {id:v.id,baselineId:prior.id,comparison:crossSource?"prototype-to-implementation":"same-scenario",changedPixels:changed,ratio:changed/(x.width*x.height),exactChangedPixels:exact,exactRatio:exact/(x.width*x.height),maxDelta,note:"Exact differences are unmasked; changedPixels retains the historical threshold of 16. Match fixture data and state before interpreting parity."};
   }
   throw Error("Unknown Visual Lab operation");
  }
