@@ -12,7 +12,7 @@ permissions:
 jobs:
   real-project:
     runs-on: windows-latest
-    timeout-minutes: 18
+    timeout-minutes: 25
     steps:
       - name: Checkout Architect
         shell: pwsh
@@ -45,6 +45,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
           Pop-Location
           "UCS_SESSION_COMPANION_ROOT=$target" >> $env:GITHUB_ENV
+      - name: Build actual Rust repository and revision store
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo +1.100.1 build --locked -p architect-core
+      - name: Select actual core executable
+        shell: pwsh
+        run: |
+          "UCS_CORE_EXE=$(Join-Path $PWD 'target/debug/architect-core.exe')" >> $env:GITHUB_ENV
+      - run: npm run build
       - run: node --check apps/desktop/ucs-auto-analysis.cjs
       - run: node --check apps/desktop/ucs-auto-preview.cjs
       - run: node --check apps/desktop/ucs-auto-html.cjs

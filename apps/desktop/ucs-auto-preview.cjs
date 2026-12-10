@@ -18,7 +18,7 @@ async function inventory(core,projectId){
  do{const page=await core.call("project.list",{offset,limit:100});project=page.items.find(p=>p.id===projectId);if(project)break;offset=page.nextOffset;}while(offset!==null);
  ensure(project?.root,"Attach a local source root before Discover UI");
  const root=await fsp.realpath(project.root);let status=await core.call("repository.status",{projectId});
- if(!status.hasSnapshot||status.watchPending||status.watchFaulted){if(status.status!=="scanning")await core.call("repository.scan",{projectId});for(let i=0;i<120;i++){await new Promise(r=>setTimeout(r,250));status=await core.call("repository.status",{projectId});if(status.hasSnapshot&&status.status!=="scanning")break;}}
+ if(!status.hasSnapshot||status.watchPending||status.watchFaulted||status.status!==undefined){if(status.status!=="scanning")await core.call("repository.scan",{projectId});for(let i=0;i<120;i++){await new Promise(r=>setTimeout(r,250));status=await core.call("repository.status",{projectId});if(status.hasSnapshot&&status.status!=="scanning")break;}}
  ensure(status.hasSnapshot&&!status.partial,"Repository index unavailable or incomplete; refresh Repository first");
  const files=[];offset=0;let generation=status.generation;
  do{const page=await core.call("repository.list",{projectId,generation,offset,limit:100});ensure(page.generation===generation&&!page.partial,"Repository changed during discovery");files.push(...page.items);ensure(files.length<=MAX_FILES,"Project exceeds automatic acquisition file limit");offset=page.nextOffset;}while(offset!==null);

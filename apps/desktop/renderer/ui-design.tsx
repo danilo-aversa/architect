@@ -142,7 +142,7 @@ function NativeScreenPreview({screen,theme,viewport}:{screen:string;theme:"dark"
  </Layout>;
 }
 function ProjectLibraryVisual({projectId,manifest}:{projectId:string;manifest:NonNullable<UiDesign["externalLibrary"]>}){
- const visible=manifest.components.filter(c=>!c.key.startsWith("auto.project.source-"));const [chosen,setChosen]=useState(visible[0]?.key||"");const component=visible.find(c=>c.key===chosen)||visible[0];
+ const visible=manifest.components.filter(c=>!c.key.startsWith("auto.project.source-")).sort((a,b)=>Number(b.key.startsWith("auto.project.component-"))-Number(a.key.startsWith("auto.project.component-")));const [chosen,setChosen]=useState(visible[0]?.key||"");const component=visible.find(c=>c.key===chosen)||visible[0];
  const [scenario,setScenario]=useState<"light"|"dark">("light"),[values,setValues]=useState<Record<string,string|number|boolean>>({});
  const defaults=useMemo(()=>Object.fromEntries((component?.props||[]).filter(p=>p.default!==undefined||p.required).map(p=>[p.name,p.default??(p.type==="number"?0:p.type==="boolean"?false:p.type==="enum"?p.options?.[0]||"":"")])),[component]);
  useEffect(()=>setValues({}),[component?.key,component?.revision]);
