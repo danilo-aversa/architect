@@ -30,3 +30,7 @@ The syntax index also records named call expressions in Rust, JavaScript and Typ
 ## Local Git HEAD
 
 Repository → Local Git reads the attached root's ordinary `.git/HEAD` and resolves loose or packed branch references, or displays detached HEAD. Supports SHA-1 and SHA-256 identifiers. Refresh is explicit; the display includes its observation time, not a claim that the source snapshot matches that commit. No Git executable, shell, configuration, hooks, filters, objects or remote calls. Symlinks/junctions, out-of-root pointers, oversized files and unsupported metadata formats fail closed; `.git` remains excluded from indexed or MCP-shared source. External worktrees, reftable resolution, history and diff are subsequent increments. An unresolved branch may be unborn; no inference is made from absent references.
+
+## Local Git commit history
+
+The Git history dialog reads first-parent commits from the exact observed HEAD using pinned native Gitoxide with SHA-1/SHA-256 enabled and other optional features disabled. Loose and packed objects are supported; no Git process, hooks, external filters, network or worktree mutation. The reader rejects linked or alternate object stores and external worktree pointers, uses isolated config and explicit bounded traversal, and checks HEAD again before returning. Missing objects/shallow histories and limits are visible. Local commit messages are not indexed, cached or shared via MCP. Merge branches beyond the first-parent chain, commit tree comparisons and textual patches are separate increments.

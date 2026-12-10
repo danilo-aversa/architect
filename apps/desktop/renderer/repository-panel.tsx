@@ -1,6 +1,8 @@
-import { Icon, Layout, Text, ScrollableContent, FieldLabel, FieldInput, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, Metrics, RecordToolbar } from "./ui/index.js";
+import { Icon, ModalWindow, Layout, Text, ScrollableContent, FieldLabel, FieldInput, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, Metrics, RecordToolbar } from "./ui/index.js";
 import {useEffect,useMemo,useRef,useState} from "react";
 
+type GitCommit={sha:string;parent:string|null;merge:boolean;subject:string;author:string;committedAt:number;message:string;messageTruncated:boolean};
+type GitHistory={head:string;items:GitCommit[];nextOffset:number|null;partial:boolean;reason:string|null};
 type GitHead={state:string;branch:string|null;commit:string|null;detail:string;checkedAtMs:number};
 type Status={watchEnabled:boolean;watchPending:boolean;watchFaulted:boolean;attached:boolean;status:string;hasSnapshot:boolean;generation:string|null;snapshotAtMs:number|null;files:number;semanticFacts:number;semanticPartialFiles:number;callSites:number;callPartialFiles:number;parserVersion:string;partial:boolean;errors:number;changed:number;removed:number;readBytes:number;elapsedMs:number;visited:number;found:number;error?:string};
 type FileRef={path:string;size:number;kind:string};
@@ -29,6 +31,17 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  const [preview,setPreview]=useState<Preview|null>(null),[selected,setSelected]=useState<Fact|null>(null),[info,setInfo]=useState<FileInfo|null>(null);
  const [message,setMessage]=useState(""),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
  const [git,setGit]=useState<GitHead|null>(null),[gitBusy,setGitBusy]=useState(false);const gitTicket=useRef(0);
+ const [historyOpen,setHistoryOpen]=useState(false),[history,setHistory]=useState<GitHistory|null>(null),[historyBusy,setHistoryBusy]=useState(false),[historyError,setHistoryError]=useState(""),[commitDetail,setCommitDetail]=useState<GitCommit|null>(null);
+ const historyTicket=useRef(0);
+ function closeHistory(){historyTicket.current++;setHistoryOpen(false);setHistory(null);setHistoryBusy(false);setCommitDetail(null);setHistoryError("");}
+ async function loadHistory(offset=0){
+  if(!git?.commit)return;const ticket=++historyTicket.current;setHistoryOpen(true);setHistoryBusy(true);setHistoryError("");
+  if(!offset){setHistory(null);setCommitDetail(null);}
+  try{const r=await api.call<GitHistory>("repository.git.history",{projectId,head:git.commit,offset,limit:25});if(ticket===historyTicket.current)setHistory(old=>offset&&old?{...r,items:[...old.items,...r.items]}:r);}
+  catch(e){if(ticket===historyTicket.current)setHistoryError(formatError(e));}
+  finally{if(ticket===historyTicket.current)setHistoryBusy(false);}
+ }
+ useEffect(()=>{closeHistory();return()=>{historyTicket.current++;};},[projectId,git?.commit]);
  async function refreshGit(){const t=++gitTicket.current;setGitBusy(true);try{const v=await api.call<GitHead>("repository.git.head",{projectId});if(t===gitTicket.current)setGit(v);}catch(e){if(t===gitTicket.current){setGit(null);setMessage(formatError(e));}}finally{if(t===gitTicket.current)setGitBusy(false);}}
  useEffect(()=>{setGit(null);if(status?.attached&&status.status!=="unavailable")void refreshGit();return()=>{gitTicket.current++;};},[projectId,status?.attached,status?.status==="unavailable"]);
  const mounted=useRef(false),listTicket=useRef(0),previewTicket=useRef(0),statusTicket=useRef(0);
@@ -98,7 +111,7 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  {more!==null&&<Button disabled={loading} onClick={()=>load(more)}>More results</Button>}</Layout>
  <Layout as="section" className="repository-preview"> <RecordToolbar label="Index"><Button variant="primary" disabled={busy||status.status==="scanning"} onClick={()=>scan()}>Scan repository</Button><Button disabled={busy||status.status==="scanning"} onClick={()=>scan(true)}>Full rescan</Button><Button disabled={busy||!status.hasSnapshot} onClick={toggleWatch}>{status.watchEnabled?"Disable auto refresh":"Enable auto refresh"}</Button>{status.status==="scanning"&&<Button onClick={cancel}>Cancel scan</Button>}</RecordToolbar>
  {status.status==="scanning"&&<Text as="p" role="status">{status.visited.toLocaleString()} visited · {status.found.toLocaleString()} files</Text>}
- <AccordionSection label="Local Git" defaultOpen><Layout className="context-tools"><Button presentation="icon" aria-label="Refresh Git HEAD" title="Refresh Git HEAD" disabled={gitBusy} onClick={()=>void refreshGit()}><Icon name="clock"/></Button>{git?.commit&&<Button presentation="icon" aria-label="Copy Git commit" title="Copy Git commit" onClick={()=>void api.copyText(git.commit!).catch(e=>setMessage(formatError(e)))}><Icon name="copy"/></Button>}</Layout>{git?<><Metrics label="Local Git HEAD" items={[{label:"Branch",value:git.branch||(git.state==="detached"?"Detached HEAD":"—")},{label:"Commit",value:git.commit?.slice(0,12)||"—"}]}/><Text as="small" className="muted">{git.detail} · {new Date(git.checkedAtMs).toLocaleString()}</Text></>:<Text as="small" className="muted">{gitBusy?"Reading Git HEAD…":"Git metadata unavailable"}</Text>}</AccordionSection>
+ <AccordionSection label="Local Git" defaultOpen><Layout className="context-tools"><Button presentation="icon" aria-label="Refresh Git HEAD" title="Refresh Git HEAD" disabled={gitBusy} onClick={()=>void refreshGit()}><Icon name="clock"/></Button>{git?.commit&&<Button presentation="icon" aria-label="Copy Git commit" title="Copy Git commit" onClick={()=>void api.copyText(git.commit!).catch(e=>setMessage(formatError(e)))}><Icon name="copy"/></Button>}{git?.commit&&<Button disabled={gitBusy} onClick={()=>void loadHistory()}>Git history</Button>}</Layout>{git?<><Metrics label="Local Git HEAD" items={[{label:"Branch",value:git.branch||(git.state==="detached"?"Detached HEAD":"—")},{label:"Commit",value:git.commit?.slice(0,12)||"—"}]}/><Text as="small" className="muted">{git.detail} · {new Date(git.checkedAtMs).toLocaleString()}</Text></>:<Text as="small" className="muted">{gitBusy?"Reading Git HEAD…":"Git metadata unavailable"}</Text>}</AccordionSection>
  <AccordionSection label="Index details">{preview&&<Metrics label="Repository index" items={[{label:"Status",value:status.status+(status.partial?" · partial":"")},{label:"Files",value:status.files.toLocaleString()},{label:"Syntax observations",value:status.semanticFacts.toLocaleString()},{label:"Call sites",value:status.callSites.toLocaleString()}]}/>}{status.hasSnapshot&&<Metrics label="Last scan" items={[{label:"Changed",value:status.changed},{label:"Removed",value:status.removed},{label:"Read errors",value:status.errors},{label:"Duration",value:(status.elapsedMs/1000).toFixed(2)+" s"}]}/>}{status.snapshotAtMs!==null&&<Text as="p" className="muted">Snapshot: {new Date(status.snapshotAtMs).toLocaleString()}. {status.watchEnabled?"":"Manual refresh; changes may not yet be indexed."}</Text>}
  {status.watchEnabled&&<Text as="p" className="muted">{status.watchFaulted?"Auto refresh degraded; disable and re-enable to restore notifications. Periodic reconciliation continues.":status.watchPending?"File changes pending; displayed snapshot may be stale.":"Auto refresh enabled while Architect is running."}</Text>}
  {status.partial&&<Text as="p" className="muted">Inventory is incomplete. Deletion counts are suppressed; missing paths are not proof of deletion.</Text>}
@@ -110,5 +123,13 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  {selected.resolution&&<><Text as="p">Module path: {selected.resolution.status}. {selected.resolution.reason||"Candidates from indexed paths only, not type resolution."}</Text>{selected.resolution.partialInventory&&<Text as="p" className="muted">Inventory incomplete.</Text>}{selected.resolution.candidates?.map(path=><ListRow  key={path} onClick={()=>open(path)}>{path}</ListRow>)}</>}
  </Layout>}
  <SourceLines preview={preview} range={selected?.range??null}/><Layout className="context-tools"><Text>Byte {preview.offset.toLocaleString()} · {preview.size.toLocaleString()} bytes total</Text>{preview.nextOffset!==null&&<Button onClick={()=>open(preview.path,preview.nextOffset!,preview.hash)}>Next window</Button>}</Layout></>:<WorkspaceEmpty icon="studio" message="Select a source record"/>}</Layout></Layout></>}
+ {historyOpen&&<ModalWindow open title="Local Git history" onClose={closeHistory} footer={<Button onClick={closeHistory}>Close</Button>}>
+  <Text as="small" className="muted">First-parent history · {history?.head.slice(0,12)||git?.commit?.slice(0,12)}</Text>
+  {historyError&&<Text role="alert">{historyError}</Text>}{historyBusy&&<Text role="status">Reading commits…</Text>}
+  {history?.items.map(c=><ListRow key={c.sha} selected={commitDetail?.sha===c.sha} onClick={()=>setCommitDetail(c)}><Text as="strong">{c.subject||"(No subject)"}</Text><Text className="muted">{c.sha.slice(0,12)} · {c.author} · {new Date(c.committedAt*1000).toLocaleDateString()}{c.merge?" · Merge":""}</Text></ListRow>)}
+  {history?.partial&&<Text as="small" className="muted">{history.reason}</Text>}
+  {history?.nextOffset!==null&&history?.nextOffset!==undefined&&<Button disabled={historyBusy} onClick={()=>void loadHistory(history.nextOffset!)}>More commits</Button>}
+  {commitDetail&&<><RecordToolbar label={commitDetail.sha.slice(0,12)}><Button presentation="icon" aria-label="Copy history commit" title="Copy history commit" onClick={()=>void api.copyText(commitDetail.sha).catch(e=>setHistoryError(formatError(e)))}><Icon name="copy"/></Button></RecordToolbar><ScrollableContent format="pre" label="Commit message" className="arch-source">{commitDetail.message}</ScrollableContent>{commitDetail.messageTruncated&&<Text as="small">Message truncated</Text>}</>}
+ </ModalWindow>}
  <Text as="p" role="status">{message||status?.error}</Text></WorkspacePage>
 }
