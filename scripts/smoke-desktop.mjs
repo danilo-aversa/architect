@@ -513,9 +513,17 @@ try{
  const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true});
  await studio.waitFor();
  await studio.getByRole("button",{name:"Add screen",exact:true}).click();
+ await studio.getByRole("button",{name:"Concept shapes",exact:true}).click();
  await studio.getByRole("button",{name:"Insert Heading",exact:true}).click();
  await studio.getByRole("textbox",{name:"Element label",exact:true}).fill("Destination screen");
  await studio.getByRole("button",{name:"Main · Start",exact:true}).click();
+ await studio.getByRole("button",{name:"Library",exact:true}).click();
+ await studio.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.button");
+ await studio.locator(".studio-rail").getByRole("button",{name:"Button",exact:true}).click();
+ await studio.getByRole("textbox",{name:"Element label",exact:true}).fill("Native saved Button");
+ await studio.getByRole("combobox",{name:"Instance size",exact:true}).selectOption("large");
+ await studio.getByRole("combobox",{name:"Instance icon",exact:true}).selectOption("save");
+ await studio.locator('[data-native-binding="component.button"] button[data-size=large]').waitFor();
  await studio.getByRole("button",{name:"Select Action",exact:true}).click();
  await studio.getByRole("spinbutton",{name:"Element x",exact:true}).fill("120");
  const initialWidth=Number(await studio.getByRole("spinbutton",{name:"Element width",exact:true}).inputValue());
@@ -541,6 +549,7 @@ try{
  await page.getByRole("dialog",{name:"Prototype Studio",exact:true}).getByRole("button",{name:"Main · Start",exact:true}).click();
  await page.getByRole("dialog",{name:"Prototype Studio",exact:true}).getByRole("button",{name:"Select Action",exact:true}).click();
  assert.equal(await page.getByRole("dialog",{name:"Prototype Studio",exact:true}).getByRole("spinbutton",{name:"Element x",exact:true}).inputValue(),"120");
+ const nativeSaved=page.getByRole("dialog",{name:"Prototype Studio",exact:true}).locator('[data-native-binding="component.button"] button[data-size=large]');await nativeSaved.waitFor();assert.equal(await nativeSaved.locator("svg").count(),1);
  await page.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
  console.log("PROTOTYPE_STUDIO PASS screen creation, geometry, interactive fullscreen navigation and persisted reopen");
  console.log("UI/UX: independent navigation, imported catalogue, exact key, native composer and persisted preview PASS");

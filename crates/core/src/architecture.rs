@@ -205,6 +205,9 @@ fn validate_ui(model:&Value)->Result<Value>{
             node["group"]=ui_text(row,"group",128)?;
             let component=ui_text(row,"componentKey",128)?;let revision=ui_text(row,"componentRevision",32)?;
             ensure!(component==""&&revision==""||component.as_str().is_some_and(|k|!k.is_empty()&&k.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'.'||b==b'-'||b==b'_'))&&revision.as_str().is_some_and(|r|r.parse::<u64>().is_ok_and(|n|n>0)),"Invalid catalogue component reference");
+            // A native reference uses the compiled component's shared design tokens.
+            // Legacy appearance is validated above but is not carried into a new native revision.
+            if component!=""&&node.get("visual").is_none(){node.as_object_mut().unwrap().remove("appearance");}
             node["componentKey"]=component;node["componentRevision"]=revision;
             if row.get("size").is_some(){node["size"]=json!(ui_choice(row,"size",&["small","medium","large"])?);}
             if row.get("presentation").is_some(){node["presentation"]=json!(ui_choice(row,"presentation",&["standard","icon"])?);}
@@ -1116,7 +1119,7 @@ mod tests{
         let mut req=json!({"projectId":p,"id":id,"name":"Spatial Studio","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.spatial","provenance":"Declared","initialScreen":"Main","frames":[{"name":"Main","width":1440,"height":900,"background":"#202020"},{"name":"Next","width":390,"height":844,"background":""}],"nodes":[{"id":node,"kind":"Button","label":"Open","variant":"primary","state":"Default","screen":"Main","targetScreen":"Next","rect":{"x":120,"y":96,"width":200,"height":48},"appearance":{"background":"#003399","fontSize":18,"radius":6},"componentKey":"component.button","componentRevision":"1"}]}}});
         let saved=dispatch(&mut c,"architecture.save",&req).unwrap();
         assert_eq!(saved["model"]["ui"]["frames"][1]["name"],"Next");assert_eq!(saved["model"]["ui"]["nodes"][0]["rect"]["x"],120);
-        assert_eq!(saved["model"]["ui"]["nodes"][0]["componentRevision"],"1");
+        assert_eq!(saved["model"]["ui"]["nodes"][0]["componentRevision"],"1");assert!(saved["model"]["ui"]["nodes"][0].get("appearance").is_none());
         // Native semantic props persist through the same save/readback path.
         let mut props=req.clone();props["revision"]=json!("1");let n=&mut props["model"]["ui"]["nodes"][0];
         n["size"]=json!("huge");assert!(dispatch(&mut c,"architecture.save",&props).is_err());

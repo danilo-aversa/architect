@@ -223,7 +223,7 @@ async function compositionAudit(){
   await p.mouse.move(corner.x+corner.width-3,corner.y+corner.height-3);await p.mouse.down();await p.mouse.move(corner.x+corner.width+21,corner.y+corner.height+12,{steps:5});await p.mouse.up();
   assert.ok(Number(await sizeField.inputValue())>beforeWidth,"Pointer corner must resize");assert.equal(await posField.inputValue(),beforeX,"Resize must not move the element");
   const widthAfter=Number(await sizeField.inputValue());await target.focus();await p.keyboard.press("Alt+ArrowRight");assert.ok(Number(await sizeField.inputValue())>widthAfter,"Keyboard resize must work");
-  await studio.getByRole("button",{name:"Add screen",exact:true}).click();await studio.getByRole("button",{name:"Insert Heading",exact:true}).click();await studio.getByRole("textbox",{name:"Element label",exact:true}).fill("Destination");
+  await studio.getByRole("button",{name:"Add screen",exact:true}).click();assert.equal(await studio.getByRole("button",{name:"Insert Heading",exact:true}).count(),0);await studio.getByRole("button",{name:"Concept shapes",exact:true}).click();await studio.getByRole("button",{name:"Insert Heading",exact:true}).click();await studio.getByRole("textbox",{name:"Element label",exact:true}).fill("Destination");
   await studio.getByRole("button",{name:"Main · Start",exact:true}).click();await studio.getByRole("button",{name:"Select Action",exact:true}).click();await studio.getByRole("combobox",{name:"Navigate to screen",exact:true}).selectOption("Screen 2");
   await capture(p,"prototype-studio-editor");
   await studio.getByRole("button",{name:"Preview full screen",exact:true}).click();const preview=p.getByRole("dialog",{name:"Full screen prototype",exact:true});await preview.getByRole("button",{name:"Action",exact:true}).click();await preview.getByRole("heading",{name:"Destination",exact:true}).waitFor();await capture(p,"prototype-studio-presentation");await p.keyboard.press("Escape");await preview.waitFor({state:"detached"});
@@ -300,8 +300,8 @@ async function nativeCatalogueAudit(){
   assert.equal(await editor.getByLabel("Element background",{exact:true}).count(),0);
   const instance=editor.locator('[data-native-binding="component.button"] button');
   await instance.waitFor();assert.equal(await instance.getAttribute("data-size"),"medium");assert.equal(await instance.locator("svg").count(),1);
-  await editor.getByRole("combobox",{name:"Studio theme",exact:true}).selectOption("Dark");assert.deepEqual(await signature(instance),parityDark,"Dark native Button must match catalogue pixels/style at intrinsic size");
-  await editor.getByRole("combobox",{name:"Studio theme",exact:true}).selectOption("Light");assert.deepEqual(await signature(instance),parityLight,"Light native Button must match catalogue pixels/style at intrinsic size");
+  await editor.getByRole("combobox",{name:"Studio theme",exact:true}).selectOption("Dark");assert.deepEqual(await signature(instance),parityDark,"Dark native Button must match catalogue pixels/style at intrinsic size");await capture(p,"native-button-studio-dark");
+  await editor.getByRole("combobox",{name:"Studio theme",exact:true}).selectOption("Light");assert.deepEqual(await signature(instance),parityLight,"Light native Button must match catalogue pixels/style at intrinsic size");await capture(p,"native-button-studio-light");
   await editor.getByRole("combobox",{name:"Instance size",exact:true}).selectOption("large");
   assert.equal(await instance.evaluate(e=>e.closest(".studio-node").hasAttribute("data-native-instance")),true);
   await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();

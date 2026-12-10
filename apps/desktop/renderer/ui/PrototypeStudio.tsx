@@ -1,7 +1,7 @@
 // Shared visual editor and player for bounded, declarative prototype documents.
 // This is a simulation: no imported code, network requests or executable markup.
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent as ReactPointerEvent,type CSSProperties} from "react";
-import {Button,type ButtonVariant,type ButtonSize} from "./Buttons.js";
+import {Button,ButtonGroup,type ButtonVariant,type ButtonSize} from "./Buttons.js";
 import {Icon,icons,type IconName} from "./Icon.js";
 import {FieldInput,FieldLabel,FieldSelect,FieldOption,Text} from "./Structure.js";
 import {AccordionSection} from "./Collections.js";
@@ -112,7 +112,7 @@ function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,onSelect,o
    <div className="studio-frame" data-preview-theme={frameTheme(theme)} aria-label={"Prototype screen "+frame.name} style={{width:frame.width,height:frame.height,transform:"scale("+scale+")",backgroundColor:color(frame.background)}}>
     {local.map((n,i)=>{const rect=moving.find(m=>m.id===n.id)?.rect||n.rect||defaultRect(n,i,frame);const native=!!n.componentKey&&!n.visual, a=native?{}:n.appearance||{},active=selected.includes(n.id);
      const style:CSSProperties={left:rect.x,top:rect.y,width:rect.width,height:rect.height,zIndex:i+1,backgroundColor:color(a.background),color:color(a.color),fontSize:a.fontSize,borderRadius:a.radius,borderColor:color(a.borderColor),borderWidth:a.borderWidth,borderStyle:a.borderWidth?"solid":undefined,fontWeight:a.fontWeight,textAlign:a.align};
-     return <div key={n.id} data-node-id={n.id} data-kind={n.kind} data-visual={n.visual} data-native-instance={native||undefined} data-selected={active} className="studio-node" style={style}>
+     return <div key={n.id} data-node-id={n.id} data-kind={n.kind} data-visual={n.visual} data-native-instance={native||undefined} data-instance-mode={n.visual?"observed":native?"native":"concept"} data-selected={active} className="studio-node" style={style}>
       <div className="studio-node-content" inert={edit}><StudioNodeContent key={n.id+":"+n.kind+":"+n.value+":"+n.icon+":"+n.size+":"+n.presentation+":"+n.textRole+":"+n.selected+":"+n.expanded+":"+n.collapsible+":"+n.tone+":"+n.componentKey} node={n} onAction={(label,target)=>onAction?.(label,target)}/></div>
       {edit&&<button type="button" className="studio-node-select" aria-label={"Select "+n.label} aria-description="Drag to move; drag the bottom-right corner to resize. Arrow keys move; Alt plus arrow keys resize." aria-pressed={active}
        onPointerDown={e=>{const resize=resizeCorner(e,active);e.currentTarget.style.cursor=resize?"nwse-resize":"move";begin(e,n,resize);}}
@@ -160,7 +160,7 @@ function ColorProperty({label,value,onChange}:{label:string;value:string;onChang
  return <div className="studio-color"><FieldLabel>{label}<FieldInput type="color" aria-label={label} value={color(value)||"#808080"} onChange={e=>onChange(e.target.value)}/></FieldLabel><Button size="small" onClick={()=>onChange("")} disabled={!value}>Reset</Button></div>;
 }
 export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current"}:{value:StudioDocument;onChange:(v:StudioDocument)=>void;onClose:()=>void;catalogue?:StudioCatalogueItem[];theme?:string}){
- const [screen,setScreen]=useState(value.initialScreen||studioFrames(value)[0].name),[selected,setSelected]=useState<string[]>([]),[zoom,setZoom]=useState(0),[preview,setPreview]=useState(false),[previewTheme,setPreviewTheme]=useState(theme),[query,setQuery]=useState(""),[rename,setRename]=useState("");
+ const [screen,setScreen]=useState(value.initialScreen||studioFrames(value)[0].name),[selected,setSelected]=useState<string[]>([]),[zoom,setZoom]=useState(0),[preview,setPreview]=useState(false),[previewTheme,setPreviewTheme]=useState(theme),[query,setQuery]=useState(""),[rename,setRename]=useState(""),[paletteMode,setPaletteMode]=useState<"library"|"concept">("library");
  const doc=value.frames?.length?value:normalizeStudio(value),frames=doc.frames!,frame=frames.find(f=>f.name===screen)||frames[0],local=doc.nodes.filter(n=>nodeScreen(n)===frame.name),active=local.find(n=>n.id===selected.at(-1)),selection=local.filter(n=>selected.includes(n.id));
  const [history,setHistory]=useState<StudioDocument[]>([]),[future,setFuture]=useState<StudioDocument[]>([]);
  function commit(p:Partial<StudioDocument>){setHistory(h=>[...h,doc]);setFuture([]);onChange({...doc,...p});}
@@ -215,12 +215,11 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     <div className="studio-section-heading"><strong>Screens</strong><Button presentation="icon" aria-label="Add screen" title="Add screen" onClick={()=>addFrame()}><Icon name="add"/></Button></div>
     {frames.map(f=><Button key={f.name} aria-pressed={f.name===frame.name} onClick={()=>changeScreen(f.name)}>{f.name}{f.name===doc.initialScreen?" · Start":""}</Button>)}
     <div className="studio-toolbar"><Button size="small" onClick={()=>addFrame(true)}>Duplicate</Button><Button size="small" disabled={frames.length<2} onClick={removeFrame}>Remove</Button></div>
-    <div className="studio-section-heading"><strong>Concept shapes</strong></div>
-    <div className="studio-palette">{studioKinds.map(kind=><Button size="small" key={kind} aria-label={"Insert "+kind} onClick={()=>addNode(kind)}>{kind}</Button>)}</div>
-    <div className="studio-section-heading"><strong>Library instances</strong></div>
+    <ButtonGroup label="Studio palette" joined><Button aria-pressed={paletteMode==="library"} onClick={()=>setPaletteMode("library")}>Library</Button><Button aria-pressed={paletteMode==="concept"} onClick={()=>setPaletteMode("concept")}>Concept shapes</Button></ButtonGroup>
+    {paletteMode==="concept"?<div className="studio-palette">{studioKinds.map(kind=><Button size="small" key={kind} aria-label={"Insert "+kind} onClick={()=>addNode(kind)}>{kind}</Button>)}</div>:<>
     <FieldInput aria-label="Find catalogue component" placeholder="Find component" value={query} onChange={e=>setQuery(e.target.value)}/>
-    {filtered.map(item=><Button key={item.key} size="small" disabled={item.available===false} onClick={()=>addNode(item.kind,item)} title={item.key+" · r"+item.revision+(item.available===false?" · No instance adapter":"")}>{item.name}{item.available===false?" · Unavailable":""}</Button>)}
-    {!filtered.length&&<small>No matching catalogue entries</small>}
+    {filtered.map(item=><Button key={item.key} size="small" disabled={item.available===false} onClick={()=>addNode(item.kind,item)} title={item.key+" · r"+item.revision+(item.available===false?" · No standalone native instance":"")}>{item.name}{item.available===false?" · Unavailable":""}</Button>)}
+    {!filtered.length&&<small>No matching catalogue entries</small>}</>}
    </aside>
    <main className="studio-workspace"><div className="studio-frame-label">{frame.name} · {frame.width} × {frame.height}</div><StudioStage frame={frame} nodes={doc.nodes} theme={previewTheme} zoom={zoom} edit selected={selected} onSelect={select} onTransform={updateNodes}/></main>
    <aside className="studio-inspector">
@@ -232,7 +231,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
     <Button size="small" disabled={doc.initialScreen===frame.name} onClick={()=>commit({initialScreen:frame.name})}>Set as start screen</Button>
     <div className="studio-section-heading"><strong>Layers</strong><small>{local.length} / {doc.nodes.length}</small></div>
     {[...local].reverse().map(n=><Button key={n.id} size="small" aria-pressed={selected.includes(n.id)} onClick={e=>select(n.id,e.ctrlKey||e.shiftKey)}>{n.kind} · {n.label}</Button>)}
-    {active&&<><div className="studio-section-heading"><strong>Properties</strong></div>
+    {active&&<><div className="studio-section-heading"><strong>Properties</strong></div><Text as="small">{active.visual?"Observed reconstruction":active.componentKey?"Native library instance":"Concept shape"}</Text>
      <FieldLabel>Label<FieldInput aria-label="Element label" value={active.label} maxLength={512} onChange={e=>updateActive({label:e.target.value})}/></FieldLabel>
      <FieldLabel>Content<textarea className="wb-input ar-native-textarea" aria-label="Element content" value={active.value} maxLength={512} rows={3} onChange={e=>updateActive({value:e.target.value})}/></FieldLabel>
      <div className="studio-property-grid">{(["x","y","width","height"] as const).map(k=><NumberProperty key={k} label={"Element "+k} value={active.rect![k]} min={k==="x"||k==="y"?0:1} max={k==="x"||k==="width"?frame.width:frame.height} onChange={v=>updateActive({rect:fitRect({...active.rect!,[k]:v},frame)})}/>)}</div>
