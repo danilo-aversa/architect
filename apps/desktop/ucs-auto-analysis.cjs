@@ -26,7 +26,7 @@ function inspect({root,files,projectId,compilerPath}){
  const inventory=files.map(f=>typeof f==="string"?f:f.path),names=new Set(inventory),read=f=>fs.readFileSync(path.join(root,f),"utf8");
  const pkg=names.has("package.json")?JSON.parse(read("package.json")):{},deps={...pkg.dependencies,...pkg.devDependencies};
  if(!deps.react||!deps.vite)return require("./ucs-auto-html.cjs").inspectHtml({root,files,projectId});
- const candidates=inventory.filter(f=>/\.[jt]sx?$/.test(f)&&!/(^|\/)(tests?|__tests__|fixtures|node_modules)(\/|$)|\.(test|spec|d)\.[jt]sx?$/.test(f)).slice(0,3000);
+ const candidates=inventory.filter(f=>/\.[jt]sx?$/.test(f)&&!/(^|\/)(tests?|__tests__|fixtures|node_modules|vendor)(\/|$)|\.(test|spec|d)\.[jt]sx?$/.test(f)).slice(0,3000);
  const roots=candidates.map(f=>path.join(root,f));
  let config={};if(names.has("tsconfig.json")){const parsed=ts.parseConfigFileTextToJson("tsconfig.json",read("tsconfig.json"));config=parsed.config?.compilerOptions||{};}
  const converted=ts.convertCompilerOptionsFromJson(config,root).options;

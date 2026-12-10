@@ -30,7 +30,7 @@ class AutomaticPreviewClient{
  constructor({core,cache,compilerPath,approve,executable=process.execPath,worker=path.join(__dirname,"ucs-auto-worker.cjs"),browser}){Object.assign(this,{core,cache,compilerPath,approve,executable,worker,browser});this.current=null;this.epoch=0;this.queue=Promise.resolve();this.windows=new Set();this.states=new Map();this.children=new Set();}
  status(p){return this.current?.projectId===p?structuredClone(this.current.analysis.manifest):null;}
  require(p){ensure(this.current?.projectId===p,"Discover UI for this project first");return this.current;}
- disconnect(){this.epoch++;this.current=null;for(const child of this.children)try{child.kill();}catch{}this.children.clear();for(const w of this.windows)try{if(!w.isDestroyed())w.destroy();}catch{}this.windows.clear();this.states.clear();}
+ disconnect(){this.epoch++;const old=this.current;this.current=null;for(const child of this.children)try{child.kill();}catch{}this.children.clear();for(const w of this.windows)try{if(!w.isDestroyed())w.destroy();}catch{}this.windows.clear();this.states.clear();if(old)void this.queue.finally(()=>fsp.rm(old.work,{recursive:true,force:true})).catch(()=>{});}
  async enqueue(fn){const next=this.queue.then(fn,fn);this.queue=next.catch(()=>{});return next;}
  async workerCall(stage,operation,extra={},epoch=this.epoch){
   ensure(epoch===this.epoch,"Project changed");const id=randomUUID(),request=path.join(stage.work,id+".json"),output=operation==="inspect"?path.join(stage.work,id+".result.json"):path.join(stage.work,id);
@@ -50,6 +50,12 @@ class AutomaticPreviewClient{
   const files=[];let total=0;
   try{
    for(const f of info.files){if(!safeRelative(f.path)||!f.hash||f.size>16*1024*1024)continue;total+=f.size;ensure(total<=MAX_BYTES,"Project exceeds staging size limit");const actual=await safeFile(info.root,f.path),bytes=await fsp.readFile(actual);ensure(hash(bytes)===f.hash,"Source changed since indexing: "+f.path);const dest=path.join(root,f.path);await fsp.mkdir(path.dirname(dest),{recursive:true});await fsp.writeFile(dest,bytes,{flag:"wx"});files.push({path:f.path,hash:f.hash});}
+   // The repository index deliberately omits vendor directories. A trusted
+   // local build may still need a specifically imported vendored module.
+   // Follow only literal relative source imports into vendor, not arbitrary
+   // ignored directories; never follow links or include secret paths.
+   const ts=require(this.compilerPath),known=new Set(files.map(f=>f.path));let vendorBytes=0;
+   for(let i=0;i<files.length;i++){const f=files[i];if(!/\.[cm]?[jt]sx?$/.test(f.path))continue;const data=await fsp.readFile(path.join(root,f.path),"utf8");for(const item of ts.preProcessFile(data,true,true).importedFiles){const spec=item.fileName;if(!spec.startsWith(".")||spec.includes("\\")||spec.includes("?")||spec.includes("#"))continue;const rel=path.posix.normalize(path.posix.join(path.posix.dirname(f.path),spec));if(!safeRelative(rel)||!rel.split("/").includes("vendor")||!/\.[cm]?[jt]sx?$|\.css$|\.json$/.test(rel)||known.has(rel))continue;let actual;try{actual=await safeFile(info.root,rel);}catch{continue;}const bytes=await fsp.readFile(actual);vendorBytes+=bytes.length;ensure(bytes.length<=2*1024*1024&&vendorBytes<=8*1024*1024&&files.length<MAX_FILES&&total+vendorBytes<=MAX_BYTES,"Imported vendor source exceeds staging budget");const dest=path.join(root,rel);await fsp.mkdir(path.dirname(dest),{recursive:true});await fsp.writeFile(dest,bytes,{flag:"wx"});files.push({path:rel,hash:hash(bytes),runtimeDependency:true});known.add(rel);}}
    const packageFile=path.join(root,"package.json"),pkg=fs.existsSync(packageFile)?JSON.parse(await fsp.readFile(packageFile,"utf8")):{},deps={...pkg.dependencies,...pkg.devDependencies};
    if(deps.react&&deps.vite){const installed=await fsp.realpath(path.join(info.root,"node_modules")).catch(()=>null);ensure(installed&&inside(info.root,installed),"Install the project's locked dependencies before real preview");
    await fsp.symlink(installed,path.join(root,"node_modules"),process.platform==="win32"?"junction":"dir");}
