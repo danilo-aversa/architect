@@ -5,7 +5,7 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
  app.on("window-all-closed",()=>{});
  app.whenReady().then(async()=>{
   const root=fs.realpathSync(process.env.UCS_TARGET_ROOT),dir=fs.mkdtempSync(path.join(tmpdir(),"architect-aua-")),core=new CoreClient(path.resolve(process.env.UCS_CORE_EXE),path.join(dir,"db.sqlite"),path.join(dir,"core-cache"));
-  let client,original,sourcePath;
+  let client,original,sourcePath,appOriginal,appPath;
   try{
    const project=await core.call("project.create",{name:"Unmodified Session Companion",root}),p=project.id;
    client=new AutomaticPreviewClient({cache:dir,core:(m,a)=>core.call(m,a),rootFor:async()=>root});
@@ -43,6 +43,10 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
    const result=await client.render(p,applied.composition,applied.scenario),final=client.state.sessions.get(result.sessionId).window;
    for(let i=0;i<80;i++){if(await final.webContents.executeJavaScript("document.body.innerText.includes('Interface palette')"))break;if(i===79)throw Error("Applied actual route did not render");await new Promise(r=>setTimeout(r,150));}
    console.log("UCS_AUA_SOURCE_ROUNDTRIP PASS",JSON.stringify({actualRepository:true,actualCore:true,realComponentVariants:true,realRoute:true,sourceConflictRejected:true,sourceApplied:true,reacquired:true}));
-  }finally{if(original&&sourcePath)fs.writeFileSync(sourcePath,original);client?.disconnect();core.stop();await new Promise(r=>setTimeout(r,1200));fs.rmSync(dir,{recursive:true,force:true,maxRetries:5});}
+   const newGraph=graph(button,{variant:"primary",childrenText:"New project route"}),newPayload={key:"ucs-new-page",label:"New project route",expectedRevision:null,composition:newGraph,scenario};
+   const newPlan=await client.plan(p,newPayload);assert.equal(newPlan.length,1);appPath=path.join(root,newPlan[0].path);appOriginal=fs.readFileSync(appPath);
+   const newScreen=await client.apply(p,newPayload);assert.equal(newScreen.key,"ucs-new-page");assert.deepEqual(newScreen.composition,newGraph);const newFrame=await client.render(p,newScreen.composition,scenario);const newWindow=client.state.sessions.get(newFrame.sessionId).window;assert.equal(await newWindow.webContents.executeJavaScript("!!document.querySelector('.sc-button--primary')"),true);
+   assert.ok(fs.readFileSync(appPath,"utf8").includes("ArchitectUcsOriginalApp"));console.log("UCS_AUA_GREENFIELD PASS");
+  }finally{if(appOriginal&&appPath)fs.writeFileSync(appPath,appOriginal);if(original&&sourcePath)fs.writeFileSync(sourcePath,original);client?.disconnect();core.stop();await new Promise(r=>setTimeout(r,1200));fs.rmSync(dir,{recursive:true,force:true,maxRetries:5});}
  }).then(()=>app.exit(0),e=>{console.error(e);app.exit(1);});
 }
