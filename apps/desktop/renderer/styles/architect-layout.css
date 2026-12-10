@@ -461,7 +461,7 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .studio-node-content[inert]{pointer-events:none}
 .studio-node-content>h2,.studio-node-content>p{margin:0;padding:4px;overflow-wrap:anywhere;color:inherit}
 .studio-node-content>h2{font-size:1.55em}.studio-node-content>.wb-button{width:100%;height:100%;font-size:inherit}
-.studio-node-content .wb-field{min-width:0;max-width:100%}.studio-node-content .wb-input{max-width:100%}
+.studio-node:not([data-native-instance=true]) .studio-node-content .wb-field{min-width:0;max-width:100%}.studio-node:not([data-native-instance=true]) .studio-node-content .wb-input{max-width:100%}
 .studio-node[data-kind=Card],.studio-node[data-kind=Modal],.studio-node[data-kind=Frame],.studio-node[data-kind=Sidebar],.studio-node[data-kind=Navigation],.studio-node[data-kind=Table]{border:1px solid var(--wb-border-subtle);background:var(--wb-surface);border-radius:var(--wb-radius-md)}
 .studio-node[data-kind=Modal]{box-shadow:var(--wb-overlay-shadow)}
 .studio-structure{display:flex;flex-direction:column;gap:8px;padding:12px;min-width:0;overflow:hidden;height:100%;box-sizing:border-box}
@@ -536,8 +536,8 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .studio-native-binding{min-width:0;width:100%;height:100%;padding:0;margin:0;border:0;overflow:hidden}
 .studio-node[data-native-instance=true]{background:transparent;border:0;border-radius:0;box-shadow:none}
 .studio-native-binding{display:block}
-.studio-native-binding>.wb-button,.studio-native-binding>.ar-nav-button,.studio-native-binding>.wb-list-row{max-width:100%}
-.studio-native-binding>.ar-field-label{min-width:0}
+/* Native instance children retain the shared component layout. Bounds only clip. */
+
 
 /* Fit the complete image into the actual preview region, not into a height
    estimated from the outer viewport. Never clip a reference or distort it. */

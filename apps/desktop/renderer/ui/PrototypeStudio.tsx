@@ -1,29 +1,23 @@
 // Shared visual editor and player for bounded, declarative prototype documents.
 // This is a simulation: no imported code, network requests or executable markup.
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent as ReactPointerEvent,type CSSProperties} from "react";
-import {Button,ToggleButton,type ButtonVariant,type ButtonSize} from "./Buttons.js";
-import {Icon,IconButton,icons,type IconName} from "./Icon.js";
-import {FieldInput,FieldLabel,FieldSelect,FieldOption,FieldTextArea,FieldGroup,NavButton,RecordTitleInput,Text} from "./Structure.js";
-import {AccordionSection,ListRow,Divider} from "./Collections.js";
-import {Checkbox,Switch,TextField,TextArea,Dropdown,NumberField,ReadOnlyValue,RadioGroup} from "./Controls.js";
-import {PasswordField,FieldCounter} from "./FieldExtras.js";
-import {StatusBadge,Tag,ProgressBar,DataTable} from "./DataDisplay.js";
-import type {DataRow,DataColumn} from "./data-model.js";
-import {LoadingBadge,LoadingState,ModalWindow} from "./Feedback.js";
-import {Panel,SelectableCard} from "./Surfaces.js";
-import {RecordToolbar,CollectionHeader} from "./Workspace.js";
+import {Button,type ButtonVariant,type ButtonSize} from "./Buttons.js";
+import {Icon,icons,type IconName} from "./Icon.js";
+import {FieldInput,FieldLabel,FieldSelect,FieldOption,Text} from "./Structure.js";
+import {AccordionSection} from "./Collections.js";
+import {Checkbox} from "./Controls.js";
+import {NativeInstance,nativeInstanceKind} from "./NativeInstances.js";
 
 export type StudioRect={x:number;y:number;width:number;height:number};
 export type StudioAppearance={background?:string;color?:string;fontSize?:number;radius?:number;borderColor?:string;borderWidth?:number;fontWeight?:number;align?:"left"|"center"|"right"};
-export type StudioNode={id:string;kind:string;label:string;value:string;variant:ButtonVariant;state:string;screen?:string;targetScreen?:string;rect?:StudioRect;appearance?:StudioAppearance;group?:string;componentKey?:string;componentRevision?:string;visual?:"text"|"box"|"button"|"input"|"checkbox"|"select"|"icon";icon?:string;size?:ButtonSize;presentation?:"standard"|"icon";textRole?:"span"|"p"|"h1"|"h2"|"h3"|"small"|"code"};
+export type StudioNode={id:string;kind:string;label:string;value:string;variant:ButtonVariant;state:string;screen?:string;targetScreen?:string;rect?:StudioRect;appearance?:StudioAppearance;group?:string;componentKey?:string;componentRevision?:string;visual?:"text"|"box"|"button"|"input"|"checkbox"|"select"|"icon";icon?:string;size?:ButtonSize;presentation?:"standard"|"icon";textRole?:"span"|"p"|"h1"|"h2"|"h3"|"small"|"code";selected?:boolean;expanded?:boolean;collapsible?:boolean;tone?:"info"|"success"|"warning"|"danger"|"neutral"|"running";nativeTitle?:string;actionLabel?:string};
 export type StudioFrame={name:string;width:number;height:number;background:string};
 export type StudioDocument={frames?:StudioFrame[];nodes:StudioNode[];initialScreen?:string};
 export type StudioCatalogueItem={key:string;name:string;revision:string;kind:string;sample?:StudioNode;available?:boolean};
 export const studioKinds=["Heading","Text","Button","Input","Checkbox","Accordion","Frame","Card","Sidebar","Navigation","Table","Modal"];
 
-// An explicit mapping replaces heuristic name-to-placeholder conversion.
-const nativeKinds:Record<string,string>={"component.button":"Button","component.nav-button":"Button","component.toggle-button":"Button","component.icon-button":"Button","component.list-row":"Button","component.field-input":"Input","component.field-label":"Input","component.field-select":"Input","component.field-option":"Input","component.field-text-area":"Input","component.text-field":"Input","component.text-area":"Input","component.dropdown":"Input","component.number-field":"Input","component.password-field":"Input","component.record-title-input":"Input","component.checkbox":"Checkbox","component.switch":"Checkbox","component.radio-group":"Checkbox","component.accordion":"Accordion","component.text":"Text","component.tag":"Text","component.status-badge":"Text","component.progress-bar":"Text","component.read-only-value":"Text","component.field-counter":"Text","component.loading-badge":"Text","component.loading-state":"Text","component.divider":"Text","component.panel":"Card","component.selectable-card":"Card","component.record-toolbar":"Frame","component.collection-header":"Frame","component.data-table":"Table","component.modal":"Modal"};
-export function studioNativeKind(key:string):string|null{return Object.hasOwn(nativeKinds,key)?nativeKinds[key]:null;}
+// The same trusted registry is used by the catalogue specimen and Studio.
+export const studioNativeKind=nativeInstanceKind;
 const clamp=(v:number,lo:number,hi:number)=>Math.max(lo,Math.min(hi,Math.round(v)));
 const color=(v:string|undefined)=>v&&/^#[0-9a-f]{6}$/i.test(v)?v:undefined;
 const blankFrame=(name:string,width=1440,height=900):StudioFrame=>({name,width,height,background:""});
@@ -35,7 +29,7 @@ export function studioFrames(value:StudioDocument):StudioFrame[]{
 }
 function defaultRect(n:StudioNode,i:number,frame:StudioFrame):StudioRect{
  const width=n.kind==="Heading"||n.kind==="Text"?Math.min(480,frame.width-32):n.kind==="Table"?Math.min(560,frame.width-32):n.kind==="Sidebar"?180:n.kind==="Frame"||n.kind==="Card"||n.kind==="Modal"?Math.min(340,frame.width-32):Math.min(220,frame.width-32);
- const height=n.componentKey==="component.data-table"?180:n.componentKey==="component.modal"?64:n.componentKey==="component.field-text-area"||n.componentKey==="component.text-area"?120:n.kind==="Input"?72:["Frame","Card","Sidebar","Modal","Table"].includes(n.kind)?160:n.kind==="Accordion"?90:48;
+ const height=n.componentKey==="component.data-table"?400:n.componentKey==="component.editable-grid"?220:n.componentKey==="component.modal"?64:n.componentKey==="component.field-text-area"||n.componentKey==="component.text-area"?120:n.kind==="Input"?88:["Frame","Card","Sidebar","Modal","Table"].includes(n.kind)?160:n.kind==="Accordion"?90:48;
  return {x:16,y:Math.min(24+i*62,frame.height-height),width,height};
 }
 function fitRect(rect:StudioRect,frame:StudioFrame):StudioRect{
@@ -49,19 +43,11 @@ export function normalizeStudio(value:StudioDocument):StudioDocument{
   return {...n,screen:frame.name,rect:fitRect(n.rect||defaultRect(n,index,frame),frame)};
  })};
 }
-// The catalogue and studio use this exact native Button instance factory.
-export function StudioNativeButton({label,variant,size,icon,presentation,state,onAction}:{label:string;variant:ButtonVariant;size?:ButtonSize;icon?:string;presentation?:"standard"|"icon";state:string;onAction:()=>void}){
- const glyph=icon&&Object.hasOwn(icons,icon)?icon as IconName:undefined;
- return <Button variant={variant} size={size} icon={glyph} presentation={presentation} aria-label={presentation==="icon"?label:undefined} disabled={state==="Disabled"} loading={state==="Loading"} onClick={onAction}>{presentation==="icon"?null:label}</Button>;
-}
 function StudioNodeContent({node:n,onAction}:{node:StudioNode;onAction:(label:string,target?:string)=>void}){
- const [value,setValue]=useState(n.value),[checked,setChecked]=useState(n.value==="true"),[open,setOpen]=useState(false);
+ const [value,setValue]=useState(n.value),[checked,setChecked]=useState(n.value==="true");
  const items=n.value.split("\n").filter(Boolean);
  const disabled=n.state==="Disabled";
- const key=n.componentKey||"",action=()=>onAction(n.label,n.targetScreen);
- const icon=n.icon&&Object.hasOwn(icons,n.icon)?n.icon as IconName:undefined;
- const choices=(items.length?items:["Option A","Option B","Option C"]).map((label,i)=>({label,value:String(i)}));
- const [choice,setChoice]=useState(choices[0].value);
+ const key=n.componentKey||"";
  if(n.visual){const glyph=n.icon&&Object.hasOwn(icons,n.icon)?<Icon name={n.icon as IconName}/>:null;const text=n.value;
   if(n.visual==="box")return null;
   if(n.visual==="icon")return glyph;
@@ -71,45 +57,7 @@ function StudioNodeContent({node:n,onAction}:{node:StudioNode;onAction:(label:st
   if(n.visual==="checkbox")return <Checkbox label={n.label} checked={checked} disabled={disabled} onChange={setChecked}/>;
   return <Text className="studio-observed-text">{text}</Text>;
  }
- if(studioNativeKind(key)){
-  let control:ReactNode;
-  switch(key){
-  case "component.button":control=<StudioNativeButton label={n.label} variant={n.variant} size={n.size} icon={n.icon} presentation={n.presentation} state={n.state} onAction={action}/>;break;
-  case "component.nav-button":control=<NavButton active={checked} disabled={disabled} onClick={()=>{setChecked(true);action();}}>{icon&&<Icon name={icon}/>} {n.label}</NavButton>;break;
-  case "component.toggle-button":control=<ToggleButton pressed={checked} onToggle={v=>{setChecked(v);action();}} disabled={disabled} variant={n.variant}>{n.label}</ToggleButton>;break;
-  case "component.icon-button":control=<IconButton name={icon||"add"} label={n.label} disabled={disabled} onClick={action}/>;break;
-  case "component.list-row":control=<ListRow label={n.label} detail={n.value} selected={checked} disabled={disabled} onClick={()=>{setChecked(true);action();}}/>;break;
-  case "component.field-input":case "component.field-label":control=<FieldLabel>{n.label}<FieldInput value={value} disabled={disabled} onChange={e=>setValue(e.target.value)}/></FieldLabel>;break;
-  case "component.field-select":case "component.field-option":control=<FieldLabel>{n.label}<FieldSelect aria-label={n.label} disabled={disabled} value={choice} onChange={e=>setChoice(e.target.value)}>{choices.map(o=><FieldOption key={o.value} value={o.value}>{o.label}</FieldOption>)}</FieldSelect></FieldLabel>;break;
-  case "component.field-text-area":control=<FieldLabel>{n.label}<FieldTextArea value={value} disabled={disabled} onChange={e=>setValue(e.target.value)} rows={3}/></FieldLabel>;break;
-  case "component.text-field":control=<TextField label={n.label} value={value} onChange={setValue} disabled={disabled}/>;break;
-  case "component.text-area":control=<TextArea label={n.label} value={value} onChange={setValue} disabled={disabled}/>;break;
-  case "component.dropdown":control=<Dropdown label={n.label} value={choice} options={choices} onChange={setChoice} disabled={disabled}/>;break;
-  case "component.number-field":control=<NumberField label={n.label} value={value||"0"} onChange={setValue} min={-1000000} max={1000000}/>;break;
-  case "component.password-field":control=<PasswordField label={n.label} value={value} onChange={setValue} disabled={disabled} autoComplete="off"/>;break;
-  case "component.record-title-input":control=<RecordTitleInput label={n.label} value={value} onChange={setValue} maxLength={512}/>;break;
-  case "component.checkbox":control=<Checkbox label={n.label} checked={checked} onChange={setChecked} disabled={disabled}/>;break;
-  case "component.switch":control=<Switch label={n.label} checked={checked} onChange={setChecked}/>;break;
-  case "component.radio-group":control=<RadioGroup label={n.label} options={choices.map(o=>o.label)} value={choices.find(o=>o.value===choice)?.label||choices[0].label} onChange={v=>setChoice(choices.find(o=>o.label===v)?.value||"0")}/>;break;
-  case "component.accordion":control=<AccordionSection label={n.label}><p>{n.value}</p></AccordionSection>;break;
-  case "component.text":control=<Text as={n.textRole||"p"}>{n.label}</Text>;break;
-  case "component.tag":control=<Tag>{n.label}</Tag>;break;
-  case "component.status-badge":control=<StatusBadge label={n.label} tone={n.state==="Loading"?"running":disabled?"neutral":"info"}/>;break;
-  case "component.progress-bar":control=<ProgressBar label={n.label} value={Math.max(0,Math.min(100,Number(n.value)||0))}/>;break;
-  case "component.read-only-value":control=<ReadOnlyValue label={n.label} value={n.value}/>;break;
-  case "component.field-counter":control=<FieldCounter count={n.value.length} label={n.label}/>;break;
-  case "component.loading-badge":control=<LoadingBadge label={n.label}/>;break;
-  case "component.loading-state":control=<LoadingState label={n.label}/>;break;
-  case "component.divider":control=<Divider/>;break;
-  case "component.panel":control=<Panel title={n.label}>{n.value}</Panel>;break;
-  case "component.selectable-card":control=<SelectableCard title={n.label} selected={checked} onSelect={()=>{setChecked(v=>!v);action();}}>{n.value}</SelectableCard>;break;
-  case "component.record-toolbar":control=<RecordToolbar label={n.label}><Button variant={n.variant} onClick={action}>Save</Button></RecordToolbar>;break;
-  case "component.collection-header":control=<CollectionHeader label={n.label} addLabel="Add" onAdd={action} disabled={disabled}/>;break;
-  case "component.data-table":{const data=items.map(line=>line.split("|").map(v=>v.trim()));const headings=data.shift()||["Name","Status"];const keys:DataColumn["id"][]=["name","status","category","reference","progress","updated"];const columns:DataColumn[]=headings.slice(0,keys.length).map((label,i)=>({id:keys[i],label,display:(row:DataRow)=>data[Number(row.id.slice(1))]?.[i]||""}));const rows:DataRow[]=data.map((cells,i)=>({id:"r"+i,name:cells[0]||"",status:cells[1]||"",category:"",reference:"",progress:0,updated:0}));control=<DataTable columns={columns} rows={rows}/>;break;}
-  case "component.modal":control=<><Button variant={n.variant} disabled={disabled} onClick={()=>setOpen(true)}>{n.label}</Button><ModalWindow open={open} title={n.label} onClose={()=>setOpen(false)} footer={<Button variant="primary" onClick={()=>{setOpen(false);action();}}>Apply</Button>}><Text as="p">{n.value}</Text></ModalWindow></>;break;
-  }
-  return <div className="studio-native-binding" data-native-binding={key}>{control}</div>;
- }
+ if(studioNativeKind(key))return <div className="studio-native-binding" data-native-binding={key}><NativeInstance node={n} onAction={onAction}/></div>;
  if(key)return <Text role="status">Unavailable native instance: {key}</Text>;
  if(n.kind==="Button")return <Button variant={n.variant} disabled={disabled} loading={n.state==="Loading"} onClick={()=>onAction(n.label,n.targetScreen)}>{n.label}</Button>;
  if(n.kind==="Heading")return <h2>{n.label}</h2>;
@@ -164,7 +112,7 @@ function StudioStage({frame,nodes,theme,selected=[],zoom=0,edit=false,onSelect,o
     {local.map((n,i)=>{const rect=moving.find(m=>m.id===n.id)?.rect||n.rect||defaultRect(n,i,frame);const native=!!n.componentKey&&!n.visual, a=native?{}:n.appearance||{},active=selected.includes(n.id);
      const style:CSSProperties={left:rect.x,top:rect.y,width:rect.width,height:rect.height,zIndex:i+1,backgroundColor:color(a.background),color:color(a.color),fontSize:a.fontSize,borderRadius:a.radius,borderColor:color(a.borderColor),borderWidth:a.borderWidth,borderStyle:a.borderWidth?"solid":undefined,fontWeight:a.fontWeight,textAlign:a.align};
      return <div key={n.id} data-node-id={n.id} data-kind={n.kind} data-visual={n.visual} data-native-instance={native||undefined} data-selected={active} className="studio-node" style={style}>
-      <div className="studio-node-content" inert={edit}><StudioNodeContent key={n.id+":"+n.kind+":"+n.value+":"+n.icon+":"+n.size+":"+n.presentation+":"+n.textRole} node={n} onAction={(label,target)=>onAction?.(label,target)}/></div>
+      <div className="studio-node-content" inert={edit}><StudioNodeContent key={n.id+":"+n.kind+":"+n.value+":"+n.icon+":"+n.size+":"+n.presentation+":"+n.textRole+":"+n.selected+":"+n.expanded+":"+n.collapsible+":"+n.tone+":"+n.componentKey} node={n} onAction={(label,target)=>onAction?.(label,target)}/></div>
       {edit&&<button type="button" className="studio-node-select" aria-label={"Select "+n.label} aria-description="Drag to move; drag the bottom-right corner to resize. Arrow keys move; Alt plus arrow keys resize." aria-pressed={active}
        onPointerDown={e=>{const resize=resizeCorner(e,active);e.currentTarget.style.cursor=resize?"nwse-resize":"move";begin(e,n,resize);}}
        {...handlers} onPointerMove={e=>{move(e);if(!drag.current)e.currentTarget.style.cursor=resizeCorner(e,active)?"nwse-resize":"move";}}
@@ -289,9 +237,14 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
      <div className="studio-property-grid">{(["x","y","width","height"] as const).map(k=><NumberProperty key={k} label={"Element "+k} value={active.rect![k]} min={k==="x"||k==="y"?0:1} max={k==="x"||k==="width"?frame.width:frame.height} onChange={v=>updateActive({rect:fitRect({...active.rect!,[k]:v},frame)})}/>)}</div>
      {(!active.componentKey||active.visual)&&<><ColorProperty label="Element background" value={active.appearance?.background||""} onChange={background=>updateActive({appearance:{...active.appearance,background}})}/><ColorProperty label="Text color" value={active.appearance?.color||""} onChange={color=>updateActive({appearance:{...active.appearance,color}})}/>
      <div className="studio-property-grid"><NumberProperty label="Font size" value={active.appearance?.fontSize||14} min={1} max={512} onChange={fontSize=>updateActive({appearance:{...active.appearance,fontSize}})}/><NumberProperty label="Corner radius" value={active.appearance?.radius||0} min={0} max={1024} onChange={radius=>updateActive({appearance:{...active.appearance,radius}})}/></div></>}
-     {active.componentKey&&!active.visual&&["component.button","component.nav-button","component.icon-button"].includes(active.componentKey)&&<FieldLabel>Icon<FieldSelect aria-label="Instance icon" value={active.icon||""} onChange={e=>updateActive({icon:e.target.value})}><FieldOption value="">No icon</FieldOption>{Object.keys(icons).map(icon=><FieldOption key={icon}>{icon}</FieldOption>)}</FieldSelect></FieldLabel>}
+     {active.componentKey&&!active.visual&&["component.button","component.nav-button","component.icon-button","component.icon","component.list-row","component.workspace-empty","component.empty-state","component.tree-view","component.secondary-navigation"].includes(active.componentKey)&&<FieldLabel>Icon<FieldSelect aria-label="Instance icon" value={active.icon||""} onChange={e=>updateActive({icon:e.target.value})}><FieldOption value="">No icon</FieldOption>{Object.keys(icons).map(icon=><FieldOption key={icon}>{icon}</FieldOption>)}</FieldSelect></FieldLabel>}
      {active.componentKey==="component.button"&&!active.visual&&<><FieldLabel>Size<FieldSelect aria-label="Instance size" value={active.size||"medium"} onChange={e=>updateActive({size:e.target.value as ButtonSize})}>{["small","medium","large"].map(size=><FieldOption key={size}>{size}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Presentation<FieldSelect aria-label="Instance presentation" value={active.presentation||"standard"} onChange={e=>updateActive({presentation:e.target.value as StudioNode["presentation"]})}>{["standard","icon"].map(p=><FieldOption key={p}>{p}</FieldOption>)}</FieldSelect></FieldLabel></>}
      {active.componentKey==="component.text"&&!active.visual&&<FieldLabel>Text role<FieldSelect aria-label="Instance text role" value={active.textRole||"p"} onChange={e=>updateActive({textRole:e.target.value as StudioNode["textRole"]})}>{["span","p","h1","h2","h3","small","code"].map(role=><FieldOption key={role}>{role}</FieldOption>)}</FieldSelect></FieldLabel>}
+     {active.componentKey&&!active.visual&&["component.nav-button","component.toggle-button","component.list-row","component.checkbox","component.switch","component.selectable-card","component.connection-dot","component.setting-row"].includes(active.componentKey)&&<FieldLabel>Selected / checked<FieldSelect aria-label="Instance selected" value={String(active.selected??active.value==="true")} onChange={e=>updateActive({selected:e.target.value==="true"})}><FieldOption value="false">No</FieldOption><FieldOption value="true">Yes</FieldOption></FieldSelect></FieldLabel>}
+     {active.componentKey&&!active.visual&&["component.accordion","component.accordion-group","component.panel"].includes(active.componentKey)&&<FieldLabel>Expanded<FieldSelect aria-label="Instance expanded" value={String(active.expanded??active.componentKey==="component.panel")} onChange={e=>updateActive({expanded:e.target.value==="true"})}><FieldOption value="false">No</FieldOption><FieldOption value="true">Yes</FieldOption></FieldSelect></FieldLabel>}
+     {active.componentKey==="component.panel"&&!active.visual&&<FieldLabel>Collapsible<FieldSelect aria-label="Instance collapsible" value={String(active.collapsible??false)} onChange={e=>updateActive({collapsible:e.target.value==="true"})}><FieldOption value="false">No</FieldOption><FieldOption value="true">Yes</FieldOption></FieldSelect></FieldLabel>}
+     {active.componentKey&&!active.visual&&["component.status-badge","component.banner"].includes(active.componentKey)&&<FieldLabel>Tone<FieldSelect aria-label="Instance tone" value={active.tone||"info"} onChange={e=>updateActive({tone:e.target.value as StudioNode["tone"]})}>{(active.componentKey==="component.banner"?["info","success","warning","danger"]:["info","success","warning","danger","neutral","running"]).map(tone=><FieldOption key={tone}>{tone}</FieldOption>)}</FieldSelect></FieldLabel>}
+     {active.componentKey==="component.modal"&&!active.visual&&<><FieldLabel>Modal title<FieldInput aria-label="Instance modal title" value={active.nativeTitle||""} onChange={e=>updateActive({nativeTitle:e.target.value})}/></FieldLabel><FieldLabel>Action label<FieldInput aria-label="Instance action label" value={active.actionLabel||""} onChange={e=>updateActive({actionLabel:e.target.value})}/></FieldLabel></>}
      <FieldLabel>Variant<FieldSelect aria-label="Studio element variant" value={active.variant} onChange={e=>updateActive({variant:e.target.value as ButtonVariant})}>{["primary","secondary","outline","danger","link"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
      <FieldLabel>State<FieldSelect aria-label="Studio element state" value={active.state} onChange={e=>updateActive({state:e.target.value})}>{["Default","Disabled","Loading"].map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>
      {["Button","Navigation","Sidebar","Modal"].includes(active.kind)&&<FieldLabel>Navigate to<FieldSelect aria-label="Navigate to screen" value={active.targetScreen||""} onChange={e=>updateActive({targetScreen:e.target.value})}><FieldOption value="">No transition</FieldOption>{frames.map(f=><FieldOption key={f.name}>{f.name}</FieldOption>)}</FieldSelect></FieldLabel>}

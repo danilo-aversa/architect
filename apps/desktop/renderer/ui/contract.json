@@ -26,7 +26,8 @@
     "layout-model.ts",
     "markdown.ts",
     "PrototypeStudio.tsx",
-    "NativeSpecimens.tsx"
+    "NativeSpecimens.tsx",
+    "NativeInstances.tsx"
   ],
   "styles": [
     "styles/foundation.css",

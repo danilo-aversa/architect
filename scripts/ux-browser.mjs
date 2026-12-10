@@ -242,6 +242,8 @@ async function compositionAudit(){
 }
 
 async function nativeCatalogueAudit(){
+ const signature=locator=>locator.evaluate(el=>{const css=getComputedStyle(el);return {width:el.offsetWidth,height:el.offsetHeight,...Object.fromEntries(["fontFamily","fontSize","fontWeight","lineHeight","backgroundColor","color","borderTopWidth","borderTopStyle","borderTopColor","borderTopLeftRadius","paddingTop","paddingRight","paddingBottom","paddingLeft","boxShadow","gap"].map(k=>[k,css[k]])),icons:el.querySelectorAll("svg").length};});
+ let parityDark,parityLight;
  const source=await readFile("crates/core/src/architecture.rs","utf8");
  const start=source.indexOf('("system.architect"'),end=source.indexOf("    ];",start);
  const rows=[...source.slice(start,end).matchAll(/\("([^"]*)","([^"]*)","([^"]*)","([^"]*)","([^"]*)","([^"]*)","([^"]*)"\)/g)].map(m=>m.slice(1));
@@ -265,8 +267,9 @@ async function nativeCatalogueAudit(){
     assert.equal(await specimen.locator('button[data-variant=primary][disabled]').count(),1);
     assert.ok(await specimen.locator('button[data-variant=primary][aria-busy=true]').count()>=1);
     await capture(p,"native-button-dark");
+    const save=specimen.locator("button[data-variant=primary][data-size=medium]").filter({hasText:/^Save$/}).first();parityDark=await signature(save);
     await p.getByRole("combobox",{name:"Visual theme",exact:true}).selectOption("Light");
-    await p.locator('.native-specimen-canvas[data-preview-theme=light]').waitFor();await capture(p,"native-button-light");
+    await p.locator('.native-specimen-canvas[data-preview-theme=light]').waitFor();await capture(p,"native-button-light");parityLight=await signature(save);
     await click(p,"Details");assert.equal(await field(p,"Canonical key").inputValue(),key);await click(p,"Visual");await specimen.waitFor();
    }
    if(key==="component.architecture-graph"){
@@ -291,11 +294,15 @@ async function nativeCatalogueAudit(){
   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
   await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.button");
   await editor.getByRole("button",{name:"Button",exact:true}).click();
-  await editor.getByRole("combobox",{name:"Instance size",exact:true}).selectOption("large");
+  await editor.getByRole("textbox",{name:"Element label",exact:true}).fill("Save");
+  await editor.getByRole("combobox",{name:"Instance size",exact:true}).selectOption("medium");
   await editor.getByRole("combobox",{name:"Instance icon",exact:true}).selectOption("save");
   assert.equal(await editor.getByLabel("Element background",{exact:true}).count(),0);
   const instance=editor.locator('[data-native-binding="component.button"] button');
-  await instance.waitFor();assert.equal(await instance.getAttribute("data-size"),"large");assert.equal(await instance.locator("svg").count(),1);
+  await instance.waitFor();assert.equal(await instance.getAttribute("data-size"),"medium");assert.equal(await instance.locator("svg").count(),1);
+  await editor.getByRole("combobox",{name:"Studio theme",exact:true}).selectOption("Dark");assert.deepEqual(await signature(instance),parityDark,"Dark native Button must match catalogue pixels/style at intrinsic size");
+  await editor.getByRole("combobox",{name:"Studio theme",exact:true}).selectOption("Light");assert.deepEqual(await signature(instance),parityLight,"Light native Button must match catalogue pixels/style at intrinsic size");
+  await editor.getByRole("combobox",{name:"Instance size",exact:true}).selectOption("large");
   assert.equal(await instance.evaluate(e=>e.closest(".studio-node").hasAttribute("data-native-instance")),true);
   await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
   await player.locator('[data-native-binding="component.button"] button[data-size=large]').waitFor();

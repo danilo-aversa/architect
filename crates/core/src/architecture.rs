@@ -209,6 +209,9 @@ fn validate_ui(model:&Value)->Result<Value>{
             if row.get("size").is_some(){node["size"]=json!(ui_choice(row,"size",&["small","medium","large"])?);}
             if row.get("presentation").is_some(){node["presentation"]=json!(ui_choice(row,"presentation",&["standard","icon"])?);}
             if row.get("textRole").is_some(){node["textRole"]=json!(ui_choice(row,"textRole",&["span","p","h1","h2","h3","small","code"])?);}
+            for key in ["selected","expanded","collapsible"]{if let Some(value)=row.get(key){node[key]=json!(value.as_bool().ok_or_else(||anyhow!("Invalid native instance boolean"))?);}}
+            if row.get("tone").is_some(){node["tone"]=json!(ui_choice(row,"tone",&["info","success","warning","danger","neutral","running"])?);}
+            for key in ["nativeTitle","actionLabel"]{if row.get(key).is_some(){node[key]=ui_text(row,key,512)?;}}
         }
         nodes.push(node);
     }
@@ -1114,6 +1117,14 @@ mod tests{
         let saved=dispatch(&mut c,"architecture.save",&req).unwrap();
         assert_eq!(saved["model"]["ui"]["frames"][1]["name"],"Next");assert_eq!(saved["model"]["ui"]["nodes"][0]["rect"]["x"],120);
         assert_eq!(saved["model"]["ui"]["nodes"][0]["componentRevision"],"1");
+        // Native semantic props persist through the same save/readback path.
+        let mut props=req.clone();props["revision"]=json!("1");let n=&mut props["model"]["ui"]["nodes"][0];
+        n["size"]=json!("huge");assert!(dispatch(&mut c,"architecture.save",&props).is_err());
+        let n=&mut props["model"]["ui"]["nodes"][0];n["size"]=json!("large");n["icon"]=json!("save");n["presentation"]=json!("icon");n["selected"]=json!(true);n["expanded"]=json!(false);n["tone"]=json!("success");n["nativeTitle"]=json!("Edit record");n["actionLabel"]=json!("Apply");
+        props["model"]["ui"]["nodes"][0]["selected"]=json!("true");assert!(dispatch(&mut c,"architecture.save",&props).is_err());
+        props["model"]["ui"]["nodes"][0]["selected"]=json!(true);
+        let validated=validate_model("UI pattern",&props).unwrap();let v=&validated["ui"]["nodes"][0];
+        assert_eq!(v["size"],"large");assert_eq!(v["icon"],"save");assert_eq!(v["presentation"],"icon");assert_eq!(v["selected"],true);assert_eq!(v["tone"],"success");assert_eq!(v["nativeTitle"],"Edit record");
         req["revision"]=json!("1");req["model"]["ui"]["nodes"][0]["rect"]["x"]=json!(1300);assert!(dispatch(&mut c,"architecture.save",&req).is_err());
         req["model"]["ui"]["nodes"][0]["rect"]["x"]=json!(150);req["model"]["ui"]["nodes"][0]["appearance"]["background"]=json!("url(example.com)");assert!(dispatch(&mut c,"architecture.save",&req).is_err());
         req["model"]["ui"]["nodes"][0]["appearance"]["background"]=json!("#004499");let updated=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(updated["revision"],"2");
