@@ -215,6 +215,81 @@ fn hash(data:&[u8])->String{format!("{:x}",Sha256::digest(data))}
 #[cfg(test)]
 fn scan(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool)->Result<Snapshot>{scan_dirty(root,old,job,full,&DirtyPaths::default())}
 fn scan_dirty(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPaths)->Result<Snapshot>{scan_cached(root,old,job,full,dirty,&HashMap::new())}
+fn load_alias_parents(
+    files: &mut [Entry], root: &Path, job: &Job, deadline: Instant, read_bytes: &mut u64
+) -> Result<()> {
+    let mut queue = files.iter().enumerate().filter_map(|(index, entry)| {
+        let basename = entry.path.rsplit('/').next().unwrap_or(&entry.path);
+        (repository_aliases::is_config(basename) && entry.aliases.is_some()).then_some(index)
+    }).collect::<std::collections::VecDeque<_>>();
+    let mut seen: std::collections::HashSet<_> = queue.iter().copied().collect();
+    while let Some(index) = queue.pop_front() {
+        ensure!(!job.cancel.load(Ordering::Relaxed), "Scan cancelled");
+        if Instant::now() >= deadline { break; }
+        let Some(Ok(config)) = files[index].aliases.as_deref() else { continue; };
+        let parents = config.parents.clone();
+        for path in parents {
+            if seen.len() >= repository_aliases::MAX_CONFIGS || Instant::now() >= deadline { break; }
+            let Ok(index) = files.binary_search_by(|entry| entry.path.cmp(&path)) else { continue; };
+            if !seen.insert(index) { continue; }
+            let entry = &mut files[index];
+            if entry.aliases.is_none() && entry.kind == "text"
+                && entry.size <= repository_aliases::MAX_CONFIG_BYTES as u64
+                && *read_bytes + entry.size <= MAX_SCAN_BYTES
+            {
+                let parsed = match read_source(root, &entry.path) {
+                    Ok((bytes, _)) => {
+                        *read_bytes += bytes.len() as u64;
+                        if entry.hash.as_deref() == Some(hash(&bytes).as_str()) {
+                            repository_aliases::Config::parse(&entry.path, &bytes)
+                        } else {
+                            Err("Alias configuration changed during scan")
+                        }
+                    }
+                    Err(_) => Err("Alias configuration could not be read"),
+                };
+                entry.aliases = Some(Arc::new(parsed));
+            }
+            queue.push_back(index);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Default)]
+struct EffectiveAliases<'a> {
+    base: Option<&'a str>,
+    paths: Option<(&'a Entry, &'a repository_aliases::Config)>,
+}
+
+fn effective_aliases<'a>(
+    snapshot: &'a Snapshot, entry: &'a Entry, stack: &mut Vec<&'a str>,
+    memo: &mut HashMap<&'a str, EffectiveAliases<'a>>
+) -> std::result::Result<EffectiveAliases<'a>, &'static str> {
+    if let Some(resolved) = memo.get(entry.path.as_str()) { return Ok(*resolved); }
+    if stack.contains(&entry.path.as_str()) { return Err("Cyclic alias configuration"); }
+    if stack.len() >= 16 { return Err("Alias inheritance exceeds the depth limit"); }
+    let config = match entry.aliases.as_deref() {
+        Some(Ok(config)) => config,
+        Some(Err(reason)) => return Err(reason),
+        None => return Err("Alias configuration is outside scan limits or unreadable"),
+    };
+    stack.push(&entry.path);
+    let mut effective = EffectiveAliases::default();
+    for parent in &config.parents {
+        let index = snapshot.files.binary_search_by(|entry| entry.path.cmp(parent))
+            .map_err(|_| "Inherited alias configuration is outside the indexed inventory")?;
+        let inherited = effective_aliases(snapshot, &snapshot.files[index], stack, memo)?;
+        effective.base = inherited.base.or(effective.base);
+        effective.paths = inherited.paths.or(effective.paths);
+    }
+    stack.pop();
+    effective.base = config.base.as_deref().or(effective.base);
+    if config.has_paths() { effective.paths = Some((entry, config)); }
+    memo.insert(&entry.path, effective);
+    Ok(effective)
+}
+
 fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyPaths,warm:&HashMap<String,Value>)->Result<Snapshot>{
     let full=full||dirty.full;
     let start=Instant::now();let mut previous:HashMap<&str,&Entry>=old.map(|v|v.files.iter().map(|e|(e.path.as_str(),e)).collect()).unwrap_or_default();
@@ -247,7 +322,7 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
         let mut aliases=None;
         let mut analysis=None;
         let (kind,digest)=if size>MAX_FILE{("large",None)}
-          else if let Some(old)=old_entry.filter(|o|!full&&!dirty.matches(&rel)&&modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()&&(!parse_aliases||o.aliases.is_some())&&(grammar.is_none()||o.kind!="text"||o.analysis.as_ref().is_some_and(|a|a.status=="complete"||a.status=="too-large"))){{analysis=old.analysis.clone();if parse_aliases{aliases=old.aliases.clone();}(old.kind,old.hash.clone())}}
+          else if let Some(old)=old_entry.filter(|o|!full&&!dirty.matches(&rel)&&modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()&&(!parse_aliases||o.aliases.is_some())&&(grammar.is_none()||o.kind!="text"||o.analysis.as_ref().is_some_and(|a|a.status=="complete"||a.status=="too-large"))){{analysis=old.analysis.clone();aliases=old.aliases.clone();(old.kind,old.hash.clone())}}
           else if read_bytes+size>MAX_SCAN_BYTES{partial=true;("uninspected",None)}
           else{match read_source(root,&rel){
             Ok((data,read_meta))=>{read_bytes+=data.len() as u64;
@@ -274,6 +349,7 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
     }
     if job.cancel.load(Ordering::Relaxed){bail!("Scan cancelled");}
     files.sort_by(|a,b|a.path.cmp(&b.path));
+    load_alias_parents(&mut files, root, job, start + Duration::from_secs(90), &mut read_bytes)?;
     let removed=if partial||errors>0{0}else{previous.len() as u64};
     Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,semantic_count,semantic_partial,call_count,call_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64,warm_hits})
 }
@@ -456,19 +532,18 @@ fn resolution(s: &Snapshot, from: &str, f: &semantic::Fact) -> Value {
     let Some(entry) = closest_alias_config(s, from) else {
         return json!({"status":"unresolved","reason":"No applicable indexed alias configuration","partialInventory":s.partial});
     };
-    let config = match entry.aliases.as_deref() {
-        Some(Ok(config)) => config,
-        other => {
-            let reason = match other {
-                Some(Err(reason)) => *reason,
-                _ => "Alias configuration is outside scan limits or unreadable",
-            };
-            return json!({"status":"unresolved","reason":reason,"config":entry.path,"configHash":entry.hash,
-                "partialInventory":s.partial});
-        }
+    let effective = match effective_aliases(s, entry, &mut Vec::new(), &mut HashMap::new()) {
+        Ok(config) => config,
+        Err(reason) => return json!({"status":"unresolved","reason":reason,"config":entry.path,"configHash":entry.hash,
+            "partialInventory":s.partial}),
     };
+    let Some((paths_entry, config)) = effective.paths else {
+        return json!({"status":"unresolved","reason":"No applicable path mappings","config":entry.path,
+            "configHash":entry.hash,"partialInventory":s.partial});
+    };
+    let base = effective.base.unwrap_or_else(|| paths_entry.path.rsplit_once('/').map_or("", |(dir, _)| dir));
     let mut matches = Vec::new();
-    for fallbacks in config.base_groups(&f.name) {
+    for fallbacks in config.base_groups(base, &f.name) {
         if let Some(found) = fallbacks.iter().find_map(|base| {
             let found = candidates(s, base);
             (!found.is_empty()).then_some(found)
@@ -481,8 +556,8 @@ fn resolution(s: &Snapshot, from: &str, f: &semantic::Fact) -> Value {
     let status = import_status(&matches);
     let truncated = matches.len() > 24;
     matches.truncate(24);
-    json!({"status":status,"candidates":matches,"evidence":"configured path alias","config":entry.path,
-        "configHash":entry.hash,"partialInventory":s.partial||truncated,
+    json!({"status":status,"candidates":matches,"evidence":"configured path alias","config":paths_entry.path,
+        "configHash":paths_entry.hash,"scopeConfig":entry.path,"partialInventory":s.partial||truncated,
         "reason":matches.is_empty().then_some("No indexed target for this specifier")})
 }
 fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
@@ -819,7 +894,53 @@ mod tests{
 
         fs::write(root.join("app/tsconfig.json"), r#"{"extends":"../tsconfig.json"}"#).unwrap();
         let third = scan(&root, Some(&second), &job(), false).unwrap();
-        assert_eq!(query(&third, "@lib/file")["reason"], "Inherited alias configuration is unsupported");
+        let inherited = query(&third, "@lib/file");
+        assert_eq!(inherited["status"], "unresolved");
+        assert_eq!(inherited["config"], "tsconfig.json");
+        fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn alias_inheritance_reuses_cached_parents_and_applies_overrides_in_order() {
+        let temp = std::env::temp_dir().join(format!("architect-alias-inheritance-{}", Uuid::new_v4()));
+        for dir in ["app", "configs", "base", "override"] {
+            fs::create_dir_all(temp.join(dir)).unwrap();
+        }
+        let root = temp.canonicalize().unwrap();
+        let base = root.join("configs/base.json");
+        let later = root.join("configs/override.json");
+        fs::write(&base, r#"{"compilerOptions":{"baseUrl":"../base","paths":{"@shared/*":["*"]}}}"#).unwrap();
+        fs::write(&later, r#"{"compilerOptions":{"baseUrl":"../override"}}"#).unwrap();
+        fs::write(root.join("app/tsconfig.json"), r#"{"extends":["../configs/base","../configs/override.json"]}"#).unwrap();
+        fs::write(root.join("app/main.ts"), "import '@shared/module'").unwrap();
+        for dir in ["base", "override"] {
+            fs::write(root.join(dir).join("module.ts"), "export const test = true").unwrap();
+        }
+        let query = |snapshot: &Snapshot| {
+            let source = snapshot.files.iter().find(|entry| entry.path=="app/main.ts").unwrap();
+            let fact = source.analysis.as_ref().unwrap().facts.iter().find(|fact| fact.is_import).unwrap();
+            resolution(snapshot, &source.path, fact)
+        };
+        let first = scan(&root, None, &job(), false).unwrap();
+        let initial = query(&first);
+        assert_eq!(initial["candidates"], json!(["override/module.ts"]));
+        assert_eq!(initial["config"], "configs/base.json");
+        assert_eq!(initial["scopeConfig"], "app/tsconfig.json");
+
+        let reused = scan(&root, Some(&first), &job(), false).unwrap();
+        assert_eq!(reused.read_bytes, 0);
+        assert_eq!(query(&reused), initial);
+
+        fs::write(&later, r#"{"compilerOptions":{"baseUrl":"../base"}}"#).unwrap();
+        let second = scan(&root, Some(&reused), &job(), false).unwrap();
+        assert_eq!(query(&second)["candidates"], json!(["base/module.ts"]));
+
+        fs::write(&base, r#"{"extends":"./override.json"}"#).unwrap();
+        fs::write(&later, r#"{"extends":"./base.json"}"#).unwrap();
+        let third = scan(&root, Some(&second), &job(), true).unwrap();
+        assert_eq!(query(&third)["reason"], "Cyclic alias configuration");
+        fs::write(root.join("app/tsconfig.json"), r#"{"extends":"@vendor/tsconfig"}"#).unwrap();
+        let fourth = scan(&root, Some(&third), &job(), false).unwrap();
+        assert_eq!(query(&fourth)["reason"], "External alias configuration is unsupported");
         fs::remove_dir_all(temp).unwrap();
     }
     #[test]fn shared_source_scope_budget_and_invalidation(){

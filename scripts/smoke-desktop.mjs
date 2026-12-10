@@ -196,7 +196,8 @@ try{
  await writeFile(join(source,"history.txt"),"new\n");git("add","history.txt");git("commit","-m","Second history fixture");const secondGit=git("rev-parse","HEAD");git("gc","--prune=now");
  await writeFile(join(source,".env"),"DO_NOT_INDEX=1");
  await writeFile(join(source,"main.ts"),"import {helper} from './helper';\nimport '@fixture/helper';\nexport const run=()=>helper();\n");await writeFile(join(source,"helper.ts"),"export function helper(){return 1;}\n");
- await writeFile(join(source,"tsconfig.json"),'{ "compilerOptions": { "paths": { "@fixture/*": ["./*"] }, }, }');
+ await writeFile(join(source,"tsconfig.json"),'{ "extends": "./alias-base.json" }');
+ await writeFile(join(source,"alias-base.json"),'{ "compilerOptions": { "paths": { "@fixture/*": ["./*"] }, }, }');
  // Use the real Electron IPC contract to attach the fixture; the native folder picker is not automated.
  const project=await page.evaluate(async()=>{const r=await window.architect.call("project.list",{});return r.items[0];});
  await page.evaluate(async({project,source})=>{await window.architect.call("project.update",{projectId:project.id,name:project.name,root:source});},{project,source});
@@ -279,7 +280,7 @@ try{
  await page.locator(".syntax-evidence").getByRole("button",{name:"helper.ts",exact:true}).click();
  await page.locator(".source-code").filter({hasText:"export function helper()"}).waitFor();
  await page.getByRole("button",{name:/^@fixture\/helper import/}).click();
- await page.locator(".syntax-evidence").getByText("Module path: candidate. Configured in tsconfig.json",{exact:true}).waitFor();
+ await page.locator(".syntax-evidence").getByText("Module path: candidate. Configured in alias-base.json",{exact:true}).waitFor();
  await page.locator(".syntax-evidence").getByRole("button",{name:"helper.ts",exact:true}).click();
  await page.locator(".source-code").filter({hasText:"export function helper()"}).waitFor();
  await page.getByRole("button",{name:"Calls",exact:true}).click();
