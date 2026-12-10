@@ -1,0 +1,63 @@
+name: UCS Automatic Acquisition
+on:
+  push:
+    branches: [main, 'qa/**']
+    paths:
+      - "apps/desktop/ucs-auto-*.cjs"
+      - "apps/desktop/external-preview-ipc.cjs"
+      - "apps/desktop/renderer/ui/ExternalStudio.tsx"
+      - "scripts/ucs-auto-electron.cjs"
+      - ".github/workflows/ucs-automatic-acquisition.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ucs-auto-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ordinary-project:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - name: Checkout exact Architect source
+        shell: pwsh
+        run: |
+          $expected = $env:GITHUB_SHA
+          $format = if ($expected.Length -eq 64) { 'sha256' } else { 'sha1' }
+          git init --object-format=$format .
+          if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
+          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          git -c protocol.version=2 fetch --no-tags --depth=1 origin $expected
+          if ($LASTEXITCODE -ne 0) { throw 'fetch failed' }
+          git checkout --detach FETCH_HEAD
+          if ((git rev-parse HEAD) -ne $expected) { throw 'Wrong source' }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: Build real core
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 build --locked -p architect-core
+          if ($LASTEXITCODE -ne 0) { throw 'Core build failed' }
+      - name: Checkout ordinary unmodified Session Companion
+        shell: pwsh
+        run: |
+          $target=Join-Path $env:RUNNER_TEMP 'ucs-session-companion'
+          New-Item -ItemType Directory -Path $target | Out-Null
+          git -C $target init --object-format=sha256
+          git -C $target remote add origin https://github.com/danilo-aversa/session-companion.git
+          git -C $target -c protocol.version=2 fetch --no-tags --depth=1 origin 13ec9332253ae9918ed9909fe952fa448b84638fb0b6c4d673f51ddc5ac267f8
+          if ($LASTEXITCODE -ne 0) { throw 'Target fetch failed' }
+          git -C $target checkout --detach FETCH_HEAD
+          if ((git -C $target rev-parse HEAD) -ne '13ec9332253ae9918ed9909fe952fa448b84638fb0b6c4d673f51ddc5ac267f8') { throw 'Wrong target revision' }
+          Push-Location $target
+          try { npm ci --ignore-scripts --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { throw 'Target dependency install failed' } } finally { Pop-Location }
+          "UCS_TARGET_ROOT=$target" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "UCS_CORE_EXE=$PWD\target\debug\architect-core.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Real project acquisition and source edit
+        run: node scripts/ucs-auto-electron.cjs
