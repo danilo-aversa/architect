@@ -10,10 +10,24 @@ async function studioJourney(port,manifest,temp){
  const {chromium}=require("playwright"),{createServer}=require("node:http"),{resolve,sep,extname}=require("node:path"),{installFixture}=require("../apps/desktop/ux-lab-preload.cjs");
  const {validateManifest}=require("../apps/desktop/external-preview.cjs"),uiClient=new ExternalPreviewClient();
  const root=resolve("build/renderer"),mime={".html":"text/html",".js":"application/javascript",".css":"text/css",".svg":"image/svg+xml",".png":"image/png",".woff2":"font/woff2"};
- const server=createServer((req,res)=>{try{const path=resolve(root,"."+ (req.url==="/"?"/index.html":new URL(req.url,"http://localhost").pathname));if(!path.startsWith(root+sep))throw Error("path");res.writeHead(200,{"Content-Type":mime[extname(path)]||"application/octet-stream"});res.end(readFileSync(path));}catch{res.writeHead(404).end();}});
+ const server=createServer((req,res)=>{
+  let path,body;
+  try{
+   const url=new URL(req.url,"http://localhost");
+   path=resolve(root,"."+ (url.pathname==="/"?"/index.html":url.pathname));
+   if(!path.startsWith(root+sep))throw Error("path");
+   body=readFileSync(path);
+  }catch{
+   res.writeHead(404).end();
+   return;
+  }
+  res.writeHead(200,{"Content-Type":mime[extname(path)]||"application/octet-stream"});
+  res.end(body);
+ });
  await new Promise(r=>server.listen(0,"127.0.0.1",r));let browser;
  try{
-  browser=await chromium.launch({channel:process.platform==="win32"?"msedge":undefined,headless:true});
+  const executablePath=process.env.UX_BROWSER_EXECUTABLE;
+  browser=await chromium.launch(executablePath?{executablePath,headless:true}:{channel:process.platform==="win32"?"msedge":undefined,headless:true});
   const page=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:1});page.setDefaultTimeout(15000);
   const errors=[];page.on("pageerror",e=>errors.push(String(e)));
   const methods={status:p=>uiClient.status(p),connect:(p,o)=>uiClient.connect({projectId:p,...o}),disconnect:p=>{assert.equal(p,projectId);uiClient.disconnect();return true;},validate:(p,m,c)=>validateComposition(validateManifest(m,p),c),render:(p,c,s)=>uiClient.render(p,c,s),interact:(p,id,i)=>uiClient.interact(p,id,i)};

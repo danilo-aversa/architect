@@ -62,6 +62,12 @@ With both the existing UI/UX Lab and Architecture read sharing enabled, `ui_capt
 Large prototype authoring uses `read_prototype` and `edit_prototype` on the existing Architecture grant; page reads and apply incremental batches at the returned revision. No screen or element quota is enforced.
 
 
+### Project renderer in Prototype Studio
+
+Create or open a UI/UX prototype, then select **Use project library** in the concept view. Connect the approved runner for the selected project over loopback. Studio uses the runner's declared component library to compose screens, preview their output and route declared interactions. Copy or import canonical composition JSON for source editing, and use **Merge incoming source** to reconcile it with local edits. Saving stores the composition and its library revision in the project architecture record. Connection credentials stay in the session.
+
+The external renderer test compares rendered pixels with an independent Electron process using the same sample project library. Its Studio journey uses the browser Architecture fixture. The Core test independently saves the external design, reopens the SQLite database, retrieves earlier revisions, and checks rejection from another project.
+
 ### Bundled Architect screen library
 
 In UI/UX, open Catalogue transfer and select Import Architect screen library. The import creates editable screen reconstructions and galleries of shared components for both themes. Reference images preserve the observed renderer with synthetic data. The bundled build identity distinguishes screen libraries across builds. Reimporting the same build preserves existing records and revisions.
