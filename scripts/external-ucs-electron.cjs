@@ -16,7 +16,7 @@ async function studioJourney(port,manifest,temp){
   browser=await chromium.launch({channel:process.platform==="win32"?"msedge":undefined,headless:true});
   const page=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:1});page.setDefaultTimeout(15000);
   const errors=[];page.on("pageerror",e=>errors.push(String(e)));
-  const methods={status:p=>uiClient.status(p),connect:(p,o)=>uiClient.connect({projectId:p,...o}),disconnect:p=>{assert.equal(p,projectId);uiClient.disconnect();return true;},validate:(p,m,c)=>validateComposition(validateManifest(m,p),c),render:(p,c,s)=>uiClient.render(p,c,s),interact:(p,id,i)=>uiClient.interact(p,id,i)};
+  const methods={manifest:(p,m)=>validateManifest(m,p),status:p=>uiClient.status(p),connect:(p,o)=>uiClient.connect({projectId:p,...o}),disconnect:p=>{assert.equal(p,projectId);uiClient.disconnect();return true;},validate:(p,m,c)=>validateComposition(validateManifest(m,p),c),render:(p,c,s)=>uiClient.render(p,c,s),interact:(p,id,i)=>uiClient.interact(p,id,i)};
   for(const [name,fn] of Object.entries(methods))await page.exposeFunction("__external_"+name,fn);
   await page.addInitScript("("+installFixture.toString()+")({theme:'light'});Object.assign(window.architect,{"+Object.keys(methods).map(name=>"externalPreview"+name[0].toUpperCase()+name.slice(1)+":(...a)=>window.__external_"+name+"(...a)").join(",")+"});");
   await page.goto("http://127.0.0.1:"+server.address().port+"/");
@@ -29,10 +29,10 @@ async function studioJourney(port,manifest,temp){
   const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true}),rail=studio.locator(".studio-rail"),inspector=studio.locator(".studio-inspector");await studio.waitFor();
   await studio.getByRole("spinbutton",{name:"External runner port"}).fill(String(port));
   await studio.locator('[aria-label="External runner token"]').fill(token);await click(studio,"Connect project renderer");
-  console.log("UCS_EXTERNAL_STUDIO_CONNECTED");await click(rail,"Project panel");await field(inspector,"title").fill("Authored from zero");
+  console.log("UCS_EXTERNAL_STUDIO_CONNECTED");await click(studio,"Register project library");await studio.getByText("Project library registered",{exact:true}).waitFor();await click(rail,"Project panel");await field(inspector,"title").fill("Authored from zero");
   await click(rail,"Project counter");await field(inspector,"label").fill("Count");
   await inspector.getByRole("spinbutton",{name:"initial",exact:true}).fill("2");
-  await click(inspector,"Project panel");await click(rail,"Project text");await field(inspector,"text").fill("Original copy");
+  await click(inspector,"Project panel");await click(rail,"Project text");await field(inspector,"text").fill("Original copy");await click(inspector,"Project panel");await field(rail,"Reusable component name").fill("Counter panel");await click(rail,"Save selection as reusable component");await rail.getByText("Reusable component saved",{exact:true}).waitFor();
   const image=studio.getByRole("img",{name:"Actual project renderer output"});await image.waitFor();
   const sourceBox=field(studio,"External composition JSON");
   await click(studio,"Export composition JSON");await studio.getByText("Canonical source ready",{exact:true}).waitFor();
@@ -60,7 +60,11 @@ async function studioJourney(port,manifest,temp){
   assert.equal(stored.model.ui.externalComposition.screens.length,2);
   assert.equal(stored.model.ui.externalComposition.screens[1].composition.nodes.find(n=>n.componentKey==="sample.project.text").props.text,"Local edit");
   await click(page,"Open Prototype Studio");await studio.waitFor();await click(rail,"Imported screen");await click(inspector,"↳ Project text");assert.equal(await field(inspector,"text").inputValue(),"Local edit");
-  await click(studio,"Close Prototype Studio");assert.deepEqual(errors,[]);
+  await click(studio,"Close Prototype Studio");await click(page,"New entity");
+  await field(page,"Architecture name").fill("Second independent external study");await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await field(page,"Canonical key").fill("prototype.external.second");await click(page,"Concept");
+  uiClient.disconnect();await click(page,"Use project library");await studio.waitFor();await click(studio,"Use saved project library");await click(rail,"Counter panel");await click(inspector,"↳ Project counter");await field(inspector,"label").fill("Second study");
+  await click(studio,"Export composition JSON");await studio.getByText("Canonical source ready",{exact:true}).waitFor();const second=JSON.parse(await field(studio,"External composition JSON").inputValue());assert.equal(second.libraryRevision,exported.libraryRevision);assert.equal(second.nodes.length,3);assert.equal(second.nodes[0].componentKey,"sample.project.panel");assert.equal(second.nodes.find(n=>n.componentKey==="sample.project.counter").props.label,"Second study");assert.ok(second.nodes.every(n=>!exported.nodes.some(old=>old.id===n.id)));
+  await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();assert.deepEqual(errors,[]);console.log("UCS_PROJECT_LIBRARY_REUSE PASS");console.log("UCS_REUSABLE_COMPONENT PASS");
   console.log("UCS_EXTERNAL_STUDIO PASS",JSON.stringify({greenfield:true,exactProductionPng:true,interaction:true,import:true,threeWayMerge:true,undoRedo:true,saveReopen:true,scope:"real external Electron renderer; browser fixture for Architecture storage"}));
  }finally{uiClient.disconnect();if(browser)await browser.close();await new Promise(r=>server.close(r));}
 }
