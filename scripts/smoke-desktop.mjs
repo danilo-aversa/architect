@@ -412,6 +412,7 @@ try{
  await writeFile(join(source,"history.txt"),"new\n");git("add","history.txt");git("commit","-m","Second history fixture");const secondGit=git("rev-parse","HEAD");git("gc","--prune=now");
  await writeFile(join(source,".env"),"DO_NOT_INDEX=1");
  await writeFile(join(source,"main.ts"),"import {helper} from './helper';\nimport '@fixture/helper';\nexport const run=()=>helper();\n");await writeFile(join(source,"helper.ts"),"export function helper(){return 1;}\n");
+ await writeFile(join(source,"settings.yml"),"🌊 ÉnergieCircuit\n");
  await writeFile(join(source,"broken.ts"),"export function incomplete( {\n");
  await writeFile(join(source,"tsconfig.json"),'{ "extends": "./alias-base.json" }');
  await writeFile(join(source,"alias-base.json"),'{ "compilerOptions": { "paths": { "@fixture/*": ["./*"] }, }, }');
@@ -430,6 +431,13 @@ try{
  await page.getByRole("button",{name:"Incomplete syntax (1)",exact:true}).click();
  await page.getByRole("button",{name:/example\.rs/}).waitFor();
  console.log("Repository syntax coverage: incomplete files and diagnostic reason PASS");
+ await page.getByRole("button",{name:"Text",exact:true}).click();
+ await page.getByRole("textbox",{name:"Search text terms",exact:true}).fill("énergiecircuit");
+ await page.getByRole("button",{name:/^ÉnergieCircuit.*settings\.yml/}).click();
+ await page.locator(".source-highlight").filter({hasText:"ÉnergieCircuit"}).waitFor();
+ await page.getByRole("button",{name:"Files",exact:true}).click();
+ await page.getByRole("button",{name:/example.rs/}).click();
+ console.log("Repository text terms: case-insensitive Unicode match with exact source navigation PASS");
  await writeFile(join(source,"example.rs"),"fn changed_smoke() {}\n");
  await page.getByRole("button",{name:"Reload file",exact:true}).click();
  await page.locator(".source-code").filter({hasText:"fn changed_smoke()"}).waitFor();
@@ -893,6 +901,14 @@ try{
  assert.equal(anchorText.text,"fn changed_smoke() {}");
  console.log("Architecture MCP: declared entity, bounded related graph and explicitly scoped source anchor PASS");
  const symbols=JSON.parse((await tool("search_repository",{query:"changed_smoke",kind:"symbols",budgetBytes:1024})).content[0].text);assert.equal(symbols.items[0].name,"changed_smoke");
+ const lexicalReply=await tool("search_repository",{query:"énergiecircuit",kind:"text",budgetBytes:1024});
+ assert.equal(lexicalReply.isError,false);
+ const lexical=JSON.parse(lexicalReply.content[0].text),termHit=lexical.items[0];
+ assert.equal(termHit.evidence,"lexical");
+ const termSource=await tool("read_source",{path:termHit.path,hash:termHit.hash,generation:lexical.generation,
+  startByte:termHit.range.startByte,endByte:termHit.range.endByte});
+ assert.equal(JSON.parse(termSource.content[0].text).text,"ÉnergieCircuit");
+ console.log("MCP text terms: scoped lexical search and exact UTF-8 read PASS");
  const fact=symbols.items[0],sourceArgs={path:fact.path,hash:fact.hash,generation:symbols.generation,startByte:fact.declarationRange.startByte,endByte:fact.declarationRange.endByte,budgetBytes:1024};
  const evidence=JSON.parse((await tool("read_source",sourceArgs)).content[0].text);assert.equal(evidence.text,"fn changed_smoke() {}");
  assert.equal((await tool("read_source",{...sourceArgs,path:".env"})).isError,true);

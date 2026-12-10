@@ -4,6 +4,7 @@ use super::*;
 use git_worktree::Location as GitLocation;
 #[path="repository_aliases.rs"] mod repository_aliases;
 #[path="git_history.rs"] mod git_history;
+#[path="repository_text.rs"] mod repository_text;
 use semantic::{Analysis,Grammar,MAX_FACTS_TOTAL,MAX_CALLS_TOTAL};
 use repository_watch::{DirtyPaths,RepoWatch};
 use ignore::WalkBuilder;
@@ -94,8 +95,8 @@ fn write_disk_cache(path:&Path,identity:&str,s:&Snapshot)->Result<()>{
         fs::rename(&temp,path)?;Ok(())})();let _=fs::remove_file(&temp);result
 }
 #[derive(Clone,Debug)]
-struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,syntax_issue:Option<&'static str>,analysis:Option<Arc<Analysis>>,aliases:Option<Arc<std::result::Result<repository_aliases::Config,&'static str>>>}
-struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64,warm_hits:u64}
+struct Entry{path:String,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,syntax_issue:Option<&'static str>,text_index:Option<Arc<repository_text::Index>>,analysis:Option<Arc<Analysis>>,aliases:Option<Arc<std::result::Result<repository_aliases::Config,&'static str>>>}
+struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,text_count:usize,text_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64,warm_hits:u64}
 #[derive(Clone)]
 struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
 struct State{scope_id:String,root:PathBuf,watch:Option<RepoWatch>,snapshot:Option<Arc<Snapshot>>,job:Option<Job>,status:&'static str,error:Option<String>,last_used:Instant}
@@ -413,6 +414,7 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
     let full=full||dirty.full;
     let start=Instant::now();let mut previous:HashMap<&str,&Entry>=old.map(|v|v.files.iter().map(|e|(e.path.as_str(),e)).collect()).unwrap_or_default();
     let mut files=Vec::new();let mut partial=false;let mut errors=0u64;let mut changed=0u64;let mut read_bytes=0u64;let mut warm_hits=0u64;let mut path_bytes=0usize;let mut semantic_count=0usize;let mut semantic_partial=0usize;let mut call_count=0usize;let mut call_partial=0usize;
+    let mut text_count=0;let mut text_partial=0;
     let mut alias_configs=0;
     let mut builder=WalkBuilder::new(root);
     builder.hidden(false).follow_links(false).require_git(false).git_global(false).git_exclude(true).git_ignore(true).ignore(true).parents(false).max_depth(Some(64));
@@ -440,20 +442,41 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
         if is_alias_config{alias_configs+=1;}
         let mut aliases=None;
         let mut analysis=None;
+        let mut text_index=None;
+        let remaining_text=repository_text::MAX_TERMS_TOTAL.saturating_sub(text_count);
         let remaining_facts=MAX_FACTS_TOTAL.saturating_sub(semantic_count);
         let (kind,digest)=if size>MAX_FILE{("large",None)}
-          else if let Some(old)=old_entry.filter(|o|!full&&!dirty.matches(&rel)&&modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()&&(!parse_aliases||o.aliases.is_some())&&(grammar.is_none()||o.kind!="text"||o.analysis.as_ref().is_some_and(|a|reusable_analysis(a,remaining_facts)))){{analysis=old.analysis.clone();aliases=old.aliases.clone();(old.kind,old.hash.clone())}}
+          else if let Some(old)=old_entry.filter(|o|{
+              !full&&!dirty.matches(&rel)&&modified.is_some()&&o.modified==modified&&o.size==size&&o.hash.is_some()
+                  &&(!parse_aliases||o.aliases.is_some())
+                  &&(o.kind!="text"||match grammar {
+                      Some(_)=>o.analysis.as_ref().is_some_and(|a|reusable_analysis(a,remaining_facts)),
+                      None=>o.text_index.as_ref().is_some_and(|index|index.reusable(remaining_text)),
+                  })
+          }){
+              analysis=old.analysis.clone();
+              aliases=old.aliases.clone();
+              text_index=old.text_index.clone();
+              (old.kind,old.hash.clone())
+          }
           else if read_bytes+size>MAX_SCAN_BYTES{partial=true;("uninspected",None)}
           else{match read_source(root,&rel){
             Ok((data,read_meta))=>{read_bytes+=data.len() as u64;
                 if read_meta.len()!=size||read_meta.modified().ok()!=modified||data.len() as u64!=size{partial=true;("changed",None)}
-                else{let kind=if data.contains(&0)||std::str::from_utf8(&data).is_err(){"binary"}else{"text"};let digest=hash(&data);
+                else{
+                    let text=std::str::from_utf8(&data).ok().filter(|text|!text.contains('\0'));
+                    let kind=if text.is_some(){"text"}else{"binary"};
+                    let digest=hash(&data);
                     if parse_aliases{aliases=Some(Arc::new(repository_aliases::Config::parse(&rel,&data)));}
-                    if kind=="text"{if let Some(g)=grammar{
+                    if let Some(text)=text{if let Some(g)=grammar{
                         if let Some(prior)=old_entry.filter(|o|!full&&o.hash.as_deref()==Some(&digest)).and_then(|o|o.analysis.clone()).filter(|a|reusable_analysis(a,remaining_facts)){analysis=Some(prior);}
                         else if let Some(cached)=warm.get(&rel).filter(|_|!full).and_then(|v|cached_analysis(v,&digest,g,&data,remaining_facts)){warm_hits+=1;analysis=Some(Arc::new(cached));}
                         else{analysis=Some(Arc::new(semantic::analyze(g,&data,&job.cancel,remaining_facts)));}
-                    }}(kind,Some(digest))}
+                    }else{
+                        text_index=Some(Arc::new(repository_text::index(text,remaining_text)));
+                    }}
+                    (kind,Some(digest))
+                }
             },
             Err(_)=>{errors+=1;("unreadable",None)}
           }};
@@ -470,7 +493,11 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
         if syntax_issue.is_some(){semantic_partial+=1;}
         if let Some(a)=&analysis{semantic_count+=a.facts.len();call_count+=a.calls.len();if a.calls_partial{call_partial+=1;}}
         else if syntax_issue.is_some(){call_partial+=1;}
-        let e=Entry{path:rel,size,modified,kind,hash:digest,syntax_issue,analysis,aliases};
+        if grammar.is_none()&&kind!="binary" {
+            if let Some(index)=&text_index { text_count+=index.terms.len(); }
+            if text_index.as_ref().is_none_or(|index|index.partial){text_partial+=1;}
+        }
+        let e=Entry{path:rel,size,modified,kind,hash:digest,syntax_issue,text_index,analysis,aliases};
         if old_entry.map_or(true,|o|o.size!=e.size||o.modified!=e.modified||o.hash!=e.hash||o.kind!=e.kind){changed+=1;}
         files.push(e);job.found.store(files.len() as u64,Ordering::Relaxed);
     }
@@ -478,14 +505,14 @@ fn scan_cached(root:&Path,old:Option<&Snapshot>,job:&Job,full:bool,dirty:&DirtyP
     files.sort_by(|a,b|a.path.cmp(&b.path));
     load_alias_parents(&mut files, root, job, start + Duration::from_secs(90), &mut read_bytes)?;
     let removed=if partial||errors>0{0}else{previous.len() as u64};
-    Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,semantic_count,semantic_partial,call_count,call_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64,warm_hits})
+    Ok(Snapshot{generation:Uuid::new_v4().to_string(),created_at_ms:SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,files,semantic_count,semantic_partial,call_count,call_partial,text_count,text_partial,partial:partial||errors>0,errors,changed,removed,read_bytes,elapsed:start.elapsed().as_millis() as u64,warm_hits})
 }
 fn status(state:Option<&State>,attached:bool)->Value{
     let s=state.and_then(|s|s.snapshot.as_ref());
     let j=state.and_then(|s|s.job.as_ref());
     let watch=state.and_then(|s|s.watch.as_ref());let (pending,faulted)=watch.map(|w|w.state()).unwrap_or((false,false));
     json!({"attached":attached,"status":state.map(|s|s.status).unwrap_or("idle"),"error":state.and_then(|s|s.error.as_deref()),
-       "watchEnabled":watch.is_some(),"watchPending":pending,"watchFaulted":faulted,"hasSnapshot":s.is_some(),"generation":s.map(|s|&s.generation),"snapshotAtMs":s.map(|s|s.created_at_ms),"semanticFacts":s.map(|s|s.semantic_count).unwrap_or(0),"semanticPartialFiles":s.map(|s|s.semantic_partial).unwrap_or(0),"callSites":s.map(|s|s.call_count).unwrap_or(0),"callPartialFiles":s.map(|s|s.call_partial).unwrap_or(0),"parserVersion":semantic::VERSION,"files":s.map(|s|s.files.len()).unwrap_or(0),"partial":s.is_some_and(|s|s.partial),
+       "watchEnabled":watch.is_some(),"watchPending":pending,"watchFaulted":faulted,"hasSnapshot":s.is_some(),"generation":s.map(|s|&s.generation),"snapshotAtMs":s.map(|s|s.created_at_ms),"semanticFacts":s.map(|s|s.semantic_count).unwrap_or(0),"semanticPartialFiles":s.map(|s|s.semantic_partial).unwrap_or(0),"textTerms":s.map(|s|s.text_count).unwrap_or(0),"incompleteTextFiles":s.map(|s|s.text_partial).unwrap_or(0),"callSites":s.map(|s|s.call_count).unwrap_or(0),"callPartialFiles":s.map(|s|s.call_partial).unwrap_or(0),"parserVersion":semantic::VERSION,"files":s.map(|s|s.files.len()).unwrap_or(0),"partial":s.is_some_and(|s|s.partial),
        "errors":s.map(|s|s.errors).unwrap_or(0),"changed":s.map(|s|s.changed).unwrap_or(0),"removed":s.map(|s|s.removed).unwrap_or(0),
        "warmCacheHits":s.map(|s|s.warm_hits).unwrap_or(0),"readBytes":s.map(|s|s.read_bytes).unwrap_or(0),"elapsedMs":s.map(|s|s.elapsed).unwrap_or(0),
        "visited":j.map(|j|j.visited.load(Ordering::Relaxed)).unwrap_or(0),"found":j.map(|j|j.found.load(Ordering::Relaxed)).unwrap_or(0)})
@@ -695,12 +722,14 @@ fn resolution(s: &Snapshot, from: &str, f: &semantic::Fact) -> Value {
 }
 fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let s=snapshot(p,root)?;check_generation(a,&s)?;
-    let q=a.get("query").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
+    let query=a.get("query").and_then(Value::as_str).unwrap_or("").trim();
+    let q=query.to_lowercase();
     ensure!(q.len()<=512,"Search too long");
     let path=a.get("path").and_then(Value::as_str);if let Some(path)=path{ensure!(path.len()<=4096,"Path too long");}
-    let kind=a.get("kind").and_then(Value::as_str).unwrap_or("symbols");ensure!(["symbols","imports","calls"].contains(&kind),"Invalid semantic kind");
+    let kind=a.get("kind").and_then(Value::as_str).unwrap_or("symbols");ensure!(["symbols","imports","calls","text"].contains(&kind),"Invalid semantic kind");
     let match_mode=a.get("matchMode").and_then(Value::as_str).unwrap_or("contains");ensure!(["contains","exact"].contains(&match_mode),"Invalid match mode");
     let (l,o)=page(a);let l=l.min(30);let mut items=Vec::new();let mut skipped=0i64;let mut more=false;let mut response_bytes=0usize;
+    if kind=="text" { return text_search(&s,query,&q,match_mode=="exact",path,l,o); }
     // Search in stable path and source order. No unbounded sort or full JSON construction.
     'files:for e in &s.files{
         if path.is_some_and(|path|path!=e.path){continue;}
@@ -725,12 +754,49 @@ fn semantic_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     Ok(json!({"items":items,"nextOffset":if more{Some(o+items.len() as i64)}else{None},"generation":s.generation,
         "parserVersion":semantic::VERSION,"partial":s.partial||if kind=="calls"{s.call_partial>0}else{s.semantic_partial>0},"evidence":"syntax"}))
 }
+fn text_search(
+    snapshot: &Snapshot, query: &str, folded: &str, exact: bool, path: Option<&str>, limit: i64, offset: i64,
+) -> Result<Value> {
+    let mut items=Vec::new();
+    let mut skipped=0;
+    let mut more=false;
+    let mut bytes=0;
+    if !query.is_empty() {
+        'files:for entry in &snapshot.files {
+            if path.is_some_and(|path|path!=entry.path){continue;}
+            let (Some(index),Some(hash))=(&entry.text_index,&entry.hash)else{continue;};
+            for term in &index.terms {
+                let matches=if exact{term.name==query}else{term.name.to_lowercase().contains(folded)};
+                if !matches{continue;}
+                if skipped<offset{skipped+=1;continue;}
+                if items.len()>=limit as usize{more=true;break 'files;}
+                let item=json!({"path":entry.path,"hash":hash,"name":term.name,"range":term.range.json(),
+                    "kind":"Text term","language":"Text","parseStatus":if index.partial{"partial"}else{"indexed"},
+                    "evidence":"lexical"});
+                let size=serde_json::to_vec(&item)?.len();
+                if !items.is_empty()&&bytes+size>512*1024{more=true;break 'files;}
+                bytes+=size;
+                items.push(item);
+            }
+        }
+    }
+    let partial=snapshot.partial||path.map_or(snapshot.text_partial>0,|path|{
+        snapshot.files.binary_search_by(|entry|entry.path.as_str().cmp(path)).ok()
+            .is_some_and(|i|{let entry=&snapshot.files[i];
+                Grammar::for_path(path).is_none()&&entry.kind!="binary"&&entry.text_index.as_ref().is_none_or(|index|index.partial)
+            })
+    });
+    let next=more.then_some(offset+items.len() as i64);
+    Ok(json!({"items":items,"nextOffset":next,"generation":snapshot.generation,"partial":partial,"evidence":"lexical"}))
+}
+
 fn file_semantics(p:&str,root:&Path,a:&Value)->Result<Value>{
     let s=snapshot(p,root)?;check_generation(a,&s)?;let path=field(a,"path",4096,true)?;
     let e=s.files.binary_search_by(|e|e.path.as_str().cmp(path)).ok().map(|i|&s.files[i]).ok_or_else(||anyhow!("File not in snapshot"))?;
     let analysis=e.analysis.as_deref();
     Ok(json!({"path":path,"hash":e.hash,"generation":s.generation,"language":Grammar::for_path(path).map(|g|g.label()),
       "parseStatus":analysis.map(|a|a.status).unwrap_or("not-indexed"),"syntaxErrors":analysis.map(|a|a.syntax_errors),
+      "textTerms":e.text_index.as_ref().map(|index|index.terms.len()).unwrap_or(0),"textPartial":e.text_index.as_ref().is_some_and(|index|index.partial),
       "symbols":analysis.map(|a|a.facts.iter().filter(|f|!f.is_import).count()).unwrap_or(0),
       "imports":analysis.map(|a|a.facts.iter().filter(|f|f.is_import).count()).unwrap_or(0),"calls":analysis.map(|a|a.calls.len()).unwrap_or(0),"callsPartial":analysis.is_none_or(|a|a.calls_partial),"parserVersion":semantic::VERSION}))
 }
@@ -774,6 +840,7 @@ fn shared_status(p:&str,root:&Path,a:&Value)->Result<Value>{
     let all=lock()?;let state=all.get(p).filter(|s|s.scope_id==a["repositoryScope"].as_str().unwrap_or(""));
     context::bounded(json!({"generation":snapshot.generation,"snapshotAtMs":snapshot.created_at_ms,"watchEnabled":state.is_some_and(|s|s.watch.is_some()),"files":snapshot.files.len(),"syntaxFacts":snapshot.semantic_count,"callSites":snapshot.call_count,
       "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,"incompleteCallFiles":snapshot.call_partial,
+      "textTerms":snapshot.text_count,"incompleteTextFiles":snapshot.text_partial,
       "status":state.map(|s|s.status).unwrap_or("unavailable"),"watchPending":state.and_then(|s|s.watch.as_ref()).is_some_and(|w|w.state().0),"watchFaulted":state.and_then(|s|s.watch.as_ref()).is_some_and(|w|w.state().1),"parserVersion":semantic::VERSION,
       "evidence":"syntax and path heuristics; no compiler resolution","refresh":"Use the Architect desktop to scan."}),context::budget(a))
 }
@@ -783,7 +850,7 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let (limit,offset)=page(a);
     ensure!(offset==0||a.get("generation").and_then(Value::as_str).is_some(),"Continue with the original snapshot generation");
     let kind=a.get("kind").and_then(Value::as_str).unwrap_or("files");
-    ensure!(["files","symbols","imports","calls"].contains(&kind),"Invalid repository search kind");
+    ensure!(["files","symbols","imports","calls","text"].contains(&kind),"Invalid repository search kind");
     let query=field(a,"query",512,true)?;
     ensure!(!query.trim().is_empty(),"Use a targeted repository search");
     let mut request=a.clone();request["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20).min(limit));
@@ -794,7 +861,8 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let (scan_status,watch_pending,watch_faulted)={let all=lock()?;let state=all.get(p);let flags=state.and_then(|s|s.watch.as_ref()).map(|w|w.state()).unwrap_or((false,false));(state.map(|s|s.status).unwrap_or("unavailable"),flags.0,flags.1)};
     let envelope=|included:&Vec<Value>|json!({"generation":snapshot.generation,"snapshotAtMs":snapshot.created_at_ms,"scanStatus":scan_status,"watchPending":watch_pending,"watchFaulted":watch_faulted,"kind":kind,"items":included,
       "nextOffset":if included.len()<items.len()||response["nextOffset"].is_number(){Some(offset+included.len() as i64)}else{None},
-      "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,"incompleteCallFiles":snapshot.call_partial,"parserVersion":semantic::VERSION});
+      "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,"incompleteCallFiles":snapshot.call_partial,
+      "incompleteTextFiles":snapshot.text_partial,"parserVersion":semantic::VERSION});
     let mut out=Vec::new();
     for item in items{
         out.push(item.clone());
@@ -1099,11 +1167,25 @@ mod tests{
     }
     #[test]fn shared_source_scope_budget_and_invalidation(){
         let dir=std::env::temp_dir().join(format!("architect-shared-repo-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();
-        let body=format!("fn target() {{}}\n// {}", "🌊 \"\\".repeat(800));fs::write(root.join("source.rs"),&body).unwrap();fs::write(root.join(".env"),"NO").unwrap();
+        let body=format!("fn target() {{}}\n// {}", "🌊 \"\\".repeat(800));fs::write(root.join("source.rs"),&body).unwrap();fs::write(root.join(".env"),"privateSearchTerm").unwrap();
+        let prose="🌊 ÉnergieCircuit";
+        fs::write(root.join("settings.yml"),prose).unwrap();
         let project=Uuid::new_v4().to_string();let scope=Uuid::new_v4().to_string();let snap=Arc::new(scan(&root,None,&job(),false).unwrap());let generation=snap.generation.clone();let h=hash(body.as_bytes());
         lock().unwrap().insert(project.clone(),State{scope_id:scope.clone(),root:root.clone(),watch:None,snapshot:Some(snap),job:None,status:"ready",error:None,last_used:Instant::now()});
         let mut a=json!({"repositoryScope":scope,"generation":generation,"query":"target","kind":"symbols","budgetBytes":1024});
         let hit=shared_search(&project,&root,&a).unwrap();assert!(context::fits(&hit,1024).unwrap());assert_eq!(hit["items"][0]["name"],"target");
+        let lexical=json!({"repositoryScope":scope,"generation":generation,"query":"énergiecircuit","kind":"text","budgetBytes":1024});
+        let terms=shared_search(&project,&root,&lexical).unwrap();
+        assert!(context::fits(&terms,1024).unwrap());
+        let term=&terms["items"][0];
+        assert_eq!(term["evidence"],"lexical");
+        let pointer=json!({"repositoryScope":scope,"generation":generation,"path":term["path"],"hash":term["hash"],
+            "startByte":term["range"]["startByte"],"endByte":term["range"]["endByte"]});
+        assert_eq!(shared_read(&project,&root,&pointer).unwrap()["text"],"ÉnergieCircuit");
+        let mut excluded=lexical.clone();excluded["query"]=json!("privateSearchTerm");
+        assert_eq!(shared_search(&project,&root,&excluded).unwrap()["items"],json!([]));
+        fs::write(root.join("settings.yml"),"different text").unwrap();
+        assert!(shared_read(&project,&root,&pointer).is_err());
         a["path"]=json!("source.rs");a["hash"]=json!(h);a["startByte"]=json!(0);a["endByte"]=json!(body.len());
         let mut all=String::new();loop{let page=shared_read(&project,&root,&a).unwrap();assert!(context::fits(&page,1024).unwrap());all.push_str(page["text"].as_str().unwrap());
             if let Some(next)=page["nextOffset"].as_u64(){assert!(next>a["startByte"].as_u64().unwrap());a["startByte"]=json!(next);}else{break;}}
