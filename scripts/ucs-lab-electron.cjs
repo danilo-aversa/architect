@@ -10,7 +10,7 @@ const {join}=require("node:path");
 const {VisualLab}=require("../apps/desktop/ux-lab.cjs");
 const projectId=randomUUID(),id=randomUUID(),screen="Main";
 const rect={x:0,y:0,width:1,height:1};
-const record={revision:"1",archived:false,model:{ui:{subtype:"Prototype",key:"prototype.lab-native",frames:[{name:screen,width:800,height:500,background:"",compositionVersion:1}],nodes:[{id:randomUUID(),kind:"Button",label:"Lab native button",value:"",variant:"primary",state:"Default",screen,rect,componentKey:"component.button",componentRevision:"1"}],initialScreen:screen}}};
+let record={revision:"1",archived:false,model:{ui:{subtype:"Prototype",key:"prototype.lab-native",frames:[{name:screen,width:800,height:500,background:"",compositionVersion:1}],nodes:[{id:randomUUID(),kind:"Button",label:"Lab native button",value:"",variant:"primary",state:"Default",screen,rect,componentKey:"component.button",componentRevision:"1"}],initialScreen:screen}}};
 app.whenReady().then(async()=>{
  const lab=new VisualLab({core:{call:async(method,args)=>{assert.equal(method,"architecture.get");assert.equal(args.projectId,projectId);assert.equal(args.id,id);return record;}},projectId,architectureShared:true,architectureWrite:false,isActive:()=>true});
  try{
@@ -22,8 +22,21 @@ app.whenReady().then(async()=>{
   console.log("UCS_LAB_FIRST_CAPTURE PASS",JSON.stringify(result));
   const implementation=await lab.capture({scenario:"ui-ux",theme:"light",viewport:"1320x850"});
   const comparison=await lab.call("ui.compare",{id:result.id,baselineId:implementation.id});assert.equal(comparison.comparison,"prototype-to-implementation");assert.ok(comparison.exactChangedPixels>0);assert.ok(comparison.exactChangedPixels>=comparison.changedPixels);
+  // Acquire exact canonical source from the visible real route, then load it
+  // as a saved composition into the same Electron Lab. No hand reconstruction.
+  const sourceInspection=await lab.call("ui.inspect",{id:implementation.id});
+  const source=sourceInspection.compositionSource;
+  assert.ok(source?.nodes.some(n=>n.componentKey==="component.architect-shell"));
+  assert.ok(source.nodes.some(n=>n.componentKey==="component.native-component-preview"&&n.value==="component.button"));
+  record={revision:"1",archived:false,model:{ui:{subtype:"Prototype",key:"prototype.lab-native",frames:[source.frame],nodes:source.nodes,initialScreen:source.frame.name}}};
+  const sourcePreview=await lab.capturePrototype({...args,screen:source.frame.name});
+  const parity=await lab.call("ui.compare",{id:sourcePreview.id,baselineId:implementation.id});
+  assert.equal(parity.comparison,"prototype-to-implementation");
+  assert.ok(parity.exactRatio<0.001,"Unexpected visual difference: "+JSON.stringify(parity));
+  console.log("UCS_LAB_ACQUIRED_SOURCE PASS",JSON.stringify(parity));
   const png=await lab.call("ui.screenshot",{id:result.id});mkdirSync("artifacts/ucs-lab",{recursive:true});writeFileSync(join("artifacts/ucs-lab","canonical.png"),Buffer.from(png.imageBase64,"base64"));
-  writeFileSync(join("artifacts/ucs-lab","diagnostics.json"),JSON.stringify({result,inspection,comparison},null,2));
+  writeFileSync(join("artifacts/ucs-lab","diagnostics.json"),JSON.stringify({result,inspection,comparison,parity},null,2));
+  writeFileSync(join("artifacts/ucs-lab","acquired-composition.json"),JSON.stringify(source,null,2));
   console.log("UCS_LAB_NATIVE PASS",JSON.stringify({result,comparison,controls:inspection.coverage.controls}));
  }finally{lab.dispose();}
 }).then(()=>app.exit(0),error=>{console.error(error);app.exit(1);});
