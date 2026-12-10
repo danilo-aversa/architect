@@ -595,6 +595,8 @@
         "component.progress-bar",
         "component.studio-editor",
         "component.studio-player",
+        "component.external-studio",
+        "component.external-player",
         "component.studio-window",
         "component.prototype-canvas",
         "component.prototype-comparison",
