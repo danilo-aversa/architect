@@ -2,6 +2,7 @@
 const fs=require("node:fs"),fsp=require("node:fs/promises"),path=require("node:path"),{spawn}=require("node:child_process"),{randomUUID}=require("node:crypto"),{fileURLToPath}=require("node:url");
 const {validateComposition,validateScenario,validateInteraction,validateFrame}=require("./external-preview.cjs");
 const {hash,patchRoute,newViewSource,LIB,nativeNames,nativeAttrs,TEXT,FRAGMENT,SRC,OPAQUE}=require("./ucs-auto-analysis.cjs");
+const {patchHtml,newHtmlSource}=require("./ucs-auto-html.cjs");
 const slash=s=>s.replace(/\\/g,"/"),json=v=>JSON.stringify(v).replace(/</g,"\\u003c").replace(/\u2028/g,"\\u2028").replace(/\u2029/g,"\\u2029");
 const MAX_FILES=10000,MAX_BYTES=128*1024*1024;
 function ensure(v,m){if(!v)throw Error(m);}
@@ -49,9 +50,9 @@ class AutomaticPreviewClient{
   const files=[];let total=0;
   try{
    for(const f of info.files){if(!safeRelative(f.path)||!f.hash||f.size>16*1024*1024)continue;total+=f.size;ensure(total<=MAX_BYTES,"Project exceeds staging size limit");const actual=await safeFile(info.root,f.path),bytes=await fsp.readFile(actual);ensure(hash(bytes)===f.hash,"Source changed since indexing: "+f.path);const dest=path.join(root,f.path);await fsp.mkdir(path.dirname(dest),{recursive:true});await fsp.writeFile(dest,bytes,{flag:"wx"});files.push({path:f.path,hash:f.hash});}
-   ensure(files.some(f=>f.path==="package.json"),"Indexed package.json missing");
-   const installed=await fsp.realpath(path.join(info.root,"node_modules")).catch(()=>null);ensure(installed&&inside(info.root,installed),"Install the project's locked dependencies before real preview");
-   await fsp.symlink(installed,path.join(root,"node_modules"),process.platform==="win32"?"junction":"dir");
+   const packageFile=path.join(root,"package.json"),pkg=fs.existsSync(packageFile)?JSON.parse(await fsp.readFile(packageFile,"utf8")):{},deps={...pkg.dependencies,...pkg.devDependencies};
+   if(deps.react&&deps.vite){const installed=await fsp.realpath(path.join(info.root,"node_modules")).catch(()=>null);ensure(installed&&inside(info.root,installed),"Install the project's locked dependencies before real preview");
+   await fsp.symlink(installed,path.join(root,"node_modules"),process.platform==="win32"?"junction":"dir");}
    const stage={projectId,root,work,sourceRoot:info.root,files,generation:info.generation};stage.analysis=await this.workerCall(stage,"inspect",{},epoch);ensure(stage.analysis.manifest.components.length>0&&epoch===this.epoch,"Discovery returned no UI components");
    this.current=stage;return structuredClone(stage.analysis.manifest);
   }catch(e){try{await fsp.rm(work,{recursive:true,force:true});}catch{}throw e;}
@@ -72,6 +73,7 @@ class AutomaticPreviewClient{
   return code;
  }
  async build(stage,composition,scenario,route,epoch,instrument=true){
+  if(stage.analysis.framework==="static-html"){const output=path.join(stage.work,randomUUID());await fsp.mkdir(output,{recursive:true});try{for(const f of stage.files){const target=path.join(output,f.path);await fsp.mkdir(path.dirname(target),{recursive:true});await fsp.copyFile(path.join(stage.root,f.path),target);}const plan=route?{path:route.path,after:patchHtml(route,stage.analysis.manifest,composition,await fsp.readFile(path.join(stage.root,route.path),"utf8"),{instrument})}:newHtmlSource(stage.analysis,{key:"ucs-preview-"+randomUUID(),label:"Preview",composition},{instrument});const file=path.join(output,plan.path);await fsp.writeFile(file,plan.after);return {output,file};}catch(e){await fsp.rm(output,{recursive:true,force:true});throw e;}}
   const name=".ucs-preview-"+randomUUID(),entry=name+".tsx",html=name+".html",file=route?path.join(stage.root,route.path):null,source=file?await fsp.readFile(file,"utf8"):null;
   try{
    if(route)await fsp.writeFile(file,patchRoute(route,stage.analysis.manifest,composition,source,{instrument}));
@@ -89,7 +91,7 @@ class AutomaticPreviewClient{
   this.windows.add(w);w.webContents.setWindowOpenHandler(()=>({action:"deny"}));w.webContents.on("will-navigate",e=>e.preventDefault());w.webContents.on("will-attach-webview",e=>e.preventDefault());
   let error="";w.webContents.on("console-message",(_event,details)=>{if(details?.level==="error")error=(error+" "+details.message).slice(-2000);});
   try{await w.loadFile(bundle.file);const dbg=w.webContents.debugger;dbg.attach("1.3");await dbg.sendCommand("Emulation.setDeviceMetricsOverride",{width:scenario.width,height:scenario.height,deviceScaleFactor:1,mobile:false,screenWidth:scenario.width,screenHeight:scenario.height});await dbg.sendCommand("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
-   for(let i=0;i<30;i++){const ready=await w.webContents.executeJavaScript("!!window.__ucsReady && !!document.querySelector('#root')?.firstElementChild");if(ready)break;if(i===29)throw Error("Actual view failed to mount: "+error);await new Promise(r=>setTimeout(r,100));}
+   for(let i=0;i<30;i++){const ready=await w.webContents.executeJavaScript(stage.analysis.framework==="static-html"?"document.readyState==='complete' && !!document.body":"!!window.__ucsReady && !!document.querySelector('#root')?.firstElementChild");if(ready)break;if(i===29)throw Error("Actual view failed to mount: "+error);await new Promise(r=>setTimeout(r,100));}
    return {window:w,composition:graph,scenario,bundle};
   }catch(e){this.windows.delete(w);if(!w.isDestroyed())w.destroy();await fsp.rm(bundle.output,{recursive:true,force:true});throw e;}
  }
@@ -106,7 +108,7 @@ class AutomaticPreviewClient{
   return this.enqueue(async()=>{ensure(epoch===this.epoch,"Project changed");const route=stage.analysis.routes.find(r=>r.rootId===graph.rootId),id=randomUUID(),state=await this.mount(stage,graph,scenario,route,epoch);try{const frame=await this.capture(stage,state,id);ensure(epoch===this.epoch,"Project changed");this.states.set(id,state);while(this.states.size>3){const key=this.states.keys().next().value,old=this.states.get(key);this.states.delete(key);await this.release(old);}return frame;}catch(e){await this.release(state);throw e;}});
  }
  async interact(p,id,raw){const stage=this.require(p),epoch=this.epoch;return this.enqueue(async()=>{ensure(epoch===this.epoch,"Project changed");const state=this.states.get(id);ensure(state,"Preview session unavailable");const action=validateInteraction(stage.analysis.manifest,state.composition,raw);ensure(action.event==="activate","Unsupported inferred interaction");await state.window.webContents.executeJavaScript("Array.from(document.querySelectorAll('[data-external-node]')).find(el=>el.dataset.externalNode==="+json(action.nodeId)+")?.click()");return this.capture(stage,state,id);});}
- async plan(p,input){const s=this.require(p),r=s.analysis.routes.find(x=>x.key===input.key);if(input.expectedRevision===null){ensure(!r,"Project screen key already exists");const plan=newViewSource(s.analysis,input),parent=path.dirname(path.join(s.sourceRoot,plan.path));ensure(inside(s.sourceRoot,parent)&&await fsp.realpath(parent)===parent,"New view directory is unavailable or linked");ensure(!fs.existsSync(path.join(s.sourceRoot,plan.path)),"New view source already exists");return {...plan,diff:diffText("",plan.after)};}ensure(r&&input.expectedRevision===r.revision,"Source revision conflict; reacquire before applying");const live=await safeFile(s.sourceRoot,r.path),source=await fsp.readFile(live,"utf8");ensure(hash(source)===r.sourceHash,"Source changed; reacquire before applying");const next=patchRoute(r,s.analysis.manifest,input.composition,source);return {path:r.path,before:source,after:next,sourceHash:r.sourceHash,diff:diffText(source,next)};}
+ async plan(p,input){const s=this.require(p),r=s.analysis.routes.find(x=>x.key===input.key);if(input.expectedRevision===null){ensure(!r,"Project screen key already exists");const plan=s.analysis.framework==="static-html"?newHtmlSource(s.analysis,input):newViewSource(s.analysis,input),parent=path.dirname(path.join(s.sourceRoot,plan.path));ensure((parent===s.sourceRoot||inside(s.sourceRoot,parent))&&await fsp.realpath(parent)===parent,"New view directory is unavailable or linked");ensure(!fs.existsSync(path.join(s.sourceRoot,plan.path)),"New view source already exists");return {...plan,diff:diffText("",plan.after)};}ensure(r&&input.expectedRevision===r.revision,"Source revision conflict; reacquire before applying");const live=await safeFile(s.sourceRoot,r.path),source=await fsp.readFile(live,"utf8");ensure(hash(source)===r.sourceHash,"Source changed; reacquire before applying");const next=(s.analysis.framework==="static-html"?patchHtml:patchRoute)(r,s.analysis.manifest,input.composition,source);return {path:r.path,before:source,after:next,sourceHash:r.sourceHash,diff:diffText(source,next)};}
  async createView(s,input,plan,epoch){
   const live=path.join(s.sourceRoot,plan.path),staged=path.join(s.root,plan.path),oldFiles=s.files,oldAnalysis=s.analysis,scenario=validateScenario(input.scenario);
   ensure(!fs.existsSync(live)&&!fs.existsSync(staged),"New view source already exists");

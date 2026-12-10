@@ -11,9 +11,9 @@ function fail(message){throw Error(message);}
 function pos(root,file){const rel=path.relative(root,file).replace(/\\/g,"/");return rel&&!rel.startsWith("../")&&!path.isAbsolute(rel)?rel:null;}
 function typed(name,type,value,options){return {name,type,required:false,...(value!==undefined?{default:value}:{}),...(options?{options}:{})};}
 const slot={name:"body",min:0,max:4000,accepts:[]};
-const nativeNames=["div","section","main","article","aside","header","footer","nav","form","fieldset","legend","label","span","p","h1","h2","h3","h4","h5","h6","strong","em","small","button","a","input","textarea","select","option","ul","ol","li","table","thead","tbody","tr","td","th","img","hr","br","details","summary","figure","figcaption","pre","code"];
+const nativeNames=["body","div","section","main","article","aside","header","footer","nav","form","fieldset","legend","label","span","p","h1","h2","h3","h4","h5","h6","strong","em","small","button","a","input","textarea","select","option","ul","ol","li","table","thead","tbody","tr","td","th","img","hr","br","details","summary","figure","figcaption","pre","code"];
 const voidTags=new Set(["input","img","hr","br"]);
-const nativeAttrs={className:"className",title:"title",ariaLabel:"aria-label",role:"role",id:"id",type:"type",placeholder:"placeholder",value:"value",alt:"alt",disabled:"disabled",tabIndex:"tabIndex"};
+const nativeAttrs={className:"className",title:"title",ariaLabel:"aria-label",role:"role",id:"id",type:"type",placeholder:"placeholder",value:"value",alt:"alt",href:"href",src:"src",disabled:"disabled",tabIndex:"tabIndex"};
 const nativeFields=Object.keys(nativeAttrs).map(n=>typed(n,n==="disabled"?"boolean":n==="tabIndex"?"number":"string"));
 const SRC=LIB+".source-expression",OPAQUE=LIB+".source-opaque",FRAGMENT=LIB+".native-fragment",TEXT=LIB+".native-text";
 function nativeDescriptors(revision){
@@ -24,8 +24,8 @@ function nativeDescriptors(revision){
 function inspect({root,files,projectId,compilerPath}){
  const ts=require(compilerPath);
  const inventory=files.map(f=>typeof f==="string"?f:f.path),names=new Set(inventory),read=f=>fs.readFileSync(path.join(root,f),"utf8");
- const pkg=JSON.parse(read("package.json")),deps={...pkg.dependencies,...pkg.devDependencies};
- if(!deps.react||!deps.vite)fail("Automatic React discovery currently requires a React/Vite project");
+ const pkg=names.has("package.json")?JSON.parse(read("package.json")):{},deps={...pkg.dependencies,...pkg.devDependencies};
+ if(!deps.react||!deps.vite)return require("./ucs-auto-html.cjs").inspectHtml({root,files,projectId});
  const candidates=inventory.filter(f=>/\.[jt]sx?$/.test(f)&&!/(^|\/)(tests?|__tests__|fixtures|node_modules)(\/|$)|\.(test|spec|d)\.[jt]sx?$/.test(f)).slice(0,3000);
  const roots=candidates.map(f=>path.join(root,f));
  let config={};if(names.has("tsconfig.json")){const parsed=ts.parseConfigFileTextToJson("tsconfig.json",read("tsconfig.json"));config=parsed.config?.compilerOptions||{};}
@@ -198,4 +198,4 @@ function newViewSource(analysis,input){
  const source="// UCS-SCREEN: "+JSON.stringify({key:input.key,label:input.label})+"\nimport React from \"react\";\n"+imports.join("\n")+"\n\nexport function "+name+"({theme = \"light\"}: {theme?: \"light\" | \"dark\"} = {}) {\n  return <div className="+sourceText(analysis.themeClass)+" data-theme={theme}>\n"+body+"\n  </div>;\n}\n";
  return {path:file,after:source,before:"",sourceHash:null,exportName:name};
 }
-module.exports={inspect,patchRoute,newViewSource,hash,uuid,LIB,nativeAttrs,nativeNames,TEXT,FRAGMENT,SRC,OPAQUE};
+module.exports={inspect,patchRoute,newViewSource,hash,uuid,LIB,nativeAttrs,nativeNames,nativeDescriptors,TEXT,FRAGMENT,SRC,OPAQUE};

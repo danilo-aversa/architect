@@ -85,7 +85,8 @@
       "apps/desktop/ucs-web-starter.cjs",
       "apps/desktop/ucs-auto-analysis.cjs",
       "apps/desktop/ucs-auto-worker.cjs",
-      "apps/desktop/ucs-auto-preview.cjs"
+      "apps/desktop/ucs-auto-preview.cjs",
+      "apps/desktop/ucs-auto-html.cjs"
     ],
     "extraResources": [
       {"from":"node_modules/typescript/lib","to":"ucs-typescript","filter":["typescript.js","lib*.d.ts"]},
