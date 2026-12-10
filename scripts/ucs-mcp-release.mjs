@@ -73,6 +73,19 @@ try{
  await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();
  const final=await mcp.tool("read_prototype",{id,revision:"4",section:"externalNodes",screen:screenId});assert.equal(final.items.find(n=>n.id===textId).props.text,"Edited in Architect");
  mcp.close();await page.evaluate(()=>window.architect.mcpDisable("local"));
+ // A fresh installed process has no active runtime or temporary runner token.
+ // Reopen the persisted study through ordinary UI navigation, without
+ // Discover UI, runner port, token, or any manual reconnection click.
+ await app.close();app=await electron.launch({executablePath:join(applicationDir,"Architect.exe"),timeout:20000,env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator,ARCHITECT_TEST_WINDOWED:"1"}});
+ const reopened=await app.firstWindow();reopened.setDefaultTimeout(45000);await reopened.getByText("Online",{exact:true}).waitFor();
+ await app.evaluate(({dialog})=>{const old=dialog.showMessageBox.bind(dialog);globalThis.__ucsResumePrompts=0;dialog.showMessageBox=async(...args)=>{const o=args.at(-1);if(o.title==="Discover project UI"){globalThis.__ucsResumePrompts++;return {response:1,checkboxChecked:false};}return old(...args);};});
+ assert.equal(await reopened.evaluate(p=>window.architect.externalPreviewStatus(p),project.id),null);
+ await click(reopened,"UI/UX");await reopened.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.ai.installed");await reopened.getByRole("button",{name:/AI authored screen/}).click();
+ await click(reopened,"Open Prototype Studio");const reopenedStudio=reopened.getByRole("dialog",{name:"Prototype Studio",exact:true});await reopenedStudio.getByRole("img",{name:"Actual project renderer output"}).waitFor();
+ assert.equal((await reopened.evaluate(p=>window.architect.externalPreviewStatus(p),project.id)).revision,manifest.revision);
+ await click(reopenedStudio,"Preview full screen");const full=reopened.getByRole("dialog",{name:"Full screen project preview",exact:true});await full.getByRole("img",{name:"Actual project renderer output"}).waitFor();
+ assert.equal(await app.evaluate(()=>globalThis.__ucsResumePrompts),1);
+ console.log("UCS_INSTALLED_RESTART PASS",JSON.stringify({coldStart:true,automaticReconnect:true,oneLocalConsent:true,studioRendered:true,fullScreenRendered:true}));
  console.log("UCS_INSTALLED_MCP PASS",JSON.stringify({realInstalled:true,automaticDiscovery:true,libraryPaged:true,componentCreated:true,screenCreated:true,mcpEdited:true,staleRejected:true,studioRendered:true,studioEditReadBack:true}));
 }catch(e){console.error("UCS_INSTALLED_MCP FAILED",e);process.exitCode=1;}
 finally{if(child)child.kill();if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:3,retryDelay:200}).catch(()=>{});}

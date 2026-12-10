@@ -22,3 +22,5 @@ Build request: UCS 68 native components, real Lab source acquisition and Chronol
 2026-12-10 — UCS remote integration: persist first approved discovery/starter library, expose live scoped capabilities, verify installed read/write and registry persistence before release.
 
 2026-12-10 — Correct actual Architect source appearance context and stylesheet cascade in UCS previews; verify complete seven-component composition in both themes.
+
+2026-12-10 — Resume saved UCS renderer automatically after cold launch, coalesce concurrent preview/studio startup, gate render on compatible connection, installed cold-restart regression.
