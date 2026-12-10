@@ -79,7 +79,9 @@
       "apps/desktop/ux-dom.cjs",
       "apps/desktop/tunnel-manager.cjs",
       "apps/desktop/janitor.cjs",
-      "apps/desktop/ux-design-pack.cjs"
+      "apps/desktop/ux-design-pack.cjs",
+      "apps/desktop/external-preview.cjs",
+      "apps/desktop/external-preview-ipc.cjs"
     ],
     "extraResources": [
       {
