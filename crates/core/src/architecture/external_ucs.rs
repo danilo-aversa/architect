@@ -33,6 +33,7 @@ fn library(m:&Value)->Result<()> {
     for c in comps{for slot in arr(c,"slots",32)?{ensure!(arr(slot,"accepts",512)?.iter().all(|x|x.as_str().is_some_and(|k|keys.contains(k))),"External UCS: unknown slot type");}}
     Ok(())
 }
+pub(super) fn validate_library(m:&Value)->Result<Value>{ensure!(serde_json::to_vec(m)?.len()<=2*1024*1024,"External UCS: library too large");library(m)?;Ok(m.clone())}
 fn composition(m:&Value,c:&Value,complete:bool)->Result<()>{
     ensure!(exact(c,&["format","projectId","libraryId","libraryRevision","rootId","nodes"])&&c["format"]=="architect-project-composition-v1"&&c["projectId"]==m["projectId"]&&c["libraryId"]==m["libraryId"]&&c["libraryRevision"]==m["revision"],"External UCS: composition identity mismatch");
     let nodes=arr(c,"nodes",4000)?;
@@ -80,6 +81,7 @@ pub(super) fn validate(v:&Value)->Result<Value>{
     ensure!(ids.contains(s(v,"initialScreen")?),"External UCS: invalid start screen");Ok(v.clone())
 }
 pub(super) fn scope(ui:&Value,p:&str)->Result<()>{
+    if let Some(v)=ui.get("externalLibrary"){ensure!(v["projectId"]==p,"External UCS: library belongs to another project");}
     if let Some(v)=ui.get("externalComposition"){ensure!(v["manifest"]["projectId"]==p,"External UCS: design belongs to another project");}
     Ok(())
 }
@@ -94,6 +96,10 @@ mod tests{
         assert_eq!(validate(&design).unwrap(),design);
         let mut db=init(Connection::open_in_memory().unwrap()).unwrap();let project=super::super::super::dispatch(&mut db,"project.create",&json!({"name":"External UCS persistence"})).unwrap()["id"].as_str().unwrap().to_owned();
         let mut stored=design.clone();stored["manifest"]["projectId"]=json!(project);for screen in stored["screens"].as_array_mut().unwrap(){screen["composition"]["projectId"]=json!(project);screen["baseline"]["projectId"]=json!(project);}
+        let library_record=Uuid::new_v4().to_string();let library_request=json!({"projectId":project,"id":library_record,"name":"Project UI library","kind":"UI pattern","status":"Implemented","description":"","model":{"ui":{"subtype":"Design system","key":"library.external","provenance":"Declared","externalLibrary":stored["manifest"]}}});
+        let registered=super::super::dispatch(&mut db,"architecture.save",&library_request).unwrap();assert_eq!(registered["model"]["ui"]["externalLibrary"],stored["manifest"]);
+        let loaded=super::super::dispatch(&mut db,"architecture.get",&json!({"projectId":project,"id":library_record})).unwrap();assert_eq!(loaded["model"]["ui"]["externalLibrary"],stored["manifest"]);
+        let mut duplicate=library_request.clone();duplicate["id"]=json!(Uuid::new_v4().to_string());assert!(super::super::dispatch(&mut db,"architecture.save",&duplicate).is_err());
         let record=Uuid::new_v4().to_string();let mut request=json!({"projectId":project,"id":record,"name":"External design","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.external.persist","provenance":"Declared","externalComposition":stored}}});
         let first=super::super::dispatch(&mut db,"architecture.save",&request).unwrap();assert_eq!(first["model"]["ui"]["externalComposition"],stored);
         let reloaded=super::super::dispatch(&mut db,"architecture.get",&json!({"projectId":project,"id":record})).unwrap();assert_eq!(reloaded["model"]["ui"]["externalComposition"],stored);

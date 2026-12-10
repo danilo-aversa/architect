@@ -6,6 +6,7 @@ function registerExternalPreview({ipcMain,trusted,selected,approve,client=new Ex
  function disconnect(){epoch++;client.disconnect();}
  function guard(event,projectId){if(!trusted(event)||typeof projectId!=="string"||!UUID.test(projectId)||selected()!==projectId)throw Error("External preview unavailable for this project");}
  function handle(name,callback){ipcMain.handle("architect:external-preview-"+name,callback);}
+ handle("manifest",(e,p,m)=>{guard(e,p);return validateManifest(m,p);});
  handle("validate",(e,p,m,c)=>{guard(e,p);return validateComposition(validateManifest(m,p),c);});
  handle("status",(e,p)=>{guard(e,p);return client.status(p);});
  handle("connect",async(e,p,options)=>{

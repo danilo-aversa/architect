@@ -397,6 +397,7 @@ fn validate_ui_at(model:&Value,ancestors:&[String])->Result<Value>{
     let initial=ui.get("initialScreen").and_then(Value::as_str).filter(|s|!s.is_empty()).or_else(||if spatial{frames.first().and_then(|f|f["name"].as_str())}else{nodes.first().and_then(|n|n["screen"].as_str())}).unwrap_or("");
     ensure!(initial.is_empty()||screens.contains(initial),"Invalid initial prototype screen");record["initialScreen"]=json!(initial);
     record["nodes"]=json!(nodes);
+    if let Some(library)=ui.get("externalLibrary"){ensure!(subtype=="Design system"&&key=="library.external"&&!spatial&&record["nodes"].as_array().is_some_and(|n|n.is_empty())&&ui.get("externalComposition").is_none(),"Project library requires an exclusive Design system record");record["externalLibrary"]=external_ucs::validate_library(library)?;}
     if let Some(external)=ui.get("externalComposition"){ensure!(subtype=="Prototype"&&!spatial&&record["nodes"].as_array().is_some_and(|n|n.is_empty()),"External UCS requires an exclusive canonical prototype");record["externalComposition"]=external_ucs::validate(external)?;}
     if spatial{record["frames"]=json!(frames);}
     let mut assets=Vec::new();let mut hashes=std::collections::HashSet::new();
@@ -432,7 +433,8 @@ fn validate_ui_at(model:&Value,ancestors:&[String])->Result<Value>{
 fn validate_model(kind:&str,a:&Value)->Result<Value>{
     let empty=json!({});let model=a.get("model").filter(|v|!v.is_null()).unwrap_or(&empty);
     let prototype=kind=="UI pattern"&&model["ui"]["subtype"]=="Prototype";
-    ensure!(model.is_object()&&(prototype||serde_json::to_vec(model)?.len()<=16*1024),"Invalid or oversized architecture model");
+    let project_library=kind=="UI pattern"&&model["ui"]["subtype"]=="Design system"&&model["ui"].get("externalLibrary").is_some();
+    ensure!(model.is_object()&&(prototype||project_library||serde_json::to_vec(model)?.len()<=16*1024),"Invalid or oversized architecture model");
     let result=match kind{
         "Data entity"|"Event"=>json!({"fields":model_items(model,"fields",64,&["type"],&["description"],Some("required"))?}),
         "Interface"|"Contract"=>json!({"operations":model_items(model,"operations",32,&[],&["protocol","input","output","errors"],None)?}),
