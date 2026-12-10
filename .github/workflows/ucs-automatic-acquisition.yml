@@ -51,6 +51,14 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal
           cargo +1.100.1 build --locked -p architect-core
           if ($LASTEXITCODE -ne 0) { throw 'Core build failed' }
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: ${{ runner.os }}-aua-core-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**') }}
       - name: Checkout ordinary unmodified Session Companion
         shell: pwsh
         run: |

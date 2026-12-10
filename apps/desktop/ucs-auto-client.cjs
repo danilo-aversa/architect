@@ -36,8 +36,17 @@ class AutomaticPreviewClient{
    if(isReact){const deps=await fsp.realpath(path.join(root,"node_modules")).catch(()=>null);ensure(deps,"Install the project's locked dependencies first; discovery does not install or run scripts");
    ensure((await fsp.stat(deps)).isDirectory(),"Project dependencies unavailable");await fsp.symlink(deps,path.join(stage,"node_modules"),process.platform==="win32"?"junction":"dir");}
    await fsp.writeFile(path.join(dir,"worker.cjs"),await fsp.readFile(this.workerPath),{flag:"wx"});await fsp.writeFile(path.join(dir,"ucs-auto-html.cjs"),await fsp.readFile(path.join(path.dirname(this.workerPath),"ucs-auto-html.cjs")),{flag:"wx"});
-   await this.rediscover(state);return structuredClone(state.discovery.manifest);
+   if(isReact)await this.completeImports(state);await this.rediscover(state);return structuredClone(state.discovery.manifest);
   }catch(e){if(this.state===state)this.disconnect();throw e;}
+ }
+ async completeImports(s){
+  const paths=new Set(s.inventory.items.map(x=>x.path));let added=0,total=0;
+  for(let pass=0;pass<8;pass++){
+   const missing=await this.worker(s,{op:"imports",files:[...paths]});let progress=0;
+   for(const candidates of missing){this.assertCurrent(s);const found=[];for(const rel of candidates){if(!allowed(rel)||paths.has(rel))continue;const target=safePath(s.root,rel);let info;try{info=await fsp.lstat(target);}catch{continue;}if(!info.isFile()||info.isSymbolicLink()||info.size>2*1024*1024)continue;const actual=await fsp.realpath(target);if(canonical(actual)!==canonical(target))continue;found.push({rel,target});}if(found.length!==1)continue;const {rel,target}=found[0],bytes=await fsp.readFile(target);added++;total+=bytes.length;ensure(added<=128&&total<=16*1024*1024,"Explicit local dependency closure too large");const dest=safePath(s.stage,rel);await fsp.mkdir(path.dirname(dest),{recursive:true});await fsp.writeFile(dest,bytes,{flag:"wx"});s.inventory.items.push({path:rel,hash:hash(bytes),size:bytes.length,kind:"text",dependency:true});paths.add(rel);progress++;}
+   if(!progress)return;
+  }
+  throw Error("Explicit local dependency closure exceeds depth limit");
  }
  async worker(s,config){
   this.assertCurrent(s);const id=randomUUID(),input=path.join(s.directory,id+".json"),output=path.join(s.directory,id+".out.json");await fsp.writeFile(input,JSON.stringify({...config,root:s.stage,projectId:s.projectId}),{flag:"wx"});
@@ -62,14 +71,14 @@ class AutomaticPreviewClient{
   partition.setPermissionRequestHandler((_w,_p,cb)=>cb(false));partition.setPermissionCheckHandler(()=>false);partition.webRequest.onBeforeRequest({urls:["<all_urls>"]},(details,cb)=>{const u=details.url;cb({cancel:!(u.startsWith(endpoint.origin+"/")||u.startsWith("data:")||u.startsWith("blob:"+endpoint.origin+"/"))});});
   const w=new BrowserWindow({show:false,frame:false,useContentSize:true,width:scenario.width,height:scenario.height,paintWhenInitiallyHidden:true,webPreferences:{session:partition,nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false,offscreen:{deviceScaleFactor:1}}});this.windows.add(w);w.webContents.setWindowOpenHandler(()=>({action:"deny"}));w.webContents.on("will-navigate",e=>e.preventDefault());w.webContents.on("will-attach-webview",e=>e.preventDefault());
   const close=()=>{this.windows.delete(w);this.servers.delete(endpoint.server);endpoint.server.close();};w.once("closed",close);const errors=[];w.webContents.on("console-message",(_e,detail)=>{if(detail?.level==="error"&&errors.length<8)errors.push(detail.message);});
-  try{await w.loadURL(endpoint.url);this.assertCurrent(s);const dbg=w.webContents.debugger;dbg.attach("1.3");await dbg.sendCommand("Emulation.setDeviceMetricsOverride",{width:scenario.width,height:scenario.height,deviceScaleFactor:1,mobile:false,screenWidth:scenario.width,screenHeight:scenario.height});
-   for(let i=0;i<60;i++){if(await w.webContents.executeJavaScript("!!document.querySelector('#root')?.firstElementChild"))break;if(i===59)throw Error("Project did not mount: "+errors.join("; "));await delay(100);}
+  try{const dbg=w.webContents.debugger;dbg.attach("1.3");await dbg.sendCommand("Emulation.setDeviceMetricsOverride",{width:scenario.width,height:scenario.height,deviceScaleFactor:1,mobile:false,screenWidth:scenario.width,screenHeight:scenario.height});await dbg.sendCommand("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:scenario.theme}]});await w.loadURL(endpoint.url+(compiled.route?"#/"+compiled.route:""));this.assertCurrent(s);
+   for(let i=0;i<60;i++){if(await w.webContents.executeJavaScript(s.discovery.kind==="html"?"!!document.body?.firstElementChild":"!!document.querySelector('#root')?.firstElementChild"))break;if(i===59)throw Error("Project did not mount: "+errors.join("; "));await delay(100);}
    return {window:w,composition,scenario,route:compiled.route,close};
   }catch(e){if(!w.isDestroyed())w.destroy();else close();throw e;}
  }
  async capture(s,state,id){
   const w=state.window;await w.webContents.executeJavaScript("document.fonts.ready.then(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))");
-  let geometry=state.route?[{id:state.composition.rootId,x:0,y:0,width:state.scenario.width,height:state.scenario.height}]:await w.webContents.executeJavaScript("Array.from(document.querySelectorAll('[data-ucs-node]')).map(el=>{const r=document.createRange();r.selectNodeContents(el);const b=r.getBoundingClientRect(),x=Math.max(0,b.left),y=Math.max(0,b.top);return {id:el.dataset.ucsNode,x,y,width:Math.min(innerWidth,b.right)-x,height:Math.min(innerHeight,b.bottom)-y}}).filter(g=>g.width>0&&g.height>0)");
+  let geometry=state.route?[{id:state.composition.rootId,x:0,y:0,width:state.scenario.width,height:state.scenario.height}]:await w.webContents.executeJavaScript("Array.from(document.querySelectorAll('[data-ucs-node]')).map(el=>{const r=document.createRange();r.selectNodeContents(el);const b=getComputedStyle(el).display===\"contents\"?r.getBoundingClientRect():el.getBoundingClientRect(),x=Math.max(0,b.left),y=Math.max(0,b.top);return {id:el.dataset.ucsNode,x,y,width:Math.min(innerWidth,b.right)-x,height:Math.min(innerHeight,b.bottom)-y}}).filter(g=>g.width>0&&g.height>0)");
   const ids=new Set(state.composition.nodes.map(n=>n.id));geometry=geometry.filter(g=>ids.has(g.id));
   const shot=await w.webContents.debugger.sendCommand("Page.captureScreenshot",{format:"png",fromSurface:true,captureBeyondViewport:true,clip:{x:0,y:0,width:state.scenario.width,height:state.scenario.height,scale:1}}),m=s.discovery.manifest;this.assertCurrent(s);
   return validateFrame({format:"architect-project-preview-v1",projectId:s.projectId,libraryId:m.libraryId,libraryRevision:m.revision,sessionId:id,width:state.scenario.width,height:state.scenario.height,pngBase64:shot.data,geometry},m,state.composition,state.scenario,id);
@@ -80,7 +89,7 @@ class AutomaticPreviewClient{
  async apply(p,input){
   const s=this.require(p);return this.queued(async()=>{
    this.assertCurrent(s);const r=s.discovery.routes.find(r=>r.key===input.key),create=input.expectedRevision===null;ensure(create?!r:r&&r.revision===input.expectedRevision,"Source revision conflict; rediscover before applying");ensure(typeof input.key==="string"&&/^[a-z][a-z0-9._-]{0,127}$/.test(input.key)&&typeof input.label==="string"&&input.label.trim()&&input.label.length<=64,"Invalid route identity");const composition=validateComposition(s.discovery.manifest,input.composition),scenario=validateScenario(input.scenario),compiled=await this.compiled(s,composition,scenario,r?.key,create?{key:input.key,label:input.label,composition,scenario}:undefined),patches=compiled.patches;
-   ensure(patches.length<=1,"Only a single source-file edit is supported");if(!patches.length)return this.acquire(p,input.key);
+   ensure(patches.length<=1,"Only a single source-file edit is supported");if(!patches.length)return this.acquire(p,input.key);const stagedView=await this.mount(s,composition,scenario,compiled);try{await this.capture(s,stagedView,randomUUID());}finally{if(!stagedView.window.isDestroyed())stagedView.window.destroy();}
    const patch=patches[0],live=safePath(s.root,patch.path),stage=safePath(s.stage,patch.path),newFile=patch.hash===null;ensure(canonical(await fsp.realpath(await this.rootFor(p)))===canonical(s.root),"Project root changed");
    if(newFile){ensure(!fs.existsSync(live)&&!fs.existsSync(stage)&&canonical(await fsp.realpath(path.dirname(live)))===canonical(path.dirname(live)),"New source already exists or path is linked");}
    else{const real=await fsp.realpath(live);ensure(canonical(real)===canonical(live)&&hash(await fsp.readFile(live))===patch.hash,"Source revision conflict; rediscover");}
