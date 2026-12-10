@@ -9,6 +9,14 @@ pub(super) fn staged(root: &Path, args: &Value) -> Result<Value> {
 pub(super) fn staged_patch(root: &Path, args: &Value) -> Result<Value> {
     git_index::staged_patch(root, args)
 }
+pub(super) fn unstaged(root: &Path, args: &Value) -> Result<Value> {
+    git_index::unstaged(root, args)
+}
+
+pub(super) fn unstaged_patch(root: &Path, args: &Value) -> Result<Value> {
+    git_index::unstaged_patch(root, args)
+}
+
 const MAX_HISTORY_OFFSET:u64=5000;
 fn open_local(root:&Path)->Result<gix::Repository>{
     let git=root.join(".git");
@@ -345,6 +353,19 @@ mod tests{
             let selection = json!({"head":head,"index":result["index"],"path":"edit.txt"});
             assert_eq!(staged_patch(&root, &selection).unwrap()["patch"], "-original\n+staged\n");
 
+
+            let worktree = unstaged(&root, &json!({"head":head})).unwrap();
+            let work_items = worktree["items"].as_array().unwrap();
+            assert_eq!(work_items.len(), 2);
+            assert_eq!(work_items[0]["path"], "edit.txt");
+            assert_eq!(work_items[1]["path"], "intent.txt");
+            assert_eq!(work_items[1]["status"], "added");
+            let work_selection = json!({
+                "head":head,"index":worktree["index"],"path":"edit.txt","after":work_items[0]["after"]
+            });
+            assert_eq!(unstaged_patch(&root, &work_selection).unwrap()["patch"], "-staged\n+unstaged\n");
+            fs::write(root.join("edit.txt"), "newer\n").unwrap();
+            assert!(unstaged_patch(&root, &work_selection).unwrap_err().to_string().contains("Working file changed"));
             git(&root, &["add", "edit.txt"]);
             assert!(staged_patch(&root, &selection).unwrap_err().to_string().contains("index changed"));
             fs::remove_dir_all(dir).unwrap();

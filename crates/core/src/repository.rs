@@ -609,6 +609,8 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "repository.git.head"=>Ok(git_head(&root)),
         "repository.git.staged"=>git_history::staged(&root,a),
         "repository.git.staged.patch"=>git_history::staged_patch(&root,a),
+        "repository.git.unstaged"=>git_history::unstaged(&root,a),
+        "repository.git.unstaged.patch"=>git_history::unstaged_patch(&root,a),
         "repository.git.history"=>git_history::history(&root,a),
         "repository.git.changes"=>git_history::changes(&root,a),
         "repository.git.patch"=>git_history::patch(&root,a),

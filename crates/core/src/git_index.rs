@@ -63,6 +63,7 @@ fn decode_index(bytes: &[u8], kind: gix::hash::Kind) -> Result<gix::index::State
 fn index_entries(
     state: &gix::index::State,
     deadline: Instant,
+    working: bool,
 ) -> Result<(Entries, BTreeSet<String>, usize)> {
     use gix::index::entry::{Flags, Mode};
 
@@ -84,7 +85,8 @@ fn index_entries(
             conflicts.insert(path.to_owned());
             continue;
         }
-        if entry.flags.contains(Flags::INTENT_TO_ADD) {
+        let intent = entry.flags.contains(Flags::INTENT_TO_ADD);
+        if (intent && !working) || (working && entry.flags.contains(Flags::SKIP_WORKTREE)) {
             continue;
         }
         let (mode, blob) = match entry.mode {
@@ -94,7 +96,8 @@ fn index_entries(
             Mode::COMMIT => ("Commit", false),
             _ => bail!("Unsupported Git index entry mode"),
         };
-        let item = Item { id: entry.id, kind: mode.to_owned(), tree: false, blob };
+        let id = if intent { gix::hash::ObjectId::null(entry.id.kind()) } else { entry.id };
+        let item = Item { id, kind: mode.to_owned(), tree: false, blob };
         ensure!(entries.insert(path.to_owned(), item).is_none(), "Duplicate index path");
     }
     Ok((entries, conflicts, excluded))
@@ -130,7 +133,7 @@ pub(super) fn staged(root: &Path, args: &Value) -> Result<Value> {
     let bytes = read_index(root)?;
     let deadline = Instant::now() + Duration::from_secs(4);
     let (mut indexed, mut conflicts, excluded_index) = match &bytes {
-        Some(bytes) => index_entries(&decode_index(bytes, repo.object_hash())?, deadline)?,
+        Some(bytes) => index_entries(&decode_index(bytes, repo.object_hash())?, deadline, false)?,
         None => (Entries::new(), BTreeSet::new(), 0),
     };
 
@@ -171,6 +174,9 @@ pub(super) fn staged(root: &Path, args: &Value) -> Result<Value> {
         };
         items.push(json!({
             "path":path,"status":status,
+            "textEligible":!conflict && old.as_ref().map_or(true, |item| item.blob)
+                && new.as_ref().map_or(true, |item| item.blob)
+                && old.as_ref().map(|item| item.id) != new.as_ref().map(|item| item.id),
             "before":old.as_ref().map(|item|item.id.to_string()),
             "after":new.as_ref().map(|item|item.id.to_string()),
             "beforeMode":old.as_ref().map(|item|&item.kind),
@@ -207,7 +213,7 @@ pub(super) fn staged_patch(root: &Path, args: &Value) -> Result<Value> {
     let before = text_at(&repo, Some(tree), path)?;
     let after = if let Some(data) = &bytes {
         let deadline = Instant::now() + Duration::from_secs(4);
-        let (mut entries, conflicts, _) = index_entries(&decode_index(data, repo.object_hash())?, deadline)?;
+        let (mut entries, conflicts, _) = index_entries(&decode_index(data, repo.object_hash())?, deadline, false)?;
         ensure!(!conflicts.contains(path), "Unmerged path; text comparison unavailable");
         entries.remove(path).map(|entry| {
             ensure!(entry.blob, "Symbolic link or submodule; text comparison unavailable");
@@ -225,4 +231,128 @@ pub(super) fn staged_patch(root: &Path, args: &Value) -> Result<Value> {
     ensure!(git_head(root)["commit"] == head && read_index(root)? == bytes,
         "Git HEAD or index changed; refresh changes");
     Ok(json!({"head": head, "index": revision, "path": path, "patch": patch}))
+}
+
+const MAX_WORKTREE_BYTES: usize = 64 * 1024 * 1024;
+
+fn worktree_content(root: &Path, path: &str) -> Result<Option<Vec<u8>>> {
+    match read_source(root, path) {
+        Ok((bytes, _)) => Ok(Some(bytes)),
+        Err(error) if error.downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn blob_id(kind: gix::hash::Kind, bytes: &[u8]) -> Result<gix::ObjectId> {
+    let mut digest = gix::hash::hasher(kind);
+    digest.update(format!("blob {}\0", bytes.len()).as_bytes());
+    digest.update(bytes);
+    digest.try_finalize().map_err(|_| anyhow!("Could not hash working file"))
+}
+
+pub(super) fn unstaged(root: &Path, args: &Value) -> Result<Value> {
+    let head = field(args, "head", 64, true)?;
+    ensure!(git_head(root)["commit"] == head, "Git HEAD changed; refresh changes");
+    let repo = open_local(root)?;
+    let bytes = read_index(root)?;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let mut items = Vec::new();
+    let mut partial = false;
+    let mut unavailable = 0;
+    let mut read_bytes = 0;
+    let mut excluded = 0;
+    if let Some(data) = &bytes {
+        let state = decode_index(data, repo.object_hash())?;
+        let (entries, _, excluded_count) = index_entries(&state, deadline, true)?;
+        excluded = excluded_count;
+        for (path, entry) in entries {
+            if Instant::now() >= deadline || read_bytes >= MAX_WORKTREE_BYTES {
+                partial = true;
+                break;
+            }
+            if !entry.blob {
+                unavailable += 1;
+                continue;
+            }
+            let content = match worktree_content(root, &path) {
+                Ok(content) => content,
+                Err(_) => {
+                    unavailable += 1;
+                    continue;
+                }
+            };
+            let old = (!entry.id.is_null()).then_some(entry.id);
+            let new = if let Some(data) = &content {
+                read_bytes += data.len();
+                Some(blob_id(repo.object_hash(), data)?)
+            } else {
+                None
+            };
+            if old == new {
+                continue;
+            }
+            if items.len() == MAX_CHANGES {
+                partial = true;
+                break;
+            }
+            let status = match (old, new) {
+                (None, Some(_)) => "added",
+                (Some(_), None) => "deleted",
+                _ => "modified",
+            };
+            let text_eligible = content.as_ref().map_or(true, |data|
+                data.len() <= 64 * 1024 && !data.contains(&0) && std::str::from_utf8(data).is_ok()
+            );
+            items.push(json!({
+                "path":path, "status":status, "textEligible":text_eligible,
+                "before":old.map(|id|id.to_string()), "after":new.map(|id|id.to_string())
+            }));
+        }
+    }
+    ensure!(git_head(root)["commit"] == head && read_index(root)? == bytes,
+        "Git HEAD or index changed; refresh changes");
+    Ok(json!({
+        "head":head, "index":index_revision(&bytes), "items":items, "partial":partial,
+        "excluded":excluded, "unavailable":unavailable
+    }))
+}
+
+pub(super) fn unstaged_patch(root: &Path, args: &Value) -> Result<Value> {
+    let head = field(args, "head", 64, true)?;
+    let revision = field(args, "index", 64, true)?;
+    let path = field(args, "path", 4096, true)?;
+    let expected_worktree = match args.get("after") {
+        Some(Value::Null) => None,
+        Some(Value::String(id)) => Some(commit_id(id)?),
+        _ => bail!("Working file revision is required"),
+    };
+    ensure!(path.split('/').count() <= 64 && path.split('/').all(safe_component),
+        "Excluded or unsupported Git path");
+    ensure!(git_head(root)["commit"] == head, "Git HEAD changed; refresh changes");
+    let repo = open_local(root)?;
+    let bytes = read_index(root)?;
+    ensure!(index_revision(&bytes) == revision, "Git index changed; refresh changes");
+    let data = bytes.as_deref().ok_or_else(|| anyhow!("Git index is unavailable"))?;
+    let state = decode_index(data, repo.object_hash())?;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let (mut entries, conflicts, _) = index_entries(&state, deadline, true)?;
+    ensure!(!conflicts.contains(path), "Unmerged path; text comparison unavailable");
+    let entry = entries.remove(path).ok_or_else(|| anyhow!("Path is unavailable from the Git index"))?;
+    ensure!(entry.blob, "Symbolic link or submodule; text comparison unavailable");
+    let current = worktree_content(root, path)?;
+    let actual = current.as_deref().map(|bytes| blob_id(repo.object_hash(), bytes)).transpose()?;
+    ensure!(actual == expected_worktree, "Working file changed; refresh changes");
+    ensure!((!entry.id.is_null()).then_some(entry.id) != actual, "No unstaged text content change for this path");
+    let before = if entry.id.is_null() { String::new() } else { blob_text(&repo, entry.id)? };
+    let after = if let Some(bytes) = &current {
+        ensure!(bytes.len() <= 64 * 1024 && !bytes.contains(&0), "Binary or large file; text comparison unavailable");
+        std::str::from_utf8(bytes).context("Non-UTF-8 file; text comparison unavailable")?
+    } else {
+        ""
+    };
+    let patch = line_diff(&before, after)?;
+    ensure!(git_head(root)["commit"] == head && read_index(root)? == bytes,
+        "Git HEAD or index changed; refresh changes");
+    Ok(json!({"head":head, "index":revision, "path":path, "patch":patch}))
 }

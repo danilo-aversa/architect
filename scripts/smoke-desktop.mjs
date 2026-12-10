@@ -215,6 +215,23 @@ try{
  await assert.rejects(page.evaluate(({projectId,head,sha})=>window.architect.call("repository.git.changes",{projectId,head,sha}),{projectId:project.id,head:mergeGit,sha:sideGit}),/not in the selected bounded history/);
  await page.keyboard.press("Escape");await historyDialog.waitFor({state:"detached"});
  console.log("Local Git merge history: all parents, distinct parent comparisons, pagination and history scope PASS");
+
+ git("config","core.autocrlf","false");
+ await writeFile(join(source,"history.txt"),"staged content\n");
+ git("add","history.txt");
+ await writeFile(join(source,"history.txt"),"working content\n");
+ await page.getByRole("button",{name:"Git changes",exact:true}).click();
+ const localChanges=page.getByRole("dialog",{name:"Local Git changes",exact:true});
+ await localChanges.getByRole("button",{name:/^history.txt modified/}).click();
+ const localPatch=localChanges.getByLabel("Local file diff",{exact:true});
+ await localPatch.waitFor();assert.equal((await localPatch.innerText()).trim(),"-new\n+staged content");
+ await localChanges.getByRole("button",{name:"Working tree",exact:true}).click();
+ await localChanges.getByRole("button",{name:/^history.txt modified/}).click();
+ await localPatch.waitFor();assert.equal((await localPatch.innerText()).trim(),"-staged content\n+working content");
+ await page.keyboard.press("Escape");await localChanges.waitFor({state:"detached"});
+ assert.equal(await readFile(join(source,"history.txt"),"utf8"),"working content\n");
+ git("restore","--staged","--worktree","--","history.txt");
+ console.log("Local Git changes: independent staged and working text comparison, untouched working file PASS");
  await writeFile(join(source,".git","HEAD"),firstGit+"\n");await page.getByRole("button",{name:"Refresh Git HEAD",exact:true}).click();await gitHead.getByText(firstGit.slice(0,12),{exact:true}).waitFor();await gitHead.getByText("Detached HEAD",{exact:true}).waitFor();
  assert.equal(await page.evaluate(async p=>(await window.architect.call("repository.git.head",{projectId:p})).commit,project.id),firstGit);
  console.log("Local Git history and diff: packed SHA-256 commits, actual native object tree, desktop history and text comparison PASS");
