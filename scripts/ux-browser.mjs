@@ -657,6 +657,27 @@ async function nativeCatalogueAudit(){
   await dialog.getByRole("button",{name:"Close Native dialog",exact:true}).click();await dialog.waitFor({state:"hidden"});
   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
   report.journeys.push({name:"UCS expanded native registry: typed data, checkbox, switch, text, table search, modal, layout and slot interactions",status:"PASS",source:"renderer-fixture",components:new Set(instances.map(n=>n.componentKey)).size});
+  // Both screens are authored with canonical native components; the same
+  // source document contains their transition and is exported as one flow.
+  const flowScreens=["Flow start","Flow end"].map((name,i)=>{
+    const id="72500000-2026-4dec-8100-"+String(i+1).padStart(12,"0");
+    return {format:registry.format,library:registry.library,frame:{...frame,name},nodes:[{id,kind:"Button",label:i?"Back":"Continue",value:"",variant:"primary",state:"Default",screen:name,componentKey:"component.button",componentRevision:"1",targetScreen:i?"Flow start":"Flow end",rect:{x:0,y:0,width:1,height:1}}]};
+  });
+  const flow={format:"architect-composition-flow-v1",library:registry.library,initialScreen:"Flow start",screens:flowScreens};
+  await source.fill(JSON.stringify(flow));await editor.getByRole("button",{name:"Import canonical flow",exact:true}).click();
+  await editor.getByText("Imported canonical flow",{exact:true}).waitFor();
+  await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
+  const flowView=player.frameLocator('iframe[title="Composition viewport"]');
+  await flowView.getByRole("button",{name:"Continue",exact:true}).click();
+  await flowView.getByRole("button",{name:"Back",exact:true}).click();
+  await flowView.getByRole("button",{name:"Continue",exact:true}).waitFor();
+  await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
+  await editor.getByRole("button",{name:"Export canonical screens",exact:true}).click();
+  const flowOut=JSON.parse(await source.inputValue());assert.ok(flowOut.screens.some(s=>s.frame.name==="Flow end"&&s.nodes[0].targetScreen==="Flow start"));
+  await editor.getByRole("button",{name:"Export flow integration",exact:true}).click();
+  assert.ok((await editor.getByRole("textbox",{name:"Integration module",exact:true}).inputValue()).includes("export function Flow"));
+  report.journeys.push({name:"UCS multi-screen canonical flow import, navigation and deterministic integration export",status:"PASS",source:"renderer-fixture"});
+
   }
   await editor.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
   assert.deepEqual(errors,[],"Native component specimen console errors");

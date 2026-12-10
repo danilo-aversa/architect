@@ -189,7 +189,7 @@ fn validate_ucs_frames(frames:&[Value],nodes:&[Value])->Result<()>{
             let key=node["componentKey"].as_str().unwrap_or("");
             let d=descriptors.get(key).ok_or_else(||anyhow!("Unsupported UCS component {key}"))?;
             ensure!(node["kind"]==d["kind"]&&node["componentRevision"].as_str().is_some_and(|r|r.parse::<u64>().is_ok_and(|v|v>0)),"Invalid UCS component identity");
-            ensure!(node["group"]==""&&node["targetScreen"]==""&&["visual","appearance","widthMode","heightMode"].iter().all(|k|node.get(*k).is_none()),"Unsupported UCS spatial override");
+            ensure!(node["group"]==""&&(node["targetScreen"]==""||["component.button","component.nav-button"].contains(&key))&&["visual","appearance","widthMode","heightMode"].iter().all(|k|node.get(*k).is_none()),"Unsupported UCS spatial override");
             ensure!(contains(&d["states"],&node["state"])&&(d["variants"]==true||node["variant"]=="secondary"),"Unsupported UCS state or variant");
             for prop in ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome","tone","tableData"]{
                 if let Some(value)=node.get(prop){if value!=""{ensure!(contains(&d["props"],&json!(prop)),"Unsupported UCS property {prop}");}}
@@ -256,7 +256,8 @@ fn validate_ui(model:&Value)->Result<Value>{
             let source:Value=serde_json::from_str(baseline)?;
             ensure!(source["format"]=="architect-composition-v1"&&source["library"]=="architect.native.v1"&&source["frame"]["compositionVersion"]==1&&source["frame"].get("sourceLink").is_none(),"Invalid canonical source baseline");
             ensure!(source["nodes"].is_array()&&source["nodes"].as_array().is_some_and(|v|!v.is_empty()&&v.len()<=4000),"Invalid source baseline nodes");
-            let candidate=json!({"ui":{"subtype":"Prototype","key":"prototype.ucs.baseline","provenance":"Declared","frames":[source["frame"].clone()],"nodes":source["nodes"].clone(),"initialScreen":source["frame"]["name"].clone()}});
+            let mut baseline_frames=vec![source["frame"].clone()];let mut names=std::collections::HashSet::new();names.insert(source["frame"]["name"].as_str().unwrap_or("").to_string());for node in source["nodes"].as_array().unwrap(){if let Some(target)=node["targetScreen"].as_str().filter(|v|!v.is_empty()){if names.insert(target.to_string()){baseline_frames.push(json!({"name":target,"width":320,"height":240,"background":"","compositionVersion":1}));}}}
+            let candidate=json!({"ui":{"subtype":"Prototype","key":"prototype.ucs.baseline","provenance":"Declared","frames":baseline_frames,"nodes":source["nodes"].clone(),"initialScreen":source["frame"]["name"].clone()}});
             let checked=validate_ui(&candidate)?;
             let mut origins=Vec::new();let mut original=std::collections::HashSet::new();let mut local=std::collections::HashSet::new();
             for entry in model_list(link,"origins",4000)?{
