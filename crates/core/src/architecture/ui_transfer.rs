@@ -25,7 +25,7 @@ fn snapshot_model(v:&Value,source:&str,local:&str,map:&HashMap<String,(String,bo
     Ok(json!({"id":new_id,"projectId":local,"name":field(v,"name",256,true)?,"kind":"UI pattern","status":if status=="Retired"{"Retired"}else{"Planned"},"description":field(v,"description",16*1024,false)?,"revision":revision,"archived":v["archived"].as_bool().ok_or_else(||anyhow!("Invalid archive state"))?,"updatedAt":field(v,"updatedAt",128,false)?,"model":model,"provenance":"Declared"}))
 }
 fn images(v:&Value,hashes:&mut HashSet<String>)->Result<()>{
-    for a in model_list(&v["model"]["ui"],"assets",12)?{let hash=s(a,"hash")?;ensure!(ui_assets::valid_hash(hash),"Invalid image reference");hashes.insert(hash.to_owned());}Ok(())
+    for a in model_list(&v["model"]["ui"],"assets",usize::MAX)?{let hash=s(a,"hash")?;ensure!(ui_assets::valid_hash(hash),"Invalid image reference");hashes.insert(hash.to_owned());}Ok(())
 }
 fn rows(c:&Connection,p:&str)->Result<(Vec<Value>,Vec<Value>,Vec<Value>)>{
     let mut st=c.prepare(&format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=? AND kind='UI pattern' AND json_extract(model_json,'$.ui.key') IS NOT NULL ORDER BY id LIMIT 257"))?;

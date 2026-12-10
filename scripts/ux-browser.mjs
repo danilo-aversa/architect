@@ -1,11 +1,13 @@
 import {chromium} from "playwright";
 import {createServer} from "node:http";
-import {readFile,mkdir,stat} from "node:fs/promises";
+import {readFile,mkdir,stat,writeFile} from "node:fs/promises";
 import {resolve,join,extname,sep} from "node:path";
 import {performance} from "node:perf_hooks";
 import assert from "node:assert/strict";
 import {AuditReport,inspect,compareBaseline} from "./ux-audit.mjs";
 import {installFixture} from "./ux-fixture.mjs";
+import reconstruction from "../apps/desktop/ux-reconstruct.cjs";
+const pack=process.argv.includes("--prototype-pack");
 
 const deep=process.argv.includes("--deep"),strict=process.argv.includes("--strict");
 const arg=key=>process.argv.find(v=>v.startsWith(key+"="))?.slice(key.length+1);
@@ -105,6 +107,38 @@ async function scrollStates(p,label,scenario,viewport,theme){
    }
   }finally{await loc.evaluate((e,c)=>{e.scrollTop=c.top;e.scrollLeft=c.left;},c);}
  }
+}
+// Release-time authored reconstruction derived from actual renderer layout and pixels.
+async function buildPrototypePack(){
+ const directory=join(root,"architect-design-pack");await mkdir(directory,{recursive:true});
+ const extra=[
+  {id:"project-settings",nav:"Knowledge",prepare:async p=>{await click(p,"Project settings");await p.getByRole("dialog",{name:"Project settings",exact:true}).waitFor();}},
+  {id:"new-project",nav:"Knowledge",prepare:async p=>{await click(p,"New project");await p.getByRole("dialog",{name:"New project",exact:true}).waitFor();}},
+  {id:"maintenance",nav:"Settings",prepare:async p=>{await p.getByText("Maintenance policy",{exact:true}).waitFor();await click(p,"Maintenance policy");await p.getByText("HTTP cache limit (MB)",{exact:true}).waitFor();}},
+  {id:"prototype-studio",nav:"UI/UX",prepare:async p=>{await click(p,"New entity");await p.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await click(p,"Concept");await click(p,"Open Prototype Studio");await p.getByRole("dialog",{name:"Prototype Studio",exact:true}).waitFor();}}
+ ];
+ const all=[...scenarios,...extra],layouts=[];
+ for(const theme of ["dark","light"]){
+  const {context,p,errors}=await contextFor({width:1320,height:850},theme);
+  try{
+   for(const scenario of all){
+    await boot(p);if(scenario.nav!=="Knowledge")await click(p,scenario.nav);
+    await scenario.prepare(p);await settle(p);
+    const calls=await p.evaluate(()=>window.__uxFixture.errors.slice());if(calls.length)throw Error(scenario.id+": "+calls.join("; "));
+    const geometry=await p.evaluate(reconstruction.captureLayout);
+    assert.ok(geometry.nodes.length>10,"Empty editable layout: "+scenario.id);
+    assert.ok(geometry.nodes.every(n=>n.rect.width>=1&&n.rect.height>=1&&n.rect.x+n.rect.width<=geometry.width&&n.rect.y+n.rect.height<=geometry.height),"Invalid geometry "+scenario.id);
+    const file=theme+"-"+scenario.id+".png";await p.screenshot({path:join(directory,file),animations:"disabled"});
+    layouts.push({id:scenario.id,theme,file,...geometry});
+    console.log("PROTOTYPE_PACK "+theme+" "+scenario.id+" "+geometry.nodes.length+" editable layers");
+   }
+   assert.deepEqual(errors,[]);
+  }finally{await context.close();}
+ }
+ const pkg=JSON.parse(await readFile("package.json","utf8"));
+ await writeFile(join(directory,"pack.json"),JSON.stringify({format:"architect-design-pack",version:1,appVersion:pkg.version,sourceCommit:process.env.GITHUB_SHA||"local-build",layouts}));
+ assert.equal(layouts.length,all.length*2);
+ console.log("PROTOTYPE_PACK_COMPLETE "+layouts.length+" observed screen states");
 }
 async function scanMatrix(){
  for(const viewport of sizes)for(const theme of selectedTheme?[selectedTheme]:deep?["dark","light"]:[viewport.width===850?"light":"dark"]){
@@ -447,7 +481,9 @@ async function graphBenchmark(){
 try{
  const channel=process.env.UX_BROWSER_CHANNEL||(process.platform==="win32"?"msedge":undefined);
  browser=await chromium.launch({headless:true,...(channel?{channel}:{}),...(process.env.UX_BROWSER_EXECUTABLE?{executablePath:process.env.UX_BROWSER_EXECUTABLE}:{})});
+ if(pack){await buildPrototypePack();}else{
  if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await compositionAudit();await nativeCatalogueAudit();await graphJourneys();if(process.argv.includes("--graph-benchmark"))await graphBenchmark();}
  if(baseline)await compareBaseline(report,browser,resolve(baseline));
+ }
 }catch(e){report.errors.push({state:"harness",stage:"execution",message:String(e).slice(0,2000)});}
-finally{if(browser)await browser.close();await new Promise(ok=>server.close(ok));const summary=await report.write();console.log("UX_SUMMARY "+JSON.stringify(summary));if(report.errors.length){for(const e of report.errors)console.error("UX_EXECUTION_ERROR "+JSON.stringify(e));}if(report.errors.length||!report.states.length||strict&&summary.findings.error)process.exitCode=1;}
+finally{if(browser)await browser.close();await new Promise(ok=>server.close(ok));const summary=await report.write();console.log("UX_SUMMARY "+JSON.stringify(summary));if(report.errors.length){for(const e of report.errors)console.error("UX_EXECUTION_ERROR "+JSON.stringify(e));}if(report.errors.length||(!pack&&!report.states.length)||strict&&summary.findings.error)process.exitCode=1;}

@@ -60,3 +60,8 @@ For remote deployment use a separately authenticated MCP transport configured by
 With both the existing UI/UX Lab and Architecture read sharing enabled, `ui_capture_prototype({id,revision,screen,theme,viewport})` renders only the selected declarative screen at an exact saved revision in the isolated Electron player. The resulting capture is tagged as a simulation (`electron-declarative-prototype`), not an application fixture or implementation screenshot. Use `ui_screenshot`, `ui_inspect` and `ui_compare` as before; compare identical prototype IDs/screens/themes/viewports. No live desktop capture or project source execution. Archived prototypes must be restored first.
 
 Large prototype authoring uses `read_prototype` and `edit_prototype` on the existing Architecture grant; page reads and apply incremental batches at the returned revision. No screen or element quota is enforced.
+
+
+### Bundled Architect screen library
+
+In UI/UX, open Catalogue transfer and select Import Architect screen library. The import creates editable screen reconstructions and galleries of shared components for both themes. Reference images preserve the observed renderer with synthetic data. The bundled build identity distinguishes screen libraries across builds. Reimporting the same build preserves existing records and revisions.

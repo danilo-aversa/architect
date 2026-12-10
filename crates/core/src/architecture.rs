@@ -188,15 +188,20 @@ fn validate_ui(model:&Value)->Result<Value>{
             let frame=frame_index.get(screen).ok_or_else(||anyhow!("Unknown prototype screen"))?;
             let w=frame["width"].as_i64().unwrap();let h=frame["height"].as_i64().unwrap();
             let rect=row.get("rect").ok_or_else(||anyhow!("Spatial element requires bounds"))?;
-            let width=studio_int(rect,"width",16,w)?;let height=studio_int(rect,"height",16,h)?;
+            let width=studio_int(rect,"width",1,w)?;let height=studio_int(rect,"height",1,h)?;
             node["rect"]=json!({"x":studio_int(rect,"x",0,w-width)?,"y":studio_int(rect,"y",0,h-height)?,"width":width,"height":height});
             if let Some(appearance)=row.get("appearance"){
                 ensure!(appearance.is_object(),"Invalid element appearance");
                 let mut style=json!({"background":studio_color(appearance,"background")?,"color":studio_color(appearance,"color")?});
-                if appearance.get("fontSize").is_some(){style["fontSize"]=json!(studio_int(appearance,"fontSize",8,96)?);}
-                if appearance.get("radius").is_some(){style["radius"]=json!(studio_int(appearance,"radius",0,64)?);}
+                if appearance.get("fontSize").is_some(){style["fontSize"]=json!(studio_int(appearance,"fontSize",1,512)?);}
+                if appearance.get("radius").is_some(){style["radius"]=json!(studio_int(appearance,"radius",0,1024)?);}
+                for key in ["borderColor"]{if appearance.get(key).is_some(){style[key]=studio_color(appearance,key)?;}}
+                for (key,min,max) in [("borderWidth",0,64),("fontWeight",100,900)]{if appearance.get(key).is_some(){style[key]=json!(studio_int(appearance,key,min,max)?);}}
+                if appearance.get("align").is_some(){style["align"]=json!(ui_choice(appearance,"align",&["left","center","right"])?);}
                 node["appearance"]=style;
             }
+            if row.get("visual").is_some(){node["visual"]=json!(ui_choice(row,"visual",&["text","box","button","input","checkbox","select","icon"])?);}
+            if row.get("icon").is_some(){let icon=ui_text(row,"icon",64)?;ensure!(icon.as_str().unwrap_or("").bytes().all(|b|b.is_ascii_alphabetic()||b==b'-'),"Invalid visual icon name");node["icon"]=icon;}
             node["group"]=ui_text(row,"group",128)?;
             let component=ui_text(row,"componentKey",128)?;let revision=ui_text(row,"componentRevision",32)?;
             ensure!(component==""&&revision==""||component.as_str().is_some_and(|k|!k.is_empty()&&k.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'.'||b==b'-'||b==b'_'))&&revision.as_str().is_some_and(|r|r.parse::<u64>().is_ok_and(|n|n>0)),"Invalid catalogue component reference");
@@ -211,7 +216,7 @@ fn validate_ui(model:&Value)->Result<Value>{
     record["nodes"]=json!(nodes);
     if spatial{record["frames"]=json!(frames);}
     let mut assets=Vec::new();let mut hashes=std::collections::HashSet::new();
-    for row in model_list(ui,"assets",12)?{
+    for row in model_list(ui,"assets",usize::MAX)?{
         let hash=s(row,"hash")?;ensure!(ui_assets::valid_hash(hash)&&hashes.insert(hash),"Invalid or duplicate image reference");
         let mut markers=Vec::new();let mut marker_ids=std::collections::HashSet::new();
         for mark in model_list(row,"markers",24)?{
@@ -315,7 +320,7 @@ fn save_entity_at(c:&mut Connection,p:&str,a:&Value,map_position:bool)->Result<V
     let description=field(a,"description",16*1024,false)?;
     let tx=c.transaction()?;get_project(&tx,p)?;
     let validated:Value=serde_json::from_str(&model)?;
-    for item in model_list(&validated["ui"],"assets",12)?{ensure!(ui_assets::exists(&tx,p,s(item,"hash")?)?,"Reference image not found in this project");}
+    for item in model_list(&validated["ui"],"assets",usize::MAX)?{ensure!(ui_assets::exists(&tx,p,s(item,"hash")?)?,"Reference image not found in this project");}
     for item in model_list(&validated["ui"],"alternatives",12)?{
         let target=id(item,"entityId")?;ensure!(target!=i,"A study cannot reference itself as an alternative");
         let ref_entity=historical_entity(&tx,p,target,s(item,"revision")?)?;
