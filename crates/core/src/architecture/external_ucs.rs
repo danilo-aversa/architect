@@ -92,6 +92,13 @@ mod tests{
         let c=json!({"format":"architect-project-composition-v1","projectId":p,"libraryId":"test","libraryRevision":rev,"rootId":root,"nodes":[{"id":root,"componentKey":"test.panel","componentRevision":rev,"props":{},"slots":{"body":[child]}},{"id":child,"componentKey":"test.text","componentRevision":rev,"props":{"text":"Hello"},"slots":{}}]});
         let design=json!({"format":"architect-project-design-v1","manifest":m,"screens":[{"id":screen,"name":"Main","scenario":{"width":800,"height":500,"theme":"light"},"composition":c,"baseline":c}],"initialScreen":screen});
         assert_eq!(validate(&design).unwrap(),design);
+        let mut db=init(Connection::open_in_memory().unwrap()).unwrap();let project=super::super::super::dispatch(&mut db,"project.create",&json!({"name":"External UCS persistence"})).unwrap()["id"].as_str().unwrap().to_owned();
+        let mut stored=design.clone();stored["manifest"]["projectId"]=json!(project);for screen in stored["screens"].as_array_mut().unwrap(){screen["composition"]["projectId"]=json!(project);screen["baseline"]["projectId"]=json!(project);}
+        let record=Uuid::new_v4().to_string();let mut request=json!({"projectId":project,"id":record,"name":"External design","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.external.persist","provenance":"Declared","externalComposition":stored}}});
+        let first=super::super::dispatch(&mut db,"architecture.save",&request).unwrap();assert_eq!(first["model"]["ui"]["externalComposition"],stored);
+        let reloaded=super::super::dispatch(&mut db,"architecture.get",&json!({"projectId":project,"id":record})).unwrap();assert_eq!(reloaded["model"]["ui"]["externalComposition"],stored);
+        request["revision"]=json!("1");request["model"]["ui"]["externalComposition"]["screens"][0]["composition"]["nodes"][1]["props"]["text"]=json!("Edited");let revised=super::super::dispatch(&mut db,"architecture.save",&request).unwrap();assert_eq!(revised["revision"],"2");
+        let prior=super::super::dispatch(&mut db,"architecture.revision",&json!({"projectId":project,"id":record,"revision":"1"})).unwrap();assert_eq!(prior["model"]["ui"]["externalComposition"],stored);
         let ui=json!({"externalComposition":design});assert!(scope(&ui,&p).is_ok());assert!(scope(&ui,&Uuid::new_v4().to_string()).is_err());
         let mut bad=design.clone();bad["screens"][0]["composition"]["nodes"][0]["slots"]["body"]=json!([child,child]);assert!(validate(&bad).is_err());
         let mut bad=design.clone();bad["screens"][0]["composition"]["nodes"][1]["props"]["text"]=json!(12);assert!(validate(&bad).is_err());

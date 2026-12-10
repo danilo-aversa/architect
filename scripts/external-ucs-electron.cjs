@@ -1,10 +1,70 @@
 "use strict";
 const assert=require("node:assert/strict"),{spawn}=require("node:child_process"),{randomUUID,randomBytes}=require("node:crypto"),{mkdtempSync,readFileSync,rmSync}=require("node:fs"),{tmpdir}=require("node:os"),{join}=require("node:path");
 const electron=require("electron"),{ExternalPreviewClient,validateComposition}=require("../apps/desktop/external-preview.cjs");
-const projectId=randomUUID(),token=randomBytes(32).toString("hex"),runner=join(__dirname,"../examples/external-ucs/runner.cjs"),env={...process.env,UCS_PROJECT_ID:projectId,UCS_RUNNER_TOKEN:token,UCS_RUNNER_PORT:"0"};
+const projectId="00000000-0000-4000-8000-000000000001",token=randomBytes(32).toString("hex"),runner=join(__dirname,"../examples/external-ucs/runner.cjs"),env={...process.env,UCS_PROJECT_ID:projectId,UCS_RUNNER_TOKEN:token,UCS_RUNNER_PORT:"0"};
 function launch(extra={}){return spawn(electron,[runner],{env:{...env,...extra},stdio:["ignore","pipe","pipe"],windowsHide:true});}
 function ready(child){return new Promise((resolve,reject)=>{let output="",error="";const timer=setTimeout(()=>reject(Error("External runner timeout "+error)),45000);child.stderr.on("data",b=>error+=b);child.stdout.on("data",b=>{output+=b;const match=output.match(/UCS_EXTERNAL_READY (\d+)/);if(match){clearTimeout(timer);resolve(Number(match[1]));}});child.on("exit",code=>{clearTimeout(timer);reject(Error("External runner exited "+code+" "+error));});});}
 function completed(child){return new Promise((resolve,reject)=>{let error="";child.stderr.on("data",b=>error+=b);child.on("exit",code=>code===0?resolve():reject(Error("Production fixture failed "+code+" "+error)));});}
+
+async function studioJourney(port,manifest,temp){
+ const {chromium}=require("playwright"),{createServer}=require("node:http"),{resolve,sep,extname}=require("node:path"),{installFixture}=require("../apps/desktop/ux-lab-preload.cjs");
+ const {validateManifest}=require("../apps/desktop/external-preview.cjs"),uiClient=new ExternalPreviewClient();
+ const root=resolve("build/renderer"),mime={".html":"text/html",".js":"application/javascript",".css":"text/css",".svg":"image/svg+xml",".png":"image/png",".woff2":"font/woff2"};
+ const server=createServer((req,res)=>{try{const path=resolve(root,"."+ (req.url==="/"?"/index.html":new URL(req.url,"http://localhost").pathname));if(!path.startsWith(root+sep))throw Error("path");res.writeHead(200,{"Content-Type":mime[extname(path)]||"application/octet-stream"});res.end(readFileSync(path));}catch{res.writeHead(404).end();}});
+ await new Promise(r=>server.listen(0,"127.0.0.1",r));let browser;
+ try{
+  browser=await chromium.launch({channel:process.platform==="win32"?"msedge":undefined,headless:true});
+  const page=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:1});page.setDefaultTimeout(15000);
+  const errors=[];page.on("pageerror",e=>errors.push(String(e)));
+  const methods={status:p=>uiClient.status(p),connect:(p,o)=>uiClient.connect({projectId:p,...o}),disconnect:p=>{assert.equal(p,projectId);uiClient.disconnect();return true;},validate:(p,m,c)=>validateComposition(validateManifest(m,p),c),render:(p,c,s)=>uiClient.render(p,c,s),interact:(p,id,i)=>uiClient.interact(p,id,i)};
+  for(const [name,fn] of Object.entries(methods))await page.exposeFunction("__external_"+name,fn);
+  await page.addInitScript("("+installFixture.toString()+")({theme:'light'});Object.assign(window.architect,{"+Object.keys(methods).map(name=>"externalPreview"+name[0].toUpperCase()+name.slice(1)+":(...a)=>window.__external_"+name+"(...a)").join(",")+"});");
+  await page.goto("http://127.0.0.1:"+server.address().port+"/");
+  const click=(p,name)=>p.getByRole("button",{name,exact:true}).click();
+  const field=(p,name)=>p.getByRole("textbox",{name,exact:true});
+  await page.getByText("Online",{exact:true}).waitFor();await click(page,"UI/UX");await click(page,"New entity");
+  await field(page,"Architecture name").fill("External authoring fixture");
+  await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await field(page,"Canonical key").fill("prototype.external.authoring");
+  await click(page,"Concept");await click(page,"Use project library");
+  const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true}),rail=studio.locator(".studio-rail"),inspector=studio.locator(".studio-inspector");await studio.waitFor();
+  await studio.getByRole("spinbutton",{name:"External runner port"}).fill(String(port));
+  await studio.locator('[aria-label="External runner token"]').fill(token);await click(studio,"Connect project renderer");
+  await click(rail,"Project panel");await field(inspector,"title").fill("Authored from zero");
+  await click(rail,"Project counter");await field(inspector,"label").fill("Count");
+  await inspector.getByRole("spinbutton",{name:"initial",exact:true}).fill("2");
+  await click(inspector,"Project panel");await click(rail,"Project text");await field(inspector,"text").fill("Original copy");
+  const image=studio.getByRole("img",{name:"Actual project renderer output"});await image.waitFor();
+  const sourceBox=field(studio,"External composition JSON");
+  await click(studio,"Export composition JSON");await studio.getByText("Canonical source ready",{exact:true}).waitFor();
+  const exported=JSON.parse(await sourceBox.inputValue());assert.equal(exported.nodes.length,3);assert.equal(exported.libraryRevision,manifest.revision);
+  const sourceCopy=JSON.stringify(exported),output=join(temp,"authored-production.png");
+  const expected=await uiClient.render(projectId,exported,{width:800,height:500,theme:"light"});
+  await page.waitForFunction(src=>[...document.querySelectorAll('dialog[open] img')].some(i=>i.src===src),"data:image/png;base64,"+expected.pngBase64);
+  await completed(launch({UCS_PRODUCTION_COMPOSITION:sourceCopy,UCS_PRODUCTION_SCENARIO:JSON.stringify({width:800,height:500,theme:"light"}),UCS_PRODUCTION_OUTPUT:output}));
+  assert.deepEqual(Buffer.from(expected.pngBase64,"base64"),readFileSync(output));
+  await click(studio,"Preview full screen");const full=page.getByRole("dialog",{name:"Full screen project preview",exact:true});await full.waitFor();const fullImage=full.getByRole("img",{name:"Actual project renderer output"});await fullImage.waitFor();
+  const before=await fullImage.getAttribute("src");await click(full,"Interact with Project counter");
+  await page.waitForFunction(before=>{const d=[...document.querySelectorAll("dialog[open]")].find(d=>d.getAttribute("aria-label")==="Full screen project preview");return !!d?.querySelector("img")&&d.querySelector("img").src!==before;},before);
+  await page.keyboard.press("Escape");await full.waitFor({state:"detached"});
+  await sourceBox.fill(sourceCopy);await click(studio,"Import composition JSON");await studio.getByText("Canonical source imported",{exact:true}).waitFor();
+  await click(inspector,"↳ Project text");await field(inspector,"text").fill("Local edit");
+  const incoming=structuredClone(exported);incoming.nodes.find(n=>n.componentKey==="sample.project.counter").props.label="Incoming label";
+  await sourceBox.fill(JSON.stringify(incoming));await click(studio,"Merge incoming source");await studio.getByText("Source reconciled",{exact:true}).waitFor();
+  await click(studio,"Export composition JSON");await studio.getByText("Canonical source ready",{exact:true}).waitFor();
+  const merged=JSON.parse(await sourceBox.inputValue());
+  assert.equal(merged.nodes.find(n=>n.componentKey==="sample.project.text").props.text,"Local edit");
+  assert.equal(merged.nodes.find(n=>n.componentKey==="sample.project.counter").props.label,"Incoming label");
+  await click(studio,"Undo");await click(studio,"Redo");
+  await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();
+  const stored=await page.evaluate(async p=>{const list=await window.architect.call("architecture.list",{projectId:p,domain:"ui",query:"External authoring fixture"});return list.items.find(i=>i.name==="External authoring fixture");},projectId);
+  assert.equal(stored.model.ui.externalComposition.screens.length,2);
+  assert.equal(stored.model.ui.externalComposition.screens[1].composition.nodes.find(n=>n.componentKey==="sample.project.text").props.text,"Local edit");
+  await click(page,"Open Prototype Studio");await studio.waitFor();await click(rail,"Imported screen");await click(inspector,"↳ Project text");assert.equal(await field(inspector,"text").inputValue(),"Local edit");
+  await click(studio,"Close Prototype Studio");assert.deepEqual(errors,[]);
+  console.log("UCS_EXTERNAL_STUDIO PASS",JSON.stringify({greenfield:true,exactProductionPng:true,interaction:true,import:true,threeWayMerge:true,undoRedo:true,saveReopen:true,scope:"real external Electron renderer; browser fixture for Architecture storage"}));
+ }finally{uiClient.disconnect();if(browser)await browser.close();await new Promise(r=>server.close(r));}
+}
+
 (async()=>{const child=launch(),client=new ExternalPreviewClient(),temp=mkdtempSync(join(tmpdir(),"architect-external-"));
  try{
   const port=await ready(child);
@@ -30,5 +90,6 @@ function completed(child){return new Promise((resolve,reject)=>{let error="";chi
   await assert.rejects(client.interact(projectId,preview.sessionId,{nodeId:textId,event:"activate"}));
   client.disconnect();await assert.rejects(client.render(projectId,composition,scenario));
   console.log("UCS_EXTERNAL_NATIVE PASS",JSON.stringify({components:manifest.components.length,geometry:preview.geometry.length,exactPng:true,interactionChangedPixels:true,scopeNegativeControls:true}));
+  await studioJourney(port,manifest,temp);
  }finally{client.disconnect();child.kill();rmSync(temp,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});
