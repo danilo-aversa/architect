@@ -307,7 +307,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
   const v=typeof value==="string"?value:"";
   switch(id){
    case "create":create();break;
-   case "catalogue:discover":{if(blocked||!canLeave())break;const next=fresh(projectId);clean();setDraft({...next,name:"Discovered UI",kind:"UI pattern",description:"Source-backed project UI acquisition.",model:{ui:{...newUiDesign("Prototype"),key:"prototype.ucs."+next.id}}});setDirty(true);setVisualMode("concept");setMessage("");setError("");break;}
+   case "catalogue:discover":{if(blocked||!canLeave())break;const next=fresh(projectId);clean();setDraft({...next,name:"Discovered UI",kind:"UI pattern",description:"Source-backed project UI acquisition.",model:{ui:{...newUiDesign("Prototype"),key:"prototype.ucs."+next.id,sourceReference:"auto:discover"}}});setDirty(true);setVisualMode("concept");setMessage("");setError("");break;}
    case "seed":void mutate("architecture.ui.seed",{},async result=>{setMessage("Imported "+result.created+" catalogue entries");await load();});break;
    case "transfer:design-pack":void transferCatalogue("design-pack");break;
    case "transfer:import":void transferCatalogue("import");break;

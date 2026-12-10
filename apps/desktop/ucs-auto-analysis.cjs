@@ -95,8 +95,9 @@ function inspect({root,files,projectId,compilerPath}){
  const manifest=validateManifest({format:"architect-project-library-v1",projectId,libraryId:LIB,revision:libraryRevision,components:descriptors},projectId);
  const descriptor=new Map(manifest.components.map(c=>[c.key,c]));
  const routes=[];
- for(const r of records.filter(r=>!r.missing.length&&/(^|\/)(views|pages|routes|screens)(\/|$)/i.test(r.path)).sort((a,b)=>Number(uses.has(b.identity))-Number(uses.has(a.identity))||a.label.localeCompare(b.label)).slice(0,MAX_ROUTES)){
-  const routeKey=key("view",r.identity).slice(LIB.length+1),routeId=uuid(r.identity),nodes=[],maps={},aliases={};let count=0;
+ function declaredRoute(r){const line=r.sf.text.match(/^\/\/ UCS-SCREEN: (\{[^\r\n]+\})$/m);if(!line)return null;try{const v=JSON.parse(line[1]);return typeof v.key==="string"&&/^[a-z][a-z0-9._-]{0,127}$/.test(v.key)&&typeof v.label==="string"&&v.label.trim()&&v.label.length<=64?v:null;}catch{return null;}}
+ for(const r of records.filter(r=>!r.missing.length&&/(^|\/)(views|pages|routes|screens)(\/|$)/i.test(r.path)).sort((a,b)=>Number(!!declaredRoute(b))-Number(!!declaredRoute(a))||Number(uses.has(b.identity))-Number(uses.has(a.identity))||a.label.localeCompare(b.label)).slice(0,MAX_ROUTES)){
+  const declaration=declaredRoute(r),routeKey=declaration?.key||key("view",r.identity).slice(LIB.length+1),routeId=uuid(r.identity),nodes=[],maps={},aliases={};let count=0;
   function walk(n,trail){
    if(++count>1500)fail("Screen exceeds editable source limit");const id=uuid(r.identity+":"+trail),start=n.getStart(r.sf),end=n.getEnd();
    let componentKey,props={},children=[],tag="",kind="",openingEnd=null,closingStart=null,attrs=[],dynamic=false,raw=r.sf.text.slice(start,end);
@@ -127,7 +128,7 @@ function inspect({root,files,projectId,compilerPath}){
    const rootId=walk(r.jsx,"root");if(!rootId)continue;
    const composition=validateComposition(manifest,{format:"architect-project-composition-v1",projectId,libraryId:LIB,libraryRevision:libraryRevision,rootId,nodes});
    const sourceHash=hash(r.sf.text),scenario={width:1320,height:850,theme:"light"};
-   routes.push({key:routeKey,label:r.label,revision:hash(sourceHash+libraryRevision+routeKey),path:r.path,exportName:r.exportName,rootId,sourceHash,start:r.jsx.getStart(r.sf),end:r.jsx.getEnd(),composition,scenario,maps,aliases,fixture:r.fixture,observedUse:uses.has(r.identity)});
+   routes.push({key:routeKey,label:declaration?.label||r.label,revision:hash(sourceHash+libraryRevision+routeKey),path:r.path,exportName:r.exportName,rootId,sourceHash,start:r.jsx.getStart(r.sf),end:r.jsx.getEnd(),composition,scenario,maps,aliases,fixture:r.fixture,observedUse:uses.has(r.identity)});
   }catch(e){diagnostics.push(r.label+": "+String(e.message).slice(0,180));}
  }
  return {manifest,styles:sourceStyles,themeClass,components:ui.map(r=>({key:r.key,path:r.path,exportName:r.exportName,fixture:r.fixture,callbacks:r.callbacks,children:r.children})),routes,diagnostics,framework:"react-vite",sourceFiles:inventory.length};
@@ -174,4 +175,27 @@ function patchRoute(route,manifest,raw,source,{instrument=false}={}){
  }
  return source.slice(0,route.start)+render(route.rootId)+source.slice(route.end);
 }
-module.exports={inspect,patchRoute,hash,uuid,LIB,nativeAttrs,nativeNames,TEXT,FRAGMENT,SRC,OPAQUE};
+function newViewSource(analysis,input){
+ if(!/^[a-z][a-z0-9._-]{0,127}$/.test(input.key)||typeof input.label!=="string"||!input.label.trim()||input.label.length>64)fail("Invalid new screen identity");
+ const graph=validateComposition(analysis.manifest,input.composition);
+ const directory=analysis.routes.map(r=>path.posix.dirname(r.path)).sort((a,b)=>a.split("/").length-b.split("/").length||a.localeCompare(b))[0];if(!directory)fail("No discovered view directory; choose source integration manually");
+ const name="Ucs"+input.key.split(/[^a-z0-9]+/).filter(Boolean).map(s=>s[0].toUpperCase()+s.slice(1)).join("").slice(0,72)+"View",file=directory+"/"+name+".tsx";
+ const nodes=new Map(graph.nodes.map(n=>[n.id,n])),components=new Map(analysis.components.map(c=>[c.key,c])),used=new Map();
+ function expr(v){if(v&&typeof v==="object"){if(v.$callback===true)return "() => {}";if(Array.isArray(v))return "["+v.map(expr).join(", ")+"]";return "{"+Object.entries(v).map(([k,x])=>JSON.stringify(k)+": "+expr(x)).join(", ")+"}";}return JSON.stringify(v);}
+ function render(id){
+  const n=nodes.get(id),children=(n.slots.body||[]).map(render);
+  if(n.componentKey===TEXT)return sourceText(n.props.text||"");
+  if(n.componentKey===FRAGMENT)return "<>"+children.join("")+"</>";
+  if(n.componentKey===SRC||n.componentKey===OPAQUE)fail("Source-only expressions cannot be copied into a new screen");
+  let tag,attrs={...n.props},isNative=n.componentKey.startsWith(LIB+".native-");
+  if(isNative){tag=n.componentKey.slice((LIB+".native-").length);attrs=Object.fromEntries(Object.entries(attrs).map(([k,v])=>[nativeAttrs[k]||k,v]));}
+  else {const c=components.get(n.componentKey);if(!c)fail("Unknown project component");if(!used.has(c.key))used.set(c.key,{...c,alias:"UcsComponent"+used.size});tag=used.get(c.key).alias;attrs={...c.fixture,...attrs};for(const callback of c.callbacks)if(attrs[callback]===undefined)attrs[callback]={$callback:true};if(c.children&&!children.length&&typeof n.props.content==="string")children.push(sourceText(n.props.content));delete attrs.content;}
+  const properties=Object.entries(attrs).filter(([,v])=>v!==undefined).map(([k,v])=>k+"={"+expr(v)+"}").join(" ");
+  return "<"+tag+(properties?" "+properties:"")+(voidTags.has(tag)||!children.length?"/>":">"+children.join("\n")+"</"+tag+">");
+ }
+ const body=render(graph.rootId),imports=[...used.values()].map(c=>{let target=path.posix.relative(directory,c.path).replace(/\.[jt]sx?$/,"");if(!target.startsWith("."))target="./"+target;return "import { "+(c.exportName==="default"?"default":c.exportName)+" as "+c.alias+" } from "+JSON.stringify(target)+";";});
+ for(const css of analysis.styles){let target=path.posix.relative(directory,css);if(!target.startsWith("."))target="./"+target;imports.push("import "+JSON.stringify(target)+";");}
+ const source="// UCS-SCREEN: "+JSON.stringify({key:input.key,label:input.label})+"\nimport React from \"react\";\n"+imports.join("\n")+"\n\nexport function "+name+"({theme = \"light\"}: {theme?: \"light\" | \"dark\"} = {}) {\n  return <div className="+sourceText(analysis.themeClass)+" data-theme={theme}>\n"+body+"\n  </div>;\n}\n";
+ return {path:file,after:source,before:"",sourceHash:null,exportName:name};
+}
+module.exports={inspect,patchRoute,newViewSource,hash,uuid,LIB,nativeAttrs,nativeNames,TEXT,FRAGMENT,SRC,OPAQUE};

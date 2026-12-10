@@ -61,7 +61,7 @@ export function UiPrototypePreview({projectId,value,showAssets=true}:{projectId:
  return <Layout className="arch-block"><Layout className="context-tools"><Text as="h2">Concept simulation</Text><Button onClick={()=>setFullscreen(true)}><Icon name="maximize"/>Full screen preview</Button></Layout><Layout className="arch-fields"><SelectField label="Preview theme" value={theme} options={["Current","Light","Dark"]} onChange={setTheme}/><SelectField label="Preview width" value={viewport} options={["Compact","Tablet","Full"]} onChange={setViewport}/></Layout><SelectField label="Full screen start screen" value={studioFrames(value).some(f=>f.name===screen)?screen:studioFrames(value)[0].name} options={studioFrames(value).map(f=>f.name)} onChange={setScreen}/><PrototypePlayback value={value} theme={theme} viewport={viewport}/>{fullscreen&&<StudioPlayer value={normalizeStudio(value)} theme={theme} initialScreen={screen} fullscreen onClose={()=>setFullscreen(false)}/>} {showAssets&&(value.assets||[]).map(asset=><AssetPreview key={asset.hash} projectId={projectId} asset={asset}/>)}</Layout>;
 }
 function StudioLaunch({projectId,value,onChange,sourceDocuments=[]}:{projectId:string;value:UiDesign;onChange:(v:StudioDocument)=>void;sourceDocuments?:StudioDocument[]}){
- const [open,setOpen]=useState<false|"native"|"external">(false),[catalogue,setCatalogue]=useState<StudioCatalogueItem[]>([]),[error,setError]=useState("");
+ const [open,setOpen]=useState<false|"native"|"external">(()=>value.sourceReference==="auto:discover"?"external":false),[catalogue,setCatalogue]=useState<StudioCatalogueItem[]>([]),[error,setError]=useState("");
  useEffect(()=>{
   if(open!=="native")return;let active=true;
   void (async()=>{

@@ -1,7 +1,7 @@
 "use strict";
 const fs=require("node:fs"),fsp=require("node:fs/promises"),path=require("node:path"),{spawn}=require("node:child_process"),{randomUUID}=require("node:crypto"),{fileURLToPath}=require("node:url");
 const {validateComposition,validateScenario,validateInteraction,validateFrame}=require("./external-preview.cjs");
-const {hash,patchRoute,LIB,nativeNames,nativeAttrs,TEXT,FRAGMENT,SRC,OPAQUE}=require("./ucs-auto-analysis.cjs");
+const {hash,patchRoute,newViewSource,LIB,nativeNames,nativeAttrs,TEXT,FRAGMENT,SRC,OPAQUE}=require("./ucs-auto-analysis.cjs");
 const slash=s=>s.replace(/\\/g,"/"),json=v=>JSON.stringify(v).replace(/</g,"\\u003c").replace(/\u2028/g,"\\u2028").replace(/\u2029/g,"\\u2029");
 const MAX_FILES=10000,MAX_BYTES=128*1024*1024;
 function ensure(v,m){if(!v)throw Error(m);}
@@ -106,9 +106,21 @@ class AutomaticPreviewClient{
   return this.enqueue(async()=>{ensure(epoch===this.epoch,"Project changed");const route=stage.analysis.routes.find(r=>r.rootId===graph.rootId),id=randomUUID(),state=await this.mount(stage,graph,scenario,route,epoch);try{const frame=await this.capture(stage,state,id);ensure(epoch===this.epoch,"Project changed");this.states.set(id,state);while(this.states.size>3){const key=this.states.keys().next().value,old=this.states.get(key);this.states.delete(key);await this.release(old);}return frame;}catch(e){await this.release(state);throw e;}});
  }
  async interact(p,id,raw){const stage=this.require(p),epoch=this.epoch;return this.enqueue(async()=>{ensure(epoch===this.epoch,"Project changed");const state=this.states.get(id);ensure(state,"Preview session unavailable");const action=validateInteraction(stage.analysis.manifest,state.composition,raw);ensure(action.event==="activate","Unsupported inferred interaction");await state.window.webContents.executeJavaScript("Array.from(document.querySelectorAll('[data-external-node]')).find(el=>el.dataset.externalNode==="+json(action.nodeId)+")?.click()");return this.capture(stage,state,id);});}
- async plan(p,input){const s=this.require(p),r=s.analysis.routes.find(x=>x.key===input.key);ensure(r&&input.expectedRevision===r.revision,"Source revision conflict; reacquire before applying");const live=await safeFile(s.sourceRoot,r.path),source=await fsp.readFile(live,"utf8");ensure(hash(source)===r.sourceHash,"Source changed; reacquire before applying");const next=patchRoute(r,s.analysis.manifest,input.composition,source);return {path:r.path,before:source,after:next,sourceHash:r.sourceHash,diff:diffText(source,next)};}
+ async plan(p,input){const s=this.require(p),r=s.analysis.routes.find(x=>x.key===input.key);if(input.expectedRevision===null){ensure(!r,"Project screen key already exists");const plan=newViewSource(s.analysis,input),parent=path.dirname(path.join(s.sourceRoot,plan.path));ensure(inside(s.sourceRoot,parent)&&await fsp.realpath(parent)===parent,"New view directory is unavailable or linked");ensure(!fs.existsSync(path.join(s.sourceRoot,plan.path)),"New view source already exists");return {...plan,diff:diffText("",plan.after)};}ensure(r&&input.expectedRevision===r.revision,"Source revision conflict; reacquire before applying");const live=await safeFile(s.sourceRoot,r.path),source=await fsp.readFile(live,"utf8");ensure(hash(source)===r.sourceHash,"Source changed; reacquire before applying");const next=patchRoute(r,s.analysis.manifest,input.composition,source);return {path:r.path,before:source,after:next,sourceHash:r.sourceHash,diff:diffText(source,next)};}
+ async createView(s,input,plan,epoch){
+  const live=path.join(s.sourceRoot,plan.path),staged=path.join(s.root,plan.path),oldFiles=s.files,oldAnalysis=s.analysis,scenario=validateScenario(input.scenario);
+  ensure(!fs.existsSync(live)&&!fs.existsSync(staged),"New view source already exists");
+  await fsp.writeFile(staged,plan.after,{flag:"wx"});s.files=[...s.files,{path:plan.path,hash:hash(plan.after)}];let committed=false;
+  try{
+   const next=await this.workerCall(s,"inspect",{},epoch);ensure(next.manifest.revision===oldAnalysis.manifest.revision,"New view changed project library contract");const route=next.routes.find(r=>r.key===input.key);ensure(route,"New view could not be acquired from generated source");
+   s.analysis=next;const state=await this.mount(s,route.composition,scenario,route,epoch);try{await this.capture(s,state,randomUUID());}finally{await this.release(state);}
+   const parent=path.dirname(live);ensure(epoch===this.epoch&&await fsp.realpath(parent)===parent&&!fs.existsSync(live),"New view destination changed");
+   const temp=path.join(parent,"."+path.basename(live)+"."+randomUUID()+".tmp");try{await fsp.writeFile(temp,plan.after,{flag:"wx"});await fsp.link(temp,live);committed=true;}finally{await fsp.rm(temp,{force:true});}
+   return {key:route.key,label:route.label,revision:route.revision,composition:route.composition,scenario};
+  }finally{if(!committed){s.files=oldFiles;s.analysis=oldAnalysis;await fsp.rm(staged,{force:true});}}
+ }
  async apply(p,input){
-  const s=this.require(p),epoch=this.epoch;return this.enqueue(async()=>{ensure(epoch===this.epoch,"Project changed");const route=s.analysis.routes.find(x=>x.key===input.key);ensure(route&&input.expectedRevision===route.revision,"Source revision conflict; reacquire before applying");const plan=await this.plan(p,input);
+  const s=this.require(p),epoch=this.epoch;return this.enqueue(async()=>{ensure(epoch===this.epoch,"Project changed");const route=s.analysis.routes.find(x=>x.key===input.key);const plan=await this.plan(p,input);if(input.expectedRevision===null)return this.createView(s,input,plan,epoch);ensure(route&&input.expectedRevision===route.revision,"Source revision conflict; reacquire before applying");
    const graph=validateComposition(s.analysis.manifest,input.composition),scenario=validateScenario(input.scenario),state=await this.mount(s,graph,scenario,route,epoch);try{await this.capture(s,state,randomUUID());}finally{await this.release(state);}
    const live=await safeFile(s.sourceRoot,plan.path);ensure(epoch===this.epoch&&hash(await fsp.readFile(live))===plan.sourceHash,"Source changed before apply");
    const staged=path.join(s.root,plan.path);await fsp.writeFile(staged,plan.after);let result;
