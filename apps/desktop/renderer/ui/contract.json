@@ -176,7 +176,8 @@
     "exportCompositionIntegration",
     "exportCompositionFlow",
     "importCompositionFlow",
-    "exportCompositionFlowIntegration"
+    "exportCompositionFlowIntegration",
+    "linkCompositionSource"
   ],
   "components": [
     "Accordion",

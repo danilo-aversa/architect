@@ -13,7 +13,8 @@ import {StatusBadge,Tag,ProgressBar,DataTable} from "./DataDisplay.js";
 import {Banner,LoadingBadge,LoadingState,ModalWindow} from "./Feedback.js";
 import type {DataRow,DataColumn} from "./data-model.js";
 import {NativeInstance,nativeInstanceKind,NativeButton} from "./NativeInstances.js";
-import {WorkspacePage,WorkspaceEmpty,CollectionHeader} from "./Workspace.js";
+import {NativeComponentPreview,hasNativeSpecimen} from "./NativeSpecimens.js";
+import {WorkspacePage,WorkspaceEmpty,CollectionHeader,RecordToolbar,RecordBody} from "./Workspace.js";
 import {Layout} from "./Structure.js";
 import {Panel,EmptyState,ScrollRegion,SplitPane,SelectableCard} from "./Surfaces.js";
 import {Divider} from "./Collections.js";
@@ -128,7 +129,7 @@ function StudioNodeContent({node:n,onAction,slots}:{node:StudioNode;onAction:(la
 /** UCS v1: canonical, editable presentation compositions. Both the application
  * and Studio render these same native instances. Legacy spatial documents
  * retain their original semantics; they are not silently qualified as UCS. */
-type CompositionDescriptor={kind:string;slots:string[];props:string[];states:string[];variants?:boolean;rootOnly?:boolean;onlyChildren?:string[];onlyParent?:string;roles?:string[];freeRole?:boolean};
+type CompositionDescriptor={kind:string;slots:string[];props:string[];states:string[];variants?:boolean;rootOnly?:boolean;onlyChildren?:string[];onlyParent?:string;roles?:string[];freeRole?:boolean;valueOptions?:string[]};
 const compositionRegistry:Readonly<Record<string,CompositionDescriptor>>=Object.freeze(ucsRegistry.components);
 const compositionKeys=Object.keys(compositionRegistry);
 // A descriptor cannot advertise a component absent from the compiled library.
@@ -176,6 +177,7 @@ function compositionIssues(frame:StudioFrame,nodes:StudioNode[]):string[]{
    for(const prop of ["icon","size","presentation","textRole","expanded","collapsible","selected","nativeTitle","actionLabel","layout","shellChrome","tone","tableData"] as const){
     const value=n[prop];if(value!==undefined&&value!==""&&!descriptor.props.includes(prop))issues.push("Unregistered property "+prop+": "+n.label);
    }
+   if(descriptor.valueOptions&&!descriptor.valueOptions.includes(n.value))issues.push("Invalid component value: "+n.label);
    if(!descriptor.states.includes(n.state)||!descriptor.variants&&n.variant!=="secondary")issues.push("Unsupported registry state or variant: "+n.label);
    if(descriptor.rootOnly&&n.parentId||descriptor.onlyParent&&!n.parentId)issues.push("Invalid registry root: "+n.label);
   }
@@ -223,9 +225,10 @@ export function workspaceComposition(includeShell=true):StudioDocument{
 }
 /** Source-defined UI/UX catalogue. The owner supplies visible data and
  * symbolic actions; the same editable nodes are used by the running route. */
-export type CatalogueCompositionData={projectName:string;chrome:ArchitectShellChrome;expanded:boolean;query:string;archived:boolean;subtype:string;types:readonly string[];filters:readonly {label:string;value:string}[];items:readonly {id:string;name:string;type:string;matches:readonly string[]}[];selectedId?:string;more:boolean;busy:boolean;blocked:boolean;dirty:boolean;message:string;error:string};
+export type CatalogueNativeDetail={name:string;key:string;revision:string|null;archived:boolean;theme:"Current"|"Light"|"Dark";saveDisabled:boolean;canDesign:boolean;hasConcept:boolean};
+export type CatalogueCompositionData={viewport?:{width:number;height:number};detail?:CatalogueNativeDetail;projectName:string;chrome:ArchitectShellChrome;expanded:boolean;query:string;archived:boolean;subtype:string;types:readonly string[];filters:readonly {label:string;value:string}[];items:readonly {id:string;name:string;type:string;matches:readonly string[]}[];selectedId?:string;more:boolean;busy:boolean;blocked:boolean;dirty:boolean;message:string;error:string};
 export function catalogueComposition(data:CatalogueCompositionData,scope:"screen"|"page"|"rail"="screen"):StudioDocument{
- const frame:StudioFrame={name:"UI/UX catalogue",width:1320,height:850,background:"",compositionVersion:1},nodes:StudioNode[]=[];
+ const frame:StudioFrame={name:data.detail?("UI/UX "+data.detail.name).slice(0,64):"UI/UX catalogue",width:data.viewport?.width||1320,height:data.viewport?.height||850,background:"",compositionVersion:1},nodes:StudioNode[]=[];
  function stableId(key:string){const parts=[2166136261,2246822507,3266489909,668265263].map(seed=>{let h=seed;for(const c of key)h=Math.imul(h^c.charCodeAt(0),16777619)>>>0;return h.toString(16).padStart(8,"0");}).join("");return parts.slice(0,8)+"-"+parts.slice(8,12)+"-"+parts.slice(12,16)+"-"+parts.slice(16,20)+"-"+parts.slice(20,32);}
  function put(key:string,componentKey:string,label:string,parentId?:string,props:Partial<StudioNode>={}){
   const id=stableId("architect.catalogue.v1:"+key);nodes.push({id,kind:compositionKinds[componentKey],label,value:"",variant:"secondary",state:"Default",screen:frame.name,componentKey,componentRevision:"1",targetScreen:"",rect:{x:0,y:0,width:1,height:1},...(parentId?{parentId,slot:"body"}:{}),...props});return id;
@@ -246,7 +249,35 @@ export function catalogueComposition(data:CatalogueCompositionData,scope:"screen
  for(const item of data.items){const row=put("row:"+item.id,"component.list-row",item.name,rail,{actionLabel:"select:"+item.id,selected:item.id===data.selectedId,state:data.busy?"Disabled":"Default"});put("row-name:"+item.id,"component.text",item.name,row,{textRole:"strong"});put("row-type:"+item.id,"component.text",item.type,row,{textRole:"small"});item.matches.forEach((match,i)=>put("row-match:"+item.id+":"+i,"component.text",match,row,{textRole:"small"}));}
  if(data.more)put("more","component.button","More entities",rail,{actionLabel:"more"});
  if(data.query&&!data.items.length)put("no-results","component.text","No results",rail,{textRole:"p",nativeTitle:"muted"});
- if(layout){const detail=put("detail","component.layout","Entity detail",layout,{nativeTitle:"arch-detail"});put("empty","component.workspace-empty",data.items.length?"Select an entity":"No entities",detail,{icon:"map"});if(data.message)put("message","component.text",data.message,detail,{textRole:"p",nativeTitle:"status"});if(data.error)put("error","component.text",data.error,detail,{textRole:"p",nativeTitle:"alert"});}
+ if(layout){
+  const detail=put("detail","component.layout","Entity detail",layout,{nativeTitle:"arch-detail"});
+  if(data.detail){
+   const record=data.detail,toolbar=put("record-toolbar","component.record-toolbar",(record.archived?"Archived":record.revision?"Revision "+record.revision:"New entity")+(data.dirty?" · Unsaved":""),detail);
+   put("visual","component.toggle-button","Visual",toolbar,{selected:true,icon:"view",actionLabel:"record:visual"});
+   if(record.hasConcept)put("concept","component.toggle-button","Concept",toolbar,{selected:false,icon:"lab",actionLabel:"record:concept"});
+   put("details","component.toggle-button","Details",toolbar,{selected:false,icon:"document",actionLabel:"record:details"});
+   if(record.revision){
+    const menu=put("record-menu","component.action-menu","Record actions",toolbar,{state:data.blocked?"Disabled":"Default"});
+    for(const [id,label,icon] of [["map","Relationships map","map"],["history","Entity history","clock"],["archive",record.archived?"Restore entity":"Archive entity","archive"]])put("record:"+id,"component.button",label,menu,{icon,actionLabel:"record:"+id});
+   }
+   if(record.canDesign)put("design-source","component.button","Design from source",toolbar,{icon:"lab",actionLabel:"record:design",state:data.blocked?"Disabled":"Default"});
+   if(!record.archived)put("save","component.button","Save entity",toolbar,{icon:"save",variant:"primary",actionLabel:"record:save",state:record.saveDisabled?"Disabled":"Default"});
+   const visual=put("visual-body","component.layout","Visual workspace",detail,{nativeTitle:"arch-visual-body"});
+   const heading=put("visual-heading","component.layout","Visual heading",visual,{nativeTitle:"arch-visual-heading"});
+   put("record-title","component.text",record.name||"Untitled UI element",heading,{textRole:"h2"});
+   const controls=put("visual-controls","component.layout","Visual controls",heading,{nativeTitle:"arch-visual-controls"});
+   const themeLabel=put("theme-label","component.field-label","Visual theme",controls,{nativeTitle:"edit-label",value:"Visual theme"});
+   const theme=put("theme","component.field-select","Visual theme",themeLabel,{value:record.theme,actionLabel:"record:theme"});
+   for(const name of ["Current","Light","Dark"])put("theme:"+name,"component.field-option",name,theme,{value:name});
+   const surface=put("visual-surface","component.layout","Native visual surface",visual,{nativeTitle:"arch-visual-surface"});
+   const surfaceControls=put("surface-controls","component.layout","Native controls",surface,{nativeTitle:"arch-visual-controls"});
+   put("identity","component.text","Native component · compiled Architect UI",surfaceControls,{textRole:"small",nativeTitle:"arch-visual-identity"});
+   put("full","component.button","Full screen component",surfaceControls,{icon:"maximize",actionLabel:"record:full"});
+   put("native-component","component.native-component-preview","Native component preview",surface,{value:record.key,nativeTitle:record.theme.toLowerCase()});
+  }else put("empty","component.workspace-empty",data.items.length?"Select an entity":"No entities",detail,{icon:"map"});
+  if(data.message)put("message","component.text",data.message,detail,{textRole:"p",nativeTitle:"status"});
+  if(data.error)put("error","component.text",data.error,detail,{textRole:"p",nativeTitle:"alert"});
+ }
  return {frames:[frame],initialScreen:frame.name,nodes};
 }
 export function exportCompositionSource(frame:StudioFrame,nodes:StudioNode[]):string{
@@ -310,6 +341,10 @@ function reconcileComposition(baseText:string,designText:string,sourceText:strin
  const nodes=order.map(id=>merged.get(id)!);
  if(nodes.length!==merged.size)throw Error("Source conflict: unresolved instance ordering");
  return importCompositionSource(exportCompositionSource(frame,nodes));
+}
+export function linkCompositionSource(document:StudioDocument):StudioDocument{
+ const frames=(document.frames||[]).map(frame=>{const nodes=document.nodes.filter(n=>nodeScreen(n)===frame.name);const source=importCompositionSource(exportCompositionSource(frame,nodes));return {...frame,sourceLink:sourceLinkFor(source,source,new Map(nodes.map(n=>[n.id,n.id])))}});
+ return {...document,frames};
 }
 function sourceLinkFor(source:CanonicalComposition,localized:CanonicalComposition,origins:Map<string,string>):StudioSourceLink{
  const baseline=exportCompositionSource(localized.frame,localized.nodes);
@@ -393,14 +428,17 @@ function CompositionRenderer({frame,nodes,hidden=false,onAction=()=>{},onNavigat
    case "component.data-table":{const data=n.tableData||defaultTableData();return <DataTable key={n.id} instanceId={n.id} columns={data.columns} rows={data.rows}/>;}
    case "component.loading-badge":return <LoadingBadge key={n.id} instanceId={n.id} label={n.label} progress={n.value===""?undefined:Number(n.value)}/>;
    case "component.loading-state":return <LoadingState key={n.id} instanceId={n.id} label={n.label} kind={n.value==="skeleton"?"skeleton":"spinner"}/>;
+   case "component.native-component-preview":return <NativeComponentPreview key={n.id} instanceId={n.id} componentKey={n.value} theme={n.nativeTitle==="light"?"light":n.nativeTitle==="dark"?"dark":"current"}/>;
+   case "component.record-toolbar":return <RecordToolbar key={n.id} instanceId={n.id} label={n.label}>{body}</RecordToolbar>;
+   case "component.record-body":return <RecordBody key={n.id} instanceId={n.id}>{body}</RecordBody>;
    case "component.architect-shell":return <CompositionShell key={n.id} node={n} runtime={shellRuntime} darkTheme={darkTheme} onAction={onAction}>{body}</CompositionShell>;
    case "layout.workspace-page":return <WorkspacePage key={n.id} instanceId={n.id} title={n.label} managed={!!pageRuntime} onClose={pageRuntime?.onClose} canLeave={pageRuntime?.canLeave} closeDisabled={pageRuntime?.closeDisabled} hidden={hidden&&!n.parentId} className={n.nativeTitle||""} headerActions={actions.length?actions:undefined}>{body}</WorkspacePage>;
-   case "component.layout":return n.layout?<AutoLayout key={n.id} instanceId={n.id} layout={n.layout} root={!n.parentId}>{body}</AutoLayout>:<Layout key={n.id} data-composition-id={n.id} as={["arch-list","arch-detail"].includes(n.nativeTitle||"")?"section":"div"} aria-label={n.nativeTitle==="arch-list"?"Architecture records":undefined} className={n.nativeTitle||""}>{body}</Layout>;
+   case "component.layout":return n.layout?<AutoLayout key={n.id} instanceId={n.id} layout={n.layout} root={!n.parentId}>{body}</AutoLayout>:<Layout key={n.id} data-composition-id={n.id} as={["arch-list","arch-detail"].includes(n.nativeTitle||"")?"section":"div"} aria-label={n.nativeTitle==="arch-list"?"Architecture records":n.nativeTitle==="arch-visual-body"?"Visual workspace":undefined} className={n.nativeTitle||""}>{body}</Layout>;
    case "component.workspace-empty":return <WorkspaceEmpty key={n.id} instanceId={n.id} icon={icon||"folder"} message={n.label}/>;
    case "component.panel":return <Panel key={n.id} instanceId={n.id} title={n.label} collapsible={n.collapsible} defaultOpen={n.expanded??true} actions={actions.length?actions:undefined}>{body.length?body:n.value}</Panel>;
    case "component.button":return <NativeButton key={n.id} instanceId={n.id} label={n.label} variant={n.variant} size={n.size} icon={n.icon} presentation={n.presentation} state={n.state} onAction={action}/>;
    case "component.button-group":return <ButtonGroup key={n.id} instanceId={n.id} label={n.label}>{body}</ButtonGroup>;
-   case "component.text":return <Text key={n.id} data-composition-id={n.id} as={n.textRole||"p"} className={n.nativeTitle==="muted"?"muted":""} role={n.nativeTitle==="status"||n.nativeTitle==="alert"?n.nativeTitle:undefined}>{n.label}</Text>;
+   case "component.text":return <Text key={n.id} data-composition-id={n.id} as={n.textRole||"p"} className={["muted","arch-visual-identity"].includes(n.nativeTitle||"")?n.nativeTitle:""} role={n.nativeTitle==="status"||n.nativeTitle==="alert"?n.nativeTitle:undefined}>{n.label}</Text>;
    case "component.divider":return <Divider key={n.id} instanceId={n.id}/>;
    case "component.collection-header":return <CollectionHeader key={n.id} instanceId={n.id} label={n.label} addLabel={n.value} onAdd={n.actionLabel?action:undefined} disabled={n.state==="Disabled"}>{body}</CollectionHeader>;
    case "component.field-label":return <FieldLabel key={n.id} data-composition-id={n.id} className={n.nativeTitle||""}>{n.value}{body}</FieldLabel>;
@@ -536,9 +574,10 @@ function CompositionViewport({frame,nodes,edit,selected,onSelect,onAction,onNavi
  const initialized=useRef<Document|null>(null);
  function prepare(){
   const doc=ref.current?.contentDocument;
-  if(!doc||!doc.body||!doc.head||initialized.current===doc)return;
+  if(!doc||doc.URL!=="about:srcdoc"||!doc.body||!doc.head||initialized.current===doc)return;
   initialized.current=doc;
   try{
+   if(doc.compatMode!=="CSS1Compat")throw Error("Composition viewport requires standards mode");
    doc.documentElement.lang=document.documentElement.lang||"en";
    const sheets=Array.from(document.querySelectorAll<HTMLLinkElement|HTMLStyleElement>("link[rel=stylesheet],style"));
    const pending:Promise<void>[]=[];
@@ -556,7 +595,7 @@ function CompositionViewport({frame,nodes,edit,selected,onSelect,onAction,onNavi
   }catch(error){setFailure(String(error));}
  }
  useLayoutEffect(()=>{prepare();return()=>{initialized.current=null;};},[]);
- return <><iframe ref={ref} title="Composition viewport" sandbox="allow-same-origin" className="composition-viewport" onLoad={prepare}/>{failure&&<Text role="alert">{failure}</Text>}{mount&&createPortal(<ShellSurface fullLayout appearance={{theme:darkTheme?"dark":"light",density:"comfortable",accent:"blue",scale:{heading:1,description:1,detail:1}}}><CompositionCanvas frame={frame} nodes={nodes} edit={edit} selected={selected} onSelect={onSelect} onAction={onAction} onNavigate={onNavigate} darkTheme={darkTheme}/></ShellSurface>,mount)}</>;
+ return <><iframe ref={ref} title="Composition viewport" srcDoc={"<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>"} sandbox="allow-same-origin" className="composition-viewport" onLoad={prepare}/>{failure&&<Text role="alert">{failure}</Text>}{mount&&createPortal(<ShellSurface fullLayout appearance={{theme:darkTheme?"dark":"light",density:"comfortable",accent:"blue",scale:{heading:1,description:1,detail:1}}}><CompositionCanvas frame={frame} nodes={nodes} edit={edit} selected={selected} onSelect={onSelect} onAction={onAction} onNavigate={onNavigate} darkTheme={darkTheme}/></ShellSurface>,mount)}</>;
 }
 function frameTheme(theme:string):"light"|"dark"|"current"{return theme==="Light"?"light":theme==="Dark"?"dark":"current";}
 type Transform={id:string;rect:StudioRect};
@@ -764,7 +803,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
   const parent=active&&compositionAccepts(active,item.key)?active:root&&compositionAccepts(root,item.key)?root:undefined;
   if(root&&item.key==="component.architect-shell"){setSourceStatus("ArchitectShell must be the root");return;}
   if(root&&!parent||!root&&!compositionAccepts(undefined,item.key)){setSourceStatus("Select a compatible container with an available slot");return;}
-  const n:StudioNode={id:crypto.randomUUID(),kind:compositionKinds[item.key],label:item.name,value:"",variant:"secondary",state:"Default",screen:frame.name,componentKey:item.key,componentRevision:item.revision,targetScreen:"",parentId:parent?.id,slot:parent?compositionSlots(parent)[0]:undefined,rect:{x:0,y:0,width:1,height:1},...(item.key==="component.layout"?{layout:defaultLayout()}:{}),...(item.key==="component.button"?{size:"medium" as const,presentation:"standard" as const}:{}),...(item.key==="component.data-table"?{tableData:defaultTableData()}:{}),...(item.key==="component.modal"?{expanded:true}:{})};
+  const n:StudioNode={id:crypto.randomUUID(),kind:compositionKinds[item.key],label:item.name,value:"",variant:"secondary",state:"Default",screen:frame.name,componentKey:item.key,componentRevision:item.revision,targetScreen:"",parentId:parent?.id,slot:parent?compositionSlots(parent)[0]:undefined,rect:{x:0,y:0,width:1,height:1},...(item.key==="component.layout"?{layout:defaultLayout()}:{}),...(item.key==="component.button"?{size:"medium" as const,presentation:"standard" as const}:{}),...(item.key==="component.data-table"?{tableData:defaultTableData()}:{}),...(item.key==="component.modal"?{expanded:true}:{}),...(item.key==="component.native-component-preview"?{value:"component.button",nativeTitle:"current"}:{})};
   commit({nodes:[...doc.nodes,n]});setSelected([n.id]);setSourceStatus("");return;
  }
  const n:StudioNode={id:crypto.randomUUID(),kind,label:item?.name|| (kind==="Button"?"Action":kind),value:kind==="Table"?"Name | Status\nExample | Ready":kind==="Sidebar"||kind==="Navigation"?"Home\nSettings":"",variant:"primary",state:"Default",screen:frame.name,targetScreen:"",...(item?{componentKey:item.key,componentRevision:item.revision,size:"medium" as const,presentation:"standard" as const}:{})};if(!item&&kind==="Frame")n.layout=defaultLayout();if(item?.sample&&!item.key){const sample=item.sample;Object.assign(n,{...sample,id:n.id,screen:frame.name,targetScreen:"",componentKey:item.key,componentRevision:item.revision});n.rect=fitRect({...sample.rect!,x:16,y:Math.min(24+local.length*32,frame.height-1)},frame);}else n.rect=placeNewRect(defaultRect(n,local.length,frame),frame,local);commit({nodes:[...doc.nodes,n]});setSelected([n.id]);}
@@ -837,6 +876,7 @@ export function StudioEditor({value,onChange,onClose,catalogue=[],theme="Current
      </>}
      {(!canonical||(descriptorFor(active.componentKey||"")?.states.length||0)>1)&&<FieldLabel>State<FieldSelect aria-label="Studio element state" value={active.state} onChange={e=>updateActive({state:e.target.value})}>{(canonical?descriptorFor(active.componentKey||"")?.states||["Default"]:["Default","Disabled","Loading"]).map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect></FieldLabel>}
      {(canonical?["component.button","component.nav-button"].includes(active.componentKey||""):["Button","Navigation","Sidebar","Modal"].includes(active.kind))&&<FieldLabel>Navigate to<FieldSelect aria-label="Navigate to screen" value={active.targetScreen||""} onChange={e=>updateActive({targetScreen:e.target.value})}><FieldOption value="">No transition</FieldOption>{frames.map(f=><FieldOption key={f.name}>{f.name}</FieldOption>)}</FieldSelect></FieldLabel>}
+     {canonical&&active.componentKey==="component.native-component-preview"&&<><FieldLabel>Native component<FieldSelect aria-label="Native preview component" value={active.value} onChange={e=>updateActive({value:e.target.value})}>{descriptorFor(active.componentKey)?.valueOptions?.filter(hasNativeSpecimen).map(key=><FieldOption key={key}>{key}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Native theme<FieldSelect aria-label="Native preview theme" value={active.nativeTitle||"current"} onChange={e=>updateActive({nativeTitle:e.target.value})}>{["current","light","dark"].map(theme=><FieldOption key={theme}>{theme}</FieldOption>)}</FieldSelect></FieldLabel></>}
      {canonical&&active.componentKey==="component.data-table"&&<TableDataEditor key={active.id} data={active.tableData||defaultTableData()} onChange={tableData=>updateActive({tableData})}/>}
      {canonical&&actionKeys.includes(active.componentKey||"")&&<FieldLabel>Action ID<FieldInput aria-label="Composition action ID" value={active.actionLabel||""} onChange={e=>updateActive({actionLabel:e.target.value})}/></FieldLabel>}
      {active.componentKey&&<small>{active.componentKey} · r{active.componentRevision} · {active.visual?"Observed reconstruction; not a native instance":studioNativeKind(active.componentKey)?"Current compiled control; catalogue revision is a reference, not a historical binary":"Unavailable native instance"}</small>}
