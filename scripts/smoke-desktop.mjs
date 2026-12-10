@@ -412,6 +412,7 @@ try{
  await writeFile(join(source,"history.txt"),"new\n");git("add","history.txt");git("commit","-m","Second history fixture");const secondGit=git("rev-parse","HEAD");git("gc","--prune=now");
  await writeFile(join(source,".env"),"DO_NOT_INDEX=1");
  await writeFile(join(source,"main.ts"),"import {helper} from './helper';\nimport '@fixture/helper';\nexport const run=()=>helper();\n");await writeFile(join(source,"helper.ts"),"export function helper(){return 1;}\n");
+ await writeFile(join(source,"settings.yml"),"🌊 ÉnergieCircuit\n");
  await writeFile(join(source,"broken.ts"),"export function incomplete( {\n");
  await writeFile(join(source,"tsconfig.json"),'{ "extends": "./alias-base.json" }');
  await writeFile(join(source,"alias-base.json"),'{ "compilerOptions": { "paths": { "@fixture/*": ["./*"] }, }, }');
@@ -430,6 +431,13 @@ try{
  await page.getByRole("button",{name:"Incomplete syntax (1)",exact:true}).click();
  await page.getByRole("button",{name:/example\.rs/}).waitFor();
  console.log("Repository syntax coverage: incomplete files and diagnostic reason PASS");
+ await page.getByRole("button",{name:"Text",exact:true}).click();
+ await page.getByRole("textbox",{name:"Search text terms",exact:true}).fill("énergiecircuit");
+ await page.getByRole("button",{name:/^ÉnergieCircuit.*settings\.yml/}).click();
+ await page.locator(".source-highlight").filter({hasText:"ÉnergieCircuit"}).waitFor();
+ await page.getByRole("button",{name:"Files",exact:true}).click();
+ await page.getByRole("button",{name:/example.rs/}).click();
+ console.log("Repository text terms: case-insensitive Unicode match with exact source navigation PASS");
  await writeFile(join(source,"example.rs"),"fn changed_smoke() {}\n");
  await page.getByRole("button",{name:"Reload file",exact:true}).click();
  await page.locator(".source-code").filter({hasText:"fn changed_smoke()"}).waitFor();
@@ -893,6 +901,14 @@ try{
  assert.equal(anchorText.text,"fn changed_smoke() {}");
  console.log("Architecture MCP: declared entity, bounded related graph and explicitly scoped source anchor PASS");
  const symbols=JSON.parse((await tool("search_repository",{query:"changed_smoke",kind:"symbols",budgetBytes:1024})).content[0].text);assert.equal(symbols.items[0].name,"changed_smoke");
+ const lexicalReply=await tool("search_repository",{query:"énergiecircuit",kind:"text",budgetBytes:1024});
+ assert.equal(lexicalReply.isError,false);
+ const lexical=JSON.parse(lexicalReply.content[0].text),termHit=lexical.items[0];
+ assert.equal(termHit.evidence,"lexical");
+ const termSource=await tool("read_source",{path:termHit.path,hash:termHit.hash,generation:lexical.generation,
+  startByte:termHit.range.startByte,endByte:termHit.range.endByte});
+ assert.equal(JSON.parse(termSource.content[0].text).text,"ÉnergieCircuit");
+ console.log("MCP text terms: scoped lexical search and exact UTF-8 read PASS");
  const fact=symbols.items[0],sourceArgs={path:fact.path,hash:fact.hash,generation:symbols.generation,startByte:fact.declarationRange.startByte,endByte:fact.declarationRange.endByte,budgetBytes:1024};
  const evidence=JSON.parse((await tool("read_source",sourceArgs)).content[0].text);assert.equal(evidence.text,"fn changed_smoke() {}");
  assert.equal((await tool("read_source",{...sourceArgs,path:".env"})).isError,true);
@@ -1017,7 +1033,7 @@ try{
  const reserveArgs={requestId:randomUUID(),id:target.id,conversationId:target.conversationId,revision:target.revision,workIds:[coordinatorWorkId],brief:"Implement and deliver"};
  const reservation=JSON.parse((await tool("reserve_chat",reserveArgs)).content[0].text);assert.equal(reservation.availability,"Reserved");
  await page.getByRole("button",{name:"New worker grant",exact:true}).click();
- await page.getByRole("combobox",{name:"Worker chat slot"}).selectOption(target.id);
+ await page.getByRole("combobox",{name:"Worker chat slot"}).selectOption(target.conversationId);
  await page.getByRole("button",{name:"Create worker grant",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Worker grant created"}).waitFor();
  const workerGrants=await page.evaluate(p=>window.architect.workerList(p,"local"),project.id);
@@ -1054,9 +1070,52 @@ try{
  const started=JSON.parse((await tool("start_assignment",startArgs)).content[0].text);assert.equal(started.availability,"Busy");
  assert.deepEqual(JSON.parse((await tool("start_assignment",startArgs)).content[0].text),started);
  const delivered=JSON.parse((await tool("deliver_assignment",{requestId:randomUUID(),revision:started.revision,outcome:"Partial",result:"Finished first increment",nextAction:"Continue later",links:""})).content[0].text);assert.equal(delivered.availability,"Free");
- await page.evaluate(async({p,target,delivered,id})=>window.architect.call("chat.handoff",{projectId:p,id:target.id,conversationId:target.conversationId,revision:delivered.revision,requestId:id,provider:"ChatGPT",link:"",note:"Successor"}),{p:project.id,target,delivered,id:randomUUID()});
+ const retiredRemote=await page.evaluate(({p,s})=>window.architect.workerEnable(p,{
+  workerSlotId:s.id,workerConversationId:s.conversationId,remoteAcknowledged:true
+ },"remote"),{p:project.id,s:target});
+ await access(retiredRemote.configPath);
+ await page.getByRole("button",{name:"New worker grant",exact:true}).click();
+ const pendingGrantPicker=page.getByRole("combobox",{name:"Worker chat slot"});
+ await pendingGrantPicker.selectOption(target.conversationId);
+ const handoffArgs={projectId:project.id,id:target.id,conversationId:target.conversationId,revision:delivered.revision,
+  requestId:randomUUID(),provider:"ChatGPT",link:"",note:"Successor"};
+ const doHandoff=args=>page.evaluate(a=>window.architect.call("chat.handoff",a),args);
+ const successor=await doHandoff(handoffArgs);
  assert.equal((await tool("current_chat",{})).isError,true);assert.equal((await tool("project_overview",{})).isError,true);
- await page.evaluate(id=>window.architect.workerDisable(id),workerGrant.grantId);
+ await assert.rejects(access(workerGrant.configPath),{code:"ENOENT"});
+ await assert.rejects(access(retiredRemote.configPath),{code:"ENOENT"});
+ assert.deepEqual(await page.evaluate(p=>window.architect.workerList(p,"remote"),project.id),[]);
+ const remainingAfterHandoff=await page.evaluate(p=>window.architect.workerList(p,"local"),project.id);
+ assert.deepEqual(remainingAfterHandoff.map(grant=>grant.grantId),[secondGrant.grantId]);
+ await page.getByText("Conversation grants (1)",{exact:true}).waitFor();
+ await page.waitForFunction(()=>document.querySelector('[aria-label="Worker chat slot"]')?.value==="");
+ const confirmWorkerGrant=page.getByRole("button",{name:"Create worker grant",exact:true});
+ assert.equal(await confirmWorkerGrant.isEnabled(),false,"Retired conversation must clear the pending grant selection");
+ await pendingGrantPicker.selectOption(successor.conversationId);
+ await confirmWorkerGrant.click();
+ await page.getByText("Worker grant created",{exact:true}).waitFor();
+ const intermediateGrant=(await page.evaluate(p=>window.architect.workerList(p,"local"),project.id))
+  .find(grant=>grant.workerConversationId===successor.conversationId);
+ assert.ok(intermediateGrant);
+ const authorizeSuccessor=slot=>page.evaluate(({p,s})=>window.architect.workerEnable(p,{
+  workerSlotId:s.id,workerConversationId:s.conversationId
+ },"local"),{p:project.id,s:slot});
+ const latestSlot=await doHandoff({...handoffArgs,conversationId:successor.conversationId,revision:successor.revision,requestId:randomUUID()});
+ await assert.rejects(access(intermediateGrant.configPath),{code:"ENOENT"});
+ const latestGrant=await authorizeSuccessor(latestSlot);
+ const replayed=await doHandoff(handoffArgs);
+ assert.equal(replayed.conversationId,successor.conversationId);
+ const freshWorker=createBridge(latestGrant.configPath);
+ try{
+  await freshWorker.initialize();
+  const current=await freshWorker.tool("current_chat",{});
+  assert.equal(current.isError,false);
+  assert.equal(JSON.parse(current.content[0].text).record.conversationId,latestSlot.conversationId);
+ }finally{
+  freshWorker.child.stdin.end();
+  freshWorker.child.kill();
+  await page.evaluate(id=>window.architect.workerDisable(id),latestGrant.grantId);
+ }
  await page.getByRole("button",{name:"Refresh worker grants",exact:true}).click();
  client.stdin.end();client.kill();config=secondGrant.configPath;connect();await initialize();
  assert.equal(JSON.parse((await tool("current_chat",{})).content[0].text).record.id,second.id);
@@ -1065,7 +1124,7 @@ try{
  await page.getByRole("status").filter({hasText:"Worker grant revoked"}).waitFor();
  client.stdin.end();client.kill();config=join(mcpData,"mcp-local.json");connect();await initialize();assert.equal((await tool("project_overview",{})).isError,false);
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
- console.log("Coordinator MCP: Direction work/reserve, independent concurrent worker grants, scoped start/delivery, replay, successor revocation PASS");
+ console.log("Coordinator MCP: Direction work/reserve, independent concurrent worker grants, scoped start/delivery, replay, retired local and tunnel-facing descriptors removed, successor preserved PASS");
  await assertSharedUi(page,"ai-context",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  // Stub HTTP responses, not the application transport, cache or IPC.
  await app.evaluate(()=>{const original=globalThis.fetch;globalThis.__architectOriginalFetch=original;globalThis.fetch=async(url,options)=>{

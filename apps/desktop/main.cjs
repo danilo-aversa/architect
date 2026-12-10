@@ -6,6 +6,14 @@ try{storage=storageApi.boot({argv:process.argv,env:process.env,executable:proces
 catch(e){storage=null;dialog.showErrorBox("Architect storage unavailable",String(e.message||e));app.exit(1);}
 const allowed=new Set(["ping","project.list","project.create","project.update","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision","decision.links","decision.candidates","decision.supersede","decision.correct","chronology.list","chronology.github.import","context.overview","context.search","context.get","context.changes","work.list","work.get","work.save","work.summary","chat.list","chat.get","chat.history","chat.create","chat.update","chat.reserve","chat.start","chat.finish","chat.interrupt","chat.handoff","chat.suspend","chat.resume","register.list","register.get","register.reference.search","register.create","register.rename","register.column.add","register.column.preview","register.column.update","register.row.add","register.query","register.cell.get","register.cell.set","register.cells.set","register.tsv.parse","register.views.list","register.view.save","register.view.delete","repository.status","repository.git.head","repository.git.history","repository.git.staged","repository.git.staged.patch","repository.git.unstaged","repository.git.unstaged.patch","repository.git.changes","repository.git.patch","repository.scan","repository.cancel","repository.list","repository.preview","repository.semantic.search","repository.semantic.file","repository.share.info","repository.watch","architecture.list","architecture.map","architecture.map.node.create","architecture.map.layout","architecture.map.edge.get","architecture.map.edge.update","architecture.ui.seed","architecture.ui.asset.get","architecture.knowledge.links","architecture.record.links","architecture.target.search","architecture.get","architecture.revision","architecture.save","architecture.archive","architecture.restore","architecture.edges","architecture.edge.create","architecture.edge.update","architecture.edge.archive","architecture.edge.restore","architecture.source.inspect","architecture.history","document.list","document.get","document.save","document.archive","document.restore","document.sections","document.section.get","document.section.save","document.section.move","document.section.archive","document.section.restore","document.history","github.status","github.list","github.record.get","github.work.links","github.record.links","github.work.link","github.work.unlink"]);let win,core,local,remote,tunnel,projectAccess,janitor,activeTemp,storageChanging=false;const workers=new Map();
 function stopWorkers(){for(const worker of workers.values())worker.disable();workers.clear();}
+function retireWorkerConversation(projectId,slotId,conversationId){
+  const bindings=new Set(["local","remote"].map(mode=>JSON.stringify([projectId,mode,slotId,conversationId])));
+  for(const [id,worker] of workers){
+    if(!bindings.has(worker.workerKey))continue;
+    workers.delete(id);
+    try{worker.disable();}catch{console.warn("Could not remove a retired worker configuration.");}
+  }
+}
 function trusted(e){return !storageChanging&&win&&!win.isDestroyed()&&e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame;}
 if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}else{
  const {Janitor,createSession}=require("./janitor.cjs");
@@ -85,7 +93,18 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   ipcMain.handle("architect:github-forget-token",(e,p)=>{if(!trusted(e)||githubBusy.has(p))throw Error("GitHub operation unavailable");githubTokens.delete(p);return true;});
   ipcMain.handle("architect:github-detach",async(e,p,revision)=>{if(!trusted(e)||githubBusy.has(p))throw Error("GitHub operation unavailable");const v=await core.call("github.detach",{projectId:p,revision});githubTokens.delete(p);return v;});
   ipcMain.handle("architect:ui-screen",async(e,input)=>{if(!trusted(e)||!input||typeof input.scenario!=="string"||typeof input.theme!=="string"||typeof input.viewport!=="string")throw Error("Invalid screen request");return installedScreen({scenario:input.scenario,theme:input.theme,viewport:input.viewport},input.interactive===true,win);});
-  ipcMain.handle("architect:call",(e,m,p)=>{if(!trusted(e)||!allowed.has(m))throw Error("Operation not available.");return core.call(m,p);});
+  ipcMain.handle("architect:call",async(e,m,p)=>{
+    if(!trusted(e)||!allowed.has(m))throw Error("Operation not available.");
+    const instance=core;
+    const value=await instance.call(m,p);
+    if(m==="chat.handoff"&&core===instance&&!storageChanging){
+      // A replay can return a historical successor. Retire only the request's predecessor.
+      retireWorkerConversation(value.projectId,value.id,p.conversationId);
+      mutate({type:"collaboration",kind:"chat",projectId:value.projectId,id:value.id,
+        revision:value.revision,retiredConversationId:p.conversationId});
+    }
+    return value;
+  });
   ipcMain.handle("architect:git-worktree-metadata", async(event, projectId, approve) => {
     if (!trusted(event) || typeof projectId !== "string" || typeof approve !== "boolean") {
       throw Error("Operation not available.");

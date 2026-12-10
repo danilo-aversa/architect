@@ -196,11 +196,11 @@ struct RegisterSet { register_id:String,row_id:String,column_id:String,revision:
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct RepositorySearch {
-    /// Targeted path or syntax name; never enumerate an entire project by default.
+    /// Targeted path, syntax name or text term; never enumerate an entire project by default.
     query:String,
-    /// files, symbols, imports or calls (observed terminal names, not resolved call targets)
+    /// files, symbols, imports, calls (observed names), or text (lexical terms from files without a syntax grammar)
     kind:Option<String>,
-    /// contains (default) or exact (case-sensitive syntax name)
+    /// contains (default) or exact (case-sensitive syntax name or text term)
     match_mode:Option<String>,
     path:Option<String>,
     limit:Option<u32>,
