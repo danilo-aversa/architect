@@ -1,5 +1,5 @@
 import { Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, Button, Icon } from "./ui/index.js";
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import type {McpStatus} from "./local-mcp";
 type Slot={id:string;label:string;role:string;availability:string;conversationId:string};
 type Props={projectId:string;mode:"local"|"remote";documents:Array<{id:string;title:string}>;registers:Array<{id:string;name:string}>;repo:{root:string|null;scopeId:string|null;ready:boolean}|null;moreDocuments:()=>void;moreRegisters:()=>void;refreshRepository:()=>void;hasMoreDocuments:boolean;hasMoreRegisters:boolean;github:{scopeId:string;fullName:string;private:boolean}|null};
@@ -11,13 +11,22 @@ export function WorkerGrants({projectId,mode,documents,registers,repo,github,mor
  const [shareGithub,setShareGithub]=useState(false);
  useEffect(()=>{setShareGithub(false);},[github?.scopeId]);
  const [doc,setDoc]=useState(""),[docWrite,setDocWrite]=useState(false),[reg,setReg]=useState(""),[regWrite,setRegWrite]=useState(false),[ack,setAck]=useState(false);
- const chosen=slots.find(v=>v.id===selected),remote=mode==="remote";
+ const chosen=slots.find(v=>v.conversationId===selected),remote=mode==="remote";
+ const refreshRequest=useRef(0);
  async function refresh(offset=0){
+  const request=++refreshRequest.current;
   try{const [current,page]=await Promise.all([api.workerList(projectId,mode),api.call<{items:Slot[];nextOffset:number|null}>("chat.list",{projectId,offset,limit:40})]);
+   if(request!==refreshRequest.current)return;
    setGrants(current);setSlots(v=>offset?[...v,...page.items]:page.items);setMore(page.nextOffset);
-  }catch(e){setMessage(String(e));}
+  }catch(e){if(request===refreshRequest.current)setMessage(String(e));}
  }
- useEffect(()=>{void refresh();},[projectId,mode]);
+ useEffect(()=>{
+  void refresh();
+  const unsubscribe=api.onCollaborationChanged(change=>{
+   if(change.projectId===projectId&&change.retiredConversationId)void refresh();
+  });
+  return()=>{refreshRequest.current++;unsubscribe();};
+ },[projectId,mode]);
  useEffect(()=>{setSource(false);},[repo?.scopeId]);
  async function create(){
   if(!chosen||busy||remote&&!ack)return;setBusy(true);setMessage("");
@@ -36,7 +45,8 @@ export function WorkerGrants({projectId,mode,documents,registers,repo,github,mor
  
  {grants.map(s=><Layout className="worker-grant" key={s.grantId}><Layout><Text as="strong">{s.workerLabel}</Text><Text as="small">{s.workerConversationId}</Text><Text as="small">Architecture: {s.architectureShared?(s.architectureWrite?"Read / write":"Read only"):"Private"}</Text><Text as="small">Document: {s.documentId?(s.documentTitle||"Selected")+(s.documentWrite?" · R/W":" · R/O"):"Private"}</Text><Text as="small">{s.lastSuccess?"Last request "+new Date(s.lastSuccess).toLocaleString():"No successful request yet"}</Text></Layout><Layout className="context-tools"><Button onClick={()=>copy(s)}>Copy worker configuration</Button><Button disabled={busy} onClick={()=>revoke(s.grantId!)}>Revoke worker grant</Button></Layout></Layout>)}
  {open&&<FieldGroup disabled={busy} className="worker-form">
- <FieldLabel className="edit-label">Conversation<FieldSelect aria-label="Worker chat slot" value={selected} onChange={e=>setSelected(e.target.value)}><FieldOption value="">Select a chat slot</FieldOption>{slots.map(s=><FieldOption key={s.id} value={s.id}>{s.label} · {s.role} · {s.availability}</FieldOption>)}</FieldSelect></FieldLabel>
+ <FieldLabel className="edit-label">Conversation<FieldSelect aria-label="Worker chat slot" value={chosen?.conversationId||""} onChange={e=>setSelected(e.target.value)}><FieldOption value="">Select a chat slot</FieldOption>{slots.map(s=><FieldOption key={s.id} value={s.conversationId}>{s.label} · {s.role} · {s.availability}</FieldOption>)}</FieldSelect></FieldLabel>
+ {chosen&&<Text as="small" className="muted">{chosen.conversationId}</Text>}
  {more!==null&&<Button onClick={()=>refresh(more)}>More chat slots</Button>}
  {chosen&&<Text as="p" className="muted">Bound to {chosen.conversationId}. Current assignment, assigned work, start and delivery are included.</Text>}
  <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={write} onChange={e=>setWrite(e.target.checked)}/> Worker can update AI-visible Knowledge</FieldLabel>
