@@ -1,3 +1,3 @@
-Build Windows installer with qualified MCP document section creation and editing, Local Git and native Architecture Map references.
-Source before request: bd300d8098b62105e084cf3794702891e39ebdac02badec5cd6b03dd9cfad7c1.
+Build Windows installer with qualified persistent warm syntax cache and native SHA-1/SHA-256 commit history, tree changes and bounded text diff.
+Source before request: 4ec21867c4c4a68c03006996cb17393a2b9bb39e173c392c1af93cd9e36e887e.
 Requested 2026-12-10.
