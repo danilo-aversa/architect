@@ -415,6 +415,32 @@ async function nativeCatalogueAudit(){
   await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
   const greenfield=JSON.parse(await source.inputValue());
   assert.equal(greenfield.nodes[1].parentId,greenfield.nodes[0].id);
+  // Both edits use exactly the same canonical source contract. A changed
+  // action and independently changed variant must merge without loss.
+  await editor.getByRole("button",{name:"Use current as merge base",exact:true}).click();
+  await editor.getByRole("textbox",{name:"Composition action ID",exact:true}).fill("design-save");
+  await source.fill(JSON.stringify({...greenfield,nodes:greenfield.nodes.map((n,i)=>i===1?{...n,variant:"primary"}:n)}));
+  await editor.getByRole("button",{name:"Merge incoming source",exact:true}).click();
+  await editor.getByText("Source merged; review and export the result",{exact:true}).waitFor();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  const combined=JSON.parse(await source.inputValue());
+  assert.equal(combined.nodes[1].actionLabel,"design-save");
+  assert.equal(combined.nodes[1].variant,"primary");
+  assert.equal(combined.nodes[1].id,greenfield.nodes[1].id);
+  assert.deepEqual(combined.nodes[0],greenfield.nodes[0]);
+  // An overlapping edit cannot overwrite the design or create a history revision.
+  await source.fill(JSON.stringify({...greenfield,nodes:greenfield.nodes.map((n,i)=>i===1?{...n,actionLabel:"source-save"}:n)}));
+  await editor.getByRole("button",{name:"Merge incoming source",exact:true}).click();
+  await editor.getByText(/Source conflict: .*actionLabel/).waitFor();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  assert.deepEqual(JSON.parse(await source.inputValue()),combined);
+  await editor.getByRole("button",{name:"Undo studio edit",exact:true}).click();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  assert.equal(JSON.parse(await source.inputValue()).nodes[1].variant,greenfield.nodes[1].variant);
+  await editor.getByRole("button",{name:"Redo studio edit",exact:true}).click();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  assert.deepEqual(JSON.parse(await source.inputValue()),combined);
+  report.journeys.push({name:"UCS source reconciliation of independent edits, explicit conflict, stable IDs and undo/redo",status:"PASS",source:"renderer-fixture"});
   await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
   await player.frameLocator('iframe[title="Composition viewport"]').getByRole("button",{name:"Greenfield save",exact:true}).click();
   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
