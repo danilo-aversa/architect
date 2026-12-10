@@ -422,6 +422,49 @@ async function nativeCatalogueAudit(){
   await editor.getByRole("button",{name:"Import composition JSON",exact:true}).click();
   await editor.getByText(/Unsupported UCS instance/).waitFor();
   report.journeys.push({name:"UCS source acquisition, shared renderer, greenfield authoring and explicit unknown component rejection",status:"PASS",source:"renderer-fixture"});
+  // Acquire the actual source-defined catalogue state, not a reconstruction.
+  const acquire=editor.getByRole("button",{name:"Import UI/UX catalogue source",exact:true});
+  await acquire.click();await canonical.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();await canonical.getByText("Select an entity",{exact:true}).or(canonical.getByText("No entities",{exact:true})).waitFor();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  const catalogueSource=JSON.parse(await source.inputValue());
+  assert.equal(catalogueSource.nodes[0].componentKey,"component.architect-shell");
+  assert.ok(catalogueSource.nodes[0].shellChrome.projects.length>0);
+  assert.ok(catalogueSource.nodes.some(n=>n.componentKey==="component.field-select"));
+  assert.ok(catalogueSource.nodes.some(n=>n.componentKey==="component.action-menu"));
+  assert.ok(catalogueSource.nodes.every(n=>n.componentKey&&!n.appearance&&!n.visual));
+  const baselineCatalogue=await contextFor({width:1320,height:850},"dark");
+  try{
+   await boot(baselineCatalogue.p);await baselineCatalogue.p.evaluate(records=>window.__uxFixture.setCatalogue(records),records);await click(baselineCatalogue.p,"UI/UX");
+   const q=catalogueSource.nodes.find(n=>n.actionLabel==="query").value;
+   await field(baselineCatalogue.p,"Search UI/UX").fill(q);
+   const subtype=catalogueSource.nodes.find(n=>n.actionLabel==="subtype").value;
+   await baselineCatalogue.p.getByRole("combobox",{name:"UI/UX subtype filter",exact:true}).selectOption(subtype);
+   await settle(baselineCatalogue.p);
+   const production=baselineCatalogue.p.locator(".app");
+   const expectedRows=catalogueSource.nodes.filter(n=>n.componentKey==="component.list-row").map(n=>n.label);
+   const actualRows=await production.locator(".arch-list .wb-list-row strong").allTextContents();
+   assert.deepEqual(actualRows,expectedRows,"Source must include the same live visible catalogue rows");
+   await editor.getByRole("combobox",{name:"Studio theme",exact:true}).selectOption("Dark");
+   await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
+   await player.getByRole("button",{name:"100%",exact:true}).click();
+   const mirror=player.frameLocator('iframe[title="Composition viewport"]').locator(".composition-preview-root>.app");
+   await mirror.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();await settle(p);
+   const shape=e=>{const r=e.getBoundingClientRect();return [e,...e.querySelectorAll("*")].filter(n=>!n.closest("[hidden]")&&n.getClientRects().length).map(n=>{const b=n.getBoundingClientRect(),s=getComputedStyle(n);return{tag:n.tagName,cls:n.getAttribute("class"),role:n.getAttribute("role"),text:n.childElementCount?null:n.textContent,rect:[b.x-r.x,b.y-r.y,b.width,b.height].map(v=>Math.round(v*10)/10),style:[s.color,s.backgroundColor,s.fontFamily,s.fontSize,s.fontWeight,s.borderColor,s.padding,s.display,s.flexDirection]};});};
+   assert.deepEqual(await mirror.evaluate(shape),await production.evaluate(shape),"Imported UI/UX catalogue must match actual visible DOM and geometry");
+   await production.screenshot({path:join(output,"ucs-catalogue-production.png"),animations:"disabled",caret:"hide"});
+   const controls=player.locator(".studio-player-sizing,.studio-monitor,.studio-exit");
+   const before=await controls.evaluateAll(elements=>elements.map(e=>{const value=e.getAttribute("style");e.style.setProperty("visibility","hidden","important");return value;}));
+   try{await mirror.screenshot({path:join(output,"ucs-catalogue-import.png"),animations:"disabled",caret:"hide"});}
+   finally{await controls.evaluateAll((elements,styles)=>elements.forEach((e,i)=>{if(styles[i]===null)e.removeAttribute("style");else e.setAttribute("style",styles[i]);}),before);}
+   const captures=await Promise.all(["ucs-catalogue-production.png","ucs-catalogue-import.png"].map(async name=>(await readFile(join(output,name))).toString("base64")));
+   const different=await p.evaluate(async captures=>{const images=await Promise.all(captures.map(async data=>{const image=new Image();image.src="data:image/png;base64,"+data;await image.decode();return image;}));if(images[0].width!==images[1].width||images[0].height!==images[1].height)return -1;const canvas=document.createElement("canvas");canvas.width=images[0].width;canvas.height=images[0].height;const ctx=canvas.getContext("2d");const bytes=images.map(image=>{ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0);return ctx.getImageData(0,0,canvas.width,canvas.height).data;});let count=0;for(let i=0;i<bytes[0].length;i+=4)if(bytes[0][i]!==bytes[1][i]||bytes[0][i+1]!==bytes[1][i+1]||bytes[0][i+2]!==bytes[1][i+2]||bytes[0][i+3]!==bytes[1][i+3])count++;return count;},captures);
+   assert.equal(different,0,"Imported UI/UX catalogue must match actual screen pixels");
+   const filter=mirror.getByRole("combobox",{name:"UI/UX subtype filter",exact:true});await filter.selectOption("Component");assert.equal(await filter.inputValue(),"Component");
+   await mirror.getByRole("button",{name:"Usage filters",exact:true}).click();await mirror.getByRole("textbox",{name:"Usage task filter",exact:true}).fill("refactor");
+   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
+   assert.deepEqual(baselineCatalogue.errors,[]);
+  }finally{await baselineCatalogue.context.close();}
+  report.journeys.push({name:"UCS actual UI/UX catalogue acquisition, native source controls and exact screen parity",status:"PASS",source:"renderer-fixture"});
   await editor.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
   assert.deepEqual(errors,[],"Native component specimen console errors");
   assert.deepEqual(await p.evaluate(()=>window.__uxFixture.errors.slice()),[],"Native component specimen fixture errors");
