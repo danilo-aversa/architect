@@ -359,16 +359,16 @@ async function nativeCatalogueAudit(){
   // production page at identical geometry and theme, not a second specimen.
   const baseline=await contextFor({width:1320,height:850},"dark",true);
   try{
-   await boot(baseline.p);const production=baseline.p.locator(".knowledge-page");await production.getByRole("heading",{name:"Workspace",exact:true}).waitFor();
+   await boot(baseline.p);const production=baseline.p.locator(".app");await production.getByRole("heading",{name:"Workspace",exact:true}).waitFor();
    const dimensions=await production.boundingBox();assert.ok(dimensions);
    await editor.getByRole("spinbutton",{name:"Screen width",exact:true}).fill(String(Math.round(dimensions.width)));
    await editor.getByRole("spinbutton",{name:"Screen height",exact:true}).fill(String(Math.round(dimensions.height)));
    await editor.getByRole("combobox",{name:"Studio theme",exact:true}).selectOption("Dark");
    await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
    await player.getByRole("button",{name:"100%",exact:true}).click();
-   const mirror=player.locator(".knowledge-page");await mirror.getByRole("heading",{name:"Workspace",exact:true}).waitFor();await settle(p);
+   const mirror=player.locator(".composition-preview-root>.app");await mirror.getByRole("heading",{name:"Workspace",exact:true}).waitFor();await settle(p);
    const shape=e=>{const r=e.getBoundingClientRect();return [e,...e.querySelectorAll("*")].map(n=>{const b=n.getBoundingClientRect(),s=getComputedStyle(n);return{tag:n.tagName,cls:n.getAttribute("class"),role:n.getAttribute("role"),text:n.childElementCount?null:n.textContent,rect:[b.x-r.x,b.y-r.y,b.width,b.height].map(v=>Math.round(v*10)/10),style:[s.color,s.backgroundColor,s.fontFamily,s.fontSize,s.fontWeight,s.borderColor,s.padding,s.display,s.flexDirection]};});};
-   assert.deepEqual(await mirror.evaluate(shape),await production.evaluate(shape),"Unmodified imported Workspace content must match production DOM, geometry and styles");
+   assert.deepEqual(await mirror.evaluate(shape),await production.evaluate(shape),"Unmodified imported Workspace including native chrome must match production DOM, geometry and styles");
    await production.screenshot({path:join(output,"ucs-workspace-production.png"),animations:"disabled",caret:"hide"});
    await mirror.screenshot({path:join(output,"ucs-workspace-import.png"),animations:"disabled",caret:"hide"});
    assert.deepEqual(baseline.errors,[]);
@@ -379,7 +379,7 @@ async function nativeCatalogueAudit(){
   const source=editor.getByRole("textbox",{name:"Composition source JSON",exact:true});
   const exported=JSON.parse(await source.inputValue());
   assert.equal(exported.format,"architect-composition-v1");assert.equal(exported.library,"architect.native.v1");
-  assert.equal(exported.nodes.length,3);
+  assert.equal(exported.nodes.length,4);assert.equal(exported.nodes[0].componentKey,"component.architect-shell");
   assert.equal(exported.frame.compositionVersion,1);
   await editor.getByRole("button",{name:"Import composition JSON",exact:true}).click();
   await canonical.getByText("No project selected",{exact:true}).waitFor();
