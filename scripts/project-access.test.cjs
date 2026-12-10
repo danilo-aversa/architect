@@ -35,3 +35,30 @@ test("legacy remote auto-start grant migrates only its original project",async t
  const {access,remote}=setup(t);access.migrateRemote({projectId:"one",allowWrite:true,scope:{remoteAcknowledged:true}});
  await access.select("two");assert.equal(remote.status().active,false);await access.select("one");assert.equal(remote.status().allowWrite,true);
 });
+
+test("document writing needs an independent persisted grant and cannot cross document or transport scopes",async t=>{
+ const {access,local,remote,calls,options}=setup(t);
+ await access.select("one");
+ await access.enable("one",true,{documentId:"doc-one"},"local");
+ const args={documentId:"doc-one",id:"section",revision:"1",body:"edited"};
+ assert.equal((await request(config(local),"document.shared.get",args)).ok,true);
+ assert.equal((await request(config(local),"document.shared.create",args)).errorCode,"ACCESS_DENIED");
+ assert.equal((await request(config(local),"document.shared.update",args)).errorCode,"ACCESS_DENIED");
+ await access.enable("one",false,{documentId:"doc-one",documentWrite:true},"local");
+ await access.enable("one",true,{documentId:"doc-one",remoteAcknowledged:true},"remote");
+ assert.equal(local.status().documentWrite,true);
+ assert.equal((await request(config(local),"document.shared.update",args)).ok,true);
+ assert.equal((await request(config(local),"document.shared.create",args)).ok,true);
+ assert.equal((await request(config(local),"document.shared.create",{...args,documentId:"private-doc"})).errorCode,"ACCESS_DENIED");
+ assert.equal((await request(config(remote),"document.shared.create",args)).errorCode,"ACCESS_DENIED");
+ assert.equal((await request(config(local),"document.shared.update",{...args,documentId:"private-doc"})).errorCode,"ACCESS_DENIED");
+ assert.equal((await request(config(remote),"document.shared.update",args)).errorCode,"ACCESS_DENIED");
+ await access.select("two");await access.enable("two",true,{documentWrite:true},"local");
+ assert.equal(local.status().documentWrite,false);
+ assert.equal((await request(config(local),"document.shared.update",args)).errorCode,"ACCESS_DENIED");
+ await access.select("one");assert.equal(local.status().documentWrite,true);
+ local.disable();remote.disable();const restored=new ProjectAccess(options);await restored.select("one");
+ assert.equal(local.status().documentWrite,true);assert.equal(remote.status().documentWrite,false);
+ assert.equal(calls.filter(c=>c.method==="document.shared.update").length,1);
+ assert.equal(calls.filter(c=>c.method==="document.shared.create").length,1);
+});

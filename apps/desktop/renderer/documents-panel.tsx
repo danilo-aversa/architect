@@ -57,6 +57,13 @@ export function DocumentsPanel({projectId,onClose,headerActions,initialDocumentI
    try{const s=await api.call<Section>("document.section.get",{projectId,documentId:doc.id,id});if(t===sectionTicket.current){setSection(s);setParent(s.parentId||"");}}
    catch(e){if(t===sectionTicket.current)setError(errorText(e));}
  }
+ useEffect(()=>api.onDocumentChanged(change=>{
+   if(change.projectId!==projectId||change.documentId!==doc?.id)return;
+   void loadTree(doc.id);
+   if(section?.id!==change.id)return;
+   if(sectionDirty||docDirty||action.current){setMessage("AI updated this section. Your draft is preserved; reload before saving.");return;}
+   void selectSection(change.id);
+ }),[projectId,doc?.id,docDirty,section?.id,sectionDirty,sectionQuery,includeArchived,busy]);
  function newSection(parentId:string|null){if(!doc?.revision||doc.archived||!confirmSection())return;clearSection();setSection(freshSection(doc.id,parentId));setParent(parentId||"");setError("");setMessage("");}
  function docField<K extends keyof Doc>(k:K,v:Doc[K]){setDoc(d=>d?{...d,[k]:v}:d);setDocDirty(true);setMessage("");}
  function sectionField<K extends keyof Section>(k:K,v:Section[K]){setSection(s=>s?{...s,[k]:v}:s);setSectionDirty(true);setMessage("");}
