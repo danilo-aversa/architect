@@ -1,25 +1,30 @@
 // One trusted native instance registry for the catalogue and prototype player.
 // The registry never evaluates project-supplied source or CSS.
-import {useState,type ReactNode} from "react";
-import {Button,ButtonGroup,ToggleButton,type ButtonVariant,type ButtonSize} from "./Buttons.js";
+import {useState,useRef,type ReactNode} from "react";
+import {Button,ButtonGroup,ToggleButton,SplitButton,type ButtonVariant,type ButtonSize} from "./Buttons.js";
 import {Icon,IconButton,icons,type IconName} from "./Icon.js";
 import {FieldInput,FieldLabel,FieldSelect,FieldOption,FieldTextArea,FieldGroup,NavButton,RecordTitleInput,Text,Layout,ConnectionDot,EditableGrid,GridHead,GridBody,GridRow,GridHeader,GridCell,ScrollableContent,Form} from "./Structure.js";
 import {Accordion,AccordionSection,ListRow,Divider,FilterChip,Pagination} from "./Collections.js";
 import {Checkbox,Switch,TextField,TextArea,Dropdown,NumberField,ReadOnlyValue,RadioGroup,Slider,SearchField,SettingRow} from "./Controls.js";
 import {PasswordField,FieldCounter} from "./FieldExtras.js";
-import {StatusBadge,Tag,ProgressBar,DataTable,RelativeDate,TreeView} from "./DataDisplay.js";
+import {StatusBadge,Tag,ProgressBar,DataTable,RelativeDate,TreeView,SeriesBars} from "./DataDisplay.js";
 import type {DataRow,DataColumn} from "./data-model.js";
-import {LoadingBadge,LoadingState,ModalWindow,Banner,InteractivePopover,ArmedAction,type FeedbackTone} from "./Feedback.js";
+import {LoadingBadge,LoadingState,ModalWindow,Banner,InteractivePopover,ArmedAction,ActivityPanel,ActivityStatus,NotificationCenter,ToastStack,type FeedbackTone,type Activity,type Notice} from "./Feedback.js";
 import {Panel,SelectableCard,EmptyState,SplitPane,ScrollRegion} from "./Surfaces.js";
-import {RecordToolbar,CollectionHeader,WorkspaceEmpty,Metrics,RecordBody} from "./Workspace.js";
-import {ActionMenu,OverflowToolbar,Breadcrumb,SecondaryNavigation,BrowserTabs,type NavItem,type NavAction,type TabItem} from "./Navigation.js";
-import {ApplicationTitlebar} from "./ApplicationFrame.js";
+import {RecordToolbar,CollectionHeader,WorkspaceEmpty,Metrics,RecordBody,WorkspaceNavigation,WorkspacePage,PrototypeCanvas} from "./Workspace.js";
+import {ActionMenu,OverflowToolbar,Breadcrumb,SecondaryNavigation,BrowserTabs,NavigationFrame,type NavItem,type NavAction,type TabItem} from "./Navigation.js";
+import {ApplicationTitlebar,ApplicationFrame} from "./ApplicationFrame.js";
 import {Autocomplete,TokenInput} from "./AdvancedInputs.js";
-import {Tooltip} from "./Tooltip.js";
-import {MarkdownView} from "./MarkdownView.js";
+import {Tooltip,RichTooltip} from "./Tooltip.js";
+import {MarkdownView,MarkdownBlocks} from "./MarkdownView.js";
+import {ArchitectureGraph,GraphNodeCard,GraphNodeGlyph,type MapNode,type MapEdge} from "./GraphPresentation.js";
+import {ContextMenu} from "./ContextMenu.js";
+import {ShellSurface} from "./ShellSurface.js";
+import {SourceEditor} from "./SourceEditor.js";
+import {defaultSectionLayout} from "./layout-model.js";
 import type {StudioNode} from "./PrototypeStudio.js";
 
-const kinds:Readonly<Record<string,string>>={"component.button":"Button","component.nav-button":"Button","component.toggle-button":"Button","component.icon-button":"Button","component.list-row":"Button","component.field-input":"Input","component.field-label":"Input","component.field-select":"Input","component.field-option":"Input","component.field-text-area":"Input","component.text-field":"Input","component.text-area":"Input","component.dropdown":"Input","component.number-field":"Input","component.password-field":"Input","component.record-title-input":"Input","component.checkbox":"Checkbox","component.switch":"Checkbox","component.radio-group":"Checkbox","component.accordion":"Accordion","component.text":"Text","component.tag":"Text","component.status-badge":"Text","component.progress-bar":"Text","component.read-only-value":"Text","component.field-counter":"Text","component.loading-badge":"Text","component.loading-state":"Text","component.divider":"Text","component.panel":"Card","component.selectable-card":"Card","component.record-toolbar":"Frame","component.collection-header":"Frame","component.data-table":"Table","component.modal":"Modal","component.button-group":"Frame","component.slider":"Input","component.search-field":"Input","component.filter-chip":"Button","component.pagination":"Frame","component.banner":"Card","component.connection-dot":"Text","component.metrics":"Frame","component.workspace-empty":"Card","component.empty-state":"Card","component.breadcrumb":"Navigation","component.secondary-navigation":"Navigation","component.tree-view":"Navigation","component.editable-grid":"Table","component.application-titlebar":"Frame","component.split-pane":"Frame","component.scroll-region":"Frame","component.scrollable-content":"Frame","component.layout":"Frame","component.record-body":"Frame","component.icon":"Text","component.action-menu":"Button","component.overflow-toolbar":"Frame","component.token-input":"Input","component.autocomplete":"Input","component.interactive-popover":"Button","component.armed-action":"Button","component.tooltip":"Button","component.setting-row":"Frame","component.markdown-view":"Frame","component.accordion-group":"Accordion","component.relative-date":"Text","component.form":"Frame","component.field-group":"Frame","component.browser-tabs":"Frame"};
+const kinds:Readonly<Record<string,string>>={"component.button":"Button","component.nav-button":"Button","component.toggle-button":"Button","component.icon-button":"Button","component.list-row":"Button","component.field-input":"Input","component.field-label":"Input","component.field-select":"Input","component.field-option":"Input","component.field-text-area":"Input","component.text-field":"Input","component.text-area":"Input","component.dropdown":"Input","component.number-field":"Input","component.password-field":"Input","component.record-title-input":"Input","component.checkbox":"Checkbox","component.switch":"Checkbox","component.radio-group":"Checkbox","component.accordion":"Accordion","component.text":"Text","component.tag":"Text","component.status-badge":"Text","component.progress-bar":"Text","component.read-only-value":"Text","component.field-counter":"Text","component.loading-badge":"Text","component.loading-state":"Text","component.divider":"Text","component.panel":"Card","component.selectable-card":"Card","component.record-toolbar":"Frame","component.collection-header":"Frame","component.data-table":"Table","component.modal":"Modal","component.button-group":"Frame","component.slider":"Input","component.search-field":"Input","component.filter-chip":"Button","component.pagination":"Frame","component.banner":"Card","component.connection-dot":"Text","component.metrics":"Frame","component.workspace-empty":"Card","component.empty-state":"Card","component.breadcrumb":"Navigation","component.secondary-navigation":"Navigation","component.tree-view":"Navigation","component.editable-grid":"Table","component.application-titlebar":"Frame","component.split-pane":"Frame","component.scroll-region":"Frame","component.scrollable-content":"Frame","component.layout":"Frame","component.record-body":"Frame","component.icon":"Text","component.action-menu":"Button","component.overflow-toolbar":"Frame","component.token-input":"Input","component.autocomplete":"Input","component.interactive-popover":"Button","component.armed-action":"Button","component.tooltip":"Button","component.setting-row":"Frame","component.markdown-view":"Frame","component.accordion-group":"Accordion","component.relative-date":"Text","component.form":"Frame","component.field-group":"Frame","component.browser-tabs":"Frame","component.activity-panel":"Frame","component.activity-status":"Frame","component.application-frame":"Frame","component.context-menu":"Frame","component.architecture-graph":"Frame","component.graph-node-card":"Card","component.graph-node-glyph":"Frame","component.markdown-blocks":"Frame","component.navigation-frame":"Frame","component.notification-center":"Frame","component.prototype-canvas":"Frame","component.rich-tooltip":"Button","component.series-bars":"Frame","component.shell-surface":"Frame","component.source-editor":"Input","component.split-button":"Button","component.toast-stack":"Frame","component.workspace-navigation":"Frame","layout.workspace-page":"Frame"};
 export function nativeInstanceKind(key:string):string|null{return Object.hasOwn(kinds,key)?kinds[key]:null;}
 export function NativeButton({label,variant,size,icon,presentation,state,onAction}:{label:string;variant:ButtonVariant;size?:ButtonSize;icon?:string;presentation?:"standard"|"icon";state:string;onAction:()=>void}){
  const glyph=icon&&Object.hasOwn(icons,icon)?icon as IconName:undefined;
@@ -37,6 +42,13 @@ export function NativeInstance({node:n,onAction=()=>{}}:{node:StudioNode;onActio
  const [number,setNumber]=useState(Math.max(0,Math.min(100,Number(n.value)||0))),[visible,setVisible]=useState(true),[page,setPage]=useState(1);
  const [tokens,setTokens]=useState(items),[opened,setOpened]=useState<string[]>(n.expanded?["0"]:[]);
  const [tabs,setTabs]=useState<TabItem[]>(navItems.map(i=>({id:i.id,label:i.label,content:i.label,closable:true})));
+ const [layout,setLayout]=useState(defaultSectionLayout),rootRef=useRef<HTMLDivElement>(null);
+ const [activities,setActivities]=useState<Activity[]>([{id:"activity",label:n.label,progress:Number(n.value)||65,state:"running"}]);
+ const [notices,setNotices]=useState<Notice[]>([{id:"notice",title:n.label,message:n.value||"Example notification",tone:"info",created:1768478400000,read:false,visible:true}]);
+ const [graphNodes,setGraphNodes]=useState<MapNode[]>(labels.slice(0,12).map((label,i)=>({id:"n"+i,name:label,kind:"Component",status:"Planned",revision:"1",x:32+(i%3)*260,y:48+Math.floor(i/3)*130,width:224,height:86})));
+ const [graphEdges]=useState<MapEdge[]>(labels.length>1?[{id:"edge",fromId:"n0",targetId:"n1",relation:"depends-on",revision:"1"}]:[]);
+ const [graphSelection,setGraphSelection]=useState<string[]>([]),[graphEdge,setGraphEdge]=useState<string|null>(null);
+ const windowControls={minimize:()=>onAction("Minimize"),maximize:()=>onAction("Maximize"),close:()=>onAction("Close"),maximized:false,minimized:false};
  let control:ReactNode;
   switch(key){
   case "component.button":control=<NativeButton label={n.label} variant={n.variant} size={n.size} icon={n.icon} presentation={n.presentation} state={n.state} onAction={action}/>;break;
@@ -107,6 +119,24 @@ export function NativeInstance({node:n,onAction=()=>{}}:{node:StudioNode;onActio
   case "component.form":control=<Form onSubmit={event=>{event.preventDefault();action();}}><TextField label={n.label} value={value} onChange={setValue}/><Button variant={n.variant} type="submit">{n.actionLabel||"Save"}</Button></Form>;break;
   case "component.field-group":control=<FieldGroup disabled={disabled}><TextField label={n.label} value={value} onChange={setValue}/></FieldGroup>;break;
   case "component.browser-tabs":control=<BrowserTabs tabs={tabs} active={choice} onSelect={setChoice} onMove={(from,to)=>setTabs(current=>{const a=[...current],i=a.findIndex(v=>v.id===from),j=a.findIndex(v=>v.id===to);if(i>=0&&j>=0)a.splice(j,0,a.splice(i,1)[0]);return a;})} onClose={id=>setTabs(current=>current.filter(v=>v.id!==id))}/>;break;
+  case "component.activity-panel":control=<ActivityPanel activities={activities.map(a=>({...a,cancel:()=>setActivities(current=>current.map(v=>v.id===a.id?{...v,state:"cancelled"}:v))}))}/>;break;
+  case "component.activity-status":control=<ActivityStatus activities={activities}/>;break;
+  case "component.application-frame":control=<ApplicationFrame title={n.label} items={navItems} active={choice} onNavigate={setChoice} layout={layout} onLayout={setLayout} focus={false} header={<Text as="h2">{n.nativeTitle||"Workspace"}</Text>} inspector={<Text>Inspector</Text>} bottom={<Text>Output</Text>} status={<Text>Ready</Text>} windowControls={windowControls} rootRef={rootRef} preview><Text>{labels[0]}</Text></ApplicationFrame>;break;
+  case "component.context-menu":control=<ContextMenu label={n.label} items={actions.map(a=>({kind:"action",id:a.id,label:a.label,icon:a.icon,run:a.run}))}><Panel title={n.label}><Text>{n.value||"Right-click to inspect actions"}</Text></Panel></ContextMenu>;break;
+  case "component.architecture-graph":control=<ArchitectureGraph nodes={graphNodes} edges={graphEdges} selectedIds={graphSelection} selectedEdgeId={graphEdge} onSelection={setGraphSelection} onEdgeSelect={setGraphEdge} onOpen={id=>onAction("Open "+id)} onMove={positions=>setGraphNodes(current=>current.map(node=>{const p=positions.find(p=>p.id===node.id);return p?{...node,x:p.x,y:p.y}:node;}))} viewKey={n.id}/>;break;
+  case "component.graph-node-card":control=<GraphNodeCard label={n.label} kind={n.nativeTitle||"Component"} icon={icon} selected={checked} state={{label:n.value||"Planned",tone:n.tone||"info"}} onClick={()=>setChecked(v=>!v)}/>;break;
+  case "component.graph-node-glyph":control=<svg viewBox="0 0 360 160" width="360" height="160"><GraphNodeGlyph x={20} y={20} label={n.label} detail={n.value} selected={checked} onSelect={()=>setChecked(v=>!v)}/></svg>;break;
+  case "component.markdown-blocks":control=<MarkdownBlocks blocks={[{kind:"heading",level:2,text:n.label},...items.map(text=>({kind:"paragraph" as const,text}))]}/>;break;
+  case "component.navigation-frame":control=<NavigationFrame items={navItems} active={choice} onNavigate={setChoice}><Text>{labels[0]}</Text></NavigationFrame>;break;
+  case "component.notification-center":control=<NotificationCenter notices={notices} onRead={id=>setNotices(v=>v.map(n=>n.id===id?{...n,read:true}:n))} onReadAll={()=>setNotices(v=>v.map(n=>({...n,read:true})))}/>;break;
+  case "component.prototype-canvas":control=<PrototypeCanvas theme="current" viewport="full"><Text>{n.value||n.label}</Text></PrototypeCanvas>;break;
+  case "component.rich-tooltip":control=<RichTooltip data={{title:n.label,description:n.value}}><Button variant={n.variant}>{n.label}</Button></RichTooltip>;break;
+  case "component.series-bars":control=<SeriesBars label={n.label} items={labels.map((line,i)=>{const [label,value]=line.split("|");return{label:label.trim(),value:Number(value)||Math.max(1,100-i*15)};})} multicolor/>;break;
+  case "component.shell-surface":control=<ShellSurface appearance={{theme:"dark",density:"compact",accent:"blue",scale:{heading:1,description:1,detail:1}}}><Panel title={n.label}><Text>{n.value}</Text></Panel></ShellSurface>;break;
+  case "component.source-editor":control=<SourceEditor label={n.label} value={value} onChange={setValue} language="typescript"/>;break;
+  case "component.split-button":control=<SplitButton label={n.label} icon={icon} variant={n.variant} size={n.size} disabled={disabled} onAction={action} options={actions.map(a=>({id:a.id,label:a.label,icon:a.icon,onSelect:a.run}))}/>;break;
+  case "component.toast-stack":control=<><Button onClick={()=>setNotices(v=>[...v,{id:crypto.randomUUID(),title:n.label,message:n.value||"Example toast",tone:"info",created:Date.now(),read:false,visible:true}])}>Show toast</Button><ToastStack notices={notices} onDismiss={id=>setNotices(v=>v.filter(n=>n.id!==id))}/></>;break;
+  case "component.workspace-navigation":case "layout.workspace-page":control=<WorkspaceNavigation><WorkspacePage title={n.label} managed={false}><Text>{n.value}</Text></WorkspacePage></WorkspaceNavigation>;break;
   default:control=<Text role="status">Unavailable native instance: {key}</Text>;
   }
  return <>{control}</>;

@@ -307,6 +307,24 @@ async function nativeCatalogueAudit(){
   await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
   await player.locator('[data-native-binding="component.button"] button[data-size=large]').waitFor();
   await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
+  // Exercise every actual catalogue-bound authoring adapter through the same
+  // insertion UI used by the user. Remove each probe to avoid overlap.
+  let authorable=0,unavailable=0;
+  const registry=await fs.readFile(path.join(root,"apps/desktop/renderer/ui/NativeInstances.tsx"),"utf8");
+  const supported=JSON.parse(registry.match(/const kinds:Readonly<Record<string,string>>=(\{[^\n]+\});/)[1]);
+  for(const [key,name] of specimens){
+   await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill(key);
+   const item=editor.locator(".studio-rail").getByRole("button",{name:supported[key]?name:name+" · Unavailable",exact:true});
+   await item.waitFor();assert.equal(await item.isEnabled(),!!supported[key],"Incorrect authoring availability "+key);
+   if(!supported[key]){unavailable++;continue;}
+   await item.click();const binding=editor.locator('[data-native-binding="'+key+'"]').last();await binding.waitFor();
+   assert.ok(await binding.evaluate(e=>e.childElementCount>0&&e.getBoundingClientRect().width>0),"Empty instance "+key);
+   assert.equal(await binding.getByText(/^Unavailable native instance:/).count(),0);
+   await editor.getByRole("button",{name:"Remove selected elements",exact:true}).click();
+   authorable++;
+  }
+  assert.equal(authorable,Object.keys(supported).length,"Every registered adapter must be exercised through the real catalogue");
+  report.journeys.push({name:"Native Studio insertion and explicit unavailable classification",status:"PASS",source:"renderer-fixture",authorable,unavailable});
   await editor.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
   assert.deepEqual(errors,[],"Native component specimen console errors");
   assert.deepEqual(await p.evaluate(()=>window.__uxFixture.errors.slice()),[],"Native component specimen fixture errors");
