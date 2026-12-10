@@ -79,13 +79,13 @@ test("worker packages preserve the copied grant scope and coexist with the gener
    identities.add(meta.name);
    if(process.platform!=="win32")continue;
    const descriptor=join(root,label+".json"),zip=join(root,label+".zip"),expanded=join(root,label+"-expanded");
-   const bind=()=>execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-File",join(setup,"Bind-ArchitectLocal.ps1"),
-    "-OutputZip",zip,"-ClientConfigPath",descriptor],{stdio:"pipe"});
+   const bind=(output,location)=>execFileSync("powershell.exe",["-NoProfile","-NonInteractive","-File",join(setup,"Bind-ArchitectLocal.ps1"),
+    output,location,"-ClientConfigPath",descriptor],{stdio:"pipe"});
    const command={command:bridge,args:["--config",config]};
    await writeFile(descriptor,JSON.stringify({mcpServers:{"architect-worker-deadbeef":command}}));
-   assert.throws(bind,error=>String(error.stderr).includes("does not match the grant filename"));
+   assert.throws(()=>bind("-OutputZip",zip),error=>String(error.stderr).includes("does not match the grant filename"));
    await writeFile(descriptor,JSON.stringify({mcpServers:{[name]:command}}));
-   bind();
+   bind("-OutputZip",zip);
    await mkdir(expanded);
    execFileSync("tar.exe",["-xf",zip,"-C",expanded],{stdio:"pipe"});
    const bound=await json(join(expanded,"plugin.json"));
@@ -97,6 +97,15 @@ test("worker packages preserve the copied grant scope and coexist with the gener
    assert.deepEqual(await json(join(expanded,"mcp.json")),mcp);
    assert.deepEqual((await readdir(expanded)).sort(),["mcp.json","plugin.json","skills"]);
    assert.deepEqual(await contents(join(expanded,"skills")),await contents(join(pkg,"skills")));
+   const marketplace=join(root,label+"-codex");
+   const install=bind("-OutputMarketplace",marketplace).toString("utf8");
+   assert.ok(install.includes("codex plugin add "+bound.name+"@"+bound.name));
+   const catalog=await json(join(marketplace,".agents","plugins","marketplace.json"));
+   assert.deepEqual(catalog,{name:bound.name,plugins:[{
+    name:bound.name,source:{source:"local",path:"./plugins/"+bound.name},
+    policy:{installation:"AVAILABLE",authentication:"ON_INSTALL"},category:"Productivity"
+   }]});
+   assert.deepEqual(await contents(join(marketplace,"plugins",bound.name)),await contents(expanded));
   }
   assert.equal(identities.size,3);
  }finally{await rm(root,{recursive:true,force:true});}

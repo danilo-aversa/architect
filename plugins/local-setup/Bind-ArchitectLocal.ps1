@@ -1,12 +1,16 @@
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='Zip')]
 param(
-    [Parameter(Mandatory=$true)][string]$OutputZip,
+    [Parameter(Mandatory=$true, ParameterSetName='Zip')][string]$OutputZip,
+    [Parameter(Mandatory=$true, ParameterSetName='Codex')][string]$OutputMarketplace,
     [string]$ClientConfigPath
 )
 $ErrorActionPreference = 'Stop'
-if (-not [IO.Path]::IsPathRooted($OutputZip) -or [IO.Path]::GetExtension($OutputZip) -ne '.zip') { throw 'Choose an absolute .zip output path.' }
-$target = [IO.Path]::GetFullPath($OutputZip)
-if (Test-Path -LiteralPath $target) { throw 'Output already exists; choose a new ZIP.' }
+$marketplace = $PSCmdlet.ParameterSetName -eq 'Codex'
+$outputPath = if ($marketplace) { $OutputMarketplace } else { $OutputZip }
+if (-not [IO.Path]::IsPathRooted($outputPath)) { throw 'Choose an absolute output path.' }
+if (-not $marketplace -and [IO.Path]::GetExtension($outputPath) -ne '.zip') { throw 'Choose a .zip output path.' }
+$target = [IO.Path]::GetFullPath($outputPath)
+if (Test-Path -LiteralPath $target) { throw 'Output already exists; choose a new path.' }
 foreach ($denied in @($env:APPDATA,$env:LOCALAPPDATA)) {
     if ($denied -and $target.StartsWith(([IO.Path]::GetFullPath($denied).TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be outside AppData.' }
 }
@@ -60,11 +64,31 @@ $parent = [IO.Path]::GetDirectoryName($target)
 $staging = Join-Path $parent ('.architect-local-' + [Guid]::NewGuid().ToString('N'))
 $partial = $staging + '.zip'
 try {
-    [IO.Directory]::CreateDirectory($staging) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $source 'skills') -Destination $staging -Recurse
+    $plugin = if ($marketplace) { Join-Path (Join-Path $staging 'plugins') $manifest.name } else { $staging }
+    [IO.Directory]::CreateDirectory($plugin) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $source 'skills') -Destination $plugin -Recurse
     $encoding = New-Object Text.UTF8Encoding($false)
-    [IO.File]::WriteAllText((Join-Path $staging 'plugin.json'), ($manifest | ConvertTo-Json -Depth 20), $encoding)
-    [IO.File]::WriteAllText((Join-Path $staging 'mcp.json'), ($mcp | ConvertTo-Json -Depth 10), $encoding)
+    [IO.File]::WriteAllText((Join-Path $plugin 'plugin.json'), ($manifest | ConvertTo-Json -Depth 20), $encoding)
+    [IO.File]::WriteAllText((Join-Path $plugin 'mcp.json'), ($mcp | ConvertTo-Json -Depth 10), $encoding)
+    if ($marketplace) {
+        $catalogPath = Join-Path (Join-Path $staging '.agents') 'plugins'
+        [IO.Directory]::CreateDirectory($catalogPath) | Out-Null
+        $marketName = $manifest.name
+        $catalog = @{
+            name = $marketName
+            plugins = @(@{
+                name = $manifest.name
+                source = @{ source = 'local'; path = './plugins/' + $manifest.name }
+                policy = @{ installation = 'AVAILABLE'; authentication = 'ON_INSTALL' }
+                category = 'Productivity'
+            })
+        }
+        [IO.File]::WriteAllText((Join-Path $catalogPath 'marketplace.json'), ($catalog | ConvertTo-Json -Depth 10), $encoding)
+        [IO.Directory]::Move($staging,$target)
+        Write-Output "Created $target. Add that directory as a local Codex marketplace."
+        Write-Output ('Install with: codex plugin add ' + $manifest.name + '@' + $marketName)
+        return
+    }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($staging, $partial)
     $archive = [IO.Compression.ZipFile]::OpenRead($partial)
