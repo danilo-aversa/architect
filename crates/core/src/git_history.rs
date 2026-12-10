@@ -44,6 +44,23 @@ fn commit_id(sha:&str)->Result<gix::ObjectId>{
     ensure!(git_oid(sha),"Invalid commit identifier");
     gix::ObjectId::from_hex(sha.as_bytes()).map_err(|_|anyhow!("Invalid Git object identifier"))
 }
+// Deterministic breadth-first traversal in recorded parent order. First-parent
+// mode remains the default; neither mode claims timestamp sorting.
+fn all_parents(a:&Value)->Result<bool>{
+    match a.get("order").and_then(Value::as_str).unwrap_or("first-parent"){
+        "first-parent"=>Ok(false),"all-parents"=>Ok(true),_=>bail!("Unsupported history order")
+    }
+}
+fn queue_parents(commit:&gix::Commit<'_>,all:bool,queue:&mut std::collections::VecDeque<gix::ObjectId>,seen:&mut std::collections::HashSet<gix::ObjectId>)->bool{
+    let mut ids=commit.parent_ids();
+    for parent in (&mut ids).take(if all{256}else{1}){
+        let id=parent.detach();
+        if seen.contains(&id){continue;}
+        if seen.len()>=MAX_HISTORY_OFFSET as usize{return false;}
+        seen.insert(id);queue.push_back(id);
+    }
+    !all||ids.next().is_none()
+}
 pub(super) fn history(root:&Path,a:&Value)->Result<Value>{
     let observed=git_head(root);
     let head=observed["commit"].as_str().ok_or_else(||anyhow!("Git HEAD is not resolved"))?;
@@ -52,57 +69,59 @@ pub(super) fn history(root:&Path,a:&Value)->Result<Value>{
     if offset>0||a.get("head").is_some(){ensure!(a["head"]==head,"Git HEAD changed; refresh history");}
     let limit=a["limit"].as_u64().unwrap_or(25).clamp(1,50);
     let repo=open_local(root)?;
-    let mut current=Some(commit_id(head)?);
-    let mut seen=std::collections::HashSet::new();
+    let all=all_parents(a)?;let start=commit_id(head)?;
+    let mut queue=std::collections::VecDeque::from([start]);
+    let mut seen=std::collections::HashSet::from([start]);
     let mut items=Vec::new();let mut reason=None;
     let deadline=Instant::now()+Duration::from_secs(4);
     let mut at=0u64;
-    while let Some(id)=current{
-        if at>=offset+limit{break;}
+    let mut bounded=false;
+    while at<offset+limit{
+        let Some(id)=queue.pop_front()else{break;};
         if Instant::now()>=deadline||at>=MAX_HISTORY_OFFSET{reason=Some("History traversal limit reached");break;}
-        ensure!(seen.insert(id),"Cyclic Git commit history");
         let commit=match repo.find_commit(id){Ok(v)=>v,Err(_)=>{reason=Some("Commit object missing or unreadable; history may be shallow");break;}};
         if commit.data.len()>16*1024*1024{reason=Some("Commit exceeds local object limit");break;}
         let message=commit.message_raw().map_err(|_|anyhow!("Invalid commit message"))?;
         let author=commit.author().map_err(|_|anyhow!("Invalid commit author"))?;
         let time=commit.time().map_err(|_|anyhow!("Invalid commit timestamp"))?;
-        let mut parents=commit.parent_ids();
-        let parent=parents.next().map(|p|p.detach());
-        let merge=parents.next().is_some();
+        let parents=commit.parent_ids().take(256).map(|p|p.detach().to_string()).collect::<Vec<_>>();
+        let merge=parents.len()>1;
+        let parent=parents.first();
         if at>=offset{
             let bytes:&[u8]=message.as_ref();
             let subject=clean(bytes.split(|b|*b==b'\n').next().unwrap_or_default(),512);
-            items.push(json!({"sha":id.to_string(),"parent":parent.map(|p|p.to_string()),"merge":merge,
-                "subject":subject,"author":clean(author.name.as_ref(),256),"committedAt":time.seconds,
+            items.push(json!({"sha":id.to_string(),"parent":parent,"merge":merge,
+                "parents":parents,"subject":subject,"author":clean(author.name.as_ref(),256),"committedAt":time.seconds,
                 "message":clean(bytes,8192),"messageTruncated":bytes.len()>8192}));
         }
-        at+=1;current=parent;
+        at+=1;if !queue_parents(&commit,all,&mut queue,&mut seen){bounded=true;}
     }
     ensure!(git_head(root)["commit"]==head,"Git HEAD changed; refresh history");
-    if current.is_some()&&at>=MAX_HISTORY_OFFSET{reason=Some("History traversal limit reached");}
-    let next=if reason.is_none()&&current.is_some()&&at>=offset+limit{Some(at)}else{None};
-    Ok(json!({"head":head,"branch":observed["branch"],"items":items,"nextOffset":next,"partial":reason.is_some(),"reason":reason,"order":"first-parent"}))
+    if bounded{reason=Some("History traversal limit reached");}
+    let next=if !queue.is_empty()&&at>=offset+limit{Some(at)}else{None};
+    Ok(json!({"head":head,"branch":observed["branch"],"items":items,"nextOffset":next,"partial":reason.is_some(),"reason":reason,"order":if all{"all-parents"}else{"first-parent"}}))
 }
 
-fn selected_commit<'r>(repo:&'r gix::Repository,head:&str,wanted:&str)->Result<gix::Commit<'r>>{
-    let wanted=commit_id(wanted)?;let mut next=Some(commit_id(head)?);
+fn selected_commit<'r>(repo:&'r gix::Repository,head:&str,wanted:&str,all:bool)->Result<gix::Commit<'r>>{
+    let wanted=commit_id(wanted)?;let start=commit_id(head)?;let mut queue=std::collections::VecDeque::from([start]);
     let deadline=Instant::now()+Duration::from_secs(4);
-    let mut seen=std::collections::HashSet::new();
+    let mut seen=std::collections::HashSet::from([start]);
     for _ in 0..MAX_HISTORY_OFFSET{
         ensure!(Instant::now()<deadline,"History lookup limit reached");
-        let Some(id)=next else{break;};
-        ensure!(seen.insert(id),"Cyclic Git commit history");
+        let Some(id)=queue.pop_front() else{break;};
         let c=repo.find_commit(id).map_err(|_|anyhow!("Commit unavailable"))?;
         ensure!(c.data.len()<=16*1024*1024,"Commit exceeds local object limit");
         if id==wanted{return Ok(c);}
-        next=c.parent_ids().next().map(|p|p.detach());
+        queue_parents(&c,all,&mut queue,&mut seen);
     }
-    bail!("Commit is not in the bounded first-parent history of HEAD")
+    bail!("Commit is not in the selected bounded history of HEAD")
 }
-fn comparison<'r>(repo:&'r gix::Repository,head:&str,wanted:&str)->Result<(Option<gix::ObjectId>,gix::ObjectId,Option<String>)>{
-    let commit=selected_commit(repo,head,wanted)?;
+fn comparison<'r>(repo:&'r gix::Repository,head:&str,wanted:&str,a:&Value)->Result<(Option<gix::ObjectId>,gix::ObjectId,Option<String>)>{
+    let commit=selected_commit(repo,head,wanted,all_parents(a)?)?;
     let new=commit.tree_id().map_err(|_|anyhow!("Commit tree unavailable"))?.detach();
-    let parent=commit.parent_ids().next().map(|p|p.detach());
+    let index=a["parentIndex"].as_u64().unwrap_or(0);ensure!(index<256,"Unsupported parent index");
+    let parent=commit.parent_ids().nth(index as usize).map(|p|p.detach());
+    ensure!(parent.is_some()||index==0,"Commit parent not found");
     let old=parent.map(|p|repo.find_commit(p).map_err(|_|anyhow!("Parent commit unavailable")).and_then(|v|v.tree_id().map(|id|id.detach()).map_err(|_|anyhow!("Parent tree unavailable")))).transpose()?;
     Ok((old,new,parent.map(|p|p.to_string())))
 }
@@ -170,7 +189,7 @@ pub(super) fn changes(root:&Path,a:&Value)->Result<Value>{
     let head=field(a,"head",64,true)?;let sha=field(a,"sha",64,true)?;
     ensure!(git_head(root)["commit"]==head,"Git HEAD changed; refresh history");
     let repo=open_local(root)?;
-    let (old,new,parent)=comparison(&repo,head,sha)?;
+    let (old,new,parent)=comparison(&repo,head,sha,a)?;
     let mut diff=TreeDiff{repo:&repo,deadline:Instant::now()+Duration::from_secs(4),visited:0,excluded:0,items:Vec::new(),partial:false};
     diff.walk(old,Some(new),"",0)?;
     diff.items.sort_by(|a,b|a["path"].as_str().cmp(&b["path"].as_str()));
@@ -209,7 +228,7 @@ pub(super) fn patch(root:&Path,a:&Value)->Result<Value>{
     let head=field(a,"head",64,true)?;let sha=field(a,"sha",64,true)?;let path=field(a,"path",4096,true)?;
     ensure!(path.split('/').all(safe_component),"Excluded or unsupported Git path");
     ensure!(git_head(root)["commit"]==head,"Git HEAD changed; refresh history");
-    let repo=open_local(root)?;let (old,new,parent)=comparison(&repo,head,sha)?;
+    let repo=open_local(root)?;let (old,new,parent)=comparison(&repo,head,sha,a)?;
     let before=text_at(&repo,old,path)?;let after=text_at(&repo,Some(new),path)?;
     ensure!(before.is_some()||after.is_some(),"File is unavailable in commit trees");
     let patch=line_diff(before.as_ref().map(|v|v.0.as_str()).unwrap_or(""),after.as_ref().map(|v|v.0.as_str()).unwrap_or(""))?;
@@ -225,6 +244,29 @@ mod tests{
             .args(["-c","user.name=Architect Fixture","-c","user.email=fixture@example.invalid","-c","commit.gpgsign=false","-c","core.hooksPath=disabled-hooks"])
             .args(args).output().unwrap();
         assert!(output.status.success(),"git fixture failed: {}",String::from_utf8_lossy(&output.stderr));
+    }
+    #[test]fn merge_history_and_explicit_parent_comparison(){
+        let dir=std::env::temp_dir().join(format!("architect-merge-{}",Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();
+        git(&root,&["init","-b","main","--object-format=sha256"]);
+        fs::write(root.join("base.txt"),"base\n").unwrap();git(&root,&["add","."]);git(&root,&["commit","-m","Base"]);
+        git(&root,&["checkout","-b","side"]);fs::write(root.join("side.txt"),"side\n").unwrap();git(&root,&["add","."]);git(&root,&["commit","-m","Side"]);
+        git(&root,&["checkout","main"]);fs::write(root.join("main.txt"),"main\n").unwrap();git(&root,&["add","."]);git(&root,&["commit","-m","Main"]);
+        git(&root,&["merge","--no-ff","side","-m","Merge fixture"]);git(&root,&["gc","--prune=now"]);
+        let first=history(&root,&json!({})).unwrap();
+        assert_eq!(first["items"].as_array().unwrap().len(),3);
+        assert_eq!(first["items"][0]["parents"].as_array().unwrap().len(),2);
+        let all=history(&root,&json!({"order":"all-parents","limit":2})).unwrap();
+        let second=history(&root,&json!({"order":"all-parents","limit":2,"head":all["head"],"offset":2})).unwrap();
+        assert_eq!(second["items"][0]["subject"],"Side");assert_eq!(second["items"][1]["subject"],"Base");
+        let side=second["items"][0]["sha"].clone();
+        assert!(changes(&root,&json!({"head":all["head"],"sha":side})).is_err());
+        assert_eq!(changes(&root,&json!({"head":all["head"],"sha":side,"order":"all-parents"})).unwrap()["items"][0]["path"],"side.txt");
+        assert_eq!(changes(&root,&json!({"head":all["head"],"sha":all["head"],"parentIndex":0})).unwrap()["items"][0]["path"],"side.txt");
+        assert_eq!(changes(&root,&json!({"head":all["head"],"sha":all["head"],"parentIndex":1})).unwrap()["items"][0]["path"],"main.txt");
+        assert_eq!(patch(&root,&json!({"head":all["head"],"sha":all["head"],"parentIndex":1,"path":"main.txt"})).unwrap()["patch"],"+main\n");
+        assert!(changes(&root,&json!({"head":all["head"],"sha":all["head"],"parentIndex":2})).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
     #[test]fn packed_commit_history_sha1_sha256_and_scope(){
         for format in ["sha1","sha256"]{
