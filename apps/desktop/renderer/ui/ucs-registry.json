@@ -1,0 +1,266 @@
+{
+  "format": "architect-composition-v1",
+  "library": "architect.native.v1",
+  "components": {
+    "component.architect-shell": {
+      "kind": "Frame",
+      "slots": [
+        "body"
+      ],
+      "props": [
+        "expanded",
+        "nativeTitle",
+        "shellChrome"
+      ],
+      "states": [
+        "Default"
+      ],
+      "rootOnly": true,
+      "roles": [
+        "knowledge",
+        "architecture",
+        "ui-ux",
+        "timeline",
+        "registers",
+        "archive",
+        "repository",
+        "github",
+        "collaboration",
+        "chat",
+        "context",
+        "project-settings",
+        "export-project"
+      ]
+    },
+    "layout.workspace-page": {
+      "kind": "Frame",
+      "slots": [
+        "body",
+        "actions"
+      ],
+      "props": [
+        "nativeTitle"
+      ],
+      "states": [
+        "Default"
+      ],
+      "roles": [
+        "knowledge-page",
+        "architecture-dialog"
+      ]
+    },
+    "component.layout": {
+      "kind": "Frame",
+      "slots": [
+        "body"
+      ],
+      "props": [
+        "nativeTitle",
+        "layout"
+      ],
+      "states": [
+        "Default"
+      ],
+      "roles": [
+        "knowledge-workspace",
+        "arch-layout",
+        "arch-list",
+        "arch-detail"
+      ]
+    },
+    "component.workspace-empty": {
+      "kind": "Card",
+      "slots": [],
+      "props": [
+        "icon"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.panel": {
+      "kind": "Card",
+      "slots": [
+        "body",
+        "actions"
+      ],
+      "props": [
+        "expanded",
+        "collapsible"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.text": {
+      "kind": "Text",
+      "slots": [],
+      "props": [
+        "textRole",
+        "nativeTitle"
+      ],
+      "states": [
+        "Default"
+      ],
+      "roles": [
+        "muted",
+        "status",
+        "alert"
+      ]
+    },
+    "component.button": {
+      "kind": "Button",
+      "slots": [],
+      "props": [
+        "icon",
+        "size",
+        "presentation",
+        "actionLabel"
+      ],
+      "states": [
+        "Default",
+        "Disabled",
+        "Loading"
+      ],
+      "variants": true
+    },
+    "component.button-group": {
+      "kind": "Frame",
+      "slots": [
+        "body"
+      ],
+      "props": [],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.divider": {
+      "kind": "Text",
+      "slots": [],
+      "props": [],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.collection-header": {
+      "kind": "Frame",
+      "slots": [
+        "body"
+      ],
+      "props": [
+        "actionLabel"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ]
+    },
+    "component.field-label": {
+      "kind": "Input",
+      "slots": [
+        "body"
+      ],
+      "props": [
+        "nativeTitle"
+      ],
+      "states": [
+        "Default"
+      ],
+      "roles": [
+        "search"
+      ]
+    },
+    "component.field-input": {
+      "kind": "Input",
+      "slots": [],
+      "props": [
+        "nativeTitle",
+        "actionLabel"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ],
+      "freeRole": true
+    },
+    "component.field-select": {
+      "kind": "Input",
+      "slots": [
+        "body"
+      ],
+      "props": [
+        "nativeTitle",
+        "actionLabel"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ],
+      "roles": [
+        "collection-filter"
+      ],
+      "onlyChildren": [
+        "component.field-option"
+      ]
+    },
+    "component.field-option": {
+      "kind": "Input",
+      "slots": [],
+      "props": [],
+      "states": [
+        "Default"
+      ],
+      "onlyParent": "component.field-select"
+    },
+    "component.accordion": {
+      "kind": "Accordion",
+      "slots": [
+        "body"
+      ],
+      "props": [
+        "expanded"
+      ],
+      "states": [
+        "Default"
+      ]
+    },
+    "component.list-row": {
+      "kind": "Button",
+      "slots": [
+        "body"
+      ],
+      "props": [
+        "actionLabel",
+        "selected"
+      ],
+      "states": [
+        "Default",
+        "Disabled"
+      ]
+    },
+    "component.action-menu": {
+      "kind": "Button",
+      "slots": [
+        "body"
+      ],
+      "props": [],
+      "states": [
+        "Default",
+        "Disabled"
+      ],
+      "onlyChildren": [
+        "component.button"
+      ]
+    },
+    "component.icon": {
+      "kind": "Text",
+      "slots": [],
+      "props": [
+        "icon"
+      ],
+      "states": [
+        "Default"
+      ]
+    }
+  }
+}
