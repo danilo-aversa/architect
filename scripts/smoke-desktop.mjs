@@ -184,6 +184,37 @@ try{
  await historyDialog.getByRole("button",{name:"Changed files",exact:true}).click();await historyDialog.getByRole("button",{name:/^history.txt modified/}).click();const patch=historyDialog.getByLabel("Local commit diff",{exact:true});await patch.waitFor();assert.ok((await patch.innerText()).includes("-old"));assert.ok((await patch.innerText()).includes("+new"));
  await page.keyboard.press("Escape");await historyDialog.waitFor({state:"detached"});
  const nativeChanges=await page.evaluate(({p,head})=>window.architect.call("repository.git.changes",{projectId:p,head,sha:head}),{p:project.id,head:secondGit});assert.equal(nativeChanges.items.length,1);assert.equal(nativeChanges.items[0].path,"history.txt");
+ git("switch","-c","fixture-side",firstGit);
+ await writeFile(join(source,"side.txt"),"from side branch\n");
+ git("add","side.txt");git("commit","-m","Side history fixture");const sideGit=git("rev-parse","HEAD");
+ git("switch","main");git("merge","--no-ff","fixture-side","-m","Merge history fixture");const mergeGit=git("rev-parse","HEAD");
+ await page.getByRole("button",{name:"Refresh Git HEAD",exact:true}).click();await gitHead.getByText(mergeGit.slice(0,12),{exact:true}).waitFor();
+ await page.getByRole("button",{name:"Git history",exact:true}).click();
+ await historyDialog.getByRole("button",{name:/^Merge history fixture/}).waitFor();
+ assert.equal(await historyDialog.getByRole("button",{name:/^Side history fixture/}).count(),0);
+ await historyDialog.getByRole("button",{name:"All parents",exact:true}).click();
+ await historyDialog.getByRole("button",{name:/^Side history fixture/}).waitFor();
+ await historyDialog.getByRole("button",{name:/^Merge history fixture/}).click();
+ await historyDialog.getByRole("button",{name:"Changed files",exact:true}).click();
+ await historyDialog.getByRole("button",{name:/^side.txt added/}).waitFor();
+ await historyDialog.getByRole("button",{name:/^Parent 2/}).click();
+ await historyDialog.getByRole("button",{name:"Changed files",exact:true}).click();
+ await historyDialog.getByRole("button",{name:/^history.txt modified/}).click();
+ await patch.waitFor();assert.ok((await patch.innerText()).includes("+new"));
+ const mergePages=await page.evaluate(async({projectId,head})=>{
+  const seed={projectId,head,order:"all-parents",limit:1};
+  const items=[];
+  for(let offset=0;offset!==null;){
+   const response=await window.architect.call("repository.git.history",{...seed,offset});
+   items.push(...response.items.map(v=>v.sha));offset=response.nextOffset;
+   if(items.length>8)throw Error("Git pagination did not end");
+  }
+  return items;
+ },{projectId:project.id,head:mergeGit});
+ assert.deepEqual(mergePages,[mergeGit,secondGit,sideGit,firstGit]);
+ await assert.rejects(page.evaluate(({projectId,head,sha})=>window.architect.call("repository.git.changes",{projectId,head,sha}),{projectId:project.id,head:mergeGit,sha:sideGit}),/not in the selected bounded history/);
+ await page.keyboard.press("Escape");await historyDialog.waitFor({state:"detached"});
+ console.log("Local Git merge history: all parents, distinct parent comparisons, pagination and history scope PASS");
  await writeFile(join(source,".git","HEAD"),firstGit+"\n");await page.getByRole("button",{name:"Refresh Git HEAD",exact:true}).click();await gitHead.getByText(firstGit.slice(0,12),{exact:true}).waitFor();await gitHead.getByText("Detached HEAD",{exact:true}).waitFor();
  assert.equal(await page.evaluate(async p=>(await window.architect.call("repository.git.head",{projectId:p})).commit,project.id),firstGit);
  console.log("Local Git history and diff: packed SHA-256 commits, actual native object tree, desktop history and text comparison PASS");
