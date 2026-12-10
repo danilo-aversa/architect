@@ -274,7 +274,7 @@ export function workspaceComposition(includeShell=true):StudioDocument{
 /** Source-defined UI/UX catalogue. The owner supplies visible data and
  * symbolic actions; the same editable nodes are used by the running route. */
 export type CatalogueNativeDetail={name:string;key:string;revision:string|null;archived:boolean;theme:"Current"|"Light"|"Dark";saveDisabled:boolean;canDesign:boolean;hasConcept:boolean};
-export type CatalogueCompositionData={viewport?:{width:number;height:number};detail?:CatalogueNativeDetail;projectName:string;chrome:ArchitectShellChrome;expanded:boolean;query:string;archived:boolean;subtype:string;types:readonly string[];filters:readonly {label:string;value:string}[];items:readonly {id:string;name:string;type:string;matches:readonly string[]}[];selectedId?:string;more:boolean;busy:boolean;blocked:boolean;dirty:boolean;message:string;error:string};
+export type CatalogueCompositionData={discoverAvailable?:boolean;viewport?:{width:number;height:number};detail?:CatalogueNativeDetail;projectName:string;chrome:ArchitectShellChrome;expanded:boolean;query:string;archived:boolean;subtype:string;types:readonly string[];filters:readonly {label:string;value:string}[];items:readonly {id:string;name:string;type:string;matches:readonly string[]}[];selectedId?:string;more:boolean;busy:boolean;blocked:boolean;dirty:boolean;message:string;error:string};
 export function catalogueComposition(data:CatalogueCompositionData,scope:"screen"|"page"|"rail"="screen"):StudioDocument{
  const frame:StudioFrame={name:data.detail?("UI/UX "+data.detail.name).slice(0,64):"UI/UX catalogue",width:data.viewport?.width||1320,height:data.viewport?.height||850,background:"",compositionVersion:1},nodes:StudioNode[]=[];
  function stableId(key:string){const parts=[2166136261,2246822507,3266489909,668265263].map(seed=>{let h=seed;for(const c of key)h=Math.imul(h^c.charCodeAt(0),16777619)>>>0;return h.toString(16).padStart(8,"0");}).join("");return parts.slice(0,8)+"-"+parts.slice(8,12)+"-"+parts.slice(12,16)+"-"+parts.slice(16,20)+"-"+parts.slice(20,32);}
@@ -286,6 +286,7 @@ export function catalogueComposition(data:CatalogueCompositionData,scope:"screen
  const layout=page?put("layout","component.layout","Catalogue layout",page,{nativeTitle:"arch-layout"}):undefined;
  const rail=put("rail","component.layout","Architecture records",layout,{nativeTitle:"arch-list"});
  const header=put("header","component.collection-header","UI/UX catalogue",rail,{value:"New entity",actionLabel:"create",state:data.blocked?"Disabled":"Default"});
+ if(data.discoverAvailable)put("discover","component.button","Discover UI",header,{presentation:"icon",icon:"search",actionLabel:"catalogue:discover",state:data.blocked||data.dirty?"Disabled":"Default"});
  put("seed","component.button","Import Architect UI catalogue",header,{presentation:"icon",icon:"library",actionLabel:"seed",state:data.blocked||data.dirty?"Disabled":"Default"});
  const transfer=put("transfer","component.action-menu","Catalogue transfer",header,{state:data.blocked||data.dirty?"Disabled":"Default"});
  if(!data.detail&&!data.selectedId)put("catalogue-design","component.button","Design catalogue from source",header,{presentation:"icon",icon:"lab",actionLabel:"catalogue:design",state:data.blocked?"Disabled":"Default"});
