@@ -380,20 +380,24 @@ function RegisterFilterDialog({columns,filters,onApply,onClose}:{
  </ModalWindow>;
 }
 
-type LinkedRegisterKind="work"|"chat";
+type LinkedRegisterKind="work"|"chat"|"architecture";
 type WorkQueueItem={id:string;workId:string;title:string;status:string;priority:string;owner:string;area:string};
 type ChatSlotItem={id:string;label:string;availability:string;role:string;area:string};
+type ArchitectureInventoryItem={id:string;name:string;kind:string;status:string;description:string;archived:boolean};
 type LinkedRegisterRow={target:RegisterTarget;values:string[]};
 type LinkedRegisterPage<T>={items:T[];nextOffset:number|null};
 const linkedPageSize=20;
 const linkedRegisters={
- work:{name:"Work queue",filter:"status",statuses:["Open","In progress","Done","Archived"],
+ work:{name:"Work queue",filter:"status",all:"All statuses",options:["Open","In progress","Done","Archived"],
   columns:["Work ID","Title","Status","Priority","Owner","Area"],titleColumn:1,empty:"No matching work items"},
- chat:{name:"Chat slots",filter:"availability",statuses:["Free","Reserved","Busy","Suspended"],
-  columns:["Slot","Availability","Role","Area"],titleColumn:0,empty:"No matching chat slots"}
+ chat:{name:"Chat slots",filter:"availability",all:"All availability states",options:["Free","Reserved","Busy","Suspended"],
+  columns:["Slot","Availability","Role","Area"],titleColumn:0,empty:"No matching chat slots"},
+ architecture:{name:"Architecture inventory",filter:"type",all:"All types",
+  options:["Component","Interface","Contract","Data entity","State machine","Event","Technology"],
+  columns:["Record","Type","Status","Description"],titleColumn:0,empty:"No matching architecture records"}
 };
 
-async function loadLinkedRegister(kind:LinkedRegisterKind,projectId:string,query:string,filter:string,offset:number):Promise<LinkedRegisterPage<LinkedRegisterRow>>{
+async function loadLinkedRegister(kind:LinkedRegisterKind,projectId:string,query:string,filter:string,offset:number,archived:boolean):Promise<LinkedRegisterPage<LinkedRegisterRow>>{
  const input={projectId,query,offset,limit:linkedPageSize};
  if(kind==="work"){
   const page=await api.call<LinkedRegisterPage<WorkQueueItem>>("work.list",{...input,status:filter});
@@ -402,10 +406,17 @@ async function loadLinkedRegister(kind:LinkedRegisterKind,projectId:string,query
    values:[item.workId,item.title,item.status,item.priority,item.owner,item.area]
   }))};
  }
- const page=await api.call<LinkedRegisterPage<ChatSlotItem>>("chat.list",{...input,availability:filter});
+ if(kind==="chat"){
+  const page=await api.call<LinkedRegisterPage<ChatSlotItem>>("chat.list",{...input,availability:filter});
+  return {nextOffset:page.nextOffset,items:page.items.map(item=>({
+   target:{id:item.id,name:item.label,targetKind:"chat",archived:false},
+   values:[item.label,item.availability,item.role,item.area]
+  }))};
+ }
+ const page=await api.call<LinkedRegisterPage<ArchitectureInventoryItem>>("architecture.list",{...input,entityKind:filter,domain:"model",archived});
  return {nextOffset:page.nextOffset,items:page.items.map(item=>({
-  target:{id:item.id,name:item.label,targetKind:"chat",archived:false},
-  values:[item.label,item.availability,item.role,item.area]
+  target:{id:item.id,name:item.name,targetKind:"entity",archived:item.archived,kind:item.kind},
+  values:[item.name,item.kind,item.status,item.description]
  }))};
 }
 
@@ -413,23 +424,26 @@ function LinkedRegister({kind,projectId,onOpen}:{kind:LinkedRegisterKind;project
  const definition=linkedRegisters[kind];
  const title=definition.name.toLowerCase();
  const [query,setQuery]=useState(""),[filter,setFilter]=useState("");
+ const [archived,setArchived]=useState(false);
  const [offset,setOffset]=useState(0),[refresh,setRefresh]=useState(0);
  const [page,setPage]=useState<LinkedRegisterPage<LinkedRegisterRow>|null>(null),[error,setError]=useState("");
  useEffect(()=>{
   let current=true;
   setPage(null);setError("");
   const timer=setTimeout(()=>{
-   void loadLinkedRegister(kind,projectId,query,filter,offset)
+   void loadLinkedRegister(kind,projectId,query,filter,offset,archived)
     .then(result=>{if(current)setPage(result);})
     .catch(reason=>{if(current)setError(String(reason));});
   },120);
   return()=>{current=false;clearTimeout(timer);};
- },[kind,projectId,query,filter,offset,refresh]);
- useEffect(()=>api.onCollaborationChanged(change=>{
-  if(change.projectId===projectId&&change.kind===kind){
-   setOffset(0);setRefresh(value=>value+1);
-  }
- }),[kind,projectId]);
+ },[kind,projectId,query,filter,offset,archived,refresh]);
+ useEffect(()=>{
+  const reload=({projectId:changedProject}:{projectId:string})=>{
+   if(changedProject===projectId){setOffset(0);setRefresh(value=>value+1);}
+  };
+  if(kind==="architecture")return api.onArchitectureChanged(reload);
+  return api.onCollaborationChanged(change=>{if(change.kind===kind)reload(change);});
+ },[kind,projectId]);
  const next=page?.nextOffset;
  return <>
   <RecordToolbar label={definition.name}>
@@ -438,9 +452,11 @@ function LinkedRegister({kind,projectId,onOpen}:{kind:LinkedRegisterKind;project
   <Layout className="context-tools register-filters">
    <FieldInput aria-label={"Search "+title} placeholder={"Search "+title} value={query} onChange={event=>{setQuery(event.target.value);setOffset(0);}}/>
    <FieldSelect aria-label={"Filter "+title+" by "+definition.filter} value={filter} onChange={event=>{setFilter(event.target.value);setOffset(0);}}>
-    <FieldOption value="">{kind==="work"?"All statuses":"All availability states"}</FieldOption>
-    {definition.statuses.map(value=><FieldOption key={value} value={value}>{value}</FieldOption>)}
+    <FieldOption value="">{definition.all}</FieldOption>
+    {definition.options.map(value=><FieldOption key={value} value={value}>{value}</FieldOption>)}
    </FieldSelect>
+   {kind==="architecture"&&<Checkbox label="Archived architecture records" checked={archived}
+    onChange={value=>{setArchived(value);setOffset(0);}}/>}
   </Layout>
   {error?<Text as="p" role="alert">{error}</Text>:!page?<Text as="p" role="status">{"Loading "+title+"…"}</Text>:page.items.length===0?
     <WorkspaceEmpty icon="office" message={definition.empty}/>:
@@ -574,7 +590,7 @@ export function RegisterPanel({projectId,onClose,onOpenReference}:{projectId:str
  function csv(v:Scalar){let s=display(v);if(typeof v==="string"&&/^[\s]*[=+\-@]|^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}
  async function copyPage(){if(!result)return;if(hasDraft()||hasPending()){setMessage("Save or reset cell drafts before copying.");return;}const c=visibleColumns;const output=[c.map(x=>csv(x.name)).join(","),...result.items.map(r=>c.map(x=>csv((r.cells[x.id]||blank).value)).join(","))].join("\r\n");try{if(new TextEncoder().encode(output).length>65536)throw Error("Page exceeds clipboard limit; use the project JSON export or filter rows");await api.copyText(output);setMessage("Current page CSV copied");}catch(e){setMessage(String(e));}}
  return <WorkspacePage title="Registers" className="register-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}>
- <Layout className="register-layout"><Layout as="section" aria-label="Register collection" className="register-list"><CollectionHeader label="Registers" addLabel="New register" onAdd={()=>form("new")} disabled={busy}/><AccordionSection label="Import data"><FieldLabel className="edit-label">Import delimiter<FieldSelect aria-label="Import delimiter" value={delimiter} disabled={busy} onChange={e=>setDelimiter(e.target.value)}><FieldOption value="comma">Comma (CSV)</FieldOption><FieldOption value="semicolon">Semicolon (CSV)</FieldOption><FieldOption value="tab">Tab (TSV)</FieldOption></FieldSelect></FieldLabel><Button disabled={busy} onClick={()=>importCsv()}>Import CSV / TSV</Button><Button disabled={busy} onClick={()=>importCsv("xlsx")}>Import Excel workbook</Button></AccordionSection>{(["work","chat"] as const).map(kind=><ListRow key={kind} selected={linked===kind} disabled={busy} onClick={()=>chooseLinkedRegister(kind)}>{linkedRegisters[kind].name}</ListRow>)}{tables.map(t=><ListRow key={t.id} selected={t.id===active} onClick={()=>choose(t.id)} disabled={busy}>{t.name}</ListRow>)}{tableMore!==null&&<Button onClick={()=>list(tableMore)}>More registers</Button>}</Layout>
+ <Layout className="register-layout"><Layout as="section" aria-label="Register collection" className="register-list"><CollectionHeader label="Registers" addLabel="New register" onAdd={()=>form("new")} disabled={busy}/><AccordionSection label="Import data"><FieldLabel className="edit-label">Import delimiter<FieldSelect aria-label="Import delimiter" value={delimiter} disabled={busy} onChange={e=>setDelimiter(e.target.value)}><FieldOption value="comma">Comma (CSV)</FieldOption><FieldOption value="semicolon">Semicolon (CSV)</FieldOption><FieldOption value="tab">Tab (TSV)</FieldOption></FieldSelect></FieldLabel><Button disabled={busy} onClick={()=>importCsv()}>Import CSV / TSV</Button><Button disabled={busy} onClick={()=>importCsv("xlsx")}>Import Excel workbook</Button></AccordionSection>{(["work","chat","architecture"] as const).map(kind=><ListRow key={kind} selected={linked===kind} disabled={busy} onClick={()=>chooseLinkedRegister(kind)}>{linkedRegisters[kind].name}</ListRow>)}{tables.map(t=><ListRow key={t.id} selected={t.id===active} onClick={()=>choose(t.id)} disabled={busy}>{t.name}</ListRow>)}{tableMore!==null&&<Button onClick={()=>list(tableMore)}>More registers</Button>}</Layout>
  <Layout as="section" className="register-main">
  {linked&&<LinkedRegister key={projectId+linked} kind={linked} projectId={projectId} onOpen={onOpenReference}/>}
  {!linked&&result&&<><RecordToolbar label={result.register.name}><Button presentation="icon" aria-label="Rename" title="Rename" onClick={()=>form("rename")} disabled={busy}><Icon name="edit"/></Button><Button onClick={()=>form("column")} disabled={busy}>Add column</Button><Button disabled={busy||loading||!allColumns.length} onClick={()=>{if(canLeave())setColumnEdit(result.register);}}>Edit column</Button><Button variant="primary" onClick={addRow} disabled={busy||!result.register.columns.length}>Add row</Button><Button disabled={busy||loading||!result.items.length||!result.register.columns.length} onClick={()=>{if(hasDraft()||hasPending()){setMessage("Save or reset cell drafts before pasting.");return;}setPaste({...result,register:{...result.register,columns:visibleColumns}});}}>Paste TSV</Button><Button presentation="icon" aria-label="Refresh" title="Refresh" onClick={()=>{if(canLeave())void load();}}><Icon name="clock"/></Button></RecordToolbar>
