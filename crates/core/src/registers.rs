@@ -355,12 +355,15 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
     let filters=normalize_filters(cols,a.get("filters"))?;
     let (limit,offset)=page(a);let limit=limit.min(MAX_ROWS);
     let row_position=|r:&Row<'_>|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?));
+    let order=if direction=="desc"{"DESC"}else{"ASC"};
     let ids=if sort.is_empty()&&q.is_empty()&&filters.is_empty(){
-        let mut st=c.prepare("SELECT id,position FROM register_rows WHERE register_id=? ORDER BY position LIMIT ? OFFSET ?")?;
+        let sql=format!("SELECT id,position FROM register_rows WHERE register_id=? ORDER BY position {order} LIMIT ? OFFSET ?");
+        let mut st=c.prepare(&sql)?;
         let rows=st.query_map(params![t,limit+1,offset],row_position)?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     }else{
-        let order=if direction=="desc"{"DESC"}else{"ASC"};
+        // Apply the direction to row order only when no column supplies the primary order.
+        let position_order=if sort.is_empty(){order}else{"ASC"};
         // JSON preserves type and null. Sort nulls last; position is the stable tie-break.
         let sql=format!("WITH rules AS MATERIALIZED (
                 SELECT json_extract(value,'$.columnId') cid,json_extract(value,'$.operator') op,
@@ -387,7 +390,7 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
                          END)
                 END) IS NOT TRUE)
             ORDER BY CASE WHEN ?1='' THEN 0 WHEN sc.value IS NULL OR json_type(sc.value)='null' THEN 1 ELSE 0 END,
-            json_extract(sc.value,'$') {order},r.position,r.id LIMIT ?4 OFFSET ?5");
+            json_extract(sc.value,'$') {order},r.position {position_order},r.id LIMIT ?4 OFFSET ?5");
         let mut st=c.prepare(&sql)?;
         let rows=st.query_map(params![sort,t,q,limit+1,offset,serde_json::to_string(&filters)?],row_position)?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
@@ -994,6 +997,35 @@ mod tests{
         assert_eq!(a["items"][0]["cells"][&n]["value"],0);assert_eq!(a["items"][1]["cells"][&n]["value"],2);assert_eq!(a["nextOffset"],2);
         let b=dispatch(&mut c,"register.query",&json!({"projectId":p,"registerId":t,"sortColumnId":n,"limit":2,"offset":2})).unwrap();
         assert_eq!(b["items"][0]["cells"][&n]["value"],10);assert_eq!(b["nextOffset"],Value::Null);
+    }
+    #[test]
+    fn descending_row_order_respects_paging_and_filters() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let t = uid();
+        let n = uid();
+        dispatch(&mut c, "register.create", &json!({"projectId":p,"registerId":t,"name":"Rows"})).unwrap();
+        dispatch(&mut c, "register.column.add", &json!({"projectId":p,"registerId":t,"columnId":n,"name":"Value","kind":"Number","revision":"1"})).unwrap();
+        for v in [10, 0, 20, 30] {
+            let r = uid();
+            dispatch(&mut c, "register.row.add", &json!({"projectId":p,"registerId":t,"rowId":r})).unwrap();
+            dispatch(&mut c, "register.cell.set", &json!({"projectId":p,"registerId":t,"rowId":r,"columnId":n,"value":v,"revision":"0"})).unwrap();
+        }
+        let positions = |page: &Value| page["items"].as_array().unwrap().iter()
+            .map(|row| row["position"].as_i64().unwrap()).collect::<Vec<_>>();
+        let mut args = json!({"projectId":p,"registerId":t,"direction":"desc","limit":2});
+        let first = dispatch(&mut c, "register.query", &args).unwrap();
+        assert_eq!(positions(&first), [4, 3]);
+        assert_eq!(first["nextOffset"], 2);
+        args["offset"] = first["nextOffset"].clone();
+        let second = dispatch(&mut c, "register.query", &args).unwrap();
+        assert_eq!(positions(&second), [2, 1]);
+        assert!(second["nextOffset"].is_null());
+        args["offset"] = json!(0);
+        args["limit"] = json!(4);
+        args["filters"] = json!([{"columnId":n,"operator":"gt","value":0}]);
+        let filtered = dispatch(&mut c, "register.query", &args).unwrap();
+        assert_eq!(positions(&filtered), [4, 3, 1]);
     }
     #[test]
     fn register_paste_parses_grids_without_headers_or_cell_writes() {
