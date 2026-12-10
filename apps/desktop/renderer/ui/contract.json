@@ -166,8 +166,10 @@
     "studioNativeKind",
     "ArchitectureGraph",
     "ArchitectShell",
-    "CompositionRenderer",
-    "workspaceComposition"
+    "workspaceComposition",
+    "renderComposition",
+    "exportCompositionSource",
+    "importCompositionSource"
   ],
   "components": [
     "Accordion",
@@ -273,8 +275,7 @@
     "StudioWindow",
     "NativeComponentPreview",
     "ArchitectureGraph",
-    "ArchitectShell",
-    "CompositionRenderer"
+    "ArchitectShell"
   ],
   "layoutClasses": [
     "actions",
