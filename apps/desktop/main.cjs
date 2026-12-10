@@ -86,6 +86,25 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   ipcMain.handle("architect:github-detach",async(e,p,revision)=>{if(!trusted(e)||githubBusy.has(p))throw Error("GitHub operation unavailable");const v=await core.call("github.detach",{projectId:p,revision});githubTokens.delete(p);return v;});
   ipcMain.handle("architect:ui-screen",async(e,input)=>{if(!trusted(e)||!input||typeof input.scenario!=="string"||typeof input.theme!=="string"||typeof input.viewport!=="string")throw Error("Invalid screen request");return installedScreen({scenario:input.scenario,theme:input.theme,viewport:input.viewport},input.interactive===true,win);});
   ipcMain.handle("architect:call",(e,m,p)=>{if(!trusted(e)||!allowed.has(m))throw Error("Operation not available.");return core.call(m,p);});
+  ipcMain.handle("architect:git-worktree-metadata", async(event, projectId, approve) => {
+    if (!trusted(event) || typeof projectId !== "string" || typeof approve !== "boolean") {
+      throw Error("Operation not available.");
+    }
+    const instance = core;
+    if (!approve) return instance.call("repository.git.metadata.revoke",{projectId});
+    const observed = await instance.call("repository.git.head",{projectId});
+    if (observed.metadataAccess !== "required" || !trusted(event) || core !== instance) {
+      throw Error("Worktree metadata approval is unavailable.");
+    }
+    const result = await dialog.showOpenDialog(win,{
+      title:"Approve the main Git repository for this worktree", properties:["openDirectory"]
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    if (!trusted(event) || core !== instance) throw Error("Workspace changed while selecting the repository.");
+    return instance.call("repository.git.metadata.approve",{
+      projectId, mainRoot:result.filePaths[0], rootRevision:observed.rootRevision
+    });
+  });
   ipcMain.handle("architect:root",async e=>{if(!trusted(e))throw Error("Operation not available.");const r=await dialog.showOpenDialog(win,{properties:["openDirectory"]});return r.canceled?null:r.filePaths[0];});
   ipcMain.handle("architect:register-import",async(e,projectId,delimiter)=>{
     if(!trusted(e)||!["comma","semicolon","tab","xlsx"].includes(delimiter))throw Error("Invalid import request");

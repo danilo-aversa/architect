@@ -8,8 +8,9 @@ const MAX_CHANGES: usize = 500;
 
 type Entries = BTreeMap<String, Item>;
 
-fn read_index(root: &Path) -> Result<Option<Vec<u8>>> {
-    let path = root.join(".git").join("index");
+fn read_index(location: &GitLocation) -> Result<Option<Vec<u8>>> {
+    location.check_links()?;
+    let path = location.admin_path().join("index");
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -126,11 +127,11 @@ fn head_entries(
     Ok(())
 }
 
-pub(super) fn staged(root: &Path, args: &Value) -> Result<Value> {
+pub(super) fn staged(location: &GitLocation, args: &Value) -> Result<Value> {
     let head = field(args, "head", 64, true)?;
-    ensure!(git_head(root)["commit"] == head, "Git HEAD changed; refresh changes");
-    let repo = open_local(root)?;
-    let bytes = read_index(root)?;
+    ensure!(observe_git_head(location)["commit"] == head, "Git HEAD changed; refresh changes");
+    let repo = open_local(location)?;
+    let bytes = read_index(location)?;
     let deadline = Instant::now() + Duration::from_secs(4);
     let (mut indexed, mut conflicts, excluded_index) = match &bytes {
         Some(bytes) => index_entries(&decode_index(bytes, repo.object_hash())?, deadline, false)?,
@@ -183,7 +184,7 @@ pub(super) fn staged(root: &Path, args: &Value) -> Result<Value> {
             "afterMode":new.as_ref().map(|item|&item.kind)
         }));
     }
-    ensure!(git_head(root)["commit"] == head && read_index(root)? == bytes,
+    ensure!(observe_git_head(location)["commit"] == head && read_index(location)? == bytes,
         "Git HEAD or index changed; refresh changes");
     Ok(json!({
         "head": head, "index": index_revision(&bytes), "items": items, "partial": partial,
@@ -195,7 +196,7 @@ fn index_revision(bytes: &Option<Vec<u8>>) -> String {
     hash(bytes.as_deref().unwrap_or_default())
 }
 
-pub(super) fn staged_patch(root: &Path, args: &Value) -> Result<Value> {
+pub(super) fn staged_patch(location: &GitLocation, args: &Value) -> Result<Value> {
     let head = field(args, "head", 64, true)?;
     let revision = field(args, "index", 64, true)?;
     let path = field(args, "path", 4096, true)?;
@@ -203,9 +204,9 @@ pub(super) fn staged_patch(root: &Path, args: &Value) -> Result<Value> {
         path.split('/').count() <= 64 && path.split('/').all(safe_component),
         "Excluded or unsupported Git path"
     );
-    ensure!(git_head(root)["commit"] == head, "Git HEAD changed; refresh changes");
-    let repo = open_local(root)?;
-    let bytes = read_index(root)?;
+    ensure!(observe_git_head(location)["commit"] == head, "Git HEAD changed; refresh changes");
+    let repo = open_local(location)?;
+    let bytes = read_index(location)?;
     ensure!(index_revision(&bytes) == revision, "Git index changed; refresh changes");
 
     let commit = repo.find_commit(commit_id(head)?).map_err(|_| anyhow!("Git HEAD commit unavailable"))?;
@@ -228,7 +229,7 @@ pub(super) fn staged_patch(root: &Path, args: &Value) -> Result<Value> {
         before.as_ref().map(|item| item.0.as_str()).unwrap_or(""),
         after.as_ref().map(|item| item.0.as_str()).unwrap_or(""),
     )?;
-    ensure!(git_head(root)["commit"] == head && read_index(root)? == bytes,
+    ensure!(observe_git_head(location)["commit"] == head && read_index(location)? == bytes,
         "Git HEAD or index changed; refresh changes");
     Ok(json!({"head": head, "index": revision, "path": path, "patch": patch}))
 }
@@ -251,11 +252,11 @@ fn blob_id(kind: gix::hash::Kind, bytes: &[u8]) -> Result<gix::ObjectId> {
     digest.try_finalize().map_err(|_| anyhow!("Could not hash working file"))
 }
 
-pub(super) fn unstaged(root: &Path, args: &Value) -> Result<Value> {
+pub(super) fn unstaged(location: &GitLocation, args: &Value) -> Result<Value> {
     let head = field(args, "head", 64, true)?;
-    ensure!(git_head(root)["commit"] == head, "Git HEAD changed; refresh changes");
-    let repo = open_local(root)?;
-    let bytes = read_index(root)?;
+    ensure!(observe_git_head(location)["commit"] == head, "Git HEAD changed; refresh changes");
+    let repo = open_local(location)?;
+    let bytes = read_index(location)?;
     let deadline = Instant::now() + Duration::from_secs(4);
     let mut items = Vec::new();
     let mut partial = false;
@@ -275,7 +276,7 @@ pub(super) fn unstaged(root: &Path, args: &Value) -> Result<Value> {
                 unavailable += 1;
                 continue;
             }
-            let content = match worktree_content(root, &path) {
+            let content = match worktree_content(&location.source, &path) {
                 Ok(content) => content,
                 Err(_) => {
                     unavailable += 1;
@@ -310,7 +311,7 @@ pub(super) fn unstaged(root: &Path, args: &Value) -> Result<Value> {
             }));
         }
     }
-    ensure!(git_head(root)["commit"] == head && read_index(root)? == bytes,
+    ensure!(observe_git_head(location)["commit"] == head && read_index(location)? == bytes,
         "Git HEAD or index changed; refresh changes");
     Ok(json!({
         "head":head, "index":index_revision(&bytes), "items":items, "partial":partial,
@@ -318,7 +319,7 @@ pub(super) fn unstaged(root: &Path, args: &Value) -> Result<Value> {
     }))
 }
 
-pub(super) fn unstaged_patch(root: &Path, args: &Value) -> Result<Value> {
+pub(super) fn unstaged_patch(location: &GitLocation, args: &Value) -> Result<Value> {
     let head = field(args, "head", 64, true)?;
     let revision = field(args, "index", 64, true)?;
     let path = field(args, "path", 4096, true)?;
@@ -329,9 +330,9 @@ pub(super) fn unstaged_patch(root: &Path, args: &Value) -> Result<Value> {
     };
     ensure!(path.split('/').count() <= 64 && path.split('/').all(safe_component),
         "Excluded or unsupported Git path");
-    ensure!(git_head(root)["commit"] == head, "Git HEAD changed; refresh changes");
-    let repo = open_local(root)?;
-    let bytes = read_index(root)?;
+    ensure!(observe_git_head(location)["commit"] == head, "Git HEAD changed; refresh changes");
+    let repo = open_local(location)?;
+    let bytes = read_index(location)?;
     ensure!(index_revision(&bytes) == revision, "Git index changed; refresh changes");
     let data = bytes.as_deref().ok_or_else(|| anyhow!("Git index is unavailable"))?;
     let state = decode_index(data, repo.object_hash())?;
@@ -340,7 +341,7 @@ pub(super) fn unstaged_patch(root: &Path, args: &Value) -> Result<Value> {
     ensure!(!conflicts.contains(path), "Unmerged path; text comparison unavailable");
     let entry = entries.remove(path).ok_or_else(|| anyhow!("Path is unavailable from the Git index"))?;
     ensure!(entry.blob, "Symbolic link or submodule; text comparison unavailable");
-    let current = worktree_content(root, path)?;
+    let current = worktree_content(&location.source, path)?;
     let actual = current.as_deref().map(|bytes| blob_id(repo.object_hash(), bytes)).transpose()?;
     ensure!(actual == expected_worktree, "Working file changed; refresh changes");
     ensure!((!entry.id.is_null()).then_some(entry.id) != actual, "No unstaged text content change for this path");
@@ -352,7 +353,7 @@ pub(super) fn unstaged_patch(root: &Path, args: &Value) -> Result<Value> {
         ""
     };
     let patch = line_diff(&before, after)?;
-    ensure!(git_head(root)["commit"] == head && read_index(root)? == bytes,
+    ensure!(observe_git_head(location)["commit"] == head && read_index(location)? == bytes,
         "Git HEAD or index changed; refresh changes");
     Ok(json!({"head":head, "index":revision, "path":path, "patch":patch}))
 }

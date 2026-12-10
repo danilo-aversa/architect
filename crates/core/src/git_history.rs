@@ -2,24 +2,25 @@
 use super::*;
 #[path="git_index.rs"] mod git_index;
 
-pub(super) fn staged(root: &Path, args: &Value) -> Result<Value> {
-    git_index::staged(root, args)
+pub(super) fn staged(location: &GitLocation, args: &Value) -> Result<Value> {
+    git_index::staged(location, args)
 }
 
-pub(super) fn staged_patch(root: &Path, args: &Value) -> Result<Value> {
-    git_index::staged_patch(root, args)
+pub(super) fn staged_patch(location: &GitLocation, args: &Value) -> Result<Value> {
+    git_index::staged_patch(location, args)
 }
-pub(super) fn unstaged(root: &Path, args: &Value) -> Result<Value> {
-    git_index::unstaged(root, args)
+pub(super) fn unstaged(location: &GitLocation, args: &Value) -> Result<Value> {
+    git_index::unstaged(location, args)
 }
 
-pub(super) fn unstaged_patch(root: &Path, args: &Value) -> Result<Value> {
-    git_index::unstaged_patch(root, args)
+pub(super) fn unstaged_patch(location: &GitLocation, args: &Value) -> Result<Value> {
+    git_index::unstaged_patch(location, args)
 }
 
 const MAX_HISTORY_OFFSET:u64=5000;
-fn open_local(root:&Path)->Result<gix::Repository>{
-    let git=root.join(".git");
+fn open_local(location: &GitLocation)->Result<gix::Repository>{
+    location.check_links()?;
+    let git=location.common_path();
     let meta=fs::symlink_metadata(&git)?;
     ensure!(meta.is_dir()&&!linked(&meta),"External worktree metadata is not supported");
     for name in ["commondir","gitdir","objects/info/alternates","objects/info/http-alternates"]{
@@ -78,14 +79,14 @@ fn queue_parents(commit:&gix::Commit<'_>,all:bool,queue:&mut std::collections::V
     }
     !all||ids.next().is_none()
 }
-pub(super) fn history(root:&Path,a:&Value)->Result<Value>{
-    let observed=git_head(root);
+pub(super) fn history(location: &GitLocation,a:&Value)->Result<Value>{
+    let observed=observe_git_head(location);
     let head=observed["commit"].as_str().ok_or_else(||anyhow!("Git HEAD is not resolved"))?;
     let offset=a["offset"].as_u64().unwrap_or(0);
     ensure!(offset<MAX_HISTORY_OFFSET,"History offset exceeds local limit");
     if offset>0||a.get("head").is_some(){ensure!(a["head"]==head,"Git HEAD changed; refresh history");}
     let limit=a["limit"].as_u64().unwrap_or(25).clamp(1,50);
-    let repo=open_local(root)?;
+    let repo=open_local(location)?;
     let all=all_parents(a)?;let start=commit_id(head)?;
     let mut queue=std::collections::VecDeque::from([start]);
     let mut seen=std::collections::HashSet::from([start]);
@@ -113,7 +114,7 @@ pub(super) fn history(root:&Path,a:&Value)->Result<Value>{
         }
         at+=1;if !queue_parents(&commit,all,&mut queue,&mut seen){bounded=true;}
     }
-    ensure!(git_head(root)["commit"]==head,"Git HEAD changed; refresh history");
+    ensure!(observe_git_head(location)["commit"]==head,"Git HEAD changed; refresh history");
     if bounded{reason=Some("History traversal limit reached");}
     let next=if !queue.is_empty()&&at>=offset+limit{Some(at)}else{None};
     Ok(json!({"head":head,"branch":observed["branch"],"items":items,"nextOffset":next,"partial":reason.is_some(),"reason":reason,"order":if all{"all-parents"}else{"first-parent"}}))
@@ -202,15 +203,15 @@ impl TreeDiff<'_>{
         Ok(())
     }
 }
-pub(super) fn changes(root:&Path,a:&Value)->Result<Value>{
+pub(super) fn changes(location: &GitLocation,a:&Value)->Result<Value>{
     let head=field(a,"head",64,true)?;let sha=field(a,"sha",64,true)?;
-    ensure!(git_head(root)["commit"]==head,"Git HEAD changed; refresh history");
-    let repo=open_local(root)?;
+    ensure!(observe_git_head(location)["commit"]==head,"Git HEAD changed; refresh history");
+    let repo=open_local(location)?;
     let (old,new,parent)=comparison(&repo,head,sha,a)?;
     let mut diff=TreeDiff{repo:&repo,deadline:Instant::now()+Duration::from_secs(4),visited:0,excluded:0,items:Vec::new(),partial:false};
     diff.walk(old,Some(new),"",0)?;
     diff.items.sort_by(|a,b|a["path"].as_str().cmp(&b["path"].as_str()));
-    ensure!(git_head(root)["commit"]==head,"Git HEAD changed; refresh history");
+    ensure!(observe_git_head(location)["commit"]==head,"Git HEAD changed; refresh history");
     Ok(json!({"head":head,"sha":sha,"parent":parent,"items":diff.items,"partial":diff.partial,"excluded":diff.excluded}))
 }
 fn text_at(repo:&gix::Repository,tree:Option<gix::ObjectId>,path:&str)->Result<Option<(String,gix::ObjectId)>>{
@@ -244,15 +245,15 @@ fn line_diff(old:&str,new:&str)->Result<String>{
     }
     Ok(result)
 }
-pub(super) fn patch(root:&Path,a:&Value)->Result<Value>{
+pub(super) fn patch(location: &GitLocation,a:&Value)->Result<Value>{
     let head=field(a,"head",64,true)?;let sha=field(a,"sha",64,true)?;let path=field(a,"path",4096,true)?;
     ensure!(path.split('/').all(safe_component),"Excluded or unsupported Git path");
-    ensure!(git_head(root)["commit"]==head,"Git HEAD changed; refresh history");
-    let repo=open_local(root)?;let (old,new,parent)=comparison(&repo,head,sha,a)?;
+    ensure!(observe_git_head(location)["commit"]==head,"Git HEAD changed; refresh history");
+    let repo=open_local(location)?;let (old,new,parent)=comparison(&repo,head,sha,a)?;
     let before=text_at(&repo,old,path)?;let after=text_at(&repo,Some(new),path)?;
     ensure!(before.is_some()||after.is_some(),"File is unavailable in commit trees");
     let patch=line_diff(before.as_ref().map(|v|v.0.as_str()).unwrap_or(""),after.as_ref().map(|v|v.0.as_str()).unwrap_or(""))?;
-    ensure!(git_head(root)["commit"]==head,"Git HEAD changed; refresh history");
+    ensure!(observe_git_head(location)["commit"]==head,"Git HEAD changed; refresh history");
     Ok(json!({"head":head,"sha":sha,"parent":parent,"path":path,"before":before.map(|v|v.1.to_string()),"after":after.map(|v|v.1.to_string()),"patch":patch}))
 }
 
@@ -268,49 +269,51 @@ mod tests{
     #[test]fn merge_history_and_explicit_parent_comparison(){
         let dir=std::env::temp_dir().join(format!("architect-merge-{}",Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();
+            let location = GitLocation::ordinary(&root);
         git(&root,&["init","-b","main","--object-format=sha256"]);
         fs::write(root.join("base.txt"),"base\n").unwrap();git(&root,&["add","."]);git(&root,&["commit","-m","Base"]);
         git(&root,&["checkout","-b","side"]);fs::write(root.join("side.txt"),"side\n").unwrap();git(&root,&["add","."]);git(&root,&["commit","-m","Side"]);
         git(&root,&["checkout","main"]);fs::write(root.join("main.txt"),"main\n").unwrap();git(&root,&["add","."]);git(&root,&["commit","-m","Main"]);
         git(&root,&["merge","--no-ff","side","-m","Merge fixture"]);git(&root,&["gc","--prune=now"]);
-        let first=history(&root,&json!({})).unwrap();
+        let first=history(&location,&json!({})).unwrap();
         assert_eq!(first["items"].as_array().unwrap().len(),3);
         assert_eq!(first["items"][0]["parents"].as_array().unwrap().len(),2);
-        let all=history(&root,&json!({"order":"all-parents","limit":2})).unwrap();
-        let second=history(&root,&json!({"order":"all-parents","limit":2,"head":all["head"],"offset":2})).unwrap();
+        let all=history(&location,&json!({"order":"all-parents","limit":2})).unwrap();
+        let second=history(&location,&json!({"order":"all-parents","limit":2,"head":all["head"],"offset":2})).unwrap();
         assert_eq!(second["items"][0]["subject"],"Side");assert_eq!(second["items"][1]["subject"],"Base");
         let side=second["items"][0]["sha"].clone();
-        assert!(changes(&root,&json!({"head":all["head"],"sha":side})).is_err());
-        assert_eq!(changes(&root,&json!({"head":all["head"],"sha":side,"order":"all-parents"})).unwrap()["items"][0]["path"],"side.txt");
-        assert_eq!(changes(&root,&json!({"head":all["head"],"sha":all["head"],"parentIndex":0})).unwrap()["items"][0]["path"],"side.txt");
-        assert_eq!(changes(&root,&json!({"head":all["head"],"sha":all["head"],"parentIndex":1})).unwrap()["items"][0]["path"],"main.txt");
-        assert_eq!(patch(&root,&json!({"head":all["head"],"sha":all["head"],"parentIndex":1,"path":"main.txt"})).unwrap()["patch"],"+main\n");
-        assert!(changes(&root,&json!({"head":all["head"],"sha":all["head"],"parentIndex":2})).is_err());
+        assert!(changes(&location,&json!({"head":all["head"],"sha":side})).is_err());
+        assert_eq!(changes(&location,&json!({"head":all["head"],"sha":side,"order":"all-parents"})).unwrap()["items"][0]["path"],"side.txt");
+        assert_eq!(changes(&location,&json!({"head":all["head"],"sha":all["head"],"parentIndex":0})).unwrap()["items"][0]["path"],"side.txt");
+        assert_eq!(changes(&location,&json!({"head":all["head"],"sha":all["head"],"parentIndex":1})).unwrap()["items"][0]["path"],"main.txt");
+        assert_eq!(patch(&location,&json!({"head":all["head"],"sha":all["head"],"parentIndex":1,"path":"main.txt"})).unwrap()["patch"],"+main\n");
+        assert!(changes(&location,&json!({"head":all["head"],"sha":all["head"],"parentIndex":2})).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]fn packed_commit_history_sha1_sha256_and_scope(){
         for format in ["sha1","sha256"]{
             let dir=std::env::temp_dir().join(format!("architect-history-{}",Uuid::new_v4()));
             fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();
+            let location = GitLocation::ordinary(&root);
             git(&root,&["init","-b","main",&format!("--object-format={format}")]);
             fs::write(root.join("a.txt"),"one\n").unwrap();fs::write(root.join("removed.txt"),"remove\n").unwrap();git(&root,&["add","."]);git(&root,&["commit","-m","Initial fixture"]);
             fs::write(root.join("a.txt"),"two\n").unwrap();fs::remove_file(root.join("removed.txt")).unwrap();fs::create_dir(root.join("nested")).unwrap();fs::write(root.join("nested/new.txt"),"new\n").unwrap();fs::write(root.join(".env"),"PRIVATE=1\n").unwrap();git(&root,&["add","-A"]);git(&root,&["commit","-m","Second fixture"]);
             git(&root,&["gc","--prune=now"]);
-            let a=history(&root,&json!({"limit":1})).unwrap();
+            let a=history(&location,&json!({"limit":1})).unwrap();
             assert_eq!(a["items"][0]["subject"],"Second fixture");assert_eq!(a["nextOffset"],1);
-            let b=history(&root,&json!({"limit":1,"offset":1,"head":a["head"]})).unwrap();
+            let b=history(&location,&json!({"limit":1,"offset":1,"head":a["head"]})).unwrap();
             assert_eq!(b["items"][0]["subject"],"Initial fixture");assert_eq!(b["nextOffset"],Value::Null);
             assert_eq!(a["head"].as_str().unwrap().len(),if format=="sha256"{64}else{40});
             let args=json!({"head":a["head"],"sha":a["head"],"path":"a.txt"});
-            let changes=changes(&root,&args).unwrap();assert_eq!(changes["items"].as_array().unwrap().len(),3);
+            let changes=changes(&location,&args).unwrap();assert_eq!(changes["items"].as_array().unwrap().len(),3);
             assert!(changes["items"].as_array().unwrap().iter().any(|v|v["path"]=="nested/new.txt"&&v["status"]=="added"));
             assert!(changes["items"].as_array().unwrap().iter().any(|v|v["path"]=="removed.txt"&&v["status"]=="deleted"));
-            assert_eq!(patch(&root,&args).unwrap()["patch"],"-one\n+two\n");
-            let mut secret=args.clone();secret["path"]=json!(".env");assert!(patch(&root,&secret).is_err());
-            let mut added=args.clone();added["path"]=json!("nested/new.txt");assert_eq!(patch(&root,&added).unwrap()["patch"],"+new\n");
-            assert!(history(&root,&json!({"offset":1,"head":"other"})).is_err());
+            assert_eq!(patch(&location,&args).unwrap()["patch"],"-one\n+two\n");
+            let mut secret=args.clone();secret["path"]=json!(".env");assert!(patch(&location,&secret).is_err());
+            let mut added=args.clone();added["path"]=json!("nested/new.txt");assert_eq!(patch(&location,&added).unwrap()["patch"],"+new\n");
+            assert!(history(&location,&json!({"offset":1,"head":"other"})).is_err());
             fs::write(root.join(".git/objects/info/alternates"),"../other\n").unwrap();
-            assert!(history(&root,&json!({})).is_err());
+            assert!(history(&location,&json!({})).is_err());
             fs::remove_dir_all(dir).unwrap();
         }
     }
@@ -320,6 +323,7 @@ mod tests{
             let dir = std::env::temp_dir().join(format!("architect-index-{}", Uuid::new_v4()));
             fs::create_dir(&dir).unwrap();
             let root = dir.canonicalize().unwrap();
+            let location = GitLocation::ordinary(&root);
             git(&root, &["init", "-b", "main", &format!("--object-format={format}")]);
             git(&root, &["config", "core.autocrlf", "false"]);
             for (file, content) in [("edit.txt", "original\n"), ("delete.txt", "old\n")] {
@@ -328,7 +332,7 @@ mod tests{
             git(&root, &["add", "."]);
             git(&root, &["commit", "-m", "Initial state"]);
             let head = git_head(&root)["commit"].clone();
-            assert!(staged(&root, &json!({"head":head})).unwrap()["items"]
+            assert!(staged(&location, &json!({"head":head})).unwrap()["items"]
                 .as_array().unwrap().is_empty());
 
             fs::write(root.join("edit.txt"), "staged\n").unwrap();
@@ -340,7 +344,7 @@ mod tests{
             fs::write(root.join("intent.txt"), "intent\n").unwrap();
             git(&root, &["add", "--intent-to-add", "intent.txt"]);
 
-            let result = staged(&root, &json!({"head":head})).unwrap();
+            let result = staged(&location, &json!({"head":head})).unwrap();
             assert_eq!(result["excluded"], 1);
             let items = result["items"].as_array().unwrap();
             let paths = items.iter().map(|item| (item["path"].as_str(), item["status"].as_str()))
@@ -351,10 +355,10 @@ mod tests{
                 (Some("new.txt"), Some("added")),
             ]);
             let selection = json!({"head":head,"index":result["index"],"path":"edit.txt"});
-            assert_eq!(staged_patch(&root, &selection).unwrap()["patch"], "-original\n+staged\n");
+            assert_eq!(staged_patch(&location, &selection).unwrap()["patch"], "-original\n+staged\n");
 
 
-            let worktree = unstaged(&root, &json!({"head":head})).unwrap();
+            let worktree = unstaged(&location, &json!({"head":head})).unwrap();
             let work_items = worktree["items"].as_array().unwrap();
             assert_eq!(work_items.len(), 2);
             assert_eq!(work_items[0]["path"], "edit.txt");
@@ -363,12 +367,79 @@ mod tests{
             let work_selection = json!({
                 "head":head,"index":worktree["index"],"path":"edit.txt","after":work_items[0]["after"]
             });
-            assert_eq!(unstaged_patch(&root, &work_selection).unwrap()["patch"], "-staged\n+unstaged\n");
+            assert_eq!(unstaged_patch(&location, &work_selection).unwrap()["patch"], "-staged\n+unstaged\n");
             fs::write(root.join("edit.txt"), "newer\n").unwrap();
-            assert!(unstaged_patch(&root, &work_selection).unwrap_err().to_string().contains("Working file changed"));
+            assert!(unstaged_patch(&location, &work_selection).unwrap_err().to_string().contains("Working file changed"));
             git(&root, &["add", "edit.txt"]);
-            assert!(staged_patch(&root, &selection).unwrap_err().to_string().contains("index changed"));
+            assert!(staged_patch(&location, &selection).unwrap_err().to_string().contains("index changed"));
             fs::remove_dir_all(dir).unwrap();
         }
+    }
+    #[test]
+    fn linked_worktree_git_access_is_explicit_project_scoped_and_uses_its_private_index() {
+        let temp = std::env::temp_dir().join(format!("architect-worktree-{}", Uuid::new_v4()));
+        fs::create_dir_all(temp.join("primary")).unwrap();
+        let primary = temp.join("primary");
+        let working = temp.join("linked");
+        git(&primary, &["init", "-b", "main", "--object-format=sha256"]);
+        git(&primary, &["config", "core.autocrlf", "false"]);
+        fs::write(primary.join("change.txt"), "initial\n").unwrap();
+        git(&primary, &["add", "change.txt"]);
+        git(&primary, &["commit", "-m", "Primary revision"]);
+        git(&primary, &["worktree", "add", "-b", "review", working.to_str().unwrap()]);
+        fs::write(working.join("change.txt"), "linked revision\n").unwrap();
+        git(&working, &["add", "change.txt"]);
+        git(&working, &["commit", "-m", "Linked revision"]);
+        fs::write(working.join("change.txt"), "staged in linked\n").unwrap();
+        git(&working, &["add", "change.txt"]);
+        fs::write(working.join("change.txt"), "changed in linked\n").unwrap();
+
+        let mut c = crate::init(Connection::open_in_memory().unwrap()).unwrap();
+        let create = |db: &mut Connection, name| {
+            crate::dispatch(db, "project.create", &json!({"name":name,"root":working})).unwrap()["id"].clone()
+        };
+        let project = create(&mut c, "Linked");
+        let other = create(&mut c, "Unapproved");
+        let call = crate::repository::dispatch;
+        let observe = |db: &mut Connection, p: &Value| {
+            call(db, "repository.git.head", &json!({"projectId":p})).unwrap()
+        };
+        let first = observe(&mut c, &project);
+        assert_eq!(first["metadataAccess"], "required");
+        let mut approve = json!({"projectId":project,"mainRoot":temp,"rootRevision":first["rootRevision"]});
+        assert!(call(&mut c, "repository.git.metadata.approve", &approve).is_err());
+        approve["mainRoot"] = json!(primary);
+        let allowed = call(&mut c, "repository.git.metadata.approve", &approve).unwrap();
+        let head = allowed["commit"].clone();
+        assert_eq!(allowed["metadataAccess"], "granted");
+        assert_eq!(allowed["branch"], "review");
+        assert_ne!(head, git_head(&primary.canonicalize().unwrap())["commit"]);
+        assert_eq!(observe(&mut c, &other)["metadataAccess"], "required");
+
+        let history = call(&mut c, "repository.git.history", &json!({"projectId":project,"head":head})).unwrap();
+        assert_eq!(history["items"][0]["subject"], "Linked revision");
+        for (method, expected) in [
+            ("repository.git.staged", "-linked revision\n+staged in linked\n"),
+            ("repository.git.unstaged", "-staged in linked\n+changed in linked\n"),
+        ] {
+            let result = call(&mut c, method, &json!({"projectId":project,"head":head})).unwrap();
+            let edit = &result["items"][0];
+            assert_eq!(edit["path"], "change.txt");
+            let patch = call(&mut c, &format!("{method}.patch"), &json!({
+                "projectId":project,"head":head,"index":result["index"],"path":edit["path"],"after":edit["after"]
+            })).unwrap();
+            assert_eq!(patch["patch"], expected);
+        }
+
+        let revoked = call(&mut c, "repository.git.metadata.revoke", &json!({"projectId":project})).unwrap();
+        assert_eq!(revoked["metadataAccess"], "required");
+        assert!(call(&mut c, "repository.git.history", &json!({"projectId":project,"head":head})).is_err());
+
+        call(&mut c, "repository.git.metadata.approve", &approve).unwrap();
+        crate::dispatch(&mut c, "project.update", &json!({"projectId":project,"name":"Linked","root":primary})).unwrap();
+        crate::dispatch(&mut c, "project.update", &json!({"projectId":project,"name":"Linked","root":working})).unwrap();
+        assert!(call(&mut c, "repository.git.metadata.approve", &approve).is_err());
+        assert_eq!(observe(&mut c, &project)["metadataAccess"], "required");
+        fs::remove_dir_all(temp).unwrap();
     }
 }
