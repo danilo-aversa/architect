@@ -228,7 +228,7 @@ export function reusableComponentSource(frame:StudioFrame,nodes:StudioNode[],id:
 }
 function componentAvailable(node:StudioNode,catalogue:StudioCatalogueItem[]){
  if(node.componentKey==="component.composed")return catalogue.some(item=>item.definition?.key===node.definition?.key&&item.definition?.revision===node.definition?.revision&&item.definition?.source===node.definition?.source&&item.available!==false);
- return componentAvailable(node,catalogue);
+ return catalogue.some(item=>item.key===node.componentKey&&item.revision===node.componentRevision&&item.available!==false);
 }
 function instanceNodes(n:StudioNode){
  const definition=readComponentDefinition(n.definition),root=definition.nodes.find(x=>!x.parentId)!;
@@ -602,12 +602,9 @@ function CompositionViewport({frame,nodes,edit,selected,onSelect,onAction,onNavi
  const initialized=useRef<Document|null>(null);
  function prepare(){
   const doc=ref.current?.contentDocument;
-  if(!doc||!doc.body||!doc.head||initialized.current===doc)return;
+  if(!doc||doc.URL!=="about:srcdoc"||!doc.body||!doc.head||initialized.current===doc)return;
   initialized.current=doc;
   try{
-   // The initial about:blank document is in quirks mode. Parse a static, script-free
-   // standards-mode shell before mounting the exact production components.
-   if(doc.compatMode!=="CSS1Compat"){doc.open();doc.write("<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>");doc.close();}
    if(doc.compatMode!=="CSS1Compat")throw Error("Composition viewport requires standards mode");
    doc.documentElement.lang=document.documentElement.lang||"en";
    const sheets=Array.from(document.querySelectorAll<HTMLLinkElement|HTMLStyleElement>("link[rel=stylesheet],style"));
@@ -626,7 +623,7 @@ function CompositionViewport({frame,nodes,edit,selected,onSelect,onAction,onNavi
   }catch(error){setFailure(String(error));}
  }
  useLayoutEffect(()=>{prepare();return()=>{initialized.current=null;};},[]);
- return <><iframe ref={ref} title="Composition viewport" sandbox="allow-same-origin" className="composition-viewport" onLoad={prepare}/>{failure&&<Text role="alert">{failure}</Text>}{mount&&createPortal(<ShellSurface fullLayout appearance={{theme:darkTheme?"dark":"light",density:"comfortable",accent:"blue",scale:{heading:1,description:1,detail:1}}}><CompositionCanvas frame={frame} nodes={nodes} edit={edit} selected={selected} onSelect={onSelect} onAction={onAction} onNavigate={onNavigate} darkTheme={darkTheme}/></ShellSurface>,mount)}</>;
+ return <><iframe ref={ref} title="Composition viewport" srcDoc={"<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>"} sandbox="allow-same-origin" className="composition-viewport" onLoad={prepare}/>{failure&&<Text role="alert">{failure}</Text>}{mount&&createPortal(<ShellSurface fullLayout appearance={{theme:darkTheme?"dark":"light",density:"comfortable",accent:"blue",scale:{heading:1,description:1,detail:1}}}><CompositionCanvas frame={frame} nodes={nodes} edit={edit} selected={selected} onSelect={onSelect} onAction={onAction} onNavigate={onNavigate} darkTheme={darkTheme}/></ShellSurface>,mount)}</>;
 }
 function frameTheme(theme:string):"light"|"dark"|"current"{return theme==="Light"?"light":theme==="Dark"?"dark":"current";}
 type Transform={id:string;rect:StudioRect};

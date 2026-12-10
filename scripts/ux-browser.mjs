@@ -137,7 +137,7 @@ async function contextFor(viewport,theme,empty=false,variant="normal",motion="re
   // addInitScript is registered for every frame by Playwright, including
   // the deliberately scriptless UCS iframe. Chromium's security rejection
   // of that fixture injection is expected; never grant allow-scripts.
-  if(m.text()==="Blocked script execution in 'about:blank' because the document's frame is sandboxed and the 'allow-scripts' permission is not set."){
+  if(["about:blank","about:srcdoc"].some(url=>m.text()===`Blocked script execution in '${url}' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.`)){
    console.log("UX_SCRIPTLESS_FRAME_FIXTURE_BLOCKED");return;
   }
   errors.push(m.text());
@@ -677,6 +677,24 @@ async function nativeCatalogueAudit(){
   await editor.getByRole("button",{name:"Export flow integration",exact:true}).click();
   assert.ok((await editor.getByRole("textbox",{name:"Integration module",exact:true}).inputValue()).includes("export function Flow"));
   report.journeys.push({name:"UCS multi-screen canonical flow import, navigation and deterministic integration export",status:"PASS",source:"renderer-fixture"});
+  await editor.getByRole("button",{name:"New composition",exact:true}).click();
+  await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("component.panel");
+  await editor.getByRole("button",{name:"Panel",exact:true}).click();
+  await editor.getByRole("textbox",{name:"Reusable component name",exact:true}).fill("Shared panel QA");
+  await editor.getByRole("button",{name:"Publish selected subtree",exact:true}).click();
+  await editor.getByText("Reusable component saved in project library",{exact:true}).waitFor();
+  await editor.getByRole("textbox",{name:"Find catalogue component",exact:true}).fill("Shared panel QA");
+  await editor.getByRole("button",{name:"Shared panel QA",exact:true}).click();
+  await editor.getByRole("button",{name:"Shared panel QA",exact:true}).click();
+  await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
+  const composed=JSON.parse(await source.inputValue()),reuses=composed.nodes.filter(n=>n.componentKey==="component.composed");
+  assert.equal(reuses.length,2);assert.notEqual(reuses[0].id,reuses[1].id);assert.deepEqual(reuses[0].definition,reuses[1].definition);
+  await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
+  const shared=player.frameLocator('iframe[title="Composition viewport"]');
+  for(const instance of reuses)await shared.locator('[data-composition-id="'+instance.id+'"]').waitFor();
+  await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
+  report.journeys.push({name:"UCS reusable project definition publication, two pinned instances, canonical export and shared native rendering",status:"PASS",source:"renderer-fixture"});
+
 
   }
   await editor.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
