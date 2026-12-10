@@ -1133,6 +1133,19 @@ mod tests{
         let saved=dispatch(&mut c,"architecture.save",&req).unwrap();assert_eq!(saved["model"]["ui"]["frames"][0]["compositionVersion"],1);
         req["revision"]=json!("1");req["model"]["ui"]["frames"][0]["compositionVersion"]=json!(2);assert!(dispatch(&mut c,"architecture.save",&req).is_err());
     }
+    #[test]fn ucs_catalogue_shell_and_native_slots_roundtrip(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let entity=uid();let shell=uid();let select=uid();let option=uid();
+        let chrome=json!({"projects":[{"id":p,"name":"Fixture project"}],"selectedProjectId":p,"moreProjects":false,"busy":false,"ready":true,"backupBusy":false,"error":"","message":"Ready","mcpActive":false,"remoteActive":false,"darkTheme":true});
+        let mut req=json!({"projectId":p,"id":entity,"name":"Catalogue composition","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Prototype","key":"prototype.ucs.catalogue","provenance":"Declared","frames":[{"name":"Main","width":900,"height":600,"background":"","compositionVersion":1}],"nodes":[
+            {"id":shell,"kind":"Frame","label":"Fixture project","value":"project","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.architect-shell","componentRevision":"1","shellChrome":chrome},
+            {"id":select,"kind":"Input","label":"Catalogue filter","value":"active","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.field-select","componentRevision":"1","parentId":shell,"slot":"body","actionLabel":"filter"},
+            {"id":option,"kind":"Input","label":"Active","value":"active","variant":"secondary","state":"Default","screen":"Main","rect":{"x":0,"y":0,"width":1,"height":1},"componentKey":"component.field-option","componentRevision":"1","parentId":select,"slot":"body"}
+        ],"initialScreen":"Main"}}});
+        let saved=dispatch(&mut c,"architecture.save",&req).unwrap();
+        assert_eq!(saved["model"]["ui"]["nodes"][0]["shellChrome"],chrome);
+        assert_eq!(saved["model"]["ui"]["nodes"][2]["parentId"],select);
+        req["revision"]=json!("1");req["model"]["ui"]["nodes"][0]["shellChrome"]["selectedProjectId"]=json!("unknown");assert!(dispatch(&mut c,"architecture.save",&req).is_err());
+    }
     #[test]fn ui_catalogue_revision_scope_and_validation(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
