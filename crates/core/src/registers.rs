@@ -299,24 +299,28 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
     }else{
         let order=if direction=="desc"{"DESC"}else{"ASC"};
         // JSON preserves type and null. Sort nulls last; position is the stable tie-break.
-        let sql=format!("SELECT r.id,r.position FROM register_rows r
+        let sql=format!("WITH rules AS MATERIALIZED (
+                SELECT json_extract(value,'$.columnId') cid,json_extract(value,'$.operator') op,
+                       json_type(value,'$.value') kind,json_extract(value,'$.value') operand
+                FROM json_each(?6))
+            SELECT r.id,r.position FROM register_rows r
             LEFT JOIN register_cells sc ON sc.register_id=r.register_id AND sc.row_id=r.id AND sc.column_id=?1
             WHERE r.register_id=?2 AND (?3='' OR EXISTS(SELECT 1 FROM register_cells f WHERE f.register_id=r.register_id AND f.row_id=r.id AND json_type(f.value)!='null' AND instr(lower(CAST(json_extract(f.value,'$') AS TEXT)),lower(?3))>0))
             AND NOT EXISTS (
-                SELECT 1 FROM json_each(?6) rule
-                LEFT JOIN register_cells fc ON fc.register_id=r.register_id AND fc.row_id=r.id AND fc.column_id=json_extract(rule.value,'$.columnId')
-                WHERE (CASE json_extract(rule.value,'$.operator')
+                SELECT 1 FROM rules rule
+                LEFT JOIN register_cells fc ON fc.register_id=r.register_id AND fc.row_id=r.id AND fc.column_id=rule.cid
+                WHERE (CASE rule.op
                     WHEN 'null' THEN COALESCE(json_type(fc.value),'null')='null'
                     WHEN 'notNull' THEN json_type(fc.value)<>'null'
-                    ELSE (json_type(fc.value)=json_type(rule.value,'$.value')
-                          OR (json_type(fc.value) IN ('integer','real') AND json_type(rule.value,'$.value') IN ('integer','real')))
-                         AND (CASE json_extract(rule.value,'$.operator')
-                            WHEN 'eq' THEN json_extract(fc.value,'$')=json_extract(rule.value,'$.value')
-                            WHEN 'ne' THEN json_extract(fc.value,'$')<>json_extract(rule.value,'$.value')
-                            WHEN 'lt' THEN json_extract(fc.value,'$')<json_extract(rule.value,'$.value')
-                            WHEN 'lte' THEN json_extract(fc.value,'$')<=json_extract(rule.value,'$.value')
-                            WHEN 'gt' THEN json_extract(fc.value,'$')>json_extract(rule.value,'$.value')
-                            WHEN 'gte' THEN json_extract(fc.value,'$')>=json_extract(rule.value,'$.value')
+                    ELSE (json_type(fc.value)=rule.kind
+                          OR (json_type(fc.value) IN ('integer','real') AND rule.kind IN ('integer','real')))
+                         AND (CASE rule.op
+                            WHEN 'eq' THEN json_extract(fc.value,'$')=rule.operand
+                            WHEN 'ne' THEN json_extract(fc.value,'$')<>rule.operand
+                            WHEN 'lt' THEN json_extract(fc.value,'$')<rule.operand
+                            WHEN 'lte' THEN json_extract(fc.value,'$')<=rule.operand
+                            WHEN 'gt' THEN json_extract(fc.value,'$')>rule.operand
+                            WHEN 'gte' THEN json_extract(fc.value,'$')>=rule.operand
                          END)
                 END) IS NOT TRUE)
             ORDER BY CASE WHEN ?1='' THEN 0 WHEN sc.value IS NULL OR json_type(sc.value)='null' THEN 1 ELSE 0 END,
