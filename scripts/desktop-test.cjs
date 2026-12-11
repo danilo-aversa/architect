@@ -28,6 +28,17 @@ function headlessBrowserOptions(){
  const executablePath=process.env.UX_BROWSER_EXECUTABLE;
  return {headless:true,...(executablePath?{executablePath}:process.platform==="win32"?{channel:"msedge"}:{})};
 }
+async function openAuthoringFixture(page,projectId,name,key,{discover=false}={}){
+ const {openWorkspace}=await import("./ui-navigation.mjs");
+ await page.evaluate(async({projectId,name,key,discover})=>{
+  await window.architect.call("architecture.save",{projectId,id:crypto.randomUUID(),revision:null,name,kind:"UI pattern",status:"Planned",description:"",model:{ui:{key,subtype:"Prototype",provenance:"Declared",nodes:[],scenarios:[],...(discover?{sourceReference:"auto:discover"}:{})}}});
+ },{projectId,name,key,discover});
+ await openWorkspace(page,"Chronology");
+ await page.getByRole("button",{name:"Design chronology from source",exact:true}).click();
+ await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill(key);
+ page.once("dialog",dialog=>dialog.accept());
+ await page.locator(".arch-list").getByRole("button",{name,exact:true}).click();
+}
 async function openDesignLibrary(page){
  await page.getByRole("button",{name:"UI/UX",exact:true}).click();
  await page.getByRole("tab",{name:"Design library",exact:true}).click();
@@ -75,4 +86,4 @@ async function confirmDesktopAction(page,action,accept,expected){
   try{await probe.evaluate(probe=>probe.restore());}finally{await probe.dispose();}
  }
 }
-module.exports={desktopTestEnvironment,runElectronFixture,headlessBrowserOptions,openDesignLibrary,captureDesktopPage,confirmDesktopAction};
+module.exports={desktopTestEnvironment,runElectronFixture,headlessBrowserOptions,openAuthoringFixture,openDesignLibrary,captureDesktopPage,confirmDesktopAction};

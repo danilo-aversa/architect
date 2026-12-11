@@ -27,10 +27,8 @@ async function studioJourney(port,manifest,temp,sourceFile){
   await page.goto("http://127.0.0.1:"+server.address().port+"/");
   const click=(p,name)=>p.getByRole("button",{name,exact:true}).click();
   const field=(p,name)=>p.getByRole("textbox",{name,exact:true});
-  console.log("UCS_EXTERNAL_STUDIO_BOOT");await page.getByText("Online",{exact:true}).waitFor();await require("./desktop-test.cjs").openDesignLibrary(page);await click(page,"New entity");
-  await field(page,"Architecture name").fill("External authoring fixture");
-  await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await field(page,"Canonical key").fill("prototype.external.authoring");
-  await click(page,"Concept");await click(page,"Use project library");
+  console.log("UCS_EXTERNAL_STUDIO_BOOT");await page.getByText("Online",{exact:true}).waitFor();const {openAuthoringFixture}=require("./desktop-test.cjs");await openAuthoringFixture(page,projectId,"External authoring fixture","prototype.external.authoring");
+  await click(page,"Use project library");
   const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true}),rail=studio.locator(".studio-rail"),inspector=studio.locator(".studio-inspector");await studio.waitFor();
   await studio.getByRole("spinbutton",{name:"External runner port"}).fill(String(port));
   await studio.locator('[aria-label="External runner token"]').fill(token);await click(studio,"Connect project renderer");
@@ -65,12 +63,11 @@ async function studioJourney(port,manifest,temp,sourceFile){
   assert.equal(stored.model.ui.externalComposition.screens.length,2);
   assert.equal(stored.model.ui.externalComposition.screens[1].composition.nodes.find(n=>n.componentKey==="sample.project.text").props.text,"Local edit");
   await click(page,"Open Prototype Studio");await studio.waitFor();await click(rail,"Imported screen");await click(inspector,"Project text");assert.equal(await field(inspector,"text").inputValue(),"Local edit");
-  await click(studio,"Close Prototype Studio");await click(page,"New entity");
-  await field(page,"Architecture name").fill("Second independent external study");await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await field(page,"Canonical key").fill("prototype.external.second");await click(page,"Concept");
+  await click(studio,"Close Prototype Studio");await openAuthoringFixture(page,projectId,"Second independent external study","prototype.external.second");
   uiClient.disconnect();await click(page,"Use project library");await studio.waitFor();await click(studio,"Use saved project library");await click(rail,"Counter panel");await click(inspector,"Project counter");await field(inspector,"label").fill("Second study");
   await click(studio,"Export composition JSON");await studio.getByText("Canonical source ready",{exact:true}).waitFor();const second=JSON.parse(await field(studio,"External composition JSON").inputValue());assert.equal(second.libraryRevision,exported.libraryRevision);assert.equal(second.nodes.length,3);assert.equal(second.nodes[0].componentKey,"sample.project.panel");assert.equal(second.nodes.find(n=>n.componentKey==="sample.project.counter").props.label,"Second study");assert.ok(second.nodes.every(n=>!exported.nodes.some(old=>old.id===n.id)));
   await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();console.log("UCS_PROJECT_LIBRARY_REUSE PASS");console.log("UCS_REUSABLE_COMPONENT PASS");
-  await click(page,"New entity");await field(page,"Architecture name").fill("Production refactoring study");await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await field(page,"Canonical key").fill("prototype.external.refactor");await click(page,"Concept");await click(page,"Use project library");await studio.waitFor();await click(studio,"Use saved project library");
+  await openAuthoringFixture(page,projectId,"Production refactoring study","prototype.external.refactor");await click(page,"Use project library");await studio.waitFor();await click(studio,"Use saved project library");
   await studio.getByRole("spinbutton",{name:"External runner port"}).fill(String(port));await studio.locator('[aria-label="External runner token"]').fill(token);await click(studio,"Connect project renderer");
   const existing=await uiClient.acquire(projectId,"dashboard"),beforeProduction=join(temp,"existing-dashboard.png");
   await completed(launch(temp,{UCS_PROJECT_SCREENS:sourceFile,UCS_PRODUCTION_SCREEN:"dashboard",UCS_PRODUCTION_OUTPUT:beforeProduction}));
