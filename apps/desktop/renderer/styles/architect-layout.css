@@ -978,7 +978,7 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .design-viewer:fullscreen .studio-stage-scroll{padding:0}
 
 .ar-content-visual{display:block;max-inline-size:100%;max-block-size:70vh;margin-inline:auto;object-fit:contain}
-.ar-mermaid-renderer{position:fixed;left:-10000px;top:0;border:0;pointer-events:none}
+.ar-mermaid-layout{position:fixed;inline-size:800px;block-size:600px;visibility:hidden;pointer-events:none;border:0}
 .ar-content-chart{display:grid;gap:.75rem;margin:.5rem 0 1rem}
 .ar-content-chart>svg{display:block;inline-size:100%;max-block-size:23rem;overflow:visible}
 .ar-content-chart>svg.ar-content-pie{max-block-size:15rem}

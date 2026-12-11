@@ -22,13 +22,12 @@ let diagramFrame:Promise<Window>|undefined;
 function diagramRenderer(){
   return diagramFrame??=new Promise<Window>((resolve,reject)=>{
     const frame=document.createElement("iframe");
-    frame.src="./mermaid-frame.html";
-    frame.title="Diagram renderer";
+    frame.src="./mermaid-layout.html";
+    frame.sandbox.add("allow-scripts");
+    frame.title="Diagram layout";
     frame.tabIndex=-1;
     frame.setAttribute("aria-hidden","true");
-    frame.width="800";
-    frame.height="600";
-    frame.className="ar-mermaid-renderer";
+    frame.className="ar-mermaid-layout";
     frame.onload=()=>frame.contentWindow?resolve(frame.contentWindow):reject(Error("Diagram renderer unavailable"));
     frame.onerror=()=>{
       frame.remove();
@@ -53,8 +52,8 @@ async function renderDiagram(id:string,source:string){
       if(typeof data?.imageUrl==="string")resolve(data.imageUrl);
       else reject(Error("Diagram source unavailable"));
     };
-    const origin=window.location.protocol==="file:"?"*":window.location.origin;
-    renderer.postMessage({id,source},origin,[port2]);
+    // The opaque frame replies only through the transferred port.
+    renderer.postMessage({id,source},"*",[port2]);
   });
 }
 

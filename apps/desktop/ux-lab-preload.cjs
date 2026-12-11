@@ -2,6 +2,7 @@
 // workspace files, GitHub credentials, MCP grants or the Electron preload.
 // Unknown calls are recorded and rejected instead of returning fake success.
 function installFixture({empty=false,theme="dark",variant="normal"}={}){
+ if(window!==window.top&&window.origin==="null")return;
  const stamp="2026-01-15T12:00:00Z",p="00000000-0000-4000-8000-000000000001";
  const uid=i=>"00000000-0000-4000-8000-"+String(i).padStart(12,"0");
  const long="Cross-platform repository indexing, persistent context and independently revisioned project records";
