@@ -37,7 +37,7 @@ fn hit(domain:&str,v:&Value,r:&Value,scope:&Value)->Value{
         "githubIssues"|"githubCommits"=>json!({"domain":domain,"repositoryId":r["repositoryId"],"key":v["key"],"title":title("title"),"kind":v["kind"],"state":v["state"],"url":v["url"],"provenance":"Observed"}),
         _=>Value::Null
     };
-    for key in ["bodyOffset","supersededBy","matchBasis"] {
+    for key in ["bodyOffset","supersededBy","matchBasis","occurredOn"] {
         if let Some(value) = v.get(key) { pointer[key] = value.clone(); }
     }
     pointer
@@ -134,7 +134,7 @@ fn work_references(c: &Connection, project: &str, links: &str, document: Option<
     let ids = links.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
         .filter(|s| s.len() == 36).filter_map(|s| Uuid::parse_str(s).ok());
     let mut seen = HashSet::new();
-    let mut lookup = c.prepare("SELECT id,kind,title,revision,summary,provenance FROM notes
+    let mut lookup = c.prepare("SELECT id,kind,title,revision,summary,provenance,occurred_on FROM notes
         WHERE project_id=? AND id=? AND visibility='AI' AND archived=0")?;
     let mut document_ids = Vec::new();
     for id in ids {
@@ -145,9 +145,11 @@ fn work_references(c: &Connection, project: &str, links: &str, document: Option<
         let item = lookup.query_row(params![project,id], |row| {
             let title: String = row.get(2)?;
             let summary: String = row.get(4)?;
-            Ok(json!({"id":row.get::<_,String>(0)?,"kind":row.get::<_,String>(1)?,
+            let mut item=json!({"id":row.get::<_,String>(0)?,"kind":row.get::<_,String>(1)?,
                 "title":context::clip(&title,128),"revision":row.get::<_,i64>(3)?.to_string(),
-                "summary":context::clip(&summary,180),"provenance":row.get::<_,String>(5)?}))
+                "summary":context::clip(&summary,180),"provenance":row.get::<_,String>(5)?});
+            if item["kind"]=="Event" { item["occurredOn"]=json!(row.get::<_,Option<String>>(6)?); }
+            Ok(item)
         }).optional()?;
         let Some(mut item) = item else { continue; };
         chronology::include_successor(c, project, &mut item)?;

@@ -134,6 +134,7 @@ fn hit(r:&Row<'_>)->rusqlite::Result<Value>{
     let mut item=json!({"id":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,"title":clip(&title,256),
       "revision":r.get::<_,i64>(3)?.to_string(),"summary":clip(&summary,384),"provenance":r.get::<_,String>(5)?,
       "updatedAt":r.get::<_,String>(6)?,"excerpt":clip(&excerpt,512)});
+    if item["kind"]=="Event" { item["occurredOn"]=json!(r.get::<_,Option<String>>(9)?); }
     if let Some(offset)=r.get::<_,Option<i64>>(8)?.filter(|offset| *offset>0) { item["bodyOffset"]=json!(offset); }
     Ok(item)
 }
@@ -143,25 +144,39 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
     let seq=sequence(c,p)?;let b=budget(a);let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20);
     let kind = a["kind"].as_str().unwrap_or("");
     ensure!(kind.is_empty() || NOTE_KINDS.contains(&kind),"Invalid Knowledge kind");
-    let cursor_key=format!("knowledge-search-v4:{kind}:{q}");
+    let day = |key| -> Result<Option<&str>> {
+        if a[key].is_null() { return Ok(None); }
+        Ok(Some(chronology::calendar_day(field(a,key,10,true)?)?))
+    };
+    let from=day("occurredFrom")?;
+    let through=day("occurredThrough")?;
+    let dated=from.is_some() || through.is_some();
+    ensure!(!dated || kind.is_empty() || kind=="Event","Occurrence dates apply to Events");
+    ensure!(!matches!((from,through),(Some(first),Some(last)) if first>last),"Event date range is reversed");
+    let kind=if dated { "Event" } else { kind };
+    let cursor_key=if dated {
+        format!("event-search-v1:{}:{}:{q}",from.unwrap_or(""),through.unwrap_or(""))
+    } else { format!("knowledge-search-v4:{kind}:{q}") };
     let offset=if let Some(token)=a.get("cursor").and_then(Value::as_str){
         let o=token.split(':').next().unwrap_or("").parse::<i64>().context("Invalid cursor")?;
         ensure!((0..=1_000_000).contains(&o)&&cursor(p,&cursor_key,seq,o)==token,"Cursor expired or search changed; restart search");o
     }else{0};
     let exact = if Uuid::parse_str(q).is_ok() {
-        c.query_row("SELECT id,kind,title,revision,summary,provenance,updated_at,'',NULL FROM notes
-            WHERE project_id=? AND id=? COLLATE NOCASE AND visibility='AI' AND archived=0 AND (?3='' OR kind=?3)",
-            params![p,q,kind],hit).optional()?
+        c.query_row("SELECT id,kind,title,revision,summary,provenance,updated_at,'',NULL,occurred_on FROM notes
+            WHERE project_id=? AND id=? COLLATE NOCASE AND visibility='AI' AND archived=0 AND (?3='' OR kind=?3)
+            AND (?4 IS NULL OR occurred_on>=?4) AND (?5 IS NULL OR occurred_on<=?5)",
+            params![p,q,kind,from,through],hit).optional()?
     } else { None };
     // BLOB instr returns UTF-8 bytes for the same FTS passage without display ellipses.
     // Use scoped record fields for ranking so other projects and private notes cannot reorder a cursor.
     let mut items=if let Some(query)=query::Query::parse(q){
         let mut st=c.prepare("SELECT n.id,n.kind,n.title,n.revision,n.summary,n.provenance,n.updated_at,snippet(notes_fts,2,'','',' … ',16),
- instr(CAST(notes_fts.body AS BLOB),CAST(snippet(notes_fts,2,'','','',16) AS BLOB))-1,
+ instr(CAST(notes_fts.body AS BLOB),CAST(snippet(notes_fts,2,'','','',16) AS BLOB))-1,n.occurred_on,
  CASE WHEN :has_intent THEN (instr(:kinds, '|' || n.kind || '|')>0 OR
      n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :role_title)) ELSE 0 END AS role_match
  FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid
  WHERE notes_fts MATCH :matches AND n.project_id=:project AND n.visibility='AI' AND n.archived=0 AND (:kind='' OR n.kind=:kind) AND (:exact IS NULL OR n.id<>:exact)
+ AND (:first_day IS NULL OR n.occurred_on>=:first_day) AND (:last_day IS NULL OR n.occurred_on<=:last_day)
  AND (NOT :explicit_role OR role_match OR n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :direct))
  ORDER BY (n.title=:literal COLLATE NOCASE) DESC,
           CASE WHEN :has_intent AND NOT :explicit_role THEN n.rowid IN
@@ -181,6 +196,8 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
             ":kinds": query.intent.map_or("", |role| role.kinds()),
             ":role_title": format!("title : ({})",query.intent.map_or("spec", |role| role.titles())),
             ":kind": kind,
+            ":first_day": from,
+            ":last_day": through,
             ":exact": exact.as_ref().and_then(|item| item["id"].as_str()),
             ":project": p,
             ":title": format!("title : ({})", query.fields),
@@ -189,8 +206,16 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
             ":limit": limit+1,
             ":offset": if exact.is_some(){(offset-1).max(0)}else{offset},
         },hit)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
+    }else if dated {
+        let mut st=c.prepare("SELECT id,kind,title,revision,summary,provenance,updated_at,'',NULL,occurred_on
+            FROM notes WHERE project_id=?1 AND kind='Event' AND archived=0 AND visibility='AI'
+            AND occurred_on BETWEEN ?2 AND ?3 AND (?4='' OR instr(lower(title||' '||summary||' '||body),lower(?4))>0)
+            ORDER BY occurred_on DESC,id LIMIT ?5 OFFSET ?6")?;
+        let rows=st.query_map(params![p,from.unwrap_or("0001-01-01"),through.unwrap_or("9999-12-31"),q,limit+1,offset],hit)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
     }else{
-        let mut st=c.prepare("SELECT id,kind,title,revision,summary,provenance,updated_at,'',NULL FROM notes WHERE project_id=? AND visibility='AI' AND archived=0
+        let mut st=c.prepare("SELECT id,kind,title,revision,summary,provenance,updated_at,'',NULL,occurred_on FROM notes WHERE project_id=? AND visibility='AI' AND archived=0
  AND (?2='' OR instr(lower(title||' '||summary||' '||body),lower(?2))>0) AND (?3='' OR kind=?3) ORDER BY updated_at DESC,id LIMIT ?4 OFFSET ?5")?;
         let rows=st.query_map(params![p,q,kind,limit+1,offset],hit)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
     };
@@ -205,6 +230,10 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
             list.pop();
             if list.is_empty(){
                 list.push(json!({"id":item["id"],"revision":item["revision"],"title":clip(item["title"].as_str().unwrap_or(""),80),"kind":item["kind"],"detailOnRequest":true}));
+                if let Some(date)=item.get("occurredOn") {
+                    list[0]["occurredOn"]=date.clone();
+                    if !fits(&envelope(&list),b)? { list[0].as_object_mut().unwrap().remove("occurredOn"); }
+                }
                 ensure!(fits(&envelope(&list),b)?,"Budget too small");
             }
             break;
@@ -276,6 +305,17 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
     let mut out=Vec::new();for row in rows.iter().take(limit as usize){out.push(row.clone());if !fits(&envelope(&out),b)?{out.pop();ensure!(!out.is_empty(),"Budget too small for change event");break;}}
     bounded(envelope(&out),b)
 }
+pub(super) fn edit_body(value:&mut Value,edit:&Value)->Result<()> {
+    let Value::String(body)=value else { bail!("Invalid record body"); };
+    let old=s(edit,"oldText")?;
+    let new=s(edit,"newText")?;
+    ensure!(edit.as_object().is_some_and(|object| object.len()==2) && !old.is_empty(),
+        "Supply a nonempty oldText and a newText");
+    let start=body.find(old).context("Quoted text was not found; read the current passage")?;
+    ensure!(Some(start)==body.rfind(old),"Quoted text occurs more than once; include adjacent text");
+    body.replace_range(start..start+old.len(),new);
+    Ok(())
+}
 fn receipt(v:&Value)->Value{json!({"projectId":v["projectId"],"id":v["id"],"revision":v["revision"],"saved":true})}
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
@@ -300,9 +340,13 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             ensure!(v["kind"]!="Rule","Standing rules are authored in the desktop app");
             ensure!(v["revision"]==a["revision"],"Revision conflict; retrieve current record");
             let patch=a.get("patch").and_then(Value::as_object).ok_or_else(||anyhow!("Patch required"))?;
-            ensure!(!patch.is_empty()&&patch.keys().all(|k|["title","kind","summary","body","provenance","occurredOn"].contains(&k.as_str())),"Invalid patch field");
+            ensure!(!patch.is_empty()&&patch.keys().all(|k|["title","kind","summary","body","bodyEdit","provenance","occurredOn"].contains(&k.as_str())),"Invalid patch field");
             ensure!(patch.get("kind").is_none_or(|k|k!="Rule"),"Standing rules are authored in the desktop app");
-            for(k,value)in patch{v[k.as_str()]=value.clone();}
+            ensure!(!(patch.contains_key("body") && patch.contains_key("bodyEdit")),"Supply either body or bodyEdit");
+            for(k,value)in patch {
+                if k=="bodyEdit" { edit_body(&mut v["body"],value)?; }
+                else { v[k.as_str()]=value.clone(); }
+            }
             Ok(receipt(&save_note(c,&v)?))
         },
         _=>bail!("Unknown context operation")
@@ -314,6 +358,28 @@ mod tests{
     fn project(c:&mut Connection,name:&str)->String{super::super::dispatch(c,"project.create",&json!({"name":name})).unwrap()["id"].as_str().unwrap().to_string()}
     fn add(c:&mut Connection,p:&str,name:&str,visibility:&str,body:&str)->Value{
         let n=Uuid::new_v4().to_string();save_note(c,&json!({"id":n,"projectId":p,"title":name,"kind":"Note","summary":"Summary","body":body,"visibility":visibility,"provenance":"Declared","revision":null})).unwrap()
+    }
+    #[test]
+    fn exact_body_edits_preserve_unquoted_text_and_reject_ambiguous_or_stale_writes() {
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=project(&mut c,"Authoring");
+        let note=add(&mut c,&p,"Specification","AI","Préface aaa\nRègle: 日本語\nFin.");
+        let request=|revision:&str,patch:Value| json!({"projectId":p,"id":note["id"],"revision":revision,"patch":patch});
+        let edit=|old:&str,new:&str| json!({"bodyEdit":{"oldText":old,"newText":new}});
+        for bad in [edit("aa","a"),edit("","a"),edit("not present","x"),
+            json!({"body":"replace all","bodyEdit":{"oldText":"Fin.","newText":"Fin"}})] {
+            assert!(dispatch(&mut c,"context.update",&request("1",bad)).is_err());
+        }
+        let no_op=dispatch(&mut c,"context.update",&request("1",edit("日本語","日本語"))).unwrap();
+        assert_eq!(no_op["revision"],"1");
+        let patch=json!({"summary":"Revised","bodyEdit":{"oldText":"Règle: 日本語","newText":"Règle: 東京"}});
+        assert_eq!(dispatch(&mut c,"context.update",&request("1",patch.clone())).unwrap()["revision"],"2");
+        assert!(dispatch(&mut c,"context.update",&request("1",patch)).is_err());
+        assert!(dispatch(&mut c,"context.update",&request("2",edit("東京",&"x".repeat(256*1024)))).is_err());
+        let current=visible_note(&c,&p,note["id"].as_str().unwrap()).unwrap();
+        assert_eq!(current["revision"],"2");
+        assert_eq!(current["summary"],"Revised");
+        assert_eq!(current["body"],"Préface aaa\nRègle: 東京\nFin.");
     }
     #[test]
     fn bounded_text_keeps_escaping_utf8_and_the_final_cursor_within_budget() -> Result<()> {
@@ -445,6 +511,34 @@ mod tests{
         let last=dispatch(&mut c,"context.changes",&json!({"projectId":p,"since":"2","until":delta["until"]})).unwrap();
         assert_eq!(last["items"][0]["action"],"removed");assert_eq!(last["nextSince"],"3");
         assert!(dispatch(&mut c,"context.get",&json!({"projectId":p,"id":first["id"]})).is_err());
+    }
+    #[test]
+    fn event_ranges_use_authored_days_before_paging_and_preserve_scope() {
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=project(&mut c,"Timeline");
+        let event=|c:&mut Connection,title:&str,date:&str,visibility:&str| save_note(c,&json!({
+            "projectId":p,"id":Uuid::new_v4().to_string(),"kind":"Event","title":title,"summary":"",
+            "body":"Release entry","visibility":visibility,"provenance":"Observed","occurredOn":date
+        })).unwrap();
+        let last=event(&mut c,"Release B","2024-02-29","AI");
+        let first=event(&mut c,"Release A","2024-02-01","AI");
+        let outside=event(&mut c,"Release C","2024-03-01","AI");
+        event(&mut c,"Local only","2024-02-28","Local");
+        let mut a=json!({"projectId":p,"occurredFrom":"2024-02-01","occurredThrough":"2024-02-29","limit":1});
+        let page=search(&c,&a).unwrap();
+        assert_eq!(page["items"][0]["id"],last["id"]);
+        assert_eq!(page["items"][0]["occurredOn"],"2024-02-29");
+        a["cursor"]=page["nextCursor"].clone();
+        let second=search(&c,&a).unwrap();
+        assert_eq!(second["items"][0]["id"],first["id"]);
+        assert!(second["nextCursor"].is_null());
+        a["occurredFrom"]=json!("2024-02-02");assert!(search(&c,&a).is_err());
+        a.as_object_mut().unwrap().remove("cursor");
+        a["query"]=outside["id"].clone();assert_eq!(search(&c,&a).unwrap()["items"],json!([]));
+        a["query"]=json!("Release");assert_eq!(search(&c,&a).unwrap()["items"][0]["id"],last["id"]);
+        a["kind"]=json!("Decision");assert!(search(&c,&a).is_err());a["kind"]=json!("Event");
+        a["occurredFrom"]=json!("2024-03-01");assert!(search(&c,&a).is_err());
+        a["occurredFrom"]=json!("2023-02-29");assert!(search(&c,&a).is_err());
     }
     #[test]
     fn search_excerpt_points_into_the_original_revision_in_utf8_bytes() {
