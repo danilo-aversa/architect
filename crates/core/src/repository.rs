@@ -972,6 +972,7 @@ fn authorized_snapshot(p:&str,root:&Path,a:&Value)->Result<Arc<Snapshot>>{
 /// Read-only membership view used by explicitly shared Architecture source links.
 pub(super) struct SharedReferenceIndex(Arc<Snapshot>);
 impl SharedReferenceIndex {
+    pub(super) fn partial(&self)->bool{self.0.partial}
     pub(super) fn generation(&self)->&str{&self.0.generation}
     pub(super) fn hash(&self,path:&str)->Option<&str>{
         let index=self.0.files.binary_search_by(|e|e.path.as_str().cmp(path)).ok()?;
