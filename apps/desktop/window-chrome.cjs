@@ -4,6 +4,25 @@ function testWindowMode(env=process.env){
  if(mode!==undefined&&!["background","inactive","interactive"].includes(mode))throw Error("Invalid Architect test window mode");
  return mode;
 }
+function watchTestOwner(mode,app,BrowserWindow,env=process.env){
+ const owner=Number(env.ARCHITECT_TEST_OWNER_PID);
+ if(!mode||!Number.isInteger(owner)||owner<1||owner>0x7fffffff)return;
+ const timer=setInterval(()=>{
+  try{process.kill(owner,0);}
+  catch(error){
+   if(error.code==="ESRCH"){
+    clearInterval(timer);
+    // The vanished runner cannot handle a pending renderer confirmation.
+    for(const window of BrowserWindow.getAllWindows()){
+     if(!window.isDestroyed())window.destroy();
+    }
+    app.quit();
+   }
+  }
+ },1000);
+ timer.unref();
+ return timer;
+}
 function passiveTestWindow(mode){return mode==="background"||mode==="inactive";}
 function showTestWindow(win,mode){
  if(mode==="inactive")win.showInactive();
@@ -49,4 +68,4 @@ function cancelPassiveDialogs(dialog){
   return {response,checkboxChecked:false};
  };
 }
-module.exports={createArchitectWindow,applyWindowAction,testWindowMode,passiveTestWindow,showTestWindow,cancelPassiveDialogs};
+module.exports={watchTestOwner,createArchitectWindow,applyWindowAction,testWindowMode,passiveTestWindow,showTestWindow,cancelPassiveDialogs};

@@ -1,12 +1,14 @@
 import {_electron as electron} from "playwright";
 import assert from "node:assert/strict";
+import {spawn} from "node:child_process";
+import {once} from "node:events";
 import {join,resolve} from "node:path";
 import {mkdtemp,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import desktopTest from "./desktop-test.cjs";
 const env=desktopTest.desktopTestEnvironment({windowed:false});
 const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-window-"));
-let app;
+let app,owner;
 try{
  app=await electron.launch({args:["--user-data-dir="+data,resolve("scripts/window-chrome-fixture.cjs")],env});
  const page=await app.firstWindow();await page.getByText("Native window probe").waitFor();
@@ -43,4 +45,23 @@ try{
   await until(s=>s.visible===visible&&!s.focused,"Passive state after input and screenshot");
   console.log("PASSIVE_CHROME PASS",env.ARCHITECT_TEST_WINDOW_MODE,JSON.stringify(evidence));
  }
-}finally{try{await app?.close();}finally{await rm(data,{recursive:true,force:true,maxRetries:3,retryDelay:200});}}
+ await app.close();app=undefined;
+ owner=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore",windowsHide:true});
+ await once(owner,"spawn");
+ app=await electron.launch({
+  args:["--user-data-dir="+join(data,"owner-exit"),resolve("scripts/window-chrome-fixture.cjs")],
+  env:{...env,ARCHITECT_TEST_WINDOW_MODE:"background",ARCHITECT_TEST_OWNER_PID:String(owner.pid)}
+ });
+ const ownedPage=await app.firstWindow();
+ await ownedPage.getByText("Native window probe").waitFor();
+ await ownedPage.evaluate(()=>window.addEventListener("beforeunload",event=>event.preventDefault()));
+ const exited=once(app.process(),"exit",{signal:AbortSignal.timeout(8000)});
+ owner.kill();
+ const [exitCode]=await exited;
+ app=undefined;
+ assert.equal(exitCode,0);
+ console.log("TEST_OWNER_EXIT PASS Electron closed after its runner exited");
+}finally{
+ owner?.kill();
+ try{await app?.close();}finally{await rm(data,{recursive:true,force:true,maxRetries:3,retryDelay:200});}
+}

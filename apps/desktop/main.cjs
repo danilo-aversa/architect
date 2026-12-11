@@ -2,7 +2,7 @@ const {app,BrowserWindow,ipcMain,dialog,clipboard,Menu,safeStorage,session}=requ
 const {join,resolve,extname}=require("node:path");const {randomUUID}=require("node:crypto");const github=require("./github-client.cjs");
 const {mkdirSync,readdirSync,realpathSync,existsSync,rmSync}=require("node:fs");const {CoreClient}=require("./core-client.cjs");const {LocalAccess,ProjectAccess}=require("./local-access.cjs");const {installedScreen}=require("./ux-lab.cjs");
 const storageApi=require("./storage.cjs");const {registerExternalPreview}=require("./external-preview-ipc.cjs");const {StarterPreviewClient}=require("./ucs-web-starter.cjs");const {AutomaticPreviewClient}=require("./ucs-auto-preview.cjs");let externalPreview,storage;
-const {createArchitectWindow,applyWindowAction,testWindowMode,passiveTestWindow,showTestWindow,cancelPassiveDialogs}=require("./window-chrome.cjs");
+const {createArchitectWindow,applyWindowAction,testWindowMode,passiveTestWindow,showTestWindow,cancelPassiveDialogs,watchTestOwner}=require("./window-chrome.cjs");
 let testMode;
 try{testMode=testWindowMode();}
 catch(e){console.error(e.message);app.exit(1);return;}
@@ -347,5 +347,6 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   win.on("closed",()=>{win=null;});core.on("unavailable",()=>{externalPreview?.disconnect();tunnel?.revoke();try{projectAccess?.clear();}catch{}local?.disable();remote?.disable();stopWorkers();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
   return win.loadFile(join(__dirname,"../../build/renderer/index.html")).then(()=>{if(passive&&win&&!win.isDestroyed())showTestWindow(win,testMode);janitor.start();void tunnel.restore();});
  }).catch(e=>{dialog.showErrorBox("Architect could not start",e.message);app.quit();});
- app.on("window-all-closed",()=>app.quit());app.on("will-quit",()=>{externalPreview?.disconnect();janitor?.stop();tunnel?.close();local?.disable();remote?.disable();stopWorkers();core?.stop();});
+ const testOwnerWatch=watchTestOwner(testMode,app,BrowserWindow);
+ app.on("window-all-closed",()=>app.quit());app.on("will-quit",()=>{clearInterval(testOwnerWatch);externalPreview?.disconnect();janitor?.stop();tunnel?.close();local?.disable();remote?.disable();stopWorkers();core?.stop();});
 }

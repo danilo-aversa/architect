@@ -10,6 +10,7 @@ function desktopTestEnvironment({locator,windowed=true}={}){
  const mode=testWindowMode()??"background";
  return {
   ...process.env,ARCHITECT_TEST_WINDOW_MODE:mode,ARCHITECT_TEST_WINDOWED:windowed?"1":"0",
+  ARCHITECT_TEST_OWNER_PID:String(process.pid),
   ...(locator?{ARCHITECT_STORAGE_CONFIG:locator}:{})
  };
 }
