@@ -1,7 +1,7 @@
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const {boot,defaults,validate,saveConfig,apply}=require("../apps/desktop/storage.cjs");
 function fixture(fn){
- const dir=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP||os.tmpdir(),"architect-storage-test-"));
+ const dir=fs.realpathSync.native(fs.mkdtempSync(path.join(process.env.RUNNER_TEMP||os.tmpdir(),"architect-storage-test-")));
  try{const install=path.join(dir,"Program"),roaming=path.join(dir,"AppData","Roaming"),local=path.join(dir,"AppData","Local");
  for(const p of [install,roaming,local])fs.mkdirSync(p,{recursive:true});
  fn({dir,install,env:{APPDATA:roaming,LOCALAPPDATA:local,USERPROFILE:dir},executable:path.join(install,"Architect.exe"),argv:[],packaged:true});

@@ -75,6 +75,8 @@ jobs:
           "ARCHITECT_SMOKE_APP_DIR=$destination" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Installed application deep integration
         timeout-minutes: 8
+        env:
+          ARCHITECT_TEST_WINDOW_MODE: interactive
         run: npm run smoke:win
       - name: Record exact tested installer
         if: success()

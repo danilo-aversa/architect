@@ -15,6 +15,7 @@ mod repository_watch;
 mod semantic;
 mod shared;
 mod backup;
+mod file_output;
 mod project_package;
 mod architecture;
 mod ui_assets;
@@ -186,17 +187,16 @@ fn list_notes(c:&Connection,a:&Value)->Result<Value>{
 }
 fn export_project(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<Value>{
     let mut project=get_project(c,p)?;project.as_object_mut().unwrap().remove("root");
-    let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new filename; existing files are never overwritten")?;
-    let result=(||->Result<()>{
-        let mut out=BufWriter::new(file);write!(out,"{{\"format\":\"architect-project\",\"version\":10,\"project\":")?;serde_json::to_writer(&mut out,&project)?;
+    file_output::publish(path,"export","Choose a new filename; existing files are never overwritten",|staged|{
+        let mut out=BufWriter::new(fs::File::create(staged)?);write!(out,"{{\"format\":\"architect-project\",\"version\":10,\"project\":")?;serde_json::to_writer(&mut out,&project)?;
         write!(out,",\"notes\":[")?;let mut st=c.prepare(&format!("SELECT {NOTE} FROM notes WHERE project_id=? ORDER BY id"))?;
         let mut rows=st.query([p])?;let mut first=true;
         while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;serde_json::to_writer(&mut out,&note_row(r)?)?;}
         write!(out,"],\"history\":[")?;let mut st=c.prepare("SELECT snapshot FROM note_history WHERE project_id=? ORDER BY note_id,revision")?;
         let mut rows=st.query([p])?;let mut first=true;
         while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;let value:Value=serde_json::from_str(&r.get::<_,String>(0)?)?;serde_json::to_writer(&mut out,&value)?;}
-        write!(out,"]")?;collaboration::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;ui_assets::export(c,p,&mut out,include_assets)?;documents::export(c,p,&mut out)?;chronology::export(c,p,&mut out)?;knowledge_collections::export(c,p,&mut out)?;github_cache::export_work_links(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;out.get_ref().sync_all()?;Ok(())
-    })();if let Err(e)=result{let _=fs::remove_file(path);return Err(e);}Ok(json!({"exported":true}))
+        write!(out,"]")?;collaboration::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;ui_assets::export(c,p,&mut out,include_assets)?;documents::export(c,p,&mut out)?;chronology::export(c,p,&mut out)?;knowledge_collections::export(c,p,&mut out)?;github_cache::export_work_links(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;Ok(json!({"exported":true}))
+    })
 }
 fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m {

@@ -1,5 +1,7 @@
 import {_electron as electron} from "playwright";
-import {mkdtemp,rm,readFile,mkdir,writeFile,utimes,access} from "node:fs/promises";
+import desktopTest from "./desktop-test.cjs";
+const {desktopTestEnvironment}=desktopTest;
+import {mkdtemp,realpath,rm,readFile,mkdir,writeFile,utimes,access} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {resolve,join} from "node:path";
 import assert from "node:assert/strict";
@@ -11,7 +13,7 @@ import wordFixture from "./word-fixture.cjs";
 import {assertSharedUi,assertTokenPropagation} from "./ui-runtime.mjs";
 import {changeAppearance,openReaderIndex,openWorkspace} from "./ui-navigation.mjs";
 const applicationDir=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpacked");
-const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-smoke-"));let app,client;const bridgeProcesses=new Set();
+const data=await realpath(await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-smoke-")));let app,client;const bridgeProcesses=new Set();
 const workspaceRoutes=new Set(["Archive","Knowledge","Overview","Settings","Chronology","Registers","Work items","Chat Coordinator","Repository","GitHub","Documents","UI/UX","AI context"]);
 const projectMenuItems=new Set(["New project","Import portable project","Smoke project","Destination retained"]);
 const ownButton=(page,name)=>page.getByRole("button",{name,exact:true}).first();
@@ -22,15 +24,17 @@ async function knowledgeSearch(page){
   await ownButton(page,"Search knowledge").click();
  }
 }
-async function recordTools(page){
- const actions=page.getByRole("region",{name:/^Knowledge$|^Archive$/}).getByRole("button",{name:"Record actions",exact:true});
- const editor=page.getByRole("textbox",{name:"Record title",exact:true});
+async function recordTools(page,title){
+ const region=page.getByRole("region",{name:/^Knowledge$|^Archive$/});
+ if(title)await region.getByRole("heading",{name:title,exact:true}).waitFor();
+ const actions=region.getByRole("button",{name:"Record actions",exact:true});
+ const editor=region.getByRole("textbox",{name:"Record title",exact:true});
  await actions.or(editor).first().waitFor();
  if(await actions.isVisible()){
   await actions.click();
-  const edit=page.getByRole("menuitem",{name:"Edit or view details",exact:true});
-  if(await edit.isVisible())await edit.click();
+  await page.getByRole("menuitem",{name:"Edit or view details",exact:true}).click();
  }
+ await editor.waitFor();
 }
 async function entityTools(page){
  const action=ownButton(page,"Edit entity");
@@ -90,19 +94,27 @@ try{
  storageApi.saveConfig(locator,initialStorage,{create:true});
  const mcpData=initialStorage.paths.mcp;
  const staleLog=join(initialStorage.paths.logs,"architect.log.1"),keepFile=join(initialStorage.paths.logs,"personal.txt");await writeFile(staleLog,"old log");await writeFile(keepFile,"keep");const oldDate=new Date(Date.now()-40*86400000);await utimes(staleLog,oldDate,oldDate);await utimes(keepFile,oldDate,oldDate);
- const launch=(windowed=true)=>electron.launch({executablePath:join(applicationDir,"Architect.exe"),env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator,ARCHITECT_TEST_WINDOWED:windowed?"1":"0"}});
+ const {ARCHITECT_TEST_WINDOW_MODE:testMode}=desktopTestEnvironment();
+ const interactive=testMode==="interactive";
+ const launch=(windowed=true)=>electron.launch({executablePath:join(applicationDir,"Architect.exe"),env:desktopTestEnvironment({locator,windowed})});
 
- app=await launch(false);let page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Online",{exact:true}).waitFor({timeout:30000});
+ app=await launch(!interactive);let page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Online",{exact:true}).waitFor({timeout:30000});
  let startupJanitor;for(let i=0;i<80;i++){startupJanitor=await page.evaluate(()=>window.architect.janitorStatus());if(startupJanitor.last)break;await new Promise(r=>setTimeout(r,100));}assert.equal(startupJanitor.last?.reason,"startup");await assert.rejects(access(staleLog));await access(keepFile);console.log("JANITOR STARTUP PASS automatic cleanup before any manual action");
- const nativeState=()=>app.evaluate(({BrowserWindow,Menu})=>{const w=BrowserWindow.getAllWindows()[0];return{fullscreen:w.isFullScreen(),maximized:w.isMaximized(),minimized:w.isMinimized(),menu:Menu.getApplicationMenu()!==null};});
- async function waitNative(test,label){for(let i=0;i<80;i++){if(test(await nativeState()))return;await new Promise(r=>setTimeout(r,50));}throw Error(label+" "+JSON.stringify(await nativeState()));}
- await waitNative(v=>v.fullscreen&&!v.menu,"First launch fullscreen without application menu");
- await page.keyboard.press("F11");await waitNative(v=>!v.fullscreen,"F11 exits fullscreen");
- await page.getByRole("button",{name:"Maximize or restore window",exact:true}).click();await waitNative(v=>v.maximized,"Maximize control");
- await page.getByRole("button",{name:"Maximize or restore window",exact:true}).click();await waitNative(v=>!v.maximized,"Restore control");
- await page.getByRole("button",{name:"Minimize window",exact:true}).click();await waitNative(v=>v.minimized,"Minimize control");
- await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];w.restore();w.setSize(1320,850);});await waitNative(v=>!v.minimized,"Restore native window");
- console.log("NATIVE_CHROME PASS default fullscreen, no menu, F11, maximize/restore and minimize");
+ if(interactive){
+  const nativeState=()=>app.evaluate(({BrowserWindow,Menu})=>{const w=BrowserWindow.getAllWindows()[0];return{fullscreen:w.isFullScreen(),maximized:w.isMaximized(),minimized:w.isMinimized(),menu:Menu.getApplicationMenu()!==null};});
+  async function waitNative(test,label){for(let i=0;i<80;i++){if(test(await nativeState()))return;await new Promise(r=>setTimeout(r,50));}throw Error(label+" "+JSON.stringify(await nativeState()));}
+  await waitNative(v=>v.fullscreen&&!v.menu,"First launch fullscreen without application menu");
+  await page.keyboard.press("F11");await waitNative(v=>!v.fullscreen,"F11 exits fullscreen");
+  await page.getByRole("button",{name:"Maximize or restore window",exact:true}).click();await waitNative(v=>v.maximized,"Maximize control");
+  await page.getByRole("button",{name:"Maximize or restore window",exact:true}).click();await waitNative(v=>!v.maximized,"Restore control");
+  await page.getByRole("button",{name:"Minimize window",exact:true}).click();await waitNative(v=>v.minimized,"Minimize control");
+  await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];w.restore();w.setSize(1320,850);});await waitNative(v=>!v.minimized,"Restore native window");
+  console.log("NATIVE_CHROME PASS default fullscreen, no menu, F11, maximize/restore and minimize");
+ }else{
+  const state=await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];return {visible:w.isVisible(),focused:w.isFocused(),fullscreen:w.isFullScreen()};});
+  assert.deepEqual(state,{visible:testMode==="inactive",focused:false,fullscreen:false});
+  console.log("NATIVE_CHROME requires interactive mode; passive startup state verified");
+ }
  await desktopAction(page,"New project");await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Smoke project");await page.getByRole("button",{name:"Create project",exact:true}).click();
  await desktopAction(page,"Overview");await assertTokenPropagation(page);
  await desktopAction(page,"New record");await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Repository decision");
@@ -118,11 +130,10 @@ try{
  await desktopAction(page,"Architecture");
  await desktopAction(page,"New entity");
  await page.getByRole("textbox",{name:"Architecture name",exact:true}).fill("Discard guard fixture");
- page.once("dialog",dialog=>dialog.dismiss());
- await page.getByRole("button",{name:"Knowledge",exact:true}).click();
+ const openKnowledge=()=>page.getByRole("button",{name:"Knowledge",exact:true}).click();
+ await desktopTest.confirmDesktopAction(page,openKnowledge,false,/Discard unsaved .*changes/);
  assert.equal(await page.getByRole("textbox",{name:"Architecture name",exact:true}).inputValue(),"Discard guard fixture");
- page.once("dialog",dialog=>dialog.accept());
- await page.getByRole("button",{name:"Knowledge",exact:true}).click();
+ await desktopTest.confirmDesktopAction(page,openKnowledge,true,/Discard unsaved .*changes/);
  await desktopAction(page,"Documents");
  await page.locator(".documents-dialog[aria-label=Knowledge]").waitFor();
  assert.equal(await page.locator(".sidebar").getByRole("button",{name:"Documents",exact:true}).count(),0);
@@ -455,7 +466,8 @@ try{
  await referenceDialog.getByRole("button",{name:/^Repository decision/}).click();
  await referenceDialog.getByRole("button",{name:"Set reference",exact:true}).click();
  await page.getByRole("button",{name:"Repository decision",exact:true}).click();
- await recordTools(page);await page.waitForFunction(()=>document.querySelector('[aria-label="Record title"]')?.value==="Repository decision");
+ await recordTools(page,"Repository decision");
+ assert.equal(await page.getByRole("textbox",{name:"Record title",exact:true}).inputValue(),"Repository decision");
  await desktopAction(page,"Registers");
  await page.getByRole("button",{name:"Default fixture",exact:true}).click();
  await page.getByRole("button",{name:"Repository decision",exact:true}).waitFor();
@@ -721,7 +733,7 @@ try{
  assert.equal(await page.getByRole("textbox",{name:"Canonical key",exact:true}).inputValue(),"component.button");
  await page.getByRole("button",{name:"Visual",exact:true}).click();
  await page.locator('[data-native-component="component.button"]').waitFor();
- await mkdir("artifacts/ui",{recursive:true});await page.screenshot({path:"artifacts/ui/visual-first-button.png"});
+ await mkdir("artifacts/ui",{recursive:true});await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-button.png"});
  // Exercise the real primary preview and isolated interactive window, not only direct IPC.
  await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("layout.knowledge");
  await page.getByRole("button",{name:/^Knowledge workspace Layout/}).click();
@@ -732,13 +744,13 @@ try{
  const fullyVisible=locator=>locator.evaluate(e=>{const r=e.getBoundingClientRect(),p=e.closest(".arch-visual-image").getBoundingClientRect();return r.top>=p.top-1&&r.left>=p.left-1&&r.bottom<=p.bottom+1&&r.right<=p.right+1&&Math.abs(r.width/r.height-e.naturalWidth/e.naturalHeight)<.02;});
  assert.ok(await fullyVisible(image),"Embedded native image must fit without clipping or distortion");
  assert.equal(await page.getByRole("textbox",{name:"Canonical key",exact:true}).count(),0);
- await page.screenshot({path:"artifacts/ui/visual-first-native-screen.png"});
+ await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-native-screen.png"});
  await page.getByRole("button",{name:"Full screen reference",exact:true}).click();
  const reference=page.getByRole("dialog",{name:"Full screen native reference",exact:true});
  await reference.getByRole("img").waitFor();
  await reference.getByRole("img").evaluate(e=>e.decode());
  assert.ok(await fullyVisible(reference.getByRole("img")),"Full screen native image must fit without clipping or distortion");
- await page.screenshot({path:"artifacts/ui/visual-first-native-fullscreen.png"});
+ await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-native-fullscreen.png"});
  await page.keyboard.press("Escape");await reference.waitFor({state:"detached"});
  const newWindow=app.waitForEvent("window",{timeout:30000});
  await page.getByRole("button",{name:"Open live reference",exact:true}).click();
@@ -753,9 +765,10 @@ try{
  await refWindow.getByRole("tab",{name:"Documents",exact:true}).click();
  await openReaderIndex(refWindow,"Document index");await refWindow.getByRole("textbox",{name:"Search documents",exact:true}).waitFor();
  const referenceHandle=await app.browserWindow(refWindow);
- const nativeRef=await referenceHandle.evaluate(w=>({id:w.id,parent:w.getParentWindow()?.id,title:w.getTitle(),visible:w.isVisible()}));
+ const nativeRef=await referenceHandle.evaluate(w=>({id:w.id,parent:w.getParentWindow()?.id,title:w.getTitle(),visible:w.isVisible(),focused:w.isFocused()}));
  const ownerHandle=await app.browserWindow(page);const ownerId=await ownerHandle.evaluate(w=>w.id);await ownerHandle.dispose();
- assert.ok(nativeRef.parent===ownerId&&nativeRef.visible&&nativeRef.title.includes("Live reference"),"Reference must be owned and visible: "+JSON.stringify({nativeRef,ownerId}));
+ assert.equal(nativeRef.parent,ownerId);assert.match(nativeRef.title,/Live reference/);
+ assert.equal(nativeRef.visible,testMode!=="background");if(!interactive)assert.equal(nativeRef.focused,false);
  const closed=refWindow.waitForEvent("close",{timeout:10000});
  await referenceHandle.evaluate(w=>w.close());await closed;await referenceHandle.dispose();
  const scenarios=["knowledge","documents","architecture","ui-ux","registers","repository","work-items","chat-coordinator","github","chronology","ai-local","ai-remote","ai-inspector","settings","archive"];
@@ -1333,8 +1346,11 @@ try{
  client.stdin.end();client.kill();config=secondGrant.configPath;connect();await initialize();
  assert.equal(JSON.parse((await tool("current_chat",{})).content[0].text).record.id,second.id);
  assert.equal((await tool("assigned_work",{id:coordinatorWorkId})).isError,true);
- await page.getByRole("button",{name:"Revoke worker grant",exact:true}).click();
+ const secondGrantRow=page.locator(".worker-grant").filter({has:page.getByText(second.conversationId,{exact:true})});
+ await secondGrantRow.getByRole("button",{name:"Revoke worker grant",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Worker grant revoked"}).waitFor();
+ await assert.rejects(access(secondGrant.configPath));
+ assert.equal((await tool("current_chat",{})).isError,true);
  client.stdin.end();client.kill();config=join(mcpData,"mcp-local.json");connect();await initialize();assert.equal((await tool("project_overview",{})).isError,false);
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
  console.log("Coordinator MCP: Direction work/reserve, independent concurrent worker grants, scoped start/delivery, replay, retired local and tunnel-facing descriptors removed, successor preserved PASS");
@@ -1387,8 +1403,8 @@ try{
  await importedEvent.waitFor();
  assert.equal(await importedEvent.count(),1);
  await importedEvent.click();
- await recordTools(page);await page.waitForFunction(()=>document.querySelector('[aria-label="Record title"]')?.value==="Observed smoke commit");
- await recordTools(page);assert.equal(await page.getByRole("textbox",{name:"Record title",exact:true}).inputValue(),"Observed smoke commit");
+ await recordTools(page,"Observed smoke commit");
+ assert.equal(await page.getByRole("textbox",{name:"Record title",exact:true}).inputValue(),"Observed smoke commit");
  assert.equal(await page.getByRole("combobox",{name:"Visibility",exact:true}).inputValue(),"Local");
  console.log("GitHub chronology: cached commit imported once as a local event, visible and editable in Knowledge PASS");
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();

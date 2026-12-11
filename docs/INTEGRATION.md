@@ -2,6 +2,10 @@
 
 Issues #12, #13, #14. All external connections optional for local desktop usage.
 
+## Desktop test windows
+
+Local Electron runners use `background` by default. They keep the real window hidden and preserve rendering, Playwright input and screenshots. Set `ARCHITECT_TEST_WINDOW_MODE=inactive` to see the windows without giving them focus. Use `ARCHITECT_TEST_WINDOW_MODE=interactive` for the native fullscreen, minimize and focus checks run on GitHub Actions. Packaged test launches use an explicit isolated storage locator. Passive native dialogs cancel by default. Supply fixture responses when testing an approved file operation.
+
 ## Integration
 C1 UI plus CRUD/search. C2 early local MCP real client, remote endpoint/connection attempt and minimal chat/register workflows. Both Architect Local and Architect Remote are required distributions with the same core API and canonical skill library available from C1. See [plugin design](PLUGIN.md) for skill and packaging contracts; neither plugin is required to use the desktop application. Use Architect Local in Codex on Windows through its stdio bridge and a private marketplace. Use Architect Remote for ChatGPT through a supported remote HTTPS connection. [Codex plugin format](https://developers.openai.com/codex/plugins/build) · [Architect Local setup](../plugins/local-setup/README.md)
 

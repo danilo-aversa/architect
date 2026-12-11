@@ -12,6 +12,7 @@ on:
       - "scripts/external-preview-ipc.test.cjs"
       - "examples/external-ucs/**"
       - "scripts/external-ucs-electron.cjs"
+      - "scripts/desktop-test.cjs"
       - "scripts/ucs-architect-source-electron.cjs"
       - "apps/desktop/ucs-auto-*.cjs"
       - ".github/workflows/ucs-external-runtime.yml"

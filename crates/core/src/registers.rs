@@ -124,7 +124,9 @@ fn validate_cell(col:&Value,v:&Value)->Result<()>{
     if v.is_null(){return Ok(());}
     match s(col,"kind")?{
         "Text"|"Long text"|"Link"=>{
-            let value=v.as_str().ok_or_else(||anyhow!("Expected text"))?;ensure!(value.len()<=MAX_CELL_BYTES&&!value.contains('\0'),"Text too long or invalid");
+            let value=v.as_str().ok_or_else(||anyhow!("Expected text"))?;
+            ensure!(value.len()<=MAX_CELL_BYTES,"Cell text exceeds {MAX_CELL_BYTES} UTF-8 bytes");
+            ensure!(!value.contains('\0'),"Cell text contains a U+0000 character");
             if col["kind"]=="Link"&&!value.is_empty(){ensure!(value.starts_with("https://")||value.starts_with("http://"),"Expected HTTP(S) URL");ensure!(!value.chars().any(char::is_whitespace),"Invalid URL");}
         },
         "Number"=>{let n=v.as_f64().ok_or_else(||anyhow!("Expected number"))?;ensure!(n.is_finite()&&n.abs()<=9_007_199_254_740_991.0,"Number outside supported range");},
@@ -572,9 +574,8 @@ fn csv_record(out:&mut impl Write,values:&[Value])->Result<()>{
 }
 fn export_csv(c:&Connection,p:&str,t:&str,path:&Path)->Result<Value>{
     let meta=detail(c,p,t)?;let cols=meta["columns"].as_array().unwrap();ensure!(!cols.is_empty(),"Register has no columns");
-    let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new CSV filename; existing files are not overwritten")?;
-    let result=(||->Result<i64>{
-        let mut out=BufWriter::new(file);out.write_all(b"\xef\xbb\xbf")?;
+    file_output::publish(path,"export","Choose a new CSV filename; existing files are not overwritten",|staged|{
+        let mut out=BufWriter::new(fs::File::create(staged)?);out.write_all(b"\xef\xbb\xbf")?;
         csv_record(&mut out,&cols.iter().map(|v|v["name"].clone()).collect::<Vec<_>>())?;
         let column_index=cols.iter().enumerate().map(|(i,v)|(v["id"].as_str().unwrap(),i)).collect::<HashMap<_,_>>();
         let mut st=c.prepare("SELECT r.id,c.column_id,c.value FROM register_rows r LEFT JOIN register_cells c ON c.register_id=r.register_id AND c.row_id=r.id WHERE r.register_id=? ORDER BY r.position,r.id,c.column_id")?;
@@ -587,9 +588,8 @@ fn export_csv(c:&Connection,p:&str,t:&str,path:&Path)->Result<Value>{
             }
         }
         if current.is_some(){csv_record(&mut out,&values)?;count+=1;}
-        out.flush()?;out.get_ref().sync_all()?;Ok(count)
-    })();
-    match result{Ok(rows)=>Ok(json!({"exported":true,"rows":rows})),Err(e)=>{let _=fs::remove_file(path);Err(e)}}
+        out.flush()?;Ok(json!({"exported":true,"rows":count}))
+    })
 }
 
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
@@ -673,6 +673,17 @@ pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
 }
 #[cfg(test)]
 mod tests{
+    #[test]
+    fn register_text_reports_byte_limit_and_null_character_separately() {
+        let column = json!({"kind":"Long text"});
+        let at_limit = "🌊".repeat(MAX_CELL_BYTES / 4);
+        assert!(validate_cell(&column, &json!(at_limit)).is_ok());
+        let oversized = validate_cell(&column, &json!(at_limit + "x")).unwrap_err();
+        assert_eq!(oversized.to_string(), "Cell text exceeds 4096 UTF-8 bytes");
+        let nul = validate_cell(&column, &json!("a\0b")).unwrap_err();
+        assert_eq!(nul.to_string(), "Cell text contains a U+0000 character");
+    }
+
     #[test]fn workbook_import_is_atomic_and_preserves_inert_text(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"Workbook"})).unwrap()["id"].as_str().unwrap().to_string();

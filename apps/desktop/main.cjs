@@ -2,7 +2,15 @@ const {app,BrowserWindow,ipcMain,dialog,clipboard,Menu,safeStorage,session}=requ
 const {join,resolve,extname}=require("node:path");const {randomUUID}=require("node:crypto");const github=require("./github-client.cjs");
 const {mkdirSync,readdirSync,realpathSync,existsSync,rmSync}=require("node:fs");const {CoreClient}=require("./core-client.cjs");const {LocalAccess,ProjectAccess}=require("./local-access.cjs");const {installedScreen}=require("./ux-lab.cjs");
 const storageApi=require("./storage.cjs");const {registerExternalPreview}=require("./external-preview-ipc.cjs");const {StarterPreviewClient}=require("./ucs-web-starter.cjs");const {AutomaticPreviewClient}=require("./ucs-auto-preview.cjs");let externalPreview,storage;
-try{storage=storageApi.boot({argv:process.argv,env:process.env,executable:process.execPath,packaged:app.isPackaged});if(storage)storageApi.apply(app,storage.config);}
+const {createArchitectWindow,applyWindowAction,testWindowMode,passiveTestWindow,showTestWindow,cancelPassiveDialogs,watchTestOwner}=require("./window-chrome.cjs");
+let testMode;
+try{testMode=testWindowMode();}
+catch(e){console.error(e.message);app.exit(1);return;}
+const passive=passiveTestWindow(testMode);
+if(passive)cancelPassiveDialogs(dialog);
+try{
+ if(testMode&&!process.env.ARCHITECT_STORAGE_CONFIG)throw Error("Architect tests require an explicit isolated storage locator");
+ storage=storageApi.boot({argv:process.argv,env:process.env,executable:process.execPath,packaged:app.isPackaged,...(testMode?{choose:()=>{throw Error("Architect test storage locator is missing");}}:{})});if(storage)storageApi.apply(app,storage.config);}
 catch(e){storage=null;dialog.showErrorBox("Architect storage unavailable",String(e.message||e));app.exit(1);}
 const allowed=new Set(["ping","project.list","project.create","project.update","knowledge.collections.list","knowledge.collection.save","knowledge.position.get","knowledge.position.set","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision","decision.links","decision.candidates","decision.supersede","decision.correct","chronology.list","chronology.github.import","context.overview","context.search","context.get","context.changes","work.list","work.get","work.save","work.summary","chat.list","chat.get","chat.history","chat.create","chat.update","chat.reserve","chat.start","chat.finish","chat.interrupt","chat.handoff","chat.suspend","chat.resume","register.list","register.get","register.reference.search","register.create","register.rename","register.column.add","register.column.preview","register.column.update","register.row.add","register.query","register.cell.get","register.cell.set","register.cells.set","register.tsv.parse","register.views.list","register.view.save","register.view.delete","repository.status","repository.git.head","repository.git.history","repository.git.staged","repository.git.staged.patch","repository.git.unstaged","repository.git.unstaged.patch","repository.git.changes","repository.git.patch","repository.scan","repository.cancel","repository.list","repository.changes","repository.preview","repository.semantic.search","repository.semantic.file","repository.share.info","repository.watch","architecture.list","architecture.map","architecture.map.node.create","architecture.map.layout","architecture.map.edge.get","architecture.map.edge.update","architecture.ui.seed","architecture.ui.asset.get","architecture.knowledge.links","architecture.record.links","architecture.target.search","architecture.get","architecture.revision","architecture.save","architecture.archive","architecture.restore","architecture.edges","architecture.edge.create","architecture.edge.update","architecture.edge.archive","architecture.edge.restore","architecture.source.inspect","architecture.history","document.list","document.get","document.save","document.archive","document.restore","document.sections","document.section.get","document.section.save","document.section.move","document.section.archive","document.section.restore","document.history","github.status","github.list","github.record.get","github.work.links","github.record.links","github.work.link","github.work.unlink"]);let win,core,local,remote,tunnel,projectAccess,janitor,activeTemp,storageChanging=false;const workers=new Map();
 function stopWorkers(){for(const worker of workers.values())worker.disable();workers.clear();}
@@ -18,7 +26,7 @@ function trusted(e){return !storageChanging&&win&&!win.isDestroyed()&&e.sender==
 if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}else{
  const {Janitor,createSession}=require("./janitor.cjs");
  try{activeTemp=createSession(storage.config.paths.temp);app.setPath("temp",activeTemp);process.env.TEMP=activeTemp;process.env.TMP=activeTemp;process.env.TMPDIR=activeTemp;}catch(e){dialog.showErrorBox("Architect maintenance storage unavailable",String(e.message||e));app.exit(1);throw e;}
- app.on("second-instance",()=>{if(win){if(win.isMinimized())win.restore();win.focus();}});
+ app.on("second-instance",()=>{if(!passive&&win){if(win.isMinimized())win.restore();win.focus();}});
  app.whenReady().then(()=>{
   const paths=storage.config.paths,data=paths.data,mcpData=paths.mcp;
   janitor=new Janitor({paths,activeTemp,cache:session.defaultSession});
@@ -93,7 +101,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   });
   ipcMain.handle("architect:github-forget-token",(e,p)=>{if(!trusted(e)||githubBusy.has(p))throw Error("GitHub operation unavailable");githubTokens.delete(p);return true;});
   ipcMain.handle("architect:github-detach",async(e,p,revision)=>{if(!trusted(e)||githubBusy.has(p))throw Error("GitHub operation unavailable");const v=await core.call("github.detach",{projectId:p,revision});githubTokens.delete(p);return v;});
-  ipcMain.handle("architect:ui-screen",async(e,input)=>{if(!trusted(e)||!input||typeof input.scenario!=="string"||typeof input.theme!=="string"||typeof input.viewport!=="string")throw Error("Invalid screen request");return installedScreen({scenario:input.scenario,theme:input.theme,viewport:input.viewport},input.interactive===true,win);});
+  ipcMain.handle("architect:ui-screen",async(e,input)=>{if(!trusted(e)||!input||typeof input.scenario!=="string"||typeof input.theme!=="string"||typeof input.viewport!=="string")throw Error("Invalid screen request");return installedScreen({scenario:input.scenario,theme:input.theme,viewport:input.viewport},input.interactive===true,win,testMode);});
   ipcMain.handle("architect:call",async(e,m,p)=>{
     if(!trusted(e)||!allowed.has(m))throw Error("Operation not available.");
     const instance=core;
@@ -333,18 +341,18 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     return r.canceled||!r.filePaths[0]?{opened:false}:openWorkspace(r.filePaths[0]);
   });
   ipcMain.handle("architect:data-path",e=>{if(!trusted(e))throw Error("Operation not available.");return data;});
-  const {createArchitectWindow,applyWindowAction}=require("./window-chrome.cjs");
-  win=createArchitectWindow(BrowserWindow,Menu,{width:1320,height:850,minWidth:850,minHeight:580,title:"Architect",backgroundColor:"#15181e",webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}},{windowed:process.env.ARCHITECT_TEST_WINDOWED==="1"});
-  ipcMain.handle("architect:window-action",(e,action)=>{if(!trusted(e))throw Error("Operation not available.");if(action==="state")return {maximized:win.isMaximized(),fullscreen:win.isFullScreen()};applyWindowAction(win,action);});
+  win=createArchitectWindow(BrowserWindow,Menu,{width:1320,height:850,minWidth:850,minHeight:580,title:"Architect",backgroundColor:"#15181e",webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}},{windowed:process.env.ARCHITECT_TEST_WINDOWED==="1",testMode});
+  ipcMain.handle("architect:window-action",(e,action)=>{if(!trusted(e))throw Error("Operation not available.");if(action==="state")return {maximized:win.isMaximized(),fullscreen:win.isFullScreen()};if(passive&&action!=="close")throw Error("Native window controls require interactive test mode");applyWindowAction(win,action);});
   ipcMain.handle("architect:open-document-link",async(e,value)=>{
-   if(!trusted(e)||typeof value!=="string"||value.length>8192)throw Error("Link unavailable.");
+   if(!trusted(e)||passive||typeof value!=="string"||value.length>8192)throw Error("Link unavailable.");
    const url=new URL(value);
    if(!["https:","http:"].includes(url.protocol)||url.username||url.password)throw Error("Link unavailable.");
    await require("electron").shell.openExternal(url.href);
   });
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",e=>e.preventDefault());win.webContents.on("will-attach-webview",e=>e.preventDefault());
   win.on("closed",()=>{win=null;});core.on("unavailable",()=>{externalPreview?.disconnect();tunnel?.revoke();try{projectAccess?.clear();}catch{}local?.disable();remote?.disable();stopWorkers();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
-  return win.loadFile(join(__dirname,"../../build/renderer/index.html")).then(()=>{janitor.start();void tunnel.restore();});
+  return win.loadFile(join(__dirname,"../../build/renderer/index.html")).then(()=>{if(passive&&win&&!win.isDestroyed())showTestWindow(win,testMode);janitor.start();void tunnel.restore();});
  }).catch(e=>{dialog.showErrorBox("Architect could not start",e.message);app.quit();});
- app.on("window-all-closed",()=>app.quit());app.on("will-quit",()=>{externalPreview?.disconnect();janitor?.stop();tunnel?.close();local?.disable();remote?.disable();stopWorkers();core?.stop();});
+ const testOwnerWatch=watchTestOwner(testMode,app,BrowserWindow);
+ app.on("window-all-closed",()=>app.quit());app.on("will-quit",()=>{clearInterval(testOwnerWatch);externalPreview?.disconnect();janitor?.stop();tunnel?.close();local?.disable();remote?.disable();stopWorkers();core?.stop();});
 }

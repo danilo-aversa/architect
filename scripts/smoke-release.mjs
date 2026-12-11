@@ -2,6 +2,8 @@
 // real local Core + SQLite over IPC, and clean shutdown. No feature journeys,
 // remote connections, screenshots, benchmarks or unrelated test suites.
 import {_electron as electron} from "playwright";
+import desktopTest from "./desktop-test.cjs";
+const {desktopTestEnvironment}=desktopTest;
 import {mkdtemp,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {resolve,join} from "node:path";
@@ -27,7 +29,7 @@ try{
  const cfg=storageApi.ensureDirs(storageApi.defaults(join(data,"Storage")));
  storageApi.saveConfig(locator,cfg,{create:true});
  console.log("RELEASE SMOKE: launching installed Architect");
- app=await electron.launch({executablePath:join(applicationDir,"Architect.exe"),timeout:15000,env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator,ARCHITECT_TEST_WINDOWED:"1"}});
+ app=await electron.launch({executablePath:join(applicationDir,"Architect.exe"),timeout:15000,env:desktopTestEnvironment({locator})});
  const page=await app.firstWindow({timeout:10000});
  await page.getByText("Online",{exact:true}).waitFor({timeout:10000});
  const result=await page.evaluate(async()=>{

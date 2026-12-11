@@ -1,6 +1,6 @@
 "use strict";
-const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),{randomUUID}=require("node:crypto"),{spawnSync,execFileSync}=require("node:child_process"),{tmpdir}=require("node:os");
-if(!process.versions.electron){const result=spawnSync(require("electron"),[__filename],{stdio:"inherit",windowsHide:true,timeout:660000});if(result.error)throw result.error;process.exitCode=result.status??1;}else{
+const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),{randomUUID}=require("node:crypto"),{execFileSync}=require("node:child_process"),{tmpdir}=require("node:os");
+if(!process.versions.electron){process.exitCode=require("./desktop-test.cjs").runElectronFixture(__filename,660000);}else{
  const {app}=require("electron"),{AutomaticPreviewClient}=require("../apps/desktop/ucs-auto-preview.cjs"),{hash,TEXT}=require("../apps/desktop/ucs-auto-analysis.cjs");
  const sourceRoot=path.resolve(process.env.UCS_SESSION_COMPANION_ROOT||"");assert.ok(process.env.UCS_SESSION_COMPANION_ROOT,"Real Session Companion checkout required");
  let projectId=randomUUID();const cache=fs.mkdtempSync(path.join(tmpdir(),"architect-auto-")),files=execFileSync("git",["ls-files","-z"],{cwd:sourceRoot,encoding:"utf8"}).split("\0").filter(Boolean).filter(rel=>fs.statSync(path.join(sourceRoot,rel)).isFile()).map(rel=>({path:rel,hash:hash(fs.readFileSync(path.join(sourceRoot,rel))),size:fs.statSync(path.join(sourceRoot,rel)).size}));
@@ -13,7 +13,7 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
   const server=createServer((req,res)=>{try{const pathname=new URL(req.url,"http://localhost").pathname,file=path.resolve(root,"."+(pathname==="/"?"/index.html":pathname));if(!file.startsWith(root+path.sep))throw Error("Path");const data=fs.readFileSync(file);res.writeHead(200,{"Content-Type":mime[path.extname(file)]||"application/octet-stream","Cache-Control":"no-store"});res.end(data);}catch{if(!res.headersSent)res.writeHead(404);res.end();}});
   await new Promise(r=>server.listen(0,"127.0.0.1",r));let browser;
   try{
-   browser=await chromium.launch({channel:process.platform==="win32"?"msedge":undefined,headless:true});
+   browser=await chromium.launch(require("./desktop-test.cjs").headlessBrowserOptions());
    const page=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:1});page.setDefaultTimeout(45000);
    const errors=[];page.on("pageerror",e=>errors.push(String(e)));
    const methods={discover:p=>client.discover(p),status:p=>client.status(p),disconnect:p=>{assert.equal(p,projectId);client.disconnect();return true;},manifest:(p,m)=>validateManifest(m,p),validate:(p,m,c)=>validateComposition(validateManifest(m,p),c),screens:p=>client.screens(p),acquire:(p,k)=>client.acquire(p,k),render:(p,c,s)=>client.render(p,c,s),interact:(p,id,i)=>client.interact(p,id,i),plan:(p,i)=>client.plan(p,i)};
@@ -23,7 +23,7 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
    await page.addInitScript(install+(useRealCore?"const fixtureCall=window.architect.call;window.architect.call=(m,a)=>m.startsWith('architecture.')?window.__realArchitecture(m,a):fixtureCall(m,a);":""));
    await page.goto("http://127.0.0.1:"+server.address().port+"/");
    const click=(p,name)=>p.getByRole("button",{name,exact:true}).click(),field=(p,name)=>p.getByRole("textbox",{name,exact:true});
-   await page.getByText("Online",{exact:true}).waitFor();await click(page,"UI/UX");client.disconnect();await click(page,"Discover UI");
+   await page.getByText("Online",{exact:true}).waitFor();await require("./desktop-test.cjs").openDesignLibrary(page);client.disconnect();await click(page,"Discover UI");
    const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true}),rail=studio.locator(".studio-rail"),inspector=studio.locator(".studio-inspector");await studio.waitFor();
    await click(studio,"Register project library");await studio.getByText("Project library registered",{exact:true}).waitFor();
    const routes=await client.screens(projectId),workspace=routes.find(r=>r.label==="Workspace");assert.ok(workspace);

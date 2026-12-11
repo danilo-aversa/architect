@@ -160,4 +160,6 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Actual Electron native-window probe (no Rust or installer)
+        env:
+          ARCHITECT_TEST_WINDOW_MODE: interactive
         run: node scripts/ux-window.mjs

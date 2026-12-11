@@ -2,7 +2,12 @@
 const assert=require("node:assert/strict"),{spawn}=require("node:child_process"),{randomUUID,randomBytes}=require("node:crypto"),{mkdtempSync,readFileSync,writeFileSync,rmSync}=require("node:fs"),{tmpdir}=require("node:os"),{join}=require("node:path");
 const electron=require("electron"),{ExternalPreviewClient,validateComposition}=require("../apps/desktop/external-preview.cjs");
 const projectId="00000000-0000-4000-8000-000000000001",token=randomBytes(32).toString("hex"),runner=join(__dirname,"../examples/external-ucs/runner.cjs"),env={...process.env,UCS_PROJECT_ID:projectId,UCS_RUNNER_TOKEN:token,UCS_RUNNER_PORT:"0"};
-function launch(extra={}){return spawn(electron,[runner],{env:{...env,...extra},stdio:["ignore","pipe","pipe"],windowsHide:true});}
+function launch(temp,extra={}){
+ const profile=mkdtempSync(join(temp,"profile-"));
+ return spawn(electron,["--user-data-dir="+profile,runner],{
+  env:{...require("./desktop-test.cjs").desktopTestEnvironment(),...env,...extra},stdio:["ignore","pipe","pipe"],windowsHide:true
+ });
+}
 function ready(child){return new Promise((resolve,reject)=>{let output="",error="";const timer=setTimeout(()=>reject(Error("External runner timeout "+error)),45000);child.stderr.on("data",b=>error+=b);child.stdout.on("data",b=>{output+=b;const match=output.match(/UCS_EXTERNAL_READY (\d+)/);if(match){clearTimeout(timer);resolve(Number(match[1]));}});child.on("exit",code=>{clearTimeout(timer);reject(Error("External runner exited "+code+" "+error));});});}
 function completed(child){return new Promise((resolve,reject)=>{let error="";child.stderr.on("data",b=>error+=b);child.on("exit",code=>code===0?resolve():reject(Error("Production fixture failed "+code+" "+error)));});}
 
@@ -13,7 +18,7 @@ async function studioJourney(port,manifest,temp,sourceFile){
  const server=createServer((req,res)=>{try{const pathname=new URL(req.url,"http://localhost").pathname,path=resolve(root,"."+ (pathname==="/"?"/index.html":pathname));if(!path.startsWith(root+sep))throw Error("path");const bytes=readFileSync(path);res.writeHead(200,{"Content-Type":mime[extname(path)]||"application/octet-stream","Cache-Control":"no-store"});res.end(bytes);}catch{if(!res.headersSent)res.writeHead(404);res.end();}});
  await new Promise(r=>server.listen(0,"127.0.0.1",r));let browser;
  try{
-  browser=await chromium.launch({channel:process.platform==="win32"?"msedge":undefined,headless:true});
+  browser=await chromium.launch(require("./desktop-test.cjs").headlessBrowserOptions());
   const page=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:1});page.setDefaultTimeout(15000);
   const errors=[];page.on("pageerror",e=>errors.push(String(e)));
   const methods={importSource:(p,m)=>({composition:validateComposition(validateManifest(m,p),JSON.parse(readFileSync(join(temp,"exported-source.json"),"utf8")))}),screens:p=>uiClient.screens(p),acquire:(p,key)=>uiClient.acquire(p,key),apply:(p,input)=>uiClient.apply(p,input),exportSource:(p,m,c)=>{writeFileSync(join(temp,"exported-source.json"),JSON.stringify(validateComposition(validateManifest(m,p),c)));return {saved:true};},manifest:(p,m)=>validateManifest(m,p),status:p=>uiClient.status(p),connect:(p,o)=>uiClient.connect({projectId:p,...o}),disconnect:p=>{assert.equal(p,projectId);uiClient.disconnect();return true;},validate:(p,m,c)=>validateComposition(validateManifest(m,p),c),render:(p,c,s)=>uiClient.render(p,c,s),interact:(p,id,i)=>uiClient.interact(p,id,i)};
@@ -22,7 +27,7 @@ async function studioJourney(port,manifest,temp,sourceFile){
   await page.goto("http://127.0.0.1:"+server.address().port+"/");
   const click=(p,name)=>p.getByRole("button",{name,exact:true}).click();
   const field=(p,name)=>p.getByRole("textbox",{name,exact:true});
-  console.log("UCS_EXTERNAL_STUDIO_BOOT");await page.getByText("Online",{exact:true}).waitFor();await click(page,"UI/UX");await click(page,"New entity");
+  console.log("UCS_EXTERNAL_STUDIO_BOOT");await page.getByText("Online",{exact:true}).waitFor();await require("./desktop-test.cjs").openDesignLibrary(page);await click(page,"New entity");
   await field(page,"Architecture name").fill("External authoring fixture");
   await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await field(page,"Canonical key").fill("prototype.external.authoring");
   await click(page,"Concept");await click(page,"Use project library");
@@ -40,14 +45,14 @@ async function studioJourney(port,manifest,temp,sourceFile){
   const sourceCopy=JSON.stringify(exported),output=join(temp,"authored-production.png");
   const expected=await uiClient.render(projectId,exported,{width:800,height:500,theme:"light"});
   await page.waitForFunction(src=>[...document.querySelectorAll('dialog[open] img')].some(i=>i.src===src),"data:image/png;base64,"+expected.pngBase64);
-  await completed(launch({UCS_PRODUCTION_COMPOSITION:sourceCopy,UCS_PRODUCTION_SCENARIO:JSON.stringify({width:800,height:500,theme:"light"}),UCS_PRODUCTION_OUTPUT:output}));
+  await completed(launch(temp,{UCS_PRODUCTION_COMPOSITION:sourceCopy,UCS_PRODUCTION_SCENARIO:JSON.stringify({width:800,height:500,theme:"light"}),UCS_PRODUCTION_OUTPUT:output}));
   assert.deepEqual(Buffer.from(expected.pngBase64,"base64"),readFileSync(output));
   console.log("UCS_EXTERNAL_STUDIO_GREENFIELD");await click(studio,"Preview full screen");const full=page.getByRole("dialog",{name:"Full screen project preview",exact:true});await full.waitFor();const fullImage=full.getByRole("img",{name:"Actual project renderer output"});await fullImage.waitFor();
   const before=await fullImage.getAttribute("src");await click(full,"Interact with Project counter");
   await page.waitForFunction(before=>{const d=[...document.querySelectorAll("dialog[open]")].find(d=>d.getAttribute("aria-label")==="Full screen project preview");return !!d?.querySelector("img")&&d.querySelector("img").src!==before;},before);
   await page.keyboard.press("Escape");await full.waitFor({state:"detached"});
   console.log("UCS_EXTERNAL_STUDIO_INTERACTION");await sourceBox.fill(sourceCopy);await click(studio,"Import composition JSON");await studio.getByText("Canonical source imported",{exact:true}).waitFor();
-  await click(inspector,"↳ Project text");await field(inspector,"text").fill("Local edit");
+  await click(inspector,"Project text");await field(inspector,"text").fill("Local edit");
   const incoming=structuredClone(exported);incoming.nodes.find(n=>n.componentKey==="sample.project.counter").props.label="Incoming label";
   await sourceBox.fill(JSON.stringify(incoming));await click(studio,"Merge incoming source");await studio.getByText("Source reconciled",{exact:true}).waitFor();
   await click(studio,"Export composition JSON");await studio.getByText("Canonical source ready",{exact:true}).waitFor();
@@ -59,38 +64,38 @@ async function studioJourney(port,manifest,temp,sourceFile){
   const stored=await page.evaluate(async p=>{const list=await window.architect.call("architecture.list",{projectId:p,domain:"ui",query:"External authoring fixture"});return list.items.find(i=>i.name==="External authoring fixture");},projectId);
   assert.equal(stored.model.ui.externalComposition.screens.length,2);
   assert.equal(stored.model.ui.externalComposition.screens[1].composition.nodes.find(n=>n.componentKey==="sample.project.text").props.text,"Local edit");
-  await click(page,"Open Prototype Studio");await studio.waitFor();await click(rail,"Imported screen");await click(inspector,"↳ Project text");assert.equal(await field(inspector,"text").inputValue(),"Local edit");
+  await click(page,"Open Prototype Studio");await studio.waitFor();await click(rail,"Imported screen");await click(inspector,"Project text");assert.equal(await field(inspector,"text").inputValue(),"Local edit");
   await click(studio,"Close Prototype Studio");await click(page,"New entity");
   await field(page,"Architecture name").fill("Second independent external study");await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await field(page,"Canonical key").fill("prototype.external.second");await click(page,"Concept");
-  uiClient.disconnect();await click(page,"Use project library");await studio.waitFor();await click(studio,"Use saved project library");await click(rail,"Counter panel");await click(inspector,"↳ Project counter");await field(inspector,"label").fill("Second study");
+  uiClient.disconnect();await click(page,"Use project library");await studio.waitFor();await click(studio,"Use saved project library");await click(rail,"Counter panel");await click(inspector,"Project counter");await field(inspector,"label").fill("Second study");
   await click(studio,"Export composition JSON");await studio.getByText("Canonical source ready",{exact:true}).waitFor();const second=JSON.parse(await field(studio,"External composition JSON").inputValue());assert.equal(second.libraryRevision,exported.libraryRevision);assert.equal(second.nodes.length,3);assert.equal(second.nodes[0].componentKey,"sample.project.panel");assert.equal(second.nodes.find(n=>n.componentKey==="sample.project.counter").props.label,"Second study");assert.ok(second.nodes.every(n=>!exported.nodes.some(old=>old.id===n.id)));
   await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();console.log("UCS_PROJECT_LIBRARY_REUSE PASS");console.log("UCS_REUSABLE_COMPONENT PASS");
   await click(page,"New entity");await field(page,"Architecture name").fill("Production refactoring study");await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await field(page,"Canonical key").fill("prototype.external.refactor");await click(page,"Concept");await click(page,"Use project library");await studio.waitFor();await click(studio,"Use saved project library");
   await studio.getByRole("spinbutton",{name:"External runner port"}).fill(String(port));await studio.locator('[aria-label="External runner token"]').fill(token);await click(studio,"Connect project renderer");
   const existing=await uiClient.acquire(projectId,"dashboard"),beforeProduction=join(temp,"existing-dashboard.png");
-  await completed(launch({UCS_PROJECT_SCREENS:sourceFile,UCS_PRODUCTION_SCREEN:"dashboard",UCS_PRODUCTION_OUTPUT:beforeProduction}));
+  await completed(launch(temp,{UCS_PROJECT_SCREENS:sourceFile,UCS_PRODUCTION_SCREEN:"dashboard",UCS_PRODUCTION_OUTPUT:beforeProduction}));
   await studio.getByRole("combobox",{name:"Existing project screen",exact:true}).selectOption("dashboard");await click(studio,"Acquire project screen");await studio.getByText("Project screen acquired",{exact:true}).waitFor();
   await page.waitForFunction(src=>[...document.querySelectorAll("dialog[open] img")].some(i=>i.src===src),"data:image/png;base64,"+readFileSync(beforeProduction).toString("base64"));
-  await click(inspector,"↳ Project text");await field(inspector,"text").fill("Refactored production content");
+  await click(inspector,"Project text");await field(inspector,"text").fill("Refactored production content");
   const changed=structuredClone(existing.composition);changed.nodes.find(n=>n.componentKey==="sample.project.counter").props.label="Live source change";
   const updated=await uiClient.apply(projectId,{key:"dashboard",label:existing.label,expectedRevision:existing.revision,composition:changed,scenario:existing.scenario});
   await click(studio,"Apply linked screen");await studio.getByText(/HTTP 400/).waitFor();assert.equal((await uiClient.acquire(projectId,"dashboard")).revision,updated.revision);
   await click(studio,"Refresh linked source");await studio.getByText("Source refreshed",{exact:true}).waitFor();
   await click(studio,"Apply linked screen");await studio.getByText("Project source applied",{exact:true}).waitFor();const result=await uiClient.acquire(projectId,"dashboard");assert.equal(result.composition.nodes.find(n=>n.componentKey==="sample.project.text").props.text,"Refactored production content");assert.equal(result.composition.nodes.find(n=>n.componentKey==="sample.project.counter").props.label,"Live source change");
-  const appliedPng=join(temp,"applied-dashboard.png");await completed(launch({UCS_PROJECT_SCREENS:sourceFile,UCS_PRODUCTION_SCREEN:"dashboard",UCS_PRODUCTION_OUTPUT:appliedPng}));
+  const appliedPng=join(temp,"applied-dashboard.png");await completed(launch(temp,{UCS_PROJECT_SCREENS:sourceFile,UCS_PRODUCTION_SCREEN:"dashboard",UCS_PRODUCTION_OUTPUT:appliedPng}));
   await page.waitForFunction(src=>[...document.querySelectorAll("dialog[open] img")].some(i=>i.src===src),"data:image/png;base64,"+readFileSync(appliedPng).toString("base64"));
   await click(studio,"Export composition file");await studio.getByText("Composition file exported",{exact:true}).waitFor();assert.deepEqual(JSON.parse(readFileSync(join(temp,"exported-source.json"),"utf8")),result.composition);
-  await click(studio,"Acquire composition file");await studio.getByText("Composition file acquired",{exact:true}).waitFor();await click(inspector,"↳ Project text");assert.equal(await field(inspector,"text").inputValue(),"Refactored production content");
-  await click(studio,"Acquire project screen");await studio.getByText("Project screen acquired",{exact:true}).waitFor();await click(inspector,"↳ Project text");assert.equal(await field(inspector,"text").inputValue(),"Refactored production content");
+  await click(studio,"Acquire composition file");await studio.getByText("Composition file acquired",{exact:true}).waitFor();await click(inspector,"Project text");assert.equal(await field(inspector,"text").inputValue(),"Refactored production content");
+  await click(studio,"Acquire project screen");await studio.getByText("Project screen acquired",{exact:true}).waitFor();await click(inspector,"Project text");assert.equal(await field(inspector,"text").inputValue(),"Refactored production content");
   await studio.getByRole("button",{name:"Add screen",exact:true}).click();await click(rail,"Project text");await field(inspector,"text").fill("New production page");await field(studio,"New project screen key").fill("new-page");await click(studio,"Create project screen");await studio.getByText("Project source applied",{exact:true}).waitFor();
-  const created=await uiClient.acquire(projectId,"new-page");assert.equal(created.composition.nodes[0].props.text,"New production page");const createdPng=join(temp,"created-page.png");await completed(launch({UCS_PROJECT_SCREENS:sourceFile,UCS_PRODUCTION_SCREEN:"new-page",UCS_PRODUCTION_OUTPUT:createdPng}));await page.waitForFunction(src=>[...document.querySelectorAll("dialog[open] img")].some(i=>i.src===src),"data:image/png;base64,"+readFileSync(createdPng).toString("base64"));
+  const created=await uiClient.acquire(projectId,"new-page");assert.equal(created.composition.nodes[0].props.text,"New production page");const createdPng=join(temp,"created-page.png");await completed(launch(temp,{UCS_PROJECT_SCREENS:sourceFile,UCS_PRODUCTION_SCREEN:"new-page",UCS_PRODUCTION_OUTPUT:createdPng}));await page.waitForFunction(src=>[...document.querySelectorAll("dialog[open] img")].some(i=>i.src===src),"data:image/png;base64,"+readFileSync(createdPng).toString("base64"));
   await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();assert.deepEqual(errors,[]);
   console.log("UCS_PROJECT_SOURCE_ROUNDTRIP PASS",JSON.stringify({acquiredProduction:true,sourceConflictRejected:true,mergedIndependentChanges:true,appliedProduction:true,exactPng:true,fileExport:true,reacquired:true,createdProductionScreen:true}));
   console.log("UCS_EXTERNAL_STUDIO PASS",JSON.stringify({greenfield:true,exactProductionPng:true,interaction:true,import:true,threeWayMerge:true,undoRedo:true,saveReopen:true,scope:"real external Electron renderer; browser fixture for Architecture storage"}));
  }finally{uiClient.disconnect();if(browser)await browser.close();await new Promise(r=>server.close(r));}
 }
 
-(async()=>{const temp=mkdtempSync(join(tmpdir(),"architect-external-")),sourceFile=join(temp,"project-screens.json"),child=launch({UCS_PROJECT_SCREENS:sourceFile}),client=new ExternalPreviewClient();
+(async()=>{const temp=mkdtempSync(join(tmpdir(),"architect-external-")),sourceFile=join(temp,"project-screens.json"),child=launch(temp,{UCS_PROJECT_SCREENS:sourceFile}),client=new ExternalPreviewClient();
  try{
   const port=await ready(child);
   child.stderr.on("data",b=>process.stderr.write(b));
@@ -107,7 +112,7 @@ async function studioJourney(port,manifest,temp,sourceFile){
   assert.throws(()=>validateComposition(manifest,{...composition,nodes:composition.nodes.map(n=>n.id===rootId?{...n,slots:{body:[counterId,counterId]}}:n)}));
   console.log("UCS_EXTERNAL_RENDER_START");const preview=await client.render(projectId,composition,scenario);assert.equal(preview.geometry.length,3);
   console.log("UCS_EXTERNAL_RENDER_OK");const output=join(temp,"production.png");
-  await completed(launch({UCS_PRODUCTION_COMPOSITION:JSON.stringify(composition),UCS_PRODUCTION_SCENARIO:JSON.stringify(scenario),UCS_PRODUCTION_OUTPUT:output}));
+  await completed(launch(temp,{UCS_PRODUCTION_COMPOSITION:JSON.stringify(composition),UCS_PRODUCTION_SCENARIO:JSON.stringify(scenario),UCS_PRODUCTION_OUTPUT:output}));
   // Both independent processes use the actual project library and same data.
   assert.deepEqual(Buffer.from(preview.pngBase64,"base64"),readFileSync(output));
   const clicked=await client.interact(projectId,preview.sessionId,{nodeId:counterId,event:"activate"});
@@ -116,5 +121,5 @@ async function studioJourney(port,manifest,temp,sourceFile){
   client.disconnect();await assert.rejects(client.render(projectId,composition,scenario));
   console.log("UCS_EXTERNAL_NATIVE PASS",JSON.stringify({components:manifest.components.length,geometry:preview.geometry.length,exactPng:true,interactionChangedPixels:true,scopeNegativeControls:true}));
   await studioJourney(port,manifest,temp,sourceFile);
- }finally{client.disconnect();child.kill();rmSync(temp,{recursive:true,force:true});}
+ }finally{client.disconnect();if(child.exitCode===null&&child.signalCode===null){const exited=require("node:events").once(child,"exit");child.kill();await exited;}rmSync(temp,{recursive:true,force:true,maxRetries:3,retryDelay:200});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

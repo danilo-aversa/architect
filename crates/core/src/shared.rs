@@ -32,8 +32,9 @@ fn chat_summary(v:&Value)->Value{
 }
 pub(super) fn field_window(a:&Value,field:&str,value:&Value,mut meta:Value)->Result<Value>{
     let b=budget(a);meta["field"]=json!(field);
-    if !value.is_string(){meta["value"]=value.clone();return bounded(meta,b);}
-    let text=value.as_str().unwrap();let offset=a.get("bodyOffset").and_then(Value::as_u64).unwrap_or(0);
+    let offset=a["bodyOffset"].as_u64().unwrap_or(0);
+    ensure!(offset==0||a["revision"].is_string(),"Supply the record revision for field continuation");
+    let Some(text)=value.as_str() else {meta["value"]=value.clone();return bounded(meta,b);};
     ensure!(offset<=text.len() as u64&&text.is_char_boundary(offset as usize),"Invalid UTF-8 byte offset");
     let start = offset as usize;
     context::bounded_text(&text[start..], b, |part| {
@@ -168,7 +169,14 @@ mod tests{
         assert!(dispatch(&mut c,"shared.register.set",&a).is_err());
         let mut q=base.clone();q["columnIds"]=json!([col]);q["budgetBytes"]=json!(1024);
         let v=dispatch(&mut c,"shared.register.query",&q).unwrap();assert!(fits(&v,1024).unwrap());assert_eq!(v["items"][0]["cells"][&col]["detailOnRequest"],true);
-        a["revision"]=json!("1");a["budgetBytes"]=json!(1024);a.as_object_mut().unwrap().remove("value");
+        a["budgetBytes"]=json!(1024);a.as_object_mut().unwrap().remove("value");
+        a.as_object_mut().unwrap().remove("revision");
+        let first = dispatch(&mut c, "shared.register.cell", &a).unwrap();
+        assert_eq!(first["revision"], "1");
+        assert!(first["nextOffset"].as_u64().is_some_and(|offset| offset > 0));
+        a["bodyOffset"] = first["nextOffset"].clone();
+        assert!(dispatch(&mut c, "shared.register.cell", &a).is_err());
+        a["revision"] = first["revision"].clone();
         let mut all=String::new();let mut offset=0;
         loop{a["bodyOffset"]=json!(offset);let r=dispatch(&mut c,"shared.register.cell",&a).unwrap();assert!(fits(&r,1024).unwrap());all.push_str(r["value"].as_str().unwrap());if let Some(next)=r["nextOffset"].as_u64(){assert!(next>offset);offset=next;}else{break;}}
         assert_eq!(all,content);

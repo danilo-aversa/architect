@@ -1,3 +1,4 @@
+import desktopTest from "./desktop-test.cjs";
 // Check the actual packaged renderer, not merely imports or screenshots.
 import assert from "node:assert/strict";
 import {updateFixtureAppearance} from "./ui-navigation.mjs";
@@ -52,13 +53,13 @@ async function captureResponsive(page,app,label){
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(850,580));
   await page.waitForFunction(()=>innerWidth<=880&&innerHeight<=610);
   await assertWorkspaceLayout(page,label+"-compact");await uxCapture(page,label+"-compact");
-  await page.screenshot({animations:"disabled",path:join(directory,label+"-compact.png")});
+  await desktopTest.captureDesktopPage(app,page,{animations:"disabled",path:join(directory,label+"-compact.png")});
   if(!label.startsWith("knowledge-")){
    await updateFixtureAppearance(page,initial.theme==="dark"?"light":"dark");
    await page.waitForFunction(theme=>document.querySelector(".wb-shell").getAttribute("data-wb-theme")!==theme,initial.theme);
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
    await assertWorkspaceLayout(page,label+"-compact-other-theme");await uxCapture(page,label+"-compact-other-theme");
-   await page.screenshot({animations:"disabled",path:join(directory,label+"-compact-other-theme.png")});
+   await desktopTest.captureDesktopPage(app,page,{animations:"disabled",path:join(directory,label+"-compact-other-theme.png")});
    await updateFixtureAppearance(page,initial.theme);
    await page.waitForFunction(theme=>document.querySelector(".wb-shell").getAttribute("data-wb-theme")===theme,initial.theme);
   }
@@ -97,7 +98,7 @@ export async function assertSharedUi(page,label,{snapshot=false,app}={}){
  await uxCapture(page,label);
  if(snapshot&&!seen.has(label)){
   seen.add(label);await mkdir(directory,{recursive:true});
-  await page.screenshot({animations:"disabled",path:join(directory,label.replace(/[^a-z0-9-]/gi,"-")+".png")});
+  await desktopTest.captureDesktopPage(app,page,{animations:"disabled",path:join(directory,label.replace(/[^a-z0-9-]/gi,"-")+".png")});
   if(app)await captureResponsive(page,app,label);
  }
  console.log("UI_RUNTIME PASS "+label+" · "+result.controls+" controls · "+result.theme);
