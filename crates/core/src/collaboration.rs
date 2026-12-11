@@ -303,7 +303,7 @@ mod tests{
 
             let mut open = input;
             open["status"] = json!("Open");
-            let page = dispatch(&mut c, "work.list", &open).unwrap();
+            let page = crate::dispatch(&mut c, "shared.work.list", &open).unwrap();
             assert_eq!(page["items"][0]["id"], first["id"]);
             assert!(page["nextOffset"].is_null());
         }
@@ -334,7 +334,7 @@ mod tests{
         assert!(second["nextOffset"].is_null());
         input["offset"] = json!(0);
         input["query"] = json!("coder");
-        assert_eq!(dispatch(&mut c, "chat.list", &input).unwrap()["items"], json!([]));
+        assert_eq!(crate::dispatch(&mut c, "shared.chat.list", &input).unwrap()["items"], json!([]));
         input["availability"] = json!("Suspended");
         assert_eq!(dispatch(&mut c, "chat.list", &input).unwrap()["items"][0]["id"], coder["id"]);
         input["query"] = json!("hidden worker");

@@ -25,36 +25,51 @@ function runElectronFixture(entry,timeout){
   return result.status??1;
  }finally{rmSync(data,{recursive:true,force:true,maxRetries:3,retryDelay:200});}
 }
-function runBoundedDesktopTest(args,{timeoutMs,env=process.env,logPath}){
+function runBoundedDesktopTest(args,{timeoutMs,idleTimeoutMs,env=process.env,logPath}){
  const windows=process.platform==="win32";
  const log=logPath?createWriteStream(logPath):null;
- const child=spawn(process.execPath,args,{env,stdio:log?["ignore","pipe","pipe"]:"inherit",windowsHide:true,detached:!windows});
- let stopped=false;
+ const captureOutput=Boolean(log||idleTimeoutMs);
+ const child=spawn(process.execPath,args,{env,stdio:captureOutput?["ignore","pipe","pipe"]:"inherit",windowsHide:true,detached:!windows});
+ let stopped=false,idleTimer;
  function stop(message){
-  if(stopped||!child.pid||child.exitCode!==null||child.signalCode!==null)return;
+  if(stopped)return;
   stopped=true;
   console.error(message);
   if(log&&!log.destroyed)log.write(message+"\n");
-  if(windows){
-   const taskkill=join(process.env.SystemRoot||"C:\\Windows","System32","taskkill.exe");
-   spawnSync(taskkill,["/PID",String(child.pid),"/T","/F"],{windowsHide:true,stdio:"ignore",timeout:5000});
-  }else{
-   try{process.kill(-child.pid,"SIGKILL");}catch(error){
-    if(error.code!=="ESRCH")console.error(error.message);
+  if(child.pid&&child.exitCode===null&&child.signalCode===null){
+   if(windows){
+    const taskkill=join(process.env.SystemRoot||"C:\\Windows","System32","taskkill.exe");
+    spawnSync(taskkill,["/PID",String(child.pid),"/T","/F"],{windowsHide:true,stdio:"ignore",timeout:5000});
+   }else{
+    try{process.kill(-child.pid,"SIGKILL");}catch(error){
+     if(error.code!=="ESRCH")console.error(error.message);
+    }
    }
+   child.kill("SIGKILL");
   }
-  if(child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");
+  child.stdout?.destroy();
+  child.stderr?.destroy();
+ }
+ function resetIdle(){
+  if(!idleTimeoutMs||stopped)return;
+  clearTimeout(idleTimer);
+  idleTimer=setTimeout(()=>stop("Desktop test had no output for "+idleTimeoutMs+" ms"),idleTimeoutMs);
  }
  const interrupt=()=>stop("Desktop test interrupted");
  const terminate=()=>stop("Desktop test terminated");
  let logError;
  const logging=log?finished(log).catch(error=>{logError=error;stop("Could not write the desktop audit log");}):null;
- if(log){
+ if(captureOutput){
+  child.stdout.on("data",resetIdle);
+  child.stderr.on("data",resetIdle);
   child.stdout.pipe(process.stdout,{end:false});
   child.stderr.pipe(process.stderr,{end:false});
-  child.stdout.pipe(log,{end:false});
-  child.stderr.pipe(log,{end:false});
+  if(log){
+   child.stdout.pipe(log,{end:false});
+   child.stderr.pipe(log,{end:false});
+  }
  }
+ resetIdle();
  const timer=setTimeout(()=>stop("Desktop test exceeded "+timeoutMs+" ms"),timeoutMs);
  process.once("SIGINT",interrupt);
  process.once("SIGTERM",terminate);
@@ -63,6 +78,7 @@ function runBoundedDesktopTest(args,{timeoutMs,env=process.env,logPath}){
   child.once("close",code=>resolve(stopped?1:(code??1)));
  }).finally(async()=>{
   clearTimeout(timer);
+  clearTimeout(idleTimer);
   process.off("SIGINT",interrupt);
   process.off("SIGTERM",terminate);
   if(log){

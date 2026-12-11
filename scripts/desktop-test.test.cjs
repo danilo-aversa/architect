@@ -33,6 +33,14 @@ test("desktop watchdog preserves exit codes and stops the entire owned Windows p
    assert.match(log,/desktop audit output/);
    assert.match(log,/desktop audit diagnostic/);
    assert.match(log,/Desktop test exceeded 2000 ms/);
+   const idleLog=join(dir,"idle.log");
+   const idleExit=await runBoundedDesktopTest(["-e",'console.log("entered desktop step");setInterval(()=>{},1000);'],{
+    timeoutMs:5000,idleTimeoutMs:1000,logPath:idleLog
+   });
+   assert.equal(idleExit,1);
+   const idle=await readFile(idleLog,"utf8");
+   assert.match(idle,/entered desktop step/);
+   assert.match(idle,/Desktop test had no output for 1000 ms/);
    const pids=JSON.parse(await readFile(marker,"utf8"));
    for(let i=0;i<30&&pids.some(isRunning);i++)await delay(100);
    assert.deepEqual(pids.filter(isRunning),[]);
