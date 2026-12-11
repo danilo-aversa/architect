@@ -132,6 +132,8 @@ struct Detail {
 #[serde(rename_all="camelCase")]
 struct Changes {
     since:String,
+    /// Return the last change for each record within (since, until], including removals.
+    #[serde(skip_serializing_if="Option::is_none")] latest_per_record:Option<bool>,
     #[serde(skip_serializing_if="Option::is_none")] until:Option<String>,
     #[serde(skip_serializing_if="Option::is_none")] limit:Option<u32>,
     #[serde(skip_serializing_if="Option::is_none")] budget_bytes:Option<u32>
