@@ -120,6 +120,10 @@ struct Search {
 struct Detail {
     id:String,
     #[serde(skip_serializing_if="Option::is_none")] revision:Option<String>,
+    /// Compare body lines with this AI-visible baseline revision. The response is a zero-context unified diff.
+    #[serde(skip_serializing_if="Option::is_none")] since_revision:Option<String>,
+    /// UTF-8 byte offset within the diff. Continue with the same baseline and returned revision.
+    #[serde(skip_serializing_if="Option::is_none")] diff_offset:Option<u64>,
     /// Omit for metadata only. Use zero to start a bounded body read; continue at nextOffset.
     #[serde(skip_serializing_if="Option::is_none")] body_offset:Option<u64>,
     #[serde(skip_serializing_if="Option::is_none")] budget_bytes:Option<u32>
@@ -556,7 +560,7 @@ impl Architect {
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
     #[tool(description="Find relevant AI-visible knowledge in the connected project. Defaults to five compact hits and 6 KiB. Use a hit’s bodyOffset and revision to read its source passage.")]
     async fn search_knowledge(&self, Parameters(a):Parameters<Search>)->CallToolResult {self.call("context.search",a).await}
-    #[tool(description="Read one AI-visible record. Metadata by default. Read a UTF-8 body window at 0 or a search hit’s bodyOffset. Supply the revision for nonzero offsets. Small body budgets may return the record identity and body window alone.")]
+    #[tool(description="Read an AI-visible record. Request metadata, a bodyOffset window, or a bodyDiff against sinceRevision. Pin the current revision when continuing a body or diff window.")]
     async fn get_knowledge(&self, Parameters(a):Parameters<Detail>)->CallToolResult {self.call("context.get",a).await}
     #[tool(description="Read compact changes to AI-visible knowledge since a saved change cursor; use until and nextSince for a stable continuation.")]
     async fn knowledge_changes(&self, Parameters(a):Parameters<Changes>)->CallToolResult {self.call("context.changes",a).await}
