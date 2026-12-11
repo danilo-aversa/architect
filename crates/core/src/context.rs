@@ -470,15 +470,38 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
         "SELECT seq,entity_id,action,revision,at,witness FROM ai_changes
          WHERE project_id=?1 AND seq>?2 AND seq<=?3 ORDER BY seq LIMIT ?4"
     };
-    let mut st=c.prepare(query)?;
+    let summaries = a["includeSummaries"] == true;
+    // Select the event interval first. A later edit or visibility change must
+    // never substitute different text for the event's recorded revision.
+    let mut st = if summaries {
+        c.prepare(&format!("SELECT e.*,n.kind,n.title,n.summary,n.provenance,n.occurred_on,n.rule_area
+            FROM ({query}) e LEFT JOIN notes n
+            ON e.action='upsert' AND n.project_id=?1 AND n.id=e.entity_id
+            AND n.visibility='AI' AND n.archived=0 AND CAST(n.revision AS TEXT)=e.revision
+            ORDER BY e.seq"))?
+    } else {
+        c.prepare(query)?
+    };
     let rows=st.query_map(params![p,since,until,limit+1], |r| {
         let seq: i64 = r.get(0)?;
-        let item = json!({"sequence":seq.to_string(),"id":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?,
+        let mut item = json!({"sequence":seq.to_string(),"id":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?,
             "revision":r.get::<_,String>(3)?,"at":r.get::<_,String>(4)?});
         let position = if scoped {
             let witness: Option<Vec<u8>> = r.get(5)?;
             format!("{}.{seq}", feed_key(&epoch, witness.as_deref()))
         } else { seq.to_string() };
+        if summaries && item["action"] == "upsert" {
+            if let Some(kind) = r.get::<_,Option<String>>(6)? {
+                item["kind"] = json!(kind);
+                item["title"] = json!(r.get::<_,String>(7)?);
+                item["summary"] = json!(r.get::<_,String>(8)?);
+                item["provenance"] = json!(r.get::<_,String>(9)?);
+                if kind == "Event" { item["occurredOn"] = json!(r.get::<_,Option<String>>(10)?); }
+                if kind == "Rule" { item["ruleArea"] = json!(r.get::<_,Option<String>>(11)?); }
+            } else {
+                item["summaryUnavailable"] = json!("notCurrent");
+            }
+        }
         Ok((item, position))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
     let upper_position = if scoped { format!("{}.{until}", key_at(c, p, until, &epoch)?) } else { until.to_string() };
@@ -490,7 +513,22 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
         if latest { result["latestPerRecord"]=json!(true); }
         result
     };
-    let mut out=Vec::new();for (row, _) in rows.iter().take(limit as usize){out.push(row.clone());if !fits(&envelope(&out),b)?{out.pop();ensure!(!out.is_empty(),"Budget too small for change event");break;}}
+    let mut out = Vec::new();
+    for (event, _) in rows.iter().take(limit as usize) {
+        let mut item = event.clone();
+        if summaries { chronology::include_successor(c, p, &mut item)?; }
+        out.push(item);
+        if !fits(&envelope(&out), b)? {
+            out.pop();
+            if out.is_empty() {
+                ensure!(event.get("summary").is_some(), "Budget too small for change event");
+                out.push(json!({"sequence":event["sequence"],"id":event["id"],"revision":event["revision"],
+                    "action":event["action"],"at":event["at"],"detailOnRequest":true}));
+                ensure!(fits(&envelope(&out), b)?, "Budget too small for change event");
+            }
+            break;
+        }
+    }
     bounded(envelope(&out),b)
 }
 pub(super) fn edit_body(value:&mut Value,edit:&Value)->Result<()> {
@@ -575,6 +613,48 @@ mod tests{
         let all = changes(c,&json!({"projectId":p,"since":"0","until":"5"}))?;
         assert_eq!(all["items"].as_array().unwrap().len(),5);
         assert!(all.get("latestPerRecord").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn change_summaries_only_describe_the_current_shared_revision() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c, "Dispatch");
+        let a = add(c, &p, "Cutover", "AI", "Never inline body text");
+        let mut b = add(c, &p, "Checklist", "AI", "Verify route");
+        b["summary"] = json!("Depot 🌊 ".repeat(110));
+        let b = save_note(c, &b)?;
+        let args = json!({"projectId":p,"since":"start","latestPerRecord":true,"includeSummaries":true});
+        let full = changes(c, &args)?;
+        assert_eq!(full["items"][0]["title"], a["title"]);
+        assert_eq!(full["items"][1]["summary"], b["summary"]);
+        assert!(!full.to_string().contains("Never inline body text"));
+        let raw = changes(c, &json!({"projectId":p,"since":"0","includeSummaries":true}))?;
+        assert_eq!(raw["items"][1]["summaryUnavailable"], "notCurrent");
+        assert!(raw["items"][1].get("summary").is_none());
+        let mut next = args.clone();
+        next["since"] = json!("1");
+        next["budgetBytes"] = json!(512);
+        let compact = changes(c, &next)?;
+        assert_eq!(compact["items"][0]["detailOnRequest"], true);
+        assert!(compact["items"][0].get("summary").is_none());
+        assert_eq!(compact["nextSince"], "3");
+        let mut moved = b.clone();
+        moved["visibility"] = json!("Local");
+        moved["title"] = json!("Private replacement");
+        save_note(c, &moved)?;
+        let mut previous = args.clone();
+        previous["until"] = full["until"].clone();
+        let historical = changes(c, &previous)?;
+        assert_eq!(historical["items"][1]["summaryUnavailable"], "notCurrent");
+        assert!(historical["items"][1].get("title").is_none());
+        assert!(historical["items"][1].get("summary").is_none());
+        let gone = changes(c, &args)?;
+        assert_eq!(gone["items"][1]["action"], "removed");
+        assert!(gone["items"][1].get("summary").is_none());
+        let default = changes(c, &json!({"projectId":p,"since":"start","latestPerRecord":true}))?;
+        assert!(default["items"][0].get("title").is_none());
+        assert_eq!(default["nextSince"], gone["nextSince"]);
         Ok(())
     }
 
