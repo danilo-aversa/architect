@@ -672,7 +672,7 @@ body { margin: 0; background: var(--wb-canvas); }
 }
 .wb-nav-menu-anchor { position: relative; display: inline-flex; }
 .wb-nav-menu { position: absolute; z-index: 25; inset-block-start: calc(100% + 4px); inset-inline-end: 0; min-inline-size: 11rem; max-inline-size: min(22rem,80vw); padding: 4px; border: 0; border-radius: var(--wb-radius-md); }
-.wb-nav-menu[data-context="true"] { inset-inline-start: 0; inset-inline-end: auto; }
+.wb-nav-menu:is([data-context="true"],[data-align="start"]) { inset-inline-start: 0; inset-inline-end: auto; }
 .wb-nav-menu > .wb-button { display: grid; grid-template-columns: 16px minmax(0,1fr) auto; justify-content: stretch; align-items: center; gap: 8px; inline-size: 100%; text-align: start; min-block-size: var(--wb-menu-height); }
 .wb-nav-menu kbd, .wb-command-item kbd { font: inherit; color: var(--wb-muted); white-space: nowrap; }
 .wb-overflow-toolbar { display: flex; align-items: center; gap: 4px; position: relative; min-inline-size: 0; }

@@ -976,3 +976,11 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .wb-shell .ar-page-body>.gallery-content:has(>.design-viewer){display:flex;flex-direction:column;flex:1;align-self:stretch;max-inline-size:none;min-height:0;height:100%;box-sizing:border-box;overflow:hidden}
 .gallery-content>.design-viewer{height:auto}
 .design-viewer:fullscreen .studio-stage-scroll{padding:0}
+
+.ar-content-visual{display:block;max-inline-size:100%;max-block-size:70vh;margin-inline:auto;object-fit:contain}
+.ar-content-chart{display:grid;gap:.75rem;margin:.5rem 0 1rem}
+.ar-content-chart>svg{display:block;inline-size:100%;max-block-size:23rem;overflow:visible}
+.ar-content-chart>svg.ar-content-pie{max-block-size:15rem}
+.ar-content-chart>figcaption{display:flex;flex-wrap:wrap;justify-content:center;gap:.35rem 1rem}
+.ar-content-chart>figcaption>span{display:inline-flex;align-items:center;gap:.35rem}
+.ar-content-chart>figcaption svg{inline-size:.75rem;block-size:.75rem;flex:none}

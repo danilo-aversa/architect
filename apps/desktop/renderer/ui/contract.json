@@ -1,6 +1,7 @@
 {
   "version": 1,
   "libraryFiles": [
+    "ContentVisuals.tsx",
     "AdvancedInputs.tsx",
     "ApplicationFrame.tsx",
     "Buttons.tsx",
@@ -184,6 +185,9 @@
     "tabAfterClose",
     "useNotifications",
     "useWorkspaceNavigation",
+    "MermaidImage",
+    "VectorImage",
+    "PlottedChart",
     "virtualWindow",
     "workspaceComposition",
     "ExecutableSurface",
@@ -191,6 +195,9 @@
     "PickerShortcutSetting"
   ],
   "components": [
+    "MermaidImage",
+    "VectorImage",
+    "PlottedChart",
     "Accordion",
     "AccordionSection",
     "ActionMenu",
@@ -489,6 +496,9 @@
     "ContentBlockEditor",
     "ContentTable",
     "ContentTableEditor",
+    "NativeBlockEditor",
+    "NativeBlockView",
+    "ManagedBlockImage",
     "Overview",
     "App",
     "ArchitectureBacklinks",

@@ -115,7 +115,7 @@ fn table(payload: &Value) -> Result<Table> {
     for column in &data.columns {
         ensure!(columns.insert(column.id), "Duplicate column ID");
         ensure!(!column.title.trim().is_empty() && column.title.len() <= 256, "Invalid column title");
-        ensure!(["text", "number", "boolean"].contains(&column.kind.as_str()), "Unknown column type");
+        ensure!(["text", "number", "boolean", "date"].contains(&column.kind.as_str()), "Unknown column type");
     }
     let mut rows = HashSet::new();
     for row in &data.rows {
@@ -126,6 +126,7 @@ fn table(payload: &Value) -> Result<Table> {
                 "text" => cell.is_string(),
                 "number" => cell.is_number(),
                 "boolean" => cell.is_boolean(),
+                "date" => cell.as_str().is_some_and(|date| chronology::calendar_day(date).is_ok()),
                 _ => false,
             }, "Cell does not match the column type");
         }
@@ -137,9 +138,123 @@ fn validate(kind: &str, data: &Value) -> Result<()> {
     ensure!(serde_json::to_string(data)?.len() <= MAX_PAYLOAD, "Block payload is too large");
     match kind {
         "table" => { table(data)?; }
+        "diagram" => { field(data, "source", 12_000, true)?; }
+        "drawing" => { field(data, "source", MAX_PAYLOAD, true)?; }
+        "chart" => chart(data)?,
+        "image" => {
+            ensure!(ui_assets::valid_hash(s(data,"assetHash")?), "Invalid managed image reference");
+            field(data,"alt",512,true)?;
+        }
         _ => bail!("Unsupported content block kind"),
     }
     Ok(())
+}
+
+
+fn chart(payload: &Value) -> Result<()> {
+    let labels = payload["data"]["categories"].as_array().context("Chart categories are required")?;
+    let series = payload["data"]["series"].as_array().context("Chart series are required")?;
+    let configuration = &payload["configuration"];
+    let kind = field(configuration, "type", 12, true)?;
+    field(configuration, "unit", 64, false)?;
+    ensure!(["pie","donut","bar","line","area","scatter"].contains(&kind), "Unsupported chart type");
+    ensure!((1..=240).contains(&labels.len()) && (1..=8).contains(&series.len()), "Chart needs 1–240 categories and 1–8 series");
+    ensure!(labels.iter().all(|label| label.as_str().is_some_and(chart_label)), "Invalid chart category");
+    let circular = kind == "pie" || kind == "donut";
+    ensure!(!circular || series.len() == 1, "Pie and donut charts support one series");
+    let mut ids = HashSet::new();
+    for series in series {
+        ensure!(ids.insert(Uuid::parse_str(id(series,"id")?)?), "Duplicate chart series ID");
+        ensure!(chart_label(s(series,"label")?), "Invalid chart series label");
+        let values = series["values"].as_array().context("Chart series has no values")?;
+        ensure!(values.len()==labels.len(), "Each chart series needs one entry per category");
+        let mut total=0.0;
+        for value in values {
+            if value.is_null() { continue; }
+            let number=value.as_f64().filter(|n| n.is_finite()).context("Chart values must be finite numbers or null")?;
+            if circular { ensure!(number >= 0.0, "Pie and donut slices cannot be negative"); total+=number; }
+        }
+        ensure!(!circular || total.is_finite(), "Pie or donut total is too large");
+    }
+    Ok(())
+}
+
+fn chart_label(label:&str)->bool {
+    !label.trim().is_empty() && label.len()<=256 && !label.contains(['\n','\r','\t','\0'])
+}
+
+pub(super) fn markdown_projection(c:&Connection, owner:&Owner<'_>, body:&str)->Result<String> {
+    let mut output=body.to_owned();
+    for (pin, range) in anchors(body).into_iter().rev() {
+        let Some(block)=block(c,owner,&pin,true)? else { continue; };
+        let mut rendered=markdown_cell(s(&block,"title")?);
+        if block["schemaVersion"]==1 {
+            match block["kind"].as_str() {
+                Some("table") => {
+                    let table=table(&block["payload"])?;
+                    rendered.push_str("\n\n");
+                    let mut line=|cells:Vec<String>| {
+                        rendered.push_str("| ");
+                        rendered.push_str(&cells.join(" | "));
+                        rendered.push_str(" |\n");
+                    };
+                    line(table.columns.iter().map(|column|markdown_cell(&column.title)).collect());
+                    line(table.columns.iter().map(|_|"---".to_owned()).collect());
+                    for row in table.rows {
+                        line(row.cells.iter().map(|cell| match cell {
+                            Value::Null=>String::new(),
+                            Value::String(value)=>markdown_cell(value),
+                            _=>cell.to_string(),
+                        }).collect());
+                    }
+                }
+                Some("diagram") => {
+                    let source=s(&block["payload"],"source")?;
+                    let width=source.split(|ch|ch!='~').map(str::len).max().unwrap_or(0).max(2)+1;
+                    let fence="~".repeat(width);
+                    rendered.push_str(&format!("\n\n{fence}mermaid\n{source}\n{fence}"));
+                }
+                Some("chart") => {
+                    let data=&block["payload"]["data"];
+                    let categories=data["categories"].as_array().context("Chart categories unavailable")?;
+                    let series=data["series"].as_array().context("Chart series unavailable")?;
+                    rendered.push_str("\n\n| Category | ");
+                    rendered.push_str(&series.iter().map(|series|s(series,"label").map(markdown_cell)).collect::<Result<Vec<_>>>()?.join(" | "));
+                    rendered.push_str(" |\n| --- |");
+                    rendered.push_str(&" --- |".repeat(series.len()));
+                    rendered.push('\n');
+                    for (n,label) in categories.iter().enumerate() {
+                        rendered.push_str("| ");
+                        rendered.push_str(&markdown_cell(label.as_str().unwrap_or_default()));
+                        rendered.push_str(" |");
+                        for series in series {
+                            let value=&series["values"][n];
+                            if value.is_number() { rendered.push(' '); rendered.push_str(&value.to_string()); }
+                            rendered.push_str(" |");
+                        }
+                        rendered.push('\n');
+                    }
+                }
+                Some("image") => {
+                    rendered.push_str(" — ");
+                    rendered.push_str(&markdown_cell(s(&block["payload"],"alt")?));
+                }
+                _ => {}
+            }
+        }
+        if output.len()-range.len()+rendered.len() > 256*1024 {
+            rendered=markdown_cell(s(&block,"title")?);
+        }
+        if output.len()-range.len()+rendered.len() <= 256*1024 {
+            output.replace_range(range,&rendered);
+        }
+    }
+    Ok(output)
+}
+
+fn markdown_cell(text:&str)->String{
+    text.replace('\\',"\\\\").replace('|',"\\|").replace(['\r','\n','\0']," ")
+        .replace(['<','>']," ")
 }
 
 fn block(c: &Connection, owner: &Owner<'_>, pin: &Pin, with_payload: bool) -> Result<Option<Value>> {
@@ -223,6 +338,9 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
     };
     ensure!(existing.is_some() || latest == 0, "Block ID already has history; supply a new ID");
     validate(&kind, &payload)?;
+    if kind=="image" {
+        ensure!(ui_assets::exists(tx,owner.project,s(&payload,"assetHash")?)?, "Managed image unavailable in this project");
+    }
     let pin = Pin { id: key, revision: latest.checked_add(1).context("Block revision limit reached")? };
     if let Some((_, range)) = existing {
         ensure!(offset.is_none(), "Use move to reposition a block");

@@ -1,14 +1,20 @@
 import {useEffect,useState} from "react";
-import {ActionMenu,Button,EditableGrid,FieldGroup,FieldInput,FieldLabel,FieldOption,FieldSelect,GridBody,
-  GridCell,GridHead,GridHeader,GridRow,Icon,Layout,ModalWindow,ScrollRegion,Text} from "./ui/index.js";
+import {AccordionSection,ActionMenu,Button,EditableGrid,FieldGroup,FieldInput,FieldLabel,FieldOption,FieldSelect,FieldTextArea,GridBody,
+  GridCell,GridHead,GridHeader,GridRow,Icon,Layout,MermaidImage,ModalWindow,PlottedChart,PrototypeImage,ScrollRegion,Text,VectorImage,type ChartPayload} from "./ui/index.js";
 
 type Parent={projectId:string;documentId?:string;id:string;revision:string|null};
 type Pin={id:string;revision:string};
 type Cell=string|number|boolean|null;
-type Column={id:string;title:string;type:"text"|"number"|"boolean"};
+type Column={id:string;title:string;type:"text"|"number"|"boolean"|"date"};
 type Table={columns:Column[];rows:{id:string;cells:Cell[]}[]};
-type Block=Pin&{kind?:"table";title?:string;summary?:string;payload?:Table;schemaVersion?:number;status?:string};
-type Put={op:"put";id:string;blockRevision?:string;kind:"table";title:string;summary:string;payload:Table};
+type Source={source:string};
+type Raster={assetHash:string;alt:string};
+type Payloads={table:Table;diagram:Source;drawing:Source;image:Raster;chart:ChartPayload};
+type Kind=keyof Payloads;
+type Visual<K extends Kind=Kind>={[P in K]:{kind:P;payload:Payloads[P]}}[K];
+type Block=Pin&{title?:string;summary?:string;schemaVersion?:number;status?:string}&Partial<Visual>;
+type Put<K extends Kind=Kind>={op:"put";id:string;blockRevision?:string;title:string;summary:string}&Visual<K>;
+const labels:Record<Kind,string>={table:"Table",diagram:"Diagram",chart:"Chart",drawing:"Drawing",image:"Image"};
 type Remove={op:"remove";id:string;blockRevision:string};
 type Move={op:"move";id:string;blockRevision:string;bodyOffset?:number};
 export type ContentBlockEdit=Put|Remove|Move;
@@ -34,7 +40,7 @@ export function ContentBlockCard({parent,pin}:{parent:Parent;pin:Pin}){
     void readBlocks(parent,{view:"data",blockId:pin.id,blockRevision:pin.revision}).then(page=>{
       if(!active)return;
       const item=page.items[0];
-      if(item?.kind==="table"&&item.schemaVersion===1&&item.payload)setBlock(item);
+      if(item?.kind&&item.schemaVersion===1&&item.payload)setBlock(item);
       else setFailed(true);
     },()=>{if(active)setFailed(true);});
     return()=>{active=false;};
@@ -44,12 +50,12 @@ export function ContentBlockCard({parent,pin}:{parent:Parent;pin:Pin}){
   return <Layout as="section" className="arch-block" aria-label={block.title}>
     <Layout className="context-tools">
       <Text as="h3">{block.title}</Text>
-      <Button presentation="icon" size="small" title="Expand table" aria-label="Expand table" onClick={()=>setExpanded(true)}><Icon name="fit"/></Button>
+      <Button presentation="icon" size="small" title={"Expand "+block.kind} aria-label={"Expand "+block.kind} onClick={()=>setExpanded(true)}><Icon name="fit"/></Button>
     </Layout>
     {block.summary&&<Text as="p">{block.summary}</Text>}
-    <ContentTable title={block.title??"Table"} data={block.payload}/>
-    {expanded&&<ModalWindow open title={block.title??"Table"} closeLabel="Close expanded table" size="large" onClose={()=>setExpanded(false)}>
-      <ContentTable title={block.title??"Table"} data={block.payload}/>
+    <NativeBlockView projectId={parent.projectId} title={block.title??"Content block"} visual={block as Visual}/>
+    {expanded&&<ModalWindow open title={block.title??"Content block"} closeLabel={"Close expanded "+block.kind} size="large" onClose={()=>setExpanded(false)}>
+      <NativeBlockView projectId={parent.projectId} title={block.title??"Content block"} visual={block as Visual}/>
     </ModalWindow>}
   </Layout>;
 }
@@ -114,39 +120,42 @@ export function ContentBlockEditor({parent,body,edits,onChange}:{parent:Parent;b
     if(queued?.op==="put"){setDraft(queued);return;}
     setMessage("");
     try{
-      const payload=(await readBlocks(parent,{view:"data",blockId:block.id,blockRevision:block.revision})).items[0]?.payload;
-      if(!payload)throw Error("Content block unavailable.");
-      setDraft({op:"put",id:block.id,blockRevision:block.revision,kind:"table",title:block.title??"",summary:block.summary??"",payload});
+      const current=(await readBlocks(parent,{view:"data",blockId:block.id,blockRevision:block.revision})).items[0];
+      if(!current?.kind||!current.payload)throw Error("Content block unavailable.");
+      setDraft({op:"put",id:block.id,blockRevision:block.revision,kind:current.kind,title:block.title??"",summary:block.summary??"",payload:current.payload} as Put);
     }catch(error){setMessage(String(error));}
   }
   return <Layout className="arch-block">
     <Layout className="context-tools">
-      <Button icon="add" size="small" onClick={()=>setDraft({op:"put",id:uid(),kind:"table",title:"Table",summary:"",payload:emptyTable()})}>Insert table</Button>
+      <ActionMenu label="Insert content block" triggerIcon="add" align="start" actions={(Object.keys(labels) as Kind[]).map(kind=>({
+        id:kind,label:labels[kind],icon:"document",run:()=>setDraft(newDraft(kind))
+      }))}/>
     </Layout>
     {message&&<Text as="p" role="alert">{message}</Text>}
-    {blocks.filter(block=>block.kind==="table"&&block.schemaVersion===1).map(block=>{
+    {blocks.filter(block=>block.kind&&block.schemaVersion===1).map(block=>{
       const queued=pending.find(item=>item.id===block.id);
       const label=queued?.op==="put"?queued.title:block.title;
       return <Layout key={block.id} className="context-tools">
         <Text>{label}{queued&&" · Pending"}</Text>
-        <ActionMenu label={"Actions for "+label} actions={queued?[{id:"undo",label:"Discard block change",icon:"close",run:()=>onChange(pending.filter(item=>item.id!==block.id))}]:[
-          {id:"edit",label:"Edit table",icon:"edit",run:()=>void editBlock(block)},
+        <ActionMenu label={"Actions for "+label} align="start" actions={queued?[{id:"undo",label:"Discard block change",icon:"close",run:()=>onChange(pending.filter(item=>item.id!==block.id))}]:[
+          {id:"edit",label:"Edit block",icon:"edit",run:()=>void editBlock(block)},
           {id:"start",label:"Move to start",icon:"up",run:()=>stage({op:"move",id:block.id,blockRevision:block.revision,bodyOffset:0})},
           {id:"end",label:"Move to end",icon:"down",run:()=>stage({op:"move",id:block.id,blockRevision:block.revision})},
-          {id:"remove",label:"Remove table",icon:"close",run:()=>stage({op:"remove",id:block.id,blockRevision:block.revision})}
+          {id:"remove",label:"Remove block",icon:"close",run:()=>stage({op:"remove",id:block.id,blockRevision:block.revision})}
         ]}/>
       </Layout>;
     })}
     {pending.map(item=>item.op==="put"&&!item.blockRevision&&<Layout key={item.id} className="context-tools">
-      <Text>{item.title} · Pending</Text><Button icon="edit" size="small" onClick={()=>setDraft(item)}>Edit table</Button>
-      <Button icon="close" size="small" onClick={()=>onChange(pending.filter(edit=>edit.id!==item.id))}>Discard table</Button>
+      <Text>{item.title} · Pending</Text><Button icon="edit" size="small" onClick={()=>setDraft(item)}>Edit block</Button>
+      <Button icon="close" size="small" onClick={()=>onChange(pending.filter(edit=>edit.id!==item.id))}>Discard block</Button>
     </Layout>)}
-    {draft&&<ContentTableEditor key={draft.id} initial={draft} onClose={()=>setDraft(null)}
-      onSave={value=>{stage(value);setDraft(null);}}/>}
+    {draft&&(draft.kind==="table"
+      ?<ContentTableEditor key={draft.id} initial={draft} onClose={()=>setDraft(null)} onSave={value=>{stage(value);setDraft(null);}}/>
+      :<NativeBlockEditor key={draft.id} initial={draft} projectId={parent.projectId} onClose={()=>setDraft(null)} onSave={value=>{stage(value);setDraft(null);}}/> )}
   </Layout>;
 }
 
-function ContentTableEditor({initial,onSave,onClose}:{initial:Put;onSave:(value:Put)=>void;onClose:()=>void}){
+function ContentTableEditor({initial,onSave,onClose}:{initial:Put<"table">;onSave:(value:Put<"table">)=>void;onClose:()=>void}){
   const [draft,setDraft]=useState(initial),[page,setPage]=useState(0),[message,setMessage]=useState("");
   const {columns,rows}=draft.payload;
   const start=Math.min(page*25,Math.max(0,Math.ceil(rows.length/25)-1)*25);
@@ -198,7 +207,7 @@ function ContentTableEditor({initial,onSave,onClose}:{initial:Put;onSave:(value:
         <GridHead><GridRow><GridHeader scope="col">Row</GridHeader>{columns.map((column,index)=><GridHeader key={column.id} scope="col">
           <FieldInput aria-label={"Column "+(index+1)+" title"} maxLength={256} value={column.title} onChange={e=>changeColumn(index,{...column,title:e.target.value})}/>
           <FieldSelect aria-label={"Column "+(index+1)+" type"} value={column.type} onChange={e=>changeColumn(index,{...column,type:e.target.value as Column["type"]})}>
-            <FieldOption value="text">Text</FieldOption><FieldOption value="number">Number</FieldOption><FieldOption value="boolean">Boolean</FieldOption>
+            <FieldOption value="text">Text</FieldOption><FieldOption value="number">Number</FieldOption><FieldOption value="boolean">Boolean</FieldOption><FieldOption value="date">Date</FieldOption>
           </FieldSelect>
         </GridHeader>)}</GridRow></GridHead>
         <GridBody>{rows.slice(start,start+25).map((row,position)=><GridRow key={row.id}>
@@ -209,7 +218,7 @@ function ContentTableEditor({initial,onSave,onClose}:{initial:Put;onSave:(value:
               ?<FieldSelect aria-label={label} value={asText(cell)} onChange={e=>setCell(row.id,index,e.target.value===""?null:e.target.value==="true")}>
                 <FieldOption value="">Empty</FieldOption><FieldOption value="true">True</FieldOption><FieldOption value="false">False</FieldOption>
               </FieldSelect>
-              :<FieldInput aria-label={label} type={type==="number"?"number":"text"} step={type==="number"?"any":undefined}
+              :<FieldInput aria-label={label} type={type==="number"||type==="date"?type:"text"} step={type==="number"?"any":undefined}
                 value={asText(cell)} onChange={e=>setCell(row.id,index,e.target.value===""?null:type==="number"?e.target.valueAsNumber:e.target.value)}/>}
             </GridCell>;
           })}
@@ -222,6 +231,135 @@ function ContentTableEditor({initial,onSave,onClose}:{initial:Put;onSave:(value:
       <Button icon="add" size="small" onClick={()=>{update({columns,rows:[...rows,{id:uid(),cells:columns.map(()=>null)}]});setPage(Math.floor(rows.length/25));}}>Add row</Button>
       <Button icon="add" size="small" disabled={columns.length>=64} onClick={()=>update({columns:[...columns,{id:uid(),title:"Column "+(columns.length+1),type:"text"}],rows:rows.map(row=>({...row,cells:[...row.cells,null]}))})}>Add column</Button>
       <Button icon="save" variant="primary" disabled={!draft.title.trim()||columns.some(column=>!column.title.trim())} onClick={()=>onSave(draft)}>Use table</Button>
+    </Layout>
+  </ModalWindow>;
+}
+
+function newDraft(kind:Kind):Put{
+  const header={op:"put" as const,id:uid(),title:labels[kind],summary:""};
+  switch(kind){
+    case "table":return {...header,kind,payload:emptyTable()};
+    case "diagram":return {...header,kind,payload:{source:"flowchart LR\n  A[Start] --> B[Finish]"}};
+    case "drawing":return {...header,kind,payload:{source:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120">\n  <rect x="20" y="20" width="200" height="80" rx="8" fill="#2278bc"/>\n</svg>'}};
+    case "image":return {...header,kind,payload:{assetHash:"",alt:""}};
+    case "chart":return {...header,kind,payload:{configuration:{type:"bar",unit:""},
+      data:{categories:["A","B"],series:[{id:uid(),label:"Value",values:[2,4]}]}}};
+  }
+}
+
+function NativeBlockView({projectId,title,visual}:{projectId:string;title:string;visual:Visual}){
+  switch(visual.kind){
+    case "table":return <ContentTable title={title} data={visual.payload}/>;
+    case "diagram":return <MermaidImage source={visual.payload.source} label={title}/>;
+    case "drawing":return <VectorImage source={visual.payload.source} label={title}/>;
+    case "image":return <ManagedBlockImage projectId={projectId} hash={visual.payload.assetHash} alt={visual.payload.alt}/>;
+    case "chart":{
+      const {data,configuration}=visual.payload;
+      const table:Table={
+        columns:[{id:"category",title:"Category",type:"text"},...data.series.map((series):Column=>({id:series.id,title:series.label,type:"number"}))],
+        rows:data.categories.map((category,index)=>({id:String(index),cells:[category,...data.series.map(series=>series.values[index]??null)]})),
+      };
+      return <>
+        <PlottedChart data={data} configuration={configuration} label={title}/>
+        <AccordionSection label="Chart data"><ContentTable title={title+" data"} data={table}/></AccordionSection>
+      </>;
+    }
+  }
+}
+
+function ManagedBlockImage({projectId,hash,alt}:{projectId:string;hash:string;alt:string}){
+  const [image,setImage]=useState<{mime:string;hex:string}|null>(null),[failed,setFailed]=useState(false);
+  useEffect(()=>{
+    let active=true;
+    setImage(null);setFailed(false);
+    if(hash)void api.call<{mime:string;hex:string}>("architecture.ui.asset.get",{projectId,hash}).then(value=>{
+      if(active)setImage(value);
+    },()=>{if(active)setFailed(true);});
+    return()=>{active=false;};
+  },[projectId,hash]);
+  return image?<PrototypeImage mime={image.mime} hex={image.hex} alt={alt} variant="presentation"/>
+    :failed?<Text as="p" role="status">Managed image unavailable</Text>
+    :hash?<Text as="p" role="status">Loading image…</Text>:null;
+}
+
+function chartText(data:ChartPayload["data"]){
+  const header=["Category",...data.series.map(series=>series.label)].join("\t");
+  return [header,...data.categories.map((category,index)=>
+    [category,...data.series.map(series=>series.values[index]??"")].join("\t"))].join("\n");
+}
+
+function chartData(source:string,previous:ChartPayload):ChartPayload["data"]{
+  const [header,...rows]=source.replace(/\r\n?/g,"\n").replace(/\n+$/,"").split("\n").map(line=>line.split("\t"));
+  const names=header?.slice(1)??[];
+  if(!names.length||names.length>8||names.some(name=>!name.trim())||!rows.length||rows.length>240){
+    throw Error("Enter 1–8 named series and 1–240 categories as tab-separated values.");
+  }
+  if(rows.some(row=>row.length>names.length+1||!row[0]?.trim()))throw Error("Each row needs a category and the advertised columns.");
+  const series=names.map((label,j)=>({id:previous.data.series[j]?.id??uid(),label,values:rows.map(row=>{
+    const value=row[j+1];
+    if(!value?.trim())return null;
+    const number=Number(value);
+    if(!Number.isFinite(number))throw Error("Chart values must be finite numbers or empty.");
+    return number;
+  })}));
+  const kind=previous.configuration.type;
+  if((kind==="pie"||kind==="donut")&&(series.length!==1||series[0]!.values.some(value=>value!==null&&value<0))){
+    throw Error("Pie and donut charts need one series with nonnegative values.");
+  }
+  return {categories:rows.map(row=>row[0]!),series};
+}
+
+function NativeBlockEditor({initial,projectId,onSave,onClose}:{initial:Put<Exclude<Kind,"table">>;projectId:string;
+  onSave:(value:Put)=>void;onClose:()=>void}){
+  const [draft,setDraft]=useState(initial),[preview,setPreview]=useState(false),[busy,setBusy]=useState(false);
+  const [dataset,setDataset]=useState(initial.kind==="chart"?chartText(initial.payload.data):"");
+  const [message,setMessage]=useState("");
+  let chart:ChartPayload|undefined;
+  let chartError="";
+  if(draft.kind==="chart"){
+    try{chart={...draft.payload,data:chartData(dataset,draft.payload)};}
+    catch(error){chartError=error instanceof Error?error.message:String(error);}
+  }
+  async function importImage(){
+    if(draft.kind!=="image"||busy)return;
+    setBusy(true);setMessage("");
+    try{
+      const asset=await api.importUiImage(projectId);
+      if(asset)setDraft({...draft,payload:{...draft.payload,assetHash:asset.hash}});
+    }catch(error){setMessage(String(error));}finally{setBusy(false);}
+  }
+  const canSave=draft.title.trim()&&(draft.kind==="chart"?!!chart
+    :draft.kind==="image"?draft.payload.assetHash&&draft.payload.alt.trim()
+    :draft.payload.source.trim());
+  const resolved=draft.kind==="chart"&&chart?{...draft,payload:chart}:draft;
+  return <ModalWindow open title={"Edit "+labels[draft.kind].toLowerCase()} closeLabel="Close block editor" size="large" onClose={onClose}>
+    <FieldGroup disabled={busy}>
+      <FieldLabel>Title<FieldInput value={draft.title} maxLength={256} onChange={event=>setDraft({...draft,title:event.target.value})}/></FieldLabel>
+      <FieldLabel>Description<FieldInput value={draft.summary} maxLength={512} onChange={event=>setDraft({...draft,summary:event.target.value})}/></FieldLabel>
+      {(draft.kind==="diagram"||draft.kind==="drawing")&&<FieldLabel>{draft.kind==="diagram"?"Mermaid source":"SVG source"}
+        <FieldTextArea className="body-input" spellCheck={false} value={draft.payload.source} onChange={event=>setDraft({...draft,payload:{source:event.target.value}})}/>
+      </FieldLabel>}
+      {draft.kind==="image"&&<>
+        <Button icon="folder" size="small" onClick={()=>void importImage()}>{draft.payload.assetHash?"Replace image":"Choose image"}</Button>
+        <FieldLabel>Alternative text<FieldInput value={draft.payload.alt} maxLength={512} onChange={event=>setDraft({...draft,payload:{...draft.payload,alt:event.target.value}})}/></FieldLabel>
+      </>}
+      {draft.kind==="chart"&&<>
+        <FieldLabel>Chart type<FieldSelect value={draft.payload.configuration.type} onChange={event=>setDraft({...draft,payload:{
+          ...draft.payload,configuration:{...draft.payload.configuration,type:event.target.value as ChartPayload["configuration"]["type"]}
+        }})}>
+          {(["bar","line","pie","donut","area","scatter"] as const).map(type=><FieldOption key={type} value={type}>{type[0]?.toUpperCase()+type.slice(1)}</FieldOption>)}
+        </FieldSelect></FieldLabel>
+        <FieldLabel>Unit<FieldInput value={draft.payload.configuration.unit} maxLength={64} onChange={event=>setDraft({...draft,payload:{
+          ...draft.payload,configuration:{...draft.payload.configuration,unit:event.target.value}
+        }})}/></FieldLabel>
+        <FieldLabel>Chart data (tab separated)<FieldTextArea className="body-input" value={dataset} onChange={event=>setDataset(event.target.value)}/></FieldLabel>
+      </>}
+    </FieldGroup>
+    {(message||chartError)&&<Text as="p" role="status">{message||chartError}</Text>}
+    {preview&&canSave&&<NativeBlockView projectId={projectId} title={draft.title} visual={resolved}/>}
+    <Layout className="context-tools">
+      <Button icon="view" size="small" disabled={!canSave||busy} onClick={()=>setPreview(value=>!value)}>{preview?"Hide preview":"Preview"}</Button>
+      <Button icon="save" variant="primary" disabled={!canSave||busy} onClick={()=>onSave(resolved)}>Use block</Button>
     </Layout>
   </ModalWindow>;
 }

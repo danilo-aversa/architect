@@ -15,6 +15,7 @@ export { statusTone, StatusBadge, Tag, ProgressBar, relativeDateText, RelativeDa
 export { NavigationFrame, BrowserTabs, ActionMenu, OverflowToolbar, Breadcrumb, CommandPalette, SecondaryNavigation, type NavSubsection, type NavItem, type SidebarLayout, type TabItem, type WorkspaceTabOptions, type NavAction, type BreadcrumbItem, type Command } from "./Navigation.js";
 export { useNotifications, ToastStack, NotificationCenter, Banner, ArmedAction, ModalWindow, InteractivePopover, LoadingBadge, LoadingState, ActivityPanel, ActivityStatus, type FeedbackTone, type Notice, type Activity } from "./Feedback.js";
 export { MarkdownView, MarkdownBlocks, DocumentReader } from "./MarkdownView.js";
+export { MermaidImage, VectorImage, PlottedChart, type ChartPayload } from "./ContentVisuals.js";
 export { SourceEditor } from "./SourceEditor.js";
 export { copyViewConfig, selectRows, filterSort, nextSort, moveColumn, virtualWindow, type Scalar, type SortKey, type DataRow, type DataColumn, type ViewConfig } from "./data-model.js";
 export { nextOptionIndex, stepActiveIndex, normalizeNumberStep, isNumberValueInvalid, tabAfterClose, advanceActivityProgress, isPaletteShortcut } from "./interaction-model.js";

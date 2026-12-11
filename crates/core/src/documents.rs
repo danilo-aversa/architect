@@ -438,6 +438,7 @@ fn export_markdown(c: &Connection, p: &str, d: &str, path: &Path) -> Result<Valu
             let parent: Option<String> = row.get(1)?;
             let title: String = row.get(2)?;
             let body: String = row.get(3)?;
+            let body=content_blocks::markdown_projection(c,&content_blocks::Owner{project:p,kind:"section",id:&id},&body)?;
             let level: usize = row.get(4)?;
             out.write_all(document_markdown::section_marker(&id, parent.as_deref(), &title, body.len(), level)?.as_bytes())?;
             out.write_all(document_markdown::heading_line(&title, level).as_bytes())?;

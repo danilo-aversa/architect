@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {randomUUID as uid} from "node:crypto";
 import {once} from "node:events";
-import {mkdtemp,rm} from "node:fs/promises";
+import {mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {_electron as electron} from "playwright";
@@ -27,23 +27,48 @@ const start=async()=>{
 const button=(page,name)=>page.getByRole("button",{name,exact:true}).first();
 const text=(page,name)=>page.getByRole("textbox",{name,exact:true});
 try{
+  const picture=join(temp,"pixel.png");
+  await writeFile(picture,Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c020000000b4944415478da6364f80f00010501012718e3660000000049454e44ae426082","hex"));
+  const seed=new coreClient.CoreClient(join(binaries,"architect-core.exe"),join(paths.data,"architect.sqlite"));
+  let asset;
+  try{
+    const project=await seed.call("project.create",{name:"Content blocks fixture"});
+    asset=await seed.call("architecture.ui.asset.import",{projectId:project.id,path:picture});
+  }finally{if(seed.child){const closed=once(seed.child,"close");seed.stop();await closed;}}
   let page=await start();
-  await button(page,"Select project").click();
-  await page.getByRole("menuitem",{name:"New project",exact:true}).click();
-  await text(page,"Project name").fill("Content blocks fixture");
-  await button(page,"Create project").click();
+  page.on("pageerror",error=>console.error("Renderer error:",error.message));
+  console.log("Compiled app online");
+  const projectPicker=button(page,"Select project");
+  if(await projectPicker.isVisible()){
+    await projectPicker.click();
+    const item=page.getByRole("menuitem",{name:"Content blocks fixture",exact:true});
+    if(await item.isVisible())await item.click();
+    else await page.keyboard.press("Escape");
+  }
+  console.log("Project selected");
   await openWorkspace(page,"Knowledge");
   await openReaderIndex(page,"Record index");
+  console.log("Knowledge index open");
   await button(page,"Knowledge actions").click();
   await page.getByRole("menuitem",{name:"New record",exact:true}).click();
   await text(page,"Record title").fill("Mixed record");
   await text(page,"Content").fill("## Results\n\nObserved results 🌊");
   await page.getByRole("combobox",{name:"Visibility",exact:true}).selectOption("AI");
-  await button(page,"Insert table").click();
+  console.log("Writing table");
+  await button(page,"Insert content block").click();
+  await page.getByRole("menuitem",{name:"Table",exact:true}).click();
   await text(page,"Title").fill("Measures");
   await text(page,"Column 1 title").fill("Sample");
   await text(page,"Sample, row 1").fill("001");
   await button(page,"Use table").click();
+  for(const [kind,title] of [["Diagram","Offline flow"],["Chart","Quantities"],["Drawing","Vector sketch"]]){
+    console.log("Authoring "+kind);
+    await button(page,"Insert content block").click();
+    await page.getByRole("menuitem",{name:kind,exact:true}).click();
+    await text(page,"Title").fill(title);
+    if(kind==="Chart")await page.getByRole("combobox",{name:"Chart type"}).selectOption("pie");
+    await button(page,"Use block").click();
+  }
   await button(page,"Save").click();
   await page.getByText("Saved locally",{exact:true}).waitFor();
   await button(page,"Read").click();
@@ -51,6 +76,13 @@ try{
   await button(page,"Expand table").click();
   await page.getByRole("dialog",{name:"Measures"}).getByText("001",{exact:true}).waitFor();
   await button(page,"Close expanded table").click();
+  for(const [name,tag] of [["Offline flow","IMG"],["Quantities","svg"],["Vector sketch","IMG"]]){
+    console.log("Checking "+name);
+    const visual=page.getByRole("img",{name,exact:true});
+    await visual.waitFor();
+    assert.equal(await visual.evaluate(element=>element.tagName),tag);
+    if(tag==="IMG")await page.waitForFunction(name=>Array.from(document.images).some(image=>image.alt===name&&image.complete&&image.naturalWidth>0),name);
+  }
 
   const fixture=await page.evaluate(async () => {
     const {items:[project]}=await window.architect.call("project.list");
@@ -82,6 +114,11 @@ try{
   await page.getByRole("table",{name:"Measures",exact:true}).getByText("002",{exact:true}).waitFor();
   const mixedBody=await mcp.call("get_knowledge",{id:fixture.note,revision:"2",bodyOffset:0});
   assert.match(mixedBody.body,/Observed results 🌊/);
+  const addedImage=await mcp.call("update_knowledge",{id:fixture.note,revision:"2",patch:{blockEdits:[
+    {op:"put",id:uid(),kind:"image",title:"Project picture",summary:"",payload:{assetHash:asset.hash,alt:"Managed project raster"}}
+  ]}});
+  assert.equal(addedImage.revision,"3");
+  await page.getByRole("img",{name:"Managed project raster",exact:true}).waitFor();
 
   const outline=await mcp.call("document_outline",{documentId:fixture.doc});
   const section=uid(),secondBlock=uid(),firstRow=uid(),firstColumn=uid();
@@ -120,12 +157,16 @@ try{
   await openReaderIndex(page,"Record index");
   await page.getByRole("navigation",{name:"Record index"}).getByRole("button",{name:"Mixed record",exact:true}).click();
   await page.getByRole("table",{name:"Measures",exact:true}).getByText("002",{exact:true}).waitFor();
-  console.log("PASS compiled Electron authoring, rendering and restart; real stdio MCP read, edit, history, atomic rollback and document grants");
+  console.log("PASS compiled Electron table, offline Mermaid, pie chart, SVG and managed raster; restart and real stdio MCP grants, edits and history");
 
   await app.close();app=null;
   const db=new coreClient.CoreClient(join(binaries,"architect-core.exe"),join(paths.data,"architect.sqlite"));
   core=db;
   const bundle=join(temp,"fixture.architect"),backup=join(temp,"workspace.sqlite"),restored=join(temp,"restored.sqlite");
+  const markdown=join(temp,"fixture.md");
+  // The removed anchor remains available in historical native revisions.
+  await db.call("document.export",{projectId:fixture.project,documentId:fixture.doc,path:markdown});
+  assert.match(await readFile(markdown,"utf8"),/Nested results/);
   await db.call("project.package.export",{projectId:fixture.project,path:bundle,includeAssets:true});
   await db.call("data.backup",{path:backup});
   await db.call("data.restore",{source:backup,destination:restored});
@@ -141,9 +182,15 @@ try{
     }
   }finally{for(const instance of [imported,restoredClient]){if(instance.child){const closed=once(instance.child,"close");instance.stop();await closed;}}}
   console.log("PASS native project export/import and workspace backup/restore preserve exact block revisions");
+}catch(error){
+  console.error(error);
+  throw error;
 }finally{
   if(mcp)await mcp.close();
-  if(app)await app.close();
+  if(app){
+    const killer=setTimeout(()=>app.process().kill(),4000);
+    try{await app.close();}finally{clearTimeout(killer);}
+  }
   if(core?.child){const closed=once(core.child,"close");core.stop();await closed;}
   await rm(temp,{recursive:true,force:true,maxRetries:3});
 }
