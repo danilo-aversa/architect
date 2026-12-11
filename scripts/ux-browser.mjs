@@ -512,6 +512,11 @@ async function nativeCatalogueAudit(){
    await item.waitFor();await item.click();
    const specimen=p.locator('[data-native-component="'+key+'"]');await specimen.waitFor();
    assert.ok(await specimen.evaluate(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0&&e.childElementCount>0),"Empty native specimen "+key);
+   if(key==="component.mermaid-image"){
+    const diagram=specimen.getByRole("img",{name:"Review flow",exact:true});
+    await diagram.waitFor();
+    assert.ok(await diagram.evaluate(async image=>{await image.decode();return image.naturalWidth>0;}),"Mermaid preview did not decode");
+   }
    assert.equal(await field(p,"Canonical key").count(),0,key+" exposed metadata by default");
    assert.equal(await p.getByRole("button",{name:"Visual",exact:true}).count(),0);
    if(key==="component.button"){
