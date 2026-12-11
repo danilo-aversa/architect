@@ -312,9 +312,27 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
     let until=a.get("until").and_then(Value::as_str).map(str::parse::<i64>).transpose()?.unwrap_or(current);
     ensure!(since>=0&&since<=until&&until<=current,"Change cursor out of range; request orientation");
     let b=budget(a);let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(20).clamp(1,100);
-    let mut st=c.prepare("SELECT seq,entity_id,action,revision,at FROM ai_changes WHERE project_id=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?")?;
+    let latest = a["latestPerRecord"].as_bool().unwrap_or(false);
+    let query = if latest {
+        "SELECT seq,entity_id,action,revision,at FROM ai_changes
+         WHERE project_id=?1 AND seq IN (
+             SELECT MAX(seq) FROM ai_changes
+             WHERE project_id=?1 AND seq>?2 AND seq<=?3 GROUP BY entity_id
+         ) ORDER BY seq LIMIT ?4"
+    } else {
+        "SELECT seq,entity_id,action,revision,at FROM ai_changes
+         WHERE project_id=?1 AND seq>?2 AND seq<=?3 ORDER BY seq LIMIT ?4"
+    };
+    let mut st=c.prepare(query)?;
     let rows=st.query_map(params![p,since,until,limit+1],|r|Ok(json!({"sequence":r.get::<_,i64>(0)?.to_string(),"id":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?,"at":r.get::<_,String>(4)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let envelope=|items:&Vec<Value>|json!({"projectId":p,"items":items,"until":until.to_string(),"nextSince":if items.len()<rows.len(){items.last().and_then(|v|v["sequence"].as_str()).unwrap_or("0").to_string()}else{until.to_string()},"hasMore":items.len()<rows.len()});
+    let envelope=|items:&Vec<Value>| {
+        let more = items.len() < rows.len();
+        let mut result=json!({"projectId":p,"items":items,"until":until.to_string(),
+            "nextSince":if more {items.last().map(|v|v["sequence"].clone()).unwrap_or(json!(since.to_string()))} else {json!(until.to_string())},
+            "hasMore":more});
+        if latest { result["latestPerRecord"]=json!(true); }
+        result
+    };
     let mut out=Vec::new();for row in rows.iter().take(limit as usize){out.push(row.clone());if !fits(&envelope(&out),b)?{out.pop();ensure!(!out.is_empty(),"Budget too small for change event");break;}}
     bounded(envelope(&out),b)
 }
@@ -375,6 +393,34 @@ mod tests{
     fn add(c:&mut Connection,p:&str,name:&str,visibility:&str,body:&str)->Value{
         let n=Uuid::new_v4().to_string();save_note(c,&json!({"id":n,"projectId":p,"title":name,"kind":"Note","summary":"Summary","body":body,"visibility":visibility,"provenance":"Declared","revision":null})).unwrap()
     }
+    #[test]
+    fn latest_change_per_record_keeps_removals_and_the_page_boundary() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c,"Shifts");
+        let mut a = add(c,&p,"Timetable","AI","Draft");
+        let b = add(c,&p,"Briefing","AI","Open");
+        let third = add(c,&p,"Notice","AI","Current");
+        a["body"] = json!("Approved");
+        let mut a = save_note(c,&a)?;
+        archive_note(c,&json!({"projectId":p,"id":b["id"],"revision":"1"}),true)?;
+        let first = changes(c,&json!({"projectId":p,"since":"0","limit":1,"latestPerRecord":true}))?;
+        assert_eq!(first["items"][0]["id"],third["id"]);
+        assert_eq!(first["nextSince"],"3");
+        a["body"] = json!("Later edit");
+        save_note(c,&a)?;
+        let last = changes(c,&json!({"projectId":p,"since":first["nextSince"],"until":first["until"],"latestPerRecord":true}))?;
+        assert_eq!(last["items"][0]["revision"],"2");
+        assert_eq!(last["items"][0]["id"],a["id"]);
+        assert_eq!(last["items"][1]["action"],"removed");
+        assert_eq!(last["items"][1]["id"],b["id"]);
+        assert_eq!(last["nextSince"],"5");
+        assert_eq!(last["hasMore"],false);
+        let all = changes(c,&json!({"projectId":p,"since":"0","until":"5"}))?;
+        assert_eq!(all["items"].as_array().unwrap().len(),5);
+        assert!(all.get("latestPerRecord").is_none());
+        Ok(())
+    }
+
     #[test]
     fn body_comparisons_require_both_revisions_to_be_shared() -> Result<()> {
         let c = &mut init(Connection::open_in_memory()?)?;
