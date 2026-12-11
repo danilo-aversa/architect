@@ -67,7 +67,7 @@ pub(super) fn record_change(tx:&Transaction<'_>,p:&str,n:&str,record:&Value)->Re
     let was=prev.as_deref().map(serde_json::from_str::<Value>).transpose()?.as_ref().is_some_and(visible);
     let now=visible(record);if !was&&!now{return Ok(());}
     tx.execute("UPDATE projects SET ai_seq=ai_seq+1 WHERE id=?",[p])?;
-    tx.execute(&format!("INSERT INTO ai_changes SELECT id,ai_seq,?,?,?,{NOW} FROM projects WHERE id=?"),
+    tx.execute(&format!("INSERT INTO ai_changes(project_id,seq,entity_id,action,revision,at,witness) SELECT id,ai_seq,?,?,?,{NOW},randomblob(12) FROM projects WHERE id=?"),
         params![n,if now{"upsert"}else{"removed"},r.to_string(),p])?;
     Ok(())
 }
@@ -368,6 +368,33 @@ pub(super) fn migrate_change_cursors(c: &mut Connection) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn migrate_change_witnesses(c: &mut Connection) -> Result<()> {
+    let tx = c.transaction()?;
+    // Pre-upgrade copies may already have diverged at the same numeric positions.
+    // Start a fresh epoch per project without rewriting historical events.
+    tx.execute_batch("ALTER TABLE ai_changes ADD COLUMN witness BLOB;
+        UPDATE projects SET ai_epoch=randomblob(12);
+        PRAGMA user_version=25;")?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn feed_key(epoch: &str, witness: Option<&[u8]>) -> String {
+    use sha2::{Digest, Sha256};
+    let Some(witness) = witness else { return epoch.to_owned(); };
+    let digest = Sha256::new().chain_update(epoch.as_bytes()).chain_update(witness).finalize();
+    format!("{digest:x}")[..24].to_owned()
+}
+
+fn key_at(c: &Connection, project: &str, seq: i64, epoch: &str) -> Result<String> {
+    if seq == 0 { return Ok(epoch.to_owned()); }
+    let witness: Option<Vec<u8>> = c.query_row(
+        "SELECT witness FROM ai_changes WHERE project_id=? AND seq=?", params![project, seq],
+        |r| r.get(0),
+    ).optional()?.context("Change cursor no longer exists; restart with since=start")?;
+    Ok(feed_key(epoch, witness.as_deref()))
+}
+
 fn feed_position(c: &Connection, project: &str) -> Result<(i64, String)> {
     c.query_row("SELECT ai_seq,hex(ai_epoch) FROM projects WHERE id=?", [project],
         |r| Ok((r.get(0)?, r.get(1)?))).optional()?.context("Project not found")
@@ -377,8 +404,9 @@ fn overview(c: &Connection, a: &Value) -> Result<Value> {
     let p = id(a, "projectId")?;
     let project = get_project(c, p)?;
     let (seq, epoch) = feed_position(c, p)?;
+    let key = key_at(c, p, seq, &epoch)?;
     let mut result = json!({"projectId":p,"name":clip(s(&project,"name")?,256),
-        "changeCursor":seq.to_string(),"resumeCursor":format!("{epoch}.{seq}"),
+        "changeCursor":seq.to_string(),"resumeCursor":format!("{key}.{seq}"),
         "scope":"AI-visible active knowledge only"});
     if !fits(&result, budget(a))? {
         result.as_object_mut().unwrap().remove("resumeCursor");
@@ -386,10 +414,11 @@ fn overview(c: &Connection, a: &Value) -> Result<Value> {
     bounded(result, budget(a))
 }
 
-fn feed_bound(token: &str, epoch: &str, mode: Option<&str>) -> Result<i64> {
+fn feed_bound(c: &Connection, project: &str, token: &str, epoch: &str, mode: Option<&str>) -> Result<i64> {
     let mut parts = token.split('.');
-    ensure!(parts.next() == Some(epoch), "Change cursor belongs to another project or store; restart with since=start");
+    let key = parts.next().context("Invalid change cursor")?;
     let seq = parts.next().context("Invalid change cursor")?.parse::<i64>().context("Invalid change cursor")?;
+    ensure!(key == key_at(c, project, seq, epoch)?, "Change cursor belongs to another project, store or history; restart with since=start");
     if let Some(tag) = parts.next() {
         ensure!(Some(tag) == mode && parts.next().is_none(), "Change cursor mode changed; keep the original until and latestPerRecord");
     }
@@ -404,8 +433,8 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
     let mode = if latest { "l" } else { "r" };
     let scoped = lower == "start" || lower.contains('.');
     let (since, until) = if scoped {
-        let since = if lower == "start" { 0 } else { feed_bound(lower, &epoch, None)? };
-        let until = upper.map(|token| feed_bound(token, &epoch, Some(mode))).transpose()?.unwrap_or(current);
+        let since = if lower == "start" { 0 } else { feed_bound(c, p, lower, &epoch, None)? };
+        let until = upper.map(|token| feed_bound(c, p, token, &epoch, Some(mode))).transpose()?.unwrap_or(current);
         (since, until)
     } else {
         let since = lower.parse::<i64>().context("Invalid change cursor")?;
@@ -415,29 +444,36 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
     ensure!(since>=0&&since<=until&&until<=current,"Change cursor out of range; request orientation");
     let b=budget(a);let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(20).clamp(1,100);
     let query = if latest {
-        "SELECT seq,entity_id,action,revision,at FROM ai_changes
+        "SELECT seq,entity_id,action,revision,at,witness FROM ai_changes
          WHERE project_id=?1 AND seq IN (
              SELECT MAX(seq) FROM ai_changes
              WHERE project_id=?1 AND seq>?2 AND seq<=?3 GROUP BY entity_id
          ) ORDER BY seq LIMIT ?4"
     } else {
-        "SELECT seq,entity_id,action,revision,at FROM ai_changes
+        "SELECT seq,entity_id,action,revision,at,witness FROM ai_changes
          WHERE project_id=?1 AND seq>?2 AND seq<=?3 ORDER BY seq LIMIT ?4"
     };
     let mut st=c.prepare(query)?;
-    let rows=st.query_map(params![p,since,until,limit+1],|r|Ok(json!({"sequence":r.get::<_,i64>(0)?.to_string(),"id":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?,"at":r.get::<_,String>(4)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let lower_sequence = since.to_string();
-    let upper_sequence = until.to_string();
-    let upper_token = if scoped { format!("{epoch}.{until}.{mode}") } else { upper_sequence.clone() };
+    let rows=st.query_map(params![p,since,until,limit+1], |r| {
+        let seq: i64 = r.get(0)?;
+        let item = json!({"sequence":seq.to_string(),"id":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?,
+            "revision":r.get::<_,String>(3)?,"at":r.get::<_,String>(4)?});
+        let position = if scoped {
+            let witness: Option<Vec<u8>> = r.get(5)?;
+            format!("{}.{seq}", feed_key(&epoch, witness.as_deref()))
+        } else { seq.to_string() };
+        Ok((item, position))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let upper_position = if scoped { format!("{}.{until}", key_at(c, p, until, &epoch)?) } else { until.to_string() };
+    let upper_token = if scoped { format!("{upper_position}.{mode}") } else { upper_position.clone() };
     let envelope=|items:&Vec<Value>| {
         let more = items.len() < rows.len();
-        let next = if more { items.last().and_then(|row| row["sequence"].as_str()).unwrap_or(&lower_sequence) } else { &upper_sequence };
-        let next_since = if scoped { format!("{epoch}.{next}") } else { next.to_owned() };
+        let next_since = if more && !items.is_empty() { &rows[items.len()-1].1 } else { &upper_position };
         let mut result=json!({"projectId":p,"items":items,"until":upper_token,"nextSince":next_since,"hasMore":more});
         if latest { result["latestPerRecord"]=json!(true); }
         result
     };
-    let mut out=Vec::new();for row in rows.iter().take(limit as usize){out.push(row.clone());if !fits(&envelope(&out),b)?{out.pop();ensure!(!out.is_empty(),"Budget too small for change event");break;}}
+    let mut out=Vec::new();for (row, _) in rows.iter().take(limit as usize){out.push(row.clone());if !fits(&envelope(&out),b)?{out.pop();ensure!(!out.is_empty(),"Budget too small for change event");break;}}
     bounded(envelope(&out),b)
 }
 pub(super) fn edit_body(value:&mut Value,edit:&Value)->Result<()> {
@@ -904,6 +940,43 @@ mod tests{
         assert!(last["nextCursor"].is_null());
         let ids = [&first["items"][0]["id"], &last["items"][0]["id"]];
         assert!(ids.contains(&&freight["id"]) && ids.contains(&&crane["id"]));
+    }
+
+    #[test]
+    fn copied_workspace_accepts_shared_prefix_and_rejects_divergent_bounds() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let original = dir.path().join("original.sqlite");
+        let duplicate = dir.path().join("copy.sqlite");
+        let mut source = open(&original)?;
+        let p = project(&mut source, "Dispatch");
+        let common_note = add(&mut source, &p, "Inspection", "AI", "Initial findings");
+        let args = json!({"projectId":p});
+        let common = overview(&source, &args)?["resumeCursor"].clone();
+        drop(source);
+        fs::copy(&original, &duplicate)?;
+        let mut source = open(&original)?;
+        let mut copy = open(&duplicate)?;
+        for (c, title) in [(&mut source, "North inspection"), (&mut copy, "South inspection")] {
+            let mut note = common_note.clone();
+            note["title"] = json!(title);
+            save_note(c, &note)?;
+        }
+        let source_page = changes(&source, &json!({"projectId":p,"since":common}))?;
+        let copy_page = changes(&copy, &json!({"projectId":p,"since":common}))?;
+        assert_eq!(source_page["items"][0]["sequence"], "2");
+        assert_eq!(copy_page["items"][0]["id"], source_page["items"][0]["id"]);
+        assert_eq!(copy_page["items"][0]["revision"], source_page["items"][0]["revision"]);
+        assert_ne!(copy_page["nextSince"], source_page["nextSince"]);
+        add(&mut copy, &p, "Follow-up", "AI", "New change");
+        for bad in [json!({"projectId":p,"since":source_page["nextSince"]}),
+                    json!({"projectId":p,"since":common,"until":source_page["until"]})] {
+            assert!(changes(&copy, &bad).unwrap_err().to_string().contains("since=start"));
+        }
+        let continued = changes(&copy, &json!({"projectId":p,"since":copy_page["nextSince"]}))?;
+        assert_eq!(continued["items"][0]["sequence"], "3");
+        let replay = changes(&copy, &json!({"projectId":p,"since":"start","limit":1}))?;
+        assert_eq!(replay["nextSince"], common);
+        Ok(())
     }
 
     #[test]
