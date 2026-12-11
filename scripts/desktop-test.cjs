@@ -1,5 +1,5 @@
 const assert=require("node:assert/strict");
-const {spawnSync}=require("node:child_process");
+const {spawn,spawnSync}=require("node:child_process");
 const {mkdtempSync,rmSync}=require("node:fs");
 const {writeFile}=require("node:fs/promises");
 const {tmpdir}=require("node:os");
@@ -23,6 +23,38 @@ function runElectronFixture(entry,timeout){
   if(result.error)throw result.error;
   return result.status??1;
  }finally{rmSync(data,{recursive:true,force:true,maxRetries:3,retryDelay:200});}
+}
+function runBoundedDesktopTest(args,{timeoutMs,env=process.env}){
+ const windows=process.platform==="win32";
+ const child=spawn(process.execPath,args,{env,stdio:"inherit",windowsHide:true,detached:!windows});
+ let stopped=false;
+ function stop(message){
+  if(stopped||!child.pid||child.exitCode!==null||child.signalCode!==null)return;
+  stopped=true;
+  console.error(message);
+  if(windows){
+   const taskkill=join(process.env.SystemRoot||"C:\\Windows","System32","taskkill.exe");
+   spawnSync(taskkill,["/PID",String(child.pid),"/T","/F"],{windowsHide:true,stdio:"ignore",timeout:5000});
+  }else{
+   try{process.kill(-child.pid,"SIGKILL");}catch(error){
+    if(error.code!=="ESRCH")console.error(error.message);
+   }
+  }
+  if(child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");
+ }
+ const interrupt=()=>stop("Desktop test interrupted");
+ const terminate=()=>stop("Desktop test terminated");
+ const timer=setTimeout(()=>stop("Desktop test exceeded "+timeoutMs+" ms"),timeoutMs);
+ process.once("SIGINT",interrupt);
+ process.once("SIGTERM",terminate);
+ return new Promise((resolve,reject)=>{
+  child.once("error",reject);
+  child.once("close",code=>resolve(stopped?1:(code??1)));
+ }).finally(()=>{
+  clearTimeout(timer);
+  process.off("SIGINT",interrupt);
+  process.off("SIGTERM",terminate);
+ });
 }
 function headlessBrowserOptions(){
  const executablePath=process.env.UX_BROWSER_EXECUTABLE;
@@ -88,4 +120,4 @@ async function confirmRendererAction(page,action,accept,expected){
   try{await probe.evaluate(probe=>probe.restore());}finally{await probe.dispose();}
  }
 }
-module.exports={desktopTestEnvironment,runElectronFixture,headlessBrowserOptions,openAuthoringFixture,openDesignLibrary,captureDesktopPage,confirmDesktopAction,confirmRendererAction};
+module.exports={desktopTestEnvironment,runElectronFixture,runBoundedDesktopTest,headlessBrowserOptions,openAuthoringFixture,openDesignLibrary,captureDesktopPage,confirmDesktopAction,confirmRendererAction};

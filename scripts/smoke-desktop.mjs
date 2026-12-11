@@ -1552,7 +1552,7 @@ try{
  const owner=new coreClient.CoreClient(join(applicationDir,"resources","core","architect-core.exe"),join(restoreDirectory,"architect.sqlite"));
  async function whileTargetOpen(test){
   try{await owner.call("ping");await test();}
-  finally{if(owner.child){const closed=once(owner.child,"close");owner.stop();await closed;}}
+  finally{if(owner.child){const closed=once(owner.child,"close",{signal:AbortSignal.timeout(6000)});owner.stop();await closed;}}
  }
  await whileTargetOpen(async()=>{
   await openRestored.click();
@@ -1566,7 +1566,11 @@ try{
  await app.evaluate(({app})=>{app.quit=globalThis.__originalArchitectQuit;});
  await app.close();app=undefined;
  await whileTargetOpen(async()=>{
-  app=await launch(true,[restartArgument]);page=await app.firstWindow();page.setDefaultTimeout(20000);
+  console.log("Restore fixture: launch with the destination locked");
+  app=await launch(true,[restartArgument]);
+  page=await app.firstWindow({timeout:20000});page.setDefaultTimeout(20000);
+  await page.getByText(/Core disconnected|core stopped/i).first().waitFor();
+  console.log("Restore fixture: fallback recovery screen loaded");
   const fallback=await page.evaluate(()=>window.architect.storageInfo());
   assert.equal(fallback.paths.data,damagedDirectory);
   assert.match(fallback.notice,/kept the previous workspace/);
