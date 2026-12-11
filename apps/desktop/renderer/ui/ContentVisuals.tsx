@@ -40,38 +40,35 @@ export function VectorImage({source,label,generated=false}:{source:string;label:
   return <img className="ar-content-visual" src={uri} alt={label} loading="lazy" decoding="async" draggable={false}/>;
 }
 
-type Mermaid=typeof import("mermaid")["default"];
-let engine:Promise<Mermaid>|undefined;
-function offlineMermaid(){
-  return engine??=import("mermaid").then(({default:mermaid})=>{
-    mermaid.initialize({
-      startOnLoad:false,securityLevel:"strict",htmlLabels:false,theme:"neutral",
-      suppressErrorRendering:true,maxTextSize:12000,maxEdges:200,
-    });
-    return mermaid;
-  });
-}
-
 export function MermaidImage({source,label}:{source:string;label:string}){
-  const id=useId().replace(/[^a-zA-Z0-9_-]/g,"");
+  const [frame,setFrame]=useState<Window|null>(null);
   const [svg,setSvg]=useState(""),[failed,setFailed]=useState(false);
   useEffect(()=>{
-    let active=true;
     setSvg("");setFailed(false);
-    const timer=setTimeout(()=>void (async()=>{
-      try{
-        // Document authors control the diagram grammar, never the renderer configuration.
-        if(/^\s*---\s*[\r\n]|%%\s*\{/i.test(source)||source.length>12000)throw Error("Unsupported diagram directive.");
-        const mermaid=await offlineMermaid();
-        if(!active)return;
-        const result=await mermaid.render("content-diagram-"+id,source);
-        if(active)setSvg(result.svg);
-      }catch{if(active)setFailed(true);}
-    })(),120);
-    return()=>{active=false;clearTimeout(timer);};
-  },[source,id]);
-  if(failed)return <p role="status">Diagram unavailable. Check the Mermaid source.</p>;
-  return svg?<VectorImage source={svg} label={label} generated/>:<p role="status">Rendering diagram…</p>;
+    if(!frame)return;
+    const channel=new MessageChannel();
+    const timeout=setTimeout(()=>{channel.port1.close();setFailed(true);},10000);
+    channel.port1.onmessage=({data})=>{
+      clearTimeout(timeout);
+      channel.port1.close();
+      if(typeof data?.svg==="string")setSvg(data.svg);
+      else setFailed(true);
+    };
+    // A sandboxed frame has an opaque origin. The transferred port confines the reply.
+    const request=setTimeout(()=>frame.postMessage(source,"*",[channel.port2]),120);
+    return()=>{
+      clearTimeout(request);
+      clearTimeout(timeout);
+      channel.port1.close();
+      channel.port2.close();
+    };
+  },[source,frame]);
+  return <>
+    <iframe src="./mermaid-layout.html" sandbox="allow-scripts" title="Diagram layout" aria-hidden="true" tabIndex={-1}
+      className="ar-mermaid-layout" onLoad={event=>setFrame(event.currentTarget.contentWindow)}/>
+    {failed?<p role="status">Diagram unavailable. Check the Mermaid source.</p>:
+      svg?<VectorImage source={svg} label={label} generated/>:<p role="status">Rendering diagram…</p>}
+  </>;
 }
 
 const colors=["#2278bc","#bd5487","#278865","#c47e2d","#7961b5","#228495","#9b513b","#6d7965"];
