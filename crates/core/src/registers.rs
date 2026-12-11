@@ -97,7 +97,7 @@ fn columns(c:&Connection,t:&str)->Result<Vec<Value>>{
     let mut st=c.prepare(&format!("SELECT {COLUMN} FROM register_columns WHERE register_id=? ORDER BY position"))?;
     let v=st.query_map([t],column_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(v)
 }
-fn detail(c:&Connection,p:&str,t:&str)->Result<Value>{
+pub(super) fn detail(c:&Connection,p:&str,t:&str)->Result<Value>{
     let mut v=table(c,p,t)?;v["columns"]=json!(columns(c,t)?);Ok(v)
 }
 fn add_column_source_links(c: &Connection, t: &str, meta: &mut Value) -> Result<()> {
@@ -343,7 +343,7 @@ fn set_cell(tx:&Transaction<'_>,p:&str,t:&str,a:&Value)->Result<Value>{
         ON CONFLICT(register_id,row_id,column_id) DO UPDATE SET value=excluded.value,revision=excluded.revision,updated_at=excluded.updated_at"),params![t,r,k,v.to_string(),next])?;
     receipt(next)
 }
-fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
+pub(super) fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
     let mut meta=detail(c,p,t)?;
     let include_references=a["includeReferences"]!=false;
     if include_references { add_column_source_links(c,t,&mut meta)?; }

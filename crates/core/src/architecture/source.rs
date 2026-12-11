@@ -416,12 +416,16 @@ fn read(c: &Connection, p: &str, a: &Value, b: usize) -> Result<Value> {
     let i = id(a, "id")?;
     let e = selected(c, p, i, a["revision"].as_str())?;
     let root = root_of(&e)?;
+    read_owned_tree(c,p,i,s(&e,"revision")?,root,a,b)
+}
+
+pub(crate) fn read_owned_tree(c: &Connection, p: &str, i: &str, revision: &str, root: &str, a: &Value, b: usize) -> Result<Value> {
     let offset = a["offset"].as_u64().unwrap_or(0);
     ensure!(
         offset <= i64::MAX as u64 && (offset == 0 || a["revision"].is_string()),
         "Exact revision required for a continuation"
     );
-    let mut meta = json!({"id":i,"projectId":p,"revision":e["revision"],"rootHash":root});
+    let mut meta = json!({"id":i,"projectId":p,"revision":revision,"rootHash":root});
     if a["section"] == "manifest" {
         let text = serde_json::to_string(&load_manifest(c, p, root)?)?;
         ensure!(
@@ -652,6 +656,37 @@ fn apply(
     Ok(())
 }
 
+pub(crate) fn edit_owned_tree(c:&Connection,p:&str,i:&str,initial:Option<&str>,input:&Value)->Result<Value>{
+    let mut tree=initial.map(|root| read_tree(c,p,root)).transpose()?.unwrap_or_default();
+    let mut m=if input["manifest"].is_object(){input["manifest"].clone()}
+        else if let Some(root)=initial{load_manifest(c,p,root)?}
+        else{bail!("A source manifest is required");};
+    ensure!(m["libraryPins"].is_null()&&m["component"].is_null(),"Block source owns its files and dependencies");
+    if m.get("toolchain").is_none(){m["toolchain"]=json!("architect-web-v1-ts5.9.3");}
+    if let Some(ops)=input["operations"].as_array(){
+        ensure!(ops.len()<=256,"Too many source operations in one edit");
+        for op in ops{
+            ensure!(matches!(op["op"].as_str(),Some("put"|"patch"|"remove"|"rename"))
+                &&op["uploadId"].is_null(),"Unsupported block source operation");
+            apply(c,p,i,"",&mut m,&mut tree,op)?;
+        }
+    }
+    let root=save_tree(c,p,&m,&tree)?;
+    delete_unused_blobs(c,p)?;
+    Ok(source_ref(&m,&root))
+}
+
+pub(crate) fn check_owned_tree(c:&Connection,p:&str,reference:&Value)->Result<()> {
+    let root=s(reference,"rootHash")?;
+    ensure!(ui_assets::valid_hash(root)&&source_ref(&load_manifest(c,p,root)?,root)==*reference,"Invalid project block source reference");
+    Ok(())
+}
+
+fn delete_unused_blobs(c:&Connection,p:&str)->Result<()> {
+    c.execute("DELETE FROM source_blobs WHERE project_id=?1 AND NOT EXISTS(SELECT 1 FROM source_files f WHERE f.project_id=?1 AND f.hash=source_blobs.hash)",[p])?;
+    Ok(())
+}
+
 fn edit(c: &mut Connection, p: &str, a: &Value, b: usize) -> Result<Value> {
     let i = id(a, "id")?;
     if a.get("upload").is_some() {
@@ -868,15 +903,15 @@ fn edit(c: &mut Connection, p: &str, a: &Value, b: usize) -> Result<Value> {
         params![p, i, request, fingerprint, receipt.to_string()],
     )?;
     // Multiple writes in one batch may supersede an intermediate content blob.
-    tx.execute("DELETE FROM source_blobs WHERE project_id=?1 AND NOT EXISTS(SELECT 1 FROM source_files f WHERE f.project_id=?1 AND f.hash=source_blobs.hash)",[p])?;
+    delete_unused_blobs(&tx,p)?;
     tx.commit()?;
     Ok(receipt)
 }
 fn collect_unused(c: &Connection, p: &str) -> Result<()> {
     c.execute("DELETE FROM source_roots WHERE project_id=?1 AND root NOT IN
-        (SELECT json_extract(snapshot,'$.model.ui.source.rootHash') FROM architecture_history WHERE project_id=?1 AND entity_type='entity' AND json_type(snapshot,'$.model.ui.source.rootHash')='text')",[p])?;
-    c.execute("DELETE FROM source_blobs WHERE project_id=?1 AND NOT EXISTS(SELECT 1 FROM source_files f WHERE f.project_id=?1 AND f.hash=source_blobs.hash)",[p])?;
-    Ok(())
+        (SELECT json_extract(snapshot,'$.model.ui.source.rootHash') FROM architecture_history WHERE project_id=?1 AND entity_type='entity' AND json_type(snapshot,'$.model.ui.source.rootHash')='text'
+         UNION SELECT json_extract(payload,'$.rootHash') FROM content_block_versions WHERE project_id=?1 AND kind='interactive' AND schema_version=1 AND json_type(payload,'$.rootHash')='text')",[p])?;
+    delete_unused_blobs(c,p)
 }
 fn purge(c: &mut Connection, p: &str, a: &Value) -> Result<Value> {
     let i = id(a, "id")?;

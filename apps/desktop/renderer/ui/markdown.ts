@@ -1,9 +1,11 @@
 // Small offline Markdown reading projection. No HTML interpretation, network
 // images, active external links, plugins or second document representation.
 export type Inline = { kind: "text" | "strong" | "emphasis" | "code" | "link"; text: string; destination?: string };
+export type ContentBlockPin = {id:string;revision:string};
 export type Block =
   | { kind: "heading"; level: number; text: string; sectionId?: string }
-  | { kind: "paragraph" | "quote" | "code"; text: string }
+  | { kind: "paragraph" | "quote"; text: string }
+  | { kind: "code"; text: string; contentBlock?:ContentBlockPin }
   | { kind: "list"; ordered: boolean; items: string[] }
   | { kind: "table"; rows: string[][] }
   | { kind: "rule" };
@@ -45,8 +47,11 @@ function readMarkdown(source: string, observeHeading?:(line:number,block:number)
       const body: string[] = []; i++;
       const closing = new RegExp("^\\s{0,3}" + f[1][0] + "{" + f[1].length + ",}\\s*$");
       while (i < lines.length && !closing.test(lines[i])) body.push(lines[i++]);
+      const anchor=line==="```architect-block"&&lines[i]==="```"&&body.length===1
+        ? /^([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})@([1-9][0-9]*)$/.exec(body[0]!)
+        : null;
       if (i < lines.length) i++;
-      blocks.push({ kind: "code", text: body.join("\n") }); continue;
+      blocks.push({ kind: "code", text: body.join("\n"), ...(anchor?{contentBlock:{id:anchor[1]!,revision:anchor[2]!}}:{}) }); continue;
     }
     if (h) {
       observeHeading?.(i,blocks.length);

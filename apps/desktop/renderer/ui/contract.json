@@ -1,6 +1,7 @@
 {
   "version": 1,
   "libraryFiles": [
+    "ContentVisuals.tsx",
     "AdvancedInputs.tsx",
     "ApplicationFrame.tsx",
     "Buttons.tsx",
@@ -184,6 +185,9 @@
     "tabAfterClose",
     "useNotifications",
     "useWorkspaceNavigation",
+    "MermaidImage",
+    "VectorImage",
+    "PlottedChart",
     "virtualWindow",
     "workspaceComposition",
     "ExecutableSurface",
@@ -191,6 +195,9 @@
     "PickerShortcutSetting"
   ],
   "components": [
+    "MermaidImage",
+    "VectorImage",
+    "PlottedChart",
     "Accordion",
     "AccordionSection",
     "ActionMenu",
@@ -304,6 +311,8 @@
     "PickerShortcutSetting"
   ],
   "layoutClasses": [
+    "ar-content-graph",
+    "ar-content-executable",
     "actions",
     "app",
     "arch-block",
@@ -485,6 +494,17 @@
     "WorkspacePage"
   ],
   "featureComposition": [
+    "ContentBlockCard",
+    "ContentBlockEditor",
+    "ContentTable",
+    "ContentTableEditor",
+    "ContentSourceEditor",
+    "KnowledgeRuntimePreview",
+    "ProjectReferenceView",
+    "ReferenceEditor",
+    "NativeBlockEditor",
+    "NativeBlockView",
+    "ManagedBlockImage",
     "Overview",
     "App",
     "ArchitectureBacklinks",

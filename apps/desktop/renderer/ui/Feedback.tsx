@@ -77,7 +77,7 @@ export function ArmedAction({label,onConfirm,disabled=false,timeout=5000,instanc
     {ready&&<><Button icon="close" variant="secondary" onClick={cancel}>Cancel</Button><span className="wb-caption" role="status">Click again within {Math.round(timeout/1000)} seconds to confirm.</span></>}
   </div>;
 }
-type ModalSize="small"|"medium"|"large"|"custom";
+type ModalSize="small"|"medium"|"large"|"custom"|"fullscreen";
 export function ModalWindow({open,onClose,title,children,footer,size="medium",customWidth=520,customHeight,critical=false,movable=true,resizable=false,className="",closeLabel,closeDisabled=false,instanceId}:{instanceId?:string;open:boolean;onClose:()=>void;title:string;children:ReactNode;footer?:ReactNode;size?:ModalSize;customWidth?:number;customHeight?:number;critical?:boolean;movable?:boolean;resizable?:boolean;className?:string;closeLabel?:string;closeDisabled?:boolean}){
   const dialog=useRef<HTMLDialogElement>(null),opener=useRef<HTMLElement|null>(null),id=useId();
   const [position,setPosition]=useState<{x:number;y:number}|null>(null);

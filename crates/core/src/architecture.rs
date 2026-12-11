@@ -485,11 +485,11 @@ fn edge_row(r:&Row<'_>)->rusqlite::Result<Value>{
         "source":source,"rationale":r.get::<_,String>(7)?,"revision":r.get::<_,i64>(8)?.to_string(),
         "archived":r.get::<_,bool>(9)?,"updatedAt":r.get::<_,String>(10)?,"cardinality":parsed_column(r,11)?,"provenance":"Declared"}))
 }
-fn entity(c:&Connection,p:&str,i:&str)->Result<Value>{
+pub(super) fn entity(c:&Connection,p:&str,i:&str)->Result<Value>{
     c.query_row(&format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=? AND id=?"),params![p,i],entity_row)
         .optional()?.ok_or_else(||anyhow!("Architecture entity not found in this project"))
 }
-fn historical_entity(c:&Connection,p:&str,i:&str,revision:&str)->Result<Value>{
+pub(super) fn historical_entity(c:&Connection,p:&str,i:&str,revision:&str)->Result<Value>{
     entity(c,p,i)?;let r=revision.parse::<i64>().context("Invalid architecture revision")?;ensure!(r>0,"Invalid architecture revision");
     let snapshot:String=c.query_row("SELECT snapshot FROM architecture_history WHERE project_id=? AND entity_type='entity' AND id=? AND revision=?",params![p,i,r],|row|row.get(0)).optional()?.ok_or_else(||anyhow!("Architecture revision not found"))?;
     Ok(serde_json::from_str(&snapshot)?)
@@ -1249,6 +1249,9 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("component.search-field","SearchField","Component","Filter or find items with a labelled search input.","collection","search","apps/desktop/renderer/ui/Controls.tsx"),
       ("component.secondary-navigation","SecondaryNavigation","Component","Switch views within an existing navigation destination.","workspace","navigate","apps/desktop/renderer/ui/Navigation.tsx"),
       ("component.selectable-card","SelectableCard","Component","Select richer items that need card-scale content, not simple rows.","collection","select","apps/desktop/renderer/ui/Surfaces.tsx"),
+      ("component.mermaid-image","MermaidImage","Component","Render local Mermaid notation as an accessible document image.","reader","inspect","apps/desktop/renderer/ui/ContentVisuals.tsx"),
+      ("component.vector-image","VectorImage","Component","Render an inert vector drawing from authored SVG source.","reader","inspect","apps/desktop/renderer/ui/ContentVisuals.tsx"),
+      ("component.plotted-chart","PlottedChart","Component","Plot typed categories and values with a legend and a text alternative.","reader","compare","apps/desktop/renderer/ui/ContentVisuals.tsx"),
       ("component.series-bars","SeriesBars","Component","Compare small numeric series with consistent scales and labels.","detail","compare","apps/desktop/renderer/ui/DataDisplay.tsx"),
       ("component.setting-row","SettingRow","Layout","Align a setting label and its actual control in a consistent row.","settings","configure","apps/desktop/renderer/ui/Controls.tsx"),
       ("component.shell-surface","ShellSurface","Layout","Root appearance boundary; keep one app shell and semantic theme tokens.","app-shell","theme","apps/desktop/renderer/ui/ShellSurface.tsx"),
@@ -1521,7 +1524,7 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
         let seed=json!({"projectId":p});
-        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],127);
+        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],130);
         let contract:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/contract.json")).unwrap();
         for name in contract["components"].as_array().unwrap(){let found:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND kind='UI pattern' AND name=?2)",params![p,name.as_str().unwrap()],|r|r.get(0)).unwrap();assert!(found,"Missing UI catalogue component {}",name);}
         assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);

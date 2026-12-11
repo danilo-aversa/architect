@@ -22,13 +22,14 @@ mod architecture;
 mod ui_assets;
 const NOTE_KINDS: &[&str] = &["Note","Requirement","Feature","Decision","Problem","Solution","Glossary","Event","Rule"];
 mod documents;
+mod content_blocks;
 mod discovery;
 mod coordinator_api;
 mod github_cache;
 mod chronology;
 mod knowledge_collections;
 
-const SCHEMA_VERSION:i64=21;
+const SCHEMA_VERSION:i64=23;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const PROJECT: &str = "id,name,root,updated_at,seq";
@@ -109,6 +110,8 @@ PRAGMA user_version=1;
     if version < 19 && target >= 19 { registers::migrate_source_links(&mut c)?; }
     if version < 20 && target >= 20 { knowledge_collections::migrate(&mut c)?; }
     if version < 21 && target >= 21 { architecture::source::migrate(&mut c)?; }
+    if version < 22 && target >= 22 { content_blocks::migrate(&mut c)?; }
+    if version < 23 && target >= 23 { content_blocks::index::migrate(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
@@ -133,7 +136,9 @@ fn log(tx:&Transaction<'_>,p:&str,n:&str,action:&str,r:&str)->Result<()>{
 fn snapshot(tx:&Transaction<'_>,p:&str,n:&str,action:&str)->Result<Value>{
     let record=get_note(tx,p,n)?;let r=s(&record,"revision")?;
     tx.execute("INSERT INTO note_history VALUES(?,?,?,?)",params![n,p,r.parse::<i64>()?,serde_json::to_string(&record)?])?;
-    log(tx,p,n,action,r)?;context::record_change(tx,p,n,&record)?;Ok(record)
+    log(tx,p,n,action,r)?;context::record_change(tx,p,n,&record)?;
+    content_blocks::index::refresh(tx,&content_blocks::Owner{project:p,kind:"knowledge",id:n},s(&record,"body")?)?;
+    Ok(record)
 }
 fn save_note(c:&mut Connection,a:&Value)->Result<Value>{
     let tx=c.transaction()?;
@@ -153,6 +158,13 @@ fn save_note_in(tx:&Transaction<'_>,a:&Value)->Result<Value>{
     get_project(tx,p)?;
     if kind!="Decision"{chronology::ensure_unlinked(tx,p,n)?;}
     if kind!="Event"{chronology::ensure_no_event_source(tx,p,n)?;}
+    let before=if a["revision"].is_null(){None}else{Some(get_note(tx,p,n)?)};
+    if let Some(current)=&before {
+        ensure!(current["archived"]==false && current["revision"]==a["revision"], "Record changed or is archived; reload before saving");
+    }
+    ensure!(kind!="Rule" || a["blockEdits"].is_null(),"Standing rules are authored as Markdown");
+    let body=content_blocks::prepare_body(tx,&content_blocks::Owner{project:p,kind:"knowledge",id:n},
+        before.as_ref().and_then(|v|v["body"].as_str()).unwrap_or(""),body,a.get("blockEdits"),&a["blockAccess"])?;
     let action=if a.get("revision").map_or(true,Value::is_null){
         let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM notes WHERE id=?)",[n],|r|r.get(0))?;
         ensure!(!exists,"Record ID already exists; reload before retrying");
@@ -330,7 +342,7 @@ fn export_project(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<V
         write!(out,"],\"history\":[")?;let mut st=c.prepare("SELECT snapshot FROM note_history WHERE project_id=? ORDER BY note_id,revision")?;
         let mut rows=st.query([p])?;let mut first=true;
         while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;let value:Value=serde_json::from_str(&r.get::<_,String>(0)?)?;serde_json::to_writer(&mut out,&value)?;}
-        write!(out,"]")?;collaboration::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;architecture::source::export_json(c,p,&mut out)?;ui_assets::export(c,p,&mut out,include_assets)?;documents::export(c,p,&mut out)?;chronology::export(c,p,&mut out)?;knowledge_collections::export(c,p,&mut out)?;github_cache::export_work_links(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;Ok(json!({"exported":true}))
+        write!(out,"]")?;content_blocks::export(c,p,&mut out)?;collaboration::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;architecture::source::export_json(c,p,&mut out)?;ui_assets::export(c,p,&mut out,include_assets)?;documents::export(c,p,&mut out)?;chronology::export(c,p,&mut out)?;knowledge_collections::export(c,p,&mut out)?;github_cache::export_work_links(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;Ok(json!({"exported":true}))
     })
 }
 fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
@@ -369,6 +381,7 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
       m if m.starts_with("chronology.") || m.starts_with("decision.")=>chronology::dispatch(c,m,a),
       "knowledge.collections.list"|"knowledge.collection.save"|"knowledge.position.get"|"knowledge.position.set"=>knowledge_collections::dispatch(c,m,a),
       "note.list"=>list_notes(c,a),
+      "note.blocks.read"=>content_blocks::note_read(c,a,false),
       "note.get"=>get_note(c,id(a,"projectId")?,id(a,"id")?),
       "note.save"=>save_note(c,a),
       "note.archive"=>archive_note(c,a,true),
