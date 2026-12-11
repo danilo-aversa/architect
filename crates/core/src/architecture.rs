@@ -846,7 +846,6 @@ fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
     if let Some(rev)=a.get("revision").and_then(Value::as_str){ensure!(e["revision"]==rev,"Architecture entity changed; reload");}
     if a.get("field").and_then(Value::as_str)==Some("model"){
         let encoded=e["model"].to_string();
-        if a["bodyOffset"].as_u64().unwrap_or(0)>0{ensure!(a["revision"]==e["revision"],"Supply the exact entity revision for model continuation");}
         return shared::field_window(a,"model",&json!(encoded),json!({"id":e["id"],"revision":e["revision"],"encoding":"JSON"}));
     }
     ensure!(a.get("field").and_then(Value::as_str).is_none_or(|f|f=="description"),"Unknown architecture detail field");

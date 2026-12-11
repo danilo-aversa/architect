@@ -179,6 +179,7 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
     let body=s(&note,"body")?;
     if let Some(offset)=a.get("bodyOffset"){
         let start=offset.as_u64().ok_or_else(||anyhow!("Invalid body offset"))? as usize;
+        ensure!(start==0||a["revision"].is_string(),"Supply the record revision for body continuation");
         ensure!(start<=body.len()&&body.is_char_boundary(start),"Invalid UTF-8 body offset");
         bounded_text(&body[start..], b, |text| {
             let end = start + text.len();
@@ -314,6 +315,25 @@ mod tests{
             assert!(wire_size(&page).unwrap()<=1024);reconstructed.push_str(page["body"].as_str().unwrap());
             if let Some(next)=page["nextOffset"].as_u64(){assert!(next>offset);offset=next;}else{break;}
         }assert_eq!(reconstructed,body);
+    }
+    #[test]
+    fn body_continuation_rejects_missing_or_stale_revision() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c, "Runbook");
+        let body = "Original step. ".repeat(80);
+        let note = add(&mut c, &p, "Deployment", "AI", &body);
+        let mut read = json!({"projectId":p,"id":note["id"],"bodyOffset":0,"budgetBytes":1024});
+        let first = dispatch(&mut c, "context.get", &read).unwrap();
+        assert_eq!(first["revision"], "1");
+        assert!(first["nextOffset"].as_u64().is_some_and(|offset| offset > 0));
+        read["bodyOffset"] = first["nextOffset"].clone();
+        assert!(dispatch(&mut c, "context.get", &read).is_err());
+        read["revision"] = first["revision"].clone();
+        assert!(dispatch(&mut c, "context.get", &read).is_ok());
+        dispatch(&mut c, "context.update", &json!({
+            "projectId":p,"id":note["id"],"revision":"1","patch":{"body":"Revised steps."}
+        })).unwrap();
+        assert!(dispatch(&mut c, "context.get", &read).is_err());
     }
     #[test]fn visible_delta_and_update(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c,"One");

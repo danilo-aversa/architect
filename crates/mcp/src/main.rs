@@ -368,7 +368,7 @@ impl Architect {
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
     #[tool(description="Find relevant AI-visible knowledge in the connected project. Defaults to five compact hits and 6 KiB; follow the cursor only when needed.")]
     async fn search_knowledge(&self, Parameters(a):Parameters<Search>)->CallToolResult {self.call("context.search",a).await}
-    #[tool(description="Read one AI-visible record. Metadata only by default; explicitly request bodyOffset for a bounded UTF-8 body window.")]
+    #[tool(description="Read one AI-visible record. Metadata by default. Start a bounded UTF-8 body window at bodyOffset=0 and supply the returned revision on continuation.")]
     async fn get_knowledge(&self, Parameters(a):Parameters<Detail>)->CallToolResult {self.call("context.get",a).await}
     #[tool(description="Read compact changes to AI-visible knowledge since a saved change cursor; use until and nextSince for a stable continuation.")]
     async fn knowledge_changes(&self, Parameters(a):Parameters<Changes>)->CallToolResult {self.call("context.changes",a).await}
@@ -392,7 +392,7 @@ impl Architect {
     async fn get_register_column(&self, Parameters(a):Parameters<RegisterColumn>)->CallToolResult {self.call("shared.register.column",a).await}
     #[tool(description="Query a shared register with explicit 1–8 column IDs, optional query and typed sort. Compact paginated cell previews; get one cell for exact value.")]
     async fn query_register(&self, Parameters(a):Parameters<RegisterQuery>)->CallToolResult {self.call("shared.register.query",a).await}
-    #[tool(description="Get one shared register cell and revision. Strings may be returned in bounded UTF-8 windows; null, false and zero remain distinct.")]
+    #[tool(description="Get one shared register cell and revision. Continue bounded UTF-8 windows with the returned revision. Null, false and zero remain distinct.")]
     async fn get_register_cell(&self, Parameters(a):Parameters<RegisterCell>)->CallToolResult {self.call("shared.register.cell",a).await}
     #[tool(description="Update one cell in the explicitly shared register, only if register writes are enabled. Pass exact cell revision (0 for an untouched cell) and typed value or null. Returns a saved receipt.")]
     async fn set_register_cell(&self, Parameters(a):Parameters<RegisterSet>)->CallToolResult {self.call("shared.register.set",a).await}
