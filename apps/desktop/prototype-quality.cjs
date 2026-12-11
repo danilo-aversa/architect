@@ -62,4 +62,35 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity}){
  catch(e){if(a.operation==="status"){check();return {id:q.id,revision:q.revision,state:"failed",message:String(e.message||e).slice(0,1200)};}throw e;}
  finally{stop();lab.window=null;lab.stopSource=null;lab.sourcePreview=null;lab.running=false;mounts.clear();try{await ses.clearStorageData();}finally{rt.qualityBusy=false;}}
 }
-module.exports={sourcePreview};
+
+// A local user gesture may share exactly one active prototype surface with
+// one already-authorized Lab connection. No remote call can invoke this path.
+async function captureLive(lab,rt,p,{meta,capacity}){
+ lab.ensure();
+ if(!lab.architectureShared||lab.projectId!==p.projectId)throw Error("Choose an authorized Lab connection for this project");
+ if(lab.running||lab.job?.status==="running")throw Error("Visual capture already running");
+ const {wc}=rt.guest(p),scope=rt.purpose(wc),revision=scope.revision,url=wc.getURL();
+ if(revision!==p.revision||scope.content)throw Error("Choose the currently displayed design revision");
+ const check=()=>{lab.ensure();const current=rt.guest(p);if(current.wc!==wc||rt.purpose(wc).revision!==revision||wc.getURL()!==url)throw Error("Presentation changed during capture");};
+ lab.running=true;
+ try{
+  return await timed((async()=>{
+   check();const state=await inspectWorld(wc,()=>({width:innerWidth,height:innerHeight,scale:devicePixelRatio,theme:document.querySelector(".wb-shell")?.getAttribute("data-wb-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}),null);
+   check();const {width,height,scale}=state;
+   if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width*height>16000000)throw Error("Presentation exceeds the capture viewport budget");
+   const id=randomUUID(),scenario="prototype:"+p.id+":live:"+id,theme=state.theme==="light"?"light":"dark";
+   const context={projectId:p.projectId,scenario:"prototype:"+p.id,theme,viewport:{width,height},state:"live",rulesAccessible:true,adapter:"executable-prototype",designKey:scope.revisions.get(revision).designKey,revision};
+   const rules=await lab.snapshotRules();check();const {targets,indices}=targetsFor(rules,context);
+   const inspection=await wc.executeJavaScriptInIsolatedWorld(997,[{code:inspectionExpression({deep:true,maxNodes:3500,maxFindings:80,qualityTargets:targets})}]);
+   check();inspection.findings=inspection.findings.map(normalizeFinding);
+   const image=await wc.capturePage(undefined,{stayHidden:true});check();const bytes=image.toPNG();
+   if(image.isEmpty()||bytes.length>2*1024*1024)throw Error("Live capture exceeds the PNG budget");
+   const v={id,prototypeId:p.id,scenario,theme,viewport:{width,height},screen:scope.revisions.get(revision).manifest.entry,revision,source:"electron-executable-prototype",captureMode:"live",version:app.getVersion(),runtime:process.versions.chrome+"/"+process.platform+"/"+process.arch,deviceScaleFactor:scale,createdAt:new Date().toISOString(),imageSize:{width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)},sha256:createHash("sha256").update(bytes).digest("hex"),bytes,inspection,interactions:[]};
+   v.quality=reportQuality({...context,version:v.version},inspection,rules,indices,[]);
+   check();lab.captures.set(id,v);while(lab.captures.size>capacity)lab.captures.delete(lab.captures.keys().next().value);
+   return {...meta(v),captureMode:"live"};
+  })(),12000,"Live presentation capture timed out");
+ }finally{lab.running=false;}
+}
+
+module.exports={sourcePreview,captureLive};
