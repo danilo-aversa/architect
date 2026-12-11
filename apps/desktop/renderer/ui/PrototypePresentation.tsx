@@ -11,6 +11,7 @@ type KeyInput={key:string;ctrlKey:boolean;altKey:boolean;shiftKey:boolean;metaKe
 type SurfaceState={applied?:boolean;incompatible?:boolean;pathname?:string;search?:string;hash?:string;scrollX?:number;scrollY?:number;width?:number;height?:number;scale?:number};
 type DiagnosticFinding={rule:string;severity:string;message:string;rect:{x:number;y:number;width:number;height:number}};
 export type PrototypeHost={
+ prototypeRecord:(request:Scope&{guestId:number;revision:string;action:"start"|"stop"|"cancel"})=>Promise<{recording?:boolean;steps?:unknown[];unsupported?:number;truncated?:boolean}>;
  prototypeDiagnostics:(request:Scope&{guestId:number;revision:string})=>Promise<{revision:string;viewport:{width:number;height:number};findings:DiagnosticFinding[]}>;
  prototypeShareCapture:(request:Scope&{guestId:number;revision:string;mode:"local"|"remote"})=>Promise<{id:string;revision:string;captureMode:string}>;
  prototypeBuild:(request:Scope&{revision:string;contentTarget?:ContentSourceTarget})=>Promise<Build>;
