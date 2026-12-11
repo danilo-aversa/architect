@@ -26,3 +26,5 @@ Build request: UCS 68 native components, real Lab source acquisition and Chronol
 2026-12-10 — Resume saved UCS renderer automatically after cold launch, coalesce concurrent preview/studio startup, gate render on compatible connection, installed cold-restart regression.
 
 2026-12-10 — Ensure passive connection checks cannot block saved-study runtime startup; include cold-restart smoke in installer.
+
+2026-12-11 — Integrated AI-first UI/UX refactor (PR #51) and functional optimization (PR #50), source e50176255e94e6a124b22038516ad6d3db545d9213398e6a081bbf745f40f158. Build Windows x64, verify installed startup and real MCP/UCS, then publish through existing Desktop workflow.
