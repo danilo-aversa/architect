@@ -71,7 +71,8 @@ async function captureLive(lab,rt,p,{meta,capacity}){
  if(lab.running||lab.job?.status==="running")throw Error("Visual capture already running");
  const {wc}=rt.guest(p),scope=rt.purpose(wc),revision=scope.revision,url=wc.getURL();
  if(revision!==p.revision||scope.content)throw Error("Choose the currently displayed design revision");
- const check=()=>{lab.ensure();const current=rt.guest(p);if(current.wc!==wc||rt.purpose(wc).revision!==revision||wc.getURL()!==url)throw Error("Presentation changed during capture");};
+ let expired=false;
+ const check=()=>{lab.ensure();if(expired)throw Error("Live capture expired");const current=rt.guest(p);if(current.wc!==wc||rt.purpose(wc).revision!==revision||wc.getURL()!==url)throw Error("Presentation changed during capture");};
  lab.running=true;
  try{
   return await timed((async()=>{
@@ -89,8 +90,18 @@ async function captureLive(lab,rt,p,{meta,capacity}){
    v.quality=reportQuality({...context,version:v.version},inspection,rules,indices,[]);
    check();lab.captures.set(id,v);while(lab.captures.size>capacity)lab.captures.delete(lab.captures.keys().next().value);
    return {...meta(v),captureMode:"live"};
-  })(),12000,"Live presentation capture timed out");
+  })(),12000,"Live presentation capture timed out",()=>{expired=true;});
  }finally{lab.running=false;}
 }
 
-module.exports={sourcePreview,captureLive};
+// Local diagnostics for the visible guest, without transferring any image or
+// evidence to an MCP grant. It is intentionally on-demand.
+async function inspectLive(rt,p){
+ const {wc}=rt.guest(p),scope=rt.purpose(wc),revision=scope.revision;
+ if(scope.content||revision!==p.revision)throw Error("Choose the currently displayed design revision");
+ const url=wc.getURL();
+ const check=()=>{if(rt.guest(p).wc!==wc||rt.purpose(wc).revision!==revision||wc.getURL()!==url)throw Error("Presentation changed during inspection");};
+ const report=await timed(wc.executeJavaScriptInIsolatedWorld(997,[{code:inspectionExpression({deep:true,maxNodes:3500,maxFindings:80})}]),8000,"Live diagnostics timed out");
+ check();return {revision,viewport:report.viewport,coverage:report.coverage,findings:report.findings.map(normalizeFinding)};
+}
+module.exports={sourcePreview,captureLive,inspectLive};
