@@ -963,12 +963,12 @@ fn shared_record_relations(c: &Connection, p: &str, a: &Value, kind: &str) -> Re
     shared_record_target(c,p,a,kind,record)?;
     let (limit,offset)=page(a);
     let limit=a["limit"].as_i64().unwrap_or(limit.min(5)).clamp(1,20);
-    if kind == "note" && a["targetKind"] == "source" {
+    if a["targetKind"] == "source" {
         ensure!(a["repositoryScope"].is_string(),"Repository sharing not enabled");
         return shared_sources(c,p,record,a,limit,offset);
     }
     ensure!(matches!(a["targetKind"].as_str(), None | Some("all" | "entity")),
-        "Choose entity for record backlinks, or source for a Knowledge record");
+        "Choose entity for record backlinks, or source for their current evidence");
     let mut statement=c.prepare("SELECT e.id,e.revision,e.relation,n.id,n.name,n.kind,n.status,n.revision
         FROM architecture_edges e JOIN architecture_entities n ON n.project_id=e.project_id AND n.id=e.from_id
         WHERE e.project_id=? AND e.target_kind=? AND e.target_id=? AND e.archived=0 AND n.archived=0
@@ -994,28 +994,51 @@ fn shared_file_relations(c:&Connection,p:&str,a:&Value)->Result<Value>{
     ensure!(a["repositoryScope"].is_string(),"Repository sharing not enabled");
     let path=field(a,"path",4096,true)?;
     let snapshot=repository::shared_reference_index(c,p,a)?;
-    let hash=snapshot.hash(path).ok_or_else(||anyhow!("Path is not a text file in the shared snapshot"))?;
-    let attachment=root_revision(c,p)?;
-    let (_,offset)=page(a);
-    let limit=a["limit"].as_i64().unwrap_or(5).clamp(1,20);
-    let mut statement=c.prepare("SELECT e.id,e.revision,n.id,n.name,n.kind,n.status,n.revision,
-        json_extract(e.source_json,'$.startByte'),json_extract(e.source_json,'$.endByte')
+    let directory = path.ends_with('/');
+    let mut meta = json!({"path":path,"generation":snapshot.generation(),"targetKind":"entity"});
+    let predicate = if directory {
+        meta["partialInventory"] = json!(snapshot.partial());
+        "instr(json_extract(e.source_json,'$.path'), ?2) = 1"
+    } else {
+        meta["hash"] = json!(snapshot.hash(path).ok_or_else(||anyhow!("Path is not a text file in the shared snapshot"))?);
+        "json_extract(e.source_json,'$.path') = ?2"
+    };
+    let attachment = root_revision(c,p)?;
+    let (_,offset) = page(a);
+    let limit = a["limit"].as_i64().unwrap_or(5).clamp(1,20) as usize;
+    let mut statement = c.prepare(&format!("SELECT e.id,e.revision,n.id,n.name,n.kind,n.status,n.revision,
+        json_extract(e.source_json,'$.startByte'),json_extract(e.source_json,'$.endByte'),
+        json_extract(e.source_json,'$.path'),json_extract(e.source_json,'$.hash')
         FROM architecture_edges e JOIN architecture_entities n ON n.project_id=e.project_id AND n.id=e.from_id
         WHERE e.project_id=?1 AND e.target_kind='source' AND e.archived=0 AND n.archived=0
-        AND json_extract(e.source_json,'$.path')=?2 AND json_extract(e.source_json,'$.hash')=?3
-        AND json_extract(e.source_json,'$.rootRevision')=?4 ORDER BY e.id LIMIT ?5 OFFSET ?6")?;
-    let rows=statement.query_map(params![p,path,hash,attachment,limit+1,offset],|row|{
-        let name:String=row.get(3)?;
-        Ok(json!({"id":row.get::<_,String>(0)?,"revision":row.get::<_,i64>(1)?.to_string(),
+        AND {predicate} AND json_extract(e.source_json,'$.rootRevision')=?3
+        AND (?4 IS NULL OR json_extract(e.source_json,'$.hash')=?4) ORDER BY e.id LIMIT ?5 OFFSET ?6"))?;
+    // SQL can page an exact known fingerprint. Directory matches have to be checked
+    // against the current inventory before any offset or limit is applied.
+    let (sql_limit, sql_offset, mut remaining) = if directory { (-1, 0, offset) } else { (limit as i64 + 1, offset, 0) };
+    let mut rows = statement.query(params![p,path,attachment,meta["hash"].as_str(),sql_limit,sql_offset])?;
+    let mut items = Vec::new();
+    let mut more = false;
+    while let Some(row) = rows.next()? {
+        let file: String = row.get(9)?;
+        let hash: String = row.get(10)?;
+        if directory && !snapshot.contains(&file, &hash) { continue; }
+        if remaining > 0 { remaining -= 1; continue; }
+        if items.len() == limit { more = true; break; }
+        let name: String = row.get(3)?;
+        let mut item = json!({"id":row.get::<_,String>(0)?,"revision":row.get::<_,i64>(1)?.to_string(),
             "direction":"incoming","relation":"evidence","targetKind":"entity",
             "target":{"id":row.get::<_,String>(2)?,"name":context::clip(&name,128),"kind":row.get::<_,String>(4)?,
                 "status":row.get::<_,String>(5)?,"revision":row.get::<_,i64>(6)?.to_string()},
             "startByte":row.get::<_,i64>(7)?,"endByte":row.get::<_,i64>(8)?,
-            "provenance":"Declared relation to observed source"}))
-    })?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let more=rows.len()>limit as usize;
-    shared_page(a,rows.into_iter().take(limit as usize).collect(),more,offset,
-        json!({"path":path,"hash":hash,"generation":snapshot.generation(),"targetKind":"entity"}))
+            "provenance":"Declared relation to observed source"});
+        if directory {
+            item["path"] = json!(file);
+            item["hash"] = json!(hash);
+        }
+        items.push(item);
+    }
+    shared_page(a,items,more,offset,meta)
 }
 
 fn shared_relations(c:&Connection,p:&str,a:&Value)->Result<Value>{
@@ -1081,18 +1104,20 @@ pub(super) fn shared_sources(c:&Connection,p:&str,i:&str,a:&Value,limit:i64,offs
     let attachment=root_revision(c,p)?;
     // Query only matching attachment. A reference to a file removed from the
     // current allowed inventory is not exposed, even as a historical filename.
-    let from_note=a["subjectKind"]=="note";
-    // A component may have several authored links to the same note. Membership
+    let kind = a["subjectKind"].as_str().unwrap_or("entity");
+    let from_record = matches!(kind, "note" | "document" | "section");
+    // A component may have several authored links to the same record. Membership
     // selects each source edge once before paging the current, permitted anchors.
-    let (owners,via_name)=if from_note {
+    let (owners,via_name)=if from_record {
         ("from_id IN (SELECT e.from_id FROM architecture_edges e JOIN architecture_entities n
-          ON n.project_id=e.project_id AND n.id=e.from_id WHERE e.project_id=?1 AND e.target_kind='note'
+          ON n.project_id=e.project_id AND n.id=e.from_id WHERE e.project_id=?1 AND e.target_kind=?4
           AND e.target_id=?2 AND e.archived=0 AND n.archived=0)",
          "(SELECT n.name FROM architecture_entities n WHERE n.project_id=?1 AND n.id=from_id)")
     } else { ("from_id=?2","NULL") };
     let mut st=c.prepare(&format!("SELECT {EDGE},{via_name} AS via_name FROM architecture_edges WHERE project_id=?1
         AND {owners} AND archived=0 AND target_kind='source' AND json_extract(source_json,'$.rootRevision')=?3 ORDER BY id"))?;
-    let mut rows=st.query(params![p,i,attachment])?;
+    let mut rows = if from_record { st.query(params![p,i,attachment,kind])? }
+        else { st.query(params![p,i,attachment])? };
     let mut skipped=0i64;let mut items=Vec::new();let mut more=false;
     while let Some(row)=rows.next()?{
         let e=edge_row(row)?;let source=&e["source"];
@@ -1103,7 +1128,7 @@ pub(super) fn shared_sources(c:&Connection,p:&str,i:&str,a:&Value,limit:i64,offs
         let mut item=json!({"id":e["id"],"relation":"evidence","direction":"outgoing","targetKind":"source","revision":e["revision"],
           "source":{"path":path,"hash":hash,"startByte":source["startByte"],"endByte":source["endByte"],"firstLine":source["firstLine"],"symbol":source["symbol"],"symbolKind":source["symbolKind"],"generation":allowed.generation()},
           "provenance":"Declared relation to observed source"});
-        if from_note {
+        if from_record {
             let name:String=row.get("via_name")?;
             item["viaEntityId"]=e["fromId"].clone();
             item["viaEntityName"]=json!(context::clip(&name,128));
@@ -1111,7 +1136,7 @@ pub(super) fn shared_sources(c:&Connection,p:&str,i:&str,a:&Value,limit:i64,offs
         items.push(item);
     }
     let mut meta=json!({"targetKind":"source","generation":allowed.generation()});
-    meta[if from_note {"noteId"} else {"entityId"}]=json!(i);
+    meta[format!("{kind}Id")]=json!(i);
     shared_page(a,items,more,offset,meta)
 }
 
@@ -1862,7 +1887,8 @@ mod tests{
     }
     #[test]fn source_reference_persists_without_source_bytes_and_detects_changes(){
         let dir=std::env::temp_dir().join(format!("architect-arch-src-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();
-        fs::write(dir.join("api.rs"),"fn api() {}\n").unwrap();
+        fs::create_dir(dir.join("routes[%]")).unwrap();
+        fs::write(dir.join("routes[%]/api.rs"),"fn api() {}\n").unwrap();
         let db=dir.join("project.sqlite");let mut c=open(&db).unwrap();
         let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"Source fixture","root":dir.to_str().unwrap()})).unwrap()["id"].as_str().unwrap().to_owned();
         let e=create(&mut c,&p,"API");
@@ -1887,18 +1913,51 @@ mod tests{
         assert_eq!(linked["items"][0]["viaEntityId"],e["id"]);
         assert_eq!(linked["items"][0]["viaEntityName"],"API");
         assert!(linked["nextOffset"].is_null());
-        let file=json!({"projectId":p,"path":"api.rs","repositoryScope":grant["scopeId"],"generation":hits["generation"]});
+        let doc = uid();
+        let section = uid();
+        super::super::dispatch(&mut c,"document.save",&json!({"projectId":p,"id":doc,"title":"API manual","summary":""})).unwrap();
+        super::super::dispatch(&mut c,"document.section.save",&json!({"projectId":p,"documentId":doc,"id":section,"title":"Entry point","body":""})).unwrap();
+        for (kind, record) in [("document",&doc),("section",&section)] {
+            let mut query = json!({"projectId":p,"subjectKind":kind,"id":record,"targetKind":"source",
+                "sharedDocumentId":doc,"repositoryScope":grant["scopeId"]});
+            let unlinked = dispatch(&mut c,"architecture.shared.relations",&query).unwrap();
+            assert_eq!(unlinked["items"],json!([]));
+            dispatch(&mut c,"architecture.edge.create",&json!({"projectId":p,"id":uid(),"fromId":e["id"],
+                "relation":"documents","targetKind":kind,"targetId":record,"rationale":""})).unwrap();
+            let page = dispatch(&mut c,"architecture.shared.relations",&query).unwrap();
+            assert_eq!(page[format!("{kind}Id")], *record);
+            assert_eq!(page["items"][0]["id"],edge["id"]);
+            assert_eq!(page["items"][0]["viaEntityId"],e["id"]);
+            assert_eq!(page["items"][0]["source"]["hash"],fact["hash"]);
+            let mut no_repo = query.clone();
+            no_repo.as_object_mut().unwrap().remove("repositoryScope");
+            assert!(dispatch(&mut c,"architecture.shared.relations",&no_repo).is_err());
+            query["sharedDocumentId"] = json!(uid());
+            assert!(dispatch(&mut c,"architecture.shared.relations",&query).is_err());
+        }
+        let file=json!({"projectId":p,"path":"routes[%]/api.rs","repositoryScope":grant["scopeId"],"generation":hits["generation"]});
         let incoming=dispatch(&mut c,"architecture.shared.relations",&file).unwrap();
         assert_eq!(incoming["items"][0]["id"],edge["id"]);
         assert_eq!(incoming["items"][0]["target"]["id"],e["id"]);
         assert_eq!(incoming["hash"],fact["hash"]);
+        let mut directory = file.clone();
+        directory["path"] = json!("routes[%]/");
+        let page = dispatch(&mut c,"architecture.shared.relations",&directory).unwrap();
+        assert_eq!(page["items"][0]["path"], fact["path"]);
+        assert_eq!(page["items"][0]["hash"], fact["hash"]);
+        assert_eq!(page["items"][0]["target"]["id"], e["id"]);
+        assert_eq!(page["partialInventory"], false);
+        directory["path"] = json!("routes%/");
+        assert_eq!(dispatch(&mut c,"architecture.shared.relations",&directory).unwrap()["items"],json!([]));
+        directory.as_object_mut().unwrap().remove("repositoryScope");
+        assert!(dispatch(&mut c,"architecture.shared.relations",&directory).is_err());
         let mut ambiguous=file.clone();ambiguous["id"]=e["id"].clone();
         assert!(dispatch(&mut c,"architecture.shared.relations",&ambiguous).is_err());
         let inspect=json!({"projectId":p,"id":edge["id"]});
         assert_eq!(dispatch(&mut c,"architecture.source.inspect",&inspect).unwrap()["text"],"fn api() {}");
         repository::invalidate(&p);drop(c);let mut c=open(&db).unwrap();
         assert_eq!(dispatch(&mut c,"architecture.source.inspect",&inspect).unwrap()["state"],"verified");
-        fs::write(dir.join("api.rs"),"fn changed() {}").unwrap();
+        fs::write(dir.join("routes[%]/api.rs"),"fn changed() {}").unwrap();
         assert_eq!(dispatch(&mut c,"architecture.source.inspect",&inspect).unwrap()["state"],"changed");
         super::super::dispatch(&mut c,"project.update",&json!({"projectId":p,"name":"Source fixture","root":null})).unwrap();
         assert_eq!(dispatch(&mut c,"architecture.source.inspect",&inspect).unwrap()["state"],"attachment-changed");
