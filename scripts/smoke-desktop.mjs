@@ -14,7 +14,7 @@ import {assertSharedUi,assertTokenPropagation} from "./ui-runtime.mjs";
 import {changeAppearance,openReaderIndex,openWorkspace} from "./ui-navigation.mjs";
 const applicationDir=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpacked");
 const data=await realpath(await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-smoke-")));let app,client;const bridgeProcesses=new Set();
-const workspaceRoutes=new Set(["Archive","Knowledge","Overview","Settings","Chronology","Registers","Work items","Chat Coordinator","Repository","GitHub","Documents","UI/UX","AI context"]);
+const workspaceRoutes=new Set(["Archive","Knowledge","Overview","Settings","Chronology","Registers","Work items","Chat Coordinator","Repository","GitHub","Documents","Lab","AI context"]);
 const projectMenuItems=new Set(["New project","Import portable project","Smoke project","Destination retained"]);
 const ownButton=(page,name)=>page.getByRole("button",{name,exact:true}).first();
 async function knowledgeSearch(page){
@@ -719,19 +719,19 @@ try{
  assert.equal(await page.getByRole("textbox",{name:"Field type",exact:true}).inputValue(),"UUID");
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  console.log("Architecture model: authored field persisted and reopened PASS");
- // Use the real Rust store, renderer IPC, and native picker seam for UI/UX.
- await desktopAction(page,"UI/UX");
- await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
+ // Use the real Rust store, renderer IPC, and native picker seam for Lab.
+ await desktopAction(page,"Lab");
+ await page.getByRole("heading",{name:"Lab",exact:true}).waitFor();
  assert.equal(await page.getByRole("tablist",{name:"Architecture views"}).count(),0);
  await page.evaluate(projectId=>window.architect.call("architecture.ui.seed",{projectId}),project.id);
- await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("component.button");
+ await page.getByRole("textbox",{name:"Search Lab",exact:true}).fill("component.button");
  await page.getByRole("button",{name:"Button",exact:true}).click();
  await page.locator('[data-native-component="component.button"]').waitFor();
  for(const name of ["Open design tools","Design from source","Save entity","Visual","Details"]){
   assert.equal(await page.getByRole("button",{name,exact:true}).count(),0);
  }
  await mkdir("artifacts/ui",{recursive:true});await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-button.png"});
- await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("layout.knowledge");
+ await page.getByRole("textbox",{name:"Search Lab",exact:true}).fill("layout.knowledge");
  await page.getByRole("button",{name:"Knowledge workspace",exact:true}).click();
  const image=page.getByRole("img",{name:"Knowledge workspace",exact:true});
  await image.waitFor({timeout:30000});await image.evaluate(el=>el.decode());
@@ -769,7 +769,7 @@ try{
  async function inspectStudioFixture(){
   await desktopAction(page,"Chronology");
   await page.getByRole("button",{name:"Design chronology from source",exact:true}).click();
-  await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.smoke");
+  await page.getByRole("textbox",{name:"Search Lab",exact:true}).fill("prototype.smoke");
   await desktopTest.confirmRendererAction(page,()=>page.locator(".arch-list").getByRole("button",{name:"Smoke UI prototype",exact:true}).click(),true,/Discard unsaved architecture changes/);
   await page.getByRole("button",{name:"Concept",exact:true}).click();
  }
@@ -823,7 +823,7 @@ try{
  await page.getByRole("status").filter({hasText:"Architecture saved"}).waitFor();
  await desktopAction(page,"Architecture");
  await page.getByRole("heading",{name:"Architecture",exact:true}).waitFor();
- assert.equal(await page.getByRole("combobox",{name:"UI/UX subtype filter"}).count(),0);
+ assert.equal(await page.getByRole("combobox",{name:"Lab subtype filter"}).count(),0);
  await inspectStudioFixture();
  await page.getByRole("button",{name:"Open Prototype Studio",exact:true}).click();
  await page.getByRole("dialog",{name:"Prototype Studio",exact:true}).getByRole("button",{name:"Main · Start",exact:true}).click();
@@ -837,7 +837,7 @@ try{
  console.log("COMPOSED_STUDIO PASS native shared shell, nested page and action persisted through Core save/reopen");
  await page.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
  console.log("PROTOTYPE_STUDIO PASS screen creation, geometry, interactive fullscreen navigation and persisted reopen");
- console.log("UI/UX: independent navigation, imported catalogue, exact key, native composer and persisted preview PASS");
+ console.log("Lab: independent navigation, imported catalogue, exact key, native composer and persisted preview PASS");
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
 
  await desktopAction(page,"New record");
@@ -1148,7 +1148,7 @@ try{
  assert.equal((await tool("create_architecture_entity",cloudEntity)).isError,true);
  assert.equal((await tool("ui_list",{})).isError,true);
  await page.getByRole("button",{name:"Disable remote grant",exact:true}).click();
- await page.getByRole("checkbox",{name:"Enable UI/UX Lab (synthetic data only)",exact:true}).check();
+ await page.getByRole("checkbox",{name:"Enable Lab previews and captures",exact:true}).check();
  await page.getByRole("checkbox",{name:"Share authored architecture",exact:true}).check();
  await page.getByRole("checkbox",{name:"Allow creating and updating architecture entities and relationships",exact:true}).check();
  await page.getByRole("button",{name:"Enable remote grant",exact:true}).click();await page.getByRole("button",{name:"Disable remote grant",exact:true}).waitFor();
@@ -1566,7 +1566,7 @@ try{
  assert.deepEqual(carriedSheetLink,["https://example.test/columns","https://example.test/record/007"]);
  console.log("Portable project: real export, duplicate refusal, new workspace import, notes/documents and register references retained, existing destination preserved, root and GitHub cache excluded PASS");
 
- await desktopAction(page,"UI/UX");
+ await desktopAction(page,"Lab");
  const importPack=()=>page.evaluate(p=>window.architect.importUiDesignPack(p),project.id);
  assert.equal((await importPack()).created.length,4);
  const library=await page.evaluate(async projectId=>{

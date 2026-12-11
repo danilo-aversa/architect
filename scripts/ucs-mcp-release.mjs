@@ -38,7 +38,7 @@ try{
   assert.deepEqual(capture.imageSize,{width:1320,height:850});
   assert.ok(capture.hex.length>1000);
  }
- await click(page,"UI/UX");await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
+ await click(page,"Lab");await page.getByRole("heading",{name:"Lab",exact:true}).waitFor();
  const project=await page.evaluate(async()=>{const r=await window.architect.call("project.list",{limit:10});return r.items.find(p=>p.name==="AI UI project");});assert.ok(project.id);
  // Actual packaged worker, Core inventory and graphical renderer.
  const manifest=await page.evaluate(p=>window.architect.externalPreviewDiscover(p),project.id);assert.equal(manifest.libraryId,"auto.project");
@@ -199,7 +199,7 @@ try{
  const reopened=await app.firstWindow();reopened.setDefaultTimeout(45000);await reopened.getByText("Online",{exact:true}).waitFor();
  await app.evaluate(({dialog})=>{const old=dialog.showMessageBox.bind(dialog);globalThis.__ucsResumePrompts=0;dialog.showMessageBox=async(...args)=>{const o=args.at(-1);if(o.title==="Discover project UI"){globalThis.__ucsResumePrompts++;return {response:1,checkboxChecked:false};}return old(...args);};});
  assert.equal(await reopened.evaluate(p=>window.architect.externalPreviewStatus(p),project.id),null);
- await click(reopened,"UI/UX");
+ await click(reopened,"Lab");
  await reopened.getByRole("button",{name:/^AI authored screen/}).click();
  await reopened.getByRole("button",{name:"Reconnect renderer"}).click();
  await reopened.getByRole("img",{name:"Actual project renderer output"}).waitFor();
@@ -217,7 +217,7 @@ try{
  await reopened.evaluate(()=>document.exitFullscreen());
  await click(reopened,"Select project");await reopened.getByRole("menuitem",{name:"New project",exact:true}).click();
  await reopened.getByRole("textbox",{name:"Project name",exact:true}).fill("Independent viewer project");await click(reopened,"Create project");
- await click(reopened,"UI/UX");
+ await click(reopened,"Lab");
  await reopened.getByText("No designs yet",{exact:true}).waitFor();assert.equal(await reopened.getByText("AI authored screen",{exact:true}).count(),0);
  console.log("PROJECT_SWITCH_PASS");
 

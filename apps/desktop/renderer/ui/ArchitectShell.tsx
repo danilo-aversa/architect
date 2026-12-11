@@ -5,8 +5,8 @@ import {Button} from "./Buttons.js";
 import {Icon,type IconName} from "./Icon.js";
 import {NavButton,Text,Layout,ConnectionDot} from "./Structure.js";
 import {ActionMenu,type NavAction} from "./Navigation.js";
-const primaryRoutes=[["overview","Overview","map"],["knowledge","Knowledge","library"],["architecture","Architecture","architecture"],["ui-ux","UI/UX","lab"]] as const;
-const groups=[{label:"Workspace",routes:[["knowledge","Knowledge","library"],["architecture","Architecture","architecture"],["ui-ux","UI/UX","lab"],["timeline","Chronology","clock"],["registers","Registers","office"],["archive","Archive","archive"]]},{label:"Development",routes:[["repository","Repository","studio"],["github","GitHub","github"],["collaboration","Work items","tasks"],["chat","Chat Coordinator","chat"],["context","AI context","ai"]]}] as const;
+const primaryRoutes=[["overview","Overview","map"],["knowledge","Knowledge","library"],["architecture","Architecture","architecture"],["ui-ux","Lab","lab"]] as const;
+const groups=[{label:"Workspace",routes:[["knowledge","Knowledge","library"],["architecture","Architecture","architecture"],["ui-ux","Lab","lab"],["timeline","Chronology","clock"],["registers","Registers","office"],["archive","Archive","archive"]]},{label:"Development",routes:[["repository","Repository","studio"],["github","GitHub","github"],["collaboration","Work items","tasks"],["chat","Chat Coordinator","chat"],["context","AI context","ai"]]}] as const;
 const primaryChildren:Readonly<Record<string,readonly string[]>>={
  overview:["timeline","collaboration","chat","context"],
  knowledge:["registers"],

@@ -33,7 +33,7 @@ await new Promise((ok,fail)=>{server.once("error",fail);server.listen(0,"127.0.0
 const url="http://127.0.0.1:"+server.address().port+"/";
 let browser;
 
-const workspaceActions=new Set(["Archive","Knowledge","Overview","Settings","Chronology","Repository","GitHub","Work items","Chat Coordinator","Registers","Documents","Architecture","UI/UX","AI context"]);
+const workspaceActions=new Set(["Archive","Knowledge","Overview","Settings","Chronology","Repository","GitHub","Work items","Chat Coordinator","Registers","Documents","Architecture","Lab","AI context"]);
 async function click(page,name){
  const button=page.getByRole("button",{name,exact:true});
  if(workspaceActions.has(name))return openWorkspace(page,name);
@@ -152,7 +152,7 @@ async function openFixtureGallery(page){
   key:"prototype.fixture.read-first",subtype:"Prototype",provenance:"Declared",initialScreen:"Concept",
   nodes:[{id:"00000000-0000-4000-8000-000000000900",kind:"Heading",label:"Saved concept preview",value:"",screen:"Concept",targetScreen:"",variant:"secondary",state:"Default"}]
  }}}));
- await page.getByRole("button",{name:"UI/UX",exact:true}).click();
+ await page.getByRole("button",{name:"Lab",exact:true}).click();
  await page.getByRole("tab",{name:"Design library",exact:true}).waitFor();
 }
 const scenarios=[
@@ -182,7 +182,7 @@ const scenarios=[
    await graph.getByRole("button",{name:"Fixture related component · Component",exact:true}).waitFor();
    await click(p,"Fit to view");
  }},
- {id:"ui-ux",nav:"UI/UX",prepare:async p=>{await pick(p,/Native Button/);await p.locator("[data-native-component=\"component.button\"]").waitFor();}},
+ {id:"ui-ux",nav:"Lab",prepare:async p=>{await pick(p,/Native Button/);await p.locator("[data-native-component=\"component.button\"]").waitFor();}},
  {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor({timeout:3000});}},
  {id:"repository",nav:"Repository",prepare:async p=>{await pick(p,/VeryLongComponentNameWithoutWordBreaks/);await p.locator(".source-code").waitFor();const git=p.getByRole("group",{name:"Local Git HEAD"});await git.getByText("aaaaaaaaaaaa",{exact:true}).waitFor();await click(p,"Refresh Git HEAD");await git.getByText("main",{exact:true}).waitFor();await click(p,"Git history");const history=p.getByRole("dialog",{name:"Local Git history"});await history.getByRole("button",{name:"All parents",exact:true}).click();await history.getByRole("button",{name:/^Fixture Git history/}).click();await history.getByLabel("Commit message",{exact:true}).waitFor();await history.getByRole("button",{name:"Changed files",exact:true}).click();await history.getByRole("button",{name:/^src\/fixture.ts/}).click();await history.getByLabel("Local commit diff",{exact:true}).waitFor();await p.keyboard.press("Escape");await history.waitFor({state:"detached"});}},
  {id:"work-items",nav:"Work items",prepare:async p=>{await pick(p,/Fixture work item/);await field(p,"Work title").waitFor();}},
@@ -250,7 +250,7 @@ async function buildPrototypePack(){
   {id:"project-settings",nav:"Knowledge",prepare:async p=>{await click(p,"Project settings");await p.getByRole("dialog",{name:"Project settings",exact:true}).waitFor();}},
   {id:"new-project",nav:"Knowledge",prepare:async p=>{await click(p,"New project");await p.getByRole("dialog",{name:"New project",exact:true}).waitFor();}},
   {id:"maintenance",nav:"Settings",prepare:async p=>{await p.getByText("Maintenance policy",{exact:true}).waitFor();await click(p,"Maintenance policy");await p.getByText("HTTP cache limit (MB)",{exact:true}).waitFor();}},
-  {id:"prototype-studio",nav:"UI/UX",prepare:async p=>{await openStudioFixture(p);await p.getByRole("dialog",{name:"Prototype Studio",exact:true}).waitFor();}}
+  {id:"prototype-studio",nav:"Lab",prepare:async p=>{await openStudioFixture(p);await p.getByRole("dialog",{name:"Prototype Studio",exact:true}).waitFor();}}
  ];
  const all=[...scenarios,...extra],layouts=[];
  for(const theme of ["dark","light"]){
@@ -443,7 +443,7 @@ async function compositionAudit(){
  const {context,p,errors}=await contextFor({width:1320,height:850},"dark",false,"empty-project");
  try{
   await boot(p);
-  const pages=["Knowledge","Documents","Architecture","UI/UX","Registers","Work items","Chat Coordinator","Repository","GitHub"];
+  const pages=["Knowledge","Documents","Architecture","Lab","Registers","Work items","Chat Coordinator","Repository","GitHub"];
   let canonical;
   for(const name of pages){
    await click(p,name);
@@ -505,9 +505,9 @@ async function nativeCatalogueAudit(){
  const records=specimens.map(([key,name,subtype,description])=>({name,uiKey:key,uiSubtype:subtype,description,model:{ui:{key,subtype,provenance:"Declared",nodes:[],scenarios:[]}}}));
  const {context,p,errors}=await contextFor({width:1320,height:850},"dark");
  try{
-  await boot(p);await p.evaluate(records=>window.__uxFixture.setCatalogue(records),records);await click(p,"UI/UX");
+  await boot(p);await p.evaluate(records=>window.__uxFixture.setCatalogue(records),records);await click(p,"Lab");
   for(const [key,name] of specimens){
-   await field(p,"Search UI/UX").fill(key);
+   await field(p,"Search Lab").fill(key);
    const item=p.locator(".arch-list").getByRole("button").filter({hasText:name}).first();
    await item.waitFor();await item.click();
    const specimen=p.locator('[data-native-component="'+key+'"]');await specimen.waitFor();
@@ -521,9 +521,9 @@ async function nativeCatalogueAudit(){
     assert.ok(await specimen.locator('button[data-variant=primary][aria-busy=true]').count()>=1);
     await capture(p,"native-button-dark");
     const save=specimen.locator("button[data-variant=primary][data-size=medium]").filter({hasText:/^Save$/}).first();parityDark=await signature(save);
-    await changeAppearance(p,"light");await click(p,"UI/UX");await field(p,"Search UI/UX").fill(key);await p.locator(".arch-list").getByRole("button",{name,exact:true}).click();
+    await changeAppearance(p,"light");await click(p,"Lab");await field(p,"Search Lab").fill(key);await p.locator(".arch-list").getByRole("button",{name,exact:true}).click();
     await p.locator('.native-specimen-canvas').waitFor();await capture(p,"native-button-light");parityLight=await signature(save);
-    assert.equal(await p.getByRole("button",{name:"Details",exact:true}).count(),0);await changeAppearance(p,"dark");await click(p,"UI/UX");
+    assert.equal(await p.getByRole("button",{name:"Details",exact:true}).count(),0);await changeAppearance(p,"dark");await click(p,"Lab");
    }
    if(key==="component.architecture-graph"){
     const graph=specimen.getByRole("region",{name:"Architecture graph canvas"});await graph.waitFor();
@@ -722,8 +722,8 @@ async function nativeCatalogueAudit(){
   await editor.getByText(/Unsupported UCS instance/).waitFor();
   report.journeys.push({name:"UCS source acquisition, shared renderer, greenfield authoring and explicit unknown component rejection",status:"PASS",source:"renderer-fixture"});
   // Acquire the actual source-defined catalogue state, not a reconstruction.
-  const acquire=editor.getByRole("button",{name:"Import UI/UX catalogue source",exact:true});
-  await acquire.click();await canonical.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();await canonical.getByText("Select a component",{exact:true}).or(canonical.getByText("No matching components",{exact:true})).waitFor();
+  const acquire=editor.getByRole("button",{name:"Import Lab catalogue source",exact:true});
+  await acquire.click();await canonical.getByRole("heading",{name:"Lab",exact:true}).waitFor();await canonical.getByText("Select a component",{exact:true}).or(canonical.getByText("No matching components",{exact:true})).waitFor();
   await editor.getByRole("button",{name:"Export composition JSON",exact:true}).click();
   const catalogueSource=JSON.parse(await source.inputValue());
   assert.equal(catalogueSource.nodes[0].componentKey,"component.architect-shell");
@@ -733,9 +733,9 @@ async function nativeCatalogueAudit(){
   assert.ok(catalogueSource.nodes.every(n=>n.componentKey&&!n.appearance&&!n.visual));
   const baselineCatalogue=await contextFor({width:1320,height:850},"dark");
   try{
-   await boot(baselineCatalogue.p);await baselineCatalogue.p.evaluate(records=>{window.__uxFixture.setCatalogue(records);window.__uxFixture.setPrototype({revision:"1",model:{ui:{key:"prototype.fixture.editor",subtype:"Prototype",provenance:"Declared",nodes:[],scenarios:[]}}});},records);await click(baselineCatalogue.p,"UI/UX");
+   await boot(baselineCatalogue.p);await baselineCatalogue.p.evaluate(records=>{window.__uxFixture.setCatalogue(records);window.__uxFixture.setPrototype({revision:"1",model:{ui:{key:"prototype.fixture.editor",subtype:"Prototype",provenance:"Declared",nodes:[],scenarios:[]}}});},records);await click(baselineCatalogue.p,"Lab");
    const q=catalogueSource.nodes.find(n=>n.actionLabel==="query").value;
-   await field(baselineCatalogue.p,"Search UI/UX").fill(q);
+   await field(baselineCatalogue.p,"Search Lab").fill(q);
    await settle(baselineCatalogue.p);
    const production=baselineCatalogue.p.locator(".app");
    const expectedRows=catalogueSource.nodes.filter(n=>n.componentKey==="component.list-row").map(n=>n.label);
@@ -748,9 +748,9 @@ async function nativeCatalogueAudit(){
    await editor.getByRole("button",{name:"Preview full screen",exact:true}).click();
    await player.getByRole("button",{name:"100%",exact:true}).click();
    const mirror=player.frameLocator('iframe[title="Composition viewport"]').locator(".composition-preview-root>.app");
-   await mirror.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();await settle(p);
+   await mirror.getByRole("heading",{name:"Lab",exact:true}).waitFor();await settle(p);
    const shape=e=>{const r=e.getBoundingClientRect();return [e,...e.querySelectorAll("*")].filter(n=>!n.closest("[hidden]")&&n.getClientRects().length).map(n=>{const b=n.getBoundingClientRect(),s=getComputedStyle(n);return{tag:n.tagName,cls:n.getAttribute("class"),role:n.getAttribute("role"),text:n.childElementCount?null:n.textContent,rect:[b.x-r.x,b.y-r.y,b.width,b.height].map(v=>Math.round(v*10)/10),style:[s.color,s.backgroundColor,s.fontFamily,s.fontSize,s.fontWeight,s.borderColor,s.padding,s.display,s.flexDirection]};});};
-   assert.deepEqual(await mirror.evaluate(shape),await production.evaluate(shape),"Imported UI/UX catalogue must match actual visible DOM and geometry");
+   assert.deepEqual(await mirror.evaluate(shape),await production.evaluate(shape),"Imported Lab catalogue must match actual visible DOM and geometry");
    await production.screenshot({path:join(output,"ucs-catalogue-production.png"),animations:"disabled",caret:"hide"});
    const controls=player.locator(".studio-player-sizing,.studio-monitor,.studio-exit");
    const before=await controls.evaluateAll(elements=>elements.map(e=>{const value=e.getAttribute("style");e.style.setProperty("visibility","hidden","important");return value;}));
@@ -783,11 +783,11 @@ async function nativeCatalogueAudit(){
    assert.equal(pixelResult.outside,0,"Pixel difference outside measured antialiasing edges");
    assert.ok(pixelResult.pixels>=0&&pixelResult.switchPixels<=2&&pixelResult.galleryPixels<=14,"Rasterization rounding exceeds observed bounds: "+JSON.stringify(pixelResult));
    assert.ok((await comparePixels(true)).outside>0,"Pixel comparator must reject a deliberate unrelated difference");
-   const search=mirror.getByRole("textbox",{name:"Search UI/UX",exact:true});await search.fill("button");assert.equal(await search.inputValue(),"button");
+   const search=mirror.getByRole("textbox",{name:"Search Lab",exact:true});await search.fill("button");assert.equal(await search.inputValue(),"button");
    await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
    assert.deepEqual(baselineCatalogue.errors,[]);
   }finally{await baselineCatalogue.context.close();}
-  report.journeys.push({name:"UCS actual UI/UX catalogue acquisition, native source controls and exact screen parity",status:"PASS",source:"renderer-fixture"});
+  report.journeys.push({name:"UCS actual Lab catalogue acquisition, native source controls and exact screen parity",status:"PASS",source:"renderer-fixture"});
   {
   // Exercise the new native registry entries as a real authored document,
   // not a gallery screenshot. Each instance must render on its real root.
@@ -962,8 +962,8 @@ async function nativeCatalogueAudit(){
   for(const scenario of [{key:"component.button",name:"Button",theme:"dark",width:1320,height:850},{key:"component.data-table",name:"DataTable",theme:"light",width:850,height:580}]){
    const isolated=await contextFor({width:scenario.width,height:scenario.height},scenario.theme);
    try{
-    const page=isolated.p;await boot(page);await page.evaluate(records=>{window.__uxFixture.setCatalogue(records);window.__uxLabFixture={catalogueSource:source=>{window.__uxFixture.catalogueSource=source;}};},records);await click(page,"UI/UX");
-    await field(page,"Search UI/UX").fill(scenario.key);
+    const page=isolated.p;await boot(page);await page.evaluate(records=>{window.__uxFixture.setCatalogue(records);window.__uxLabFixture={catalogueSource:source=>{window.__uxFixture.catalogueSource=source;}};},records);await click(page,"Lab");
+    await field(page,"Search Lab").fill(scenario.key);
     await page.locator(".arch-list").getByRole("button").filter({hasText:scenario.name}).first().click();
     await page.locator('[data-native-component="'+scenario.key+'"]').waitFor();assert.equal(await page.getByRole("button",{name:"Design from source",exact:true}).count(),0);
     await page.evaluate(()=>document.activeElement?.blur());await page.mouse.move(0,0);await settle(page);

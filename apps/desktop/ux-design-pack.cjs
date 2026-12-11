@@ -5,7 +5,7 @@ const {join,resolve}=require("node:path");
 const {readFile,mkdtemp,writeFile,rm}=require("node:fs/promises");
 const {randomUUID,createHash}=require("node:crypto");
 const ROOT=resolve(__dirname,"../../build/renderer/architect-design-pack");
-const TITLES={overview:"Overview","design-gallery":"Design gallery","design-viewer":"Design viewer",knowledge:"Knowledge",documents:"Documents",architecture:"Architecture","ui-ux":"UI/UX",registers:"Registers",repository:"Repository","work-items":"Work items","chat-coordinator":"Chat Coordinator",github:"GitHub",chronology:"Chronology","ai-local":"Local connection","ai-remote":"Remote connection","ai-inspector":"Context inspector",settings:"Settings",archive:"Archive","project-settings":"Project settings","new-project":"New project",maintenance:"Maintenance", "prototype-studio":"Prototype Studio"};
+const TITLES={overview:"Overview","design-gallery":"Design gallery","design-viewer":"Design viewer",knowledge:"Knowledge",documents:"Documents",architecture:"Architecture","ui-ux":"Lab",registers:"Registers",repository:"Repository","work-items":"Work items","chat-coordinator":"Chat Coordinator",github:"GitHub",chronology:"Chronology","ai-local":"Local connection","ai-remote":"Remote connection","ai-inspector":"Context inspector",settings:"Settings",archive:"Archive","project-settings":"Project settings","new-project":"New project",maintenance:"Maintenance", "prototype-studio":"Prototype Studio"};
 const THEMES=["dark","light"];
 const validVersion=v=>typeof v==="string"&&/^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(v);
 function readPack(raw){
