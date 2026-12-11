@@ -87,14 +87,16 @@ function spatialIndex(nodes:readonly MapNode[]){
  };
 }
 type Gesture={id:number;start:Point;camera:Camera;kind:"pan"|"move"|"box"|"select";node?:string;ids:string[];append:boolean;moved:boolean};
-type GraphProps={nodes:readonly MapNode[];edges:readonly MapEdge[];selectedIds:readonly string[];selectedEdgeId:string|null;onSelection:(ids:string[])=>void;onEdgeSelect:(id:string|null)=>void;onOpen:(id:string)=>void;onMove?:(positions:MapPosition[])=>void;onCreate?:(point:Point)=>void;busy?:boolean;snap?:boolean;viewKey?:string};
+export type GraphViewBookmark={camera:Camera;key:string;bounds:string;w:number;h:number;autoFit:boolean};
+type GraphProps={nodes:readonly MapNode[];edges:readonly MapEdge[];selectedIds:readonly string[];selectedEdgeId:string|null;onSelection:(ids:string[])=>void;onEdgeSelect:(id:string|null)=>void;onOpen:(id:string)=>void;onMove?:(positions:MapPosition[])=>void;onCreate?:(point:Point)=>void;busy?:boolean;snap?:boolean;viewKey?:string;viewBookmark?:{current:GraphViewBookmark|null}};
 /** Workbench-derived card UI. Canvas handles edges and compact node glyphs;
  * all camera and drag previews are local. Only the completed move is saved. */
-export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSelection,onEdgeSelect,onOpen,onMove,onCreate,busy=false,snap=false,viewKey=""}:GraphProps){
+export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSelection,onEdgeSelect,onOpen,onMove,onCreate,busy=false,snap=false,viewKey="",viewBookmark}:GraphProps){
  const host=useRef<HTMLDivElement>(null),surface=useRef<HTMLCanvasElement>(null),mini=useRef<HTMLCanvasElement>(null);
- const [size,setSize]=useState({w:0,h:0}),[camera,setCamera]=useState<Camera>({x:0,y:0,scale:1}),[moving,setMoving]=useState(false),[themeEpoch,setThemeEpoch]=useState(0);
+ const initialView=viewBookmark?.current;
+ const [size,setSize]=useState({w:0,h:0}),[camera,setCamera]=useState<Camera>(()=>initialView?.camera??{x:0,y:0,scale:1}),[moving,setMoving]=useState(false),[themeEpoch,setThemeEpoch]=useState(0);
  const [preview,setPreview]=useState<{ids:string[];dx:number;dy:number}|null>(null),[marquee,setMarquee]=useState<Bounds|null>(null),[miniOverride,setMiniOverride]=useState<boolean|null>(null);
- const gesture=useRef<Gesture|null>(null),frame=useRef(0),autoFit=useRef(true);
+ const gesture=useRef<Gesture|null>(null),frame=useRef(0),autoFit=useRef(initialView?.autoFit??true);
  const overviewCache=useRef<{key:unknown;theme:string;bitmap:HTMLCanvasElement;bounds:Bounds}|null>(null),miniCache=useRef<{key:unknown;theme:string;bitmap:HTMLCanvasElement;w:number;h:number}|null>(null);
  const selected=useMemo(()=>new Set(selectedIds),[selectedIds]);
  const rendered=useMemo(()=>{if(!preview)return nodes;const ids=new Set(preview.ids);return nodes.map(n=>ids.has(n.id)?{...n,x:n.x+preview.dx,y:n.y+preview.dy}:n);},[nodes,preview]);
@@ -110,11 +112,11 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
  const baseTopology=useMemo(()=>layoutEdges(baseById),[edges,baseById]);
  const topology=useMemo(()=>preview?layoutEdges(byId):baseTopology,[preview,byId,baseTopology]);
  const minScale=Math.min(.06,fitCamera(bounds,size.w,size.h).scale/2);
- const showMini=miniOverride??size.w>=610;
+ const showMini=miniOverride??(size.w>=610&&nodes.length>1);
  function fit(){if(size.w&&size.h){autoFit.current=true;setCamera(fitCamera(bounds,size.w,size.h));}}
  function zoom(factor:number,x=size.w/2,y=size.h/2){autoFit.current=false;setCamera(c=>{const scale=Math.max(minScale,Math.min(3,c.scale*factor));return{x:x-(x-c.x)*scale/c.scale,y:y-(y-c.y)*scale/c.scale,scale};});}
  useLayoutEffect(()=>{const el=host.current;if(!el)return;const measure=()=>setSize({w:el.clientWidth,h:el.clientHeight});measure();const observer=new ResizeObserver(measure);observer.observe(el);return()=>observer.disconnect();},[]);
- const lastFit=useRef<{key:string;bounds:string;w:number;h:number}|null>(null);
+ const lastFit=useRef<{key:string;bounds:string;w:number;h:number}|null>(initialView??null);
  useLayoutEffect(()=>{
   if(!size.w||!size.h)return;
   const prev=lastFit.current,b=[bounds.x,bounds.y,bounds.width,bounds.height].join(":");
@@ -122,6 +124,7 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
   if(!prev||prev.key!==viewKey||autoFit.current&&(prev.bounds!==b||prev.w!==size.w||prev.h!==size.h)){fit();return;}
   if(prev.w!==size.w||prev.h!==size.h)setCamera(c=>({...c,x:c.x+(size.w-prev.w)/2,y:c.y+(size.h-prev.h)/2}));
  },[size.w,size.h,viewKey,bounds]);
+ useLayoutEffect(()=>{if(viewBookmark&&lastFit.current)viewBookmark.current={...lastFit.current,camera,autoFit:autoFit.current};},[camera,viewKey,size.w,size.h,viewBookmark]);
  useEffect(()=>{const root=host.current?.closest(".wb-shell");if(!root)return;const observer=new MutationObserver(()=>setThemeEpoch(v=>v+1));observer.observe(root,{attributes:true,attributeFilter:["class","data-theme","data-wb-theme"]});return()=>observer.disconnect();},[]);
  useEffect(()=>{const el=host.current;if(!el)return;const wheel=(e:WheelEvent)=>{e.preventDefault();if(gesture.current)return;const r=el.getBoundingClientRect();zoom(Math.exp(-e.deltaY*.0015),e.clientX-r.left,e.clientY-r.top);};el.addEventListener("wheel",wheel,{passive:false});return()=>el.removeEventListener("wheel",wheel);},[size,minScale]);
  const view={x:-camera.x/camera.scale,y:-camera.y/camera.scale,width:size.w/camera.scale,height:size.h/camera.scale};

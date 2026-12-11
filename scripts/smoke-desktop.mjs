@@ -668,9 +668,11 @@ try{
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  await knowledgeSearch(page);await page.getByRole("textbox",{name:"Search knowledge",exact:true}).fill("Repository decision");
  await page.getByRole("button",{name:/Repository decision/}).click();
+ await page.getByRole("heading",{name:"Repository decision",level:2,exact:true}).waitFor();
+ if(!await ownButton(page,"Architecture links").isVisible())await recordTools(page);
  await page.getByRole("button",{name:"Architecture links",exact:true}).click();
  await page.getByRole("button",{name:/Smoke core.*justified-by/}).click();
- await page.getByRole("textbox",{name:"Architecture name",exact:true}).waitFor();
+ await entityTools(page);await page.getByRole("textbox",{name:"Architecture name",exact:true}).waitFor();
  assert.equal(await page.getByRole("textbox",{name:"Architecture name",exact:true}).inputValue(),"Smoke core");
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  console.log("Architecture: authored entity, relationship, source fingerprint, persistent history and reverse Knowledge navigation PASS");
@@ -695,7 +697,7 @@ try{
  await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
  assert.equal(await page.getByRole("group",{name:"Architecture views"}).count(),0);
  await page.getByRole("button",{name:"Import Architect UI catalogue",exact:true}).click();
- await page.getByRole("status").filter({hasText:"Imported 120 catalogue entries"}).waitFor();
+ await page.getByRole("status").filter({hasText:"Imported 122 catalogue entries"}).waitFor();
  await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("component.button");
  await page.getByRole("button",{name:/^Button Primitive/}).click();
  await page.locator('[data-native-component="component.button"]').waitFor();

@@ -20,7 +20,7 @@ export { copyViewConfig, selectRows, filterSort, nextSort, moveColumn, virtualWi
 export { nextOptionIndex, stepActiveIndex, normalizeNumberStep, isNumberValueInvalid, tabAfterClose, advanceActivityProgress, isPaletteShortcut } from "./interaction-model.js";
 export { defaultSectionLayout, builtInLayouts, resolveLayout, clampInspector, type PanelMode, type SectionLayout, type LayoutPreset } from "./layout-model.js";
 export { Autocomplete, TokenInput, type SuggestionOption } from "./AdvancedInputs.js";
-export { ArchitectureGraph, GraphNodeCard, GraphNodeGlyph, type MapNode, type MapEdge, type MapPosition, type GraphNodeState, type GraphNodePorts } from "./GraphPresentation.js";
+export { ArchitectureGraph, GraphNodeCard, GraphNodeGlyph, type MapNode, type MapEdge, type MapPosition, type GraphNodeState, type GraphNodePorts, type GraphViewBookmark } from "./GraphPresentation.js";
 
 export { Layout, Text, ScrollableContent, RecordTitleInput, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, NavButton, ConnectionDot, EditableGrid, GridHead, GridBody, GridRow, GridHeader, GridCell } from "./Structure.js";
 

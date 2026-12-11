@@ -145,7 +145,7 @@ const scenarios=[
    assert.equal(await p.getByRole("button",{name:"Save entity",exact:true}).count(),0);
    assert.equal(await p.getByRole("button",{name:"Open Prototype Studio",exact:true}).count(),0);
  }},
- {id:"knowledge",nav:"Knowledge",prepare:async p=>{await pick(p,/Fixture decision/);await p.getByRole("button",{name:"Record actions",exact:true}).waitFor();}},
+ {id:"knowledge",nav:"Knowledge",prepare:async p=>{await pick(p,/Fixture decision/);await p.getByRole("button",{name:"Record actions",exact:true}).waitFor();const divider=p.getByRole("separator",{name:"Resize Knowledge contents"});await divider.press("ArrowRight");assert.equal(await divider.getAttribute("aria-valuenow"),"30");}},
  {id:"documents",nav:"Documents",prepare:async p=>{await pick(p,/Fixture design document/);await pick(p,/Fixture section/);await p.getByLabel("Section content").waitFor();}},
  {id:"architecture",nav:"Architecture",prepare:async p=>{
    const graph=p.getByRole("region",{name:"Architecture graph canvas"});await graph.waitFor();
@@ -153,10 +153,13 @@ const scenarios=[
    await click(p,"Expand group");
    await graph.getByRole("button",{name:"Fixture related component · Component",exact:true}).click();
    await p.getByRole("button",{name:"Open entity",exact:true}).waitFor();
-   await click(p,"Zoom in");await click(p,"Fit to view");
+   await click(p,"Zoom in");
+   const previousZoom=await p.getByRole("group",{name:"Architecture map navigation"}).getByText(/^\d+%$/).textContent();
    await click(p,"Open entity");await click(p,"Edit entity");await field(p,"Architecture name").waitFor();await click(p,"Show map");
    await p.getByLabel("Current relationship neighborhood").waitFor();
    await p.getByRole("group",{name:"Architecture views"}).getByRole("button",{name:"Map",exact:true}).click();await graph.waitFor();
+   await p.getByRole("group",{name:"Architecture map navigation"}).getByText(previousZoom,{exact:true}).waitFor();
+   await graph.getByRole("button",{name:"Fixture related component · Component",exact:true}).waitFor();
  }},
  {id:"ui-ux",nav:"UI/UX",prepare:async p=>{await pick(p,/Native Button/);await p.locator("[data-native-component=\"component.button\"]").waitFor();}},
  {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor({timeout:3000});}},
