@@ -31,6 +31,11 @@ try{
  await app.evaluate(({dialog},root)=>{const old=dialog.showMessageBox.bind(dialog);dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root]});dialog.showMessageBox=async(...args)=>{const o=args.at(-1);return o.title==="Discover project UI"?{response:1,checkboxChecked:false}:old(...args);};},root);
  const click=(p,name)=>p.getByRole("button",{name,exact:true}).click();
  await click(page,"Select project");await page.getByRole("menuitem",{name:"New project",exact:true}).click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("AI UI project");await click(page,"Browse");await click(page,"Create project");
+ for(const scenario of ["knowledge","ui-ux-catalogue"]){
+  const capture=await page.evaluate(scenario=>window.architect.captureUiScreen({scenario,theme:"light",viewport:"1320x850"}),scenario);
+  assert.deepEqual(capture.imageSize,{width:1320,height:850});
+  assert.ok(capture.hex.length>1000);
+ }
  await click(page,"UI/UX");await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
  const project=await page.evaluate(async()=>{const r=await window.architect.call("project.list",{limit:10});return r.items.find(p=>p.name==="AI UI project");});assert.ok(project.id);
  // Actual packaged worker, Core inventory and graphical renderer.

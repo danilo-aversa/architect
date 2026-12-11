@@ -160,6 +160,7 @@ const scenarios=[
    await p.getByRole("group",{name:"Architecture views"}).getByRole("button",{name:"Map",exact:true}).click();await graph.waitFor();
    await p.getByRole("group",{name:"Architecture map navigation"}).getByText(previousZoom,{exact:true}).waitFor();
    await graph.getByRole("button",{name:"Fixture related component · Component",exact:true}).waitFor();
+   await click(p,"Fit to view");
  }},
  {id:"ui-ux",nav:"UI/UX",prepare:async p=>{await pick(p,/Native Button/);await p.locator("[data-native-component=\"component.button\"]").waitFor();}},
  {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor({timeout:3000});}},
