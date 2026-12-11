@@ -66,7 +66,13 @@ export async function verifyPresentation({app,page,id,artifactDir}){
    assert.deepEqual([a.width,a.height],[b.width,b.height]);
    const pixels={};
    for(const name of ["brand","selector"]){
-    const rect=native[name],region={x:Math.ceil(rect.x),y:Math.ceil(rect.y),width:Math.floor(rect.w)-1,height:Math.floor(rect.h)-1};
+    const rect=native[name],sx=a.width/width,sy=a.height/height;
+    const region={x:Math.ceil(rect.x*sx),y:Math.ceil(rect.y*sy),width:Math.floor(rect.w*sx)-1,height:Math.floor(rect.h*sy)-1};
+    for(const shot of [a,b]){
+     const colors=new Set();
+     for(let y=region.y;y<region.y+region.height;y++)for(let x=region.x;x<region.x+region.width;x++)colors.add(shot.data.readUInt32BE((y*shot.width+x)*4));
+     assert.ok(colors.size>8,tag+" "+name+" capture must show the control against its background");
+    }
     const result=comparison.comparePixels(a.data,b.data,a.width,a.height,{region});
     assert.ok(result.ratio<.01,tag+" "+name+" "+JSON.stringify(result));pixels[name]=result.ratio;
    }
