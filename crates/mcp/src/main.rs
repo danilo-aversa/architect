@@ -433,9 +433,9 @@ impl Architect {
     #[tool(description="Architecture write grant: Restore visible archived relationship with exact revision.")]
     async fn restore_architecture_relationship(&self, Parameters(a):Parameters<ArchitectureRevision>)->CallToolResult {self.call("architecture.shared.edge.restore",a).await}
 
-    #[tool(description="Browse or search the outline of the one explicitly shared active document. Returns section IDs, hierarchy and revisions, not bodies. Continue with outlineRevision and nextOffset.")]
+    #[tool(description="Browse or search the outline of the one explicitly shared active document. Returns section IDs, parent IDs, one-based depth and revisions. Continue with outlineRevision and nextOffset.")]
     async fn document_outline(&self, Parameters(a):Parameters<DocumentOutline>)->CallToolResult {self.call("document.shared.outline",a).await}
-    #[tool(description="Read one active section of the explicitly shared document. Metadata by default; supply its revision and bodyOffset=0 to read bounded UTF-8 body windows, then nextOffset.")]
+    #[tool(description="Read one active section of the explicitly shared document. Metadata by default. Supply its revision and bodyOffset=0 to read a UTF-8 window in value. Continue at nextOffset with the same revision until nextOffset is null.")]
     async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
     #[tool(description="Document write grant: update title and/or body of an existing active section in the explicitly selected document. Supply exact current revision. Omitted fields and hierarchy are preserved. Returns compact saved revision.")]
     async fn update_document_section(&self, Parameters(a):Parameters<DocumentSectionUpdate>)->CallToolResult {self.call("document.shared.update",a).await}
