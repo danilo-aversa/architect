@@ -249,7 +249,12 @@ struct SourceRead {
 struct ArchitectureSearch { query:String,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>,domain:Option<String>,subtype:Option<String>,surface:Option<String>,task:Option<String>,state:Option<String>,viewport:Option<String>,modality:Option<String>,archived:Option<bool> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct ArchitectureGet { id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>,field:Option<String>,historical:Option<bool>,archived:Option<bool> }
+struct ArchitectureGet {
+    id:String, revision:Option<String>, body_offset:Option<u64>, budget_bytes:Option<u32>,
+    field:Option<String>, historical:Option<bool>, archived:Option<bool>,
+    /// Exact name within field=operations, fields or states (ASCII case-insensitive). Repeat field and itemName on continuation.
+    item_name:Option<String>,
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct ArchitectureRelations {
@@ -294,7 +299,11 @@ struct DocumentOutline {document_id:Option<String>,query:Option<String>,limit:Op
 struct DocumentSection {document_id:String,id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct DocumentSectionUpdate {document_id:String,id:String,revision:String,title:Option<String>,body:Option<String>}
+struct DocumentSectionUpdate {
+    document_id:String,id:String,revision:String,title:Option<String>,body:Option<String>,
+    /// Replace one exact, unique quotation. Use either body or bodyEdit.
+    #[serde(skip_serializing_if="Option::is_none")] body_edit:Option<BodyEdit>,
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct DocumentSectionCreate {document_id:String,id:String,outline_revision:String,parent_id:Option<String>,title:String,body:String}
@@ -461,7 +470,7 @@ impl Architect {
 
     #[tool(description="Search explicitly shared authored architecture for components, interfaces or contracts. These are declared records, not automatically verified implementation.")]
     async fn search_architecture(&self, Parameters(a):Parameters<ArchitectureSearch>)->CallToolResult {self.call("architecture.shared.search",a).await}
-    #[tool(description="Read one active authored architecture entity; metadata by default, bounded description windows by bodyOffset and revision.")]
+    #[tool(description="Read architecture metadata, a description, a JSON model, or a named operation, data field or state. Continue UTF-8 windows with bodyOffset and revision.")]
     async fn get_architecture_entity(&self, Parameters(a):Parameters<ArchitectureGet>)->CallToolResult {self.call("architecture.shared.get",a).await}
     #[tool(description="Get compact incoming/outgoing architecture relations and AI-visible Knowledge pointers. For source links request targetKind=source; requires separate repository grant and original generation for continuation. Request targetKind=document or section only with a shared document, or work with collaboration sharing. Source pointers are indexed evidence, not proof of implementation.")]
     async fn architecture_relationships(&self, Parameters(a):Parameters<ArchitectureRelations>)->CallToolResult {self.call("architecture.shared.relations",a).await}
@@ -490,7 +499,7 @@ impl Architect {
     async fn document_outline(&self, Parameters(a):Parameters<DocumentOutline>)->CallToolResult {self.call("document.shared.outline",a).await}
     #[tool(description="Read one active section of the explicitly shared document. Metadata by default. Supply its revision and bodyOffset=0 to read a UTF-8 window in value. Continue at nextOffset with the same revision until nextOffset is null.")]
     async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
-    #[tool(description="Document write grant: update title and/or body of an existing active section in the explicitly selected document. Supply exact current revision. Omitted fields and hierarchy are preserved. Returns compact saved revision.")]
+    #[tool(description="Update a shared section at its exact revision. Supply title, body or a unique bodyEdit quotation. Requires document write access.")]
     async fn update_document_section(&self, Parameters(a):Parameters<DocumentSectionUpdate>)->CallToolResult {self.call("document.shared.update",a).await}
     #[tool(description="Document write grant: create a root or child section in the selected active document, using a fresh client UUID, exact current outlineRevision, optional active parentId, title and Markdown body. Exact unchanged creation retries return the same record; reread outline after conflicts.")]
     async fn create_document_section(&self, Parameters(a):Parameters<DocumentSectionCreate>)->CallToolResult {self.call("document.shared.create",a).await}

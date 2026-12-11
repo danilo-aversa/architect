@@ -852,6 +852,15 @@ fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let current=entity(c,p,id(a,"id")?)?;if current["archived"]==true{ensure!(a["architectureWrite"]==true&&a["archived"]==true,"Record is archived; restore it first");}
     let e=if a["historical"].as_bool().unwrap_or(false){historical_entity(c,p,id(a,"id")?,s(a,"revision")?)?}else{current};
     if let Some(rev)=a.get("revision").and_then(Value::as_str){ensure!(e["revision"]==rev,"Architecture entity changed; reload");}
+    if let Some(name) = a["itemName"].as_str() {
+        let field = a["field"].as_str().unwrap_or("");
+        ensure!(matches!(field, "operations" | "fields" | "states"), "Select operations, fields or states with itemName");
+        let items = e["model"][field].as_array().ok_or_else(|| anyhow!("This entity has no {field}"))?;
+        let item = items.iter().find(|row| row["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name.trim())))
+            .ok_or_else(|| anyhow!("No matching name in {field} at this revision"))?;
+        let metadata = json!({"id":e["id"], "revision":e["revision"], "itemName":item["name"], "encoding":"JSON"});
+        return shared::field_window(a, field, &json!(item.to_string()), metadata);
+    }
     if a.get("field").and_then(Value::as_str)==Some("model"){
         let encoded=e["model"].to_string();
         return shared::field_window(a,"model",&json!(encoded),json!({"id":e["id"],"revision":e["revision"],"encoding":"JSON"}));
@@ -1601,6 +1610,40 @@ mod tests{
         let shared=dispatch(&mut c,"architecture.shared.get",&json!({"projectId":p,"id":proto,"revision":"1","historical":true,"field":"model","budgetBytes":4096})).unwrap();
         assert_eq!(shared["revision"],"1");
     }
+    #[test]
+    fn contract_operation_windows_follow_the_selected_revision() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = super::super::dispatch(&mut c, "project.create", &json!({"name":"Freight"})).unwrap()["id"].clone();
+        let contract = uid();
+        let op = json!({"id":uid(),"name":"ApplyHandoff","input":"é".repeat(480),"output":"領".repeat(300),"protocol":"POST","errors":"Busy"});
+        let mut entity = json!({"projectId":p,"id":contract,"name":"Freight API","kind":"Contract","status":"Planned","description":"",
+            "model":{"operations":[{"id":uid(),"name":"CloseManifest"},op]}});
+        dispatch(&mut c, "architecture.save", &entity).unwrap();
+        let mut query = json!({"projectId":p,"id":contract,"field":"operations","itemName":"applyhandoff","budgetBytes":1024});
+        let first = dispatch(&mut c, "architecture.shared.get", &query).unwrap();
+        assert_eq!(first["itemName"], "ApplyHandoff");
+        assert!(first["nextOffset"].is_number());
+        query["bodyOffset"] = first["nextOffset"].clone();
+        assert!(dispatch(&mut c, "architecture.shared.get", &query).is_err());
+        query["revision"] = first["revision"].clone();
+        let mut encoded = first["value"].as_str().unwrap().to_owned();
+        loop {
+            let page = dispatch(&mut c, "architecture.shared.get", &query).unwrap();
+            encoded.push_str(page["value"].as_str().unwrap());
+            if page["nextOffset"].is_null() { break; }
+            query["bodyOffset"] = page["nextOffset"].clone();
+        }
+        assert_eq!(serde_json::from_str::<Value>(&encoded).unwrap(), op);
+        entity["revision"] = json!("1");
+        entity["model"]["operations"][1]["name"] = json!("AcceptHandoff");
+        dispatch(&mut c, "architecture.save", &entity).unwrap();
+        query["bodyOffset"] = json!(0);
+        assert!(dispatch(&mut c, "architecture.shared.get", &query).is_err());
+        query["historical"] = json!(true);
+        assert_eq!(dispatch(&mut c, "architecture.shared.get", &query).unwrap()["itemName"], "ApplyHandoff");
+        query["itemName"] = json!("handoff");
+        assert!(dispatch(&mut c, "architecture.shared.get", &query).is_err());
+    }
     #[test]fn typed_models_and_cardinality_are_revisioned_and_validated(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"Models"})).unwrap()["id"].as_str().unwrap().to_string();
@@ -1617,6 +1660,11 @@ mod tests{
         let mut model=json!({"projectId":p,"id":machine,"name":"Lifecycle","kind":"State machine","status":"Planned","description":"","model":{"states":[{"id":states[0],"name":"Open"},{"id":states[1],"name":"Closed"}],"initialState":states[0],"transitions":[{"id":uid(),"from":states[0],"to":uid(),"trigger":"close"}]}});
         assert!(dispatch(&mut c,"architecture.save",&model).is_err());model["model"]["transitions"][0]["to"]=json!(states[1]);
         assert_eq!(dispatch(&mut c,"architecture.save",&model).unwrap()["model"]["initialState"],states[0]);
+        for (entity, field, name, id) in [(&one, "fields", "identifier", &field_id), (&machine, "states", "Closed", &states[1])] {
+            let read = json!({"projectId":p,"id":entity,"field":field,"itemName":name});
+            let page = dispatch(&mut c, "architecture.shared.get", &read).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(page["value"].as_str().unwrap()).unwrap()["id"], *id);
+        }
     }
     #[test]fn external_edges_are_project_scoped_and_grant_filtered(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
