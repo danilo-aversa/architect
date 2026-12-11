@@ -76,7 +76,7 @@ pub(super) fn record_change(tx:&Transaction<'_>,p:&str,n:&str,record:&Value)->Re
     Ok(())
 }
 pub(super) fn budget(a:&Value)->usize{a.get("budgetBytes").and_then(Value::as_u64).unwrap_or(6144).min(32768) as usize}
-fn wire_size(v:&Value)->Result<usize>{
+pub(super) fn wire_size(v:&Value)->Result<usize>{
     // The bridge checks the SDK result before protocol negotiation strips
     // resultType for older peers. Size pages against that complete envelope.
     Ok(serde_json::to_vec(&json!({
@@ -145,6 +145,30 @@ fn clipped_fields(preview: &Value, title: &str, summary: &str) -> Vec<&'static s
     [("title", title), ("summary", summary)].into_iter()
         .filter_map(|(key, text)| (preview[key] != text).then_some(key))
         .collect()
+}
+
+// Complete a metadata preview when it fits. Otherwise identify exactly which
+// fields were shortened, making room for the markers in the same footprint.
+pub(super) fn fit_metadata(preview: &mut Value, title: &str, summary: &str, budget: usize) -> Result<()> {
+    let truncated = clipped_fields(preview, title, summary);
+    if truncated.is_empty() { return Ok(()); }
+    let mut full = preview.clone();
+    full["title"] = json!(title);
+    full["summary"] = json!(summary);
+    if fits(&full, budget)? {
+        *preview = full;
+        return Ok(());
+    }
+    preview["truncatedFields"] = json!(truncated);
+    let mut excess = wire_size(preview)?.saturating_sub(budget);
+    for key in truncated.into_iter().rev() {
+        if excess == 0 { break; }
+        let text = s(preview, key)?;
+        let shorter = clip(text, text.len().saturating_sub(excess));
+        excess = excess.saturating_sub(text.len() - shorter.len());
+        preview[key] = json!(shorter);
+    }
+    Ok(())
 }
 
 fn hit(r:&Row<'_>)->rusqlite::Result<Value>{
@@ -342,24 +366,8 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
     }else{
         let mut preview=base.clone();
         preview["bodyAvailable"]=json!(!body.is_empty());
-        let mut full=preview.clone();
-        full["title"]=note["title"].clone();
-        full["summary"]=note["summary"].clone();
-        if fits(&full,b)? { return Ok(full); }
-        let truncated = clipped_fields(&preview, s(&note,"title")?, s(&note,"summary")?);
-        if !truncated.is_empty() {
-            preview["truncatedFields"]=json!(truncated);
-            // Make room for the field names within a previously successful preview budget.
-            let mut excess=wire_size(&preview)?.saturating_sub(b);
-            for key in truncated.into_iter().rev() {
-                if excess==0 { break; }
-                let text=s(&preview,key)?;
-                let shorter=clip(text,text.len().saturating_sub(excess));
-                excess=excess.saturating_sub(text.len()-shorter.len());
-                preview[key]=json!(shorter);
-            }
-            if fits(&preview,b)? { return Ok(preview); }
-        }
+        fit_metadata(&mut preview,s(&note,"title")?,s(&note,"summary")?,b)?;
+        if fits(&preview,b)? { return Ok(preview); }
         if base.get("supersededBy").is_some() {
             let mut identity=compact_identity();
             identity["bodyAvailable"]=json!(!body.is_empty());

@@ -150,28 +150,27 @@ fn linked_uuids(links: &str) -> impl Iterator<Item=Uuid> + '_ {
         .filter(|s| s.len() == 36).filter_map(|s| Uuid::parse_str(s).ok())
 }
 
-fn work_references(c: &Connection, project: &str, links: &str, document: Option<&str>, result: &mut Value, budget: usize) -> Result<()> {
-    let ids = linked_uuids(links);
+fn work_references(c: &Connection, project: &str, links: &str, document: Option<&str>, result: &mut Value, budget: usize) -> Result<Vec<(usize, String, String)>> {
+    // The authored links field is bounded to 4096 bytes. Resolve the visible
+    // subset in authored order without counting unrelated IDs against a page.
     let mut seen = HashSet::new();
-    let mut lookup = c.prepare("SELECT id,kind,title,revision,summary,provenance,occurred_on FROM notes
-        WHERE project_id=? AND id=? AND visibility='AI' AND archived=0")?;
-    let mut document_ids = Vec::new();
-    for id in ids {
-        if !seen.insert(id) { continue; }
-        if seen.len() > 32 { result["linksOmitted"] = json!(true); break; }
-        let id = id.to_string();
-        if document.is_some() { document_ids.push(id.clone()); }
-        let item = lookup.query_row(params![project,id], |row| {
-            let title: String = row.get(2)?;
-            let summary: String = row.get(4)?;
-            let mut item=json!({"id":row.get::<_,String>(0)?,"kind":row.get::<_,String>(1)?,
-                "title":context::clip(&title,128),"revision":row.get::<_,i64>(3)?.to_string(),
-                "summary":context::clip(&summary,180),"provenance":row.get::<_,String>(5)?});
-            if item["kind"]=="Event" { item["occurredOn"]=json!(row.get::<_,Option<String>>(6)?); }
-            Ok(item)
-        }).optional()?;
-        let Some(mut item) = item else { continue; };
+    let ids = linked_uuids(links).filter(|id| seen.insert(*id)).collect::<Vec<_>>();
+    let mut shortened = Vec::new();
+    if ids.is_empty() { return Ok(shortened); }
+    let references = serde_json::to_string(&ids)?;
+    let mut lookup = c.prepare("SELECT n.id,n.kind,n.title,n.revision,n.summary,n.provenance,n.occurred_on
+        FROM json_each(?2) ref CROSS JOIN notes n ON n.id=ref.value
+        WHERE n.project_id=?1 AND n.visibility='AI' AND n.archived=0 ORDER BY ref.key")?;
+    let mut visible = lookup.query(params![project,references])?;
+    while let Some(row) = visible.next()? {
+        let title: String = row.get(2)?;
+        let summary: String = row.get(4)?;
+        let mut item=json!({"id":row.get::<_,String>(0)?,"kind":row.get::<_,String>(1)?,
+            "title":context::clip(&title,128),"revision":row.get::<_,i64>(3)?.to_string(),
+            "summary":context::clip(&summary,180),"provenance":row.get::<_,String>(5)?});
+        if item["kind"]=="Event" { item["occurredOn"]=json!(row.get::<_,Option<String>>(6)?); }
         chronology::include_successor(c, project, &mut item)?;
+        let clipped = item["title"] != title || item["summary"] != summary;
         if result["linkedKnowledge"].is_null() { result["linkedKnowledge"] = json!([]); }
         result["linkedKnowledge"].as_array_mut().unwrap().push(item);
         if !context::fits(result, budget)? {
@@ -181,8 +180,11 @@ fn work_references(c: &Connection, project: &str, links: &str, document: Option<
             result["linksOmitted"] = json!(true);
             break;
         }
+        if clipped {
+            shortened.push((result["linkedKnowledge"].as_array().unwrap().len()-1, title, summary));
+        }
     }
-    let Some(doc) = document.filter(|_| !document_ids.is_empty()) else { return Ok(()); };
+    let Some(doc) = document else { return Ok(shortened); };
     // Only the granted active document can supply pointers. Never load a section body here.
     let mut refs = c.prepare("WITH refs AS (SELECT key,value FROM json_each(?3))
         SELECT refs.key,'document',d.id,d.title,d.revision FROM refs
@@ -191,7 +193,7 @@ fn work_references(c: &Connection, project: &str, links: &str, document: Option<
         SELECT refs.key,'section',s.id,s.title,s.revision FROM refs
         JOIN document_sections s ON s.id=refs.value JOIN documents d ON d.id=s.document_id
         WHERE d.project_id=?1 AND d.id=?2 AND d.archived=0 AND s.archived=0 ORDER BY 1")?;
-    let mut rows = refs.query(params![project,doc,serde_json::to_string(&document_ids)?])?;
+    let mut rows = refs.query(params![project,doc,references])?;
     while let Some(row) = rows.next()? {
         let kind: String = row.get(1)?;
         let mut item = json!({"kind":kind,"id":row.get::<_,String>(2)?,
@@ -211,7 +213,7 @@ fn work_references(c: &Connection, project: &str, links: &str, document: Option<
             }
         }
     }
-    Ok(())
+    Ok(shortened)
 }
 // Expand linked components through the same snapshot-validated view used by
 // architecture_relationships. A missing repository index cannot block a task.
@@ -326,7 +328,7 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
             item.remove("lastWorkDelivery");
         }
     }
-    work_references(c,p,work["links"].as_str().unwrap_or(""),scope["documentId"].as_str(),&mut result,b)?;
+    let shortened=work_references(c,p,work["links"].as_str().unwrap_or(""),scope["documentId"].as_str(),&mut result,b)?;
     if scope["architecture"]==true{
         let knowledge_ids = result["linkedKnowledge"].as_array().into_iter().flatten()
             .filter_map(|v| v["id"].as_str().map(str::to_owned)).collect::<Vec<_>>();
@@ -397,6 +399,17 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
             }
         }
     }
+    // Spend at most one search excerpt on richer previews, after all links,
+    // rules and search hits. Reserve space for both revision and feed cursors.
+    if !shortened.is_empty() {
+        let mut spare = b.saturating_sub(context::wire_size(&result)? + 256).min(512);
+        for (index,title,summary) in shortened {
+            let item = &mut result["linkedKnowledge"][index];
+            let before = context::wire_size(item)?;
+            context::fit_metadata(item, &title, &summary, before + spare)?;
+            spare = spare.saturating_sub(context::wire_size(item)?.saturating_sub(before));
+        }
+    }
     let reply=packet::finish(result,scope,&query,a["knownPacketRevision"].as_str(),b)?;
     context::with_resume_cursor(reply,position,b)
 }
@@ -435,6 +448,41 @@ mod tests{
         let delta = task(c,&args)?;
         assert_eq!(delta["changed"]["work"]["title"],work["title"]);
         assert_eq!(delta["resumeCursor"],same["resumeCursor"]);
+        Ok(())
+    }
+
+    #[test]
+    fn task_previews_use_spare_space_after_resolving_all_shared_references() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = super::super::dispatch(c,"project.create",&json!({"name":"Timetables"}))?["id"].clone();
+        let short = format!("{} destination Zürich", "é".repeat(90));
+        let long = "東京".repeat(140);
+        let mut ids = Vec::new();
+        for (summary,visibility) in [(&short,"AI"),(&long,"AI"),(&short,"Local")] {
+            let id = Uuid::new_v4().to_string();
+            super::super::dispatch(c,"note.save",&json!({"projectId":p,"id":id,"kind":"Note",
+                "title":"Route","summary":summary,"body":"PRIVATE_BODY","visibility":visibility,"provenance":"Declared"}))?;
+            ids.push(id);
+        }
+        let mut links = vec![ids[0].clone(),ids[2].clone(),ids[0].clone()];
+        links.extend((0..32).map(|_|Uuid::new_v4().to_string()));
+        links.push(ids[1].clone());
+        let w = Uuid::new_v4().to_string();
+        super::super::dispatch(c,"work.save",&json!({"projectId":p,"id":w,"requestId":Uuid::new_v4().to_string(),
+            "title":"Schedule","objective":"Inspect","status":"Open","nextAction":"","owner":"","area":"",
+            "priority":"Normal","links":links.join(" ")}))?;
+        let args = json!({"projectId":p,"id":w,"grant":{"collaboration":true}});
+        let full = task(c,&args)?;
+        let items = full["linkedKnowledge"].as_array().unwrap();
+        assert_eq!(items.len(),2);
+        assert_eq!(items[0]["id"],ids[0]);
+        assert_eq!(items[0]["summary"],short);
+        assert!(items[0].get("truncatedFields").is_none());
+        assert_eq!(items[1]["id"],ids[1]);
+        assert_eq!(items[1]["truncatedFields"],json!(["summary"]));
+        assert_eq!(full["linksOmitted"],false);
+        assert!(!full.to_string().contains(&ids[2]));
+        assert!(!full.to_string().contains("PRIVATE_BODY"));
         Ok(())
     }
 
