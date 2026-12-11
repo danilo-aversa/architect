@@ -22,7 +22,7 @@ async function registerDiscoveredLibrary(core,projectId,manifest,guard){
  if(!saved?.id||!saved?.revision)throw Error("Project library registration was not confirmed");
  return saved;
 }
-function registerExternalPreview({ipcMain,trusted,selected,approve,core=null,client=new ExternalPreviewClient(),starter=null,automatic=null,saveHtml=null,approveApply=null,saveSource=null,readSource=null}){
+function registerExternalPreview({ipcMain,trusted,selected,approve,core=null,onUnavailable,client=new ExternalPreviewClient(onUnavailable),starter=null,automatic=null,saveHtml=null,approveApply=null,saveSource=null,readSource=null}){
  let epoch=0,active=client;
  function disconnect(){epoch++;client.disconnect();starter?.disconnect();automatic?.disconnect();active=client;}
  function guard(event,projectId){if(!trusted(event)||typeof projectId!=="string"||!UUID.test(projectId)||selected()!==projectId)throw Error("External preview unavailable for this project");}
