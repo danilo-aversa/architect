@@ -53,7 +53,7 @@ async function openDraftTable(page){
  await cell.fill("0007");
  return {table,cell};
 }
-async function verifyBlockDraftPreventsNativeClose(app){
+async function verifyDraftPreventsNativeClose(app){
  const vetoed=await app.evaluate(({BrowserWindow})=>new Promise(resolve=>{
   const [window]=BrowserWindow.getAllWindows();
   const view=window.webContents;
@@ -62,7 +62,7 @@ async function verifyBlockDraftPreventsNativeClose(app){
   view.once("will-prevent-unload",veto);
   window.close();
  }));
- assert.equal(vetoed,true,"The open block draft must veto native window closure");
+ assert.equal(vetoed,true,"The unsaved draft must veto native window closure");
 }
 async function deferCoreReply(app,method,expectedInput,revision){
  await app.evaluate(({ipcMain},{method,expectedInput,revision})=>{
@@ -313,7 +313,7 @@ try{
   const {table,cell}=await openDraftTable(page);
   await blockRefresh.release();
   await page.getByText("AI updated this record. Reload before saving; your draft is preserved.",{exact:true}).waitFor();
-  await verifyBlockDraftPreventsNativeClose(app);
+  await verifyDraftPreventsNativeClose(app);
   assert.equal(await cell.inputValue(),"0007");
   await table.getByRole("button",{name:"Close table editor",exact:true}).click();
  }finally{await blockRefresh.release();}
@@ -328,7 +328,10 @@ try{
  await desktopAction(page,"Work items");
  await page.getByRole("button",{name:"New work item",exact:true}).click();
  await page.getByRole("textbox",{name:"Work title",exact:true}).fill("Smoke implementation");
- await page.getByRole("textbox",{name:"Objective",exact:true}).fill("Implement the UI");
+ const workObjective=page.getByRole("textbox",{name:"Objective",exact:true});
+ await workObjective.fill("Implement the UI");
+ await verifyDraftPreventsNativeClose(app);
+ assert.equal(await workObjective.inputValue(),"Implement the UI");
  await page.getByRole("button",{name:"Save work item",exact:true}).click();await page.getByText("Work item saved",{exact:true}).waitFor();
  await desktopAction(page,"Chat Coordinator");await page.getByRole("button",{name:"New chat slot",exact:true}).click();
  await page.getByRole("textbox",{name:"Slot label",exact:true}).fill("UI development");
@@ -342,7 +345,10 @@ try{
  await page.getByRole("button",{name:"Handoff",exact:true}).click();await page.getByRole("textbox",{name:"Handoff note",exact:true}).fill("Continue existing assignment");
  await page.getByRole("button",{name:"Create successor",exact:true}).click();await page.getByText("Current assignment",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Finish assignment",exact:true}).click();await page.getByRole("combobox",{name:"Outcome",exact:true}).selectOption("Partial");
- await page.getByRole("textbox",{name:"Delivery result",exact:true}).fill("UI implemented");
+ const deliveryResult=page.getByRole("textbox",{name:"Delivery result",exact:true});
+ await deliveryResult.fill("UI implemented");
+ await verifyDraftPreventsNativeClose(app);
+ assert.equal(await deliveryResult.inputValue(),"UI implemented");
  await page.getByRole("button",{name:"Save delivery and release",exact:true}).click();await page.getByText("Latest delivery · Partial",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Chat history",exact:true}).click();await page.getByText(/^Handoff ·/).waitFor();
  console.log("Collaboration: work item, persistent slot, reserve/start, handoff, partial delivery, history PASS");
@@ -1139,7 +1145,7 @@ try{
  const replay=await tool("update_document_section",{documentId:outline.documentId,id:newSection.id,revision:"3",body:updatedWithBlockOpen});
  assert.equal(replay.isError,false,replay.content[0]?.text);
  await page.getByText("AI updated this section. Your draft is preserved; reload before saving.",{exact:true}).waitFor();
- await verifyBlockDraftPreventsNativeClose(app);
+ await verifyDraftPreventsNativeClose(app);
  assert.equal(await documentBlockCell.inputValue(),"0007");
  await documentBlockTable.getByRole("button",{name:"Close table editor",exact:true}).click();
  await authoredChild.click();
