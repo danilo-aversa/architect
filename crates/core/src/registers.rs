@@ -342,6 +342,21 @@ fn set_cell(tx:&Transaction<'_>,p:&str,t:&str,a:&Value)->Result<Value>{
         ON CONFLICT(register_id,row_id,column_id) DO UPDATE SET value=excluded.value,revision=excluded.revision,updated_at=excluded.updated_at"),params![t,r,k,v.to_string(),next])?;
     receipt(next)
 }
+pub(super) fn register_search_function(c: &Connection) -> Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    c.create_scalar_function(
+        "register_search_contains",
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_DIRECTONLY,
+        |ctx| {
+            let text = ctx.get_raw(0).as_str_or_null()?;
+            let query = ctx.get_raw(1).as_str()?;
+            Ok(text.is_some_and(|text| super::fold_search_text(text).contains(query)))
+        },
+    )?;
+    Ok(())
+}
+
 fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
     let mut meta=detail(c,p,t)?;
     let include_references=a["includeReferences"]!=false;
@@ -373,7 +388,7 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
                 FROM json_each(?6))
             SELECT r.id,r.position FROM register_rows r
             LEFT JOIN register_cells sc ON sc.register_id=r.register_id AND sc.row_id=r.id AND sc.column_id=?1
-            WHERE r.register_id=?2 AND (?3='' OR EXISTS(SELECT 1 FROM register_cells f WHERE f.register_id=r.register_id AND f.row_id=r.id AND json_type(f.value)!='null' AND instr(lower(CAST(json_extract(f.value,'$') AS TEXT)),lower(?3))>0))
+            WHERE r.register_id=?2 AND (?3='' OR EXISTS(SELECT 1 FROM register_cells f WHERE f.register_id=r.register_id AND f.row_id=r.id AND json_type(f.value)!='null' AND register_search_contains(CAST(json_extract(f.value,'$') AS TEXT),?3)))
             AND NOT EXISTS (
                 SELECT 1 FROM rules rule
                 LEFT JOIN register_cells fc ON fc.register_id=r.register_id AND fc.row_id=r.id AND fc.column_id=rule.cid
@@ -394,7 +409,7 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
             ORDER BY CASE WHEN ?1='' THEN 0 WHEN sc.value IS NULL OR json_type(sc.value)='null' THEN 1 ELSE 0 END,
             json_extract(sc.value,'$') {order},r.position {position_order},r.id LIMIT ?4 OFFSET ?5");
         let mut st=c.prepare(&sql)?;
-        let rows=st.query_map(params![sort,t,q,limit+1,offset,serde_json::to_string(&filters)?],row_position)?;
+        let rows=st.query_map(params![sort,t,super::fold_search_text(q),limit+1,offset,serde_json::to_string(&filters)?],row_position)?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     let refs:HashSet<&str>=cols.iter().filter(|col|col["kind"]=="Record reference").filter_map(|col|col["id"].as_str()).collect();
@@ -747,6 +762,64 @@ mod tests{
         assert_eq!(found["items"][0]["id"],slot_id);
         let hidden=references::search(&c,&other,&json!({"targetKind":"chat","query":"Reviewer"})).unwrap();
         assert_eq!(hidden["items"],json!([]));
+    }
+
+    #[test]
+    fn register_search_matches_latin_accents_with_typed_filters_and_paging() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let t = uid();
+        let description = uid();
+        let quantity = uid();
+        dispatch(&mut c, "register.create", &json!({
+            "projectId":p,"registerId":t,"name":"Inventory"
+        })).unwrap();
+        for (column, name, kind, revision) in [
+            (&description, "Description", "Text", "1"),
+            (&quantity, "Quantity", "Number", "2"),
+        ] {
+            dispatch(&mut c, "register.column.add", &json!({
+                "projectId":p,"registerId":t,"columnId":column,"name":name,"kind":kind,"revision":revision
+            })).unwrap();
+        }
+        let rows = [uid(), uid(), uid()];
+        for (row, label, amount) in [
+            (&rows[0], json!("ÉCHANTILLON nord"), 17),
+            (&rows[1], json!("E\u{301}CHANTILLON sud"), 0),
+            (&rows[2], Value::Null, 3),
+        ] {
+            dispatch(&mut c, "register.row.add", &json!({
+                "projectId":p,"registerId":t,"rowId":row
+            })).unwrap();
+            for (column, value) in [(&description, label), (&quantity, json!(amount))] {
+                dispatch(&mut c, "register.cell.set", &json!({
+                    "projectId":p,"registerId":t,"rowId":row,"columnId":column,"value":value,"revision":"0"
+                })).unwrap();
+            }
+        }
+        for query in ["échantillon", "echantillon", "ÉCHANTILLON"] {
+            let mut args = json!({
+                "projectId":p,"registerId":t,"query":query,"columnIds":[quantity],
+                "sortColumnId":quantity,"limit":1,
+                "filters":[{"columnId":quantity,"operator":"gte","value":0}]
+            });
+            let first = dispatch(&mut c, "register.query", &args).unwrap();
+            assert_eq!(first["items"][0]["id"], rows[1]);
+            assert!(first["items"][0]["cells"].get(&description).is_none());
+            assert_eq!(first["nextOffset"], 1);
+
+            let shared = crate::dispatch(&mut c, "shared.register.query", &args).unwrap();
+            assert_eq!(shared["items"][0]["rowId"], rows[1]);
+            args["offset"] = first["nextOffset"].clone();
+            let second = dispatch(&mut c, "register.query", &args).unwrap();
+            assert_eq!(second["items"][0]["id"], rows[0]);
+            assert!(second["nextOffset"].is_null());
+        }
+        let numeric = dispatch(&mut c, "register.query", &json!({
+            "projectId":p,"registerId":t,"query":"17"
+        })).unwrap();
+        assert_eq!(numeric["items"][0]["id"], rows[0]);
+        assert_eq!(numeric["items"].as_array().unwrap().len(), 1);
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 use std::time::Duration;
-use unicode_normalization::{char::canonical_combining_class, UnicodeNormalization};
+use unicode_normalization::{char::{canonical_combining_class, decompose_canonical}, UnicodeNormalization};
 use uuid::Uuid;
 mod context;
 mod collaboration;
@@ -60,6 +60,7 @@ fn init_to_version(mut c:Connection,target:i64)->Result<Connection>{
     ensure!((1..=SCHEMA_VERSION).contains(&target),"Unsupported schema version");
     c.busy_timeout(Duration::from_secs(3))?;
     c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
+    registers::register_search_function(&c)?;
     let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(version >= 0 && version <= target, "Database belongs to a newer or unsupported Architect version");
     if version == 0 {
@@ -182,7 +183,7 @@ fn archive_note(c:&mut Connection,a:&Value,archive:bool)->Result<Value>{
     ensure!(tx.execute(&format!("UPDATE notes SET archived=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived<>?"),params![archive,p,n,rev(a)?,archive])?==1,"Record changed or is already in that state; reload");
     let v=snapshot(&tx,p,n,if archive{"archived"}else{"restored"})?;tx.commit()?;Ok(v)
 }
-fn archive_search_text(value: &str) -> String {
+fn fold_search_text(value: &str) -> String {
     if value.is_ascii() {
         return value.to_ascii_lowercase();
     }
@@ -195,17 +196,26 @@ fn archive_search_text(value: &str) -> String {
         let (run, rest) = remaining.split_at(bytes.len());
         remaining = rest;
         if bytes[0].is_ascii() {
-            folded.push_str(&run.to_ascii_lowercase());
+            let start = folded.len();
+            folded.push_str(run);
+            folded[start..].make_ascii_lowercase();
             latin = bytes.last().is_some_and(|byte| byte.is_ascii_alphabetic());
             continue;
         }
-        for ch in run.nfd() {
+        let mut push = |ch: char| {
             if canonical_combining_class(ch) == 0 {
                 latin = ch.is_ascii_alphabetic();
             } else if latin {
-                continue;
+                return;
             }
             folded.extend(ch.to_lowercase());
+        };
+        // A two-byte non-ASCII run is one scalar. Latin-1 decomposes to a base
+        // and at most one mark, so no additional canonical ordering is needed.
+        if let Some(ch) = run.chars().next().filter(|ch| run.len() == 2 && ('À'..='ÿ').contains(ch)) {
+            decompose_canonical(ch, push);
+        } else {
+            run.nfd().for_each(&mut push);
         }
     }
     folded
@@ -224,14 +234,14 @@ fn list_notes(c:&Connection,a:&Value)->Result<Value>{
         let mut st=c.prepare(&format!("SELECT {fields} FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid WHERE notes_fts MATCH ?1 AND n.project_id=?2 AND n.archived=0 {scope} ORDER BY bm25(notes_fts),n.updated_at DESC,n.id LIMIT ?5 OFFSET ?6"))?;
         let rows=st.query_map(params![terms.join(" AND "),p,scoped,collection,limit+1,offset],summary_row)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
     } else if archived && !q.is_empty() {
-        let query = archive_search_text(q);
+        let query = fold_search_text(q);
         let mut st = c.prepare(&format!("SELECT {SUMMARY}, title||' '||summary||' '||body AS search_text FROM notes n
             WHERE project_id=?1 AND archived=?2 {scope} ORDER BY updated_at DESC,id"))?;
         let mut rows = st.query(params![p, archived, scoped, collection])?;
         let mut matches = Vec::new();
         let mut skipped = 0;
         while let Some(row) = rows.next()? {
-            if !archive_search_text(row.get_ref("search_text")?.as_str()?).contains(&query) {
+            if !fold_search_text(row.get_ref("search_text")?.as_str()?).contains(&query) {
                 continue;
             }
             if skipped < offset {
@@ -400,7 +410,7 @@ mod tests{
             expected.sort_unstable();
             assert_eq!(ids, expected);
         }
-        assert_eq!(archive_search_text("कि"), "कि");
+        assert_eq!(fold_search_text("कि"), "कि");
     }
     #[test]fn persistence_search_scope_history(){
         let dir=std::env::temp_dir().join(format!("architect-test-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();let db=dir.join("test.sqlite");let mut c=open(&db).unwrap();
