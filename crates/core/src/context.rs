@@ -1,4 +1,5 @@
 //! Model-facing, scoped and bounded project-memory operations.
+mod body_diff;
 pub(super) mod query;
 use super::*;
 use std::collections::hash_map::DefaultHasher;
@@ -254,6 +255,8 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
 fn get(c:&Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let n=id(a,"id")?;let note=visible_note(c,p,n)?;
     if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(note["revision"]==expected,"Record changed; retrieve current summary");}
+    if a.get("sinceRevision").is_some() { return body_diff::read(c,a,&note); }
+    ensure!(a.get("diffOffset").is_none(),"diffOffset requires sinceRevision");
     let b=budget(a);let mut base=json!({"projectId":p,"id":n,"kind":note["kind"],"title":clip(s(&note,"title")?,256),
         "summary":clip(s(&note,"summary")?,384),"provenance":note["provenance"],"revision":note["revision"],"updatedAt":note["updatedAt"]});
     chronology::include_successor(c,p,&mut base)?;
@@ -372,6 +375,22 @@ mod tests{
     fn add(c:&mut Connection,p:&str,name:&str,visibility:&str,body:&str)->Value{
         let n=Uuid::new_v4().to_string();save_note(c,&json!({"id":n,"projectId":p,"title":name,"kind":"Note","summary":"Summary","body":body,"visibility":visibility,"provenance":"Declared","revision":null})).unwrap()
     }
+    #[test]
+    fn body_comparisons_require_both_revisions_to_be_shared() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let project_id = project(c,"Private draft");
+        let mut note = add(c,&project_id,"Timetable","Local","Unpublished");
+        note["visibility"] = json!("AI");
+        note["body"] = json!("Published");
+        let shared = save_note(c,&note)?;
+        let args = json!({"projectId":project_id,"id":shared["id"],"sinceRevision":"1"});
+        assert!(get(c,&args).is_err());
+        assert_eq!(get(c,&json!({"sinceRevision":"2","id":shared["id"],"projectId":project_id}))?["bodyDiff"],"");
+        archive_note(c,&json!({"projectId":project_id,"id":shared["id"],"revision":"2"}),true)?;
+        assert!(get(c,&args).is_err());
+        Ok(())
+    }
+
     #[test]
     fn exact_body_edits_preserve_unquoted_text_and_reject_ambiguous_or_stale_writes() {
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
