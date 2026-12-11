@@ -1445,14 +1445,31 @@ try{
  await assertSharedUi(page,"settings",{snapshot:true,app});
  await page.getByRole("button",{name:"Back up database",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Backup saved"}).waitFor();
- await app.evaluate(({dialog},paths)=>{let i=0;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths[i++]]});},[backupFile,restoreDirectory]);
- await page.getByRole("button",{name:"Restore backup to new directory",exact:true}).click();
- await page.getByRole("status").filter({hasText:"Restored copy created"}).waitFor();
- assert.equal((await readFile(join(restoreDirectory,"architect.sqlite"))).subarray(0,16).toString(),"SQLite format 3\0");
  await page.evaluate(async p=>window.architect.call("project.update",{projectId:p,name:"Changed after backup",root:null}),project.id);
  client.stdin.end();client.kill();client=undefined;
  await app.close();app=undefined;
- storageApi.saveConfig(locator,{...initialStorage,paths:{...initialStorage.paths,data:restoreDirectory}});
+
+ const damagedDirectory=join(data,"damaged-workspace");await mkdir(damagedDirectory);
+ const damagedDb=join(damagedDirectory,"architect.sqlite"),damaged=Buffer.from((await readFile(backupFile)).subarray(0,115));
+ await writeFile(damagedDb,damaged);
+ storageApi.saveConfig(locator,{...initialStorage,paths:{...initialStorage.paths,data:damagedDirectory}});
+ app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
+ await page.getByText(/Core disconnected|core stopped/i).first().waitFor();
+ await page.getByRole("button",{name:"Settings",exact:true}).click();
+ await app.evaluate(({app,dialog},paths)=>{
+  let i=0;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths[i++]]});
+  dialog.showMessageBox=async()=>({response:1});app.relaunch=()=>{};
+  globalThis.__originalArchitectQuit=app.quit.bind(app);app.quit=()=>{};
+ },[backupFile,restoreDirectory]);
+ await page.getByRole("button",{name:"Restore backup to new directory",exact:true}).click();
+ await page.getByRole("status").filter({hasText:"Restored copy created"}).waitFor();
+ assert.equal((await readFile(join(restoreDirectory,"architect.sqlite"))).subarray(0,16).toString(),"SQLite format 3\0");
+ assert.deepEqual(await readFile(damagedDb),damaged);
+ assert.ok(await page.getByRole("button",{name:"Open restored copy",exact:true}).isEnabled());
+ assert.equal((await page.evaluate(()=>window.architect.openRestored())).opened,true);
+ assert.equal(JSON.parse(await readFile(locator,"utf8")).paths.data,restoreDirectory);
+ await app.evaluate(({app})=>{app.quit=globalThis.__originalArchitectQuit;});
+ await app.close();app=undefined;
  app=await launch();
  page=await app.firstWindow();page.setDefaultTimeout(20000);
  await page.getByRole("button",{name:"Select project",exact:true}).filter({hasText:"Smoke project"}).waitFor();
@@ -1464,7 +1481,7 @@ try{
  await assertSharedUi(page,"documents",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  await app.close();app=undefined;storageApi.saveConfig(locator,initialStorage);app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
  await page.getByRole("button",{name:"Select project",exact:true}).filter({hasText:"Changed after backup"}).waitFor();
- console.log("Backup restoration: real IPC, verified copy, restored workspace launch, document persistence and original workspace unchanged PASS (native picker stubbed)");
+ console.log("Backup restoration: real IPC with Core offline, verified copy, restored workspace launch and both original files preserved PASS");
  // The original workspace is a new process. Restore its explicitly attached root,
  // then observe real warm syntax reuse without trusting a previous source hash.
  await page.evaluate(({p,root})=>window.architect.call("project.update",{projectId:p,name:"Changed after backup",root}),{p:project.id,root:source});

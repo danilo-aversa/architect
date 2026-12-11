@@ -1,6 +1,7 @@
 const {app,BrowserWindow,ipcMain,dialog,clipboard,Menu,safeStorage,session}=require("electron");
 const {join,resolve,extname}=require("node:path");const {randomUUID}=require("node:crypto");const github=require("./github-client.cjs");
-const {mkdirSync,readdirSync,realpathSync,existsSync,rmSync}=require("node:fs");const {CoreClient}=require("./core-client.cjs");const {LocalAccess,ProjectAccess}=require("./local-access.cjs");const {installedScreen}=require("./ux-lab.cjs");
+const {mkdirSync,readdirSync,realpathSync,existsSync,rmSync}=require("node:fs");
+const {mkdtemp,rm}=require("node:fs/promises");const {once}=require("node:events");const {CoreClient}=require("./core-client.cjs");const {LocalAccess,ProjectAccess}=require("./local-access.cjs");const {installedScreen}=require("./ux-lab.cjs");
 const storageApi=require("./storage.cjs");const {registerExternalPreview}=require("./external-preview-ipc.cjs");const {StarterPreviewClient}=require("./ucs-web-starter.cjs");const {AutomaticPreviewClient}=require("./ucs-auto-preview.cjs");let externalPreview,storage;
 const {createArchitectWindow,applyWindowAction,testWindowMode,passiveTestWindow,showTestWindow,cancelPassiveDialogs,watchTestOwner}=require("./window-chrome.cjs");
 let testMode;
@@ -35,7 +36,8 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   ipcMain.handle("architect:janitor-policy",(e,value)=>{if(!trusted(e))throw Error("Operation not available.");return janitor.configure(value);});
   for(const name of readdirSync(mcpData)){if(/^mcp-chat-[0-9a-f-]{36}\.json(?:\.[0-9a-f]+)?$/.test(name))rmSync(join(mcpData,name),{force:true});}
   const exe="architect-core"+(process.platform==="win32"?".exe":"");
-  core=new CoreClient(app.isPackaged?join(process.resourcesPath,"core",exe):join(__dirname,"../../target/release",exe),join(data,"architect.sqlite"),paths.cache);
+  const coreExecutable=app.isPackaged?join(process.resourcesPath,"core",exe):join(__dirname,"../../target/release",exe);
+  core=new CoreClient(coreExecutable,join(data,"architect.sqlite"),paths.cache);
   const bridge=app.isPackaged?join(process.resourcesPath,"core","architect-mcp.exe"):join(__dirname,"../../target/release","architect-mcp"+(process.platform==="win32"?".exe":""));
   const notify=status=>{if(win&&!win.isDestroyed())win.webContents.send("architect:mcp-status",status);};
   const mutate=change=>{if(win&&!win.isDestroyed())win.webContents.send(change.type==="architecture"?"architect:architecture-changed":change.type==="register"?"architect:register-changed":change.type==="document"?"architect:document-changed":change.type==="collaboration"?"architect:collaboration-changed":"architect:knowledge-changed",change);};
@@ -277,25 +279,38 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     if(r.canceled||!r.filePath)return {saved:false};
     return core.call("data.backup",{path:r.filePath});
   });
+  // Recovery must work even when the current workspace cannot be opened.
+  async function recoveryCall(method,params){
+    const directory=await mkdtemp(join(activeTemp,"workspace-recovery-"));
+    const recovery=new CoreClient(coreExecutable,join(directory,"architect.sqlite"));
+    try{return await recovery.call(method,params);}
+    finally{
+      const stopped=recovery.child?once(recovery.child,"close").catch(()=>{}):null;
+      recovery.stop();
+      await stopped;
+      await rm(directory,{recursive:true,force:true,maxRetries:3,retryDelay:100}).catch(()=>{});
+    }
+  }
   let lastRestored=null;
   ipcMain.handle("architect:restore-copy",async e=>{
     if(!trusted(e))throw Error("Operation not available.");
     const source=await dialog.showOpenDialog(win,{title:"Choose a trusted Architect SQLite backup",properties:["openFile"],filters:[{name:"SQLite database",extensions:["sqlite","db"]}]});
     if(source.canceled||!source.filePaths[0])return null;
-    if(realpathSync(source.filePaths[0])===realpathSync(join(data,"architect.sqlite")))throw Error("Choose a backup, not the current workspace database.");
+    const currentDatabase=join(data,"architect.sqlite");
+    if(existsSync(currentDatabase)&&realpathSync(source.filePaths[0])===realpathSync(currentDatabase))throw Error("Choose a backup, not the current workspace database.");
     const dest=await dialog.showOpenDialog(win,{title:"Choose an empty directory for the restored copy",properties:["openDirectory","createDirectory"]});
     if(dest.canceled||!dest.filePaths[0])return null;
     const directory=storageApi.outside(realpathSync(dest.filePaths[0]),storage.forbidden);
     storageApi.validate({...storage.config,paths:{...paths,data:directory}},storage.forbidden);
     if(directory===realpathSync(data)||readdirSync(directory).length!==0)throw Error("Choose a different empty directory. Existing data is not overwritten.");
-    const receipt=await core.call("data.restore",{source:source.filePaths[0],destination:join(directory,"architect.sqlite")});
+    const receipt=await recoveryCall("data.restore",{source:source.filePaths[0],destination:join(directory,"architect.sqlite")});
     lastRestored=directory;return {...receipt,directory};
   });
   async function openWorkspace(directory){
     const target=storageApi.outside(realpathSync(directory),storage.forbidden);if(target===realpathSync(data))return {opened:false};
     storageApi.validate({...storage.config,paths:{...paths,data:target}},storage.forbidden);
     const db=join(target,"architect.sqlite");if(!existsSync(db))throw Error("The selected directory does not contain architect.sqlite.");
-    const info=await core.call("data.inspect",{path:db});
+    const info=await recoveryCall("data.inspect",{path:db});
     const answer=await dialog.showMessageBox(win,{type:"question",buttons:["Cancel","Open workspace"],defaultId:0,cancelId:0,
       title:"Switch Architect workspace",message:"Open the selected workspace?",detail:target+"\n"+info.projects+" projects. Current workspace stays on disk. AI connections will be disabled; save any unsaved changes before continuing."});
     if(answer.response!==1)return {opened:false};
