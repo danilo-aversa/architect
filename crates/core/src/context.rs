@@ -276,6 +276,17 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
     let mut out=Vec::new();for row in rows.iter().take(limit as usize){out.push(row.clone());if !fits(&envelope(&out),b)?{out.pop();ensure!(!out.is_empty(),"Budget too small for change event");break;}}
     bounded(envelope(&out),b)
 }
+fn edit_body(value:&mut Value,edit:&Value)->Result<()> {
+    let Value::String(body)=value else { bail!("Invalid record body"); };
+    let old=s(edit,"oldText")?;
+    let new=s(edit,"newText")?;
+    ensure!(edit.as_object().is_some_and(|object| object.len()==2) && !old.is_empty(),
+        "Supply a nonempty oldText and a newText");
+    let start=body.find(old).context("Quoted text was not found; read the current passage")?;
+    ensure!(Some(start)==body.rfind(old),"Quoted text occurs more than once; include adjacent text");
+    body.replace_range(start..start+old.len(),new);
+    Ok(())
+}
 fn receipt(v:&Value)->Value{json!({"projectId":v["projectId"],"id":v["id"],"revision":v["revision"],"saved":true})}
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
@@ -300,9 +311,13 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             ensure!(v["kind"]!="Rule","Standing rules are authored in the desktop app");
             ensure!(v["revision"]==a["revision"],"Revision conflict; retrieve current record");
             let patch=a.get("patch").and_then(Value::as_object).ok_or_else(||anyhow!("Patch required"))?;
-            ensure!(!patch.is_empty()&&patch.keys().all(|k|["title","kind","summary","body","provenance","occurredOn"].contains(&k.as_str())),"Invalid patch field");
+            ensure!(!patch.is_empty()&&patch.keys().all(|k|["title","kind","summary","body","bodyEdit","provenance","occurredOn"].contains(&k.as_str())),"Invalid patch field");
             ensure!(patch.get("kind").is_none_or(|k|k!="Rule"),"Standing rules are authored in the desktop app");
-            for(k,value)in patch{v[k.as_str()]=value.clone();}
+            ensure!(!(patch.contains_key("body") && patch.contains_key("bodyEdit")),"Supply either body or bodyEdit");
+            for(k,value)in patch {
+                if k=="bodyEdit" { edit_body(&mut v["body"],value)?; }
+                else { v[k.as_str()]=value.clone(); }
+            }
             Ok(receipt(&save_note(c,&v)?))
         },
         _=>bail!("Unknown context operation")
@@ -314,6 +329,28 @@ mod tests{
     fn project(c:&mut Connection,name:&str)->String{super::super::dispatch(c,"project.create",&json!({"name":name})).unwrap()["id"].as_str().unwrap().to_string()}
     fn add(c:&mut Connection,p:&str,name:&str,visibility:&str,body:&str)->Value{
         let n=Uuid::new_v4().to_string();save_note(c,&json!({"id":n,"projectId":p,"title":name,"kind":"Note","summary":"Summary","body":body,"visibility":visibility,"provenance":"Declared","revision":null})).unwrap()
+    }
+    #[test]
+    fn exact_body_edits_preserve_unquoted_text_and_reject_ambiguous_or_stale_writes() {
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=project(&mut c,"Authoring");
+        let note=add(&mut c,&p,"Specification","AI","Préface aaa\nRègle: 日本語\nFin.");
+        let request=|revision:&str,patch:Value| json!({"projectId":p,"id":note["id"],"revision":revision,"patch":patch});
+        let edit=|old:&str,new:&str| json!({"bodyEdit":{"oldText":old,"newText":new}});
+        for bad in [edit("aa","a"),edit("","a"),edit("not present","x"),
+            json!({"body":"replace all","bodyEdit":{"oldText":"Fin.","newText":"Fin"}})] {
+            assert!(dispatch(&mut c,"context.update",&request("1",bad)).is_err());
+        }
+        let no_op=dispatch(&mut c,"context.update",&request("1",edit("日本語","日本語"))).unwrap();
+        assert_eq!(no_op["revision"],"1");
+        let patch=json!({"summary":"Revised","bodyEdit":{"oldText":"Règle: 日本語","newText":"Règle: 東京"}});
+        assert_eq!(dispatch(&mut c,"context.update",&request("1",patch.clone())).unwrap()["revision"],"2");
+        assert!(dispatch(&mut c,"context.update",&request("1",patch)).is_err());
+        assert!(dispatch(&mut c,"context.update",&request("2",edit("東京",&"x".repeat(256*1024)))).is_err());
+        let current=visible_note(&c,&p,note["id"].as_str().unwrap()).unwrap();
+        assert_eq!(current["revision"],"2");
+        assert_eq!(current["summary"],"Revised");
+        assert_eq!(current["body"],"Préface aaa\nRègle: 東京\nFin.");
     }
     #[test]
     fn bounded_text_keeps_escaping_utf8_and_the_final_cursor_within_budget() -> Result<()> {

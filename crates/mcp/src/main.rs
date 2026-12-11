@@ -134,8 +134,13 @@ struct Create {
     #[serde(skip_serializing_if="Option::is_none")] occurred_on:Option<String>
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+struct BodyEdit { old_text:String, new_text:String }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct Patch {
+    /// Replace one exact, unique quotation in the body. Include adjacent text to distinguish repeats. Use either body or bodyEdit.
+    #[serde(skip_serializing_if="Option::is_none")] body_edit:Option<BodyEdit>,
     #[serde(skip_serializing_if="Option::is_none")] occurred_on:Option<String>,
     #[serde(skip_serializing_if="Option::is_none")] title:Option<String>,
     #[serde(skip_serializing_if="Option::is_none")] kind:Option<String>,
