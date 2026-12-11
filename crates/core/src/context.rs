@@ -255,7 +255,10 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
 fn get(c:&Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let n=id(a,"id")?;let note=visible_note(c,p,n)?;
     if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(note["revision"]==expected,"Record changed; retrieve current summary");}
-    if a.get("sinceRevision").is_some() { return body_diff::read(c,a,&note); }
+    if a.get("sinceRevision").is_some() {
+        ensure!(a.get("field").is_none(),"Read a field or compare body revisions");
+        return body_diff::read(c,a,&note);
+    }
     ensure!(a.get("diffOffset").is_none(),"diffOffset requires sinceRevision");
     let b=budget(a);let mut base=json!({"projectId":p,"id":n,"kind":note["kind"],"title":clip(s(&note,"title")?,256),
         "summary":clip(s(&note,"summary")?,384),"provenance":note["provenance"],"revision":note["revision"],"updatedAt":note["updatedAt"]});
@@ -270,6 +273,12 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
         }
         identity
     };
+    if let Some(selected) = a.get("field") {
+        let field = selected.as_str().context("Invalid Knowledge field")?;
+        ensure!(matches!(field,"title"|"summary"),"Unknown Knowledge field");
+        ensure!(a.get("bodyOffset").is_none_or(Value::is_u64),"Invalid field offset");
+        return shared::field_window(a,field,&note[field],compact_identity());
+    }
     let body=s(&note,"body")?;
     if let Some(offset)=a.get("bodyOffset"){
         let start=offset.as_u64().ok_or_else(||anyhow!("Invalid body offset"))? as usize;
@@ -295,10 +304,27 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
             window(&identity)
         })
     }else{
+        let mut preview=base.clone();
+        preview["bodyAvailable"]=json!(!body.is_empty());
+        let mut full=preview.clone();
+        full["title"]=note["title"].clone();
+        full["summary"]=note["summary"].clone();
+        if fits(&full,b)? { return Ok(full); }
+        let truncated: Vec<_> = ["title","summary"].into_iter().filter(|key| preview[*key]!=note[*key]).collect();
+        if !truncated.is_empty() {
+            preview["truncatedFields"]=json!(truncated);
+            // Make room for the field names within a previously successful preview budget.
+            let mut excess=wire_size(&preview)?.saturating_sub(b);
+            for key in truncated.into_iter().rev() {
+                if excess==0 { break; }
+                let text=s(&preview,key)?;
+                let shorter=clip(text,text.len().saturating_sub(excess));
+                excess=excess.saturating_sub(text.len()-shorter.len());
+                preview[key]=json!(shorter);
+            }
+            if fits(&preview,b)? { return Ok(preview); }
+        }
         if base.get("supersededBy").is_some() {
-            let mut detail=base.clone();
-            detail["bodyAvailable"]=json!(!body.is_empty());
-            if fits(&detail,b)? { return Ok(detail); }
             let mut identity=compact_identity();
             identity["bodyAvailable"]=json!(!body.is_empty());
             if fits(&identity,b)? { return Ok(identity); }
@@ -418,6 +444,41 @@ mod tests{
         let all = changes(c,&json!({"projectId":p,"since":"0","until":"5"}))?;
         assert_eq!(all["items"].as_array().unwrap().len(),5);
         assert!(all.get("latestPerRecord").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn exact_metadata_and_field_windows_respect_the_wire_budget() -> Result<()> {
+        let c=&mut init(Connection::open_in_memory()?)?;
+        let p=project(c,"Handoff");
+        let mut note=add(c,&p,"Night inspection","AI","Local checklist");
+        let title="Station 🚉 ".repeat(35);
+        let summary="Passenger notice 🌊\n".repeat(45);
+        note["title"]=json!(title.trim());
+        note["summary"]=json!(summary);
+        let current=save_note(c,&note)?;
+        let mut args=json!({"projectId":p,"id":current["id"],"revision":current["revision"]});
+        let full=get(c,&args)?;
+        assert_eq!(full["title"],current["title"]);
+        assert_eq!(full["summary"],current["summary"]);
+        let exact=wire_size(&full)?;
+        args["budgetBytes"]=json!(exact);
+        assert_eq!(get(c,&args)?,full);
+        args["budgetBytes"]=json!(exact-1);
+        let preview=get(c,&args)?;
+        assert_eq!(preview["truncatedFields"],json!(["title","summary"]));
+        assert!(wire_size(&preview)?<exact);
+        args["field"]=json!("summary");
+        args["budgetBytes"]=json!(512);
+        let mut reconstructed=String::new();
+        loop {
+            let page=get(c,&args)?;
+            assert!(wire_size(&page)?<=512);
+            reconstructed.push_str(s(&page,"value")?);
+            if page["nextOffset"].is_null() { break; }
+            args["bodyOffset"]=page["nextOffset"].clone();
+        }
+        assert_eq!(reconstructed,summary);
         Ok(())
     }
 
