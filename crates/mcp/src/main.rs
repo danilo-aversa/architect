@@ -378,7 +378,7 @@ impl Architect {
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
     #[tool(description="Find relevant AI-visible knowledge in the connected project. Defaults to five compact hits and 6 KiB; follow the cursor only when needed.")]
     async fn search_knowledge(&self, Parameters(a):Parameters<Search>)->CallToolResult {self.call("context.search",a).await}
-    #[tool(description="Read one AI-visible record. Metadata by default. Start a bounded UTF-8 body window at bodyOffset=0 and supply the returned revision on continuation.")]
+    #[tool(description="Read one AI-visible record. Metadata by default. Start a UTF-8 body window at bodyOffset=0 and supply the returned revision on continuation. Small body budgets may return the record identity and body window alone.")]
     async fn get_knowledge(&self, Parameters(a):Parameters<Detail>)->CallToolResult {self.call("context.get",a).await}
     #[tool(description="Read compact changes to AI-visible knowledge since a saved change cursor; use until and nextSince for a stable continuation.")]
     async fn knowledge_changes(&self, Parameters(a):Parameters<Changes>)->CallToolResult {self.call("context.changes",a).await}
