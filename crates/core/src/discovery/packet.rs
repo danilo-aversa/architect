@@ -12,6 +12,7 @@ const GROUPS: &[&[&str]] = &[
         "linkedArchitecture",
         "linkedMore",
         "linkedKnowledge",
+        "linkedDocuments",
         "linksOmitted",
         "githubLinks",
         "githubLinksMore",

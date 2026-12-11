@@ -114,6 +114,48 @@ fn reference(token: &str, name: &str) -> Option<(&'static str, String, Option<&'
     }
 }
 
+// An unqualified number in prose only identifies a new record when the
+// author named its type. Fully qualified references use the attachment name.
+fn next_references(next: &str, repo: &str) -> Vec<(&'static str, String, Option<&'static str>)> {
+    let mut previous = "";
+    let mut before = "";
+    let mut refs = Vec::new();
+    for token in next
+        .split(|c: char| c.is_whitespace() || "()<>,;[]".contains(c))
+        .filter(|s| !s.is_empty())
+    {
+        let word = token.trim_end_matches(['.', ':', '!', '?']);
+        let item = reference(word, repo).or_else(|| {
+            let number = word
+                .strip_prefix('#')?
+                .parse::<u64>()
+                .ok()
+                .filter(|n| *n > 0)?;
+            let typ = if previous.eq_ignore_ascii_case("pr")
+                || (before.eq_ignore_ascii_case("pull") && previous.eq_ignore_ascii_case("request"))
+            {
+                "Pull request"
+            } else if previous.eq_ignore_ascii_case("issue") {
+                "Issue"
+            } else {
+                return None;
+            };
+            Some(("issues", number.to_string(), Some(typ)))
+        });
+        if let Some(item) = item {
+            if !refs.contains(&item) {
+                refs.push(item);
+            }
+            if refs.len() == 32 {
+                break;
+            }
+        }
+        before = previous;
+        previous = word;
+    }
+    refs
+}
+
 pub(super) fn related(
     c: &Connection,
     p: &str,
@@ -142,6 +184,12 @@ pub(super) fn related(
             if candidates.len() >= 32 {
                 break;
             }
+        }
+    }
+    let next_refs = next_references(&next, name);
+    for (kind, key, expected) in &next_refs {
+        if !candidates.iter().any(|(k, n, _, _)| k == kind && n == key) {
+            candidates.push((*kind, key.clone(), *expected, "next action reference"));
         }
     }
     let mut refs=c.prepare("SELECT kind,key FROM github_records WHERE project_id=?1 AND
@@ -209,7 +257,11 @@ pub(super) fn related(
     // A next action that explicitly names the closed PR is a review candidate.
     // Neither a merged PR nor a successful run changes a Work Item's status.
     for item in result {
-        let refers = next
+        let refers = next_refs.iter().any(|(kind, key, expected)| {
+            item["kind"] == *kind
+                && item["key"] == key.as_str()
+                && expected.is_none_or(|typ| item["recordKind"] == typ)
+        }) || next
             .split(|c: char| c.is_whitespace() || "()<>,;[]".contains(c))
             .any(|word| {
                 let word = word.trim_end_matches('.');
@@ -217,7 +269,14 @@ pub(super) fn related(
                     || word.strip_prefix('#') == item["key"].as_str()
             });
         if refers && item["recordKind"] == "Pull request" && item["state"] == "closed" {
-            item["reviewHint"] = json!("Next action references a closed PR; review its wording");
+            item["reviewHint"] = if item.pointer("/evidence/pull/merged")
+                == Some(&Value::Bool(true))
+                && item.pointer("/evidence/refreshSuggested") != Some(&Value::Bool(true))
+            {
+                json!("Cached GitHub evidence shows this PR was merged. Check whether the next action still applies.")
+            } else {
+                json!("Next action references a closed PR; review its wording")
+            };
         }
     }
     Ok(())

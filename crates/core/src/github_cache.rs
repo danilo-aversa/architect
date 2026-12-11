@@ -344,7 +344,19 @@ mod tests{
         let component=json!({"id":"editor","sources":[{"path":"editor.rs"}]});
         let links=task_links(&c,&p,&work,&read,&[component]).unwrap();
         assert_eq!(links.len(),1);assert_eq!(links[0]["association"],"work reference");
-        assert!(links[0]["reviewHint"].is_string());assert_eq!(links[0]["possibleImpact"]["provenance"],"Inferred");
+        assert!(links[0]["reviewHint"].as_str().unwrap().contains("merged"));assert_eq!(links[0]["possibleImpact"]["provenance"],"Inferred");
+        for (next, expected) in [("Review PR #8.",1),("Review owner/repo#8",1),("Review other/repo#8",0),
+            ("Review https://github.com/other/repo/pull/8",0),("Review item #8",0),("Review issue #8",0)] {
+            let other = Uuid::new_v4().to_string();
+            collaboration::dispatch(&mut c,"work.save",&json!({"projectId":p,"id":other,"requestId":Uuid::new_v4().to_string(),
+                "title":"Review","objective":"","status":"Open","nextAction":next,"owner":"","area":"","priority":"Normal","links":""})).unwrap();
+            let refs=task_links(&c,&p,&other,&read,&[]).unwrap();
+            assert_eq!(refs.len(),expected,"{next}");
+            if expected==1 {
+                assert_eq!(refs[0]["association"],"next action reference");
+                assert!(refs[0]["reviewHint"].as_str().unwrap().contains("merged"));
+            }
+        }
         assert_eq!(links[0]["evidence"]["actions"]["runs"][0]["conclusion"],"failure");
         let mut field=read.clone();field["field"]=json!("actions");
         field["revision"]=receipt["revision"].clone();
