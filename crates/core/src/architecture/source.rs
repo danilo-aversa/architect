@@ -150,6 +150,12 @@ fn validate_manifest(m: &Value) -> Result<()> {
             "Invalid viewport mode"
         );
     }
+    if m["viewport"] == "fixed" {
+        ensure!(
+            m.get("width").is_some() && m.get("height").is_some(),
+            "Fixed artboards require width and height in CSS pixels"
+        );
+    }
     for key in ["width", "height"] {
         if let Some(v) = m.get(key) {
             ensure!(

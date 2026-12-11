@@ -395,3 +395,30 @@ fn purge_cleanup_survives_restart_until_acknowledged() {
         json!([])
     );
 }
+
+#[test]
+fn fixed_artboards_require_two_explicit_valid_dimensions() {
+    let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+    let p = project(&mut c);
+    let i = uuid();
+    let mut req = create(&p, &i, "export const App=()=>null;");
+    req["manifest"]["viewport"] = json!("fixed");
+    for dimensions in [
+        json!({}),
+        json!({"width":850}),
+        json!({"height":580}),
+        json!({"width":0,"height":580}),
+    ] {
+        let mut invalid = req.clone();
+        invalid["manifest"]
+            .as_object_mut()
+            .unwrap()
+            .extend(dimensions.as_object().unwrap().clone());
+        assert!(call(&mut c, "edit", invalid).is_err());
+    }
+    req["manifest"]["width"] = json!(850);
+    req["manifest"]["height"] = json!(580);
+    let saved = call(&mut c, "edit", req).unwrap();
+    assert_eq!(saved["source"]["width"], 850);
+    assert_eq!(saved["source"]["height"], 580);
+}
