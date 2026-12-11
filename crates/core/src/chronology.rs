@@ -344,11 +344,18 @@ mod tests{
         let args=json!({"projectId":p,"id":a["id"],"budgetBytes":1024});
         assert_eq!(shared_links(&c,&args).unwrap()["items"],json!([]));
         assert!(shared_links(&c,&json!({"projectId":p,"id":b["id"]})).is_err());
+        assert!(context::dispatch(&mut c,"context.get",&args).unwrap().get("supersededBy").is_none());
         b=get_note(&c,&p,b["id"].as_str().unwrap()).unwrap();b["visibility"]=json!("AI");save_note(&mut c,&b).unwrap();
         let result=shared_links(&c,&args).unwrap();assert_eq!(result["items"][0]["other"]["id"],b["id"]);assert!(!result.to_string().contains("PRIVATE_RATIONALE"));
+        for request in [args.clone(),json!({"projectId":p,"id":a["id"],"bodyOffset":0,"budgetBytes":384})] {
+            let detail=context::dispatch(&mut c,"context.get",&request).unwrap();
+            assert_eq!(detail["supersededBy"]["id"],b["id"]);
+            assert!(!detail.to_string().contains("PRIVATE_RATIONALE"));
+        }
         let latest=get_note(&c,&p,b["id"].as_str().unwrap()).unwrap();
         archive_note(&mut c,&json!({"projectId":p,"id":b["id"],"revision":latest["revision"]}),true).unwrap();
         assert_eq!(shared_links(&c,&args).unwrap()["items"],json!([]));
+        assert!(context::dispatch(&mut c,"context.get",&args).unwrap().get("supersededBy").is_none());
     }
     #[test]
     fn chronology_search_filters_before_paging_and_preserves_authored_dates() {

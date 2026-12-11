@@ -217,9 +217,17 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
     if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(note["revision"]==expected,"Record changed; retrieve current summary");}
     let b=budget(a);let mut base=json!({"projectId":p,"id":n,"kind":note["kind"],"title":clip(s(&note,"title")?,256),
         "summary":clip(s(&note,"summary")?,384),"provenance":note["provenance"],"revision":note["revision"],"updatedAt":note["updatedAt"]});
+    chronology::include_successor(c,p,&mut base)?;
     if note["kind"]=="Rule"{base["ruleArea"]=note["ruleArea"].clone();}
     if !fits(&base,b.saturating_sub(256))?{base["title"]=json!(clip(s(&note,"title")?,80));base["summary"]=json!(clip(s(&note,"summary")?,100));}
     if note["kind"]=="Event"{base["occurredOn"]=note["occurredOn"].clone();}
+    let compact_identity = || {
+        let mut identity=json!({"projectId":p,"id":n,"kind":note["kind"],"revision":note["revision"]});
+        if let Some(successor)=base.get("supersededBy") {
+            identity["supersededBy"]=json!({"id":successor["id"],"revision":successor["revision"]});
+        }
+        identity
+    };
     let body=s(&note,"body")?;
     if let Some(offset)=a.get("bodyOffset"){
         let start=offset.as_u64().ok_or_else(||anyhow!("Invalid body offset"))? as usize;
@@ -237,10 +245,23 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
             }, "body window")
         };
         window(&base).or_else(|_| {
-            let identity = json!({"projectId":p,"id":n,"kind":note["kind"],"revision":note["revision"]});
+            let mut identity=compact_identity();
+            if identity.get("supersededBy").is_some() {
+                if let Ok(page)=window(&identity) { return Ok(page); }
+                identity.as_object_mut().unwrap().remove("supersededBy");
+            }
             window(&identity)
         })
     }else{
+        if base.get("supersededBy").is_some() {
+            let mut detail=base.clone();
+            detail["bodyAvailable"]=json!(!body.is_empty());
+            if fits(&detail,b)? { return Ok(detail); }
+            let mut identity=compact_identity();
+            identity["bodyAvailable"]=json!(!body.is_empty());
+            if fits(&identity,b)? { return Ok(identity); }
+            base.as_object_mut().unwrap().remove("supersededBy");
+        }
         base["bodyAvailable"]=json!(!body.is_empty());bounded(base,b)
     }
 }
