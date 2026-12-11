@@ -214,6 +214,32 @@ export function ProjectSelector({actions,triggerLabel,disabled}:{label:string,ac
  assert.equal((await reviewer.call("ui_compare",{id:rerun.id,baselineId:replay.id})).status,"compared");
  assert.ok(await presentation.evaluate(el=>document.fullscreenElement===el));
  console.log("LAB_RECIPE_PASS real isolated pointer and keyboard input, anchor styles, deterministic state identity and comparable captures");
+ await guestClick(sel);await until(()=>point('[data-architect-id="project-menu"]'),"open live project menu");
+ await click(viewer,"Information");await click(viewer,"Copy remote live capture");
+ await viewer.getByText("Capture ID copied",{exact:true}).waitFor();
+ const captureId=await pasted();const liveCapture=(await reviewer.call("ui_list",{})).captures.find(c=>c.id===captureId);
+ assert.equal(liveCapture?.captureMode,"live");assert.equal(liveCapture?.revision,changed.revision);
+ await screenshot(liveCapture,"shell-live-menu");
+ assert.equal((await author.raw("ui_screenshot",{id:captureId})).isError,true,"Capture must be grant-local");
+ assert.equal(await observe("!!document.querySelector('[data-architect-id=project-menu]')"),true);
+ await click(viewer,"Information");await guestClick(sel);
+ await click(viewer,"Visual diagnostics");await viewer.locator(".prototype-diagnostics-overlay").waitFor();await click(viewer,"Visual diagnostics");
+ await click(viewer,"Compare revisions");await viewer.getByRole("combobox",{name:"Earlier source revision"}).selectOption("1");
+ await click(viewer,"Compare with r"+changed.revision);await viewer.getByRole("group",{name:"Prototype comparison"}).waitFor();
+ assert.equal(await viewer.getByRole("group",{name:"Prototype comparison"}).locator("img").count(),2);
+ await click(viewer,"Close revision comparison");assert.ok(await presentation.evaluate(el=>document.fullscreenElement===el));
+ // Explicit local recorder opt-in; fixture contains no private data.
+ await page.evaluate(()=>{window.confirm=()=>true;});
+ await click(viewer,"Record interactions");await viewer.getByRole("button",{name:"Stop recording and copy recipe"}).waitFor();
+ await guestClick(sel);await guestClick('[data-architect-id="project-search"]');
+ await input([["Input.insertText",{text:"Field"}]]);await guestClick('[data-architect-id="project-choice"][data-architect-instance="field-notes"]');
+ await click(viewer,"Stop recording and copy recipe");await viewer.getByText(/Recipe copied/).waitFor();
+ const recorded=JSON.parse(await pasted());assert.equal(recorded.id,ids.shell);assert.equal(recorded.revision,changed.revision);
+ assert.ok(recorded.steps.some(v=>v.action==="fill"&&v.anchor==="project-search"&&v.text==="Field"));
+ const recordedReplay=await preview(ids.shell,changed.revision,"capture",{steps:recorded.steps});
+ assert.ok(recordedReplay.interactions.every(v=>v.outcome==="pass"),JSON.stringify(recordedReplay.interactions));
+ await click(viewer,"Information");console.log("LAB_VIEWER_PASS local opt-in capture, grant isolation, diagnostic overlay, revision comparison and recorded replay");
+
  await screenshot(after,"shell-r2");console.log("P02_P03_PASS separate MCP resolved pasted reference, real JSX/CSS revision, fullscreen and functional selector");
  const failed=await edit(ids.shell,changed.revision,{operations:[{op:"put",path:"ui/RecentChoices.tsx",text:"export const Broken = <"}]});
  const failure=await preview(ids.shell,failed.revision,"status");assert.equal(failure.state,"failed");assert.ok(failure.message);
