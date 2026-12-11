@@ -416,4 +416,17 @@ async function renderInstalledScreen({scenario,theme,viewport},interactive=false
  if(interactive)return v;
  return {...meta(v),mime:"image/png",hex:v.bytes.toString("hex")};
 }
-module.exports={VisualLab,VIEWS,SIZES,THEMES,installedScreen};
+// Local, explicit comparison. The two captures use one isolated fixture Lab;
+// neither is inserted into a remote grant or applied to the live presentation.
+async function compareSourceRevisions({core,projectId,temp,isActive,id,baselineRevision,revision,theme,viewport}){
+ const lab=new VisualLab({core,projectId,temp,isActive,architectureShared:true,architectureWrite:false,mutated:()=>{}});
+ try{
+  const args={id,operation:"capture",theme,viewport};
+  const before=await lab.call("ui.source_preview",{...args,revision:baselineRevision});
+  const after=await lab.call("ui.source_preview",{...args,revision});
+  const result=await lab.call("ui.compare",{id:after.id,baselineId:before.id,includeDiff:true});
+  lab.ensure();
+  return {before:{...before,hex:lab.get(before.id).bytes.toString("hex")},after:{...after,hex:lab.get(after.id).bytes.toString("hex")},comparison:{status:result.status,ratio:result.ratio,reason:result.reason,changedPixels:result.changedPixels},diff:result.imageBase64?Buffer.from(result.imageBase64,"base64").toString("hex"):undefined};
+ }finally{lab.dispose();}
+}
+module.exports={VisualLab,VIEWS,SIZES,THEMES,installedScreen,compareSourceRevisions};
