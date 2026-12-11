@@ -219,14 +219,15 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
         "Choose a recordKind in the selected GitHub collection");
     ensure!(a["state"].is_null() || (kind=="issues" && matches!(state,Some("open"|"closed"))),
         "Use open or closed with the issues collection");
+    let query=super::fold_search_text(q);
     let(l,o)=page(a);let l=l.min(30);
     let mut st=c.prepare("SELECT json_remove(record,'$.evidence','$.evidenceEtags','$.evidenceRevision','$.evidenceCheckedAt')
         FROM github_records WHERE project_id=?1 AND kind=?2
         AND (?3 IS NULL OR json_extract(record,'$.kind')=?3)
         AND (?4 IS NULL OR json_extract(record,'$.state')=?4)
-        AND (?5='' OR instr(lower(json_extract(record,'$.title')||' '||json_extract(record,'$.excerpt')||' '||key),lower(?5))>0)
+        AND (?5='' OR search_text_contains(json_extract(record,'$.title')||' '||json_extract(record,'$.excerpt')||' '||key,?5))
         ORDER BY updated_at DESC,key LIMIT ?6 OFFSET ?7")?;
-    let rows=st.query_map(params![p,kind,record_kind,state,q,l+1,o],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows=st.query_map(params![p,kind,record_kind,state,query,l+1,o],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let items=rows.into_iter().map(|r|with_url(serde_json::from_str(&r)?,s(&meta,"fullName")?)).collect::<Result<Vec<_>>>()?;
     let mut v=paged(items,l,o);v["repository"]=meta;v["coverage"]=json!("Cached observed pages; not a complete repository inventory");Ok(v)
 }
@@ -373,15 +374,16 @@ mod tests{
         let p=super::super::dispatch(c,"project.create",&json!({"name":"Integration"}))?["id"].clone();
         let data=[("1","Issue","open"),("2","Pull request","closed"),("3","Pull request","open"),("4","Pull request","open")];
         let records:Vec<_>=data.iter().map(|(key,kind,state)|json!({
-            "key":key,"externalId":key,"kind":kind,"state":state,"title":"Review","updatedAt":"2026-01-01",
+            "key":key,"externalId":key,"kind":kind,"state":state,"title":"Épreuve","updatedAt":"2026-01-01",
             "excerpt":"open pull request","author":"owner"
         })).collect();
         let source=dispatch(c,"github.apply",&json!({"projectId":p,"kind":"issues","page":1,"hasMore":true,
             "repository":{"providerId":"17","fullName":"owner/repo","defaultBranch":"main","private":false},"records":records}))?;
         let mut args=json!({"projectId":p,"githubScope":source["link"]["scopeId"],"kind":"issues",
-            "recordKind":"Pull request","state":"open","query":"Review","limit":1});
+            "recordKind":"Pull request","state":"open","query":"E\u{301}PREUVE","limit":1});
         let first=dispatch(c,"github.shared.search",&args)?;
         assert_eq!(first["items"][0]["key"],"3");
+        assert_eq!(first["items"][0]["title"],"Épreuve");
         assert_eq!(first["nextOffset"],1);
         args["offset"]=first["nextOffset"].clone();
         args["revision"]=first["revision"].clone();
