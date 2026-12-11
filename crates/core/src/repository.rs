@@ -941,8 +941,13 @@ fn authorized_snapshot(p:&str,root:&Path,a:&Value)->Result<Arc<Snapshot>>{
 pub(super) struct SharedReferenceIndex(Arc<Snapshot>);
 impl SharedReferenceIndex {
     pub(super) fn generation(&self)->&str{&self.0.generation}
+    pub(super) fn hash(&self,path:&str)->Option<&str>{
+        let index=self.0.files.binary_search_by(|e|e.path.as_str().cmp(path)).ok()?;
+        let file=&self.0.files[index];
+        if file.kind=="text" { file.hash.as_deref() } else { None }
+    }
     pub(super) fn contains(&self,path:&str,hash:&str)->bool{
-        self.0.files.binary_search_by(|e|e.path.as_str().cmp(path)).ok().is_some_and(|i|{let e=&self.0.files[i];e.kind=="text"&&e.hash.as_deref()==Some(hash)})
+        self.hash(path)==Some(hash)
     }
 }
 pub(super) fn shared_reference_index(c:&Connection,p:&str,a:&Value)->Result<SharedReferenceIndex>{

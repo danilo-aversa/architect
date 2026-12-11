@@ -969,7 +969,40 @@ fn shared_note_relations(c: &Connection, p: &str, a: &Value) -> Result<Value> {
     items.truncate(limit as usize);
     shared_page(a,items,more,offset,json!({"noteId":note,"targetKind":"entity"}))
 }
+fn shared_file_relations(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    ensure!(a["id"].is_null() && matches!(a["subjectKind"].as_str(),None|Some("source")),
+        "Supply a source path or an entity/Knowledge UUID");
+    ensure!(a["archived"]!=true && matches!(a["targetKind"].as_str(),None|Some("entity"|"all")),
+        "A source path returns active component links");
+    ensure!(a["repositoryScope"].is_string(),"Repository sharing not enabled");
+    let path=field(a,"path",4096,true)?;
+    let snapshot=repository::shared_reference_index(c,p,a)?;
+    let hash=snapshot.hash(path).ok_or_else(||anyhow!("Path is not a text file in the shared snapshot"))?;
+    let attachment=root_revision(c,p)?;
+    let (_,offset)=page(a);
+    let limit=a["limit"].as_i64().unwrap_or(5).clamp(1,20);
+    let mut statement=c.prepare("SELECT e.id,e.revision,n.id,n.name,n.kind,n.status,n.revision,
+        json_extract(e.source_json,'$.startByte'),json_extract(e.source_json,'$.endByte')
+        FROM architecture_edges e JOIN architecture_entities n ON n.project_id=e.project_id AND n.id=e.from_id
+        WHERE e.project_id=?1 AND e.target_kind='source' AND e.archived=0 AND n.archived=0
+        AND json_extract(e.source_json,'$.path')=?2 AND json_extract(e.source_json,'$.hash')=?3
+        AND json_extract(e.source_json,'$.rootRevision')=?4 ORDER BY e.id LIMIT ?5 OFFSET ?6")?;
+    let rows=statement.query_map(params![p,path,hash,attachment,limit+1,offset],|row|{
+        let name:String=row.get(3)?;
+        Ok(json!({"id":row.get::<_,String>(0)?,"revision":row.get::<_,i64>(1)?.to_string(),
+            "direction":"incoming","relation":"evidence","targetKind":"entity",
+            "target":{"id":row.get::<_,String>(2)?,"name":context::clip(&name,128),"kind":row.get::<_,String>(4)?,
+                "status":row.get::<_,String>(5)?,"revision":row.get::<_,i64>(6)?.to_string()},
+            "startByte":row.get::<_,i64>(7)?,"endByte":row.get::<_,i64>(8)?,
+            "provenance":"Declared relation to observed source"}))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let more=rows.len()>limit as usize;
+    shared_page(a,rows.into_iter().take(limit as usize).collect(),more,offset,
+        json!({"path":path,"hash":hash,"generation":snapshot.generation(),"targetKind":"entity"}))
+}
+
 fn shared_relations(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    if !a["path"].is_null() || a["subjectKind"]=="source" { return shared_file_relations(c,p,a); }
     match a["subjectKind"].as_str() {
         Some("note") => return shared_note_relations(c,p,a),
         None | Some("entity") => (),
@@ -1774,6 +1807,13 @@ mod tests{
         assert_eq!(linked["items"][0]["viaEntityId"],e["id"]);
         assert_eq!(linked["items"][0]["viaEntityName"],"API");
         assert!(linked["nextOffset"].is_null());
+        let file=json!({"projectId":p,"path":"api.rs","repositoryScope":grant["scopeId"],"generation":hits["generation"]});
+        let incoming=dispatch(&mut c,"architecture.shared.relations",&file).unwrap();
+        assert_eq!(incoming["items"][0]["id"],edge["id"]);
+        assert_eq!(incoming["items"][0]["target"]["id"],e["id"]);
+        assert_eq!(incoming["hash"],fact["hash"]);
+        let mut ambiguous=file.clone();ambiguous["id"]=e["id"].clone();
+        assert!(dispatch(&mut c,"architecture.shared.relations",&ambiguous).is_err());
         let inspect=json!({"projectId":p,"id":edge["id"]});
         assert_eq!(dispatch(&mut c,"architecture.source.inspect",&inspect).unwrap()["text"],"fn api() {}");
         repository::invalidate(&p);drop(c);let mut c=open(&db).unwrap();
