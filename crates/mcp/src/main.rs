@@ -155,7 +155,11 @@ struct Patch {
 struct Update { id:String, revision:String, patch:Patch }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct DecisionLinks { id:String,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+struct DecisionLinks {
+    id:String,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>,
+    /// Follow the ordered, uncorrected visible successors. Continue from nextFromId; restart if changeCursor changes.
+    follow_successors:Option<bool>,
+}
 
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -434,7 +438,7 @@ impl Architect {
     async fn get_knowledge(&self, Parameters(a):Parameters<Detail>)->CallToolResult {self.call("context.get",a).await}
     #[tool(description="Read compact changes to AI-visible knowledge since a saved change cursor; use until and nextSince for a stable continuation.")]
     async fn knowledge_changes(&self, Parameters(a):Parameters<Changes>)->CallToolResult {self.call("context.changes",a).await}
-    #[tool(description="Read paginated supersession links between AI-visible active decisions only. Private rationale and unshared endpoints are omitted. Absence of visible links does not prove a decision is current.")]
+    #[tool(description="Read immediate decision links and corrections, or follow the visible successor path from an old decision. The path ends at the last shared decision reachable through active links.")]
     async fn decision_links(&self, Parameters(a):Parameters<DecisionLinks>)->CallToolResult {self.call("context.decision.links",a).await}
     #[tool(description="Create an AI-visible record when the user has enabled writes. Kinds: Note, Requirement, Feature, Decision, Problem, Solution, Glossary, Event. Event requires occurredOn YYYY-MM-DD. Provenance: Declared, Observed, Inferred.")]
     async fn create_knowledge(&self, Parameters(a):Parameters<Create>)->CallToolResult {self.call("context.create",a).await}
