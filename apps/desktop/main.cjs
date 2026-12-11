@@ -402,7 +402,20 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   });
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",e=>e.preventDefault());prototypeRuntime.bind(win.webContents);
   win.on("closed",()=>{win=null;prototypeRuntime.dispose();app.quit();});core.on("unavailable",()=>{prototypeRuntime.projectChanged(null);externalPreview?.disconnect();tunnel?.revoke();try{projectAccess?.clear();}catch{}local?.disable();remote?.disable();stopWorkers();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
-  return win.loadFile(join(__dirname,"../../build/renderer/index.html")).then(()=>{if(passive&&win&&!win.isDestroyed())showTestWindow(win,testMode);janitor.start();void tunnel.restore();});
+  const mainWindow=win;
+  let closingDuringLoad=false;
+  const closing=()=>{closingDuringLoad=true;};
+  mainWindow.once("close",closing);
+  try{
+    await mainWindow.loadFile(join(__dirname,"../../build/renderer/index.html"));
+  }catch(error){
+    // Chromium rejects an unfinished navigation when the window closes.
+    if(mainWindow.isDestroyed()||(closingDuringLoad&&["ERR_ABORTED","ERR_FAILED"].includes(error.code)))return;
+    throw error;
+  }finally{mainWindow.removeListener("close",closing);}
+  if(mainWindow.isDestroyed())return;
+  if(passive)showTestWindow(mainWindow,testMode);
+  janitor.start();void tunnel.restore();
  }).catch(e=>{dialog.showErrorBox("Architect could not start",e.message);app.quit();});
  const testOwnerWatch=watchTestOwner(testMode,app,BrowserWindow);
  app.on("window-all-closed",()=>app.quit());
