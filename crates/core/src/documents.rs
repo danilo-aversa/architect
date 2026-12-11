@@ -161,16 +161,20 @@ fn sections(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let d=id(a,"documentId")?;let meta=doc(c,p,d)?;let(l,o)=page(a);
     let include_archived=a.get("includeArchived").and_then(Value::as_bool).unwrap_or(false);
     let query=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(query.len()<=512,"Search too long");
+    let folded_query=super::fold_search_text(query);
     let sql=format!("{TREE} SELECT s.id,s.parent_id,s.title,s.revision,s.archived,t.depth,length(CAST(s.body AS BLOB)),
-       CASE WHEN ?3<>'' AND instr(lower(s.body),lower(?3))>0
-            THEN length(CAST(substr(s.body,1,instr(lower(s.body),lower(?3))-1) AS BLOB)) END
+       CASE WHEN ?3<>'' THEN s.body END
        FROM tree t JOIN document_sections s ON t.id=s.id WHERE (?2 OR s.archived=0)
-       AND (?3='' OR s.id=?3 COLLATE NOCASE OR instr(lower(s.title||' '||s.body),lower(?3))>0)
-       ORDER BY (s.id=?3 COLLATE NOCASE OR s.title=?3 COLLATE NOCASE) DESC,t.sort_key LIMIT ?4 OFFSET ?5");
+       AND (?3='' OR s.id=?3 COLLATE NOCASE OR search_text_contains(s.title||' '||s.body,?3))
+       ORDER BY (s.id=?3 COLLATE NOCASE OR s.title=?6 COLLATE NOCASE) DESC,t.sort_key LIMIT ?4 OFFSET ?5");
     let mut st=c.prepare(&sql)?;
-    let items=st.query_map(params![d,include_archived,query,l+1,o],|r|{
+    let items=st.query_map(params![d,include_archived,folded_query,l+1,o,query],|r|{
         let mut item=json!({"id":r.get::<_,String>(0)?,"parentId":r.get::<_,Option<String>>(1)?,"title":r.get::<_,String>(2)?,"revision":r.get::<_,i64>(3)?.to_string(),"archived":r.get::<_,bool>(4)?,"depth":r.get::<_,i64>(5)?,"bodyBytes":r.get::<_,i64>(6)?});
-        if let Some(offset)=r.get::<_,Option<i64>>(7)? { item["bodyOffset"]=json!(offset); }
+        if let Some(body)=r.get_ref(7)?.as_str_or_null()? {
+            if let Some(offset)=super::folded_match_offset(body,&folded_query) {
+                item["bodyOffset"]=json!(offset);
+            }
+        }
         Ok(item)
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut result=paged(items,l,o);result["document"]=meta;Ok(result)
@@ -518,8 +522,8 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "document.list"=>{
             get_project(c,p)?;let(l,o)=page(a);let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
             let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);
-            let mut st=c.prepare(&format!("SELECT {DOC} FROM documents WHERE project_id=? AND archived=? AND (?='' OR instr(lower(title||' '||summary),lower(?))>0) ORDER BY title COLLATE NOCASE,id LIMIT ? OFFSET ?"))?;
-            let items=st.query_map(params![p,archived,q,q,l+1,o],doc_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(items,l,o))
+            let mut st=c.prepare(&format!("SELECT {DOC} FROM documents WHERE project_id=?1 AND archived=?2 AND (?3='' OR search_text_contains(title||' '||summary,?3)) ORDER BY title COLLATE NOCASE,id LIMIT ?4 OFFSET ?5"))?;
+            let items=st.query_map(params![p,archived,super::fold_search_text(q),l+1,o],doc_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(items,l,o))
         },
         "document.get"=>doc(c,p,id(a,"id")?),
         "document.save"=>save_doc(c,p,a),
@@ -579,6 +583,55 @@ mod tests{
         assert!(dispatch(&mut c,"document.section.get",&json!({"projectId":q,"documentId":d,"id":child["id"]})).is_err());
         let history=dispatch(&mut c,"document.history",&json!({"projectId":p,"documentId":d,"id":child["id"],"recordKind":"section"})).unwrap();assert_eq!(history["items"][1]["body"],"Body 🌊");
     }
+    #[test]
+    fn document_search_folds_accents_without_changing_original_byte_offsets() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let d = uid();
+        dispatch(&mut c, "document.save", &json!({
+            "projectId":p,"id":d,"title":"ÉCHANTILLON guide","summary":""
+        })).unwrap();
+
+        let first = uid();
+        let second = uid();
+        let prefix = "Start 🧭 café. Καλημέρα. ";
+        let second_prefix = "Follow-up 🌊 ";
+        let expected = "ÉCHANTILLON utile";
+        for (id, body) in [
+            (&first, format!("{prefix}{expected}")),
+            (&second, format!("{second_prefix}E\u{301}CHANTILLON traité")),
+        ] {
+            dispatch(&mut c, "document.section.save", &json!({
+                "projectId":p,"documentId":d,"id":id,"title":"Procedure","body":body
+            })).unwrap();
+        }
+
+        for query in ["échantillon", "echantillon", "ÉCHANTILLON"] {
+            let docs = dispatch(&mut c, "document.list", &json!({"projectId":p,"query":query})).unwrap();
+            assert_eq!(docs["items"][0]["id"], d);
+            let mut input = json!({"projectId":p,"documentId":d,"query":query,"limit":1,"budgetBytes":1024});
+            let current = dispatch(&mut c, "document.shared.outline", &input).unwrap();
+            assert_eq!(current["items"][0]["id"], first);
+            assert_eq!(current["items"][0]["bodyOffset"], prefix.len());
+            assert!(current["items"][0].get("body").is_none());
+
+            input["offset"] = current["nextOffset"].clone();
+            input["outlineRevision"] = current["outlineRevision"].clone();
+            let next = dispatch(&mut c, "document.shared.outline", &input).unwrap();
+            assert_eq!(next["items"][0]["id"], second);
+            assert_eq!(next["items"][0]["bodyOffset"], second_prefix.len());
+
+            let body = dispatch(&mut c, "document.shared.get", &json!({
+                "projectId":p,"documentId":d,"id":first,"revision":"1","bodyOffset":prefix.len(),"budgetBytes":1024
+            })).unwrap();
+            assert_eq!(body["value"], expected);
+        }
+        // A reordered non-Latin combining mark anchors in the original cluster.
+        let prefix = "Start 🧭 ";
+        let text = format!("{prefix}α\u{315}\u{301}");
+        assert_eq!(super::super::folded_match_offset(&text, "\u{301}"), Some(prefix.len()));
+    }
+
     #[test]fn shared_sections_scope_revision_and_budget(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);let d=uid();let private=uid();
         for (project,doc) in [(&p,&d),(&q,&private)]{dispatch(&mut c,"document.save",&json!({"projectId":project,"id":doc,"title":"Manual","summary":""})).unwrap();}

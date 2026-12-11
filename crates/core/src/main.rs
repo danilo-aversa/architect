@@ -218,12 +218,9 @@ fn fold_search_text(value: &str) -> String {
             continue;
         }
         let mut push = |ch: char| {
-            if canonical_combining_class(ch) == 0 {
-                latin = ch.is_ascii_alphabetic();
-            } else if latin {
-                return;
+            if let Some(chars) = fold_decomposed_character(ch, &mut latin) {
+                folded.extend(chars);
             }
-            folded.extend(ch.to_lowercase());
         };
         // A two-byte non-ASCII run is one scalar. Latin-1 decomposes to a base
         // and at most one mark, so no additional canonical ordering is needed.
@@ -235,6 +232,54 @@ fn fold_search_text(value: &str) -> String {
     }
     folded
 }
+fn fold_decomposed_character(ch: char, latin: &mut bool) -> Option<std::char::ToLowercase> {
+    if canonical_combining_class(ch) == 0 {
+        *latin = ch.is_ascii_alphabetic();
+    } else if *latin {
+        return None;
+    }
+    Some(ch.to_lowercase())
+}
+
+fn folded_match_offset(value: &str, folded_query: &str) -> Option<usize> {
+    if folded_query.is_empty() {
+        return None;
+    }
+    let mut matched = fold_search_text(value).find(folded_query)?;
+    if value.is_ascii() {
+        return Some(matched);
+    }
+
+    // Count the folded bytes emitted by each original character. Canonical
+    // ordering may move marks within a cluster, so anchor a leading mark at
+    // the start of that original cluster.
+    let starts_with_mark = folded_query.chars().next().is_some_and(|ch| canonical_combining_class(ch) != 0);
+    let mut latin = false;
+    let mut cluster = 0;
+    for (offset, ch) in value.char_indices() {
+        if starts_with_mark && canonical_combining_class(ch) == 0 {
+            cluster = offset;
+        }
+        let bytes = if ch.is_ascii() {
+            latin = ch.is_ascii_alphabetic();
+            1
+        } else {
+            let mut decomposed_bytes = 0;
+            decompose_canonical(ch, |part| {
+                if let Some(chars) = fold_decomposed_character(part, &mut latin) {
+                    decomposed_bytes += chars.map(char::len_utf8).sum::<usize>();
+                }
+            });
+            decomposed_bytes
+        };
+        if matched < bytes {
+            return Some(if starts_with_mark { cluster } else { offset });
+        }
+        matched -= bytes;
+    }
+    None
+}
+
 fn list_notes(c:&Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;get_project(c,p)?;let (limit,offset)=page(a);
     let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);let q=a.get("query").and_then(Value::as_str).unwrap_or("").trim();
