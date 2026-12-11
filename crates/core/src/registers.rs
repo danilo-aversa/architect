@@ -124,7 +124,9 @@ fn validate_cell(col:&Value,v:&Value)->Result<()>{
     if v.is_null(){return Ok(());}
     match s(col,"kind")?{
         "Text"|"Long text"|"Link"=>{
-            let value=v.as_str().ok_or_else(||anyhow!("Expected text"))?;ensure!(value.len()<=MAX_CELL_BYTES&&!value.contains('\0'),"Text too long or invalid");
+            let value=v.as_str().ok_or_else(||anyhow!("Expected text"))?;
+            ensure!(value.len()<=MAX_CELL_BYTES,"Cell text exceeds {MAX_CELL_BYTES} UTF-8 bytes");
+            ensure!(!value.contains('\0'),"Cell text contains a U+0000 character");
             if col["kind"]=="Link"&&!value.is_empty(){ensure!(value.starts_with("https://")||value.starts_with("http://"),"Expected HTTP(S) URL");ensure!(!value.chars().any(char::is_whitespace),"Invalid URL");}
         },
         "Number"=>{let n=v.as_f64().ok_or_else(||anyhow!("Expected number"))?;ensure!(n.is_finite()&&n.abs()<=9_007_199_254_740_991.0,"Number outside supported range");},
@@ -673,6 +675,17 @@ pub(super) fn export(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
 }
 #[cfg(test)]
 mod tests{
+    #[test]
+    fn register_text_reports_byte_limit_and_null_character_separately() {
+        let column = json!({"kind":"Long text"});
+        let at_limit = "🌊".repeat(MAX_CELL_BYTES / 4);
+        assert!(validate_cell(&column, &json!(at_limit)).is_ok());
+        let oversized = validate_cell(&column, &json!(at_limit + "x")).unwrap_err();
+        assert_eq!(oversized.to_string(), "Cell text exceeds 4096 UTF-8 bytes");
+        let nul = validate_cell(&column, &json!("a\0b")).unwrap_err();
+        assert_eq!(nul.to_string(), "Cell text contains a U+0000 character");
+    }
+
     #[test]fn workbook_import_is_atomic_and_preserves_inert_text(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"Workbook"})).unwrap()["id"].as_str().unwrap().to_string();
