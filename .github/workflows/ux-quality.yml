@@ -116,7 +116,7 @@ jobs:
           key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('Cargo.lock') }}
       - run: npm ci --no-audit --no-fund
       - name: Build unpacked desktop only (no installer)
-        run: npm run core:build && npm run build && npx --no-install electron-builder --win --dir --x64 --publish never
+        run: npm run core:build && npm run build && npm run prototype:pack && npx --no-install electron-builder --win --dir --x64 --publish never
       - name: Real desktop UX audit during functional smoke
         env:
           ARCHITECT_TEST_WINDOW_MODE: interactive
