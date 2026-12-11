@@ -118,4 +118,20 @@ function recordInGuest({action}){
  return {recording:true};
 }
 
-module.exports={previewOptions,inspectTarget,runSteps,recordInGuest};
+
+// Optional source-owned named scenarios; loading this metadata never executes code.
+// Missing file is normal. Malformed files are rejected, not silently interpreted.
+function readScenarios(file){
+ if(!file)return [];
+ if(file.length>65536)throw Error("Preview scenario catalogue exceeds 64 KiB");
+ const parsed=JSON.parse(file.toString("utf8"));
+ if(!parsed||!Array.isArray(parsed.scenarios)||parsed.scenarios.length>64)throw Error("Invalid preview scenario catalogue");
+ const ids=new Set();
+ return parsed.scenarios.map(item=>{
+  if(!item||!bounded(item.id,80)||!bounded(item.label,120)||ids.has(item.id)||!item.parameters||typeof item.parameters!=="object")throw Error("Invalid or duplicate preview scenario");
+  ids.add(item.id);const params=previewOptions({parameters:item.parameters}).parameters;
+  return {id:item.id,label:item.label,parameters:Object.fromEntries(params)};
+ });
+}
+
+module.exports={previewOptions,inspectTarget,runSteps,recordInGuest,readScenarios};
