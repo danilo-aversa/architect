@@ -654,7 +654,8 @@ fn list(s:&Snapshot,a:&Value)->Result<Value>{
     ensure!(query.len()<=512,"Search too long");
     let incomplete_only=a["incompleteSyntaxOnly"]==true;
     let (l,o)=page(a);
-    let matching=s.files.iter().filter(|e|(!incomplete_only||e.syntax_issue.is_some())&&query.matches(&e.path,e.path_words.as_deref()));
+    let entries=s.search_entries(a["path"].as_str())?;
+    let matching=entries.iter().filter(|e|(!incomplete_only||e.syntax_issue.is_some())&&query.matches(&e.path,e.path_words.as_deref()));
     let mut items:Vec<_>=matching.skip(o as usize).take((l+1) as usize).map(|e|{
         let mut item=json!({"path":e.path,"size":e.size,"kind":e.kind,"hash":e.hash});
         if incomplete_only{item["syntaxIssue"]=json!(e.syntax_issue);}
@@ -793,10 +794,17 @@ fn resolution(s: &Snapshot, from: &str, f: &semantic::Fact) -> Value {
         "reason":matches.is_empty().then_some("No indexed target for this specifier")})
 }
 impl Snapshot {
-    fn search_entries(&self, path: Option<&str>) -> &[Entry] {
-        let Some(path) = path else { return &self.files; };
-        self.files.binary_search_by(|entry| entry.path.as_str().cmp(path))
-            .map_or(&[], |index| std::slice::from_ref(&self.files[index]))
+    fn search_entries(&self, path: Option<&str>) -> Result<&[Entry]> {
+        let Some(path) = path else { return Ok(&self.files); };
+        ensure!(path.len()<=4096,"Path too long");
+        if path.ends_with('/') {
+            let start = self.files.partition_point(|entry| entry.path.as_str() < path);
+            let candidates = &self.files[start..];
+            let end = candidates.partition_point(|entry| entry.path.starts_with(path));
+            return Ok(&candidates[..end]);
+        }
+        Ok(self.files.binary_search_by(|entry| entry.path.as_str().cmp(path))
+            .map_or(&[], |index| std::slice::from_ref(&self.files[index])))
     }
 }
 
@@ -805,13 +813,13 @@ fn semantic_search(s:&Snapshot,a:&Value)->Result<Value>{
     let query=a.get("query").and_then(Value::as_str).unwrap_or("").trim();
     let terms=crate::identifier_search::Query::new(query);
     ensure!(terms.len()<=512,"Search too long");
-    let path=a.get("path").and_then(Value::as_str);if let Some(path)=path{ensure!(path.len()<=4096,"Path too long");}
+    let path=a.get("path").and_then(Value::as_str);
     let kind=a.get("kind").and_then(Value::as_str).unwrap_or("symbols");ensure!(["symbols","imports","calls","references","text"].contains(&kind),"Invalid semantic kind");
     let match_mode=a.get("matchMode").and_then(Value::as_str).unwrap_or("contains");ensure!(["contains","exact"].contains(&match_mode),"Invalid match mode");
     let exact=match_mode=="exact";
     let (l,o)=page(a);let l=l.min(30);let mut items=Vec::new();let mut skipped=0i64;let mut more=false;let mut response_bytes=0usize;
     if kind=="text" { return text_search(s,query,&terms,exact,path,l,o); }
-    let entries = s.search_entries(path);
+    let entries = s.search_entries(path)?;
     // Search syntax names first. A path-only hit still helps users explore a
     // file, but cannot by itself establish that a call targets the search term.
     // Each pass preserves path/source order without sorting or retaining hits.
@@ -856,7 +864,7 @@ fn semantic_search(s:&Snapshot,a:&Value)->Result<Value>{
         }
     }
     let incomplete = if path.is_some() {
-        entries.first().is_some_and(|entry| match (kind, &entry.analysis) {
+        entries.iter().any(|entry| match (kind, &entry.analysis) {
             ("calls", Some(analysis)) => analysis.calls_partial,
             ("references", Some(analysis)) => analysis.references_partial,
             ("references", None) => entry.syntax_issue.is_some()
@@ -876,7 +884,7 @@ fn semantic_search(s:&Snapshot,a:&Value)->Result<Value>{
 fn text_search(
     snapshot: &Snapshot, query: &str, terms: &crate::identifier_search::Query, exact: bool, path: Option<&str>, limit: i64, offset: i64,
 ) -> Result<Value> {
-    let entries = snapshot.search_entries(path);
+    let entries = snapshot.search_entries(path)?;
     let mut items=Vec::new();
     let mut skipped=0;
     let mut more=false;
@@ -899,8 +907,8 @@ fn text_search(
             }
         }
     }
-    let partial=snapshot.partial||path.map_or(snapshot.text_partial>0,|path|{
-        entries.first().is_some_and(|entry| Grammar::for_path(path).is_none()
+    let partial=snapshot.partial||path.map_or(snapshot.text_partial>0,|_|{
+        entries.iter().any(|entry| Grammar::for_path(&entry.path).is_none()
             && entry.kind!="binary" && entry.text_index.as_ref().is_none_or(|index|index.partial))
     });
     let next=more.then_some(offset+items.len() as i64);
@@ -1014,6 +1022,7 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     ensure!(!query.trim().is_empty(),"Use a targeted repository search");
     let mut request=a.clone();request["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20).min(limit));
     let response=if kind=="files"{list(&snapshot,&request)?}else{semantic_search(&snapshot,&request)?};
+    let scope_partial=&response["partial"];
     let items=response["items"].as_array().ok_or_else(||anyhow!("Invalid search response"))?;
     let b=context::budget(a);
     let (scan_status,watch_pending,watch_faulted)={let all=lock()?;let state=all.get(p);let flags=state.and_then(|s|s.watch.as_ref()).map(|w|w.state()).unwrap_or((false,false));(state.map(|s|s.status).unwrap_or("unavailable"),flags.0,flags.1)};
@@ -1022,6 +1031,7 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
       "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,"incompleteCallFiles":snapshot.call_partial,
       "incompleteTextFiles":snapshot.text_partial,"parserVersion":semantic::VERSION});
       if kind=="references"{response["incompleteReferenceFiles"]=json!(snapshot.reference_partial);}
+      if a["path"].is_string(){response["partial"]=scope_partial.clone();}
       response
     };
     let mut out=Vec::new();
@@ -1533,6 +1543,12 @@ fn inspect(_: Here) {}
         fs::write(root.join("b-other.ts"), "function target() {}").unwrap();
         fs::write(root.join("z-selected.ts"), "function target() {}\nfunction again() {}\n").unwrap();
         fs::write(root.join("z-notes.yml"), "needle another\n").unwrap();
+        for dir in ["app/nested","app-legacy"] { fs::create_dir_all(root.join(dir)).unwrap(); }
+        for file in ["app/target.ts","app/nested/target.ts","app-legacy/target.ts"] {
+            fs::write(root.join(file),"function target() {}\ntarget();").unwrap();
+        }
+        fs::write(root.join("app/zz-broken.ts"),"const = ;").unwrap();
+        fs::write(root.join("app/nested/notes.yml"),"needle").unwrap();
         let project = Uuid::new_v4().to_string();
         let scope = Uuid::new_v4().to_string();
         let snap = Arc::new(scan(&root, None, &job(), false).unwrap());
@@ -1569,6 +1585,22 @@ fn inspect(_: Here) {}
         })).unwrap();
         assert_eq!(shared["items"][0]["path"], "z-notes.yml");
         assert_eq!(shared["generation"], generation);
+        let scoped = |kind:&str, term:&str, path:&str, offset:u64| shared_search(&project,&root,&json!({
+            "repositoryScope":scope,"generation":generation,"kind":kind,"query":term,"path":path,
+            "matchMode":"exact","limit":1,"offset":offset
+        })).unwrap();
+        for kind in ["files","symbols","calls"] {
+            let first=scoped(kind,"target","app/",0);
+            let second=scoped(kind,"target","app/",1);
+            assert_eq!(first["items"][0]["path"],"app/nested/target.ts");
+            assert_eq!(first["nextOffset"],1);
+            assert_eq!(second["items"][0]["path"],"app/target.ts");
+            assert!(second["nextOffset"].is_null());
+        }
+        assert_eq!(scoped("symbols","target","app/",0)["partial"],true);
+        assert_eq!(scoped("symbols","target","app/nested/",0)["partial"],false);
+        assert_eq!(scoped("text","needle","app/",0)["items"][0]["path"],"app/nested/notes.yml");
+        assert_eq!(scoped("symbols","target","absent/",0)["items"],json!([]));
         invalidate(&project);
         fs::remove_dir_all(temp).unwrap();
     }
