@@ -503,6 +503,7 @@ async function nativeCatalogueAudit(){
  const specimens=rows.filter(([key,name])=>(key.startsWith("component.")||key==="layout.workspace-page")&&!["Disclosure","DisclosureTitle"].includes(name));
  assert.ok(specimens.length>=98,"Expected full native component inventory");
  const records=specimens.map(([key,name,subtype,description])=>({name,uiKey:key,uiSubtype:subtype,description,model:{ui:{key,subtype,provenance:"Declared",nodes:[],scenarios:[]}}}));
+ const contentVisuals={"component.mermaid-image":"Review flow","component.plotted-chart":"Recorded values","component.vector-image":"Vector sample"};
  const {context,p,errors}=await contextFor({width:1320,height:850},"dark");
  try{
   await boot(p);await p.evaluate(records=>window.__uxFixture.setCatalogue(records),records);await click(p,"Lab");
@@ -512,6 +513,7 @@ async function nativeCatalogueAudit(){
    await item.waitFor();await item.click();
    const specimen=p.locator('[data-native-component="'+key+'"]');await specimen.waitFor();
    assert.ok(await specimen.evaluate(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0&&e.childElementCount>0),"Empty native specimen "+key);
+   if(contentVisuals[key])await specimen.getByRole("img",{name:contentVisuals[key],exact:true}).waitFor();
    assert.equal(await field(p,"Canonical key").count(),0,key+" exposed metadata by default");
    assert.equal(await p.getByRole("button",{name:"Visual",exact:true}).count(),0);
    if(key==="component.button"){
