@@ -46,6 +46,14 @@ jobs:
         run: npm run core:build && npm run prototype:pack && npx --no-install electron-builder --win --dir --x64 --publish never
       - name: Actual executable Lab interaction journey
         run: node scripts/executable-prototype-installed.mjs
+      - name: Build candidate Windows installer after successful checks
+        run: npx --no-install electron-builder --win nsis --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lab-design-workflow-Windows-installer
+          path: dist/*.exe
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:
