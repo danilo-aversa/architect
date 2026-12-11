@@ -68,6 +68,60 @@ fn normalize(c: &Connection, register: &str, data: &Value) -> Result<Value> {
     Ok(settings)
 }
 
+/// Look up view names without loading their settings or rows.
+pub(crate) fn shared_view_names(c: &Connection, a: &Value, limit: i64, offset: i64) -> Result<Value> {
+    let register=id(a,"registerId")?;
+    table(c,id(a,"projectId")?,register)?;
+    let query=super::fold_search_text(field(a,"viewQuery",128,false)?);
+    let mut statement=c.prepare("SELECT id,name,revision FROM register_views
+        WHERE register_id=?1 AND (?2='' OR search_text_contains(name,?2))
+        ORDER BY name,id LIMIT ?3 OFFSET ?4")?;
+    let mut items=statement.query_map(params![register,query,limit+1,offset],|r|Ok(json!({
+        "viewId":r.get::<_,String>(0)?,"viewName":r.get::<_,String>(1)?,
+        "viewRevision":r.get::<_,i64>(2)?.to_string()
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let more=items.len()>limit as usize;
+    items.truncate(limit as usize);
+    context::shared_page(a,items,more,offset,json!({"registerId":register}))
+}
+
+/// Resolve a saved view inside the selected project/register before querying any rows.
+pub(crate) fn apply_shared_view(c: &Connection, a: &Value, args: &mut Value) -> Result<Value> {
+    let (predicate, selector) = match (a["viewId"].is_null(), a["viewName"].is_null()) {
+        (false, true) => ("v.id=?3", id(a,"viewId")?),
+        (true, false) => ("v.name=?3", field(a,"viewName",128,true)?.trim()),
+        _ => bail!("Choose one saved view by name or ID"),
+    };
+    let sql = format!("SELECT v.id,v.name,v.settings,v.revision,v.updated_at FROM register_views v
+        JOIN registers r ON r.id=v.register_id WHERE r.project_id=?1 AND r.id=?2 AND {predicate}");
+    let view = c.query_row(&sql, params![id(a,"projectId")?,id(a,"registerId")?,selector], row)
+        .optional()?.ok_or_else(||anyhow!("Saved view not found in the shared register"))?;
+    let column_offset = a["columnOffset"].as_u64().unwrap_or(0);
+    if a["offset"].as_u64().unwrap_or(0)>0 || column_offset>0 || !a["viewRevision"].is_null() {
+        ensure!(a["viewId"]==view["id"] && a["viewRevision"]==view["revision"],
+            "Continue with the original viewId and viewRevision, or restart the saved view query");
+    }
+    let settings = &view["settings"];
+    for field in ["query","sortColumnId","direction","filters"] {
+        ensure!(a[field].is_null(),"A saved view supplies its own search, filters and sorting");
+        if let Some(value) = settings.get(field) { args[field] = value.clone(); }
+    }
+    let visible = settings["columns"].as_array().context("Invalid saved column layout")?;
+    let mut meta = json!({"viewId":view["id"],"viewName":view["name"],"viewRevision":view["revision"]});
+    if let Some(selected) = a["columnIds"].as_array() {
+        ensure!(a["columnOffset"].is_null(),"Choose explicit columns or a saved column offset");
+        ensure!(selected.iter().all(|id| visible.iter().any(|column| column["id"]==*id)),
+            "Choose columns visible in the saved view");
+    } else {
+        ensure!(column_offset < visible.len() as u64,"Column offset outside the saved view");
+        let start = column_offset as usize;
+        let end = (start+8).min(visible.len());
+        args["columnIds"] = Value::Array(visible[start..end].iter().map(|column|column["id"].clone()).collect());
+        if visible.len()>8 { meta["nextColumnOffset"] = json!((end<visible.len()).then_some(end)); }
+    }
+    Ok(meta)
+}
+
 pub(super) fn convert_column_filters(
     c:&Connection, register:&str, column:&str, target:&Value, digest:&mut Sha256,
 )->Result<(Vec<(String,Value)>,Vec<String>)> {
