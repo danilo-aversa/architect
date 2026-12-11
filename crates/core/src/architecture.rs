@@ -1,6 +1,7 @@
 //! Authored architecture. Source observations are linked, never promoted to
 //! authoritative design. Every record and relationship has its own revision.
 use super::*;
+use super::context::shared_page;
 mod ui_transfer;
 mod external_ucs;
 mod graph_map;
@@ -765,16 +766,6 @@ fn inspect_source(c:&Connection,p:&str,a:&Value)->Result<Value>{
 fn compact_entity(v:&Value)->Value{
     json!({"id":v["id"],"name":v["name"],"kind":v["kind"],"status":v["status"],"revision":v["revision"],
       "descriptionExcerpt":context::clip(v["description"].as_str().unwrap_or(""),240),"uiSubtype":v.get("uiSubtype").or_else(||v.pointer("/model/ui/subtype")),"uiKey":v.get("uiKey").or_else(||v.pointer("/model/ui/key")),"usageMatches":v.get("usageMatches"),"provenance":"Declared"})
-}
-fn shared_page(a:&Value,items:Vec<Value>,more:bool,offset:i64,meta:Value)->Result<Value>{
-    let b=context::budget(a);let total=items.len();
-    let envelope=|included:&Vec<Value>|{let mut v=meta.clone();v["items"]=json!(included);v["nextOffset"]=json!(if included.len()<total||more{Some(offset+included.len() as i64)}else{None});v};
-    let mut out=Vec::new();
-    for item in items{
-        out.push(item);
-        if !context::fits(&envelope(&out),b)?{out.pop();ensure!(!out.is_empty(),"Result cannot fit budget; increase it or narrow query");break;}
-    }
-    context::bounded(envelope(&out),b)
 }
 fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let q=field(a,"query",512,false)?;ensure!(!q.trim().is_empty()||["subtype","surface","task","state","viewport","modality"].iter().any(|k|a.get(*k).and_then(Value::as_str).is_some_and(|v|!v.is_empty())),"Use a targeted architecture query or UI/UX facet");

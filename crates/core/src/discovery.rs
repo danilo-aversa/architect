@@ -130,9 +130,13 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
 }
 // Resolve canonical UUIDs in the existing authored links field. Keep the
 // original text authoritative and never guess a missing or shortened ID.
+fn linked_uuids(links: &str) -> impl Iterator<Item=Uuid> + '_ {
+    links.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
+        .filter(|s| s.len() == 36).filter_map(|s| Uuid::parse_str(s).ok())
+}
+
 fn work_references(c: &Connection, project: &str, links: &str, document: Option<&str>, result: &mut Value, budget: usize) -> Result<()> {
-    let ids = links.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
-        .filter(|s| s.len() == 36).filter_map(|s| Uuid::parse_str(s).ok());
+    let ids = linked_uuids(links);
     let mut seen = HashSet::new();
     let mut lookup = c.prepare("SELECT id,kind,title,revision,summary,provenance,occurred_on FROM notes
         WHERE project_id=? AND id=? AND visibility='AI' AND archived=0")?;
@@ -225,6 +229,26 @@ fn component_sources(c: &Connection, project: &str, scope: &Value, result: &mut 
     }
     Ok(())
 }
+fn task_architecture(c:&Connection,p:&str,w:&str,knowledge_ids:&[String],limit:i64,offset:i64)->Result<Vec<Value>> {
+    let mut st=c.prepare("SELECT a.id,a.name,a.kind,a.status,a.revision,e.relation,
+        CASE WHEN e.target_kind='note' THEN e.target_id END
+        FROM architecture_edges e JOIN architecture_entities a ON a.project_id=e.project_id AND a.id=e.from_id
+        WHERE e.project_id=?1 AND e.archived=0 AND a.archived=0 AND (
+            (e.target_kind='work' AND e.target_id=?2) OR
+            (e.target_kind='note' AND e.target_id IN (SELECT n.id FROM json_each(?3) ref JOIN notes n ON n.id=ref.value
+                WHERE n.project_id=?1 AND n.visibility='AI' AND n.archived=0)))
+        ORDER BY e.target_kind='work' DESC,a.name,a.id,e.id LIMIT ?4 OFFSET ?5")?;
+    let rows=st.query_map(params![p,w,serde_json::to_string(knowledge_ids)?,limit,offset],|r|{
+        let title:String=r.get(1)?;
+        let mut item=json!({"id":r.get::<_,String>(0)?,"title":context::clip(&title,120),
+            "kind":r.get::<_,String>(2)?,"status":r.get::<_,String>(3)?,
+            "revision":r.get::<_,i64>(4)?.to_string(),"relation":r.get::<_,String>(5)?});
+        if let Some(note)=r.get::<_,Option<String>>(6)? { item["viaKnowledgeId"]=json!(note); }
+        Ok(item)
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 // Explicit task context: authoritative Work Item plus direct authored links,
 // then optional lexical discovery. One response budget, no execution gate.
 pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
@@ -235,6 +259,16 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
     let work_id=collaboration::work_read_id(c,p,a,worker)?;
     let w=work_id.as_str();
     let work=collaboration::dispatch(c,"work.get",&json!({"projectId":p,"id":w}))?;
+    if !a["architectureOffset"].is_null() {
+        ensure!(scope["architecture"]==true,"Architecture sharing not enabled");
+        let offset = a["architectureOffset"].as_u64().and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(||anyhow!("Use a nonnegative architectureOffset"))? as i64;
+        let references = linked_uuids(work["links"].as_str().unwrap_or("")).map(|id| id.to_string()).collect::<Vec<_>>();
+        let mut rows = task_architecture(c,p,w,&references,21,offset)?;
+        let more = rows.len() > 20;
+        rows.truncate(20);
+        return context::shared_page(a,rows,more,offset,json!({"id":w,"workId":work["workId"]}));
+    }
     let clip=|k:&str,n:usize|context::clip(work[k].as_str().unwrap_or(""),n).to_owned();
     let overview=context::dispatch(c,"context.overview",&json!({"projectId":p}))?;
     let mut result=json!({"projectId":p,"changeCursor":overview["changeCursor"],"work":{"id":w,"workId":work["workId"],"revision":work["revision"],"title":clip("title",120),"status":work["status"],"objectiveExcerpt":clip("objective",200),"nextActionExcerpt":clip("nextAction",120)},
@@ -282,22 +316,8 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
     work_references(c,p,work["links"].as_str().unwrap_or(""),scope["documentId"].as_str(),&mut result,b)?;
     if scope["architecture"]==true{
         let knowledge_ids = result["linkedKnowledge"].as_array().into_iter().flatten()
-            .filter_map(|v| v["id"].as_str()).collect::<Vec<_>>();
-        let mut st=c.prepare("SELECT a.id,a.name,a.kind,a.status,a.revision,e.relation,
-            CASE WHEN e.target_kind='note' THEN e.target_id END
-            FROM architecture_edges e JOIN architecture_entities a ON a.project_id=e.project_id AND a.id=e.from_id
-            WHERE e.project_id=?1 AND e.archived=0 AND a.archived=0 AND (
-                (e.target_kind='work' AND e.target_id=?2) OR
-                (e.target_kind='note' AND e.target_id IN (SELECT value FROM json_each(?3))))
-            ORDER BY e.target_kind='work' DESC,a.name,a.id,e.id LIMIT 9")?;
-        let rows=st.query_map(params![p,w,serde_json::to_string(&knowledge_ids)?],|r|{
-            let title:String=r.get(1)?;
-            let mut item=json!({"id":r.get::<_,String>(0)?,"title":context::clip(&title,120),
-                "kind":r.get::<_,String>(2)?,"status":r.get::<_,String>(3)?,
-                "revision":r.get::<_,i64>(4)?.to_string(),"relation":r.get::<_,String>(5)?});
-            if let Some(note)=r.get::<_,Option<String>>(6)? { item["viaKnowledgeId"]=json!(note); }
-            Ok(item)
-        })?.collect::<rusqlite::Result<Vec<_>>>()?;
+            .filter_map(|v| v["id"].as_str().map(str::to_owned)).collect::<Vec<_>>();
+        let rows = task_architecture(c,p,w,&knowledge_ids,9,0)?;
         result["linkedMore"]=json!(!rows.is_empty());
         for v in rows.iter().take(8){
             result["linkedArchitecture"].as_array_mut().unwrap().push(v.clone());
@@ -385,6 +405,39 @@ mod tests{
         a["budgetBytes"]=json!(1024);assert!(context::fits(&task(&mut c,&a).unwrap(),1024).unwrap());
     }
     #[test]
+    fn task_architecture_continues_the_preview_and_pages_standalone() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let db = &mut c;
+        let p = super::super::dispatch(db,"project.create",&json!({"name":"Rollout"})).unwrap()["id"].clone();
+        let work = Uuid::new_v4().to_string();
+        collaboration::dispatch(db,"work.save",&json!({"projectId":p,"id":work,"requestId":Uuid::new_v4().to_string(),
+            "title":"Release","objective":"Deploy","status":"Open","nextAction":"","owner":"","area":"","priority":"Normal","links":""})).unwrap();
+        for index in 0..23 {
+            let entity = Uuid::new_v4().to_string();
+            architecture::dispatch(db,"architecture.save",&json!({"projectId":p,"id":entity,"name":format!("Adapter {index:02}"),
+                "kind":"Component","status":"Planned","description":""})).unwrap();
+            architecture::dispatch(db,"architecture.edge.create",&json!({"projectId":p,"id":Uuid::new_v4().to_string(),"fromId":entity,
+                "targetKind":"work","targetId":work,"relation":"implements","rationale":""})).unwrap();
+        }
+        let mut args = json!({"projectId":p,"id":"W-0001","grant":{"collaboration":true,"architecture":true}});
+        let packet = task(db,&args).unwrap();
+        assert_eq!(packet["linkedMore"], true);
+        let preview = packet["linkedArchitecture"].as_array().unwrap();
+        assert_eq!(preview.len(), 8);
+        args["architectureOffset"] = json!(preview.len());
+        let rest = task(db,&args).unwrap();
+        assert!(rest["nextOffset"].is_null());
+        let resumed = preview.iter().chain(rest["items"].as_array().unwrap()).cloned().collect::<Vec<_>>();
+        args["architectureOffset"] = json!(0);
+        let first = task(db,&args).unwrap();
+        assert_eq!(first["nextOffset"], 20);
+        args["architectureOffset"] = first["nextOffset"].clone();
+        let last = task(db,&args).unwrap();
+        let all = first["items"].as_array().unwrap().iter().chain(last["items"].as_array().unwrap()).cloned().collect::<Vec<_>>();
+        assert_eq!(all.len(), 23);
+        assert_eq!(all, resumed);
+    }
+    #[test]
     fn packet_uses_only_visible_knowledge_to_find_components() {
         let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
         let db = &mut c;
@@ -411,6 +464,13 @@ mod tests{
         assert_eq!(result["linkedArchitecture"].as_array().unwrap().len(),1);
         assert_eq!(result["linkedArchitecture"][0]["viaKnowledgeId"],notes[0]);
         assert!(!result.to_string().contains(&notes[1]));
+        let focused = json!({"projectId":p,"id":"W-0001","architectureOffset":0,"grant":{"collaboration":true,"architecture":true}});
+        let page = task(db,&focused).unwrap();
+        assert_eq!(page["items"],result["linkedArchitecture"]);
+        assert!(page["nextOffset"].is_null());
+        let mut no_architecture = focused.clone();
+        no_architecture["grant"]["architecture"] = json!(false);
+        assert!(task(db,&no_architecture).is_err());
         args["grant"]["architecture"]=json!(false);
         args["knownPacketRevision"]=result["packetRevision"].clone();
         let narrowed=task(db,&args).unwrap();
