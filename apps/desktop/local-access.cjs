@@ -96,7 +96,11 @@ class LocalAccess {
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});
     if(["coordinator.reserve","coordinator.work.save","coordinator.start","coordinator.deliver"].includes(r.method))this.mutated({type:"collaboration",kind:r.method==="coordinator.work.save"?"work":"chat",projectId:s.projectId,id:result.id,revision:result.revision});
     if(documentWrites.has(r.method))this.mutated({type:"document",projectId:s.projectId,documentId:s.documentId,id:result.id,revision:result.revision});
-    if(r.method===registerWrite)this.mutated({type:"register",projectId:s.projectId,registerId:s.registerId,rowId:result.rowId,columnId:result.columnId,revision:result.revision});
+    if(r.method===registerWrite){
+     const change={type:"register",projectId:s.projectId,registerId:s.registerId};
+     if(!result.atomic)Object.assign(change,{rowId:result.rowId,columnId:result.columnId,revision:result.revision});
+     this.mutated(change);
+    }
     if(this.session!==s)return deny("Connection disabled");
     s.lastSuccess=new Date().toISOString();this.changed(this.status());reply({ok:true,result});
    }catch(e){
