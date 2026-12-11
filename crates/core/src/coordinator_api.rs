@@ -117,6 +117,9 @@ mod tests{
             assert_eq!(worker(&mut c,&call("W-0001")).unwrap(),worker(&mut c,&call(&work)).unwrap());
             assert_eq!(worker(&mut c,&call("W-0002")).unwrap_err().to_string(),worker(&mut c,&call("W-9999")).unwrap_err().to_string());
         }
+        let links = |id:&str| wrap("context.task",json!({"id":id,"architectureOffset":0,"grant":{"architecture":true}}));
+        assert_eq!(worker(&mut c,&links("W-0001")).unwrap()["workId"],"W-0001");
+        assert_eq!(worker(&mut c,&links("W-0002")).unwrap_err().to_string(),worker(&mut c,&links("W-9999")).unwrap_err().to_string());
         let start=wrap("coordinator.start",json!({"requestId":uid(),"revision":"2"}));
         let started=worker(&mut c,&start).unwrap();assert_eq!(started["availability"],"Busy");assert_eq!(worker(&mut c,&start).unwrap(),started);
         let finish=wrap("coordinator.deliver",json!({"requestId":uid(),"revision":"3","outcome":"Partial","result":"One part complete","nextAction":"Finish later","links":""}));
