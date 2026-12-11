@@ -115,7 +115,9 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
  if(activeWindow)throw Error("Another visual capture is running");
  const [width,height]=viewport.split("x").map(Number);
  const w=new BrowserWindow({show:false,useContentSize:true,width,height,title:interactive?"Architect — Live reference (synthetic data)":"Architect UI capture",frame:interactive,...(interactive&&parent&&!parent.isDestroyed()?{parent}:{}),...(passiveTestWindow(testMode)?{focusable:false}:{}),autoHideMenuBar:true,paintWhenInitiallyHidden:true,webPreferences:{
-  session:previewSession(interactive),preload:PRELOAD,contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,...(!interactive?{offscreen:{deviceScaleFactor:1}}:{}),additionalArguments:theme==="light"?["--ux-lab-light"]:[]
+  session:previewSession(interactive),preload:PRELOAD,contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,
+  ...(passiveTestWindow(testMode)?{disableHtmlFullscreenWindowResize:true}:{}),
+  ...(!interactive?{offscreen:{deviceScaleFactor:1}}:{}),additionalArguments:theme==="light"?["--ux-lab-light"]:[]
  }});
  activeWindow=w;owner.window=w;
  const deadline=Date.now()+14000;

@@ -742,10 +742,20 @@ try{
  await image.waitFor({timeout:30000});await image.evaluate(el=>el.decode());
  assert.equal(await image.evaluate(el=>el.naturalWidth),1320);
  await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-native-screen.png"});
+ const assertPassiveGalleryWindow=async()=>{
+  if(testMode==="interactive")return;
+  const state=await app.evaluate(({BrowserWindow})=>{
+   const window=BrowserWindow.getAllWindows()[0];
+   return {visible:window.isVisible(),focused:window.isFocused(),fullscreen:window.isFullScreen()};
+  });
+  assert.deepEqual(state,{visible:testMode==="inactive",focused:false,fullscreen:false});
+ };
  await page.getByRole("button",{name:"Fullscreen",exact:true}).click();
  await page.waitForFunction(()=>!!document.fullscreenElement?.querySelector("img"));
+ await assertPassiveGalleryWindow();
  await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-native-fullscreen.png"});
  await page.evaluate(()=>document.exitFullscreen());
+ await assertPassiveGalleryWindow();
  // Interactive fixture isolation remains available through the existing desktop API.
  const newWindow=app.waitForEvent("window",{timeout:30000});
  await page.evaluate(()=>window.architect.captureUiScreen({scenario:"knowledge",theme:"dark",viewport:"1320x850",interactive:true}));
