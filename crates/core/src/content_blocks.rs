@@ -113,6 +113,16 @@ struct Table {
     rows: Vec<TableRow>,
 }
 
+fn valid_cell(value: &Value, column: &Column) -> bool {
+    value.is_null() || match column.kind.as_str() {
+        "text" => value.is_string(),
+        "number" => value.is_number(),
+        "boolean" => value.is_boolean(),
+        "date" => value.as_str().is_some_and(|date| chronology::calendar_day(date).is_ok()),
+        _ => false,
+    }
+}
+
 fn table(payload: &Value) -> Result<Table> {
     let data: Table = serde_json::from_value(payload.clone()).context("Invalid table payload")?;
     ensure!((1..=64).contains(&data.columns.len()), "A table needs between 1 and 64 columns");
@@ -127,13 +137,7 @@ fn table(payload: &Value) -> Result<Table> {
         ensure!(rows.insert(row.id), "Duplicate row ID");
         ensure!(row.cells.len() == data.columns.len(), "Each row needs one cell per column");
         for (cell, column) in row.cells.iter().zip(&data.columns) {
-            ensure!(cell.is_null() || match column.kind.as_str() {
-                "text" => cell.is_string(),
-                "number" => cell.is_number(),
-                "boolean" => cell.is_boolean(),
-                "date" => cell.as_str().is_some_and(|date| chronology::calendar_day(date).is_ok()),
-                _ => false,
-            }, "Cell does not match the column type");
+            ensure!(valid_cell(cell,column), "Cell does not match the column type");
         }
     }
     Ok(data)
@@ -421,6 +425,13 @@ pub(super) fn read(c: &Connection, owner: &Owner<'_>, parent: &Value, a: &Value,
         .map(|_| Uuid::parse_str(id(a, "blockId")?).map_err(anyhow::Error::from)).transpose()?;
     let view=a["view"].as_str().unwrap_or("outline");
     ensure!(["outline","data","source"].contains(&view),"Unknown content block view");
+    let row_match = !a["rowMatch"].is_null();
+    let table_selection = row_match || !a["columnTitles"].is_null();
+    if table_selection {
+        ensure!(view=="data" && requested.is_some(),"Select a table block and request its data");
+        ensure!(a["rowOffset"].as_u64().unwrap_or(0)==0 || a["revision"].is_string(),
+            "Continue the table selection with the original parent revision");
+    }
     let with_payload = view!="outline";
     ensure!(!with_payload || requested.is_some(), "Select a block ID to read its content");
     ensure!(view!="source" || a["revision"].is_string() && a["blockRevision"].is_string(),
@@ -446,6 +457,8 @@ pub(super) fn read(c: &Connection, owner: &Owner<'_>, parent: &Value, a: &Value,
             break;
         }
         item["bodyOffset"] = json!(range.start);
+        ensure!(!table_selection || (item["kind"]=="table" && item["schemaVersion"]==1),
+            "Row matching and column titles require a supported table block");
         if view=="source" {
             return read_source(c,owner,parent,&pin,&item,a,shared,budget);
         }
@@ -460,7 +473,7 @@ pub(super) fn read(c: &Connection, owner: &Owner<'_>, parent: &Value, a: &Value,
             item["reference"]=references::read(c,owner.project,&item["payload"],a,shared);
             if shared { item.as_object_mut().unwrap().remove("payload"); }
         }
-        if shared && with_payload && item["kind"] == "table" && item["schemaVersion"] == 1 {
+        if (shared || table_selection) && with_payload && item["kind"] == "table" && item["schemaVersion"] == 1 {
             filter_table(&mut item, a, budget)?;
         }
         if shared && with_payload && item["kind"]=="chart" && item["schemaVersion"]==1 {
@@ -505,15 +518,61 @@ fn read_source(c:&Connection,owner:&Owner<'_>,parent:&Value,pin:&Pin,item:&Value
     if shared { context::bounded(result,budget) } else { Ok(result) }
 }
 
+fn table_column_by_title(columns: &[Column], title: &str) -> Result<usize> {
+    let mut matches = columns.iter().enumerate().filter(|(_,column)| column.title==title);
+    let (index,_) = matches.next().context("Table column title not found")?;
+    ensure!(matches.next().is_none(),"Ambiguous table column title; use columnId");
+    Ok(index)
+}
+
+fn row_match_column(columns: &[Column], selector: &Value) -> Result<usize> {
+    match (selector["columnId"].as_str(),selector["columnTitle"].as_str()) {
+        (Some(id),None) => {
+            let id = Uuid::parse_str(id)?;
+            columns.iter().position(|column| column.id==id).context("Match column not found")
+        }
+        (None,Some(title)) => table_column_by_title(columns,title),
+        _ => bail!("Choose one match column by ID or exact title"),
+    }
+}
+
+fn equal_table_cells(left: &Value, right: &Value) -> bool {
+    if left == right { return true; }
+    let (Some(a),Some(b)) = (left.as_number(),right.as_number()) else { return false; };
+    // Compare 2 and 2.0 equally without rounding a large integer to the nearest float.
+    let (real,integer) = match (a.is_f64(),b.is_f64()) {
+        (true,false) => (a,b), (false,true) => (b,a), _ => return false,
+    };
+    let n=real.as_f64().unwrap();
+    n.fract()==0.0 && Some(n as i128)==integer.as_i128()
+}
+
 fn filter_table(item: &mut Value, a: &Value, budget: usize) -> Result<()> {
     let data = table(&item["payload"])?;
     let row_id = a["rowId"].as_str().map(Uuid::parse_str).transpose()?;
     let column_id = a["columnId"].as_str().map(Uuid::parse_str).transpose()?;
-    let columns: Vec<_> = data.columns.iter().enumerate()
-        .filter(|(_, c)| column_id.is_none_or(|id| id == c.id)).collect();
+    let columns: Vec<_> = if !a["columnTitles"].is_null() {
+        let titles = a["columnTitles"].as_array().context("Supply an array of column titles")?;
+        ensure!(column_id.is_none(),"Choose columnTitles or columnId");
+        ensure!(!titles.is_empty() && titles.len()<=data.columns.len(),"Choose distinct table columns");
+        let mut seen = HashSet::new();
+        titles.iter().map(|title| {
+            let index = table_column_by_title(&data.columns,title.as_str().context("A column title must be text")?)?;
+            ensure!(seen.insert(index),"Duplicate projected column");
+            Ok((index,&data.columns[index]))
+        }).collect::<Result<_>>()?
+    } else {
+        data.columns.iter().enumerate().filter(|(_, c)| column_id.is_none_or(|id| id == c.id)).collect()
+    };
     ensure!(!columns.is_empty(), "Column not found");
-    let rows: Vec<_> = data.rows.iter().filter(|r| row_id.is_none_or(|id| id == r.id)).collect();
+    let mut rows: Vec<_> = data.rows.iter().filter(|r| row_id.is_none_or(|id| id == r.id)).collect();
     ensure!(row_id.is_none() || !rows.is_empty(), "Row not found");
+    if let Some(selector) = a.get("rowMatch").filter(|v| !v.is_null()) {
+        let index = row_match_column(&data.columns,selector)?;
+        let value = selector.get("value").context("Supply an exact typed match value, including null")?;
+        ensure!(valid_cell(value,&data.columns[index]),"Match value does not fit the column type");
+        rows.retain(|row| equal_table_cells(&row.cells[index],value));
+    }
     let offset = a["rowOffset"].as_u64().unwrap_or(0) as usize;
     let end = offset.saturating_add(a["rowLimit"].as_u64().unwrap_or(50).clamp(1, 200) as usize).min(rows.len());
     ensure!(offset <= rows.len(), "Invalid row offset");
@@ -538,6 +597,7 @@ fn filter_table(item: &mut Value, a: &Value, budget: usize) -> Result<()> {
 
 
 pub(super) fn delta(c:&Connection,owner:&Owner<'_>,before:&Value,after:&Value,a:&Value,shared:bool)->Result<Value>{
+    ensure!(a["rowMatch"].is_null() && a["columnTitles"].is_null(),"Select table data for row or column selection");
     ensure!(rev(before)?<rev(after)?,"Use an earlier parent revision for comparison");
     ensure!(a["view"].is_null()||a["view"]=="outline","Changes return block descriptors");
     let previous=anchors(s(before,"body")?);
@@ -681,6 +741,41 @@ pub(super) fn export(c: &Connection, p: &str, out: &mut impl Write) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_table_match_and_projection() -> Result<()> {
+        let code=Uuid::new_v4();
+        let limit=Uuid::new_v4();
+        let table=json!({"payload":{"columns":[
+            {"id":code,"title":"Code","type":"text"},{"id":limit,"title":"Limit","type":"number"}
+        ],"rows":[
+            {"id":Uuid::new_v4(),"cells":["0017",0]},
+            {"id":Uuid::new_v4(),"cells":["17",null]},
+            {"id":Uuid::new_v4(),"cells":["0017",42]}
+        ]}});
+        let read=|args: Value| -> Result<Value> {
+            let mut item=table.clone();
+            filter_table(&mut item,&args,4096)?;
+            Ok(item["payload"].clone())
+        };
+        let request=json!({"rowMatch":{"columnTitle":"Code","value":"0017"},"columnTitles":["Limit","Code"],"rowLimit":1});
+        let first=read(request.clone())?;
+        assert_eq!(first["rowCount"],2);
+        assert_eq!(first["nextRowOffset"],1);
+        assert_eq!(first["rows"][0]["cells"],json!([0,"0017"]));
+        let mut next=request;next["rowOffset"]=first["nextRowOffset"].clone();
+        assert_eq!(read(next)?["rows"][0]["cells"],json!([42,"0017"]));
+        let by_id=read(json!({"rowMatch":{"columnId":limit,"value":null},"columnId":code}))?;
+        assert_eq!(by_id["rows"][0]["cells"],json!(["17"]));
+        assert!(read(json!({"rowMatch":{"columnId":limit}})).is_err());
+        assert!(read(json!({"rowMatch":{"columnId":limit,"value":false}})).is_err());
+        assert!(read(json!({"columnTitles":["Code","Code"]})).is_err());
+        let mut ambiguous=table;ambiguous["payload"]["columns"][1]["title"]=json!("Code");
+        assert!(filter_table(&mut ambiguous,&json!({"rowMatch":{"columnTitle":"Code","value":"17"}}),4096).is_err());
+        assert!(equal_table_cells(&json!(2),&json!(2.0)));
+        assert!(!equal_table_cells(&json!(9007199254740993u64),&json!(9007199254740992.0)));
+        Ok(())
+    }
 
     #[test]
     fn only_complete_top_level_fences_have_content_pins() {
