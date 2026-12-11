@@ -56,6 +56,7 @@ function inspectorAt({x,y}){
      const m=new DOMMatrix([ (b.x-a.x)/canvas.width,(b.y-a.y)/canvas.width,(d.x-a.x)/canvas.height,(d.y-a.y)/canvas.height,a.x,a.y ]);
      const local=new DOMPoint(x,y).matrixTransform(m.inverse());
      const hits=objects.filter(o=>o&&typeof o.anchor==="string"&&[o.x,o.y,o.width,o.height].every(Number.isFinite)&&o.width>0&&o.height>0&&local.x>=o.x&&local.y>=o.y&&local.x<o.x+o.width&&local.y<o.y+o.height);
+     if(hits.length>1)return {ambiguity:"Overlapping logical canvas objects"};
      if(hits.length===1){const o=hits[0],corners=[[0,0],[o.width,0],[0,o.height],[o.width,o.height]].map(([dx,dy])=>new DOMPoint(o.x+dx,o.y+dy).matrixTransform(m)),xs=corners.map(v=>v.x),ys=corners.map(v=>v.y);
       return {anchor:o.anchor,instance:typeof o.instance==="string"?o.instance:undefined,label:String(o.label||o.anchor).slice(0,128),rect:{x:Math.min(...xs),y:Math.min(...ys),width:Math.max(...xs)-Math.min(...xs),height:Math.max(...ys)-Math.min(...ys)}};
      }
@@ -67,6 +68,9 @@ function inspectorAt({x,y}){
  const element=control?.closest("[data-architect-id]")||chain.find(e=>e.hasAttribute("data-architect-id"));
  if(!element)return null;
  const anchor=element.getAttribute("data-architect-id"),instance=chain.find(e=>e.hasAttribute("data-architect-instance"))?.getAttribute("data-architect-instance")||undefined;
+ const root=element.getRootNode();
+ const candidates=root.querySelectorAll('[data-architect-id="'+CSS.escape(anchor)+'"]');
+ if(candidates.length>1&&(!instance||Array.from(candidates).filter(e=>e.closest("[data-architect-instance]")?.getAttribute("data-architect-instance")===instance).length!==1))return {ambiguity:"Repeated element needs a unique instance key"};
  const rect=element.getBoundingClientRect();
  return {anchor,instance,label:(element.getAttribute("aria-label")||element.getAttribute("title")||anchor).slice(0,128),rect:{x:rect.x,y:rect.y,width:rect.width,height:rect.height}};
 }
@@ -215,6 +219,7 @@ class PrototypeRuntime{
  }
  async inspect(p){const {wc}=this.guest(p);if(!Number.isFinite(p.x)||!Number.isFinite(p.y))throw Error("Invalid prototype point");
   const hit=await inspectWorld(wc,inspectorAt,{x:p.x,y:p.y});const s=this.purpose(wc);
+  if(hit?.ambiguity)throw Error(hit.ambiguity);
   if(!hit||!hit.anchor||hit.anchor.length>180||hit.instance?.length>180)return null;return {...hit,revision:s.revision};
  }
  async surface(p){

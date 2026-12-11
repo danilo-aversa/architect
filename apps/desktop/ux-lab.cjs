@@ -384,7 +384,7 @@ class VisualLab{
  }
  async call(method,a){
   this.ensure();
-  if(method==="ui.list")return {scenarios:Object.keys(VIEWS),themes:THEMES,viewports:SIZES,journeys:Object.entries(JOURNEYS).map(([name,{scenario}])=>({name,scenario})),captures:[...this.captures.values()].map(meta),job:this.job?(({rules,context,...job})=>job)(this.job):null,note:"Synthetic fixture data only; no access to the user's live project or desktop."};
+  if(method==="ui.list")return {...(this.sourcePreview?{sourcePreview:this.sourcePreview}:{}),scenarios:Object.keys(VIEWS),themes:THEMES,viewports:SIZES,journeys:Object.entries(JOURNEYS).map(([name,{scenario}])=>({name,scenario})),captures:[...this.captures.values()].map(meta),job:this.job?(({rules,context,...job})=>job)(this.job):null,note:"Synthetic fixture data only; no access to the user's live project or desktop."};
   if(method==="ui.capture"){const {scenario,theme,viewport,quality,journey}=a;return this.capture({scenario,theme,viewport,quality,journey});}
   if(method==="ui.source_preview")return require("./prototype-quality.cjs").sourcePreview(this,a,{sizes:SIZES,themes:THEMES,meta,capacity:CAP});
   if(method==="ui.capture_prototype")return this.capturePrototype(a);

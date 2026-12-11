@@ -12,7 +12,7 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity}){
  lab.ensure();if(!lab.architectureShared)throw Error("Architecture read sharing is required for executable prototypes");
  const rt=getRuntime(lab.core);
  if(!rt)throw Error("Prototype runtime is unavailable");
- if(lab.running||rt.qualityBusy)throw Error("Visual capture already running");
+ if(lab.running||lab.job?.status==="running"||rt.qualityBusy)throw Error("Visual capture already running");
  const q={id:a.id,projectId:lab.projectId,revision:a.revision},origin=originFor(q.projectId,q.id);
  if(!["status","capture","inspect","journey"].includes(a.operation))throw Error("Unknown prototype preview operation");
  const theme=a.theme??"light",viewport=a.viewport??"1320x850";
@@ -23,7 +23,7 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity}){
  const ses=rt.qualitySession,abort=new AbortController();let win;
  const check=()=>{lab.ensure();if(abort.signal.aborted)throw Error("Prototype capture cancelled");};
  const stop=()=>{abort.abort();if(win&&!win.isDestroyed())win.destroy();};
- rt.qualityBusy=true;lab.running=true;lab.stopSource=stop;
+ rt.qualityBusy=true;lab.running=true;lab.stopSource=stop;lab.sourcePreview={id:q.id,revision:q.revision,operation:a.operation};
  const work=async()=>{
   const dep=await rt.build(q,{mounts,partition:"architect-source-quality",check,signal:abort.signal});check();
   if(a.operation==="status")return {id:q.id,revision:q.revision,state:"built",toolchain:dep.toolchain,entry:dep.entry};
@@ -55,6 +55,6 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity}){
  };
  try{return await timed(work(),45000,"Executable prototype preview timed out",stop);}
  catch(e){if(a.operation==="status"){check();return {id:q.id,revision:q.revision,state:"failed",message:String(e.message||e).slice(0,1200)};}throw e;}
- finally{stop();lab.window=null;lab.stopSource=null;lab.running=false;mounts.clear();try{await ses.clearStorageData();}finally{rt.qualityBusy=false;}}
+ finally{stop();lab.window=null;lab.stopSource=null;lab.sourcePreview=null;lab.running=false;mounts.clear();try{await ses.clearStorageData();}finally{rt.qualityBusy=false;}}
 }
 module.exports={sourcePreview};
