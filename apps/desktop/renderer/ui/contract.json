@@ -2,6 +2,7 @@
   "version": 1,
   "libraryFiles": [
     "ContentVisuals.tsx",
+    "mermaid-frame.ts",
     "AdvancedInputs.tsx",
     "ApplicationFrame.tsx",
     "Buttons.tsx",

@@ -50,7 +50,7 @@ function diagramRenderer(){
     frame.setAttribute("aria-hidden","true");
     frame.width="800";
     frame.height="600";
-    frame.style.cssText="position:fixed;left:-10000px;top:0;border:0;pointer-events:none";
+    frame.className="ar-mermaid-renderer";
     frame.onload=()=>frame.contentWindow?resolve(frame.contentWindow):reject(Error("Diagram renderer unavailable"));
     frame.onerror=()=>{
       frame.remove();

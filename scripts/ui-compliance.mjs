@@ -112,7 +112,9 @@ export function checkRepository(){
    for(const node of sf.statements)if(ts.isImportDeclaration(node)||ts.isExportDeclaration(node)&&node.moduleSpecifier){
     const spec=node.moduleSpecifier.text,target=resolveModule(path,spec);
     if(target&&!(libraryFiles.has(target)||styles.has(target)))err(path,"library-dependency","Library cannot import feature/gallery/private files: "+spec);
-    if(!target&&!(spec==="react-dom"&&path===join(root,"ui/PrototypeStudio.tsx"))&&!["react","@fortawesome/react-fontawesome","@fortawesome/fontawesome-svg-core","@fortawesome/fontawesome-svg-core/styles.css","@fortawesome/free-regular-svg-icons","@fortawesome/free-solid-svg-icons"].includes(spec))err(path,"library-dependency","Unapproved library dependency: "+spec);
+    const dedicatedImport=(spec==="react-dom"&&path===join(root,"ui/PrototypeStudio.tsx"))||
+     (spec==="mermaid"&&path===join(root,"ui/mermaid-frame.ts"));
+    if(!target&&!dedicatedImport&&!["react","@fortawesome/react-fontawesome","@fortawesome/fontawesome-svg-core","@fortawesome/fontawesome-svg-core/styles.css","@fortawesome/free-regular-svg-icons","@fortawesome/free-solid-svg-icons"].includes(spec))err(path,"library-dependency","Unapproved library dependency: "+spec);
    }
    continue;
   }
