@@ -13,7 +13,7 @@ const TABLES:&[(&str,&str)]=&[
  ("source_blobs","project_id=?1"),("source_roots","project_id=?1"),("source_files","project_id=?1"),
  ("architecture_map_layout","project_id=?1"),("architecture_map_nodes","project_id=?1"),
  ("documents","project_id=?1"),("document_sections","document_id IN (SELECT id FROM documents WHERE project_id=?1)"),
- ("document_history","project_id=?1"),("decision_links","project_id=?1"),("work_github_links","project_id=?1"),("ui_assets","project_id=?1")
+ ("document_history","project_id=?1"),("content_block_versions","project_id=?1"),("decision_links","project_id=?1"),("work_github_links","project_id=?1"),("ui_assets","project_id=?1")
 ];
 const EXCLUDED:&[&str]=&["collaboration_requests","github_links","github_pages","github_records"];
 struct Scratch(PathBuf);
@@ -46,6 +46,7 @@ fn copy_project(source:&Connection,destination:&mut Connection,p:&str,include_as
  let mut counts=serde_json::Map::new();
  for (table,selection) in TABLES{
   if source_version<21&&table.starts_with("source_"){continue;}
+  if source_version<22&&*table=="content_block_versions"{continue;}
   if *table=="ui_assets"&&!include_assets{continue;}
   if *table=="register_views"&&source_version<16{continue;}
   if *table=="github_event_sources"&&source_version<17{continue;}
@@ -54,6 +55,7 @@ fn copy_project(source:&Connection,destination:&mut Connection,p:&str,include_as
  }
  validate_scope(&tx,p)?;
  architecture::source::rebuild_anchors(&tx,p)?;
+ content_blocks::index::rebuild(&tx,p)?;
  {let mut st=tx.prepare("PRAGMA foreign_key_check")?;let mut rows=st.query([])?;ensure!(rows.next()?.is_none(),"Project contains broken references");}
  let project=get_project(&tx,p)?;tx.commit()?;
  Ok(json!({"project":project,"counts":counts}))
@@ -85,6 +87,7 @@ fn validate_scope(c:&Connection,p:&str)->Result<()>{
  }
  if version>=20{knowledge_collections::validate_tree(c,p)?;}
  if version>=21{architecture::source::validate_package(c,p)?;}
+ if version>=22{content_blocks::validate_package(c,p)?;}
  Ok(())
 }
 pub(super) fn export(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<Value>{

@@ -3,14 +3,14 @@ const {createServer}=require("node:net");
 const {randomBytes,timingSafeEqual}=require("node:crypto");
 const {writeFileSync,renameSync,rmSync,existsSync,statSync,readFileSync}=require("node:fs");
 const {join}=require("node:path");
-const reads=new Set(["context.overview","context.search","context.get","context.changes","context.unified","context.decision.links","context.rules"]);
+const reads=new Set(["context.overview","context.search","context.get","context.blocks.read","context.blocks.search","context.changes","context.unified","context.decision.links","context.rules"]);
 const writes=new Set(["context.create","context.update"]);
 const collaborationReads=new Set(["shared.work.list","shared.work.get","shared.chat.list","shared.chat.get","context.task"]);
 const registerReads=new Set(["shared.register.info","shared.register.column","shared.register.query","shared.register.cell"]);
 const registerWrite="shared.register.set";
 const workerMethods=new Set(["coordinator.current","coordinator.assigned","coordinator.start","coordinator.deliver","context.task"]);
 const directionMethods=new Set(["coordinator.reserve","coordinator.work.save"]);
-const documentReads=new Set(["document.shared.outline","document.shared.get"]);
+const documentReads=new Set(["document.shared.outline","document.shared.get","document.shared.blocks.read","document.shared.blocks.search"]);
 const documentWrites=new Set(["document.shared.update","document.shared.create"]);
 const githubReads=new Set(["github.shared.status","github.shared.search","github.shared.get"]);
 const architectureReads=new Set(["architecture.shared.search","architecture.shared.get","architecture.shared.relations","architecture.shared.prototype.read","architecture.shared.prototype.source.read","architecture.shared.prototype.source.resolve"]);
@@ -85,7 +85,9 @@ class LocalAccess {
     if(isRegister&&r.params.registerId!=null&&r.params.registerId!==s.registerId)return deny("Register scope mismatch");
     if(isDocument&&r.params.documentId!=null&&r.params.documentId!==s.documentId)return deny("Document scope mismatch");
     const supplied=["context.unified","context.task"].includes(r.method)?{id:r.params.id,query:r.params.query,domains:r.params.domains,perDomain:r.params.perDomain,knownPacketRevision:r.params.knownPacketRevision,architectureOffset:r.params.architectureOffset,budgetBytes:r.params.budgetBytes,grant:{architecture:s.architectureShared,documentId:s.documentId,collaboration:s.collaboration,repositoryScope:s.repositoryScope,registerId:s.registerId,githubScope:s.githubScope,githubEvidence:s.githubEvidence}}:r.params;
-    const params={...supplied,projectId:s.projectId,...(isRegister?{registerId:s.registerId}:{}),...(r.method===registerWrite?{referenceGrant:{architecture:s.architectureShared,collaboration:s.collaboration,documentId:s.documentId}}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{}),...(isArchitecture?{sharedDocumentId:s.documentId,collaborationShared:s.collaboration,architectureWrite:s.architectureWrite}:{}),...(isGithub?{githubScope:s.githubScope,githubEvidence:s.githubEvidence}:{})};
+    const blockRequest=["context.blocks.read","document.shared.blocks.read","context.update","document.shared.update"].includes(r.method);
+    const blockAccess={architecture:s.architectureShared,collaboration:s.collaboration,registerId:s.registerId};
+    const params={...supplied,projectId:s.projectId,...(blockRequest?{blockAccess}:{}),...(isRegister?{registerId:s.registerId}:{}),...(r.method===registerWrite?{referenceGrant:{architecture:s.architectureShared,collaboration:s.collaboration,documentId:s.documentId}}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{}),...(isArchitecture?{sharedDocumentId:s.documentId,collaborationShared:s.collaboration,architectureWrite:s.architectureWrite}:{}),...(isGithub?{githubScope:s.githubScope,githubEvidence:s.githubEvidence}:{})};
     const result=s.workerSlotId?await this.core.call("coordinator.worker",{projectId:s.projectId,slotId:s.workerSlotId,conversationId:s.workerConversationId,method:r.method,params}):await this.core.call(r.method,params);
     // Live server capabilities are authoritative even when a client caches tool descriptions.
     if(r.method==="context.overview"&&result&&typeof result==="object"&&!Array.isArray(result))result.uiUcs={protocol:"external-ucs-v1",architectureRead:s.architectureShared,architectureWrite:s.architectureWrite,visualLab:!!s.lab,readSections:s.architectureShared?["frames","nodes","library","externalScreens","externalNodes"]:[],libraryKey:"library.external"};

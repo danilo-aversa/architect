@@ -1,9 +1,10 @@
 import { type WorkspaceTabOptions, type TreeNode, ActionMenu, DocumentReader, DocumentationWorkspace, TreeView, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody } from "./ui/index.js";
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import {ArchitectureBacklinks} from "./architecture-backlinks";
+import {ContentBlockCard,ContentBlockEditor,type ContentBlockEdit} from "./content-blocks.js";
 
 type Doc={id:string;projectId:string;title:string;summary:string;revision:string|null;archived:boolean;updatedAt?:string;origin?:string|null};
-type Section={id:string;documentId:string;parentId:string|null;position?:number;title:string;body:string;revision:string|null;archived:boolean;updatedAt?:string};
+type Section={blockEdits?:ContentBlockEdit[];id:string;documentId:string;parentId:string|null;position?:number;title:string;body:string;revision:string|null;archived:boolean;updatedAt?:string};
 type SectionMeta={id:string;parentId:string|null;title:string;revision:string;archived:boolean;depth:number;bodyBytes:number};
 type Page<T>={items:T[];nextOffset:number|null};
 type Historical=Doc|Section;
@@ -17,6 +18,7 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  const [docs,setDocs]=useState<Doc[]>([]),[query,setQuery]=useState(""),[archive,setArchive]=useState(false),[docMore,setDocMore]=useState<number|null>(null);
  const [doc,setDoc]=useState<Doc|null>(null),[docDirty,setDocDirty]=useState(false);
  const [sections,setSections]=useState<SectionMeta[]>([]),[sectionMore,setSectionMore]=useState<number|null>(null),[sectionQuery,setSectionQuery]=useState(""),[includeArchived,setIncludeArchived]=useState(false);
+ const [sectionCaret,setSectionCaret]=useState<{id:string;offset:number}>();
  const [section,setSection]=useState<Section|null>(null),[sectionDirty,setSectionDirty]=useState(false),[parent,setParent]=useState("");
  const [history,setHistory]=useState<{kind:"document"|"section";id:string;items:Historical[];nextOffset:number|null}|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
@@ -151,6 +153,7 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  <DocumentationWorkspace label="Document index" navigation={index}><Layout as="section" className="docs-detail">
  {doc&&!authoring&&doc.revision?<><RecordToolbar label={doc.archived?"Archived document":"Document"}><Button icon="view" size="small" disabled={busy} onClick={()=>setAuthoring(true)}>Document details</Button></RecordToolbar><DocumentReader pageId={section?.id??doc.id} title={section?.title??doc.title} description={section?undefined:doc.summary}
   source={section?.body} label={section?"Section content":"Document content"} breadcrumbs={breadcrumbs}
+   renderContentBlock={section?pin=><ContentBlockCard key={pin.revision} parent={{...section,projectId}} pin={pin}/>:undefined}
   previous={neighbour(-1)} next={section?neighbour(1):!sectionQuery&&sections[0]?{label:sections[0].title,onSelect:()=>void selectSection(sections[0]!.id)}:undefined}>
   <ArchitectureBacklinks projectId={projectId} targetKind={section?"section":"document"} targetId={section?.id??doc.id} onOpen={onOpenArchitecture}/>
  </DocumentReader></>:doc?<><RecordToolbar label={(doc.archived?"Archived":doc.revision?"Revision "+doc.revision:"New document")+(docDirty?" · Unsaved":"")}>
@@ -161,10 +164,18 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  {section&&<Layout className="arch-block"><Layout className="context-tools"><Text as="h2">{section.revision?"Section · r"+section.revision:"New section"}</Text>
  {section.revision&&<><Button icon="clock" disabled={busy} onClick={()=>showHistory("section")}>Section history</Button><Button icon="archive" disabled={busy||doc.archived} onClick={toggleSection}>{section.archived?"Restore section":"Archive section"}</Button></>}
  {!doc.archived&&!section.archived&&<Button icon="save" variant="primary" disabled={busy||!section.title.trim()||(!sectionDirty&&!!section.revision)} onClick={saveSection}>Save section</Button>}</Layout>
- <FieldGroup disabled={busy||doc.archived||section.archived}><FieldLabel className="edit-label">Section title<FieldInput aria-label="Section title" value={section.title} onChange={e=>sectionField("title",e.target.value)} maxLength={256}/></FieldLabel><FieldLabel className="edit-label">Markdown body<FieldTextArea className="docs-body" aria-label="Section Markdown" value={section.body} onChange={e=>sectionField("body",e.target.value)}/></FieldLabel></FieldGroup>
+ <FieldGroup disabled={busy||doc.archived||section.archived}><FieldLabel className="edit-label">Section title<FieldInput aria-label="Section title" value={section.title} onChange={e=>sectionField("title",e.target.value)} maxLength={256}/></FieldLabel><FieldLabel className="edit-label">Markdown body<FieldTextArea className="docs-body" aria-label="Section Markdown" value={section.body} onChange={e=>sectionField("body",e.target.value)}
+    onSelect={event=>setSectionCaret({id:section.id,offset:event.currentTarget.selectionStart})}/></FieldLabel>
+  <ContentBlockEditor parent={{...section,projectId}} body={section.body} caret={sectionCaret?.id===section.id?sectionCaret.offset:undefined} edits={section.blockEdits}
+    onChange={(value,body,offset)=>{if(body!==undefined)sectionField("body",body);if(offset!==undefined)setSectionCaret({id:section.id,offset});sectionField("blockEdits",value.length?value:undefined);}}/>
+  </FieldGroup>
  {section.revision&&!section.archived&&!doc.archived&&<Layout className="context-tools"><Button icon="up" disabled={busy||sectionDirty} onClick={()=>move("up")}>Move up</Button><Button icon="down" disabled={busy||sectionDirty} onClick={()=>move("down")}>Move down</Button><FieldLabel className="edit-label docs-parent">Parent<FieldSelect aria-label="Section parent" value={parent} onChange={e=>setParent(e.target.value)}><FieldOption value="">Root</FieldOption>{parent&&!sections.some(s=>s.id===parent)&&<FieldOption value={parent}>Current parent</FieldOption>}{sections.filter(s=>!s.archived&&s.id!==section.id).map(s=><FieldOption key={s.id} value={s.id}>{"—".repeat(s.depth-1)} {s.title}</FieldOption>)}</FieldSelect></FieldLabel><Button icon="up" disabled={busy||sectionDirty||parent===(section.parentId||"")} onClick={()=>move("parent")}>Move to parent</Button></Layout>}
  </Layout>}
- {history&&<Layout className="arch-block"><Layout className="context-tools"><Text as="h2">{history.kind==="section"?"Section":"Document"} history</Text><Button icon="close" onClick={()=>setHistory(null)}>Close history</Button></Layout>{history.items.map(v=><AccordionSection key={v.revision} label={`r${v.revision} · ${v.title}`}><Text as="pre" className="arch-source">{"body" in v?v.body:v.summary}</Text></AccordionSection>)}{history.nextOffset!==null&&<Button icon="down" onClick={()=>showHistory(history.kind,history.nextOffset!)}>More revisions</Button>}</Layout>}
+ {history&&<Layout className="arch-block"><Layout className="context-tools"><Text as="h2">{history.kind==="section"?"Section":"Document"} history</Text><Button icon="close" onClick={()=>setHistory(null)}>Close history</Button></Layout>{history.items.map(v=><AccordionSection key={v.revision} label={`r${v.revision} · ${v.title}`}>{"body" in v?<><DocumentReader pageId={v.id} title={v.title} source={v.body} label="Historical section content"
+   renderContentBlock={pin=><ContentBlockCard key={pin.revision} parent={{...v,projectId}} pin={pin}/>}/>
+   {section?.id===v.id&&!section.archived&&!doc.archived&&<Button icon="edit" disabled={busy} onClick={()=>{
+     if(!confirmSection())return;setSection({...section,title:v.title,body:v.body,blockEdits:undefined});setSectionDirty(true);setHistory(null);
+   }}>Use as draft</Button>}</>:<Text as="p">{v.summary}</Text>}</AccordionSection>)}{history.nextOffset!==null&&<Button icon="down" onClick={()=>showHistory(history.kind,history.nextOffset!)}>More revisions</Button>}</Layout>}
  {!section&&doc.revision&&<WorkspaceEmpty icon="file" message="Select a section"/>}
  {doc?.revision&&<ArchitectureBacklinks key={doc.id} projectId={projectId} targetKind="document" targetId={doc.id} onOpen={(id,archived)=>{if(confirmDoc())onOpenArchitecture(id,archived);}}/>}
  {section?.revision&&<ArchitectureBacklinks key={section.id} projectId={projectId} targetKind="section" targetId={section.id} onOpen={(id,archived)=>{if(confirmDoc())onOpenArchitecture(id,archived);}}/>}

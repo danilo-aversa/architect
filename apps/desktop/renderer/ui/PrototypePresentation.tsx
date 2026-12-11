@@ -6,10 +6,11 @@ import {FieldLabel,FieldSelect} from "./Structure.js";
 type Build={src:string;partition:string;revision:string;entry:string;toolchain:string};
 type Hit={anchor:string;instance?:string;label:string;rect:{x:number;y:number;width:number;height:number};revision:string};
 type Scope={projectId:string;id:string};
+export type ContentSourceTarget={parentId:string;documentId?:string|null;parentRevision:string;blockId:string};
 type KeyInput={key:string;ctrlKey:boolean;altKey:boolean;shiftKey:boolean;metaKey:boolean};
 type SurfaceState={applied?:boolean;incompatible?:boolean;pathname?:string;search?:string;hash?:string;scrollX?:number;scrollY?:number;width?:number;height?:number;scale?:number};
 export type PrototypeHost={
- prototypeBuild:(request:Scope&{revision:string})=>Promise<Build>;
+ prototypeBuild:(request:Scope&{revision:string;contentTarget?:ContentSourceTarget})=>Promise<Build>;
  prototypeInspect:(request:Scope&{guestId:number;x:number;y:number})=>Promise<Hit|null>;
  prototypeSurface:(request:Scope&{guestId:number;action:"metadata"|"advance"|"restore";revision?:string;state?:SurfaceState})=>Promise<SurfaceState>;
  prototypeShortcut:(request:{guestId:number;shortcut:string})=>Promise<unknown>;
@@ -30,7 +31,7 @@ export function PickerShortcutSetting({sample=false}:{sample?:boolean}={}){
 }
 function binding(input:KeyInput){return [input.ctrlKey&&"Ctrl",input.altKey&&"Alt",input.shiftKey&&"Shift",input.metaKey&&"Meta",input.key.length===1?input.key.toUpperCase():input.key].filter(Boolean).join("+");}
 function activeGuest(el:Guest|null){try{return el?.getWebContentsId()||0;}catch{return 0;}}
-type SourceProps=Scope&{revision:string;viewport?:"responsive"|"fixed";width?:number;height?:number;selecting:boolean;stop:()=>void;toggle:()=>void;reveal:()=>void;onPresented:(value:PresentedSource)=>void;onError:(message:string)=>void};
+type SourceProps=Scope&{revision:string;contentTarget?:ContentSourceTarget;viewport?:"responsive"|"fixed";width?:number;height?:number;selecting:boolean;stop:()=>void;toggle:()=>void;reveal:()=>void;onPresented:(value:PresentedSource)=>void;onError:(message:string)=>void};
 export function ExecutableSurface(props:SourceProps|{unbound:true}){
  if("unbound" in props)return <div className="native-specimen-surface" role="status">Select a source prototype</div>;
  return <MountedPrototype {...props}/>;
@@ -65,7 +66,7 @@ function MountedPrototype(props:SourceProps){
  useEffect(()=>{
   const ticket=++generation.current;let valid=true;
   async function load(){
-   const build=await host.prototypeBuild({projectId,id,revision});if(!valid||ticket!==generation.current||!mount.current)return;
+   const build=await host.prototypeBuild({projectId,id,revision,contentTarget:callbacks.current.contentTarget});if(!valid||ticket!==generation.current||!mount.current)return;
    let el=guest.current;
    if(!el){
     el=document.createElement("webview") as Guest;guest.current=el;

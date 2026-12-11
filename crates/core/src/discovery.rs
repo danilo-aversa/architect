@@ -9,10 +9,10 @@ impl std::fmt::Display for DomainAccessDenied {
     fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.write_str("Requested domain is not shared")}
 }
 impl std::error::Error for DomainAccessDenied {}
-const DOMAINS:[&str;13]=["knowledge","architecture","documents","work","files","symbols","imports","calls","references","text","register","githubIssues","githubCommits"];
+const DOMAINS:[&str;14]=["knowledge","contentBlocks","architecture","documents","work","files","symbols","imports","calls","references","text","register","githubIssues","githubCommits"];
 fn enabled(scope:&Value,domain:&str)->bool{
     match domain{
-        "knowledge"=>true,
+        "knowledge"|"contentBlocks"=>true,
         "architecture"=>scope["architecture"].as_bool()==Some(true),
         "documents"=>scope["documentId"].is_string(),
         "work"=>scope["collaboration"].as_bool()==Some(true),
@@ -26,6 +26,8 @@ fn hit(domain:&str,v:&Value,r:&Value,scope:&Value)->Value{
     let title=|key:&str|context::clip(v[key].as_str().unwrap_or(""),128).to_owned();
     let mut pointer=match domain{
         "knowledge"=>json!({"domain":domain,"title":title("title"),"kind":v["kind"],"revision":v["revision"],"id":v["id"]}),
+        "contentBlocks"=>json!({"domain":domain,"title":title("title"),"kind":v["kind"],"blockRevision":v["revision"],
+            "blockId":v["id"],"id":v["parentId"],"revision":v["parentRevision"],"documentId":v["documentId"],"parentKind":v["parentKind"]}),
         "architecture"=>json!({"domain":domain,"title":title("name"),"kind":v["kind"],"revision":v["revision"],"id":v["id"],"status":v["status"]}),
         "documents"=>json!({"domain":domain,"title":title("title"),"documentId":r["documentId"],"id":v["id"],"revision":v["revision"],"depth":v["depth"]}),
         "work"=>json!({"domain":domain,"title":title("title"),"id":v["id"],"workId":v["workId"],"status":v["status"],"revision":v["revision"]}),
@@ -46,6 +48,19 @@ fn query_domain(c:&mut Connection,p:&str,q:&str,domain:&str,scope:&Value,n:i64)-
     let mut a=json!({"projectId":p,"query":q,"limit":n,"budgetBytes":32768});
     let r=match domain{
         "knowledge"=>context::dispatch(c,"context.search",&a)?,
+        "contentBlocks"=>{
+            let mut knowledge=content_blocks::index::search(c,p,None,&a)?;
+            if let Some(document)=scope["documentId"].as_str(){
+                let document=content_blocks::index::search(c,p,Some(document),&a)?;
+                let k=knowledge["items"].as_array().cloned().unwrap_or_default();
+                let d=document["items"].as_array().cloned().unwrap_or_default();
+                let more=k.len()+d.len()>n as usize||knowledge["nextOffset"].is_number()||document["nextOffset"].is_number();
+                let items=(0..n as usize).flat_map(|i|[k.get(i),d.get(i)]).flatten().take(n as usize).cloned().collect::<Vec<_>>();
+                knowledge["items"]=json!(items);
+                knowledge["nextOffset"]=json!(more.then_some(n));
+            }
+            knowledge
+        },
         "architecture"=>architecture::dispatch(c,"architecture.shared.search",&a)?,
         "documents"=>{a["documentId"]=scope["documentId"].clone();documents::dispatch(c,"document.shared.outline",&a)?},
         "work"=>shared::dispatch(c,"shared.work.list",&a)?,
