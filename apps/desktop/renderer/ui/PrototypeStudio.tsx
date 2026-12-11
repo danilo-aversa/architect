@@ -289,46 +289,18 @@ export function catalogueComposition(data:CatalogueCompositionData,scope:"screen
  }
  const layout=page?put("layout","component.layout","Catalogue layout",page,{nativeTitle:"arch-layout"}):undefined;
  const rail=put("rail","component.layout","Architecture records",layout,{nativeTitle:"arch-list"});
- const header=put("header","component.collection-header","UI/UX catalogue",rail,{value:"New entity",actionLabel:"create",state:data.blocked?"Disabled":"Default"});
- if(data.discoverAvailable)put("discover","component.button","Discover UI",header,{presentation:"icon",icon:"search",actionLabel:"catalogue:discover",state:data.blocked||data.dirty?"Disabled":"Default"});
- put("seed","component.button","Import Architect UI catalogue",header,{presentation:"icon",icon:"library",actionLabel:"seed",state:data.blocked||data.dirty?"Disabled":"Default"});
- const transfer=put("transfer","component.action-menu","Catalogue transfer",header,{state:data.blocked||data.dirty?"Disabled":"Default"});
- if(!data.detail&&!data.selectedId)put("catalogue-design","component.button","Design catalogue from source",header,{presentation:"icon",icon:"lab",actionLabel:"catalogue:design",state:data.blocked?"Disabled":"Default"});
- for(const [id,label,icon] of [["design-pack","Import Architect screen library","library"],["import","Import catalogue bundle","file"],["export","Export catalogue bundle","copy"]])put("transfer:"+id,"component.button",label,transfer,{icon,actionLabel:"transfer:"+id});
  const search=put("search","component.field-label","Search",rail,{nativeTitle:"search"});put("search-icon","component.icon","Search icon",search,{icon:"search"});put("query","component.field-input","Search UI/UX",search,{nativeTitle:"Search UI/UX",value:data.query,actionLabel:"query"});
- const archived=put("archived","component.field-select","Archived entities",rail,{nativeTitle:"collection-filter",value:data.archived?"archived":"active",actionLabel:"archived",state:data.busy?"Disabled":"Default"});put("active","component.field-option","Active entities",archived,{value:"active"});put("archived-option","component.field-option","Archived entities",archived,{value:"archived"});
- const subtype=put("subtype","component.field-select","UI/UX subtype filter",rail,{value:data.subtype,actionLabel:"subtype"});put("all-types","component.field-option","All UI/UX types",subtype);for(const type of data.types)put("type:"+type,"component.field-option",type,subtype,{value:type});
- const usage=put("usage","component.accordion","Usage filters",rail);
- for(const filter of data.filters){const field=put("filter:"+filter.label,"component.field-label",filter.label,usage,{value:filter.label});put("filter-input:"+filter.label,"component.field-input","Usage "+filter.label.toLowerCase()+" filter",field,{value:filter.value,actionLabel:"filter:"+filter.label});}
- for(const item of data.items){const row=put("row:"+item.id,"component.list-row",item.name,rail,{actionLabel:"select:"+item.id,selected:item.id===data.selectedId,state:data.busy?"Disabled":"Default"});put("row-name:"+item.id,"component.text",item.name,row,{textRole:"strong"});put("row-type:"+item.id,"component.text",item.type,row,{textRole:"small"});item.matches.forEach((match,i)=>put("row-match:"+item.id+":"+i,"component.text",match,row,{textRole:"small"}));}
- if(data.more)put("more","component.button","More entities",rail,{actionLabel:"more"});
+ for(const item of data.items){
+  const row=put("row:"+item.id,"component.list-row",item.name,rail,{actionLabel:"select:"+item.id,selected:item.id===data.selectedId,state:data.busy?"Disabled":"Default"});
+  put("row-name:"+item.id,"component.text",item.name,row,{textRole:"strong"});
+ }
+ if(data.more)put("more","component.button","More components",rail,{actionLabel:"more"});
  if(data.query&&!data.items.length)put("no-results","component.text","No results",rail,{textRole:"p",nativeTitle:"muted"});
  if(layout){
   const detail=put("detail","component.layout","Entity detail",layout,{nativeTitle:"arch-detail"});
   if(data.detail){
-   const record=data.detail,toolbar=put("record-toolbar","component.record-toolbar",(record.archived?"Archived":record.revision?"Revision "+record.revision:"New entity")+(data.dirty?" · Unsaved":""),detail);
-   put("visual","component.toggle-button","Visual",toolbar,{selected:true,icon:"view",actionLabel:"record:visual"});
-   if(record.hasConcept)put("concept","component.toggle-button","Concept",toolbar,{selected:false,icon:"lab",actionLabel:"record:concept"});
-   put("details","component.toggle-button","Details",toolbar,{selected:false,icon:"document",actionLabel:"record:details"});
-   if(record.revision){
-    const menu=put("record-menu","component.action-menu","Record actions",toolbar,{state:data.blocked?"Disabled":"Default"});
-    for(const [id,label,icon] of [["map","Relationships map","map"],["history","Entity history","clock"],["archive",record.archived?"Restore entity":"Archive entity","archive"]])put("record:"+id,"component.button",label,menu,{icon,actionLabel:"record:"+id});
-   }
-   if(record.canDesign)put("design-source","component.button","Design from source",toolbar,{icon:"lab",actionLabel:"record:design",state:data.blocked?"Disabled":"Default"});
-   if(!record.archived)put("save","component.button","Save entity",toolbar,{icon:"save",variant:"primary",actionLabel:"record:save",state:record.saveDisabled?"Disabled":"Default"});
-   const visual=put("visual-body","component.layout","Visual workspace",detail,{nativeTitle:"arch-visual-body"});
-   const heading=put("visual-heading","component.layout","Visual heading",visual,{nativeTitle:"arch-visual-heading"});
-   put("record-title","component.text",record.name||"Untitled UI element",heading,{textRole:"h2"});
-   const controls=put("visual-controls","component.layout","Visual controls",heading,{nativeTitle:"arch-visual-controls"});
-   const themeLabel=put("theme-label","component.field-label","Visual theme",controls,{nativeTitle:"edit-label",value:"Visual theme"});
-   const theme=put("theme","component.field-select","Visual theme",themeLabel,{value:record.theme,actionLabel:"record:theme"});
-   for(const name of ["Current","Light","Dark"])put("theme:"+name,"component.field-option",name,theme,{value:name});
-   const surface=put("visual-surface","component.layout","Native visual surface",visual,{nativeTitle:"arch-visual-surface"});
-   const surfaceControls=put("surface-controls","component.layout","Native controls",surface,{nativeTitle:"arch-visual-controls"});
-   put("identity","component.text","Native component · compiled Architect UI",surfaceControls,{textRole:"small",nativeTitle:"arch-visual-identity"});
-   put("full","component.button","Full screen component",surfaceControls,{icon:"maximize",actionLabel:"record:full"});
-   put("native-component","component.native-component-preview","Native component preview",surface,{value:record.key,nativeTitle:record.theme.toLowerCase()});
-  }else put("empty","component.workspace-empty",data.items.length?"Select an entity":"No entities",detail,{icon:"map"});
+   put("native-component","component.native-component-preview",data.detail.name,detail,{value:data.detail.key,nativeTitle:data.detail.theme.toLowerCase()});
+  }else put("empty","component.workspace-empty",data.items.length?"Select a component":"No matching components",detail,{icon:"library"});
   if(data.message)put("message","component.text",data.message,detail,{textRole:"p",nativeTitle:"status"});
   if(data.error)put("error","component.text",data.error,detail,{textRole:"p",nativeTitle:"alert"});
  }
@@ -803,10 +775,11 @@ export function StudioWindow({title,onClose,children,presentation=false}:{title:
   {presentation&&<><Button className="studio-monitor" presentation="icon" aria-label="Toggle monitor fullscreen" title="Toggle monitor fullscreen" onClick={()=>void monitor()}><Icon name="maximize"/></Button>{monitorError&&<small role="alert">{monitorError}</small>}<Button className="studio-exit" presentation="icon" aria-label="Exit full screen preview" title="Exit full screen preview (Esc)" onClick={onClose}><Icon name="close"/></Button></>}
  </dialog>;
 }
-export function StudioPlayer({value,theme,initialScreen,fullscreen=false,onClose}:{value:StudioDocument;theme:string;initialScreen?:string;fullscreen?:boolean;onClose?:()=>void}){
+export function StudioPlayer({value,theme,initialScreen,presentationScreen,fullscreen=false,onClose}:{presentationScreen?:string;value:StudioDocument;theme:string;initialScreen?:string;fullscreen?:boolean;onClose?:()=>void}){
  const frames=studioFrames(value),initial=frames.find(f=>f.name===initialScreen)?.name||frames.find(f=>f.name===value.initialScreen)?.name||frames[0].name;
  const [screen,setScreen]=useState(initial),[last,setLast]=useState(""),[sizing,setSizing]=useState<"fit"|"actual"|"adaptive">("adaptive");
- const frame=frames.find(f=>f.name===screen)||frames[0];
+ const frame=frames.find(f=>f.name===(presentationScreen??screen))||frames[0];
+ if(presentationScreen!==undefined)return <StudioStage frame={frame} nodes={value.nodes} theme={theme} presentation="fit"/>;
  const body=<div className="studio-player" data-fullscreen={fullscreen}>
   {!fullscreen&&<div className="studio-toolbar"><FieldLabel>Screen<FieldSelect aria-label="Studio playback screen" value={frame.name} onChange={e=>{setScreen(e.target.value);setLast("");}}>{frames.map(f=><FieldOption key={f.name}>{f.name}</FieldOption>)}</FieldSelect></FieldLabel><Button icon="refresh" onClick={()=>{setScreen(initial);setLast("");}}>Reset flow</Button></div>}
   {fullscreen&&<div className="studio-player-sizing"><ButtonGroup label="Preview sizing" joined>{(["fit","actual","adaptive"] as const).map(mode=><Button icon="fit" key={mode} size="small" aria-pressed={sizing===mode} disabled={mode==="adaptive"&&!frame.layout&&!frame.compositionVersion} onClick={()=>setSizing(mode)}>{mode==="fit"?"Fit":mode==="actual"?"100%":"Adaptive"}</Button>)}</ButtonGroup></div>}

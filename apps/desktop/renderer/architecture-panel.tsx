@@ -1,7 +1,7 @@
-import { catalogueComposition,renderComposition,linkCompositionSource,NativeComponentPreview,hasNativeSpecimen,StudioWindow,type CatalogueCompositionData,type StudioDocument,type ArchitectShellChrome, ArchitectureGraph, MarkdownView, PrototypeImage, SelectableCard, type GraphViewBookmark, type MapNode, type MapEdge, type MapPosition, ModalWindow, ButtonGroup, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, GraphNodeCard, EmptyState, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody, ActionMenu } from "./ui/index.js";
+import { exportCompositionSource,catalogueComposition,renderComposition,linkCompositionSource,NativeComponentPreview,hasNativeSpecimen,StudioWindow,type CatalogueCompositionData,type StudioDocument,type ArchitectShellChrome, ArchitectureGraph, MarkdownView, PrototypeImage, SelectableCard, type GraphViewBookmark, type MapNode, type MapEdge, type MapPosition, ModalWindow, ButtonGroup, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, GraphNodeCard, EmptyState, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody, ActionMenu } from "./ui/index.js";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {projectGraph,expandGroupMove} from "./architecture-map-model";
-import {UiDesignEditor,UiPrototypePreview,UiVisualView,defaultUiView,type UiDesign,uiTypes,newUiDesign} from "./ui-design";
+import {DesignViewer,UiDesignEditor,UiPrototypePreview,UiVisualView,defaultUiView,type UiDesign,uiTypes,newUiDesign} from "./ui-design";
 
 type ModelField={id:string;name:string;type:string;required:boolean;description:string};
 type Operation={id:string;name:string;protocol:string;input:string;output:string;errors:string};
@@ -358,16 +358,26 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  }
  useEffect(()=>{if(initialEntityId)void select(initialEntityId);return()=>{detailTicket.current++;edgeTicket.current++;inspectTicket.current++;};},[projectId,initialEntityId]);
  useEffect(()=>{
-   let active=true;const unsubscribe=api.onArchitectureChanged(change=>{
-     if(change.projectId!==projectId)return;void load();
+   let active=true,timer:ReturnType<typeof setTimeout>;
+   const unsubscribe=api.onArchitectureChanged(change=>{
+     if(change.projectId!==projectId)return;
+     if(!gallery)void load();
      if(!draft?.revision)return;
+     if(change.id!==draft.id){if(domain==="model"&&change.fromId===draft.id)void loadEdges(draft.id);return;}
      if(dirty||busy||adding){setMessage("Architecture changed through MCP. Your draft is preserved; reload before saving if it conflicts.");return;}
-     if(change.id===draft.id){
-       const t=++detailTicket.current;void api.call<Entity>("architecture.get",{projectId,id:draft.id}).then(r=>{if(active&&t===detailTicket.current){setDraft(r);setHistory(null);void loadEdges(r.id);}}).catch(e=>{if(active&&t===detailTicket.current)setError(err(e));});
-     }else{void loadEdges(draft.id);}
+     const ticket=++detailTicket.current;
+     clearTimeout(timer);
+     timer=setTimeout(async()=>{
+      try{
+       const record=await api.call<Entity>("architecture.get",{projectId,id:change.id});
+       if(!active||ticket!==detailTicket.current)return;
+       if(domain==="ui"&&record.archived){clean();setError("This design was archived.");return;}
+       setDraft(record);setHistory(null);setError("");if(domain==="model")void loadEdges(record.id);
+      }catch(e){if(active&&ticket===detailTicket.current)setError(err(e));}
+     },60);
    });
-   return()=>{active=false;unsubscribe();};
- },[projectId,query,archived,domain,subtype,surface,task,scenarioState,viewport,modality,draft?.id,draft?.revision,dirty,busy,adding,oldEdges]);
+   return()=>{active=false;clearTimeout(timer);unsubscribe();};
+ },[projectId,query,archived,domain,subtype,surface,task,scenarioState,viewport,modality,draft?.id,dirty,busy,adding,oldEdges,gallery]);
  function create(){if(!canLeave())return;setMapMode(false);clean();setEntityEditing(true);setVisualMode("details");setArchived(false);setDraft(domain==="ui"?{...fresh(projectId),kind:"UI pattern",model:{ui:newUiDesign(subtype||"Component")}}:fresh(projectId));setMessage("");setError("");}
  function field<K extends keyof Entity>(k:K,v:Entity[K]){setDraft(d=>d?{...d,[k]:v}:d);setDirty(true);setMessage("");}
  async function mutate(method:string,args:Record<string,unknown>,apply:(v:any)=>Promise<void>|void){
@@ -445,28 +455,32 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  }
  const catalogueSource=domain==="ui"?catalogueComposition({...catalogueData,detail:undefined,selectedId:undefined,dirty:false}):undefined;
 
+ // Only the isolated Lab preload supplies this receiver. It exports the same
+ // production composition used by the Library without opening an editor.
+ useEffect(()=>{
+  if(domain!=="ui"||gallery||dirty||(!nativeDetail&&draft))return;
+  const fixture=(window as unknown as {__uxLabFixture?:{catalogueSource?:(source:string)=>void}}).__uxLabFixture;
+  if(!fixture?.catalogueSource)return;
+  const source=catalogueComposition({...catalogueData,viewport:{width:window.innerWidth,height:window.innerHeight}});
+  fixture.catalogueSource(exportCompositionSource(source.frames![0],source.nodes));
+ });
  if(gallery){
   const cards=visibleGalleryRecords;
-  const studies=cards.filter(item=>item.uiSubtype==="Study");
+
   const search=<FieldLabel className="search"><Icon name="search"/><FieldInput autoFocus aria-label="Search designs" placeholder="Search designs" value={galleryQuery} onChange={e=>{galleryLoad.current++;setGalleryQuery(e.target.value);}}/></FieldLabel>;
   return <WorkspacePage title="UI/UX" className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}
    tabs={{label:"UI/UX views",active:"catalogue:gallery",tabs:[{id:"catalogue:gallery",label:"Design gallery"},{id:"catalogue:library",label:"Design library",disabled:busy}],onSelect:id=>catalogueAction(id)}}
-   headerActions={<ButtonGroup label="Design gallery actions"><Button size="small" presentation="icon" aria-label="Search designs" title="Search designs" aria-expanded={gallerySearch} onClick={()=>{setGallerySearch(v=>!v);if(gallerySearch)setGalleryQuery("");}}><Icon name="search"/></Button></ButtonGroup>}>
+   headerActions={!draft&&<ButtonGroup label="Design gallery actions"><Button size="small" presentation="icon" aria-label="Search designs" title="Search designs" aria-expanded={gallerySearch} onClick={()=>{setGallerySearch(v=>!v);if(gallerySearch)setGalleryQuery("");}}><Icon name="search"/></Button></ButtonGroup>}>
    <Layout className="workspace-content gallery-content">
-    {gallerySearch&&<Layout className="gallery-search">{search}</Layout>}
+    {!draft&&gallerySearch&&<Layout className="gallery-search">{search}</Layout>}
     {galleryError&&<Layout className="context-tools"><Text role="alert">{galleryError}</Text><Button icon="refresh" onClick={()=>setGalleryEpoch(v=>v+1)}>Retry</Button></Layout>}
-    {draft?.model?.ui?<><ButtonGroup label="Design actions"><Button icon="view" onClick={()=>{if(canLeave())clean();}}>Back to design gallery</Button><Button variant="primary" icon="studio" onClick={()=>{setGallery(false);setVisualMode(defaultUiView(draft.model?.ui));}}>Open design tools</Button></ButtonGroup>
-     <UiVisualView key={draft.id+":"+draft.revision} projectId={projectId} name={draft.name} value={draft.model.ui} concept={defaultUiView(draft.model.ui)==="concept"} disabled readOnly onChange={()=>{}}/>
-    </>:cards.length?<Layout className="gallery-grid">{cards.map(item=>{
+    {draft?.model?.ui&&draft.revision?<DesignViewer key={projectId+":"+draft.id} id={draft.id} projectId={projectId} name={draft.name} revision={draft.revision} value={draft.model.ui} onBack={()=>{if(canLeave())clean();}}/>:cards.length?<Layout className="gallery-grid">{cards.map(item=>{
      const reference=galleryReferences[item.id];
      const preview=reference?.revision===item.revision?reference.image:undefined;
-     const groups=studies.filter(study=>galleryReferences[study.id]?.revision===study.revision&&galleryReferences[study.id].study?.includes(item.id));
-     const study=item.uiSubtype==="Study";
-     const metadata=study?"Study":groups.length?groups.map(group=>group.name).join(" · "):"Design";
-     return <SelectableCard key={item.id+":"+item.revision} variant="gallery" title={item.name} icon={study?"lab":"view"} metadata={metadata}
+     return <SelectableCard key={item.id} variant="gallery" title={item.name} icon="view"
       preview={preview&&<PrototypeImage variant="thumbnail" mime={preview.mime} hex={preview.hex} alt={preview.alt}/>}
       disabled={busy} onVisible={()=>queueGalleryReference(item)} onSelect={()=>void select(item.id)}>
-      {item.description&&<Text className="excerpt">{item.description}</Text>}
+
      </SelectableCard>;
     })}</Layout>:!galleryError&&<WorkspaceEmpty icon="lab" message={!galleryPages.Study?"Loading designs":galleryQuery?"No matching designs":"No designs yet"} loading={!galleryPages.Study}/>}
     {!draft&&(["Study","Prototype"] as const).map(subtype=>galleryPages[subtype]?.nextOffset!=null&&<Button icon="down" key={subtype} disabled={galleryPaging} onClick={()=>void moreGallery(subtype)}>{subtype==="Study"?"More studies":"More designs"}</Button>)}
@@ -474,10 +488,21 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    </Layout>
   </WorkspacePage>;
  }
- if(nativeDetail){const page=catalogueComposition(catalogueData,"page");return <>{renderComposition({frame:page.frames![0],nodes:page.nodes,controlled:true,onAction:catalogueAction,pageRuntime:{onClose,canLeave,closeDisabled:busy}})}{nativeFull&&<StudioWindow title="Full screen native component" presentation onClose={()=>setNativeFull(false)}><NativeComponentPreview componentKey={nativeDetail.key} theme={nativeTheme==="Light"?"light":nativeTheme==="Dark"?"dark":"current"}/></StudioWindow>}</>;}
- if(domain==="ui"&&!draft){
-  const page=catalogueComposition(catalogueData,"page");
-  return renderComposition({frame:page.frames![0],nodes:page.nodes,controlled:true,onAction:catalogueAction,pageRuntime:{onClose,canLeave,closeDisabled:busy}});
+ if(domain==="ui"&&!initialSource&&!dirty){
+  if(nativeDetail||!draft){
+   const page=catalogueComposition(catalogueData,"page");
+   return renderComposition({frame:page.frames![0],nodes:page.nodes,controlled:true,onAction:catalogueAction,pageRuntime:{onClose,canLeave,closeDisabled:busy}});
+  }
+  return <WorkspacePage title="UI/UX" className="architecture-dialog" onClose={onClose} canLeave={canLeave}
+   tabs={{label:"UI/UX views",active:"catalogue:library",tabs:[{id:"catalogue:gallery",label:"Design gallery"},{id:"catalogue:library",label:"Design library"}],onSelect:catalogueAction}}>
+   <Layout className="arch-layout"><Layout as="aside" className="arch-list" aria-label="Design library">
+    <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label="Search UI/UX" placeholder="Search components" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>
+    {items.map(item=><ListRow key={item.id} label={item.name} selected={draft?.id===item.id} onClick={()=>void select(item.id)}/>)}
+    {more!==null&&<Button icon="down" onClick={()=>void load(more)}>More components</Button>}
+   </Layout><Layout className="arch-detail">{error&&<Text role="alert">{error}</Text>}
+    {draft?.model?.ui&&draft.revision?<DesignViewer key={projectId+":"+draft.id} id={draft.id} projectId={projectId} name={draft.name} revision={draft.revision} value={draft.model.ui}/>:<WorkspaceEmpty icon="library" message={items.length?"Select a component":"No matching components"}/>}
+   </Layout></Layout>
+  </WorkspacePage>;
  }
  const catalogueRail=domain==="ui"?catalogueComposition(catalogueData,"rail"):undefined;
  return <WorkspacePage title={domain==="ui"?"UI/UX":"Architecture"} className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}

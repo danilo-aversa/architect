@@ -171,6 +171,65 @@ export function UiVisualView({projectId,name,value,onChange,disabled=false,conce
    <Layout className="arch-visual-surface"><Text as="p">{value.subtype==="Prototype"?"No implementation reference linked. Open Concept to inspect the editable simulation.":"No native specimen or reference image linked to this record."}</Text></Layout>}
  </Layout>;
 }
+
+type DesignRaster={mime:string;hex:string;width:number;height:number};
+type DisplayRaster={image:DesignRaster;revision:string;screen:string;source:string;theme?:string;version?:string;hash?:string};
+
+export function DesignViewer({projectId,id,name,revision,value,onBack}:{projectId:string;id:string;name:string;revision:string;value:UiDesign;onBack?:()=>void}){
+ const [chosen,setChosen]=useState(value.initialScreen||""),[theme,setTheme]=useState<"Current"|"Light"|"Dark">("Current");
+ const [info,setInfo]=useState(false),[full,setFull]=useState(false),[error,setError]=useState("");
+ const [raster,setRaster]=useState<DisplayRaster|null>(null);
+ const viewerId="design-viewer-"+id,external=value.externalComposition;
+ const native=hasNativeSpecimen(value.key),binding=installedBinding(value);
+ const composition=!native&&!external&&!!value.nodes?.length;
+ const frames=composition?studioFrames(value):[];
+ const images=value.assets||[];
+ const saved=!external&&!composition&&!native&&images.length>0;
+ const options=external?external.screens.map(s=>({id:s.id,label:s.name})):composition?frames.map(f=>({id:f.name,label:f.name})):saved?images.map((a,i)=>({id:a.hash,label:"Reference "+(i+1)})):(binding?.names||[]).map(n=>({id:n,label:n}));
+ const selected=options.find(o=>o.id===chosen)||options.find(o=>o.id===(external?.initialScreen||value.initialScreen))||options[0];
+ const frame=frames.find(f=>f.name===selected?.id),asset=saved?images.find(a=>a.hash===selected?.id):undefined;
+ const fixture=!composition&&!native&&!saved&&!external&&binding?.kind==="screen"?selected?.id:undefined;
+ const specimen=native?value.key:!saved&&!composition&&binding?.kind==="library"?selected?.id:undefined;
+ const [shellTheme,setShellTheme]=useState<"light"|"dark">("dark");
+ useEffect(()=>{const shell=document.querySelector(".wb-shell");if(!shell)return;const sync=()=>setShellTheme(shell.getAttribute("data-wb-theme")==="light"?"light":"dark");sync();const observer=new MutationObserver(sync);observer.observe(shell,{attributes:true,attributeFilter:["data-wb-theme"]});return()=>observer.disconnect();},[]);
+ const actualTheme=theme==="Current"?shellTheme:theme==="Light"?"light":"dark";
+ const rasterTheme=fixture?actualTheme:undefined;
+ useEffect(()=>{
+  let active=true;setError("");
+  if(!asset&&!fixture){setRaster(null);return;}
+  async function load(){
+   if(asset){
+    const image=await window.architect.call<DesignRaster>("architecture.ui.asset.get",{projectId,hash:asset.hash});
+    const capture=/^(?:Rendered prototype r(\d+) \(simulation\): prototype:[a-f0-9-]+:|Observed Electron fixture: )([^|]+) \| (dark|light) \| (\d+)×(\d+) \| Architect ([\w.+-]+)$/.exec(asset.caption);
+    if(active)setRaster({image,revision:capture?.[1]||revision,screen:capture?.[2].trim()||"",source:"Saved reference",theme:capture?.[3],version:capture?.[6],hash:asset.hash});
+   }else if(fixture&&rasterTheme){
+    const capture=await window.architect.captureUiScreen?.({scenario:nativeScreens[fixture],theme:rasterTheme,viewport:"1320x850"});
+    if(!capture?.hex||!capture.mime||!capture.imageSize||capture.source!=="electron-renderer-fixture"||capture.scenario!==nativeScreens[fixture]||capture.theme!==rasterTheme)throw Error("Native screen preview unavailable");
+    if(active)setRaster({image:{mime:capture.mime,hex:capture.hex,...capture.imageSize},revision,screen:fixture,source:"Current implementation",theme:capture.theme,version:capture.version});
+   }
+  }
+  void load().catch(e=>{if(active)setError(String(e));});return()=>{active=false;};
+ },[projectId,asset?.hash,asset?.caption,revision,fixture,rasterTheme]);
+ useEffect(()=>{const sync=()=>setFull(document.fullscreenElement?.id===viewerId);document.addEventListener("fullscreenchange",sync);return()=>document.removeEventListener("fullscreenchange",sync);},[viewerId]);
+ async function toggleFullscreen(){try{if(document.fullscreenElement?.id===viewerId)await document.exitFullscreen();else await document.getElementById(viewerId)?.requestFullscreen();}catch(e){setError(String(e));}}
+ const displayed=(saved||fixture)?raster:null;
+ const extScreen=external?.screens.find(s=>s.id===selected?.id);
+ const size=displayed?.image||frame||extScreen?.scenario;
+ const fields=[["Design",name],["Revision",displayed?.revision||revision],["Screen",displayed?displayed.screen:selected?.label],["Source",displayed?.source||(external?"Project renderer":composition?"Prototype":specimen||fixture?"Current implementation":saved?"Saved reference":undefined)],["Theme",displayed?.theme||(extScreen?.scenario.theme)||((composition||specimen)?actualTheme:undefined)],["Resolution",size&&size.width+" × "+size.height],["Application version",displayed?.version],["Reference hash",displayed?.hash]];
+ return <Layout id={viewerId} className="design-viewer" aria-label="Design presentation">
+  <Layout className="design-viewer-tools">
+   {onBack&&!full&&<Button presentation="icon" aria-label="Back to design gallery" onClick={onBack}><Icon name="previous"/></Button>}
+   {options.length>1&&<FieldSelect aria-label="Design screen" value={selected.id} onChange={e=>setChosen(e.target.value)}>{options.map(o=><FieldOption key={o.id} value={o.id}>{o.label}</FieldOption>)}</FieldSelect>}
+   {(composition||specimen||fixture)&&<FieldSelect aria-label="Design theme" value={theme} onChange={e=>setTheme(e.target.value as typeof theme)}>{["Current","Light","Dark"].map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>}
+   <Button presentation="icon" aria-label={full?"Exit fullscreen":"Fullscreen"} onClick={()=>void toggleFullscreen()}><Icon name={full?"restore":"maximize"}/></Button>
+   <Button presentation="icon" aria-label="Information" aria-expanded={info} onClick={()=>setInfo(v=>!v)}><Icon name="info"/></Button>
+  </Layout>
+  {info&&<Layout className="design-viewer-info" aria-label="Design information">{fields.filter(([,v])=>v).map(([k,v])=><Layout key={k}><Text as="strong">{k}</Text><Text>{v}</Text></Layout>)}</Layout>}
+  {error&&<Text role="alert">{error}</Text>}
+  {external?<ExternalPlayer projectId={projectId} value={external} presentationScreen={selected?.id} passive/>:value.externalLibrary?<ProjectLibraryVisual projectId={projectId} manifest={value.externalLibrary}/>:specimen?<NativeComponentPreview componentKey={specimen} theme={actualTheme}/>:frame?<StudioPlayer value={value} presentationScreen={frame.name} theme={actualTheme==="dark"?"Dark":"Light"}/>:saved||fixture?displayed?<PrototypeImage variant="presentation" mime={displayed.image.mime} hex={displayed.image.hex} alt={name}/>:!error&&<Text role="status">Loading preview…</Text>:value.subtype==="Study"?<StudyAlternatives projectId={projectId} value={value} onChange={()=>{}} readOnly/>:<Text role="status">No visual reference available.</Text>}
+ </Layout>;
+}
+
 function StudyAlternatives({projectId,value,onChange,readOnly=false}:{projectId:string;value:UiDesign;onChange:(p:Partial<UiDesign>)=>void;readOnly?:boolean}){
  const alternatives=value.alternatives||[];
  const [query,setQuery]=useState(""),[results,setResults]=useState<PrototypeRecord[]>([]),[more,setMore]=useState<number|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(false);
