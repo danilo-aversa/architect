@@ -482,12 +482,16 @@ fn shared_document(c:&Connection,p:&str,m:&str,a:&Value)->Result<Value>{
 }
 // Update an existing active section only; the bridge binds documentId and independently authorizes writes.
 fn shared_section_update(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
-    let d=id(a,"documentId")?;let i=id(a,"id")?;rev(a)?;
-    active(&doc(c,p,d)?)?;let old=section(c,d,i)?;active(&old)?;
-    ensure!(a.get("title").is_some()||a.get("body").is_some(),"Provide title or body");
-    let req=json!({"documentId":d,"id":i,"revision":a["revision"],
-        "title":a.get("title").unwrap_or(&old["title"]),"body":a.get("body").unwrap_or(&old["body"])});
-    let saved=save_section(c,p,&req)?;
+    let d=id(a,"documentId")?;let i=id(a,"id")?;let expected=rev(a)?;
+    active(&doc(c,p,d)?)?;
+    let mut section=section(c,d,i)?;active(&section)?;
+    ensure!(rev(&section)?==expected,"Section changed or archived; reload");
+    ensure!(["title","body","bodyEdit"].iter().any(|key| a.get(*key).is_some()),"Provide title, body or bodyEdit");
+    ensure!(a.get("body").is_none() || a.get("bodyEdit").is_none(),"Supply either body or bodyEdit");
+    if let Some(title)=a.get("title"){section["title"]=title.clone();}
+    if let Some(body)=a.get("body"){section["body"]=body.clone();}
+    if let Some(edit)=a.get("bodyEdit"){context::edit_body(&mut section["body"],edit)?;}
+    let saved=save_section(c,p,&section)?;
     Ok(json!({"saved":true,"documentId":d,"id":i,"revision":saved["revision"]}))
 }
 // Create only within the selected active document; a stable ID makes an exact retry safe.
@@ -666,6 +670,37 @@ mod tests{
         foreign["documentId"]=json!(private);assert!(dispatch(&mut c,"document.shared.create",&foreign).is_err());
         let v=section(&c,&d,&id).unwrap();assert_eq!(v["parentId"],parent["id"]);assert_eq!(v["body"],"Body");
         let history=dispatch(&mut c,"document.history",&json!({"projectId":p,"documentId":d,"id":id,"recordKind":"section"})).unwrap();assert_eq!(history["items"].as_array().unwrap().len(),1);
+    }
+    #[test]
+    fn section_passage_edit_preserves_order_history_and_other_text() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let d = uid();
+        dispatch(&mut c,"document.save",&json!({"projectId":p,"id":d,"title":"Manual","summary":""})).unwrap();
+        let parent = create(&mut c,&p,&d,"Part",None);
+        let row = create(&mut c,&p,&d,"Handoff",parent["id"].as_str());
+        let mut update = json!({"projectId":p,"documentId":d,"id":row["id"],"revision":"1",
+            "title":"Receipt","bodyEdit":{"oldText":"🌊","newText":"été à 東京"}});
+        let stamp = outline_stamp(&c,&d).unwrap();
+        for patch in [json!({"body":"conflict"}), json!({"bodyEdit":{"oldText":"absent","newText":"oops"}}),
+                      json!({"revision":"2"}), json!({"title":"two\nlines"})] {
+            let mut bad = update.clone();
+            for (key,value) in patch.as_object().unwrap(){bad[key]=value.clone();}
+            assert!(dispatch(&mut c,"document.shared.update",&bad).is_err());
+        }
+        assert_eq!(outline_stamp(&c,&d).unwrap(),stamp);
+        let receipt = dispatch(&mut c,"document.shared.update",&update).unwrap();
+        assert_eq!(receipt["revision"],"2");
+        let saved = section(&c,&d,row["id"].as_str().unwrap()).unwrap();
+        assert_eq!(saved["body"],"Body été à 東京");
+        assert_eq!(saved["title"],"Receipt");
+        assert_eq!(saved["parentId"],parent["id"]);
+        assert_eq!(saved["position"],row["position"]);
+        update["revision"]=receipt["revision"].clone();
+        update["bodyEdit"]=json!({"oldText":"été","newText":"été"});
+        assert_eq!(dispatch(&mut c,"document.shared.update",&update).unwrap(),receipt);
+        let history=dispatch(&mut c,"document.history",&json!({"projectId":p,"documentId":d,"id":row["id"],"recordKind":"section"})).unwrap();
+        assert_eq!(history["items"][1]["body"],"Body 🌊");
     }
     #[test]fn shared_section_write_is_revisioned_scoped_and_preserves_history(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);let d=uid();let private=uid();

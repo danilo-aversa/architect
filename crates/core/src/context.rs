@@ -305,7 +305,7 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
     let mut out=Vec::new();for row in rows.iter().take(limit as usize){out.push(row.clone());if !fits(&envelope(&out),b)?{out.pop();ensure!(!out.is_empty(),"Budget too small for change event");break;}}
     bounded(envelope(&out),b)
 }
-fn edit_body(value:&mut Value,edit:&Value)->Result<()> {
+pub(super) fn edit_body(value:&mut Value,edit:&Value)->Result<()> {
     let Value::String(body)=value else { bail!("Invalid record body"); };
     let old=s(edit,"oldText")?;
     let new=s(edit,"newText")?;
