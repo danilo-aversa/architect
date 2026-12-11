@@ -441,7 +441,20 @@ struct TaskContext {
 struct StandingRules {rule_area:Option<String>,limit:Option<u32>,cursor:Option<String>,budget_bytes:Option<u32>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct GithubSearch {kind:String,query:Option<String>,revision:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>}
+struct GithubSearch {
+    kind:String,query:Option<String>,
+    /// Observation type within the collection: Issue, Pull request, or Commit.
+    record_kind:Option<GithubRecordKind>,
+    /// Applies to the issues collection, including pull requests.
+    state:Option<GithubState>,
+    revision:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+enum GithubRecordKind { Issue, #[serde(rename="Pull request")] PullRequest, Commit }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="lowercase")]
+enum GithubState { Open, Closed }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct GithubDetail {
