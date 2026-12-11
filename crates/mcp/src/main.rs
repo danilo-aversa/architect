@@ -354,10 +354,15 @@ struct ArchitectureEdgeUpdate { id:String,revision:String,rationale:String,cardi
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct DocumentOutline {document_id:Option<String>,query:Option<String>,limit:Option<u32>,offset:Option<u32>,outline_revision:Option<String>,budget_bytes:Option<u32>}
+struct DocumentOutline {
+    document_id:Option<String>,
+    /// Browse or search only descendants of this active section in the selected document. Repeat ancestorId and query when paging.
+    ancestor_id:Option<String>,
+    query:Option<String>,limit:Option<u32>,offset:Option<u32>,outline_revision:Option<String>,budget_bytes:Option<u32>,
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct DocumentSection {document_id:String,id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>}
+struct DocumentSection {document_id:Option<String>,id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct DocumentSectionUpdate {
