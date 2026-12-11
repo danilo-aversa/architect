@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent as ReactPointerEvent} from "react";
 import {Button} from "./Buttons.js";
 import {Icon} from "./Icon.js";
+import {FieldLabel,FieldSelect} from "./Structure.js";
 
 type Build={src:string;partition:string;revision:string;entry:string;toolchain:string};
 type Hit={anchor:string;instance?:string;label:string;rect:{x:number;y:number;width:number;height:number};revision:string};
@@ -24,8 +25,8 @@ const shortcuts=["F1","F2","F4","F6","F7","F8","F9","Shift+F1","Shift+F2","Shift
 function savedShortcut(){const key=localStorage.getItem(shortcutKey);return key&&shortcuts.includes(key)?key:"F1";}
 export function PickerShortcutSetting({sample=false}:{sample?:boolean}={}){
  const [shortcut,setShortcut]=useState(savedShortcut);
- return <label className="ar-edit-label">Select design element<select className="wb-choice" aria-label="Select design element shortcut" value={shortcut} onChange={event=>{const key=event.target.value;setShortcut(key);if(!sample){localStorage.setItem(shortcutKey,key);window.dispatchEvent(new Event(shortcutKey));}}}>
-  {shortcuts.map(key=><option key={key}>{key}</option>)}</select></label>;
+ return <FieldLabel>Select design element<FieldSelect aria-label="Select design element shortcut" value={shortcut} onChange={event=>{const key=event.target.value;setShortcut(key);if(!sample){localStorage.setItem(shortcutKey,key);window.dispatchEvent(new Event(shortcutKey));}}}>
+  {shortcuts.map(key=><option key={key}>{key}</option>)}</FieldSelect></FieldLabel>;
 }
 function binding(input:KeyInput){return [input.ctrlKey&&"Ctrl",input.altKey&&"Alt",input.shiftKey&&"Shift",input.metaKey&&"Meta",input.key.length===1?input.key.toUpperCase():input.key].filter(Boolean).join("+");}
 function activeGuest(el:Guest|null){try{return el?.getWebContentsId()||0;}catch{return 0;}}
