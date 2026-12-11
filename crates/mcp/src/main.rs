@@ -164,10 +164,10 @@ struct DecisionLinks {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct WorkList { query:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+struct WorkList { query:Option<String>,status:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct ChatList { availability:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+struct ChatList { availability:Option<String>,query:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct SharedDetail { id:String,revision:Option<String>,field:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32> }
@@ -447,11 +447,11 @@ impl Architect {
     async fn create_knowledge(&self, Parameters(a):Parameters<Create>)->CallToolResult {self.call("context.create",a).await}
     #[tool(description="Patch named fields of an existing AI-visible record at its exact revision, only when writes are enabled. Returns a saved receipt or conflict.")]
     async fn update_knowledge(&self, Parameters(a):Parameters<Update>)->CallToolResult {self.call("context.update",a).await}
-    #[tool(description="List compact work items only when collaboration sharing is enabled. Query or paginate; retrieve one detail separately.")]
+    #[tool(description="List shared work items. Combine a text query with status (Open, In progress, Done or Archived) before paging.")]
     async fn list_work_items(&self, Parameters(a):Parameters<WorkList>)->CallToolResult {self.call("shared.work.list",a).await}
     #[tool(description="Get a work item by UUID or project Work ID (W-0001). Read its summary or one field (objective, nextAction, links) in bounded UTF-8 windows. Use returned revision for continuation.")]
     async fn get_work_item(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("shared.work.get",a).await}
-    #[tool(description="List current chat slots, optionally filtered by Free, Reserved, Busy or Suspended. Requires collaboration sharing. No full history.")]
+    #[tool(description="List shared chat slots. Search label, role or area and optionally filter by availability (Free, Reserved, Busy or Suspended).")]
     async fn list_chat_slots(&self, Parameters(a):Parameters<ChatList>)->CallToolResult {self.call("shared.chat.list",a).await}
     #[tool(description="Read one current chat slot and compact assignment/delivery. Optional field: assignmentBrief, deliveryResult, deliveryNextAction, deliveryLinks, conversationLink. Read-only.")]
     async fn get_chat_slot(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("shared.chat.get",a).await}
