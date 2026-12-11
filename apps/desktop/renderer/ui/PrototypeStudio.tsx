@@ -690,6 +690,9 @@ function CompositionViewport({frame,nodes,edit,selected,onSelect,onAction,onNavi
     doc.head.appendChild(cloned);
    }
    const root=doc.createElement("div");root.id="root";doc.body.appendChild(root);
+   // Pointer events in the composition document never bubble to its host toolbar.
+   const frameElement=ref.current;
+   doc.addEventListener("pointermove",()=>frameElement?.dispatchEvent(new Event("architect-presentation-activity",{bubbles:true})),{passive:true});
    doc.addEventListener("keydown",event=>{if(event.key==="Escape"&&escape.current&&!event.defaultPrevented&&!doc.querySelector("dialog[open]")){event.preventDefault();escape.current();}});
    void Promise.all(pending).then(()=>{if(initialized.current===doc)setMount(root);}).catch(error=>{if(initialized.current===doc)setFailure(String(error));});
   }catch(error){setFailure(String(error));}

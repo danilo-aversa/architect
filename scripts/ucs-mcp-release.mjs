@@ -85,6 +85,8 @@ try{
  await cdp.send("Emulation.clearDeviceMetricsOverride");await cdp.detach();
  await viewer.getByLabel("Design screen").selectOption("Expanded sidebar");
  await viewer.getByLabel("Design theme").selectOption("Light");
+ // A user returning from the embedded composition can reveal a faded toolbar.
+ await viewer.frameLocator("iframe").locator(".sidebar").hover();
  await click(viewer,"Fullscreen");
  await page.waitForFunction(()=>document.fullscreenElement?.getAttribute("aria-label")==="Design presentation");
  const windowHandle=await app.browserWindow(page);

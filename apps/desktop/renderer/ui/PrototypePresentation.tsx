@@ -139,8 +139,8 @@ export function PresentationTools({children,sticky,activity,canPick,toggle,stop,
  function save(pos:Position){saved.current={x:clamp(pos.x),y:clamp(pos.y)};place(saved.current);localStorage.setItem(positionKey,JSON.stringify(saved.current));}
  useLayoutEffect(()=>{const el=ref.current,root=el?.parentElement;if(!el||!root)return;
   const observer=new ResizeObserver(()=>place(saved.current));observer.observe(el);observer.observe(root);place(saved.current);
-  root.addEventListener("pointermove",reveal);root.addEventListener("focusin",reveal);const update=()=>setShortcut(savedShortcut());window.addEventListener(shortcutKey,update);
-  return()=>{observer.disconnect();root.removeEventListener("pointermove",reveal);root.removeEventListener("focusin",reveal);window.removeEventListener(shortcutKey,update);clearTimeout(timer.current);};
+  root.addEventListener("architect-presentation-activity",reveal);root.addEventListener("pointermove",reveal);root.addEventListener("focusin",reveal);const update=()=>setShortcut(savedShortcut());window.addEventListener(shortcutKey,update);
+  return()=>{observer.disconnect();root.removeEventListener("architect-presentation-activity",reveal);root.removeEventListener("pointermove",reveal);root.removeEventListener("focusin",reveal);window.removeEventListener(shortcutKey,update);clearTimeout(timer.current);};
  },[place,reveal]);
  useEffect(()=>{setHovered(false);reveal();},[activity,reveal]);
  useEffect(()=>{reveal();},[sticky,selecting,reveal]);
