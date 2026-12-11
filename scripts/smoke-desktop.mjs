@@ -1613,17 +1613,28 @@ try{
  app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
  await page.getByText(/Core disconnected|core stopped/i).first().waitFor();
  console.log("Restore fixture: damaged workspace opened in recovery mode");
+ const staged=join(restoreDirectory,".architect-backup-Abc123.partial"),stagedJournal=staged+"-journal";
+ const unrelated=join(restoreDirectory,"unrelated.txt");
+ await Promise.all([writeFile(staged,"interrupted copy"),writeFile(stagedJournal,"SQLite journal"),writeFile(unrelated,"keep this file")]);
  await page.getByRole("button",{name:"Settings",exact:true}).click();
  await app.evaluate(({app,dialog},paths)=>{
-  let i=0;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths[i++]]});
+  let i=0;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths[i++%paths.length]]});
   dialog.showMessageBox=async()=>({response:1});app.relaunch=({args})=>{globalThis.__restoreArgs=args;};
   globalThis.__originalArchitectQuit=app.quit.bind(app);app.quit=()=>{};
  },[backupFile,restoreDirectory]);
- await page.getByRole("button",{name:"Restore backup to new directory",exact:true}).click();
+ const restoreCopy=page.getByRole("button",{name:"Restore backup to new directory",exact:true});
+ await restoreCopy.click();
+ await page.getByRole("status").filter({hasText:"Choose a different empty directory"}).waitFor();
+ await assert.rejects(access(join(restoreDirectory,"architect.sqlite")),{code:"ENOENT"});
+ assert.equal(await readFile(unrelated,"utf8"),"keep this file");
+ await rm(unrelated);
+ await restoreCopy.click();
  await page.getByRole("status").filter({hasText:"Restored copy created"}).waitFor();
+ assert.equal(await readFile(staged,"utf8"),"interrupted copy");
+ assert.equal(await readFile(stagedJournal,"utf8"),"SQLite journal");
  assert.equal((await readFile(join(restoreDirectory,"architect.sqlite"))).subarray(0,16).toString(),"SQLite format 3\0");
  assert.deepEqual(await readFile(damagedDb),damaged);
- console.log("Restore fixture: independent copy recovered with the original database preserved");
+ console.log("Restore fixture: interrupted copy retried in place with staged files and original database preserved");
  const openRestored=page.getByRole("button",{name:"Open restored copy",exact:true});
  const owner=new coreClient.CoreClient(join(applicationDir,"resources","core","architect-core.exe"),join(restoreDirectory,"architect.sqlite"));
  async function whileTargetOpen(test){

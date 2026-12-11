@@ -326,6 +326,9 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     if(sameIdentity||realpathSync(source)===realpathSync(current))throw Error("Choose a backup, not the current workspace database.");
   }
   let lastRestored=null;
+  // Match the backup staging files used by Core and SQLite. A stopped restore
+  // can leave these in the destination before architect.sqlite is published.
+  const restoreStagingFile=/^\.architect-backup-[A-Za-z0-9]{6}\.partial(?:-journal)?$/;
   ipcMain.handle("architect:restore-copy",async e=>{
     if(!trusted(e))throw Error("Operation not available.");
     const source=await dialog.showOpenDialog(win,{title:"Choose a trusted Architect SQLite backup",properties:["openFile"],filters:[{name:"SQLite database",extensions:["sqlite","db"]}]});
@@ -336,7 +339,8 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     if(dest.canceled||!dest.filePaths[0])return null;
     const directory=storageApi.outside(realpathSync(dest.filePaths[0]),storage.forbidden);
     storageApi.validate({...storage.config,paths:{...paths,data:directory}},storage.forbidden);
-    if(directory===realpathSync(data)||readdirSync(directory).length!==0)throw Error("Choose a different empty directory. Existing data is not overwritten.");
+    const containsOtherEntries=readdirSync(directory,{withFileTypes:true}).some(entry=>!entry.isFile()||!restoreStagingFile.test(entry.name));
+    if(directory===realpathSync(data)||containsOtherEntries)throw Error("Choose a different empty directory. Existing data is not overwritten.");
     validateBackupSource(backup);
     const receipt=await recoveryCall("data.restore",{source:backup,destination:join(directory,"architect.sqlite")});
     lastRestored=directory;return {...receipt,directory};
