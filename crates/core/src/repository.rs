@@ -812,24 +812,47 @@ fn semantic_search(s:&Snapshot,a:&Value)->Result<Value>{
     let (l,o)=page(a);let l=l.min(30);let mut items=Vec::new();let mut skipped=0i64;let mut more=false;let mut response_bytes=0usize;
     if kind=="text" { return text_search(s,query,&terms,exact,path,l,o); }
     let entries = s.search_entries(path);
-    // Search in stable path and source order. No unbounded sort or full JSON construction.
-    'files:for e in entries{
-        let path_matches=!exact&&terms.matches(&e.path,e.path_words.as_deref());
-        let Some(analysis)=&e.analysis else{continue;};
-        let Some(hash)=&e.hash else{continue;};
-        let observations=match kind{"calls"=>&analysis.calls,"references"=>&analysis.references,_=>&analysis.facts};
-        for fact in observations{
-            if fact.is_import!=(kind=="imports"){continue;}
-            let matches=if exact{fact.name==query}else{path_matches||terms.matches(&fact.name,fact.name_words.as_deref())};if !matches{continue;}
-            if skipped<o{skipped+=1;continue;}
-            if items.len()>=l as usize{more=true;break 'files;}
-            let mut item=fact.json();
-            item["path"]=json!(e.path);item["hash"]=json!(hash);item["language"]=json!(analysis.grammar.label());
-            item["parseStatus"]=json!(analysis.status);item["syntaxErrors"]=json!(analysis.syntax_errors);
-            if fact.is_import{item["resolution"]=resolution(s,&e.path,fact);}
-            let cost=serde_json::to_vec(&item)?.len();
-            if !items.is_empty()&&response_bytes+cost>512*1024{more=true;break 'files;}
-            response_bytes+=cost;items.push(item);
+    // Search syntax names first. A path-only hit still helps users explore a
+    // file, but cannot by itself establish that a call targets the search term.
+    // Each pass preserves path/source order without sorting or retaining hits.
+    'pages: for path_only in [false, true] {
+        if path_only && (exact || query.is_empty()) {
+            break;
+        }
+        for entry in entries {
+            if path_only && !terms.matches(&entry.path, entry.path_words.as_deref()) {
+                continue;
+            }
+            let (Some(analysis), Some(hash)) = (&entry.analysis, &entry.hash) else { continue; };
+            let observations = match kind {
+                "calls" => &analysis.calls,
+                "references" => &analysis.references,
+                _ => &analysis.facts,
+            };
+            for fact in observations {
+                if fact.is_import != (kind == "imports") { continue; }
+                let name_matches = if exact { fact.name == query } else {
+                    terms.matches(&fact.name, fact.name_words.as_deref())
+                };
+                if name_matches == path_only { continue; }
+                if skipped < o { skipped += 1; continue; }
+                if items.len() >= l as usize { more = true; break 'pages; }
+                let mut item = fact.json();
+                item["path"] = json!(entry.path);
+                item["hash"] = json!(hash);
+                item["language"] = json!(analysis.grammar.label());
+                item["parseStatus"] = json!(analysis.status);
+                item["syntaxErrors"] = json!(analysis.syntax_errors);
+                if path_only { item["matchBasis"] = json!("path"); }
+                if fact.is_import { item["resolution"] = resolution(s, &entry.path, fact); }
+                let cost = serde_json::to_vec(&item)?.len();
+                if !items.is_empty() && response_bytes + cost > 512 * 1024 {
+                    more = true;
+                    break 'pages;
+                }
+                response_bytes += cost;
+                items.push(item);
+            }
         }
     }
     let incomplete = if path.is_some() {
@@ -1436,6 +1459,30 @@ fn inspect(_: Here) {}
         let updated=scan(&root,Some(&restarted),&job(),false).unwrap();
         assert_eq!(query_lib(&updated,group)["partialResolution"],true);
         assert_eq!(query_lib(&updated,group)["candidates"],json!(["src/inline/nested.rs","src/regular.rs"]));
+        fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn semantic_name_hits_precede_path_only_hits_across_pages() {
+        let temp = std::env::temp_dir().join(format!("architect-ranked-symbols-{}", Uuid::new_v4()));
+        fs::create_dir(&temp).unwrap();
+        let root = temp.canonicalize().unwrap();
+        fs::write(root.join("a-max-satisfying.js"), "function wrapper() { unrelated() }").unwrap();
+        fs::write(root.join("z-main.js"), "function maxSatisfying() {}\nmaxSatisfying();").unwrap();
+        let snapshot = scan(&root, None, &job(), false).unwrap();
+        for (kind, incidental) in [("symbols", "wrapper"), ("calls", "unrelated")] {
+            let mut query = json!({"query":"maxSatisfying","kind":kind,"limit":1});
+            let first = semantic_search(&snapshot, &query).unwrap();
+            assert_eq!(first["items"][0]["name"], "maxSatisfying");
+            assert!(first["items"][0].get("matchBasis").is_none());
+            assert_eq!(first["nextOffset"], 1);
+            query["offset"] = first["nextOffset"].clone();
+            let second = semantic_search(&snapshot, &query).unwrap();
+            assert_eq!(second["items"][0]["name"], incidental);
+            assert_eq!(second["items"][0]["matchBasis"], "path");
+            assert!(second["nextOffset"].is_null());
+            query["matchMode"] = json!("exact");
+            assert_eq!(semantic_search(&snapshot, &query).unwrap()["items"], json!([]));
+        }
         fs::remove_dir_all(temp).unwrap();
     }
     #[test]
