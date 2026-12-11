@@ -346,7 +346,9 @@ mod tests{
         assert_eq!(links.len(),1);assert_eq!(links[0]["association"],"work reference");
         assert!(links[0]["reviewHint"].as_str().unwrap().contains("merged"));assert_eq!(links[0]["possibleImpact"]["provenance"],"Inferred");
         for (next, expected) in [("Review PR #8.",1),("Review owner/repo#8",1),("Review other/repo#8",0),
-            ("Review https://github.com/other/repo/pull/8",0),("Review item #8",0),("Review issue #8",0)] {
+            ("Review https://github.com/other/repo/pull/8",0),("Review item #8",0),("Review issue #8",0),
+            ("Verify whether PR #8 has been merged before rollout",1),("Confirm that PR #8 was merged",1),
+            ("PR #8 is merged?",1),("Merged PR #8?",1),("Verifica se la PR #8 è integrata prima del rilascio",1)] {
             let other = Uuid::new_v4().to_string();
             collaboration::dispatch(&mut c,"work.save",&json!({"projectId":p,"id":other,"requestId":Uuid::new_v4().to_string(),
                 "title":"Review","objective":"","status":"Open","nextAction":next,"owner":"","area":"","priority":"Normal","links":""})).unwrap();
