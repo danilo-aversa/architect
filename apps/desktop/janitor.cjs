@@ -30,8 +30,8 @@ function createSession(root){
  fs.mkdirSync(dir,{mode:0o700});fs.writeFileSync(path.join(dir,".architect-session.json"),JSON.stringify({version:1,name,pid:process.pid}),{flag:"wx",mode:0o600});return dir;
 }
 class Janitor{
- constructor({paths,activeTemp,now=()=>Date.now(),isAlive=alive,cache=null}){
-  this.paths=Object.fromEntries(Object.entries(paths).map(([k,p])=>[k,canonicalRoot(p)]));this.activeTemp=canonicalRoot(activeTemp);this.now=now;this.isAlive=isAlive;this.cache=cache;this.busy=null;this.timer=null;this.closed=false;this.last=null;this.policy={...DEFAULTS};this.warning="";
+ constructor({paths,activeTemp,now=()=>Date.now(),isAlive=alive,cache=null,cleanSources=null}){
+  this.paths=Object.fromEntries(Object.entries(paths).map(([k,p])=>[k,canonicalRoot(p)]));this.activeTemp=canonicalRoot(activeTemp);this.now=now;this.isAlive=isAlive;this.cache=cache;this.busy=null;this.timer=null;this.closed=false;this.last=null;this.policy={...DEFAULTS};this.cleanSources=cleanSources;this.warning="";
   this.policyFile=path.join(this.paths.configuration,"janitor-policy.json");
   try{const s=fs.lstatSync(this.policyFile);if(!s.isFile()||s.isSymbolicLink()||s.size>4096)throw Error();this.policy=sane(JSON.parse(fs.readFileSync(this.policyFile,"utf8")));}catch(e){if(e.code!=="ENOENT")this.warning="Invalid saved maintenance policy; defaults used.";}
  }
@@ -118,6 +118,7 @@ class Janitor{
   await expired(this.paths.mcp,MCP_TMP,DAY);
   await expired(this.paths.cache,/^architect-repository-(?:[0-9a-f]{64}-[0-3]\.json|[0-9a-f-]{36}\.tmp)$/,7*DAY);
   if(!this.closed&&this.cache){try{r.cacheBefore=await this.cache.getCacheSize();if(r.cacheBefore>policy.cacheMB*MB){await this.cache.clearCache();r.cacheAfter=await this.cache.getCacheSize();r.removedBytes+=Math.max(0,r.cacheBefore-r.cacheAfter);}else r.cacheAfter=r.cacheBefore;}catch{r.skipped++;}}
+  if(!this.closed&&this.cleanSources){try{await this.cleanSources();}catch{r.skipped++;}}
   this.last=r;return {...this.status(),busy:false};
  }
 }
