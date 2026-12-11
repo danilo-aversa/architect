@@ -952,7 +952,6 @@ fn shared_record_relations(c: &Connection, p: &str, a: &Value, kind: &str) -> Re
     let (limit,offset)=page(a);
     let limit=a["limit"].as_i64().unwrap_or(limit.min(5)).clamp(1,20);
     if kind == "note" && a["targetKind"] == "source" {
-        ensure!(a["repositoryScope"].is_string(),"Repository sharing not enabled");
         return shared_sources(c,p,record,a,limit,offset);
     }
     ensure!(matches!(a["targetKind"].as_str(), None | Some("all" | "entity")),
@@ -1064,7 +1063,8 @@ fn shared_external_relations(c:&Connection,p:&str,i:&str,a:&Value,kind:&str,limi
     shared_page(a,items,more,offset,json!({"entityId":i,"targetKind":kind}))
 }
 pub(super) fn shared_sources(c:&Connection,p:&str,i:&str,a:&Value,limit:i64,offset:i64)->Result<Value>{
-    // Snapshot scope is injected by the bridge, never accepted from an AI tool schema.
+    // Snapshot scope is injected by the bridge.
+    ensure!(a["repositoryScope"].is_string(),"Repository sharing not enabled");
     let allowed=repository::shared_reference_index(c,p,a)?;
     let attachment=root_revision(c,p)?;
     // Query only matching attachment. A reference to a file removed from the
@@ -1906,7 +1906,8 @@ mod tests{
         assert!(!incoming.to_string().contains("PRIVATE_"));
         back["id"]=json!(private);
         assert!(dispatch(&mut c,"architecture.shared.relations",&back).is_err());
-        let mut hidden=a.clone();hidden["targetKind"]=json!("source");assert!(dispatch(&mut c,"architecture.shared.relations",&hidden).is_err());
+        let mut hidden=a.clone();hidden["targetKind"]=json!("source");
+        assert_eq!(dispatch(&mut c,"architecture.shared.relations",&hidden).unwrap_err().to_string(),"Repository sharing not enabled");
         let mut e=e;e["description"]=json!("🌊 \"\\\n".repeat(900));let expected=e["description"].as_str().unwrap().to_owned();dispatch(&mut c,"architecture.save",&e).unwrap();
         let mut req=json!({"projectId":p,"id":e["id"],"revision":"2","bodyOffset":0,"budgetBytes":1024});let mut all=String::new();
         loop{let r=dispatch(&mut c,"architecture.shared.get",&req).unwrap();assert!(context::fits(&r,1024).unwrap());all.push_str(r["value"].as_str().unwrap());if let Some(next)=r["nextOffset"].as_u64(){req["bodyOffset"]=json!(next);}else{break;}}
