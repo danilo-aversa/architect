@@ -202,6 +202,12 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m {
       "data.backup"=>backup::create(c,Path::new(field(a,"path",16384,true)?)),
       "data.inspect"=>backup::inspect(Path::new(field(a,"path",16384,true)?)),
+      "data.workspace.available"=>{
+        let path=Path::new(field(a,"path",16384,true)?);
+        ensure!(path.is_file(),"The selected workspace database is unavailable");
+        let _lock=lock_workspace(path)?;
+        Ok(json!({"available":true}))
+      },
       "data.restore"=>backup::restore(Path::new(field(a,"source",16384,true)?),Path::new(field(a,"destination",16384,true)?)),
       "ping"=>Ok(json!({"protocol":1,"version":env!("CARGO_PKG_VERSION")})),
       m if m.starts_with("github.")=>github_cache::dispatch(c,m,a),
@@ -241,15 +247,42 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
       _=>bail!("Unknown operation"),
     }
 }
+fn lock_workspace(path: &Path) -> Result<fs::File> {
+    // Independently configured Electron profiles still share the database lock.
+    let mut lock_path = path.as_os_str().to_os_string();
+    lock_path.push(".lock");
+    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+        .open(lock_path).context("Open workspace lock")?;
+    file.try_lock().context("Workspace already open in another Architect process")?;
+    Ok(file)
+}
 fn main()->Result<()>{
-    let mut args=std::env::args_os().skip(1);ensure!(args.next().as_deref()==Some(std::ffi::OsStr::new("--db")),"Usage: architect-core --db PATH");
-    let path=args.next().ok_or_else(||anyhow!("Missing database path"))?;let cache_dir=match args.next(){None=>None,Some(flag) if flag==std::ffi::OsStr::new("--cache")=>Some(args.next().ok_or_else(||anyhow!("Missing cache path"))?),_=>bail!("Unexpected argument")};ensure!(args.next().is_none(),"Unexpected argument");
-    // The UI profile can be moved independently of the database. Prevent a second
-    // core from writing the same workspace even with different Electron profiles.
-    let mut lock_path=path.clone();lock_path.push(".lock");
-    let workspace_lock=OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path).context("Open workspace lock")?;
-    workspace_lock.try_lock().context("Workspace already open in another Architect process")?;
-    let mut c=open(Path::new(&path))?;if let Some(dir)=cache_dir{let _=repository::configure_cache(Path::new(&dir),Path::new(&path));}let mut input=BufReader::new(io::stdin().lock());let mut output=BufWriter::new(io::stdout().lock());
+    use std::ffi::OsStr;
+    let mut args = std::env::args_os().skip(1);
+    ensure!(args.next().as_deref()==Some(OsStr::new("--db")),"Usage: architect-core --db PATH");
+    let db = args.next().ok_or_else(|| anyhow!("Missing database path"))?;
+    let path = Path::new(&db);
+    let mut existing = false;
+    let mut cache_dir = None;
+    while let Some(flag) = args.next() {
+        if flag == OsStr::new("--cache") && cache_dir.is_none() {
+            cache_dir = Some(args.next().ok_or_else(|| anyhow!("Missing cache path"))?);
+        } else if flag == OsStr::new("--existing") && !existing {
+            existing = true;
+        } else {
+            bail!("Unexpected argument");
+        }
+    }
+    let _workspace_lock = lock_workspace(path)?;
+    let mut c = if existing {
+        init(open_sqlite(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?)?
+    } else {
+        open(path)?
+    };
+    if let Some(dir) = cache_dir {
+        let _ = repository::configure_cache(Path::new(&dir), path);
+    }
+    let mut input=BufReader::new(io::stdin().lock());let mut output=BufWriter::new(io::stdout().lock());
     loop{
         let mut line=Vec::new();let size=input.read_until(b'\n',&mut line)?;if size==0{break;}
         let v=match serde_json::from_slice::<Value>(&line){Ok(v)=>v,Err(_)=>{writeln!(output,"{{\"id\":null,\"ok\":false,\"error\":\"Invalid JSON\"}}")?;output.flush()?;continue;}};
