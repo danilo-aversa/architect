@@ -40,6 +40,10 @@ For a decision, use decision_links when available to follow visible supersession
 
 ## Task packets
 
+A task packet resolves full Knowledge UUIDs in the Work Item links field. Follow `supersededBy` when present. For impact, use `architecture_relationships` with `subjectKind=note` and the visible Knowledge ID to find directly linked components. Use the existing Knowledge `kind` filter for targeted searches. For a document body match, pass the returned section revision and UTF-8 `bodyOffset` directly to `get_document_section`.
+
+On resume, send `knownPacketRevision` from your saved packet with the same task, query and budget. Keep the saved fields on `unchanged`. On `changed`, replace the listed top-level fields, delete keys in `removed`, and save the returned packet revision and change cursor. A full packet replaces the previous view. Small budgets may omit the optional revision. These updates cover the returned packet. Use domain-specific continuations for omitted results.
+
 Use context_for_task with the exact Work Item UUID for a compact startup packet when useful; optionally supply a focused query. It prioritizes applicable standing rules and explicit authored relations, then lexical hits in enabled domains, under one aggregate budget. A bound worker can request only an assigned Work Item. Use current_chat for assignment/delivery excerpts and named field windows, and follow stable references rather than treating the packet as exhaustive. rulesStatus indicates whether all applicable visible rule pointers fit. Use standing_rules with the returned ruleArea and retrieve the relevant complete bodies by ID/revision. Do not equate excerpts or an omitted page with a complete rule set.
 
 When GitHub cache sharing is explicitly enabled, use github_cache_status for attachment and freshness, search_github_cache with kind issues or commits, then get_github_observation for one cached key. Search_project domains githubIssues/githubCommits return compact observed pointers. Cached observations are not proof of live state; do not treat absent results as deletion.

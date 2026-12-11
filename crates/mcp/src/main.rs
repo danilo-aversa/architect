@@ -99,6 +99,8 @@ struct Overview { #[serde(skip_serializing_if="Option::is_none")] budget_bytes:O
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct Search {
+    /// Optional Knowledge kind, for example Decision or Requirement.
+    #[serde(skip_serializing_if="Option::is_none")] kind:Option<String>,
     /// Targeted search terms. Empty returns a compact list.
     query:String,
     #[serde(skip_serializing_if="Option::is_none")] limit:Option<u32>,
@@ -239,7 +241,9 @@ struct ArchitectureSearch { query:String,limit:Option<u32>,offset:Option<u32>,bu
 struct ArchitectureGet { id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>,field:Option<String>,historical:Option<bool>,archived:Option<bool> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct ArchitectureRelations { id:String,target_kind:Option<String>,generation:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>,archived:Option<bool> }
+struct ArchitectureRelations { id:String,
+    /// Use note to find components with authored links to a visible Knowledge record.
+    subject_kind:Option<String>,target_kind:Option<String>,generation:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>,archived:Option<bool> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct ArchitectureCreate { id:String,name:String,kind:String,status:String,description:String,model:Value }
@@ -293,7 +297,11 @@ struct UnifiedSearch {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct TaskContext {id:String,query:Option<String>,budget_bytes:Option<u32>}
+struct TaskContext {
+    id:String,query:Option<String>,budget_bytes:Option<u32>,
+    /// Reuse a prior packet. Apply changed fields and remove listed keys, or retain it on unchanged.
+    known_packet_revision:Option<String>,
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct StandingRules {rule_area:Option<String>,limit:Option<u32>,cursor:Option<String>,budget_bytes:Option<u32>}

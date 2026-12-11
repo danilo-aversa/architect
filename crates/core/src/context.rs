@@ -1,4 +1,5 @@
 //! Model-facing, scoped and bounded project-memory operations.
+pub(super) mod query;
 use super::*;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash,Hasher};
@@ -138,41 +139,51 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let q=a.get("query").and_then(Value::as_str).unwrap_or("").trim();
     ensure!(q.len()<=1024,"Search is too long");
     let seq=sequence(c,p)?;let b=budget(a);let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20);
-    let cursor_key=format!("knowledge-search-v2:{q}");
+    let kind = a["kind"].as_str().unwrap_or("");
+    ensure!(kind.is_empty() || NOTE_KINDS.contains(&kind),"Invalid Knowledge kind");
+    let cursor_key=format!("knowledge-search-v3:{kind}:{q}");
     let offset=if let Some(token)=a.get("cursor").and_then(Value::as_str){
         let o=token.split(':').next().unwrap_or("").parse::<i64>().context("Invalid cursor")?;
         ensure!((0..=1_000_000).contains(&o)&&cursor(p,&cursor_key,seq,o)==token,"Cursor expired or search changed; restart search");o
     }else{0};
-    let terms:Vec<String>=q.split(|ch:char|!ch.is_alphanumeric()).filter(|v|!v.is_empty()).take(16).map(|v|format!("\"{}\"*",v)).collect();
-    let items=if !q.is_empty()&&!terms.is_empty(){
-        // BM25 uses statistics from the entire index. Rank by matches in the
-        // record's fields so out-of-scope writes cannot reorder a project cursor.
-        let any_term=terms.join(" OR ");
+    let exact = if Uuid::parse_str(q).is_ok() {
+        c.query_row("SELECT id,kind,title,revision,summary,provenance,updated_at,'' FROM notes
+            WHERE project_id=? AND id=? COLLATE NOCASE AND visibility='AI' AND archived=0 AND (?3='' OR kind=?3)",
+            params![p,q,kind],hit).optional()?
+    } else { None };
+    let mut items=if let Some(query)=query::Query::parse(q){
         let mut st=c.prepare("SELECT n.id,n.kind,n.title,n.revision,n.summary,n.provenance,n.updated_at,snippet(notes_fts,2,'','',' … ',16)
  FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid
- WHERE notes_fts MATCH :matches AND n.project_id=:project AND n.visibility='AI' AND n.archived=0
- ORDER BY (n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :title)) DESC,
+ WHERE notes_fts MATCH :matches AND n.project_id=:project AND n.visibility='AI' AND n.archived=0 AND (:kind='' OR n.kind=:kind) AND (:exact IS NULL OR n.id<>:exact)
+ ORDER BY (n.title=:literal COLLATE NOCASE) DESC,
+          (n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :title)) DESC,
           (n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :summary)) DESC,
           (n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :phrase)) DESC,
           n.updated_at DESC,n.id LIMIT :limit OFFSET :offset")?;
         let rows=st.query_map(rusqlite::named_params!{
-            ":matches": terms.join(" AND "),
+            ":matches": query.matches,
+            ":literal": q,
+            ":kind": kind,
+            ":exact": exact.as_ref().and_then(|item| item["id"].as_str()),
             ":project": p,
-            ":title": format!("title : ({any_term})"),
-            ":summary": format!("summary : ({any_term})"),
-            ":phrase": format!("body : ({})", terms.join(" + ")),
+            ":title": format!("title : ({})", query.fields),
+            ":summary": format!("summary : ({})", query.fields),
+            ":phrase": format!("body : ({})", query.phrase),
             ":limit": limit+1,
-            ":offset": offset,
+            ":offset": if exact.is_some(){(offset-1).max(0)}else{offset},
         },hit)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
     }else{
         let mut st=c.prepare("SELECT id,kind,title,revision,summary,provenance,updated_at,'' FROM notes WHERE project_id=? AND visibility='AI' AND archived=0
- AND (?='' OR instr(lower(title||' '||summary||' '||body),lower(?))>0) ORDER BY updated_at DESC,id LIMIT ? OFFSET ?")?;
-        let rows=st.query_map(params![p,q,q,limit+1,offset],hit)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
+ AND (?2='' OR instr(lower(title||' '||summary||' '||body),lower(?2))>0) AND (?3='' OR kind=?3) ORDER BY updated_at DESC,id LIMIT ?4 OFFSET ?5")?;
+        let rows=st.query_map(params![p,q,kind,limit+1,offset],hit)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
     };
+    if offset==0 { if let Some(item)=exact { items.insert(0,item); } }
     let envelope=|list:&Vec<Value>|json!({"projectId":p,"items":list,"nextCursor":if list.len()<items.len(){Some(cursor(p,&cursor_key,seq,offset+list.len() as i64))}else{None},"truncated":list.len()<items.len()});
     let mut list=Vec::new();
     for item in items.iter().take(limit as usize){
-        list.push(item.clone());
+        let mut detail = item.clone();
+        chronology::include_successor(c,p,&mut detail)?;
+        list.push(detail);
         if !fits(&envelope(&list),b)?{
             list.pop();
             if list.is_empty(){
@@ -344,6 +355,34 @@ mod tests{
         let last=dispatch(&mut c,"context.changes",&json!({"projectId":p,"since":"2","until":delta["until"]})).unwrap();
         assert_eq!(last["items"][0]["action"],"removed");assert_eq!(last["nextSince"],"3");
         assert!(dispatch(&mut c,"context.get",&json!({"projectId":p,"id":first["id"]})).is_err());
+    }
+    #[test]
+    fn search_handles_title_id_concepts_and_kind_without_expanding_scope() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c, "Reader");
+        let exact = add(&mut c, &p, "Context contract", "AI", "Stable pointer.");
+        add(&mut c, &p, "Context contract appendix", "AI", "Context contract.");
+        let dirty = add(&mut c, &p, "Dirty guards", "AI", "Navigation.");
+        let private = add(&mut c, &p, "Dirty guards", "Local", "Local design.");
+        for (q,id) in [("Context contract",&exact["id"]),(exact["id"].as_str().unwrap(),&exact["id"]),
+            ("how to avoid losing edits when AI updates a document",&dirty["id"]),("modifiche non salvate",&dirty["id"])] {
+            let r=search(&c,&json!({"projectId":p,"query":q})).unwrap();
+            assert_eq!(r["items"][0]["id"],*id);
+            assert!(!r.to_string().contains(private["id"].as_str().unwrap()));
+        }
+        let mention=add(&mut c,&p,"Cross reference","AI",exact["id"].as_str().unwrap());
+        let mut by_id=json!({"projectId":p,"query":exact["id"],"limit":1});
+        let first=search(&c,&by_id).unwrap();
+        assert_eq!(first["items"][0]["id"],exact["id"]);
+        by_id["cursor"]=first["nextCursor"].clone();
+        assert_eq!(search(&c,&by_id).unwrap()["items"][0]["id"],mention["id"]);
+        let mut args=json!({"projectId":p,"query":"Context contract","kind":"Note","limit":1});
+        args["cursor"]=search(&c,&args).unwrap()["nextCursor"].clone();
+        args["kind"]=json!("Requirement");
+        assert!(search(&c,&args).is_err());
+        args.as_object_mut().unwrap().remove("cursor");
+        assert_eq!(search(&c,&args).unwrap()["items"],json!([]));
+        assert_eq!(search(&c,&json!({"projectId":p,"query":private["id"]})).unwrap()["items"],json!([]));
     }
     #[test]
     fn search_prefers_title_summary_and_body_phrase_matches() {

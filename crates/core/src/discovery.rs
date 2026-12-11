@@ -1,6 +1,7 @@
 //! Bounded cross-domain discovery. Scope is injected by the trusted desktop
 //! bridge, never inferred from query text or provided by the MCP caller.
 use super::*;
+mod packet;
 use std::collections::HashSet;
 #[derive(Debug)]
 pub(super) struct DomainAccessDenied;
@@ -23,7 +24,7 @@ fn enabled(scope:&Value,domain:&str)->bool{
 }
 fn hit(domain:&str,v:&Value,r:&Value,scope:&Value)->Value{
     let title=|key:&str|context::clip(v[key].as_str().unwrap_or(""),128).to_owned();
-    match domain{
+    let mut pointer=match domain{
         "knowledge"=>json!({"domain":domain,"title":title("title"),"kind":v["kind"],"revision":v["revision"],"id":v["id"]}),
         "architecture"=>json!({"domain":domain,"title":title("name"),"kind":v["kind"],"revision":v["revision"],"id":v["id"],"status":v["status"]}),
         "documents"=>json!({"domain":domain,"title":title("title"),"documentId":r["documentId"],"id":v["id"],"revision":v["revision"],"depth":v["depth"]}),
@@ -35,7 +36,11 @@ fn hit(domain:&str,v:&Value,r:&Value,scope:&Value)->Value{
         "register"=>json!({"domain":domain,"registerId":scope["registerId"],"rowId":v["id"],"position":v["position"]}),
         "githubIssues"|"githubCommits"=>json!({"domain":domain,"repositoryId":r["repositoryId"],"key":v["key"],"title":title("title"),"kind":v["kind"],"state":v["state"],"url":v["url"],"provenance":"Observed"}),
         _=>Value::Null
+    };
+    for key in ["bodyOffset","supersededBy"] {
+        if let Some(value) = v.get(key) { pointer[key] = value.clone(); }
     }
+    pointer
 }
 fn query_domain(c:&mut Connection,p:&str,q:&str,domain:&str,scope:&Value,n:i64)->Result<(Vec<Value>,bool,bool)>{
     let mut a=json!({"projectId":p,"query":q,"limit":n,"budgetBytes":32768});
@@ -103,7 +108,11 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
     // Interleave instead of exhausting the budget on the first domain.
     let mut consumed=vec![0usize;groups.len()];
     for rank in 0..n as usize{
-        for (i,group) in groups.iter().enumerate(){
+        let mut order: Vec<_> = (0..groups.len()).collect();
+        order.sort_by_key(|i| !groups[*i].get(rank).is_some_and(|item|
+            ["id","title","path","workId"].iter().any(|key| item[*key].as_str().is_some_and(|s| s.eq_ignore_ascii_case(q)))));
+        for i in order {
+            let group=&groups[i];
             let Some(item)=group.get(rank)else{continue;};
             if consumed[i]!=rank{continue;}
             result["items"].as_array_mut().unwrap().push(item.clone());
@@ -119,6 +128,38 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
     }
     context::bounded(result,b)
 }
+// Resolve canonical UUIDs in the existing authored links field. Keep the
+// original text authoritative and never guess a missing or shortened ID.
+fn work_knowledge(c: &Connection, project: &str, links: &str, result: &mut Value, budget: usize) -> Result<()> {
+    let ids = links.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
+        .filter(|s| s.len() == 36).filter_map(|s| Uuid::parse_str(s).ok());
+    let mut seen = HashSet::new();
+    let mut lookup = c.prepare("SELECT id,kind,title,revision,summary,provenance FROM notes
+        WHERE project_id=? AND id=? AND visibility='AI' AND archived=0")?;
+    for id in ids {
+        if !seen.insert(id) { continue; }
+        if seen.len() > 32 { result["linksOmitted"] = json!(true); break; }
+        let item = lookup.query_row(params![project,id.to_string()], |row| {
+            let title: String = row.get(2)?;
+            let summary: String = row.get(4)?;
+            Ok(json!({"id":row.get::<_,String>(0)?,"kind":row.get::<_,String>(1)?,
+                "title":context::clip(&title,128),"revision":row.get::<_,i64>(3)?.to_string(),
+                "summary":context::clip(&summary,180),"provenance":row.get::<_,String>(5)?}))
+        }).optional()?;
+        let Some(mut item) = item else { continue; };
+        chronology::include_successor(c, project, &mut item)?;
+        if result["linkedKnowledge"].is_null() { result["linkedKnowledge"] = json!([]); }
+        result["linkedKnowledge"].as_array_mut().unwrap().push(item);
+        if !context::fits(result, budget)? {
+            let items = result["linkedKnowledge"].as_array_mut().unwrap();
+            items.pop();
+            if items.is_empty() { result.as_object_mut().unwrap().remove("linkedKnowledge"); }
+            result["linksOmitted"] = json!(true);
+            break;
+        }
+    }
+    Ok(())
+}
 // Explicit task context: authoritative Work Item plus direct authored links,
 // then optional lexical discovery. One response budget, no execution gate.
 pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
@@ -131,7 +172,7 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
     let clip=|k:&str,n:usize|context::clip(work[k].as_str().unwrap_or(""),n).to_owned();
     let overview=context::dispatch(c,"context.overview",&json!({"projectId":p}))?;
     let mut result=json!({"projectId":p,"changeCursor":overview["changeCursor"],"work":{"id":w,"workId":work["workId"],"revision":work["revision"],"title":clip("title",120),"status":work["status"],"objectiveExcerpt":clip("objective",200),"nextActionExcerpt":clip("nextAction",120)},
-        "linkedArchitecture":[],"linkedMore":false,"searchHits":[],"searchDomains":[],"searchOmitted":false,"rules":[],"rulesStatus":"more"});
+        "linkedArchitecture":[],"linkedMore":false,"searchHits":[],"searchDomains":[],"searchOmitted":false,"rules":[],"rulesStatus":"more","linksOmitted":false});
     if !context::fits(&result,b)?{result["work"].as_object_mut().unwrap().remove("objectiveExcerpt");result["work"].as_object_mut().unwrap().remove("nextActionExcerpt");}
     ensure!(context::fits(&result,b)?,"Budget too small for task identity");
     if let Some(slot)=worker{
@@ -159,6 +200,7 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
     }
     let complete=result["rules"].as_array().unwrap().len()==rule_items.len()&&rule_page["nextCursor"].is_null();
     result["rulesStatus"]=json!(if complete{"all pointers"}else{"more"});
+    work_knowledge(c,p,work["links"].as_str().unwrap_or(""),&mut result,b)?;
     if scope["architecture"]==true{
         let mut st=c.prepare("SELECT a.id,a.name,a.kind,a.status,a.revision,e.relation FROM architecture_edges e JOIN architecture_entities a ON a.project_id=e.project_id AND a.id=e.from_id WHERE e.project_id=? AND e.target_kind='work' AND e.target_id=? AND e.archived=0 AND a.archived=0 ORDER BY a.name,a.id,e.id LIMIT 9")?;
         let rows=st.query_map(params![p,w],|r|{let title:String=r.get(1)?;Ok(json!({"id":r.get::<_,String>(0)?,"title":context::clip(&title,120),"kind":r.get::<_,String>(2)?,"status":r.get::<_,String>(3)?,"revision":r.get::<_,i64>(4)?.to_string(),"relation":r.get::<_,String>(5)?}))})?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -186,12 +228,19 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
         else{
             for v in found["items"].as_array().unwrap(){
                 if v["domain"]=="work"&&v["id"]==w{continue;}
+                let known = match v["domain"].as_str() {
+                    Some("knowledge") => ["rules","linkedKnowledge"].as_slice(),
+                    Some("architecture") => ["linkedArchitecture"].as_slice(),
+                    _ => &[],
+                };
+                if known.iter().any(|key| result[*key].as_array().is_some_and(|items|
+                    items.iter().any(|item| item["id"]==v["id"]))) { continue; }
                 result["searchHits"].as_array_mut().unwrap().push(v.clone());
                 if !context::fits(&result,b)?{result["searchHits"].as_array_mut().unwrap().pop();result["searchOmitted"]=json!(true);}
             }
         }
     }
-    context::bounded(result,b)
+    packet::finish(result,scope,&query,a["knownPacketRevision"].as_str(),b)
 }
 
 #[cfg(test)]
