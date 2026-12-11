@@ -652,7 +652,7 @@ impl Architect {
     async fn create_document_section(&self, Parameters(a):Parameters<DocumentSectionCreate>)->CallToolResult {self.call("document.shared.create",a).await}
     #[tool(description="Discover relevant pointers across the explicitly shared project domains using one total response budget. Returns compact results, not full bodies. If a domain has more results, use its dedicated search tool; unavailable or partial domains are not proof of absence.")]
     async fn search_project(&self, Parameters(a):Parameters<UnifiedSearch>)->CallToolResult {self.call("context.unified",a).await}
-    #[tool(description="Read the scope, freshness and last observed page of each shared GitHub collection. lastPage.hasMore reports the upstream continuation at lastPage.checkedAt. Reads the cache only.")]
+    #[tool(description="Read the scope, freshness and last observed page of each shared GitHub collection. lastPage.hasMore reports the upstream continuation at lastPage.checkedAt. Small budgets may omit lastPage. Reads the cache only.")]
     async fn github_cache_status(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("github.shared.status",a).await}
     #[tool(description="Search cached GitHub observations in kind issues (includes PRs) or commits. Cached results may be stale or incomplete. Continue with revision and nextOffset.")]
     async fn search_github_cache(&self, Parameters(a):Parameters<GithubSearch>)->CallToolResult {self.call("github.shared.search",a).await}
