@@ -5,6 +5,7 @@ mod ui_transfer;
 mod external_ucs;
 mod graph_map;
 mod quality_rules;
+pub(crate) mod source;
 pub(super) fn migrate_map(c:&mut Connection)->Result<()>{graph_map::migrate(c)}
 
 const ENTITY:&str="id,project_id,name,kind,status,description,revision,archived,updated_at,model_json";
@@ -398,6 +399,10 @@ fn validate_ui_at(model:&Value,ancestors:&[String])->Result<Value>{
     let initial=ui.get("initialScreen").and_then(Value::as_str).filter(|s|!s.is_empty()).or_else(||if spatial{frames.first().and_then(|f|f["name"].as_str())}else{nodes.first().and_then(|n|n["screen"].as_str())}).unwrap_or("");
     ensure!(initial.is_empty()||screens.contains(initial),"Invalid initial prototype screen");record["initialScreen"]=json!(initial);
     record["nodes"]=json!(nodes);
+    if let Some(src)=ui.get("source"){
+        ensure!(subtype=="Prototype"&&record["nodes"].as_array().is_some_and(Vec::is_empty)&&!spatial&&ui.get("externalComposition").is_none()&&src["format"]=="architect-source-v1"&&ui_assets::valid_hash(s(src,"rootHash")?),"Invalid executable source reference");
+        record["source"]=src.clone();
+    }
     if let Some(library)=ui.get("externalLibrary"){ensure!(subtype=="Design system"&&key=="library.external"&&!spatial&&record["nodes"].as_array().is_some_and(|n|n.is_empty())&&ui.get("externalComposition").is_none(),"Project library requires an exclusive Design system record");record["externalLibrary"]=external_ucs::validate_library(library)?;}
     if let Some(external)=ui.get("externalComposition"){ensure!(subtype=="Prototype"&&!spatial&&record["nodes"].as_array().is_some_and(|n|n.is_empty()),"External UCS requires an exclusive canonical prototype");record["externalComposition"]=external_ucs::validate(external)?;}
     if spatial{record["frames"]=json!(frames);}
@@ -543,6 +548,10 @@ fn save_entity_at(c:&mut Connection,p:&str,a:&Value,map_position:bool)->Result<V
     let description=field(a,"description",16*1024,false)?;
     let tx=c.transaction()?;get_project(&tx,p)?;
     let validated:Value=serde_json::from_str(&model)?;
+    // Only the source transaction may attach or replace the immutable tree.
+    let previous:Option<String>=tx.query_row("SELECT json_extract(model_json,'$.ui.source') FROM architecture_entities WHERE project_id=? AND id=?",params![p,i],|r|r.get(0)).optional()?.flatten();
+    let previous=previous.map(|s|serde_json::from_str::<Value>(&s)).transpose()?;
+    ensure!(previous.as_ref()==validated["ui"].get("source"),"Use a source edit to create or change an executable prototype");
     external_ucs::scope(&validated["ui"],p)?;
     external_ucs::registered_library(&tx,p,i,&validated["ui"])?;
     validate_reusable_references(&tx,p,&validated["ui"])?;
@@ -709,13 +718,14 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
       AND (?9='' OR COALESCE(json_extract(s.value,'$.viewport'),'')='' OR lower(json_extract(s.value,'$.viewport'))=lower(?9))
       AND (?10='' OR COALESCE(json_extract(s.value,'$.modality'),'')='' OR lower(json_extract(s.value,'$.modality'))=lower(?10)))))
       AND (?11='' OR kind=?11)
-      AND (NOT ?12 OR (kind='UI pattern' AND COALESCE(json_extract(model_json,'$.ui.subtype'),'Pattern') NOT IN ('Study','Prototype')))
+      AND (NOT ?12 OR (kind='UI pattern' AND (COALESCE(json_extract(model_json,'$.ui.subtype'),'Pattern') NOT IN ('Study','Prototype') OR json_extract(model_json,'$.ui.source.component')=1)))
       ORDER BY CASE WHEN ?3<>'' AND json_extract(model_json,'$.ui.key')=?3 THEN 0 WHEN id=?3 COLLATE NOCASE OR name=?3 COLLATE NOCASE THEN 0 ELSE 1 END,CASE WHEN status='Retired' THEN 1 ELSE 0 END,name COLLATE NOCASE,id LIMIT ?13 OFFSET ?14"))?;
     let mut rows=st.query_map(params![p,archived,query,domain,subtype,surface,task,state,viewport,modality,kind,ui_references_only,l+1,o,serde_json::to_string(&context::query::concept_forms(query))?],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     for v in &mut rows{
         let description=v["description"].as_str().unwrap_or("");let short=context::clip(description,320).to_owned();v["description"]=json!(short);
         if v["kind"]=="UI pattern"{
             v["uiSubtype"]=json!(v["model"]["ui"]["subtype"].as_str().unwrap_or("Pattern"));v["uiKey"]=v["model"]["ui"]["key"].clone();
+            if v["model"]["ui"]["source"]["component"]==true {v["uiSourceComponent"]=json!(true); }
             let supplied=[("surface",surface),("task",task),("state",state),("viewport",viewport),("modality",modality)];
             let matching=model_list(&v["model"]["ui"],"scenarios",24)?.iter().filter(|r|supplied.iter().all(|(k,f)|{let r=r[*k].as_str().unwrap_or("");f.is_empty()||r.is_empty()||r.eq_ignore_ascii_case(f)})).map(|r|json!({"directive":r["directive"],"context":context::clip(r["context"].as_str().unwrap_or(""),128)})).take(4).collect::<Vec<_>>();
             v["usageMatches"]=json!(matching);
@@ -779,6 +789,7 @@ fn prototype_read(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let v=if a["historical"]==true{historical_entity(c,p,i,s(a,"revision")?)?}else{current};
     if let Some(revision)=a["revision"].as_str(){ensure!(v["revision"]==revision,"Prototype changed; reload");}
     let ui=&v["model"]["ui"];
+    if let Some(src)=ui.get("source"){return context::bounded(json!({"id":i,"revision":v["revision"],"source":src,"readTool":"read_prototype_source"}),context::budget(a));}
     if ui.get("externalLibrary").is_some()||ui.get("externalComposition").is_some(){return external_ucs::read_mcp(a,&v);}
     ensure!(ui["subtype"]=="Prototype","Choose a Prototype");
     let section=a["section"].as_str().unwrap_or("frames");let (_,offset)=page(a);
@@ -801,6 +812,7 @@ fn prototype_edit(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     ensure!(a["architectureWrite"]==true,"Architecture write sharing not enabled");
     let i=id(a,"id")?;let mut v=entity(c,p,i)?;active(&v)?;ensure!(v["revision"]==s(a,"revision")?,"Prototype changed; reload");
     let ui=&mut v["model"]["ui"];ensure!(ui["subtype"]=="Prototype","Choose a Prototype");
+    ensure!(ui.get("source").is_none(),"Use edit_prototype_source for an executable prototype");
     let ops=a["operations"].as_array().ok_or_else(||anyhow!("Operations must be an array"))?;ensure!(!ops.is_empty(),"No operations");
     if ui.get("externalComposition").is_some()||ops.first().is_some_and(|op|op["op"]=="useProjectLibrary"){
         external_ucs::edit_mcp(c,p,ui,ops)?;
@@ -1126,6 +1138,9 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
     let tx=c.transaction()?;get_project(&tx,p)?;
     let rows=[
       ("system.architect","Architect UI library","Design system","Shared React/Foundation primitives and semantic tokens.","workspace","design","apps/desktop/renderer/ui/index.ts"),
+      ("component.executable-surface","ExecutableSurface","Component","Display an isolated interactive source prototype in the available viewport.","workspace","inspect","apps/desktop/renderer/ui/PrototypePresentation.tsx"),
+      ("component.presentation-tools","PresentationTools","Component","Float presentation, picking and information controls over the design.","workspace","inspect","apps/desktop/renderer/ui/PrototypePresentation.tsx"),
+      ("component.picker-shortcut-setting","PickerShortcutSetting","Component","Choose the key that identifies an element in the design presentation.","settings","configure","apps/desktop/renderer/ui/PrototypePresentation.tsx"),
       ("component.native-component-preview","NativeComponentPreview","Component","Render trusted compiled shared UI specimens and their variants; distinguish from concept simulation.","workspace","inspect","apps/desktop/renderer/ui/NativeSpecimens.tsx"),
       ("component.button","Button","Primitive","Use for discrete user actions; avoid substituting for navigation or list selection.","editor","action","apps/desktop/renderer/ui/Buttons.tsx"),
       ("component.nav-button","NavButton","Component","Persistent route navigation with current-state semantics.","sidebar","navigate","apps/desktop/renderer/ui/Structure.tsx"),
@@ -1316,6 +1331,7 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     match m{
+        m if m.starts_with("architecture.prototype.source.")||m.starts_with("architecture.shared.prototype.source.")=>source::dispatch(c,p,m,a),
         "architecture.list"=>list(c,p,a),
         "architecture.map"=>graph_map::read(c,p,a),
         "architecture.map.node.create"=>save_entity_at(c,p,a,true),
@@ -1489,7 +1505,7 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
         let seed=json!({"projectId":p});
-        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],124);
+        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],127);
         let contract:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/contract.json")).unwrap();
         for name in contract["components"].as_array().unwrap(){let found:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND kind='UI pattern' AND name=?2)",params![p,name.as_str().unwrap()],|r|r.get(0)).unwrap();assert!(found,"Missing UI catalogue component {}",name);}
         assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);

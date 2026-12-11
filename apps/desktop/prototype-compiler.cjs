@@ -1,0 +1,85 @@
+// The worker compiles browser code as data. It never imports a module from the
+// source tree. No prototype tsconfig, Vite plugin or package script is evaluated.
+const {parentPort,workerData}=require("node:worker_threads");
+const {posix}=require("node:path");
+const {createHash}=require("node:crypto");
+const JS=/\.(?:[cm]?js|jsx|tsx?)$/i;
+const CSS=/\.css$/i;
+const mimeFor=p=>({".html":"text/html",".htm":"text/html",".css":"text/css",".js":"text/javascript",".mjs":"text/javascript",".jsx":"text/javascript",".ts":"text/javascript",".tsx":"text/javascript",".json":"application/json",".svg":"image/svg+xml",".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".gif":"image/gif",".ico":"image/x-icon",".avif":"image/avif",".woff":"font/woff",".woff2":"font/woff2",".ttf":"font/ttf",".otf":"font/otf",".wav":"audio/wav",".mp3":"audio/mpeg",".ogg":"audio/ogg",".mp4":"video/mp4",".webm":"video/webm",".wasm":"application/wasm"}[posix.extname(p).toLowerCase()]||"application/octet-stream");
+
+function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
+ const ts=require(compilerPath);
+ const identity="architect-web-v1-ts"+ts.version;if(manifest.toolchain&&manifest.toolchain!==identity)throw Error("Required prototype toolchain unavailable: "+manifest.toolchain);
+ const paths=new Set(files.map(x=>x.path)),prior=new Set(priorKeys),output=[],keys=[];
+ if(!paths.has(manifest.entry))throw Error("Missing prototype entry: "+manifest.entry);
+ const deps=manifest.dependencies||{};
+ const sourcePackages=new Map(),descriptors=files.filter(f=>f.path.startsWith("vendor/")&&f.path.endsWith("/package.json"));
+ for(const [name,version] of Object.entries(deps)){
+  const file=descriptors.find(f=>f.path==="vendor/"+name+"/package.json");
+  if(file){
+   const meta=JSON.parse(Buffer.from(file.bytes).toString("utf8"));
+   if(meta.name!==name||meta.version!==version)throw Error("Vendored package and lock differ: "+name+"@"+version);
+   sourcePackages.set(name,meta);
+  }else if(vendor.versions[name]!==version)throw Error("Offline dependency unavailable: "+name+"@"+version);
+ }
+ const context=createHash("sha256").update(JSON.stringify([ts.version,[...paths].sort(),deps,vendor,descriptors.map(f=>f.hash)])).digest("hex");
+ const packageName=s=>s.startsWith("@")?s.split("/").slice(0,2).join("/"):s.split("/")[0];
+ function specifier(spec,from){
+  if(!spec.startsWith(".")&&!spec.startsWith("/")){
+   const pkg=packageName(spec);
+   if(!Object.hasOwn(deps,pkg))throw Error(from+": undeclared browser import "+spec);
+   const meta=sourcePackages.get(pkg);
+   if(!meta){if(!Object.hasOwn(vendor.modules,spec))throw Error(from+": unavailable browser import "+spec);return "/.architect/vendor/"+encodeURIComponent(vendor.modules[spec]);}
+   const part=spec===pkg?".":"."+spec.slice(pkg.length);
+   const condition=v=>typeof v==="string"?v:v&&typeof v==="object"?condition(v.browser??v.import??v.default):null;
+   const exp=meta.exports;
+   const target=exp?(typeof exp==="object"&&Object.keys(exp).some(k=>k.startsWith("."))?condition(exp[part]):part==="."?condition(exp):null):
+    part==="."?(typeof meta.browser==="string"?meta.browser:meta.module||meta.main||"index.js"):part;
+   if(typeof target!=="string"||target.startsWith("/")||target.includes("\\")||target.split("/").includes(".."))throw Error(from+": unavailable package subpath "+spec);
+   spec="/"+posix.join("vendor",pkg,target);
+
+  }
+  const normalized=posix.normalize(spec.startsWith("/")?spec.slice(1):posix.join(posix.dirname(from),spec));
+  const nodeNext=/\.m?js$/.test(normalized)?[".ts",".tsx",".jsx"].map(ext=>normalized.replace(/\.m?js$/,ext)):[];
+  const options=[normalized,...nodeNext,...[".ts",".tsx",".jsx",".js",".mjs",".json","/index.ts","/index.tsx","/index.js","/index.jsx"].map(ext=>normalized+ext)];
+  const found=options.find(p=>paths.has(p));
+  if(!found)throw Error(from+": source import not found: "+spec);
+  let rel=posix.relative(posix.dirname(from),found).split("/").map(encodeURIComponent).join("/");
+  if(!rel.startsWith("."))rel="./"+rel;
+  return rel+(JS.test(found)?"":"?module");
+ }
+ // Transpile first (including automatic JSX-runtime imports), then resolve
+ // import/export declarations in the emitted program against the saved tree.
+ function rewrite(code,from){
+  const tree=ts.createSourceFile(from+".mjs",code,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),replacements=[];
+  function walk(n){let lit;
+   if(ts.isImportDeclaration(n)||ts.isExportDeclaration(n))lit=n.moduleSpecifier;
+   else if(ts.isCallExpression(n)&&n.expression.kind===ts.SyntaxKind.ImportKeyword)lit=n.arguments[0];
+   if(lit&&ts.isStringLiteralLike(lit))replacements.push([lit.getStart(tree),lit.getEnd(),JSON.stringify(specifier(lit.text,from))]);
+   ts.forEachChild(n,walk);
+  }
+  walk(tree);for(const [start,end,value] of replacements.reverse())code=code.slice(0,start)+value+code.slice(end);
+  return code;
+ }
+ for(const file of files){
+  if(!JS.test(file.path))continue;
+  const key=context+"."+file.hash+"."+file.path;keys.push([file.path,key]);if(prior.has(key))continue;
+  const source=Buffer.from(file.bytes).toString("utf8"),result=ts.transpileModule(source,{fileName:file.path,reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX,allowJs:true,isolatedModules:true,inlineSourceMap:true,inlineSources:true}});
+  const error=result.diagnostics?.find(d=>d.category===ts.DiagnosticCategory.Error);
+  if(error){const pos=error.file&&error.start!=null?error.file.getLineAndCharacterOfPosition(error.start):null;
+   throw Error(file.path+(pos?":"+String(pos.line+1)+":"+String(pos.character+1):"")+": "+ts.flattenDiagnosticMessageText(error.messageText," "));}
+  output.push([key,rewrite(result.outputText,file.path)]);
+ }
+ return {keys,output,toolchain:"TypeScript "+ts.version};
+}
+function assetModule(path,bytes){
+ const url="new URL(import.meta.url.split('?')[0])";
+ if(CSS.test(path))return "const link=document.createElement('link');link.rel='stylesheet';link.href="+url+".href;document.head.append(link);export default link.href;";
+ if(/\.json$/i.test(path))return "export default JSON.parse("+JSON.stringify(bytes.toString("utf8"))+");";
+ return "export default "+url+".href;";
+}
+module.exports={compile,mimeFor,assetModule,JS};
+if(parentPort){
+ try{parentPort.postMessage({result:compile(workerData)});}
+ catch(error){parentPort.postMessage({error:String(error.message||error).slice(0,1500)});}
+}

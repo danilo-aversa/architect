@@ -1,0 +1,424 @@
+use super::*;
+fn project(c: &mut Connection) -> String {
+    crate::dispatch(c, "project.create", &json!({"name":"Source fixture"})).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+fn uuid() -> String {
+    Uuid::new_v4().to_string()
+}
+fn create(p: &str, i: &str, text: &str) -> Value {
+    json!({"projectId":p,"id":i,"requestId":uuid(),"revision":null,"name":"Component preview",
+        "manifest":{"kind":"web-module","entry":"src/app.tsx","dependencies":{"react":"19.1.1"}},
+        "operations":[{"op":"put","path":"src/app.tsx","text":text},{"op":"put","path":"logo.bin","hex":"000aff"}]})
+}
+fn call(c: &mut Connection, op: &str, a: Value) -> Result<Value> {
+    crate::dispatch(c, &format!("architecture.prototype.source.{op}"), &a)
+}
+fn count(c: &Connection, table: &str) -> usize {
+    c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn edits_are_atomic_scoped_idempotent_and_replayable() {
+    let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+    let p = project(&mut c);
+    let q = project(&mut c);
+    let i = uuid();
+    let code = "export const App=()=> <button data-architect-id=\"selector\">🌊</button>;";
+    let first = create(&p, &i, code);
+    let saved = call(&mut c, "edit", first.clone()).unwrap();
+    assert_eq!(saved["revision"], "1");
+    assert_eq!(call(&mut c, "edit", first.clone()).unwrap(), saved);
+    let mut invalid = first.clone();
+    invalid["operations"][0]["text"] = json!("changed");
+    assert!(call(&mut c, "edit", invalid).is_err());
+    let hash = digest(code.as_bytes());
+    let start = code.find("🌊").unwrap();
+    let mut edit = json!({"projectId":p,"id":i,"revision":"1","requestId":uuid(),"operations":[
+        {"op":"patch","path":"src/app.tsx","expectedHash":hash,"startByte":start,"endByte":start+4,"text":"Changed"},
+        {"op":"put","path":"src/../escape","text":"absent"}]});
+    assert!(call(&mut c, "edit", edit.clone()).is_err());
+    let read = json!({"projectId":p,"id":i,"revision":"1","path":"src/app.tsx"});
+    assert_eq!(call(&mut c, "read", read.clone()).unwrap()["text"], code);
+    edit["operations"].as_array_mut().unwrap().pop();
+    assert_eq!(call(&mut c, "edit", edit.clone()).unwrap()["revision"], "2");
+    edit["requestId"] = json!(uuid());
+    assert!(call(&mut c, "edit", edit).is_err());
+    let old = call(&mut c, "read", read.clone()).unwrap();
+    assert_eq!(old["text"], code);
+    let foreign = json!({"projectId":q,"id":i,"revision":"1","path":"src/app.tsx"});
+    assert!(call(&mut c, "read", foreign).is_err());
+    let reference = format!("architect:element/{i}/selector?r=1&i=row%201");
+    let selection = call(
+        &mut c,
+        "resolve",
+        json!({"projectId":p,"reference":reference}),
+    )
+    .unwrap();
+    assert_eq!(selection["status"], "historical");
+    assert_eq!(selection["currentStatus"], "present");
+    assert_eq!(selection["instance"], "row 1");
+    assert_eq!(selection["path"], "src/app.tsx");
+    assert_eq!(
+        &code[selection["startByte"].as_u64().unwrap() as usize
+            ..selection["endByte"].as_u64().unwrap() as usize],
+        "<button data-architect-id=\"selector\">"
+    );
+    assert!(call(
+        &mut c,
+        "resolve",
+        json!({"projectId":q,"reference":reference})
+    )
+    .is_err());
+    assert_eq!(count(&c, "source_blobs"), 3);
+    let restored = call(
+        &mut c,
+        "edit",
+        json!({"projectId":p,"id":i,"revision":"2","requestId":uuid(),"restoreRevision":"1"}),
+    )
+    .unwrap();
+    assert_eq!(restored["source"]["rootHash"], saved["source"]["rootHash"]);
+    assert_eq!(count(&c, "source_roots"), 2);
+    assert!(crate::dispatch(&mut c, "architecture.shared.prototype.source.edit", &first).is_err());
+    let mut legacy = entity(&c, &p, &i).unwrap();
+    legacy["model"]["ui"]
+        .as_object_mut()
+        .unwrap()
+        .remove("source");
+    assert!(save_entity(&mut c, &p, &legacy).is_err());
+    for name in [
+        "C:/x",
+        "a\\b",
+        "/x",
+        "x/",
+        "COM1.txt",
+        "..",
+        "a/../b",
+        "x.",
+        "x%2fother",
+        "x:<ads>",
+        "a/CONOUT$",
+        "\\\\unc",
+        "dir/\u{1}",
+    ] {
+        assert!(valid_path(name).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn pages_validate_boundaries_and_disambiguate_only_real_anchors() {
+    let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+    let p = project(&mut c);
+    let i = uuid();
+    let text=format!("<!-- <b data-architect-id='selector'> --><script>let x=\"<a data-architect-id='selector'>\";</script><button data-architect-id='selector'>A</button><button data-architect-id='twice'>B</button><div data-architect-id='twice'></div>{}","🌊\\\" ".repeat(1200));
+    let first = json!({"projectId":p,"id":i,"requestId":uuid(),"revision":null,"manifest":{"kind":"web-static","entry":"index.html","anchors":[{"id":"scene","path":"index.html","match":"<script>let x="}]},"operations":[{"op":"put","path":"index.html","text":text}]});
+    call(&mut c, "edit", first).unwrap();
+    for (id, kind) in [
+        ("selector", "resolved"),
+        ("twice", "ambiguous"),
+        ("scene", "resolved"),
+        ("missing", "unmapped"),
+    ] {
+        let r = call(
+            &mut c,
+            "resolve",
+            json!({"projectId":p,"reference":format!("architect:element/{i}/{id}?r=1")}),
+        )
+        .unwrap();
+        assert_eq!(r["status"], kind);
+    }
+    let mut offset = 0;
+    let mut result = String::new();
+    loop {
+        let page=crate::dispatch(&mut c,"architecture.shared.prototype.source.read",&json!({"projectId":p,"id":i,"revision":"1","path":"index.html","budgetBytes":800,"offset":offset})).unwrap();
+        assert!(context::fits(&page, 800).unwrap());
+        result.push_str(page["text"].as_str().unwrap());
+        if let Some(next) = page["nextOffset"].as_u64() {
+            assert!(next > offset);
+            offset = next;
+        } else {
+            break;
+        }
+    }
+    assert_eq!(result, text);
+}
+
+#[test]
+fn chunks_pins_backups_transport_and_purge_leave_no_orphans() {
+    let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+    let p = project(&mut c);
+    let lib = uuid();
+    let child = uuid();
+    let token = uuid();
+    let content = vec![0xab; 80_000];
+    let hash = digest(&content);
+    let chunk = |offset: usize| json!({"projectId":p,"id":lib,"revision":null,"upload":{"uploadId":token,"totalBytes":content.len(),"hash":hash,"offset":offset,"hex":ui_assets::encode(&content[offset..offset+40_000])}});
+    call(&mut c, "edit", chunk(0)).unwrap();
+    assert_eq!(call(&mut c, "edit", chunk(0)).unwrap()["nextOffset"], 40000);
+    let scratch = tempfile::tempdir().unwrap();
+    let backup = scratch.path().join("workspace.sqlite");
+    backup::create(&c, &backup).unwrap();
+    let (copy, _) = backup::verified(&backup).unwrap();
+    assert_eq!(count(&copy, "source_uploads"), 0);
+    call(&mut c, "edit", chunk(40_000)).unwrap();
+    let mut a = create(&p, &lib, "export const App=()=>null;");
+    a["manifest"]["component"] = json!({"props":[],"variants":[],"events":[]});
+    a["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"op":"put","path":"tone.bin","uploadId":token}));
+    call(&mut c, "edit", a).unwrap();
+    assert_eq!(count(&c, "source_uploads"), 0);
+    let mut use_it = create(&p, &child, "export const App=()=>null;");
+    use_it["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"op":"import","into":"vendor/shared","fromId":lib,"fromRevision":"1"}));
+    call(&mut c, "edit", use_it).unwrap();
+    let bytes=call(&mut c,"read",json!({"projectId":p,"id":child,"path":"vendor/shared/tone.bin","limit":19,"encoding":"hex"})).unwrap();
+    assert_eq!(bytes["hex"], "ab".repeat(19));
+    call(
+        &mut c,
+        "purge",
+        json!({"projectId":p,"id":lib,"revision":"1","confirm":true}),
+    )
+    .unwrap();
+    assert!(call(&mut c, "read", json!({"projectId":p,"id":lib})).is_err());
+    assert!(call(&mut c, "edit", create(&p, &lib, "new")).is_err());
+    let file = scratch.path().join("portable.sqlite");
+    project_package::export(&c, &p, &file, false).unwrap();
+    let mut dest = init(Connection::open_in_memory().unwrap()).unwrap();
+    project_package::import(&mut dest, &file).unwrap();
+    assert_eq!(call(&mut dest,"read",json!({"projectId":p,"id":child,"path":"vendor/shared/tone.bin","encoding":"hex","limit":19})).unwrap(),bytes);
+    let archive = crate::dispatch(
+        &mut dest,
+        "architecture.archive",
+        &json!({"projectId":p,"id":child,"revision":"1"}),
+    )
+    .unwrap();
+    assert!(call(
+        &mut dest,
+        "read",
+        json!({"projectId":p,"id":child,"revision":"1"})
+    )
+    .is_err());
+    call(
+        &mut dest,
+        "purge",
+        json!({"projectId":p,"id":child,"revision":archive["revision"]}),
+    )
+    .unwrap();
+    for table in [
+        "source_blobs",
+        "source_files",
+        "source_roots",
+        "source_anchor_cache",
+        "source_uploads",
+        "source_requests",
+    ] {
+        assert_eq!(count(&dest, table), 0, "{table}");
+    }
+}
+
+#[test]
+fn catalogue_and_backup_recover_exact_history_and_reject_tampering() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut c = open(&scratch.path().join("workspace.sqlite")).unwrap();
+    let p = project(&mut c);
+    let q = project(&mut c);
+    let i = uuid();
+    let code = "export const App=()=> <div data-architect-id=\"item\"/>;";
+    let first = create(&p, &i, code);
+    call(&mut c, "edit", first).unwrap();
+    let update = json!({"projectId":p,"id":i,"revision":"1","requestId":uuid(),"operations":[{"op":"rename","path":"src/app.tsx","to":"src/moved.tsx"}],"manifest":{"kind":"web-module","entry":"src/moved.tsx","dependencies":{"react":"19.1.1"}}});
+    call(&mut c, "edit", update).unwrap();
+    let file = scratch.path().join("catalogue.json");
+    super::super::ui_transfer::export_bundle(&c, &p, &json!({"path":file,"includeAssets":false}))
+        .unwrap();
+    let mut tamper: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let hash = digest(code.as_bytes());
+    tamper["prototypeSource"]["blobs"][&hash] = json!("abcd");
+    let bad = scratch.path().join("invalid.json");
+    fs::write(&bad, serde_json::to_vec(&tamper).unwrap()).unwrap();
+    assert!(super::super::ui_transfer::import_bundle(&mut c, &q, &json!({"path":bad})).is_err());
+    assert_eq!(
+        super::super::ui_transfer::import_bundle(&mut c, &q, &json!({"path":file})).unwrap()
+            ["imported"],
+        1
+    );
+    let imported: String = c
+        .query_row(
+            "SELECT id FROM architecture_entities WHERE project_id=?",
+            [&q],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_ne!(i, imported);
+    let historic = call(
+        &mut c,
+        "read",
+        json!({"projectId":q,"id":imported,"revision":"1","path":"src/app.tsx"}),
+    )
+    .unwrap();
+    assert_eq!(historic["text"], code);
+    assert_eq!(historic["hash"], hash);
+    let reference = format!("architect:element/{imported}/item?r=2");
+    assert_eq!(
+        call(
+            &mut c,
+            "resolve",
+            json!({"projectId":q,"reference":reference})
+        )
+        .unwrap()["path"],
+        "src/moved.tsx"
+    );
+    let snapshot = scratch.path().join("backup.sqlite");
+    let recovered = scratch.path().join("recovered.sqlite");
+    backup::create(&c, &snapshot).unwrap();
+    drop(c);
+    backup::restore(&snapshot, &recovered).unwrap();
+    let mut reopened = open(&recovered).unwrap();
+    assert_eq!(
+        call(
+            &mut reopened,
+            "read",
+            json!({"projectId":q,"id":imported,"revision":"1","path":"src/app.tsx"})
+        )
+        .unwrap(),
+        historic
+    );
+}
+
+#[test]
+fn concurrent_editors_publish_one_complete_revision() {
+    let scratch = tempfile::tempdir().unwrap();
+    let db = scratch.path().join("concurrent.sqlite");
+    let mut c = open(&db).unwrap();
+    let p = project(&mut c);
+    let i = uuid();
+    call(&mut c, "edit", create(&p, &i, "export const App=()=>null;")).unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let handles=["A","B"].map(|value|{
+        let p=p.clone();let i=i.clone();let db=db.clone();let barrier=barrier.clone();
+        std::thread::spawn(move||{
+            let mut connection=open(&db).unwrap();barrier.wait();
+            call(&mut connection,"edit",json!({"projectId":p,"id":i,"revision":"1","requestId":uuid(),"operations":[
+                {"op":"put","path":"left.txt","text":value},{"op":"put","path":"right.txt","text":value}]}))
+        })
+    });
+    let results = handles.map(|h| h.join().unwrap());
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    let left = call(
+        &mut c,
+        "read",
+        json!({"projectId":p,"id":i,"path":"left.txt"}),
+    )
+    .unwrap();
+    let right = call(
+        &mut c,
+        "read",
+        json!({"projectId":p,"id":i,"path":"right.txt"}),
+    )
+    .unwrap();
+    assert_eq!(left["text"], right["text"]);
+    assert_eq!(left["revision"], "2");
+}
+
+#[test]
+fn abandonment_and_cancel_reclaim_staging_without_deleting_source() {
+    let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+    let p = project(&mut c);
+    let i = uuid();
+    call(&mut c, "edit", create(&p, &i, "export const App=()=>null;")).unwrap();
+    let token = uuid();
+    let stage = json!({"projectId":p,"id":i,"revision":"1","upload":{"uploadId":token,"offset":0,"totalBytes":2,"hash":digest(b"12"),"hex":"31"}});
+    call(&mut c, "edit", stage.clone()).unwrap();
+    call(
+        &mut c,
+        "edit",
+        json!({"projectId":p,"id":i,"revision":"1","upload":{"uploadId":token,"cancel":true}}),
+    )
+    .unwrap();
+    assert_eq!(count(&c, "source_uploads"), 0);
+    call(&mut c, "edit", stage).unwrap();
+    c.execute("UPDATE source_uploads SET touched=0", [])
+        .unwrap();
+    assert_eq!(
+        crate::dispatch(&mut c, "prototype.source.clean", &json!({})).unwrap()["expiredChunks"],
+        1
+    );
+    assert_eq!(count(&c, "source_uploads"), 0);
+    assert_eq!(count(&c, "source_blobs"), 2);
+}
+
+#[test]
+fn purge_cleanup_survives_restart_until_acknowledged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("store.sqlite");
+    let mut c = open(&file).unwrap();
+    let p = project(&mut c);
+    let i = uuid();
+    call(&mut c, "edit", create(&p, &i, "export const App=()=>null;")).unwrap();
+    call(
+        &mut c,
+        "purge",
+        json!({"projectId":p,"id":i,"revision":"1","confirm":true}),
+    )
+    .unwrap();
+    drop(c);
+    let mut c = open(&file).unwrap();
+    let jobs = crate::dispatch(&mut c, "prototype.source.clean", &json!({})).unwrap();
+    assert_eq!(jobs["pending"], json!([{"projectId":p,"id":i}]));
+    assert_eq!(
+        crate::dispatch(
+            &mut c,
+            "prototype.source.cleaned",
+            &json!({"projectId":uuid(),"id":i})
+        )
+        .unwrap()["acknowledged"],
+        false
+    );
+    assert_eq!(
+        crate::dispatch(
+            &mut c,
+            "prototype.source.cleaned",
+            &json!({"projectId":p,"id":i})
+        )
+        .unwrap()["acknowledged"],
+        true
+    );
+    assert_eq!(
+        crate::dispatch(&mut c, "prototype.source.clean", &json!({})).unwrap()["pending"],
+        json!([])
+    );
+}
+
+#[test]
+fn fixed_artboards_require_two_explicit_valid_dimensions() {
+    let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+    let p = project(&mut c);
+    let i = uuid();
+    let mut req = create(&p, &i, "export const App=()=>null;");
+    req["manifest"]["viewport"] = json!("fixed");
+    for dimensions in [
+        json!({}),
+        json!({"width":850}),
+        json!({"height":580}),
+        json!({"width":0,"height":580}),
+    ] {
+        let mut invalid = req.clone();
+        invalid["manifest"]
+            .as_object_mut()
+            .unwrap()
+            .extend(dimensions.as_object().unwrap().clone());
+        assert!(call(&mut c, "edit", invalid).is_err());
+    }
+    req["manifest"]["width"] = json!(850);
+    req["manifest"]["height"] = json!(580);
+    let saved = call(&mut c, "edit", req).unwrap();
+    assert_eq!(saved["source"]["width"], 850);
+    assert_eq!(saved["source"]["height"], 580);
+}

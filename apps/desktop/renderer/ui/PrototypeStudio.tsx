@@ -271,25 +271,25 @@ export function workspaceComposition(includeShell=true):StudioDocument{
   {...base,id:"29190001-2026-4dec-8000-000000000003",kind:"Card",label:"No project selected",componentKey:"component.workspace-empty",icon:"workbench",parentId:body,slot:"body"}
  ]};
 }
-/** Source-defined UI/UX catalogue. The owner supplies visible data and
+/** Source-defined Lab catalogue. The owner supplies visible data and
  * symbolic actions; the same editable nodes are used by the running route. */
 export type CatalogueNativeDetail={name:string;key:string;revision:string|null;archived:boolean;theme:"Current"|"Light"|"Dark";saveDisabled:boolean;canDesign:boolean;hasConcept:boolean};
 export type CatalogueCompositionData={discoverAvailable?:boolean;viewport?:{width:number;height:number};detail?:CatalogueNativeDetail;projectName:string;chrome:ArchitectShellChrome;expanded:boolean;query:string;archived:boolean;subtype:string;types:readonly string[];filters:readonly {label:string;value:string}[];items:readonly {id:string;name:string;type:string;matches:readonly string[]}[];selectedId?:string;more:boolean;busy:boolean;blocked:boolean;dirty:boolean;message:string;error:string};
 export function catalogueComposition(data:CatalogueCompositionData,scope:"screen"|"page"|"rail"="screen"):StudioDocument{
- const frame:StudioFrame={name:data.detail?("UI/UX "+data.detail.name).slice(0,64):"UI/UX catalogue",width:data.viewport?.width||1320,height:data.viewport?.height||850,background:"",compositionVersion:1},nodes:StudioNode[]=[];
+ const frame:StudioFrame={name:data.detail?("Lab "+data.detail.name).slice(0,64):"Lab catalogue",width:data.viewport?.width||1320,height:data.viewport?.height||850,background:"",compositionVersion:1},nodes:StudioNode[]=[];
  function stableId(key:string){const parts=[2166136261,2246822507,3266489909,668265263].map(seed=>{let h=seed;for(const c of key)h=Math.imul(h^c.charCodeAt(0),16777619)>>>0;return h.toString(16).padStart(8,"0");}).join("");return parts.slice(0,8)+"-"+parts.slice(8,12)+"-"+parts.slice(12,16)+"-"+parts.slice(16,20)+"-"+parts.slice(20,32);}
  function put(key:string,componentKey:string,label:string,parentId?:string,props:Partial<StudioNode>={}){
   const id=stableId("architect.catalogue.v1:"+key);nodes.push({id,kind:compositionKinds[componentKey],label,value:"",variant:"secondary",state:"Default",screen:frame.name,componentKey,componentRevision:"1",targetScreen:"",rect:{x:0,y:0,width:1,height:1},...(parentId?{parentId,slot:"body"}:{}),...props});return id;
  }
  const shell=scope==="screen"?put("shell","component.architect-shell",data.projectName,undefined,{value:"project",expanded:data.expanded,nativeTitle:"ui-ux",shellChrome:copyChrome(data.chrome)}):undefined;
- const page=scope!=="rail"?put("page","layout.workspace-page","UI/UX",shell,{nativeTitle:"architecture-dialog",value:"catalogue:library"}):undefined;
+ const page=scope!=="rail"?put("page","layout.workspace-page","Lab",shell,{nativeTitle:"architecture-dialog",value:"catalogue:library"}):undefined;
  if(page){
   put("gallery-tab","component.button","Design gallery",page,{slot:"actions",actionLabel:"workspace-tab:catalogue:gallery",state:data.blocked||data.dirty?"Disabled":"Default"});
   put("library-tab","component.button","Design library",page,{slot:"actions",actionLabel:"workspace-tab:catalogue:library"});
  }
  const layout=page?put("layout","component.layout","Catalogue layout",page,{nativeTitle:"arch-layout"}):undefined;
  const rail=put("rail","component.layout","Architecture records",layout,{nativeTitle:"arch-list"});
- const search=put("search","component.field-label","Search",rail,{nativeTitle:"search"});put("search-icon","component.icon","Search icon",search,{icon:"search"});put("query","component.field-input","Search UI/UX",search,{nativeTitle:"Search UI/UX",value:data.query,actionLabel:"query"});
+ const search=put("search","component.field-label","Search",rail,{nativeTitle:"search"});put("search-icon","component.icon","Search icon",search,{icon:"search"});put("query","component.field-input","Search Lab",search,{nativeTitle:"Search Lab",value:data.query,actionLabel:"query"});
  for(const item of data.items){
   const row=put("row:"+item.id,"component.list-row",item.name,rail,{actionLabel:"select:"+item.id,selected:item.id===data.selectedId,state:data.busy?"Disabled":"Default"});
   put("row-name:"+item.id,"component.text",item.name,row,{textRole:"strong"});
@@ -690,6 +690,9 @@ function CompositionViewport({frame,nodes,edit,selected,onSelect,onAction,onNavi
     doc.head.appendChild(cloned);
    }
    const root=doc.createElement("div");root.id="root";doc.body.appendChild(root);
+   // Pointer events in the composition document never bubble to its host toolbar.
+   const frameElement=ref.current;
+   doc.addEventListener("pointermove",()=>frameElement?.dispatchEvent(new Event("architect-presentation-activity",{bubbles:true})),{passive:true});
    doc.addEventListener("keydown",event=>{if(event.key==="Escape"&&escape.current&&!event.defaultPrevented&&!doc.querySelector("dialog[open]")){event.preventDefault();escape.current();}});
    void Promise.all(pending).then(()=>{if(initialized.current===doc)setMount(root);}).catch(error=>{if(initialized.current===doc)setFailure(String(error));});
   }catch(error){setFailure(String(error));}
@@ -779,7 +782,7 @@ export function StudioPlayer({value,theme,initialScreen,presentationScreen,fulls
  const frames=studioFrames(value),initial=frames.find(f=>f.name===initialScreen)?.name||frames.find(f=>f.name===value.initialScreen)?.name||frames[0].name;
  const [screen,setScreen]=useState(initial),[last,setLast]=useState(""),[sizing,setSizing]=useState<"fit"|"actual"|"adaptive">("adaptive");
  const frame=frames.find(f=>f.name===(presentationScreen??screen))||frames[0];
- if(presentationScreen!==undefined)return <StudioStage frame={frame} nodes={value.nodes} theme={theme} presentation="fit"/>;
+ if(presentationScreen!==undefined)return <StudioStage frame={frame} nodes={value.nodes} theme={theme} presentation={frame.layout||frame.compositionVersion?"adaptive":"fit"}/>;
  const body=<div className="studio-player" data-fullscreen={fullscreen}>
   {!fullscreen&&<div className="studio-toolbar"><FieldLabel>Screen<FieldSelect aria-label="Studio playback screen" value={frame.name} onChange={e=>{setScreen(e.target.value);setLast("");}}>{frames.map(f=><FieldOption key={f.name}>{f.name}</FieldOption>)}</FieldSelect></FieldLabel><Button icon="refresh" onClick={()=>{setScreen(initial);setLast("");}}>Reset flow</Button></div>}
   {fullscreen&&<div className="studio-player-sizing"><ButtonGroup label="Preview sizing" joined>{(["fit","actual","adaptive"] as const).map(mode=><Button icon="fit" key={mode} size="small" aria-pressed={sizing===mode} disabled={mode==="adaptive"&&!frame.layout&&!frame.compositionVersion} onClick={()=>setSizing(mode)}>{mode==="fit"?"Fit":mode==="actual"?"100%":"Adaptive"}</Button>)}</ButtonGroup></div>}

@@ -1,4 +1,6 @@
 //! Local MCP transport. The desktop owns the database and authorizes every call.
+mod source;
+use source::{PrototypeSourceRead, SourceEdit, SourcePurge, ResolveElement, SourcePreview};
 use anyhow::{anyhow, ensure, Context, Result};
 use rmcp::{handler::server::wrapper::Parameters, model::{CallToolResult, ContentBlock}, schemars, tool, tool_router, ServiceExt, transport::stdio};
 use serde::{Deserialize, Serialize};
@@ -55,11 +57,13 @@ impl Architect {
                 if observed.is_none(){*observed=Some(config.project_id.clone());}
             }
         }
-        if let Some(obj)=params.as_object_mut(){obj.retain(|k,v|k=="value"||!v.is_null());}
+        if let Some(obj)=params.as_object_mut(){obj.retain(|k,v|k=="value"||!v.is_null()||(k=="revision"&&method=="architecture.shared.prototype.source.edit"));}
         params["projectId"]=json!(config.project_id);
         let mut frame=serde_json::to_vec(&json!({"token":config.token,"method":method,"params":params}))?;
         ensure!(frame.len()<=1024*1024,"Request too large"); frame.push(b'\n');
-        let response=timeout(Duration::from_secs(20),async {
+        // An isolated source capture has its own 45-second cancellation deadline.
+        let seconds=if method=="ui.source_preview"{55}else{20};
+        let response=timeout(Duration::from_secs(seconds),async {
             let mut stream=TcpStream::connect(("127.0.0.1",config.port)).await?;
             stream.write_all(&frame).await?;
             let cap=if method=="ui.screenshot"{3*1024*1024}else{65536};
@@ -492,6 +496,17 @@ impl Architect {
     async fn read_prototype(&self, Parameters(a):Parameters<PrototypeRead>)->CallToolResult {self.call("architecture.shared.prototype.read",a).await}
     #[tool(description="Architecture write grant. Edit a prototype at its exact record revision. Native operations: putFrame, renameFrame, removeFrame, putNode, removeNode, setInitial. External: useProjectLibrary {libraryEntityId,libraryEntityRevision} on an empty prototype; addExternalScreen {screenId,name,scenario:{width,height,theme}}; renameExternalScreen {screenId,name}; setExternalScenario {screenId,scenario}; setExternalInitial/removeExternalScreen {screenId}; putExternalNode {screenId,node:{id,componentKey,componentRevision,props,slots}}; setExternalRoot {screenId,nodeId}; setExternalProperty {screenId,nodeId,property,value} (null removes); setExternalSlot {screenId,nodeId,slot,children}; removeExternalNode {screenId,nodeId}. Each includes op. Atomic validated design changes only; source baselines preserved; no code execution or source writes. Read returned revision before next batch.")]
     async fn edit_prototype(&self, Parameters(a):Parameters<PrototypeEdit>)->CallToolResult {self.call("architecture.shared.prototype.edit",a).await}
+    #[tool(description="Read a source prototype manifest and paged file tree, or a byte window of one file. Use the same revision and returned nextOffset for continuation. Architecture read grant.")]
+    async fn read_prototype_source(&self, Parameters(a):Parameters<PrototypeSourceRead>)->CallToolResult {self.call("architecture.shared.prototype.source.read",a).await}
+    #[tool(description="Create or update an executable source prototype. Commit an atomic file/manifest batch with a UUID requestId, caller-generated id and exact revision (omit revision on create). Stage large bytes via upload, then put by uploadId. Architecture write grant.")]
+    async fn edit_prototype_source(&self, Parameters(a):Parameters<SourceEdit>)->CallToolResult {self.call("architecture.shared.prototype.source.edit",a).await}
+    #[tool(description="Resolve a copied architect:element reference within the shared project to its source path, byte range and hash at the observed revision. Read that file window before editing.")]
+    async fn resolve_prototype_element(&self, Parameters(a):Parameters<ResolveElement>)->CallToolResult {self.call("architecture.shared.prototype.source.resolve",a).await}
+    #[tool(description="Permanently remove an executable source prototype and its unreferenced bytes. Requires its exact revision, Architecture write sharing, and either a prior archive or explicit confirm=true for an active prototype.")]
+    async fn purge_prototype_source(&self, Parameters(a):Parameters<SourcePurge>)->CallToolResult {self.call("architecture.shared.prototype.source.purge",a).await}
+    #[tool(description="Build or inspect an exact saved source revision in the isolated executable Lab. Status reports compilation errors; capture and named journeys return evidence for ui_inspect, ui_screenshot and ui_compare. Requires Lab and Architecture read sharing.")]
+    async fn ui_source_preview(&self, Parameters(a):Parameters<SourcePreview>)->CallToolResult {self.call("ui.source_preview",a).await}
+
     #[tool(description="Architecture write grant: Archive entity using exact revision; retain history and relationships.")]
     async fn archive_architecture_entity(&self, Parameters(a):Parameters<ArchitectureRevision>)->CallToolResult {self.call("architecture.shared.archive",a).await}
     #[tool(description="Architecture write grant: Restore archived entity with exact revision.")]

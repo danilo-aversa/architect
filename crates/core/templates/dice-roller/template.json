@@ -1,0 +1,10 @@
+{
+  "name": "Dice Roller",
+  "manifest": {
+    "kind": "web-static",
+    "entry": "index.html",
+    "viewport": "responsive",
+    "stateVersion": "1",
+    "dependencies": {}
+  }
+}

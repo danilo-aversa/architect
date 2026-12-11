@@ -1,5 +1,5 @@
 const {passiveTestWindow,showTestWindow}=require("./window-chrome.cjs");
-// Isolated Electron UI/UX Lab. No production preload, project database,
+// Isolated Electron Lab. No production preload, project database,
 // repository, credentials, arbitrary commands, URLs or caller-provided selectors.
 const {BrowserWindow,app,session,nativeImage}=require("electron");
 const {join,resolve,relative,isAbsolute}=require("node:path");
@@ -18,10 +18,10 @@ const VIEWS={
  knowledge:["Knowledge",["Fixture decision"]],
  documents:["Documents",["Fixture design document","Fixture section"]],
  architecture:["Architecture",[]],
- "ui-ux":["UI/UX",["Native Button"]],
- "ui-ux-gallery":["UI/UX",["Prototype capture"]],
- "ui-ux-catalogue":["UI/UX",[]],
- "ui-ux-data-table":["UI/UX",["Native DataTable"]],
+ "ui-ux":["Lab",["Native Button"]],
+ "ui-ux-gallery":["Lab",["Prototype capture"]],
+ "ui-ux-catalogue":["Lab",[]],
+ "ui-ux-data-table":["Lab",["Native DataTable"]],
  registers:["Registers",["Fixture release register"]],
  repository:["Repository",["VeryLongComponentNameWithoutWordBreaks"]],
  "work-items":["Work items",["Fixture work item"]],
@@ -107,7 +107,7 @@ async function openView(w,nav,deadline,gallery=false){
   await press(w,nav,false,deadline);
  }else{
   await press(w,nav,false,deadline);
-  if(nav==="UI/UX")await press(w,gallery?"Design gallery":"Design library",false,deadline);
+  if(nav==="Lab")await press(w,gallery?"Design gallery":"Design library",false,deadline);
  }
 }
 async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revision,screen,qualityTargets,journey},interactive=false,parent=null,testMode){
@@ -147,7 +147,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
    const ui=prototype.model.ui;
    const frames=ui.frames?.map(frame=>canonicalPrototype&&frame.name===screen?{...frame,width,height}:frame);
    await evaluate(w,record=>{window.__uxLabFixture.setPrototype(record);return true;},{...prototype,model:{ui:{...ui,frames}}});
-   await press(w,"UI/UX",false,deadline);
+   await press(w,"Lab",false,deadline);
    await press(w,"Prototype capture",true,deadline);
    await wait(w,()=>!!document.querySelector(".design-viewer .studio-frame"),null,"saved design",deadline);
    await w.webContents.insertCSS(".design-viewer:popover-open{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;box-sizing:border-box;margin:0;padding:0;border:0}.design-viewer-tools{display:none!important}.design-viewer .studio-stage-scroll{padding:0!important}");
@@ -173,10 +173,10 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   for(const name of steps){
    if(nav==="Documents")await openIndex(w,"Document index");
    if(nav==="Knowledge"||nav==="Archive")await openIndex(w,"Record index");
-   await press(w,name,!["UI/UX","Chat history","Local connection","Remote connection","Context inspector"].includes(name),deadline);
+   await press(w,name,!["Lab","Chat history","Local connection","Remote connection","Context inspector"].includes(name),deadline);
   }
   if(mode==="prototype"){
-   await wait(w,()=>{const el=document.querySelector('[aria-label="UI/UX subtype filter"]');if(!el)return false;el.value="Prototype";el.dispatchEvent(new Event("change",{bubbles:true}));return true;},null,"prototype filter",deadline);
+   await wait(w,()=>{const el=document.querySelector('[aria-label="Lab subtype filter"]');if(!el)return false;el.value="Prototype";el.dispatchEvent(new Event("change",{bubbles:true}));return true;},null,"prototype filter",deadline);
    await press(w,"New entity",false,deadline);
    await wait(w,button,{name:"Import implementation capture",partial:false,act:false},"prototype editor",deadline);
   }
@@ -216,7 +216,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   if(inspection.theme!==theme)throw Error("Fixture theme did not match requested theme");
   if(!interactive&&(inspection.viewport.width!==width||inspection.viewport.height!==height))throw Error("Renderer did not reach requested viewport "+viewport);
   // Verify the visible workspace rather than the mounted hidden Knowledge page.
-  const expectedPage=prototype?"UI/UX":({"documents":"Knowledge","registers":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","ui-ux-catalogue":"UI/UX","ui-ux-data-table":"UI/UX","archive":"Archive"})[scenario]||VIEWS[scenario][0];
+  const expectedPage=prototype?"Lab":({"documents":"Knowledge","registers":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"Lab","ui-ux-catalogue":"Lab","ui-ux-data-table":"Lab","archive":"Archive"})[scenario]||VIEWS[scenario][0];
   if(!canonicalPrototype&&inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
   if(interactive){if(liveReference&&!liveReference.isDestroyed())liveReference.destroy();liveReference=w;w.once("closed",()=>{parent?.removeListener("closed",closeWithParent);if(liveReference===w)liveReference=null;});w.setTitle("Architect — Live reference (synthetic data)");if(w.getParentWindow()?.id!==parent.id)throw Error("Live reference owner mismatch");showTestWindow(w,testMode);keep=true;return {opened:true,scenario,version:app.getVersion(),windowId:w.id};}
   let crop;
@@ -261,7 +261,7 @@ class VisualLab{
  constructor({core,projectId,temp,architectureShared,architectureWrite,mutated,isActive}){Object.assign(this,{core,projectId,temp,architectureShared,architectureWrite,mutated,isActive});this.captures=new Map();this.window=null;this.job=null;this.closed=false;this.running=false;}
  ensure(){if(this.closed||!this.isActive())throw Error("Visual Lab grant revoked");}
  get(id){this.ensure();if(typeof id!=="string"||!this.captures.has(id))throw Error("Capture not available in this grant");return this.captures.get(id);}
- dispose(){this.closed=true;if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();this.captures.clear();}
+ dispose(){this.closed=true;this.stopSource?.();if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();this.captures.clear();}
  async capture(a,internal=false,snapshot){
   this.ensure();if(this.running||!internal&&this.job?.status==="running")throw Error("Visual capture already running");
   this.running=true;
@@ -386,11 +386,12 @@ class VisualLab{
  }
  async call(method,a){
   this.ensure();
-  if(method==="ui.list")return {scenarios:Object.keys(VIEWS),themes:THEMES,viewports:SIZES,journeys:Object.entries(JOURNEYS).map(([name,{scenario}])=>({name,scenario})),captures:[...this.captures.values()].map(meta),job:this.job?(({rules,context,...job})=>job)(this.job):null,note:"Synthetic fixture data only; no access to the user's live project or desktop."};
+  if(method==="ui.list")return {...(this.sourcePreview?{sourcePreview:this.sourcePreview}:{}),scenarios:Object.keys(VIEWS),themes:THEMES,viewports:SIZES,journeys:Object.entries(JOURNEYS).map(([name,{scenario}])=>({name,scenario})),captures:[...this.captures.values()].map(meta),job:this.job?(({rules,context,...job})=>job)(this.job):null,note:"Synthetic fixture data only; no access to the user's live project or desktop."};
   if(method==="ui.capture"){const {scenario,theme,viewport,quality,journey}=a;return this.capture({scenario,theme,viewport,quality,journey});}
+  if(method==="ui.source_preview")return require("./prototype-quality.cjs").sourcePreview(this,a,{sizes:SIZES,themes:THEMES,meta,capacity:CAP});
   if(method==="ui.capture_prototype")return this.capturePrototype(a);
   if(method==="ui.run_tests")return this.start(a);
-  if(method==="ui.cancel"){if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();return {cancelled:true};}
+  if(method==="ui.cancel"){this.stopSource?.();if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();return {cancelled:true};}
   if(method==="ui.attach")return this.attach(a);
   if(method==="ui.inspect"&&a.view&&this.job?.quality&&a.id===this.job.id)return inspectSweep(this.job,this.captures,a);
   const v=this.get(a.id);

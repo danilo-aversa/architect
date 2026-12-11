@@ -30,7 +30,8 @@
     "NativeInstances.tsx",
     "ArchitectShell.tsx",
     "ucs-registry.json",
-    "ExternalStudio.tsx"
+    "ExternalStudio.tsx",
+    "PrototypePresentation.tsx"
   ],
   "styles": [
     "styles/foundation.css",
@@ -184,7 +185,10 @@
     "useNotifications",
     "useWorkspaceNavigation",
     "virtualWindow",
-    "workspaceComposition"
+    "workspaceComposition",
+    "ExecutableSurface",
+    "PresentationTools",
+    "PickerShortcutSetting"
   ],
   "components": [
     "Accordion",
@@ -294,7 +298,10 @@
     "WorkspaceEmpty",
     "WorkspaceNavigation",
     "DocumentationWorkspace",
-    "WorkspacePage"
+    "WorkspacePage",
+    "ExecutableSurface",
+    "PresentationTools",
+    "PickerShortcutSetting"
   ],
   "layoutClasses": [
     "actions",

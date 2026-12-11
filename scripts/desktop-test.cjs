@@ -35,12 +35,12 @@ async function openAuthoringFixture(page,projectId,name,key,{discover=false}={})
  },{projectId,name,key,discover});
  await openWorkspace(page,"Chronology");
  await page.getByRole("button",{name:"Design chronology from source",exact:true}).click();
- await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill(key);
+ await page.getByRole("textbox",{name:"Search Lab",exact:true}).fill(key);
  page.once("dialog",dialog=>dialog.accept());
  await page.locator(".arch-list").getByRole("button",{name,exact:true}).click();
 }
 async function openDesignLibrary(page){
- await page.getByRole("button",{name:"UI/UX",exact:true}).click();
+ await page.getByRole("button",{name:"Lab",exact:true}).click();
  await page.getByRole("tab",{name:"Design library",exact:true}).click();
 }
 async function captureDesktopPage(app,page,options={}){

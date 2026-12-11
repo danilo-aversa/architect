@@ -1,0 +1,317 @@
+// End-to-end Windows acceptance. Only the installed desktop and its supplied
+// Core/MCP binaries participate; the test process drives actual Chromium input.
+import assert from "node:assert/strict";
+import {randomUUID, createHash} from "node:crypto";
+import {mkdtemp, mkdir, readdir, writeFile, rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join, resolve} from "node:path";
+import {_electron as electron} from "playwright";
+import storage from "../apps/desktop/storage.cjs";
+import desktop from "./desktop-test.cjs";
+import {openPrototypeMcp} from "./prototype-mcp-client.mjs";
+import {verifyPresentation} from "./prototype-presentation-checks.mjs";
+
+const installation=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpacked");
+const artifactDir=resolve("artifacts/ui/executable-prototypes");
+await mkdir(artifactDir,{recursive:true});
+const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-source-installed-"));
+const config=storage.ensureDirs(storage.defaults(join(data,"Storage")));
+const locator=join(data,"Architect.storage.json");
+storage.saveConfig(locator,config,{create:true});
+const systemPaste=process.env.GITHUB_ACTIONS==="true"&&process.env.ARCHITECT_QA_SYSTEM_PASTE==="1";
+const env={...desktop.desktopTestEnvironment({locator}),ARCHITECT_TEST_WINDOW_MODE:"background"};
+const click=async(p,name)=>{const button=p.getByRole("button",{name,exact:true});await button.focus();await button.click();};
+const ids={dice:randomUUID(),shell:randomUUID(),notes:randomUUID(),component:randomUUID(),one:randomUUID(),two:randomUUID()};
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+let app,page,viewer,project,author,reviewer,stopper;
+async function until(fn,message,ms=25000){
+ const stop=Date.now()+ms; let last;
+ while(Date.now()<stop){try{last=await fn();if(last)return last;}catch(e){last=e.message;}await pause(100);}
+ throw Error(message+" (last observation: "+String(last).slice(0,200)+")");
+}
+async function launch(){
+ app=await electron.launch({executablePath:join(installation,"Architect.exe"),env,timeout:25000});
+ page=await app.firstWindow();page.setDefaultTimeout(20000);
+ await page.getByText("Online",{exact:true}).waitFor();
+ if(!systemPaste)await app.evaluate(({clipboard})=>{clipboard.writeText=value=>{globalThis.testPrototypeClipboard=value;};});
+ viewer=page.getByLabel("Design presentation",{exact:true});
+}
+async function connect(){
+ const grant=await page.evaluate(async p=>{
+  const scope={architectureShared:true,architectureWrite:true,uiLab:true};
+  const local=await window.architect.mcpEnable(p,false,scope,"local");
+  const remote=await window.architect.mcpEnable(p,false,{...scope,remoteAcknowledged:true},"remote");
+  return {local:local.configPath,remote:remote.configPath};
+ },project.id);
+ const exe=join(installation,"resources/core/architect-mcp.exe");
+ author=openPrototypeMcp(exe,grant.local);reviewer=openPrototypeMcp(exe,grant.remote);
+ for(const client of [author,reviewer]){
+  const tools=await client.start();assert.ok(tools.some(t=>t.name==="resolve_prototype_element"));
+  const v=await client.call("project_overview",{});assert.equal(v.projectId,project.id);assert.equal(v.prototypeSource.preview,true);
+ }
+}
+async function close(){
+ if(stopper){await stopper.close();stopper=null;}if(author){await author.close();author=null;}if(reviewer){await reviewer.close();reviewer=null;}
+ if(app){await app.close();app=null;}
+}
+const edit=(id,revision,changes,client=author)=>client.call("edit_prototype_source",{id,revision,requestId:randomUUID(),...changes});
+async function open(name){
+ await page.getByRole("button",{name,exact:true}).click();
+ try{await viewer.locator("webview").waitFor();}
+ catch(error){throw new Error("Cannot open "+name+": "+(await page.locator("body").innerText()).slice(-900),{cause:error});}
+}
+async function back(){
+ if(await page.evaluate(()=>!!document.fullscreenElement))await page.evaluate(()=>document.exitFullscreen());
+ await viewer.getByRole("button",{name:"Back to design gallery",exact:true}).focus();await click(viewer,"Back to design gallery");
+}
+async function file(id,revision,path){
+ let text="",offset=0,hash;
+ do{
+  const part=await reviewer.call("read_prototype_source",{id,revision,path,offset,budgetBytes:16000});
+  if(hash)assert.equal(part.hash,hash);hash=part.hash;text+=part.text;offset=part.nextOffset;
+ }while(offset!=null);
+ return {text,hash};
+}
+async function guestId(){
+ return viewer.locator("webview").evaluate(el=>el.getWebContentsId());
+}
+async function observe(expression){
+ const id=await guestId();
+ return app.evaluate(({webContents},{id,expression})=>webContents.fromId(id).executeJavaScript(expression),{id,expression});
+}
+async function storedDatabaseFiles(origin){
+ const location=await app.evaluate(({webContents},id)=>webContents.fromId(id).session.getStoragePath(),await guestId());
+ const hostname=new URL(origin).hostname;
+ return (await readdir(join(location,"IndexedDB"))).filter(entry=>entry.includes(hostname));
+}
+async function input(commands){
+ const id=await guestId();
+ await app.evaluate(async({webContents},{id,commands})=>{
+  const wc=webContents.fromId(id),cdp=wc.debugger,attach=!cdp.isAttached();
+  if(attach)cdp.attach("1.3");
+  try{for(const [method,params] of commands)await cdp.sendCommand(method,params);}
+  finally{if(attach&&cdp.isAttached())cdp.detach();}
+ },{id,commands});
+}
+async function point(selector){
+ return observe("(()=>{const el=document.querySelector("+JSON.stringify(selector)+");if(!el)return null;const r=el.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()");
+}
+async function guestClick(selector){
+ const p=await until(()=>point(selector),"visible control "+selector);
+ await input([["Input.dispatchMouseEvent",{type:"mouseMoved",...p}],["Input.dispatchMouseEvent",{type:"mousePressed",...p,button:"left",clickCount:1}],["Input.dispatchMouseEvent",{type:"mouseReleased",...p,button:"left",clickCount:1}]]);
+}
+async function guestKey(key){
+ const id=await guestId();
+ await app.evaluate(({webContents},{id,key})=>{const wc=webContents.fromId(id);wc.focus();wc.sendInputEvent({type:"keyDown",keyCode:key});wc.sendInputEvent({type:"keyUp",keyCode:key});},{id,key});
+}
+async function onRevision(r){await until(()=>observe("location.pathname.startsWith('/.architect/r/"+r+"/')"),"display source revision "+r);}
+async function pasted(){
+ if(!systemPaste)return app.evaluate(()=>globalThis.testPrototypeClipboard);
+ const popupPromise=app.waitForEvent("window",{timeout:10000});
+ await app.evaluate(({BrowserWindow})=>{
+  const w=new BrowserWindow({show:false,skipTaskbar:true,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true}});
+  return w.loadURL('data:text/html,<textarea aria-label="Reference"></textarea>');
+ });
+ const popup=await popupPromise;
+ try{
+  const target=popup.getByRole("textbox",{name:"Reference"});await target.focus();await target.press("Control+v");
+  return await until(()=>target.inputValue(),"system Ctrl+V in separate receiving window");
+ }finally{const win=await app.browserWindow(popup);await win.evaluate(w=>w.destroy());await win.dispose();}
+}
+async function pick(selector,key="F1"){
+ const shield=viewer.getByRole("group",{name:"Select a design element"}),p=await until(()=>point(selector),"picker target bounds");
+ await guestKey(key);await shield.waitFor();
+ const bounds=await shield.boundingBox();await page.mouse.move(bounds.x+p.x,bounds.y+p.y);
+ await viewer.locator(".prototype-pick-outline").waitFor();
+ await page.mouse.click(bounds.x+p.x,bounds.y+p.y);await shield.waitFor({state:"detached"});
+ return pasted();
+}
+async function screenshot(capture,name){
+ const r=await reviewer.raw("ui_screenshot",{id:capture.id});assert.notEqual(r.isError,true,JSON.stringify(r.content[0]));
+ const block=r.content.find(b=>b.type==="image");assert.equal(block?.mimeType,"image/png");
+ const bytes=Buffer.from(block.data,"base64");assert.equal(bytes.subarray(1,4).toString(),"PNG");
+ assert.equal(createHash("sha256").update(bytes).digest("hex"),capture.sha256);
+ await writeFile(join(artifactDir,name+".png"),bytes);
+}
+const preview=(id,revision,operation="capture",more={})=>reviewer.call("ui_source_preview",{id,revision,operation,theme:"dark",viewport:"850x580",...more});
+
+try{
+ await launch();
+ await click(page,"Select project");await page.getByRole("menuitem",{name:"New project",exact:true}).click();
+ await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Architect");await click(page,"Create project");
+ project=await page.evaluate(async()=>(await window.architect.call("project.list",{})).items.find(p=>p.name==="Architect"));assert.ok(project.id);
+ await click(page,"Lab");await connect();
+ const dice=await edit(ids.dice,null,{template:"dice-roller",key:"prototype.qa.dice",name:"QA Dice Roller"});
+ await open("QA Dice Roller");await onRevision(dice.revision);
+ await until(()=>observe('document.querySelector("img")?.naturalWidth>0'),"dice SVG asset");
+ for(let i=0;i<5;i++)await guestClick("#roll");
+ const rolls=await observe('JSON.parse(localStorage.getItem("rolls"))');assert.equal(rolls.length,5);assert.ok(rolls.every(n=>Number.isInteger(n)&&n>=1&&n<=6));
+ assert.equal(await observe("document.querySelector('#history').children.length"),5);
+ assert.notEqual(await observe("getComputedStyle(document.querySelector('#die')).animationName"),"none");
+ const diePage=await file(ids.dice,dice.revision,"index.html");
+ const dice2=await edit(ids.dice,dice.revision,{operations:[{op:"put",path:"index.html",expectedHash:diePage.hash,text:diePage.text.replace("Roll dice","Roll again")}]});
+ await onRevision(dice2.revision);await until(()=>observe("document.querySelector('#roll')?.innerText==='Roll again'"),"updated dice label");
+ assert.deepEqual(await observe('JSON.parse(localStorage.getItem("rolls"))'),rolls);
+ await close();await launch();await click(page,"Lab");await connect();await open("QA Dice Roller");await onRevision(dice2.revision);
+ assert.deepEqual(await observe('JSON.parse(localStorage.getItem("rolls"))'),rolls);await back();
+ console.log("P01_PASS real MCP, HTML/CSS/JS and SVG, random history, revised label and cold restart");
+
+ const shell=await edit(ids.shell,null,{template:"architect-shell",key:"prototype.qa.shell",name:"QA Application Shell"});
+ await open("QA Application Shell");await onRevision(shell.revision);
+ const sel='[data-architect-id="project-selector"]';
+ await until(()=>point(sel),"real shell selector");await click(viewer,"Fullscreen");await page.waitForFunction(()=>!!document.fullscreenElement);
+ const presentation=await viewer.elementHandle();
+ await verifyPresentation({app,page,id:ids.shell,revision:shell.revision,artifactDir});
+ assert.ok(await presentation.evaluate(el=>document.fullscreenElement===el));
+ // The isolated app uses descriptors for both profiles. No cloud tunnel or live user data is involved.
+ const ruleId=randomUUID();
+ await author.call("create_architecture_entity",{id:ruleId,kind:"UI pattern",name:"Choose workspace control",description:"",status:"Implemented",model:{ui:{provenance:"Declared",subtype:"Guideline",key:"guideline.qa.choose-workspace",qualityRule:{version:1,severity:"error",scope:{designKey:"prototype.qa.shell"},assertion:{kind:"exists",target:{role:"button",name:"Choose workspace"}}}}}});
+ const baseline=await preview(ids.shell,"1");assert.equal(baseline.revision,"1");assert.equal(baseline.source,"electron-executable-prototype");
+ const negative=await reviewer.call("ui_inspect",{id:baseline.id,view:"findings",rule:ruleId});assert.equal(negative.items[0]?.outcome,"fail");
+ await screenshot(baseline,"shell-r1");
+ const ref=await pick(sel+" svg");assert.equal(ref,"architect:element/"+ids.shell+"/project-selector?r=1");
+ assert.equal(await observe("document.querySelector('[data-architect-id=project-selector]').getAttribute('aria-expanded')"),"false");
+ const resolved=await reviewer.call("resolve_prototype_element",{reference:ref});assert.equal(resolved.status,"resolved");assert.equal(resolved.path,"ui/ProjectSelector.tsx");assert.equal(resolved.revision,"1");
+ const selector=await file(ids.shell,resolved.revision,resolved.path);
+ const selectorRange=Buffer.from(selector.text).subarray(resolved.startByte,resolved.endByte).toString();assert.ok(selectorRange.includes("project-selector"));assert.equal(selector.hash,resolved.hash);
+ const styles=await file(ids.shell,"1","styles/project-selector.css");
+ const jsx=`import {useState} from "react";
+import {RecentChoices} from "./RecentChoices.js";
+import type {NavAction} from "./Navigation.js";
+export function ProjectSelector({actions,triggerLabel,disabled}:{label:string,actions:readonly NavAction[],triggerLabel?:string,disabled?:boolean}){
+ const [open,setOpen]=useState(false),[query,setQuery]=useState("");
+ const recent=JSON.parse(localStorage.getItem("recent-workspaces")||"[]");
+ return <div className="qa-switcher"><button className="wb-button" data-architect-id="project-selector" aria-label="Choose workspace" aria-expanded={open} disabled={disabled} onClick={()=>setOpen(!open)}>{triggerLabel} ▾</button>
+ {open&&<div role="menu" data-architect-id="project-menu"><input aria-label="Filter workspaces" value={query} onChange={e=>setQuery(e.target.value)}/>
+ <RecentChoices recent={recent}/>{actions.filter(a=>a.label.toLowerCase().includes(query.toLowerCase())).map(a=><button key={a.id} role="menuitem" data-architect-id="project-choice" data-architect-instance={a.id} onClick={()=>{a.run();localStorage.setItem("recent-workspaces",JSON.stringify([a.label]));setOpen(false);setQuery("");}}>{a.label}</button>)}</div>}</div>
+}`;
+ const recent='export function RecentChoices({recent}:{recent:string[]}){return <small data-architect-id="recent-workspaces">{recent.length?"Recent: "+recent.join(", "):"Recent workspaces"}</small>}';
+ const css=styles.text+'\n.top .qa-switcher{position:relative}.qa-switcher [role=menu]{position:absolute;z-index:5;display:grid;min-width:220px;background:#1a2934;color:white;padding:8px}.top .qa-switcher button[data-architect-id="project-selector"]{background:rgb(37,89,112);border-radius:11px;color:white}';
+ const changed=await edit(ids.shell,resolved.revision,{operations:[{op:"put",path:resolved.path,expectedHash:resolved.hash,text:jsx},{op:"put",path:"ui/RecentChoices.tsx",text:recent},{op:"put",path:"styles/project-selector.css",expectedHash:styles.hash,text:css}]},reviewer);
+ await onRevision(changed.revision);
+ await until(()=>observe("document.querySelector('[aria-label=\"Choose workspace\"]')&&getComputedStyle(document.querySelector('[aria-label=\"Choose workspace\"]')).borderRadius==='11px'"),"live JSX and CSS change");
+ assert.ok(await presentation.evaluate(el=>document.fullscreenElement===el));
+ await guestClick(sel);await guestClick('input[aria-label="Filter workspaces"]');await input([["Input.insertText",{text:"Field"}]]);
+ await until(()=>observe("document.querySelectorAll('[role=menuitem]').length===1"),"real filter");
+ await guestClick('[role=menuitem]');await until(()=>observe('localStorage.getItem("project")==="field-notes"'),"new selector action");
+ const after=await preview(ids.shell,changed.revision,"journey",{journey:"keyboard-navigation"});assert.equal(after.revision,changed.revision);
+ assert.ok(after.interactions.length);assert.ok(after.interactions.every(v=>v.outcome==="pass"),JSON.stringify(after.interactions));
+ const positive=await reviewer.call("ui_inspect",{id:after.id,view:"findings",rule:ruleId});assert.equal(positive.total,0);
+ const compare=await reviewer.call("ui_compare",{id:after.id,baselineId:baseline.id});assert.ok(compare.changedPixels>0);
+ await screenshot(after,"shell-r2");console.log("P02_P03_PASS separate MCP resolved pasted reference, real JSX/CSS revision, fullscreen and functional selector");
+ const failed=await edit(ids.shell,changed.revision,{operations:[{op:"put",path:"ui/RecentChoices.tsx",text:"export const Broken = <"}]});
+ const failure=await preview(ids.shell,failed.revision,"status");assert.equal(failure.state,"failed");assert.ok(failure.message);
+ await viewer.getByRole("alert").waitFor();await onRevision(changed.revision);assert.ok(await presentation.evaluate(el=>document.fullscreenElement===el));
+ const fixed=await edit(ids.shell,failed.revision,{operations:[{op:"put",path:"ui/RecentChoices.tsx",text:recent}]});
+ const final=await edit(ids.shell,fixed.revision,{operations:[{op:"put",path:"styles/project-selector.css",text:css+'\n.qa-switcher{--qa-revision:final}'}]});
+ await onRevision(final.revision);await until(()=>observe("getComputedStyle(document.querySelector('.qa-switcher')).getPropertyValue('--qa-revision')==='final'"),"recover latest build");
+ assert.ok(await presentation.evaluate(el=>document.fullscreenElement===el));await viewer.getByRole("alert").waitFor({state:"detached"});
+ const priorRef=await reviewer.call("resolve_prototype_element",{reference:ref});assert.equal(priorRef.status,"historical");assert.equal(priorRef.path,resolved.path);
+ // The ordinary source runtime has no access to the privileged desktop bridge.
+ const boundary=await observe("({host:typeof window.architect,node:typeof require,process:typeof process,clipboard:document.permissionsPolicy?.allowsFeature('clipboard-read')??document.featurePolicy?.allowsFeature('clipboard-read')})");
+ assert.equal(boundary.host,"undefined");assert.equal(boundary.node,"undefined");assert.equal(boundary.process,"undefined");assert.equal(boundary.clipboard,false);
+ const request=await observe('fetch("http://127.0.0.1:9/",{signal:AbortSignal.timeout(1000)}).then(()=>"allowed",()=>"denied")');assert.equal(request,"denied");
+ await back();console.log("P04_PASS geometry and toolbar; last valid render, real build error, recovery and host boundary");
+
+ const notes=await edit(ids.notes,null,{template:"field-notes",key:"prototype.qa.notes",name:"QA Field Notes"});
+ await open("QA Field Notes");await onRevision(notes.revision);
+ await until(()=>point('[data-architect-instance="coast"]'),"survey card");
+ assert.ok(await observe('document.fonts.load(\'12px "Field Mono"\').then(faces=>faces.some(face=>face.status==="loaded")&&getComputedStyle(document.querySelector("small")).fontFamily.includes("Field Mono"))'),"embedded Field Mono font");
+ const cardRef=await pick('[data-architect-instance="coast"] strong');assert.ok(cardRef.includes("field-card?r=1&i=coast"),cardRef);
+ assert.equal((await reviewer.call("resolve_prototype_element",{reference:cardRef})).instance,"coast");
+ assert.equal(await observe("location.hash"),"");
+ await guestClick('[data-architect-instance="coast"]');await guestClick('[data-architect-id="save-note"]');
+ assert.equal(await observe('JSON.parse(localStorage.getItem("saved"))[0]'),"coast");
+ assert.equal(await observe("location.hash"),"#coast");await back();
+ const deps={react:"19.1.1","react-dom":"19.1.1"};
+ const entry='<meta charset="utf-8"><div id="root"></div><script type="module" src="./main.tsx"></script>';
+ const widget=`import {useState} from "react";
+import "./badge.css";
+export function Signal(){
+ const [count,setCount]=useState(0);
+ function click(){
+  setCount(count+1);
+  localStorage.setItem("signal-clicked","yes");
+  const request=indexedDB.open("signal-state",1);
+  request.onupgradeneeded=()=>request.result.createObjectStore("history");
+  request.onsuccess=()=>{
+   const db=request.result,transaction=db.transaction("history","readwrite");
+   transaction.objectStore("history").put(new Uint8Array(4096),"clicked");
+   transaction.oncomplete=()=>{db.close();document.documentElement.dataset.stored="true";};
+  };
+ }
+ return <button data-architect-id="signal" onClick={click}>Signal {count}</button>;
+}`;
+ const demo='import {createRoot} from "react-dom/client";import {Signal} from "./Signal";createRoot(document.querySelector("#root")!).render(<Signal/>);';
+ await edit(ids.component,null,{name:"QA Signal",key:"component.qa.signal",manifest:{kind:"web-module",entry:"index.html",dependencies:deps,component:{properties:[],events:["change"],variants:["default"]}},operations:[
+  {op:"put",path:"index.html",text:entry},{op:"put",path:"main.tsx",text:demo},{op:"put",path:"Signal.tsx",text:widget},{op:"put",path:"badge.css",text:"button{padding:10px;color:rgb(24,56,89)}"}
+ ]});
+ for(const [id,name] of [[ids.one,"QA First consumer"],[ids.two,"QA Second consumer"]]){
+  await edit(id,null,{name,key:"prototype.qa."+id,manifest:{kind:"web-module",entry:"index.html",dependencies:deps,...(id===ids.two?{viewport:"fixed",width:640,height:360}:{})},operations:[
+   {op:"put",path:"index.html",text:entry},{op:"put",path:"main.tsx",text:demo.replace('"./Signal"','"./vendor/signal/Signal"')},{op:"import",fromId:ids.component,fromRevision:"1",into:"vendor/signal"}
+  ]});
+  const tree=await reviewer.call("read_prototype_source",{id,revision:"1"});assert.equal(tree.manifest.libraryPins[0].revision,"1");
+ }
+ await edit(ids.component,"1",{operations:[{op:"put",path:"Signal.tsx",text:widget.replace('>Signal {count}', '>Updated signal {count}')}]});
+ for(const name of ["QA First consumer","QA Second consumer"]){
+  await open(name);await onRevision("1");await guestClick('[data-architect-id="signal"]');
+  assert.equal(await observe("document.querySelector('button').innerText"),"Signal 1");
+  await until(()=>observe('document.documentElement.dataset.stored==="true"'),"consumer IndexedDB transaction committed");await back();
+ }
+ await open("QA Field Notes");await onRevision("1");
+ await guestClick('[data-architect-instance="coast"]');await until(()=>observe("document.querySelector('[data-architect-id=save-note]')?.innerText==='Remove bookmark'"),"record saved across reopen");await back();
+ await click(page,"Settings");const shortcut=page.getByRole("combobox",{name:"Select design element shortcut"});await shortcut.selectOption("F2");
+ assert.equal(await shortcut.locator("option[value=Escape],option[value=F11]").count(),0);
+ await close();await launch();await click(page,"Settings");assert.equal(await page.getByRole("combobox",{name:"Select design element shortcut"}).inputValue(),"F2");
+ await click(page,"Lab");await connect();await open("QA Field Notes");await onRevision("1");
+ await guestClick('[data-architect-instance="ridge"]');await guestKey("F2");const shield=viewer.getByRole("group",{name:"Select a design element"});await shield.waitFor();
+ await page.keyboard.press("Escape");await shield.waitFor({state:"detached"});
+ const noteRef=await pick('[data-architect-id="save-note"]',"F2");assert.ok(noteRef.includes("/save-note?r=1"));assert.equal(await observe('JSON.parse(localStorage.getItem("saved")).includes("ridge")'),false);
+ console.log("P05_PASS published source imported by two consumers, independent pinned revisions, local component, real routing and bookmark state; configured F2 survived restart");
+
+ // A real renderer crash affects its guest only. A later source revision reloads it.
+ const oldId=await guestId();
+ await app.evaluate(({webContents},id)=>webContents.fromId(id).forcefullyCrashRenderer(),oldId);
+ await viewer.getByRole("alert").waitFor();
+ const crashRecovery=await edit(ids.notes,"1",{operations:[{op:"put",path:"recovered.json",text:"true"}]});
+ await onRevision(crashRecovery.revision);await until(()=>observe("!!document.querySelector('main')"),"new revision after guest crash");
+ // The request and cancel use the same grant-local Lab so revoked work cannot publish evidence.
+ stopper=openPrototypeMcp(join(installation,"resources/core/architect-mcp.exe"),join(config.paths.mcp,"mcp-remote.json"));await stopper.start();await stopper.call("project_overview",{});
+ const activeCapture=reviewer.raw("ui_source_preview",{id:ids.shell,revision:final.revision,operation:"capture",theme:"dark",viewport:"1320x850"});
+ await until(async()=>{
+  const active=(await stopper.call("ui_list",{})).sourcePreview;
+  return active?.id===ids.shell&&active.revision===final.revision&&active.operation==="capture";
+ },"active capture in grant-local Lab",5000);
+ await stopper.call("ui_cancel",{});assert.equal((await activeCapture).isError,true);
+ assert.equal((await preview(ids.notes,crashRecovery.revision,"status")).state,"built");
+ await page.evaluate(()=>window.architect.mcpDisable("remote"));await viewer.waitFor({state:"detached"});
+ assert.equal((await reviewer.raw("read_prototype_source",{id:ids.notes})).isError,true);
+ await open("QA First consumer");await onRevision("1");
+ const purgedOrigin=await observe("location.origin");assert.ok((await storedDatabaseFiles(purgedOrigin)).length,"persistent IndexedDB files before purge");
+ await edit(ids.one,"1",{operations:[{op:"put",path:"purge-fixture.txt",text:"purge fixture"}]});
+ await onRevision("2");await click(viewer,"Information");
+ const del=viewer.getByRole("button",{name:"Delete prototype",exact:true});
+ await desktop.confirmDesktopAction(page,()=>del.click(),true,/delete|permanent/i);
+ await viewer.waitFor({state:"detached"});assert.equal((await author.raw("read_prototype_source",{id:ids.one,revision:"1"})).isError,true);
+ await open("QA Second consumer");await onRevision("1");assert.ok(await point("[data-architect-id=signal]"));
+ assert.equal(await observe('localStorage.getItem("signal-clicked")'),"yes");
+ assert.ok((await storedDatabaseFiles(await observe("location.origin"))).length);
+ await click(viewer,"Fullscreen");await page.waitForFunction(()=>!!document.fullscreenElement);
+ assert.deepEqual(await observe("[innerWidth,innerHeight]"),[640,360]);
+ await until(()=>viewer.locator(".prototype-stage").evaluate(el=>{
+  const surface=el.parentElement.getBoundingClientRect(),box=el.getBoundingClientRect();
+  const scale=Math.min(surface.width/640,surface.height/360);
+  return Math.abs(box.width-640*scale)<1&&Math.abs(box.height-360*scale)<1
+   &&Math.abs(box.left+(box.width/2)-surface.left-(surface.width/2))<1
+   &&Math.abs(box.top+(box.height/2)-surface.top-(surface.height/2))<1;
+ }),"centered, fitted 640×360 artboard");
+ await page.evaluate(()=>document.exitFullscreen());
+ await until(async()=>(await storedDatabaseFiles(purgedOrigin)).length===0,"per-origin IndexedDB cleanup");
+ await click(page,"Select project");await page.getByRole("menuitem",{name:"New project",exact:true}).click();
+ await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Other project");await click(page,"Create project");
+ await viewer.waitFor({state:"detached"});assert.equal((await author.raw("resolve_prototype_element",{reference:ref})).isError,true);
+ console.log("P06_PASS exact-revision DOM quality findings, screenshot comparison, guest crash recovery, capture cancellation, project switch, scope revocation and purge");
+ console.log(systemPaste?"PICKER_SYSTEM_CTRL_V_PASS":"PICKER_ISOLATED_CLIPBOARD_PASS");
+}finally{
+ try{await close();}finally{await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:200});}
+}

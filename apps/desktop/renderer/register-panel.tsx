@@ -400,7 +400,7 @@ const linkedRegisters={
  chronology:{name:"Project chronology",filter:"type",all:"All types",archiveLabel:"Archived chronology records",
   options:["Decision","Event"],columns:["Date","Record","Type","Provenance","Decision status","Summary"],
   titleColumn:1,empty:"No matching chronology records"},
- catalogue:{name:"UI/UX catalogue",filter:"type",all:"All types",archiveLabel:"Archived catalogue records",
+ catalogue:{name:"Lab catalogue",filter:"type",all:"All types",archiveLabel:"Archived catalogue records",
   options:["Design system","Foundation token","Primitive","Component","Pattern","Layout","Screen/flow","Guideline"],
   columns:["Record","Type","Key","Status"],titleColumn:0,empty:"No matching catalogue records"}
 };

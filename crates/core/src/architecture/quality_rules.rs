@@ -183,9 +183,14 @@ pub(super) fn active(c: &Connection, project: &str) -> Result<Value> {
 }
 
 pub(super) fn capture_conditions(value: &Value) -> Result<Value> {
-    let keys = object(value, &["scenario", "theme", "viewport", "source", "version", "screen", "runtime", "deviceScaleFactor"])?;
+    let keys = object(value, &["scenario", "theme", "viewport", "source", "version", "screen", "runtime", "deviceScaleFactor", "prototypeId", "sourceRevision"])?;
     choice(value, "theme", &["dark", "light"])?;
-    choice(value, "source", &["electron-renderer-fixture", "electron-declarative-prototype"])?;
+    choice(value, "source", &["electron-renderer-fixture", "electron-declarative-prototype", "electron-executable-prototype"])?;
+    if keys.contains_key("prototypeId") || keys.contains_key("sourceRevision") {
+        ensure!(value["source"]=="electron-executable-prototype","Source revision requires executable evidence");
+        id(value,"prototypeId")?;
+        ensure!(s(value,"sourceRevision")?.parse::<u64>().is_ok_and(|r|r>0),"Invalid captured source revision");
+    }
     field(value, "scenario", 512, true)?;
     field(value, "version", 64, true)?;
     field(value, "runtime", 128, true)?;
