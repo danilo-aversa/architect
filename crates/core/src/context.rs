@@ -248,7 +248,7 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
         let rows=st.query_map(params![p,q,kind,limit+1,offset],hit)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
     };
     if offset==0 { if let Some(item)=exact { items.insert(0,item); } }
-    let envelope=|list:&Vec<Value>|json!({"projectId":p,"items":list,"nextCursor":if list.len()<items.len(){Some(cursor(p,&cursor_key,&position,offset+list.len() as i64))}else{None},"truncated":list.len()<items.len()});
+    let envelope=|list:&[Value]|json!({"projectId":p,"items":list,"nextCursor":if list.len()<items.len(){Some(cursor(p,&cursor_key,&position,offset+list.len() as i64))}else{None},"truncated":list.len()<items.len()});
     let mut list=Vec::new();
     for item in items.iter().take(limit as usize){
         let mut detail = item.clone();
@@ -271,11 +271,18 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
                     list[0]["occurredOn"]=date.clone();
                     if !fits(&envelope(&list),b)? { list[0].as_object_mut().unwrap().remove("occurredOn"); }
                 }
-                if preview.len() < title.len() {
+                if preview.len() < title.len() || !fits(&envelope(&list), b)? {
                     list[0]["truncatedFields"] = json!(["title"]);
-                    // Make room for the marker without dropping an existing date or successor.
-                    let excess = wire_size(&envelope(&list))?.saturating_sub(b);
-                    list[0]["title"] = json!(clip(preview, preview.len().saturating_sub(excess)));
+                    // Escaping can expand even a short title. Fit the complete page with its cursor.
+                    let page = |part: &str| {
+                        let mut hit = list[0].clone();
+                        hit["title"] = json!(part);
+                        envelope(&[hit])
+                    };
+                    if let Ok(result) = bounded_text(preview, b, page, "search title") {
+                        return Ok(result);
+                    }
+                    list[0]["title"] = json!("");
                 }
                 ensure!(fits(&envelope(&list),b)?,"Budget too small");
             }
@@ -1090,6 +1097,35 @@ mod tests{
             next["cursor"] = dispatch(&mut copy, method, &query)?["nextCursor"].clone();
             assert!(dispatch(&mut copy, method, &next)?["items"][0]["id"].is_string());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn compact_search_fits_escaped_titles_to_the_serialized_page() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c, "Dispatch");
+        let label = r#"Suivi "CLI" de "Nord" 🧭 dans C:\équipes\pluie\2026 et "Été""#;
+        for title in [label.to_owned(), label.repeat(5)] {
+            let note = add(c, &p, &title, "AI", "Dispatch record");
+            let args = json!({"projectId":p,"query":note["id"],"budgetBytes":384});
+            let mut page = search(c, &args)?;
+            assert!(fits(&page, 384)?);
+            let hit = &page["items"][0];
+            assert_eq!(hit["id"], note["id"]);
+            assert_eq!(hit["truncatedFields"], json!(["title"]));
+            let prefix = s(hit, "title")?;
+            assert!(!prefix.is_empty() && title.starts_with(prefix));
+            let next = title[prefix.len()..].chars().next().unwrap();
+            page["items"][0]["title"] = json!(format!("{prefix}{next}"));
+            assert!(!fits(&page, 384)?);
+        }
+        let mut args = json!({"projectId":p,"query":"suivi","budgetBytes":384,"limit":1});
+        let first = search(c, &args)?;
+        assert!(fits(&first, 384)? && first["nextCursor"].is_string());
+        args["cursor"] = first["nextCursor"].clone();
+        let second = search(c, &args)?;
+        assert!(fits(&second, 384)? && second["nextCursor"].is_null());
+        assert_ne!(first["items"][0]["id"], second["items"][0]["id"]);
         Ok(())
     }
 
