@@ -3,6 +3,7 @@
   "libraryFiles": [
     "ContentVisuals.tsx",
     "mermaid-frame.ts",
+    "svg-image-url.ts",
     "AdvancedInputs.tsx",
     "ApplicationFrame.tsx",
     "Buttons.tsx",

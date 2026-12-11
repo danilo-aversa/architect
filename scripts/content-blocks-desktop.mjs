@@ -41,6 +41,11 @@ try{
   }finally{if(seed.child){const closed=once(seed.child,"close");seed.stop();await closed;}}
   let page=await start();
   page.on("pageerror",error=>console.error("Renderer error:",error.message));
+  const contentStyleErrors=[];
+  const onContentConsole=message=>{
+    if(message.text().includes("Applying inline style")&&message.text().includes("Content Security Policy"))contentStyleErrors.push(message.text());
+  };
+  page.on("console",onContentConsole);
   console.log("Compiled app online");
   const projectPicker=button(page,"Select project");
   if(await projectPicker.isVisible()){
@@ -93,6 +98,8 @@ try{
     if(tag==="IMG")await page.waitForFunction(name=>Array.from(document.images).some(image=>image.alt===name&&image.complete&&image.naturalWidth>0),name);
   }
 
+  page.off("console",onContentConsole);
+  assert.deepEqual(contentStyleErrors,[],"Content visuals must render without inline style policy violations");
   const fixture=await page.evaluate(async () => {
     const {items:[project]}=await window.architect.call("project.list");
     const {items:[note]}=await window.architect.call("note.list",{projectId:project.id,query:"Mixed record"});

@@ -1,4 +1,5 @@
 import {useEffect,useId,useState} from "react";
+import {svgImageUrl} from "./svg-image-url.js";
 
 type Series={id:string;label:string;values:(number|null)[]};
 export type ChartPayload={
@@ -6,38 +7,15 @@ export type ChartPayload={
   configuration:{type:"pie"|"donut"|"bar"|"line"|"area"|"scatter";unit:string};
 };
 
-const SVG="http://www.w3.org/2000/svg";
-const shapes=new Set(["svg","g","defs","title","desc","path","rect","circle","ellipse","line","polyline","polygon",
-  "text","tspan","linearGradient","radialGradient","stop","clipPath","mask","marker","pattern","symbol","use"]);
-const linkAttr=new Set(["href","xlink:href","fill","stroke","filter","clip-path","mask","marker-start","marker-mid","marker-end"]);
-function secureSvg(source:string,generated:boolean){
-  if(/<!DOCTYPE|<!ENTITY/i.test(source))throw Error("SVG document declarations are unsupported.");
-  const document=new DOMParser().parseFromString(source,"image/svg+xml");
-  const root=document.documentElement;
-  if(root.namespaceURI!==SVG||root.localName!=="svg"||document.querySelector("parsererror"))throw Error("Invalid SVG.");
-  for(const node of [root,...Array.from(root.querySelectorAll("*"))]){
-    const style=generated&&node.localName==="style";
-    if(node.namespaceURI!==SVG||(!style&&!shapes.has(node.localName))){node.remove();continue;}
-    if(style) node.textContent=(node.textContent??"").replace(/@import[^;]*;?/gi,"").replace(/url\((?!\s*['"]?#)[^)]*\)/gi,"none");
-    for(const attr of Array.from(node.attributes)){
-      const name=attr.name.toLowerCase(),value=attr.value.trim();
-      const destination=name==="href"||name==="xlink:href";
-      const safeFragment=/^#[\w:.-]+$/.test(value);
-      const safeUrl=/^url\(\s*#[\w:.-]+\s*\)$/.test(value);
-      if(name.startsWith("on")||name==="xml:base"||(name==="style"&&!generated)||
-        (destination&&!safeFragment)||(linkAttr.has(name)&&/url\s*\(/i.test(value)&&!safeUrl)){
-        node.removeAttributeNode(attr);
-      }
-    }
-  }
-  return "data:image/svg+xml;charset=utf-8,"+encodeURIComponent(new XMLSerializer().serializeToString(root));
+function SvgImage({src,label}:{src:string;label:string}){
+  return <img className="ar-content-visual" src={src} alt={label} loading="lazy" decoding="async" draggable={false}/>;
 }
 
-export function VectorImage({source,label,generated=false}:{source:string;label:string;generated?:boolean}){
-  let uri:string;
-  try{uri=secureSvg(source,generated);}
+export function VectorImage({source,label}:{source:string;label:string}){
+  let src:string;
+  try{src=svgImageUrl(source);}
   catch{return <p role="status">Drawing unavailable. Check the SVG source.</p>;}
-  return <img className="ar-content-visual" src={uri} alt={label} loading="lazy" decoding="async" draggable={false}/>;
+  return <SvgImage src={src} label={label}/>;
 }
 
 let diagramFrame:Promise<Window>|undefined;
@@ -72,7 +50,7 @@ async function renderDiagram(id:string,source:string){
     port1.onmessage=({data})=>{
       window.clearTimeout(timer);
       port1.close();
-      if(typeof data?.svg==="string")resolve(data.svg);
+      if(typeof data?.imageUrl==="string")resolve(data.imageUrl);
       else reject(Error("Diagram source unavailable"));
     };
     const origin=window.location.protocol==="file:"?"*":window.location.origin;
@@ -82,20 +60,20 @@ async function renderDiagram(id:string,source:string){
 
 export function MermaidImage({source,label}:{source:string;label:string}){
   const id=useId().replace(/[^a-zA-Z0-9_-]/g,"");
-  const [svg,setSvg]=useState(""),[failed,setFailed]=useState(false);
+  const [imageUrl,setImageUrl]=useState(""),[failed,setFailed]=useState(false);
   useEffect(()=>{
     let active=true;
-    setSvg("");setFailed(false);
+    setImageUrl("");setFailed(false);
     const timer=setTimeout(()=>void (async()=>{
       try{
         const diagram=await renderDiagram("content-diagram-"+id,source);
-        if(active)setSvg(diagram);
+        if(active)setImageUrl(diagram);
       }catch{if(active)setFailed(true);}
     })(),120);
     return()=>{active=false;clearTimeout(timer);};
   },[source,id]);
   if(failed)return <p role="status">Diagram unavailable. Check the Mermaid source.</p>;
-  return svg?<VectorImage source={svg} label={label} generated/>:<p role="status">Rendering diagram…</p>;
+  return imageUrl?<SvgImage src={imageUrl} label={label}/>:<p role="status">Rendering diagram…</p>;
 }
 
 const colors=["#2278bc","#bd5487","#278865","#c47e2d","#7961b5","#228495","#9b513b","#6d7965"];

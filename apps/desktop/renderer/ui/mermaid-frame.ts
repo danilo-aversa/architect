@@ -1,4 +1,5 @@
 import mermaid from "mermaid";
+import {svgImageUrl} from "./svg-image-url.js";
 
 mermaid.initialize({
   startOnLoad:false,securityLevel:"strict",htmlLabels:false,theme:"neutral",
@@ -16,9 +17,9 @@ window.addEventListener("message",async event=>{
       throw Error("Unsupported diagram source");
     }
     const {svg}=await mermaid.render(id,source);
-    reply.postMessage({svg});
+    reply.postMessage({imageUrl:svgImageUrl(svg,true)});
   }catch{
-    reply.postMessage({svg:null});
+    reply.postMessage({imageUrl:null});
   }finally{
     reply.close();
   }
