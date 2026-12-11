@@ -67,8 +67,8 @@ export function DocumentationWorkspace({label,navigation,children}:{label:string
 export function CollectionHeader({label,addLabel,onAdd,disabled=false,children,instanceId}:{instanceId?:string;label:string;addLabel?:string;onAdd?:()=>void;disabled?:boolean;children?:ReactNode}){
  return <div className="ar-collection-header" data-composition-id={instanceId}><span className="ar-collection-label">{label}</span><div className="ar-collection-actions">{children}{onAdd&&<Button variant="primary" presentation="icon" aria-label={addLabel} title={addLabel} disabled={disabled} onClick={onAdd}><Icon name="add"/></Button>}</div></div>;
 }
-export function WorkspaceEmpty({icon,message,instanceId,loading=false}:{icon:IconName;message:string;instanceId?:string;loading?:boolean}){
- return <div className="ar-workspace-empty" data-composition-id={instanceId}><EmptyState icon={icon} message={message} loading={loading}/></div>;
+export function WorkspaceEmpty({icon,message,instanceId,loading=false,error=false,description,action}:{instanceId?:string;icon:IconName;message:string;loading?:boolean;error?:boolean;description?:string;action?:ReactNode}){
+ return <div className="ar-workspace-empty" data-composition-id={instanceId} role={error?"alert":undefined}><EmptyState icon={icon} message={message} loading={loading} description={description||undefined} action={action}/></div>;
 }
 export function Metrics({label,items}:{label:string;items:readonly {label:string;value:string|number}[]}){
  return <div className="ar-metrics" role="group" aria-label={label}>{items.map(item=><div className="ar-metric" key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}</div>;

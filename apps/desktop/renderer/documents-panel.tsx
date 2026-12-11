@@ -13,7 +13,7 @@ const freshDoc=(projectId:string):Doc=>({id:crypto.randomUUID(),projectId,title:
 const freshSection=(documentId:string,parentId:string|null):Section=>({id:crypto.randomUUID(),documentId,parentId,title:"",body:"",revision:null,archived:false});
 
 export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initialSectionId,onOpenArchitecture}:{projectId:string;onClose:()=>void;tabs:WorkspaceTabOptions;initialDocumentId?:string;initialSectionId?:string;onOpenArchitecture:(id:string,archived:boolean)=>void}){
- const [authoring,setAuthoring]=useState(false),[sectionSearchOpen,setSectionSearchOpen]=useState(false),[listPending,setListPending]=useState(false);
+ const [authoring,setAuthoring]=useState(false),[sectionSearchOpen,setSectionSearchOpen]=useState(false),[listPending,setListPending]=useState(true),[listError,setListError]=useState("");
  const [docs,setDocs]=useState<Doc[]>([]),[query,setQuery]=useState(""),[archive,setArchive]=useState(false),[docMore,setDocMore]=useState<number|null>(null);
  const [doc,setDoc]=useState<Doc|null>(null),[docDirty,setDocDirty]=useState(false);
  const [sections,setSections]=useState<SectionMeta[]>([]),[sectionMore,setSectionMore]=useState<number|null>(null),[sectionQuery,setSectionQuery]=useState(""),[includeArchived,setIncludeArchived]=useState(false);
@@ -26,9 +26,9 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  function clearSection(){sectionTicket.current++;setSection(null);setSectionDirty(false);setParent("");setHistory(null);}
  function clearDoc(){docTicket.current++;treeTicket.current++;clearSection();setDoc(null);setDocDirty(false);setSections([]);setSectionMore(null);setSectionQuery("");setIncludeArchived(false);}
  async function loadDocs(offset=0,archived=archive){
-   const t=++listTicket.current;setListPending(true);
+   const t=++listTicket.current;setListPending(true);setListError("");
    try{const r=await api.call<Page<Doc>>("document.list",{projectId,query,archived,limit:30,offset});if(t===listTicket.current){setDocs(v=>offset?[...v,...r.items]:r.items);setDocMore(r.nextOffset);}}
-   catch(e){if(t===listTicket.current)setError(errorText(e));}
+   catch(e){if(t===listTicket.current)setListError(errorText(e));}
    finally{if(t===listTicket.current)setListPending(false);}
  }
  async function loadTree(id:string,offset=0,q=sectionQuery,old=includeArchived){
@@ -144,7 +144,7 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
    selected={section?.revision?"section:"+section.id:doc?.revision?"document:"+doc.id:""} onSelect={choosePage}/>
   {docMore!==null&&<Button icon="down" variant="link" onClick={()=>loadDocs(docMore)}>More documents</Button>}
   {sectionMore!==null&&doc&&<Button icon="down" variant="link" onClick={()=>loadTree(doc.id,sectionMore)}>More sections</Button>}
-  {listPending&&!docs.length&&<Text as="p" role="status">Loading documents…</Text>}{query&&!listPending&&!docs.length&&<Text as="p" className="muted">No matching documents.</Text>}
+  {listError&&(doc||docs.length>0)&&<Text as="p" role="alert">{listError}</Text>}
   {sectionQuery&&!sections.length&&<Text as="p" className="muted">No matching sections.</Text>}
  </Layout>;
  return <WorkspacePage title="Knowledge" tabs={tabs} className="documents-dialog" onClose={onClose} canLeave={confirmDoc} closeDisabled={busy}>
@@ -168,6 +168,8 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  {!section&&doc.revision&&<WorkspaceEmpty icon="file" message="Select a section"/>}
  {doc?.revision&&<ArchitectureBacklinks key={doc.id} projectId={projectId} targetKind="document" targetId={doc.id} onOpen={(id,archived)=>{if(confirmDoc())onOpenArchitecture(id,archived);}}/>}
  {section?.revision&&<ArchitectureBacklinks key={section.id} projectId={projectId} targetKind="section" targetId={section.id} onOpen={(id,archived)=>{if(confirmDoc())onOpenArchitecture(id,archived);}}/>}
- </RecordBody></>:<WorkspaceEmpty icon="file" message={docs.length?"Select a document":"No documents"}/>}
+ </RecordBody></>:<WorkspaceEmpty icon={listError?"error":"file"} loading={listPending&&!docs.length} error={!!listError&&!docs.length}
+  message={listPending&&!docs.length?"Loading documents…":listError&&!docs.length?"Documents unavailable":docs.length?"Select a document":query?"No matching documents":"No documents"}
+  description={!docs.length?listError:undefined} action={listError&&!docs.length&&<Button icon="refresh" onClick={()=>void loadDocs()}>Retry</Button>}/>}
  {message&&<Text as="p" role="status">{message}</Text>}{error&&<Text as="p" role="alert">{error}</Text>}</Layout></DocumentationWorkspace></WorkspacePage>
 }

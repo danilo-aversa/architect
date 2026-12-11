@@ -71,7 +71,10 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
    case"architecture.get":v=previewPrototype&&a.id===previewPrototype.id?previewPrototype:previewCatalogue.find(v=>v.id===a.id)|| (mapEntities.find(n=>n.id===a.id)||entity);break;
    case"architecture.edges":v=page(mapEdges.filter(e=>e.fromId===a.entityId||e.targetId===a.entityId).map(e=>{const from=mapEntities.find(n=>n.id===e.fromId),to=mapEntities.find(n=>n.id===e.targetId);return{...e,projectId:p,targetKind:"entity",source:null,rationale:e.rationale||"",archived:false,from:{id:from.id,name:from.name,kind:from.kind,archived:false},target:{id:to.id,name:to.name,kind:to.kind,archived:false}};}),a);break;
    case"architecture.history":v=page();break;
-   case"document.list":v=page(filter(variant==="empty-project"?[]:[doc],a),a);break;
+   case"document.list":
+    if(variant==="reader-loading")return new Promise(()=>{});
+    if(variant==="reader-error"&&calls.filter(method=>method==="document.list").length===1)throw Error("The document catalogue is temporarily unavailable.");
+    v=page(filter(variant==="empty-project"?[]:[doc],a),a);break;
    case"document.get":v=doc;break;
    case"document.sections":v=page(filter(sections,a),a);break;
    case"document.section.get":v=sections.find(s=>s.id===a.id)||sections[0];break;

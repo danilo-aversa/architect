@@ -353,6 +353,26 @@ async function readerAudit(){
  if(report.errors.length===errorsBefore)report.journeys.push({name:"Document index, responsive TOC, duplicate anchors, scrollspy, keyboard focus and real section order",status:"PASS",source:"renderer-fixture"});
 }
 
+async function readerListStates(){
+ for(const variant of ["reader-loading","reader-error"]){
+  const {context,p,errors}=await contextFor({width:850,height:580},"dark",false,variant);
+  try{
+   await boot(p);await click(p,"Documents");
+   if(variant==="reader-loading"){
+    await p.getByRole("status").filter({hasText:"Loading documents"}).waitFor();
+    assert.equal(await p.getByText("No documents",{exact:true}).count(),0);
+   }else{
+    const alert=p.getByRole("alert").filter({hasText:"Documents unavailable"});
+    await alert.waitFor();await alert.getByRole("button",{name:"Retry",exact:true}).click();
+    await openReaderIndex(p,"Document index");await p.getByRole("navigation",{name:"Document index",exact:true}).getByRole("button",{name:/^Fixture design document/}).waitFor();
+    assert.equal(await alert.count(),0);
+   }
+   assert.deepEqual(errors,[]);
+  }catch(e){report.errors.push({state:variant,stage:"interaction",message:String(e).slice(0,2000)});}
+  finally{await context.close();}
+ }
+}
+
 async function workspaceTabsAudit(){
  for(const theme of ["light","dark"]){
   const {context,p,errors}=await contextFor({width:850,height:580},theme);
@@ -1144,7 +1164,7 @@ try{
  const channel=process.env.UX_BROWSER_CHANNEL||(process.platform==="win32"?"msedge":undefined);
  browser=await chromium.launch({headless:true,...(channel?{channel}:{}),...(process.env.UX_BROWSER_EXECUTABLE?{executablePath:process.env.UX_BROWSER_EXECUTABLE}:{})});
  if(pack){await buildPrototypePack();}else{
- if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await readerAudit();await workspaceTabsAudit();await compositionAudit();await nativeCatalogueAudit();await graphJourneys();if(process.argv.includes("--graph-benchmark"))await graphBenchmark();}
+ if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await readerAudit();await readerListStates();await workspaceTabsAudit();await compositionAudit();await nativeCatalogueAudit();await graphJourneys();if(process.argv.includes("--graph-benchmark"))await graphBenchmark();}
  if(baseline)await compareBaseline(report,browser,resolve(baseline));
  }
 }catch(e){report.errors.push({state:"harness",stage:"execution",message:String(e).slice(0,2000)});}
