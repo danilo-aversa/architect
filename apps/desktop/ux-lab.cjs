@@ -283,6 +283,8 @@ class VisualLab{
   if(current.archived)throw Error("Restore archived prototype before rendering");
   const record=current.revision===a.revision?current:await this.core.call("architecture.revision",{projectId:this.projectId,id:a.id,revision:a.revision});this.ensure();
   const ui=record.model?.ui;if(record.archived||ui?.subtype!=="Prototype"||record.revision!==a.revision)throw Error("Invalid prototype revision");
+  if(a.quality&&ui.externalComposition)return {status:"unsupported",reason:"The external renderer does not provide an approved DOM capture to the Lab"};
+  if(a.quality&&ui.assets?.length&&!ui.frames?.length&&!ui.nodes?.length)return {status:"unsupported",reason:"This design is an image reference; use its pinned asset for visual comparison"};
   const names=ui.frames?.length?ui.frames.map(f=>f.name):[...new Set((ui.nodes||[]).map(n=>n.screen||"Main"))];
   if(!names.length)names.push("Main");
   if(!names.includes(a.screen))throw Error("Unknown prototype screen");
@@ -363,7 +365,11 @@ class VisualLab{
   if(x.width!==y.width||x.height!==y.height)return {id:v.id,baseline,status:"incomparable",reason:"Image dimensions differ"};
   const before=nativeImage.createFromBuffer(prior.bytes).toBitmap(),after=nativeImage.createFromBuffer(v.bytes).toBitmap();
   const {overlay,...result}=comparePixels(before,after,x.width,x.height,a);
-  const bytes=overlay&&nativeImage.createFromBitmap(overlay,{width:x.width,height:x.height,scaleFactor:1}).toPNG();
+  let bytes;
+  if(overlay){
+   const image=nativeImage.createFromBitmap(overlay,{width:x.width,height:x.height,scaleFactor:1});
+   bytes=(a.region?image.crop(result.region):image).toPNG();
+  }
   if(bytes&&bytes.length>2*1024*1024)throw Error("Diff exceeds the image budget; choose a smaller comparison region");
   return {id:v.id,baselineId:prior.id,baseline,implementation:conditions(v),
    comparison:a.baseline?"pinned-reference":v.source===prior.source?"same-scenario":"prototype-to-implementation",

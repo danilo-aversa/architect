@@ -6,6 +6,7 @@ import {fileURLToPath} from "node:url";
 import {spawn} from "node:child_process";
 import {mkdir,realpath,unlink} from "node:fs/promises";
 import evidence from "../apps/desktop/ux-evidence.cjs";
+import quality from "../apps/desktop/ux-quality.cjs";
 const args=process.argv.slice(2);
 const option=key=>args.find(a=>a.startsWith(key+"="))?.slice(key.length+1);
 const reports=option("--reports");
@@ -19,7 +20,11 @@ const enumSchema=values=>({type:"string",enum:values});
 const stateSchema=schema({id:{type:"string",maxLength:150}},["id"]);
 const tools=[
  {name:"ui_list",description:"List captured fixture or desktop states and exact report provenance. No live screen access.",inputSchema:schema({offset:{type:"integer",minimum:0},limit:{type:"integer",minimum:1,maximum:30}})},
- {name:"ui_inspect",description:"Read bounded diagnostics and metadata for a captured state, not the live DOM.",inputSchema:stateSchema},
+ {name:"ui_inspect",description:"Read bounded browser evidence. Quality views apply to reports that include rule results.",inputSchema:schema({
+  ...stateSchema.properties,view:enumSchema(["summary","findings","rules","interactions"]),
+  offset:{type:"integer",minimum:0},budgetBytes:{type:"integer",minimum:1024,maximum:32768},
+  group:{type:"string",maxLength:40},rule:{type:"string",maxLength:128},
+ },["id"])},
  {name:"ui_screenshot",description:"Return the actual captured PNG as MCP image content, after checking its fingerprint.",inputSchema:stateSchema},
  {name:"ui_compare",description:"Read an existing explicit-baseline pixel comparison for a captured state; does not certify design quality.",inputSchema:stateSchema}
 ];
@@ -41,7 +46,7 @@ async function report(){
  return r;
 }
 const meta=r=>({source:cap(r.source,80),profile:cap(r.profile,80),commit:cap(r.commit,128),createdAt:cap(r.createdAt,50)});
-const stateMeta=s=>({id:s.id,label:cap(s.label,180),theme:cap(s.theme,64),viewport:s.viewport,findings:Array.isArray(s.findings)?s.findings.length:0});
+const stateMeta=s=>({id:s.id,label:cap(s.label,180),theme:cap(s.theme,64),...(s.source?{source:cap(s.source,80)}:{}),...(s.quality?{quality:true}:{}),viewport:s.viewport,findings:Array.isArray(s.findings)?s.findings.length:0});
 async function runAudit(extra){
  await mkdir(root,{recursive:true});
  // Never return a stale report when a fresh audit fails before capture.
@@ -76,13 +81,17 @@ async function call(name,a){
  if(!validName(a.id))throw Error("Invalid state ID");
  const s=r.states.find(v=>v.id===a.id);
  if(!s)throw Error("State not present in the selected report");
+ if(name==="ui_inspect"&&a.view){
+  if(!["summary","findings","rules","interactions"].includes(a.view))throw Error("Unknown evidence view");
+  return result(quality.inspectQuality(s,a));
+ }
  if(name==="ui_inspect")return result({...meta(r),...stateMeta(s),findings:(s.findings||[]).slice(0,30).map(f=>({severity:cap(f.severity,16),rule:cap(f.rule,64),selector:cap(f.selector,200),message:cap(f.message,300),rect:f.rect})),truncated:(s.findings||[]).length>30});
  if(name==="ui_compare")return result({...meta(r),...stateMeta(s),comparison:s.diff?{status:cap(s.diff.status,100),changedPixels:s.diff.changedPixels,ratio:s.diff.ratio}:null});
  if(name==="ui_screenshot"){
   if(s.screenshot!==s.id+".png"||basename(s.screenshot)!==s.screenshot)throw Error("Invalid screenshot reference");
   const directory=await realpath(root);
   const v=await evidence.readEvidence(join(directory,s.id+".evidence.json"));
-  if(v.sha256===undefined||v.imagePath!==join(directory,s.screenshot)||v.commit!==r.commit||v.createdAt!==r.createdAt||v.source!==r.source||v.label!==s.label)throw Error("Invalid capture fingerprint");
+  if(v.sha256===undefined||v.imagePath!==join(directory,s.screenshot)||v.commit!==r.commit||v.createdAt!==r.createdAt||v.source!==(s.source||r.source)||v.label!==s.label)throw Error("Invalid capture fingerprint");
   return {content:[{type:"text",text:JSON.stringify({...meta(r),...stateMeta(s),sha256:v.sha256})},{type:"image",mimeType:"image/png",data:v.bytes.toString("base64")}]};
  }
  throw Error("Unknown tool");

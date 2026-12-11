@@ -37,6 +37,8 @@ function conditions(v){
 function incompatibility(v,prior,selection){
  if(!prior?.runtime)return "The selected reference has no recorded renderer conditions";
  if(v.runtime!==prior.runtime||v.deviceScaleFactor!==prior.deviceScaleFactor)return "Renderer runtime or device scale differs";
+ if(selection?.screen&&selection.screen!==prior.screen)return "The selected screen differs from the saved reference screen";
+ if(selection?.implementationScenario&&selection.implementationScenario!==v.scenario)return "The selected scenario differs from the implementation capture";
  if(v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height)return "Theme or viewport differs";
  if(v.source===prior.source){
   if(v.scenario!==prior.scenario&&(v.screen!==prior.screen||!v.screen))return "Screen or scenario differs";

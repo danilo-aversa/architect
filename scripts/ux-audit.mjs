@@ -8,6 +8,7 @@ import {createHash} from "node:crypto";
 export const VERSION=1;
 import dom from "../apps/desktop/ux-dom.cjs";
 import qualityDom from "../apps/desktop/ux-quality-observations.cjs";
+import quality from "../apps/desktop/ux-quality.cjs";
 export const {RULES,analyzeDom,normalizeFinding}=dom;
 export async function inspect(page,options={}){
  const t=performance.now();
@@ -44,11 +45,16 @@ export class AuditReport{
  constructor(directory,{profile="deep",source="fixture",commit=process.env.GITHUB_SHA||"local"}={}){
   this.directory=resolve(directory);this.meta={version:VERSION,profile,source,commit,createdAt:new Date().toISOString(),note:"Observed defects and heuristic review prompts, not aesthetic certification. No automatic baseline acceptance."};this.states=[];this.errors=[];this.journeys=[];
  }
- async capture(page,label,{deep=this.meta.profile==="deep",keyboard=false,extra=[],latencyMs=null,axeSource=null,screenshot=options=>page.screenshot(options)}={}){
+ async capture(page,label,{deep=this.meta.profile==="deep",keyboard=false,extra=[],latencyMs=null,axeSource=null,source=this.meta.source,qualityRecords,screenshot=options=>page.screenshot(options)}={}){
   await mkdir(this.directory,{recursive:true});
   // Stable layout frame, no injected styles or UI mutation.
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
-  const s=await inspect(page,{deep});s.id=safe(String(this.states.length+1).padStart(3,"0")+"-"+label);s.label=label;s.source=this.meta.source;s.latencyMs=latencyMs;
+  const context={scenario:label,state:"default",theme:"unknown",viewport:page.viewportSize(),adapter:source};
+  if(qualityRecords)context.theme=await page.locator("[data-wb-theme]").first().getAttribute("data-wb-theme",{timeout:500}).catch(()=>null)||"unknown";
+  const frozen=qualityRecords?quality.targetsFor(qualityRecords,context):null;
+  const s=await inspect(page,{deep,qualityTargets:frozen?.targets});
+  s.id=safe(String(this.states.length+1).padStart(3,"0")+"-"+label);s.label=label;s.source=source;s.latencyMs=latencyMs;
+  if(frozen){s.quality=quality.reportQuality({...context,viewport:s.viewport},s,qualityRecords,frozen.indices);}
   const png=s.id+".png";await screenshot({path:join(this.directory,png),animations:"disabled",scale:"css"});s.screenshot=png;
   if(axeSource){
    try{
@@ -64,7 +70,7 @@ export class AuditReport{
   s.findings.sort((a,b)=>rank[a.severity]-rank[b.severity]);this.states.push(s);
   // One portable, passive evidence manifest per capture. The PNG remains a sibling.
   const bytes=await readFile(join(this.directory,png));
-  const evidence={format:"architect.ux.capture.v1",commit:this.meta.commit,source:this.meta.source,createdAt:this.meta.createdAt,label:s.label,theme:s.theme,viewport:s.viewport,screenshot:png,sha256:createHash("sha256").update(bytes).digest("hex"),findings:s.findings.slice(0,20).map(f=>({severity:f.severity,rule:f.rule,message:String(f.message).slice(0,300)}))};
+  const evidence={format:"architect.ux.capture.v1",commit:this.meta.commit,source:s.source,createdAt:this.meta.createdAt,label:s.label,theme:s.theme,viewport:s.viewport,screenshot:png,sha256:createHash("sha256").update(bytes).digest("hex"),findings:s.findings.slice(0,20).map(f=>({severity:f.severity,rule:f.rule,message:String(f.message).slice(0,300)}))};
   await writeFile(join(this.directory,png.replace(/\.png$/,".evidence.json")),JSON.stringify(evidence,null,2));
   await this.write();return s;
  }

@@ -81,9 +81,11 @@ function observeQuality({targets, elements, css, rect, selector, name, view, doc
  }
  const visibleMatches=selector=>elements.some(e=>e.matches(selector));
  const native=!!document.querySelector(".wb-shell,.composition-preview-root");
+ const hasComponentIdentity=elements.some(e=>e.hasAttribute("data-native-component"));
  return targets.map(target=>{
   if(target.key&&!Object.hasOwn(targetSelectors,target.key))return {supported:false,reason:"Unknown adapter target"};
   if(target.key&&!native)return {supported:false,reason:"Architect-specific semantic target unavailable"};
+  if(target.componentKey&&!hasComponentIdentity)return {supported:false,reason:"This renderer does not expose component identities"};
   const container=containers[target.key];
   if(container&&!visibleMatches(targetSelectors[container]||container))return {supported:false,reason:"Target surface has not been observed"};
   let count=0;const matches=[];

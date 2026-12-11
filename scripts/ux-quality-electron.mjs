@@ -124,6 +124,16 @@ try{
  const masked=await reviewer.call("ui_compare",{id:after.id,baseline:pinnedOptions,region:comparison.changedBounds,
   masks:[{rect:comparison.changedBounds,reason:"The fixture label is intentionally dynamic"}]});
  assert.equal(masked.status,"incomparable");
+ const imageRef=randomUUID();
+ await create(imageRef,"Image-only evidence",{subtype:"Prototype",key:"prototype.quality.image-only",
+  assets:[{hash:before.sha256,caption:"Observed PNG",markers:[]}]});
+ const unsupported=await reviewer.call("ui_capture_prototype",{id:imageRef,revision:"1",screen:"Main",theme:"dark",viewport:"850x580",quality:true});
+ assert.equal(unsupported.status,"unsupported");
+ const legacy=await reviewer.call("ui_compare",{id:after.id,baseline:{...pinnedOptions,revision:"3"}});
+ assert.equal(legacy.status,"incomparable");
+ const crop=await reviewer.call("ui_compare",{id:after.id,baseline:pinnedOptions,region:comparison.changedBounds,includeDiff:true},{image:true});
+ assert.equal(crop.changedPixels,comparison.changedPixels);
+ assert.ok(crop.comparedPixels<comparison.comparedPixels);
  const older=await summary(before.id);
  assert.equal(older.ruleSnapshot,failed.ruleSnapshot);
 

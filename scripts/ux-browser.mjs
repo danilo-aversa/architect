@@ -7,7 +7,7 @@ import {resolve,join,extname,sep} from "node:path";
 import {performance} from "node:perf_hooks";
 import assert from "node:assert/strict";
 import {AuditReport,inspect,compareBaseline} from "./ux-audit.mjs";
-import {inspectRules,verifyQualityFixture} from "./ux-quality-fixture.mjs";
+import {verifyQualityFixture} from "./ux-quality-fixture.mjs";
 import {installFixture} from "./ux-fixture.mjs";
 import {changeAppearance,openReaderIndex,openWorkspace} from "./ui-navigation.mjs";
 import reconstruction from "../apps/desktop/ux-reconstruct.cjs";
@@ -99,14 +99,14 @@ async function runExportedScreen(moduleText,expected){
   assert.equal(await control.getAttribute("data-composition-id"),button.id);
   assert.equal(await control.getAttribute("data-variant"),button.variant);
   const rule={id:"exported-action-label",revision:"1",rule:{severity:"error",assertion:{kind:"exists",target:{role:"button",name:"Controller updated"}}}};
-  const before=await inspectRules(p,inspect,[rule],"exported-web-screen");
-  assert.ok(before.groups.some(g=>g.rule.id===rule.id&&g.occurrences[0].outcome==="fail"));
+  const before=await report.capture(p,"exported-web-before-action",{source:"local-exported-web",qualityRecords:[rule]});
+  assert.ok(before.quality.groups.some(g=>g.rule.id===rule.id&&g.occurrences[0].outcome==="fail"));
   await control.click();
   await p.getByRole("status").filter({hasText:button.actionLabel||button.label}).waitFor();
   await p.locator("#integration-screen").getByRole("button",{name:"Controller updated",exact:true}).waitFor();
   assert.deepEqual(errors,[]);
-  const after=await inspectRules(p,inspect,[rule],"exported-web-screen");
-  assert.equal(after.summary.pass,1);
+  const after=await report.capture(p,"exported-web-after-action",{source:"local-exported-web",qualityRecords:[rule]});
+  assert.equal(after.quality.summary.pass,1);
   report.journeys.push({name:"Project rule observes the built isolated web screen before and after the real action",status:"PASS",source:"local-exported-web"});
   await p.locator("#integration-screen").screenshot({path:join(output,"ucs-exported-screen.png"),animations:"disabled",caret:"hide"});
  }finally{if(context)await context.close();if(localServer)await new Promise(ok=>localServer.close(ok));await rm(fixture,{recursive:true,force:true});}
