@@ -1221,6 +1221,40 @@ mod tests{
         let cancelled=job();cancelled.cancel.store(true,Ordering::Relaxed);assert!(scan(&root,None,&cancelled,false).is_err());
         fs::remove_dir_all(temp).unwrap();
     }
+    #[cfg(windows)]
+    #[test]
+    fn case_only_rename_reconciles_exact_indexed_spellings() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        let old_path = "src/Résumé.ts";
+        let new_path = "src/résumé.ts";
+        fs::write(root.join(old_path), "export function review() {}\n").unwrap();
+        let initial = scan(&root, None, &job(), false).unwrap();
+        fs::rename(root.join(old_path), root.join(new_path)).unwrap();
+        let updated = scan(&root, Some(&initial), &job(), false).unwrap();
+        let delta = snapshot_changes(&updated, &json!({"sinceGeneration":initial.generation})).unwrap();
+        assert_eq!(delta["added"], 1);
+        assert_eq!(delta["removed"], 1);
+        assert_eq!(delta["partial"], false);
+        assert_eq!(delta["items"][0]["path"], old_path);
+        assert_eq!(delta["items"][0]["kind"], "removed");
+        assert!(delta["items"][0]["hash"].is_null());
+        assert_eq!(delta["items"][1]["path"], new_path);
+        assert_eq!(delta["items"][1]["kind"], "added");
+        assert_eq!(updated.files[0].hash, initial.files[0].hash);
+
+        fs::rename(root.join(new_path), root.join(old_path)).unwrap();
+        fs::write(root.join(".ignore"), format!("{old_path}\n")).unwrap();
+        let hidden = scan(&root, Some(&updated), &job(), false).unwrap();
+        let delta = snapshot_changes(&hidden, &json!({"sinceGeneration":updated.generation})).unwrap();
+        assert_eq!(delta["removed"], 0);
+        assert_eq!(delta["partial"], true);
+        assert!(delta["items"].as_array().unwrap().iter().all(|item|
+            item["path"] != old_path && item["path"] != new_path
+        ));
+    }
+
     #[test]fn import_candidates_and_deleted_symbols(){
         let dir=std::env::temp_dir().join(format!("architect-semantic-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();
         fs::write(root.join("main.ts"),"import {foo} from './dep';\nimport './missing';\nexport const run=()=>foo();").unwrap();
