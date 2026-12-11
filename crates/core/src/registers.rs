@@ -574,9 +574,8 @@ fn csv_record(out:&mut impl Write,values:&[Value])->Result<()>{
 }
 fn export_csv(c:&Connection,p:&str,t:&str,path:&Path)->Result<Value>{
     let meta=detail(c,p,t)?;let cols=meta["columns"].as_array().unwrap();ensure!(!cols.is_empty(),"Register has no columns");
-    let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new CSV filename; existing files are not overwritten")?;
-    let result=(||->Result<i64>{
-        let mut out=BufWriter::new(file);out.write_all(b"\xef\xbb\xbf")?;
+    file_output::publish(path,"export","Choose a new CSV filename; existing files are not overwritten",|staged|{
+        let mut out=BufWriter::new(fs::File::create(staged)?);out.write_all(b"\xef\xbb\xbf")?;
         csv_record(&mut out,&cols.iter().map(|v|v["name"].clone()).collect::<Vec<_>>())?;
         let column_index=cols.iter().enumerate().map(|(i,v)|(v["id"].as_str().unwrap(),i)).collect::<HashMap<_,_>>();
         let mut st=c.prepare("SELECT r.id,c.column_id,c.value FROM register_rows r LEFT JOIN register_cells c ON c.register_id=r.register_id AND c.row_id=r.id WHERE r.register_id=? ORDER BY r.position,r.id,c.column_id")?;
@@ -589,9 +588,8 @@ fn export_csv(c:&Connection,p:&str,t:&str,path:&Path)->Result<Value>{
             }
         }
         if current.is_some(){csv_record(&mut out,&values)?;count+=1;}
-        out.flush()?;out.get_ref().sync_all()?;Ok(count)
-    })();
-    match result{Ok(rows)=>Ok(json!({"exported":true,"rows":rows})),Err(e)=>{let _=fs::remove_file(path);Err(e)}}
+        out.flush()?;Ok(json!({"exported":true,"rows":count}))
+    })
 }
 
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{

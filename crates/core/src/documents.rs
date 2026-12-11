@@ -404,10 +404,8 @@ fn save_import(
 
 fn export_markdown(c: &Connection, p: &str, d: &str, path: &Path) -> Result<Value> {
     let document = doc(c, p, d)?;
-    let file = OpenOptions::new().write(true).create_new(true).open(path)
-        .context("Choose a new export filename; existing files are never overwritten")?;
-    let result = (|| -> Result<()> {
-        let mut out = BufWriter::new(file);
+    file_output::publish(path, "export", "Choose a new export filename; existing files are never overwritten", |staged| {
+        let mut out = BufWriter::new(fs::File::create(staged)?);
         out.write_all(document_markdown::document_marker(&document)?.as_bytes())?;
         let mut st = c.prepare(&format!("{TREE} SELECT s.id,s.parent_id,s.title,s.body,t.depth
             FROM tree t JOIN document_sections s ON t.id=s.id WHERE s.archived=0 ORDER BY t.sort_key"))?;
@@ -424,11 +422,8 @@ fn export_markdown(c: &Connection, p: &str, d: &str, path: &Path) -> Result<Valu
             out.write_all(document_markdown::section_separator(&body).as_bytes())?;
         }
         out.flush()?;
-        out.get_ref().sync_all()?;
-        Ok(())
-    })();
-    if let Err(e) = result { let _ = fs::remove_file(path); return Err(e); }
-    Ok(json!({"exported":true}))
+        Ok(json!({"exported":true}))
+    })
 }
 
 // The bridge binds documentId to the one explicitly selected document.
