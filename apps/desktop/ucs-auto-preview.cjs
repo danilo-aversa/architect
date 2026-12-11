@@ -46,9 +46,16 @@ class AutomaticPreviewClient{
   this.disconnect();const epoch=this.epoch,info=await inventory(this.core,projectId);ensure(epoch===this.epoch,"Project changed");
   // No target package code has run before the user approves this exact root.
   ensure(await this.approve(info.root),"Project execution declined");ensure(epoch===this.epoch,"Project changed");
-  let work=path.join(this.cache,"ucs-auto",projectId,randomUUID()),root=path.join(work,"source");await fsp.mkdir(root,{recursive:true});work=fs.realpathSync.native(work);root=fs.realpathSync.native(root);
+  const projectCache=path.join(this.cache,"ucs-auto",projectId);
+  await fsp.mkdir(projectCache,{recursive:true});
+  // Electron loads preview files by URL on Windows. Keep generated segments
+  // short so a nested user-selected cache does not exhaust the path budget.
+  let work=await fsp.mkdtemp(path.join(projectCache,"run-"));
   const files=[];let total=0;
   try{
+   work=fs.realpathSync.native(work);
+   const root=path.join(work,"source");
+   await fsp.mkdir(root);
    for(const f of info.files){if(!safeRelative(f.path)||!f.hash||f.size>16*1024*1024)continue;total+=f.size;ensure(total<=MAX_BYTES,"Project exceeds staging size limit");const actual=await safeFile(info.root,f.path),bytes=await fsp.readFile(actual);ensure(hash(bytes)===f.hash,"Source changed since indexing: "+f.path);const dest=path.join(root,f.path);await fsp.mkdir(path.dirname(dest),{recursive:true});await fsp.writeFile(dest,bytes,{flag:"wx"});files.push({path:f.path,hash:f.hash});}
    // The repository index deliberately omits vendor directories. A trusted
    // local build may still need a specifically imported vendored module.
@@ -84,7 +91,7 @@ class AutomaticPreviewClient{
   return code;
  }
  async build(stage,composition,scenario,route,epoch,instrument=true){
-  if(stage.analysis.framework==="static-html"){const output=path.join(stage.work,randomUUID());await fsp.mkdir(output,{recursive:true});try{for(const f of stage.files){const target=path.join(output,f.path);await fsp.mkdir(path.dirname(target),{recursive:true});await fsp.copyFile(path.join(stage.root,f.path),target);}const plan=route?{path:route.path,after:patchHtml(route,stage.analysis.manifest,composition,await fsp.readFile(path.join(stage.root,route.path),"utf8"),{instrument})}:newHtmlSource(stage.analysis,{key:"ucs-preview-"+randomUUID(),label:"Preview",composition},{instrument});const file=path.join(output,plan.path);const secured=plan.after.replace(/<head\b[^>]*>/i,m=>m+'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'none\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' data:; font-src \'self\' data:; connect-src \'none\'; object-src \'none\'; base-uri \'none\'">');await fsp.writeFile(file,secured);return {output,file};}catch(e){await fsp.rm(output,{recursive:true,force:true});throw e;}}
+  if(stage.analysis.framework==="static-html"){const output=await fsp.mkdtemp(path.join(stage.work,"view-"));try{for(const f of stage.files){const target=path.join(output,f.path);await fsp.mkdir(path.dirname(target),{recursive:true});await fsp.copyFile(path.join(stage.root,f.path),target);}const plan=route?{path:route.path,after:patchHtml(route,stage.analysis.manifest,composition,await fsp.readFile(path.join(stage.root,route.path),"utf8"),{instrument})}:newHtmlSource(stage.analysis,{key:"ucs-preview-"+randomUUID(),label:"Preview",composition},{instrument});const file=path.join(output,plan.path);const secured=plan.after.replace(/<head\b[^>]*>/i,m=>m+'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'none\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' data:; font-src \'self\' data:; connect-src \'none\'; object-src \'none\'; base-uri \'none\'">');await fsp.writeFile(file,secured);return {output,file};}catch(e){await fsp.rm(output,{recursive:true,force:true});throw e;}}
   const name=".ucs-preview-"+randomUUID(),entry=name+".tsx",html=name+".html",file=route?path.join(stage.root,route.path):null,source=file?await fsp.readFile(file,"utf8"):null;
   try{
    if(route)await fsp.writeFile(file,patchRoute(route,stage.analysis.manifest,composition,source,{instrument}));

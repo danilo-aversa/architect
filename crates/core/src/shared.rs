@@ -35,14 +35,16 @@ pub(super) fn field_window(a:&Value,field:&str,value:&Value,mut meta:Value)->Res
     if !value.is_string(){meta["value"]=value.clone();return bounded(meta,b);}
     let text=value.as_str().unwrap();let offset=a.get("bodyOffset").and_then(Value::as_u64).unwrap_or(0);
     ensure!(offset<=text.len() as u64&&text.is_char_boundary(offset as usize),"Invalid UTF-8 byte offset");
-    let start=offset as usize;let remain=&text[start..];let mut low=0;let mut high=remain.len().min(b);let mut best=None;
-    while low<=high{let mid=low+(high-low)/2;let text=clip(remain,mid);let end=start+text.len();let mut candidate=meta.clone();
-        candidate["value"]=json!(text);candidate["bodyOffset"]=json!(start);candidate["totalBytes"]=json!(start+remain.len());
-        candidate["nextOffset"]=json!(if end<start+remain.len(){Some(end)}else{None});
-        if fits(&candidate,b)?{best=Some(candidate);low=mid+1;}else{if mid==0{break;}high=mid-1;}}
-    let best=best.ok_or_else(||anyhow!("Budget too small"))?;
-    ensure!(remain.is_empty()||best["value"].as_str().is_some_and(|s|!s.is_empty()),"Budget too small");
-    Ok(best)
+    let start = offset as usize;
+    context::bounded_text(&text[start..], b, |part| {
+        let end = start + part.len();
+        let mut candidate = meta.clone();
+        candidate["value"] = json!(part);
+        candidate["bodyOffset"] = json!(start);
+        candidate["totalBytes"] = json!(text.len());
+        candidate["nextOffset"] = json!((end < text.len()).then_some(end));
+        candidate
+    }, "field window")
 }
 fn check_revision(a:&Value,v:&Value)->Result<()>{
     if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(v["revision"]==expected,"Record changed; retrieve current revision");}Ok(())

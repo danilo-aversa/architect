@@ -505,7 +505,15 @@ mod selected_project_tests {
 
     #[test]
     fn response_budget_includes_mcp_envelope_and_preserves_access_errors() {
-        let reply = || CallToolResult::success(vec![ContentBlock::text(r#"quotes: " and Unicode: 🌊"#)]);
+        let payload = json!({"body":"quotes: \" and Unicode: 🌊\n", "nextOffset":1000});
+        let reply = || CallToolResult::success(vec![ContentBlock::text(payload.to_string())]);
+        let actual = serde_json::to_value(reply()).unwrap();
+        // Keep the SDK envelope in sync with the one Core uses to size pages.
+        assert_eq!(actual, json!({
+            "resultType":"complete",
+            "content":[{"type":"text","text":payload.to_string()}],
+            "isError":false
+        }));
         let actual_size = serde_json::to_vec(&reply()).unwrap().len() as u64;
         assert_eq!(limit_tool_result(reply(),Some(actual_size)).is_error,Some(false));
         assert_eq!(limit_tool_result(reply(),Some(actual_size-1)).is_error,Some(true));
