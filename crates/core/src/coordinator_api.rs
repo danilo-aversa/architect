@@ -37,14 +37,12 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
             shared::dispatch(c,"shared.chat.get",&args)
         },
         "context.task"=>{
-            let w=id(params,"id")?;ensure!(collaboration::assigned(c,p,slot,w)?,"Work item is not in this chat\x27s current assignment");
             let mut args=params.clone();args["boundSlotId"]=json!(slot);discovery::task(c,&args)
         },
         "coordinator.assigned"=>{
-            let work=id(params,"id")?;
-            let active=collaboration::assigned(c,p,slot,work)?;
-            ensure!(active,"Work item is not in this chat's current assignment");
-            shared::dispatch(c,"shared.work.get",params)
+            let mut args=params.clone();
+            args["id"]=json!(collaboration::work_read_id(c,p,params,Some(slot))?);
+            shared::dispatch(c,"shared.work.get",&args)
         },
         "coordinator.start"|"coordinator.deliver"=>{
             let mut args=json!({"projectId":p,"id":slot,"conversationId":conv,"requestId":id(params,"requestId")?});
@@ -84,6 +82,15 @@ mod tests{
         assert!(worker(&mut c,&wrap("context.task",json!({"id":uid(),"grant":{}}))).is_err());
         assert_eq!(worker(&mut c,&wrap("context.task",json!({"id":work,"grant":{},"budgetBytes":2048}))).unwrap()["chat"]["slotId"],slot);
         assert_eq!(worker(&mut c,&wrap("coordinator.assigned",json!({"id":work}))).unwrap()["record"]["title"],"Work");
+        // The displayed project number reaches the same record; unknown and unassigned
+        // numbers must be indistinguishable to this worker.
+        let other=uid();
+        direction(&mut c,"coordinator.work.save",&json!({"projectId":p,"requestId":uid(),"id":other,"title":"Other","objective":"Independent","status":"Open","nextAction":"","owner":"","area":"","priority":"Normal","links":""})).unwrap();
+        for method in ["coordinator.assigned","context.task"] {
+            let call=|id:&str| wrap(method,json!({"id":id,"grant":{},"budgetBytes":2048}));
+            assert_eq!(worker(&mut c,&call("W-0001")).unwrap(),worker(&mut c,&call(&work)).unwrap());
+            assert_eq!(worker(&mut c,&call("W-0002")).unwrap_err().to_string(),worker(&mut c,&call("W-9999")).unwrap_err().to_string());
+        }
         let start=wrap("coordinator.start",json!({"requestId":uid(),"revision":"2"}));
         let started=worker(&mut c,&start).unwrap();assert_eq!(started["availability"],"Busy");assert_eq!(worker(&mut c,&start).unwrap(),started);
         let finish=wrap("coordinator.deliver",json!({"requestId":uid(),"revision":"3","outcome":"Partial","result":"One part complete","nextAction":"Finish later","links":""}));

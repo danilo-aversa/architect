@@ -42,6 +42,27 @@ fn slot_row(r:&Row<'_>)->rusqlite::Result<Value>{
     "conversationId":r.get::<_,String>(6)?,"assignmentId":r.get::<_,Option<String>>(7)?,
     "deliveryId":r.get::<_,Option<String>>(8)?,"revision":r.get::<_,i64>(9)?.to_string(),"updatedAt":r.get::<_,String>(10)?}))
 }
+/// Resolve a displayed Work ID within this project; worker lookups reveal only assigned items.
+pub(super) fn work_read_id(c: &Connection, project: &str, a: &Value, worker: Option<&str>) -> Result<String> {
+    let reference = s(a, "id")?;
+    let resolved = if Uuid::parse_str(reference).is_ok() {
+        Some(reference.to_owned())
+    } else {
+        let digits = reference.strip_prefix("W-").or_else(|| reference.strip_prefix("w-")).unwrap_or("");
+        ensure!((4..=19).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()),
+            "Use a Work Item UUID or a project Work ID such as W-0001");
+        let number: i64 = digits.parse().context("Work ID number out of range")?;
+        c.query_row("SELECT id FROM work_items WHERE project_id=? AND number=?",
+            params![project, number], |row| row.get::<_, String>(0)).optional()?
+    };
+    if let Some(slot) = worker {
+        if let Some(id) = resolved.as_deref() {
+            if assigned(c, project, slot, id)? { return Ok(id.to_owned()); }
+        }
+        bail!("Work item is not in this chat's current assignment");
+    }
+    resolved.ok_or_else(|| anyhow!("Work item not found in this project"))
+}
 fn work(c:&Connection,p:&str,n:&str)->Result<Value>{
     c.query_row(&format!("SELECT {WORK} FROM work_items WHERE project_id=? AND id=?"),params![p,n],work_row)
        .optional()?.ok_or_else(||anyhow!("Work item not found in this project"))
