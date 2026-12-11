@@ -9,7 +9,9 @@ type Scope={projectId:string;id:string};
 export type ContentSourceTarget={parentId:string;documentId?:string|null;parentRevision:string;blockId:string};
 type KeyInput={key:string;ctrlKey:boolean;altKey:boolean;shiftKey:boolean;metaKey:boolean};
 type SurfaceState={applied?:boolean;incompatible?:boolean;pathname?:string;search?:string;hash?:string;scrollX?:number;scrollY?:number;width?:number;height?:number;scale?:number};
+type DiagnosticFinding={rule:string;severity:string;message:string;rect:{x:number;y:number;width:number;height:number}};
 export type PrototypeHost={
+ prototypeDiagnostics:(request:Scope&{guestId:number;revision:string})=>Promise<{revision:string;viewport:{width:number;height:number};findings:DiagnosticFinding[]}>;
  prototypeShareCapture:(request:Scope&{guestId:number;revision:string;mode:"local"|"remote"})=>Promise<{id:string;revision:string;captureMode:string}>;
  prototypeBuild:(request:Scope&{revision:string;contentTarget?:ContentSourceTarget})=>Promise<Build>;
  prototypeInspect:(request:Scope&{guestId:number;x:number;y:number})=>Promise<Hit|null>;
@@ -32,7 +34,7 @@ export function PickerShortcutSetting({sample=false}:{sample?:boolean}={}){
 }
 function binding(input:KeyInput){return [input.ctrlKey&&"Ctrl",input.altKey&&"Alt",input.shiftKey&&"Shift",input.metaKey&&"Meta",input.key.length===1?input.key.toUpperCase():input.key].filter(Boolean).join("+");}
 function activeGuest(el:Guest|null){try{return el?.getWebContentsId()||0;}catch{return 0;}}
-type SourceProps=Scope&{revision:string;contentTarget?:ContentSourceTarget;viewport?:"responsive"|"fixed";width?:number;height?:number;selecting:boolean;stop:()=>void;toggle:()=>void;reveal:()=>void;onPresented:(value:PresentedSource)=>void;onError:(message:string)=>void};
+type SourceProps=Scope&{revision:string;diagnostics?:boolean;contentTarget?:ContentSourceTarget;viewport?:"responsive"|"fixed";width?:number;height?:number;selecting:boolean;stop:()=>void;toggle:()=>void;reveal:()=>void;onPresented:(value:PresentedSource)=>void;onError:(message:string)=>void};
 export function ExecutableSurface(props:SourceProps|{unbound:true}){
  if("unbound" in props)return <div className="native-specimen-surface" role="status">Select a source prototype</div>;
  return <MountedPrototype {...props}/>;
@@ -46,7 +48,19 @@ function MountedPrototype(props:SourceProps){
  const active=useRef<Build|null>(null),desired=useRef<Build|null>(null),restore=useRef<SurfaceState|undefined>(undefined);
  const generation=useRef(0),lastPoint=useRef<{x:number;y:number}|null>(null),inspecting=useRef(false),pickEpoch=useRef(0);
  const [hit,setHit]=useState<Hit|null>(null),[status,setStatus]=useState("");
+ const [diagnosticReport,setDiagnosticReport]=useState<{revision:string;viewport:{width:number;height:number};findings:DiagnosticFinding[]}|null>(null);
+ const diagnosticEpoch=useRef(0);
  const callbacks=useRef(props);callbacks.current=props;
+ useEffect(()=>{
+  const epoch=++diagnosticEpoch.current;setDiagnosticReport(null);
+  if(!props.diagnostics||selecting)return;
+  const idGuest=activeGuest(guest.current),shown=active.current;
+  if(!idGuest||!shown||shown.revision!==revision)return;
+  void host.prototypeDiagnostics({projectId,id,guestId:idGuest,revision}).then(value=>{if(epoch===diagnosticEpoch.current)setDiagnosticReport(value);}).catch(e=>{if(epoch===diagnosticEpoch.current)setStatus(String(e));});
+  const invalidate=()=>{++diagnosticEpoch.current;setDiagnosticReport(null);};
+  window.addEventListener("resize",invalidate);
+  return()=>{++diagnosticEpoch.current;window.removeEventListener("resize",invalidate);};
+ },[props.diagnostics,selecting,projectId,id,revision,host]);
  useEffect(()=>{if(!status||selecting)return;const t=setTimeout(()=>setStatus(""),2000);return()=>clearTimeout(t);},[status,selecting]);
  useLayoutEffect(()=>{const el=outer.current;if(!el||!board){setFit(1);return;}const measure=()=>setFit(Math.min(el.clientWidth/board.width,el.clientHeight/board.height));measure();const ro=new ResizeObserver(measure);ro.observe(el);return()=>ro.disconnect();},[board]);
  const report=useCallback(async()=>{
@@ -118,12 +132,16 @@ function MountedPrototype(props:SourceProps){
   }catch(e){if(epoch===pickEpoch.current)setStatus(String(e));}
  }
  return <div className="prototype-surface" ref={outer}><div ref={stage} className="prototype-stage" style={board?{width:board.width,height:board.height,transform:"translate(-50%, -50%) scale("+fit+")",left:"50%",top:"50%"}:undefined}><div className="prototype-guest" ref={mount}/>
+  {props.diagnostics&&!selecting&&diagnosticReport?.revision===revision&&<div className="prototype-diagnostics-overlay" aria-label="Visual diagnostics" style={{position:"absolute",inset:0,pointerEvents:"none",zIndex:3,overflow:"hidden"}}>
+   {diagnosticReport.findings.map((f,i)=><div key={i} style={{position:"absolute",left:f.rect.x,top:f.rect.y,width:f.rect.width,height:f.rect.height,boxSizing:"border-box",border:"1px solid "+(f.severity==="error"?"#ef4444":"#eab308"),background:f.severity==="error"?"#ef444419":"#eab30819"}}><span style={{position:"absolute",top:0,left:0,background:"#202631",color:"#fff",fontSize:11,padding:"2px 4px"}}>{i+1}</span></div>)}
+  </div>}
   {selecting&&<div className="prototype-picker" ref={shield} tabIndex={0} role="group" aria-label="Select a design element"
    onPointerDown={e=>{e.preventDefault();e.stopPropagation();}} onPointerUp={e=>{e.preventDefault();e.stopPropagation();}}
    onPointerMove={e=>{const [x,y]=point(e);void move(x,y);}} onClick={e=>{e.preventDefault();e.stopPropagation();const [x,y]=point(e);void choose(x,y);}}
    onKeyDown={e=>{if(e.key==="Enter"&&hit){e.preventDefault();void choose(hit.rect.x+hit.rect.width/2,hit.rect.y+hit.rect.height/2);}}}>
    {hit&&<div className="prototype-pick-outline" style={{left:hit.rect.x,top:hit.rect.y,width:hit.rect.width,height:hit.rect.height}}><span>{hit.label||hit.anchor}</span></div>}
   </div>}</div>
+  {props.diagnostics&&diagnosticReport&&<span className="prototype-notice" role="status">{diagnosticReport.findings.length} findings · captured state</span>}
   {status&&<span className="prototype-notice" role="status">{status}</span>}
  </div>;
 }
