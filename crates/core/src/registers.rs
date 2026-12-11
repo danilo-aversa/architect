@@ -2,6 +2,7 @@
 use super::*;
 #[path="register_views.rs"] mod register_views;
 #[path="register_references.rs"] pub(super) mod references;
+pub(super) use register_views::{apply_shared_view,shared_view_names};
 pub(super) use register_views::migrate as migrate_views;
 pub(super) use register_views::validate as validate_views;
 use std::collections::{HashMap,HashSet};

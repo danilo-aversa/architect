@@ -99,7 +99,12 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     args["includeReferences"]=json!(false);
     match m{
         "shared.register.info"=>{
-            let r=super::registers::dispatch(c,"register.get",&args)?;let(l,o)=paging(a,20);
+            let(l,o)=paging(a,20);
+            if !a["viewQuery"].is_null() {
+                ensure!(a["columnNames"].is_null(),"Choose a view search or a column lookup");
+                return super::registers::shared_view_names(c,a,l,o);
+            }
+            let r=super::registers::dispatch(c,"register.get",&args)?;
             let all=r["columns"].as_array().unwrap();
             let mut meta=json!({"registerId":r["id"],"name":short(&r["name"],128),"revision":r["revision"]});
             let mut columns=Vec::new();
@@ -140,11 +145,27 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             page_view(a,&source,values,json!({"registerId":r["id"],"column":object_fields(c,&["id","name","kind"]),"revision":r["revision"]}),o)
         },
         "shared.register.query"=>{
-            let cols=a.get("columnIds").and_then(Value::as_array).ok_or_else(||anyhow!("Explicit columnIds required"))?;
+            for k in ["columnIds","query","sortColumnId","direction","filters","rowId"] {
+                if !a[k].is_null() { args[k]=a[k].clone(); }
+            }
+            let mut meta = if !a["viewName"].is_null() || !a["viewId"].is_null() {
+                super::registers::apply_shared_view(c,a,&mut args)?
+            } else {
+                ensure!(a["viewRevision"].is_null() && a["columnOffset"].is_null(),"Select a saved view first");
+                json!({})
+            };
+            let (l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);
+            let cols=args["columnIds"].as_array().context("Explicit columnIds or a saved view required")?;
             ensure!(!cols.is_empty()&&cols.len()<=8,"Select 1–8 columns per request");
-            let(l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);args["columnIds"]=json!(cols);
-            for k in ["query","sortColumnId","direction","filters","rowId"]{if let Some(v)=a.get(k){args[k]=v.clone();}}
             let r=super::registers::dispatch(c,"register.query",&args)?;
+            meta["registerId"]=args["registerId"].clone();
+            meta["totalRows"]=r["totalRows"].clone();
+            meta["columnIds"]=args["columnIds"].clone();
+            if meta["viewId"].is_string() {
+                let schema=r["register"]["columns"].as_array().context("Missing register columns")?;
+                meta["columnNames"]=Value::Array(cols.iter().filter_map(|id|schema.iter().find(|c|c["id"]==*id))
+                    .map(|column|column["name"].clone()).collect());
+            }
             let page = |preview_bytes| {
                 let items = r["items"].as_array().unwrap().iter().map(|row| {
                     let mut cells = serde_json::Map::new();
@@ -159,7 +180,7 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                     }
                     json!({"rowId":row["id"],"position":row["position"],"cells":cells})
                 }).collect();
-                page_view(a,&r,items,json!({"registerId":args["registerId"],"totalRows":r["totalRows"],"columnIds":cols}),o)
+                page_view(a,&r,items,meta.clone(),o)
             };
             // Escaping can make a short text preview too large on the wire.
             // Keep the row and its revisions when more compact previews fit.
@@ -186,6 +207,53 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn register_saved_view_pins_its_layout_and_revision() {
+        let c = &mut init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = crate::dispatch(c,"project.create",&json!({"name":"Dispatch"})).unwrap()["id"].clone();
+        let register = Uuid::new_v4().to_string();
+        let other = Uuid::new_v4().to_string();
+        for r in [&register,&other] {
+            crate::dispatch(c,"register.create",&json!({"projectId":p,"registerId":r,"name":r})).unwrap();
+        }
+        let mut columns = Vec::new();
+        for i in 0..10 {
+            let id=Uuid::new_v4().to_string();
+            crate::dispatch(c,"register.column.add",&json!({"projectId":p,"registerId":register,
+                "columnId":id,"revision":(i+1).to_string(),"name":format!("Header {i}"),"kind":"Text"})).unwrap();
+            columns.push(id);
+        }
+        let view=Uuid::new_v4().to_string();
+        let mut save=json!({"projectId":p,"registerId":register,"viewId":view,"name":"Dispatch review",
+            "settings":{"query":"","direction":"asc","sortColumnId":"","columns":columns.iter().take(9).rev().map(|id|json!({"id":id})).collect::<Vec<_>>()}});
+        crate::dispatch(c,"register.view.save",&save).unwrap();
+        let lookup=json!({"projectId":p,"registerId":register,"viewQuery":"dispatch"});
+        let matches=dispatch(c,"shared.register.info",&lookup).unwrap();
+        assert_eq!(matches["items"],json!([{"viewId":view,"viewName":"Dispatch review","viewRevision":"1"}]));
+        let mut elsewhere=lookup.clone();elsewhere["registerId"]=json!(other);
+        assert!(dispatch(c,"shared.register.info",&elsewhere).unwrap()["items"].as_array().unwrap().is_empty());
+        let named=json!({"projectId":p,"registerId":register,"viewName":"DISPATCH REVIEW"});
+        let page=dispatch(c,"shared.register.query",&named).unwrap();
+        assert_eq!(page["viewId"],view);
+        assert_eq!(page["columnNames"][0],"Header 8");
+        assert_eq!(page["nextColumnOffset"],8);
+        let mut next=json!({"projectId":p,"registerId":register,"viewId":view,"columnOffset":8});
+        assert!(dispatch(c,"shared.register.query",&next).is_err());
+        next["viewRevision"]=page["viewRevision"].clone();
+        let last=dispatch(c,"shared.register.query",&next).unwrap();
+        assert_eq!(last["columnIds"],json!([columns[0]]));
+        assert!(last["nextColumnOffset"].is_null());
+        for (key,value) in [("registerId",json!(other)),("columnIds",json!([columns[9]])),("direction",json!("desc"))] {
+            let mut denied=named.clone();denied[key]=value;
+            assert!(dispatch(c,"shared.register.query",&denied).is_err());
+        }
+        save["revision"]=page["viewRevision"].clone();
+        save["settings"]["direction"]=json!("desc");
+        crate::dispatch(c,"register.view.save",&save).unwrap();
+        assert!(dispatch(c,"shared.register.query",&next).is_err());
+        assert_eq!(dispatch(c,"shared.register.query",&named).unwrap()["viewRevision"],"2");
+    }
+
     #[test]
     fn register_query_uses_smaller_previews_for_escaped_cells() {
         let c = &mut init(Connection::open_in_memory().unwrap()).unwrap();

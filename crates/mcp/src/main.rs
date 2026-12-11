@@ -226,6 +226,8 @@ struct SharedDetail { id:String,revision:Option<String>,field:Option<String>,bod
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct RegisterInfo {
+    /// Search saved view names in the selected register. An empty string lists views. Follow nextOffset.
+    view_query:Option<String>,
     /// Resolve up to eight displayed column names in request order. Missing names are reported.
     column_names:Option<Vec<String>>, limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>
 }
@@ -235,7 +237,13 @@ struct RegisterColumn { register_id:String,column_id:String,limit:Option<u32>,of
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct RegisterQuery {
-    register_id:String,column_ids:Vec<String>,query:Option<String>,sort_column_id:Option<String>,direction:Option<String>,
+    register_id:Option<String>,column_ids:Option<Vec<String>>,query:Option<String>,sort_column_id:Option<String>,direction:Option<String>,
+    /// Exact saved view name in the selected register. Uses its current query, filters, sorting and visible columns.
+    view_name:Option<String>,
+    /// Stable alternative to viewName. Repeat with viewRevision when paging rows or columns.
+    view_id:Option<String>,view_revision:Option<String>,
+    /// Follow nextColumnOffset for views wider than eight columns, or select up to eight visible columnIds.
+    column_offset:Option<u32>,
     /// Restrict the projection to one saved row UUID in the shared register.
     row_id:Option<String>,
     /// Up to eight typed conditions, combined with AND and applied before paging.
@@ -527,7 +535,7 @@ impl Architect {
     async fn shared_register_info(&self, Parameters(a):Parameters<RegisterInfo>)->CallToolResult {self.call("shared.register.info",a).await}
     #[tool(description="Read one shared register column's metadata and paginated select options.")]
     async fn get_register_column(&self, Parameters(a):Parameters<RegisterColumn>)->CallToolResult {self.call("shared.register.column",a).await}
-    #[tool(description="Read 1–8 selected columns from a saved rowId, or query shared register rows with filters and sorting. Get a cell for its full value when its preview is truncated.")]
+    #[tool(description="Query the selected register with 1–8 columnIds or a saved view. Use rowId for one row. Follow nextOffset for rows and get a cell for a truncated value.")]
     async fn query_register(&self, Parameters(a):Parameters<RegisterQuery>)->CallToolResult {self.call("shared.register.query",a).await}
     #[tool(description="Get one shared register cell and revision. Continue bounded UTF-8 windows with the returned revision. Null, false and zero remain distinct.")]
     async fn get_register_cell(&self, Parameters(a):Parameters<RegisterCell>)->CallToolResult {self.call("shared.register.cell",a).await}
