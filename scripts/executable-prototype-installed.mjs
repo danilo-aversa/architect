@@ -182,7 +182,7 @@ export function ProjectSelector({actions,triggerLabel,disabled}:{label:string,ac
  const [open,setOpen]=useState(false),[query,setQuery]=useState("");
  const recent=JSON.parse(localStorage.getItem("recent-workspaces")||"[]");
  return <div className="qa-switcher"><button className="wb-button" data-architect-id="project-selector" aria-label="Choose workspace" aria-expanded={open} disabled={disabled} onClick={()=>setOpen(!open)}>{triggerLabel} ▾</button>
- {open&&<div role="menu" data-architect-id="project-menu"><input aria-label="Filter workspaces" value={query} onChange={e=>setQuery(e.target.value)}/>
+ {open&&<div role="menu" data-architect-id="project-menu"><input data-architect-id="project-search" aria-label="Filter workspaces" value={query} onChange={e=>setQuery(e.target.value)}/>
  <RecentChoices recent={recent}/>{actions.filter(a=>a.label.toLowerCase().includes(query.toLowerCase())).map(a=><button key={a.id} role="menuitem" data-architect-id="project-choice" data-architect-instance={a.id} onClick={()=>{a.run();localStorage.setItem("recent-workspaces",JSON.stringify([a.label]));setOpen(false);setQuery("");}}>{a.label}</button>)}</div>}</div>
 }`;
  const recent='export function RecentChoices({recent}:{recent:string[]}){return <small data-architect-id="recent-workspaces">{recent.length?"Recent: "+recent.join(", "):"Recent workspaces"}</small>}';
@@ -198,6 +198,22 @@ export function ProjectSelector({actions,triggerLabel,disabled}:{label:string,ac
  assert.ok(after.interactions.length);assert.ok(after.interactions.every(v=>v.outcome==="pass"),JSON.stringify(after.interactions));
  const positive=await reviewer.call("ui_inspect",{id:after.id,view:"findings",rule:ruleId});assert.equal(positive.total,0);
  const compare=await reviewer.call("ui_compare",{id:after.id,baselineId:baseline.id});assert.ok(compare.changedPixels>0);
+ // Replay an actual separate guest at the identical source revision. The
+ // open user presentation must not be changed by this isolated inspection.
+ const recipe=[{action:"click",anchor:"project-selector"},{action:"assertVisible",anchor:"project-menu"},{action:"fill",anchor:"project-search",text:"Field"},{action:"assertVisible",anchor:"project-choice",instance:"field-notes"},{action:"click",anchor:"project-choice",instance:"field-notes"},{action:"assertText",anchor:"project-selector",text:"Field"}];
+ const replay=await preview(ids.shell,changed.revision,"capture",{steps:recipe,element:{anchor:"project-selector"}});
+ assert.equal(replay.revision,changed.revision);assert.equal(replay.interactions.length,recipe.length);
+ assert.ok(replay.interactions.every(v=>v.outcome==="pass"),JSON.stringify(replay.interactions));
+ assert.equal(replay.element.status,"found");assert.equal(replay.element.styles.borderRadius,"11px");
+ assert.equal(replay.element.label,"Choose workspace");assert.ok(replay.element.rect.width>0);
+ const otherState=await preview(ids.shell,changed.revision,"capture",{steps:[{action:"click",anchor:"project-selector"},{action:"assertVisible",anchor:"project-menu"}]});
+ assert.notEqual(otherState.previewState,replay.previewState);
+ assert.equal((await reviewer.call("ui_compare",{id:otherState.id,baselineId:replay.id})).status,"incomparable");
+ const rerun=await preview(ids.shell,changed.revision,"capture",{steps:recipe});
+ assert.equal(rerun.previewState,replay.previewState);
+ assert.equal((await reviewer.call("ui_compare",{id:rerun.id,baselineId:replay.id})).status,"compared");
+ assert.ok(await presentation.evaluate(el=>document.fullscreenElement===el));
+ console.log("LAB_RECIPE_PASS real isolated pointer and keyboard input, anchor styles, deterministic state identity and comparable captures");
  await screenshot(after,"shell-r2");console.log("P02_P03_PASS separate MCP resolved pasted reference, real JSX/CSS revision, fullscreen and functional selector");
  const failed=await edit(ids.shell,changed.revision,{operations:[{op:"put",path:"ui/RecentChoices.tsx",text:"export const Broken = <"}]});
  const failure=await preview(ids.shell,failed.revision,"status");assert.equal(failure.state,"failed");assert.ok(failure.message);
