@@ -770,7 +770,7 @@ try{
   await desktopAction(page,"Chronology");
   await page.getByRole("button",{name:"Design chronology from source",exact:true}).click();
   await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.smoke");
-  await desktopTest.confirmDesktopAction(page,()=>page.locator(".arch-list").getByRole("button",{name:"Smoke UI prototype",exact:true}).click(),true,/Discard unsaved architecture changes/);
+  await desktopTest.confirmRendererAction(page,()=>page.locator(".arch-list").getByRole("button",{name:"Smoke UI prototype",exact:true}).click(),true,/Discard unsaved architecture changes/);
   await page.getByRole("button",{name:"Concept",exact:true}).click();
  }
  await inspectStudioFixture();
@@ -1625,4 +1625,9 @@ try{
  await approveGit.waitFor();
  assert.equal(await page.getByRole("button",{name:"Git history",exact:true}).count(),0);
  console.log("Linked Git worktree: explicit picker approval, wrong repository and generic IPC denial, private index and revocation PASS");
+}catch(error){
+ console.error("Desktop smoke failed",error);
+ // An unsaved fixture can prevent Electron from quitting and hide the failed step.
+ if(app)await app.evaluate(({BrowserWindow})=>{for(const win of BrowserWindow.getAllWindows())win.destroy();}).catch(()=>{});
+ throw error;
 }finally{for(const bridge of bridgeProcesses){bridge.stdin.end();bridge.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}

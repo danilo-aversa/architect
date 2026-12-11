@@ -70,8 +70,10 @@ async function confirmDesktopAction(page,action,accept,expected){
   }),action()]);
   return;
  }
- // Chromium can dismiss native JavaScript dialogs on hidden windows.
- // In passive runs, respond at the renderer boundary and check the prompt.
+ return confirmRendererAction(page,action,accept,expected);
+}
+async function confirmRendererAction(page,action,accept,expected){
+ // Answer the application prompt in its renderer, including on hidden windows.
  const probe=await page.evaluateHandle(accept=>{
   const original=window.confirm,messages=[];
   window.confirm=message=>{messages.push(String(message));return accept;};
@@ -86,4 +88,4 @@ async function confirmDesktopAction(page,action,accept,expected){
   try{await probe.evaluate(probe=>probe.restore());}finally{await probe.dispose();}
  }
 }
-module.exports={desktopTestEnvironment,runElectronFixture,headlessBrowserOptions,openAuthoringFixture,openDesignLibrary,captureDesktopPage,confirmDesktopAction};
+module.exports={desktopTestEnvironment,runElectronFixture,headlessBrowserOptions,openAuthoringFixture,openDesignLibrary,captureDesktopPage,confirmDesktopAction,confirmRendererAction};
