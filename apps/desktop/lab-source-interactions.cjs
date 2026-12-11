@@ -41,7 +41,7 @@ function inspectTarget({anchor,instance,scroll=false}){
 }
 async function runSteps(steps,sample,send,check){
  const results=[];
- const key=async(k,modifiers=0)=>{await send("Input.dispatchKeyEvent",{type:"keyDown",key:k,modifiers,...(k==="Tab"?{code:"Tab",windowsVirtualKeyCode:9}:k==="Enter"?{code:"Enter",windowsVirtualKeyCode:13}:k==="Escape"?{code:"Escape",windowsVirtualKeyCode:27}:k==="a"?{code:"KeyA",windowsVirtualKeyCode:65}:{})});await send("Input.dispatchKeyEvent",{type:"keyUp",key:k,modifiers});};
+ const key=async(k,modifiers=0)=>{await send("Input.dispatchKeyEvent",{type:"keyDown",key:k,modifiers,...(k==="Tab"?{code:"Tab",windowsVirtualKeyCode:9}:k==="Enter"?{code:"Enter",windowsVirtualKeyCode:13}:k==="Escape"?{code:"Escape",windowsVirtualKeyCode:27}:k==="a"?{code:"KeyA",windowsVirtualKeyCode:65}:k==="Backspace"?{code:"Backspace",windowsVirtualKeyCode:8}:{})});await send("Input.dispatchKeyEvent",{type:"keyUp",key:k,modifiers});};
  for(const [i,s] of steps.entries()){
   check();const receipt={journey:"source-recipe",step:String(i+1)+":"+s.action,...(s.anchor?{anchor:s.anchor}: {})};
   try{
