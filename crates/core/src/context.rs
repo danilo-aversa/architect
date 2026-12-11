@@ -197,15 +197,21 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
         let start=offset.as_u64().ok_or_else(||anyhow!("Invalid body offset"))? as usize;
         ensure!(start==0||a["revision"].is_string(),"Supply the record revision for body continuation");
         ensure!(start<=body.len()&&body.is_char_boundary(start),"Invalid UTF-8 body offset");
-        bounded_text(&body[start..], b, |text| {
-            let end = start + text.len();
-            let mut candidate = base.clone();
-            candidate["body"] = json!(text);
-            candidate["bodyOffset"] = json!(start);
-            candidate["nextOffset"] = json!((end < body.len()).then_some(end));
-            candidate["totalBytes"] = json!(body.len());
-            candidate
-        }, "body window")
+        let window = |metadata: &Value| {
+            bounded_text(&body[start..], b, |text| {
+                let end = start + text.len();
+                let mut candidate = metadata.clone();
+                candidate["body"] = json!(text);
+                candidate["bodyOffset"] = json!(start);
+                candidate["nextOffset"] = json!((end < body.len()).then_some(end));
+                candidate["totalBytes"] = json!(body.len());
+                candidate
+            }, "body window")
+        };
+        window(&base).or_else(|_| {
+            let identity = json!({"projectId":p,"id":n,"kind":note["kind"],"revision":note["revision"]});
+            window(&identity)
+        })
     }else{
         base["bodyAvailable"]=json!(!body.is_empty());bounded(base,b)
     }
@@ -332,6 +338,32 @@ mod tests{
             if let Some(next)=page["nextOffset"].as_u64(){assert!(next>offset);offset=next;}else{break;}
         }assert_eq!(reconstructed,body);
     }
+    #[test]
+    fn small_body_budget_can_omit_large_metadata() -> Result<()> {
+        let mut c = init(Connection::open_in_memory()?)?;
+        let p = project(&mut c, "Dispatch");
+        let fragment = r#"Quoted state "Ready" and C:\Dispatch. "#;
+        let body = "Deploy the validated package. 🧯";
+        let record = save_note(&mut c, &json!({
+            "projectId":p,"id":Uuid::new_v4().to_string(),"kind":"Requirement","provenance":"Declared",
+            "visibility":"AI","title":fragment.repeat(11),"summary":fragment.repeat(90),"body":body
+        }))?;
+
+        let mut args = json!({"projectId":p,"id":record["id"],"revision":"1","bodyOffset":0,"budgetBytes":384});
+        let compact = get(&c, &args)?;
+        assert_eq!(compact["id"], record["id"]);
+        assert_eq!(compact["revision"], "1");
+        assert_eq!(compact["body"], body);
+        assert!(compact["nextOffset"].is_null());
+        assert!(wire_size(&compact)? <= 384);
+
+        args["budgetBytes"] = json!(2048);
+        let full = get(&c, &args)?;
+        assert!(full["title"].is_string() && full["summary"].is_string());
+        assert_eq!(full["body"], body);
+        Ok(())
+    }
+
     #[test]
     fn body_continuation_rejects_missing_or_stale_revision() {
         let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
