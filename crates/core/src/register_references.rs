@@ -66,15 +66,15 @@ pub(super) fn search(c:&Connection,p:&str,a:&Value)->Result<Value> {
     let limit=limit.min(20);
     let sql=match kind {
         "note"=>"SELECT id,title,kind FROM notes WHERE project_id=?1 AND archived=0
-            AND (?2='' OR instr(lower(title||' '||summary),lower(?2))>0) ORDER BY title,id LIMIT ?3 OFFSET ?4",
+            AND (?2='' OR search_text_contains(title||' '||summary,?2)) ORDER BY title,id LIMIT ?3 OFFSET ?4",
         "entity"=>"SELECT id,name,kind FROM architecture_entities WHERE project_id=?1 AND archived=0
-            AND (?2='' OR instr(lower(name||' '||description),lower(?2))>0) ORDER BY name,id LIMIT ?3 OFFSET ?4",
+            AND (?2='' OR search_text_contains(name||' '||description,?2)) ORDER BY name,id LIMIT ?3 OFFSET ?4",
         "chat"=>"SELECT id,label,role FROM chat_slots WHERE project_id=?1
-            AND (?2='' OR instr(lower(label||' '||role||' '||area),lower(?2))>0) ORDER BY label,id LIMIT ?3 OFFSET ?4",
+            AND (?2='' OR search_text_contains(label||' '||role||' '||area,?2)) ORDER BY label,id LIMIT ?3 OFFSET ?4",
         _=>return architecture::external_candidates(c,p,a),
     };
     let mut statement=c.prepare(sql)?;
-    let items=statement.query_map(params![p,q,limit+1,offset],|row|
+    let items=statement.query_map(params![p,crate::fold_search_text(q),limit+1,offset],|row|
         Ok(json!({"id":row.get::<_,String>(0)?,"name":row.get::<_,String>(1)?,"detail":row.get::<_,String>(2)?})))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(paged(items,limit,offset))
@@ -91,4 +91,44 @@ pub(crate) fn validate_package(c:&Connection,p:&str)->Result<()> {
         if !value.is_null(){resolve(c,p,&value).context("Package contains a reference outside its project")?;}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reference_pickers_fold_latin_accents_and_keep_page_order() {
+        let mut connection = init(Connection::open_in_memory().unwrap()).unwrap();
+        let project_id = crate::dispatch(&mut connection, "project.create", &json!({"name":"References"}))
+            .unwrap()["id"].clone();
+        let mut call = |method, mut args: Value| {
+            args["projectId"] = project_id.clone();
+            crate::dispatch(&mut connection, method, &args).unwrap()
+        };
+        let new_id = || Uuid::new_v4().to_string();
+        for name in ["ÉQUIPE A", "E\u{301}QUIPE B"] {
+            call("work.save", json!({
+                "id":new_id(),"requestId":new_id(),"title":name,"objective":"Picker","status":"Open",
+                "owner":"","area":"","priority":"Normal","nextAction":"","links":""
+            }));
+            call("chat.create", json!({
+                "id":new_id(),"requestId":new_id(),"label":name,"role":"Development","area":"UI",
+                "provider":"ChatGPT","link":""
+            }));
+        }
+        for (method, kind) in [("architecture.target.search","work"), ("register.reference.search","chat")] {
+            let expected = call(method, json!({"targetKind":kind,"query":"","limit":2}));
+            let expected = expected["items"].as_array().unwrap();
+            assert_eq!(expected.len(), 2);
+            for query in ["equipe", "équipe", "E\u{301}QUIPE"] {
+                let first = call(method, json!({"targetKind":kind,"query":query,"limit":1}));
+                assert_eq!(first["items"], json!([expected[0]]));
+                assert_eq!(first["nextOffset"], 1);
+                let second = call(method, json!({"targetKind":kind,"query":query,"limit":1,"offset":1}));
+                assert_eq!(second["items"], json!([expected[1]]));
+                assert_eq!(second["nextOffset"], Value::Null);
+            }
+        }
+    }
 }
