@@ -34,12 +34,12 @@ pub(super) fn rule_area(a:&Value)->Result<&str>{
 // Model writes cannot create or change rules. The read never exposes local-only
 // rule IDs, counts, text or references.
 pub(super) fn rules(c:&Connection,a:&Value)->Result<Value>{
-    let p=id(a,"projectId")?;let area=rule_area(a)?;let seq=sequence(c,p)?;let b=budget(a);
+    let p=id(a,"projectId")?;let area=rule_area(a)?;let (seq,position)=resume_position(c,p)?;let b=budget(a);
     let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(10).clamp(1,30);
     let key=format!("standing-rules:{}",area.to_ascii_lowercase());
     let offset=if let Some(token)=a.get("cursor").and_then(Value::as_str){
         let o=token.split(':').next().unwrap_or("").parse::<i64>().context("Invalid cursor")?;
-        ensure!((0..=1_000_000).contains(&o)&&cursor(p,&key,seq,o)==token,"Rule cursor expired or scope changed; restart");o
+        ensure!((0..=1_000_000).contains(&o)&&cursor(p,&key,&position,o)==token,"Rule cursor expired or scope changed; restart");o
     }else{0};
     let mut st=c.prepare("SELECT id,title,revision,COALESCE(rule_area,''),body FROM notes WHERE project_id=? AND kind='Rule' AND visibility='AI' AND archived=0 AND (COALESCE(rule_area,'')='' OR lower(rule_area)=lower(?)) ORDER BY CASE WHEN COALESCE(rule_area,'')='' THEN 0 ELSE 1 END,title,id LIMIT ? OFFSET ?")?;
     let rows=st.query_map(params![p,area,limit+1,offset],|r|{
@@ -47,7 +47,7 @@ pub(super) fn rules(c:&Connection,a:&Value)->Result<Value>{
         let excerpt=clip(&body,256);
         Ok(json!({"id":r.get::<_,String>(0)?,"title":clip(&title,120),"revision":r.get::<_,i64>(2)?.to_string(),"ruleArea":area,"excerpt":excerpt,"detailOnRequest":excerpt.len()<body.len()}))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let envelope=|items:&Vec<Value>|json!({"projectId":p,"ruleArea":area,"changeCursor":seq.to_string(),"items":items,"nextCursor":if items.len()<rows.len(){Some(cursor(p,&key,seq,offset+items.len() as i64))}else{None}});
+    let envelope=|items:&Vec<Value>|json!({"projectId":p,"ruleArea":area,"changeCursor":seq.to_string(),"items":items,"nextCursor":if items.len()<rows.len(){Some(cursor(p,&key,&position,offset+items.len() as i64))}else{None}});
     let mut list=Vec::new();
     for row in rows.iter().take(limit as usize){
         list.push(row.clone());if !fits(&envelope(&list),b)?{
@@ -70,9 +70,6 @@ pub(super) fn record_change(tx:&Transaction<'_>,p:&str,n:&str,record:&Value)->Re
     tx.execute(&format!("INSERT INTO ai_changes(project_id,seq,entity_id,action,revision,at,witness) SELECT id,ai_seq,?,?,?,{NOW},randomblob(12) FROM projects WHERE id=?"),
         params![n,if now{"upsert"}else{"removed"},r.to_string(),p])?;
     Ok(())
-}
-fn sequence(c:&Connection,p:&str)->Result<i64>{
-    c.query_row("SELECT ai_seq FROM projects WHERE id=?",[p],|r|r.get(0)).optional()?.ok_or_else(||anyhow!("Project not found"))
 }
 pub(super) fn budget(a:&Value)->usize{a.get("budgetBytes").and_then(Value::as_u64).unwrap_or(6144).min(32768) as usize}
 fn wire_size(v:&Value)->Result<usize>{
@@ -132,19 +129,27 @@ pub(super) fn bounded_text(
 
     best.ok_or_else(|| anyhow!("Budget too small for {field_name}"))
 }
-fn cursor(p:&str,q:&str,seq:i64,offset:i64)->String{
-    let mut h=DefaultHasher::new();p.hash(&mut h);q.hash(&mut h);seq.hash(&mut h);offset.hash(&mut h);
+fn cursor(p:&str,q:&str,position:&str,offset:i64)->String{
+    let mut h=DefaultHasher::new();p.hash(&mut h);q.hash(&mut h);position.hash(&mut h);offset.hash(&mut h);
     format!("{offset}:{:016x}",h.finish())
 }
 fn visible_note(c:&Connection,p:&str,n:&str)->Result<Value>{
     c.query_row(&format!("SELECT {NOTE} FROM notes WHERE project_id=? AND id=? AND visibility='AI' AND archived=0"),params![p,n],note_row)
         .optional()?.ok_or_else(||anyhow!("Visible record not found"))
 }
+fn clipped_fields(preview: &Value, title: &str, summary: &str) -> Vec<&'static str> {
+    [("title", title), ("summary", summary)].into_iter()
+        .filter_map(|(key, text)| (preview[key] != text).then_some(key))
+        .collect()
+}
+
 fn hit(r:&Row<'_>)->rusqlite::Result<Value>{
     let title:String=r.get(2)?;let summary:String=r.get(4)?;let excerpt:String=r.get(7)?;
     let mut item=json!({"id":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,"title":clip(&title,256),
       "revision":r.get::<_,i64>(3)?.to_string(),"summary":clip(&summary,384),"provenance":r.get::<_,String>(5)?,
       "updatedAt":r.get::<_,String>(6)?,"excerpt":clip(&excerpt,512)});
+    let clipped = clipped_fields(&item, &title, &summary);
+    if !clipped.is_empty() { item["truncatedFields"] = json!(clipped); }
     if item["kind"]=="Event" { item["occurredOn"]=json!(r.get::<_,Option<String>>(9)?); }
     if let Some(offset)=r.get::<_,Option<i64>>(8)?.filter(|offset| *offset>0) { item["bodyOffset"]=json!(offset); }
     Ok(item)
@@ -152,7 +157,7 @@ fn hit(r:&Row<'_>)->rusqlite::Result<Value>{
 fn search(c:&Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let q=a.get("query").and_then(Value::as_str).unwrap_or("").trim();
     ensure!(q.len()<=1024,"Search is too long");
-    let seq=sequence(c,p)?;let b=budget(a);let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20);
+    let (_,position)=resume_position(c,p)?;let b=budget(a);let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20);
     let kind = a["kind"].as_str().unwrap_or("");
     ensure!(kind.is_empty() || NOTE_KINDS.contains(&kind),"Invalid Knowledge kind");
     let day = |key| -> Result<Option<&str>> {
@@ -182,7 +187,7 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
     else { format!("knowledge-search-v4:{kind}:{q}") };
     let offset=if let Some(token)=a.get("cursor").and_then(Value::as_str){
         let o=token.split(':').next().unwrap_or("").parse::<i64>().context("Invalid cursor")?;
-        ensure!((0..=1_000_000).contains(&o)&&cursor(p,&cursor_key,seq,o)==token,"Cursor expired or search changed; restart search");o
+        ensure!((0..=1_000_000).contains(&o)&&cursor(p,&cursor_key,&position,o)==token,"Cursor expired or search changed; restart search");o
     }else{0};
     let exact = if Uuid::parse_str(q).is_ok() {
         c.query_row(&format!("SELECT id,kind,title,revision,summary,provenance,updated_at,'',NULL,occurred_on FROM notes n
@@ -243,7 +248,7 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
         let rows=st.query_map(params![p,q,kind,limit+1,offset],hit)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
     };
     if offset==0 { if let Some(item)=exact { items.insert(0,item); } }
-    let envelope=|list:&Vec<Value>|json!({"projectId":p,"items":list,"nextCursor":if list.len()<items.len(){Some(cursor(p,&cursor_key,seq,offset+list.len() as i64))}else{None},"truncated":list.len()<items.len()});
+    let envelope=|list:&Vec<Value>|json!({"projectId":p,"items":list,"nextCursor":if list.len()<items.len(){Some(cursor(p,&cursor_key,&position,offset+list.len() as i64))}else{None},"truncated":list.len()<items.len()});
     let mut list=Vec::new();
     for item in items.iter().take(limit as usize){
         let mut detail = item.clone();
@@ -252,7 +257,9 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
         if !fits(&envelope(&list),b)?{
             let detail = list.pop().unwrap();
             if list.is_empty(){
-                list.push(json!({"id":item["id"],"revision":item["revision"],"title":clip(item["title"].as_str().unwrap_or(""),80),"kind":item["kind"],"detailOnRequest":true}));
+                let title = s(item, "title")?;
+                let preview = clip(title, 80);
+                list.push(json!({"id":item["id"],"revision":item["revision"],"title":preview,"kind":item["kind"],"detailOnRequest":true}));
                 if successor == Some(true) {
                     let target = &detail["supersededBy"];
                     if target.is_object() {
@@ -263,6 +270,12 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
                 if let Some(date)=item.get("occurredOn") {
                     list[0]["occurredOn"]=date.clone();
                     if !fits(&envelope(&list),b)? { list[0].as_object_mut().unwrap().remove("occurredOn"); }
+                }
+                if preview.len() < title.len() {
+                    list[0]["truncatedFields"] = json!(["title"]);
+                    // Make room for the marker without dropping an existing date or successor.
+                    let excess = wire_size(&envelope(&list))?.saturating_sub(b);
+                    list[0]["title"] = json!(clip(preview, preview.len().saturating_sub(excess)));
                 }
                 ensure!(fits(&envelope(&list),b)?,"Budget too small");
             }
@@ -337,9 +350,7 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
             let mut candidate = metadata.clone();
             candidate["title"] = json!(title);
             candidate["summary"] = json!(summary);
-            let truncated: Vec<_> = [("title", title, authored_title), ("summary", summary, authored_summary)]
-                .into_iter().filter_map(|(name, displayed, authored)| (displayed != authored).then_some(name))
-                .collect();
+            let truncated = clipped_fields(&candidate, authored_title, authored_summary);
             candidate["truncatedFields"] = json!(truncated);
             candidate
         };
@@ -419,13 +430,18 @@ fn feed_position(c: &Connection, project: &str) -> Result<(i64, String)> {
         |r| Ok((r.get(0)?, r.get(1)?))).optional()?.context("Project not found")
 }
 
+fn resume_position(c: &Connection, project: &str) -> Result<(i64, String)> {
+    let (seq, epoch) = feed_position(c, project)?;
+    let key = key_at(c, project, seq, &epoch)?;
+    Ok((seq, format!("{key}.{seq}")))
+}
+
 fn overview(c: &Connection, a: &Value) -> Result<Value> {
     let p = id(a, "projectId")?;
     let project = get_project(c, p)?;
-    let (seq, epoch) = feed_position(c, p)?;
-    let key = key_at(c, p, seq, &epoch)?;
+    let (seq, position) = resume_position(c, p)?;
     let mut result = json!({"projectId":p,"name":clip(s(&project,"name")?,256),
-        "changeCursor":seq.to_string(),"resumeCursor":format!("{key}.{seq}"),
+        "changeCursor":seq.to_string(),"resumeCursor":position,
         "scope":"AI-visible active knowledge only"});
     if !fits(&result, budget(a))? {
         result.as_object_mut().unwrap().remove("resumeCursor");
@@ -472,15 +488,38 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
         "SELECT seq,entity_id,action,revision,at,witness FROM ai_changes
          WHERE project_id=?1 AND seq>?2 AND seq<=?3 ORDER BY seq LIMIT ?4"
     };
-    let mut st=c.prepare(query)?;
+    let summaries = a["includeSummaries"] == true;
+    // Select the event interval first. A later edit or visibility change must
+    // never substitute different text for the event's recorded revision.
+    let mut st = if summaries {
+        c.prepare(&format!("SELECT e.*,n.kind,n.title,n.summary,n.provenance,n.occurred_on,n.rule_area
+            FROM ({query}) e LEFT JOIN notes n
+            ON e.action='upsert' AND n.project_id=?1 AND n.id=e.entity_id
+            AND n.visibility='AI' AND n.archived=0 AND CAST(n.revision AS TEXT)=e.revision
+            ORDER BY e.seq"))?
+    } else {
+        c.prepare(query)?
+    };
     let rows=st.query_map(params![p,since,until,limit+1], |r| {
         let seq: i64 = r.get(0)?;
-        let item = json!({"sequence":seq.to_string(),"id":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?,
+        let mut item = json!({"sequence":seq.to_string(),"id":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?,
             "revision":r.get::<_,String>(3)?,"at":r.get::<_,String>(4)?});
         let position = if scoped {
             let witness: Option<Vec<u8>> = r.get(5)?;
             format!("{}.{seq}", feed_key(&epoch, witness.as_deref()))
         } else { seq.to_string() };
+        if summaries && item["action"] == "upsert" {
+            if let Some(kind) = r.get::<_,Option<String>>(6)? {
+                item["kind"] = json!(kind);
+                item["title"] = json!(r.get::<_,String>(7)?);
+                item["summary"] = json!(r.get::<_,String>(8)?);
+                item["provenance"] = json!(r.get::<_,String>(9)?);
+                if kind == "Event" { item["occurredOn"] = json!(r.get::<_,Option<String>>(10)?); }
+                if kind == "Rule" { item["ruleArea"] = json!(r.get::<_,Option<String>>(11)?); }
+            } else {
+                item["summaryUnavailable"] = json!("notCurrent");
+            }
+        }
         Ok((item, position))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
     let upper_position = if scoped { format!("{}.{until}", key_at(c, p, until, &epoch)?) } else { until.to_string() };
@@ -492,7 +531,22 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
         if latest { result["latestPerRecord"]=json!(true); }
         result
     };
-    let mut out=Vec::new();for (row, _) in rows.iter().take(limit as usize){out.push(row.clone());if !fits(&envelope(&out),b)?{out.pop();ensure!(!out.is_empty(),"Budget too small for change event");break;}}
+    let mut out = Vec::new();
+    for (event, _) in rows.iter().take(limit as usize) {
+        let mut item = event.clone();
+        if summaries { chronology::include_successor(c, p, &mut item)?; }
+        out.push(item);
+        if !fits(&envelope(&out), b)? {
+            out.pop();
+            if out.is_empty() {
+                ensure!(event.get("summary").is_some(), "Budget too small for change event");
+                out.push(json!({"sequence":event["sequence"],"id":event["id"],"revision":event["revision"],
+                    "action":event["action"],"at":event["at"],"detailOnRequest":true}));
+                ensure!(fits(&envelope(&out), b)?, "Budget too small for change event");
+            }
+            break;
+        }
+    }
     bounded(envelope(&out),b)
 }
 pub(super) fn edit_body(value:&mut Value,edit:&Value)->Result<()> {
@@ -577,6 +631,48 @@ mod tests{
         let all = changes(c,&json!({"projectId":p,"since":"0","until":"5"}))?;
         assert_eq!(all["items"].as_array().unwrap().len(),5);
         assert!(all.get("latestPerRecord").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn change_summaries_only_describe_the_current_shared_revision() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c, "Dispatch");
+        let a = add(c, &p, "Cutover", "AI", "Never inline body text");
+        let mut b = add(c, &p, "Checklist", "AI", "Verify route");
+        b["summary"] = json!("Depot 🌊 ".repeat(110));
+        let b = save_note(c, &b)?;
+        let args = json!({"projectId":p,"since":"start","latestPerRecord":true,"includeSummaries":true});
+        let full = changes(c, &args)?;
+        assert_eq!(full["items"][0]["title"], a["title"]);
+        assert_eq!(full["items"][1]["summary"], b["summary"]);
+        assert!(!full.to_string().contains("Never inline body text"));
+        let raw = changes(c, &json!({"projectId":p,"since":"0","includeSummaries":true}))?;
+        assert_eq!(raw["items"][1]["summaryUnavailable"], "notCurrent");
+        assert!(raw["items"][1].get("summary").is_none());
+        let mut next = args.clone();
+        next["since"] = json!("1");
+        next["budgetBytes"] = json!(512);
+        let compact = changes(c, &next)?;
+        assert_eq!(compact["items"][0]["detailOnRequest"], true);
+        assert!(compact["items"][0].get("summary").is_none());
+        assert_eq!(compact["nextSince"], "3");
+        let mut moved = b.clone();
+        moved["visibility"] = json!("Local");
+        moved["title"] = json!("Private replacement");
+        save_note(c, &moved)?;
+        let mut previous = args.clone();
+        previous["until"] = full["until"].clone();
+        let historical = changes(c, &previous)?;
+        assert_eq!(historical["items"][1]["summaryUnavailable"], "notCurrent");
+        assert!(historical["items"][1].get("title").is_none());
+        assert!(historical["items"][1].get("summary").is_none());
+        let gone = changes(c, &args)?;
+        assert_eq!(gone["items"][1]["action"], "removed");
+        assert!(gone["items"][1].get("summary").is_none());
+        let default = changes(c, &json!({"projectId":p,"since":"start","latestPerRecord":true}))?;
+        assert!(default["items"][0].get("title").is_none());
+        assert_eq!(default["nextSince"], gone["nextSince"]);
         Ok(())
     }
 
@@ -800,7 +896,7 @@ mod tests{
     #[test]fn visible_delta_and_update(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c,"One");
         add(&mut c,&p,"Hidden","Local","never visible");let first=add(&mut c,&p,"Visible","AI","delta");
-        assert_eq!(sequence(&c,&p).unwrap(),1);
+        assert_eq!(feed_position(&c,&p).unwrap().0,1);
         let updated=dispatch(&mut c,"context.update",&json!({"projectId":p,"id":first["id"],"revision":"1","patch":{"body":"changed"}})).unwrap();
         assert_eq!(updated["revision"],"2");
         assert!(dispatch(&mut c,"context.update",&json!({"projectId":p,"id":first["id"],"revision":"1","patch":{"body":"stale"}})).is_err());
@@ -959,6 +1055,70 @@ mod tests{
         assert!(last["nextCursor"].is_null());
         let ids = [&first["items"][0]["id"], &last["items"][0]["id"]];
         assert!(ids.contains(&&freight["id"]) && ids.contains(&&crane["id"]));
+    }
+
+    #[test]
+    fn search_and_rules_reject_other_histories_at_the_same_sequence() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source_path = dir.path().join("original.sqlite");
+        let copy_path = dir.path().join("copy.sqlite");
+        let mut source = open(&source_path)?;
+        let p = project(&mut source, "Dispatch");
+        let add_rule = |c: &mut Connection, title: &str| save_note(c, &json!({
+            "projectId":p,"id":Uuid::new_v4().to_string(),"title":title,"kind":"Rule",
+            "summary":"","body":title,"provenance":"Declared","visibility":"AI"
+        }));
+        add_rule(&mut source, "Common dispatch rule")?;
+        add_rule(&mut source, "Evening shift")?;
+        drop(source);
+        fs::copy(&source_path, &copy_path)?;
+        let mut source = open(&source_path)?;
+        let mut copy = open(&copy_path)?;
+        let query = json!({"projectId":p,"limit":1,"query":"","kind":"Rule"});
+        for method in ["context.search", "context.rules"] {
+            let mut next = query.clone();
+            next["cursor"] = dispatch(&mut source, method, &query)?["nextCursor"].clone();
+            assert!(next["cursor"].is_string());
+            assert_eq!(dispatch(&mut source, method, &next)?, dispatch(&mut copy, method, &next)?);
+        }
+        add_rule(&mut source, "A North turnout")?;
+        add_rule(&mut copy, "A South platform")?;
+        for method in ["context.search", "context.rules"] {
+            let mut next = query.clone();
+            next["cursor"] = dispatch(&mut source, method, &query)?["nextCursor"].clone();
+            assert!(dispatch(&mut copy, method, &next).is_err());
+            next["cursor"] = dispatch(&mut copy, method, &query)?["nextCursor"].clone();
+            assert!(dispatch(&mut copy, method, &next)?["items"][0]["id"].is_string());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn knowledge_hits_distinguish_partial_text_from_more_matches() -> Result<()> {
+        let mut c = init(Connection::open_in_memory()?)?;
+        let p = project(&mut c, "Dispatch");
+        let summary = "a".repeat(384);
+        let mut note = add(&mut c, &p, &"é".repeat(128), "AI", "Handovers");
+        note["summary"] = json!(summary);
+        let mut current = save_note(&mut c, &note)?;
+        let args = json!({"projectId":p,"query":current["id"]});
+        let complete = search(&c, &args)?;
+        assert!(complete["items"][0].get("truncatedFields").is_none());
+        current["title"] = json!(format!("{}🚉",current["title"].as_str().unwrap()));
+        current["summary"] = json!(format!("{summary} Zürich"));
+        save_note(&mut c, &current)?;
+        let result = search(&c, &args)?;
+        assert_eq!(result["truncated"], false);
+        assert!(result["nextCursor"].is_null());
+        assert_eq!(result["items"][0]["truncatedFields"], json!(["title","summary"]));
+        assert_eq!(result["items"][0]["summary"], summary);
+        let mut compact = args;
+        compact["budgetBytes"] = json!(512);
+        let pointer = search(&c, &compact)?;
+        assert!(fits(&pointer, 512)?);
+        assert_eq!(pointer["items"][0]["detailOnRequest"], true);
+        assert_eq!(pointer["items"][0]["truncatedFields"], json!(["title"]));
+        Ok(())
     }
 
     #[test]

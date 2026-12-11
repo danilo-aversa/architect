@@ -148,6 +148,8 @@ struct Changes {
     since:String,
     /// Return the last change for each record within (since, until], including removals.
     #[serde(skip_serializing_if="Option::is_none")] latest_per_record:Option<bool>,
+    /// Include current titles and summaries for matching upsert revisions. Stale events report summaryUnavailable.
+    #[serde(skip_serializing_if="Option::is_none")] include_summaries:Option<bool>,
     #[serde(skip_serializing_if="Option::is_none")] until:Option<String>,
     #[serde(skip_serializing_if="Option::is_none")] limit:Option<u32>,
     #[serde(skip_serializing_if="Option::is_none")] budget_bytes:Option<u32>
@@ -574,7 +576,7 @@ impl Architect {
     async fn ui_attach_capture(&self, Parameters(a):Parameters<UiAttach>)->CallToolResult {self.call("ui.attach",a).await}
     #[tool(description="Identify the connected project. Save resumeCursor to resume its Knowledge feed across sessions.")]
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
-    #[tool(description="Find relevant AI-visible knowledge in the connected project. Defaults to five compact hits and 6 KiB. Use a hit’s bodyOffset and revision to read its source passage.")]
+    #[tool(description="Find relevant AI-visible knowledge in the connected project. A hit’s truncatedFields lists shortened title or summary text. Use bodyOffset and revision for its source passage.")]
     async fn search_knowledge(&self, Parameters(a):Parameters<Search>)->CallToolResult {self.call("context.search",a).await}
     #[tool(description="Read an AI-visible record. Request metadata, a title or summary field, a bodyOffset window, or a bodyDiff against sinceRevision. Pin the current revision on continuation.")]
     async fn get_knowledge(&self, Parameters(a):Parameters<Detail>)->CallToolResult {self.call("context.get",a).await}
