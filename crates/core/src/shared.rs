@@ -55,8 +55,9 @@ fn collaboration(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
         "shared.work.list"|"shared.chat.list"=>{
             let work=m=="shared.work.list";let(l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);
-            if work{args["query"]=json!(a.get("query").and_then(Value::as_str).unwrap_or(""));}
-            else{args["availability"]=json!(a.get("availability").and_then(Value::as_str).unwrap_or(""));}
+            args["query"]=a["query"].clone();
+            let filter=if work{"status"}else{"availability"};
+            args[filter]=a[filter].clone();
             let r=super::collaboration::dispatch(c,if work{"work.list"}else{"chat.list"},&args)?;
             let items=r["items"].as_array().unwrap().iter().map(|v|if work{work_summary(v)}else{chat_summary(v)}).collect();
             page_view(a,&r,items,json!({"projectId":args["projectId"],"scope":if work{"work items"}else{"current chat slots"}}),o)
