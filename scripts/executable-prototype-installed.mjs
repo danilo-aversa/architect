@@ -2,7 +2,7 @@
 // Core/MCP binaries participate; the test process drives actual Chromium input.
 import assert from "node:assert/strict";
 import {randomUUID, createHash} from "node:crypto";
-import {mkdtemp, mkdir, writeFile, rm} from "node:fs/promises";
+import {mkdtemp, mkdir, readdir, writeFile, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
 import {_electron as electron} from "playwright";
@@ -56,7 +56,9 @@ async function close(){
 }
 const edit=(id,revision,changes,client=author)=>client.call("edit_prototype_source",{id,revision,requestId:randomUUID(),...changes});
 async function open(name){
- await page.getByRole("button",{name,exact:true}).click();await viewer.locator("webview").waitFor();
+ await page.getByRole("button",{name,exact:true}).click();
+ try{await viewer.locator("webview").waitFor();}
+ catch(error){throw new Error("Cannot open "+name+": "+(await page.locator("body").innerText()).slice(-900),{cause:error});}
 }
 async function back(){
  if(await page.evaluate(()=>!!document.fullscreenElement))await page.evaluate(()=>document.exitFullscreen());
@@ -76,6 +78,11 @@ async function guestId(){
 async function observe(expression){
  const id=await guestId();
  return app.evaluate(({webContents},{id,expression})=>webContents.fromId(id).executeJavaScript(expression),{id,expression});
+}
+async function storedDatabaseFiles(origin){
+ const location=await app.evaluate(({webContents},id)=>webContents.fromId(id).session.getStoragePath(),await guestId());
+ const hostname=new URL(origin).hostname;
+ return (await readdir(join(location,"IndexedDB"))).filter(entry=>entry.includes(hostname));
 }
 async function input(commands){
  const id=await guestId();
@@ -209,6 +216,7 @@ export function ProjectSelector({actions,triggerLabel,disabled}:{label:string,ac
  const notes=await edit(ids.notes,null,{template:"field-notes",key:"prototype.qa.notes",name:"QA Field Notes"});
  await open("QA Field Notes");await onRevision(notes.revision);
  await until(()=>point('[data-architect-instance="coast"]'),"survey card");
+ assert.ok(await observe('document.fonts.load(\'12px "Field Mono"\').then(faces=>faces.some(face=>face.status==="loaded")&&getComputedStyle(document.querySelector("small")).fontFamily.includes("Field Mono"))'),"embedded Field Mono font");
  const cardRef=await pick('[data-architect-instance="coast"] strong');assert.ok(cardRef.includes("field-card?r=1&i=coast"),cardRef);
  assert.equal((await reviewer.call("resolve_prototype_element",{reference:cardRef})).instance,"coast");
  assert.equal(await observe("location.hash"),"");
@@ -217,13 +225,29 @@ export function ProjectSelector({actions,triggerLabel,disabled}:{label:string,ac
  assert.equal(await observe("location.hash"),"#coast");await back();
  const deps={react:"19.1.1","react-dom":"19.1.1"};
  const entry='<meta charset="utf-8"><div id="root"></div><script type="module" src="./main.tsx"></script>';
- const widget='import {useState} from "react";import "./badge.css";export function Signal(){const [count,setCount]=useState(0);return <button data-architect-id="signal" onClick={()=>setCount(count+1)}>Signal {count}</button>}';
+ const widget=`import {useState} from "react";
+import "./badge.css";
+export function Signal(){
+ const [count,setCount]=useState(0);
+ function click(){
+  setCount(count+1);
+  localStorage.setItem("signal-clicked","yes");
+  const request=indexedDB.open("signal-state",1);
+  request.onupgradeneeded=()=>request.result.createObjectStore("history");
+  request.onsuccess=()=>{
+   const db=request.result,transaction=db.transaction("history","readwrite");
+   transaction.objectStore("history").put(new Uint8Array(4096),"clicked");
+   transaction.oncomplete=()=>{db.close();document.documentElement.dataset.stored="true";};
+  };
+ }
+ return <button data-architect-id="signal" onClick={click}>Signal {count}</button>;
+}`;
  const demo='import {createRoot} from "react-dom/client";import {Signal} from "./Signal";createRoot(document.querySelector("#root")!).render(<Signal/>);';
  await edit(ids.component,null,{name:"QA Signal",key:"component.qa.signal",manifest:{kind:"web-module",entry:"index.html",dependencies:deps,component:{properties:[],events:["change"],variants:["default"]}},operations:[
   {op:"put",path:"index.html",text:entry},{op:"put",path:"main.tsx",text:demo},{op:"put",path:"Signal.tsx",text:widget},{op:"put",path:"badge.css",text:"button{padding:10px;color:rgb(24,56,89)}"}
  ]});
  for(const [id,name] of [[ids.one,"QA First consumer"],[ids.two,"QA Second consumer"]]){
-  await edit(id,null,{name,key:"prototype.qa."+id,manifest:{kind:"web-module",entry:"index.html",dependencies:deps},operations:[
+  await edit(id,null,{name,key:"prototype.qa."+id,manifest:{kind:"web-module",entry:"index.html",dependencies:deps,...(id===ids.two?{viewport:"fixed",width:640,height:360}:{})},operations:[
    {op:"put",path:"index.html",text:entry},{op:"put",path:"main.tsx",text:demo.replace('"./Signal"','"./vendor/signal/Signal"')},{op:"import",fromId:ids.component,fromRevision:"1",into:"vendor/signal"}
   ]});
   const tree=await reviewer.call("read_prototype_source",{id,revision:"1"});assert.equal(tree.manifest.libraryPins[0].revision,"1");
@@ -231,7 +255,8 @@ export function ProjectSelector({actions,triggerLabel,disabled}:{label:string,ac
  await edit(ids.component,"1",{operations:[{op:"put",path:"Signal.tsx",text:widget.replace('>Signal {count}', '>Updated signal {count}')}]});
  for(const name of ["QA First consumer","QA Second consumer"]){
   await open(name);await onRevision("1");await guestClick('[data-architect-id="signal"]');
-  assert.equal(await observe("document.querySelector('button').innerText"),"Signal 1");await back();
+  assert.equal(await observe("document.querySelector('button').innerText"),"Signal 1");
+  await until(()=>observe('document.documentElement.dataset.stored==="true"'),"consumer IndexedDB transaction committed");await back();
  }
  await open("QA Field Notes");await onRevision("1");
  await guestClick('[data-architect-instance="coast"]');await until(()=>observe("document.querySelector('[data-architect-id=save-note]')?.innerText==='Remove bookmark'"),"record saved across reopen");await back();
@@ -253,18 +278,35 @@ export function ProjectSelector({actions,triggerLabel,disabled}:{label:string,ac
  // The request and cancel use the same grant-local Lab so revoked work cannot publish evidence.
  stopper=openPrototypeMcp(join(installation,"resources/core/architect-mcp.exe"),join(config.paths.mcp,"mcp-remote.json"));await stopper.start();await stopper.call("project_overview",{});
  const activeCapture=reviewer.raw("ui_source_preview",{id:ids.shell,revision:final.revision,operation:"capture",theme:"dark",viewport:"1320x850"});
- await until(async()=>!!(await stopper.call("ui_list",{})).sourcePreview,"active capture in grant-local Lab",5000);
+ await until(async()=>{
+  const active=(await stopper.call("ui_list",{})).sourcePreview;
+  return active?.id===ids.shell&&active.revision===final.revision&&active.operation==="capture";
+ },"active capture in grant-local Lab",5000);
  await stopper.call("ui_cancel",{});assert.equal((await activeCapture).isError,true);
  assert.equal((await preview(ids.notes,crashRecovery.revision,"status")).state,"built");
  await page.evaluate(()=>window.architect.mcpDisable("remote"));await viewer.waitFor({state:"detached"});
  assert.equal((await reviewer.raw("read_prototype_source",{id:ids.notes})).isError,true);
  await open("QA First consumer");await onRevision("1");
+ const purgedOrigin=await observe("location.origin");assert.ok((await storedDatabaseFiles(purgedOrigin)).length,"persistent IndexedDB files before purge");
  await edit(ids.one,"1",{operations:[{op:"put",path:"purge-fixture.txt",text:"purge fixture"}]});
  await onRevision("2");await click(viewer,"Information");
  const del=viewer.getByRole("button",{name:"Delete prototype",exact:true});
  await desktop.confirmDesktopAction(page,()=>del.click(),true,/delete|permanent/i);
  await viewer.waitFor({state:"detached"});assert.equal((await author.raw("read_prototype_source",{id:ids.one,revision:"1"})).isError,true);
  await open("QA Second consumer");await onRevision("1");assert.ok(await point("[data-architect-id=signal]"));
+ assert.equal(await observe('localStorage.getItem("signal-clicked")'),"yes");
+ assert.ok((await storedDatabaseFiles(await observe("location.origin"))).length);
+ await click(viewer,"Fullscreen");await page.waitForFunction(()=>!!document.fullscreenElement);
+ assert.deepEqual(await observe("[innerWidth,innerHeight]"),[640,360]);
+ await until(()=>viewer.locator(".prototype-stage").evaluate(el=>{
+  const surface=el.parentElement.getBoundingClientRect(),box=el.getBoundingClientRect();
+  const scale=Math.min(surface.width/640,surface.height/360);
+  return Math.abs(box.width-640*scale)<1&&Math.abs(box.height-360*scale)<1
+   &&Math.abs(box.left+(box.width/2)-surface.left-(surface.width/2))<1
+   &&Math.abs(box.top+(box.height/2)-surface.top-(surface.height/2))<1;
+ }),"centered, fitted 640×360 artboard");
+ await page.evaluate(()=>document.exitFullscreen());
+ await until(async()=>(await storedDatabaseFiles(purgedOrigin)).length===0,"per-origin IndexedDB cleanup");
  await click(page,"Select project");await page.getByRole("menuitem",{name:"New project",exact:true}).click();
  await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Other project");await click(page,"Create project");
  await viewer.waitFor({state:"detached"});assert.equal((await author.raw("resolve_prototype_element",{reference:ref})).isError,true);

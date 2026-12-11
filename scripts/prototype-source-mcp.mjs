@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import {createHash, randomUUID} from "node:crypto";
 import {openPrototypeMcp} from "./prototype-mcp-client.mjs";
-import {mkdtemp, mkdir, rm} from "node:fs/promises";
+import {copyFile, mkdtemp, mkdir, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
-import {join, resolve} from "node:path";
+import {dirname, join, resolve} from "node:path";
 import coreApi from "../apps/desktop/core-client.cjs";
 import accessApi from "../apps/desktop/local-access.cjs";
 
@@ -96,6 +96,33 @@ try{
  const archived=await a.call("archive_architecture_entity",{id,revision:"3"});
  await a.call("purge_prototype_source",{id,revision:archived.revision});
  assert.equal((await a.raw("read_prototype_source",{id,revision:"1",path:"index.html"})).isError,true);
+ if(process.argv[3]){
+  const destination=resolve(process.argv[3]);
+  const {id:examples}=await core.call("project.create",{name:"Executable prototype examples"});
+  await local.enable(examples,false,grant);await overview(a);
+  const seeds=[["architect-shell","Application Shell"],["dice-roller","Dice Roller"],["field-notes","Field Notes"]];
+  const files=[];
+  for(const [template,name] of seeds){
+   const id=randomUUID();
+   await a.call("edit_prototype_source",{id,revision:null,requestId:randomUUID(),template,name,key:"prototype.example."+template});
+   const tree=await a.call("read_prototype_source",{id,revision:"1"});
+   assert.match(tree.rootHash,/^[a-f0-9]{64}$/);files.push({id,hash:tree.rootHash});
+  }
+  const portable=join(root,"examples.sqlite");
+  await core.call("project.package.export",{projectId:examples,path:portable,includeAssets:true});
+  const restored=new coreApi.CoreClient(exe("architect-core"),join(root,"restored.sqlite"),cache);
+  try{
+   await restored.call("project.package.import",{path:portable});
+   for(const {id,hash} of files){
+    const tree=await restored.call("architecture.prototype.source.read",{projectId:examples,id,revision:"1"});
+    assert.equal(tree.rootHash,hash);
+    const entry=await restored.call("architecture.prototype.source.read",{projectId:examples,id,revision:"1",path:tree.manifest.entry});
+    assert.ok(entry.text.includes("<"));
+   }
+   await mkdir(dirname(destination),{recursive:true});await copyFile(portable,destination);
+   console.log("Portable project passed: three synthetic source examples, reimported with identical revision roots and readable entry points.");
+  }finally{restored.stop();}
+ }
  console.log("Executable source MCP passed: both descriptors, scoped grants, bounded UTF-8 reads, idempotent atomic edits, historical source, chunked binary upload, picker resolution and purge.");
 }finally{
  await Promise.all(clients.map(client=>client.close()));

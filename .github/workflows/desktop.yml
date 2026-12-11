@@ -133,7 +133,7 @@ jobs:
           ARCHITECT_QA_SYSTEM_PASTE: "1"
         shell: pwsh
         run: |
-          node scripts/prototype-source-mcp.mjs (Join-Path $env:ARCHITECT_SMOKE_APP_DIR 'resources/core')
+          node scripts/prototype-source-mcp.mjs (Join-Path $env:ARCHITECT_SMOKE_APP_DIR 'resources/core') artifacts/ui/executable-prototypes/Architect-Prototype-Examples.sqlite
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/prototype-runtime-electron.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
