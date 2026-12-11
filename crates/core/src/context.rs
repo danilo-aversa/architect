@@ -44,17 +44,24 @@ pub(super) fn rules(c:&Connection,a:&Value)->Result<Value>{
     let mut st=c.prepare("SELECT id,title,revision,COALESCE(rule_area,''),body FROM notes WHERE project_id=? AND kind='Rule' AND visibility='AI' AND archived=0 AND (COALESCE(rule_area,'')='' OR lower(rule_area)=lower(?)) ORDER BY CASE WHEN COALESCE(rule_area,'')='' THEN 0 ELSE 1 END,title,id LIMIT ? OFFSET ?")?;
     let rows=st.query_map(params![p,area,limit+1,offset],|r|{
         let title:String=r.get(1)?;let area:String=r.get(3)?;let body:String=r.get(4)?;
-        let excerpt=clip(&body,256);
-        Ok(json!({"id":r.get::<_,String>(0)?,"title":clip(&title,120),"revision":r.get::<_,i64>(2)?.to_string(),"ruleArea":area,"excerpt":excerpt,"detailOnRequest":excerpt.len()<body.len()}))
+        let preview = clip(&title, 120);
+        let excerpt = clip(&body, 256);
+        let clipped = preview.len() < title.len() || excerpt.len() < body.len();
+        Ok(json!({"id":r.get::<_,String>(0)?,"title":preview,"revision":r.get::<_,i64>(2)?.to_string(),
+            "ruleArea":area,"excerpt":excerpt,"detailOnRequest":clipped}))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let envelope=|items:&Vec<Value>|json!({"projectId":p,"ruleArea":area,"changeCursor":seq.to_string(),"items":items,"nextCursor":if items.len()<rows.len(){Some(cursor(p,&key,&position,offset+items.len() as i64))}else{None}});
+    let envelope=|items:&[Value]|json!({"projectId":p,"ruleArea":area,"changeCursor":seq.to_string(),"items":items,"nextCursor":if items.len()<rows.len(){Some(cursor(p,&key,&position,offset+items.len() as i64))}else{None}});
     let mut list=Vec::new();
     for row in rows.iter().take(limit as usize){
         list.push(row.clone());if !fits(&envelope(&list),b)?{
-            list.pop();if list.is_empty(){
-                list.push(json!({"id":row["id"],"revision":row["revision"],"title":clip(row["title"].as_str().unwrap_or(""),64),"detailOnRequest":true}));
-                ensure!(fits(&envelope(&list),b)?,"Budget too small for rule pointer");
-            }break;
+            list.pop();
+            if list.is_empty() {
+                let title = clip(s(row, "title")?, 64);
+                return bounded_text(title, b, |part| envelope(&[json!({
+                    "id":row["id"],"revision":row["revision"],"title":part,"detailOnRequest":true
+                })]), "rule pointer");
+            }
+            break;
         }
     }
     bounded(envelope(&list),b)
@@ -810,6 +817,38 @@ mod tests{
 
         let empty = |part: &str| json!({"body": part, "nextOffset": null});
         assert_eq!(bounded_text("", wire_size(&empty(""))?, empty, "body window")?, empty(""));
+        Ok(())
+    }
+
+    #[test]
+    fn rule_title_clipping_and_compact_pages_retain_the_cursor() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c, "Dispatch");
+        let title = r#"A. "CLI" C:\équipe\2026 "Current" vs "Proposé" 🧭 "#.repeat(4);
+        for name in [title.as_str(), "B. Release notes"] {
+            save_note(c, &json!({
+                "projectId":p,"id":Uuid::new_v4().to_string(),"kind":"Rule","title":name,
+                "body":"Short guidance","summary":"","provenance":"Declared","visibility":"AI"
+            }))?;
+        }
+        let mut args = json!({"projectId":p,"ruleArea":"Deployment","limit":1});
+        let first = rules(c, &args)?;
+        assert_eq!(first["items"][0]["detailOnRequest"], true);
+        args["budgetBytes"] = json!(384);
+        let compact = rules(c, &args)?;
+        assert!(fits(&compact, 384)?);
+        assert_eq!(compact["nextCursor"], first["nextCursor"]);
+        let hit = &compact["items"][0];
+        assert_eq!(hit["id"], first["items"][0]["id"]);
+        assert_eq!(hit["revision"], first["items"][0]["revision"]);
+        let prefix = s(hit, "title")?;
+        assert!(!prefix.is_empty() && title.starts_with(prefix));
+        args["cursor"] = compact["nextCursor"].clone();
+        args["budgetBytes"] = json!(1024);
+        let next = rules(c, &args)?;
+        assert_eq!(next["items"][0]["title"], "B. Release notes");
+        assert_eq!(next["items"][0]["detailOnRequest"], false);
+        assert!(next["nextCursor"].is_null());
         Ok(())
     }
 
