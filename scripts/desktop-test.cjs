@@ -1,5 +1,7 @@
+const assert=require("node:assert/strict");
 const {spawnSync}=require("node:child_process");
 const {mkdtempSync,rmSync}=require("node:fs");
+const {writeFile}=require("node:fs/promises");
 const {tmpdir}=require("node:os");
 const {join}=require("node:path");
 const {testWindowMode}=require("../apps/desktop/window-chrome.cjs");
@@ -29,4 +31,47 @@ async function openDesignLibrary(page){
  await page.getByRole("button",{name:"UI/UX",exact:true}).click();
  await page.getByRole("button",{name:"Design library",exact:true}).click();
 }
-module.exports={desktopTestEnvironment,runElectronFixture,headlessBrowserOptions,openDesignLibrary};
+async function captureDesktopPage(app,page,options={}){
+ if(!app||testWindowMode()==="interactive")return page.screenshot(options);
+ // BrowserWindow capture paints the hidden renderer without waiting for a
+ // visible Chromium surface or bringing the window to the foreground.
+ await page.evaluate(async()=>{await document.fonts.ready;});
+ const window=await app.browserWindow(page);
+ try{
+  const result=await window.evaluate(async win=>{
+   const image=await win.webContents.capturePage(undefined,{stayHidden:true});
+   if(image.isEmpty())throw Error("Electron captured an empty renderer");
+   return image.toPNG().toString("base64");
+  });
+  const image=Buffer.from(result,"base64");
+  if(options.path)await writeFile(options.path,image);
+  return image;
+ }finally{await window.dispose();}
+}
+async function confirmDesktopAction(page,action,accept,expected){
+ if(testWindowMode()==="interactive"){
+  await Promise.all([page.waitForEvent("dialog").then(async dialog=>{
+   const type=dialog.type(),message=dialog.message();
+   await (accept?dialog.accept():dialog.dismiss());
+   assert.equal(type,"confirm");
+   assert.match(message,expected);
+  }),action()]);
+  return;
+ }
+ // Chromium can dismiss native JavaScript dialogs on hidden windows.
+ // In passive runs, respond at the renderer boundary and check the prompt.
+ const probe=await page.evaluateHandle(accept=>{
+  const original=window.confirm,messages=[];
+  window.confirm=message=>{messages.push(String(message));return accept;};
+  return {messages,restore:()=>{window.confirm=original;}};
+ },accept);
+ try{
+  await action();
+  const messages=await probe.evaluate(probe=>probe.messages);
+  assert.equal(messages.length,1);
+  assert.match(messages[0],expected);
+ }finally{
+  try{await probe.evaluate(probe=>probe.restore());}finally{await probe.dispose();}
+ }
+}
+module.exports={desktopTestEnvironment,runElectronFixture,headlessBrowserOptions,openDesignLibrary,captureDesktopPage,confirmDesktopAction};

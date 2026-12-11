@@ -94,15 +94,15 @@ try{
  app=await launch(!interactive);let page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Online",{exact:true}).waitFor({timeout:30000});
  let startupJanitor;for(let i=0;i<80;i++){startupJanitor=await page.evaluate(()=>window.architect.janitorStatus());if(startupJanitor.last)break;await new Promise(r=>setTimeout(r,100));}assert.equal(startupJanitor.last?.reason,"startup");await assert.rejects(access(staleLog));await access(keepFile);console.log("JANITOR STARTUP PASS automatic cleanup before any manual action");
  if(interactive){
- const nativeState=()=>app.evaluate(({BrowserWindow,Menu})=>{const w=BrowserWindow.getAllWindows()[0];return{fullscreen:w.isFullScreen(),maximized:w.isMaximized(),minimized:w.isMinimized(),menu:Menu.getApplicationMenu()!==null};});
- async function waitNative(test,label){for(let i=0;i<80;i++){if(test(await nativeState()))return;await new Promise(r=>setTimeout(r,50));}throw Error(label+" "+JSON.stringify(await nativeState()));}
- await waitNative(v=>v.fullscreen&&!v.menu,"First launch fullscreen without application menu");
- await page.keyboard.press("F11");await waitNative(v=>!v.fullscreen,"F11 exits fullscreen");
- await page.getByRole("button",{name:"Maximize or restore window",exact:true}).click();await waitNative(v=>v.maximized,"Maximize control");
- await page.getByRole("button",{name:"Maximize or restore window",exact:true}).click();await waitNative(v=>!v.maximized,"Restore control");
- await page.getByRole("button",{name:"Minimize window",exact:true}).click();await waitNative(v=>v.minimized,"Minimize control");
- await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];w.restore();w.setSize(1320,850);});await waitNative(v=>!v.minimized,"Restore native window");
- console.log("NATIVE_CHROME PASS default fullscreen, no menu, F11, maximize/restore and minimize");
+  const nativeState=()=>app.evaluate(({BrowserWindow,Menu})=>{const w=BrowserWindow.getAllWindows()[0];return{fullscreen:w.isFullScreen(),maximized:w.isMaximized(),minimized:w.isMinimized(),menu:Menu.getApplicationMenu()!==null};});
+  async function waitNative(test,label){for(let i=0;i<80;i++){if(test(await nativeState()))return;await new Promise(r=>setTimeout(r,50));}throw Error(label+" "+JSON.stringify(await nativeState()));}
+  await waitNative(v=>v.fullscreen&&!v.menu,"First launch fullscreen without application menu");
+  await page.keyboard.press("F11");await waitNative(v=>!v.fullscreen,"F11 exits fullscreen");
+  await page.getByRole("button",{name:"Maximize or restore window",exact:true}).click();await waitNative(v=>v.maximized,"Maximize control");
+  await page.getByRole("button",{name:"Maximize or restore window",exact:true}).click();await waitNative(v=>!v.maximized,"Restore control");
+  await page.getByRole("button",{name:"Minimize window",exact:true}).click();await waitNative(v=>v.minimized,"Minimize control");
+  await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];w.restore();w.setSize(1320,850);});await waitNative(v=>!v.minimized,"Restore native window");
+  console.log("NATIVE_CHROME PASS default fullscreen, no menu, F11, maximize/restore and minimize");
  }else{
   const state=await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];return {visible:w.isVisible(),focused:w.isFocused(),fullscreen:w.isFullScreen()};});
   assert.deepEqual(state,{visible:testMode==="inactive",focused:false,fullscreen:false});
@@ -120,11 +120,10 @@ try{
  await desktopAction(page,"Architecture");
  await desktopAction(page,"New entity");
  await page.getByRole("textbox",{name:"Architecture name",exact:true}).fill("Discard guard fixture");
- page.once("dialog",dialog=>dialog.dismiss());
- await page.getByRole("button",{name:"Knowledge",exact:true}).click();
+ const openKnowledge=()=>page.getByRole("button",{name:"Knowledge",exact:true}).click();
+ await desktopTest.confirmDesktopAction(page,openKnowledge,false,/Discard unsaved .*changes/);
  assert.equal(await page.getByRole("textbox",{name:"Architecture name",exact:true}).inputValue(),"Discard guard fixture");
- page.once("dialog",dialog=>dialog.accept());
- await page.getByRole("button",{name:"Knowledge",exact:true}).click();
+ await desktopTest.confirmDesktopAction(page,openKnowledge,true,/Discard unsaved .*changes/);
  await desktopAction(page,"Documents");
  await page.locator(".documents-dialog[aria-label=Knowledge]").waitFor();
  assert.equal(await page.locator(".sidebar").getByRole("button",{name:"Documents",exact:true}).count(),0);
@@ -723,7 +722,7 @@ try{
  assert.equal(await page.getByRole("textbox",{name:"Canonical key",exact:true}).inputValue(),"component.button");
  await page.getByRole("button",{name:"Visual",exact:true}).click();
  await page.locator('[data-native-component="component.button"]').waitFor();
- await mkdir("artifacts/ui",{recursive:true});await page.screenshot({path:"artifacts/ui/visual-first-button.png"});
+ await mkdir("artifacts/ui",{recursive:true});await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-button.png"});
  // Exercise the real primary preview and isolated interactive window, not only direct IPC.
  await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("layout.knowledge");
  await page.getByRole("button",{name:/^Knowledge workspace Layout/}).click();
@@ -734,13 +733,13 @@ try{
  const fullyVisible=locator=>locator.evaluate(e=>{const r=e.getBoundingClientRect(),p=e.closest(".arch-visual-image").getBoundingClientRect();return r.top>=p.top-1&&r.left>=p.left-1&&r.bottom<=p.bottom+1&&r.right<=p.right+1&&Math.abs(r.width/r.height-e.naturalWidth/e.naturalHeight)<.02;});
  assert.ok(await fullyVisible(image),"Embedded native image must fit without clipping or distortion");
  assert.equal(await page.getByRole("textbox",{name:"Canonical key",exact:true}).count(),0);
- await page.screenshot({path:"artifacts/ui/visual-first-native-screen.png"});
+ await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-native-screen.png"});
  await page.getByRole("button",{name:"Full screen reference",exact:true}).click();
  const reference=page.getByRole("dialog",{name:"Full screen native reference",exact:true});
  await reference.getByRole("img").waitFor();
  await reference.getByRole("img").evaluate(e=>e.decode());
  assert.ok(await fullyVisible(reference.getByRole("img")),"Full screen native image must fit without clipping or distortion");
- await page.screenshot({path:"artifacts/ui/visual-first-native-fullscreen.png"});
+ await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-native-fullscreen.png"});
  await page.keyboard.press("Escape");await reference.waitFor({state:"detached"});
  const newWindow=app.waitForEvent("window",{timeout:30000});
  await page.getByRole("button",{name:"Open live reference",exact:true}).click();
