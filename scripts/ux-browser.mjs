@@ -145,7 +145,7 @@ const scenarios=[
    assert.equal(await p.getByRole("button",{name:"Save entity",exact:true}).count(),0);
    assert.equal(await p.getByRole("button",{name:"Open Prototype Studio",exact:true}).count(),0);
  }},
- {id:"knowledge",nav:"Knowledge",prepare:async p=>{await pick(p,/Fixture decision/);await p.getByRole("button",{name:"Record actions",exact:true}).waitFor();const divider=p.getByRole("separator",{name:"Resize Knowledge contents"});await divider.press("ArrowRight");assert.equal(await divider.getAttribute("aria-valuenow"),"30");}},
+ {id:"knowledge",nav:"Knowledge",prepare:async p=>{await pick(p,/Fixture decision/);await p.getByRole("button",{name:"Record actions",exact:true}).waitFor();const divider=p.getByRole("separator",{name:"Resize Knowledge contents"});await divider.press("ArrowRight");assert.equal(await divider.getAttribute("aria-valuenow"),"30");const ring=await divider.evaluate(el=>{const style=getComputedStyle(el,"::after");return {visible:el.matches(":focus-visible"),style:style.outlineStyle,width:parseFloat(style.outlineWidth)};});assert.deepEqual(ring,{visible:true,style:"solid",width:2});}},
  {id:"documents",nav:"Documents",prepare:async p=>{await pick(p,/Fixture design document/);await pick(p,/Fixture section/);await p.getByLabel("Section content").waitFor();}},
  {id:"architecture",nav:"Architecture",prepare:async p=>{
    const graph=p.getByRole("region",{name:"Architecture graph canvas"});await graph.waitFor();

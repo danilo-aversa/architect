@@ -38,6 +38,7 @@ async function entityTools(page){
 async function documentTools(page){const details=ownButton(page,"Document details");const editor=page.getByRole("textbox",{name:"Section Markdown",exact:true});await details.or(editor).first().waitFor();if(await details.isVisible())await details.click();}
 async function desktopAction(page,name){
  const action=ownButton(page,name);
+ if(name==="Documents"&&!await action.isVisible())await ownButton(page,"Knowledge").click();
  if(projectMenuItems.has(name)){
   await ownButton(page,"Select project").click();
   return page.getByRole("menuitem",{name,exact:true}).click();
@@ -108,7 +109,7 @@ try{
  assert.equal(await page.getByRole("textbox",{name:"Architecture name",exact:true}).inputValue(),"Discard guard fixture");
  page.once("dialog",dialog=>dialog.accept());
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
- await page.getByRole("button",{name:"Documents",exact:true}).click();
+ await desktopAction(page,"Documents");
  await page.locator(".documents-dialog[aria-label=Knowledge]").waitFor();
  assert.equal(await page.locator(".sidebar").getByRole("button",{name:"Documents",exact:true}).count(),0);
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
@@ -846,7 +847,8 @@ try{
  await knowledgeSearch(page);await page.getByRole("textbox",{name:"Search knowledge",exact:true}).fill("Initial design choice");
  await page.getByRole("button",{name:/Initial design choice/}).click();
  await page.getByRole("heading",{name:"Initial design choice",level:2,exact:true}).waitFor();
- await recordTools(page);await page.getByRole("button",{name:"Decision links",exact:true}).click();
+ await recordTools(page);
+ if(!await ownButton(page,"Choose successor").waitFor({timeout:1500}).then(()=>true,()=>false))await page.getByRole("button",{name:"Decision links",exact:true}).click();
  await page.getByRole("button",{name:"Choose successor",exact:true}).click();
  await page.getByRole("textbox",{name:"Find successor",exact:true}).fill("Replacement design choice");
  await page.getByRole("button",{name:"Search decisions",exact:true}).click();
@@ -873,7 +875,7 @@ try{
  await page.getByRole("button",{name:/Editorial milestone.*2026-01-15/}).waitFor();
  await assertSharedUi(page,"chronology",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  console.log("Editorial chronology and decision supersession: persisted links, actual navigation and dated event PASS");
- await page.getByRole("button",{name:"Documents",exact:true}).click();
+ await desktopAction(page,"Documents");
  await desktopAction(page,"New document");
  await page.getByRole("textbox",{name:"Document title",exact:true}).fill("Smoke manual");
  await page.getByRole("button",{name:"Save document",exact:true}).click();
@@ -903,10 +905,9 @@ try{
  await page.evaluate(()=>{window.confirm=m=>{window.__guardPrompts.push(m);return true;};});
  await page.getByRole("button",{name:"Records",exact:true}).click();
  await page.evaluate(()=>{window.confirm=window.__originalConfirm;delete window.__originalConfirm;delete window.__guardPrompts;});
- await page.getByRole("button",{name:"Documents",exact:true}).click();
- await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual r1/}).click();
- await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r2/}).click();
- await page.getByRole("textbox",{name:"Section Markdown",exact:true}).waitFor();
+ await desktopAction(page,"Documents");
+ await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual$/}).click();
+ await page.locator(".docs-contents").getByRole("button",{name:/^Configuration$/}).click();
  await documentTools(page);assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
  await assertSharedUi(page,"documents",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  console.log("Documents: hierarchy, section editing, revisions and reopen PASS");
@@ -922,11 +923,10 @@ try{
    await page.locator(".arch-edge").filter({hasText:query}).waitFor();
  }
  await page.getByRole("button",{name:"Open section",exact:true}).click();
- await page.getByRole("textbox",{name:"Section Markdown",exact:true}).waitFor();
  await documentTools(page);assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
  await page.getByRole("button",{name:"Show architecture links",exact:true}).last().click();
  await page.getByRole("button",{name:/Smoke core.*documents/}).click();
- await page.getByRole("button",{name:"Open work item",exact:true}).click();
+ await page.getByRole("button",{name:/^Smoke implementation.*implements/}).click();
  await page.getByRole("textbox",{name:"Work title",exact:true}).waitFor();
  assert.equal(await page.getByRole("textbox",{name:"Work title",exact:true}).inputValue(),"Smoke implementation");
  await page.getByRole("button",{name:"Show architecture links",exact:true}).click();
@@ -950,10 +950,10 @@ try{
  assert.equal(sectionBody.value,"Revised configuration.");
  assert.equal((await tool("document_outline",{documentId:randomUUID()})).isError,true);
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
- await page.getByRole("button",{name:"Documents",exact:true}).click();
- await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual r1/}).click();
- await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r2/}).click();
- await page.getByRole("textbox",{name:"Section Markdown",exact:true}).waitFor();
+ await desktopAction(page,"Documents");
+ await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual$/}).click();
+ await page.locator(".docs-contents").getByRole("button",{name:/^Configuration$/}).click();
+ await documentTools(page);
  const updateArgs={documentId:outline.documentId,id:section.id,revision:section.revision,body:"MCP updated configuration."};
  const savedSection=JSON.parse((await tool("update_document_section",updateArgs)).content[0].text);
  assert.equal(savedSection.saved,true);assert.notEqual(savedSection.revision,section.revision);
@@ -968,13 +968,13 @@ try{
  await page.getByText("AI updated this section. Your draft is preserved; reload before saving.",{exact:true}).waitFor();
  await documentTools(page);assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Unsaved desktop draft.");
  await page.evaluate(()=>{window.__documentConfirm=window.confirm;window.confirm=()=>true;});
- await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r4/}).click();
+ await page.locator(".docs-contents").getByRole("button",{name:/^Configuration$/}).click();
  await page.waitForFunction(()=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value==="Revised configuration.");
  await page.evaluate(()=>{window.confirm=window.__documentConfirm;delete window.__documentConfirm;});
  const freshOutline=JSON.parse((await tool("document_outline",{documentId:outline.documentId})).content[0].text);
  const createArgs={documentId:outline.documentId,id:randomUUID(),outlineRevision:freshOutline.outlineRevision,parentId:section.id,title:"MCP authored child",body:"New section from MCP."};
  const newSection=JSON.parse((await tool("create_document_section",createArgs)).content[0].text);assert.equal(newSection.saved,true);assert.equal(newSection.revision,"1");
- await page.locator(".docs-contents").getByRole("button",{name:/^MCP authored child r1/}).waitFor();
+ await page.locator(".docs-contents").getByRole("button",{name:/^MCP authored child$/}).waitFor();
  assert.deepEqual(JSON.parse((await tool("create_document_section",createArgs)).content[0].text),newSection);
  assert.equal((await tool("create_document_section",{...createArgs,id:randomUUID()})).isError,true);
  assert.equal((await tool("create_document_section",{...createArgs,documentId:randomUUID()})).isError,true);
@@ -1433,16 +1433,15 @@ try{
  storageApi.saveConfig(locator,{...initialStorage,paths:{...initialStorage.paths,data:restoreDirectory}});
  app=await launch();
  page=await app.firstWindow();page.setDefaultTimeout(20000);
- await page.getByRole("button",{name:"Smoke project",exact:true}).waitFor();
+ await page.getByRole("button",{name:"Select project",exact:true}).filter({hasText:"Smoke project"}).waitFor();
  assert.equal(await page.evaluate(()=>window.architect.dataPath()),restoreDirectory);
- await page.getByRole("button",{name:"Documents",exact:true}).click();
- await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual r1/}).click();
- await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r4/}).click();
- await page.getByRole("textbox",{name:"Section Markdown",exact:true}).waitFor();
+ await desktopAction(page,"Documents");
+ await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual$/}).click();
+ await page.locator(".docs-contents").getByRole("button",{name:/^Configuration$/}).click();
  await documentTools(page);assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
  await assertSharedUi(page,"documents",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  await app.close();app=undefined;storageApi.saveConfig(locator,initialStorage);app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
- await page.getByRole("button",{name:"Changed after backup",exact:true}).waitFor();
+ await page.getByRole("button",{name:"Select project",exact:true}).filter({hasText:"Changed after backup"}).waitFor();
  console.log("Backup restoration: real IPC, verified copy, restored workspace launch, document persistence and original workspace unchanged PASS (native picker stubbed)");
  // The original workspace is a new process. Restore its explicitly attached root,
  // then observe real warm syntax reuse without trusting a previous source hash.
@@ -1465,7 +1464,7 @@ try{
  await app.close().catch(()=>{});app=undefined;
  const saved=JSON.parse(await readFile(locator,"utf8"));assert.equal(saved.paths.data,moved);
  app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
- await page.getByRole("button",{name:"Changed after backup",exact:true}).waitFor();
+ await page.getByRole("button",{name:"Select project",exact:true}).filter({hasText:"Changed after backup"}).waitFor();
  assert.equal(await page.evaluate(()=>window.architect.dataPath()),moved);
  assert.ok((await readFile(join(initialStorage.paths.data,"architect.sqlite"))).length>0);
  console.log("Storage: configured Electron paths, persisted locator, SQLite copy, normal relaunch and original preservation PASS");
@@ -1485,11 +1484,11 @@ try{
  storageApi.saveConfig(locator,{...initialStorage,paths:{...initialStorage.paths,data:separate}});
  app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Online",{exact:true}).waitFor();
  await desktopAction(page,"New project");await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Destination retained");await page.getByRole("button",{name:"Create project",exact:true}).click();
- await page.getByRole("button",{name:"Destination retained",exact:true}).waitFor();
+ await page.getByRole("button",{name:"Select project",exact:true}).filter({hasText:"Destination retained"}).waitFor();
  const destination=await page.evaluate(async()=>(await window.architect.call("project.list",{limit:40})).items.find(v=>v.name==="Destination retained"));
  assert.ok(destination);
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},markdownPath);
- await page.getByRole("button",{name:"Documents",exact:true}).click();
+ await desktopAction(page,"Documents");
  await desktopAction(page,"Import document");
  await page.getByText("Document imported · 1 sections",{exact:true}).waitFor();
  const stableMarkdown=await page.evaluate(({projectId,documentId,id})=>window.architect.call("document.section.get",{projectId,documentId,id}),
@@ -1537,10 +1536,10 @@ try{
  assert.ok(importedNotes.items.some(note=>note.title==="Repository decision"),"Portable import must persist the original note");
  const indexedNotes=await page.evaluate(projectId=>window.architect.call("note.list",{projectId,query:"delta",limit:40}),project.id);
  assert.ok(indexedNotes.items.some(note=>note.title==="Repository decision"),"Portable import must update the Knowledge search index");
- await desktopAction(page,"Smoke project");
+ await desktopAction(page,"Smoke project");await desktopAction(page,"Knowledge");
  await page.locator(".notes-list").getByRole("button").filter({has:page.getByText("Repository decision",{exact:true})}).click();
  await recordTools(page);assert.equal(await page.getByRole("textbox",{name:"Content",exact:true}).inputValue(),"A persistent delta and UTF-8 🌊");
- await page.getByRole("button",{name:"Documents",exact:true}).click();await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual r1/}).click();await page.locator(".docs-contents").getByRole("button",{name:/^Configuration r4/}).click();
+ await desktopAction(page,"Documents");await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual$/}).click();await page.locator(".docs-contents").getByRole("button",{name:/^Configuration$/}).click();
  await documentTools(page);assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
  const imported=await page.evaluate(p=>window.architect.call("project.list",{limit:40}),project.id);
  assert.equal(imported.items.length,2);assert.equal(imported.items.find(v=>v.id===project.id).root,null);
@@ -1581,7 +1580,7 @@ try{
   }));
  },project.id);
  assert.equal(library.length,4);
- assert.equal(library.filter(item=>item.key.endsWith(".screens")&&item.frames===19&&item.images===19).length,2);
+ assert.equal(library.filter(item=>item.key.endsWith(".screens")&&item.frames===22&&item.images===22).length,2);
  assert.equal(library.filter(item=>item.key.endsWith(".elements")&&item.frames>80).length,2);
  await libraryMenu.click();await importLibrary.click();
  await page.getByText("Imported 0 design records · existing 4",{exact:true}).waitFor();
@@ -1594,7 +1593,7 @@ try{
  await desktopAction(page,"New project");
  await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Git worktree scope");
  await page.getByRole("button",{name:"Create project",exact:true}).click();
- await page.getByRole("button",{name:"Git worktree scope",exact:true}).waitFor();
+ await page.getByRole("button",{name:"Select project",exact:true}).filter({hasText:"Git worktree scope"}).waitFor();
  const linkedProject=await page.evaluate(async({linkedRoot})=>{
   const list=await window.architect.call("project.list",{limit:40});
   const projectId=list.items.find(record=>record.name==="Git worktree scope").id;

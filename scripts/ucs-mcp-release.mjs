@@ -108,6 +108,14 @@ try{
  assert.equal((await reopened.evaluate(p=>window.architect.externalPreviewStatus(p),project.id)).revision,manifest.revision);
  await click(reopenedStudio,"Preview full screen");const full=reopened.getByRole("dialog",{name:"Full screen project preview",exact:true});await full.getByRole("img",{name:"Actual project renderer output"}).waitFor();
  assert.equal(await app.evaluate(()=>globalThis.__ucsResumePrompts),1);
+ const pack=await reopened.evaluate(p=>window.architect.importUiDesignPack(p),project.id);
+ assert.equal(pack.created.length,4);
+ assert.deepEqual(pack.created.filter(item=>item.key.endsWith(".screens")).map(item=>item.frames),[22,22]);
+ const repeatedPack=await reopened.evaluate(p=>window.architect.importUiDesignPack(p),project.id);
+ assert.equal(repeatedPack.created.length,0);
+ assert.equal(repeatedPack.skipped.length,4);
+ console.log("UCS_INSTALLED_DESIGN_PACK PASS");
+
  console.log("UCS_INSTALLED_RESTART PASS",JSON.stringify({coldStart:true,automaticReconnect:true,oneLocalConsent:true,studioRendered:true,fullScreenRendered:true}));
  console.log("UCS_INSTALLED_MCP PASS",JSON.stringify({realInstalled:true,automaticDiscovery:true,libraryPaged:true,componentCreated:true,screenCreated:true,mcpEdited:true,staleRejected:true,studioRendered:true,studioEditReadBack:true}));
 }catch(e){console.error("UCS_INSTALLED_MCP FAILED",e);process.exitCode=1;}
