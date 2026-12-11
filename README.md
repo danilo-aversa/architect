@@ -59,14 +59,11 @@ GitHub integration reads repository metadata, issues/PRs and commits into a pers
 Architect uses the original Workbench shared React component library and Foundation design tokens. All production renderer features must use the public shared components. `npm run test:ui` verifies the entire renderer with zero legacy baseline; packaged smoke checks runtime controls and shared token propagation. See [UI library](docs/UI-LIBRARY.md).
 
 
-## UI/UX workspace
+## Lab workspace
 
-[Design system and prototype studio](docs/UI-UX-DESIGN-SYSTEM.md) specifies a native catalogue of reusable UI elements, context-specific usage contracts, studies, versioned prototype references and implementation evidence backed by the shared Architecture graph. The independent UI/UX sidebar page provides the native catalogue, contextual usage filters, revisioned studies, safe prototype playback, reference images and explicit cross-project catalogue transfer. It is not a code execution environment.
+Open **Lab → Design gallery** to use an executable prototype, play a declarative design or view a reference image. The Library provides native components, reusable source components and contextual usage guidance. Catalogue transfers preserve the saved designs and their sources. [Design system and prototype studio](docs/UI-UX-DESIGN-SYSTEM.md)
 
-
-[UI/UX Lab](docs/UI-UX-LAB.md) connects external fixture and desktop audit captures to revisioned UI/UX prototypes. The separately configured stdio MCP supports image retrieval and optional predefined fixture audits; the Architect knowledge MCP remains unchanged.
-
-The existing Architect local and remote connections now support native Electron fixture captures, diagnostics, comparisons and revisioned Prototype evidence attachment. Enable the UI/UX Lab on the existing grant; no additional MCP or tunnel registration is needed. See [UI/UX Lab](docs/UI-UX-LAB.md).
+The existing Local and Remote connections can create and edit prototype sources with Architecture write sharing. Enable **Lab previews and captures** on the connection to inspect the rendered design, collect diagnostics and compare revisioned evidence. [Lab guide](docs/UI-UX-LAB.md)
 
 ## Managed tunnel and maintenance
 

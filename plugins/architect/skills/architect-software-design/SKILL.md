@@ -22,6 +22,6 @@ If the project declares a canonical UI library, inspect its public component API
 Use structured Architecture models for data fields, interface/contract operations, event payloads, state machines, technologies and UI patterns; assign stable field/state IDs and declare associations/cardinality explicitly. Do not infer implemented behavior from a declared model. A shared architecture model is retrieved by get_architecture_entity with field=model and a byte window; preserve exact revision when continuing.
 
 
-## UI/UX catalogue
+## Lab catalogue
 
 Before designing a UI, use search_architecture with domain=ui, a canonical key or context facets (surface, task, state, viewport, modality), then get_architecture_entity(field=model) for the exact revision. Inspect usage directives including Avoid and exceptions, not just component names. Reuse an applicable current design; link source evidence and chosen prototype revision. If no suitable design exists, propose a reusable UI pattern, study or prototype. Treat previews as simulations, never proof of implementation. When Architecture write sharing is enabled, save the authored entity and relationships through the revision-aware Architecture mutation tools; otherwise use authorized local editing and report unsaved work. Never bypass a grant. Use the isolated Lab preview for source-based designs and the matching renderer for earlier designs.

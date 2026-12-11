@@ -28,9 +28,9 @@ Selecting a registered Architect component renders its compiled shared React com
 
 ## Native Architect connection
 
-The packaged desktop application includes an isolated native Electron visual Lab. It uses the actual installed renderer with deterministic synthetic fixture data, a separate sandboxed preload and non-persistent Chromium session. The Lab cannot read the user's live desktop, project data, repository, credentials or arbitrary URLs; it does not execute imported application code. The same fixture and DOM diagnostics engine are reused by the external Playwright harness.
+The packaged desktop application includes an isolated native Electron visual Lab. It uses the actual installed renderer with deterministic synthetic fixture data, a separate sandboxed preload and non-persistent Chromium session. Native fixture captures use synthetic records. Executable prototype captures use the selected source revision in its own sandbox. Neither path grants access to the live desktop, arbitrary URLs or host credentials. The same fixture and DOM diagnostics engine are reused by the external Playwright harness.
 
-Open **AI context → Local connection** or **Remote connection** and select **Enable UI/UX Lab (synthetic data only)** when enabling the existing grant. The existing MCP executable, configuration path and remote tunnel/app identity remain unchanged. After installing an updated desktop build, re-enable the grant and reconnect/refresh the existing client tool catalogue so it discovers the new methods. No second MCP registration is required. Conversation-specific worker grants do not currently expose the native Lab. Captures are scoped to a grant and cleared on revocation. They can be saved to the project catalogue only with independent Architecture write sharing.
+Open **AI context → Local connection** or **Remote connection** and select **Enable Lab previews and captures** when enabling the existing grant. The existing MCP executable, configuration path and remote tunnel/app identity remain unchanged. After installing an updated desktop build, re-enable the grant and reconnect/refresh the existing client tool catalogue so it discovers the new methods. No second MCP registration is required. Conversation-specific worker grants do not currently expose the native Lab. Captures are scoped to a grant and cleared on revocation. They can be saved to the project catalogue only with independent Architecture write sharing.
 
 | Tool | Purpose |
 | --- | --- |
@@ -59,7 +59,7 @@ From the repository root with dependencies installed and renderer built:
 
 The existing report output contains PNGs, a report.json, and a per-state .evidence.json manifest with source, commit (or local), timestamp, theme, viewport, bounded diagnostic observations and SHA-256 of the PNG. Keep each manifest beside its PNG. A finding is an observation, not a design decision or approval.
 
-In Architect, open UI/UX, choose or create a Prototype, then open **Details**, use **Import implementation capture** and choose its .evidence.json. The passive importer checks the sibling PNG, fingerprint and size; the asset is stored via the existing managed image mechanism. Observations are appended without replacing authored decisions. Save the prototype to retain the evidence with the normal revision history; link it to the relevant Study or component via existing relationships. If the observations limit is reached, create a separate prototype. The UI currently imports one capture at a time, with an explicit local file picker.
+In Architect, open Lab, choose or create a Prototype, then open **Details**, use **Import implementation capture** and choose its .evidence.json. The passive importer checks the sibling PNG, fingerprint and size; the asset is stored via the existing managed image mechanism. Observations are appended without replacing authored decisions. Save the prototype to retain the evidence with the normal revision history; link it to the relevant Study or component via existing relationships. If the observations limit is reached, create a separate prototype. The UI currently imports one capture at a time, with an explicit local file picker.
 
 ## External stdio MCP
 
@@ -79,18 +79,18 @@ For remote deployment use a separately authenticated MCP transport configured by
 
 ## Saved prototype playback
 
-With both the existing UI/UX Lab and Architecture read sharing enabled, `ui_capture_prototype({id,revision,screen,theme,viewport})` renders only the selected declarative screen at an exact saved revision in the isolated Electron player. The resulting capture is tagged as a simulation (`electron-declarative-prototype`), not an application fixture or implementation screenshot. Use `ui_screenshot`, `ui_inspect` and `ui_compare` as before; compare identical prototype IDs/screens/themes/viewports. No live desktop capture or project source execution. Archived prototypes must be restored first.
+With both the existing Lab preview grant and Architecture read sharing enabled, `ui_capture_prototype({id,revision,screen,theme,viewport})` renders only the selected declarative screen at an exact saved revision in the isolated Electron player. The resulting capture is tagged as a simulation (`electron-declarative-prototype`), not an application fixture or implementation screenshot. Use `ui_screenshot`, `ui_inspect` and `ui_compare` as before; compare identical prototype IDs/screens/themes/viewports. No live desktop capture or project source execution. Archived prototypes must be restored first.
 
 Large prototype authoring uses `read_prototype` and `edit_prototype` on the existing Architecture grant; page reads and apply incremental batches at the returned revision. No screen or element quota is enforced.
 
 
 ### Bundled Architect screen library
 
-In UI/UX, open Catalogue transfer and select Import Architect screen library. The import creates editable screen reconstructions and galleries of shared components for both themes. Reference images preserve the observed renderer with synthetic data. The bundled build identity distinguishes screen libraries across builds. Reimporting the same build preserves existing records and revisions.
+In Lab, open Catalogue transfer and select Import Architect screen library. The import creates editable screen reconstructions and galleries of shared components for both themes. Reference images preserve the observed renderer with synthetic data. The bundled build identity distinguishes screen libraries across builds. Reimporting the same build preserves existing records and revisions.
 
 ## Project quality rules and evidence
 
-Enable the existing UI/UX Lab and Architecture read sharing. Use Architecture write sharing to create or revise a rule. The Lab snapshots the connected project's active rules when an opted-in capture or sweep starts. An Implemented UI Guideline with a `qualityRule` participates in runs. Planned, retired and archived records remain ordinary catalogue records.
+Enable the existing Lab preview grant and Architecture read sharing. Use Architecture write sharing to create or revise a rule. The Lab snapshots the connected project's active rules when an opted-in capture or sweep starts. An Implemented UI Guideline with a `qualityRule` participates in runs. Planned, retired and archived records remain ordinary catalogue records.
 
 Create a Guideline with `create_architecture_entity` and place the assertion under `model.ui.qualityRule`. The usual `get_architecture_entity` and exact-revision `update_architecture_entity` calls apply. This example expects the existing window controls on the Overview fixture.
 
