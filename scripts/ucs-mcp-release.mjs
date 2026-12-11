@@ -69,6 +69,21 @@ try{
  await mcp.tool("edit_prototype",{id,revision:"2",operations:[set]},true);
  const read=await mcp.tool("read_prototype",{id,revision:"3",section:"externalNodes",screen:screenId});assert.equal(read.items.find(n=>n.id===textId).props.text,"Edited by AI");
  // Open the same saved prototype through real app navigation.
+
+ const one=randomUUID(),two=randomUUID(),studyId=randomUUID();
+ const study=await mcp.tool("create_architecture_entity",{id:studyId,kind:"UI pattern",name:"Pinned UCS comparison",description:"Compare two saved revisions of one design",status:"Planned",model:{ui:{key:"study.qa.pinned.ucs",subtype:"Study",provenance:"Declared",question:"How did the demonstration change?",nodes:[],scenarios:[],chosenAlternative:one,alternatives:[{id:one,entityId:id,revision:"2",evaluation:"Initial authored content"},{id:two,entityId:id,revision:"3",evaluation:"After AI edit"}]}}});
+ assert.equal(study.saved,true);
+ await page.getByRole("button",{name:/^Pinned UCS comparison/}).click();
+ await page.getByRole("button",{name:/^Alternative 2/}).click();
+ await click(page,"Compare");
+ const renders=page.getByRole("img",{name:"Actual project renderer output"});
+ await renders.nth(1).waitFor();
+ assert.equal(await renders.count(),2);
+ assert.equal(await page.getByRole("combobox",{name:"Native comparison theme"}).count(),0);
+ await page.getByText("AI authored screen · r2",{exact:true}).waitFor();
+ await page.getByText("AI authored screen · r3",{exact:true}).waitFor();
+ console.log("UCS_PINNED_COMPARISON_PASS two independently rendered saved revisions");
+ await click(page,"Back to design gallery");
  await click(page,"Search designs");await page.getByRole("textbox",{name:"Search designs",exact:true}).fill("prototype.ai.installed");
  await page.getByRole("button",{name:/AI authored screen/}).click();
  await page.getByRole("heading",{name:"Project renderer preview",exact:true}).waitFor();
