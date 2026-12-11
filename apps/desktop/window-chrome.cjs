@@ -33,7 +33,10 @@ function createArchitectWindow(BrowserWindow,Menu,options,{windowed=false,testMo
  const passive=passiveTestWindow(testMode);
  const win=new BrowserWindow({
   ...options,frame:false,autoHideMenuBar:true,fullscreen:!passive&&!windowed,
-  ...(passive?{show:false,focusable:false,paintWhenInitiallyHidden:true,webPreferences:{...options.webPreferences,backgroundThrottling:false}}:{})
+  // Keep DOM fullscreen working without promoting a passive window on Windows.
+  ...(passive?{show:false,focusable:false,paintWhenInitiallyHidden:true,webPreferences:{
+   ...options.webPreferences,backgroundThrottling:false,disableHtmlFullscreenWindowResize:true
+  }}:{})
  });
  win.webContents.on("before-input-event",(event,input)=>{
   if(!passive&&input.type==="keyDown"&&input.key==="F11"&&!input.isAutoRepeat){event.preventDefault();win.setFullScreen(!win.isFullScreen());}

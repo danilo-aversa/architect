@@ -122,17 +122,25 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             let(l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);args["columnIds"]=json!(cols);
             for k in ["query","sortColumnId","direction","filters"]{if let Some(v)=a.get(k){args[k]=v.clone();}}
             let r=super::registers::dispatch(c,"register.query",&args)?;
-            let items=r["items"].as_array().unwrap().iter().map(|row|{
-                let mut cells=serde_json::Map::new();
-                for col in cols{if let Some(k)=col.as_str(){
-                    let cell=&row["cells"][k];let value=&cell["value"];
-                    let revision=cell["revision"].as_str().unwrap_or("0");
-                    let truncated=value.as_str().is_some_and(|v|v.len()>192);
-                    cells.insert(k.to_owned(),json!({"value":short(value,192),"revision":revision,"detailOnRequest":truncated}));
-                }}
-                json!({"rowId":row["id"],"position":row["position"],"cells":cells})
-            }).collect();
-            page_view(a,&r,items,json!({"registerId":args["registerId"],"totalRows":r["totalRows"],"columnIds":cols}),o)
+            let page = |preview_bytes| {
+                let items = r["items"].as_array().unwrap().iter().map(|row| {
+                    let mut cells = serde_json::Map::new();
+                    for key in cols.iter().filter_map(Value::as_str) {
+                        let cell = &row["cells"][key];
+                        let value = &cell["value"];
+                        let revision = cell["revision"].as_str().unwrap_or("0");
+                        let truncated = value.as_str().is_some_and(|v| v.len() > preview_bytes);
+                        cells.insert(key.to_owned(), json!({
+                            "value":short(value,preview_bytes),"revision":revision,"detailOnRequest":truncated
+                        }));
+                    }
+                    json!({"rowId":row["id"],"position":row["position"],"cells":cells})
+                }).collect();
+                page_view(a,&r,items,json!({"registerId":args["registerId"],"totalRows":r["totalRows"],"columnIds":cols}),o)
+            };
+            // Escaping can make a short text preview too large on the wire.
+            // Keep the row and its revisions when more compact previews fit.
+            page(192).or_else(|_| page(32)).or_else(|_| page(0))
         },
         "shared.register.cell"=>{
             args["rowId"]=json!(id(a,"rowId")?);args["columnId"]=json!(id(a,"columnId")?);
@@ -155,6 +163,46 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn register_query_uses_smaller_previews_for_escaped_cells() {
+        let c = &mut init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = crate::dispatch(c, "project.create", &json!({"name":"Wide register"})).unwrap()["id"].clone();
+        let register = Uuid::new_v4().to_string();
+        let code = Uuid::new_v4().to_string();
+        let payload = Uuid::new_v4().to_string();
+        let row = Uuid::new_v4().to_string();
+        crate::dispatch(c, "register.create", &json!({
+            "projectId":p,"registerId":register,"name":"Wide verification matrix"
+        })).unwrap();
+        for (column, name, revision, kind) in [
+            (&code, "Code", "1", "Text"),
+            (&payload, "Payload", "2", "Long text"),
+        ] {
+            crate::dispatch(c, "register.column.add", &json!({
+                "projectId":p,"registerId":register,"columnId":column,"name":name,"revision":revision,"kind":kind
+            })).unwrap();
+        }
+        crate::dispatch(c, "register.row.add", &json!({"projectId":p,"registerId":register,"rowId":row})).unwrap();
+        for (column, value) in [(&code, json!("001")), (&payload, json!("\"".repeat(4_000)))] {
+            crate::dispatch(c, "register.cell.set", &json!({
+                "projectId":p,"registerId":register,"rowId":row,"columnId":column,"revision":"0","value":value
+            })).unwrap();
+        }
+        let mut input = json!({"projectId":p,"registerId":register,"columnIds":[code,payload],"budgetBytes":900});
+        let compact = dispatch(c, "shared.register.query", &input).unwrap();
+        assert!(fits(&compact, 900).unwrap());
+        assert_eq!(compact["items"][0]["rowId"], row);
+        assert_eq!(compact["items"][0]["cells"][&code]["value"], "001");
+        let preview = &compact["items"][0]["cells"][&payload];
+        assert_eq!(preview["revision"], "1");
+        assert_eq!(preview["detailOnRequest"], true);
+        assert!(preview["value"].as_str().unwrap().len() < 192);
+
+        input["budgetBytes"] = json!(1900);
+        let full = dispatch(c, "shared.register.query", &input).unwrap();
+        assert_eq!(full["items"][0]["cells"][&payload]["value"].as_str().unwrap().len(), 192);
+    }
+
     #[test]fn bounded_register_projection_and_revision(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"Test"})).unwrap()["id"].as_str().unwrap().to_owned();

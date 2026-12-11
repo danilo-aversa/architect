@@ -152,6 +152,11 @@ function reportQuality(context,inspection,records,indices,interactions=[]){
 function ruleRevisions(records){
  return records.map(({id,revision,token})=>({id,revision,...(token?{token:{id:token.id,revision:token.revision}}:{})}));
 }
+function fitsEvidenceBudget(evidence,budget){
+ // The stdio bridge measures the complete result, including the escaped JSON in its text block.
+ const result={resultType:"complete",content:[{type:"text",text:JSON.stringify(evidence)}],isError:false};
+ return Buffer.byteLength(JSON.stringify(result))<=budget;
+}
 function inspectQuality(capture,a){
  const report=capture.quality;
  if(!report)throw Error("Capture did not request quality evidence");
@@ -162,7 +167,7 @@ function inspectQuality(capture,a){
   ruleSnapshot:createHash("sha256").update(JSON.stringify(rules)).digest("hex")};
  if(a.view==="summary"){
   out.journeySteps=interactions.length;
-  if(Buffer.byteLength(JSON.stringify(out))>budget)throw Error("Budget cannot fit quality summary");
+  if(!fitsEvidenceBudget(out,budget))throw Error("Budget cannot fit quality summary");
   return out;
  }
  let items;
@@ -179,12 +184,12 @@ function inspectQuality(capture,a){
  const page={id:capture.id,...(out.group?{group:out.group,rule:out.rule}:{}),total:items.length,items:[],nextOffset:null};
  for(let i=offset;i<items.length;i++){
   page.items.push(items[i]);page.nextOffset=i+1<items.length?i+1:null;
-  if(Buffer.byteLength(JSON.stringify(page))<=budget)continue;
+  if(fitsEvidenceBudget(page,budget))continue;
   page.items.pop();page.nextOffset=i;
   if(!page.items.length)throw Error("Budget cannot fit this evidence item; request a larger budget");
   break;
  }
- if(Buffer.byteLength(JSON.stringify(page))>budget)throw Error("Budget cannot fit evidence page");
+ if(!fitsEvidenceBudget(page,budget))throw Error("Budget cannot fit evidence page");
  return page;
 }
 

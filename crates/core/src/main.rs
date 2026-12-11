@@ -5,6 +5,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 use std::time::Duration;
+use unicode_normalization::{char::{canonical_combining_class, decompose_canonical}, UnicodeNormalization};
 use uuid::Uuid;
 mod context;
 mod collaboration;
@@ -59,6 +60,7 @@ fn init_to_version(mut c:Connection,target:i64)->Result<Connection>{
     ensure!((1..=SCHEMA_VERSION).contains(&target),"Unsupported schema version");
     c.busy_timeout(Duration::from_secs(3))?;
     c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
+    install_text_search(&c)?;
     let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(version >= 0 && version <= target, "Database belongs to a newer or unsupported Architect version");
     if version == 0 {
@@ -181,6 +183,103 @@ fn archive_note(c:&mut Connection,a:&Value,archive:bool)->Result<Value>{
     ensure!(tx.execute(&format!("UPDATE notes SET archived=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived<>?"),params![archive,p,n,rev(a)?,archive])?==1,"Record changed or is already in that state; reload");
     let v=snapshot(&tx,p,n,if archive{"archived"}else{"restored"})?;tx.commit()?;Ok(v)
 }
+fn install_text_search(c: &Connection) -> Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    c.create_scalar_function(
+        "search_text_contains",
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_DIRECTONLY,
+        |ctx| {
+            let text = ctx.get_raw(0).as_str_or_null()?;
+            let query = ctx.get_raw(1).as_str()?;
+            Ok(text.is_some_and(|text| fold_search_text(text).contains(query)))
+        },
+    )?;
+    Ok(())
+}
+
+fn fold_search_text(value: &str) -> String {
+    if value.is_ascii() {
+        return value.to_ascii_lowercase();
+    }
+    // Fold decomposed Latin accents while preserving combining marks in other scripts.
+    let mut folded = String::with_capacity(value.len());
+    let mut latin = false;
+    let mut remaining = value;
+    for bytes in value.as_bytes().chunk_by(|a, b| a.is_ascii() == b.is_ascii()) {
+        // Transitions between ASCII and non-ASCII bytes are UTF-8 boundaries.
+        let (run, rest) = remaining.split_at(bytes.len());
+        remaining = rest;
+        if bytes[0].is_ascii() {
+            let start = folded.len();
+            folded.push_str(run);
+            folded[start..].make_ascii_lowercase();
+            latin = bytes.last().is_some_and(|byte| byte.is_ascii_alphabetic());
+            continue;
+        }
+        let mut push = |ch: char| {
+            if let Some(chars) = fold_decomposed_character(ch, &mut latin) {
+                folded.extend(chars);
+            }
+        };
+        // A two-byte non-ASCII run is one scalar. Latin-1 decomposes to a base
+        // and at most one mark, so no additional canonical ordering is needed.
+        if let Some(ch) = run.chars().next().filter(|ch| run.len() == 2 && ('À'..='ÿ').contains(ch)) {
+            decompose_canonical(ch, push);
+        } else {
+            run.nfd().for_each(&mut push);
+        }
+    }
+    folded
+}
+fn fold_decomposed_character(ch: char, latin: &mut bool) -> Option<std::char::ToLowercase> {
+    if canonical_combining_class(ch) == 0 {
+        *latin = ch.is_ascii_alphabetic();
+    } else if *latin {
+        return None;
+    }
+    Some(ch.to_lowercase())
+}
+
+fn folded_match_offset(value: &str, folded_query: &str) -> Option<usize> {
+    if folded_query.is_empty() {
+        return None;
+    }
+    let mut matched = fold_search_text(value).find(folded_query)?;
+    if value.is_ascii() {
+        return Some(matched);
+    }
+
+    // Count the folded bytes emitted by each original character. Canonical
+    // ordering may move marks within a cluster, so anchor a leading mark at
+    // the start of that original cluster.
+    let starts_with_mark = folded_query.chars().next().is_some_and(|ch| canonical_combining_class(ch) != 0);
+    let mut latin = false;
+    let mut cluster = 0;
+    for (offset, ch) in value.char_indices() {
+        if starts_with_mark && canonical_combining_class(ch) == 0 {
+            cluster = offset;
+        }
+        let bytes = if ch.is_ascii() {
+            latin = ch.is_ascii_alphabetic();
+            1
+        } else {
+            let mut decomposed_bytes = 0;
+            decompose_canonical(ch, |part| {
+                if let Some(chars) = fold_decomposed_character(part, &mut latin) {
+                    decomposed_bytes += chars.map(char::len_utf8).sum::<usize>();
+                }
+            });
+            decomposed_bytes
+        };
+        if matched < bytes {
+            return Some(if starts_with_mark { cluster } else { offset });
+        }
+        matched -= bytes;
+    }
+    None
+}
+
 fn list_notes(c:&Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;get_project(c,p)?;let (limit,offset)=page(a);
     let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);let q=a.get("query").and_then(Value::as_str).unwrap_or("").trim();
@@ -194,6 +293,27 @@ fn list_notes(c:&Connection,a:&Value)->Result<Value>{
         let fields=SUMMARY.split(',').map(|x|format!("n.{x}")).collect::<Vec<_>>().join(",");
         let mut st=c.prepare(&format!("SELECT {fields} FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid WHERE notes_fts MATCH ?1 AND n.project_id=?2 AND n.archived=0 {scope} ORDER BY bm25(notes_fts),n.updated_at DESC,n.id LIMIT ?5 OFFSET ?6"))?;
         let rows=st.query_map(params![terms.join(" AND "),p,scoped,collection,limit+1,offset],summary_row)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
+    } else if archived && !q.is_empty() {
+        let query = fold_search_text(q);
+        let mut st = c.prepare(&format!("SELECT {SUMMARY}, title||' '||summary||' '||body AS search_text FROM notes n
+            WHERE project_id=?1 AND archived=?2 {scope} ORDER BY updated_at DESC,id"))?;
+        let mut rows = st.query(params![p, archived, scoped, collection])?;
+        let mut matches = Vec::new();
+        let mut skipped = 0;
+        while let Some(row) = rows.next()? {
+            if !fold_search_text(row.get_ref("search_text")?.as_str()?).contains(&query) {
+                continue;
+            }
+            if skipped < offset {
+                skipped += 1;
+                continue;
+            }
+            matches.push(summary_row(row)?);
+            if matches.len() > limit as usize {
+                break;
+            }
+        }
+        matches
     }else{
         let mut st=c.prepare(&format!("SELECT {SUMMARY} FROM notes n WHERE project_id=?1 AND archived=?2 {scope} AND (?5='' OR instr(lower(title||' '||summary||' '||body),lower(?5))>0) ORDER BY updated_at DESC,id LIMIT ?6 OFFSET ?7"))?;
         let rows=st.query_map(params![p,archived,scoped,collection,q,limit+1,offset],summary_row)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
@@ -216,6 +336,12 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m {
       "data.backup"=>backup::create(c,Path::new(field(a,"path",16384,true)?)),
       "data.inspect"=>backup::inspect(Path::new(field(a,"path",16384,true)?)),
+      "data.workspace.available"=>{
+        let path=Path::new(field(a,"path",16384,true)?);
+        ensure!(path.is_file(),"The selected workspace database is unavailable");
+        let _lock=lock_workspace(path)?;
+        Ok(json!({"available":true}))
+      },
       "data.restore"=>backup::restore(Path::new(field(a,"source",16384,true)?),Path::new(field(a,"destination",16384,true)?)),
       "ping"=>Ok(json!({"protocol":1,"version":env!("CARGO_PKG_VERSION")})),
       m if m.starts_with("github.")=>github_cache::dispatch(c,m,a),
@@ -255,15 +381,42 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
       _=>bail!("Unknown operation"),
     }
 }
+fn lock_workspace(path: &Path) -> Result<fs::File> {
+    // Independently configured Electron profiles still share the database lock.
+    let mut lock_path = path.as_os_str().to_os_string();
+    lock_path.push(".lock");
+    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+        .open(lock_path).context("Open workspace lock")?;
+    file.try_lock().context("Workspace already open in another Architect process")?;
+    Ok(file)
+}
 fn main()->Result<()>{
-    let mut args=std::env::args_os().skip(1);ensure!(args.next().as_deref()==Some(std::ffi::OsStr::new("--db")),"Usage: architect-core --db PATH");
-    let path=args.next().ok_or_else(||anyhow!("Missing database path"))?;let cache_dir=match args.next(){None=>None,Some(flag) if flag==std::ffi::OsStr::new("--cache")=>Some(args.next().ok_or_else(||anyhow!("Missing cache path"))?),_=>bail!("Unexpected argument")};ensure!(args.next().is_none(),"Unexpected argument");
-    // The UI profile can be moved independently of the database. Prevent a second
-    // core from writing the same workspace even with different Electron profiles.
-    let mut lock_path=path.clone();lock_path.push(".lock");
-    let workspace_lock=OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&lock_path).context("Open workspace lock")?;
-    workspace_lock.try_lock().context("Workspace already open in another Architect process")?;
-    let mut c=open(Path::new(&path))?;if let Some(dir)=cache_dir{let _=repository::configure_cache(Path::new(&dir),Path::new(&path));}let mut input=BufReader::new(io::stdin().lock());let mut output=BufWriter::new(io::stdout().lock());
+    use std::ffi::OsStr;
+    let mut args = std::env::args_os().skip(1);
+    ensure!(args.next().as_deref()==Some(OsStr::new("--db")),"Usage: architect-core --db PATH");
+    let db = args.next().ok_or_else(|| anyhow!("Missing database path"))?;
+    let path = Path::new(&db);
+    let mut existing = false;
+    let mut cache_dir = None;
+    while let Some(flag) = args.next() {
+        if flag == OsStr::new("--cache") && cache_dir.is_none() {
+            cache_dir = Some(args.next().ok_or_else(|| anyhow!("Missing cache path"))?);
+        } else if flag == OsStr::new("--existing") && !existing {
+            existing = true;
+        } else {
+            bail!("Unexpected argument");
+        }
+    }
+    let _workspace_lock = lock_workspace(path)?;
+    let mut c = if existing {
+        init(open_sqlite(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?)?
+    } else {
+        open(path)?
+    };
+    if let Some(dir) = cache_dir {
+        let _ = repository::configure_cache(Path::new(&dir), path);
+    }
+    let mut input=BufReader::new(io::stdin().lock());let mut output=BufWriter::new(io::stdout().lock());
     loop{
         let mut line=Vec::new();let size=input.read_until(b'\n',&mut line)?;if size==0{break;}
         let v=match serde_json::from_slice::<Value>(&line){Ok(v)=>v,Err(_)=>{writeln!(output,"{{\"id\":null,\"ok\":false,\"error\":\"Invalid JSON\"}}")?;output.flush()?;continue;}};
@@ -282,6 +435,43 @@ mod tests{
     use super::*;
     fn project(c:&mut Connection,name:&str)->String{dispatch(c,"project.create",&json!({"name":name})).unwrap()["id"].as_str().unwrap().to_string()}
     fn input(p:&str,n:&str)->Value{json!({"projectId":p,"id":n,"title":"Map renderer","kind":"Note","summary":"Architecture","body":"A searchable river 🌊","provenance":"Declared","visibility":"Local","revision":null})}
+    #[test]
+    fn archive_search_folds_latin_accents_and_preserves_scoped_pagination() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c, "Archive");
+        let q = project(&mut c, "Other workspace");
+        let first = Uuid::new_v4().to_string();
+        let second = Uuid::new_v4().to_string();
+        let active = Uuid::new_v4().to_string();
+        let other = Uuid::new_v4().to_string();
+        for (project, note, title, archived) in [
+            (&p, &first, "Échantillon one", true),
+            (&p, &second, "E\u{301}CHANTILLON two", true),
+            (&p, &active, "Échantillon active", false),
+            (&q, &other, "Échantillon outside", true),
+        ] {
+            let mut record = input(project, note);
+            record["title"] = json!(title);
+            dispatch(&mut c, "note.save", &record).unwrap();
+            if archived {
+                dispatch(&mut c, "note.archive", &json!({"projectId":project,"id":note,"revision":"1"})).unwrap();
+            }
+        }
+        for query in ["échantillon", "ECHANTILLON", "E\u{301}CHANTILLON"] {
+            let mut args = json!({"projectId":p,"archived":true,"query":query,"limit":1});
+            let page = list_notes(&c, &args).unwrap();
+            assert_eq!(page["nextOffset"], 1);
+            args["offset"] = page["nextOffset"].clone();
+            let next = list_notes(&c, &args).unwrap();
+            assert!(next["nextOffset"].is_null());
+            let mut ids = vec![id(&page["items"][0], "id").unwrap(), id(&next["items"][0], "id").unwrap()];
+            ids.sort_unstable();
+            let mut expected = vec![first.as_str(), second.as_str()];
+            expected.sort_unstable();
+            assert_eq!(ids, expected);
+        }
+        assert_eq!(fold_search_text("कि"), "कि");
+    }
     #[test]fn persistence_search_scope_history(){
         let dir=std::env::temp_dir().join(format!("architect-test-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();let db=dir.join("test.sqlite");let mut c=open(&db).unwrap();
         let p=project(&mut c,"One");let q=project(&mut c,"Two");let n=Uuid::new_v4().to_string();let mut a=input(&p,&n);

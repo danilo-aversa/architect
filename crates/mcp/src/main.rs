@@ -481,7 +481,7 @@ impl Architect {
     async fn github_cache_status(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("github.shared.status",a).await}
     #[tool(description="Search cached GitHub observations in kind issues (includes PRs) or commits. Cached results may be stale or incomplete. Continue with revision and nextOffset.")]
     async fn search_github_cache(&self, Parameters(a):Parameters<GithubSearch>)->CallToolResult {self.call("github.shared.search",a).await}
-    #[tool(description="Read one cached GitHub observation by kind and key. Returns a bounded excerpt, not the full issue, comments or diff.")]
+    #[tool(description="Read a bounded cached GitHub observation by kind and key. With an explicit evidence grant, select a field for JSON windows. Continue with the same field, its returned revision, and nextOffset as bodyOffset.")]
     async fn get_github_observation(&self, Parameters(a):Parameters<GithubDetail>)->CallToolResult {self.call("github.shared.get",a).await}
     #[tool(description="Build a bounded read-only packet by UUID or project Work ID (W-0001): current record, linked architecture, optional lexical discovery, and the bound worker slot if any. Requires collaboration sharing or the worker's own active assignment. Not an execution prerequisite.")]
     async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}

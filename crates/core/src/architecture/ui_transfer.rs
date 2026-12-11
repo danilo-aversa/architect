@@ -56,8 +56,10 @@ pub(super) fn export_bundle(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let counts=json!({"exported":true,"entities":entities.len(),"history":history.len(),"relationships":edges.len(),"assets":assets.len(),"includedAssets":include});
     let bundle=json!({"format":"architect-ui-catalogue","version":1,"sourceProject":p,"entities":entities,"history":history,"relationships":edges,"assets":assets,"includedAssets":include});
     let bytes=serde_json::to_vec(&bundle)?;ensure!(bytes.len() as u64<=MAX_BUNDLE,"Catalogue bundle exceeds 64 MiB");
-    let mut out=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new catalogue filename")?;
-    let result=(||->Result<()>{out.write_all(&bytes)?;out.sync_all()?;Ok(())})();drop(out);if let Err(e)=result{let _=fs::remove_file(path);return Err(e);}Ok(counts)
+    file_output::publish(path, "catalogue", "Choose a new catalogue filename", |staged| {
+        fs::write(staged, &bytes)?;
+        Ok(counts)
+    })
 }
 pub(super) fn import_bundle(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let path=Path::new(field(a,"path",16384,true)?);
@@ -74,7 +76,8 @@ pub(super) fn import_bundle(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         let source_id=id(e,"id")?;ensure!(e["projectId"]==source&&e["kind"]=="UI pattern","Catalogue entity scope/type mismatch");
         let model=validate_model("UI pattern",e)?;external_ucs::scope(&model["ui"],p)?;let key=s(&model["ui"],"key")?;ensure!(keys.insert(key.to_owned()),"Duplicate catalogue key");
         let revision=s(e,"revision")?.parse::<i64>()?;ensure!(revision>0,"Invalid entity revision");
-        let existing:Option<(String,String)>=tx.query_row("SELECT id,model_json FROM architecture_entities WHERE project_id=?1 AND (json_extract(model_json,'$.ui.key')=?2 OR (json_extract(model_json,'$.ui.origin.projectId')=?3 AND json_extract(model_json,'$.ui.origin.id')=?4)) ORDER BY id LIMIT 1",params![p,key,source,source_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        // An existing local key must be checked before reuse by import origin.
+        let existing:Option<(String,String)>=tx.query_row("SELECT id,model_json FROM architecture_entities WHERE project_id=?1 AND (json_extract(model_json,'$.ui.key')=?2 OR (json_extract(model_json,'$.ui.origin.projectId')=?3 AND json_extract(model_json,'$.ui.origin.id')=?4)) ORDER BY (json_extract(model_json,'$.ui.key')=?2) DESC,id LIMIT 1",params![p,key,source,source_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         let mapping=if let Some((id,model))=existing{let model:Value=serde_json::from_str(&model)?;let o=&model["ui"]["origin"];
             ensure!(o["projectId"]==source&&o["id"]==source_id&&o["revision"]==revision.to_string(),"Catalogue key or source revision conflicts with existing local data; nothing imported");(id,false)
         }else{(Uuid::new_v4().to_string(),true)};
@@ -135,6 +138,45 @@ pub(super) fn import_bundle(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn import_checks_the_canonical_key_before_reusing_a_renamed_origin() {
+        let c = &mut init(Connection::open_in_memory().unwrap()).unwrap();
+        let source = crate::dispatch(c, "project.create", &json!({"name":"Source"})).unwrap();
+        let target = crate::dispatch(c, "project.create", &json!({"name":"Target"})).unwrap();
+        let p = source["id"].as_str().unwrap();
+        let q = target["id"].as_str().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let first = json!({"path":temp.path().join("first.json"),"includeAssets":true});
+        let extended = json!({"path":temp.path().join("extended.json"),"includeAssets":true});
+        let design = |project, id, name, key| json!({
+            "projectId":project,"id":id,"name":name,"kind":"UI pattern","status":"Planned","description":"",
+            "model":{"ui":{"subtype":"Prototype","key":key,"provenance":"Declared"}}
+        });
+
+        let key = "prototype.conflict";
+        save_entity(c, p, &design(p, Uuid::new_v4().to_string(), "Original", key)).unwrap();
+        export_bundle(c, p, &first).unwrap();
+        assert_eq!(import_bundle(c, q, &first).unwrap()["imported"], 1);
+
+        let items = list(c, q, &json!({"domain":"ui"})).unwrap();
+        let imported_id = items["items"][0]["id"].as_str().unwrap();
+        let mut renamed = entity(c, q, imported_id).unwrap();
+        renamed["model"]["ui"]["key"] = json!("prototype.conflict.local");
+        save_entity(c, q, &renamed).unwrap();
+        assert_eq!(import_bundle(c, q, &first).unwrap()["skipped"], 1);
+
+        let local = "ffffffff-ffff-4fff-bfff-ffffffffffff";
+        assert!(local > imported_id);
+        let owner = save_entity(c, q, &design(q, local.to_owned(), "Independent local owner", key)).unwrap();
+        save_entity(c, p, &design(p, Uuid::new_v4().to_string(), "Additional", "prototype.extra")).unwrap();
+        export_bundle(c, p, &extended).unwrap();
+
+        let error = import_bundle(c, q, &extended).unwrap_err();
+        assert!(error.to_string().contains("key or source revision conflicts"));
+        assert_eq!(entity(c, q, local).unwrap(), owner);
+        assert!(list(c, q, &json!({"domain":"ui","query":"prototype.extra"})).unwrap()["items"].as_array().unwrap().is_empty());
+    }
+
     #[test]fn transfer_pins_history_and_never_overwrites(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=super::super::super::dispatch(&mut c,"project.create",&json!({"name":"Source"})).unwrap()["id"].as_str().unwrap().to_string();
@@ -145,6 +187,10 @@ mod tests{
         save_entity(&mut c,&p,&json!({"id":study,"projectId":p,"name":"Study","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Study","key":"study.test","provenance":"Declared","alternatives":[{"id":alt,"entityId":proto,"revision":"1"}],"chosenAlternative":alt}}})).unwrap();
         let path=std::env::temp_dir().join(format!("architect-ui-{}.json",Uuid::new_v4()));
         let args=json!({"path":path.to_str().unwrap(),"includeAssets":true});export_bundle(&c,&p,&args).unwrap();
+        let published=fs::read(&path).unwrap();
+        let collision=export_bundle(&c,&p,&args).unwrap_err();
+        assert_eq!(collision.to_string(),"Choose a new catalogue filename");
+        assert_eq!(fs::read(&path).unwrap(),published);
         assert_eq!(import_bundle(&mut c,&q,&args).unwrap()["imported"],2);
         let result=list(&c,&q,&json!({"domain":"ui","query":"study.test"})).unwrap();let e=entity(&c,&q,id(&result["items"][0],"id").unwrap()).unwrap();
         let a=&e["model"]["ui"]["alternatives"][0];let pinned=historical_entity(&c,&q,id(a,"entityId").unwrap(),"1").unwrap();assert_eq!(pinned["name"],"First");assert_ne!(pinned["id"],proto);

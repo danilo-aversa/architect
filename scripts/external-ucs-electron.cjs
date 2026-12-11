@@ -8,6 +8,7 @@ function launch(temp,extra={}){
   env:{...require("./desktop-test.cjs").desktopTestEnvironment(),...env,...extra},stdio:["ignore","pipe","pipe"],windowsHide:true
  });
 }
+async function stopRunner(child){if(child&&child.exitCode===null&&child.signalCode===null){const exited=require("node:events").once(child,"exit");child.kill();await exited;}}
 function ready(child){return new Promise((resolve,reject)=>{let output="",error="";const timer=setTimeout(()=>reject(Error("External runner timeout "+error)),45000);child.stderr.on("data",b=>error+=b);child.stdout.on("data",b=>{output+=b;const match=output.match(/UCS_EXTERNAL_READY (\d+)/);if(match){clearTimeout(timer);resolve(Number(match[1]));}});child.on("exit",code=>{clearTimeout(timer);reject(Error("External runner exited "+code+" "+error));});});}
 function completed(child){return new Promise((resolve,reject)=>{let error="";child.stderr.on("data",b=>error+=b);child.on("exit",code=>code===0?resolve():reject(Error("Production fixture failed "+code+" "+error)));});}
 
@@ -92,7 +93,7 @@ async function studioJourney(port,manifest,temp,sourceFile){
  }finally{uiClient.disconnect();if(browser)await browser.close();await new Promise(r=>server.close(r));}
 }
 
-(async()=>{const temp=mkdtempSync(join(tmpdir(),"architect-external-")),sourceFile=join(temp,"project-screens.json"),child=launch(temp,{UCS_PROJECT_SCREENS:sourceFile}),client=new ExternalPreviewClient();
+(async()=>{const temp=mkdtempSync(join(tmpdir(),"architect-external-")),sourceFile=join(temp,"project-screens.json"),child=launch(temp,{UCS_PROJECT_SCREENS:sourceFile}),lostProjects=[],client=new ExternalPreviewClient(project=>lostProjects.push(project));let replacement;
  try{
   const port=await ready(child);
   child.stderr.on("data",b=>process.stderr.write(b));
@@ -118,5 +119,16 @@ async function studioJourney(port,manifest,temp,sourceFile){
   client.disconnect();await assert.rejects(client.render(projectId,composition,scenario));
   console.log("UCS_EXTERNAL_NATIVE PASS",JSON.stringify({components:manifest.components.length,geometry:preview.geometry.length,exactPng:true,interactionChangedPixels:true,scopeNegativeControls:true}));
   await studioJourney(port,manifest,temp,sourceFile);
- }finally{client.disconnect();if(child.exitCode===null&&child.signalCode===null){const exited=require("node:events").once(child,"exit");child.kill();await exited;}rmSync(temp,{recursive:true,force:true,maxRetries:3,retryDelay:200});}
+  await client.connect({projectId,port,token});
+  await assert.rejects(client.acquire(projectId,"qa-missing-screen"),/HTTP/);
+  assert.deepEqual(client.status(projectId),manifest);assert.deepEqual(lostProjects,[]);
+  await stopRunner(child);
+  const failures=await Promise.allSettled([client.screens(projectId),client.screens(projectId)]);
+  assert.ok(failures.every(result=>result.status==="rejected"&&/project runner unavailable/i.test(result.reason.message)));
+  assert.equal(client.status(projectId),null);assert.deepEqual(lostProjects,[projectId]);
+  replacement=launch(temp,{UCS_PROJECT_SCREENS:sourceFile});
+  const recovered=await client.connect({projectId,port:await ready(replacement),token});
+  assert.deepEqual(recovered,manifest);assert.ok((await client.screens(projectId)).length>0);
+  console.log("UCS_EXTERNAL_LIFECYCLE PASS stopped runner detected and matching renderer reconnected");
+ }finally{client.disconnect();await stopRunner(replacement);await stopRunner(child);rmSync(temp,{recursive:true,force:true,maxRetries:3,retryDelay:200});}
 })().catch(error=>{console.error(error);process.exitCode=1;});

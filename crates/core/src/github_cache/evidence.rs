@@ -161,7 +161,7 @@ fn next_references(next: &str, repo: &str) -> Vec<ActionReference> {
             .unwrap_or(before);
         let completed = |s: &str| {
             matches!(
-                s.trim_end_matches(['.', ':', '!', '?']),
+                s.trim_end_matches(['.', ':', '!']),
                 "merged"
                     | "closed"
                     | "complete"
@@ -171,10 +171,23 @@ fn next_references(next: &str, repo: &str) -> Vec<ActionReference> {
                     | "completata"
             )
         };
+        let action = match prefix {
+            [before @ .., "that" | "the" | "che" | "il" | "la"] => before,
+            _ => prefix,
+        };
+        let requests_verification = action.last().is_some_and(|word| {
+            matches!(
+                *word,
+                "check" | "verify" | "confirm" | "ensure" | "whether" | "if"
+                    | "verifica" | "verificare" | "conferma" | "confermare"
+                    | "controlla" | "controllare" | "se"
+            )
+        });
         let suffix = &words[i + 1..];
-        let acknowledged = prefix.last().is_some_and(|s| completed(s))
-            || matches!(suffix, ["is" | "was" | "è", state, ..] if completed(state))
-            || matches!(suffix, ["has", "been", state, ..] if completed(state));
+        let acknowledged = !requests_verification && !token.ends_with('?')
+            && (prefix.last().is_some_and(|s| completed(s))
+                || matches!(suffix, ["is" | "was" | "è", state, ..] if completed(state))
+                || matches!(suffix, ["has", "been", state, ..] if completed(state)));
         refs.push(ActionReference {
             kind,
             key,
