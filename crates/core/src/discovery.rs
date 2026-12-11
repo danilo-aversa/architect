@@ -226,11 +226,12 @@ fn component_sources(c: &Connection, project: &str, scope: &Value, result: &mut 
 // Explicit task context: authoritative Work Item plus direct authored links,
 // then optional lexical discovery. One response budget, no execution gate.
 pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
-    let p=id(a,"projectId")?;let w=id(a,"id")?;let b=context::budget(a);
+    let p=id(a,"projectId")?;let b=context::budget(a);
     let scope=a.get("grant").ok_or_else(||anyhow!("Task context requires a connection grant"))?;
     let worker=a.get("boundSlotId").and_then(Value::as_str);
     ensure!(scope["collaboration"]==true||worker.is_some(),"Work sharing not enabled");
-    if let Some(slot)=worker{ensure!(collaboration::assigned(c,p,slot,w)?,"Work item is not in this chat's current assignment");}
+    let work_id=collaboration::work_read_id(c,p,a,worker)?;
+    let w=work_id.as_str();
     let work=collaboration::dispatch(c,"work.get",&json!({"projectId":p,"id":w}))?;
     let clip=|k:&str,n:usize|context::clip(work[k].as_str().unwrap_or(""),n).to_owned();
     let overview=context::dispatch(c,"context.overview",&json!({"projectId":p}))?;
