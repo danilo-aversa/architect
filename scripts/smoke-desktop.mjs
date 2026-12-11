@@ -1339,8 +1339,11 @@ try{
  client.stdin.end();client.kill();config=secondGrant.configPath;connect();await initialize();
  assert.equal(JSON.parse((await tool("current_chat",{})).content[0].text).record.id,second.id);
  assert.equal((await tool("assigned_work",{id:coordinatorWorkId})).isError,true);
- await page.getByRole("button",{name:"Revoke worker grant",exact:true}).click();
+ const secondGrantRow=page.locator(".worker-grant").filter({has:page.getByText(second.conversationId,{exact:true})});
+ await secondGrantRow.getByRole("button",{name:"Revoke worker grant",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Worker grant revoked"}).waitFor();
+ await assert.rejects(access(secondGrant.configPath));
+ assert.equal((await tool("current_chat",{})).isError,true);
  client.stdin.end();client.kill();config=join(mcpData,"mcp-local.json");connect();await initialize();assert.equal((await tool("project_overview",{})).isError,false);
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
  console.log("Coordinator MCP: Direction work/reserve, independent concurrent worker grants, scoped start/delivery, replay, retired local and tunnel-facing descriptors removed, successor preserved PASS");
