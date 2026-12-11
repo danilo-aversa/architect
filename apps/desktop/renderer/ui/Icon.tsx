@@ -5,12 +5,12 @@ import { config } from "@fortawesome/fontawesome-svg-core";
 import "@fortawesome/fontawesome-svg-core/styles.css";
 config.autoAddCss=false;
 import { faFolder, faFile, faCopy, faFloppyDisk, faPenToSquare, faTrashCan, faCircleCheck, faCircleXmark, faCircleQuestion, faBell, faClock, faMap, faEye } from "@fortawesome/free-regular-svg-icons";
-import { faGear, faMagnifyingGlass, faPlus, faXmark, faTriangleExclamation, faCircleInfo, faSpinner, faChevronUp, faChevronDown, faChevronLeft, faDownload, faUpload, faLink, faLinkSlash, faPlay, faStop, faMaximize, faCompress, faRotateLeft, faArrowUpRightFromSquare, faMoon, faSun, faCheck, faMinus, faFilter, faChevronRight, faBars, faEllipsis, faCubes, faTableColumns, faCode, faFlask, faBook, faWindowMaximize, faWindowRestore, faRotateRight, faThumbtack, faCodeBranch, faBoxArchive, faComments, faListCheck, faDiagramProject, faBrain, faBookOpen } from "@fortawesome/free-solid-svg-icons";
+import { faGear, faMagnifyingGlass, faPlus, faXmark, faTriangleExclamation, faCircleInfo, faSpinner, faChevronUp, faChevronDown, faChevronLeft, faDownload, faUpload, faLink, faLinkSlash, faPlay, faStop, faMaximize, faCompress, faRotateLeft, faArrowUpRightFromSquare, faMoon, faSun, faCheck, faMinus, faFilter, faChevronRight, faBars, faEllipsis, faCubes, faTableColumns, faCode, faFlask, faBook, faWindowMaximize, faWindowRestore, faRotateRight, faThumbtack, faCodeBranch, faBoxArchive, faComments, faListCheck, faDiagramProject, faBrain, faBookOpen, faGripVertical, faArrowPointer } from "@fortawesome/free-solid-svg-icons";
 
 // Named, individually imported Free SVGs. Prefer Regular; Solid only for
 // functions lacking an appropriate Free Regular glyph or the activity spinner.
 export const icons = {
-  folder: faFolder, file: faFile, copy: faCopy, save: faFloppyDisk, edit: faPenToSquare,
+  grip:faGripVertical, picker:faArrowPointer, folder: faFolder, file: faFile, copy: faCopy, save: faFloppyDisk, edit: faPenToSquare,
   remove: faTrashCan, success: faCircleCheck, error: faCircleXmark, help: faCircleQuestion,
   bell: faBell, clock: faClock, map: faMap, view: faEye,
   settings: faGear, search: faMagnifyingGlass, add: faPlus, close: faXmark,

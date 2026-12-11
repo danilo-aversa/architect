@@ -28,3 +28,6 @@ tempfile = "=3.27.0"
 
 jsonc-parser = { version = "=0.34.2", features = ["serde"] }
 pulldown-cmark = { version = "=0.13.6", default-features = false }
+
+[build-dependencies]
+serde_json = "=1.0.145"

@@ -529,6 +529,9 @@
         "dark"
       ],
       "valueOptions": [
+        "component.executable-surface",
+        "component.presentation-tools",
+        "component.picker-shortcut-setting",
         "component.native-component-preview",
         "component.button",
         "component.nav-button",

@@ -1,0 +1,268 @@
+// A revision is mounted as in-memory responses, never as a path on the host.
+// All durable source reads go through Core's project and revision boundary.
+const {app,protocol,session,BrowserWindow,webContents}=require("electron");
+const {join,extname}=require("node:path");
+const {readFileSync}=require("node:fs");
+const {createHash,randomUUID}=require("node:crypto");
+const {Worker}=require("node:worker_threads");
+const {presentation,restorePresentation,replaceStyles}=require("./prototype-document.cjs");
+const {mimeFor,assetModule,JS}=require("./prototype-compiler.cjs");
+const SCHEME="architect-prototype",PARTITION="persist:architect-executable-prototypes",REV=/^[1-9]\d{0,18}$/;
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const digest=value=>createHash("sha256").update(value).digest("hex");
+const originFor=(project,id)=>SCHEME+"://p-"+digest(project+"/"+id).slice(0,48)+".invalid";
+const limits={bytes:(Number(process.env.ARCHITECT_PROTOTYPE_BUILD_MB)||96)*1024*1024,ms:Math.min(120000,Math.max(3000,Number(process.env.ARCHITECT_PROTOTYPE_BUILD_MS)||25000))};
+const safePrefs={nodeIntegration:false,nodeIntegrationInWorker:false,nodeIntegrationInSubFrames:false,contextIsolation:true,sandbox:true,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false,plugins:false,experimentalFeatures:false,navigateOnDragDrop:false,disableBlinkFeatures:"WebUSB,WebBluetooth,Serial,HID,DirectSockets,WebTransport,WebRTC,PeerConnection,Presentation,PaymentRequest,FileSystemAccessLocal,ClipboardCustomFormats"};
+const csp="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'; sandbox allow-scripts allow-same-origin allow-forms";
+const headers={"Content-Security-Policy":csp,"Permissions-Policy":"clipboard-read=(), clipboard-write=(), camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), serial=(), hid=(), payment=(), publickey-credentials-get=(), screen-wake-lock=(), local-network-access=()","Referrer-Policy":"same-origin","X-Content-Type-Options":"nosniff","Cache-Control":"no-store","Cross-Origin-Resource-Policy":"same-origin"};
+function registerPrototypeScheme(){protocol.registerSchemesAsPrivileged([{scheme:SCHEME,privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true,codeCache:false}}]);}
+function scope(p){
+ if(!uuid.test(p?.projectId)||!uuid.test(p?.id))throw Error("Invalid prototype identity");
+ return originFor(p.projectId,p.id);
+}
+function decodePath(pathname){
+ const parts=pathname.split("/").map(part=>decodeURIComponent(part));
+ if(parts.some((p,i)=>i>0&&((!p&&i!==parts.length-1)||p==="."||p===".."||/[\\/\x00-\x1f]/.test(p))))throw Error("Invalid source path");
+ return parts.slice(1).join("/");
+}
+function timed(p,ms,label,abort){
+ let timer;return Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>{reject(Error(label));abort?.();},ms);})]).finally(()=>clearTimeout(timer));
+}
+function compiler(files,manifest,vendor,priorKeys,signal){
+ const file=app.isPackaged?join(process.resourcesPath,"prototype-runtime","prototype-compiler.cjs"):join(__dirname,"prototype-compiler.cjs");
+ const compilerPath=app.isPackaged?join(process.resourcesPath,"ucs-typescript","typescript.js"):require.resolve("typescript");
+ const worker=new Worker(file,{workerData:{files,manifest,vendor,priorKeys,compilerPath},resourceLimits:{maxOldGenerationSizeMb:256}});
+ const stop=()=>void worker.terminate();signal?.addEventListener("abort",stop,{once:true});
+ return timed(new Promise((resolve,reject)=>{
+  worker.once("error",reject);worker.once("exit",()=>reject(Error("Prototype compilation stopped")));
+  worker.once("message",m=>m.error?reject(Error(m.error)):resolve(m.result));
+  if(signal?.aborted)stop();
+ }),limits.ms,"Prototype compiler timed out",stop).finally(()=>{signal?.removeEventListener("abort",stop);stop();});
+}
+function inspectorAt({x,y}){
+ let el=document.elementFromPoint(x,y);while(el?.shadowRoot?.elementFromPoint){const inner=el.shadowRoot.elementFromPoint(x,y);if(!inner||inner===el)break;el=inner;}
+ const chain=[];for(let e=el;e&&chain.length<64;e=e.parentElement||e.getRootNode()?.host)chain.push(e);
+ // Canvas/WebGL applications can publish backing-pixel rectangles for logical
+ // scene objects. Unmapped pixels retain the ordinary canvas element identity.
+ const canvas=chain.find(e=>e.localName==="canvas"&&e.hasAttribute("data-architect-objects"));
+ if(canvas){
+  const registration=canvas.getAttribute("data-architect-objects");
+  if(registration.length<=65536){
+   try{
+    const objects=JSON.parse(registration),r=canvas.getBoundingClientRect();
+    const quad=canvas.getBoxQuads?.({box:"content"})?.[0];
+    const axisAligned=chain.every(e=>{const t=getComputedStyle(e).transform;if(t==="none")return true;const m=new DOMMatrixReadOnly(t);return m.is2D&&!m.b&&!m.c&&m.a>0&&m.d>0;});
+    if((quad||axisAligned)&&Array.isArray(objects)&&objects.length<=512&&r.width>0&&r.height>0&&canvas.width&&canvas.height){
+     const a=quad?.p1||{x:r.x,y:r.y},b=quad?.p2||{x:r.right,y:r.y},d=quad?.p4||{x:r.x,y:r.bottom};
+     const m=new DOMMatrix([ (b.x-a.x)/canvas.width,(b.y-a.y)/canvas.width,(d.x-a.x)/canvas.height,(d.y-a.y)/canvas.height,a.x,a.y ]);
+     const local=new DOMPoint(x,y).matrixTransform(m.inverse());
+     const hits=objects.filter(o=>o&&typeof o.anchor==="string"&&[o.x,o.y,o.width,o.height].every(Number.isFinite)&&o.width>0&&o.height>0&&local.x>=o.x&&local.y>=o.y&&local.x<o.x+o.width&&local.y<o.y+o.height);
+     if(hits.length>1)return {ambiguity:"Overlapping logical canvas objects"};
+     if(hits.length===1){const o=hits[0],corners=[[0,0],[o.width,0],[0,o.height],[o.width,o.height]].map(([dx,dy])=>new DOMPoint(o.x+dx,o.y+dy).matrixTransform(m)),xs=corners.map(v=>v.x),ys=corners.map(v=>v.y);
+      return {anchor:o.anchor,instance:typeof o.instance==="string"?o.instance:undefined,label:String(o.label||o.anchor).slice(0,128),rect:{x:Math.min(...xs),y:Math.min(...ys),width:Math.max(...xs)-Math.min(...xs),height:Math.max(...ys)-Math.min(...ys)}};
+     }
+    }
+   }catch{}
+  }
+ }
+ const control=chain.find(e=>e.matches('button,input,select,textarea,a[href],summary,[role="button"],[role="combobox"],[role="menuitem"],[role="option"]'));
+ const element=control?.closest("[data-architect-id]")||chain.find(e=>e.hasAttribute("data-architect-id"));
+ if(!element)return null;
+ const anchor=element.getAttribute("data-architect-id"),instance=chain.find(e=>e.hasAttribute("data-architect-instance"))?.getAttribute("data-architect-instance")||undefined;
+ const root=element.getRootNode();
+ const candidates=root.querySelectorAll('[data-architect-id="'+CSS.escape(anchor)+'"]');
+ if(candidates.length>1&&(!instance||Array.from(candidates).filter(e=>e.closest("[data-architect-instance]")?.getAttribute("data-architect-instance")===instance).length!==1))return {ambiguity:"Repeated element needs a unique instance key"};
+ const rect=element.getBoundingClientRect();
+ return {anchor,instance,label:(element.getAttribute("aria-label")||element.getAttribute("title")||anchor).slice(0,128),rect:{x:rect.x,y:rect.y,width:rect.width,height:rect.height}};
+}
+function inspectWorld(wc,fn,args){
+ return timed(wc.executeJavaScriptInIsolatedWorld(997,[{code:"("+fn.toString()+")("+JSON.stringify(args??null)+")"}]),3000,"Prototype inspection timed out");
+}
+const runtimeSet=new Set();
+function getRuntime(core){return [...runtimeSet].find(r=>r.core===core);}
+class PrototypeRuntime{
+ constructor({core,selected,notify}){
+  this.core=core;this.selected=selected;this.notify=notify;this.live=new Map();this.guests=new Map();this.jobs=new Map();this.lastStatus=new Map();this.sharing=new Set();
+  this.partition=session.fromPartition(PARTITION,{cache:false});this.configureSession(this.partition,this.live);
+  runtimeSet.add(this);
+ }
+ vendorData(){
+  if(!this.vendor){const dir=join(__dirname,"../../build/prototype-vendor");const manifest=JSON.parse(readFileSync(join(dir,"manifest.json"),"utf8"));
+   const files=new Map(manifest.files.map(n=>[n,readFileSync(join(dir,n))]));
+   this.vendor={manifest,files};}
+  return this.vendor;
+ }
+ configureSession(s,mounts){
+  // Managed protocol responses stay local even offline. Network emulation and
+  // the per-session deny rules also apply when guest code creates a worker.
+  s.enableNetworkEmulation({offline:true});
+  s.setPermissionRequestHandler((_wc,_perm,callback)=>callback(false));
+  s.setPermissionCheckHandler(()=>false);s.setDevicePermissionHandler(()=>false);
+  s.setDisplayMediaRequestHandler((_request,callback)=>callback({}));
+  s.on("will-download",event=>event.preventDefault());
+  s.webRequest.onBeforeRequest((d,callback)=>{
+   let allowed=false;
+   try{const u=new URL(d.url),origin=u.protocol+"//"+u.host,record=mounts.get(origin);
+    const from=d.webContentsId&&webContents.fromId(d.webContentsId)?.getURL();
+    const initiator=from&&from.startsWith(SCHEME+":")?new URL(from):null;
+    allowed=!!record&&u.protocol===SCHEME+":"&&(!initiator||initiator.host===u.host)&&!u.username&&!u.password&&!u.port;
+    if((u.protocol==="data:"||u.protocol==="blob:")&&d.resourceType!=="mainFrame"&&d.resourceType!=="subFrame")allowed=!!initiator&&mounts.has(initiator.protocol+"//"+initiator.host);
+   }catch{}
+   callback({cancel:!allowed});
+  });
+  s.protocol.handle(SCHEME,req=>{
+   try{
+    const u=new URL(req.url),origin=u.protocol+"//"+u.host,scope=mounts.get(origin);
+    if(!scope||req.method!=="GET"&&req.method!=="HEAD")return new Response(null,{status:403});
+    let path=decodePath(u.pathname),bytes,mime;
+    if(path.startsWith(".architect/vendor/")){bytes=this.vendorData().files.get(path.slice(".architect/vendor/".length));mime=mimeFor(path);}
+    else{
+     const versioned=/^\.architect\/r\/(\d+)\/(.+)$/.exec(path);
+     const ref=/^\/\.architect\/r\/(\d+)\//.exec(new URL(req.referrer||origin).pathname);
+     const rev=versioned?.[1]||ref?.[1]||scope.current;const built=scope.revisions.get(rev);if(!built)return new Response(null,{status:404});
+     if(versioned)path=versioned[2];
+     const asset=built.files.get(path);
+     if(asset){mime=asset.mime;bytes=asset.bytes;if(u.searchParams.has("module")&&!JS.test(path)){bytes=assetModule(path,bytes);mime="text/javascript";}}
+     else if(path===built.page){bytes=built.html;mime="text/html";}
+     // Same-origin history routes resolve to the entry page only on document requests.
+     else if((req.headers.get("sec-fetch-dest")==="document"||req.headers.get("accept")?.includes("text/html"))&&!extname(path)){
+      const page=built.files.get(built.page);bytes=page?.bytes||built.html;mime="text/html";
+     }
+    }
+    if(bytes==null)return new Response(null,{status:404,headers});
+    return new Response(req.method==="HEAD"?null:bytes,{headers:{...headers,"Content-Type":mime,"Content-Length":String(Buffer.byteLength(bytes))}});
+   }catch{return new Response(null,{status:400,headers});}
+  });
+ }
+ guard(p){scope(p);if(this.selected()!==p.projectId)throw Error("Select the prototype project");}
+ async snapshot(p,check,prior){
+  const read=args=>this.core.call("architecture.prototype.source.read",{projectId:p.projectId,id:p.id,revision:p.revision,...args});
+  check();const current=await this.core.call("architecture.get",{projectId:p.projectId,id:p.id});check();
+  if(current.archived||!current.model?.ui?.source)throw Error("Executable prototype unavailable");
+  let offset=0,manifest;const files=new Map(),hashes=new Map();let total=0;
+  do{const page=await read({offset,limit:512});check();manifest??=page.manifest;
+   if(String(page.revision)!==p.revision)throw Error("Source revision changed");
+   for(const f of page.items){if(files.has(f.path)||!Number.isSafeInteger(f.size)||f.size<0||(total+=f.size)>limits.bytes)throw Error("Source tree exceeds the configured build size");
+    const previous=prior?.raw.get(f.path);let bytes;
+    if(previous?.hash===f.hash)bytes=previous.bytes;else{
+     const parts=[];let cursor=0;
+     while(cursor<f.size){const block=await read({path:f.path,offset:cursor,limit:262144,encoding:"hex"});check();
+      if(block.hash!==f.hash||block.offset!==cursor||typeof block.hex!=="string"||!block.hex.length||block.hex.length%2)throw Error("Incomplete source read: "+f.path);
+      const part=Buffer.from(block.hex,"hex");if(!part.length||cursor+part.length>f.size)throw Error("Invalid source bytes");parts.push(part);cursor+=part.length;}
+     bytes=Buffer.concat(parts,f.size);if(digest(bytes)!==f.hash)throw Error("Source hash mismatch: "+f.path);
+    }
+    hashes.set(f.path,f.hash);files.set(f.path,{path:f.path,bytes,hash:f.hash,mime:mimeFor(f.path)});
+   }if(page.nextOffset!=null&&page.nextOffset<=offset)throw Error("Invalid tree cursor");offset=page.nextOffset;
+  }while(offset!=null);
+  if(!manifest?.entry||!files.has(manifest.entry))throw Error("Missing source entry");return {manifest,files,total};
+ }
+ async build(p,{check=()=>this.guard(p),mounts=this.live,partition=PARTITION,signal}={}){
+  const origin=scope(p);if(!REV.test(p.revision))throw Error("Choose an exact source revision");check();
+  const priorScope=mounts.get(origin),prior=priorScope?.revisions.get(priorScope.current);
+  const old=priorScope?.revisions.get(p.revision);
+  const info=(b)=>({src:origin+"/.architect/r/"+p.revision+"/"+b.page.split("/").map(encodeURIComponent).join("/"),partition,revision:p.revision,entry:b.manifest.entry,toolchain:b.toolchain});
+  const ticket=new AbortController();const stop=()=>ticket.abort();
+  const key=mounts===this.live?origin:randomUUID();this.jobs.get(key)?.abort();this.jobs.set(key,ticket);signal?.addEventListener("abort",stop,{once:true});
+  const valid=()=>{check();if(ticket.signal.aborted||signal?.aborted)throw Error("Superseded prototype build");};
+  try{
+   if(old){const now=await this.core.call("architecture.get",{projectId:p.projectId,id:p.id});valid();if(now.archived||!now.model?.ui?.source)throw Error("Executable prototype unavailable");priorScope.current=p.revision;return info(old);}
+   const {manifest,files:raw,total}=await this.snapshot(p,valid,prior);valid();
+   const v=this.vendorData().manifest,oldCache=prior?.transforms||new Map();
+   const built=await compiler([...raw.values()].filter(f=>JS.test(f.path)).map(f=>({...f})).concat([...raw.values()].filter(f=>!JS.test(f.path)).map(({path,hash,bytes})=>({path,hash,...(path.startsWith("vendor/")&&path.endsWith("/package.json")?{bytes}:{})}))),manifest,v,[...oldCache.keys()],ticket.signal);valid();
+   const files=new Map(raw),compiled=new Map(built.output),transforms=new Map();
+   for(const [path,key] of built.keys){const code=compiled.get(key)??oldCache.get(key);transforms.set(key,code);files.set(path,{...raw.get(path),mime:"text/javascript",bytes:Buffer.from(code)});}
+   const moduleEntry=JS.test(manifest.entry);if(!moduleEntry&&!/\.html?$/i.test(manifest.entry))throw Error("Entry must be HTML or a web module");
+   const page=moduleEntry?".architect-entry.html":manifest.entry;
+   if(moduleEntry&&raw.has(page))throw Error("Entry path conflicts with generated module document");
+   const html=moduleEntry?'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><div id="root"></div><script type="module" src="./'+manifest.entry.split("/").map(encodeURIComponent).join("/")+'"></script></body></html>':undefined;
+   const result={files,raw,manifest,page,html,transforms,total,toolchain:built.toolchain};
+   const current=await this.core.call("architecture.get",{projectId:p.projectId,id:p.id});valid();if(current.archived||!current.model?.ui?.source)throw Error("Executable prototype unavailable");
+   const observed=current.revision===p.revision?current:await this.core.call("architecture.revision",{projectId:p.projectId,id:p.id,revision:p.revision});valid();result.designKey=observed.model.ui.key;
+   const s=priorScope||{projectId:p.projectId,id:p.id,revisions:new Map()};s.current=p.revision;s.revisions.set(p.revision,result);
+   const keep=new Set([p.revision]);if(mounts===this.live)for(const g of this.guests.values())if(!g.wc.isDestroyed()&&g.wc.getURL().startsWith(origin+"/"))keep.add(g.revision);
+   for(const version of s.revisions.keys())if(!keep.has(version)&&s.revisions.size>2)s.revisions.delete(version);
+   mounts.set(origin,s);if(mounts===this.live)this.status(origin,p.revision,{state:"built",toolchain:result.toolchain});return info(result);
+  }catch(e){if(!ticket.signal.aborted&&mounts===this.live)this.status(origin,p.revision,{state:"failed",message:String(e.message||e).slice(0,1500)});throw e;}
+  finally{signal?.removeEventListener("abort",stop);if(this.jobs.get(key)===ticket)this.jobs.delete(key);}
+ }
+ status(origin,revision,value){const k=origin+"@"+revision;if(value){this.lastStatus.set(k,value);if(this.lastStatus.size>100)this.lastStatus.delete(this.lastStatus.keys().next().value);}return this.lastStatus.get(k);}
+ purpose(wc){
+  const u=new URL(wc.getURL()),rev=this.guests.get(wc.id)?.revision;
+  const s=this.live.get(u.protocol+"//"+u.host);
+  if(!s||!rev||!s.revisions.has(rev)||s.projectId!==this.selected())throw Error("Prototype guest is no longer active");return {...s,revision:rev};
+ }
+ guest(p){this.guard(p);const g=this.guests.get(p.guestId),s=g&&this.purpose(g.wc);if(!s||s.id!==p.id||s.projectId!==p.projectId)throw Error("Prototype guest outside project");return g;}
+ protect(wc,mounts){
+  wc.setWindowOpenHandler(()=>({action:"deny"}));wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+  wc.on("will-frame-navigate",e=>{const details=e;try{const u=new URL(details.url),origin=u.protocol+"//"+u.host;const existing=wc.getURL();
+    if(details.isMainFrame&&mounts.has(origin)&&(!existing.startsWith(SCHEME+":")||new URL(existing).host===u.host))return;}catch{}e.preventDefault();});
+  wc.on("will-redirect",e=>e.preventDefault());wc.on("will-attach-webview",e=>e.preventDefault());wc.on("context-menu",e=>e.preventDefault());
+  wc.on("before-input-event",(e,input)=>{if((input.control||input.meta)&&["v","c","x"].includes(input.key.toLowerCase())||input.shift&&["Insert","Delete"].includes(input.key))e.preventDefault();});
+ }
+ bind(host){
+  host.on("will-attach-webview",(e,prefs,params)=>{
+   try{const u=new URL(params.src),s=this.live.get(u.protocol+"//"+u.host);
+    if(!s||s.projectId!==this.selected()||params.partition!==PARTITION||params.preload||params.allowpopups||params.webpreferences||params.disablewebsecurity||!/^\/\.architect\/r\/\d+\//.test(u.pathname))throw Error();
+    delete prefs.preload;Object.assign(prefs,safePrefs);prefs.partition=PARTITION;
+   }catch{e.preventDefault();}
+  });
+  host.on("did-attach-webview",(_e,wc)=>{
+   this.protect(wc,this.live);const g={wc,shortcut:"F1",lastMove:0};this.guests.set(wc.id,g);
+   wc.on("did-navigate",e=>{const url=e.url||wc.getURL();const rev=/^\/\.architect\/r\/(\d+)\//.exec(new URL(url).pathname)?.[1];if(rev)g.revision=rev;});
+   wc.once("destroyed",()=>this.guests.delete(wc.id));
+   wc.on("before-input-event",(e,i)=>{if(i.type!=="keyDown"||i.isAutoRepeat)return;
+    const chord=[i.control?"Ctrl":"",i.alt?"Alt":"",i.shift?"Shift":"",i.meta?"Meta":"",i.key.length===1?i.key.toUpperCase():i.key].filter(Boolean).join("+");
+    if(chord.toLowerCase()===g.shortcut.toLowerCase()){e.preventDefault();this.notify("key",{guestId:wc.id,key:i.key,code:i.code,ctrlKey:i.control,altKey:i.alt,shiftKey:i.shift,metaKey:i.meta});}
+   });
+   wc.on("before-mouse-event",(_e,i)=>{if(i.type==="mouseMove"&&Date.now()-g.lastMove>120){g.lastMove=Date.now();this.notify("activity",{guestId:wc.id});}});
+   wc.on("unresponsive",()=>{const id=wc.id;wc.forcefullyCrashRenderer();this.notify("error",{guestId:id,message:"Prototype renderer stopped responding"});});
+   wc.on("render-process-gone",(_e,d)=>this.notify("error",{guestId:wc.id,message:"Prototype renderer stopped: "+d.reason}));
+  });
+ }
+ async inspect(p){const {wc}=this.guest(p);if(!Number.isFinite(p.x)||!Number.isFinite(p.y))throw Error("Invalid prototype point");
+  const hit=await inspectWorld(wc,inspectorAt,{x:p.x,y:p.y});const s=this.purpose(wc);
+  if(hit?.ambiguity)throw Error(hit.ambiguity);
+  if(!hit||!hit.anchor||hit.anchor.length>180||hit.instance?.length>180)return null;return {...hit,revision:s.revision};
+ }
+ async surface(p){
+  const guest=this.guest(p),{wc}=guest,scope=this.purpose(wc);
+  if(p.action==="metadata")return inspectWorld(wc,presentation,null);
+  if(p.action==="advance"){
+   const previous=scope.revisions.get(guest.revision),next=scope.revisions.get(p.revision);
+   if(!next||scope.current!==p.revision)throw Error("Prototype revision superseded");
+   if(previous.raw.size===next.raw.size&&JSON.stringify(previous.manifest)===JSON.stringify(next.manifest)){
+    const changed=[];
+    for(const [path,file] of next.raw)if(previous.raw.get(path)?.hash!==file.hash)changed.push(path);
+    if(changed.every(path=>previous.raw.has(path)&&/\.css$/i.test(path))&&await inspectWorld(wc,replaceStyles,{paths:changed,revision:p.revision})){
+     if(this.live.get(originFor(p.projectId,p.id))?.current!==p.revision)throw Error("Prototype revision superseded");
+     guest.revision=p.revision;return {applied:true};
+    }
+   }
+   if(previous.manifest.entry!==next.manifest.entry||previous.manifest.kind!==next.manifest.kind||previous.manifest.stateVersion!==next.manifest.stateVersion)return {incompatible:true};
+   return inspectWorld(wc,presentation,null);
+  }
+  if(p.action==="restore"){const s=p.state||{};
+   await inspectWorld(wc,restorePresentation,{revision:scope.revision,pathname:String(s.pathname||"").slice(0,2000),search:String(s.search||"").slice(0,2000),hash:String(s.hash||"").slice(0,2000),scrollX:Number(s.scrollX)||0,scrollY:Number(s.scrollY)||0});return {};}
+  throw Error("Unknown prototype surface operation");
+ }
+ close(projectId,id){const o=originFor(projectId,id);this.jobs.get(o)?.abort();for(const g of this.guests.values()){if(!g.wc.isDestroyed()&&g.wc.getURL().startsWith(o+"/"))g.wc.close({waitForBeforeUnload:false});}this.live.delete(o);}
+ async maintain(){
+  let failed=0,more;
+  do{
+   const batch=await this.core.call("prototype.source.clean",{offset:failed});more=batch.more;
+   for(const item of batch.pending||[]){try{await this.purge(item.projectId,item.id);}catch{failed++;}}
+   if(!batch.pending?.length)break;
+  }while(more);
+  if(failed)throw Error(failed+" prototype storage cleanup(s) pending");
+ }
+ async purge(projectId,id){
+  const origin=originFor(projectId,id);const closing=[...this.guests.values()].filter(g=>!g.wc.isDestroyed()&&g.wc.getURL().startsWith(origin+"/")).map(g=>new Promise(resolve=>g.wc.once("destroyed",resolve)));
+  this.close(projectId,id);await timed(Promise.all(closing),4000,"Prototype guest did not close");
+  await this.partition.clearStorageData({origin});
+  await this.partition.clearData({origins:[origin],originMatchingMode:"origin-in-all-contexts"});
+  await this.core.call("prototype.source.cleaned",{projectId,id});
+ }
+ projectChanged(next){for(const [o,s] of this.live)if(next!==s.projectId)this.close(s.projectId,s.id);for(const job of this.jobs.values())job.abort();}
+ dispose(){this.projectChanged(null);runtimeSet.delete(this);}
+}
+module.exports={registerPrototypeScheme,PrototypeRuntime,getRuntime,safePrefs,SCHEME,PARTITION,originFor,inspectWorld,timed};

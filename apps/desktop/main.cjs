@@ -5,7 +5,9 @@ const {mkdtemp,rm}=require("node:fs/promises");const {once}=require("node:events
 const storageApi=require("./storage.cjs");const {registerExternalPreview}=require("./external-preview-ipc.cjs");const {StarterPreviewClient}=require("./ucs-web-starter.cjs");const {AutomaticPreviewClient}=require("./ucs-auto-preview.cjs");let externalPreview,storage;
 const {createArchitectWindow,applyWindowAction,testWindowMode,passiveTestWindow,showTestWindow,cancelPassiveDialogs,watchTestOwner}=require("./window-chrome.cjs");
 const workspaceSwitchArgument="--architect-open-workspace=";
-let testMode;
+const {registerPrototypeScheme,PrototypeRuntime}=require("./prototype-runtime.cjs");
+registerPrototypeScheme();
+let testMode,prototypeRuntime;
 try{testMode=testWindowMode();}
 catch(e){console.error(e.message);app.exit(1);return;}
 const passive=passiveTestWindow(testMode);
@@ -14,7 +16,7 @@ try{
  if(testMode&&!process.env.ARCHITECT_STORAGE_CONFIG)throw Error("Architect tests require an explicit isolated storage locator");
  storage=storageApi.boot({argv:process.argv,env:process.env,executable:process.execPath,packaged:app.isPackaged,...(testMode?{choose:()=>{throw Error("Architect test storage locator is missing");}}:{})});if(storage)storageApi.apply(app,storage.config);}
 catch(e){storage=null;dialog.showErrorBox("Architect storage unavailable",String(e.message||e));app.exit(1);}
-const allowed=new Set(["ping","project.list","project.create","project.update","knowledge.collections.list","knowledge.collection.save","knowledge.position.get","knowledge.position.set","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision","decision.links","decision.candidates","decision.supersede","decision.correct","chronology.list","chronology.github.import","context.overview","context.search","context.get","context.changes","work.list","work.get","work.save","work.summary","chat.list","chat.get","chat.history","chat.create","chat.update","chat.reserve","chat.start","chat.finish","chat.interrupt","chat.handoff","chat.suspend","chat.resume","register.list","register.get","register.reference.search","register.create","register.rename","register.column.add","register.column.preview","register.column.update","register.row.add","register.query","register.cell.get","register.cell.set","register.cells.set","register.tsv.parse","register.views.list","register.view.save","register.view.delete","repository.status","repository.git.head","repository.git.history","repository.git.staged","repository.git.staged.patch","repository.git.unstaged","repository.git.unstaged.patch","repository.git.changes","repository.git.patch","repository.scan","repository.cancel","repository.list","repository.changes","repository.preview","repository.semantic.search","repository.semantic.file","repository.share.info","repository.watch","architecture.list","architecture.map","architecture.map.node.create","architecture.map.layout","architecture.map.edge.get","architecture.map.edge.update","architecture.ui.seed","architecture.ui.asset.get","architecture.knowledge.links","architecture.record.links","architecture.target.search","architecture.get","architecture.revision","architecture.save","architecture.archive","architecture.restore","architecture.edges","architecture.edge.create","architecture.edge.update","architecture.edge.archive","architecture.edge.restore","architecture.source.inspect","architecture.history","document.list","document.get","document.save","document.archive","document.restore","document.sections","document.section.get","document.section.save","document.section.move","document.section.archive","document.section.restore","document.history","github.status","github.list","github.record.get","github.work.links","github.record.links","github.work.link","github.work.unlink"]);let win,core,local,remote,tunnel,projectAccess,janitor,activeTemp,storageChanging=false;const workers=new Map();
+const allowed=new Set(["ping","project.list","project.create","project.update","knowledge.collections.list","knowledge.collection.save","knowledge.position.get","knowledge.position.set","note.list","note.get","note.save","note.archive","note.restore","note.history","note.revision","decision.links","decision.candidates","decision.supersede","decision.correct","chronology.list","chronology.github.import","context.overview","context.search","context.get","context.changes","work.list","work.get","work.save","work.summary","chat.list","chat.get","chat.history","chat.create","chat.update","chat.reserve","chat.start","chat.finish","chat.interrupt","chat.handoff","chat.suspend","chat.resume","register.list","register.get","register.reference.search","register.create","register.rename","register.column.add","register.column.preview","register.column.update","register.row.add","register.query","register.cell.get","register.cell.set","register.cells.set","register.tsv.parse","register.views.list","register.view.save","register.view.delete","repository.status","repository.git.head","repository.git.history","repository.git.staged","repository.git.staged.patch","repository.git.unstaged","repository.git.unstaged.patch","repository.git.changes","repository.git.patch","repository.scan","repository.cancel","repository.list","repository.changes","repository.preview","repository.semantic.search","repository.semantic.file","repository.share.info","repository.watch","architecture.prototype.source.edit","architecture.prototype.source.read","architecture.prototype.source.resolve","architecture.prototype.source.purge","architecture.list","architecture.map","architecture.map.node.create","architecture.map.layout","architecture.map.edge.get","architecture.map.edge.update","architecture.ui.seed","architecture.ui.asset.get","architecture.knowledge.links","architecture.record.links","architecture.target.search","architecture.get","architecture.revision","architecture.save","architecture.archive","architecture.restore","architecture.edges","architecture.edge.create","architecture.edge.update","architecture.edge.archive","architecture.edge.restore","architecture.source.inspect","architecture.history","document.list","document.get","document.save","document.archive","document.restore","document.sections","document.section.get","document.section.save","document.section.move","document.section.archive","document.section.restore","document.history","github.status","github.list","github.record.get","github.work.links","github.record.links","github.work.link","github.work.unlink"]);let win,core,local,remote,tunnel,projectAccess,janitor,activeTemp,storageChanging=false;const workers=new Map();
 async function stopCore(client){
  const closed=client.child?once(client.child,"close").catch(()=>{}):null;
  client.stop();
@@ -54,7 +56,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     }
   }
   const paths=storage.config.paths,data=paths.data,mcpData=paths.mcp;
-  janitor=new Janitor({paths,activeTemp,cache:session.defaultSession});
+  janitor=new Janitor({paths,activeTemp,cache:session.defaultSession,cleanSources:()=>prototypeRuntime?.maintain()});
   ipcMain.handle("architect:janitor-status",e=>{if(!trusted(e))throw Error("Operation not available.");return janitor.inventory();});
   ipcMain.handle("architect:janitor-run",async e=>{if(!trusted(e))throw Error("Operation not available.");await janitor.run("manual");return janitor.inventory();});
   ipcMain.handle("architect:janitor-policy",(e,value)=>{if(!trusted(e))throw Error("Operation not available.");return janitor.configure(value);});
@@ -62,15 +64,17 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   core??=new CoreClient(coreExecutable,join(data,"architect.sqlite"),paths.cache);
   const bridge=app.isPackaged?join(process.resourcesPath,"core","architect-mcp.exe"):join(__dirname,"../../target/release","architect-mcp"+(process.platform==="win32"?".exe":""));
   const notify=status=>{if(win&&!win.isDestroyed())win.webContents.send("architect:mcp-status",status);};
-  const mutate=change=>{if(win&&!win.isDestroyed())win.webContents.send(change.type==="architecture"?"architect:architecture-changed":change.type==="register"?"architect:register-changed":change.type==="document"?"architect:document-changed":change.type==="collaboration"?"architect:collaboration-changed":"architect:knowledge-changed",change);};
+  const mutate=change=>{if(change.kind==="prototype-source-purged")void prototypeRuntime?.purge(change.projectId,change.id).catch(()=>console.warn("Prototype state cleanup deferred"));else if(change.kind==="architecture-archived")prototypeRuntime?.close(change.projectId,change.id);if(win&&!win.isDestroyed())win.webContents.send(change.type==="architecture"?"architect:architecture-changed":change.type==="register"?"architect:register-changed":change.type==="document"?"architect:document-changed":change.type==="collaboration"?"architect:collaboration-changed":"architect:knowledge-changed",change);};
   local=new LocalAccess(core,mcpData,bridge,notify,mutate,"local",null,activeTemp);
   remote=new LocalAccess(core,mcpData,bridge,notify,mutate,"remote",null,activeTemp);
   const {TunnelManager}=require("./tunnel-manager.cjs");
   tunnel=new TunnelManager({directory:mcpData,workspace:realpathSync(data),remote,crypto:safeStorage,notify:s=>{if(win&&!win.isDestroyed())win.webContents.send("architect:tunnel-status",s);}});
   projectAccess=new ProjectAccess({local,remote,directory:mcpData,workspace:realpathSync(data),crypto:safeStorage});
   if(tunnel.settings?.grant){try{projectAccess.migrateRemote(tunnel.settings.grant);tunnel.persist({...tunnel.settings,grant:null});}catch{tunnel.failClosed("Could not migrate project authorization");}}
+  prototypeRuntime=new PrototypeRuntime({core,selected:()=>projectAccess.selected,notify:(type,value)=>{if(win&&!win.isDestroyed())win.webContents.send("architect:prototype-"+type,value);}});
+  for(const [name,handler] of Object.entries({build:p=>prototypeRuntime.build(p),inspect:p=>prototypeRuntime.inspect(p),surface:p=>prototypeRuntime.surface(p),shortcut:p=>{const g=prototypeRuntime.guests.get(p.guestId);if(!g||typeof p.shortcut!=="string"||p.shortcut.length>60)throw Error("Invalid picker shortcut");prototypeRuntime.purpose(g.wc);g.shortcut=p.shortcut;return true;},release:p=>{prototypeRuntime.guard(p);prototypeRuntime.close(p.projectId,p.id);return true;}})){ipcMain.handle("architect:prototype-"+name,(e,p)=>{if(!trusted(e))throw Error("Operation not available.");return handler(p);});}
   externalPreview=registerExternalPreview({ipcMain,trusted,core,onUnavailable:projectId=>{if(win&&!win.isDestroyed())win.webContents.send("architect:external-preview-unavailable",projectId);},selected:()=>projectAccess.selected,starter:new StarterPreviewClient(),automatic:new AutomaticPreviewClient({core,cache:paths.cache,compilerPath:app.isPackaged?join(process.resourcesPath,"ucs-typescript","typescript.js"):require.resolve("typescript"),approve:async root=>(await dialog.showMessageBox(win,{type:"question",title:"Discover project UI",message:"Run the trusted local project renderer?",detail:"Source: "+root+"\nArchitect copies indexed source to its configured cache. The existing project dependencies and Vite run in a separate developer process without inherited account tokens. This is not an OS sandbox; run only projects you trust. The first discovered project UI library is saved in Architect; existing libraries and studies are preserved. No dependency installation or network access is requested.",buttons:["Cancel","Discover UI"],defaultId:0,cancelId:0,noLink:true})).response===1}),approveApply:async(p,key,create,plan)=>(await dialog.showMessageBox(win,{type:"question",title:"Apply project screen",message:create?"Create a new screen in the connected project?":"Replace the linked screen in the connected project?",detail:"Project: "+p+"\nScreen: "+key+"\nThe approved renderer owns the target source. Existing source revision must still match."+(plan?"\nFile: "+plan.path+"\n"+String(plan.diff||"").slice(0,2200):""),buttons:["Cancel","Apply"],defaultId:0,cancelId:0,noLink:true})).response===1,readSource:async guard=>{const choice=await dialog.showOpenDialog(win,{title:"Acquire screen source",properties:["openFile"],filters:[{name:"Canonical screen source",extensions:["json","html"]}]});if(choice.canceled||!choice.filePaths[0])return null;guard();const fs=require("node:fs/promises"),handle=await fs.open(choice.filePaths[0],"r");try{const info=await handle.stat();if(!info.isFile()||info.size>4*1024*1024)throw Error("Invalid or oversized screen source");const data=Buffer.alloc(info.size+1);const {bytesRead}=await handle.read(data,0,data.length,0);if(bytesRead!==info.size)throw Error("Source changed during read");guard();return data.subarray(0,bytesRead).toString("utf8");}finally{await handle.close();}},saveSource:async(source,guard)=>{const choice=await dialog.showSaveDialog(win,{title:"Export screen composition",defaultPath:"screen.ucs.json",filters:[{name:"UCS source",extensions:["json"]}]});if(choice.canceled||!choice.filePath)return {saved:false};guard();await require("node:fs/promises").writeFile(choice.filePath,source,{encoding:"utf8"});return {saved:true};},saveHtml:async(html,guard)=>{const choice=await dialog.showSaveDialog(win,{title:"Export project web page",defaultPath:"screen.html",filters:[{name:"HTML",extensions:["html"]}]});if(choice.canceled||!choice.filePath)return {saved:false};guard();await require("node:fs/promises").writeFile(choice.filePath,html,{encoding:"utf8"});return {saved:true};},approve:async(p,port)=>(await dialog.showMessageBox(win,{type:"question",title:"Connect project preview",message:"Connect to the separately launched local project renderer?",detail:"Project: "+p+"\nEndpoint: 127.0.0.1:"+port+"\nOnly connect to a runner you started and trust. Preview compositions will be sent to this process. The access token is not saved.",buttons:["Cancel","Connect"],defaultId:0,cancelId:0,noLink:true})).response===1});
-  ipcMain.handle("architect:mcp-select-project",(e,p)=>{if(!trusted(e))throw Error("Operation not available.");externalPreview.projectChanged(p);return projectAccess.select(p).then(result=>{tunnel.publish();return result;});});
+  ipcMain.handle("architect:mcp-select-project",(e,p)=>{if(!trusted(e))throw Error("Operation not available.");if(p!==projectAccess.selected)prototypeRuntime.projectChanged(p);externalPreview.projectChanged(p);return projectAccess.select(p).then(result=>{tunnel.publish();return result;});});
   ipcMain.handle("architect:tunnel-status",e=>{if(!trusted(e))throw Error("Operation not available.");return tunnel.status();});
   ipcMain.handle("architect:tunnel-choose",async e=>{if(!trusted(e))throw Error("Operation not available.");const r=await dialog.showOpenDialog(win,{title:"Choose OpenAI tunnel-client.exe",properties:["openFile"],filters:[{name:"Executable",extensions:["exe"]}]});return r.canceled?null:r.filePaths[0];});
   ipcMain.handle("architect:tunnel-configure",(e,input)=>{if(!trusted(e)||process.platform!=="win32")throw Error("Windows secure tunnel configuration unavailable");const old=tunnel.settings;if(old&&(String(input?.tunnelId||"").trim()!==old.tunnelId||(typeof input?.apiKey==="string"&&input.apiKey.trim()&&input.apiKey.trim()!==old.key)))projectAccess.clear("remote");return tunnel.configure(input);});
@@ -78,7 +82,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   function connection(mode){if(mode==="remote")return remote;if(mode==="local"||mode==null)return local;throw Error("Invalid connection mode");}
   ipcMain.handle("architect:mcp-status",(e,mode)=>{if(!trusted(e))throw Error("Operation not available.");return connection(mode).status();});
   ipcMain.handle("architect:mcp-enable",(e,p,w,scope,mode)=>{if(!trusted(e))throw Error("Operation not available.");if(mode==="remote"&&scope?.remoteAcknowledged!==true)throw Error("Explicit remote authorization required");return projectAccess.enable(p,w,scope,mode||"local").then(status=>{if(mode==="remote")tunnel.grantEnabled();return status;});});
-  ipcMain.handle("architect:mcp-disable",(e,mode)=>{if(!trusted(e))throw Error("Operation not available.");const status=projectAccess.revoke(mode||"local");if(mode==="remote")tunnel.publish();return status;});
+  ipcMain.handle("architect:mcp-disable",(e,mode)=>{if(!trusted(e))throw Error("Operation not available.");const status=projectAccess.revoke(mode||"local");prototypeRuntime.projectChanged(null);if(mode==="remote")tunnel.publish();return status;});
   ipcMain.handle("architect:worker-list",(e,p,mode)=>{
     if(!trusted(e)||!["local","remote"].includes(mode))throw Error("Invalid worker grant request");
     for(const [id,w] of workers){if(!w.session&&!w.starting)workers.delete(id);}
@@ -130,6 +134,8 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     if(!trusted(e)||!allowed.has(m))throw Error("Operation not available.");
     const instance=core;
     const value=await instance.call(m,p);
+    if(m==="architecture.prototype.source.purge")await prototypeRuntime.purge(p.projectId,p.id);
+    if(m==="architecture.archive")prototypeRuntime.close(p.projectId,p.id);
     if(m==="chat.handoff"&&core===instance&&!storageChanging){
       // A replay can return a historical successor. Retire only the request's predecessor.
       retireWorkerConversation(value.projectId,value.id,p.conversationId);
@@ -242,13 +248,13 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   });
   ipcMain.handle("architect:ui-bundle-import",async(e,projectId)=>{
     if(!trusted(e))throw Error("Operation not available.");
-    const r=await dialog.showOpenDialog(win,{title:"Import UI/UX catalogue",properties:["openFile"],filters:[{name:"Architect catalogue",extensions:["json"]}]});
+    const r=await dialog.showOpenDialog(win,{title:"Import Lab catalogue",properties:["openFile"],filters:[{name:"Architect catalogue",extensions:["json"]}]});
     if(r.canceled||!r.filePaths[0])return null;
     return core.call("architecture.ui.bundle.import",{projectId,path:r.filePaths[0]});
   });
   ipcMain.handle("architect:ui-bundle-export",async(e,projectId)=>{
     if(!trusted(e))throw Error("Operation not available.");
-    const r=await dialog.showSaveDialog(win,{title:"Export UI/UX catalogue",defaultPath:join(paths.exports,"architect-ui-catalogue.json"),filters:[{name:"Architect catalogue",extensions:["json"]}]});
+    const r=await dialog.showSaveDialog(win,{title:"Export Lab catalogue",defaultPath:join(paths.exports,"architect-ui-catalogue.json"),filters:[{name:"Architect catalogue",extensions:["json"]}]});
     if(r.canceled||!r.filePath)return null;
     const choice=await dialog.showMessageBox(win,{type:"question",message:"Include reference image bytes?",detail:"Only import/export between projects you intend to share. Source code and private credentials are not included.",buttons:["Metadata only","Include images","Cancel"],defaultId:0,cancelId:2});
     if(choice.response===2)return null;
@@ -267,7 +273,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   });
   ipcMain.handle("architect:ui-image-import",async(e,projectId)=>{
     if(!trusted(e))throw Error("Operation not available.");
-    const r=await dialog.showOpenDialog(win,{title:"Import UI/UX reference image",properties:["openFile"],filters:[{name:"Reference image",extensions:["png","jpg","jpeg","webp"]}]});
+    const r=await dialog.showOpenDialog(win,{title:"Import Lab reference image",properties:["openFile"],filters:[{name:"Reference image",extensions:["png","jpg","jpeg","webp"]}]});
     if(r.canceled||!r.filePaths[0])return null;
     return core.call("architecture.ui.asset.import",{projectId,path:r.filePaths[0]});
   });
@@ -276,7 +282,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     const r=await dialog.showSaveDialog(win,{title:"Export project",defaultPath:join(paths.exports,"architect-project.json"),filters:[{name:"Architect JSON",extensions:["json"]}]});
     if(r.canceled||!r.filePath)return {exported:false};
     const assets=await core.call("architecture.ui.asset.count",{projectId});let includeAssets=false;
-    if(assets.count){const choice=await dialog.showMessageBox(win,{type:"question",message:"Include UI/UX reference images?",detail:"Images may contain private information. Export metadata only or include original image bytes.",buttons:["Metadata only","Include images","Cancel"],defaultId:0,cancelId:2});if(choice.response===2)return {exported:false};includeAssets=choice.response===1;}
+    if(assets.count){const choice=await dialog.showMessageBox(win,{type:"question",message:"Include Lab reference images?",detail:"Images may contain private information. Export metadata only or include original image bytes.",buttons:["Metadata only","Include images","Cancel"],defaultId:0,cancelId:2});if(choice.response===2)return {exported:false};includeAssets=choice.response===1;}
     return core.call("project.export",{projectId,path:r.filePath,includeAssets});
   });
   ipcMain.handle("architect:project-package-export",async(e,projectId)=>{
@@ -284,7 +290,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     const r=await dialog.showSaveDialog(win,{title:"Export portable project",defaultPath:join(paths.exports,"architect-project.sqlite"),filters:[{name:"Architect portable project",extensions:["sqlite"]}]});
     if(r.canceled||!r.filePath)return {exported:false};
     const assets=await core.call("architecture.ui.asset.count",{projectId});let includeAssets=false;
-    if(assets.count){const choice=await dialog.showMessageBox(win,{type:"question",message:"Include UI/UX reference images?",detail:"The package can contain private authored content. Images are optional.",buttons:["Metadata only","Include images","Cancel"],defaultId:0,cancelId:2});if(choice.response===2)return {exported:false};includeAssets=choice.response===1;}
+    if(assets.count){const choice=await dialog.showMessageBox(win,{type:"question",message:"Include Lab reference images?",detail:"The package can contain private authored content. Images are optional.",buttons:["Metadata only","Include images","Cancel"],defaultId:0,cancelId:2});if(choice.response===2)return {exported:false};includeAssets=choice.response===1;}
     if(!trusted(e))throw Error("Operation not available.");
     return core.call("project.package.export",{projectId,path:r.filePath,includeAssets});
   });
@@ -347,7 +353,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   }
   async function changeStorage(next,copy,openExisting){
     if(storageChanging)throw Error("Storage change in progress");
-    storageChanging=true;
+    storageChanging=true;prototypeRuntime.projectChanged(null);
     try{
       if(openExisting)await recoveryCall("data.workspace.available",{path:join(openExisting,"architect.sqlite")});
       const checked=storageApi.ensureDirs(next,storage.forbidden);
@@ -386,7 +392,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     return r.canceled||!r.filePaths[0]?{opened:false}:openWorkspace(r.filePaths[0]);
   });
   ipcMain.handle("architect:data-path",e=>{if(!trusted(e))throw Error("Operation not available.");return data;});
-  win=createArchitectWindow(BrowserWindow,Menu,{width:1320,height:850,minWidth:850,minHeight:580,title:"Architect",backgroundColor:"#15181e",webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}},{windowed:process.env.ARCHITECT_TEST_WINDOWED==="1",testMode});
+  win=createArchitectWindow(BrowserWindow,Menu,{width:1320,height:850,minWidth:850,minHeight:580,title:"Architect",backgroundColor:"#15181e",webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true,webviewTag:true}},{windowed:process.env.ARCHITECT_TEST_WINDOWED==="1",testMode});
   ipcMain.handle("architect:window-action",(e,action)=>{if(!trusted(e))throw Error("Operation not available.");if(action==="state")return {maximized:win.isMaximized(),fullscreen:win.isFullScreen()};if(passive&&action!=="close")throw Error("Native window controls require interactive test mode");applyWindowAction(win,action);});
   ipcMain.handle("architect:open-document-link",async(e,value)=>{
    if(!trusted(e)||passive||typeof value!=="string"||value.length>8192)throw Error("Link unavailable.");
@@ -394,8 +400,10 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
    if(!["https:","http:"].includes(url.protocol)||url.username||url.password)throw Error("Link unavailable.");
    await require("electron").shell.openExternal(url.href);
   });
-  win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",e=>e.preventDefault());win.webContents.on("will-attach-webview",e=>e.preventDefault());
-  win.on("closed",()=>{win=null;app.quit();});core.on("unavailable",()=>{externalPreview?.disconnect();tunnel?.revoke();try{projectAccess?.clear();}catch{}local?.disable();remote?.disable();stopWorkers();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
+  win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",e=>e.preventDefault());
+  // The runtime rejects attachments outside the selected project and prototype session.
+  prototypeRuntime.bind(win.webContents);
+  win.on("closed",()=>{win=null;prototypeRuntime.dispose();app.quit();});core.on("unavailable",()=>{prototypeRuntime.projectChanged(null);externalPreview?.disconnect();tunnel?.revoke();try{projectAccess?.clear();}catch{}local?.disable();remote?.disable();stopWorkers();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
   const mainWindow=win;
   let closingDuringLoad=false;
   const closing=()=>{closingDuringLoad=true;};

@@ -33,3 +33,5 @@ export {NativeComponentPreview,hasNativeSpecimen,nativeSpecimenKeys} from "./Nat
 export {ArchitectShell,type ArchitectRoutes,type ArchitectRoute,type ArchitectShellChrome} from "./ArchitectShell.js";
 
 export {ExternalStudio,ExternalPlayer,type ExternalDesign} from "./ExternalStudio.js";
+
+export {ExecutableSurface,PresentationTools,PickerShortcutSetting,type PresentedSource,type PrototypeHost} from "./PrototypePresentation.js";

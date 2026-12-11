@@ -7,7 +7,7 @@
   "author": "Red Potion Studio",
   "main": "apps/desktop/main.cjs",
   "scripts": {
-    "build": "vite build --config apps/desktop/vite.config.mjs",
+    "build": "vite build --config apps/desktop/vite.config.mjs && node scripts/prototype-vendor.mjs",
     "dev": "npm run build && electron .",
     "core:build": "cargo +1.100.1 build --locked --release --workspace",
     "package:win": "npm run core:build && npm run build && npm run prototype:pack && electron-builder --win nsis --x64 --publish never",
@@ -62,6 +62,8 @@
     },
     "files": [
       "apps/desktop/main.cjs",
+      "apps/desktop/prototype-*.cjs",
+      "build/prototype-vendor/**/*",
       "apps/desktop/preload.cjs",
       "apps/desktop/core-client.cjs",
       "build/renderer/**/*",
@@ -94,6 +96,7 @@
       "apps/desktop/ucs-auto-html.cjs"
     ],
     "extraResources": [
+      {"from":"apps/desktop/prototype-compiler.cjs","to":"prototype-runtime/prototype-compiler.cjs"},
       {"from":"node_modules/typescript/lib","to":"ucs-typescript","filter":["typescript.js","lib*.d.ts"]},
       {
         "from": "target/release/architect-core.exe",

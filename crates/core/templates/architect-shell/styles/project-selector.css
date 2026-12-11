@@ -1,0 +1,2 @@
+/* Editable local overrides for the project switcher. */
+.top [data-architect-id="project-selector"] { cursor: pointer; }

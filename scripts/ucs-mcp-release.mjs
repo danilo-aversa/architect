@@ -31,14 +31,18 @@ try{
  // Simulate the user selecting an explicitly created local root and approving
  // only the expected local developer preview consent in this isolated test.
  await app.evaluate(({dialog},root)=>{const old=dialog.showMessageBox.bind(dialog);dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root]});dialog.showMessageBox=async(...args)=>{const o=args.at(-1);return o.title==="Discover project UI"?{response:1,checkboxChecked:false}:old(...args);};},root);
- const click=(p,name)=>p.getByRole("button",{name,exact:true}).click();
+ const click=async(p,name)=>{
+  const button=p.getByRole("button",{name,exact:true});
+  if(await button.evaluate(el=>!!el.closest(".design-viewer-tools")))await button.focus();
+  await button.click();
+ };
  await click(page,"Select project");await page.getByRole("menuitem",{name:"New project",exact:true}).click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("AI UI project");await click(page,"Browse");await click(page,"Create project");
  for(const scenario of ["knowledge","ui-ux-catalogue"]){
   const capture=await page.evaluate(scenario=>window.architect.captureUiScreen({scenario,theme:"light",viewport:"1320x850"}),scenario);
   assert.deepEqual(capture.imageSize,{width:1320,height:850});
   assert.ok(capture.hex.length>1000);
  }
- await click(page,"UI/UX");await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
+ await click(page,"Lab");await page.getByRole("heading",{name:"Lab",exact:true}).waitFor();
  const project=await page.evaluate(async()=>{const r=await window.architect.call("project.list",{limit:10});return r.items.find(p=>p.name==="AI UI project");});assert.ok(project.id);
  // Actual packaged worker, Core inventory and graphical renderer.
  const manifest=await page.evaluate(p=>window.architect.externalPreviewDiscover(p),project.id);assert.equal(manifest.libraryId,"auto.project");
@@ -85,6 +89,8 @@ try{
  await cdp.send("Emulation.clearDeviceMetricsOverride");await cdp.detach();
  await viewer.getByLabel("Design screen").selectOption("Expanded sidebar");
  await viewer.getByLabel("Design theme").selectOption("Light");
+ // A user returning from the embedded composition can reveal a faded toolbar.
+ await viewer.frameLocator("iframe").locator(".sidebar").hover();
  await click(viewer,"Fullscreen");
  await page.waitForFunction(()=>document.fullscreenElement?.getAttribute("aria-label")==="Design presentation");
  const windowHandle=await app.browserWindow(page);
@@ -145,7 +151,7 @@ try{
  await page.getByRole("button",{name:/^Alternative 2/}).click();
  await click(page,"Compare");
  const renders=page.getByRole("img",{name:"Actual project renderer output"});
- await renders.nth(1).waitFor();
+ await renders.nth(1).waitFor().catch(async error=>{throw new Error("Pinned UCS comparison did not render both revisions: "+(await viewer.innerText()).slice(-1600),{cause:error});});
  assert.equal(await renders.count(),2);
  assert.equal(await page.getByRole("combobox",{name:"Native comparison theme"}).count(),0);
  await page.getByText("AI authored screen · r2",{exact:true}).waitFor();
@@ -199,7 +205,7 @@ try{
  const reopened=await app.firstWindow();reopened.setDefaultTimeout(45000);await reopened.getByText("Online",{exact:true}).waitFor();
  await app.evaluate(({dialog})=>{const old=dialog.showMessageBox.bind(dialog);globalThis.__ucsResumePrompts=0;dialog.showMessageBox=async(...args)=>{const o=args.at(-1);if(o.title==="Discover project UI"){globalThis.__ucsResumePrompts++;return {response:1,checkboxChecked:false};}return old(...args);};});
  assert.equal(await reopened.evaluate(p=>window.architect.externalPreviewStatus(p),project.id),null);
- await click(reopened,"UI/UX");
+ await click(reopened,"Lab");
  await reopened.getByRole("button",{name:/^AI authored screen/}).click();
  await reopened.getByRole("button",{name:"Reconnect renderer"}).click();
  await reopened.getByRole("img",{name:"Actual project renderer output"}).waitFor();
@@ -217,7 +223,7 @@ try{
  await reopened.evaluate(()=>document.exitFullscreen());
  await click(reopened,"Select project");await reopened.getByRole("menuitem",{name:"New project",exact:true}).click();
  await reopened.getByRole("textbox",{name:"Project name",exact:true}).fill("Independent viewer project");await click(reopened,"Create project");
- await click(reopened,"UI/UX");
+ await click(reopened,"Lab");
  await reopened.getByText("No designs yet",{exact:true}).waitFor();assert.equal(await reopened.getByText("AI authored screen",{exact:true}).count(),0);
  console.log("PROJECT_SWITCH_PASS");
 

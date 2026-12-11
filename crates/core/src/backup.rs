@@ -7,12 +7,24 @@ pub(super) fn create(c: &Connection, path: &Path) -> Result<Value> {
     file_output::publish(path, "backup", BACKUP_EXISTS, |staged| stage(c, staged))
 }
 
-fn stage(c: &Connection, staged: &Path) -> Result<Value> {
+fn stage(c: &Connection, staged: &Path) -> Result<Value> { stage_copy(c,staged,false) }
+
+fn stage_copy(c: &Connection, staged: &Path, rebuilding:bool) -> Result<Value> {
     let sqlite_path = sqlite_file_path(staged)?;
     let target = sqlite_path.to_str().ok_or_else(|| anyhow!("Unsupported backup filename encoding"))?;
     c.execute("VACUUM INTO ?1", [target])?;
 
-    let copy = open_sqlite(staged, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut copy = open_sqlite(staged, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let version:i64=copy.query_row("PRAGMA user_version",[],|row|row.get(0))?;
+    // Interrupted uploads are disposable and must not be restored as authored data.
+    if version>=21 && copy.execute("DELETE FROM source_uploads",[])? > 0 { copy.execute_batch("VACUUM")?; }
+    if rebuilding && version>=21 {
+        let tx=copy.transaction()?;
+        tx.execute("DELETE FROM source_anchor_cache",[])?;
+        let projects={let mut st=tx.prepare("SELECT id FROM projects")?;let rows=st.query_map([],|r|r.get::<_,String>(0))?;rows.collect::<rusqlite::Result<Vec<_>>>()?};
+        for p in projects {architecture::source::validate_package(&tx,&p)?;architecture::source::rebuild_anchors(&tx,&p)?;}
+        tx.commit()?;
+    }
     let checked: String = copy.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
     ensure!(checked == "ok", "Backup integrity check failed");
     let version: i64 = copy.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -59,7 +71,7 @@ pub(super) fn restore(source:&Path,destination:&Path)->Result<Value>{
     // The destination is exclusively created by create(); no replacement of the
     // current workspace or an existing file is permitted.
     let (c,_)=verified(source)?;
-    let result=create(&c,destination)?;
+    let result=file_output::publish(destination,"backup",BACKUP_EXISTS,|staged|stage_copy(&c,staged,true))?;
     drop(c);
     match inspect(destination){
         Ok(verified)=>Ok(json!({"restored":true,"bytes":result["bytes"],"schemaVersion":verified["schemaVersion"],"projects":verified["projects"]})),

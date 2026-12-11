@@ -1,10 +1,10 @@
 ---
 name: architect-engineering-delivery
-description: Guide implementation, debugging, functional verification, integration, and reporting of software changes while keeping Architect a knowledge-only system.
+description: Guide implementation, debugging, functional verification, integration, and reporting of software changes using Architect project knowledge and isolated prototype evidence.
 ---
 # Functional engineering
 
-When the user asks for software implementation, investigate actual existing behavior and relevant design first. Use authorized GitHub, editor, coding and testing tools outside Architect. Architect does not execute, review, approve or publish source code.
+When the user asks for software implementation, investigate actual existing behavior and relevant design first. Use authorized GitHub, editor, coding and testing tools outside Architect. Architect Lab executes sandboxed design prototypes. Production builds, tests and publication use the project toolchain.
 
 - Build the smallest working vertical increment; wire it to real consumers. Reuse existing functional pieces, keep interfaces small, avoid speculative abstractions. Prefer direct fixes over additional control infrastructure.
 - Debug from reproducible symptoms and actual logs/code, not conjecture. Validate the changed behavior with ordinary tests or a real usage scenario; prioritize fixing real issues. Apply normal security/data integrity practices proportionately, not a custom proof pipeline.

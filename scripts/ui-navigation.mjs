@@ -26,7 +26,7 @@ export async function openWorkspace(page,name){
   await button("Settings").click();await button("Permissions and transport").click();
  }else{
   await button(name).click();
-  if(name==="UI/UX")await tab("Design library").click();
+  if(name==="Lab")await tab("Design library").click();
  }
 }
 export async function changeAppearance(page,theme){

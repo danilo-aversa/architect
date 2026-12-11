@@ -2,7 +2,7 @@
 
 Local-first project memory for software development: architecture, code intelligence, knowledge, decisions, chronology, documents, registers and chat handoffs.
 
-Architect reads and describes source code; it never writes, executes, tests, approves or publishes it. GitHub and external tools own development execution.
+Architect reads project repositories. Lab runs separately authored or acquired prototype source in an isolated browser guest. See [Lab](docs/UI-UX-LAB.md) for executable designs, source editing over MCP, fullscreen preview and cleanup. GitHub and external tools own development execution.
 
 **Current state:** Windows Build 49 is published and installed-smoke verified; remote ChatGPT MCP reads, native Lab captures and negative mutation checks were verified on a real connection. The managed Windows tunnel and automatic Janitor are available. Main also contains Prototype Studio (Build 50 under test). 0.23.1 addresses the detailed browser and Windows UX audit findings: accessible headings and landmarks, atomic theme colors, unclipped record titles, keyboard-reachable grids and compact action menus. 0.23.0 redesigns the complete workspace presentation, with full-height pages, permanent navigation, responsive layouts and progressive disclosure. 0.22.1 corrects mandatory explicit storage before startup and persists independently configurable paths. 0.22.0 adds scoped standing rules, transactional Excel workbook import, structured architecture models, durable GitHub–Work Item references, planning summaries and named call-site navigation. [Actions](https://github.com/danilo-aversa/architect/actions) report exact-commit build results; [direction issue](https://github.com/danilo-aversa/architect/issues/1) tracks remaining work. Local and tunnel-facing stdio are tested separately from external ChatGPT client setup.
 
@@ -59,14 +59,11 @@ GitHub integration reads repository metadata, issues/PRs and commits into a pers
 Architect uses the original Workbench shared React component library and Foundation design tokens. All production renderer features must use the public shared components. `npm run test:ui` verifies the entire renderer with zero legacy baseline; packaged smoke checks runtime controls and shared token propagation. See [UI library](docs/UI-LIBRARY.md).
 
 
-## UI/UX workspace
+## Lab workspace
 
-[Design system and prototype studio](docs/UI-UX-DESIGN-SYSTEM.md) specifies a native catalogue of reusable UI elements, context-specific usage contracts, studies, versioned prototype references and implementation evidence backed by the shared Architecture graph. The independent UI/UX sidebar page provides the native catalogue, contextual usage filters, revisioned studies, safe prototype playback, reference images and explicit cross-project catalogue transfer. It is not a code execution environment.
+Open **Lab → Design gallery** to use an executable prototype, play a declarative design or view a reference image. The Library provides native components, reusable source components and contextual usage guidance. Catalogue transfers preserve the saved designs and their sources. [Design system and prototype studio](docs/UI-UX-DESIGN-SYSTEM.md)
 
-
-[UI/UX Lab](docs/UI-UX-LAB.md) connects external fixture and desktop audit captures to revisioned UI/UX prototypes. The separately configured stdio MCP supports image retrieval and optional predefined fixture audits; the Architect knowledge MCP remains unchanged.
-
-The existing Architect local and remote connections now support native Electron fixture captures, diagnostics, comparisons and revisioned Prototype evidence attachment. Enable the UI/UX Lab on the existing grant; no additional MCP or tunnel registration is needed. See [UI/UX Lab](docs/UI-UX-LAB.md).
+The existing Local and Remote connections can create and edit prototype sources with Architecture write sharing. Enable **Lab previews and captures** on the connection to inspect the rendered design, collect diagnostics and compare revisioned evidence. [Lab guide](docs/UI-UX-LAB.md)
 
 ## Managed tunnel and maintenance
 

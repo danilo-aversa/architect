@@ -16,7 +16,7 @@ import {assertSharedUi,assertTokenPropagation} from "./ui-runtime.mjs";
 import {changeAppearance,openReaderIndex,openWorkspace} from "./ui-navigation.mjs";
 const applicationDir=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpacked");
 const data=await realpath(await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-smoke-")));let app,client;const bridgeProcesses=new Set();
-const workspaceRoutes=new Set(["Archive","Knowledge","Overview","Settings","Chronology","Registers","Work items","Chat Coordinator","Repository","GitHub","Documents","UI/UX","AI context"]);
+const workspaceRoutes=new Set(["Archive","Knowledge","Overview","Settings","Chronology","Registers","Work items","Chat Coordinator","Repository","GitHub","Documents","Lab","AI context"]);
 const projectMenuItems=new Set(["New project","Import portable project","Smoke project","Destination retained"]);
 const ownButton=(page,name)=>page.getByRole("button",{name,exact:true}).first();
 async function knowledgeSearch(page){
@@ -787,19 +787,19 @@ try{
  assert.equal(await page.getByRole("textbox",{name:"Field type",exact:true}).inputValue(),"UUID");
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  console.log("Architecture model: authored field persisted and reopened PASS");
- // Use the real Rust store, renderer IPC, and native picker seam for UI/UX.
- await desktopAction(page,"UI/UX");
- await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
+ // Use the real Rust store, renderer IPC, and native picker seam for Lab.
+ await desktopAction(page,"Lab");
+ await page.getByRole("heading",{name:"Lab",exact:true}).waitFor();
  assert.equal(await page.getByRole("tablist",{name:"Architecture views"}).count(),0);
  await page.evaluate(projectId=>window.architect.call("architecture.ui.seed",{projectId}),project.id);
- await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("component.button");
+ await page.getByRole("textbox",{name:"Search Lab",exact:true}).fill("component.button");
  await page.getByRole("button",{name:"Button",exact:true}).click();
  await page.locator('[data-native-component="component.button"]').waitFor();
  for(const name of ["Open design tools","Design from source","Save entity","Visual","Details"]){
   assert.equal(await page.getByRole("button",{name,exact:true}).count(),0);
  }
  await mkdir("artifacts/ui",{recursive:true});await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-button.png"});
- await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("layout.knowledge");
+ await page.getByRole("textbox",{name:"Search Lab",exact:true}).fill("layout.knowledge");
  await page.getByRole("button",{name:"Knowledge workspace",exact:true}).click();
  const image=page.getByRole("img",{name:"Knowledge workspace",exact:true});
  await image.waitFor({timeout:30000});await image.evaluate(el=>el.decode());
@@ -847,7 +847,7 @@ try{
  async function inspectStudioFixture(){
   await desktopAction(page,"Chronology");
   await page.getByRole("button",{name:"Design chronology from source",exact:true}).click();
-  await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.smoke");
+  await page.getByRole("textbox",{name:"Search Lab",exact:true}).fill("prototype.smoke");
   await desktopTest.confirmRendererAction(page,()=>page.locator(".arch-list").getByRole("button",{name:"Smoke UI prototype",exact:true}).click(),true,/Discard unsaved architecture changes/);
   await page.getByRole("button",{name:"Concept",exact:true}).click();
  }
@@ -901,7 +901,7 @@ try{
  await page.getByRole("status").filter({hasText:"Architecture saved"}).waitFor();
  await desktopAction(page,"Architecture");
  await page.getByRole("heading",{name:"Architecture",exact:true}).waitFor();
- assert.equal(await page.getByRole("combobox",{name:"UI/UX subtype filter"}).count(),0);
+ assert.equal(await page.getByRole("combobox",{name:"Lab subtype filter"}).count(),0);
  await inspectStudioFixture();
  await page.getByRole("button",{name:"Open Prototype Studio",exact:true}).click();
  await page.getByRole("dialog",{name:"Prototype Studio",exact:true}).getByRole("button",{name:"Main · Start",exact:true}).click();
@@ -915,7 +915,7 @@ try{
  console.log("COMPOSED_STUDIO PASS native shared shell, nested page and action persisted through Core save/reopen");
  await page.getByRole("button",{name:"Close Prototype Studio",exact:true}).click();
  console.log("PROTOTYPE_STUDIO PASS screen creation, geometry, interactive fullscreen navigation and persisted reopen");
- console.log("UI/UX: independent navigation, imported catalogue, exact key, native composer and persisted preview PASS");
+ console.log("Lab: independent navigation, imported catalogue, exact key, native composer and persisted preview PASS");
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
 
  await desktopAction(page,"New record");
@@ -1245,7 +1245,7 @@ try{
  assert.equal((await tool("create_architecture_entity",cloudEntity)).isError,true);
  assert.equal((await tool("ui_list",{})).isError,true);
  await page.getByRole("button",{name:"Disable remote grant",exact:true}).click();
- await page.getByRole("checkbox",{name:"Enable UI/UX Lab (synthetic data only)",exact:true}).check();
+ await page.getByRole("checkbox",{name:"Enable Lab previews and captures",exact:true}).check();
  await page.getByRole("checkbox",{name:"Share authored architecture",exact:true}).check();
  await page.getByRole("checkbox",{name:"Allow creating and updating architecture entities and relationships",exact:true}).check();
  await page.getByRole("button",{name:"Enable remote grant",exact:true}).click();await page.getByRole("button",{name:"Disable remote grant",exact:true}).waitFor();
@@ -1521,6 +1521,10 @@ try{
  await page.getByRole("button",{name:"Clean now",exact:true}).click();
  const janitor=await page.evaluate(()=>window.architect.janitorRun());assert.ok(janitor.last);assert.ok(janitor.activeTemp.startsWith(initialStorage.paths.temp));await assert.rejects(access(staleLog));await assert.rejects(access(manualLog));await access(keepFile);assert.ok(janitor.categories.data.bytes>0);console.log("JANITOR PASS installed executable automatic cleanup, manual cleanup, protected unknown file and storage inventory");
  await assertSharedUi(page,"settings",{snapshot:true,app});
+ // Bound the multi-process restart journey even if a native dialog blocks Electron.
+ const restoreDeadline=setTimeout(()=>{console.error("Restore fixture did not finish within three minutes");process.exit(1);},180000);
+ restoreDeadline.unref();
+ console.log("Restore fixture: verify that a hard link to the live database is refused");
  const liveAlias=join(data,"live-database-alias.sqlite");
  await link(join(initialStorage.paths.data,"architect.sqlite"),liveAlias);
  await app.evaluate(({dialog},alias)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[alias]});},liveAlias);
@@ -1530,6 +1534,7 @@ try{
  await page.getByRole("status").filter({hasText:"Backup saved"}).waitFor();
  await page.evaluate(async p=>window.architect.call("project.update",{projectId:p,name:"Changed after backup",root:null}),project.id);
  client.stdin.end();client.kill();client=undefined;
+ console.log("Restore fixture: verified backup, shutting down the original workspace");
  await app.close();app=undefined;
 
  const damagedDirectory=join(data,"damaged-workspace");await mkdir(damagedDirectory);
@@ -1538,6 +1543,7 @@ try{
  storageApi.saveConfig(locator,{...initialStorage,paths:{...initialStorage.paths,data:damagedDirectory}});
  app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
  await page.getByText(/Core disconnected|core stopped/i).first().waitFor();
+ console.log("Restore fixture: damaged workspace opened in recovery mode");
  await page.getByRole("button",{name:"Settings",exact:true}).click();
  await app.evaluate(({app,dialog},paths)=>{
   let i=0;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths[i++]]});
@@ -1548,6 +1554,7 @@ try{
  await page.getByRole("status").filter({hasText:"Restored copy created"}).waitFor();
  assert.equal((await readFile(join(restoreDirectory,"architect.sqlite"))).subarray(0,16).toString(),"SQLite format 3\0");
  assert.deepEqual(await readFile(damagedDb),damaged);
+ console.log("Restore fixture: independent copy recovered with the original database preserved");
  const openRestored=page.getByRole("button",{name:"Open restored copy",exact:true});
  const owner=new coreClient.CoreClient(join(applicationDir,"resources","core","architect-core.exe"),join(restoreDirectory,"architect.sqlite"));
  async function whileTargetOpen(test){
@@ -1559,6 +1566,7 @@ try{
   await page.getByRole("status").filter({hasText:"Workspace already open in another Architect process"}).waitFor();
   assert.equal(JSON.parse(await readFile(locator,"utf8")).paths.data,damagedDirectory);
  });
+ console.log("Restore fixture: second owner refused, switch after the lock is released");
  assert.equal((await page.evaluate(()=>window.architect.openRestored())).opened,true);
  const [restartArgument]=await app.evaluate(()=>globalThis.__restoreArgs.filter(arg=>arg.startsWith("--architect-open-workspace=")));
  assert.ok(restartArgument);
@@ -1566,7 +1574,7 @@ try{
  await app.evaluate(({app})=>{app.quit=globalThis.__originalArchitectQuit;});
  await app.close();app=undefined;
  await whileTargetOpen(async()=>{
-  console.log("Restore fixture: launch with the destination locked");
+  console.log("Restore fixture: relaunch with the destination locked");
   app=await launch(true,[restartArgument]);
   page=await app.firstWindow({timeout:20000});page.setDefaultTimeout(20000);
   await page.getByText(/Core disconnected|core stopped/i).first().waitFor();
@@ -1587,6 +1595,7 @@ try{
  await assertSharedUi(page,"documents",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  await app.close();app=undefined;storageApi.saveConfig(locator,initialStorage);app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
  await page.getByRole("button",{name:"Select project",exact:true}).filter({hasText:"Changed after backup"}).waitFor();
+ clearTimeout(restoreDeadline);
  console.log("Backup restoration: real IPC with Core offline, locked workspace rejection, relaunch fallback, verified copy, committed workspace after relaunch and both original files preserved PASS");
  // The original workspace is a new process. Restore its explicitly attached root,
  // then observe real warm syntax reuse without trusting a previous source hash.
@@ -1710,7 +1719,7 @@ try{
  assert.deepEqual(carriedSheetLink,["https://example.test/columns","https://example.test/record/007"]);
  console.log("Portable project: real export, duplicate refusal, new workspace import, notes/documents and register references retained, existing destination preserved, root and GitHub cache excluded PASS");
 
- await desktopAction(page,"UI/UX");
+ await desktopAction(page,"Lab");
  const importPack=()=>page.evaluate(p=>window.architect.importUiDesignPack(p),project.id);
  assert.equal((await importPack()).created.length,4);
  const library=await page.evaluate(async projectId=>{

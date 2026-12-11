@@ -1,0 +1,14 @@
+[
+  {
+    "id": "coast",
+    "title": "Coastal survey",
+    "body": "Wind from the west. The first stretch is accessible at low tide.",
+    "area": "North coast"
+  },
+  {
+    "id": "ridge",
+    "title": "Ridge trail",
+    "body": "Three hawks crossed the saddle shortly after sunrise.",
+    "area": "East ridge"
+  }
+]

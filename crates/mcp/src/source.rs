@@ -1,0 +1,228 @@
+use rmcp::schemars;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PrototypeSourceRead {
+    pub id: String,
+    /// Pin on every continuation. Omit for the latest saved revision.
+    pub revision: Option<String>,
+    /// Omit to page the tree. A path returns one byte window from that file.
+    pub path: Option<String>,
+    /// Request the paged JSON manifest with section "manifest" when the tree omits it.
+    pub section: Option<String>,
+    pub prefix: Option<String>,
+    pub encoding: Option<SourceEncoding>,
+    pub offset: Option<u64>,
+    pub limit: Option<u32>,
+    pub budget_bytes: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceEncoding {
+    Utf8,
+    Hex,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+enum RuntimeKind {
+    WebStatic,
+    WebModule,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Viewport {
+    Responsive,
+    Fixed,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LibraryPin {
+    id: String,
+    revision: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    into: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    root_hash: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct SourceAnchor {
+    id: String,
+    path: String,
+    r#match: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SourceManifest {
+    /// Explicit source mappings for dynamic and logical elements.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    anchors: Option<Vec<SourceAnchor>>,
+    kind: RuntimeKind,
+    /// Relative entry file in the source tree.
+    entry: String,
+    /// Package names and exact versions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dependencies: Option<BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    viewport: Option<Viewport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    toolchain: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provenance: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    library_pins: Option<Vec<LibraryPin>>,
+    /// Optional published component contract with properties, variants and events.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    component: Option<Value>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(
+    tag = "op",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum SourceOp {
+    /// Inline UTF-8, hex bytes or a completed staged upload. Supply exactly one.
+    Put {
+        path: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hex: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        upload_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mime: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expected_hash: Option<String>,
+    },
+    /// Replace the half-open UTF-8 byte range in the exact hashed file.
+    Patch {
+        path: String,
+        expected_hash: String,
+        start_byte: u64,
+        end_byte: u64,
+        text: String,
+    },
+    Rename {
+        path: String,
+        to: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expected_hash: Option<String>,
+    },
+    Remove {
+        path: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expected_hash: Option<String>,
+    },
+    Copy {
+        from_id: String,
+        from_revision: String,
+        from_path: String,
+        path: String,
+    },
+    /// Import the whole published component tree at an exact revision into an empty prefix.
+    Import {
+        from_id: String,
+        from_revision: String,
+        into: String,
+    },
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SourceUpload {
+    upload_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    offset: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cancel: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Template {
+    ArchitectShell,
+    DiceRoller,
+    FieldNotes,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SourceEdit {
+    /// Stable caller-generated prototype UUID on create.
+    pub id: String,
+    /// Omit for creation. Otherwise provide the exact current revision.
+    pub revision: Option<String>,
+    /// UUID required for a commit. Retry the identical batch with the same request ID.
+    pub request_id: Option<String>,
+    pub name: Option<String>,
+    pub key: Option<String>,
+    pub template: Option<Template>,
+    pub manifest: Option<SourceManifest>,
+    pub operations: Option<Vec<SourceOp>>,
+    /// Make a new revision from an exact historical source revision.
+    pub restore_revision: Option<String>,
+    /// Stage a chunk using offset, SHA-256, totalBytes and hex. Cancel by uploadId.
+    pub upload: Option<SourceUpload>,
+    pub budget_bytes: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SourcePurge {
+    pub id: String,
+    pub revision: String,
+    /// Explicit confirmation is required to permanently delete an active prototype.
+    pub confirm: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResolveElement {
+    pub reference: String,
+    pub budget_bytes: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewOperation {
+    Status,
+    Capture,
+    Inspect,
+    Journey,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SourcePreview {
+    pub id: String,
+    pub revision: String,
+    pub operation: PreviewOperation,
+    pub theme: Option<String>,
+    pub viewport: Option<String>,
+    pub journey: Option<String>,
+    pub budget_bytes: Option<u32>,
+}

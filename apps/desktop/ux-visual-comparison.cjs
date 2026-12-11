@@ -32,6 +32,7 @@ function comparePixels(before,after,width,height,{region,masks,includeDiff=false
 
 function conditions(v){
  return {scenario:v.scenario,theme:v.theme,viewport:v.viewport,source:v.source,version:v.version,
+  ...(v.source==="electron-executable-prototype"?{prototypeId:v.prototypeId,sourceRevision:v.revision}:{}),
   ...(v.screen?{screen:v.screen}:{}),runtime:v.runtime,deviceScaleFactor:v.deviceScaleFactor};
 }
 function incompatibility(v,prior,selection){
