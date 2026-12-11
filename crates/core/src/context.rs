@@ -310,19 +310,39 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
         full["title"]=note["title"].clone();
         full["summary"]=note["summary"].clone();
         if fits(&full,b)? { return Ok(full); }
-        let truncated: Vec<_> = ["title","summary"].into_iter().filter(|key| preview[*key]!=note[*key]).collect();
-        if !truncated.is_empty() {
-            preview["truncatedFields"]=json!(truncated);
-            // Make room for the field names within a previously successful preview budget.
-            let mut excess=wire_size(&preview)?.saturating_sub(b);
-            for key in truncated.into_iter().rev() {
-                if excess==0 { break; }
-                let text=s(&preview,key)?;
-                let shorter=clip(text,text.len().saturating_sub(excess));
-                excess=excess.saturating_sub(text.len()-shorter.len());
-                preview[key]=json!(shorter);
+        let title = s(&preview, "title")?;
+        let summary = s(&preview, "summary")?;
+        let authored_title = s(&note, "title")?;
+        let authored_summary = s(&note, "summary")?;
+        let with_fields = |metadata: &Value, title: &str, summary: &str| {
+            let mut candidate = metadata.clone();
+            candidate["title"] = json!(title);
+            candidate["summary"] = json!(summary);
+            let truncated: Vec<_> = [("title", title, authored_title), ("summary", summary, authored_summary)]
+                .into_iter().filter_map(|(name, displayed, authored)| (displayed != authored).then_some(name))
+                .collect();
+            candidate["truncatedFields"] = json!(truncated);
+            candidate
+        };
+        // Size the actual serialized preview, including its field list and JSON escapes.
+        // Keep the title readable when the caller can only afford one field.
+        let fit_preview = |metadata: &Value| {
+            bounded_text(summary, b, |part| with_fields(metadata, title, part), "metadata summary")
+                .or_else(|_| bounded(with_fields(metadata, title, ""), b))
+                .or_else(|_| bounded_text(title, b, |part| with_fields(metadata, part, ""), "metadata title"))
+                .or_else(|_| bounded(with_fields(metadata, "", ""), b))
+        };
+        if let Ok(candidate) = fit_preview(&preview) {
+            return Ok(candidate);
+        }
+        let mut compact = compact_identity();
+        for key in ["bodyAvailable", "occurredOn", "ruleArea"] {
+            if let Some(value) = preview.get(key) {
+                compact[key] = value.clone();
             }
-            if fits(&preview,b)? { return Ok(preview); }
+        }
+        if let Ok(candidate) = fit_preview(&compact) {
+            return Ok(candidate);
         }
         if base.get("supersededBy").is_some() {
             let mut identity=compact_identity();
@@ -479,6 +499,33 @@ mod tests{
             args["bodyOffset"]=page["nextOffset"].clone();
         }
         assert_eq!(reconstructed,summary);
+        Ok(())
+    }
+
+    #[test]
+    fn short_escaped_metadata_can_use_a_small_preview_budget() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c, "Dispatch");
+        let mut note = add(c, &p, &"Nord 🧭 ".repeat(5), "AI", "Dispatch note.");
+        note["summary"] = json!("\\\"🌊\"\r\n".repeat(9));
+        let current = save_note(c, &note)?;
+        let mut args = json!({"projectId":p,"id":current["id"],"revision":current["revision"]});
+        let full = get(c, &args)?;
+        assert_eq!(full["title"], current["title"]);
+        assert_eq!(full["summary"], current["summary"]);
+        let exact = wire_size(&full)?;
+        assert!(exact > 384);
+        args["budgetBytes"] = json!(exact - 1);
+        let preview = get(c, &args)?;
+        assert_eq!(preview["title"], full["title"]);
+        assert_eq!(preview["truncatedFields"], json!(["summary"]));
+        assert!(wire_size(&preview)? < exact);
+        args["budgetBytes"] = json!(384);
+        let smallest = get(c, &args)?;
+        assert!(wire_size(&smallest)? <= 384);
+        assert!(s(&full, "title")?.starts_with(s(&smallest, "title")?));
+        assert!(s(&full, "summary")?.starts_with(s(&smallest, "summary")?));
+        assert!(smallest["truncatedFields"].as_array().unwrap().iter().any(|field| field == "summary"));
         Ok(())
     }
 
