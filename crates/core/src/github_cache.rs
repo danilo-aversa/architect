@@ -358,6 +358,12 @@ mod tests{
             }
         }
         assert_eq!(links[0]["evidence"]["actions"]["runs"][0]["conclusion"],"failure");
+        let done=Uuid::new_v4().to_string();
+        collaboration::dispatch(&mut c,"work.save",&json!({"projectId":p,"id":done,"requestId":Uuid::new_v4().to_string(),
+            "title":"Next increment","objective":"","status":"Open","nextAction":"Review PR #57. The former review of PR #8 is complete.",
+            "priority":"Normal","owner":"","area":"","links":""})).unwrap();
+        let historical=task_links(&c,&p,&done,&read,&[]).unwrap();
+        assert_eq!(historical.len(),1);assert!(historical[0].get("reviewHint").is_none());
         let mut field=read.clone();field["field"]=json!("actions");
         field["revision"]=receipt["revision"].clone();
         assert!(shared_get(&c,&p,&field).unwrap()["value"].as_str().unwrap().contains("private run"));

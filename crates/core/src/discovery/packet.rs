@@ -47,16 +47,25 @@ pub(super) fn finish(
         stamps.push(stamp(&json!(values))?);
     }
     let revision = stamps.join(".");
+    // The short stamp can prove equality but cannot identify which groups changed.
+    let unchanged = match known {
+        Some(token) if token.len() == 24 => token == stamp(&json!(revision))?,
+        Some(token) => token == revision,
+        None => false,
+    };
+    if unchanged {
+        return context::bounded(
+            json!({"projectId":project,"id":work,"changeCursor":packet["changeCursor"],
+            "packetRevision":known,"unchanged":true}),
+            budget,
+        );
+    }
     let prior = known
         .filter(|token| token.len() == revision.len())
         .map(|s| s.split('.').collect::<Vec<_>>())
         .unwrap_or_default();
     if prior.len() == stamps.len() && prior[0] == stamps[0] {
         let mut delta = json!({"projectId":project,"id":work,"changeCursor":packet["changeCursor"],"packetRevision":revision});
-        if known == Some(&revision) {
-            delta["unchanged"] = json!(true);
-            return context::bounded(delta, budget);
-        }
         let mut changed = serde_json::Map::new();
         let mut removed = Vec::new();
         for (i, keys) in GROUPS.iter().enumerate() {
@@ -81,7 +90,10 @@ pub(super) fn finish(
     }
     packet["packetRevision"] = json!(revision);
     if !context::fits(&packet, budget)? {
-        packet.as_object_mut().unwrap().remove("packetRevision");
+        packet["packetRevision"] = json!(stamp(&json!(revision))?);
+        if !context::fits(&packet, budget)? {
+            packet.as_object_mut().unwrap().remove("packetRevision");
+        }
     }
     context::bounded(packet, budget)
 }
@@ -89,6 +101,38 @@ pub(super) fn finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn short_revision_retains_content_and_checks_scope_before_confirming_equality() {
+        let scope = json!({"architecture":true,"documentId":"d"});
+        let packet = json!({"projectId":"p","work":{"id":"w"},"changeCursor":"8",
+            "linkedKnowledge":[{"id":"n","summary":"a".repeat(710)}]});
+        let first = finish(packet.clone(), &scope, "goal", None, 1024).unwrap();
+        let token = first["packetRevision"].as_str().unwrap();
+        assert_eq!(token.len(), 24);
+        assert_eq!(first["linkedKnowledge"], packet["linkedKnowledge"]);
+        assert_eq!(
+            finish(packet.clone(), &scope, "goal", Some(token), 1024).unwrap()["unchanged"],
+            true
+        );
+        let mut updated = packet.clone();
+        updated["linkedKnowledge"][0]["id"] = json!("x");
+        assert_eq!(
+            finish(updated, &scope, "goal", Some(token), 1024).unwrap()["linkedKnowledge"][0]["id"],
+            "x"
+        );
+        for (different_scope, query, budget) in [
+            (json!({"architecture":true}), "goal", 1024),
+            (scope.clone(), "different", 1024),
+            (scope.clone(), "goal", 1040),
+        ] {
+            let reset =
+                finish(packet.clone(), &different_scope, query, Some(token), budget).unwrap();
+            assert!(reset["work"].is_object());
+            assert_ne!(reset["packetRevision"], token);
+        }
+        let no_room = finish(packet.clone(), &scope, "goal", None, 930).unwrap();
+        assert_eq!(no_room, packet);
+    }
     #[test]
     fn delta_replaces_changed_groups_and_resets_after_a_scope_or_query_change() {
         let packet = json!({"projectId":"p","work":{"id":"w","revision":"1"},"changeCursor":"8",
