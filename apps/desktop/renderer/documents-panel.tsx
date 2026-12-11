@@ -183,7 +183,9 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  {history&&<Layout className="arch-block"><Layout className="context-tools"><Text as="h2">{history.kind==="section"?"Section":"Document"} history</Text><Button icon="close" onClick={()=>setHistory(null)}>Close history</Button></Layout>{history.items.map(v=><AccordionSection key={v.revision} label={`r${v.revision} · ${v.title}`}>{"body" in v?<><DocumentReader pageId={v.id} title={v.title} source={v.body} label="Historical section content"
    renderContentBlock={pin=><ContentBlockCard key={pin.revision} parent={{...v,projectId}} pin={pin}/>}/>
    {section?.id===v.id&&!section.archived&&!doc.archived&&<Button icon="edit" disabled={busy} onClick={()=>{
-     if(!confirmSection())return;setSection({...section,title:v.title,body:v.body,blockEdits:undefined});setSectionDirty(true);setHistory(null);
+     if(!confirmSection())return;
+     draftVersion.current++;
+     setSection({...section,title:v.title,body:v.body,blockEdits:undefined});setSectionDirty(true);setHistory(null);
    }}>Use as draft</Button>}</>:<Text as="p">{v.summary}</Text>}</AccordionSection>)}{history.nextOffset!==null&&<Button icon="down" onClick={()=>showHistory(history.kind,history.nextOffset!)}>More revisions</Button>}</Layout>}
  {!section&&doc.revision&&<WorkspaceEmpty icon="file" message="Select a section"/>}
  {doc?.revision&&<ArchitectureBacklinks key={doc.id} projectId={projectId} targetKind="document" targetId={doc.id} onOpen={(id,archived)=>{if(confirmDoc())onOpenArchitecture(id,archived);}}/>}

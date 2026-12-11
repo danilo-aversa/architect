@@ -1078,6 +1078,25 @@ try{
  await desktopTest.confirmRendererAction(page,()=>authoredChild.click(),true,/Discard unsaved section changes/);
  await page.waitForFunction(expected=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value===expected,childBody);
  console.log("MCP DOCUMENT DRAFT PASS delayed refresh kept new desktop input");
+ await page.getByRole("button",{name:"Section history",exact:true}).click();
+ const firstChildRevision=page.getByRole("button",{name:"r1 · MCP authored child",exact:true});
+ await firstChildRevision.click();
+ const useHistoricalDraft=page.locator(".wb-accordion-item").filter({has:firstChildRevision}).getByRole("button",{name:"Use as draft",exact:true});
+ await useHistoricalDraft.waitFor();
+ const peerChildBody="MCP updated child while its historical revision was open.";
+ const historyRefresh=await deferCoreReply(app,"document.section.get",{documentId:outline.documentId,id:newSection.id},"3");
+ try{
+  const replay=await tool("update_document_section",{documentId:outline.documentId,id:newSection.id,revision:"2",body:peerChildBody});
+  assert.equal(replay.isError,false,replay.content[0]?.text);
+  await historyRefresh.wait();
+  await useHistoricalDraft.click();
+  await historyRefresh.release();
+  await page.getByText("AI updated this section. Your draft is preserved; reload before saving.",{exact:true}).waitFor();
+  assert.equal(await childEditor.inputValue(),"New section from MCP.");
+ }finally{await historyRefresh.release();}
+ await desktopTest.confirmRendererAction(page,()=>authoredChild.click(),true,/Discard unsaved section changes/);
+ await page.waitForFunction(expected=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value===expected,peerChildBody);
+ console.log("MCP DOCUMENT HISTORY DRAFT PASS delayed refresh kept the historical revision");
  console.log("MCP document section creation: native persistence, hierarchy, UI refresh, safe retry, stale and foreign scope denial PASS");
  await desktopAction(page,"AI context");
  console.log("Documents MCP: scoped outline, exact revision body window, authorized section update, stale and foreign-document denial PASS");
