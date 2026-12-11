@@ -181,6 +181,8 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
  const [chosen,setChosen]=useState(value.initialScreen||""),[theme,setTheme]=useState<"Current"|"Light"|"Dark">("Current");
  const [info,setInfo]=useState(false),[full,setFull]=useState(false),[error,setError]=useState("");
  const [diagnostics,setDiagnostics]=useState(false);
+ const [recording,setRecording]=useState<{guestId:number;revision:string}|null>(null),[recordBusy,setRecordBusy]=useState(false);
+ const recordRef=useRef(recording);recordRef.current=recording;
  const [shareModes,setShareModes]=useState<Array<"local"|"remote">>([]),[sharing,setSharing]=useState(false),[captureNotice,setCaptureNotice]=useState("");
  const [raster,setRaster]=useState<DisplayRaster|null>(null);
  const [externalFrame,setExternalFrame]=useState<{screen:string;revision:string;theme:string;width:number;height:number}|null>(null);
@@ -230,6 +232,32 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
   void Promise.all(modes.map(async mode=>{try{const status=await window.architect.mcpStatus(mode);return status.active&&status.projectId===projectId&&status.uiLab&&status.architectureShared?mode:null;}catch{return null;}})).then(values=>{if(active)setShareModes(values.filter((v):v is "local"|"remote"=>v!==null));});
   return()=>{active=false;};
  },[info,projectId,!!source]);
+ useEffect(()=>{
+  return()=>{const r=recordRef.current;if(r)void window.architect.prototypeRecord({projectId,id,...r,action:"cancel"}).catch(()=>{});};
+ },[projectId,id]);
+ useEffect(()=>{
+  if(recording&&recording.revision!==shown?.revision){void window.architect.prototypeRecord({projectId,id,...recording,action:"cancel"}).catch(()=>{});setRecording(null);}
+ },[shown?.revision,projectId,id,recording]);
+ async function toggleRecording(){
+  if(!source||!shown||recordBusy)return;
+  setRecordBusy(true);setError("");setCaptureNotice("");
+  try{
+   if(recording){
+    const result=await window.architect.prototypeRecord({projectId,id,...recording,action:"stop"});
+    setRecording(null);
+    const recipe=JSON.stringify({id,revision:recording.revision,operation:"capture",steps:result.steps||[]});
+    if(!await window.architect.copyText(recipe))throw Error("Could not copy interaction recipe");
+    setCaptureNotice("Recipe copied ("+(result.steps?.length||0)+" steps"+(result.unsupported?", "+result.unsupported+" unsupported":"")+(result.truncated?", limited":"")+")");
+    setInfo(true);
+   }else{
+    if(!window.confirm("Record clicks and text typed in this prototype for up to 60 seconds? Use synthetic data only. The recipe is copied locally when you stop."))return;
+    const guest=document.getElementById(viewerId)?.querySelector("webview") as (HTMLElement&{getWebContentsId():number})|null;
+    if(!guest)throw Error("Presentation is not ready");
+    const request={guestId:guest.getWebContentsId(),revision:shown.revision};
+    await window.architect.prototypeRecord({projectId,id,...request,action:"start"});setRecording(request);setInfo(false);
+   }
+  }catch(e){setError(String(e));}finally{setRecordBusy(false);}
+ }
  async function shareCapture(mode:"local"|"remote"){
   if(!source||!shown||sharing)return;
   setSharing(true);setCaptureNotice("");setError("");
@@ -251,11 +279,12 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
  const size=displayed?.image||frame||shownExternal;
  const fields=[["Design",name],["Revision",source?shown?.revision:external?shownExternal?.revision:displayed?.revision||revision],["Screen",displayed?displayed.screen:selected?.label],["Saved revision",source&&shown?.revision!==revision?revision:undefined],["Source",source?"Executable source":displayed?.source||(external?"Project renderer":composition?"Prototype":specimen||fixture?"Current implementation":saved?"Saved reference":undefined)],["Theme",displayed?.theme||shownExternal?.theme||((composition||specimen)?actualTheme:undefined)],["Entry point",source?.entry],["Viewport",source&&shown?shown.width+" × "+shown.height+" CSS px":undefined],["CSS scale",source&&shown?(Math.abs(shown.cssScale-1)<.001?"1:1":Math.round(shown.cssScale*100)+"%"):undefined],["Device pixel ratio",source&&shown?String(shown.scale):undefined],["Toolchain",source&&shown?.toolchain],["Resolution",size&&size.width+" × "+size.height],["Application version",displayed?.version||(!saved&&!fixture?__ARCHITECT_VERSION__:undefined)],["Capture date",displayed?.capturedAt],["Reference hash",displayed?.hash]];
  return <Layout id={viewerId} className="design-viewer" aria-label="Design presentation">
-  <PresentationTools canPick={!!source&&!!shown} selecting={selecting} toggle={()=>setSelecting(v=>!v)} stop={()=>setSelecting(false)} sticky={info||!!error} activity={activity}>
+  <PresentationTools canPick={!!source&&!!shown} selecting={selecting} toggle={()=>setSelecting(v=>!v)} stop={()=>setSelecting(false)} sticky={info||!!error||!!recording} activity={activity}>
    {onBack&&!full&&<Button presentation="icon" aria-label="Back to design gallery" onClick={onBack}><Icon name="previous"/></Button>}
    {options.length>1&&<FieldSelect aria-label="Design screen" value={selected.id} onChange={e=>setChosen(e.target.value)}>{options.map(o=><FieldOption key={o.id} value={o.id}>{o.label}</FieldOption>)}</FieldSelect>}
    {(composition||specimen||fixture)&&<FieldSelect aria-label="Design theme" value={theme} onChange={e=>setTheme(e.target.value as typeof theme)}>{["Current","Light","Dark"].map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>}
    <Button presentation="icon" aria-label={full?"Exit fullscreen":"Fullscreen"} onClick={()=>void toggleFullscreen()}><Icon name={full?"restore":"maximize"}/></Button>
+   {source&&shown&&<Button presentation="icon" aria-label={recording?"Stop recording and copy recipe":"Record interactions"} aria-pressed={!!recording} disabled={recordBusy} onClick={()=>void toggleRecording()}><Icon name={recording?"stop":"play"}/></Button>}
    {source&&shown&&<Button presentation="icon" aria-label="Visual diagnostics" aria-pressed={diagnostics} onClick={()=>setDiagnostics(v=>!v)}><Icon name="warning"/></Button>}
    <Button presentation="icon" aria-label="Information" aria-expanded={info} onClick={()=>setInfo(v=>!v)}><Icon name="info"/></Button>
   </PresentationTools>
