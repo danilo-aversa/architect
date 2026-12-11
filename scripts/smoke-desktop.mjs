@@ -1439,6 +1439,10 @@ try{
  await page.getByRole("button",{name:"Clean now",exact:true}).click();
  const janitor=await page.evaluate(()=>window.architect.janitorRun());assert.ok(janitor.last);assert.ok(janitor.activeTemp.startsWith(initialStorage.paths.temp));await assert.rejects(access(staleLog));await assert.rejects(access(manualLog));await access(keepFile);assert.ok(janitor.categories.data.bytes>0);console.log("JANITOR PASS installed executable automatic cleanup, manual cleanup, protected unknown file and storage inventory");
  await assertSharedUi(page,"settings",{snapshot:true,app});
+ // Bound the multi-process restart journey even if a native dialog blocks Electron.
+ const restoreDeadline=setTimeout(()=>{console.error("Restore fixture did not finish within three minutes");process.exit(1);},180000);
+ restoreDeadline.unref();
+ console.log("Restore fixture: verify that a hard link to the live database is refused");
  const liveAlias=join(data,"live-database-alias.sqlite");
  await link(join(initialStorage.paths.data,"architect.sqlite"),liveAlias);
  await app.evaluate(({dialog},alias)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[alias]});},liveAlias);
@@ -1448,6 +1452,7 @@ try{
  await page.getByRole("status").filter({hasText:"Backup saved"}).waitFor();
  await page.evaluate(async p=>window.architect.call("project.update",{projectId:p,name:"Changed after backup",root:null}),project.id);
  client.stdin.end();client.kill();client=undefined;
+ console.log("Restore fixture: verified backup, shutting down the original workspace");
  await app.close();app=undefined;
 
  const damagedDirectory=join(data,"damaged-workspace");await mkdir(damagedDirectory);
@@ -1456,6 +1461,7 @@ try{
  storageApi.saveConfig(locator,{...initialStorage,paths:{...initialStorage.paths,data:damagedDirectory}});
  app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
  await page.getByText(/Core disconnected|core stopped/i).first().waitFor();
+ console.log("Restore fixture: damaged workspace opened in recovery mode");
  await page.getByRole("button",{name:"Settings",exact:true}).click();
  await app.evaluate(({app,dialog},paths)=>{
   let i=0;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths[i++]]});
@@ -1466,6 +1472,7 @@ try{
  await page.getByRole("status").filter({hasText:"Restored copy created"}).waitFor();
  assert.equal((await readFile(join(restoreDirectory,"architect.sqlite"))).subarray(0,16).toString(),"SQLite format 3\0");
  assert.deepEqual(await readFile(damagedDb),damaged);
+ console.log("Restore fixture: independent copy recovered with the original database preserved");
  const openRestored=page.getByRole("button",{name:"Open restored copy",exact:true});
  const owner=new coreClient.CoreClient(join(applicationDir,"resources","core","architect-core.exe"),join(restoreDirectory,"architect.sqlite"));
  async function whileTargetOpen(test){
@@ -1477,6 +1484,7 @@ try{
   await page.getByRole("status").filter({hasText:"Workspace already open in another Architect process"}).waitFor();
   assert.equal(JSON.parse(await readFile(locator,"utf8")).paths.data,damagedDirectory);
  });
+ console.log("Restore fixture: second owner refused, switch after the lock is released");
  assert.equal((await page.evaluate(()=>window.architect.openRestored())).opened,true);
  const [restartArgument]=await app.evaluate(()=>globalThis.__restoreArgs.filter(arg=>arg.startsWith("--architect-open-workspace=")));
  assert.ok(restartArgument);
@@ -1484,6 +1492,7 @@ try{
  await app.evaluate(({app})=>{app.quit=globalThis.__originalArchitectQuit;});
  await app.close();app=undefined;
  await whileTargetOpen(async()=>{
+  console.log("Restore fixture: relaunch with the destination locked");
   app=await launch(true,[restartArgument]);page=await app.firstWindow();page.setDefaultTimeout(20000);
   const fallback=await page.evaluate(()=>window.architect.storageInfo());
   assert.equal(fallback.paths.data,damagedDirectory);
@@ -1501,6 +1510,7 @@ try{
  await assertSharedUi(page,"documents",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  await app.close();app=undefined;storageApi.saveConfig(locator,initialStorage);app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
  await page.getByRole("button",{name:"Select project",exact:true}).filter({hasText:"Changed after backup"}).waitFor();
+ clearTimeout(restoreDeadline);
  console.log("Backup restoration: real IPC with Core offline, locked workspace rejection, relaunch fallback, verified copy, committed workspace after relaunch and both original files preserved PASS");
  // The original workspace is a new process. Restore its explicitly attached root,
  // then observe real warm syntax reuse without trusting a previous source hash.
