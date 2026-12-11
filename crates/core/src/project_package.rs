@@ -127,6 +127,9 @@ mod tests{
   let mut target=init(Connection::open_in_memory().unwrap()).unwrap();
   dispatch(&mut target,"project.create",&json!({"name":"Already here"})).unwrap();
   let r=import(&mut target,&file).unwrap();assert_eq!(r["project"]["id"],p);assert!(r["project"]["root"].is_null());
+  let source_cursor=dispatch(&mut source,"context.overview",&json!({"projectId":p})).unwrap()["resumeCursor"].clone();
+  assert!(dispatch(&mut target,"context.changes",&json!({"projectId":p,"since":source_cursor})).is_err());
+  assert!(dispatch(&mut source,"context.changes",&json!({"projectId":p,"since":source_cursor})).is_ok());
   assert_eq!(get_note(&target,&p,&id).unwrap()["title"],"Second");
   assert_eq!(target.query_row("SELECT count(*) FROM note_history WHERE project_id=?",[&p],|r|r.get::<_,i64>(0)).unwrap(),2);
   assert_eq!(target.query_row("SELECT count(*) FROM projects",[],|r|r.get::<_,i64>(0)).unwrap(),2);

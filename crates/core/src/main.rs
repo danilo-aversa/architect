@@ -29,7 +29,7 @@ mod github_cache;
 mod chronology;
 mod knowledge_collections;
 
-const SCHEMA_VERSION:i64=23;
+const SCHEMA_VERSION:i64=24;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const PROJECT: &str = "id,name,root,updated_at,seq";
@@ -112,6 +112,7 @@ PRAGMA user_version=1;
     if version < 21 && target >= 21 { architecture::source::migrate(&mut c)?; }
     if version < 22 && target >= 22 { content_blocks::migrate(&mut c)?; }
     if version < 23 && target >= 23 { content_blocks::index::migrate(&mut c)?; }
+    if version < 24 && target >= 24 { context::migrate_change_cursors(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
