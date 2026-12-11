@@ -182,6 +182,7 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
  const [info,setInfo]=useState(false),[full,setFull]=useState(false),[error,setError]=useState("");
  const [diagnostics,setDiagnostics]=useState(false),[scenarioId,setScenarioId]=useState("");
  const [compareOpen,setCompareOpen]=useState(false),[revisionOptions,setRevisionOptions]=useState<string[]>([]),[priorRevision,setPriorRevision]=useState(""),[compareBusy,setCompareBusy]=useState(false),[compareResult,setCompareResult]=useState<Awaited<ReturnType<typeof window.architect.prototypeCompareRevisions>>|null>(null),[compareView,setCompareView]=useState<"split"|"diff">("split");
+ const [compareViewport,setCompareViewport]=useState("1320x850");
  const compareTicket=useRef(0);
  const [recording,setRecording]=useState<{guestId:number;revision:string}|null>(null),[recordBusy,setRecordBusy]=useState(false);
  const recordRef=useRef(recording);recordRef.current=recording;
@@ -279,12 +280,12 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
    setRevisionOptions(revisions);setPriorRevision(revisions[0]||"");
   }).catch(e=>{if(live)setError(String(e));});
   return()=>{live=false;++compareTicket.current;setCompareBusy(false);};
- },[compareOpen,projectId,id,shown?.revision,!!source]);
+ },[compareOpen,projectId,id,shown?.revision,shown?.scenarioId,actualTheme,compareViewport,!!source]);
  async function compareRevisions(){
   if(!shown||!priorRevision||compareBusy)return;
   const ticket=++compareTicket.current;setCompareBusy(true);setError("");setCompareResult(null);
   try{
-   const result=await window.architect.prototypeCompareRevisions({projectId,id,revision:shown.revision,baselineRevision:priorRevision,theme:actualTheme,viewport:"1320x850"});
+   const result=await window.architect.prototypeCompareRevisions({projectId,id,revision:shown.revision,baselineRevision:priorRevision,theme:actualTheme,viewport:compareViewport,parameters:shown.scenarios?.find(s=>s.id===shown.scenarioId)?.parameters});
    if(ticket===compareTicket.current){setCompareResult(result);setCompareView("split");}
   }catch(e){if(ticket===compareTicket.current)setError(String(e));}finally{if(ticket===compareTicket.current)setCompareBusy(false);}
  }
@@ -315,7 +316,7 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
     <Button icon="view" disabled={!priorRevision||compareBusy} onClick={()=>void compareRevisions()}>Compare with r{shown.revision}</Button>
     <Button presentation="icon" aria-label="Close revision comparison" onClick={()=>setCompareOpen(false)}><Icon name="close"/></Button>
    </Layout>
-   <Text as="small" className="muted">1320 × 850 · {actualTheme} · isolated default state</Text>
+   <Layout className="context-tools"><FieldSelect aria-label="Comparison viewport" disabled={compareBusy} value={compareViewport} onChange={e=>setCompareViewport(e.target.value)}>{["850x580","1024x640","1320x850","1920x1080"].map(v=><FieldOption key={v} value={v}>{v.replace("x"," × ")}</FieldOption>)}</FieldSelect><Text as="small" className="muted">{actualTheme} · {shown.scenarios?.find(s=>s.id===shown.scenarioId)?.label||"Default"} · isolated</Text></Layout>
    {compareBusy&&<Text role="status">Rendering both revisions…</Text>}
    {compareResult&&<><Layout className="context-tools"><Button aria-pressed={compareView==="split"} onClick={()=>setCompareView("split")}>Before / after</Button>{compareResult.diff&&<Button aria-pressed={compareView==="diff"} onClick={()=>setCompareView("diff")}>Differences</Button>}<Text as="small">{compareResult.comparison.status==="compared"?String(Math.round((compareResult.comparison.ratio||0)*10000)/100)+"% changed pixels":compareResult.comparison.reason}</Text></Layout>
    {compareView==="diff"&&compareResult.diff?<PrototypeImage key="diff" mime="image/png" hex={compareResult.diff} alt="Visual differences"/>:<PrototypeComparison><PrototypeImage key={"before:"+compareResult.before.revision} mime="image/png" hex={compareResult.before.hex} alt={"Revision "+compareResult.before.revision}/><PrototypeImage key={"after:"+compareResult.after.revision} mime="image/png" hex={compareResult.after.hex} alt={"Revision "+compareResult.after.revision}/></PrototypeComparison>}</>}
