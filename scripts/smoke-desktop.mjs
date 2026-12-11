@@ -358,7 +358,11 @@ try{
  await page.getByRole("textbox",{name:"Register or column name"}).fill("Technology register");
  await page.getByRole("button",{name:"Save register",exact:true}).click();
  await page.getByRole("button",{name:"Add column",exact:true}).click();
- await page.getByRole("textbox",{name:"Register or column name"}).fill("Technology");
+ const columnName=page.getByRole("textbox",{name:"Register or column name"});
+ await columnName.fill("Technology");
+ await verifyDraftPreventsNativeClose(app);
+ await desktopTest.confirmDesktopAction(page,()=>page.getByRole("button",{name:"New register",exact:true}).click(),false,/Discard unsaved register changes/);
+ assert.equal(await columnName.inputValue(),"Technology");
  await page.getByRole("button",{name:"Save register",exact:true}).click();
  await page.getByRole("button",{name:"Add row",exact:true}).click();
  await page.getByRole("textbox",{name:"Technology row 1",exact:true}).fill("Rust");
@@ -393,6 +397,8 @@ try{
  };
  const registerProject=await page.evaluate(async()=>(await window.architect.call("project.list",{})).items[0].id);
  await openPaste();
+ await verifyDraftPreventsNativeClose(app);
+ assert.equal(await pasteDialog.getByRole("button",{name:"Apply paste",exact:true}).isEnabled(),true);
  await page.evaluate(async projectId=>{
   const list=await window.architect.call("register.list",{projectId,limit:40});
   const registerId=list.items.find(table=>table.name==="Imported data").id;
@@ -423,6 +429,7 @@ try{
  await savedViewDialog.getByRole("button",{name:"Move Description up",exact:true}).click();
  await savedViewDialog.getByRole("spinbutton",{name:"Description width",exact:true}).fill("260");
  await savedViewDialog.getByRole("checkbox",{name:"Show Code",exact:true}).uncheck();
+ await verifyDraftPreventsNativeClose(app);
  await savedViewDialog.getByRole("button",{name:"Save view",exact:true}).click();
  await page.getByText("Register view saved",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
@@ -480,11 +487,16 @@ try{
  await columnDialog.getByRole("button",{name:"Preview changes",exact:true}).click();
  await columnDialog.getByRole("status").filter({hasText:"2 incompatible"}).waitFor();
  assert.equal(await columnDialog.getByRole("button",{name:"Apply column change",exact:true}).isEnabled(),false);
- await columnDialog.getByRole("combobox",{name:"Column to edit",exact:true}).selectOption({label:"Cost"});
+ const selectCost=()=>columnDialog.getByRole("combobox",{name:"Column to edit",exact:true}).selectOption({label:"Cost"});
+ await desktopTest.confirmDesktopAction(page,selectCost,false,/Discard unsaved column changes/);
+ assert.equal(await columnDialog.getByRole("textbox",{name:"Column name",exact:true}).inputValue(),"Code");
+ assert.equal(await columnDialog.getByRole("status").filter({hasText:"2 incompatible"}).isVisible(),true);
+ await desktopTest.confirmDesktopAction(page,selectCost,true,/Discard unsaved column changes/);
  await columnDialog.getByRole("textbox",{name:"Column name",exact:true}).fill("Total");
  await columnDialog.getByRole("combobox",{name:"New column type",exact:true}).selectOption({label:"Number"});
  await columnDialog.getByRole("button",{name:"Preview changes",exact:true}).click();
  await columnDialog.getByRole("status").filter({hasText:"2 cells to convert · 0 incompatible"}).waitFor();
+ await verifyDraftPreventsNativeClose(app);
  await columnDialog.getByRole("button",{name:"Apply column change",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Column updated"}).waitFor();
  await page.getByRole("textbox",{name:"Total row 1",exact:true}).waitFor();

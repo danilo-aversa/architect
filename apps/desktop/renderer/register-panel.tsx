@@ -11,6 +11,18 @@ const api=window.architect;
 const kinds=["Text","Long text","Number","Date","Boolean","Select","Link","Record reference"];
 const blank:Cell={value:null,revision:"0"};
 const display=(v:Scalar)=>v===null?"":String(v);
+function useRegisterDraftProtection(dirty:boolean){
+ useEffect(()=>{
+  if(!dirty)return;
+  function protectDraft(event:BeforeUnloadEvent){
+   event.preventDefault();
+   event.returnValue="";
+  }
+  window.addEventListener("beforeunload",protectDraft);
+  return ()=>window.removeEventListener("beforeunload",protectDraft);
+ },[dirty]);
+}
+
 function CellEditor({row,col,cell,onSave}:{row:Row;col:Column;cell:Cell;onSave:(v:Scalar,revision:string)=>Promise<void>}){
  const [draft,setDraft]=useState(display(cell.value)),[base,setBase]=useState(cell),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  useEffect(()=>{if(!dirty&&!busy){setDraft(display(cell.value));setBase(cell);setError("");}},[cell.revision,cell.value,dirty,busy]);
@@ -122,6 +134,7 @@ function RegisterPasteDialog({projectId,result,onApply,onClose}: {
  const [text,setText] = useState("");
  const [preview,setPreview] = useState<{rows:number;columns:number;edits:CellEdit[]} | null>(null);
  const [busy,setBusy] = useState(false), [error,setError] = useState("");
+ useRegisterDraftProtection(text!=="");
  function clearPreview(){setPreview(null);setError("");}
  async function prepare(){
   setBusy(true);setError("");setPreview(null);
@@ -179,13 +192,19 @@ function RegisterViewDialog({target,columns,onSave,onClose}: {
  target:RegisterView|null;columns:Column[];onSave:(name:string,columns:ViewColumn[])=>Promise<void>;onClose:()=>void;
 }) {
  const [name,setName]=useState(target?.name??"");
- const [order,setOrder]=useState<ViewDraftColumn[]>(()=>{
+ const [initialOrder]=useState<ViewDraftColumn[]>(()=>{
   const visible=target?.settings.columns??columns.map(column=>({id:column.id,width:null}));
   const indices=new Map(visible.map((column,index)=>[column.id,index]));
   return [...columns].sort((a,b)=>(indices.get(a.id)??columns.length)-(indices.get(b.id)??columns.length))
    .map(column=>({column,visible:indices.has(column.id),width:String(visible.find(item=>item.id===column.id)?.width??"")}));
  });
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
+ const [order,setOrder]=useState(initialOrder);
+ const changed=order.some((item,index)=>{
+  const original=initialOrder[index];
+  return item.column.id!==original.column.id||item.visible!==original.visible||item.width!==original.width;
+ });
+ useRegisterDraftProtection(name!==(target?.name??"")||changed);
  function patch(index:number,value:Partial<Pick<ViewDraftColumn,"visible"|"width">>){
   setOrder(previous=>previous.map((column,i)=>i===index?{...column,...value}:column));
  }
@@ -276,6 +295,10 @@ function ColumnEditDialog({projectId,register,onBusy,onSaved,onClose}:{
  const [preview,setPreview]=useState<ColumnPreview|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
  const lock=useRef(false);
+ const source=register.columns.find(c=>c.id===draft.id)??initial;
+ const explicitDefault=defaultOn!==(source.defaultValue!=null)||defaultOn&&defaultInput!==display(source.defaultValue??null);
+ const dirty=draft.name!==source.name||draft.kind!==source.kind||options!==source.options.join("\n")||explicitDefault;
+ useRegisterDraftProtection(dirty);
  function revise(next:Column){
   setDraft(next);setPreview(null);setError("");
  }
@@ -283,9 +306,7 @@ function ColumnEditDialog({projectId,register,onBusy,onSaved,onClose}:{
   if(lock.current||!draft.name.trim()||(apply&&(!preview||preview.incompatible||preview.blockedViews.length)))return;
   lock.current=true;setBusy(true);onBusy(true);setError("");
   try{
-   const source=register.columns.find(c=>c.id===draft.id);
    const selectedOptions=draft.kind==="Select"?optionLines(options):[];
-   const explicitDefault=defaultOn!==(source?.defaultValue!=null)||defaultOn&&defaultInput!==display(source?.defaultValue??null);
    const input={projectId,registerId:register.id,columnId:draft.id,revision:register.revision,
     name:draft.name,kind:draft.kind,options:selectedOptions,...(explicitDefault?{defaultValue:defaultOn?configuredValue(draft.kind,selectedOptions,defaultInput):null}:{})};
    if(apply&&preview){
@@ -303,6 +324,7 @@ function ColumnEditDialog({projectId,register,onBusy,onSaved,onClose}:{
   <FieldGroup disabled={busy}>
    <FieldLabel>Column<FieldSelect aria-label="Column to edit" value={draft.id} onChange={e=>{
     const col=register.columns.find(c=>c.id===e.target.value);
+    if(dirty&&!confirm("Discard unsaved column changes?"))return;
     if(col){revise(col);setOptions(col.options.join("\n"));setDefaultOn(col.defaultValue!=null);setDefaultInput(display(col.defaultValue??null));}
    }}>{register.columns.map(col=><FieldOption key={col.id} value={col.id}>{col.name}</FieldOption>)}</FieldSelect></FieldLabel>
    <FieldLabel>Name<FieldInput aria-label="Column name" value={draft.name} onChange={e=>revise({...draft,name:e.target.value})} maxLength={128}/></FieldLabel>
@@ -536,15 +558,26 @@ export function RegisterPanel({projectId,onClose,onOpenReference,tabs}:{projectI
  useEffect(()=>api.onRegisterChanged(change=>{if(change.projectId===projectId&&change.registerId===active){if(hasDraft()||hasPending()){setMessage("Register updated by AI. Draft preserved; refresh after saving or resetting.");}else{void load();setMessage("Register updated by AI");}}}),[projectId,active,query,sort,direction,filters,offset,activeView?.id,activeView?.revision]);
  function hasDraft(){return !!document.querySelector('.register-dialog [data-dirty="true"]');}
  function hasPending(){return !!document.querySelector('.register-dialog [data-saving="true"]');}
- function canLeave(){if(hasPending()||writeLock.current){setMessage("A save is in progress.");return false;}if(!hasDraft())return true;if(!confirm("Discard unsaved cell edits?"))return false;setEditorEpoch(v=>v+1);return true;}
+ const initialName=mode==="rename"?result?.register.name:"";
+ const formDirty=!!mode&&(name!==initialName||kind!=="Text"||options!==""||defaultOn);
+ useRegisterDraftProtection(formDirty);
+ function canLeave(scope:"cells"|"register"="cells"){
+  if(hasPending()||writeLock.current){setMessage("A save is in progress.");return false;}
+  const cells=hasDraft();
+  if(scope==="register"&&formDirty){
+   if(!confirm("Discard unsaved register changes?"))return false;
+  }else if(cells&&!confirm("Discard unsaved cell edits?"))return false;
+  if(cells)setEditorEpoch(v=>v+1);
+  return true;
+ }
  function resetPaging(){setOffset(0);setPrevious([]);}
  useEffect(()=>{const handler=(e:BeforeUnloadEvent)=>{if(hasDraft()||hasPending()||writeLock.current){e.preventDefault();e.returnValue="";}};window.addEventListener("beforeunload",handler);return()=>window.removeEventListener("beforeunload",handler);},[]);
- function choose(id:string){if(id===active||writeLock.current||!canLeave())return;setLinked(null);setResult(null);setMode("");setQuery("");setSort("");setDirection("asc");setFilters([]);resetPaging();setActive(id);}
+ function choose(id:string){if(id===active||writeLock.current||!canLeave("register"))return;setLinked(null);setResult(null);setMode("");setQuery("");setSort("");setDirection("asc");setFilters([]);resetPaging();setActive(id);}
  function chooseLinkedRegister(kind:LinkedRegisterKind){
-  if(linked===kind||!canLeave())return;
+  if(linked===kind||!canLeave("register"))return;
   setLinked(kind);setActive(null);setResult(null);setMode("");setMessage("");
  }
- function form(m:string){if(!canLeave())return;setLinked(null);setMode(m);setName(m==="rename"?result?.register.name||"":"");setKind("Text");setOptions("");setDefaultOn(false);setDefaultInput("");setMessage("");}
+ function form(m:string){if(!canLeave("register"))return;setLinked(null);setMode(m);setName(m==="rename"?result?.register.name||"":"");setKind("Text");setOptions("");setDefaultOn(false);setDefaultInput("");setMessage("");}
  async function mutate(){if(writeLock.current||!name.trim())return;writeLock.current=true;setBusy(true);setMessage("");try{
     let id=active;if(mode==="new"){id=crypto.randomUUID();await api.call("register.create",{projectId,registerId:id,name});}
     else if(result&&id){
@@ -563,7 +596,7 @@ export function RegisterPanel({projectId,onClose,onOpenReference,tabs}:{projectI
     }catch(e){try{const current=await api.call<Cell>("register.cell.get",{projectId,registerId:id,rowId:row.id,columnId:col.id});setResult(prev=>prev?.register.id===id?{...prev,items:prev.items.map(r=>r.id===row.id?{...r,cells:{...r.cells,[col.id]:current}}:r)}:prev);}catch{}throw e;}
  }
  async function importCsv(format=delimiter){
-    if(!canLeave())return;writeLock.current=true;setBusy(true);setMessage("");
+    if(!canLeave("register"))return;writeLock.current=true;setBusy(true);setMessage("");
     try{const r=await api.importRegister(projectId,format);if(r?.imported){setLinked(null);setResult(null);setMode("");setQuery("");setSort("");setDirection("asc");setFilters([]);resetPaging();setActive(r.register.id);await list();setMessage("Imported "+r.rows+" rows as text"+(r.registers?" across "+r.registers.length+" registers":""));}}
     catch(e){setMessage(String(e));}finally{writeLock.current=false;setBusy(false);}
  }
@@ -615,7 +648,7 @@ export function RegisterPanel({projectId,onClose,onOpenReference,tabs}:{projectI
  }):allColumns.map(column=>({...column,width:undefined}));
  function csv(v:Scalar){let s=display(v);if(typeof v==="string"&&/^[\s]*[=+\-@]|^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}
  async function copyPage(){if(!result)return;if(hasDraft()||hasPending()){setMessage("Save or reset cell drafts before copying.");return;}const c=visibleColumns;const output=[c.map(x=>csv(x.name)).join(","),...result.items.map(r=>c.map(x=>csv((r.cells[x.id]||blank).value)).join(","))].join("\r\n");try{if(new TextEncoder().encode(output).length>65536)throw Error("Page exceeds clipboard limit; use the project JSON export or filter rows");await api.copyText(output);setMessage("Current page CSV copied");}catch(e){setMessage(String(e));}}
- return <WorkspacePage title="Knowledge" tabs={tabs} className="register-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy} headerActions={<Button icon="settings" size="small" disabled={busy} aria-pressed={editing} onClick={()=>{if(canLeave())setEditing(v=>!v);}}>{editing?"Read registers":"Manage registers"}</Button>}>
+ return <WorkspacePage title="Knowledge" tabs={tabs} className="register-dialog" onClose={onClose} canLeave={()=>canLeave("register")} closeDisabled={busy} headerActions={<Button icon="settings" size="small" disabled={busy} aria-pressed={editing} onClick={()=>{if(canLeave("register")){setMode("");setEditing(v=>!v);}}}>{editing?"Read registers":"Manage registers"}</Button>}>
  <Layout className="register-layout"><Layout as="section" aria-label="Register collection" className="register-list"><CollectionHeader label="Registers" addLabel="New register" onAdd={editing?()=>form("new"):undefined} disabled={busy}/>{editing&&<AccordionSection label="Import data"><FieldLabel className="edit-label">Import delimiter<FieldSelect aria-label="Import delimiter" value={delimiter} disabled={busy} onChange={e=>setDelimiter(e.target.value)}><FieldOption value="comma">Comma (CSV)</FieldOption><FieldOption value="semicolon">Semicolon (CSV)</FieldOption><FieldOption value="tab">Tab (TSV)</FieldOption></FieldSelect></FieldLabel><Button icon="upload" disabled={busy} onClick={()=>importCsv()}>Import CSV / TSV</Button><Button icon="upload" disabled={busy} onClick={()=>importCsv("xlsx")}>Import Excel workbook</Button></AccordionSection>}{(["work","chat","architecture","chronology","catalogue"] as const).map(kind=><ListRow key={kind} selected={linked===kind} disabled={busy} onClick={()=>chooseLinkedRegister(kind)}>{linkedRegisters[kind].name}</ListRow>)}{tables.map(t=><ListRow key={t.id} selected={t.id===active} onClick={()=>choose(t.id)} disabled={busy}>{t.name}</ListRow>)}{tableMore!==null&&<Button icon="down" onClick={()=>list(tableMore)}>More registers</Button>}</Layout>
  <Layout as="section" className="register-main">
  {linked&&<LinkedRegister key={projectId+linked} kind={linked} projectId={projectId} onOpen={onOpenReference}/>}
@@ -627,7 +660,7 @@ export function RegisterPanel({projectId,onClose,onOpenReference,tabs}:{projectI
   ...(activeView&&editing?[{id:"edit",label:"Edit saved view",icon:"edit" as const,run:()=>{if(canLeave())setViewEdit({target:activeView});}},
    {id:"remove",label:"Remove saved view",icon:"remove" as const,run:()=>void removeView()}]:[]),
  ]}/><ActionMenu label="Export register" disabled={busy} actions={[{id:"copy",label:"Copy page CSV",icon:"copy",run:()=>{void copyPage();}},{id:"export",label:"Export entire CSV",icon:"save",run:()=>{void exportCsv();}}]}/></ButtonGroup></Layout>
- <FieldGroup disabled={busy||loading} className="register-fieldset"><ScrollableContent label="Register rows" className="register-scroll"><EditableGrid className="register-table"><GridHead><GridRow><GridHeader>#</GridHeader>{visibleColumns.map(c=><GridHeader key={c.id} columnWidth={c.width}>{c.name}{editing&&<Text as="small">{c.kind}</Text>}{c.sourceLink&&<Button presentation="icon" size="small" title={c.sourceLink} aria-label={"Copy source link for "+c.name+" header"} onClick={()=>copySourceLink(c.sourceLink)}><Icon name="copy"/></Button>}</GridHeader>)}</GridRow></GridHead><GridBody>{result.items.map(r=><GridRow key={r.id}><GridHeader>{r.position}</GridHeader>{visibleColumns.map(c=><GridCell key={c.id}>{r.cells[c.id]?.sourceLink&&<Button presentation="icon" size="small" title={r.cells[c.id].sourceLink} aria-label={"Copy source link for "+c.name+" row "+r.position} onClick={()=>copySourceLink(r.cells[c.id]?.sourceLink)}><Icon name="copy"/></Button>}{!editing?(r.cells[c.id]?.reference?<Button variant="link" onClick={()=>onOpenReference(r.cells[c.id]!.reference!)}>{r.cells[c.id]!.reference!.name}</Button>:<Text>{r.cells[c.id]?.value==null?"":String(r.cells[c.id].value)}</Text>):c.kind==="Record reference"?<RegisterReferenceCell projectId={projectId} row={r} col={c} cell={r.cells[c.id]||blank} onSave={(v,rev)=>save(r,c,v,rev)} onOpen={target=>{if(canLeave())onOpenReference(target);}}/>:<CellEditor key={editorEpoch} row={r} col={c} cell={r.cells[c.id]||blank} onSave={(v,rev)=>save(r,c,v,rev)}/>}</GridCell>)}</GridRow>)}</GridBody></EditableGrid></ScrollableContent></FieldGroup>
+ <FieldGroup disabled={busy||loading} className="register-fieldset"><ScrollableContent label="Register rows" className="register-scroll"><EditableGrid className="register-table"><GridHead><GridRow><GridHeader>#</GridHeader>{visibleColumns.map(c=><GridHeader key={c.id} columnWidth={c.width}>{c.name}{editing&&<Text as="small">{c.kind}</Text>}{c.sourceLink&&<Button presentation="icon" size="small" title={c.sourceLink} aria-label={"Copy source link for "+c.name+" header"} onClick={()=>copySourceLink(c.sourceLink)}><Icon name="copy"/></Button>}</GridHeader>)}</GridRow></GridHead><GridBody>{result.items.map(r=><GridRow key={r.id}><GridHeader>{r.position}</GridHeader>{visibleColumns.map(c=><GridCell key={c.id}>{r.cells[c.id]?.sourceLink&&<Button presentation="icon" size="small" title={r.cells[c.id].sourceLink} aria-label={"Copy source link for "+c.name+" row "+r.position} onClick={()=>copySourceLink(r.cells[c.id]?.sourceLink)}><Icon name="copy"/></Button>}{!editing?(r.cells[c.id]?.reference?<Button variant="link" onClick={()=>onOpenReference(r.cells[c.id]!.reference!)}>{r.cells[c.id]!.reference!.name}</Button>:<Text>{r.cells[c.id]?.value==null?"":String(r.cells[c.id].value)}</Text>):c.kind==="Record reference"?<RegisterReferenceCell projectId={projectId} row={r} col={c} cell={r.cells[c.id]||blank} onSave={(v,rev)=>save(r,c,v,rev)} onOpen={target=>{if(canLeave("register"))onOpenReference(target);}}/>:<CellEditor key={editorEpoch} row={r} col={c} cell={r.cells[c.id]||blank} onSave={(v,rev)=>save(r,c,v,rev)}/>}</GridCell>)}</GridRow>)}</GridBody></EditableGrid></ScrollableContent></FieldGroup>
  <Layout className="context-tools"><Text>{result.totalRows} total rows · {result.items.length?offset+1:0}–{offset+result.items.length} in query</Text><Button icon="previous" disabled={loading||offset===0} onClick={()=>{if(canLeave()){setOffset(previous.at(-1)??Math.max(0,offset-10));setPrevious(v=>v.slice(0,-1));}}}>Previous</Button><Button icon="next" disabled={loading||result.nextOffset===null} onClick={()=>{if(canLeave()){setPrevious(v=>[...v,offset]);setOffset(result.nextOffset!);}}}>Next</Button></Layout></>}
  {!linked&&!active&&!mode&&<WorkspaceEmpty icon="office" message="Select a register"/>}
  {mode&&<Form className="register-form" onSubmit={e=>{e.preventDefault();void mutate();}}><Text as="h2">{mode==="new"?"New register":mode==="rename"?"Rename register":"Add column"}</Text><FieldLabel className="edit-label">Name<FieldInput aria-label="Register or column name" value={name} onChange={e=>setName(e.target.value)} required/></FieldLabel>{mode==="column"&&<><FieldLabel className="edit-label">Type<FieldSelect aria-label="Column type" value={kind} onChange={e=>setKind(e.target.value)}>{kinds.map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect></FieldLabel>{kind==="Select"&&<FieldLabel className="edit-label">Options (one per line)<FieldTextArea value={options} onChange={e=>setOptions(e.target.value)}/></FieldLabel>}<ColumnDefaultFields kind={kind} options={optionLines(options)} enabled={defaultOn} input={defaultInput} onChange={(enabled,value)=>{setDefaultOn(enabled);setDefaultInput(value);}}/></>}<Layout className="context-tools"><Button icon="close" type="button" onClick={()=>setMode("")}>Cancel</Button><Button icon="save" type="submit" variant="primary" disabled={busy||!name.trim()}>Save register</Button></Layout></Form>}
