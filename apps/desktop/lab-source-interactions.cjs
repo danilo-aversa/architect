@@ -70,4 +70,52 @@ async function runSteps(steps,sample,send,check){
  }
  return results;
 }
-module.exports={previewOptions,inspectTarget,runSteps};
+
+// Local recorder in the isolated guest world. No IPC, external listeners,
+// automatic sharing or page-wide keyboard interception. Bounded and explicit.
+function recordInGuest({action}){
+ const key="__architectLabRecipe";
+ let current=globalThis[key];
+ if(action==="stop"||action==="cancel"){
+  if(!current)return {steps:[],unsupported:0,truncated:false};
+  current.stop();delete globalThis[key];
+  return action==="cancel"?{steps:[],unsupported:0,truncated:false}:{steps:current.steps,unsupported:current.unsupported,truncated:current.truncated};
+ }
+ if(action!=="start")throw Error("Unknown recording action");
+ if(current){current.stop();delete globalThis[key];}
+ const state={steps:[],unsupported:0,truncated:false};
+ const allowed=new Set(["Tab","Enter","Escape","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," "]);
+ const getTarget=e=>{
+  const chain=e.composedPath().filter(n=>n instanceof Element);
+  const control=chain.find(n=>n.matches('button,input,textarea,select,a[href],summary,[role="button"],[role="menuitem"],[role="tab"],[role="option"]'));
+  const anchor=control?.closest("[data-architect-id]")||chain.find(n=>n.hasAttribute("data-architect-id"));
+  if(!anchor)return null;
+  const id=anchor.getAttribute("data-architect-id"),instance=chain.find(n=>n.hasAttribute("data-architect-instance"))?.getAttribute("data-architect-instance");
+  if(!id||id.length>160||instance?.length>160)return null;
+  return {anchor:id,...(instance?{instance}:{})};
+ };
+ const append=step=>{
+  if(state.steps.length>=24){state.truncated=true;state.stop();return;}
+  state.steps.push(step);
+ };
+ const click=e=>{if(!e.isTrusted||e.detail===0)return;const t=getTarget(e);if(t)append({action:"click",...t});else state.unsupported++;};
+ const input=e=>{
+  if(!e.isTrusted)return;
+  const n=e.composedPath()[0];
+  if(!(n instanceof HTMLElement)||!n.matches("textarea,input:not([type]),input[type=text],input[type=search]")||/password|one-time-code|credit-card|cc-|token/i.test([n.autocomplete,n.name,n.id,n.getAttribute("aria-label")].join(" "))){state.unsupported++;return;}
+  const t=getTarget(e);if(!t||typeof n.value!=="string"||n.value.length>512){state.unsupported++;return;}
+  const last=state.steps.at(-1),step={action:"fill",...t,text:n.value};
+  if(last?.action==="fill"&&last.anchor===t.anchor&&last.instance===t.instance)state.steps[state.steps.length-1]=step;else append(step);
+ };
+ const keydown=e=>{if(!e.isTrusted||e.repeat||e.ctrlKey||e.altKey||e.metaKey||!allowed.has(e.key))return;
+  if(e.key===" "&&e.target?.matches?.("input,textarea,[contenteditable=true]"))return;
+  append({action:"press",key:e.key});
+ };
+ const stop=()=>{clearTimeout(timer);document.removeEventListener("click",click,true);document.removeEventListener("input",input,true);document.removeEventListener("keydown",keydown,true);};
+ const timer=setTimeout(()=>{state.truncated=true;stop();},60000);
+ state.stop=stop;globalThis[key]=state;
+ document.addEventListener("click",click,true);document.addEventListener("input",input,true);document.addEventListener("keydown",keydown,true);
+ return {recording:true};
+}
+
+module.exports={previewOptions,inspectTarget,runSteps,recordInGuest};
