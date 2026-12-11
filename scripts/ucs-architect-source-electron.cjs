@@ -1,9 +1,9 @@
 "use strict";
 // Acquire the actual Architect checkout through the ordinary source discovery
 // adapter (not the internal native catalogue). Never write project source.
-const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),{randomUUID}=require("node:crypto"),{spawnSync,execFileSync}=require("node:child_process"),{tmpdir}=require("node:os");
+const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),{randomUUID}=require("node:crypto"),{execFileSync}=require("node:child_process"),{tmpdir}=require("node:os");
 if(!process.versions.electron){
- const r=spawnSync(require("electron"),[__filename],{stdio:"inherit",windowsHide:true,timeout:180000});if(r.error)throw r.error;process.exitCode=r.status??1;
+ process.exitCode=require("./desktop-test.cjs").runElectronFixture(__filename,180000);
 }else{
  const {app}=require("electron"),{AutomaticPreviewClient}=require("../apps/desktop/ucs-auto-preview.cjs"),{hash}=require("../apps/desktop/ucs-auto-analysis.cjs");
  const root=fs.realpathSync.native(path.resolve(__dirname,"..")),projectId=randomUUID(),cache=fs.mkdtempSync(path.join(tmpdir(),"architect-self-ucs-"));
@@ -27,13 +27,17 @@ if(!process.versions.electron){
    const node=(label,props,children)=>{const c=defFor(label);return {id:randomUUID(),componentKey:c.key,componentRevision:c.revision,props,slots:children?{body:children.map(n=>n.id)}:{}};};
    const heading=node("Text",{as:"h2",content:"Remote authoring"},[]),field=node("TextField",{label:"Study name",value:"UCS verification",fieldSize:"regular"}),save=node("Button",{variant:"primary",content:"Save study",icon:"save"},[]),cancel=node("Button",{variant:"secondary",content:"Cancel"},[]),group=node("ButtonGroup",{label:"Actions"},[save,cancel]),badge=node("StatusBadge",{label:"MCP authoring verified",tone:"success"}),panel=node("Panel",{title:"UCS — Real project components"},[heading,field,group,badge]);
    const form={format:"architect-project-composition-v1",projectId,libraryId:m.libraryId,libraryRevision:m.revision,rootId:panel.id,nodes:[panel,heading,field,group,save,cancel,badge]};
+   // The current full-layout palette is declared in architect-layout.css.
+   const palette={
+    light:{background:"rgb(243, 245, 249)",panel:"rgb(249, 250, 253)",buttonBg:"rgb(63, 84, 184)"},
+    dark:{background:"rgb(23, 27, 36)",panel:"rgb(28, 34, 48)",buttonBg:"rgb(165, 181, 255)"}
+   };
    const evidence={};
    for(const theme of ["light","dark"]){
     const frame=await client.render(projectId,form,{...screen,theme}),window=client.states.get(frame.sessionId).window;
     const observed=await window.webContents.executeJavaScript("(()=>{const shell=document.querySelector('.wb-shell'),panel=document.querySelector('.wb-panel'),body=document.querySelector('.wb-panel-body'),heading=body?.querySelector('h2'),field=body?.querySelector('.wb-floating-field'),input=field?.querySelector('input'),button=body?.querySelector('button[data-variant=primary]');if(!shell||!panel||!body||!heading||!field||!input||!button)return null;const css=e=>getComputedStyle(e),rect=e=>e.getBoundingClientRect();return {theme:shell.dataset.wbTheme,full:shell.dataset.wbFullLayout,background:css(shell).backgroundColor,panel:css(panel).backgroundColor,font:css(shell).fontFamily,bodyPadding:parseFloat(css(body).paddingTop),inputHeight:rect(input).height,buttonHeight:rect(button).height,headingBottom:rect(heading).bottom,fieldTop:rect(field).top,fieldBottom:rect(field).bottom,buttonTop:rect(button).top,buttonBg:css(button).backgroundColor,scheme:css(shell).colorScheme};})()");
     console.log("UCS_ARCHITECT_APPEARANCE_OBSERVED",JSON.stringify(observed));assert.ok(observed,"The real composition must mount under the actual appearance boundary");assert.equal(observed.theme,theme);assert.equal(observed.full,"true");assert.equal(observed.scheme,theme);
-    assert.equal(observed.background,theme==="dark"?"rgb(23, 25, 29)":"rgb(255, 255, 255)");
-    assert.equal(observed.panel,theme==="dark"?"rgb(29, 32, 37)":"rgb(247, 248, 250)");
+    assert.deepEqual({background:observed.background,panel:observed.panel,buttonBg:observed.buttonBg},palette[theme]);
     assert.match(observed.font,/Inter|Segoe UI|system-ui/i);assert.ok(observed.bodyPadding>=8);assert.ok(observed.inputHeight>=28);assert.ok(observed.buttonHeight>=28);assert.ok(observed.headingBottom<=observed.fieldTop+.5);assert.ok(observed.fieldBottom<=observed.buttonTop+.5);
     evidence[theme]={...observed,sha:hash(Buffer.from(frame.pngBase64,"base64"))};
    }

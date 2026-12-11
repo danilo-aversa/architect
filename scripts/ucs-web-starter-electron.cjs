@@ -1,6 +1,6 @@
 "use strict";
-const assert=require("node:assert/strict"),{randomUUID}=require("node:crypto"),{spawnSync}=require("node:child_process"),{join}=require("node:path"),{mkdtempSync,writeFileSync,rmSync}=require("node:fs"),{tmpdir}=require("node:os");
-if(!process.versions.electron){const result=spawnSync(require("electron"),[__filename],{stdio:"inherit",windowsHide:true,timeout:150000});if(result.error)throw result.error;process.exitCode=result.status??1;}else{
+const assert=require("node:assert/strict"),{randomUUID}=require("node:crypto"),{join}=require("node:path"),{mkdtempSync,writeFileSync,rmSync}=require("node:fs"),{tmpdir}=require("node:os");
+if(!process.versions.electron){process.exitCode=require("./desktop-test.cjs").runElectronFixture(__filename,150000);}else{
  const {app,BrowserWindow}=require("electron"),{StarterPreviewClient,standaloneHtml,importStandaloneHtml}=require("../apps/desktop/ucs-web-starter.cjs");
  app.on("window-all-closed",()=>{});
  async function authorInStudio(dir){
@@ -11,7 +11,7 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
   const server=createServer((req,res)=>{try{const pathname=new URL(req.url,"http://localhost").pathname,path=resolve(root,"."+(pathname==="/"?"/index.html":pathname));if(!path.startsWith(root+sep))throw Error("Invalid file");const bytes=readFileSync(path);res.writeHead(200,{"Content-Type":mime[extname(path)]||"application/octet-stream","Cache-Control":"no-store"});res.end(bytes);}catch{if(!res.headersSent)res.writeHead(404);res.end();}});
   await new Promise(r=>server.listen(0,"127.0.0.1",r));let browser;
   try{
-   browser=await chromium.launch({channel:process.platform==="win32"?"msedge":undefined,headless:true});
+   browser=await chromium.launch(require("./desktop-test.cjs").headlessBrowserOptions());
    const page=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:1});page.setDefaultTimeout(18000);
    const errors=[];page.on("pageerror",e=>errors.push(String(e)));
    const methods={importSource:(p,m)=>importStandaloneHtml(p,readFileSync(output,"utf8")),starter:p=>client.connect(p),starterExport:(p,c,s)=>{writeFileSync(output,standaloneHtml(p,c,s));return {saved:true};},manifest:(p,m)=>validateManifest(m,p),status:p=>client.status(p),disconnect:p=>{assert.equal(p,projectId);client.disconnect();return true;},validate:(p,m,c)=>validateComposition(validateManifest(m,p),c),render:(p,c,s)=>client.render(p,c,s),interact:(p,id,i)=>client.interact(p,id,i)};
@@ -19,7 +19,7 @@ if(!process.versions.electron){const result=spawnSync(require("electron"),[__fil
    await page.addInitScript("("+installFixture.toString()+")({theme:'light'});Object.assign(window.architect,{"+Object.keys(methods).map(name=>"externalPreview"+name[0].toUpperCase()+name.slice(1)+":(...a)=>window.__starter_"+name+"(...a)").join(",")+"});");
    await page.goto("http://127.0.0.1:"+server.address().port+"/");
    const click=(p,name)=>p.getByRole("button",{name,exact:true}).click(),field=(p,name)=>p.getByRole("textbox",{name,exact:true});
-   await page.getByText("Online",{exact:true}).waitFor();await click(page,"UI/UX");await click(page,"New entity");
+   await page.getByText("Online",{exact:true}).waitFor();await require("./desktop-test.cjs").openDesignLibrary(page);await click(page,"New entity");
    await field(page,"Architecture name").fill("Greenfield web study");await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await field(page,"Canonical key").fill("prototype.starter.greenfield");
    await click(page,"Concept");await click(page,"Use project library");const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true}),rail=studio.locator(".studio-rail"),inspector=studio.locator(".studio-inspector");await studio.waitFor();
    await click(studio,"Create web starter library");await click(studio,"Register project library");await studio.getByText("Project library registered",{exact:true}).waitFor();
