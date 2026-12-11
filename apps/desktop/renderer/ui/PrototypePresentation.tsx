@@ -6,11 +6,11 @@ type Build={src:string;partition:string;revision:string;entry:string;toolchain:s
 type Hit={anchor:string;instance?:string;label:string;rect:{x:number;y:number;width:number;height:number};revision:string};
 type Scope={projectId:string;id:string};
 type KeyInput={key:string;ctrlKey:boolean;altKey:boolean;shiftKey:boolean;metaKey:boolean};
-type SurfaceState={hash?:string;scrollX?:number;scrollY?:number;width?:number;height?:number;scale?:number};
+type SurfaceState={applied?:boolean;incompatible?:boolean;pathname?:string;search?:string;hash?:string;scrollX?:number;scrollY?:number;width?:number;height?:number;scale?:number};
 export type PrototypeHost={
  prototypeBuild:(request:Scope&{revision:string})=>Promise<Build>;
  prototypeInspect:(request:Scope&{guestId:number;x:number;y:number})=>Promise<Hit|null>;
- prototypeSurface:(request:Scope&{guestId:number;action:"metadata"|"restore";state?:SurfaceState})=>Promise<SurfaceState>;
+ prototypeSurface:(request:Scope&{guestId:number;action:"metadata"|"advance"|"restore";revision?:string;state?:SurfaceState})=>Promise<SurfaceState>;
  prototypeShortcut:(request:{guestId:number;shortcut:string})=>Promise<unknown>;
  onPrototypeKey:(fn:(input:KeyInput&{guestId:number})=>void)=>()=>void;
  prototypeRelease:(input:Scope)=>Promise<unknown>;
@@ -79,7 +79,15 @@ function MountedPrototype(props:SourceProps){
     });
     el.addEventListener("render-process-gone",()=>{active.current=null;callbacks.current.onError("Prototype renderer stopped. Save a revision or reopen the design to restart it.");});
     el.addEventListener("did-fail-load",event=>{const load=event as Event&{errorCode:number;errorDescription:string;isMainFrame:boolean};if(load.isMainFrame&&load.errorCode!==-3)callbacks.current.onError(load.errorDescription);});
-   }else if(active.current){const guestId=activeGuest(el);if(guestId)restore.current=await host.prototypeSurface({projectId,id,guestId,action:"metadata"}).catch(()=>undefined);}
+   }else if(active.current){
+    const guestId=activeGuest(el);
+    if(guestId){
+     const result=await host.prototypeSurface({projectId,id,guestId,action:"advance",revision}).catch(()=>undefined);
+     if(!valid||ticket!==generation.current)return;
+     if(result?.applied){active.current=build;desired.current=build;callbacks.current.onError("");void report();return;}
+     restore.current=result?.incompatible?undefined:result;
+    }
+   }
    if(!valid||ticket!==generation.current||!mount.current)return;
    pendingBoard.current=callbacks.current.viewport==="fixed"&&callbacks.current.width&&callbacks.current.height?{width:callbacks.current.width,height:callbacks.current.height}:null;
    desired.current=build;callbacks.current.onError("");el.setAttribute("src",build.src);if(!el.isConnected)mount.current.append(el);

@@ -2,9 +2,10 @@
 // All durable source reads go through Core's project and revision boundary.
 const {app,protocol,session,BrowserWindow,webContents}=require("electron");
 const {join,extname}=require("node:path");
-const {readFileSync,readdirSync}=require("node:fs");
+const {readFileSync}=require("node:fs");
 const {createHash,randomUUID}=require("node:crypto");
 const {Worker}=require("node:worker_threads");
+const {presentation,restorePresentation,replaceStyles}=require("./prototype-document.cjs");
 const {mimeFor,assetModule,JS}=require("./prototype-compiler.cjs");
 const SCHEME="architect-prototype",PARTITION="persist:architect-executable-prototypes",REV=/^[1-9]\d{0,18}$/;
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -87,7 +88,7 @@ class PrototypeRuntime{
  }
  vendorData(){
   if(!this.vendor){const dir=join(__dirname,"../../build/prototype-vendor");const manifest=JSON.parse(readFileSync(join(dir,"manifest.json"),"utf8"));
-   const files=new Map(readdirSync(dir).filter(n=>/\.(?:mjs|css)$/.test(n)).map(n=>[n,readFileSync(join(dir,n))]));
+   const files=new Map(manifest.files.map(n=>[n,readFileSync(join(dir,n))]));
    this.vendor={manifest,files};}
   return this.vendor;
  }
@@ -160,11 +161,11 @@ class PrototypeRuntime{
   const priorScope=mounts.get(origin),prior=priorScope?.revisions.get(priorScope.current);
   const old=priorScope?.revisions.get(p.revision);
   const info=(b)=>({src:origin+"/.architect/r/"+p.revision+"/"+b.page.split("/").map(encodeURIComponent).join("/"),partition,revision:p.revision,entry:b.manifest.entry,toolchain:b.toolchain});
-  if(old){const now=await this.core.call("architecture.get",{projectId:p.projectId,id:p.id});check();if(now.archived||!now.model?.ui?.source)throw Error("Executable prototype unavailable");return info(old);}
   const ticket=new AbortController();const stop=()=>ticket.abort();
   const key=mounts===this.live?origin:randomUUID();this.jobs.get(key)?.abort();this.jobs.set(key,ticket);signal?.addEventListener("abort",stop,{once:true});
   const valid=()=>{check();if(ticket.signal.aborted||signal?.aborted)throw Error("Superseded prototype build");};
   try{
+   if(old){const now=await this.core.call("architecture.get",{projectId:p.projectId,id:p.id});valid();if(now.archived||!now.model?.ui?.source)throw Error("Executable prototype unavailable");priorScope.current=p.revision;return info(old);}
    const {manifest,files:raw,total}=await this.snapshot(p,valid,prior);valid();
    const v=this.vendorData().manifest,oldCache=prior?.transforms||new Map();
    const built=await compiler([...raw.values()].filter(f=>JS.test(f.path)).map(f=>({...f})).concat([...raw.values()].filter(f=>!JS.test(f.path)).map(({path,hash,bytes})=>({path,hash,...(path.startsWith("vendor/")&&path.endsWith("/package.json")?{bytes}:{})}))),manifest,v,[...oldCache.keys()],ticket.signal);valid();
@@ -178,7 +179,8 @@ class PrototypeRuntime{
    const current=await this.core.call("architecture.get",{projectId:p.projectId,id:p.id});valid();if(current.archived||!current.model?.ui?.source)throw Error("Executable prototype unavailable");
    const observed=current.revision===p.revision?current:await this.core.call("architecture.revision",{projectId:p.projectId,id:p.id,revision:p.revision});valid();result.designKey=observed.model.ui.key;
    const s=priorScope||{projectId:p.projectId,id:p.id,revisions:new Map()};s.current=p.revision;s.revisions.set(p.revision,result);
-   for(const version of s.revisions.keys())if(version!==p.revision&&version!==priorScope?.previous&&s.revisions.size>2)s.revisions.delete(version);
+   const keep=new Set([p.revision]);if(mounts===this.live)for(const g of this.guests.values())if(!g.wc.isDestroyed()&&g.wc.getURL().startsWith(origin+"/"))keep.add(g.revision);
+   for(const version of s.revisions.keys())if(!keep.has(version)&&s.revisions.size>2)s.revisions.delete(version);
    mounts.set(origin,s);if(mounts===this.live)this.status(origin,p.revision,{state:"built",toolchain:result.toolchain});return info(result);
   }catch(e){if(!ticket.signal.aborted&&mounts===this.live)this.status(origin,p.revision,{state:"failed",message:String(e.message||e).slice(0,1500)});throw e;}
   finally{signal?.removeEventListener("abort",stop);if(this.jobs.get(key)===ticket)this.jobs.delete(key);}
@@ -223,10 +225,24 @@ class PrototypeRuntime{
   if(!hit||!hit.anchor||hit.anchor.length>180||hit.instance?.length>180)return null;return {...hit,revision:s.revision};
  }
  async surface(p){
-  const {wc}=this.guest(p);
-  if(p.action==="metadata")return inspectWorld(wc,()=>({width:innerWidth,height:innerHeight,scale:devicePixelRatio,hash:location.hash,scrollX,scrollY}),null);
+  const guest=this.guest(p),{wc}=guest,scope=this.purpose(wc);
+  if(p.action==="metadata")return inspectWorld(wc,presentation,null);
+  if(p.action==="advance"){
+   const previous=scope.revisions.get(guest.revision),next=scope.revisions.get(p.revision);
+   if(!next||scope.current!==p.revision)throw Error("Prototype revision superseded");
+   if(previous.raw.size===next.raw.size&&JSON.stringify(previous.manifest)===JSON.stringify(next.manifest)){
+    const changed=[];
+    for(const [path,file] of next.raw)if(previous.raw.get(path)?.hash!==file.hash)changed.push(path);
+    if(changed.every(path=>previous.raw.has(path)&&/\.css$/i.test(path))&&await inspectWorld(wc,replaceStyles,{paths:changed,revision:p.revision})){
+     if(this.live.get(originFor(p.projectId,p.id))?.current!==p.revision)throw Error("Prototype revision superseded");
+     guest.revision=p.revision;return {applied:true};
+    }
+   }
+   if(previous.manifest.entry!==next.manifest.entry||previous.manifest.kind!==next.manifest.kind||previous.manifest.stateVersion!==next.manifest.stateVersion)return {incompatible:true};
+   return inspectWorld(wc,presentation,null);
+  }
   if(p.action==="restore"){const s=p.state||{};
-   await inspectWorld(wc,state=>{if(state.route.startsWith("#"))location.hash=state.route;scrollTo(state.scrollX,state.scrollY);},{route:String(s.hash||"").slice(0,2000),scrollX:Number(s.scrollX)||0,scrollY:Number(s.scrollY)||0});return true;}
+   await inspectWorld(wc,restorePresentation,{revision:scope.revision,pathname:String(s.pathname||"").slice(0,2000),search:String(s.search||"").slice(0,2000),hash:String(s.hash||"").slice(0,2000),scrollX:Number(s.scrollX)||0,scrollY:Number(s.scrollY)||0});return {};}
   throw Error("Unknown prototype surface operation");
  }
  close(projectId,id){const o=originFor(projectId,id);this.jobs.get(o)?.abort();for(const g of this.guests.values()){if(!g.wc.isDestroyed()&&g.wc.getURL().startsWith(o+"/"))g.wc.close({waitForBeforeUnload:false});}this.live.delete(o);}
