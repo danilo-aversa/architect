@@ -425,8 +425,9 @@ pub(super) fn read(c: &Connection, owner: &Owner<'_>, parent: &Value, a: &Value,
         .map(|_| Uuid::parse_str(id(a, "blockId")?).map_err(anyhow::Error::from)).transpose()?;
     let view=a["view"].as_str().unwrap_or("outline");
     ensure!(["outline","data","source"].contains(&view),"Unknown content block view");
-    let row_match = !a["rowMatch"].is_null();
-    let table_selection = row_match || !a["columnTitles"].is_null();
+    let cell_offset = a.get("cellOffset").filter(|v| !v.is_null())
+        .map(|v| v.as_i64().context("cellOffset must be a signed byte offset")).transpose()?;
+    let table_selection = cell_offset.is_some() || !a["rowMatch"].is_null() || !a["columnTitles"].is_null();
     if table_selection {
         ensure!(view=="data" && requested.is_some(),"Select a table block and request its data");
         ensure!(a["rowOffset"].as_u64().unwrap_or(0)==0 || a["revision"].is_string(),
@@ -459,6 +460,10 @@ pub(super) fn read(c: &Connection, owner: &Owner<'_>, parent: &Value, a: &Value,
         item["bodyOffset"] = json!(range.start);
         ensure!(!table_selection || (item["kind"]=="table" && item["schemaVersion"]==1),
             "Row matching and column titles require a supported table block");
+        if let Some(offset) = cell_offset {
+            let meta=json!({"id":owner.id,"revision":parent["revision"],"blockId":pin.id,"blockRevision":pin.revision.to_string()});
+            return read_table_cell(&item,a,meta,offset);
+        }
         if view=="source" {
             return read_source(c,owner,parent,&pin,&item,a,shared,budget);
         }
@@ -488,6 +493,7 @@ pub(super) fn read(c: &Connection, owner: &Owner<'_>, parent: &Value, a: &Value,
             break;
         }
     }
+    ensure!(cell_offset.is_none(),"Table block not found in the selected parent revision");
     Ok(result)
 }
 
@@ -547,9 +553,7 @@ fn equal_table_cells(left: &Value, right: &Value) -> bool {
     n.fract()==0.0 && Some(n as i128)==integer.as_i128()
 }
 
-fn filter_table(item: &mut Value, a: &Value, budget: usize) -> Result<()> {
-    let data = table(&item["payload"])?;
-    let row_id = a["rowId"].as_str().map(Uuid::parse_str).transpose()?;
+fn table_columns<'a>(data: &'a Table, a: &Value) -> Result<Vec<(usize,&'a Column)>> {
     let column_id = a["columnId"].as_str().map(Uuid::parse_str).transpose()?;
     let columns: Vec<_> = if !a["columnTitles"].is_null() {
         let titles = a["columnTitles"].as_array().context("Supply an array of column titles")?;
@@ -565,6 +569,11 @@ fn filter_table(item: &mut Value, a: &Value, budget: usize) -> Result<()> {
         data.columns.iter().enumerate().filter(|(_, c)| column_id.is_none_or(|id| id == c.id)).collect()
     };
     ensure!(!columns.is_empty(), "Column not found");
+    Ok(columns)
+}
+
+fn table_rows<'a>(data: &'a Table, a: &Value) -> Result<Vec<&'a TableRow>> {
+    let row_id = a["rowId"].as_str().map(Uuid::parse_str).transpose()?;
     let mut rows: Vec<_> = data.rows.iter().filter(|r| row_id.is_none_or(|id| id == r.id)).collect();
     ensure!(row_id.is_none() || !rows.is_empty(), "Row not found");
     if let Some(selector) = a.get("rowMatch").filter(|v| !v.is_null()) {
@@ -573,6 +582,37 @@ fn filter_table(item: &mut Value, a: &Value, budget: usize) -> Result<()> {
         ensure!(valid_cell(value,&data.columns[index]),"Match value does not fit the column type");
         rows.retain(|row| equal_table_cells(&row.cells[index],value));
     }
+    Ok(rows)
+}
+
+fn read_table_cell(item: &Value, a: &Value, mut meta: Value, offset: i64) -> Result<Value> {
+    ensure!(a["rowId"].is_string() || !a["rowMatch"].is_null(),"Choose a row ID or a unique row match");
+    ensure!(a["columnId"].is_string() || !a["columnTitles"].is_null(),"Select one column by ID or title");
+    ensure!(a["rowOffset"].is_null() && a["rowLimit"].is_null(),"Choose a cell window or a page of rows");
+    ensure!(offset<=0 || a["revision"].is_string(),"Continue with the original parent revision");
+    let data = table(&item["payload"])?;
+    let columns = table_columns(&data,a)?;
+    let rows = table_rows(&data,a)?;
+    let [(index,column)] = columns.as_slice() else { bail!("Select exactly one column for a cell window"); };
+    let [row] = rows.as_slice() else { bail!("The cell window requires exactly one matching row"); };
+    let value = &row.cells[*index];
+    ensure!(offset==0 || value.is_string(),"A byte offset requires a text value");
+    let start = if offset<0 {
+        let text=value.as_str().unwrap();
+        let mut byte=(text.len() as u64).saturating_sub(offset.unsigned_abs()) as usize;
+        while !text.is_char_boundary(byte) { byte-=1; }
+        byte as u64
+    } else { offset as u64 };
+    meta["rowId"]=json!(row.id);
+    meta["columnId"]=json!(column.id);
+    let window=json!({"bodyOffset":start,"revision":meta["revision"],"budgetBytes":a["budgetBytes"]});
+    shared::field_window(&window,"value",value,meta)
+}
+
+fn filter_table(item: &mut Value, a: &Value, budget: usize) -> Result<()> {
+    let data = table(&item["payload"])?;
+    let columns = table_columns(&data,a)?;
+    let rows = table_rows(&data,a)?;
     let offset = a["rowOffset"].as_u64().unwrap_or(0) as usize;
     let end = offset.saturating_add(a["rowLimit"].as_u64().unwrap_or(50).clamp(1, 200) as usize).min(rows.len());
     ensure!(offset <= rows.len(), "Invalid row offset");
@@ -586,7 +626,7 @@ fn filter_table(item: &mut Value, a: &Value, budget: usize) -> Result<()> {
         item["payload"]["rows"].as_array_mut().unwrap().push(json!({"id":row.id,"cells":cells}));
         if !context::fits(item, budget.saturating_sub(256))? {
             item["payload"]["rows"].as_array_mut().unwrap().pop();
-            ensure!(stop > offset, "A table row exceeds the response budget; select a column");
+            ensure!(stop > offset, "A table row exceeds the response budget; select fewer columns or read one cell with cellOffset");
             break;
         }
         stop += 1;
@@ -597,7 +637,7 @@ fn filter_table(item: &mut Value, a: &Value, budget: usize) -> Result<()> {
 
 
 pub(super) fn delta(c:&Connection,owner:&Owner<'_>,before:&Value,after:&Value,a:&Value,shared:bool)->Result<Value>{
-    ensure!(a["rowMatch"].is_null() && a["columnTitles"].is_null(),"Select table data for row or column selection");
+    ensure!(a["rowMatch"].is_null() && a["columnTitles"].is_null() && a["cellOffset"].is_null(),"Select table data for row or column selection");
     ensure!(rev(before)?<rev(after)?,"Use an earlier parent revision for comparison");
     ensure!(a["view"].is_null()||a["view"]=="outline","Changes return block descriptors");
     let previous=anchors(s(before,"body")?);
@@ -774,6 +814,38 @@ mod tests {
         assert!(filter_table(&mut ambiguous,&json!({"rowMatch":{"columnTitle":"Code","value":"17"}}),4096).is_err());
         assert!(equal_table_cells(&json!(2),&json!(2.0)));
         assert!(!equal_table_cells(&json!(9007199254740993u64),&json!(9007199254740992.0)));
+        Ok(())
+    }
+
+    #[test]
+    fn bounded_table_cell_windows() -> Result<()> {
+        let row=Uuid::new_v4();
+        let col=Uuid::new_v4();
+        let text="line\n\t\"🌊".repeat(300);
+        let mut item=json!({"payload":{"columns":[{"id":col,"title":"Report","type":"text"}],
+            "rows":[{"id":row,"cells":[text]}]}});
+        let mut args=json!({"rowId":row,"columnId":col,"budgetBytes":640,"revision":"1"});
+        let read=|item:&Value,a:&Value,offset|read_table_cell(item,a,json!({"revision":"1"}),offset);
+        let mut offset=0;
+        let mut result=String::new();
+        loop {
+            let page=read(&item,&args,offset)?;
+            assert!(context::fits(&page,640)?);
+            assert_eq!(page["bodyOffset"],offset);
+            result.push_str(page["value"].as_str().unwrap());
+            let Some(next)=page["nextOffset"].as_i64() else { break; };
+            assert!(next>offset);
+            offset=next;
+        }
+        assert_eq!(result,text);
+        assert_eq!(read(&item,&args,-1)?["value"],"🌊");
+        assert!(read(&item,&args,text.len() as i64-1).is_err());
+        assert_eq!(read(&item,&args,text.len() as i64)?["value"],"");
+        args["revision"]=Value::Null;
+        assert!(read(&item,&args,1).is_err());
+        item["payload"]["rows"][0]["cells"][0]=Value::Null;
+        assert!(read(&item,&args,0)?["value"].is_null());
+        assert!(read(&item,&args,-1).is_err());
         Ok(())
     }
 
