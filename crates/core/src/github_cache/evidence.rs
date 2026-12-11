@@ -114,6 +114,81 @@ fn reference(token: &str, name: &str) -> Option<(&'static str, String, Option<&'
     }
 }
 
+struct ActionReference {
+    kind: &'static str,
+    key: String,
+    expected: Option<&'static str>,
+    bare_number: bool,
+    acknowledged: bool,
+}
+
+// A bare number can confirm a reference already linked to the work. Only a
+// named issue/PR or qualified reference can introduce a new association.
+fn next_references(next: &str, repo: &str) -> Vec<ActionReference> {
+    let lower = next.to_lowercase();
+    let words: Vec<_> = lower
+        .split(|c: char| c.is_whitespace() || "()<>,;[]".contains(c))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut refs = Vec::new();
+    for (i, token) in words.iter().enumerate() {
+        let word = token.trim_end_matches(['.', ':', '!', '?']);
+        let before = &words[..i];
+        let pr = before.ends_with(&["pr"]) || before.ends_with(&["pull", "request"]);
+        let issue = before.ends_with(&["issue"]);
+        let number = word
+            .strip_prefix('#')
+            .and_then(|n| n.parse::<u64>().ok())
+            .filter(|n| *n > 0);
+        let reference = reference(word, repo).or_else(|| {
+            number.map(|n| {
+                let expected = if pr {
+                    Some("Pull request")
+                } else if issue {
+                    Some("Issue")
+                } else {
+                    None
+                };
+                ("issues", n.to_string(), expected)
+            })
+        });
+        let Some((kind, key, expected)) = reference else {
+            continue;
+        };
+        let prefix = before
+            .strip_suffix(&["pull", "request"])
+            .or_else(|| before.strip_suffix(&["pr"]))
+            .unwrap_or(before);
+        let completed = |s: &str| {
+            matches!(
+                s.trim_end_matches(['.', ':', '!', '?']),
+                "merged"
+                    | "closed"
+                    | "complete"
+                    | "completed"
+                    | "integrata"
+                    | "chiusa"
+                    | "completata"
+            )
+        };
+        let suffix = &words[i + 1..];
+        let acknowledged = prefix.last().is_some_and(|s| completed(s))
+            || matches!(suffix, ["is" | "was" | "è", state, ..] if completed(state))
+            || matches!(suffix, ["has", "been", state, ..] if completed(state));
+        refs.push(ActionReference {
+            kind,
+            key,
+            expected,
+            bare_number: number.is_some() && !pr && !issue,
+            acknowledged,
+        });
+        if refs.len() == 32 {
+            break;
+        }
+    }
+    refs
+}
+
 pub(super) fn related(
     c: &Connection,
     p: &str,
@@ -142,6 +217,15 @@ pub(super) fn related(
             if candidates.len() >= 32 {
                 break;
             }
+        }
+    }
+    let next_refs = next_references(&next, name);
+    for r in next_refs.iter().filter(|r| !r.bare_number) {
+        if !candidates
+            .iter()
+            .any(|(k, n, _, _)| *k == r.kind && *n == r.key)
+        {
+            candidates.push((r.kind, r.key.clone(), r.expected, "next action reference"));
         }
     }
     let mut refs=c.prepare("SELECT kind,key FROM github_records WHERE project_id=?1 AND
@@ -209,15 +293,21 @@ pub(super) fn related(
     // A next action that explicitly names the closed PR is a review candidate.
     // Neither a merged PR nor a successful run changes a Work Item's status.
     for item in result {
-        let refers = next
-            .split(|c: char| c.is_whitespace() || "()<>,;[]".contains(c))
-            .any(|word| {
-                let word = word.trim_end_matches('.');
-                word == item["url"].as_str().unwrap_or("")
-                    || word.strip_prefix('#') == item["key"].as_str()
-            });
+        let refers = next_refs.iter().any(|r| {
+            !r.acknowledged
+                && item["kind"] == r.kind
+                && item["key"] == r.key.as_str()
+                && r.expected.is_none_or(|typ| item["recordKind"] == typ)
+        });
         if refers && item["recordKind"] == "Pull request" && item["state"] == "closed" {
-            item["reviewHint"] = json!("Next action references a closed PR; review its wording");
+            item["reviewHint"] = if item.pointer("/evidence/pull/merged")
+                == Some(&Value::Bool(true))
+                && item.pointer("/evidence/refreshSuggested") != Some(&Value::Bool(true))
+            {
+                json!("Cached GitHub evidence shows this PR was merged. Check whether the next action still applies.")
+            } else {
+                json!("Next action references a closed PR; review its wording")
+            };
         }
     }
     Ok(())

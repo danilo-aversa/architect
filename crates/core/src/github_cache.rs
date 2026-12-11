@@ -221,7 +221,7 @@ fn shared_scope(c:&Connection,p:&str,a:&Value)->Result<Value>{
 }
 fn shared_status(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let v=shared_scope(c,p,a)?;
-    let mut result=json!({"repositoryId":v["providerId"],"fullName":v["fullName"],"defaultBranch":v["defaultBranch"],"private":v["private"],"checkedAt":v["checkedAt"],"revision":v["revision"],"coverage":"Cached observations, not live or complete inventory"});
+    let mut result=json!({"repositoryId":v["providerId"],"fullName":v["fullName"],"defaultBranch":v["defaultBranch"],"private":v["private"],"checkedAt":v["checkedAt"],"revision":v["revision"],"evidenceShared":a["githubEvidence"]==true,"coverage":"Cached observations, not live or complete inventory"});
     let mut st=c.prepare("SELECT kind,MAX(checked_at),count(*) FROM github_pages WHERE project_id=? GROUP BY kind ORDER BY kind")?;
     let pages=st.query_map([p],|r|Ok(json!({"kind":r.get::<_,String>(0)?,"lastCheckedAt":r.get::<_,String>(1)?,"cachedPages":r.get::<_,i64>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     result["observations"]=json!(pages);context::bounded(result,context::budget(a))
@@ -308,7 +308,7 @@ mod tests{
         a["expectedRevision"]=v["link"]["revision"].clone();a["notModified"]=json!(true);a["repository"]["fullName"]=json!("owner/renamed");
         let v=dispatch(&mut c,"github.apply",&a).unwrap();assert_eq!(v["counts"]["issues"],1);
         assert_eq!(v["link"]["scopeId"],scope);
-        assert!(dispatch(&mut c,"github.shared.status",&args).is_ok());
+        assert_eq!(dispatch(&mut c,"github.shared.status",&args).unwrap()["evidenceShared"],false);
         let list=dispatch(&mut c,"github.list",&json!({"projectId":p,"kind":"issues"})).unwrap();assert_eq!(list["items"][0]["url"],"https://github.com/owner/renamed/issues/1");
         a["expectedRevision"]=v["link"]["revision"].clone();a["repository"]["providerId"]=json!("456");a["notModified"]=json!(false);a["records"]=json!([]);a["hasMore"]=json!(false);
         assert!(dispatch(&mut c,"github.apply",&a).is_err());assert_eq!(status(&c,&p).unwrap()["counts"]["issues"],1);
@@ -334,6 +334,7 @@ mod tests{
             "title":"Unrelated title","objective":"","status":"Open","nextAction":"Review PR #8","owner":"","area":"","priority":"Normal",
             "links":"https://github.com/owner/repo/pull/8 owner/repo#8 https://github.com/other/private/pull/9"})).unwrap();
         let read=json!({"projectId":p,"kind":"issues","key":"8","githubScope":scope,"githubEvidence":true});
+        assert_eq!(shared_status(&c,&p,&read).unwrap()["evidenceShared"],true);
         let save=json!({"kind":"issues","key":"8","externalId":"52","repositoryId":"17","expectedScope":scope,"expectedRevision":"1",
             "evidenceEtags":{"actions":"tag"},"evidence":{"observedUpdatedAt":"2026-01-01","pull":{"data":{"state":"closed","merged":true}},
             "actions":{"identity":"sha","state":"observed","data":{"runs":[{"id":"7","name":"private run","status":"completed","conclusion":"failure"}]}},
@@ -343,8 +344,26 @@ mod tests{
         let component=json!({"id":"editor","sources":[{"path":"editor.rs"}]});
         let links=task_links(&c,&p,&work,&read,&[component]).unwrap();
         assert_eq!(links.len(),1);assert_eq!(links[0]["association"],"work reference");
-        assert!(links[0]["reviewHint"].is_string());assert_eq!(links[0]["possibleImpact"]["provenance"],"Inferred");
+        assert!(links[0]["reviewHint"].as_str().unwrap().contains("merged"));assert_eq!(links[0]["possibleImpact"]["provenance"],"Inferred");
+        for (next, expected) in [("Review PR #8.",1),("Review owner/repo#8",1),("Review other/repo#8",0),
+            ("Review https://github.com/other/repo/pull/8",0),("Review item #8",0),("Review issue #8",0)] {
+            let other = Uuid::new_v4().to_string();
+            collaboration::dispatch(&mut c,"work.save",&json!({"projectId":p,"id":other,"requestId":Uuid::new_v4().to_string(),
+                "title":"Review","objective":"","status":"Open","nextAction":next,"owner":"","area":"","priority":"Normal","links":""})).unwrap();
+            let refs=task_links(&c,&p,&other,&read,&[]).unwrap();
+            assert_eq!(refs.len(),expected,"{next}");
+            if expected==1 {
+                assert_eq!(refs[0]["association"],"next action reference");
+                assert!(refs[0]["reviewHint"].as_str().unwrap().contains("merged"));
+            }
+        }
         assert_eq!(links[0]["evidence"]["actions"]["runs"][0]["conclusion"],"failure");
+        let done=Uuid::new_v4().to_string();
+        collaboration::dispatch(&mut c,"work.save",&json!({"projectId":p,"id":done,"requestId":Uuid::new_v4().to_string(),
+            "title":"Next increment","objective":"","status":"Open","nextAction":"Review PR #57. The former review of PR #8 is complete.",
+            "priority":"Normal","owner":"","area":"","links":""})).unwrap();
+        let historical=task_links(&c,&p,&done,&read,&[]).unwrap();
+        assert_eq!(historical.len(),1);assert!(historical[0].get("reviewHint").is_none());
         let mut field=read.clone();field["field"]=json!("actions");
         field["revision"]=receipt["revision"].clone();
         assert!(shared_get(&c,&p,&field).unwrap()["value"].as_str().unwrap().contains("private run"));
