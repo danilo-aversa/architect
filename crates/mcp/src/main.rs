@@ -160,6 +160,17 @@ enum BlockEdit {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
+struct TableRowMatch {
+    /// Choose a column by stable ID or its exact unique title.
+    column_id:Option<String>,
+    column_title:Option<String>,
+    /// Exact typed cell value. Use null to match empty cells.
+    #[schemars(with = "Scalar")]
+    value:Value,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
 struct ContentBlockRead {
     /// Knowledge record or Documents section ID. Omit for a scoped title/label search.
     id:Option<String>,
@@ -170,6 +181,10 @@ struct ContentBlockRead {
     block_id:Option<String>,
     block_revision:Option<String>,
     since_revision:Option<String>,
+    /// Match table rows before projection and paging. Continue with the returned parent revision.
+    row_match:Option<TableRowMatch>,
+    /// Project table columns in this order using exact unique titles. Alternative to columnId.
+    column_titles:Option<Vec<String>>,
     series_id:Option<String>,
     /// Omit for descriptors. Use data for a selected block or source with both exact revisions.
     view:Option<String>,
