@@ -35,7 +35,7 @@ const RULES={
 };
 function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype=false}={}){
  const outerDocument=globalThis.document;
- const viewportFrame=canonicalPrototype?outerDocument.querySelector('.studio-window[data-presentation=true][open] iframe[title="Composition viewport"]'):null;
+ const viewportFrame=canonicalPrototype?outerDocument.querySelector('.design-viewer iframe[title="Composition viewport"]'):null;
  if(canonicalPrototype&&(!viewportFrame?.contentDocument?.querySelector(".composition-preview-root")||!viewportFrame.contentWindow))throw Error("Canonical prototype is not mounted");
  const document=viewportFrame?.contentDocument||outerDocument;
  const view=document.defaultView;

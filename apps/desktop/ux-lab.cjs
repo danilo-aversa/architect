@@ -135,15 +135,20 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   await wait(w,()=>!!window.__uxLabFixture&&document.body?.innerText.includes("Online"),null,"fixture startup",deadline);
   const canonicalPrototype=!!prototype?.model?.ui?.frames?.some(f=>f.name===screen&&f.compositionVersion===1);
   if(prototype){
-   await evaluate(w,record=>{window.__uxLabFixture.setPrototype(record);return true;},prototype);
-   await openView(w,"UI/UX",deadline);
+   // Canonical source responds to the requested Lab viewport. Change only the
+   // isolated fixture frame, leaving the revision stored in Core untouched.
+   const ui=prototype.model.ui;
+   const frames=ui.frames?.map(frame=>canonicalPrototype&&frame.name===screen?{...frame,width,height}:frame);
+   await evaluate(w,record=>{window.__uxLabFixture.setPrototype(record);return true;},{...prototype,model:{ui:{...ui,frames}}});
+   await press(w,"UI/UX",false,deadline);
    await press(w,"Prototype capture",true,deadline);
-   await press(w,"Concept",false,deadline);
-   await press(w,"Full screen preview",false,deadline);
-   await wait(w,name=>[...document.querySelectorAll(".studio-window[data-presentation=true][open] .studio-frame")].some(el=>el.getAttribute("aria-label")==="Prototype screen "+name&&el.getBoundingClientRect().width>0),screen,"saved prototype presentation",deadline);
+   await wait(w,()=>!!document.querySelector(".design-viewer .studio-frame"),null,"saved design",deadline);
+   await w.webContents.insertCSS(".design-viewer:popover-open{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;box-sizing:border-box;margin:0;padding:0;border:0}.design-viewer-tools{display:none!important}.design-viewer .studio-stage-scroll{padding:0!important}");
+   await evaluate(w,()=>{const viewer=document.querySelector(".design-viewer");viewer.popover="manual";viewer.showPopover();},null);
+   await wait(w,name=>[...document.querySelectorAll(".design-viewer .studio-frame")].some(el=>el.getAttribute("aria-label")==="Prototype screen "+name&&el.getBoundingClientRect().width>0),screen,"saved prototype presentation",deadline);
    if(canonicalPrototype){
-    await wait(w,expected=>{const frame=document.querySelector('.studio-window[data-presentation=true][open] iframe[title="Composition viewport"]'),doc=frame?.contentDocument,root=doc?.querySelector(".composition-preview-root");return !!root?.querySelector("[data-composition-id]")&&frame.contentWindow.innerWidth===expected.width&&frame.contentWindow.innerHeight===expected.height;},{width,height},"mounted canonical composition at exact viewport",deadline);
-    await evaluate(w,async()=>{const doc=document.querySelector('.studio-window[data-presentation=true][open] iframe[title="Composition viewport"]').contentDocument;await doc.fonts.ready;return true;},null);
+    await wait(w,expected=>{const frame=document.querySelector('.design-viewer iframe[title="Composition viewport"]'),doc=frame?.contentDocument,root=doc?.querySelector(".composition-preview-root");return !!root?.querySelector("[data-composition-id]")&&frame.contentWindow.innerWidth===expected.width&&frame.contentWindow.innerHeight===expected.height;},{width,height},"mounted canonical composition at exact viewport",deadline);
+    await evaluate(w,async()=>{const doc=document.querySelector('.design-viewer iframe[title="Composition viewport"]').contentDocument;await doc.fonts.ready;return true;},null);
    }
    await w.webContents.insertCSS(".studio-window[data-presentation=true] .studio-exit,.studio-window[data-presentation=true] .studio-monitor,.studio-window[data-presentation=true] .studio-player-sizing{visibility:hidden!important}");
   }else{
@@ -167,7 +172,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   }
   // Compare settled frames from both the app and the composition iframe.
   await evaluate(w,async({canonicalPrototype,interactive})=>{
-   const frame=canonicalPrototype?document.querySelector('.studio-window[data-presentation=true][open] iframe[title="Composition viewport"]')?.contentDocument:null;
+   const frame=canonicalPrototype?document.querySelector('.design-viewer iframe[title="Composition viewport"]')?.contentDocument:null;
    const documents=frame?[document,frame]:[document];
    const renderFrame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
    await Promise.all(documents.map(doc=>doc.fonts.ready));
@@ -195,7 +200,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   if(!canonicalPrototype&&inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
   if(interactive){if(liveReference&&!liveReference.isDestroyed())liveReference.destroy();liveReference=w;w.once("closed",()=>{parent?.removeListener("closed",closeWithParent);if(liveReference===w)liveReference=null;});w.setTitle("Architect — Live reference (synthetic data)");if(w.getParentWindow()?.id!==parent.id)throw Error("Live reference owner mismatch");showTestWindow(w,testMode);keep=true;return {opened:true,scenario,version:app.getVersion(),windowId:w.id};}
   let crop;
-  if(prototype)crop=await evaluate(w,()=>{const el=document.querySelector(".studio-window[data-presentation=true][open] .studio-frame");const r=el.getBoundingClientRect(),x=Math.max(0,Math.ceil(r.left)),y=Math.max(0,Math.ceil(r.top));return{x,y,width:Math.floor(Math.min(innerWidth,r.right))-x,height:Math.floor(Math.min(innerHeight,r.bottom))-y};},null);
+  if(prototype)crop=await evaluate(w,()=>{const el=document.querySelector(".design-viewer .studio-frame");const r=el.getBoundingClientRect(),x=Math.max(0,Math.ceil(r.left)),y=Math.max(0,Math.ceil(r.top));return{x,y,width:Math.floor(Math.min(innerWidth,r.right))-x,height:Math.floor(Math.min(innerHeight,r.bottom))-y};},null);
   if(crop&&(!crop.width||!crop.height))throw Error("Prototype frame is not visible");
   let image;
   if(debuggerOwned){
@@ -214,11 +219,13 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   }
   let compositionSource;
   if(!prototype&&["ui-ux","ui-ux-catalogue","ui-ux-data-table","chronology"].includes(scenario)){
-   await press(w,scenario==="chronology"?"Design chronology from source":scenario==="ui-ux-catalogue"?"Design catalogue from source":"Design from source",false,deadline);
+   if(scenario==="chronology"){
+   await press(w,"Design chronology from source",false,deadline);
    await press(w,"Open Prototype Studio",false,deadline);
    await press(w,"Composition source",false,deadline);
    await press(w,"Export composition JSON",false,deadline);
    compositionSource=await evaluate(w,()=>document.querySelector('textarea[aria-label="Composition source JSON"]')?.value||"",null);
+   }else compositionSource=await evaluate(w,()=>window.__uxLabFixture.readCatalogueSource(),null);
    const source=JSON.parse(compositionSource);
    if(Buffer.byteLength(compositionSource)>250000||source.format!=="architect-composition-v1"||source.frame.width!==width||source.frame.height!==height||!source.nodes?.length)throw Error("Invalid actual source acquisition");
    const sourceErrors=await evaluate(w,()=>window.__uxLabFixture.errors(),null);if(sourceErrors.length)throw Error("Source acquisition fixture rejected calls: "+sourceErrors.join("; ").slice(0,350));

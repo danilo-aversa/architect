@@ -51,6 +51,72 @@ try{
  const status=await page.evaluate(p=>window.architect.mcpEnable(p,false,{architectureShared:true,architectureWrite:true},"local"),project.id);
  assert.equal(status.architectureWrite,true);const mcp=bridge(join(cfg.paths.mcp,"mcp-local.json"));await mcp.initialize();
  const overview=await mcp.tool("project_overview",{});assert.equal(overview.projectId,project.id);assert.equal(overview.uiUcs.protocol,"external-ucs-v1");assert.equal(overview.uiUcs.architectureWrite,true);assert.ok(overview.uiUcs.readSections.includes("library"));
+
+ // Keep the same presentation element open while a separate MCP client commits revisions.
+ const frames=["Compact sidebar","Expanded sidebar"].map(name=>({name,width:1320,height:850,background:"",compositionVersion:1}));
+ const nativeModel=process.env.ARCHITECT_SMOKE_SHELL_MODEL?JSON.parse(await readFile(process.env.ARCHITECT_SMOKE_SHELL_MODEL,"utf8")):{
+  key:"prototype.qa.application-shell",subtype:"Prototype",provenance:"Declared",initialScreen:frames[0].name,frames,
+  nodes:frames.map((frame,i)=>({id:randomUUID(),kind:"Frame",componentKey:"component.architect-shell",componentRevision:"1",screen:frame.name,label:"Architect",value:"project",nativeTitle:"overview",expanded:!!i,state:"Default",variant:"secondary",targetScreen:"",rect:{x:0,y:0,width:1,height:1}}))
+ };
+ const designId=randomUUID();
+ const savedShell=await mcp.tool("create_architecture_entity",{id:designId,kind:"UI pattern",name:"Current UI — Application Shell",description:"Shell presentation fixture",status:"Planned",model:{ui:nativeModel}});
+ const shellCard=page.getByRole("button",{name:/^Current UI — Application Shell/});
+ await shellCard.click();
+ const viewer=page.getByLabel("Design presentation",{exact:true});
+ await viewer.frameLocator('iframe').locator('.sidebar').waitFor();
+ const visualSizes=[[850,580],[1320,850],[1920,1080]];
+ const cdp=await page.context().newCDPSession(page);
+ const captureDir=resolve("artifacts/ui/live-gallery");
+ await mkdir(captureDir,{recursive:true});
+ for(const theme of ["Dark","Light"]){
+  await viewer.getByLabel("Design theme").selectOption(theme);
+  for(const [width,height] of visualSizes){
+   await cdp.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
+   await page.waitForFunction(([w,h])=>innerWidth===w&&innerHeight===h,[width,height]);
+   await viewer.frameLocator("iframe").locator(".sidebar").waitFor();
+   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+   const stage=viewer.locator(".studio-frame");
+   assert.equal(await stage.getAttribute("data-preview-theme"),theme.toLowerCase());
+   const visible=await stage.boundingBox();
+   assert.ok(visible.width>200&&visible.height>160&&visible.x>=0&&visible.y>=0&&visible.x+visible.width<=width+1&&visible.y+visible.height<=height+1,JSON.stringify({width,height,visible}));
+   await desktopTest.captureDesktopPage(app,page,{path:join(captureDir,theme.toLowerCase()+"-"+width+"x"+height+".png")});
+  }
+ }
+ await cdp.send("Emulation.clearDeviceMetricsOverride");await cdp.detach();
+ await viewer.getByLabel("Design screen").selectOption("Expanded sidebar");
+ await viewer.getByLabel("Design theme").selectOption("Light");
+ await click(viewer,"Fullscreen");
+ await page.waitForFunction(()=>document.fullscreenElement?.getAttribute("aria-label")==="Design presentation");
+ const windowHandle=await app.browserWindow(page);
+ await windowHandle.evaluate(win=>win.webContents.setZoomFactor(1.1));
+ const originalPresentation=await viewer.elementHandle();
+ const presentedSize=await viewer.boundingBox();
+ const shellNode=nativeModel.nodes.find(n=>n.screen==="Expanded sidebar");
+ let shellRev=savedShell.revision;
+ for(const expanded of [false,true]){
+  const mutation=await mcp.tool("edit_prototype",{id:designId,revision:shellRev,operations:[{op:"putNode",node:{...shellNode,expanded}}]});
+  shellRev=mutation.revision;
+  await page.waitForFunction(expanded=>document.fullscreenElement?.querySelector("iframe")?.contentDocument?.querySelector(".sidebar")?.classList.contains("sidebar-expanded")===expanded,expanded);
+  assert.ok(await originalPresentation.evaluate(el=>el===document.fullscreenElement));
+  assert.equal(await viewer.getByLabel("Design screen").inputValue(),"Expanded sidebar");
+  assert.equal(await viewer.getByLabel("Design theme").inputValue(),"Light");
+  assert.ok(Math.abs(await windowHandle.evaluate(win=>win.webContents.getZoomFactor())-1.1)<0.001);
+  assert.deepEqual(await viewer.boundingBox(),presentedSize);
+ }
+ // Rapid edits and removal of the selected frame converge on the latest saved model.
+ for(const expanded of [false,true]){
+  shellRev=(await mcp.tool("edit_prototype",{id:designId,revision:shellRev,operations:[{op:"putNode",node:{...shellNode,expanded}}]})).revision;
+ }
+ shellRev=(await mcp.tool("edit_prototype",{id:designId,revision:shellRev,operations:[{op:"removeFrame",name:"Expanded sidebar"}]})).revision;
+ await viewer.locator('[aria-label="Prototype screen Compact sidebar"]').waitFor();
+ assert.equal(await viewer.getByLabel("Design screen").count(),0);
+ assert.ok(await originalPresentation.evaluate(el=>el===document.fullscreenElement));
+ await windowHandle.evaluate(win=>win.webContents.setZoomFactor(1));await windowHandle.dispose();
+ await page.evaluate(()=>document.exitFullscreen());
+ await click(viewer,"Information");
+ await viewer.getByLabel("Design information").getByText(shellRev,{exact:true}).waitFor();
+ await click(viewer,"Back to design gallery");
+ console.log("LIVE_SHELL_PASS",shellRev);
  const libs=await mcp.tool("search_architecture",{domain:"ui",query:"library.external"});assert.equal(libs.items[0].id,libraryId);
  let offset=0,components=[];do{const r=await mcp.tool("read_prototype",{id:libraryId,revision:"1",section:"library",offset,limit:10,budgetBytes:16000});components.push(...r.items);offset=r.nextOffset;}while(offset!==null);
  assert.equal(components.length,manifest.components.length);
@@ -88,16 +154,44 @@ try{
  await click(page,"Back to design gallery");
  await click(page,"Search designs");await page.getByRole("textbox",{name:"Search designs",exact:true}).fill("prototype.ai.installed");
  await page.getByRole("button",{name:/AI authored screen/}).click();
- await page.getByRole("heading",{name:"Project renderer preview",exact:true}).waitFor();
- await page.getByRole("img",{name:"Actual project renderer output"}).waitFor();
- await click(page,"Open design tools");
- await click(page,"Open Prototype Studio");const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true});await studio.waitFor();
- const img=studio.getByRole("img",{name:"Actual project renderer output"});await img.waitFor();
- await studio.locator(".studio-inspector").getByRole("button",{name:"Text content",exact:true}).click();
- const value=studio.getByRole("textbox",{name:"text",exact:true});assert.equal(await value.inputValue(),"Edited by AI");await value.fill("Edited in Architect");
- await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();
- const final=await mcp.tool("read_prototype",{id,revision:"4",section:"externalNodes",screen:screenId});assert.equal(final.items.find(n=>n.id===textId).props.text,"Edited in Architect");
+ const output=page.getByRole("img",{name:"Actual project renderer output"});
+ await output.waitFor();
+ const previousImage=await output.getAttribute("src");
+ await click(page,"Fullscreen");
+ const liveEdit=await mcp.tool("edit_prototype",{id,revision:"3",operations:[{...set,value:"Updated while presenting"}]});
+ assert.equal(liveEdit.revision,"4");
+ await page.waitForFunction(previous=>{const img=document.fullscreenElement?.querySelector('img[alt="Actual project renderer output"]');return img&&img.src!==previous;},previousImage);
+ await page.evaluate(()=>document.exitFullscreen());
+ const final=await mcp.tool("read_prototype",{id,revision:"4",section:"externalNodes",screen:screenId});
+ assert.equal(final.items.find(n=>n.id===textId).props.text,"Updated while presenting");
+
+ await click(page,"Back to design gallery");
+ const search=page.getByRole("textbox",{name:"Search designs",exact:true});
+ if(await search.isVisible())await search.fill("");
+ // A reference-only record must retain its stored pixels and dated provenance.
+ const file=join(data,"saved-reference.png");await writeFile(file,Buffer.from(frame.pngBase64,"base64"));
+ await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},file);
+ const asset=await page.evaluate(p=>window.architect.importUiImage(p),project.id);
+ const referenceId=randomUUID(),caption="Observed Electron fixture: knowledge | dark | 1320×850 | Architect 0.24.2",date="2026-01-03T11:00:00.000Z";
+ await mcp.tool("create_architecture_entity",{id:referenceId,name:"Saved reference fixture",kind:"UI pattern",status:"Planned",description:"",model:{ui:{key:"prototype.qa.reference",subtype:"Prototype",provenance:"Declared",nodes:[],scenarios:[],assets:[{hash:asset.hash,caption,markers:[]}],observations:[caption,date,"SHA-256 "+asset.hash].join("\n")}}});
+ await page.getByRole("button",{name:"Saved reference fixture",exact:true}).click();
+ await viewer.getByRole("img",{name:"Saved reference fixture",exact:true}).waitFor();
+ assert.equal(await viewer.getByLabel("Design theme").count(),0);
+ assert.equal(await viewer.getByLabel("Design screen").count(),0);
+ assert.equal(await viewer.getByText(caption,{exact:true}).count(),0);
+ await click(viewer,"Information");
+ await viewer.getByText("Saved reference",{exact:true}).waitFor();await viewer.getByText(date,{exact:true}).waitFor();
+ await click(viewer,"Fullscreen");await page.waitForFunction(()=>!!document.fullscreenElement);
+ await mcp.tool("archive_architecture_entity",{id:referenceId,revision:"1"});
+ await viewer.waitFor({state:"detached"});
+ assert.equal(await page.evaluate(()=>document.fullscreenElement!==null),false);
+ await shellCard.click();
+ await click(viewer,"Fullscreen");await page.waitForFunction(()=>!!document.fullscreenElement);
  mcp.close();await page.evaluate(()=>window.architect.mcpDisable("local"));
+ await viewer.waitFor({state:"detached"});
+ assert.equal(await page.evaluate(()=>document.fullscreenElement!==null),false);
+ console.log("REFERENCE_ARCHIVE_AND_REVOCATION_PASS");
+
  // A fresh installed process has no active runtime or temporary runner token.
  // Reopen the persisted study through ordinary UI navigation, without
  // Discover UI, runner port, token, or any manual reconnection click.
@@ -105,10 +199,13 @@ try{
  const reopened=await app.firstWindow();reopened.setDefaultTimeout(45000);await reopened.getByText("Online",{exact:true}).waitFor();
  await app.evaluate(({dialog})=>{const old=dialog.showMessageBox.bind(dialog);globalThis.__ucsResumePrompts=0;dialog.showMessageBox=async(...args)=>{const o=args.at(-1);if(o.title==="Discover project UI"){globalThis.__ucsResumePrompts++;return {response:1,checkboxChecked:false};}return old(...args);};});
  assert.equal(await reopened.evaluate(p=>window.architect.externalPreviewStatus(p),project.id),null);
- await desktopTest.openDesignLibrary(reopened);await reopened.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.ai.installed");await reopened.getByRole("button",{name:/AI authored screen/}).click();
- await click(reopened,"Open Prototype Studio");const reopenedStudio=reopened.getByRole("dialog",{name:"Prototype Studio",exact:true});await reopenedStudio.getByRole("img",{name:"Actual project renderer output"}).waitFor();
+ await click(reopened,"UI/UX");
+ await reopened.getByRole("button",{name:/^AI authored screen/}).click();
+ await reopened.getByRole("button",{name:"Reconnect renderer"}).click();
+ await reopened.getByRole("img",{name:"Actual project renderer output"}).waitFor();
  assert.equal((await reopened.evaluate(p=>window.architect.externalPreviewStatus(p),project.id)).revision,manifest.revision);
- await click(reopenedStudio,"Preview full screen");const full=reopened.getByRole("dialog",{name:"Full screen project preview",exact:true});await full.getByRole("img",{name:"Actual project renderer output"}).waitFor();
+ await click(reopened,"Fullscreen");
+ await reopened.waitForFunction(()=>document.fullscreenElement?.querySelector('img[alt="Actual project renderer output"]'));
  assert.equal(await app.evaluate(()=>globalThis.__ucsResumePrompts),1);
  const pack=await reopened.evaluate(p=>window.architect.importUiDesignPack(p),project.id);
  assert.equal(pack.created.length,4);
@@ -117,8 +214,14 @@ try{
  assert.equal(repeatedPack.created.length,0);
  assert.equal(repeatedPack.skipped.length,4);
  console.log("UCS_INSTALLED_DESIGN_PACK PASS");
+ await reopened.evaluate(()=>document.exitFullscreen());
+ await click(reopened,"Select project");await reopened.getByRole("menuitem",{name:"New project",exact:true}).click();
+ await reopened.getByRole("textbox",{name:"Project name",exact:true}).fill("Independent viewer project");await click(reopened,"Create project");
+ await click(reopened,"UI/UX");
+ await reopened.getByText("No designs yet",{exact:true}).waitFor();assert.equal(await reopened.getByText("AI authored screen",{exact:true}).count(),0);
+ console.log("PROJECT_SWITCH_PASS");
 
- console.log("UCS_INSTALLED_RESTART PASS",JSON.stringify({coldStart:true,automaticReconnect:true,oneLocalConsent:true,studioRendered:true,fullScreenRendered:true}));
- console.log("UCS_INSTALLED_MCP PASS",JSON.stringify({realInstalled:true,automaticDiscovery:true,libraryPaged:true,componentCreated:true,screenCreated:true,mcpEdited:true,staleRejected:true,studioRendered:true,studioEditReadBack:true}));
+ console.log("UCS_INSTALLED_RESTART PASS",JSON.stringify({coldStart:true,explicitReconnect:true,oneLocalConsent:true,viewerRendered:true,fullScreenRendered:true}));
+ console.log("UCS_INSTALLED_MCP PASS",JSON.stringify({realInstalled:true,automaticDiscovery:true,libraryPaged:true,componentCreated:true,screenCreated:true,mcpEdited:true,staleRejected:true,viewerRendered:true,fullscreenEditReadBack:true}));
 }catch(e){console.error("UCS_INSTALLED_MCP FAILED",e);process.exitCode=1;}
 finally{if(child)child.kill();if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:3,retryDelay:200}).catch(()=>{});}

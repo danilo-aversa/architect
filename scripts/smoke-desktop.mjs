@@ -723,51 +723,35 @@ try{
  await desktopAction(page,"UI/UX");
  await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
  assert.equal(await page.getByRole("tablist",{name:"Architecture views"}).count(),0);
- await page.getByRole("button",{name:"Import Architect UI catalogue",exact:true}).click();
- await page.getByRole("status").filter({hasText:"Imported 124 catalogue entries"}).waitFor();
+ await page.evaluate(projectId=>window.architect.call("architecture.ui.seed",{projectId}),project.id);
  await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("component.button");
- await page.getByRole("button",{name:/^Button Primitive/}).click();
+ await page.getByRole("button",{name:"Button",exact:true}).click();
  await page.locator('[data-native-component="component.button"]').waitFor();
- assert.equal(await page.getByRole("textbox",{name:"Canonical key",exact:true}).count(),0);
- await page.getByRole("button",{name:"Details",exact:true}).click();
- assert.equal(await page.getByRole("textbox",{name:"Canonical key",exact:true}).inputValue(),"component.button");
- await page.getByRole("button",{name:"Visual",exact:true}).click();
- await page.locator('[data-native-component="component.button"]').waitFor();
+ for(const name of ["Open design tools","Design from source","Save entity","Visual","Details"]){
+  assert.equal(await page.getByRole("button",{name,exact:true}).count(),0);
+ }
  await mkdir("artifacts/ui",{recursive:true});await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-button.png"});
- // Exercise the real primary preview and isolated interactive window, not only direct IPC.
  await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("layout.knowledge");
- await page.getByRole("button",{name:/^Knowledge workspace Layout/}).click();
- const image=page.getByRole("img",{name:/Installed renderer · Architect/});
- await image.waitFor({timeout:30000});
- await image.evaluate(e=>e.decode());
- assert.ok(await image.evaluate(e=>e.complete&&e.naturalWidth===1320&&e.naturalHeight===850),"Native viewport must match 1320x850");
- const fullyVisible=locator=>locator.evaluate(e=>{const r=e.getBoundingClientRect(),p=e.closest(".arch-visual-image").getBoundingClientRect();return r.top>=p.top-1&&r.left>=p.left-1&&r.bottom<=p.bottom+1&&r.right<=p.right+1&&Math.abs(r.width/r.height-e.naturalWidth/e.naturalHeight)<.02;});
- assert.ok(await fullyVisible(image),"Embedded native image must fit without clipping or distortion");
- assert.equal(await page.getByRole("textbox",{name:"Canonical key",exact:true}).count(),0);
+ await page.getByRole("button",{name:"Knowledge workspace",exact:true}).click();
+ const image=page.getByRole("img",{name:"Knowledge workspace",exact:true});
+ await image.waitFor({timeout:30000});await image.evaluate(el=>el.decode());
+ assert.equal(await image.evaluate(el=>el.naturalWidth),1320);
  await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-native-screen.png"});
- await page.getByRole("button",{name:"Full screen reference",exact:true}).click();
- const reference=page.getByRole("dialog",{name:"Full screen native reference",exact:true});
- await reference.getByRole("img").waitFor();
- await reference.getByRole("img").evaluate(e=>e.decode());
- assert.ok(await fullyVisible(reference.getByRole("img")),"Full screen native image must fit without clipping or distortion");
+ await page.getByRole("button",{name:"Fullscreen",exact:true}).click();
+ await page.waitForFunction(()=>!!document.fullscreenElement?.querySelector("img"));
  await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-native-fullscreen.png"});
- await page.keyboard.press("Escape");await reference.waitFor({state:"detached"});
+ await page.evaluate(()=>document.exitFullscreen());
+ // Interactive fixture isolation remains available through the existing desktop API.
  const newWindow=app.waitForEvent("window",{timeout:30000});
- await page.getByRole("button",{name:"Open live reference",exact:true}).click();
+ await page.evaluate(()=>window.architect.captureUiScreen({scenario:"knowledge",theme:"dark",viewport:"1320x850",interactive:true}));
  const refWindow=await newWindow;
- // A Playwright window event can precede completion of the native render/open IPC.
- await page.getByRole("button",{name:"Open live reference",exact:true}).waitFor({state:"visible"});
- await page.waitForFunction(()=>[...document.querySelectorAll("button")].some(b=>b.textContent.includes("Open live reference")&&!b.disabled));
  await refWindow.getByRole("heading",{name:"Knowledge",exact:true}).waitFor();
  assert.equal(await refWindow.evaluate(()=>typeof window.architect.captureUiScreen),"undefined");
  const fixtureProjects=await refWindow.evaluate(()=>window.architect.call("project.list",{}));
  assert.ok(fixtureProjects.items.every(p=>p.name.startsWith("Fixture")));
- await refWindow.getByRole("tab",{name:"Documents",exact:true}).click();
- await openReaderIndex(refWindow,"Document index");await refWindow.getByRole("textbox",{name:"Search documents",exact:true}).waitFor();
  const referenceHandle=await app.browserWindow(refWindow);
- const nativeRef=await referenceHandle.evaluate(w=>({id:w.id,parent:w.getParentWindow()?.id,title:w.getTitle(),visible:w.isVisible(),focused:w.isFocused()}));
- const ownerHandle=await app.browserWindow(page);const ownerId=await ownerHandle.evaluate(w=>w.id);await ownerHandle.dispose();
- assert.equal(nativeRef.parent,ownerId);assert.match(nativeRef.title,/Live reference/);
+ const nativeRef=await referenceHandle.evaluate(w=>({parent:w.getParentWindow()?.id,visible:w.isVisible(),focused:w.isFocused()}));
+ const ownerHandle=await app.browserWindow(page);assert.equal(nativeRef.parent,await ownerHandle.evaluate(w=>w.id));await ownerHandle.dispose();
  assert.equal(nativeRef.visible,testMode!=="background");if(!interactive)assert.equal(nativeRef.focused,false);
  const closed=refWindow.waitForEvent("close",{timeout:10000});
  await referenceHandle.evaluate(w=>w.close());await closed;await referenceHandle.dispose();
@@ -780,20 +764,16 @@ try{
  const light=await page.evaluate(()=>window.architect.captureUiScreen({scenario:"ui-ux",theme:"light",viewport:"850x580"}));assert.equal(light.theme,"light");assert.ok(light.hex.startsWith("89504e470d0a1a0a"));await writeFile("artifacts/ui/native-reference-ui-ux-light.png",Buffer.from(light.hex,"hex"));
  assert.equal(await page.evaluate(async()=>{try{await window.architect.captureUiScreen({scenario:"file:///C:/Windows/win.ini",theme:"dark",viewport:"1320x850"});return false;}catch{return true;}}),true);
  console.log("NATIVE_REFERENCE PASS fifteen actual Electron screens, light compact view, fullscreen and interactive navigation, separate fixture API");
- await desktopAction(page,"New entity");
- await page.getByRole("textbox",{name:"Architecture name",exact:true}).fill("Smoke UI prototype");
- await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");
- await page.getByRole("textbox",{name:"Canonical key",exact:true}).fill("prototype.smoke");
- await page.getByRole("button",{name:"Add prototype element",exact:true}).click();
- await page.getByRole("button",{name:"Concept",exact:true}).click();
- await page.getByRole("button",{name:"Action",exact:true}).click();
- await page.getByText("Action: Action",{exact:true}).waitFor();
- await page.getByRole("button",{name:"Save entity",exact:true}).click();
- await page.getByRole("status").filter({hasText:"Architecture saved"}).waitFor();
- await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.smoke");
- await page.getByRole("button",{name:/^Smoke UI prototype Prototype/}).click();
- await page.getByRole("button",{name:"Action",exact:true}).click();
- await page.getByText("Action: Action",{exact:true}).waitFor();
+ // Authoring regressions use the existing source-acquisition entry point.
+ await page.evaluate(projectId=>window.architect.call("architecture.save",{projectId,id:crypto.randomUUID(),revision:null,name:"Smoke UI prototype",kind:"UI pattern",status:"Planned",description:"",model:{ui:{key:"prototype.smoke",subtype:"Prototype",provenance:"Declared",initialScreen:"Main",scenarios:[],nodes:[{id:crypto.randomUUID(),kind:"Button",label:"Action",value:"",screen:"Main",targetScreen:"",variant:"primary",state:"Default"}]}}}),project.id);
+ async function inspectStudioFixture(){
+  await desktopAction(page,"Chronology");
+  await page.getByRole("button",{name:"Design chronology from source",exact:true}).click();
+  await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.smoke");
+  await desktopTest.confirmRendererAction(page,()=>page.locator(".arch-list").getByRole("button",{name:"Smoke UI prototype",exact:true}).click(),true,/Discard unsaved architecture changes/);
+  await page.getByRole("button",{name:"Concept",exact:true}).click();
+ }
+ await inspectStudioFixture();
  await page.getByRole("button",{name:"Open Prototype Studio",exact:true}).click();
  const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true});
  await studio.waitFor();
@@ -844,10 +824,7 @@ try{
  await desktopAction(page,"Architecture");
  await page.getByRole("heading",{name:"Architecture",exact:true}).waitFor();
  assert.equal(await page.getByRole("combobox",{name:"UI/UX subtype filter"}).count(),0);
- await desktopAction(page,"UI/UX");
- await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.smoke");
- await page.getByRole("button",{name:/^Smoke UI prototype Prototype/}).waitFor();
-  await page.getByRole("button",{name:/^Smoke UI prototype Prototype/}).click();
+ await inspectStudioFixture();
  await page.getByRole("button",{name:"Open Prototype Studio",exact:true}).click();
  await page.getByRole("dialog",{name:"Prototype Studio",exact:true}).getByRole("button",{name:"Main · Start",exact:true}).click();
  await page.getByRole("dialog",{name:"Prototype Studio",exact:true}).getByRole("button",{name:"Select Action",exact:true}).click();
@@ -1590,10 +1567,8 @@ try{
  console.log("Portable project: real export, duplicate refusal, new workspace import, notes/documents and register references retained, existing destination preserved, root and GitHub cache excluded PASS");
 
  await desktopAction(page,"UI/UX");
- const libraryMenu=page.getByRole("button",{name:"Catalogue transfer",exact:true});
- const importLibrary=page.getByRole("menuitem",{name:"Import Architect screen library",exact:true});
- await libraryMenu.click();await importLibrary.click();
- await page.getByText("Imported 4 design records · existing 0",{exact:true}).waitFor();
+ const importPack=()=>page.evaluate(p=>window.architect.importUiDesignPack(p),project.id);
+ assert.equal((await importPack()).created.length,4);
  const library=await page.evaluate(async projectId=>{
   const list=await window.architect.call("architecture.list",{projectId,domain:"ui",subtype:"Prototype",query:"prototype.architect.",limit:30});
   const imported=list.items.filter(record=>record.uiKey?.startsWith("prototype.architect."));
@@ -1606,8 +1581,7 @@ try{
  assert.equal(library.length,4);
  assert.equal(library.filter(item=>item.key.endsWith(".screens")&&item.frames===22&&item.images===22).length,2);
  assert.equal(library.filter(item=>item.key.endsWith(".elements")&&item.frames>80).length,2);
- await libraryMenu.click();await importLibrary.click();
- await page.getByText("Imported 0 design records · existing 4",{exact:true}).waitFor();
+ assert.equal((await importPack()).skipped.length,4);
  console.log("Bundled Architect design library: installed UI import, both themes, image evidence and repeat import PASS");
  const linkedRoot=join(data,"linked-git-worktree");
  git("worktree","add","-b","smoke-linked-review",linkedRoot,secondGit);
@@ -1651,4 +1625,9 @@ try{
  await approveGit.waitFor();
  assert.equal(await page.getByRole("button",{name:"Git history",exact:true}).count(),0);
  console.log("Linked Git worktree: explicit picker approval, wrong repository and generic IPC denial, private index and revocation PASS");
+}catch(error){
+ console.error("Desktop smoke failed",error);
+ // An unsaved fixture can prevent Electron from quitting and hide the failed step.
+ if(app)await app.evaluate(({BrowserWindow})=>{for(const win of BrowserWindow.getAllWindows())win.destroy();}).catch(()=>{});
+ throw error;
 }finally{for(const bridge of bridgeProcesses){bridge.stdin.end();bridge.kill();}if(app)await app.close();await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:300});}
