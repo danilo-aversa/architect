@@ -108,8 +108,18 @@ fn work_save(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
         tx.execute(&format!("INSERT INTO work_items(id,project_id,number,title,objective,status,next_action,owner,area,priority,links,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,{NOW})"),
             params![n,p,number,title,objective,status,next,owner,area,priority,links])?;
     }else{
-        ensure!(tx.execute(&format!("UPDATE work_items SET title=?,objective=?,status=?,next_action=?,owner=?,area=?,priority=?,links=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=?"),
-        params![title,objective,status,next,owner,area,priority,links,p,n,rev(a)?])?==1,"Work item changed; reload");
+        let expected = rev(a)?;
+        let changed = tx.execute(&format!("UPDATE work_items SET title=?1,objective=?2,status=?3,next_action=?4,
+            owner=?5,area=?6,priority=?7,links=?8,revision=revision+1,updated_at={NOW}
+            WHERE project_id=?9 AND id=?10 AND revision=?11
+              AND (title IS NOT ?1 OR objective IS NOT ?2 OR status IS NOT ?3 OR next_action IS NOT ?4
+                OR owner IS NOT ?5 OR area IS NOT ?6 OR priority IS NOT ?7 OR links IS NOT ?8)"),
+            params![title,objective,status,next,owner,area,priority,links,p,n,expected])?;
+        if changed == 0 {
+            let current = work(tx,p,n).context("Work item changed; reload")?;
+            ensure!(rev(&current)? == expected, "Work item changed; reload");
+            return Ok(current);
+        }
     }
     let v=work(tx,p,n)?;log(tx,p,n,"work.saved",s(&v,"revision")?)?;Ok(v)
 }
@@ -295,6 +305,34 @@ mod tests{
         input["query"] = json!("Development");
         assert_eq!(dispatch(&mut c, "chat.list", &input).unwrap()["items"][0]["id"], alpha["id"]);
     }
+    #[test]
+    fn unchanged_work_item_save_keeps_revision_and_idempotent_receipt() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c, "Primary");
+        let initial = add_work(&mut c, &p);
+        let id = initial["id"].as_str().unwrap();
+        let mut no_op = initial.clone();
+        no_op["title"] = json!("  Build renderer  ");
+        no_op["requestId"] = json!(uid());
+        let seq = |db: &Connection| db.query_row("SELECT seq FROM projects WHERE id=?1", [&p], |row| row.get::<_, i64>(0)).unwrap();
+        let initial_seq = seq(&c);
+
+        assert_eq!(dispatch(&mut c, "work.save", &no_op).unwrap(), initial);
+        assert_eq!(seq(&c), initial_seq);
+
+        let mut changed = no_op.clone();
+        changed["requestId"] = json!(uid());
+        changed["nextAction"] = json!("Verify the preview");
+        let updated = dispatch(&mut c, "work.save", &changed).unwrap();
+        assert_eq!(updated["revision"], "2");
+        assert_eq!(seq(&c), initial_seq + 1);
+
+        assert_eq!(dispatch(&mut c, "work.save", &no_op).unwrap(), initial);
+        assert_eq!(work(&c, &p, id).unwrap(), updated);
+        no_op["requestId"] = json!(uid());
+        assert!(dispatch(&mut c, "work.save", &no_op).is_err());
+    }
+
     #[test]fn work_and_chat_atomic_continuity(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c,"One");let q=project(&mut c,"Two");
         let w=add_work(&mut c,&p);let a=add_chat(&mut c,&p,"UI");let b=add_chat(&mut c,&p,"Core");
