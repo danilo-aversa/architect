@@ -27,10 +27,28 @@ async function inventory(core,projectId){
 function diffText(before,after){const a=before.split("\n"),b=after.split("\n");let start=0,end=0;while(start<a.length&&start<b.length&&a[start]===b[start])start++;while(end<a.length-start&&end<b.length-start&&a[a.length-1-end]===b[b.length-1-end])end++;return ["@@ line "+(start+1)+" @@",...a.slice(Math.max(0,start-2),start).map(l=>"  "+l),...a.slice(start,a.length-end).map(l=>"- "+l),...b.slice(start,b.length-end).map(l=>"+ "+l),...a.slice(a.length-end,a.length-end+2).map(l=>"  "+l)].join("\n").slice(0,32000);}
 function allowedEnvironment(temp){const out={};for(const k of ["PATH","Path","SystemRoot","SYSTEMROOT","WINDIR","COMSPEC","ComSpec","PATHEXT","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS"])if(process.env[k])out[k]=process.env[k];return {...out,TEMP:temp,TMP:temp,TMPDIR:temp,HOME:temp,USERPROFILE:temp,APPDATA:temp,LOCALAPPDATA:temp,ELECTRON_RUN_AS_NODE:"1",NODE_ENV:"production",CI:"1"};}
 class AutomaticPreviewClient{
- constructor({core,cache,compilerPath,approve,executable=process.execPath,worker=path.join(__dirname,"ucs-auto-worker.cjs"),browser}){Object.assign(this,{core,cache,compilerPath,approve,executable,worker,browser});this.current=null;this.epoch=0;this.queue=Promise.resolve();this.windows=new Set();this.states=new Map();this.children=new Set();}
+ constructor({core,cache,compilerPath,approve,executable=process.execPath,worker=path.join(__dirname,"ucs-auto-worker.cjs"),browser}){Object.assign(this,{core,cache,compilerPath,approve,executable,worker,browser});this.current=null;this.epoch=0;this.queue=Promise.resolve();this.windows=new Set();this.states=new Map();this.children=new Set();this.discoveries=new Set();this.cleanups=new Set();}
  status(p){return this.current?.projectId===p?structuredClone(this.current.analysis.manifest):null;}
  require(p){ensure(this.current?.projectId===p,"Discover UI for this project first");return this.current;}
- disconnect(){this.epoch++;const old=this.current;this.current=null;for(const child of this.children)try{child.kill();}catch{}this.children.clear();for(const w of this.windows)try{if(!w.isDestroyed())w.destroy();}catch{}this.windows.clear();this.states.clear();if(old)void this.queue.finally(()=>fsp.rm(old.work,{recursive:true,force:true})).catch(()=>{});}
+ disconnect(){
+  this.epoch++;
+  const old=this.current;
+  this.current=null;
+  for(const child of this.children)try{child.kill();}catch{}
+  this.children.clear();
+  for(const w of this.windows)try{if(!w.isDestroyed())w.destroy();}catch{}
+  this.windows.clear();
+  this.states.clear();
+  if(old){
+   const cleanup=this.queue.finally(()=>fsp.rm(old.work,{recursive:true,force:true,maxRetries:3,retryDelay:50})).catch(()=>{});
+   this.cleanups.add(cleanup);
+   void cleanup.then(()=>this.cleanups.delete(cleanup));
+  }
+ }
+ pendingCleanup(){
+  const pending=[...this.discoveries,...this.cleanups];
+  return pending.length?Promise.allSettled(pending):null;
+ }
  async enqueue(fn){const next=this.queue.then(fn,fn);this.queue=next.catch(()=>{});return next;}
  async workerCall(stage,operation,extra={},epoch=this.epoch){
   ensure(epoch===this.epoch,"Project changed");const id=randomUUID(),request=path.join(stage.work,id+".json"),output=operation==="inspect"?path.join(stage.work,id+".result.json"):path.join(stage.work,id);
@@ -44,7 +62,14 @@ class AutomaticPreviewClient{
   });ensure(epoch===this.epoch,"Project changed");if(operation==="inspect"){const result=JSON.parse(await fsp.readFile(output,"utf8"));await fsp.unlink(output);return result;}return output;}
   finally{await fsp.rm(request,{force:true});}
  }
- async discover(projectId){
+ discover(projectId){
+  const operation=this.discoverProject(projectId);
+  this.discoveries.add(operation);
+  const finished=()=>this.discoveries.delete(operation);
+  void operation.then(finished,finished);
+  return operation;
+ }
+ async discoverProject(projectId){
   this.disconnect();const epoch=this.epoch,info=await inventory(this.core,projectId);ensure(epoch===this.epoch,"Project changed");
   // No target package code has run before the user approves this exact root.
   ensure(await this.approve(info.root),"Project execution declined");ensure(epoch===this.epoch,"Project changed");

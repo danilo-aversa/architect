@@ -395,9 +395,23 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
    await require("electron").shell.openExternal(url.href);
   });
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",e=>e.preventDefault());win.webContents.on("will-attach-webview",e=>e.preventDefault());
-  win.on("closed",()=>{win=null;});core.on("unavailable",()=>{externalPreview?.disconnect();tunnel?.revoke();try{projectAccess?.clear();}catch{}local?.disable();remote?.disable();stopWorkers();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
+  win.on("closed",()=>{win=null;app.quit();});core.on("unavailable",()=>{externalPreview?.disconnect();tunnel?.revoke();try{projectAccess?.clear();}catch{}local?.disable();remote?.disable();stopWorkers();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
   return win.loadFile(join(__dirname,"../../build/renderer/index.html")).then(()=>{if(passive&&win&&!win.isDestroyed())showTestWindow(win,testMode);janitor.start();void tunnel.restore();});
  }).catch(e=>{dialog.showErrorBox("Architect could not start",e.message);app.quit();});
  const testOwnerWatch=watchTestOwner(testMode,app,BrowserWindow);
- app.on("window-all-closed",()=>app.quit());app.on("will-quit",()=>{clearInterval(testOwnerWatch);externalPreview?.disconnect();janitor?.stop();tunnel?.close();local?.disable();remote?.disable();stopWorkers();core?.stop();});
+ app.on("window-all-closed",()=>app.quit());
+ let stopping=false;
+ app.on("will-quit",event=>{
+  if(stopping)return;
+  stopping=true;
+  clearInterval(testOwnerWatch);
+  const previewCleanup=externalPreview?.shutdown();
+  janitor?.stop();tunnel?.close();local?.disable();remote?.disable();stopWorkers();core?.stop();
+  if(previewCleanup){
+   event.preventDefault();
+   let timer;
+   const deadline=new Promise(resolve=>{timer=setTimeout(resolve,3000);});
+   void Promise.race([previewCleanup,deadline]).finally(()=>{clearTimeout(timer);app.quit();});
+  }
+ });
 }

@@ -52,6 +52,6 @@ function registerExternalPreview({ipcMain,trusted,selected,approve,core=null,onU
  handle("disconnect",(e,p)=>{guard(e,p);disconnect();return true;});
  handle("render",async(e,p,composition,scenario)=>{guard(e,p);const started=epoch;const frame=await active.render(p,composition,scenario);guard(e,p);if(started!==epoch)throw Error("Selected project changed");return frame;});
  handle("interact",async(e,p,sessionId,interaction)=>{guard(e,p);const started=epoch;const frame=await active.interact(p,sessionId,interaction);guard(e,p);if(started!==epoch)throw Error("Selected project changed");return frame;});
- return {disconnect,projectChanged(p){if(selected()!==p)disconnect();}};
+ return {disconnect,shutdown(){disconnect();return automatic?.pendingCleanup?.();},projectChanged(p){if(selected()!==p)disconnect();}};
 }
 module.exports={registerExternalPreview,registerDiscoveredLibrary};

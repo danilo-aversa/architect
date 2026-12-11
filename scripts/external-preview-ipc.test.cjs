@@ -71,3 +71,27 @@ test("automatic discovery does not start a worker after its pending request is c
   await assert.rejects(pending, /Project changed/);
   assert.deepEqual(await fs.readdir(work), ["probe.cjs"]);
 });
+
+test("automatic preview cleanup can be awaited after disconnect", async t => {
+  const fs = require("node:fs/promises");
+  const {join} = require("node:path");
+  const {tmpdir} = require("node:os");
+  const {AutomaticPreviewClient} = require("../apps/desktop/ucs-auto-preview.cjs");
+  const work = await fs.mkdtemp(join(tmpdir(), "architect-preview-cleanup-"));
+  t.after(() => fs.rm(work, {recursive: true, force: true}));
+  await fs.writeFile(join(work, "source.txt"), "Staged preview source");
+
+  const queued = Promise.withResolvers();
+  const client = new AutomaticPreviewClient({});
+  client.current = {work};
+  client.queue = queued.promise;
+  client.disconnect();
+  const cleanup = client.pendingCleanup();
+  assert.ok(cleanup);
+  await fs.access(work);
+  queued.resolve();
+
+  await cleanup;
+  await assert.rejects(fs.access(work), {code: "ENOENT"});
+  assert.equal(client.pendingCleanup(),null);
+});
