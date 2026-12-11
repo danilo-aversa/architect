@@ -248,7 +248,7 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
    if(recording){
     const result=await window.architect.prototypeRecord({projectId,id,...recording,action:"stop"});
     setRecording(null);
-    const recipe=JSON.stringify({id,revision:recording.revision,operation:"capture",steps:result.steps||[]});
+    const recipe=JSON.stringify({id,revision:recording.revision,operation:"capture",theme:actualTheme,parameters:shown.scenarios?.find(s=>s.id===shown.scenarioId)?.parameters,steps:result.steps||[]});
     if(!await window.architect.copyText(recipe))throw Error("Could not copy interaction recipe");
     setCaptureNotice("Recipe copied ("+(result.steps?.length||0)+" steps"+(result.unsupported?", "+result.unsupported+" unsupported":"")+(result.truncated?", limited":"")+")");
     setInfo(true);
