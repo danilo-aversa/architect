@@ -256,7 +256,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
  try{return await Promise.race([work(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Visual capture timed out")),16000);})]);}
  finally{clearTimeout(timer);if(!keep)parent?.removeListener("closed",closeWithParent);if(debuggerOwned&&!w.isDestroyed()&&w.webContents.debugger.isAttached())w.webContents.debugger.detach();if(!keep&&!w.isDestroyed())w.destroy();if(activeWindow===w)activeWindow=null;if(owner.window===w)owner.window=null;}
 }
-function meta(v){return {id:v.id,scenario:v.scenario,theme:v.theme,viewport:v.viewport,imageSize:v.imageSize,source:v.source,...(v.prototypeId?{prototypeId:v.prototypeId,revision:v.revision,screen:v.screen}:{}),version:v.version,createdAt:v.createdAt,sha256:v.sha256,findings:v.inspection.findings.length,hasCompositionSource:!!v.compositionSource};}
+function meta(v){return {id:v.id,scenario:v.scenario,theme:v.theme,viewport:v.viewport,imageSize:v.imageSize,source:v.source,...(v.captureMode?{captureMode:v.captureMode}:{}),...(v.prototypeId?{prototypeId:v.prototypeId,revision:v.revision,screen:v.screen}:{}),version:v.version,createdAt:v.createdAt,sha256:v.sha256,findings:v.inspection.findings.length,hasCompositionSource:!!v.compositionSource};}
 class VisualLab{
  constructor({core,projectId,temp,architectureShared,architectureWrite,mutated,isActive}){Object.assign(this,{core,projectId,temp,architectureShared,architectureWrite,mutated,isActive});this.captures=new Map();this.window=null;this.job=null;this.closed=false;this.running=false;}
  ensure(){if(this.closed||!this.isActive())throw Error("Visual Lab grant revoked");}
@@ -280,6 +280,7 @@ class VisualLab{
   }
   finally{this.running=false;}
  }
+ async captureLive(runtime,p){return require("./prototype-quality.cjs").captureLive(this,runtime,p,{meta,capacity:CAP});}
  async snapshotRules(){
   if(!this.architectureShared)return [];
   const {rules}=await this.core.call("architecture.ui.quality_rules",{projectId:this.projectId});
