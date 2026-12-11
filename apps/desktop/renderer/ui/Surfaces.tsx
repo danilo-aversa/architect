@@ -55,15 +55,16 @@ export function SelectableCard({selected,onSelect,title,children,instanceId,onVi
     <span className="wb-h3" style={{display:"block"}}>{title}</span>
     {children&&<span className="wb-detail">{children}</span>}
   </button>;
-  return <button ref={button} data-composition-id={instanceId} type="button" className="wb-card wb-card-selectable" data-variant="gallery" aria-label={title} aria-describedby={children?descriptionId:undefined} disabled={disabled} onClick={onSelect}>
-    <span className="wb-card-media">{preview??<span className="wb-card-media-icon"><Icon name={icon}/></span>}</span>
+  return <div data-composition-id={instanceId} className="wb-card wb-card-selectable" data-variant="gallery">
+    <button ref={button} type="button" className="wb-gallery-select" aria-label={title} aria-describedby={children?descriptionId:undefined} disabled={disabled} onClick={onSelect}/>
+    <div className="wb-card-media" inert aria-hidden="true">{preview??<span className="wb-card-media-icon"><Icon name={icon}/></span>}</div>
     <span className="wb-card-copy">
       {metadata&&<span className="wb-caption">{metadata}</span>}
       <span className="wb-h3">{title}</span>
       {children&&<span className="wb-detail" id={descriptionId}>{children}</span>}
     </span>
     <span className="wb-card-affordance"><Icon name="next"/></span>
-  </button>;
+  </div>;
 }
 
 export function EmptyState({ icon = "folder", message, description, action, instanceId, loading=false }: { instanceId?:string; icon?: IconName; message: string; description?: string; action?: ReactNode; loading?:boolean }) {

@@ -53,7 +53,7 @@ app.whenReady().then(async()=>{
    const acquired=(await lab.call("ui.inspect",{id:actual.id})).compositionSource;
    assert.ok(acquired?.nodes.some(n=>n.componentKey==="component.architect-shell"));
    if(name==="Table")assert.ok(acquired.nodes.some(n=>n.componentKey==="component.native-component-preview"&&n.value==="component.data-table"));
-   else assert.ok(acquired.nodes.some(n=>n.actionLabel==="catalogue:design"));
+   else {assert.ok(acquired.nodes.some(n=>n.actionLabel==="query"));assert.ok(!acquired.nodes.some(n=>n.actionLabel==="catalogue:design"));}
    record={revision:"1",archived:false,model:{ui:{subtype:"Prototype",key:"prototype.lab-native",frames:[acquired.frame],nodes:acquired.nodes,initialScreen:acquired.frame.name}}};
    const preview=await lab.capturePrototype({...args,screen:acquired.frame.name});
    const comparison=await lab.call("ui.compare",{id:preview.id,baselineId:actual.id});

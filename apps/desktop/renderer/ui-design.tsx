@@ -37,9 +37,10 @@ function PreviewControl({node:n,onAction}:{node:Node;onAction:(v:string,target?:
  if(n.kind==="Accordion")return <AccordionSection label={n.label}><Text as="p">{n.value}</Text></AccordionSection>;
  return null;
 }
-function AssetPreview({projectId,asset,initiallyVisible=false}:{projectId:string;asset:Asset;initiallyVisible?:boolean}){
+function AssetPreview({projectId,asset,initiallyVisible=false,presentation=false}:{projectId:string;asset:Asset;initiallyVisible?:boolean;presentation?:boolean}){
  const [image,setImage]=useState<{mime:string;hex:string;width:number;height:number}|null>(null),[error,setError]=useState(""),[visible,setVisible]=useState(initiallyVisible);
  useEffect(()=>{setImage(null);setError("");if(!visible)return;let active=true;void window.architect.call<{mime:string;hex:string;width:number;height:number}>("architecture.ui.asset.get",{projectId,hash:asset.hash}).then(r=>{if(active)setImage(r);}).catch(e=>{if(active)setError(String(e));});return()=>{active=false;};},[projectId,asset.hash,visible]);
+ if(presentation)return error?<Text role="alert">{error}</Text>:image?<PrototypeImage variant="presentation" mime={image.mime} hex={image.hex} alt="Saved reference"/>:<Text role="status">Loading reference…</Text>;
  return <Layout className="arch-block"><Button icon="view" onClick={()=>setVisible(v=>!v)}>{visible?"Hide image":"Show reference image"}</Button>{visible&&image&&<PrototypeImage mime={image.mime} hex={image.hex} alt={asset.caption||"UI reference"} markers={asset.markers||[]}/>} {visible&&error&&<Text role="alert">{error}</Text>}{asset.caption&&<Text as="small">{asset.caption}</Text>}</Layout>;
 }
 function PrototypePlayback({value,theme,viewport}:{value:UiDesign;theme:string;viewport:string}){
@@ -148,7 +149,7 @@ function ProjectLibraryVisual({projectId,manifest}:{projectId:string;manifest:No
  useEffect(()=>setValues({}),[component?.key,component?.revision]);
  const props={...defaults,...values};
  const design=useMemo(()=>{if(!component)return null;const rootId=crypto.randomUUID(),id=crypto.randomUUID();return {format:"architect-project-design-v1" as const,manifest,initialScreen:id,screens:[{id,name:component.label,scenario:{width:800,height:500,theme:scenario},composition:{format:"architect-project-composition-v1" as const,projectId,libraryId:manifest.libraryId,libraryRevision:manifest.revision,rootId,nodes:[{id:rootId,componentKey:component.key,componentRevision:component.revision,props,slots:Object.fromEntries(component.slots.map(s=>[s.name,[]]))}]}}]};},[component,manifest,projectId,scenario,defaults,values]);
- return <Layout className="arch-visual-surface"><Layout className="arch-visual-controls"><FieldLabel>Component<FieldSelect aria-label="Project library component" value={chosen} onChange={e=>setChosen(e.target.value)}>{visible.map(c=><FieldOption key={c.key} value={c.key}>{c.label}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Theme<FieldSelect value={scenario} onChange={e=>setScenario(e.target.value as "light"|"dark")}><FieldOption value="light">Light</FieldOption><FieldOption value="dark">Dark</FieldOption></FieldSelect></FieldLabel></Layout>{design&&<ExternalPlayer projectId={projectId} value={design}/>}<FieldGroup>{component?.props.map(p=><FieldLabel key={p.name}>{p.name}{p.type==="enum"||p.type==="boolean"?<FieldSelect aria-label={"Preview "+p.name} value={String(props[p.name]??"")} onChange={e=>setValues(v=>{const next={...v};if(!e.target.value)delete next[p.name];else next[p.name]=p.type==="boolean"?e.target.value==="true":e.target.value;return next;})}><FieldOption value="">Default</FieldOption>{(p.type==="boolean"?["true","false"]:p.options||[]).map(o=><FieldOption key={o}>{o}</FieldOption>)}</FieldSelect>:<FieldInput aria-label={"Preview "+p.name} type={p.type==="number"?"number":"text"} value={String(props[p.name]??"")} onChange={e=>setValues(v=>({...v,[p.name]:p.type==="number"?Number(e.target.value):e.target.value}))}/>}</FieldLabel>)}</FieldGroup></Layout>;
+ return <Layout className="arch-visual-surface"><Layout className="arch-visual-controls"><FieldLabel>Component<FieldSelect aria-label="Project library component" value={chosen} onChange={e=>setChosen(e.target.value)}>{visible.map(c=><FieldOption key={c.key} value={c.key}>{c.label}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Theme<FieldSelect value={scenario} onChange={e=>setScenario(e.target.value as "light"|"dark")}><FieldOption value="light">Light</FieldOption><FieldOption value="dark">Dark</FieldOption></FieldSelect></FieldLabel></Layout>{design&&<ExternalPlayer projectId={projectId} value={design} presentationScreen={design.initialScreen} passive/>}<FieldGroup>{component?.props.map(p=><FieldLabel key={p.name}>{p.name}{p.type==="enum"||p.type==="boolean"?<FieldSelect aria-label={"Preview "+p.name} value={String(props[p.name]??"")} onChange={e=>setValues(v=>{const next={...v};if(!e.target.value)delete next[p.name];else next[p.name]=p.type==="boolean"?e.target.value==="true":e.target.value;return next;})}><FieldOption value="">Default</FieldOption>{(p.type==="boolean"?["true","false"]:p.options||[]).map(o=><FieldOption key={o}>{o}</FieldOption>)}</FieldSelect>:<FieldInput aria-label={"Preview "+p.name} type={p.type==="number"?"number":"text"} value={String(props[p.name]??"")} onChange={e=>setValues(v=>({...v,[p.name]:p.type==="number"?Number(e.target.value):e.target.value}))}/>}</FieldLabel>)}</FieldGroup></Layout>;
 }
 export function UiVisualView({projectId,name,value,onChange,disabled=false,concept=false,readOnly=false,sourceDocuments=[]}:{projectId:string;readOnly?:boolean;sourceDocuments?:StudioDocument[];name:string;value:UiDesign;onChange:(v:UiDesign)=>void;disabled?:boolean;concept?:boolean}){
  const [theme,setTheme]=useState(value.theme?.toLowerCase()==="light"?"Light":value.theme?.toLowerCase()==="dark"?"Dark":"Current");
@@ -171,10 +172,76 @@ export function UiVisualView({projectId,name,value,onChange,disabled=false,conce
    <Layout className="arch-visual-surface"><Text as="p">{value.subtype==="Prototype"?"No implementation reference linked. Open Concept to inspect the editable simulation.":"No native specimen or reference image linked to this record."}</Text></Layout>}
  </Layout>;
 }
+
+declare const __ARCHITECT_VERSION__:string;
+type DesignRaster={mime:string;hex:string;width:number;height:number};
+type DisplayRaster={image:DesignRaster;revision:string;screen:string;source:string;theme?:string;version?:string;capturedAt?:string;hash?:string};
+
+export function DesignViewer({projectId,id,name,revision,value,onBack}:{projectId:string;id:string;name:string;revision:string;value:UiDesign;onBack?:()=>void}){
+ const [chosen,setChosen]=useState(value.initialScreen||""),[theme,setTheme]=useState<"Current"|"Light"|"Dark">("Current");
+ const [info,setInfo]=useState(false),[full,setFull]=useState(false),[error,setError]=useState("");
+ const [raster,setRaster]=useState<DisplayRaster|null>(null);
+ const [externalFrame,setExternalFrame]=useState<{screen:string;revision:string;theme:string;width:number;height:number}|null>(null);
+ const viewerId="design-viewer-"+id,external=value.externalComposition;
+ const native=hasNativeSpecimen(value.key),binding=installedBinding(value);
+ const composition=!native&&!external&&!!value.nodes?.length;
+ const frames=composition?studioFrames(value):[];
+ const images=value.assets||[];
+ const saved=!external&&!composition&&!native&&images.length>0;
+ const options=external?external.screens.map(s=>({id:s.id,label:s.name})):composition?frames.map(f=>({id:f.name,label:f.name})):saved?images.map((a,i)=>({id:a.hash,label:"Reference "+(i+1)})):(binding?.names||[]).map(n=>({id:n,label:n}));
+ const selected=options.find(o=>o.id===chosen)||options.find(o=>o.id===(external?.initialScreen||value.initialScreen))||options[0];
+ const frame=frames.find(f=>f.name===selected?.id),asset=saved?images.find(a=>a.hash===selected?.id):undefined;
+ const fixture=!composition&&!native&&!saved&&!external&&binding?.kind==="screen"?selected?.id:undefined;
+ const specimen=native?value.key:!saved&&!composition&&binding?.kind==="library"?selected?.id:undefined;
+ const [shellTheme,setShellTheme]=useState<"light"|"dark">("dark");
+ useEffect(()=>{const shell=document.querySelector(".wb-shell");if(!shell)return;const sync=()=>setShellTheme(shell.getAttribute("data-wb-theme")==="light"?"light":"dark");sync();const observer=new MutationObserver(sync);observer.observe(shell,{attributes:true,attributeFilter:["data-wb-theme"]});return()=>observer.disconnect();},[]);
+ const actualTheme=theme==="Current"?shellTheme:theme==="Light"?"light":"dark";
+ const rasterTheme=fixture?actualTheme:undefined;
+ useEffect(()=>{
+  let active=true;setError("");
+  if(!asset&&!fixture){setRaster(null);return;}
+  async function load(){
+   if(asset){
+    const image=await window.architect.call<DesignRaster>("architecture.ui.asset.get",{projectId,hash:asset.hash});
+    const capture=/^(?:Rendered prototype r(\d+) \(simulation\): prototype:[a-f0-9-]+:|Observed Electron fixture: )([^|]+) \| (dark|light) \| (\d+)×(\d+) \| Architect ([\w.+-]+)$/.exec(asset.caption);
+    const observation=(value.observations||"").split(/\r?\n/);
+    const line=observation.findIndex((text,index)=>text===asset.caption&&observation[index+2]==="SHA-256 "+asset.hash);
+    const date=line>=0?observation[line+1]:undefined;
+    const capturedAt=date&&/^\d{4}-\d{2}-\d{2}T/.test(date)&&Number.isFinite(Date.parse(date))?date:undefined;
+    if(active)setRaster({image,capturedAt,revision:capture?.[1]||revision,screen:capture?.[2].trim()||"",source:"Saved reference",theme:capture?.[3],version:capture?.[6],hash:asset.hash});
+   }else if(fixture&&rasterTheme){
+    const capture=await window.architect.captureUiScreen?.({scenario:nativeScreens[fixture],theme:rasterTheme,viewport:"1320x850"});
+    if(!capture?.hex||!capture.mime||!capture.imageSize||capture.source!=="electron-renderer-fixture"||capture.scenario!==nativeScreens[fixture]||capture.theme!==rasterTheme)throw Error("Native screen preview unavailable");
+    if(active)setRaster({image:{mime:capture.mime,hex:capture.hex,...capture.imageSize},revision,screen:fixture,source:"Current implementation",theme:capture.theme,version:capture.version,capturedAt:capture.createdAt});
+   }
+  }
+  void load().catch(e=>{if(active)setError(String(e));});return()=>{active=false;};
+ },[projectId,asset?.hash,asset?.caption,value.observations,revision,fixture,rasterTheme]);
+ useEffect(()=>{const sync=()=>setFull(document.fullscreenElement?.id===viewerId);document.addEventListener("fullscreenchange",sync);return()=>document.removeEventListener("fullscreenchange",sync);},[viewerId]);
+ async function toggleFullscreen(){try{if(document.fullscreenElement?.id===viewerId)await document.exitFullscreen();else await document.getElementById(viewerId)?.requestFullscreen();}catch(e){setError(String(e));}}
+ const displayed=saved&&raster?.hash&&images.some(a=>a.hash===raster.hash)||fixture&&raster?.source==="Current implementation"?raster:null;
+ const extScreen=external?.screens.find(s=>s.id===selected?.id);
+ const shownExternal=externalFrame?.screen===extScreen?.name?externalFrame:null;
+ const size=displayed?.image||frame||shownExternal;
+ const fields=[["Design",name],["Revision",external?shownExternal?.revision:displayed?.revision||revision],["Screen",displayed?displayed.screen:selected?.label],["Source",displayed?.source||(external?"Project renderer":composition?"Prototype":specimen||fixture?"Current implementation":saved?"Saved reference":undefined)],["Theme",displayed?.theme||shownExternal?.theme||((composition||specimen)?actualTheme:undefined)],["Resolution",size&&size.width+" × "+size.height],["Application version",displayed?.version||(!saved&&!fixture?__ARCHITECT_VERSION__:undefined)],["Capture date",displayed?.capturedAt],["Reference hash",displayed?.hash]];
+ return <Layout id={viewerId} className="design-viewer" aria-label="Design presentation">
+  <Layout className="design-viewer-tools">
+   {onBack&&!full&&<Button presentation="icon" aria-label="Back to design gallery" onClick={onBack}><Icon name="previous"/></Button>}
+   {options.length>1&&<FieldSelect aria-label="Design screen" value={selected.id} onChange={e=>setChosen(e.target.value)}>{options.map(o=><FieldOption key={o.id} value={o.id}>{o.label}</FieldOption>)}</FieldSelect>}
+   {(composition||specimen||fixture)&&<FieldSelect aria-label="Design theme" value={theme} onChange={e=>setTheme(e.target.value as typeof theme)}>{["Current","Light","Dark"].map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>}
+   <Button presentation="icon" aria-label={full?"Exit fullscreen":"Fullscreen"} onClick={()=>void toggleFullscreen()}><Icon name={full?"restore":"maximize"}/></Button>
+   <Button presentation="icon" aria-label="Information" aria-expanded={info} onClick={()=>setInfo(v=>!v)}><Icon name="info"/></Button>
+  </Layout>
+  {info&&<Layout className="design-viewer-info" aria-label="Design information">{fields.filter(([,v])=>v).map(([k,v])=><Layout key={k}><Text as="strong">{k}</Text><Text>{v}</Text></Layout>)}</Layout>}
+  {error&&<Text role="alert">{error}</Text>}
+  {external?<ExternalPlayer projectId={projectId} value={external} presentationScreen={selected?.id} onPresented={size=>setExternalFrame(size&&extScreen?{...size,screen:extScreen.name,theme:extScreen.scenario.theme,revision}:null)} passive/>:value.externalLibrary?<ProjectLibraryVisual projectId={projectId} manifest={value.externalLibrary}/>:specimen?<NativeComponentPreview componentKey={specimen} theme={actualTheme}/>:frame?<StudioPlayer value={value} presentationScreen={frame.name} theme={actualTheme==="dark"?"Dark":"Light"}/>:saved||fixture?displayed?<PrototypeImage variant="presentation" mime={displayed.image.mime} hex={displayed.image.hex} alt={name}/>:!error&&<Text role="status">Loading preview…</Text>:value.subtype==="Study"?<StudyAlternatives projectId={projectId} value={value} onChange={()=>{}} readOnly/>:<Text role="status">No visual reference available.</Text>}
+ </Layout>;
+}
+
 function StudyAlternatives({projectId,value,onChange,readOnly=false}:{projectId:string;value:UiDesign;onChange:(p:Partial<UiDesign>)=>void;readOnly?:boolean}){
  const alternatives=value.alternatives||[];
  const [query,setQuery]=useState(""),[results,setResults]=useState<PrototypeRecord[]>([]),[more,setMore]=useState<number|null>(null),[error,setError]=useState(""),[loading,setLoading]=useState(false);
- const [selected,setSelected]=useState<string[]>(()=>readOnly&&value.chosenAlternative?[value.chosenAlternative]:[]),[snapshots,setSnapshots]=useState<PrototypeRecord[]>([]),[theme,setTheme]=useState("Current"),[viewport,setViewport]=useState("Full");
+ const [selected,setSelected]=useState<string[]>(()=>readOnly&&alternatives.length?[alternatives.find(a=>a.id===value.chosenAlternative)?.id||alternatives[0].id]:[]),[snapshots,setSnapshots]=useState<PrototypeRecord[]>([]),[theme,setTheme]=useState("Current"),[viewport,setViewport]=useState("Full");
  const ticket=useRef(0);
  async function load(offset=0){const t=++ticket.current;setLoading(true);setError("");try{const r=await window.architect.call<{items:PrototypeRecord[];nextOffset:number|null}>("architecture.list",{projectId,domain:"ui",subtype:"Prototype",query,offset,limit:20});if(t===ticket.current){setResults(v=>offset?[...v,...r.items]:r.items);setMore(r.nextOffset);}}catch(e){if(t===ticket.current)setError(String(e));}finally{if(t===ticket.current)setLoading(false);}}
  useEffect(()=>{if(readOnly)return;const timer=setTimeout(()=>void load(),180);return()=>{clearTimeout(timer);ticket.current++;};},[projectId,query,readOnly]);
@@ -183,10 +250,10 @@ function StudyAlternatives({projectId,value,onChange,readOnly=false}:{projectId:
  const signature=JSON.stringify(selectedRefs.map(a=>[a.entityId,a.revision]));
  useEffect(()=>{let alive=true;setSnapshots([]);if(!selectedRefs.length)return;void Promise.all(selectedRefs.map(a=>window.architect.call<PrototypeRecord>("architecture.revision",{projectId,id:a.entityId,revision:a.revision}))).then(v=>{if(alive)setSnapshots(v);}).catch(e=>{if(alive)setError(String(e));});return()=>{alive=false;};},[projectId,signature]);
  function add(r:PrototypeRecord){if(alternatives.length>=12||alternatives.some(a=>a.entityId===r.id&&a.revision===r.revision))return;onChange({alternatives:[...alternatives,{id:crypto.randomUUID(),entityId:r.id,revision:r.revision,evaluation:""}]});}
- return <Layout className="arch-block"><Text as="h2">Concept alternatives and comparison</Text>{alternatives.length===0&&readOnly&&<Text as="p">No preview linked to this study.</Text>}{!readOnly&&<><ShortField label="Find saved prototype" value={query} onChange={setQuery}/>
+ return <Layout className="arch-block">{!readOnly&&<Text as="h2">Concept alternatives and comparison</Text>}{alternatives.length===0&&readOnly&&<Text as="p">No preview linked to this study.</Text>}{!readOnly&&<><ShortField label="Find saved prototype" value={query} onChange={setQuery}/>
  <Layout className="arch-picker">{results.map(r=><ListRow key={r.id} disabled={alternatives.length>=12||alternatives.some(a=>a.entityId===r.id&&a.revision===r.revision)} onClick={()=>add(r)}><Text as="strong">{r.name}</Text><Text as="small">Add revision {r.revision}</Text></ListRow>)}{more!==null&&<Button icon="down" disabled={loading} onClick={()=>void load(more)}>More prototypes</Button>}</Layout></>}
  {alternatives.map((a,i)=><AccordionSection key={a.id} label={"Alternative "+(i+1)+" · r"+a.revision+(value.chosenAlternative===a.id?" · Chosen":"")}><Text as="small">{snapshots.find(r=>r.id===a.entityId&&r.revision===a.revision)?.name??results.find(r=>r.id===a.entityId)?.name??(readOnly?"":a.entityId)}</Text>{readOnly?<Text as="p">{a.evaluation}</Text>:<LongField label="Evaluation against study criteria" value={a.evaluation} onChange={evaluation=>onChange({alternatives:alternatives.map(x=>x.id===a.id?{...x,evaluation}:x)})}/>}<Layout className="context-tools"><Button icon="view" aria-pressed={selected.includes(a.id)} onClick={()=>setSelected(v=>v.includes(a.id)?v.filter(x=>x!==a.id):[...v.slice(-1),a.id])}>{selected.includes(a.id)?"Remove from comparison":"Compare"}</Button>{!readOnly&&<><Button icon="check" aria-pressed={value.chosenAlternative===a.id} onClick={()=>onChange({chosenAlternative:value.chosenAlternative===a.id?"":a.id})}>{value.chosenAlternative===a.id?"Clear choice":"Choose alternative"}</Button><Button icon="remove" onClick={()=>{setSelected(v=>v.filter(x=>x!==a.id));onChange({alternatives:alternatives.filter(x=>x.id!==a.id),chosenAlternative:value.chosenAlternative===a.id?"":value.chosenAlternative});}}>Remove alternative</Button></>}</Layout></AccordionSection>)}
- {snapshots.length>0&&<>{nativeSettingsAvailable&&<Layout className="arch-fields"><SelectField label="Native comparison theme" value={theme} options={["Current","Light","Dark"]} onChange={setTheme}/><SelectField label="Native comparison width" value={viewport} options={["Compact","Tablet","Full"]} onChange={setViewport}/></Layout>}<PrototypeComparison>{snapshots.map((r,i)=><Layout key={r.id+":"+r.revision} aria-label={r.name+" revision "+r.revision}><Text as="h2">{r.name} · r{r.revision}</Text>{r.model?.ui&&<>{r.model.ui.externalComposition?<><Text as="p">Project renderer · matching saved library required. Preview theme and width are set by the saved screen.</Text><ExternalPlayer projectId={projectId} value={r.model.ui.externalComposition} passive/></>:<PrototypePlayback value={r.model.ui} theme={theme} viewport={viewport}/>}{(r.model.ui.assets||[]).map(a=><AssetPreview key={a.hash} projectId={projectId} asset={a}/>)}</>}<Text as="p">{selectedRefs[i]?.evaluation||"No evaluation recorded"}</Text></Layout>)}</PrototypeComparison></>}{error&&<Text role="alert">{error}</Text>}</Layout>;
+ {snapshots.length>0&&<>{nativeSettingsAvailable&&<Layout className="arch-fields"><SelectField label="Native comparison theme" value={theme} options={["Current","Light","Dark"]} onChange={setTheme}/><SelectField label="Native comparison width" value={viewport} options={["Compact","Tablet","Full"]} onChange={setViewport}/></Layout>}<PrototypeComparison>{snapshots.map((r,i)=><Layout key={r.id+":"+r.revision} aria-label={r.name+" revision "+r.revision}><Text as="h2">{r.name} · r{r.revision}</Text>{r.model?.ui&&<>{r.model.ui.externalComposition?<><ExternalPlayer projectId={projectId} value={r.model.ui.externalComposition} passive/></>:r.model.ui.nodes.length?<PrototypePlayback value={r.model.ui} theme={theme} viewport={viewport}/>:r.model.ui.assets?.[0]?<AssetPreview projectId={projectId} asset={r.model.ui.assets[0]} initiallyVisible presentation/>:<Text role="status">No visual reference available.</Text>}</>}{selectedRefs[i]?.evaluation&&<Text as="p">{selectedRefs[i].evaluation}</Text>}</Layout>)}</PrototypeComparison></>}{error&&<Text role="alert">{error}</Text>}</Layout>;
 }
 export function UiDesignEditor({projectId,value,onChange}:{projectId:string;value?:UiDesign;onChange:(v:UiDesign)=>void}){
  const ui=value||newUiDesign("Pattern");
