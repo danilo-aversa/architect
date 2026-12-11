@@ -1003,7 +1003,7 @@ fn shared_external_relations(c:&Connection,p:&str,i:&str,a:&Value,kind:&str,limi
     }
     shared_page(a,items,more,offset,json!({"entityId":i,"targetKind":kind}))
 }
-fn shared_sources(c:&Connection,p:&str,i:&str,a:&Value,limit:i64,offset:i64)->Result<Value>{
+pub(super) fn shared_sources(c:&Connection,p:&str,i:&str,a:&Value,limit:i64,offset:i64)->Result<Value>{
     // Snapshot scope is injected by the bridge, never accepted from an AI tool schema.
     let allowed=repository::shared_reference_index(c,p,a)?;
     let attachment=root_revision(c,p)?;

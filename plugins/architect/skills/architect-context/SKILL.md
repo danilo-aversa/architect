@@ -40,7 +40,7 @@ For a decision, use decision_links when available to follow visible supersession
 
 ## Task packets
 
-A task packet resolves full Knowledge UUIDs in the Work Item links field. Follow `supersededBy` when present. For impact, use `architecture_relationships` with `subjectKind=note` and the visible Knowledge ID to find directly linked components. Use the existing Knowledge `kind` filter for targeted searches. For a document body match, pass the returned section revision and UTF-8 `bodyOffset` directly to `get_document_section`.
+A task packet resolves full Knowledge UUIDs in the Work Item links field. Linked components can include the originating Knowledge ID and current source anchors under the repository grant. A bound worker can also receive its assignment excerpt and the latest slot delivery when it concerns this Work Item. Follow `supersededBy` when present. For impact, use `architecture_relationships` with `subjectKind=note` and the visible Knowledge ID to find directly linked components. Use the existing Knowledge `kind` filter for targeted searches. For a document body match, pass the returned section revision and UTF-8 `bodyOffset` directly to `get_document_section`.
 
 On resume, send `knownPacketRevision` from your saved packet with the same task, query and budget. Keep the saved fields on `unchanged`. On `changed`, replace the listed top-level fields, delete keys in `removed`, and save the returned packet revision and change cursor. A full packet replaces the previous view. Small budgets may omit the optional revision. These updates cover the returned packet. Use domain-specific continuations for omitted results.
 
