@@ -125,9 +125,16 @@ fn write_disk_cache(path:&Path,identity:&str,s:&Snapshot)->Result<()>{
         if let Ok(m)=fs::symlink_metadata(path){ensure!(m.is_file()&&!linked(&m),"Unsafe cache destination");}
         fs::rename(&temp,path)?;Ok(())})();let _=fs::remove_file(&temp);result
 }
-#[derive(Clone,Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry{path:String,path_words:Option<Box<str>>,size:u64,modified:Option<SystemTime>,kind:&'static str,hash:Option<String>,syntax_issue:Option<&'static str>,text_index:Option<Arc<repository_text::Index>>,analysis:Option<Arc<Analysis>>,aliases:Option<Arc<std::result::Result<repository_aliases::Config,&'static str>>>}
 struct Snapshot{generation:String,created_at_ms:u64,files:Vec<Entry>,delta:Option<repository_delta::Delta>,rust_modules:rust_modules::Graph,semantic_count:usize,semantic_partial:usize,call_count:usize,call_partial:usize,reference_count:usize,reference_partial:usize,text_count:usize,text_partial:usize,partial:bool,errors:u64,changed:u64,removed:u64,read_bytes:u64,elapsed:u64,warm_hits:u64}
+impl Snapshot {
+    fn repeats_watch_snapshot(&self, previous: &Self) -> bool {
+        self.changed == 0 && self.removed == 0 && !self.partial && !previous.partial
+            && self.delta.as_ref().is_some_and(|delta| !delta.partial)
+            && self.files == previous.files
+    }
+}
 #[derive(Clone)]
 struct Job{cancel:Arc<AtomicBool>,visited:Arc<AtomicU64>,found:Arc<AtomicU64>}
 struct State{scope_id:String,root:PathBuf,watch:Option<RepoWatch>,snapshot:Option<Arc<Snapshot>>,job:Option<Job>,status:&'static str,error:Option<String>,last_used:Instant}
@@ -590,6 +597,7 @@ fn start_scan(p:&str,root:PathBuf,full:bool,automatic:Option<&str>)->Result<Valu
     all.insert(p.to_owned(),State{scope_id,root:root.clone(),watch,snapshot:previous.clone(),job:Some(job.clone()),status:"scanning",error:None,last_used:Instant::now()});
     let result=status(all.get(p),true);drop(all);
     let p=p.to_owned();let worker=job.clone();let project=p.clone();
+    let automatic_scan=automatic.is_some();
     let spawn=std::thread::Builder::new().name("architect-repository-scan".into()).spawn(move||{
         let _permit=permit;
         let output=std::panic::catch_unwind(||{
@@ -599,11 +607,20 @@ fn start_scan(p:&str,root:PathBuf,full:bool,automatic:Option<&str>)->Result<Valu
             if let (Ok(snapshot),Some(path))=(&result,&path){if !worker.cancel.load(Ordering::Relaxed)&&!snapshot.partial&&(previous.is_none()||full||snapshot.changed>0||snapshot.removed>0){let _=write_disk_cache(path,&identity,snapshot);}}
             result
         });
+        // Keep the last delta and its generation when a watcher scan finds
+        // exactly the same inventory and evidence.
+        let unchanged=automatic_scan&&previous.as_deref().is_some_and(|old|
+            matches!(&output,Ok(Ok(next)) if next.repeats_watch_snapshot(old)));
         if let Ok(mut all)=lock(){if let Some(s)=all.get_mut(&project){if s.job.as_ref().is_some_and(|j|Arc::ptr_eq(&j.cancel,&worker.cancel)){
             s.job=None;s.last_used=Instant::now();
             if worker.cancel.load(Ordering::Relaxed){s.status="cancelled";s.error=None;}
-            else{match output{Ok(Ok(v))=>{s.status="ready";s.snapshot=Some(Arc::new(v));s.error=None;},
-                Ok(Err(_))|Err(_)=>{s.status="failed";s.error=Some("Repository scan failed; refresh to retry".into());}}}
+            else{match output{
+                Ok(Ok(v))=>{
+                    if !unchanged { s.snapshot=Some(Arc::new(v)); }
+                    s.status="ready";s.error=None;
+                },
+                Ok(Err(_))|Err(_)=>{s.status="failed";s.error=Some("Repository scan failed; refresh to retry".into());}
+            }}
         }}}
     });
     if spawn.is_err(){let mut all=lock()?;if let Some(s)=all.get_mut(&p){s.job=None;s.status="failed";}bail!("Unable to start repository scan");}

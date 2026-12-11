@@ -703,8 +703,20 @@ try{
  await rm(join(source,"watched.ts"));
  await page.waitForFunction(async({p,before})=>{const s=await window.architect.call("repository.status",{projectId:p});if(s.generation===before||s.status!=="ready")return false;const list=await window.architect.call("repository.list",{projectId:p,query:"watched.ts",generation:s.generation});return list.items.length===0;},{p:project.id,before:beforeDelete},{timeout:30000});
  await page.getByRole("button",{name:"Disable auto refresh",exact:true}).click();
- await page.getByRole("button",{name:"Enable auto refresh",exact:true}).waitFor();
- console.log("Repository notifications: real file creation, syntax refresh, deletion reconciliation and disable PASS");
+ const enableWatch=page.getByRole("button",{name:"Enable auto refresh",exact:true});
+ await enableWatch.waitFor();
+ const watchedChanges=await page.evaluate(p=>window.architect.call("repository.changes",{projectId:p}),project.id);
+ await enableWatch.click();
+ await page.getByRole("button",{name:"Disable auto refresh",exact:true}).waitFor();
+ await page.waitForFunction(async p=>{
+  const status=await window.architect.call("repository.status",{projectId:p});
+  return status.status==="ready"&&status.watchEnabled&&!status.watchPending;
+ },project.id,{timeout:15000});
+ const afterWatch=await page.evaluate(p=>window.architect.call("repository.changes",{projectId:p}),project.id);
+ assert.deepEqual(afterWatch,watchedChanges);
+ await page.getByRole("button",{name:"Disable auto refresh",exact:true}).click();
+ await enableWatch.waitFor();
+ console.log("Repository notifications: real file creation, syntax refresh, deletion and stable unchanged reconciliation PASS");
  await assertSharedUi(page,"repository",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  await desktopAction(page,"Architecture");
  await desktopAction(page,"New entity");
