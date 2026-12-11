@@ -89,11 +89,18 @@ impl Architect {
             Err(error) => return tool_error(error.into()),
         };
         let budget = params["budgetBytes"].as_u64();
-        let result = match self.request(method, params).await {
-            Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
-            Err(error) => tool_error(error),
+        let mut value = match self.request(method, params).await {
+            Ok(value) => value,
+            Err(error) => return limit_tool_result(tool_error(error), budget),
         };
-        limit_tool_result(result, budget)
+        let bounded = |v: &Value| limit_tool_result(CallToolResult::success(vec![ContentBlock::text(v.to_string())]), budget);
+        let result = bounded(&value);
+        // Desktop adds live capabilities after Core budgets the overview.
+        if method == "context.overview" && result.is_error == Some(true)
+            && value.as_object_mut().and_then(|v| v.remove("resumeCursor")).is_some() {
+            return bounded(&value);
+        }
+        result
     }
 }
 
@@ -117,8 +124,13 @@ struct Search {
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
+enum KnowledgeTextField { Title, Summary }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
 struct Detail {
     id:String,
+    /// Read one authored field in UTF-8 windows. Continue with bodyOffset and the returned revision.
+    #[serde(skip_serializing_if="Option::is_none")] field:Option<KnowledgeTextField>,
     #[serde(skip_serializing_if="Option::is_none")] revision:Option<String>,
     /// Compare body lines with this AI-visible baseline revision. The response is a zero-context unified diff.
     #[serde(skip_serializing_if="Option::is_none")] since_revision:Option<String>,
@@ -558,13 +570,13 @@ impl Architect {
     async fn ui_cancel(&self)->CallToolResult {self.call("ui.cancel",json!({})).await}
     #[tool(description="Attach an observed Lab capture to a saved Prototype in the connected project's UI/UX catalogue. Requires independent Architecture write sharing and exact prototype revision.")]
     async fn ui_attach_capture(&self, Parameters(a):Parameters<UiAttach>)->CallToolResult {self.call("ui.attach",a).await}
-    #[tool(description="Identify the explicitly connected project and its AI-visible change cursor. Never returns local roots or the whole project.")]
+    #[tool(description="Identify the connected project. Save resumeCursor to resume its Knowledge feed across sessions.")]
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
     #[tool(description="Find relevant AI-visible knowledge in the connected project. Defaults to five compact hits and 6 KiB. Use a hit’s bodyOffset and revision to read its source passage.")]
     async fn search_knowledge(&self, Parameters(a):Parameters<Search>)->CallToolResult {self.call("context.search",a).await}
-    #[tool(description="Read an AI-visible record. Request metadata, a bodyOffset window, or a bodyDiff against sinceRevision. Pin the current revision when continuing a body or diff window.")]
+    #[tool(description="Read an AI-visible record. Request metadata, a title or summary field, a bodyOffset window, or a bodyDiff against sinceRevision. Pin the current revision on continuation.")]
     async fn get_knowledge(&self, Parameters(a):Parameters<Detail>)->CallToolResult {self.call("context.get",a).await}
-    #[tool(description="Read compact changes to AI-visible knowledge since a saved change cursor; use until and nextSince for a stable continuation.")]
+    #[tool(description="Read AI-visible Knowledge changes. Use resumeCursor as since, or start to replay. Continue with nextSince and unchanged until and mode.")]
     async fn knowledge_changes(&self, Parameters(a):Parameters<Changes>)->CallToolResult {self.call("context.changes",a).await}
     #[tool(description="Read immediate decision links and corrections, or follow the visible successor path from an old decision. The path ends at the last shared decision reachable through active links.")]
     async fn decision_links(&self, Parameters(a):Parameters<DecisionLinks>)->CallToolResult {self.call("context.decision.links",a).await}
