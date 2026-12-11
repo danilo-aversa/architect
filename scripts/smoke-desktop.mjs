@@ -117,6 +117,9 @@ try{
   assert.deepEqual(state,{visible:testMode==="inactive",focused:false,fullscreen:false});
   console.log("NATIVE_CHROME requires interactive mode; passive startup state verified");
  }
+ await desktopAction(page,"Settings");
+ await page.getByRole("region",{name:"Settings",exact:true}).getByRole("button",{name:"Open existing workspace",exact:true}).waitFor();
+ await desktopAction(page,"Overview");
  await desktopAction(page,"New project");await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Smoke project");await page.getByRole("button",{name:"Create project",exact:true}).click();
  await desktopAction(page,"Overview");await assertTokenPropagation(page);
  await desktopAction(page,"New record");await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Repository decision");
