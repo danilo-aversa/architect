@@ -97,3 +97,41 @@ test("selected PR evidence follows immutable commits, keeps conditional data and
  assert.equal(e.release.data.sourceSha,merge);assert.equal(e.release.data.tag,"v2");
  assert.ok(count<=30);
 });
+
+test("merged PR evidence resolves the landed commit from the matching merge event",async()=>{
+ const {collectEvidence}=require("../apps/desktop/github-evidence.cjs");
+ const head="a".repeat(40),landed="b".repeat(40),wrong="c".repeat(40);
+ const time="2026-02-03T10:20:00Z";
+ const meta={fullName:"owner/repo",providerId:"17"};
+ const record={key:"8",externalId:"52",kind:"Pull request",updatedAt:time};
+ let eventRequests=0,eventAvailable=true;
+ const options={request:gh.request,clip:(s,n)=>String(s??"").slice(0,n),fetchImpl:async url=>{
+  const path=url.pathname.slice("/repositories/17".length);
+  if(path==="/issues/8")return Response.json({id:52,number:8,pull_request:{}});
+  if(path==="/pulls/8")return Response.json({id:614,number:8,state:"closed",merged:true,merged_at:time,
+   head:{ref:"feature/editor",sha:head,repo:{id:18}},base:{ref:"main",sha:wrong,repo:{id:17}}});
+  if(path==="/issues/8/events"){
+   eventRequests++;assert.equal(url.searchParams.get("per_page"),"100");
+   if(!eventAvailable)return new Response(null,{status:403});
+   return Response.json([{event:"merged",created_at:"2026-02-01T10:20:00Z",commit_id:wrong},
+    {event:"closed",created_at:time,commit_id:wrong},{event:"merged",created_at:time,commit_id:landed}]);
+  }
+  if(path==="/actions/runs"){
+   assert.equal(url.searchParams.get("head_sha"),eventAvailable?landed:head);return Response.json({workflow_runs:[]});
+  }
+  if(path==="/commits/"+landed)return Response.json({sha:landed,files:[{filename:"src/editor.rs"}]});
+  return new Response(null,{status:404});
+ }};
+ const first=await collectEvidence(meta,record,options);
+ assert.equal(first.evidence.pull.data.mergeSha,landed);
+ assert.equal(first.evidence.actions.identity,landed);
+ assert.equal(first.evidence.files.identity,landed);
+ const again=await collectEvidence(meta,{...record,...first},options);
+ assert.equal(again.evidence.pull.data.mergeSha,landed);
+ assert.equal(eventRequests,1);
+ eventAvailable=false;
+ const unavailable=await collectEvidence(meta,record,options);
+ assert.equal(unavailable.evidence.pull.data.mergeSha,null);
+ assert.equal(unavailable.evidence.mergeEvent.state,"unavailable");
+ assert.equal(unavailable.evidence.actions.identity,head);
+});
