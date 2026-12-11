@@ -285,8 +285,10 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
         return context::shared_page(a,rows,more,offset,json!({"id":w,"workId":work["workId"]}));
     }
     let clip=|k:&str,n:usize|context::clip(work[k].as_str().unwrap_or(""),n).to_owned();
-    let overview=context::dispatch(c,"context.overview",&json!({"projectId":p}))?;
-    let mut result=json!({"projectId":p,"changeCursor":overview["changeCursor"],"work":{"id":w,"workId":work["workId"],"revision":work["revision"],"title":clip("title",120),"status":work["status"],"objectiveExcerpt":clip("objective",200),"nextActionExcerpt":clip("nextAction",120)},
+    let area=work["area"].as_str().unwrap_or("").trim();
+    // Reuse the Knowledge position read before the rules, even if the packet is unchanged.
+    let (rule_page,position)=context::rules_with_position(c,&json!({"projectId":p,"ruleArea":area,"budgetBytes":32768,"limit":30}))?;
+    let mut result=json!({"projectId":p,"changeCursor":rule_page["changeCursor"],"work":{"id":w,"workId":work["workId"],"revision":work["revision"],"title":clip("title",120),"status":work["status"],"objectiveExcerpt":clip("objective",200),"nextActionExcerpt":clip("nextAction",120)},
         "linkedArchitecture":[],"linkedMore":false,"searchHits":[],"searchDomains":[],"searchOmitted":false,"rules":[],"rulesStatus":"more","linksOmitted":false});
     if !context::fits(&result,b)?{result["work"].as_object_mut().unwrap().remove("objectiveExcerpt");result["work"].as_object_mut().unwrap().remove("nextActionExcerpt");}
     ensure!(context::fits(&result,b)?,"Budget too small for task identity");
@@ -296,11 +298,7 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
         if !context::fits(&result,b)?{result.as_object_mut().unwrap().remove("chat");}
         Some(chat)
     }else{None};
-    let area=work["area"].as_str().unwrap_or("");
-    let area=area.trim();
-    // Rules are prioritized over optional architecture and lexical hits. A
-    // separate rules call with this area always provides full pagination.
-    let rule_page=context::rules(c,&json!({"projectId":p,"ruleArea":area,"budgetBytes":32768,"limit":30}))?;
+    // Rules take priority over optional architecture and lexical hits.
     result["ruleArea"]=json!(area);
     if !context::fits(&result,b.saturating_sub(12))?{result.as_object_mut().unwrap().remove("chat");result["work"].as_object_mut().unwrap().remove("objectiveExcerpt");result["work"].as_object_mut().unwrap().remove("nextActionExcerpt");}
     ensure!(context::fits(&result,b.saturating_sub(12))?,"Task area and identity exceed budget; request a larger budget");
@@ -399,12 +397,47 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
             }
         }
     }
-    packet::finish(result,scope,&query,a["knownPacketRevision"].as_str(),b)
+    let reply=packet::finish(result,scope,&query,a["knownPacketRevision"].as_str(),b)?;
+    context::with_resume_cursor(reply,position,b)
 }
 
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn packet_position_tracks_visible_changes_independently_of_task_revision() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = super::super::dispatch(c,"project.create",&json!({"name":"Dispatch"}))?["id"].clone();
+        let mut work = json!({"projectId":p,"id":Uuid::new_v4().to_string(),"requestId":Uuid::new_v4().to_string(),
+            "title":"Shift change","objective":"Preserve inventory","status":"Open","nextAction":"",
+            "area":"","owner":"","priority":"Normal","links":""});
+        super::super::dispatch(c,"work.save",&work)?;
+        let mut args = json!({"projectId":p,"id":work["id"],"query":"barcodes","grant":{"collaboration":true}});
+        let first = task(c,&args)?;
+        assert!(first["resumeCursor"].is_string());
+        args["knownPacketRevision"] = first["packetRevision"].clone();
+
+        let id = Uuid::new_v4().to_string();
+        context::dispatch(c,"context.create",&json!({"projectId":p,"id":id,"kind":"Note",
+            "title":"Delivery","summary":"Updated manifest","body":"","provenance":"Observed"}))?;
+        let same = task(c,&args)?;
+        assert_eq!(same["unchanged"],true);
+        assert_ne!(same["resumeCursor"],first["resumeCursor"]);
+        let feed = context::dispatch(c,"context.changes",&json!({"projectId":p,
+            "since":first["resumeCursor"],"until":same["resumeCursor"]}))?;
+        assert_eq!(feed["items"][0]["id"],id);
+        assert_eq!(feed["nextSince"],same["resumeCursor"]);
+
+        work["revision"] = first["work"]["revision"].clone();
+        work["requestId"] = json!(Uuid::new_v4().to_string());
+        work["title"] = json!("Shift handoff");
+        super::super::dispatch(c,"work.save",&work)?;
+        let delta = task(c,&args)?;
+        assert_eq!(delta["changed"]["work"]["title"],work["title"]);
+        assert_eq!(delta["resumeCursor"],same["resumeCursor"]);
+        Ok(())
+    }
+
     #[test]fn task_packet_prefers_exact_links_and_respects_grants(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_string();
