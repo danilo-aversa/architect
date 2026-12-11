@@ -144,6 +144,9 @@ fn chat_action(tx:&Transaction<'_>,p:&str,m:&str,a:&Value)->Result<Value>{
     match m {
       "chat.update"=>{
         let label=field(a,"label",256,true)?;let role=field(a,"role",256,true)?;let area=field(a,"area",256,false)?;
+        if v["label"] == label && v["role"] == role && v["area"] == area {
+            return current(tx,p,n);
+        }
         tx.execute("UPDATE chat_slots SET label=?,role=?,area=? WHERE project_id=? AND id=?",params![label,role,area,p,n])?;
         add_event(tx,p,n,conv,"Updated",json!({"label":label,"role":role,"area":area}))?;
       },
@@ -331,6 +334,33 @@ mod tests{
         assert_eq!(work(&c, &p, id).unwrap(), updated);
         no_op["requestId"] = json!(uid());
         assert!(dispatch(&mut c, "work.save", &no_op).is_err());
+    }
+
+    #[test]
+    fn unchanged_slot_save_preserves_the_pending_worker_revision() {
+        let c = &mut init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(c, "Coordinator");
+        let work = add_work(c, &p);
+        let slot = add_chat(c, &p, "Preview worker");
+        let mut reserve = args(&p, &slot);
+        reserve["workIds"] = json!([work["id"]]);
+        reserve["brief"] = json!("Collect preview evidence");
+        let reserved = dispatch(c, "chat.reserve", &reserve).unwrap();
+
+        let mut edit = args(&p, &reserved);
+        for key in ["label","role","area"] {
+            edit[key] = reserved[key].clone();
+        }
+        assert_eq!(dispatch(c, "chat.update", &edit).unwrap(), reserved);
+        assert_eq!(dispatch(c, "chat.update", &edit).unwrap(), reserved);
+
+        let started = dispatch(c, "chat.start", &args(&p, &reserved)).unwrap();
+        assert_eq!(started["availability"], "Busy");
+        assert_eq!(started["revision"], "3");
+        let history = dispatch(c, "chat.history", &json!({"projectId":p,"id":slot["id"]})).unwrap();
+        let kinds = history["items"].as_array().unwrap().iter()
+            .map(|event| event["kind"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(kinds, ["Started","Assignment","Created"]);
     }
 
     #[test]fn work_and_chat_atomic_continuity(){
