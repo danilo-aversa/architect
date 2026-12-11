@@ -56,8 +56,10 @@ pub(super) fn export_bundle(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let counts=json!({"exported":true,"entities":entities.len(),"history":history.len(),"relationships":edges.len(),"assets":assets.len(),"includedAssets":include});
     let bundle=json!({"format":"architect-ui-catalogue","version":1,"sourceProject":p,"entities":entities,"history":history,"relationships":edges,"assets":assets,"includedAssets":include});
     let bytes=serde_json::to_vec(&bundle)?;ensure!(bytes.len() as u64<=MAX_BUNDLE,"Catalogue bundle exceeds 64 MiB");
-    let mut out=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new catalogue filename")?;
-    let result=(||->Result<()>{out.write_all(&bytes)?;out.sync_all()?;Ok(())})();drop(out);if let Err(e)=result{let _=fs::remove_file(path);return Err(e);}Ok(counts)
+    file_output::publish(path, "catalogue", "Choose a new catalogue filename", |staged| {
+        fs::write(staged, &bytes)?;
+        Ok(counts)
+    })
 }
 pub(super) fn import_bundle(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let path=Path::new(field(a,"path",16384,true)?);
@@ -145,6 +147,10 @@ mod tests{
         save_entity(&mut c,&p,&json!({"id":study,"projectId":p,"name":"Study","kind":"UI pattern","status":"Planned","description":"","model":{"ui":{"subtype":"Study","key":"study.test","provenance":"Declared","alternatives":[{"id":alt,"entityId":proto,"revision":"1"}],"chosenAlternative":alt}}})).unwrap();
         let path=std::env::temp_dir().join(format!("architect-ui-{}.json",Uuid::new_v4()));
         let args=json!({"path":path.to_str().unwrap(),"includeAssets":true});export_bundle(&c,&p,&args).unwrap();
+        let published=fs::read(&path).unwrap();
+        let collision=export_bundle(&c,&p,&args).unwrap_err();
+        assert_eq!(collision.to_string(),"Choose a new catalogue filename");
+        assert_eq!(fs::read(&path).unwrap(),published);
         assert_eq!(import_bundle(&mut c,&q,&args).unwrap()["imported"],2);
         let result=list(&c,&q,&json!({"domain":"ui","query":"study.test"})).unwrap();let e=entity(&c,&q,id(&result["items"][0],"id").unwrap()).unwrap();
         let a=&e["model"]["ui"]["alternatives"][0];let pinned=historical_entity(&c,&q,id(a,"entityId").unwrap(),"1").unwrap();assert_eq!(pinned["name"],"First");assert_ne!(pinned["id"],proto);
