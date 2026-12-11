@@ -164,30 +164,42 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
     let dated=from.is_some() || through.is_some();
     ensure!(!dated || kind.is_empty() || kind=="Event","Occurrence dates apply to Events");
     ensure!(!matches!((from,through),(Some(first),Some(last)) if first>last),"Event date range is reversed");
-    let kind=if dated { "Event" } else { kind };
+    let successor = match &a["hasVisibleSuccessor"] {
+        Value::Null => None,
+        Value::Bool(value) => Some(*value),
+        _ => bail!("hasVisibleSuccessor must be a boolean"),
+    };
+    ensure!(successor.is_none() || (!dated && (kind.is_empty() || kind=="Decision")),
+        "hasVisibleSuccessor applies to Decisions");
+    let kind=if dated { "Event" } else if successor.is_some() { "Decision" } else { kind };
+    let successor_filter = successor.map(|visible| {
+        let exists = if visible { "EXISTS" } else { "NOT EXISTS" };
+        format!(" AND {exists} (SELECT 1 FROM ({}) v WHERE v.project_id=n.project_id AND v.predecessor_id=n.id)", chronology::VISIBLE_SUCCESSORS)
+    }).unwrap_or_default();
     let cursor_key=if dated {
         format!("event-search-v1:{}:{}:{q}",from.unwrap_or(""),through.unwrap_or(""))
-    } else { format!("knowledge-search-v4:{kind}:{q}") };
+    } else if let Some(visible)=successor { format!("decision-search-v1:{visible}:{q}") }
+    else { format!("knowledge-search-v4:{kind}:{q}") };
     let offset=if let Some(token)=a.get("cursor").and_then(Value::as_str){
         let o=token.split(':').next().unwrap_or("").parse::<i64>().context("Invalid cursor")?;
         ensure!((0..=1_000_000).contains(&o)&&cursor(p,&cursor_key,seq,o)==token,"Cursor expired or search changed; restart search");o
     }else{0};
     let exact = if Uuid::parse_str(q).is_ok() {
-        c.query_row("SELECT id,kind,title,revision,summary,provenance,updated_at,'',NULL,occurred_on FROM notes
+        c.query_row(&format!("SELECT id,kind,title,revision,summary,provenance,updated_at,'',NULL,occurred_on FROM notes n
             WHERE project_id=? AND id=? COLLATE NOCASE AND visibility='AI' AND archived=0 AND (?3='' OR kind=?3)
-            AND (?4 IS NULL OR occurred_on>=?4) AND (?5 IS NULL OR occurred_on<=?5)",
+            AND (?4 IS NULL OR occurred_on>=?4) AND (?5 IS NULL OR occurred_on<=?5){successor_filter}"),
             params![p,q,kind,from,through],hit).optional()?
     } else { None };
     // BLOB instr returns UTF-8 bytes for the same FTS passage without display ellipses.
     // Use scoped record fields for ranking so other projects and private notes cannot reorder a cursor.
     let mut items=if let Some(query)=query::Query::parse(q){
-        let mut st=c.prepare("SELECT n.id,n.kind,n.title,n.revision,n.summary,n.provenance,n.updated_at,snippet(notes_fts,2,'','',' … ',16),
+        let mut st=c.prepare(&format!("SELECT n.id,n.kind,n.title,n.revision,n.summary,n.provenance,n.updated_at,snippet(notes_fts,2,'','',' … ',16),
  instr(CAST(notes_fts.body AS BLOB),CAST(snippet(notes_fts,2,'','','',16) AS BLOB))-1,n.occurred_on,
  CASE WHEN :has_intent THEN (instr(:kinds, '|' || n.kind || '|')>0 OR
      n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :role_title)) ELSE 0 END AS role_match
  FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid
  WHERE notes_fts MATCH :matches AND n.project_id=:project AND n.visibility='AI' AND n.archived=0 AND (:kind='' OR n.kind=:kind) AND (:exact IS NULL OR n.id<>:exact)
- AND (:first_day IS NULL OR n.occurred_on>=:first_day) AND (:last_day IS NULL OR n.occurred_on<=:last_day)
+ AND (:first_day IS NULL OR n.occurred_on>=:first_day) AND (:last_day IS NULL OR n.occurred_on<=:last_day){successor_filter}
  AND (NOT :explicit_role OR role_match OR n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :direct))
  ORDER BY (n.title=:literal COLLATE NOCASE) DESC,
           CASE WHEN :has_intent AND NOT :explicit_role THEN n.rowid IN
@@ -196,7 +208,7 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
           (n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :title)) DESC,
           (n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :summary)) DESC,
           (n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :phrase)) DESC,
-          n.updated_at DESC,n.id LIMIT :limit OFFSET :offset")?;
+          n.updated_at DESC,n.id LIMIT :limit OFFSET :offset"))?;
         let rows=st.query_map(rusqlite::named_params!{
             ":matches": query.matches,
             ":literal": q,
@@ -226,8 +238,8 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows
     }else{
-        let mut st=c.prepare("SELECT id,kind,title,revision,summary,provenance,updated_at,'',NULL,occurred_on FROM notes WHERE project_id=? AND visibility='AI' AND archived=0
- AND (?2='' OR instr(lower(title||' '||summary||' '||body),lower(?2))>0) AND (?3='' OR kind=?3) ORDER BY updated_at DESC,id LIMIT ?4 OFFSET ?5")?;
+        let mut st=c.prepare(&format!("SELECT id,kind,title,revision,summary,provenance,updated_at,'',NULL,occurred_on FROM notes n WHERE project_id=? AND visibility='AI' AND archived=0
+ AND (?2='' OR instr(lower(title||' '||summary||' '||body),lower(?2))>0) AND (?3='' OR kind=?3){successor_filter} ORDER BY updated_at DESC,id LIMIT ?4 OFFSET ?5"))?;
         let rows=st.query_map(params![p,q,kind,limit+1,offset],hit)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
     };
     if offset==0 { if let Some(item)=exact { items.insert(0,item); } }
@@ -235,12 +247,19 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
     let mut list=Vec::new();
     for item in items.iter().take(limit as usize){
         let mut detail = item.clone();
-        chronology::include_successor(c,p,&mut detail)?;
+        if successor != Some(false) { chronology::include_successor(c,p,&mut detail)?; }
         list.push(detail);
         if !fits(&envelope(&list),b)?{
-            list.pop();
+            let detail = list.pop().unwrap();
             if list.is_empty(){
                 list.push(json!({"id":item["id"],"revision":item["revision"],"title":clip(item["title"].as_str().unwrap_or(""),80),"kind":item["kind"],"detailOnRequest":true}));
+                if successor == Some(true) {
+                    let target = &detail["supersededBy"];
+                    if target.is_object() {
+                        list[0]["supersededBy"]=json!({"id":target["id"],"revision":target["revision"]});
+                        if !fits(&envelope(&list),b)? { list[0].as_object_mut().unwrap().remove("supersededBy"); }
+                    }
+                }
                 if let Some(date)=item.get("occurredOn") {
                     list[0]["occurredOn"]=date.clone();
                     if !fits(&envelope(&list),b)? { list[0].as_object_mut().unwrap().remove("occurredOn"); }
