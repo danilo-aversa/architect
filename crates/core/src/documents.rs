@@ -77,7 +77,12 @@ fn depth(c:&Connection,d:&str,parent:Option<&str>)->Result<i64>{
     let mut at=parent.map(str::to_owned);let mut depth=0;
     while let Some(i)=at{
         depth+=1;ensure!(depth<=MAX_DEPTH,"Section hierarchy too deep");
-        let v=section(c,d,&i)?;active(&v)?;at=v["parentId"].as_str().map(str::to_owned);
+        let (parent, archived): (Option<String>, bool) = c.query_row(
+            "SELECT parent_id,archived FROM document_sections WHERE document_id=? AND id=?",
+            params![d,i], |row| Ok((row.get(0)?,row.get(1)?)),
+        ).optional()?.ok_or_else(||anyhow!("Section not found in this document"))?;
+        ensure!(!archived,"Document or section is archived");
+        at=parent;
     }
     Ok(depth)
 }
@@ -153,7 +158,7 @@ fn archive_section(c:&mut Connection,p:&str,a:&Value,archive:bool)->Result<Value
     touch_doc(&tx,d)?;let v=history(&tx,p,d,i,"section",if archive{"document.section.archived"}else{"document.section.restored"})?;tx.commit()?;Ok(v)
 }
 const TREE:&str="WITH RECURSIVE tree(id,depth,sort_key) AS (
- SELECT id,1,printf('%016d',position) FROM document_sections WHERE document_id=?1 AND parent_id IS NULL
+ SELECT id,?3,printf('%016d',position) FROM document_sections WHERE document_id=?1 AND parent_id IS ?2
  UNION ALL SELECT s.id,t.depth+1,t.sort_key||'/'||printf('%016d',s.position)
  FROM document_sections s JOIN tree t ON s.parent_id=t.id WHERE s.document_id=?1 AND t.depth<6
 )";
@@ -162,13 +167,15 @@ fn sections(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let include_archived=a.get("includeArchived").and_then(Value::as_bool).unwrap_or(false);
     let query=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(query.len()<=512,"Search too long");
     let folded_query=super::fold_search_text(query);
+    let ancestor = optional_id(a,"ancestorId")?;
+    let first_depth = depth(c,d,ancestor)? + 1;
     let sql=format!("{TREE} SELECT s.id,s.parent_id,s.title,s.revision,s.archived,t.depth,length(CAST(s.body AS BLOB)),
-       CASE WHEN ?3<>'' THEN s.body END
-       FROM tree t JOIN document_sections s ON t.id=s.id WHERE (?2 OR s.archived=0)
-       AND (?3='' OR s.id=?3 COLLATE NOCASE OR search_text_contains(s.title||' '||s.body,?3))
-       ORDER BY (s.id=?3 COLLATE NOCASE OR s.title=?6 COLLATE NOCASE) DESC,t.sort_key LIMIT ?4 OFFSET ?5");
+       CASE WHEN ?5<>'' THEN s.body END
+       FROM tree t JOIN document_sections s ON t.id=s.id WHERE (?4 OR s.archived=0)
+       AND (?5='' OR s.id=?5 COLLATE NOCASE OR search_text_contains(s.title||' '||s.body,?5))
+       ORDER BY (s.id=?5 COLLATE NOCASE OR s.title=?8 COLLATE NOCASE) DESC,t.sort_key LIMIT ?6 OFFSET ?7");
     let mut st=c.prepare(&sql)?;
-    let items=st.query_map(params![d,include_archived,folded_query,l+1,o,query],|r|{
+    let items=st.query_map(params![d,ancestor,first_depth,include_archived,folded_query,l+1,o,query],|r|{
         let mut item=json!({"id":r.get::<_,String>(0)?,"parentId":r.get::<_,Option<String>>(1)?,"title":r.get::<_,String>(2)?,"revision":r.get::<_,i64>(3)?.to_string(),"archived":r.get::<_,bool>(4)?,"depth":r.get::<_,i64>(5)?,"bodyBytes":r.get::<_,i64>(6)?});
         if let Some(body)=r.get_ref(7)?.as_str_or_null()? {
             if let Some(offset)=super::folded_match_offset(body,&folded_query) {
@@ -426,7 +433,7 @@ fn export_markdown(c: &Connection, p: &str, d: &str, path: &Path) -> Result<Valu
         out.write_all(document_markdown::document_marker(&document)?.as_bytes())?;
         let mut st = c.prepare(&format!("{TREE} SELECT s.id,s.parent_id,s.title,s.body,t.depth
             FROM tree t JOIN document_sections s ON t.id=s.id WHERE s.archived=0 ORDER BY t.sort_key"))?;
-        let mut rows = st.query([d])?;
+        let mut rows = st.query(params![d,Option::<&str>::None,1])?;
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let parent: Option<String> = row.get(1)?;
@@ -655,6 +662,42 @@ mod tests{
         assert_eq!(match_page["items"][0]["bodyOffset"],"🌊 ".len() as u64);
         dispatch(&mut c,"document.archive",&json!({"projectId":p,"id":d,"revision":"1"})).unwrap();
         assert!(dispatch(&mut c,"document.shared.get",&args).is_err());
+    }
+    #[test]
+    fn scoped_outline_preserves_document_depth_and_filters_before_paging() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let d = uid();
+        let other = uid();
+        for doc in [&d,&other] {
+            dispatch(&mut c,"document.save",&json!({"projectId":p,"id":doc,"title":"Manual","summary":""})).unwrap();
+        }
+        let root = create(&mut c,&p,&d,"Region",None);
+        let group = create(&mut c,&p,&d,"Dispatch",root["id"].as_str());
+        let first = create(&mut c,&p,&d,"Exception",group["id"].as_str());
+        let nested = create(&mut c,&p,&d,"Escalation",group["id"].as_str());
+        let second = create(&mut c,&p,&d,"Exception",nested["id"].as_str());
+        create(&mut c,&p,&d,"Exception",root["id"].as_str());
+        let foreign = create(&mut c,&p,&other,"Dispatch",None);
+        let mut args = json!({"projectId":p,"documentId":d,"ancestorId":group["id"],"query":"Exception","limit":1});
+        let page = dispatch(&mut c,"document.shared.outline",&args).unwrap();
+        assert_eq!(page["items"][0]["id"],first["id"]);
+        assert_eq!(page["items"][0]["depth"],3);
+        args["outlineRevision"] = page["outlineRevision"].clone();
+        args["offset"] = page["nextOffset"].clone();
+        let rest = dispatch(&mut c,"document.shared.outline",&args).unwrap();
+        assert_eq!(rest["items"][0]["id"],second["id"]);
+        assert_eq!(rest["items"][0]["depth"],4);
+        assert!(rest["nextOffset"].is_null());
+        create(&mut c,&p,&d,"Later",group["id"].as_str());
+        assert!(dispatch(&mut c,"document.shared.outline",&args).is_err());
+        args["offset"] = json!(0);
+        args["ancestorId"] = foreign["id"].clone();
+        assert!(dispatch(&mut c,"document.shared.outline",&args).is_err());
+        args["ancestorId"] = first["id"].clone();
+        assert_eq!(dispatch(&mut c,"document.shared.outline",&args).unwrap()["items"],json!([]));
+        dispatch(&mut c,"document.section.archive",&json!({"projectId":p,"documentId":d,"id":first["id"],"revision":"1"})).unwrap();
+        assert!(dispatch(&mut c,"document.shared.outline",&args).is_err());
     }
     #[test]fn shared_section_create_is_scoped_revisioned_and_retry_safe(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);let d=uid();let private=uid();
