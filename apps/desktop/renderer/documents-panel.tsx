@@ -8,6 +8,7 @@ type SectionMeta={id:string;parentId:string|null;title:string;revision:string;ar
 type Page<T>={items:T[];nextOffset:number|null};
 type Historical=Doc|Section;
 const api=window.architect;
+const sharedSectionDraftNotice="AI updated this section. Your draft is preserved; reload before saving.";
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
 const freshDoc=(projectId:string):Doc=>({id:crypto.randomUUID(),projectId,title:"",summary:"",revision:null,archived:false});
 const freshSection=(documentId:string,parentId:string|null):Section=>({id:crypto.randomUUID(),documentId,parentId,title:"",body:"",revision:null,archived:false});
@@ -21,6 +22,7 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  const [history,setHistory]=useState<{kind:"document"|"section";id:string;items:Historical[];nextOffset:number|null}|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
  const action=useRef(false),listTicket=useRef(0),treeTicket=useRef(0),docTicket=useRef(0),sectionTicket=useRef(0);
+ const draftVersion=useRef(0);
  function confirmDoc(){return !action.current&&(!(docDirty||sectionDirty)||confirm("Discard unsaved document or section changes?"));}
  function confirmSection(){return !action.current&&(!sectionDirty||confirm("Discard unsaved section changes?"));}
  function clearSection(){sectionTicket.current++;setSection(null);setSectionDirty(false);setParent("");setHistory(null);}
@@ -55,20 +57,27 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  },[projectId,initialDocumentId,initialSectionId]);
  function newDoc(){if(!confirmDoc())return;clearDoc();setArchive(false);setDoc(freshDoc(projectId));setError("");setMessage("");}
  async function selectSection(id:string,refresh=false){
-   if(!doc?.revision||!confirmSection())return;if(!refresh)clearSection();setError("");setMessage("");const t=++sectionTicket.current;
-   try{const s=await api.call<Section>("document.section.get",{projectId,documentId:doc.id,id});if(t===sectionTicket.current){setSection(s);setParent(s.parentId||"");}}
-   catch(e){if(t===sectionTicket.current)setError(errorText(e));}
+   if(!doc?.revision||!confirmSection())return;
+   if(!refresh)clearSection();
+   setError("");setMessage("");
+   const t=++sectionTicket.current, version=draftVersion.current;
+   try{
+    const s=await api.call<Section>("document.section.get",{projectId,documentId:doc.id,id});
+    if(t!==sectionTicket.current)return;
+    if(refresh&&version!==draftVersion.current){setMessage(sharedSectionDraftNotice);return;}
+    setSection(s);setParent(s.parentId||"");
+   }catch(e){if(t===sectionTicket.current)setError(errorText(e));}
  }
  useEffect(()=>api.onDocumentChanged(change=>{
    if(change.projectId!==projectId||change.documentId!==doc?.id)return;
    void loadTree(doc.id);
    if(section?.id!==change.id)return;
-   if(sectionDirty||docDirty||action.current){setMessage("AI updated this section. Your draft is preserved; reload before saving.");return;}
+   if(sectionDirty||docDirty||action.current){setMessage(sharedSectionDraftNotice);return;}
    void selectSection(change.id,true);
  }),[projectId,doc?.id,docDirty,section?.id,sectionDirty,sectionQuery,includeArchived,busy]);
  function newSection(parentId:string|null){if(!doc?.revision||doc.archived||!confirmSection())return;clearSection();setSection(freshSection(doc.id,parentId));setParent(parentId||"");setError("");setMessage("");}
- function docField<K extends keyof Doc>(k:K,v:Doc[K]){setDoc(d=>d?{...d,[k]:v}:d);setDocDirty(true);setMessage("");}
- function sectionField<K extends keyof Section>(k:K,v:Section[K]){setSection(s=>s?{...s,[k]:v}:s);setSectionDirty(true);setMessage("");}
+ function docField<K extends keyof Doc>(k:K,v:Doc[K]){draftVersion.current++;setDoc(d=>d?{...d,[k]:v}:d);setDocDirty(true);setMessage("");}
+ function sectionField<K extends keyof Section>(k:K,v:Section[K]){draftVersion.current++;setSection(s=>s?{...s,[k]:v}:s);setSectionDirty(true);setMessage("");}
  async function run<T>(operation:()=>Promise<T>,apply:(v:T)=>Promise<void>|void){
    if(action.current)return;action.current=true;setBusy(true);setError("");setMessage("");
    try{await apply(await operation());}catch(e){setError(errorText(e));}finally{action.current=false;setBusy(false);}

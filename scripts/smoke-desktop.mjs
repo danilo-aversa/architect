@@ -994,6 +994,44 @@ try{
  assert.equal((await tool("create_document_section",{...createArgs,id:randomUUID()})).isError,true);
  assert.equal((await tool("create_document_section",{...createArgs,documentId:randomUUID()})).isError,true);
  const createdBody=JSON.parse((await tool("get_document_section",{documentId:outline.documentId,id:newSection.id,revision:"1",bodyOffset:0})).content[0].text);assert.equal(createdBody.value,"New section from MCP.");
+ const authoredChild=page.getByRole("navigation",{name:"Document index"}).getByRole("button",{name:"MCP authored child",exact:true});
+ await authoredChild.click();
+ const childEditor=page.getByRole("textbox",{name:"Section Markdown",exact:true});
+ const childBody="MCP updated child during the deferred refresh.";
+ const newDraft="Desktop draft started during the refresh.";
+ await page.waitForFunction(()=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value==="New section from MCP.");
+ await app.evaluate(({ipcMain},{documentId,id})=>{
+  const channel="architect:call",handlers=ipcMain._invokeHandlers,original=handlers.get(channel);
+  let release;
+  const pending=new Promise(resolve=>{release=resolve;});
+  const probe=globalThis.__smokeDocumentRefresh={waiting:false,release:()=>{handlers.set(channel,original);release();}};
+  handlers.set(channel,async(event,method,input)=>{
+   const reply=await original(event,method,input);
+   if(method==="document.section.get"&&input?.documentId===documentId&&input?.id===id&&!probe.waiting){
+    probe.waiting=true;await pending;
+   }
+   return reply;
+  });
+ },{documentId:outline.documentId,id:newSection.id});
+ try{
+  const replay=await tool("update_document_section",{documentId:outline.documentId,id:newSection.id,revision:"1",body:childBody});
+  assert.equal(replay.isError,false,replay.content[0]?.text);
+  let waiting=false;
+  for(let i=0;i<80&&!waiting;i++){
+   waiting=await app.evaluate(()=>globalThis.__smokeDocumentRefresh.waiting);
+   if(!waiting)await new Promise(resolve=>setTimeout(resolve,35));
+  }
+  assert.equal(waiting,true,"The native section refresh must get to the deferred IPC response");
+  await childEditor.fill(newDraft);
+  await app.evaluate(()=>globalThis.__smokeDocumentRefresh.release());
+  await page.getByText("AI updated this section. Your draft is preserved; reload before saving.",{exact:true}).waitFor();
+  assert.equal(await childEditor.inputValue(),newDraft);
+ }finally{
+  await app.evaluate(()=>{globalThis.__smokeDocumentRefresh.release();delete globalThis.__smokeDocumentRefresh;});
+ }
+ await desktopTest.confirmRendererAction(page,()=>authoredChild.click(),true,/Discard unsaved section changes/);
+ await page.waitForFunction(expected=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value===expected,childBody);
+ console.log("MCP DOCUMENT DRAFT PASS delayed refresh kept new desktop input");
  console.log("MCP document section creation: native persistence, hierarchy, UI refresh, safe retry, stale and foreign scope denial PASS");
  await desktopAction(page,"AI context");
  console.log("Documents MCP: scoped outline, exact revision body window, authorized section update, stale and foreign-document denial PASS");
