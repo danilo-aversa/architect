@@ -1,4 +1,4 @@
-import { exportCompositionSource,catalogueComposition,renderComposition,linkCompositionSource,NativeComponentPreview,hasNativeSpecimen,StudioWindow,type CatalogueCompositionData,type StudioDocument,type ArchitectShellChrome, ArchitectureGraph, MarkdownView, PrototypeImage, SelectableCard, type GraphViewBookmark, type MapNode, type MapEdge, type MapPosition, ModalWindow, ButtonGroup, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, GraphNodeCard, EmptyState, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody, ActionMenu } from "./ui/index.js";
+import { StudioPlayer,studioFrames,exportCompositionSource,catalogueComposition,renderComposition,linkCompositionSource,NativeComponentPreview,hasNativeSpecimen,StudioWindow,type CatalogueCompositionData,type StudioDocument,type ArchitectShellChrome, ArchitectureGraph, MarkdownView, PrototypeImage, SelectableCard, type GraphViewBookmark, type MapNode, type MapEdge, type MapPosition, ModalWindow, ButtonGroup, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, GraphNodeCard, EmptyState, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody, ActionMenu } from "./ui/index.js";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {projectGraph,expandGroupMove} from "./architecture-map-model";
 import {DesignViewer,UiDesignEditor,UiPrototypePreview,UiVisualView,defaultUiView,type UiDesign,uiTypes,newUiDesign} from "./ui-design";
@@ -258,7 +258,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  const [galleryEpoch,setGalleryEpoch]=useState(0),[galleryError,setGalleryError]=useState("");
  const [galleryPaging,setGalleryPaging]=useState(false),galleryLoad=useRef(0);
  const [galleryQueue,setGalleryQueue]=useState<Array<{id:string;revision:string}>>([]);
- const [galleryReferences,setGalleryReferences]=useState<Record<string,{revision:string|null;study?:string[];image?:{mime:string;hex:string;alt:string}}>>({});
+ const [galleryReferences,setGalleryReferences]=useState<Record<string,{revision:string|null;design?:StudioDocument;image?:{mime:string;hex:string;alt:string}}>>({});
  const [subtype,setSubtype]=useState(""),[surface,setSurface]=useState(""),[task,setTask]=useState(""),[scenarioState,setScenarioState]=useState(""),[viewport,setViewport]=useState(""),[modality,setModality]=useState("");
  const [items,setItems]=useState<Entity[]>([]),[query,setQuery]=useState(""),[archived,setArchived]=useState(initialArchived),[more,setMore]=useState<number|null>(null);
  const [draft,setDraft]=useState<Entity|null>(()=>{if(domain!=="ui"||!initialSource)return null;const next=fresh(projectId);return {...next,name:("Design — "+(initialSource.initialScreen||"Screen")).slice(0,256),kind:"UI pattern",description:"Editable source composition acquired from the native screen.",model:{ui:{...newUiDesign("Prototype"),...initialSource,key:"prototype.ucs."+next.id}}};}),[dirty,setDirty]=useState(domain==="ui"&&!!initialSource),[busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
@@ -275,7 +275,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  function clean(){setEntityEditing(false);setVisualMode("preview");setGraph(false);detailTicket.current++;edgeTicket.current++;inspectTicket.current++;setDraft(null);setDirty(false);setEdges([]);setEdgeMore(null);setAdding(false);setHistory(null);setInspection(null);setNote(null);}
 
  useEffect(()=>{
-  if(!gallery)return;
+  if(!gallery||draft)return;
   let live=true;
   galleryLoad.current++;
   setGalleryPaging(false);
@@ -287,7 +287,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    }catch(e){if(live)setGalleryError(err(e));}
   })(),galleryQuery?150:0);
   return()=>{live=false;clearTimeout(timer);};
- },[projectId,gallery,galleryQuery,galleryEpoch]);
+ },[projectId,gallery,galleryQuery,galleryEpoch,!!draft]);
 
  const visibleGalleryRecords=useMemo(()=>[...(galleryPages.Study?.items??[]),...(galleryPages.Prototype?.items??[])]
   .sort((a,b)=>(b.updatedAt??"").localeCompare(a.updatedAt??"")||a.name.localeCompare(b.name)),[galleryPages]);
@@ -303,12 +303,12 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
   let live=true;
   const {id,revision}=nextReference;
   void (async()=>{
-   let reference:{revision:string;study?:string[];image?:{mime:string;hex:string;alt:string}}={revision};
+   let reference:{revision:string;design?:StudioDocument;image?:{mime:string;hex:string;alt:string}}={revision};
    try{
     const record=await api.call<Entity>("architecture.revision",{projectId,id,revision});
     if(live&&record.revision===revision){
      const design=record.model?.ui;
-     reference.study=design?.subtype==="Study"?design.alternatives?.map(p=>p.entityId):undefined;
+     if(design?.nodes?.length&&!design.externalComposition)reference.design=design;
      const asset=design?.assets?.[0];
      if(asset){
       const raster=await api.call<{mime:string;hex:string}>("architecture.ui.asset.get",{projectId,hash:asset.hash});
@@ -335,7 +335,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
   finally{if(serial===galleryLoad.current)setGalleryPaging(false);}
  }
  useEffect(()=>{
-  if(!gallery)return;
+  if(!gallery||draft)return;
   let timer:ReturnType<typeof setTimeout>;
   const off=api.onArchitectureChanged(change=>{
    if(change.projectId!==projectId)return;
@@ -343,7 +343,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    timer=setTimeout(()=>setGalleryEpoch(v=>v+1),100);
   });
   return()=>{clearTimeout(timer);off();};
- },[projectId,gallery]);
+ },[projectId,gallery,!!draft]);
  async function load(offset=0){
    const t=++listTicket.current;try{const p=await api.call<Page<Entity>>("architecture.list",{projectId,query,archived,domain,subtype:domain==="ui"?subtype:"",surface:domain==="ui"?surface:"",task:domain==="ui"?task:"",state:domain==="ui"?scenarioState:"",viewport:domain==="ui"?viewport:"",modality:domain==="ui"?modality:"",limit:30,offset});if(t===listTicket.current){setItems(v=>offset?[...v,...p.items]:p.items);setMore(p.nextOffset);}}catch(e){if(t===listTicket.current)setError(err(e));}
  }
@@ -363,7 +363,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
      if(change.projectId!==projectId)return;
      if(!gallery)void load();
      if(!draft?.revision)return;
-     if(change.id!==draft.id){if(domain==="model"&&change.fromId===draft.id)void loadEdges(draft.id);return;}
+     if(change.id!==draft.id){if(domain==="model")void loadEdges(draft.id);return;}
      if(dirty||busy||adding){setMessage("Architecture changed through MCP. Your draft is preserved; reload before saving if it conflicts.");return;}
      const ticket=++detailTicket.current;
      clearTimeout(timer);
@@ -378,6 +378,22 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    });
    return()=>{active=false;clearTimeout(timer);unsubscribe();};
  },[projectId,query,archived,domain,subtype,surface,task,scenarioState,viewport,modality,draft?.id,dirty,busy,adding,oldEdges,gallery]);
+ useEffect(()=>{
+  if(domain!=="ui"||!draft?.revision||dirty||adding||busy)return;
+  let live=true;
+  const shared=new Map<string,boolean>(),seen=new Set<string>();
+  const off=api.onMcpStatus(status=>{
+   if(status.workerSlotId)return;
+   seen.add(status.mode);
+   const authorized=!!(status.active&&status.projectId===projectId&&status.architectureShared);
+   if(shared.get(status.mode)&&!authorized){clean();setGalleryReferences({});setGalleryQueue([]);}
+   shared.set(status.mode,authorized);
+  });
+  for(const mode of ["local","remote"] as const)void api.mcpStatus(mode).then(status=>{
+   if(live&&!seen.has(mode))shared.set(mode,!!(status.active&&status.projectId===projectId&&status.architectureShared));
+  }).catch(()=>{});
+  return()=>{live=false;off();};
+ },[projectId,domain,draft?.id,dirty,adding,busy]);
  function create(){if(!canLeave())return;setMapMode(false);clean();setEntityEditing(true);setVisualMode("details");setArchived(false);setDraft(domain==="ui"?{...fresh(projectId),kind:"UI pattern",model:{ui:newUiDesign(subtype||"Component")}}:fresh(projectId));setMessage("");setError("");}
  function field<K extends keyof Entity>(k:K,v:Entity[K]){setDraft(d=>d?{...d,[k]:v}:d);setDirty(true);setMessage("");}
  async function mutate(method:string,args:Record<string,unknown>,apply:(v:any)=>Promise<void>|void){
@@ -416,7 +432,9 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  // source factory used by Studio. The record editor retains its existing
  // controller and is not represented as a qualified editable source yet.
  const nativeDetail=domain==="ui"&&visualMode==="preview"&&draft?.model?.ui&&hasNativeSpecimen(draft.model.ui.key)?{name:draft.name,key:draft.model.ui.key,revision:draft.revision,archived:draft.archived,theme:nativeTheme,saveDisabled:blocked||!draft.name.trim()||(!dirty&&!!draft.revision),canDesign:!draft.archived&&!!draft.revision,hasConcept:draft.model.ui.subtype==="Prototype"}:undefined;
- const catalogueData:CatalogueCompositionData={discoverAvailable:!!(window.architect as unknown as {externalPreviewDiscover?:unknown}).externalPreviewDiscover,detail:nativeDetail,projectName,chrome,expanded:shellExpanded,query,archived,subtype,types:uiTypes,filters:[{label:"Surface",value:surface},{label:"Task",value:task},{label:"State",value:scenarioState},{label:"Viewport",value:viewport},{label:"Modality",value:modality}],items:items.map(e=>({id:e.id,name:e.name,type:(e.uiSubtype||e.kind)+(e.status==="Retired"?" · Retired":""),matches:(surface||task||scenarioState||viewport||modality)?(e.usageMatches||[]).map(m=>m.directive+": "+m.context):[]})),selectedId:draft?.id,more:more!==null,busy,blocked,dirty,message,error};
+ const isLibraryItem=(item:Entity)=>!["Study","Prototype"].includes(item.uiSubtype||"")||!!item.uiKey?.startsWith("component.");
+ const libraryItems=initialSource?items:items.filter(isLibraryItem);
+ const catalogueData:CatalogueCompositionData={discoverAvailable:!!(window.architect as unknown as {externalPreviewDiscover?:unknown}).externalPreviewDiscover,detail:nativeDetail,projectName,chrome,expanded:shellExpanded,query,archived,subtype,types:uiTypes,filters:[{label:"Surface",value:surface},{label:"Task",value:task},{label:"State",value:scenarioState},{label:"Viewport",value:viewport},{label:"Modality",value:modality}],items:libraryItems.map(e=>({id:e.id,name:e.name,type:(e.uiSubtype||e.kind)+(e.status==="Retired"?" · Retired":""),matches:(surface||task||scenarioState||viewport||modality)?(e.usageMatches||[]).map(m=>m.directive+": "+m.context):[]})),selectedId:draft?.id,more:more!==null,busy,blocked,dirty,message,error};
  function catalogueAction(id:string,value?:string|boolean){
   const v=typeof value==="string"?value:"";
   switch(id){
@@ -453,7 +471,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    default:if(id.startsWith("select:")&&items.some(e=>e.id===id.slice(7)))void select(id.slice(7));break;
   }
  }
- const catalogueSource=domain==="ui"?catalogueComposition({...catalogueData,detail:undefined,selectedId:undefined,dirty:false}):undefined;
+ const catalogueSource=domain==="ui"?catalogueComposition({...catalogueData,items:catalogueData.items.filter(item=>items.some(entity=>entity.id===item.id&&isLibraryItem(entity))),detail:undefined,selectedId:undefined,dirty:false}):undefined;
 
  // Only the isolated Lab preload supplies this receiver. It exports the same
  // production composition used by the Library without opening an editor.
@@ -476,9 +494,10 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
     {galleryError&&<Layout className="context-tools"><Text role="alert">{galleryError}</Text><Button icon="refresh" onClick={()=>setGalleryEpoch(v=>v+1)}>Retry</Button></Layout>}
     {draft?.model?.ui&&draft.revision?<DesignViewer key={projectId+":"+draft.id} id={draft.id} projectId={projectId} name={draft.name} revision={draft.revision} value={draft.model.ui} onBack={()=>{if(canLeave())clean();}}/>:cards.length?<Layout className="gallery-grid">{cards.map(item=>{
      const reference=galleryReferences[item.id];
-     const preview=reference?.revision===item.revision?reference.image:undefined;
-     return <SelectableCard key={item.id} variant="gallery" title={item.name} icon="view"
-      preview={preview&&<PrototypeImage variant="thumbnail" mime={preview.mime} hex={preview.hex} alt={preview.alt}/>}
+     const current=reference?.revision===item.revision?reference:undefined;
+     const preview=current?.image,design=current?.design;
+     return <SelectableCard key={item.id+":"+item.revision} variant="gallery" title={item.name} icon="view"
+      preview={preview?<PrototypeImage variant="thumbnail" mime={preview.mime} hex={preview.hex} alt=""/>:design?<StudioPlayer value={design} theme="Current" presentationScreen={design.initialScreen||studioFrames(design)[0].name}/>:undefined}
       disabled={busy} onVisible={()=>queueGalleryReference(item)} onSelect={()=>void select(item.id)}>
 
      </SelectableCard>;
@@ -497,7 +516,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    tabs={{label:"UI/UX views",active:"catalogue:library",tabs:[{id:"catalogue:gallery",label:"Design gallery"},{id:"catalogue:library",label:"Design library"}],onSelect:catalogueAction}}>
    <Layout className="arch-layout"><Layout as="aside" className="arch-list" aria-label="Design library">
     <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label="Search UI/UX" placeholder="Search components" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>
-    {items.map(item=><ListRow key={item.id} label={item.name} selected={draft?.id===item.id} onClick={()=>void select(item.id)}/>)}
+    {libraryItems.map(item=><ListRow key={item.id} label={item.name} selected={draft?.id===item.id} onClick={()=>void select(item.id)}/>)}
     {more!==null&&<Button icon="down" onClick={()=>void load(more)}>More components</Button>}
    </Layout><Layout className="arch-detail">{error&&<Text role="alert">{error}</Text>}
     {draft?.model?.ui&&draft.revision?<DesignViewer key={projectId+":"+draft.id} id={draft.id} projectId={projectId} name={draft.name} revision={draft.revision} value={draft.model.ui}/>:<WorkspaceEmpty icon="library" message={items.length?"Select a component":"No matching components"}/>}

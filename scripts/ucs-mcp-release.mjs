@@ -64,11 +64,33 @@ try{
  await shellCard.click();
  const viewer=page.getByLabel("Design presentation",{exact:true});
  await viewer.frameLocator('iframe').locator('.sidebar').waitFor();
+ const visualSizes=[[850,580],[1320,850],[1920,1080]];
+ const cdp=await page.context().newCDPSession(page);
+ const captureDir=resolve("artifacts/ui/live-gallery");
+ await mkdir(captureDir,{recursive:true});
+ for(const theme of ["Dark","Light"]){
+  await viewer.getByLabel("Design theme").selectOption(theme);
+  for(const [width,height] of visualSizes){
+   await cdp.send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
+   await page.waitForFunction(([w,h])=>innerWidth===w&&innerHeight===h,[width,height]);
+   await viewer.frameLocator("iframe").locator(".sidebar").waitFor();
+   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+   const stage=viewer.locator(".studio-frame");
+   assert.equal(await stage.getAttribute("data-preview-theme"),theme.toLowerCase());
+   const visible=await stage.boundingBox();
+   assert.ok(visible.width>200&&visible.height>160&&visible.x>=0&&visible.y>=0&&visible.x+visible.width<=width+1&&visible.y+visible.height<=height+1,JSON.stringify({width,height,visible}));
+   await desktopTest.captureDesktopPage(app,page,{path:join(captureDir,theme.toLowerCase()+"-"+width+"x"+height+".png")});
+  }
+ }
+ await cdp.send("Emulation.clearDeviceMetricsOverride");await cdp.detach();
  await viewer.getByLabel("Design screen").selectOption("Expanded sidebar");
  await viewer.getByLabel("Design theme").selectOption("Light");
  await click(viewer,"Fullscreen");
  await page.waitForFunction(()=>document.fullscreenElement?.getAttribute("aria-label")==="Design presentation");
+ const windowHandle=await app.browserWindow(page);
+ await windowHandle.evaluate(win=>win.webContents.setZoomFactor(1.1));
  const originalPresentation=await viewer.elementHandle();
+ const presentedSize=await viewer.boundingBox();
  const shellNode=nativeModel.nodes.find(n=>n.screen==="Expanded sidebar");
  let shellRev=savedShell.revision;
  for(const expanded of [false,true]){
@@ -78,7 +100,18 @@ try{
   assert.ok(await originalPresentation.evaluate(el=>el===document.fullscreenElement));
   assert.equal(await viewer.getByLabel("Design screen").inputValue(),"Expanded sidebar");
   assert.equal(await viewer.getByLabel("Design theme").inputValue(),"Light");
+  assert.ok(Math.abs(await windowHandle.evaluate(win=>win.webContents.getZoomFactor())-1.1)<0.001);
+  assert.deepEqual(await viewer.boundingBox(),presentedSize);
  }
+ // Rapid edits and removal of the selected frame converge on the latest saved model.
+ for(const expanded of [false,true]){
+  shellRev=(await mcp.tool("edit_prototype",{id:designId,revision:shellRev,operations:[{op:"putNode",node:{...shellNode,expanded}}]})).revision;
+ }
+ shellRev=(await mcp.tool("edit_prototype",{id:designId,revision:shellRev,operations:[{op:"removeFrame",name:"Expanded sidebar"}]})).revision;
+ await viewer.locator('[aria-label="Prototype screen Compact sidebar"]').waitFor();
+ assert.equal(await viewer.getByLabel("Design screen").count(),0);
+ assert.ok(await originalPresentation.evaluate(el=>el===document.fullscreenElement));
+ await windowHandle.evaluate(win=>win.webContents.setZoomFactor(1));await windowHandle.dispose();
  await page.evaluate(()=>document.exitFullscreen());
  await click(viewer,"Information");
  await viewer.getByLabel("Design information").getByText(shellRev,{exact:true}).waitFor();
@@ -131,7 +164,34 @@ try{
  await page.evaluate(()=>document.exitFullscreen());
  const final=await mcp.tool("read_prototype",{id,revision:"4",section:"externalNodes",screen:screenId});
  assert.equal(final.items.find(n=>n.id===textId).props.text,"Updated while presenting");
+
+ await click(page,"Back to design gallery");
+ const search=page.getByRole("textbox",{name:"Search designs",exact:true});
+ if(await search.isVisible())await search.fill("");
+ // A reference-only record must retain its stored pixels and dated provenance.
+ const file=join(data,"saved-reference.png");await writeFile(file,Buffer.from(frame.pngBase64,"base64"));
+ await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},file);
+ const asset=await page.evaluate(p=>window.architect.importUiImage(p),project.id);
+ const referenceId=randomUUID(),caption="Observed Electron fixture: knowledge | dark | 1320×850 | Architect 0.24.2",date="2026-01-03T11:00:00.000Z";
+ await mcp.tool("create_architecture_entity",{id:referenceId,name:"Saved reference fixture",kind:"UI pattern",status:"Planned",description:"",model:{ui:{key:"prototype.qa.reference",subtype:"Prototype",provenance:"Declared",nodes:[],scenarios:[],assets:[{hash:asset.hash,caption,markers:[]}],observations:[caption,date,"SHA-256 "+asset.hash].join("\n")}}});
+ await page.getByRole("button",{name:"Saved reference fixture",exact:true}).click();
+ await viewer.getByRole("img",{name:"Saved reference fixture",exact:true}).waitFor();
+ assert.equal(await viewer.getByLabel("Design theme").count(),0);
+ assert.equal(await viewer.getByLabel("Design screen").count(),0);
+ assert.equal(await viewer.getByText(caption,{exact:true}).count(),0);
+ await click(viewer,"Information");
+ await viewer.getByText("Saved reference",{exact:true}).waitFor();await viewer.getByText(date,{exact:true}).waitFor();
+ await click(viewer,"Fullscreen");await page.waitForFunction(()=>!!document.fullscreenElement);
+ await mcp.tool("archive_architecture_entity",{id:referenceId,revision:"1"});
+ await viewer.waitFor({state:"detached"});
+ assert.equal(await page.evaluate(()=>document.fullscreenElement!==null),false);
+ await shellCard.click();
+ await click(viewer,"Fullscreen");await page.waitForFunction(()=>!!document.fullscreenElement);
  mcp.close();await page.evaluate(()=>window.architect.mcpDisable("local"));
+ await viewer.waitFor({state:"detached"});
+ assert.equal(await page.evaluate(()=>document.fullscreenElement!==null),false);
+ console.log("REFERENCE_ARCHIVE_AND_REVOCATION_PASS");
+
  // A fresh installed process has no active runtime or temporary runner token.
  // Reopen the persisted study through ordinary UI navigation, without
  // Discover UI, runner port, token, or any manual reconnection click.
@@ -154,6 +214,12 @@ try{
  assert.equal(repeatedPack.created.length,0);
  assert.equal(repeatedPack.skipped.length,4);
  console.log("UCS_INSTALLED_DESIGN_PACK PASS");
+ await reopened.evaluate(()=>document.exitFullscreen());
+ await click(reopened,"Select project");await reopened.getByRole("menuitem",{name:"New project",exact:true}).click();
+ await reopened.getByRole("textbox",{name:"Project name",exact:true}).fill("Independent viewer project");await click(reopened,"Create project");
+ await click(reopened,"UI/UX");
+ await reopened.getByText("No designs yet",{exact:true}).waitFor();assert.equal(await reopened.getByText("AI authored screen",{exact:true}).count(),0);
+ console.log("PROJECT_SWITCH_PASS");
 
  console.log("UCS_INSTALLED_RESTART PASS",JSON.stringify({coldStart:true,explicitReconnect:true,oneLocalConsent:true,viewerRendered:true,fullScreenRendered:true}));
  console.log("UCS_INSTALLED_MCP PASS",JSON.stringify({realInstalled:true,automaticDiscovery:true,libraryPaged:true,componentCreated:true,screenCreated:true,mcpEdited:true,staleRejected:true,viewerRendered:true,fullscreenEditReadBack:true}));

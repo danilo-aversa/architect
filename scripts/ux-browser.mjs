@@ -724,7 +724,7 @@ async function nativeCatalogueAudit(){
   assert.ok(catalogueSource.nodes.every(n=>n.componentKey&&!n.appearance&&!n.visual));
   const baselineCatalogue=await contextFor({width:1320,height:850},"dark");
   try{
-   await boot(baselineCatalogue.p);await baselineCatalogue.p.evaluate(records=>window.__uxFixture.setCatalogue(records),records);await click(baselineCatalogue.p,"UI/UX");
+   await boot(baselineCatalogue.p);await baselineCatalogue.p.evaluate(records=>{window.__uxFixture.setCatalogue(records);window.__uxFixture.setPrototype({revision:"1",model:{ui:{key:"prototype.fixture.editor",subtype:"Prototype",provenance:"Declared",nodes:[],scenarios:[]}}});},records);await click(baselineCatalogue.p,"UI/UX");
    const q=catalogueSource.nodes.find(n=>n.actionLabel==="query").value;
    await field(baselineCatalogue.p,"Search UI/UX").fill(q);
    await settle(baselineCatalogue.p);
