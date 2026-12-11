@@ -1,6 +1,6 @@
 const {test}=require("node:test");
 const assert=require("node:assert/strict");
-const {previewOptions,runSteps}=require("../apps/desktop/lab-source-interactions.cjs");
+const {previewOptions,runSteps,readScenarios}=require("../apps/desktop/lab-source-interactions.cjs");
 test("state identity is deterministic, independent of parameter order and element inspection",()=>{
  const a=previewOptions({parameters:{screen:"overview",scenario:"normal"},steps:[{action:"press",key:"Tab"}]});
  const b=previewOptions({parameters:{scenario:"normal",screen:"overview"},steps:[{action:"press",key:"Tab"}],element:{anchor:"title"}});
@@ -17,4 +17,12 @@ test("real dispatcher contract uses a matched anchor and verifies text",async()=
  const calls=[];const steps=previewOptions({steps:[{action:"click",anchor:"a"},{action:"assertText",anchor:"b",text:"Ready"}]}).steps;
  const result=await runSteps(steps,async()=>({status:"found",visible:true,hit:true,disabled:false,text:"Ready",point:{x:12,y:14}}),async(...args)=>calls.push(args),()=>{});
  assert.equal(result.length,2);assert.ok(result.every(v=>v.outcome==="pass"));assert.equal(calls.length,2);assert.equal(calls[0][1].type,"mousePressed");
+});
+
+test("named scenarios are optional, bounded and unique",()=>{
+ assert.deepEqual(readScenarios(undefined),[]);
+ const scenario={id:"empty",label:"Empty",parameters:{scenario:"empty",screen:"overview"}};
+ assert.deepEqual(readScenarios(Buffer.from(JSON.stringify({scenarios:[scenario]}))),[scenario]);
+ assert.throws(()=>readScenarios(Buffer.from(JSON.stringify({scenarios:[scenario,scenario]}))));
+ assert.throws(()=>readScenarios(Buffer.from(JSON.stringify({scenarios:[{...scenario,parameters:{"../path":"x"}}]}))));
 });
