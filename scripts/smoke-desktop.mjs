@@ -1,7 +1,7 @@
 import {_electron as electron} from "playwright";
 import desktopTest from "./desktop-test.cjs";
 const {desktopTestEnvironment}=desktopTest;
-import {mkdtemp,rm,readFile,mkdir,writeFile,utimes,access} from "node:fs/promises";
+import {mkdtemp,realpath,rm,readFile,mkdir,writeFile,utimes,access} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {resolve,join} from "node:path";
 import assert from "node:assert/strict";
@@ -12,7 +12,7 @@ import workbookFixture from "./xlsx-fixture.cjs";
 import wordFixture from "./word-fixture.cjs";
 import {assertSharedUi,assertTokenPropagation} from "./ui-runtime.mjs";
 const applicationDir=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpacked");
-const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-smoke-"));let app,client;const bridgeProcesses=new Set();
+const data=await realpath(await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-smoke-")));let app,client;const bridgeProcesses=new Set();
 const advancedUi=new Set(["Chronology","Registers","Work items","Chat Coordinator","Repository","GitHub"]);
 const projectMenuItems=new Set(["New project","Import portable project","Smoke project","Destination retained"]);
 const ownButton=(page,name)=>page.getByRole("button",{name,exact:true}).first();
