@@ -135,10 +135,16 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   await wait(w,()=>!!window.__uxLabFixture&&document.body?.innerText.includes("Online"),null,"fixture startup",deadline);
   const canonicalPrototype=!!prototype?.model?.ui?.frames?.some(f=>f.name===screen&&f.compositionVersion===1);
   if(prototype){
-   await evaluate(w,record=>{window.__uxLabFixture.setPrototype(record);return true;},prototype);
+   // Canonical source responds to the requested Lab viewport. Change only the
+   // isolated fixture frame, leaving the revision stored in Core untouched.
+   const ui=prototype.model.ui;
+   const frames=ui.frames?.map(frame=>canonicalPrototype&&frame.name===screen?{...frame,width,height}:frame);
+   await evaluate(w,record=>{window.__uxLabFixture.setPrototype(record);return true;},{...prototype,model:{ui:{...ui,frames}}});
    await press(w,"UI/UX",false,deadline);
    await press(w,"Prototype capture",true,deadline);
-   await w.webContents.insertCSS(".design-viewer{position:fixed;inset:0;z-index:10000}.design-viewer-tools{display:none!important}.design-viewer .studio-stage-scroll{padding:0!important}");
+   await wait(w,()=>!!document.querySelector(".design-viewer .studio-frame"),null,"saved design",deadline);
+   await w.webContents.insertCSS(".design-viewer:popover-open{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;box-sizing:border-box;margin:0;padding:0;border:0}.design-viewer-tools{display:none!important}.design-viewer .studio-stage-scroll{padding:0!important}");
+   await evaluate(w,()=>{const viewer=document.querySelector(".design-viewer");viewer.popover="manual";viewer.showPopover();},null);
    await wait(w,name=>[...document.querySelectorAll(".design-viewer .studio-frame")].some(el=>el.getAttribute("aria-label")==="Prototype screen "+name&&el.getBoundingClientRect().width>0),screen,"saved prototype presentation",deadline);
    if(canonicalPrototype){
     await wait(w,expected=>{const frame=document.querySelector('.design-viewer iframe[title="Composition viewport"]'),doc=frame?.contentDocument,root=doc?.querySelector(".composition-preview-root");return !!root?.querySelector("[data-composition-id]")&&frame.contentWindow.innerWidth===expected.width&&frame.contentWindow.innerHeight===expected.height;},{width,height},"mounted canonical composition at exact viewport",deadline);
