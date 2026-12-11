@@ -143,7 +143,7 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             let cols=a.get("columnIds").and_then(Value::as_array).ok_or_else(||anyhow!("Explicit columnIds required"))?;
             ensure!(!cols.is_empty()&&cols.len()<=8,"Select 1–8 columns per request");
             let(l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);args["columnIds"]=json!(cols);
-            for k in ["query","sortColumnId","direction","filters"]{if let Some(v)=a.get(k){args[k]=v.clone();}}
+            for k in ["query","sortColumnId","direction","filters","rowId"]{if let Some(v)=a.get(k){args[k]=v.clone();}}
             let r=super::registers::dispatch(c,"register.query",&args)?;
             let page = |preview_bytes| {
                 let items = r["items"].as_array().unwrap().iter().map(|row| {
@@ -234,6 +234,24 @@ mod tests{
         input["budgetBytes"] = json!(1900);
         let full = dispatch(c, "shared.register.query", &input).unwrap();
         assert_eq!(full["items"][0]["cells"][&payload]["value"].as_str().unwrap().len(), 192);
+        let another = Uuid::new_v4().to_string();
+        crate::dispatch(c,"register.row.add",&json!({"projectId":p,"registerId":register,"rowId":another})).unwrap();
+        input["rowId"]=json!(row);
+        input["limit"]=json!(1);
+        let selected=dispatch(c,"shared.register.query",&input).unwrap();
+        assert_eq!(selected["items"],full["items"]);
+        assert!(selected["nextOffset"].is_null());
+        input["filters"]=json!([{"columnId":code,"operator":"eq","value":"002"}]);
+        assert_eq!(dispatch(c,"shared.register.query",&input).unwrap()["items"],json!([]));
+        input["filters"]=json!([]);
+        input["rowId"]=json!(another);
+        let blank=dispatch(c,"shared.register.query",&input).unwrap();
+        assert_eq!(blank["items"][0]["rowId"],another);
+        assert!(blank["items"][0]["cells"][&code]["value"].is_null());
+        input["rowId"]=json!(Uuid::new_v4().to_string());
+        assert_eq!(dispatch(c,"shared.register.query",&input).unwrap()["items"],json!([]));
+        input["rowId"]=json!("invalid");
+        assert!(dispatch(c,"shared.register.query",&input).is_err());
     }
 
     #[test]fn bounded_register_projection_and_revision(){
