@@ -230,6 +230,7 @@ struct RepositorySearch {
     kind:Option<String>,
     /// contains (default) or exact (case-sensitive syntax name or text term)
     match_mode:Option<String>,
+    /// Exact indexed file or repository-relative directory ending in / (includes descendants). With a path, partial describes this search.
     path:Option<String>,
     limit:Option<u32>,
     offset:Option<u32>,
