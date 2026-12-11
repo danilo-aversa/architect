@@ -185,6 +185,8 @@ struct ContentBlockRead {
     row_match:Option<TableRowMatch>,
     /// Project table columns in this order using exact unique titles. Alternative to columnId.
     column_titles:Option<Vec<String>>,
+    /// Read one selected cell as a bounded value. Zero starts at the beginning; negative offsets count UTF-8 bytes from the end. Continue at nextOffset with the returned parent revision.
+    cell_offset:Option<i64>,
     series_id:Option<String>,
     /// Omit for descriptors. Use data for a selected block or source with both exact revisions.
     view:Option<String>,
