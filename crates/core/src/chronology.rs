@@ -178,15 +178,17 @@ pub(super) fn shared_links(c:&Connection,a:&Value)->Result<Value>{
     let mut out=Vec::new();for row in rows.iter().take(limit as usize){out.push(row.clone());if !context::fits(&envelope(&out),budget)?{out.pop();ensure!(!out.is_empty(),"Budget too small");break;}}
     context::bounded(envelope(&out),budget)
 }
+// One shared definition for filtered search and its supersededBy projection.
+pub(super) const VISIBLE_SUCCESSORS: &str = "SELECT d.project_id,d.predecessor_id,s.id,s.title,s.revision
+    FROM decision_links d JOIN notes s ON s.project_id=d.project_id AND s.id=d.successor_id
+    WHERE d.corrected_at IS NULL AND s.kind='Decision' AND s.visibility='AI' AND s.archived=0";
+
 /// Attach only an uncorrected link whose successor is itself visible. A
 /// missing pointer makes no claim about decisions outside the connection.
 pub(super) fn include_successor(c: &Connection, project: &str, item: &mut Value) -> Result<()> {
     if item["kind"] == "Decision" {
         let successor = c.query_row(
-            "SELECT n.id,n.title,n.revision FROM decision_links d JOIN notes n
-             ON n.project_id=d.project_id AND n.id=d.successor_id
-             WHERE d.project_id=? AND d.predecessor_id=? AND d.corrected_at IS NULL
-             AND n.kind='Decision' AND n.visibility='AI' AND n.archived=0",
+            &format!("SELECT id,title,revision FROM ({VISIBLE_SUCCESSORS}) WHERE project_id=? AND predecessor_id=?"),
             params![project,item["id"].as_str()], |row| {
                 let title: String = row.get(1)?;
                 Ok(json!({"id":row.get::<_,String>(0)?,"title":context::clip(&title,120),
@@ -455,6 +457,51 @@ mod tests{
         assert_eq!(shared_links(&c,&args).unwrap()["items"],json!([]));
         assert!(context::dispatch(&mut c,"context.get",&args).unwrap().get("supersededBy").is_none());
     }
+    #[test]
+    fn search_filters_by_visible_successor_across_query_paths() -> Result<()> {
+        let mut c = init(Connection::open_in_memory()?)?;
+        let p = project(&mut c);
+        let create = |c: &mut Connection, title, visibility| save_note(c, &json!({
+            "projectId":p,"id":uid(),"title":title,"kind":"Decision","summary":"","body":"Dispatch",
+            "provenance":"Declared","visibility":visibility
+        }));
+        let a = create(&mut c, "North routing", "AI")?;
+        let b = create(&mut c, "West routing", "AI")?;
+        let visible = create(&mut c, "Day shift", "AI")?;
+        let hidden = create(&mut c, "Night shift", "Local")?;
+        let link = |c: &mut Connection, old: &Value, new: &Value| supersede(c,&p,&json!({
+            "id":old["id"],"successorId":new["id"],"revision":old["revision"],
+            "successorRevision":new["revision"],"linkId":uid(),"rationale":"Internal dispatch record"
+        }));
+        let first = link(&mut c, &a, &visible)?;
+        link(&mut c, &b, &hidden)?;
+        let search = |c: &mut Connection, args: Value| {
+            let mut query = args;
+            query["projectId"] = json!(p);
+            context::dispatch(c,"context.search",&query)
+        };
+        for term in [json!(""), json!("routing"), a["id"].clone()] {
+            let page = search(&mut c,json!({"query":term,"hasVisibleSuccessor":true}))?;
+            assert_eq!(page["items"].as_array().unwrap().len(), 1);
+            assert_eq!(page["items"][0]["id"], a["id"]);
+            assert_eq!(page["items"][0]["supersededBy"]["id"], visible["id"]);
+        }
+        let compact=search(&mut c,json!({"query":a["id"],"hasVisibleSuccessor":true,"budgetBytes":512}))?;
+        assert_eq!(compact["items"][0]["supersededBy"]["id"],visible["id"]);
+        assert!(context::fits(&compact,512)?);
+        let hidden_link = search(&mut c,json!({"query":b["id"],"hasVisibleSuccessor":false}))?;
+        assert_eq!(hidden_link["items"][0]["id"], b["id"]);
+        assert!(hidden_link["items"][0].get("supersededBy").is_none());
+        let next = search(&mut c,json!({"query":"","hasVisibleSuccessor":false,"limit":1}))?["nextCursor"].clone();
+        assert!(next.is_string());
+        assert!(search(&mut c,json!({"query":"","hasVisibleSuccessor":true,"cursor":next})).is_err());
+        assert!(search(&mut c,json!({"kind":"Event","hasVisibleSuccessor":false})).is_err());
+        assert!(search(&mut c,json!({"occurredFrom":"2026-01-01","hasVisibleSuccessor":true})).is_err());
+        correct(&mut c,&p,&json!({"linkId":first["id"],"correction":"No replacement"}))?;
+        assert_eq!(search(&mut c,json!({"query":"","hasVisibleSuccessor":true}))?["items"],json!([]));
+        Ok(())
+    }
+
     #[test]
     fn chronology_search_filters_before_paging_and_preserves_authored_dates() {
         let mut c = init(Connection::open_in_memory().unwrap()).unwrap();

@@ -112,6 +112,8 @@ struct Overview { #[serde(skip_serializing_if="Option::is_none")] budget_bytes:O
 struct Search {
     /// Optional Knowledge kind, for example Decision or Requirement.
     #[serde(skip_serializing_if="Option::is_none")] kind:Option<String>,
+    /// Limit to Decisions with (true) or without (false) an uncorrected link to an active AI-visible successor.
+    #[serde(skip_serializing_if="Option::is_none")] has_visible_successor:Option<bool>,
     /// Inclusive authored Event dates (YYYY-MM-DD). An empty query with a bound lists newest occurrences first.
     #[serde(skip_serializing_if="Option::is_none")] occurred_from:Option<String>,
     #[serde(skip_serializing_if="Option::is_none")] occurred_through:Option<String>,
@@ -146,6 +148,8 @@ struct Changes {
     since:String,
     /// Return the last change for each record within (since, until], including removals.
     #[serde(skip_serializing_if="Option::is_none")] latest_per_record:Option<bool>,
+    /// Include current titles and summaries for matching upsert revisions. Stale events report summaryUnavailable.
+    #[serde(skip_serializing_if="Option::is_none")] include_summaries:Option<bool>,
     #[serde(skip_serializing_if="Option::is_none")] until:Option<String>,
     #[serde(skip_serializing_if="Option::is_none")] limit:Option<u32>,
     #[serde(skip_serializing_if="Option::is_none")] budget_bytes:Option<u32>
@@ -572,7 +576,7 @@ impl Architect {
     async fn ui_attach_capture(&self, Parameters(a):Parameters<UiAttach>)->CallToolResult {self.call("ui.attach",a).await}
     #[tool(description="Identify the connected project. Save resumeCursor to resume its Knowledge feed across sessions.")]
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
-    #[tool(description="Find relevant AI-visible knowledge in the connected project. Defaults to five compact hits and 6 KiB. Use a hit’s bodyOffset and revision to read its source passage.")]
+    #[tool(description="Find relevant AI-visible knowledge in the connected project. A hit’s truncatedFields lists shortened title or summary text. Use bodyOffset and revision for its source passage.")]
     async fn search_knowledge(&self, Parameters(a):Parameters<Search>)->CallToolResult {self.call("context.search",a).await}
     #[tool(description="Read an AI-visible record. Request metadata, a title or summary field, a bodyOffset window, or a bodyDiff against sinceRevision. Pin the current revision on continuation.")]
     async fn get_knowledge(&self, Parameters(a):Parameters<Detail>)->CallToolResult {self.call("context.get",a).await}
@@ -676,7 +680,7 @@ impl Architect {
     async fn search_github_cache(&self, Parameters(a):Parameters<GithubSearch>)->CallToolResult {self.call("github.shared.search",a).await}
     #[tool(description="Read a cached GitHub observation by kind and key, or by the UUID of its imported Event. With an explicit evidence grant, select a field for JSON windows. Continue with the same field, its returned revision, and nextOffset as bodyOffset.")]
     async fn get_github_observation(&self, Parameters(a):Parameters<GithubDetail>)->CallToolResult {self.call("github.shared.get",a).await}
-    #[tool(description="Build a bounded read-only packet by UUID or project Work ID (W-0001): current record, linked architecture, optional lexical discovery, and the bound worker slot if any. Requires collaboration sharing or the worker's own active assignment. Not an execution prerequisite.")]
+    #[tool(description="Read a task by UUID or Work ID (W-0001) with links, rules and optional search. Requires collaboration or an active worker assignment. A returned resumeCursor marks the Knowledge feed position even on unchanged.")]
     async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}
     #[tool(description="List active, explicitly user-authored AI-visible standing rules, global plus the exact optional Work Item area. Read full rule bodies by ID/revision; continue with nextCursor and same area. Never an execution authorization.")]
     async fn standing_rules(&self, Parameters(a):Parameters<StandingRules>)->CallToolResult {self.call("context.rules",a).await}
