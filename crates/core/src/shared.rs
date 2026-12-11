@@ -62,7 +62,8 @@ fn collaboration(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             page_view(a,&r,items,json!({"projectId":args["projectId"],"scope":if work{"work items"}else{"current chat slots"}}),o)
         },
         "shared.work.get"|"shared.chat.get"=>{
-            let work=m=="shared.work.get";args["id"]=json!(id(a,"id")?);
+            let work=m=="shared.work.get";
+            args["id"]=if work { json!(super::collaboration::work_read_id(c,id(a,"projectId")?,a,None)?) } else { json!(id(a,"id")?) };
             let r=super::collaboration::dispatch(c,if work{"work.get"}else{"chat.get"},&args)?;check_revision(a,&r)?;
             let mut meta=json!({"projectId":args["projectId"],"id":r["id"],"revision":r["revision"]});
             if let Some(field)=a.get("field").and_then(Value::as_str){

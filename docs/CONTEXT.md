@@ -42,7 +42,7 @@ search_project accepts a targeted query and optional domains (knowledge, archite
 
 ## Explicit Work Item context packet
 
-`context_for_task` requires an exact Work Item UUID and collaboration sharing or the worker's own assignment. It returns compact Work Item identity and excerpts, change cursor, configured worker slot pointer when applicable, direct active architecture links when shared, and bounded keyword hits across enabled domains. All results share one serialized response budget. The packet prioritizes explicit AI-visible active standing Rule records for the Work Item area, before optional architecture and lexical hits. rulesStatus reports all pointers or more; use standing_rules for continuation and get_knowledge for full text. Search omission and linkedMore indicate when to follow targeted tools. No implicit invocation, no gate and no arbitrary worker identity supplied by the caller.
+`context_for_task` accepts a Work Item UUID or a displayed project Work ID (such as W-0001) with collaboration sharing or the worker's own assignment. It returns compact Work Item identity and excerpts, change cursor, configured worker slot pointer when applicable, direct active architecture links when shared, and bounded keyword hits across enabled domains. All results share one serialized response budget. The packet prioritizes explicit AI-visible active standing Rule records for the Work Item area, before optional architecture and lexical hits. rulesStatus reports all pointers or more; use standing_rules for continuation and get_knowledge for full text. Search omission and linkedMore indicate when to follow targeted tools. No implicit invocation, no gate and no arbitrary worker identity supplied by the caller.
 
 ## Standing rules
 
