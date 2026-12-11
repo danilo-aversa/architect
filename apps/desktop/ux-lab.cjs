@@ -1,3 +1,4 @@
+const {passiveTestWindow,showTestWindow}=require("./window-chrome.cjs");
 // Isolated Electron UI/UX Lab. No production preload, project database,
 // repository, credentials, arbitrary commands, URLs or caller-provided selectors.
 const {BrowserWindow,app,session,nativeImage}=require("electron");
@@ -88,11 +89,11 @@ async function openView(w,nav,deadline){
   if(nav==="UI/UX")await press(w,"Design library",false,deadline);
  }
 }
-async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revision,screen},interactive=false,parent=null){
+async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revision,screen},interactive=false,parent=null,testMode){
  if(!prototype&&!Object.hasOwn(VIEWS,scenario)||!THEMES.includes(theme)||!SIZES.includes(viewport))throw Error("Unknown fixture scenario, theme or viewport");
  if(activeWindow)throw Error("Another visual capture is running");
  const [width,height]=viewport.split("x").map(Number);
- const w=new BrowserWindow({show:false,useContentSize:true,width,height,title:interactive?"Architect — Live reference (synthetic data)":"Architect UI capture",frame:interactive,...(interactive&&parent&&!parent.isDestroyed()?{parent}:{}),autoHideMenuBar:true,paintWhenInitiallyHidden:true,webPreferences:{
+ const w=new BrowserWindow({show:false,useContentSize:true,width,height,title:interactive?"Architect — Live reference (synthetic data)":"Architect UI capture",frame:interactive,...(interactive&&parent&&!parent.isDestroyed()?{parent}:{}),...(passiveTestWindow(testMode)?{focusable:false}:{}),autoHideMenuBar:true,paintWhenInitiallyHidden:true,webPreferences:{
   session:previewSession(interactive),preload:PRELOAD,contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,...(!interactive?{offscreen:{deviceScaleFactor:1}}:{}),additionalArguments:theme==="light"?["--ux-lab-light"]:[]
  }});
  activeWindow=w;owner.window=w;
@@ -155,7 +156,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   // Verify the visible workspace rather than the mounted hidden Knowledge page.
   const expectedPage=prototype?"UI/UX":({"documents":"Knowledge","registers":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","ui-ux-catalogue":"UI/UX","ui-ux-data-table":"UI/UX","archive":"Archive"})[scenario]||VIEWS[scenario][0];
   if(!canonicalPrototype&&inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
-  if(interactive){if(liveReference&&!liveReference.isDestroyed())liveReference.destroy();liveReference=w;w.once("closed",()=>{parent?.removeListener("closed",closeWithParent);if(liveReference===w)liveReference=null;});w.setTitle("Architect — Live reference (synthetic data)");if(w.getParentWindow()?.id!==parent.id)throw Error("Live reference owner mismatch");w.show();keep=true;return {opened:true,scenario,version:app.getVersion(),windowId:w.id};}
+  if(interactive){if(liveReference&&!liveReference.isDestroyed())liveReference.destroy();liveReference=w;w.once("closed",()=>{parent?.removeListener("closed",closeWithParent);if(liveReference===w)liveReference=null;});w.setTitle("Architect — Live reference (synthetic data)");if(w.getParentWindow()?.id!==parent.id)throw Error("Live reference owner mismatch");showTestWindow(w,testMode);keep=true;return {opened:true,scenario,version:app.getVersion(),windowId:w.id};}
   let crop;
   if(prototype)crop=await evaluate(w,()=>{const el=document.querySelector(".studio-window[data-presentation=true][open] .studio-frame");const r=el.getBoundingClientRect(),x=Math.max(0,Math.ceil(r.left)),y=Math.max(0,Math.ceil(r.top));return{x,y,width:Math.floor(Math.min(innerWidth,r.right))-x,height:Math.floor(Math.min(innerHeight,r.bottom))-y};},null);
   if(crop&&(!crop.width||!crop.height))throw Error("Prototype frame is not visible");
@@ -276,14 +277,14 @@ class VisualLab{
 }
 // Trusted local renderer API: fixed scenarios only; no project or arbitrary code input.
 let localTail=Promise.resolve();
-function installedScreen(args,interactive=false,parent=null){
+function installedScreen(args,interactive=false,parent=null,testMode){
  // One local renderer request at a time; remote grants remain independent.
- const job=localTail.then(()=>renderInstalledScreen(args,interactive,parent));localTail=job.catch(()=>{});return job;
+ const job=localTail.then(()=>renderInstalledScreen(args,interactive,parent,testMode));localTail=job.catch(()=>{});return job;
 }
-async function renderInstalledScreen({scenario,theme,viewport},interactive=false,parent=null){
+async function renderInstalledScreen({scenario,theme,viewport},interactive=false,parent=null,testMode){
  if(parent?.isDestroyed())throw Error("Reference owner closed");
  if(!Object.hasOwn(VIEWS,scenario)||!THEMES.includes(theme)||!SIZES.includes(viewport))throw Error("Unknown installed screen, theme or viewport");
- const v=await render({window:null},{scenario,theme,viewport},interactive,parent);
+ const v=await render({window:null},{scenario,theme,viewport},interactive,parent,testMode);
  if(interactive)return v;
  return {...meta(v),mime:"image/png",hex:v.bytes.toString("hex")};
 }

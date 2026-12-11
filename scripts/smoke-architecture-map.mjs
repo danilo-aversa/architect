@@ -1,5 +1,7 @@
 // Targeted integrated smoke for the isolated Architecture Map branch.
 import {_electron as electron} from "playwright";
+import desktopTest from "./desktop-test.cjs";
+const {desktopTestEnvironment}=desktopTest;
 import {mkdtemp,rm,mkdir,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {resolve,join} from "node:path";
@@ -24,7 +26,7 @@ const node=name=>graph().getByRole("button",{name:new RegExp("^"+name+" · ")});
 const readMap=p=>call("architecture.map",{projectId:p,limit:256});
 const waitStable=()=>page.waitForFunction(()=>{const b=document.querySelector('button[aria-label="Map layout"]');return b&&!b.disabled;});
 async function start(){
- app=await electron.launch({executablePath:join(dir,"Architect.exe"),timeout:20000,env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator,ARCHITECT_TEST_WINDOWED:"1"}});
+ app=await electron.launch({executablePath:join(dir,"Architect.exe"),timeout:20000,env:desktopTestEnvironment({locator})});
  page=await app.firstWindow();page.setDefaultTimeout(15000);
  page.on("pageerror",e=>errors.push(String(e)));page.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
  await page.getByText("Online",{exact:true}).waitFor();

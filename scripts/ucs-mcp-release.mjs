@@ -1,6 +1,8 @@
 // Real installed app, isolated storage, actual MCP executable, actual external
 // renderer and persisted designs. No target project source write is needed.
 import {_electron as electron} from "playwright";
+import desktopTest from "./desktop-test.cjs";
+const {desktopTestEnvironment}=desktopTest;
 import {mkdtemp,rm,writeFile,mkdir,readFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {resolve,join} from "node:path";
@@ -24,7 +26,7 @@ function bridge(config){
 }
 try{
  const root=join(data,"ordinary-project");await mkdir(root);await writeFile(join(root,"index.html"),'<!doctype html><html><head><meta charset="utf-8"><title>Existing page</title><link rel="stylesheet" href="style.css"></head><body><main><h1>Original application</h1><button class="primary">Open</button></main></body></html>');await writeFile(join(root,"style.css"),'body{margin:0;background:#17243a;color:white;font:18px Arial}main{padding:30px}button.primary{padding:12px 25px;background:#3575ae;color:white;border:0;border-radius:8px}');
- app=await electron.launch({executablePath:join(applicationDir,"Architect.exe"),timeout:20000,env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator,ARCHITECT_TEST_WINDOWED:"1"}});
+ app=await electron.launch({executablePath:join(applicationDir,"Architect.exe"),timeout:20000,env:desktopTestEnvironment({locator})});
  const page=await app.firstWindow();page.setDefaultTimeout(25000);await page.getByText("Online",{exact:true}).waitFor();
  // Simulate the user selecting an explicitly created local root and approving
  // only the expected local developer preview consent in this isolated test.
@@ -99,7 +101,7 @@ try{
  // A fresh installed process has no active runtime or temporary runner token.
  // Reopen the persisted study through ordinary UI navigation, without
  // Discover UI, runner port, token, or any manual reconnection click.
- await app.close();app=await electron.launch({executablePath:join(applicationDir,"Architect.exe"),timeout:20000,env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator,ARCHITECT_TEST_WINDOWED:"1"}});
+ await app.close();app=await electron.launch({executablePath:join(applicationDir,"Architect.exe"),timeout:20000,env:desktopTestEnvironment({locator})});
  const reopened=await app.firstWindow();reopened.setDefaultTimeout(45000);await reopened.getByText("Online",{exact:true}).waitFor();
  await app.evaluate(({dialog})=>{const old=dialog.showMessageBox.bind(dialog);globalThis.__ucsResumePrompts=0;dialog.showMessageBox=async(...args)=>{const o=args.at(-1);if(o.title==="Discover project UI"){globalThis.__ucsResumePrompts++;return {response:1,checkboxChecked:false};}return old(...args);};});
  assert.equal(await reopened.evaluate(p=>window.architect.externalPreviewStatus(p),project.id),null);

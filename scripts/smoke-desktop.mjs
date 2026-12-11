@@ -1,4 +1,6 @@
 import {_electron as electron} from "playwright";
+import desktopTest from "./desktop-test.cjs";
+const {desktopTestEnvironment}=desktopTest;
 import {mkdtemp,rm,readFile,mkdir,writeFile,utimes,access} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {resolve,join} from "node:path";
@@ -85,10 +87,13 @@ try{
  storageApi.saveConfig(locator,initialStorage,{create:true});
  const mcpData=initialStorage.paths.mcp;
  const staleLog=join(initialStorage.paths.logs,"architect.log.1"),keepFile=join(initialStorage.paths.logs,"personal.txt");await writeFile(staleLog,"old log");await writeFile(keepFile,"keep");const oldDate=new Date(Date.now()-40*86400000);await utimes(staleLog,oldDate,oldDate);await utimes(keepFile,oldDate,oldDate);
- const launch=(windowed=true)=>electron.launch({executablePath:join(applicationDir,"Architect.exe"),env:{...process.env,ARCHITECT_STORAGE_CONFIG:locator,ARCHITECT_TEST_WINDOWED:windowed?"1":"0"}});
+ const {ARCHITECT_TEST_WINDOW_MODE:testMode}=desktopTestEnvironment();
+ const interactive=testMode==="interactive";
+ const launch=(windowed=true)=>electron.launch({executablePath:join(applicationDir,"Architect.exe"),env:desktopTestEnvironment({locator,windowed})});
 
- app=await launch(false);let page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Online",{exact:true}).waitFor({timeout:30000});
+ app=await launch(!interactive);let page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Online",{exact:true}).waitFor({timeout:30000});
  let startupJanitor;for(let i=0;i<80;i++){startupJanitor=await page.evaluate(()=>window.architect.janitorStatus());if(startupJanitor.last)break;await new Promise(r=>setTimeout(r,100));}assert.equal(startupJanitor.last?.reason,"startup");await assert.rejects(access(staleLog));await access(keepFile);console.log("JANITOR STARTUP PASS automatic cleanup before any manual action");
+ if(interactive){
  const nativeState=()=>app.evaluate(({BrowserWindow,Menu})=>{const w=BrowserWindow.getAllWindows()[0];return{fullscreen:w.isFullScreen(),maximized:w.isMaximized(),minimized:w.isMinimized(),menu:Menu.getApplicationMenu()!==null};});
  async function waitNative(test,label){for(let i=0;i<80;i++){if(test(await nativeState()))return;await new Promise(r=>setTimeout(r,50));}throw Error(label+" "+JSON.stringify(await nativeState()));}
  await waitNative(v=>v.fullscreen&&!v.menu,"First launch fullscreen without application menu");
@@ -98,6 +103,11 @@ try{
  await page.getByRole("button",{name:"Minimize window",exact:true}).click();await waitNative(v=>v.minimized,"Minimize control");
  await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];w.restore();w.setSize(1320,850);});await waitNative(v=>!v.minimized,"Restore native window");
  console.log("NATIVE_CHROME PASS default fullscreen, no menu, F11, maximize/restore and minimize");
+ }else{
+  const state=await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];return {visible:w.isVisible(),focused:w.isFocused(),fullscreen:w.isFullScreen()};});
+  assert.deepEqual(state,{visible:testMode==="inactive",focused:false,fullscreen:false});
+  console.log("NATIVE_CHROME requires interactive mode; passive startup state verified");
+ }
  await desktopAction(page,"New project");await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Smoke project");await page.getByRole("button",{name:"Create project",exact:true}).click();
  await desktopAction(page,"New record");await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Repository decision");
  await page.getByRole("textbox",{name:"Summary",exact:true}).fill("Use incremental scanning");await page.getByRole("combobox",{name:"Visibility",exact:true}).selectOption("AI");await page.getByRole("textbox",{name:"Content",exact:true}).fill("A persistent delta and UTF-8 🌊");
@@ -745,9 +755,10 @@ try{
  await refWindow.getByRole("tab",{name:"Documents",exact:true}).click();
  await refWindow.getByRole("textbox",{name:"Search documents",exact:true}).waitFor();
  const referenceHandle=await app.browserWindow(refWindow);
- const nativeRef=await referenceHandle.evaluate(w=>({id:w.id,parent:w.getParentWindow()?.id,title:w.getTitle(),visible:w.isVisible()}));
+ const nativeRef=await referenceHandle.evaluate(w=>({id:w.id,parent:w.getParentWindow()?.id,title:w.getTitle(),visible:w.isVisible(),focused:w.isFocused()}));
  const ownerHandle=await app.browserWindow(page);const ownerId=await ownerHandle.evaluate(w=>w.id);await ownerHandle.dispose();
- assert.ok(nativeRef.parent===ownerId&&nativeRef.visible&&nativeRef.title.includes("Live reference"),"Reference must be owned and visible: "+JSON.stringify({nativeRef,ownerId}));
+ assert.equal(nativeRef.parent,ownerId);assert.match(nativeRef.title,/Live reference/);
+ assert.equal(nativeRef.visible,testMode!=="background");if(!interactive)assert.equal(nativeRef.focused,false);
  const closed=refWindow.waitForEvent("close",{timeout:10000});
  await referenceHandle.evaluate(w=>w.close());await closed;await referenceHandle.dispose();
  const scenarios=["knowledge","documents","architecture","ui-ux","registers","repository","work-items","chat-coordinator","github","chronology","ai-local","ai-remote","ai-inspector","settings","archive"];

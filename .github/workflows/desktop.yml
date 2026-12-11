@@ -126,6 +126,7 @@ jobs:
         timeout-minutes: 5
         env:
           ARCHITECT_UX_AUDIT: ${{ inputs.profile == 'diagnostics' && '1' || '0' }}
+          ARCHITECT_TEST_WINDOW_MODE: interactive
         run: npm run smoke:win
       - name: Upload real desktop UX report for diagnostics
         if: always() && github.event_name == 'workflow_dispatch' && inputs.profile == 'diagnostics'
