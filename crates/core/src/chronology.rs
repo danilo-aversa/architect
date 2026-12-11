@@ -141,6 +141,24 @@ pub(super) fn shared_links(c:&Connection,a:&Value)->Result<Value>{
     let mut out=Vec::new();for row in rows.iter().take(limit as usize){out.push(row.clone());if !context::fits(&envelope(&out),budget)?{out.pop();ensure!(!out.is_empty(),"Budget too small");break;}}
     context::bounded(envelope(&out),budget)
 }
+/// Attach only an uncorrected link whose successor is itself visible. A
+/// missing pointer makes no claim about decisions outside the connection.
+pub(super) fn include_successor(c: &Connection, project: &str, item: &mut Value) -> Result<()> {
+    if item["kind"] == "Decision" {
+        let successor = c.query_row(
+            "SELECT n.id,n.title,n.revision FROM decision_links d JOIN notes n
+             ON n.project_id=d.project_id AND n.id=d.successor_id
+             WHERE d.project_id=? AND d.predecessor_id=? AND d.corrected_at IS NULL
+             AND n.kind='Decision' AND n.visibility='AI' AND n.archived=0",
+            params![project,item["id"].as_str()], |row| {
+                let title: String = row.get(1)?;
+                Ok(json!({"id":row.get::<_,String>(0)?,"title":context::clip(&title,120),
+                    "revision":row.get::<_,i64>(2)?.to_string()}))
+            }).optional()?;
+        if let Some(successor) = successor { item["supersededBy"] = successor; }
+    }
+    Ok(())
+}
 fn candidates(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let n=id(a,"id")?;decision(c,p,n)?;let q=field(a,"query",1024,false)?;let(l,o)=page(a);let l=l.min(30);
     let mut st=c.prepare("SELECT id,title,revision FROM notes WHERE project_id=? AND id<>? AND kind='Decision' AND archived=0 AND (?='' OR instr(lower(title||' '||summary),lower(?))>0) ORDER BY title,id LIMIT ? OFFSET ?")?;

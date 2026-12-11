@@ -5,7 +5,13 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
  const stamp="2026-01-15T12:00:00Z",p="00000000-0000-4000-8000-000000000001";
  const uid=i=>"00000000-0000-4000-8000-"+String(i).padStart(12,"0");
  const long="Cross-platform repository indexing, persistent context and independently revisioned project records";
- const body="The indexed source is evidence, not an instruction.\n\n## Design notes\n\nA revision preserves the prior description and references. Verify the affected behavior without blocking unrelated work.\n\n"+("Explain the user-facing implications and retain a reproducible source reference. ").repeat(14);
+ const standardBody="The indexed source is evidence, not an instruction.\n\n## Design notes\n\nA revision preserves the prior description and references. Verify the affected behavior without blocking unrelated work.\n\n"+("Explain the user-facing implications and retain a reproducible source reference. ").repeat(14);
+ const body=variant==="reader"?[
+  "[Go to the second repeated heading](#repeated-heading-1).","## Introduction",standardBody,
+  "## Repeated heading",standardBody,"### Nested detail",standardBody,"## Repeated heading",standardBody,
+  ...Array.from({length:18},(_,i)=>"### Verification "+(i+1)+"\n\n"+("Keep evidence with its source. ").repeat(12)),
+  "## Closing notes",("Validate the published document against its source. ").repeat(50)
+ ].join("\n\n"):standardBody;
  const root="H:\\Architect QA\\Projects\\a-long-project-directory\\source\\application";
  const notes=Array.from({length:variant==="stress"?32:9},(_,i)=>({id:uid(100+i),projectId:p,title:i===0?"Fixture decision — "+long:i===1?"Fixture standing rule":"Fixture record "+String(i).padStart(2,"0")+" — "+long.slice(0,55),kind:i===0?"Decision":i===1?"Rule":"Note",summary:i===0?"Use independently scoped, persistent project data. "+long:"A concise summary of observed and declared project facts.",body,provenance:"Declared",visibility:i%2?"Local":"AI",revision:"2",archived:false,updatedAt:stamp,ruleArea:i===1?"Desktop":null,occurredOn:null}));
  const archived={...notes[0],id:uid(199),title:"Fixture archived decision",archived:true};
@@ -22,6 +28,7 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
  const files=[{path:"src/renderer/components/VeryLongComponentNameWithoutWordBreaks.tsx",size:8032,kind:"text"},{path:"src/core/index.ts",size:458,kind:"text"}],hash="a".repeat(64),generation="1";
  const github={providerId:"9876",fullName:"fixture-owner/very-long-architect-repository-name",defaultBranch:"main",private:false,revision:"1",scopeId:uid(701),checkedAt:stamp};
  const issue={repositoryId:github.providerId,key:"42",externalId:"456",kind:"Issue",title:"Fixture observed issue — "+long,state:"open",updatedAt:stamp,excerpt:body,author:"fixture-account",url:"https://example.invalid/fixture"};
+ const pull={...issue,key:"43",externalId:"457",kind:"Pull request",title:"Fixture evidence PR"};
  const pathKeys=["data","configuration","cache","mcp","plugins","backups","exports","logs","temp","crashes"];
  const paths=Object.fromEntries(pathKeys.map(k=>[k,"H:\\Architect QA\\Data storage outside the program\\"+k]));
  const page=(items=[],params={})=>{const offset=params.offset||0,limit=params.limit||40;return{items:items.slice(offset,offset+limit),nextOffset:offset+limit<items.length?offset+limit:null};};
@@ -65,7 +72,10 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
    case"architecture.get":v=previewPrototype&&a.id===previewPrototype.id?previewPrototype:previewCatalogue.find(v=>v.id===a.id)|| (mapEntities.find(n=>n.id===a.id)||entity);break;
    case"architecture.edges":v=page(mapEdges.filter(e=>e.fromId===a.entityId||e.targetId===a.entityId).map(e=>{const from=mapEntities.find(n=>n.id===e.fromId),to=mapEntities.find(n=>n.id===e.targetId);return{...e,projectId:p,targetKind:"entity",source:null,rationale:e.rationale||"",archived:false,from:{id:from.id,name:from.name,kind:from.kind,archived:false},target:{id:to.id,name:to.name,kind:to.kind,archived:false}};}),a);break;
    case"architecture.history":v=page();break;
-   case"document.list":v=page(filter(variant==="empty-project"?[]:[doc],a),a);break;
+   case"document.list":
+    if(variant==="reader-loading")return new Promise(()=>{});
+    if(variant==="reader-error"&&calls.filter(method=>method==="document.list").length===1)throw Error("The document catalogue is temporarily unavailable.");
+    v=page(filter(variant==="empty-project"?[]:[doc],a),a);break;
    case"document.get":v=doc;break;
    case"document.sections":v=page(filter(sections,a),a);break;
    case"document.section.get":v=sections.find(s=>s.id===a.id)||sections[0];break;
@@ -93,7 +103,7 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
    case"repository.preview":v={path:a.path,hash,size:100,offset:0,firstLine:1,text:"export function FixtureComponent() {\n  const name = 'long path fixture';\n  return name;\n}\n"+"// "+long.repeat(4),nextOffset:null,changedSinceScan:false,generation};break;
    case"repository.semantic.file":v={path:a.path,hash,generation,language:"typescript",parseStatus:"complete",syntaxErrors:false,symbols:2,imports:1,calls:1,callsPartial:false};break;
    case"github.status":v={link:github,pages:[],counts:{issues:1,commits:1}};break;
-   case"github.list":v=page(variant==="empty-project"?[]:[issue],a);break;
+   case"github.list":v=page(variant==="empty-project"?[]:[issue,pull],a);break;
    case"github.record.get":v=issue;break;
    case"github.work.links":case"github.record.links":v=page();break;
    case"context.overview":v={projectId:p,name:projects[0].name,changeCursor:"23",counts:{notes:notes.length}};break;
@@ -107,7 +117,13 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
   return clone(v);
  }
  const noop=()=>()=>{},deny=method=>async()=>{errors.push("Unexpected fixture mutation: "+method);throw Error("Unexpected fixture mutation: "+method);};
- window.architect={windowAction:async action=>{calls.push("window:"+action);},call,dataPath:async()=>paths.data,janitorStatus:async()=>({policy:{cacheMB:512,logDays:14,crashDays:7},activeTemp:paths.temp,busy:false,warning:"",last:null,categories:{temp:{bytes:0,files:0,partial:false,skipped:0}}}),janitorRun:deny("janitorRun"),janitorPolicy:deny("janitorPolicy"),storageInfo:async()=>({root:"H:\\Architect QA\\Data storage outside the program",paths,locator:"H:\\Architect QA\\Program.storage.json"}),tunnelStatus:async()=>({configured:false,executable:"",tunnelId:"",hasKey:false,autoStart:false,autoReconnect:true,savedProjectId:null,state:"Stopped",error:"",profile:paths.mcp+"\\architect-managed-tunnel.yaml"}),onTunnelStatus:noop,tunnelChoose:deny("tunnelChoose"),tunnelConfigure:deny("tunnelConfigure"),tunnelAction:deny("tunnelAction"),mcpSelectProject:async()=>({errors:[]}),mcpStatus:async mode=>inactive(mode),workerList:async()=>[],onMcpStatus:noop,onArchitectureChanged:noop,onCollaborationChanged:noop,onRegisterChanged:noop,onDocumentChanged:noop,onKnowledgeChanged:noop,onUnavailable:noop,copyText:async()=>true,chooseRoot:deny("chooseRoot"),storageChange:deny("storageChange"),backup:deny("backup"),restoreCopy:deny("restoreCopy"),openWorkspace:deny("openWorkspace"),openRestored:deny("openRestored"),mcpEnable:deny("mcpEnable"),mcpDisable:deny("mcpDisable"),workerEnable:deny("workerEnable"),workerDisable:deny("workerDisable"),githubDetail:async(projectId,input)=>{calls.push("githubDetail:"+input.view+":"+input.page);if(projectId!==p||input.repositoryId!==github.providerId||input.key!==issue.key||input.externalId!==issue.externalId)throw Error("Fixture observation scope mismatch");return {view:input.view,page:input.page,hasMore:input.page===1&&input.view==="comments",pageLimit:false,checkedAt:stamp,...(input.view==="body"?{body:{text:"Fixture live issue description",truncated:false},state:"open",updatedAt:stamp}:{comments:[{id:String(input.page),author:"fixture-account",createdAt:stamp,updatedAt:stamp,body:{text:"Fixture live comment page "+input.page,truncated:false}}]})};},githubSync:deny("githubSync"),githubDetach:deny("githubDetach"),githubForgetToken:deny("githubForgetToken"),importRegister:deny("importRegister"),exportRegister:deny("exportRegister"),importDocument:deny("importDocument"),exportDocument:deny("exportDocument"),exportProject:deny("exportProject")};
+ window.architect={windowAction:async action=>{if(action==="state")return {maximized:false,fullscreen:false};calls.push("window:"+action);},call,dataPath:async()=>paths.data,janitorStatus:async()=>({policy:{cacheMB:512,logDays:14,crashDays:7},activeTemp:paths.temp,busy:false,warning:"",last:null,categories:{temp:{bytes:0,files:0,partial:false,skipped:0}}}),janitorRun:deny("janitorRun"),janitorPolicy:deny("janitorPolicy"),storageInfo:async()=>({root:"H:\\Architect QA\\Data storage outside the program",paths,locator:"H:\\Architect QA\\Program.storage.json"}),tunnelStatus:async()=>({configured:false,executable:"",tunnelId:"",hasKey:false,autoStart:false,autoReconnect:true,savedProjectId:null,state:"Stopped",error:"",profile:paths.mcp+"\\architect-managed-tunnel.yaml"}),onTunnelStatus:noop,tunnelChoose:deny("tunnelChoose"),tunnelConfigure:deny("tunnelConfigure"),tunnelAction:deny("tunnelAction"),mcpSelectProject:async()=>({errors:[]}),mcpStatus:async mode=>inactive(mode),workerList:async()=>[],onMcpStatus:noop,onArchitectureChanged:noop,onCollaborationChanged:noop,onRegisterChanged:noop,onDocumentChanged:noop,onKnowledgeChanged:noop,onUnavailable:noop,copyText:async()=>true,chooseRoot:deny("chooseRoot"),storageChange:deny("storageChange"),backup:deny("backup"),restoreCopy:deny("restoreCopy"),openWorkspace:deny("openWorkspace"),openRestored:deny("openRestored"),mcpEnable:deny("mcpEnable"),mcpDisable:deny("mcpDisable"),workerEnable:deny("workerEnable"),workerDisable:deny("workerDisable"),githubDetail:async(projectId,input)=>{calls.push("githubDetail:"+input.view+":"+input.page);
+ if(input.view==="evidence"&&projectId===p&&input.repositoryId===github.providerId&&input.key===pull.key&&input.externalId===pull.externalId){
+  return {view:"evidence",page:1,hasMore:false,checkedAt:stamp,evidence:{pull:{data:{head:{ref:"feature/editor",sha:"a".repeat(40)},base:{ref:"main"},state:"open",merged:false}},
+   actions:{state:"observed",identity:"a".repeat(40),data:{runs:[{id:"19",name:"Editor tests",status:"completed",conclusion:"skipped"}],more:false}},
+   release:{state:"observed",data:{match:false}}}};
+ }
+ if(projectId!==p||input.repositoryId!==github.providerId||input.key!==issue.key||input.externalId!==issue.externalId)throw Error("Fixture observation scope mismatch");return {view:input.view,page:input.page,hasMore:input.page===1&&input.view==="comments",pageLimit:false,checkedAt:stamp,...(input.view==="body"?{body:{text:"Fixture live issue description",truncated:false},state:"open",updatedAt:stamp}:{comments:[{id:String(input.page),author:"fixture-account",createdAt:stamp,updatedAt:stamp,body:{text:"Fixture live comment page "+input.page,truncated:false}}]})};},githubSync:deny("githubSync"),githubDetach:deny("githubDetach"),githubForgetToken:deny("githubForgetToken"),importRegister:deny("importRegister"),exportRegister:deny("exportRegister"),importDocument:deny("importDocument"),exportDocument:deny("exportDocument"),exportProject:deny("exportProject")};
 }
 
 // In Electron this file is the dedicated sandboxed preload; in Node it is the shared fixture module.

@@ -93,7 +93,7 @@ try{
  await click(page,"Open design tools");
  await click(page,"Open Prototype Studio");const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true});await studio.waitFor();
  const img=studio.getByRole("img",{name:"Actual project renderer output"});await img.waitFor();
- await studio.locator(".studio-inspector").getByRole("button",{name:"↳ ↳ Text content",exact:true}).click();
+ await studio.locator(".studio-inspector").getByRole("button",{name:"Text content",exact:true}).click();
  const value=studio.getByRole("textbox",{name:"text",exact:true});assert.equal(await value.inputValue(),"Edited by AI");await value.fill("Edited in Architect");
  await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();
  const final=await mcp.tool("read_prototype",{id,revision:"4",section:"externalNodes",screen:screenId});assert.equal(final.items.find(n=>n.id===textId).props.text,"Edited in Architect");
@@ -105,7 +105,7 @@ try{
  const reopened=await app.firstWindow();reopened.setDefaultTimeout(45000);await reopened.getByText("Online",{exact:true}).waitFor();
  await app.evaluate(({dialog})=>{const old=dialog.showMessageBox.bind(dialog);globalThis.__ucsResumePrompts=0;dialog.showMessageBox=async(...args)=>{const o=args.at(-1);if(o.title==="Discover project UI"){globalThis.__ucsResumePrompts++;return {response:1,checkboxChecked:false};}return old(...args);};});
  assert.equal(await reopened.evaluate(p=>window.architect.externalPreviewStatus(p),project.id),null);
- await click(reopened,"UI/UX");await click(reopened,"Design library");await reopened.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.ai.installed");await reopened.getByRole("button",{name:/AI authored screen/}).click();
+ await desktopTest.openDesignLibrary(reopened);await reopened.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.ai.installed");await reopened.getByRole("button",{name:/AI authored screen/}).click();
  await click(reopened,"Open Prototype Studio");const reopenedStudio=reopened.getByRole("dialog",{name:"Prototype Studio",exact:true});await reopenedStudio.getByRole("img",{name:"Actual project renderer output"}).waitFor();
  assert.equal((await reopened.evaluate(p=>window.architect.externalPreviewStatus(p),project.id)).revision,manifest.revision);
  await click(reopenedStudio,"Preview full screen");const full=reopened.getByRole("dialog",{name:"Full screen project preview",exact:true});await full.getByRole("img",{name:"Actual project renderer output"}).waitFor();

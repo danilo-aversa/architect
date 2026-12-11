@@ -19,6 +19,7 @@ mod file_output;
 mod project_package;
 mod architecture;
 mod ui_assets;
+const NOTE_KINDS: &[&str] = &["Note","Requirement","Feature","Decision","Problem","Solution","Glossary","Event","Rule"];
 mod documents;
 mod discovery;
 mod coordinator_api;
@@ -141,7 +142,7 @@ fn save_note_in(tx:&Transaction<'_>,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let n=id(a,"id")?;let title=field(a,"title",512,true)?.trim();
     let kind=field(a,"kind",64,true)?;let summary=field(a,"summary",4096,false)?;let body=field(a,"body",256*1024,false)?;
     let provenance=s(a,"provenance")?;let visibility=s(a,"visibility")?;
-    ensure!(["Note","Requirement","Feature","Decision","Problem","Solution","Glossary","Event","Rule"].contains(&kind),"Invalid kind");
+    ensure!(NOTE_KINDS.contains(&kind),"Invalid kind");
     ensure!(["Declared","Observed","Inferred"].contains(&provenance),"Invalid provenance");
     ensure!(["Local","AI"].contains(&visibility),"Invalid visibility");
     let occurred=chronology::event_date(a,kind)?;

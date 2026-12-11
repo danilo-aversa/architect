@@ -13,14 +13,16 @@ import coreClient from "../apps/desktop/core-client.cjs";
 import workbookFixture from "./xlsx-fixture.cjs";
 import wordFixture from "./word-fixture.cjs";
 import {assertSharedUi,assertTokenPropagation} from "./ui-runtime.mjs";
+import {changeAppearance,openReaderIndex,openWorkspace} from "./ui-navigation.mjs";
 const applicationDir=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpacked");
 const data=await realpath(await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-smoke-")));let app,client;const bridgeProcesses=new Set();
-const advancedUi=new Set(["Chronology","Registers","Work items","Chat Coordinator","Repository","GitHub"]);
+const workspaceRoutes=new Set(["Archive","Knowledge","Overview","Settings","Chronology","Registers","Work items","Chat Coordinator","Repository","GitHub","Documents","UI/UX","AI context"]);
 const projectMenuItems=new Set(["New project","Import portable project","Smoke project","Destination retained"]);
 const ownButton=(page,name)=>page.getByRole("button",{name,exact:true}).first();
 async function knowledgeSearch(page){
  if(!await page.getByRole("textbox",{name:"Search knowledge",exact:true}).isVisible()){
   if(!await ownButton(page,"Search knowledge").isVisible())await desktopAction(page,"Knowledge");
+  await openReaderIndex(page,"Record index");
   await ownButton(page,"Search knowledge").click();
  }
 }
@@ -42,13 +44,25 @@ async function entityTools(page){
  await action.or(editor).first().waitFor();if(await action.isVisible())await action.click();
 }
 async function documentTools(page){const details=ownButton(page,"Document details");const editor=page.getByRole("textbox",{name:"Section Markdown",exact:true});await details.or(editor).first().waitFor();if(await details.isVisible())await details.click();}
+async function reopenConfiguration(page){
+ await desktopAction(page,"Documents");
+ const index=page.getByRole("navigation",{name:"Document index",exact:true});
+ await index.getByRole("button",{name:"Smoke manual",exact:true}).click();
+ await page.getByRole("region",{name:"Document content",exact:true}).waitFor();
+ await openReaderIndex(page,"Document index");
+ const expand=index.getByRole("button",{name:"Expand Getting started",exact:true});
+ const collapse=index.getByRole("button",{name:"Collapse Getting started",exact:true});
+ await expand.or(collapse).first().waitFor();
+ if(await expand.isVisible())await expand.click();
+ await index.getByRole("button",{name:"Configuration",exact:true}).click();
+}
 async function desktopAction(page,name){
  const action=ownButton(page,name);
- const tab=page.locator(".ar-workspace-page:visible").getByRole("tab",{name,exact:true});
- if(name==="Documents"&&!await tab.isVisible())await ownButton(page,"Knowledge").click();
- if(await tab.isVisible()){
-  await tab.click();
+ if(workspaceRoutes.has(name)){
+  await openWorkspace(page,name);
   if(name==="Registers"&&await ownButton(page,"Manage registers").isVisible())await ownButton(page,"Manage registers").click();
+  if(name==="Knowledge"||name==="Archive")await openReaderIndex(page,"Record index");
+  if(name==="Documents")await openReaderIndex(page,"Document index");
   return;
  }
  if(projectMenuItems.has(name)){
@@ -57,6 +71,7 @@ async function desktopAction(page,name){
  }
  if(name==="New record"){
   if(!await ownButton(page,"Knowledge actions").isVisible())await desktopAction(page,"Knowledge");
+  await openReaderIndex(page,"Record index");
   await ownButton(page,"Knowledge actions").click();
   return page.getByRole("menuitem",{name,exact:true}).click();
  }
@@ -64,24 +79,14 @@ async function desktopAction(page,name){
   await ownButton(page,"Document actions").click();
   return page.getByRole("menuitem",{name,exact:true}).click();
  }
- if(name==="AI context"){
-  await ownButton(page,"Settings").click();
-  return ownButton(page,"Permissions and transport").click();
- }
  if(name==="Project settings"&&!await action.isVisible())await ownButton(page,"Settings").click();
- if(advancedUi.has(name)&&!await action.isVisible()){
-  await ownButton(page,"Settings").click();
-  const open=ownButton(page,"Open workspace tools");
-  if(await open.getAttribute("aria-expanded")!=="true")await open.click();
- }
  if(name==="New entity"&&!await action.isVisible()){
   const records=page.getByRole("tablist",{name:"Architecture views"}).getByRole("tab",{name:"Records",exact:true});
   if(await records.isVisible())await records.click();
  }
  await action.click();
  if(name==="Architecture")await page.getByRole("tablist",{name:"Architecture views"}).getByRole("tab",{name:"Records",exact:true}).click();
- if(name==="Registers"&&await ownButton(page,"Manage registers").isVisible())await ownButton(page,"Manage registers").click();
- if(name==="UI/UX"&&await ownButton(page,"Design library").isVisible())await ownButton(page,"Design library").click();
+
 }
 
 try{
@@ -113,13 +118,16 @@ try{
   console.log("NATIVE_CHROME requires interactive mode; passive startup state verified");
  }
  await desktopAction(page,"New project");await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Smoke project");await page.getByRole("button",{name:"Create project",exact:true}).click();
+ await desktopAction(page,"Overview");await assertTokenPropagation(page);
  await desktopAction(page,"New record");await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Repository decision");
  await page.getByRole("textbox",{name:"Summary",exact:true}).fill("Use incremental scanning");await page.getByRole("combobox",{name:"Visibility",exact:true}).selectOption("AI");await page.getByRole("textbox",{name:"Content",exact:true}).fill("A persistent delta and UTF-8 🌊");
  await page.getByRole("button",{name:"Save",exact:true}).click();await page.getByText("Saved locally",{exact:true}).waitFor();
- await assertSharedUi(page,"knowledge-dark",{snapshot:true,app});await assertTokenPropagation(page);
- await page.getByRole("switch",{name:"Dark theme",exact:true}).click();
- await page.locator(".wb-shell[data-wb-theme=light]").waitFor();await assertSharedUi(page,"knowledge-light",{snapshot:true,app});await assertTokenPropagation(page);
- await page.getByRole("switch",{name:"Dark theme",exact:true}).click();await page.locator(".wb-shell[data-wb-theme=dark]").waitFor();
+ await assertSharedUi(page,"knowledge-dark",{snapshot:true,app});
+ await changeAppearance(page,"light");await desktopAction(page,"Knowledge");
+ await recordTools(page);await assertSharedUi(page,"knowledge-light",{snapshot:true,app});
+ await desktopAction(page,"Overview");await assertTokenPropagation(page);
+ await changeAppearance(page,"dark");await desktopAction(page,"Knowledge");
+ await page.getByRole("navigation",{name:"Record index",exact:true}).getByRole("button",{name:"Repository decision",exact:true}).click();
  // Actual direct navigation between full-height pages must honor the original draft guard.
  await desktopAction(page,"Architecture");
  await desktopAction(page,"New entity");
@@ -718,7 +726,7 @@ try{
  await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
  assert.equal(await page.getByRole("tablist",{name:"Architecture views"}).count(),0);
  await page.getByRole("button",{name:"Import Architect UI catalogue",exact:true}).click();
- await page.getByRole("status").filter({hasText:"Imported 122 catalogue entries"}).waitFor();
+ await page.getByRole("status").filter({hasText:"Imported 124 catalogue entries"}).waitFor();
  await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("component.button");
  await page.getByRole("button",{name:/^Button Primitive/}).click();
  await page.locator('[data-native-component="component.button"]').waitFor();
@@ -757,7 +765,7 @@ try{
  const fixtureProjects=await refWindow.evaluate(()=>window.architect.call("project.list",{}));
  assert.ok(fixtureProjects.items.every(p=>p.name.startsWith("Fixture")));
  await refWindow.getByRole("tab",{name:"Documents",exact:true}).click();
- await refWindow.getByRole("textbox",{name:"Search documents",exact:true}).waitFor();
+ await openReaderIndex(refWindow,"Document index");await refWindow.getByRole("textbox",{name:"Search documents",exact:true}).waitFor();
  const referenceHandle=await app.browserWindow(refWindow);
  const nativeRef=await referenceHandle.evaluate(w=>({id:w.id,parent:w.getParentWindow()?.id,title:w.getTitle(),visible:w.isVisible(),focused:w.isFocused()}));
  const ownerHandle=await app.browserWindow(page);const ownerId=await ownerHandle.evaluate(w=>w.id);await ownerHandle.dispose();
@@ -926,9 +934,7 @@ try{
  await page.evaluate(()=>{window.confirm=m=>{window.__guardPrompts.push(m);return true;};});
  await page.getByRole("tab",{name:"Records",exact:true}).click();
  await page.evaluate(()=>{window.confirm=window.__originalConfirm;delete window.__originalConfirm;delete window.__guardPrompts;});
- await desktopAction(page,"Documents");
- await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual$/}).click();
- await page.locator(".docs-contents").getByRole("button",{name:/^Configuration$/}).click();
+ await reopenConfiguration(page);
  await documentTools(page);assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
  await assertSharedUi(page,"documents",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  console.log("Documents: hierarchy, section editing, revisions and reopen PASS");
@@ -971,9 +977,7 @@ try{
  assert.equal(sectionBody.value,"Revised configuration.");
  assert.equal((await tool("document_outline",{documentId:randomUUID()})).isError,true);
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
- await desktopAction(page,"Documents");
- await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual$/}).click();
- await page.locator(".docs-contents").getByRole("button",{name:/^Configuration$/}).click();
+ await reopenConfiguration(page);
  await documentTools(page);
  const updateArgs={documentId:outline.documentId,id:section.id,revision:section.revision,body:"MCP updated configuration."};
  const savedSection=JSON.parse((await tool("update_document_section",updateArgs)).content[0].text);
@@ -989,13 +993,13 @@ try{
  await page.getByText("AI updated this section. Your draft is preserved; reload before saving.",{exact:true}).waitFor();
  await documentTools(page);assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Unsaved desktop draft.");
  await page.evaluate(()=>{window.__documentConfirm=window.confirm;window.confirm=()=>true;});
- await page.locator(".docs-contents").getByRole("button",{name:/^Configuration$/}).click();
+ await page.getByRole("navigation",{name:"Document index"}).getByRole("button",{name:/^Configuration$/}).click();
  await page.waitForFunction(()=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value==="Revised configuration.");
  await page.evaluate(()=>{window.confirm=window.__documentConfirm;delete window.__documentConfirm;});
  const freshOutline=JSON.parse((await tool("document_outline",{documentId:outline.documentId})).content[0].text);
  const createArgs={documentId:outline.documentId,id:randomUUID(),outlineRevision:freshOutline.outlineRevision,parentId:section.id,title:"MCP authored child",body:"New section from MCP."};
  const newSection=JSON.parse((await tool("create_document_section",createArgs)).content[0].text);assert.equal(newSection.saved,true);assert.equal(newSection.revision,"1");
- await page.locator(".docs-contents").getByRole("button",{name:/^MCP authored child$/}).waitFor();
+ await page.getByRole("navigation",{name:"Document index"}).getByRole("button",{name:/^MCP authored child$/}).waitFor();
  assert.deepEqual(JSON.parse((await tool("create_document_section",createArgs)).content[0].text),newSection);
  assert.equal((await tool("create_document_section",{...createArgs,id:randomUUID()})).isError,true);
  assert.equal((await tool("create_document_section",{...createArgs,documentId:randomUUID()})).isError,true);
@@ -1497,9 +1501,7 @@ try{
  await page.getByRole("button",{name:"Select project",exact:true}).filter({hasText:"Smoke project"}).waitFor();
  assert.equal(JSON.parse(await readFile(locator,"utf8")).paths.data,restoreDirectory);
  assert.equal(await page.evaluate(()=>window.architect.dataPath()),restoreDirectory);
- await desktopAction(page,"Documents");
- await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual$/}).click();
- await page.locator(".docs-contents").getByRole("button",{name:/^Configuration$/}).click();
+ await reopenConfiguration(page);
  await documentTools(page);assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
  await assertSharedUi(page,"documents",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  await app.close();app=undefined;storageApi.saveConfig(locator,initialStorage);app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
@@ -1601,7 +1603,7 @@ try{
  await desktopAction(page,"Smoke project");await desktopAction(page,"Knowledge");
  await page.locator(".notes-list").getByRole("button").filter({has:page.getByText("Repository decision",{exact:true})}).click();
  await recordTools(page);assert.equal(await page.getByRole("textbox",{name:"Content",exact:true}).inputValue(),"A persistent delta and UTF-8 🌊");
- await desktopAction(page,"Documents");await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual$/}).click();await page.locator(".docs-contents").getByRole("button",{name:/^Configuration$/}).click();
+ await reopenConfiguration(page);
  await documentTools(page);assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
  const imported=await page.evaluate(p=>window.architect.call("project.list",{limit:40}),project.id);
  assert.equal(imported.items.length,2);assert.equal(imported.items.find(v=>v.id===project.id).root,null);

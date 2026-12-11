@@ -8,6 +8,7 @@ import {performance} from "node:perf_hooks";
 import assert from "node:assert/strict";
 import {AuditReport,inspect,compareBaseline} from "./ux-audit.mjs";
 import {installFixture} from "./ux-fixture.mjs";
+import {changeAppearance,openReaderIndex,openWorkspace} from "./ui-navigation.mjs";
 import reconstruction from "../apps/desktop/ux-reconstruct.cjs";
 const pack=process.argv.includes("--prototype-pack");
 
@@ -31,32 +32,21 @@ await new Promise((ok,fail)=>{server.once("error",fail);server.listen(0,"127.0.0
 const url="http://127.0.0.1:"+server.address().port+"/";
 let browser;
 
-const advancedTools=new Set(["Archive","Chronology","Repository","GitHub","Work items","Chat Coordinator","Registers"]);
+const workspaceActions=new Set(["Archive","Knowledge","Overview","Settings","Chronology","Repository","GitHub","Work items","Chat Coordinator","Registers","Documents","Architecture","UI/UX","AI context"]);
 async function click(page,name){
  const button=page.getByRole("button",{name,exact:true});
+ if(workspaceActions.has(name))return openWorkspace(page,name);
  const tab=page.locator(".ar-workspace-page:visible").getByRole("tab",{name,exact:true});
- if(name==="Documents"&&!await tab.isVisible())await click(page,"Knowledge");
  if(await tab.isVisible())return tab.click();
  if(name==="New project"){await click(page,"Select project");return page.getByRole("menuitem",{name,exact:true}).click();}
- if(name==="AI context"){await click(page,"Settings");return click(page,"Permissions and transport");}
  if(name==="Project settings"&&!await button.first().isVisible()){await click(page,"Settings");return click(page,name);}
- if(advancedTools.has(name)&&!await button.first().isVisible()){
-  await click(page,"Settings");
-  const section=page.getByRole("button",{name:"Open workspace tools",exact:true});
-  if(await section.getAttribute("aria-expanded")!=="true")await section.click();
- }
  if(name==="History"&&!await button.first().isVisible())await editRecord(page);
  if(name==="New map node"&&!await button.first().isVisible())await click(page,"Edit map");
  if(name==="New entity"&&!await button.first().isVisible()){
-  const library=page.getByRole("button",{name:"Design library",exact:true});
+  const library=page.getByRole("tab",{name:"Design library",exact:true});
   const records=page.getByRole("tablist",{name:"Architecture views"}).getByRole("tab",{name:"Records",exact:true});
-  if(await library.isVisible())await library.click();else if(await records.isVisible())await records.click();
- }
- if(name==="UI/UX"){
-  await button.first().click();
-  const library=page.getByRole("button",{name:"Design library",exact:true});
-  if(await library.isVisible())await library.click();
-  return;
+  if(await library.isVisible()&&await library.getAttribute("aria-selected")==="false")await library.click();
+  else if(await records.isVisible())await records.click();
  }
  return button.first().click();
 }
@@ -114,7 +104,14 @@ async function runExportedScreen(moduleText,expected){
   await p.locator("#integration-screen").screenshot({path:join(output,"ucs-exported-screen.png"),animations:"disabled",caret:"hide"});
  }finally{if(context)await context.close();if(localServer)await new Promise(ok=>localServer.close(ok));await rm(fixture,{recursive:true,force:true});}
 }
-const pick=(page,pattern)=>page.getByRole("button",{name:pattern}).first().click();
+async function pick(page,pattern){
+ const target=page.getByRole("button",{name:pattern}).and(page.locator("button:not(.wb-accordion-trigger)")).first();
+ if(!await target.isVisible()){
+  await openReaderIndex(page,"Record index");
+  await openReaderIndex(page,"Document index");
+ }
+ await target.click();
+}
 const settle=page=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
 async function selftest(){
  const p=await browser.newPage({viewport:{width:640,height:480}});
@@ -135,7 +132,7 @@ async function openFixtureGallery(page){
   nodes:[{id:"00000000-0000-4000-8000-000000000900",kind:"Heading",label:"Saved concept preview",value:"",screen:"Concept",targetScreen:"",variant:"secondary",state:"Default"}]
  }}}));
  await page.getByRole("button",{name:"UI/UX",exact:true}).click();
- await page.getByRole("button",{name:"Design library",exact:true}).waitFor();
+ await page.getByRole("tab",{name:"Design library",exact:true}).waitFor();
 }
 const scenarios=[
  {id:"overview",nav:"Overview",prepare:async p=>{await p.getByRole("heading",{name:"Overview",exact:true}).waitFor();await p.getByRole("heading",{name:"Current work"}).waitFor();}},
@@ -147,7 +144,7 @@ const scenarios=[
    assert.equal(await p.getByRole("button",{name:"Save entity",exact:true}).count(),0);
    assert.equal(await p.getByRole("button",{name:"Open Prototype Studio",exact:true}).count(),0);
  }},
- {id:"knowledge",nav:"Knowledge",prepare:async p=>{await pick(p,/Fixture decision/);await p.getByRole("button",{name:"Record actions",exact:true}).waitFor();const divider=p.getByRole("separator",{name:"Resize Knowledge contents"});await divider.press("ArrowRight");assert.equal(await divider.getAttribute("aria-valuenow"),"30");const ring=await divider.evaluate(el=>{const style=getComputedStyle(el,"::after");return {visible:el.matches(":focus-visible"),style:style.outlineStyle,width:parseFloat(style.outlineWidth)};});assert.deepEqual(ring,{visible:true,style:"solid",width:2});}},
+ {id:"knowledge",nav:"Knowledge",prepare:async p=>{await pick(p,/Fixture decision/);await p.getByRole("button",{name:"Record actions",exact:true}).waitFor();const reader=p.getByRole("region",{name:"Record content",exact:true});await reader.waitFor();assert.ok(await reader.getByRole("heading").count());}},
  {id:"documents",nav:"Documents",prepare:async p=>{await pick(p,/Fixture design document/);await pick(p,/Fixture section/);await p.getByLabel("Section content").waitFor();}},
  {id:"architecture",nav:"Architecture",prepare:async p=>{
    const graph=p.getByRole("region",{name:"Architecture graph canvas"});await graph.waitFor();
@@ -169,7 +166,7 @@ const scenarios=[
  {id:"repository",nav:"Repository",prepare:async p=>{await pick(p,/VeryLongComponentNameWithoutWordBreaks/);await p.locator(".source-code").waitFor();const git=p.getByRole("group",{name:"Local Git HEAD"});await git.getByText("aaaaaaaaaaaa",{exact:true}).waitFor();await click(p,"Refresh Git HEAD");await git.getByText("main",{exact:true}).waitFor();await click(p,"Git history");const history=p.getByRole("dialog",{name:"Local Git history"});await history.getByRole("button",{name:"All parents",exact:true}).click();await history.getByRole("button",{name:/^Fixture Git history/}).click();await history.getByLabel("Commit message",{exact:true}).waitFor();await history.getByRole("button",{name:"Changed files",exact:true}).click();await history.getByRole("button",{name:/^src\/fixture.ts/}).click();await history.getByLabel("Local commit diff",{exact:true}).waitFor();await p.keyboard.press("Escape");await history.waitFor({state:"detached"});}},
  {id:"work-items",nav:"Work items",prepare:async p=>{await pick(p,/Fixture work item/);await field(p,"Work title").waitFor();}},
  {id:"chat-coordinator",nav:"Chat Coordinator",prepare:async p=>{await pick(p,/Fixture development slot/);await click(p,"Chat history");await p.locator(".collab-record").first().waitFor();}},
- {id:"github",nav:"GitHub",prepare:async p=>{await pick(p,/Fixture observed issue/);await p.getByRole("button",{name:"Copy GitHub link",exact:true}).waitFor();await click(p,"Read full description");await p.getByText("Fixture live issue description",{exact:true}).waitFor();await click(p,"Read comments");await p.getByText("Fixture live comment page 1",{exact:true}).waitFor();await click(p,"Next detail page");await p.getByText("Fixture live comment page 2",{exact:true}).waitFor();await click(p,"Previous detail page");await p.getByText("Fixture live comment page 1",{exact:true}).waitFor();}},
+ {id:"github",nav:"GitHub",prepare:async p=>{await pick(p,/Fixture observed issue/);await p.getByRole("button",{name:"Copy GitHub link",exact:true}).waitFor();await click(p,"Read full description");await p.getByText("Fixture live issue description",{exact:true}).waitFor();await click(p,"Read comments");await p.getByText("Fixture live comment page 1",{exact:true}).waitFor();await click(p,"Next detail page");await p.getByText("Fixture live comment page 2",{exact:true}).waitFor();await click(p,"Previous detail page");await p.getByText("Fixture live comment page 1",{exact:true}).waitFor();await pick(p,/Fixture evidence PR/);await click(p,"Refresh cached evidence");await p.getByText("Editor tests · skipped",{exact:true}).waitFor();}},
  {id:"chronology",nav:"Chronology",prepare:async p=>{await pick(p,/Fixture decision/);await editRecord(p);await field(p,"Record title").waitFor();await click(p,"Chronology");await p.getByRole("button",{name:/Fixture decision/}).waitFor();}},
  {id:"ai-local",nav:"AI context",prepare:async p=>{await click(p,"Local connection");await p.getByRole("combobox",{name:"Shared register"}).waitFor();}},
  {id:"ai-remote",nav:"AI context",prepare:async p=>{await click(p,"Remote connection");await p.getByRole("combobox",{name:"Shared document"}).waitFor();}},
@@ -284,10 +281,11 @@ async function themeAndMenus(){
  try{
   await boot(p);await click(p,"AI context");await click(p,"Remote connection");await p.getByRole("combobox",{name:"Shared document"}).waitFor();
   for(const theme of ["light","dark"]){
-   await p.getByRole("switch",{name:"Dark theme",exact:true}).click();await p.locator('.wb-shell[data-wb-theme="'+theme+'"]').waitFor();
+   await changeAppearance(p,theme);
    const immediate=await inspect(p,{deep:false});
    assert.ok(!immediate.findings.some(f=>f.rule==="text-contrast"),"Theme toggle immediate contrast: "+JSON.stringify(immediate.findings.filter(f=>f.rule==="text-contrast")));
-   await capture(p,"theme-switch-remote-"+theme+"-850x580");
+   await capture(p,"theme-switch-appearance-"+theme+"-850x580");
+   await click(p,"AI context");await click(p,"Remote connection");await p.getByRole("combobox",{name:"Shared document"}).waitFor();
   }
   await click(p,"Registers");await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();
   await click(p,"Export register");await p.getByRole("menuitem",{name:"Export entire CSV",exact:true}).waitFor();
@@ -308,6 +306,83 @@ async function themeAndMenus(){
  finally{await context.close();}
 }
 
+
+async function readerAudit(){
+ const errorsBefore=report.errors.length;
+ for(const [theme,width,height] of [["dark",1320,850],["light",850,580]]){
+  const {context,p,errors}=await contextFor({width,height},theme,false,"reader");
+  try{
+   await boot(p);await click(p,"Documents");await pick(p,/Fixture design document/);await pick(p,/Fixture section/);
+   const reading=p.getByRole("region",{name:"Section content",exact:true});
+   const outline=p.getByRole("navigation",{name:"On this page",exact:true});
+   await reading.waitFor();
+   const compact=width<1200;
+   if(compact){
+    const show=p.getByRole("button",{name:"On this page",exact:true});
+    assert.ok(!await outline.isVisible());
+    await show.focus();await show.press("Enter");
+    await outline.waitFor();await p.waitForFunction(()=>document.querySelector('.ar-reader-pane[data-side="outline"] button')?.getAttribute("aria-expanded")==="true");
+    const drawer=await outline.evaluate(nav=>{const panel=nav.parentElement,box=panel.getBoundingClientRect();return {bottom:box.bottom,viewport:innerHeight,height:panel.clientHeight,scroll:panel.scrollHeight};});
+    assert.ok(drawer.bottom<=drawer.viewport-28,"The compact outline stays above the status bar");
+    assert.ok(drawer.scroll>drawer.height,"A long outline scrolls independently");
+   }else assert.ok(await outline.isVisible());
+   const repeated=outline.getByRole("link",{name:"Repeated heading",exact:true});
+   assert.equal(await repeated.count(),2);
+   assert.notEqual(await repeated.first().getAttribute("href"),await repeated.last().getAttribute("href"));
+   await repeated.last().focus();await repeated.last().press("Enter");
+   console.log("READER_AUDIT jump "+theme+" "+width);
+   if(compact)await outline.waitFor({state:"hidden"});
+   await p.waitForFunction(()=>document.activeElement?.textContent==="Repeated heading");
+   const second=reading.getByRole("heading",{name:"Repeated heading",exact:true}).last();
+   assert.equal(await second.evaluate(e=>document.activeElement===e),true);
+   if(!compact){
+    await p.waitForFunction(()=>[...document.querySelectorAll('.ar-reader-outline a[aria-current="location"]')].some(a=>a.textContent==="Repeated heading"));
+    await reading.evaluate(e=>{e.scrollTop=e.scrollHeight;});
+    await p.waitForFunction(()=>document.querySelector('.ar-reader-outline a[aria-current="location"]')?.textContent==="Closing notes");
+   }
+   await reading.evaluate(e=>{e.scrollTop=0;});await reading.getByRole("link",{name:"Go to the second repeated heading",exact:true}).click();
+   await p.waitForFunction(()=>document.activeElement?.textContent==="Repeated heading");
+   assert.equal(await second.evaluate(e=>document.activeElement===e),true);
+   const next=reading.getByRole("navigation",{name:"Adjacent pages"}).getByRole("button",{name:/^Next page/});
+   await next.click();await reading.getByRole("navigation",{name:"Adjacent pages"}).getByRole("button",{name:/^Previous page/}).waitFor();
+   assert.deepEqual(errors,[]);
+   await capture(p,"reader-outline-"+theme+"-"+width+"x"+height);
+  }catch(e){console.error("READER_AUDIT_FAILURE "+theme+" "+width+" "+String(e));report.errors.push({state:"reader-outline-"+theme,stage:"interaction",message:String(e).slice(0,2000)});}
+  finally{await context.close();}
+ }
+ if(report.errors.length===errorsBefore)report.journeys.push({name:"Document index, responsive TOC, duplicate anchors, scrollspy, keyboard focus and real section order",status:"PASS",source:"renderer-fixture"});
+}
+
+async function readerListStates(){
+ const search=await contextFor({width:1320,height:850},"dark");
+ try{
+  await boot(search.p);await click(search.p,"Knowledge");await pick(search.p,/Fixture decision/);
+  await click(search.p,"Search knowledge");await field(search.p,"Search knowledge").fill("Fixture standing rule");
+  const result=search.p.getByRole("navigation",{name:"Record index",exact:true}).getByRole("button",{name:"Fixture standing rule",exact:true});
+  await result.waitFor();await result.click();
+  await search.p.getByRole("region",{name:"Record content",exact:true}).getByRole("heading",{name:"Fixture standing rule",exact:true}).waitFor();
+  assert.deepEqual(search.errors,[]);
+ }catch(e){report.errors.push({state:"record-index-search",stage:"interaction",message:String(e).slice(0,2000)});}
+ finally{await search.context.close();}
+
+ for(const variant of ["reader-loading","reader-error"]){
+  const {context,p,errors}=await contextFor({width:850,height:580},"dark",false,variant);
+  try{
+   await boot(p);await click(p,"Documents");
+   if(variant==="reader-loading"){
+    await p.getByRole("status").filter({hasText:"Loading documents"}).waitFor();
+    assert.equal(await p.getByText("No documents",{exact:true}).count(),0);
+   }else{
+    const alert=p.getByRole("alert").filter({hasText:"Documents unavailable"});
+    await alert.waitFor();await alert.getByRole("button",{name:"Retry",exact:true}).click();
+    await openReaderIndex(p,"Document index");await p.getByRole("navigation",{name:"Document index",exact:true}).getByRole("button",{name:/^Fixture design document/}).waitFor();
+    assert.equal(await alert.count(),0);
+   }
+   assert.deepEqual(errors,[]);
+  }catch(e){report.errors.push({state:variant,stage:"interaction",message:String(e).slice(0,2000)});}
+  finally{await context.close();}
+ }
+}
 
 async function workspaceTabsAudit(){
  for(const theme of ["light","dark"]){
@@ -361,9 +436,9 @@ async function compositionAudit(){
     const page=document.querySelector(".ar-workspace-page:not([hidden])"),header=page.querySelector(".ar-page-header"),h=header.querySelector("h1"),rail=page.querySelector(".collection,.docs-list,.arch-list,.register-list,.collab-list,.repository-list"),collection=rail?.querySelector(".ar-collection-header"),empty=page.querySelector(".ar-workspace-empty"),sidebar=document.querySelector(".sidebar"),bottom=document.querySelector(".status");
     const box=e=>{const b=e.getBoundingClientRect();return{x:Math.round(b.x),y:Math.round(b.y),w:Math.round(b.width),h:Math.round(b.height)};};
     const style=e=>{const s=getComputedStyle(e);return[s.fontSize,s.fontWeight,s.lineHeight];};
-    return{header:box(header),heading:box(h),headingStyle:style(h),rail:rail?box(rail):null,collection:collection?box(collection):null,collectionStyle:collection?style(collection.querySelector(".ar-collection-label")):null,add:!!collection?.querySelector('button[aria-label^="New"] svg[data-icon-name="add"]'),addText:collection?.querySelector('button[aria-label^="New"]')?.textContent?.trim()||"",closeButtons:header.querySelectorAll('button[aria-label^="Close"],button[title^="Close"]').length,empty:!!empty,emptyStyle:empty?style(empty.querySelector("strong")):null,sidebarWidth:box(sidebar).w,compact:sidebar.classList.contains("sidebar-compact"),bottomControls:!!bottom.querySelector('[role=switch]')&&!!bottom.querySelector('[aria-label="Minimize window"]')&&!!bottom.querySelector('[aria-label="Maximize or restore window"]')&&!!bottom.querySelector('[aria-label="Close application"]'),legacyDisclosure:page.querySelectorAll("details.ar-disclosure").length};
+    return{header:box(header),heading:box(h),headingStyle:style(h),rail:rail?box(rail):null,collection:collection?box(collection):null,collectionStyle:collection?style(collection.querySelector(".ar-collection-label")):null,add:!!collection?.querySelector('button[aria-label^="New"] svg[data-icon-name="add"]'),addText:collection?.querySelector('button[aria-label^="New"]')?.textContent?.trim()||"",closeButtons:header.querySelectorAll('button[aria-label^="Close"],button[title^="Close"]').length,empty:!!empty,emptyStyle:empty?style(empty.querySelector("strong")):null,sidebarWidth:box(sidebar).w,compact:sidebar.classList.contains("sidebar-compact"),windowControls:["Minimize window","Maximize or restore window","Close application"].every(label=>!!document.querySelector('.top [aria-label="'+label+'"]'))&&!bottom.querySelector('button[aria-label$="window"],button[aria-label="Close application"],[role=switch]'),legacyDisclosure:page.querySelectorAll("details.ar-disclosure").length};
    });
-   assert.equal(result.closeButtons,0,name+": page close action");if(result.add)assert.equal(result.addText,"",name+": immediate creation must be icon-only");assert.ok(result.empty,name+": common empty state missing");assert.ok(result.compact&&result.sidebarWidth<=64,name+": default compact navigation");assert.ok(result.bottomControls,name+": missing bottom controls");assert.equal(result.legacyDisclosure,0,name+": legacy disclosure");
+   assert.equal(result.closeButtons,0,name+": page close action");if(result.add)assert.equal(result.addText,"",name+": immediate creation must be icon-only");assert.ok(result.empty,name+": common empty state missing");assert.ok(result.compact&&result.sidebarWidth<=64,name+": default compact navigation");assert.ok(result.windowControls,name+": topbar window controls and status-only footer");assert.equal(result.legacyDisclosure,0,name+": legacy disclosure");
    const invariant={header:result.header,heading:[result.heading.x,result.heading.y,result.heading.h],headingStyle:result.headingStyle,emptyStyle:result.emptyStyle};
    if(!canonical)canonical=invariant;else assert.deepEqual(invariant,canonical,name+": shared page composition diverges from Knowledge");
    if(deep||["Documents","Architecture"].includes(name))await capture(p,"composition-empty-"+name.toLowerCase().replaceAll(" ","-"));
@@ -392,7 +467,7 @@ async function compositionAudit(){
   for(const name of ["Minimize window","Maximize or restore window"])await click(p,name);
   await p.keyboard.press("F11");
   assert.deepEqual(await p.evaluate(()=>window.__uxFixture.calls.filter(x=>x.startsWith("window:"))),["window:minimize","window:maximize","window:fullscreen"]);
-  report.journeys.push({name:"Cross-page composition compared to Knowledge, empty project, icon-only creation, rail toggle, bottom controls, canonical Accordion and metric cards",status:"PASS",source:"renderer-fixture",pages});
+  report.journeys.push({name:"Cross-page composition compared to Knowledge, empty project, icon-only creation, rail toggle, topbar controls, canonical Accordion and metric cards",status:"PASS",source:"renderer-fixture",pages});
   for(const error of [...new Set(errors)])report.errors.push({state:"composition",stage:"renderer",message:error.slice(0,1000)});
  }catch(e){report.errors.push({state:"composition",stage:"interaction",message:String(e).slice(0,2200)});}
  finally{await context.close();}
@@ -544,10 +619,7 @@ async function nativeCatalogueAudit(){
     let pixels=0,maxDelta=0,minX=canvas.width,minY=canvas.height,maxX=-1,maxY=-1;for(let i=0;i<bytes[0].length;i+=4)if(bytes[0][i]!==bytes[1][i]||bytes[0][i+1]!==bytes[1][i+1]||bytes[0][i+2]!==bytes[1][i+2]||bytes[0][i+3]!==bytes[1][i+3]){pixels++;for(let channel=0;channel<4;channel++)maxDelta=Math.max(maxDelta,Math.abs(bytes[0][i+channel]-bytes[1][i+channel]));const x=(i/4)%canvas.width,y=Math.floor(i/4/canvas.width);minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);}
     return {pixels,maxDelta,bounds:[minX,minY,maxX,maxY]};
    },captures);
-   const switchBox=await production.getByRole("switch",{name:"Dark theme",exact:true}).boundingBox();
-   // Chromium rounds a pair of RGB channels by one level along the switch thumb when rasterizing the same native control inside an iframe.
-   const roundingOnly=switchBox&&pixelDiff.pixels<=2&&pixelDiff.maxDelta<=1&&pixelDiff.bounds[0]>=switchBox.x&&pixelDiff.bounds[1]>=switchBox.y&&pixelDiff.bounds[2]<switchBox.x+switchBox.width&&pixelDiff.bounds[3]<switchBox.y+switchBox.height;
-   assert.ok(pixelDiff.pixels===0||roundingOnly,"Imported full Workspace must match actual application pixels: "+JSON.stringify(pixelDiff));
+   assert.equal(pixelDiff.pixels,0,"Imported full Workspace must match actual application pixels: "+JSON.stringify(pixelDiff));
    assert.deepEqual(await mirror.evaluate(e=>[e.ownerDocument.defaultView.innerWidth,e.ownerDocument.defaultView.innerHeight]),[1320,850],"Composition must have its own viewport");
    assert.deepEqual(baseline.errors,[]);
    await p.keyboard.press("Escape");await player.waitFor({state:"detached"});
@@ -667,31 +739,29 @@ async function nativeCatalogueAudit(){
    try{await mirror.screenshot({path:join(output,"ucs-catalogue-import.png"),animations:"disabled",caret:"hide"});}
    finally{await controls.evaluateAll((elements,styles)=>elements.forEach((e,i)=>{if(styles[i]===null)e.removeAttribute("style");else e.setAttribute("style",styles[i]);}),before);}
    const captures=await Promise.all(["ucs-catalogue-production.png","ucs-catalogue-import.png"].map(async name=>(await readFile(join(output,name))).toString("base64")));
-   const switchBounds=await production.getByRole("switch",{name:"Dark theme",exact:true}).evaluate(e=>{const b=e.getBoundingClientRect(),r=e.closest(".app").getBoundingClientRect();return [b.x-r.x,b.y-r.y,b.width,b.height];});
-   const galleryButton=await production.getByRole("button",{name:"Design gallery",exact:true}).evaluate(e=>{const b=e.getBoundingClientRect(),r=e.closest(".app").getBoundingClientRect();return [b.x-r.x,b.y-r.y,b.width,b.height];});
+   const galleryButton=await production.getByRole("tab",{name:"Design gallery",exact:true}).evaluate(e=>{const b=e.getBoundingClientRect(),r=e.closest(".app").getBoundingClientRect();return [b.x-r.x,b.y-r.y,b.width,b.height];});
    // Hosted Edge rounds up to 14 bottom-edge pixels of the same rounded button by up to two RGB levels.
-   const comparePixels=async inject=>p.evaluate(async ({captures,box,galleryBox,inject})=>{
+   const comparePixels=async inject=>p.evaluate(async ({captures,galleryBox,inject})=>{
     const images=await Promise.all(captures.map(async data=>{const image=new Image();image.src="data:image/png;base64,"+data;await image.decode();return image;}));
     if(images[0].width!==images[1].width||images[0].height!==images[1].height)return {pixels:-1,outside:1,maxDelta:255};
     const canvas=document.createElement("canvas");canvas.width=images[0].width;canvas.height=images[0].height;const ctx=canvas.getContext("2d");
     const bytes=images.map(image=>{ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0);return ctx.getImageData(0,0,canvas.width,canvas.height).data;});
     if(inject)bytes[1][0]=bytes[0][0]^255; // negative control outside both measured edges
 
-    const [x,y,w,h]=box,[gx,gy,gw,gh]=galleryBox;
+    const [gx,gy,gw,gh]=galleryBox;
     let pixels=0,outside=0,switchPixels=0,galleryPixels=0,maxDelta=0;
     for(let i=0;i<bytes[0].length;i+=4){
      const delta=Math.max(...[0,1,2,3].map(c=>Math.abs(bytes[0][i+c]-bytes[1][i+c])));
      if(!delta)continue;
      pixels++;maxDelta=Math.max(maxDelta,delta);
      const px=(i/4)%canvas.width,py=Math.floor(i/4/canvas.width);
-     if(delta<=1&&px>=Math.floor(x)&&px<Math.ceil(x+w)&&py>=Math.floor(y)&&py<Math.ceil(y+h))switchPixels++;
-     else if(delta<=2&&px>=Math.floor(gx)&&px<Math.ceil(gx+gw)&&py>=Math.floor(gy+gh-5)&&py<Math.ceil(gy+gh))galleryPixels++;
+     if(delta<=2&&px>=Math.floor(gx)&&px<Math.ceil(gx+gw)&&py>=Math.floor(gy+gh-5)&&py<Math.ceil(gy+gh))galleryPixels++;
      else outside++;
     }
     return {pixels,outside,switchPixels,galleryPixels,maxDelta};
-   },{captures,box:switchBounds,galleryBox:galleryButton,inject});
+   },{captures,galleryBox:galleryButton,inject});
    const pixelResult=await comparePixels(false);
-   console.log("UCS_CATALOGUE_PIXEL_DIFF "+JSON.stringify({...pixelResult,switchBounds}));
+   console.log("UCS_CATALOGUE_PIXEL_DIFF "+JSON.stringify(pixelResult));
    assert.equal(pixelResult.outside,0,"Pixel difference outside measured antialiasing edges");
    assert.ok(pixelResult.pixels>=0&&pixelResult.switchPixels<=2&&pixelResult.galleryPixels<=14,"Rasterization rounding exceeds observed bounds: "+JSON.stringify(pixelResult));
    assert.ok((await comparePixels(true)).outside>0,"Pixel comparator must reject a deliberate unrelated difference");
@@ -1105,7 +1175,7 @@ try{
  const channel=process.env.UX_BROWSER_CHANNEL||(process.platform==="win32"?"msedge":undefined);
  browser=await chromium.launch({headless:true,...(channel?{channel}:{}),...(process.env.UX_BROWSER_EXECUTABLE?{executablePath:process.env.UX_BROWSER_EXECUTABLE}:{})});
  if(pack){await buildPrototypePack();}else{
- if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await workspaceTabsAudit();await compositionAudit();await nativeCatalogueAudit();await graphJourneys();if(process.argv.includes("--graph-benchmark"))await graphBenchmark();}
+ if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await readerAudit();await readerListStates();await workspaceTabsAudit();await compositionAudit();await nativeCatalogueAudit();await graphJourneys();if(process.argv.includes("--graph-benchmark"))await graphBenchmark();}
  if(baseline)await compareBaseline(report,browser,resolve(baseline));
  }
 }catch(e){report.errors.push({state:"harness",stage:"execution",message:String(e).slice(0,2000)});}

@@ -585,6 +585,8 @@
         "component.loading-state",
         "component.markdown-blocks",
         "component.markdown-view",
+        "component.document-reader",
+        "component.documentation-workspace",
         "component.metrics",
         "component.navigation-frame",
         "component.notification-center",

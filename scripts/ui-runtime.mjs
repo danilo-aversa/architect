@@ -1,11 +1,12 @@
 import desktopTest from "./desktop-test.cjs";
 // Check the actual packaged renderer, not merely imports or screenshots.
 import assert from "node:assert/strict";
+import {updateFixtureAppearance} from "./ui-navigation.mjs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import {AuditReport} from "./ux-audit.mjs";
 const ux=process.env.ARCHITECT_UX_AUDIT==="1"?new AuditReport("artifacts/ux/desktop",{profile:"deep",source:"real-desktop-smoke"}):null;
-async function uxCapture(page,label){if(ux){try{await ux.capture(page,label,{deep:true});}catch(e){ux.errors.push({state:label,stage:"desktop inspection",message:String(e)});await ux.write();throw e;}}}
+async function uxCapture(page,label,app){if(ux){try{await ux.capture(page,label,{deep:true,screenshot:options=>desktopTest.captureDesktopPage(app,page,options)});}catch(e){ux.errors.push({state:label,stage:"desktop inspection",message:String(e)});await ux.write();throw e;}}}
 const directory=join("artifacts","ui");
 const seen=new Set();
 // Observe the geometry of the actual rendered application at its normal and
@@ -33,8 +34,8 @@ export async function assertWorkspaceLayout(page,label){
    "no horizontal shell overflow":workspace.scrollWidth<=workspace.clientWidth+2&&shell.scrollWidth<=shell.clientWidth+2,
    "bounded page content":!body||body.scrollWidth<=body.clientWidth+3,
    "canonical section header":!!pageHeader&&Math.abs(rect(pageHeader).height-headerHeight)<2&&!pageHeader.querySelector('button[aria-label^="Close"],button[title^="Close"]'),
-   "bottom controls":!!footer.querySelector("[role=switch]")&&!!footer.querySelector("[aria-label=\"Close application\"]")&&!!footer.querySelector('[aria-label="Settings"]'),
-   "compact project selector":[...top.querySelectorAll("button")].filter(shown).length===1&&!!top.querySelector('[aria-label="Select project"]'),
+   "native window controls in titlebar":["Minimize window","Maximize or restore window","Close application"].every(label=>!!top.querySelector('[aria-label="'+label+'"]'))&&!footer.querySelector("button[aria-label$='window'],button[aria-label='Close application'],[role=switch]"),
+   "compact project selector":[...top.querySelectorAll("button")].filter(e=>shown(e)&&!e.closest(".window-controls")).length===1&&!!top.querySelector('[aria-label="Select project"]'),
    "named navigation":[...sidebar.querySelectorAll("button")].filter(shown).every(e=>e.getAttribute("aria-label")||e.textContent?.trim()||e.title),
    "compact project heading":!sidebar.classList.contains("sidebar-compact")||([...sidebar.querySelectorAll(".project-section>.section-heading")].every(e=>parseFloat(getComputedStyle(e).fontSize)===0&&e.getBoundingClientRect().height<=36)),
    "no module modal":!document.querySelector("dialog[open]")
@@ -51,15 +52,15 @@ async function captureResponsive(page,app,label){
  try{
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(850,580));
   await page.waitForFunction(()=>innerWidth<=880&&innerHeight<=610);
-  await assertWorkspaceLayout(page,label+"-compact");await uxCapture(page,label+"-compact");
+  await assertWorkspaceLayout(page,label+"-compact");await uxCapture(page,label+"-compact",app);
   await desktopTest.captureDesktopPage(app,page,{animations:"disabled",path:join(directory,label+"-compact.png")});
   if(!label.startsWith("knowledge-")){
-   await page.getByRole("switch",{name:"Dark theme",exact:true}).click();
+   await updateFixtureAppearance(page,initial.theme==="dark"?"light":"dark");
    await page.waitForFunction(theme=>document.querySelector(".wb-shell").getAttribute("data-wb-theme")!==theme,initial.theme);
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-   await assertWorkspaceLayout(page,label+"-compact-other-theme");await uxCapture(page,label+"-compact-other-theme");
+   await assertWorkspaceLayout(page,label+"-compact-other-theme");await uxCapture(page,label+"-compact-other-theme",app);
    await desktopTest.captureDesktopPage(app,page,{animations:"disabled",path:join(directory,label+"-compact-other-theme.png")});
-   await page.getByRole("switch",{name:"Dark theme",exact:true}).click();
+   await updateFixtureAppearance(page,initial.theme);
    await page.waitForFunction(theme=>document.querySelector(".wb-shell").getAttribute("data-wb-theme")===theme,initial.theme);
   }
  }finally{
@@ -94,7 +95,7 @@ export async function assertSharedUi(page,label,{snapshot=false,app}={}){
  assert.deepEqual(result.violations,[],label+" contains non-library UI");
  assert.ok(result.controls>0,label+" has no rendered controls");
  await assertWorkspaceLayout(page,label);
- await uxCapture(page,label);
+ await uxCapture(page,label,app);
  if(snapshot&&!seen.has(label)){
   seen.add(label);await mkdir(directory,{recursive:true});
   await desktopTest.captureDesktopPage(app,page,{animations:"disabled",path:join(directory,label.replace(/[^a-z0-9-]/gi,"-")+".png")});

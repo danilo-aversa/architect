@@ -109,10 +109,10 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
       const repository=await github.metadata(name,{token});
       const replacement=old&&old.providerId!==repository.providerId;
       if(replacement&&request.replace!==true)throw Error("Repository identity changed; explicitly connect the replacement");
-      const current=old&&!replacement&&old.defaultBranch===repository.defaultBranch;
+      const current=old&&!replacement&&old.defaultBranch===repository.defaultBranch&&old.private===repository.private;
       const previous=current?cached.pages.find(v=>v.kind===kind&&v.page===page):null;
       const result=await github.fetchPage(repository,kind,page,{token,etag:previous?.etag});
-      const applied=await core.call("github.apply",{projectId:p,repository,kind,page,expectedRevision:old?.revision??null,replace:!!replacement,...result});
+      const applied=await core.call("github.apply",{projectId:p,repository,kind,page,expectedRevision:old?.revision??null,expectedScope:old?.scopeId??null,replace:!!replacement,...result});
       if(token)githubTokens.set(p,{name:repository.fullName,token});else githubTokens.delete(p);
       return applied;
     }finally{githubBusy.delete(p);}
@@ -378,7 +378,13 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   });
   ipcMain.handle("architect:data-path",e=>{if(!trusted(e))throw Error("Operation not available.");return data;});
   win=createArchitectWindow(BrowserWindow,Menu,{width:1320,height:850,minWidth:850,minHeight:580,title:"Architect",backgroundColor:"#15181e",webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}},{windowed:process.env.ARCHITECT_TEST_WINDOWED==="1",testMode});
-  ipcMain.handle("architect:window-action",(e,action)=>{if(!trusted(e))throw Error("Operation not available.");if(passive&&action!=="close")throw Error("Native window controls require interactive test mode");applyWindowAction(win,action);});
+  ipcMain.handle("architect:window-action",(e,action)=>{if(!trusted(e))throw Error("Operation not available.");if(action==="state")return {maximized:win.isMaximized(),fullscreen:win.isFullScreen()};if(passive&&action!=="close")throw Error("Native window controls require interactive test mode");applyWindowAction(win,action);});
+  ipcMain.handle("architect:open-document-link",async(e,value)=>{
+   if(!trusted(e)||passive||typeof value!=="string"||value.length>8192)throw Error("Link unavailable.");
+   const url=new URL(value);
+   if(!["https:","http:"].includes(url.protocol)||url.username||url.password)throw Error("Link unavailable.");
+   await require("electron").shell.openExternal(url.href);
+  });
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",e=>e.preventDefault());win.webContents.on("will-attach-webview",e=>e.preventDefault());
   win.on("closed",()=>{win=null;});core.on("unavailable",()=>{externalPreview?.disconnect();tunnel?.revoke();try{projectAccess?.clear();}catch{}local?.disable();remote?.disable();stopWorkers();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
   return win.loadFile(join(__dirname,"../../build/renderer/index.html")).then(()=>{if(passive&&win&&!win.isDestroyed())showTestWindow(win,testMode);janitor.start();void tunnel.restore();});

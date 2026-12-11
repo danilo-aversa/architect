@@ -30,7 +30,7 @@ function headlessBrowserOptions(){
 }
 async function openDesignLibrary(page){
  await page.getByRole("button",{name:"UI/UX",exact:true}).click();
- await page.getByRole("button",{name:"Design library",exact:true}).click();
+ await page.getByRole("tab",{name:"Design library",exact:true}).click();
 }
 async function captureDesktopPage(app,page,options={}){
  if(!app||testWindowMode()==="interactive")return page.screenshot(options);

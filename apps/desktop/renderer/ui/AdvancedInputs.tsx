@@ -67,6 +67,6 @@ export function TokenInput({label,values,options=[],mode="tags",onChange,disable
    <input aria-label={mode==="tags"?"Add tag":"Find option"} aria-invalid={!!error||undefined} aria-describedby={error?id:undefined} className="wb-input" value={query} disabled={disabled} placeholder={mode==="tags"?"Add tag…":"Find option…"} onChange={e=>{setQuery(e.target.value);setError("");}} onKeyDown={e=>{if(e.nativeEvent.isComposing||disabled)return;if(e.key==="Enter"){e.preventDefault();add(query);}if(e.key==="Backspace"&&!query&&selected.length){e.preventDefault();remove(selected[selected.length-1]!);}}}/></div>
    {error&&<p id={id} role="alert" className="wb-field-error">{error}</p>}
    {options.length>0&&<div className="wb-token-choices">{[...new Set(options)].filter(v=>v.toLowerCase().includes(query.toLowerCase())).map(value=><Checkbox key={value} label={value} checked={selected.includes(value)} disabled={disabled} onChange={checked=>checked?add(value):remove(value)}/>)}</div>}
-   <Button disabled={disabled||!selected.length} onClick={()=>{onChange([]);setError("");setQuery("");}}>Clear selection</Button>
+   <Button icon="close" disabled={disabled||!selected.length} onClick={()=>{onChange([]);setError("");setQuery("");}}>Clear selection</Button>
  </div>;
 }

@@ -53,7 +53,7 @@ async function studioJourney(port,manifest,temp,sourceFile){
   await page.waitForFunction(before=>{const d=[...document.querySelectorAll("dialog[open]")].find(d=>d.getAttribute("aria-label")==="Full screen project preview");return !!d?.querySelector("img")&&d.querySelector("img").src!==before;},before);
   await page.keyboard.press("Escape");await full.waitFor({state:"detached"});
   console.log("UCS_EXTERNAL_STUDIO_INTERACTION");await sourceBox.fill(sourceCopy);await click(studio,"Import composition JSON");await studio.getByText("Canonical source imported",{exact:true}).waitFor();
-  await click(inspector,"↳ Project text");await field(inspector,"text").fill("Local edit");
+  await click(inspector,"Project text");await field(inspector,"text").fill("Local edit");
   const incoming=structuredClone(exported);incoming.nodes.find(n=>n.componentKey==="sample.project.counter").props.label="Incoming label";
   await sourceBox.fill(JSON.stringify(incoming));await click(studio,"Merge incoming source");await studio.getByText("Source reconciled",{exact:true}).waitFor();
   await click(studio,"Export composition JSON");await studio.getByText("Canonical source ready",{exact:true}).waitFor();
@@ -65,10 +65,10 @@ async function studioJourney(port,manifest,temp,sourceFile){
   const stored=await page.evaluate(async p=>{const list=await window.architect.call("architecture.list",{projectId:p,domain:"ui",query:"External authoring fixture"});return list.items.find(i=>i.name==="External authoring fixture");},projectId);
   assert.equal(stored.model.ui.externalComposition.screens.length,2);
   assert.equal(stored.model.ui.externalComposition.screens[1].composition.nodes.find(n=>n.componentKey==="sample.project.text").props.text,"Local edit");
-  await click(page,"Open Prototype Studio");await studio.waitFor();await click(rail,"Imported screen");await click(inspector,"↳ Project text");assert.equal(await field(inspector,"text").inputValue(),"Local edit");
+  await click(page,"Open Prototype Studio");await studio.waitFor();await click(rail,"Imported screen");await click(inspector,"Project text");assert.equal(await field(inspector,"text").inputValue(),"Local edit");
   await click(studio,"Close Prototype Studio");await click(page,"New entity");
   await field(page,"Architecture name").fill("Second independent external study");await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await field(page,"Canonical key").fill("prototype.external.second");await click(page,"Concept");
-  uiClient.disconnect();await click(page,"Use project library");await studio.waitFor();await click(studio,"Use saved project library");await click(rail,"Counter panel");await click(inspector,"↳ Project counter");await field(inspector,"label").fill("Second study");
+  uiClient.disconnect();await click(page,"Use project library");await studio.waitFor();await click(studio,"Use saved project library");await click(rail,"Counter panel");await click(inspector,"Project counter");await field(inspector,"label").fill("Second study");
   await click(studio,"Export composition JSON");await studio.getByText("Canonical source ready",{exact:true}).waitFor();const second=JSON.parse(await field(studio,"External composition JSON").inputValue());assert.equal(second.libraryRevision,exported.libraryRevision);assert.equal(second.nodes.length,3);assert.equal(second.nodes[0].componentKey,"sample.project.panel");assert.equal(second.nodes.find(n=>n.componentKey==="sample.project.counter").props.label,"Second study");assert.ok(second.nodes.every(n=>!exported.nodes.some(old=>old.id===n.id)));
   await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();console.log("UCS_PROJECT_LIBRARY_REUSE PASS");console.log("UCS_REUSABLE_COMPONENT PASS");
   await click(page,"New entity");await field(page,"Architecture name").fill("Production refactoring study");await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await field(page,"Canonical key").fill("prototype.external.refactor");await click(page,"Concept");await click(page,"Use project library");await studio.waitFor();await click(studio,"Use saved project library");
@@ -77,7 +77,7 @@ async function studioJourney(port,manifest,temp,sourceFile){
   await completed(launch(temp,{UCS_PROJECT_SCREENS:sourceFile,UCS_PRODUCTION_SCREEN:"dashboard",UCS_PRODUCTION_OUTPUT:beforeProduction}));
   await studio.getByRole("combobox",{name:"Existing project screen",exact:true}).selectOption("dashboard");await click(studio,"Acquire project screen");await studio.getByText("Project screen acquired",{exact:true}).waitFor();
   await page.waitForFunction(src=>[...document.querySelectorAll("dialog[open] img")].some(i=>i.src===src),"data:image/png;base64,"+readFileSync(beforeProduction).toString("base64"));
-  await click(inspector,"↳ Project text");await field(inspector,"text").fill("Refactored production content");
+  await click(inspector,"Project text");await field(inspector,"text").fill("Refactored production content");
   const changed=structuredClone(existing.composition);changed.nodes.find(n=>n.componentKey==="sample.project.counter").props.label="Live source change";
   const updated=await uiClient.apply(projectId,{key:"dashboard",label:existing.label,expectedRevision:existing.revision,composition:changed,scenario:existing.scenario});
   await click(studio,"Apply linked screen");await studio.getByText(/HTTP 400/).waitFor();assert.equal((await uiClient.acquire(projectId,"dashboard")).revision,updated.revision);
@@ -86,8 +86,8 @@ async function studioJourney(port,manifest,temp,sourceFile){
   const appliedPng=join(temp,"applied-dashboard.png");await completed(launch(temp,{UCS_PROJECT_SCREENS:sourceFile,UCS_PRODUCTION_SCREEN:"dashboard",UCS_PRODUCTION_OUTPUT:appliedPng}));
   await page.waitForFunction(src=>[...document.querySelectorAll("dialog[open] img")].some(i=>i.src===src),"data:image/png;base64,"+readFileSync(appliedPng).toString("base64"));
   await click(studio,"Export composition file");await studio.getByText("Composition file exported",{exact:true}).waitFor();assert.deepEqual(JSON.parse(readFileSync(join(temp,"exported-source.json"),"utf8")),result.composition);
-  await click(studio,"Acquire composition file");await studio.getByText("Composition file acquired",{exact:true}).waitFor();await click(inspector,"↳ Project text");assert.equal(await field(inspector,"text").inputValue(),"Refactored production content");
-  await click(studio,"Acquire project screen");await studio.getByText("Project screen acquired",{exact:true}).waitFor();await click(inspector,"↳ Project text");assert.equal(await field(inspector,"text").inputValue(),"Refactored production content");
+  await click(studio,"Acquire composition file");await studio.getByText("Composition file acquired",{exact:true}).waitFor();await click(inspector,"Project text");assert.equal(await field(inspector,"text").inputValue(),"Refactored production content");
+  await click(studio,"Acquire project screen");await studio.getByText("Project screen acquired",{exact:true}).waitFor();await click(inspector,"Project text");assert.equal(await field(inspector,"text").inputValue(),"Refactored production content");
   await studio.getByRole("button",{name:"Add screen",exact:true}).click();await click(rail,"Project text");await field(inspector,"text").fill("New production page");await field(studio,"New project screen key").fill("new-page");await click(studio,"Create project screen");await studio.getByText("Project source applied",{exact:true}).waitFor();
   const created=await uiClient.acquire(projectId,"new-page");assert.equal(created.composition.nodes[0].props.text,"New production page");const createdPng=join(temp,"created-page.png");await completed(launch(temp,{UCS_PROJECT_SCREENS:sourceFile,UCS_PRODUCTION_SCREEN:"new-page",UCS_PRODUCTION_OUTPUT:createdPng}));await page.waitForFunction(src=>[...document.querySelectorAll("dialog[open] img")].some(i=>i.src===src),"data:image/png;base64,"+readFileSync(createdPng).toString("base64"));
   await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();assert.deepEqual(errors,[]);

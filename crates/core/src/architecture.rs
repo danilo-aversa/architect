@@ -691,7 +691,8 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let facet=|key:&str|a.get(key).and_then(Value::as_str).unwrap_or("");
     let (surface,task,state,viewport,modality)=(facet("surface"),facet("task"),facet("state"),facet("viewport"),facet("modality"));
     ensure!([surface,task,state,viewport,modality].iter().all(|s|s.len()<=512),"Facet too long");
-    let mut st=c.prepare(&format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=?1 AND archived=?2 AND (?3='' OR instr(lower(name||' '||description||' '||model_json),lower(?3))>0)
+    let mut st=c.prepare(&format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=?1 AND archived=?2 AND (?3='' OR id=?3 COLLATE NOCASE OR instr(lower(name||' '||description||' '||model_json),lower(?3))>0
+          OR (?15<>'[]' AND EXISTS (SELECT 1 FROM json_each(?15) f WHERE instr(lower(name||' '||description),f.value)>0)))
       AND (?4='all' OR (?4='ui' AND kind='UI pattern') OR (?4='model' AND kind<>'UI pattern'))
       AND (?5='' OR (kind='UI pattern' AND COALESCE(json_extract(model_json,'$.ui.subtype'),'Pattern')=?5))
       AND ((?6='' AND ?7='' AND ?8='' AND ?9='' AND ?10='') OR (kind='UI pattern' AND EXISTS(SELECT 1 FROM json_each(model_json,'$.ui.scenarios') s WHERE
@@ -702,8 +703,8 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
       AND (?10='' OR COALESCE(json_extract(s.value,'$.modality'),'')='' OR lower(json_extract(s.value,'$.modality'))=lower(?10)))))
       AND (?11='' OR kind=?11)
       AND (NOT ?12 OR (kind='UI pattern' AND COALESCE(json_extract(model_json,'$.ui.subtype'),'Pattern') NOT IN ('Study','Prototype')))
-      ORDER BY CASE WHEN ?3<>'' AND json_extract(model_json,'$.ui.key')=?3 THEN 0 ELSE 1 END,CASE WHEN status='Retired' THEN 1 ELSE 0 END,name COLLATE NOCASE,id LIMIT ?13 OFFSET ?14"))?;
-    let mut rows=st.query_map(params![p,archived,query,domain,subtype,surface,task,state,viewport,modality,kind,ui_references_only,l+1,o],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+      ORDER BY CASE WHEN ?3<>'' AND json_extract(model_json,'$.ui.key')=?3 THEN 0 WHEN id=?3 COLLATE NOCASE OR name=?3 COLLATE NOCASE THEN 0 ELSE 1 END,CASE WHEN status='Retired' THEN 1 ELSE 0 END,name COLLATE NOCASE,id LIMIT ?13 OFFSET ?14"))?;
+    let mut rows=st.query_map(params![p,archived,query,domain,subtype,surface,task,state,viewport,modality,kind,ui_references_only,l+1,o,serde_json::to_string(&context::query::concept_forms(query))?],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     for v in &mut rows{
         let description=v["description"].as_str().unwrap_or("");let short=context::clip(description,320).to_owned();v["description"]=json!(short);
         if v["kind"]=="UI pattern"{
@@ -917,7 +918,40 @@ fn shared_archived_relations(c:&Connection,p:&str,i:&str,a:&Value,kind:&str,limi
     }
     shared_page(a,items,more,offset,json!({"entityId":i,"targetKind":kind,"archived":true}))
 }
+// Incoming declared links for an AI-visible Knowledge record. Apply the
+// endpoint filters before paging so every returned row is usable.
+fn shared_note_relations(c: &Connection, p: &str, a: &Value) -> Result<Value> {
+    let note = id(a,"id")?;
+    ensure!(a["archived"]!=true,"Knowledge backlinks show active links only");
+    ensure!(matches!(a["targetKind"].as_str(), None | Some("all" | "entity")),
+        "Knowledge backlinks target architecture entities");
+    let visible: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM notes
+        WHERE project_id=? AND id=? AND visibility='AI' AND archived=0)",
+        params![p,note], |r| r.get(0))?;
+    ensure!(visible,"Visible record not found");
+    let (limit,offset)=page(a);
+    let limit=a["limit"].as_i64().unwrap_or(limit.min(5)).clamp(1,20);
+    let mut statement=c.prepare("SELECT e.id,e.revision,e.relation,n.id,n.name,n.kind,n.status,n.revision
+        FROM architecture_edges e JOIN architecture_entities n ON n.project_id=e.project_id AND n.id=e.from_id
+        WHERE e.project_id=? AND e.target_kind='note' AND e.target_id=? AND e.archived=0 AND n.archived=0
+        ORDER BY e.relation,e.id LIMIT ? OFFSET ?")?;
+    let mut items=statement.query_map(params![p,note,limit+1,offset], |r| {
+        let title: String=r.get(4)?;
+        Ok(json!({"id":r.get::<_,String>(0)?,"revision":r.get::<_,i64>(1)?.to_string(),
+            "relation":r.get::<_,String>(2)?,"direction":"incoming","targetKind":"entity","provenance":"Declared",
+            "target":{"id":r.get::<_,String>(3)?,"name":context::clip(&title,128),"kind":r.get::<_,String>(5)?,
+                "status":r.get::<_,String>(6)?,"revision":r.get::<_,i64>(7)?.to_string()}}))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let more=items.len()>limit as usize;
+    items.truncate(limit as usize);
+    shared_page(a,items,more,offset,json!({"noteId":note,"targetKind":"entity"}))
+}
 fn shared_relations(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    match a["subjectKind"].as_str() {
+        Some("note") => return shared_note_relations(c,p,a),
+        None | Some("entity") => (),
+        _ => bail!("Unknown relationship subject kind"),
+    }
     let i=id(a,"id")?;let v=entity(c,p,i)?;if a["archived"]!=true{active(&v)?;}
     let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20);let(_,offset)=page(a);
     let kind=a.get("targetKind").and_then(Value::as_str).unwrap_or("all");
@@ -968,7 +1002,7 @@ fn shared_external_relations(c:&Connection,p:&str,i:&str,a:&Value,kind:&str,limi
     }
     shared_page(a,items,more,offset,json!({"entityId":i,"targetKind":kind}))
 }
-fn shared_sources(c:&Connection,p:&str,i:&str,a:&Value,limit:i64,offset:i64)->Result<Value>{
+pub(super) fn shared_sources(c:&Connection,p:&str,i:&str,a:&Value,limit:i64,offset:i64)->Result<Value>{
     // Snapshot scope is injected by the bridge, never accepted from an AI tool schema.
     let allowed=repository::shared_reference_index(c,p,a)?;
     let attachment=root_revision(c,p)?;
@@ -1018,6 +1052,7 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("component.nav-button","NavButton","Component","Persistent route navigation with current-state semantics.","sidebar","navigate","apps/desktop/renderer/ui/Structure.tsx"),
       ("component.list-row","ListRow","Component","Select a record from a collection; preserve selection semantics.","collection","select","apps/desktop/renderer/ui/Collections.tsx"),
       ("layout.workspace-page","WorkspacePage","Layout","Permanent full-height workspace, one title, contextual header actions; no page close.","workspace","navigate","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("component.documentation-workspace","DocumentationWorkspace","Layout","Pair a hierarchical index with a reader and keep the compact index within the window.","collection","navigate","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.collection-header","CollectionHeader","Component","Collection label and icon-only creation action.","collection","create","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.record-toolbar","RecordToolbar","Component","Revision/status and record actions outside scrolling body.","editor","edit","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.workspace-empty","WorkspaceEmpty","Component","Consistent empty collection or unselected editor.","workspace","empty","apps/desktop/renderer/ui/Workspace.tsx"),
@@ -1074,6 +1109,7 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("component.loading-badge","LoadingBadge","Component","Indicate a specific ongoing small operation.","detail","progress","apps/desktop/renderer/ui/Feedback.tsx"),
       ("component.loading-state","LoadingState","Component","Replace an unavailable content region while loading, not the entire app unnecessarily.","workspace","progress","apps/desktop/renderer/ui/Feedback.tsx"),
       ("component.markdown-blocks","MarkdownBlocks","Component","Render parsed Markdown blocks in a larger composed view.","detail","read","apps/desktop/renderer/ui/MarkdownView.tsx"),
+      ("component.document-reader","DocumentReader","Component","Read Markdown with breadcrumbs, ordered navigation and a keyboard-accessible heading outline.","detail","read","apps/desktop/renderer/ui/MarkdownView.tsx"),
       ("component.markdown-view","MarkdownView","Component","Render safe Markdown using the shared parser; do not execute markup.","detail","read","apps/desktop/renderer/ui/MarkdownView.tsx"),
       ("component.metrics","Metrics","Component","Show a compact set of actual labelled numeric or status metrics.","detail","inspect","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.navigation-frame","NavigationFrame","Layout","Compose persistent navigation around content.","workspace","navigate","apps/desktop/renderer/ui/Navigation.tsx"),
@@ -1373,7 +1409,7 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
         let seed=json!({"projectId":p});
-        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],122);
+        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],124);
         let contract:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/contract.json")).unwrap();
         for name in contract["components"].as_array().unwrap(){let found:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND kind='UI pattern' AND name=?2)",params![p,name.as_str().unwrap()],|r|r.get(0)).unwrap();assert!(found,"Missing UI catalogue component {}",name);}
         assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);
@@ -1700,6 +1736,13 @@ mod tests{
         let a=json!({"projectId":p,"id":e["id"],"targetKind":"note","budgetBytes":1024,"limit":1});
         let r=dispatch(&mut c,"architecture.shared.relations",&a).unwrap();
         assert_eq!(r["items"][0]["target"]["name"],"AI_VISIBLE_NOTE");assert!(r["nextOffset"].is_null());assert!(!r.to_string().contains("PRIVATE_"));
+        let mut back=json!({"projectId":p,"id":public,"subjectKind":"note","limit":1,"budgetBytes":1024});
+        let incoming=dispatch(&mut c,"architecture.shared.relations",&back).unwrap();
+        assert_eq!(incoming["items"][0]["target"]["id"],e["id"]);
+        assert_eq!(incoming["items"][0]["direction"],"incoming");
+        assert!(!incoming.to_string().contains("PRIVATE_"));
+        back["id"]=json!(private);
+        assert!(dispatch(&mut c,"architecture.shared.relations",&back).is_err());
         let mut hidden=a.clone();hidden["targetKind"]=json!("source");assert!(dispatch(&mut c,"architecture.shared.relations",&hidden).is_err());
         let mut e=e;e["description"]=json!("🌊 \"\\\n".repeat(900));let expected=e["description"].as_str().unwrap().to_owned();dispatch(&mut c,"architecture.save",&e).unwrap();
         let mut req=json!({"projectId":p,"id":e["id"],"revision":"2","bodyOffset":0,"budgetBytes":1024});let mut all=String::new();

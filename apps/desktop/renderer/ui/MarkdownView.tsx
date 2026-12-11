@@ -1,16 +1,22 @@
-import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { inlineMarkdown, parseMarkdown, type Block } from "./markdown.js";
 import { Icon, IconButton, type IconName } from "./Icon.js";
 import { Button } from "./Buttons.js";
+import {AccordionSection} from "./Collections.js";
+import {ReaderPane} from "./Workspace.js";
 
-function inline(text:string):ReactNode{
+type EditorialLink={href:string;open:()=>void};
+type ResolveLink=(destination:string)=>EditorialLink|undefined;
+function inline(text:string,resolveLink?:ResolveLink):ReactNode{
   return inlineMarkdown(text).map((part,i)=>{
     switch(part.kind){
       case "strong":return <strong key={i}>{part.text}</strong>;
       case "emphasis":return <em key={i}>{part.text}</em>;
       case "code":return <code key={i}>{part.text}</code>;
-      // Library intentionally keeps links inert until trusted navigation is defined.
-      case "link":return <span key={i} className="wb-md-link" title={part.destination}>{part.text}</span>;
+      case "link":{
+       const link=part.destination?resolveLink?.(part.destination):undefined;
+       return link?<a key={i} href={link.href} className="wb-md-link" onClick={event=>{event.preventDefault();link.open();}}>{part.text}</a>:<span key={i} className="wb-md-link" title={part.destination}>{part.text}</span>;
+      }
       default:return <Fragment key={i}>{part.text}</Fragment>;
     }
   });
@@ -34,7 +40,7 @@ function CodeBlock({text,documentScope}:{text:string;documentScope:object}){
   }
   return <div className="wb-md-code-block"><div className="wb-md-code-toolbar"><span>Code</span><span role="status">{status}</span><IconButton name="copy" label="Copy code" onClick={()=>{void copy();}}/></div><pre className="wb-code"><code>{text}</code></pre></div>;
 }
-function MarkdownTable({head,rows}:{head:readonly string[];rows:readonly (readonly string[])[]}){
+function MarkdownTable({head,rows,resolveLink}:{head:readonly string[];rows:readonly (readonly string[])[];resolveLink?:ResolveLink}){
   const section=useRef<HTMLDivElement>(null),scroll=useRef<HTMLDivElement>(null),table=useRef<HTMLTableElement>(null);
   const [expanded,setExpanded]=useState(false),[canExpand,setCanExpand]=useState(false);
   const id=useId();
@@ -56,25 +62,25 @@ function MarkdownTable({head,rows}:{head:readonly string[];rows:readonly (readon
     return()=>observer.disconnect();
   },[head,rows,expanded]);
   return <div ref={section} className="wb-md-table" data-expanded={expanded}>
-    {(canExpand||expanded)&&<div className="wb-md-table-toolbar"><Button size="small" aria-controls={id} aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?"Restore reading width":"Expand table"}</Button></div>}
+    {(canExpand||expanded)&&<div className="wb-md-table-toolbar"><Button icon="fit" size="small" aria-controls={id} aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?"Restore reading width":"Expand table"}</Button></div>}
     <div ref={scroll} id={id} className="wb-md-table-scroll" role="region" aria-label="Markdown table" tabIndex={0}>
-      <table ref={table} style={{minInlineSize:`${columns*8}rem`}}><thead><tr>{head.map((cell,i)=><th key={i} scope="col">{inline(cell)}</th>)}{columns>head.length&&<th colSpan={columns-head.length} aria-label="No authored heading"/>}</tr></thead>
-      <tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{inline(cell)}</td>)}{columns>row.length&&<td colSpan={columns-row.length}/>}</tr>)}</tbody></table>
+      <table ref={table} style={{minInlineSize:`${columns*8}rem`}}><thead><tr>{head.map((cell,i)=><th key={i} scope="col">{inline(cell,resolveLink)}</th>)}{columns>head.length&&<th colSpan={columns-head.length} aria-label="No authored heading"/>}</tr></thead>
+      <tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{inline(cell,resolveLink)}</td>)}{columns>row.length&&<td colSpan={columns-row.length}/>}</tr>)}</tbody></table>
     </div>
   </div>;
 }
-function renderBlock(block:Block,index:number,prefix:string,documentScope:object):ReactNode{
+function renderBlock(block:Block,index:number,prefix:string,documentScope:object,resolveLink?:ResolveLink):ReactNode{
   switch(block.kind){
     case "heading":{
       const Heading=("h"+block.level) as "h1"|"h2"|"h3"|"h4"|"h5"|"h6";
       // S11's parser owns the optional authored anchor. This renderer never
       // generates a durable section ID, resolves typed references or adopts it.
       const sectionId="sectionId" in block&&typeof block.sectionId==="string"?block.sectionId:undefined;
-      return <Fragment key={index}><Heading id={prefix+"-heading-"+index} tabIndex={-1}>{inline(block.text)}</Heading>
+      return <Fragment key={index}><Heading id={prefix+"-heading-"+index} tabIndex={-1}>{inline(block.text,resolveLink)}</Heading>
         {sectionId&&<p className="wb-detail">Authored section identifier: <code>{sectionId}</code> (documentary)</p>}
       </Fragment>;
     }
-    case "paragraph":return <p key={index}>{inline(block.text)}</p>;
+    case "paragraph":return <p key={index}>{inline(block.text,resolveLink)}</p>;
     case "rule":return <hr key={index}/>;
     case "code":return <CodeBlock key={index} text={block.text} documentScope={documentScope}/>;
     case "quote":{
@@ -83,23 +89,23 @@ function renderBlock(block:Block,index:number,prefix:string,documentScope:object
         const item=callouts[match[1]!.toUpperCase() as keyof typeof callouts];
         return <aside key={index} className="wb-md-callout" data-tone={item.tone} aria-label={item.title}>
           <div className="wb-md-callout-heading"><Icon name={item.icon}/><strong>{item.title}</strong></div>
-          <div className="wb-md-quote-body">{inline(block.text.slice(match[0].length))}</div>
+          <div className="wb-md-quote-body">{inline(block.text.slice(match[0].length),resolveLink)}</div>
         </aside>;
       }
-      return <blockquote key={index}>{inline(block.text)}</blockquote>;
+      return <blockquote key={index}>{inline(block.text,resolveLink)}</blockquote>;
     }
     case "list":{
       const List=block.ordered?"ol":"ul";
       return <List key={index}>{block.items.map((item,i)=>{
         const task=/^\[([ xX])\]\s+(.+)$/.exec(item);
-        if(task)return <li key={i} className="wb-md-task"><span className="wb-md-task-mark" role="img" aria-label={task[1]===" "?"Authored checkbox: unchecked":"Authored checkbox: checked"} data-checked={task[1]!==" "}>{task[1]!==" "&&<Icon name="check"/>}</span><span>{inline(task[2]!)}</span></li>;
-        return <li key={i}>{inline(item)}</li>;
+        if(task)return <li key={i} className="wb-md-task"><span className="wb-md-task-mark" role="img" aria-label={task[1]===" "?"Authored checkbox: unchecked":"Authored checkbox: checked"} data-checked={task[1]!==" "}>{task[1]!==" "&&<Icon name="check"/>}</span><span>{inline(task[2]!,resolveLink)}</span></li>;
+        return <li key={i}>{inline(item,resolveLink)}</li>;
       })}</List>;
     }
     case "table":{
       const [head,...rows]=block.rows;
       if(!head)return null;
-      return <MarkdownTable key={index} head={head} rows={rows}/>;
+      return <MarkdownTable key={index} head={head} rows={rows} resolveLink={resolveLink}/>;
     }
   }
 }
@@ -116,5 +122,127 @@ export function MarkdownBlocks({blocks,label="Markdown document",instanceId}:{in
   const prefix=useId();
   const documentScope=useMemo(()=>({}),[blocks,label]);
   const headings=blocks.flatMap((block,index)=>block.kind==="heading"?[{index,level:block.level,text:block.text}]:[]);
-  return <article data-composition-id={instanceId} className="wb-markdown" aria-label={label}>{headings.length>0&&<details className="wb-md-outline"><summary>Contents</summary><div className="wb-md-outline-items">{headings.map(h=><Button key={h.index} size="small" aria-label={"Go to heading level "+h.level+": "+h.text} style={{paddingInlineStart:(Math.min(h.level,3)-1)*12+8}} onClick={event=>{const target=event.currentTarget.ownerDocument.getElementById(prefix+"-heading-"+h.index);target?.scrollIntoView({block:"start"});target?.focus({preventScroll:true});}}>{h.text}</Button>)}</div></details>}{blocks.map((block,index)=>renderBlock(block,index,prefix,documentScope))}</article>;
+  return <article data-composition-id={instanceId} className="wb-markdown" aria-label={label}>{headings.length>0&&<AccordionSection label="Contents"><div className="wb-md-outline-items">{headings.map(h=><Button key={h.index} size="small" variant="link" aria-label={"Go to heading level "+h.level+": "+h.text} onClick={event=>{const target=event.currentTarget.ownerDocument.getElementById(prefix+"-heading-"+h.index);target?.scrollIntoView({block:"start"});target?.focus({preventScroll:true});}}>{h.text}</Button>)}</div></AccordionSection>}{blocks.map((block,index)=>renderBlock(block,index,prefix,documentScope))}</article>;
+}
+
+type ReaderLink={label:string;onSelect:()=>void};
+type ReaderHeading={index:number;level:number;text:string;slug:string;authored?:string};
+
+export function DocumentReader({pageId,title,description,source,label,breadcrumbs=[],previous,next,notice,children}:{
+ pageId:string;title:string;description?:string;source?:string;label:string;
+ breadcrumbs?:readonly ReaderLink[];previous?:ReaderLink;next?:ReaderLink;notice?:ReactNode;children?:ReactNode;
+}){
+ const id=useId();
+ const blocks=useMemo(()=>parseMarkdown(source??""),[source]);
+ const headings=useMemo(()=>{
+  const used=new Set<string>();
+  return blocks.flatMap((block,index):ReaderHeading[]=>{
+   if(block.kind!=="heading")return [];
+   const text=inlineMarkdown(block.text).map(part=>part.text).join("");
+   const base=text.normalize("NFC").toLocaleLowerCase().replace(/[^\p{L}\p{N}_ -]/gu,"").trim().replace(/ +/g,"-")||"section";
+   let slug=base,ordinal=1;
+   while(used.has(slug))slug=base+"-"+ordinal++;
+   used.add(slug);
+   const authored="sectionId" in block&&typeof block.sectionId==="string"?block.sectionId:undefined;
+   return [{index,level:block.level,text,slug,authored}];
+  });
+ },[blocks]);
+ const [linkError,setLinkError]=useState("");
+ const baseLevel=Math.min(...headings.map(h=>h.level));
+ const scroll=useRef<HTMLDivElement>(null),article=useRef<HTMLElement>(null),outline=useRef<HTMLElement>(null);
+ const positions=useRef(new Map<string,number>());
+ const [active,setActive]=useState<number|undefined>();
+ const documentScope=useMemo(()=>({}),[pageId,blocks]);
+ useLayoutEffect(()=>{
+  if(!scroll.current)return;
+  scroll.current.scrollTop=positions.current.get(pageId)??0;
+ },[pageId]);
+ useEffect(()=>{
+  const body=scroll.current,content=article.current,view=body?.ownerDocument.defaultView;
+  if(!body||!content||!view)return;
+  const targets=headings.map(h=>({index:h.index,element:body.ownerDocument.getElementById(id+"-heading-"+h.index)}));
+  let frame=0;
+  function update(){
+   if(!body)return;
+   const top=body.getBoundingClientRect().top+56;
+   let current:number|undefined=targets[0]?.index;
+   for(const target of targets){
+    if(!target.element||target.element.getBoundingClientRect().top>top)break;
+    current=target.index;
+   }
+   if(body.scrollHeight>body.clientHeight+1&&body.scrollTop+body.clientHeight>=body.scrollHeight-3)current=targets.at(-1)?.index;
+   setActive(current);
+  }
+  function queue(){if(view){view.cancelAnimationFrame(frame);frame=view.requestAnimationFrame(update);}}
+  const resize=new ResizeObserver(queue);
+  resize.observe(body);resize.observe(content);
+  function handleScroll(){
+   if(!body)return;
+   positions.current.set(pageId,body.scrollTop);
+   if(positions.current.size>50)positions.current.delete(positions.current.keys().next().value!);
+   queue();
+  }
+  body.addEventListener("scroll",handleScroll,{passive:true});
+  update();
+  return()=>{view.cancelAnimationFrame(frame);resize.disconnect();body.removeEventListener("scroll",handleScroll);};
+ },[headings,id,pageId]);
+ useEffect(()=>{
+  const current=outline.current?.querySelector<HTMLElement>('[aria-current="location"]');
+  const panel=current?.closest<HTMLElement>(".ar-reader-pane-scroll");
+  if(!current||!panel||!panel.getClientRects().length)return;
+  const row=current.getBoundingClientRect(),box=panel.getBoundingClientRect();
+  if(row.top<box.top||row.bottom>box.bottom)panel.scrollTop+=row.top-box.top-panel.clientHeight/3;
+ },[active]);
+ function jump(index:number){
+  const body=scroll.current,target=body?.ownerDocument.getElementById(id+"-heading-"+index);
+  if(!body||!target)return;
+  const popup=target.closest(".ar-document-page")?.querySelector<HTMLElement>('.ar-reader-pane-scroll:popover-open');
+  const view=body.ownerDocument.defaultView;
+  const reduced=view?.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const move=()=>{
+   target.focus({preventScroll:true});
+   setActive(index);
+   body.scrollTo({top:body.scrollTop+target.getBoundingClientRect().top-body.getBoundingClientRect().top-18,behavior:reduced?"instant":"smooth"});
+  };
+  if(popup&&view){popup.hidePopover();view.requestAnimationFrame(move);}else move();
+ }
+ function resolveLink(destination:string):EditorialLink|undefined{
+  if(destination.startsWith("#")){
+   let slug:string;
+   try{slug=decodeURIComponent(destination.slice(1));}catch{return;}
+   const heading=headings.find(h=>h.authored===slug||h.slug===slug);
+   return heading?{href:"#"+id+"-heading-"+heading.index,open:()=>jump(heading.index)}:undefined;
+  }
+  if(!window.architect?.openDocumentLink)return;
+  try{
+   const url=new URL(destination);
+   if(!["https:","http:"].includes(url.protocol)||url.username||url.password)return;
+   return {href:url.href,open:()=>{setLinkError("");void window.architect.openDocumentLink?.(url.href).catch(()=>setLinkError("Could not open this link."));}};
+  }catch{return;}
+ }
+ return <div className="ar-document-page" data-outline={!!headings.length}>
+  <div className="ar-document-scroll" ref={scroll} role="region" aria-label={label} tabIndex={0}>
+   <article className="ar-reader-article" ref={article}>
+    {breadcrumbs.length>0&&<nav aria-label="Breadcrumb" className="ar-reader-breadcrumb"><ol>{breadcrumbs.map((item,i)=><li key={i}><Button variant="link" size="small" onClick={item.onSelect}>{item.label}</Button><Icon name="next"/></li>)}</ol></nav>}
+    <h2>{title}</h2>
+    {description&&<p className="reader-summary">{description}</p>}
+    {notice}
+    {!!blocks.length&&<div className="wb-markdown">{blocks.map((block,index)=>renderBlock(block,index,id,documentScope,resolveLink))}</div>}
+    {linkError&&<p role="alert">{linkError}</p>}
+    {children}
+    {(previous||next)&&<nav className="ar-reader-neighbours" aria-label="Adjacent pages">
+     {previous&&<Button variant="outline" icon="previous" aria-label={"Previous page: "+previous.label} onClick={previous.onSelect}><span><small>Previous</small>{previous.label}</span></Button>}
+     {next&&<Button variant="outline" icon="next" aria-label={"Next page: "+next.label} onClick={next.onSelect}><span><small>Next</small>{next.label}</span></Button>}
+    </nav>}
+   </article>
+  </div>
+  {!!headings.length&&<ReaderPane side="outline" label="On this page">
+   <nav className="ar-reader-outline" aria-label="On this page" ref={outline}>
+    <h3>On this page</h3>
+    <ul>{headings.map(h=><li key={h.index} data-level={Math.min(3,h.level-baseLevel)}>
+     <a href={"#"+id+"-heading-"+h.index} aria-current={active===h.index?"location":undefined} onClick={e=>{e.preventDefault();jump(h.index);}}>{h.text}</a>
+    </li>)}</ul>
+   </nav>
+  </ReaderPane>}
+ </div>;
 }

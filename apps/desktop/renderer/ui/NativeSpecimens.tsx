@@ -19,11 +19,11 @@ import {ApplicationFrame,ApplicationTitlebar,type WindowControls} from "./Applic
 import {ShellSurface} from "./ShellSurface.js";
 import {defaultSectionLayout} from "./layout-model.js";
 import {Layout,Text,ScrollableContent,RecordTitleInput,Form,FieldGroup,FieldLabel,FieldInput,FieldSelect,FieldOption,FieldTextArea,NavButton,ConnectionDot,EditableGrid,GridHead,GridBody,GridRow,GridHeader,GridCell} from "./Structure.js";
-import {CollectionHeader,WorkspaceEmpty,Metrics,RecordToolbar,RecordBody,PrototypeCanvas,PrototypeImage,PrototypeComparison,WorkspacePage,WorkspaceNavigation} from "./Workspace.js";
+import {CollectionHeader,WorkspaceEmpty,Metrics,RecordToolbar,RecordBody,PrototypeCanvas,PrototypeImage,PrototypeComparison,WorkspacePage,WorkspaceNavigation,DocumentationWorkspace} from "./Workspace.js";
 import {StudioEditor,StudioPlayer,StudioWindow,type StudioDocument,type StudioNode} from "./PrototypeStudio.js";
 import {NativeInstance,NativeButton,nativeInstanceKind} from "./NativeInstances.js";
 import {ExternalStudio,ExternalPlayer,type ExternalDesign} from "./ExternalStudio.js";
-import {MarkdownView,MarkdownBlocks} from "./MarkdownView.js";
+import {MarkdownView,MarkdownBlocks,DocumentReader} from "./MarkdownView.js";
 import {SourceEditor} from "./SourceEditor.js";
 import type {DataRow,DataColumn} from "./data-model.js";
 
@@ -44,7 +44,7 @@ const sizes:ButtonSize[]=["small","medium","large"];
 // Valid 1x1 PNG for the actual image component's mechanics; not a screen capture.
 const png="89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c020000000b4944415478da6364f80f00010501012718e3660000000049454e44ae426082";
 const iconNames:IconName[]=["folder","file","copy","save","edit","remove","success","error","help","bell","clock","map","view","settings","search","add","close","warning","info","busy","expand","up","down","check","minus","filter","next","menu","more","workbench","office","studio","lab","library","maximize","pin","github","archive","chat","tasks","architecture","ai","document"];
-const known=new Set(["native-component-preview","button","nav-button","list-row","collection-header","record-toolbar","workspace-empty","accordion","modal","accordion-group","action-menu","activity-panel","activity-status","application-frame","architect-shell","application-titlebar","armed-action","autocomplete","banner","breadcrumb","browser-tabs","button-group","checkbox","command-palette","connection-dot","context-menu","data-table","divider","dropdown","editable-grid","empty-state","field-counter","field-group","field-input","field-label","field-option","field-select","field-text-area","filter-chip","form","architecture-graph","graph-node-card","graph-node-glyph","grid-body","grid-cell","grid-head","grid-header","grid-row","icon","icon-button","interactive-popover","layout","loading-badge","loading-state","markdown-blocks","markdown-view","metrics","navigation-frame","notification-center","number-field","overflow-toolbar","pagination","panel","password-field","progress-bar","studio-editor","studio-player","external-studio","external-player","studio-window","prototype-canvas","prototype-comparison","prototype-image","radio-group","read-only-value","record-body","record-title-input","relative-date","rich-tooltip","scroll-region","scrollable-content","search-field","secondary-navigation","selectable-card","series-bars","setting-row","shell-surface","slider","source-editor","split-button","split-pane","status-badge","switch","tag","text","text-area","text-field","toast-stack","toggle-button","token-input","tooltip","tree-view","workspace-navigation"]);
+const known=new Set(["native-component-preview","button","nav-button","list-row","collection-header","record-toolbar","workspace-empty","accordion","modal","accordion-group","action-menu","activity-panel","activity-status","application-frame","architect-shell","application-titlebar","armed-action","autocomplete","banner","breadcrumb","browser-tabs","button-group","checkbox","command-palette","connection-dot","context-menu","data-table","divider","dropdown","editable-grid","empty-state","field-counter","field-group","field-input","field-label","field-option","field-select","field-text-area","filter-chip","form","architecture-graph","graph-node-card","graph-node-glyph","grid-body","grid-cell","grid-head","grid-header","grid-row","icon","icon-button","interactive-popover","layout","loading-badge","loading-state","markdown-blocks","markdown-view","document-reader","documentation-workspace","metrics","navigation-frame","notification-center","number-field","overflow-toolbar","pagination","panel","password-field","progress-bar","studio-editor","studio-player","external-studio","external-player","studio-window","prototype-canvas","prototype-comparison","prototype-image","radio-group","read-only-value","record-body","record-title-input","relative-date","rich-tooltip","scroll-region","scrollable-content","search-field","secondary-navigation","selectable-card","series-bars","setting-row","shell-surface","slider","source-editor","split-button","split-pane","status-badge","switch","tag","text","text-area","text-field","toast-stack","toggle-button","token-input","tooltip","tree-view","workspace-navigation"]);
 export function hasNativeSpecimen(key:string){return key==="layout.workspace-page"||key.startsWith("component.")&&known.has(key.slice(10));}
 export function nativeSpecimenKeys(){return [...known].map(k=>"component."+k).concat("layout.workspace-page");}
 
@@ -86,7 +86,7 @@ function Specimen({componentKey}:{componentKey:string}){
  case "banner":specimen=<>{(["info","success","warning","danger"] as const).map(tone=><Banner key={tone} title={tone} message="Example message" tone={tone}/>)}</>;break;
  case "breadcrumb":specimen=<Breadcrumb items={[{id:"root",label:"Project",icon:"folder",run:()=>act("Project")},{id:"item",label:"Knowledge"}]}/>;break;
  case "browser-tabs":specimen=<BrowserTabs tabs={tabs} active={active} onSelect={setActive} onClose={id=>{setTabs(t=>t.filter(v=>v.id!==id));if(active===id)setActive(tabs.find(v=>v.id!==id)?.id||"");}} onMove={(from,to)=>setTabs(t=>{const a=[...t],i=a.findIndex(v=>v.id===from),j=a.findIndex(v=>v.id===to);if(i>=0&&j>=0)a.splice(j,0,a.splice(i,1)[0]);return a;})} onAdd={()=>{const id=crypto.randomUUID();setTabs(t=>[...t,{id,label:"New tab",content:"New tab",closable:true}]);setActive(id);}}/>;break;
- case "button-group":specimen=<><ButtonGroup label="Joined buttons" joined><Button variant="primary">Records</Button><Button>Documents</Button></ButtonGroup><ButtonGroup label="Separate buttons"><Button>First</Button><Button>Second</Button></ButtonGroup></>;break;
+ case "button-group":specimen=<><ButtonGroup label="Joined buttons" joined><Button icon="library" variant="primary">Records</Button><Button icon="library">Documents</Button></ButtonGroup><ButtonGroup label="Separate buttons"><Button icon="previous">First</Button><Button icon="office">Second</Button></ButtonGroup></>;break;
  case "checkbox":specimen=<>{instance("component.checkbox","Checked",{selected:true})}{instance("component.checkbox","Unchecked",{selected:false})}{instance("component.checkbox","Disabled",{selected:false,state:"Disabled"})}</>;break;
  case "command-palette":specimen=<CommandPalette commands={actions.map(a=>({...a,category:"Command"}))}/>;break;
  case "connection-dot":specimen=<div className="native-specimen-row"><ConnectionDot/> Online <ConnectionDot className="online"/> Connected</div>;break;
@@ -95,24 +95,26 @@ function Specimen({componentKey}:{componentKey:string}){
  case "divider":specimen=<><Text>Above divider</Text><Divider/><Text>Below divider</Text><div className="native-specimen-row">Left<Divider orientation="vertical"/>Right</div></>;break;
  case "dropdown":specimen=<><Dropdown label="Options" options={options} value={choice} onChange={setChoice}/><Dropdown label="Searchable" options={options} value={choice} onChange={setChoice} searchable/><Dropdown label="Disabled" options={options} value={choice} onChange={setChoice} disabled/></>;break;
  case "editable-grid":case "grid-head":case "grid-body":case "grid-row":case "grid-header":case "grid-cell":specimen=sampleTable;break;
- case "empty-state":specimen=<EmptyState message="No matching records" description="Example empty state" action={<Button variant="primary" onClick={()=>act("Create")}>Create</Button>}/>;break;
+ case "empty-state":specimen=<EmptyState message="No matching records" description="Example empty state" action={<Button icon="add" variant="primary" onClick={()=>act("Create")}>Create</Button>}/>;break;
  case "field-counter":specimen=<>{field}<FieldCounter count={value.length} max={128}/></>;break;
  case "field-group":specimen=<><FieldGroup>{field}<Checkbox label="Enabled" checked={checked} onChange={setChecked}/></FieldGroup><FieldGroup disabled><TextField label="Disabled group" value={value} onChange={setValue}/></FieldGroup></>;break;
  case "field-input":case "field-label":specimen=<>{instance(componentKey,"Name",{value:"Example value"})}{instance(componentKey,"Disabled",{value:"Read only",state:"Disabled"})}</>;break;
  case "field-option":case "field-select":specimen=instance(componentKey,"Options",{value:"First option\nSecond option\nThird option"});break;
  case "field-text-area":specimen=<FieldLabel>Text area<FieldTextArea aria-label="Native text area" value={value} onChange={e=>setValue(e.target.value)} rows={5}/></FieldLabel>;break;
- case "filter-chip":specimen=<>{checked?<FilterChip label="Implemented" onRemove={()=>setChecked(false)}/>:<Button onClick={()=>setChecked(true)}>Restore chip</Button>}</>;break;
- case "form":specimen=<Form onSubmit={e=>{e.preventDefault();act("Submit");}}>{field}<Button type="submit" variant="primary">Submit</Button></Form>;break;
+ case "filter-chip":specimen=<>{checked?<FilterChip label="Implemented" onRemove={()=>setChecked(false)}/>:<Button icon="restore" onClick={()=>setChecked(true)}>Restore chip</Button>}</>;break;
+ case "form":specimen=<Form onSubmit={e=>{e.preventDefault();act("Submit");}}>{field}<Button icon="check" type="submit" variant="primary">Submit</Button></Form>;break;
  case "architecture-graph":specimen=<div className="native-specimen-frame"><ArchitectureGraph nodes={mapNodes} edges={mapEdges} selectedIds={mapSelection} selectedEdgeId={mapEdge} onSelection={setMapSelection} onEdgeSelect={setMapEdge} onOpen={id=>act("Open "+id)} onMove={positions=>setMapNodes(current=>current.map(n=>{const p=positions.find(p=>p.id===n.id);return p?{...n,x:p.x,y:p.y}:n;}))} onCreate={point=>setMapNodes(current=>[...current,{id:crypto.randomUUID(),name:"New component",kind:"Component",status:"Planned",revision:"1",x:point.x,y:point.y,width:224,height:86}])} viewKey="native-specimen"/></div>;break;
  case "graph-node-card":specimen=<GraphNodeCard label="Data entity" kind="Entity" selected={checked} state={{label:"Implemented",tone:"success"}} onClick={()=>setChecked(v=>!v)}/>;break;
  case "graph-node-glyph":specimen=<svg viewBox="0 0 360 160" width="360" height="160"><GraphNodeGlyph x={20} y={20} label="Data entity" detail="Implemented" selected={checked} onSelect={()=>setChecked(v=>!v)}/></svg>;break;
  case "icon":specimen=<div className="native-specimen-icons">{iconNames.map(name=><div key={name}><Icon name={name}/><small>{name}</small></div>)}</div>;break;
  case "icon-button":specimen=<div className="native-specimen-row">{["save","copy","edit","remove","settings"].map(icon=>instance(componentKey,icon,{icon}))}</div>;break;
- case "interactive-popover":specimen=<InteractivePopover label="Open popover">{field}<Button onClick={()=>act("Apply")}>Apply</Button></InteractivePopover>;break;
+ case "interactive-popover":specimen=<InteractivePopover label="Open popover">{field}<Button icon="check" onClick={()=>act("Apply")}>Apply</Button></InteractivePopover>;break;
  case "layout":specimen=<Layout><Panel title="Shared layout">{field}</Panel><Panel title="Second region">Content</Panel></Layout>;break;
  case "loading-badge":specimen=<><LoadingBadge/><LoadingBadge label="Indexing" progress={65}/></>;break;
  case "loading-state":specimen=<><LoadingState label="Loading records"/><LoadingState kind="skeleton" label="Loading layout"/></>;break;
  case "markdown-view":specimen=<MarkdownView source={demoMarkdown}/>;break;
+ case "document-reader":specimen=<DocumentReader pageId="specimen-document" title="Project handbook" label="Sample document" source={demoMarkdown}/>;break;
+ case "documentation-workspace":specimen=<div className="native-specimen-frame"><WorkspacePage title="Knowledge" managed={false}><DocumentationWorkspace label="Document index" navigation={<TreeView nodes={[{id:"sample",label:"Project handbook",icon:"file"}]} selected="sample" onSelect={()=>{}}/>}><DocumentReader pageId="specimen-workspace" title="Project handbook" label="Sample document" source={demoMarkdown}/></DocumentationWorkspace></WorkspacePage></div>;break;
  case "markdown-blocks":specimen=<MarkdownBlocks blocks={[{kind:"heading",level:2,text:"Design notes"},{kind:"paragraph",text:"A revision preserves earlier content."},{kind:"list",ordered:false,items:["First item","Second item"]}]}/>;break;
  case "metrics":specimen=<Metrics label="Metrics" items={[{label:"Records",value:117},{label:"Revision",value:"2"},{label:"Prototypes",value:33}]}/>;break;
  case "navigation-frame":specimen=<div className="native-specimen-frame"><NavigationFrame items={nav} active={active} onNavigate={setActive}>{sampleRecord}</NavigationFrame></div>;break;
@@ -120,22 +122,22 @@ function Specimen({componentKey}:{componentKey:string}){
  case "number-field":specimen=<NumberField label="Number" value={String(number)} onChange={v=>setNumber(Number(v)||0)} min={0} max={100}/>;break;
  case "overflow-toolbar":specimen=<OverflowToolbar label="Toolbar" actions={actions}/>;break;
  case "pagination":specimen=<Pagination page={page} pageCount={10} onPage={setPage}/>;break;
- case "panel":specimen=<><Panel title="Panel" actions={<Button onClick={()=>act("Save")}>Save</Button>}>{field}</Panel><Panel title="Collapsible panel" collapsible defaultOpen={false}>Content</Panel></>;break;
+ case "panel":specimen=<><Panel title="Panel" actions={<Button icon="save" onClick={()=>act("Save")}>Save</Button>}>{field}</Panel><Panel title="Collapsible panel" collapsible defaultOpen={false}>Content</Panel></>;break;
  case "password-field":specimen=<PasswordField label="Example password" value={value} onChange={setValue} autoComplete="off"/>;break;
  case "progress-bar":specimen=<><ProgressBar label="Indexing" value={number}/><Slider label="Progress" value={number} onChange={setNumber}/></>;break;
- case "studio-editor":specimen=<><Button onClick={()=>setOpen(true)}>Open native Studio editor</Button>{open&&<StudioEditor value={doc} onChange={setDoc} onClose={()=>setOpen(false)}/>}</>;break;
+ case "studio-editor":specimen=<><Button icon="external" onClick={()=>setOpen(true)}>Open native Studio editor</Button>{open&&<StudioEditor value={doc} onChange={setDoc} onClose={()=>setOpen(false)}/>}</>;break;
  case "studio-player":specimen=<StudioPlayer value={doc} theme="Current"/>;break;
- case "external-studio":specimen=<><Button onClick={()=>setOpen(true)}>Open external Studio editor</Button>{open&&<ExternalStudio projectId={externalSpecimenProject} specimen onChange={()=>{}} onClose={()=>setOpen(false)}/>}</>;break;
+ case "external-studio":specimen=<><Button icon="external" onClick={()=>setOpen(true)}>Open external Studio editor</Button>{open&&<ExternalStudio projectId={externalSpecimenProject} specimen onChange={()=>{}} onClose={()=>setOpen(false)}/>}</>;break;
  case "external-player":specimen=<ExternalPlayer projectId={externalSpecimenProject} value={externalSpecimen} specimen/>;break;
- case "studio-window":specimen=<><Button onClick={()=>setOpen(true)}>Open native Studio window</Button>{open&&<StudioWindow title="Example Studio window" onClose={()=>setOpen(false)}><StudioPlayer value={doc} theme="Current"/></StudioWindow>}</>;break;
+ case "studio-window":specimen=<><Button icon="external" onClick={()=>setOpen(true)}>Open native Studio window</Button>{open&&<StudioWindow title="Example Studio window" onClose={()=>setOpen(false)}><StudioPlayer value={doc} theme="Current"/></StudioWindow>}</>;break;
  case "prototype-canvas":specimen=<PrototypeCanvas theme="current" viewport="full"><Button variant="primary" onClick={()=>act("Action")}>Action</Button></PrototypeCanvas>;break;
- case "prototype-comparison":specimen=<PrototypeComparison><PrototypeCanvas theme="light" viewport="full"><Button variant="primary">Light</Button></PrototypeCanvas><PrototypeCanvas theme="dark" viewport="full"><Button variant="primary">Dark</Button></PrototypeCanvas></PrototypeComparison>;break;
+ case "prototype-comparison":specimen=<PrototypeComparison><PrototypeCanvas theme="light" viewport="full"><Button icon="sun" variant="primary">Light</Button></PrototypeCanvas><PrototypeCanvas theme="dark" viewport="full"><Button icon="moon" variant="primary">Dark</Button></PrototypeCanvas></PrototypeComparison>;break;
  case "prototype-image":specimen=<PrototypeImage mime="image/png" hex={png} alt="Sample raster pixel" markers={[]}/>;break;
  case "radio-group":specimen=<RadioGroup label="Options" options={["one","two","three"]} value={choice} onChange={setChoice}/>;break;
  case "read-only-value":specimen=<ReadOnlyValue label="Revision" value="2"/>;break;
  case "record-title-input":specimen=<RecordTitleInput label="Record title" value={value} onChange={setValue} maxLength={256}/>;break;
  case "relative-date":specimen=<><RelativeDate value={1768478400000} now={1768478460000}/><RelativeDate value={1768478400000} now={1768564800000}/></>;break;
- case "rich-tooltip":specimen=<RichTooltip data={{title:"Record",description:"Native rich tooltip",sections:[{title:"Details",fields:[{label:"Revision",value:"2"}]}]}}><Button>Hover or focus</Button></RichTooltip>;break;
+ case "rich-tooltip":specimen=<RichTooltip data={{title:"Record",description:"Native rich tooltip",sections:[{title:"Details",fields:[{label:"Revision",value:"2"}]}]}}><Button icon="view">Hover or focus</Button></RichTooltip>;break;
  case "scroll-region":specimen=<ScrollRegion label="Scroll region" maxHeight="9rem">{Array.from({length:20},(_,i)=><Text as="p" key={i}>Record {i+1}</Text>)}</ScrollRegion>;break;
  case "scrollable-content":specimen=<ScrollableContent label="Source" format="pre">{demoMarkdown}</ScrollableContent>;break;
  case "search-field":specimen=<SearchField label="Search" value={value} onChange={setValue} filter={choice} filters={options} onFilter={setChoice}/>;break;
@@ -154,10 +156,10 @@ function Specimen({componentKey}:{componentKey:string}){
  case "text":specimen=<>{([["Heading 1","h1"],["Heading 2","h2"],["Heading 3","h3"],["Body text","p"],["Secondary text","small"],["Code","code"]] as const).map(([label,textRole])=>instance(componentKey,label,{textRole}))}</>;break;
  case "text-area":specimen=<TextArea label="Description" value={value} onChange={setValue}/>;break;
  case "text-field":specimen=<>{field}<TextField label="Invalid" value={value} onChange={setValue} error="Example validation error"/><TextField label="Disabled" value={value} onChange={setValue} disabled/></>;break;
- case "toast-stack":specimen=<><Button onClick={()=>setNotices(v=>[...v,{id:String(Date.now()),title:"Saved",message:"Example toast",tone:"success",created:Date.now(),read:false,visible:true}])}>Show toast</Button><ToastStack notices={notices} onDismiss={id=>setNotices(v=>v.filter(n=>n.id!==id))}/></>;break;
+ case "toast-stack":specimen=<><Button icon="view" onClick={()=>setNotices(v=>[...v,{id:String(Date.now()),title:"Saved",message:"Example toast",tone:"success",created:Date.now(),read:false,visible:true}])}>Show toast</Button><ToastStack notices={notices} onDismiss={id=>setNotices(v=>v.filter(n=>n.id!==id))}/></>;break;
  case "toggle-button":specimen=instance(componentKey,"Selected",{selected:true});break;
  case "token-input":specimen=<TokenInput label="Tags" values={tokens} onChange={setTokens} options={["UI","Design","Architecture"]}/>;break;
- case "tooltip":specimen=<Tooltip text="Native tooltip"><Button>Hover or focus</Button></Tooltip>;break;
+ case "tooltip":specimen=<Tooltip text="Native tooltip"><Button icon="view">Hover or focus</Button></Tooltip>;break;
  case "tree-view":specimen=<TreeView nodes={[{id:"knowledge",label:"Knowledge",children:[{id:"record",label:"Record"}]},{id:"architecture",label:"Architecture"}]} selected={active} onSelect={setActive}/>;break;
  case "workspace-navigation":case "workspace-page":specimen=<div className="native-specimen-frame"><WorkspaceNavigation><WorkspacePage title="Example workspace" managed={false}>{sampleRecord}</WorkspacePage></WorkspaceNavigation></div>;break;
  default:return null;

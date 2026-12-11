@@ -108,12 +108,20 @@ async function readAttachedDetail(core,projectId,input,{getToken=()=>"",fetchImp
  if(!input||typeof input!=="object"||!["issues","commits"].includes(input.kind)||typeof input.repositoryId!=="string"||typeof input.externalId!=="string"||typeof input.key!=="string"||input.key.length>64)throw Error("Invalid GitHub observation request");
  const {link}=await core.call("github.status",{projectId});
  if(!link||link.providerId!==input.repositoryId)throw Error("GitHub attachment changed");
- const record=await core.call("github.record.get",{projectId,kind:input.kind,key:input.key,repositoryId:input.repositoryId,externalId:input.externalId});
+ const record=await core.call("github.record.get",{projectId,kind:input.kind,key:input.key,repositoryId:input.repositoryId,externalId:input.externalId,includeEvidence:input.view==="evidence"});
  if(record.repositoryId!==link.providerId||record.externalId!==input.externalId||record.key!==input.key)throw Error("GitHub observation identity changed");
- detailRequest(record,input.view,input.page);
+ const evidence=input.view==="evidence";
+ if(evidence){if(input.page!==1||!["Pull request","Commit"].includes(record.kind))throw Error("Select a pull request or commit");}
+ else detailRequest(record,input.view,input.page);
  const token=getToken(link)||"",options={token,fetchImpl};
  const meta=await metadata(link.fullName,options);
  if(meta.providerId!==link.providerId)throw Error("GitHub repository identity changed; refresh the attachment");
+ if(evidence){
+  if(meta.private!==link.private)throw Error("Repository visibility changed; refresh the attachment");
+  const observation=await require("./github-evidence.cjs").collectEvidence(meta,record,{request,clip,...options});
+  const saved=await core.call("github.evidence.save",{projectId,kind:input.kind,key:record.key,externalId:record.externalId,repositoryId:meta.providerId,expectedScope:link.scopeId,expectedRevision:link.revision,expectedEvidenceRevision:record.evidenceRevision??null,...observation});
+  return {view:"evidence",page:1,hasMore:false,checkedAt:saved.checkedAt,evidence:observation.evidence};
+ }
  const result=await fetchDetail(meta,record,input.view,input.page,options);
  const current=(await core.call("github.status",{projectId})).link;
  if(!current||current.providerId!==link.providerId||current.scopeId!==link.scopeId||current.revision!==link.revision)throw Error("GitHub attachment changed during detail read");

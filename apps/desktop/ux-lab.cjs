@@ -66,23 +66,39 @@ function button({name,partial,act}){
  const els=[...document.querySelectorAll("button,[role=button],summary")].filter(e=>e.getClientRects().length&&!e.disabled&&e.getAttribute("aria-disabled")!=="true");
  const target=els.find(e=>{
   const label=(e.getAttribute("aria-label")||e.textContent||e.title||"").trim();
-  return partial?label.includes(name):label===name;
+  return partial?!e.classList.contains("wb-accordion-trigger")&&label.includes(name):label===name;
  });
  if(!target)return false;
  if(act)target.click();return true;
 }
 async function press(w,name,partial,deadline){await wait(w,button,{name,partial,act:true},name,deadline);}
-const ADVANCED_VIEWS=new Set(["Registers","Repository","Work items","Chat Coordinator","GitHub","Chronology","Archive"]);
+const OVERVIEW_VIEWS=new Set(["Work items","Chat Coordinator","Chronology"]);
+async function openIndex(w,name){
+ if(!name)return;
+ await evaluate(w,value=>{
+  const trigger=[...document.querySelectorAll('.ar-reader-pane[data-compact=true] .ar-reader-pane-tools button')]
+   .find(button=>button.getAttribute("aria-label")===value&&button.getClientRects().length);
+  if(trigger&&trigger.getAttribute("aria-expanded")!=="true")trigger.click();
+  return true;
+ },name);
+}
 async function openView(w,nav,deadline){
- if(nav==="Documents"){
+ if(nav==="Documents"||nav==="Registers"){
   await press(w,"Knowledge",false,deadline);
-  await press(w,"Documents",false,deadline);
+  await press(w,nav,false,deadline);
+ }else if(nav==="Archive"){
+  await press(w,"Knowledge",false,deadline);
+  await openIndex(w,"Record index");
+  await press(w,"Knowledge actions",false,deadline);
+  await press(w,"Archive",false,deadline);
  }else if(nav==="AI context"){
   await press(w,"Settings",false,deadline);
   await press(w,"Permissions and transport",false,deadline);
- }else if(ADVANCED_VIEWS.has(nav)){
-  await press(w,"Settings",false,deadline);
-  await press(w,"Open workspace tools",false,deadline);
+ }else if(OVERVIEW_VIEWS.has(nav)){
+  await press(w,"Overview",false,deadline);
+  await press(w,nav,false,deadline);
+ }else if(nav==="Repository"||nav==="GitHub"){
+  await press(w,"Architecture",false,deadline);
   await press(w,nav,false,deadline);
  }else{
   await press(w,nav,false,deadline);
@@ -134,7 +150,11 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   const [nav,steps,mode]=VIEWS[scenario];
   if(scenario==="ui-ux-data-table")await evaluate(w,()=>{window.__uxLabFixture.setCatalogue([{name:"Native DataTable",uiKey:"component.data-table",uiSubtype:"Component",model:{ui:{subtype:"Component",key:"component.data-table",provenance:"Declared",nodes:[],scenarios:[]}}}]);return true;},null);
   await openView(w,nav,deadline);
-  for(const name of steps)await press(w,name,!["UI/UX","Chat history","Local connection","Remote connection","Context inspector"].includes(name),deadline);
+  for(const name of steps){
+   if(nav==="Documents")await openIndex(w,"Document index");
+   if(nav==="Knowledge"||nav==="Archive")await openIndex(w,"Record index");
+   await press(w,name,!["UI/UX","Chat history","Local connection","Remote connection","Context inspector"].includes(name),deadline);
+  }
   if(mode==="prototype"){
    await wait(w,()=>{const el=document.querySelector('[aria-label="UI/UX subtype filter"]');if(!el)return false;el.value="Prototype";el.dispatchEvent(new Event("change",{bubbles:true}));return true;},null,"prototype filter",deadline);
    await press(w,"New entity",false,deadline);
@@ -145,8 +165,25 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   if(scenario==="github")await wait(w,button,{name:"Copy GitHub link",partial:false,act:false},"GitHub observation",deadline);
   if(scenario==="settings"){await press(w,"Advanced storage locations",false,deadline);await wait(w,()=>!!document.querySelector('[aria-label="MCP directory"]')?.getClientRects().length,null,"advanced settings",deadline);}
   }
-  // Wait for real rendered UI and fonts; two animation frames settle layout.
-  await evaluate(w,async()=>{if(document.fonts)await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return true;},null);
+  // Compare settled frames from both the app and the composition iframe.
+  await evaluate(w,async({canonicalPrototype,interactive})=>{
+   const frame=canonicalPrototype?document.querySelector('.studio-window[data-presentation=true][open] iframe[title="Composition viewport"]')?.contentDocument:null;
+   const documents=frame?[document,frame]:[document];
+   const renderFrame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   await Promise.all(documents.map(doc=>doc.fonts.ready));
+   await renderFrame();
+   if(!interactive){
+    const finite=[];
+    for(const animation of documents.flatMap(doc=>doc.getAnimations())){
+     if(!Number.isFinite(animation.effect?.getComputedTiming().endTime)){
+      animation.pause();animation.currentTime=0;
+     }else if(animation.playState==="running"||animation.pending)finite.push(animation.finished);
+    }
+    await Promise.allSettled(finite);
+    await renderFrame();
+   }
+   return true;
+  },{canonicalPrototype,interactive});
   const errors=await evaluate(w,()=>window.__uxLabFixture.errors(),null);
   if(errors.length)throw Error("Fixture rejected renderer calls: "+errors.join("; ").slice(0,350));
   const inspection=await evaluate(w,analyzeDom,{deep:true,maxNodes:3500,maxFindings:80,canonicalPrototype});

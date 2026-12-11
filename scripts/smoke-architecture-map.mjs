@@ -9,6 +9,7 @@ import {randomUUID} from "node:crypto";
 import {spawn} from "node:child_process";
 import {createInterface} from "node:readline";
 import assert from "node:assert/strict";
+import {changeAppearance} from "./ui-navigation.mjs";
 import storageApi from "../apps/desktop/storage.cjs";
 const dir=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpacked");
 const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-map-native-"));
@@ -111,7 +112,8 @@ try{
  await click("Select project");await page.getByRole("menuitem",{name:"Map integration fixture",exact:true}).click();await click("Architecture");await editMap();await count(3,1);assert.equal((await readMap(p)).nodes.some(n=>n.name==="Other private component"),false);
  passed("project switching isolates map data and saved layout");
  await click("Map layout");await desktopTest.confirmDesktopAction(page,()=>page.getByRole("menuitem",{name:"Reset automatic layout",exact:true}).click(),true,/Reset all manual node positions/);await count(3,1);await waitStable();assert.ok((await readMap(p)).nodes.every(n=>!n.manual));
- if(await page.locator(".wb-shell[data-wb-theme=dark]").count())await page.getByRole("switch",{name:"Dark theme",exact:true}).click();
+ await changeAppearance(page,"light");
+ await click("Architecture");
  await page.locator(".wb-shell[data-wb-theme=light]").waitFor();
  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(850,580));await page.waitForTimeout(100);
  await desktopTest.captureDesktopPage(app,page,{path:join(output,"02-compact-light.png")});

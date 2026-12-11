@@ -1,4 +1,4 @@
-import {createContext,useContext,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
+import {createContext,useContext,useId,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from "react";
 import {Icon,type IconName} from "./Icon.js";
 import {Button} from "./Buttons.js";
 import {EmptyState} from "./Surfaces.js";
@@ -34,11 +34,41 @@ export function WorkspacePage({title,onClose,canLeave,closeDisabled=false,childr
  </section>;
 }
 
+/** One panel instance stays mounted when the window moves between columns and drawers. */
+export function ReaderPane({side,label,children}:{side:"index"|"outline";label:string;children:ReactNode}){
+ const query=side==="index"?"(max-width: 979px)":"(max-width: 1199px)";
+ const subscribe=useMemo(()=> (notify:()=>void)=>{
+  const media=window.matchMedia(query);
+  media.addEventListener("change",notify);
+  return()=>media.removeEventListener("change",notify);
+ },[query]);
+ const compact=useSyncExternalStore(subscribe,()=>window.matchMedia(query).matches);
+ const [shown,setShown]=useState(true),[popped,setPopped]=useState(false);
+ const id=useId();
+ const triggerLabel=(compact?"":shown?"Hide ":"Show ")+label;
+ return <div className="ar-reader-pane" data-side={side} data-compact={compact} data-shown={shown}>
+  <div className="ar-reader-pane-tools">
+   <Button size="small" variant="outline" presentation={!compact&&shown?"icon":"standard"}
+    icon={side==="index"?"library":"office"} aria-label={triggerLabel} title={triggerLabel} aria-expanded={compact?popped:shown} aria-controls={id}
+    popoverTarget={compact?id:undefined} onClick={compact?undefined:()=>setShown(v=>!v)}>{!compact&&shown?null:triggerLabel}</Button>
+  </div>
+  <div id={id} className="ar-reader-pane-scroll" popover={compact?"auto":undefined}
+   hidden={!compact&&!shown} onToggle={event=>setPopped(event.currentTarget.matches(":popover-open"))}
+   onClick={event=>{if(compact&&side==="index"&&event.target instanceof Element&&event.target.closest("[data-reader-destination]"))event.currentTarget.hidePopover();}}>
+   {children}
+  </div>
+ </div>;
+}
+
+export function DocumentationWorkspace({label,navigation,children}:{label:string;navigation:ReactNode;children:ReactNode}){
+ return <div className="ar-document-workspace"><ReaderPane side="index" label={label}>{navigation}</ReaderPane>{children}</div>;
+}
+
 export function CollectionHeader({label,addLabel,onAdd,disabled=false,children,instanceId}:{instanceId?:string;label:string;addLabel?:string;onAdd?:()=>void;disabled?:boolean;children?:ReactNode}){
  return <div className="ar-collection-header" data-composition-id={instanceId}><span className="ar-collection-label">{label}</span><div className="ar-collection-actions">{children}{onAdd&&<Button variant="primary" presentation="icon" aria-label={addLabel} title={addLabel} disabled={disabled} onClick={onAdd}><Icon name="add"/></Button>}</div></div>;
 }
-export function WorkspaceEmpty({icon,message,instanceId,loading=false}:{icon:IconName;message:string;instanceId?:string;loading?:boolean}){
- return <div className="ar-workspace-empty" data-composition-id={instanceId}><EmptyState icon={icon} message={message} loading={loading}/></div>;
+export function WorkspaceEmpty({icon,message,instanceId,loading=false,error=false,description,action}:{instanceId?:string;icon:IconName;message:string;loading?:boolean;error?:boolean;description?:string;action?:ReactNode}){
+ return <div className="ar-workspace-empty" data-composition-id={instanceId} role={error?"alert":undefined}><EmptyState icon={icon} message={message} loading={loading} description={description||undefined} action={action}/></div>;
 }
 export function Metrics({label,items}:{label:string;items:readonly {label:string;value:string|number}[]}){
  return <div className="ar-metrics" role="group" aria-label={label}>{items.map(item=><div className="ar-metric" key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}</div>;
@@ -65,7 +95,7 @@ export function PrototypeImage({mime,hex,alt,variant="reference",markers=[]}:{mi
  if(variant==="thumbnail")return src&&!error?<img className="ar-prototype-thumbnail" src={src} alt={alt} onError={()=>setError(true)}/>:<span className="wb-card-media-icon"><Icon name="file"/></span>;
  if(!src||error)return <p role="alert">Reference image cannot be displayed.</p>;
  const mark=markers.find(m=>m.id===active);
- return <figure className="ar-prototype-image"><div className="ar-prototype-image-stage"><img src={src} alt={alt} onError={()=>setError(true)}/>{annotated&&markers.map((m,i)=><Button presentation="icon" size="small" variant="primary" className="ar-prototype-marker" key={m.id} aria-label={"Annotation "+(i+1)+": "+m.label} aria-pressed={active===m.id} style={{left:Math.max(0,Math.min(100,m.x))+"%",top:Math.max(0,Math.min(100,m.y))+"%"}} onClick={()=>setActive(v=>v===m.id?null:m.id)}>{i+1}</Button>)}</div><figcaption>{alt}</figcaption>{markers.length>0&&<Button size="small" onClick={()=>{setAnnotated(v=>!v);setActive(null);}}>{annotated?"Hide annotations":"Show annotations"}</Button>}{annotated&&mark&&<p>{mark.label}{mark.componentKey?" · "+mark.componentKey:""}</p>}</figure>;
+ return <figure className="ar-prototype-image"><div className="ar-prototype-image-stage"><img src={src} alt={alt} onError={()=>setError(true)}/>{annotated&&markers.map((m,i)=><Button presentation="icon" size="small" variant="primary" className="ar-prototype-marker" key={m.id} aria-label={"Annotation "+(i+1)+": "+m.label} aria-pressed={active===m.id} style={{left:Math.max(0,Math.min(100,m.x))+"%",top:Math.max(0,Math.min(100,m.y))+"%"}} onClick={()=>setActive(v=>v===m.id?null:m.id)}>{i+1}</Button>)}</div><figcaption>{alt}</figcaption>{markers.length>0&&<Button icon="view" size="small" onClick={()=>{setAnnotated(v=>!v);setActive(null);}}>{annotated?"Hide annotations":"Show annotations"}</Button>}{annotated&&mark&&<p>{mark.label}{mark.componentKey?" · "+mark.componentKey:""}</p>}</figure>;
 }
 
 export function PrototypeComparison({children}:{children:ReactNode}){return <div className="ar-prototype-comparison" role="group" aria-label="Prototype comparison">{children}</div>;}
