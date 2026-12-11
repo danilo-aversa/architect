@@ -271,6 +271,19 @@ enum Scalar { String(String),Number(f64),Boolean(bool),Null(()) }
 #[serde(rename_all="camelCase")]
 struct RegisterSet { register_id:String,row_id:String,column_id:String,revision:String,value:Scalar }
 
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct RegisterEdit { row_id:String,column_id:String,revision:String,value:Scalar }
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct RegisterBatch {
+    /// Defaults to the register selected for this connection.
+    register_id:Option<String>,
+    /// One to 100 distinct cells, each with its exact revision and typed value or null.
+    edits:Vec<RegisterEdit>,
+}
+
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
@@ -541,6 +554,8 @@ impl Architect {
     async fn get_register_cell(&self, Parameters(a):Parameters<RegisterCell>)->CallToolResult {self.call("shared.register.cell",a).await}
     #[tool(description="Update one cell in the explicitly shared register, only if register writes are enabled. Pass exact cell revision (0 for an untouched cell) and typed value or null. Returns a saved receipt.")]
     async fn set_register_cell(&self, Parameters(a):Parameters<RegisterSet>)->CallToolResult {self.call("shared.register.set",a).await}
+    #[tool(description="Save related edits together in the selected writable register. A stale revision or invalid edit rolls back the whole batch. Returns revisions in input order. Reload conflicting cells before deciding how to proceed.")]
+    async fn set_register_cells(&self, Parameters(a):Parameters<RegisterBatch>)->CallToolResult {self.call("shared.register.set",a).await}
 
     #[tool(description="Inspect availability and completeness of the explicitly shared repository snapshot. Returns no absolute paths or source contents.")]
     async fn repository_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("repository.shared.status",a).await}

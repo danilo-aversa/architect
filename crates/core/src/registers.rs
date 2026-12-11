@@ -652,7 +652,14 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "register.cell.set"=>{let tx=c.transaction()?;table(&tx,p,t)?;let v=set_cell(&tx,p,t,a)?;touch(&tx,p,t,m,s(&v,"revision")?,false)?;tx.commit()?;Ok(v)},
         "register.cells.set"=>{let edits=a.get("edits").and_then(Value::as_array).ok_or_else(||anyhow!("Edits required"))?;ensure!(!edits.is_empty()&&edits.len()<=100,"Batch requires 1–100 edits");
             let tx=c.transaction()?;table(&tx,p,t)?;let mut result=Vec::new();let mut seen=HashSet::new();
-            for edit in edits{ensure!(seen.insert((id(edit,"rowId")?,id(edit,"columnId")?)),"Duplicate cell in batch");result.push(set_cell(&tx,p,t,edit)?);}
+            for (index, edit) in edits.iter().enumerate() {
+                ensure!(seen.insert((id(edit,"rowId")?,id(edit,"columnId")?)),"Duplicate cell in batch");
+                let saved = set_cell(&tx,p,t,edit).map_err(|error| {
+                    let message = format!("Edit {}: {error}",index+1);
+                    error.context(message)
+                })?;
+                result.push(saved);
+            }
             touch(&tx,p,t,m,"",false)?;tx.commit()?;Ok(json!({"items":result,"atomic":true}))},
         _=>bail!("Unknown register operation")
     }
@@ -735,6 +742,17 @@ mod tests{
         let mut cell=json!({"projectId":p,"registerId":t,"columnId":col,"rowId":row,"revision":"0","value":value});
         let denied=crate::dispatch(&mut c,"shared.register.set",&cell).unwrap_err();
         assert!(denied.is::<crate::discovery::DomainAccessDenied>());
+        // The selected connection supplies the grant for every edit in the batch.
+        let second = uid();
+        dispatch(&mut c,"register.row.add",&json!({"projectId":p,"registerId":t,"rowId":second})).unwrap();
+        let mut batch = json!({"projectId":p,"registerId":t,"edits":[
+            {"rowId":second,"columnId":col,"revision":"0","value":value,"referenceGrant":{"collaboration":true}}
+        ]});
+        let denied=crate::dispatch(&mut c,"shared.register.set",&batch).unwrap_err();
+        assert!(denied.is::<crate::discovery::DomainAccessDenied>());
+        batch["referenceGrant"]=json!({"collaboration":true});
+        assert_eq!(crate::dispatch(&mut c,"shared.register.set",&batch).unwrap(),
+            json!({"registerId":t,"atomic":true,"revisions":["1"]}));
         cell["referenceGrant"]=json!({"collaboration":true});
         assert_eq!(crate::dispatch(&mut c,"shared.register.set",&cell).unwrap()["saved"],true);
         let successor=crate::dispatch(&mut c,"chat.handoff",&json!({
@@ -1014,6 +1032,13 @@ mod tests{
         let page=dispatch(&mut c,"register.query",&json!({"projectId":p,"registerId":t,"query":"001"})).unwrap();
         assert_eq!(page["items"][0]["cells"][&a]["value"],"001");assert_eq!(page["items"][0]["cells"][&b]["value"],false);
         assert!(dispatch(&mut c,"register.get",&json!({"projectId":other,"registerId":t})).is_err());
+        let shared_batch=json!({"projectId":p,"registerId":t,"edits":[
+            {"rowId":row,"columnId":a,"revision":"1","value":"002"},
+            {"rowId":row,"columnId":b,"revision":"0","value":true}
+        ]});
+        let conflict=crate::dispatch(&mut c,"shared.register.set",&shared_batch).unwrap_err();
+        assert!(conflict.to_string().contains("Edit 2: Cell changed"));
+        assert_eq!(dispatch(&mut c,"register.cell.get",&x).unwrap()["value"],"001");
         let mut clear=x;clear["revision"]=json!("1");clear["value"]=Value::Null;
         assert_eq!(dispatch(&mut c,"register.cell.set",&clear).unwrap()["revision"],"2");
         assert_eq!(dispatch(&mut c,"register.cell.get",&clear).unwrap(),json!({"value":null,"revision":"2"}));

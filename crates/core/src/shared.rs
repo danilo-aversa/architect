@@ -192,6 +192,21 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             field_window(a,"value",&r["value"],json!({"registerId":args["registerId"],"rowId":args["rowId"],"columnId":args["columnId"],"revision":r["revision"]}))
         },
         "shared.register.set"=>{
+            if let Some(edits) = a.get("edits") {
+                ensure!(["rowId","columnId","value","revision"].iter().all(|key| a.get(*key).is_none()),
+                    "Choose a single cell or a batch of edits");
+                let edits = edits.as_array().context("Edits must be an array")?;
+                ensure!((1..=100).contains(&edits.len()), "Batch requires 1–100 edits");
+                args["edits"] = Value::Array(edits.iter().map(|edit| {
+                    let mut cell = object_fields(edit,&["rowId","columnId","revision","value"]);
+                    cell["referenceGrant"] = a["referenceGrant"].clone();
+                    cell["includeReferences"] = json!(false);
+                    cell
+                }).collect());
+                let saved = super::registers::dispatch(c,"register.cells.set",&args)?;
+                let revisions: Vec<_> = saved["items"].as_array().unwrap().iter().map(|item| &item["revision"]).collect();
+                return Ok(json!({"registerId":args["registerId"],"atomic":true,"revisions":revisions}));
+            }
             args["rowId"]=json!(id(a,"rowId")?);args["columnId"]=json!(id(a,"columnId")?);args["revision"]=json!(s(a,"revision")?);
             args["value"]=a.get("value").ok_or_else(||anyhow!("Cell value required"))?.clone();
             args["referenceGrant"]=a["referenceGrant"].clone();
