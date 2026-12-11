@@ -1,5 +1,5 @@
 import { PickerShortcutSetting, type PrototypeHost, renderComposition, workspaceComposition, chronologyComposition, linkCompositionSource, type StudioDocument, ArchitectShell, RecordTitleInput, ScrollableContent, Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, NavButton, ConnectionDot, Button, ButtonGroup, ListRow, Icon, ShellSurface, ModalWindow, WorkspacePage, Panel, type WorkspaceTabOptions, StatusBadge, statusTone, WorkspaceNavigation, useWorkspaceNavigation, AccordionSection, ActionMenu, MarkdownView, DocumentationWorkspace, DocumentReader, TreeView, type TreeNode, CollectionHeader, WorkspaceEmpty, Switch, RecordBody, RecordToolbar } from "./ui/index.js";
-import {useEffect,useMemo,useRef,useState} from "react";
+import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {createRoot} from "react-dom/client";
 import {ContextPanel} from "./context-panel";
 import type {McpStatus,TunnelStatus,TunnelSettings} from "./local-mcp";
@@ -160,7 +160,11 @@ function App(){
   return()=>window.removeEventListener("storage",appearance);
  },[]);
  const listReq=useRef(0),detailReq=useRef(0),linkReq=useRef(0);
- const draftVersion=useRef(0);
+ const draftVersion=useRef(0),blockEditorOpen=useRef(false);
+ const onBlockEditingChange=useCallback((editing:boolean)=>{
+  blockEditorOpen.current=editing;
+  if(editing)draftVersion.current++;
+ },[]);
  const sharedNoteDraftNotice="AI updated this record. Reload before saving; your draft is preserved.";
  const [links,setLinks]=useState<{noteId:string;items:KnowledgeLink[];nextOffset:number|null}|null>(null),[linksBusy,setLinksBusy]=useState(false);
  const [architectureDomain,setArchitectureDomain]=useState<"model"|"ui">("model");
@@ -228,7 +232,7 @@ function App(){
   if(change.projectId!==project?.id)return;
   void loadNotes(project,query,archive,0);
   if(note?.id!==change.id)return;
-  if(dirty||busy){setMessage(sharedNoteDraftNotice);return;}
+  if(dirty||blockEditorOpen.current||busy){setMessage(sharedNoteDraftNotice);return;}
   void selectNote(change.id,false,true);
  }),[project?.id,query,archive,collectionFilter,note?.id,dirty,busy]);
  function fail(e:unknown){setError(e instanceof Error?e.message:String(e));}
@@ -431,7 +435,7 @@ function App(){
  {note.kind==="Event"&&<FieldLabel className="edit-label">Event date<FieldInput type="date" aria-label="Event date" value={note.occurredOn||""} onChange={e=>field("occurredOn",e.target.value)}/></FieldLabel>}
  <FieldLabel className="edit-label">Summary<FieldTextArea aria-label="Summary" className="summary-input" placeholder="Concise description" value={note.summary} maxLength={4096} onChange={e=>field("summary",e.target.value)}/></FieldLabel><FieldLabel className="edit-label">Content<FieldTextArea aria-label="Content" className="body-input" placeholder="Write in Markdown or plain text…" value={note.body} onChange={e=>field("body",e.target.value)}
     onSelect={event=>setKnowledgeCaret({id:note.id,offset:event.currentTarget.selectionStart})}/></FieldLabel>
-  {note.kind!=="Rule"&&<ContentBlockEditor parent={note} body={note.body} caret={knowledgeCaret?.id===note.id?knowledgeCaret.offset:undefined} edits={note.blockEdits}
+  {note.kind!=="Rule"&&<ContentBlockEditor parent={note} body={note.body} caret={knowledgeCaret?.id===note.id?knowledgeCaret.offset:undefined} edits={note.blockEdits} onEditingChange={onBlockEditingChange}
     onChange={(value,body,offset)=>{if(body!==undefined)field("body",body);if(offset!==undefined)setKnowledgeCaret({id:note.id,offset});field("blockEdits",value.length?value:undefined);}}/>}</FieldGroup>
  {linkedArchitecture}
  {decisions?.noteId===note.id&&<Layout className="arch-block"><Layout className="context-tools"><Text as="h2">{decisions.superseded?"Superseded decision":"Current decision"}</Text><Button icon="refresh" disabled={busy} onClick={()=>loadDecisionLinks()}>Refresh decisions</Button>{!decisions.superseded&&!note.archived&&<Button icon="check" disabled={busy||dirty} onClick={()=>{setLinkId(crypto.randomUUID());setReason("");setCandidateQuery("");setCandidates(null);setSuccessor(null);}}>Choose successor</Button>}</Layout>

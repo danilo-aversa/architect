@@ -44,6 +44,15 @@ async function entityTools(page){
  await action.or(editor).first().waitFor();if(await action.isVisible())await action.click();
 }
 async function documentTools(page){const details=ownButton(page,"Document details");const editor=page.getByRole("textbox",{name:"Section Markdown",exact:true});await details.or(editor).first().waitFor();if(await details.isVisible())await details.click();}
+async function openDraftTable(page){
+ await page.getByRole("button",{name:"Insert content block",exact:true}).click();
+ await page.getByRole("menuitem",{name:"Table",exact:true}).click();
+ const table=page.getByRole("dialog",{name:"Edit table",exact:true});
+ await table.getByRole("textbox",{name:"Title",exact:true}).fill("Uncommitted costs");
+ const cell=table.getByRole("textbox",{name:"Column 1, row 1",exact:true});
+ await cell.fill("0007");
+ return {table,cell};
+}
 async function deferCoreReply(app,method,expectedInput,revision){
  await app.evaluate(({ipcMain},{method,expectedInput,revision})=>{
   const channel="architect:call",handlers=ipcMain._invokeHandlers,original=handlers.get(channel);
@@ -283,6 +292,22 @@ try{
  await desktopTest.confirmRendererAction(page,()=>mcpRecord.click(),true,/Discard unsaved changes/);
  await page.getByText(refreshedBody,{exact:true}).waitFor();
  console.log("MCP KNOWLEDGE DRAFT PASS delayed refresh kept new desktop input");
+ await recordTools(page,"MCP record");
+ const updatedWithOpenBlock="MCP updated Knowledge while a table editor was opening.";
+ const blockRefresh=await deferCoreReply(app,"note.get",{id},"4");
+ try{
+  const result=await tool("update_knowledge",{id,revision:"3",patch:{body:updatedWithOpenBlock}});
+  assert.equal(result.isError,false,result.content[0]?.text);
+  await blockRefresh.wait();
+  const {table,cell}=await openDraftTable(page);
+  await blockRefresh.release();
+  await page.getByText("AI updated this record. Reload before saving; your draft is preserved.",{exact:true}).waitFor();
+  assert.equal(await cell.inputValue(),"0007");
+  await table.getByRole("button",{name:"Close table editor",exact:true}).click();
+ }finally{await blockRefresh.release();}
+ await mcpRecord.click();
+ await page.getByText(updatedWithOpenBlock,{exact:true}).waitFor();
+ console.log("MCP KNOWLEDGE BLOCK DRAFT PASS delayed refresh kept open table input");
  await desktopAction(page,"AI context");
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
  await assertSharedUi(page,"ai-context",{snapshot:true,app});
@@ -1097,6 +1122,16 @@ try{
  await desktopTest.confirmRendererAction(page,()=>authoredChild.click(),true,/Discard unsaved section changes/);
  await page.waitForFunction(expected=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value===expected,peerChildBody);
  console.log("MCP DOCUMENT HISTORY DRAFT PASS delayed refresh kept the historical revision");
+ const {table:documentBlockTable,cell:documentBlockCell}=await openDraftTable(page);
+ const updatedWithBlockOpen="MCP updated child while the table editor was open.";
+ const replay=await tool("update_document_section",{documentId:outline.documentId,id:newSection.id,revision:"3",body:updatedWithBlockOpen});
+ assert.equal(replay.isError,false,replay.content[0]?.text);
+ await page.getByText("AI updated this section. Your draft is preserved; reload before saving.",{exact:true}).waitFor();
+ assert.equal(await documentBlockCell.inputValue(),"0007");
+ await documentBlockTable.getByRole("button",{name:"Close table editor",exact:true}).click();
+ await authoredChild.click();
+ await page.waitForFunction(expected=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value===expected,updatedWithBlockOpen);
+ console.log("MCP DOCUMENT BLOCK DRAFT PASS live refresh kept open table input");
  console.log("MCP document section creation: native persistence, hierarchy, UI refresh, safe retry, stale and foreign scope denial PASS");
  await desktopAction(page,"AI context");
  console.log("Documents MCP: scoped outline, exact revision body window, authorized section update, stale and foreign-document denial PASS");

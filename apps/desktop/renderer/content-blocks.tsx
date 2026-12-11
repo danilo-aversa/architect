@@ -1,4 +1,4 @@
-import {useEffect,useState} from "react";
+import {useEffect,useLayoutEffect,useState} from "react";
 import {AccordionSection,ActionMenu,ArchitectureGraph,Button,ExecutableSurface,EditableGrid,FieldGroup,FieldInput,FieldLabel,FieldOption,FieldSelect,FieldTextArea,GridBody,
   GridCell,GridHead,GridHeader,GridRow,Icon,Layout,MermaidImage,ModalWindow,PlottedChart,PrototypeImage,ScrollRegion,StudioPlayer,Text,VectorImage,type ChartPayload,type ContentSourceTarget,type MapEdge,type StudioDocument} from "./ui/index.js";
 import {ContentSourceEditor,createBundleDraft,type BundleDraft,type BundleRef,type SourcePage} from "./content-source-editor.js";
@@ -111,10 +111,16 @@ function ContentTable({title,data}:{title:string;data:Table}){
 
 function draftMarker(id:string){return ["\x60\x60\x60architect-block",id+"@1","\x60\x60\x60"].join("\n");}
 
-export function ContentBlockEditor({parent,body,caret,edits,onChange}:{parent:Parent;body:string;caret?:number;edits?:ContentBlockEdit[];
-  onChange:(edits:ContentBlockEdit[],body?:string,nextCaret?:number)=>void}){
+export function ContentBlockEditor({parent,body,caret,edits,onChange,onEditingChange}:{parent:Parent;body:string;caret?:number;edits?:ContentBlockEdit[];
+  onChange:(edits:ContentBlockEdit[],body?:string,nextCaret?:number)=>void;onEditingChange:(editing:boolean)=>void}){
   const [blocks,setBlocks]=useState<Block[]>([]),[draft,setDraft]=useState<Put|null>(null);
   const [message,setMessage]=useState("");
+  const editing=draft!==null;
+  useLayoutEffect(()=>{
+    if(!editing)return;
+    onEditingChange(true);
+    return()=>onEditingChange(false);
+  },[editing,onEditingChange]);
   useEffect(()=>{
     let active=true;
     setBlocks([]);setDraft(null);setMessage("");

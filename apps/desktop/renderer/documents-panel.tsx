@@ -1,5 +1,5 @@
 import { type WorkspaceTabOptions, type TreeNode, ActionMenu, DocumentReader, DocumentationWorkspace, TreeView, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody } from "./ui/index.js";
-import {useEffect,useRef,useState,type ReactNode} from "react";
+import {useCallback,useEffect,useRef,useState,type ReactNode} from "react";
 import {ArchitectureBacklinks} from "./architecture-backlinks";
 import {ContentBlockCard,ContentBlockEditor,type ContentBlockEdit} from "./content-blocks.js";
 
@@ -24,7 +24,11 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  const [history,setHistory]=useState<{kind:"document"|"section";id:string;items:Historical[];nextOffset:number|null}|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
  const action=useRef(false),listTicket=useRef(0),treeTicket=useRef(0),docTicket=useRef(0),sectionTicket=useRef(0);
- const draftVersion=useRef(0);
+ const draftVersion=useRef(0),blockEditorOpen=useRef(false);
+ const onBlockEditingChange=useCallback((editing:boolean)=>{
+   blockEditorOpen.current=editing;
+   if(editing)draftVersion.current++;
+ },[]);
  function confirmDoc(){return !action.current&&(!(docDirty||sectionDirty)||confirm("Discard unsaved document or section changes?"));}
  function confirmSection(){return !action.current&&(!sectionDirty||confirm("Discard unsaved section changes?"));}
  function clearSection(){sectionTicket.current++;setSection(null);setSectionDirty(false);setParent("");setHistory(null);}
@@ -74,7 +78,7 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
    if(change.projectId!==projectId||change.documentId!==doc?.id)return;
    void loadTree(doc.id);
    if(section?.id!==change.id)return;
-   if(sectionDirty||docDirty||action.current){setMessage(sharedSectionDraftNotice);return;}
+   if(sectionDirty||docDirty||blockEditorOpen.current||action.current){setMessage(sharedSectionDraftNotice);return;}
    void selectSection(change.id,true);
  }),[projectId,doc?.id,docDirty,section?.id,sectionDirty,sectionQuery,includeArchived,busy]);
  function newSection(parentId:string|null){if(!doc?.revision||doc.archived||!confirmSection())return;clearSection();setSection(freshSection(doc.id,parentId));setParent(parentId||"");setError("");setMessage("");}
@@ -175,7 +179,7 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  {!doc.archived&&!section.archived&&<Button icon="save" variant="primary" disabled={busy||!section.title.trim()||(!sectionDirty&&!!section.revision)} onClick={saveSection}>Save section</Button>}</Layout>
  <FieldGroup disabled={busy||doc.archived||section.archived}><FieldLabel className="edit-label">Section title<FieldInput aria-label="Section title" value={section.title} onChange={e=>sectionField("title",e.target.value)} maxLength={256}/></FieldLabel><FieldLabel className="edit-label">Markdown body<FieldTextArea className="docs-body" aria-label="Section Markdown" value={section.body} onChange={e=>sectionField("body",e.target.value)}
     onSelect={event=>setSectionCaret({id:section.id,offset:event.currentTarget.selectionStart})}/></FieldLabel>
-  <ContentBlockEditor parent={{...section,projectId}} body={section.body} caret={sectionCaret?.id===section.id?sectionCaret.offset:undefined} edits={section.blockEdits}
+  <ContentBlockEditor parent={{...section,projectId}} body={section.body} caret={sectionCaret?.id===section.id?sectionCaret.offset:undefined} edits={section.blockEdits} onEditingChange={onBlockEditingChange}
     onChange={(value,body,offset)=>{if(body!==undefined)sectionField("body",body);if(offset!==undefined)setSectionCaret({id:section.id,offset});sectionField("blockEdits",value.length?value:undefined);}}/>
   </FieldGroup>
  {section.revision&&!section.archived&&!doc.archived&&<Layout className="context-tools"><Button icon="up" disabled={busy||sectionDirty} onClick={()=>move("up")}>Move up</Button><Button icon="down" disabled={busy||sectionDirty} onClick={()=>move("down")}>Move down</Button><FieldLabel className="edit-label docs-parent">Parent<FieldSelect aria-label="Section parent" value={parent} onChange={e=>setParent(e.target.value)}><FieldOption value="">Root</FieldOption>{parent&&!sections.some(s=>s.id===parent)&&<FieldOption value={parent}>Current parent</FieldOption>}{sections.filter(s=>!s.archived&&s.id!==section.id).map(s=><FieldOption key={s.id} value={s.id}>{"—".repeat(s.depth-1)} {s.title}</FieldOption>)}</FieldSelect></FieldLabel><Button icon="up" disabled={busy||sectionDirty||parent===(section.parentId||"")} onClick={()=>move("parent")}>Move to parent</Button></Layout>}
