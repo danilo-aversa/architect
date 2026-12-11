@@ -942,14 +942,18 @@ fn shared_archived_relations(c:&Connection,p:&str,i:&str,a:&Value,kind:&str,limi
 fn shared_note_relations(c: &Connection, p: &str, a: &Value) -> Result<Value> {
     let note = id(a,"id")?;
     ensure!(a["archived"]!=true,"Knowledge backlinks show active links only");
-    ensure!(matches!(a["targetKind"].as_str(), None | Some("all" | "entity")),
-        "Knowledge backlinks target architecture entities");
     let visible: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM notes
         WHERE project_id=? AND id=? AND visibility='AI' AND archived=0)",
         params![p,note], |r| r.get(0))?;
     ensure!(visible,"Visible record not found");
     let (limit,offset)=page(a);
     let limit=a["limit"].as_i64().unwrap_or(limit.min(5)).clamp(1,20);
+    if a["targetKind"] == "source" {
+        ensure!(a["repositoryScope"].is_string(),"Repository sharing not enabled");
+        return shared_sources(c,p,note,a,limit,offset);
+    }
+    ensure!(matches!(a["targetKind"].as_str(), None | Some("all" | "entity")),
+        "Knowledge backlinks target architecture entities or their indexed sources");
     let mut statement=c.prepare("SELECT e.id,e.revision,e.relation,n.id,n.name,n.kind,n.status,n.revision
         FROM architecture_edges e JOIN architecture_entities n ON n.project_id=e.project_id AND n.id=e.from_id
         WHERE e.project_id=? AND e.target_kind='note' AND e.target_id=? AND e.archived=0 AND n.archived=0
@@ -1027,7 +1031,17 @@ pub(super) fn shared_sources(c:&Connection,p:&str,i:&str,a:&Value,limit:i64,offs
     let attachment=root_revision(c,p)?;
     // Query only matching attachment. A reference to a file removed from the
     // current allowed inventory is not exposed, even as a historical filename.
-    let mut st=c.prepare(&format!("SELECT {EDGE} FROM architecture_edges WHERE project_id=? AND from_id=? AND archived=0 AND target_kind='source' AND json_extract(source_json,'$.rootRevision')=? ORDER BY id"))?;
+    let from_note=a["subjectKind"]=="note";
+    // A component may have several authored links to the same note. Membership
+    // selects each source edge once before paging the current, permitted anchors.
+    let (owners,via_name)=if from_note {
+        ("from_id IN (SELECT e.from_id FROM architecture_edges e JOIN architecture_entities n
+          ON n.project_id=e.project_id AND n.id=e.from_id WHERE e.project_id=?1 AND e.target_kind='note'
+          AND e.target_id=?2 AND e.archived=0 AND n.archived=0)",
+         "(SELECT n.name FROM architecture_entities n WHERE n.project_id=?1 AND n.id=from_id)")
+    } else { ("from_id=?2","NULL") };
+    let mut st=c.prepare(&format!("SELECT {EDGE},{via_name} AS via_name FROM architecture_edges WHERE project_id=?1
+        AND {owners} AND archived=0 AND target_kind='source' AND json_extract(source_json,'$.rootRevision')=?3 ORDER BY id"))?;
     let mut rows=st.query(params![p,i,attachment])?;
     let mut skipped=0i64;let mut items=Vec::new();let mut more=false;
     while let Some(row)=rows.next()?{
@@ -1036,11 +1050,19 @@ pub(super) fn shared_sources(c:&Connection,p:&str,i:&str,a:&Value,limit:i64,offs
         if !allowed.contains(path,hash){continue;}
         if skipped<offset{skipped+=1;continue;}
         if items.len()>=limit as usize{more=true;break;}
-        items.push(json!({"id":e["id"],"relation":"evidence","direction":"outgoing","targetKind":"source","revision":e["revision"],
+        let mut item=json!({"id":e["id"],"relation":"evidence","direction":"outgoing","targetKind":"source","revision":e["revision"],
           "source":{"path":path,"hash":hash,"startByte":source["startByte"],"endByte":source["endByte"],"firstLine":source["firstLine"],"symbol":source["symbol"],"symbolKind":source["symbolKind"],"generation":allowed.generation()},
-          "provenance":"Declared relation to observed source"}));
+          "provenance":"Declared relation to observed source"});
+        if from_note {
+            let name:String=row.get("via_name")?;
+            item["viaEntityId"]=e["fromId"].clone();
+            item["viaEntityName"]=json!(context::clip(&name,128));
+        }
+        items.push(item);
     }
-    shared_page(a,items,more,offset,json!({"entityId":i,"targetKind":"source","generation":allowed.generation()}))
+    let mut meta=json!({"targetKind":"source","generation":allowed.generation()});
+    meta[if from_note {"noteId"} else {"entityId"}]=json!(i);
+    shared_page(a,items,more,offset,meta)
 }
 
 // Reverse navigation is a projection of existing authored relationships, not
@@ -1739,6 +1761,19 @@ mod tests{
         let a=json!({"projectId":p,"id":uid(),"fromId":e["id"],"targetKind":"source","relation":"evidence","rationale":"Implements declared component","source":{"path":fact["path"],"hash":fact["hash"],"generation":hits["generation"],"startByte":fact["declarationRange"]["startByte"],"endByte":fact["declarationRange"]["endByte"]}});
         let edge=dispatch(&mut c,"architecture.edge.create",&a).unwrap();assert_eq!(edge["source"]["symbol"],"api");assert!(edge["source"].get("text").is_none());
         let mut duplicate=a.clone();duplicate["id"]=json!(uid());assert!(dispatch(&mut c,"architecture.edge.create",&duplicate).is_err());
+        // Two separate declarations on the same component yield one source anchor.
+        let note=uid();
+        super::super::dispatch(&mut c,"note.save",&json!({"projectId":p,"id":note,"title":"API requirement","kind":"Requirement","summary":"","body":"Contract","provenance":"Declared","visibility":"AI"})).unwrap();
+        for relation in ["requires","justified-by"] {
+            dispatch(&mut c,"architecture.edge.create",&json!({"projectId":p,"id":uid(),"fromId":e["id"],"targetId":note,"targetKind":"note","relation":relation,"rationale":""})).unwrap();
+        }
+        let grant=super::super::dispatch(&mut c,"repository.share.info",&json!({"projectId":p})).unwrap();
+        let args=json!({"projectId":p,"id":note,"subjectKind":"note","targetKind":"source","repositoryScope":grant["scopeId"],"limit":1});
+        let linked=dispatch(&mut c,"architecture.shared.relations",&args).unwrap();
+        assert_eq!(linked["items"][0]["id"],edge["id"]);
+        assert_eq!(linked["items"][0]["viaEntityId"],e["id"]);
+        assert_eq!(linked["items"][0]["viaEntityName"],"API");
+        assert!(linked["nextOffset"].is_null());
         let inspect=json!({"projectId":p,"id":edge["id"]});
         assert_eq!(dispatch(&mut c,"architecture.source.inspect",&inspect).unwrap()["text"],"fn api() {}");
         repository::invalidate(&p);drop(c);let mut c=open(&db).unwrap();

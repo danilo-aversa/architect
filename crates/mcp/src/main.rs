@@ -246,7 +246,7 @@ struct ArchitectureGet { id:String,revision:Option<String>,body_offset:Option<u6
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct ArchitectureRelations { id:String,
-    /// Use note to find components with authored links to a visible Knowledge record.
+    /// Use note to find linked components, or combine note with targetKind=source for their permitted indexed anchors.
     subject_kind:Option<String>,target_kind:Option<String>,generation:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>,archived:Option<bool> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
