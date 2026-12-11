@@ -10,11 +10,11 @@ type ButtonProps = Omit<ComponentPropsWithoutRef<"button">, "children" | "size">
   loading?: boolean; disabledReason?: string; presentation?: "standard"|"icon";
 };
 
-export function Button({ children, variant = "secondary", size = "medium", icon, presentation = "standard", loading = false, disabled = false, disabledReason, className = "", type = "button", onClick, ...props }: ButtonProps) {
+export function Button({ children, variant = "secondary", size = "medium", icon, presentation = "standard", loading = false, disabled = false, disabledReason, className = "", type = "button", title, onClick, ...props }: ButtonProps) {
   const id = useId();
   const reason = disabled && !loading && disabledReason;
   const unavailable = loading || props["aria-disabled"] === true || props["aria-disabled"] === "true";
-  const button = <button {...props} type={type} disabled={disabled} aria-disabled={unavailable || undefined}
+  const button = <button {...props} type={type} title={title??(presentation==="icon"?props["aria-label"]:undefined)} disabled={disabled} aria-disabled={unavailable || undefined}
     aria-busy={loading || undefined} data-variant={variant} data-size={size}
     className={`wb-button wb-button-with-icon ${presentation==="icon"?"wb-icon-button":""} ${className}`}
     onClick={event => { if (unavailable) { event.preventDefault(); event.stopPropagation(); return; } onClick?.(event); }}>

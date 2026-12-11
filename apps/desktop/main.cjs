@@ -335,7 +335,13 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   ipcMain.handle("architect:data-path",e=>{if(!trusted(e))throw Error("Operation not available.");return data;});
   const {createArchitectWindow,applyWindowAction}=require("./window-chrome.cjs");
   win=createArchitectWindow(BrowserWindow,Menu,{width:1320,height:850,minWidth:850,minHeight:580,title:"Architect",backgroundColor:"#15181e",webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}},{windowed:process.env.ARCHITECT_TEST_WINDOWED==="1"});
-  ipcMain.handle("architect:window-action",(e,action)=>{if(!trusted(e))throw Error("Operation not available.");applyWindowAction(win,action);});
+  ipcMain.handle("architect:window-action",(e,action)=>{if(!trusted(e))throw Error("Operation not available.");if(action==="state")return {maximized:win.isMaximized(),fullscreen:win.isFullScreen()};applyWindowAction(win,action);});
+  ipcMain.handle("architect:open-document-link",async(e,value)=>{
+   if(!trusted(e)||typeof value!=="string"||value.length>8192)throw Error("Link unavailable.");
+   const url=new URL(value);
+   if(!["https:","http:"].includes(url.protocol)||url.username||url.password)throw Error("Link unavailable.");
+   await require("electron").shell.openExternal(url.href);
+  });
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",e=>e.preventDefault());win.webContents.on("will-attach-webview",e=>e.preventDefault());
   win.on("closed",()=>{win=null;});core.on("unavailable",()=>{externalPreview?.disconnect();tunnel?.revoke();try{projectAccess?.clear();}catch{}local?.disable();remote?.disable();stopWorkers();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
   return win.loadFile(join(__dirname,"../../build/renderer/index.html")).then(()=>{janitor.start();void tunnel.restore();});

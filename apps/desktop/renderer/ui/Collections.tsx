@@ -12,19 +12,26 @@ export function ListRow({label,detail,icon,selected,onClick,extra,className="",c
   return onClick?<Button {...props} className={"wb-list-row ar-record-row "+className} data-depth={level} aria-pressed={selected} disabled={disabled} onClick={onClick}>{contents}</Button>:<div className={"wb-list-row ar-record-row "+className} data-depth={level} data-selected={!!selected}>{contents}</div>;
 }
 
-export type AccordionItem={id:string;label:string;content:ReactNode;disabled?:boolean};
+export type AccordionItem={id:string;label:string;content:ReactNode;disabled?:boolean;leading?:ReactNode;icon?:IconName;iconOnly?:boolean};
 /** The consumer owns open IDs; no owner data is mutated by expanding a group. */
-export function Accordion({label,items,opened,onChange,multiple=false,instanceId}:{instanceId?:string;
-  label:string;items:readonly AccordionItem[];opened:readonly string[];onChange:(ids:string[])=>void;multiple?:boolean;
+export function Accordion({label,items,opened,onChange,multiple=false,instanceId,variant="standard"}:{instanceId?:string;
+  label:string;items:readonly AccordionItem[];opened:readonly string[];onChange:(ids:string[])=>void;multiple?:boolean;variant?:"standard"|"tree";
 }){
   const prefix=useId();
   const valid=items.filter(item=>opened.includes(item.id)).map(item=>item.id);
   const expanded=multiple?valid:valid.slice(0,1);
   function toggle(id:string){onChange(expanded.includes(id)?expanded.filter(x=>x!==id):multiple?[...expanded,id]:[id]);}
-  return <div className="wb-accordion wb-section-stack" data-composition-id={instanceId} role="group" aria-label={label}>{items.map((item,index)=>{
+  return <div className="wb-accordion wb-section-stack" data-variant={variant} data-composition-id={instanceId} role="group" aria-label={label}>{items.map((item,index)=>{
     const active=expanded.includes(item.id),id=prefix+"-"+index;
-    return <div className="wb-accordion-item" key={item.id}><Button id={id+"-trigger"} className="wb-accordion-trigger" aria-expanded={active} aria-controls={id} icon="expand" disabled={item.disabled} onClick={()=>toggle(item.id)}>{item.label}</Button>
-      <div id={id} className="wb-accordion-content" role="region" aria-labelledby={id+"-trigger"} hidden={!active}>{item.content}</div></div>;
+    return <div className="wb-accordion-item" key={item.id}>
+      <div className="wb-accordion-header">
+       <Button id={id+"-trigger"} className="wb-accordion-trigger" presentation={item.iconOnly?"icon":"standard"}
+        aria-label={item.iconOnly?(active?"Collapse ":"Expand ")+item.label:undefined} title={item.iconOnly?(active?"Collapse ":"Expand ")+item.label:undefined}
+        aria-expanded={active} aria-controls={id} icon="next" disabled={item.disabled} onClick={()=>toggle(item.id)}>{!item.iconOnly&&<>{item.icon&&<Icon name={item.icon}/>}<span>{item.label}</span></>}</Button>
+       {item.leading}
+      </div>
+      <div id={id} className="wb-accordion-content" role="region" aria-labelledby={id+"-trigger"} data-expanded={active} aria-hidden={!active} inert={!active}><div className="wb-accordion-inner">{item.content}</div></div>
+    </div>;
   })}</div>;
 }
 
@@ -42,14 +49,14 @@ export function Pagination({label="Pagination",page,pageCount,onPage,disabled=fa
 }){
   const valid=Number.isInteger(pageCount)&&pageCount>=0&&Number.isInteger(page)&&((pageCount===0&&page===0)||(page>=1&&page<=pageCount));
   return <nav data-composition-id={instanceId} className="wb-toolbar wb-pagination" aria-label={label}>
-    <Button size="small" disabled={disabled||!valid||page<=1} onClick={()=>onPage(page-1)}>Previous</Button>
+    <Button icon="previous" size="small" disabled={disabled||!valid||page<=1} onClick={()=>onPage(page-1)}>Previous</Button>
     <span role="status" className="wb-detail">{!valid?"Page unavailable":pageCount===0?"No pages":"Page "+page+" of "+pageCount}</span>
-    <Button size="small" disabled={disabled||!valid||pageCount===0||page>=pageCount} onClick={()=>onPage(page+1)}>Next</Button>
+    <Button icon="next" size="small" disabled={disabled||!valid||pageCount===0||page>=pageCount} onClick={()=>onPage(page+1)}>Next</Button>
   </nav>;
 }
 
 /** A single section uses the canonical Accordion, retaining mounted content. */
-export function AccordionSection({label,defaultOpen=false,children,instanceId}:{instanceId?:string;label:string;defaultOpen?:boolean;children:ReactNode}){
+export function AccordionSection({label,defaultOpen=false,children,instanceId,icon,leading}:{instanceId?:string;label:string;defaultOpen?:boolean;children:ReactNode;icon?:IconName;leading?:ReactNode}){
  const [opened,setOpened]=useState<string[]>(()=>defaultOpen?["section"]:[]);
- return <Accordion instanceId={instanceId} label={label} items={[{id:"section",label,content:children}]} opened={opened} onChange={setOpened}/>;
+ return <Accordion instanceId={instanceId} label={label} items={[{id:"section",label,icon,leading,content:children}]} opened={opened} onChange={setOpened}/>;
 }

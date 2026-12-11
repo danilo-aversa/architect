@@ -4,6 +4,7 @@ import { Checkbox, Dropdown } from "./Controls.js";
 import { Icon, IconButton, type IconName } from "./Icon.js";
 import { Panel, SelectableCard } from "./Surfaces.js";
 import { Tooltip } from "./Tooltip.js";
+import {Accordion,AccordionSection} from "./Collections.js";
 import { filterSort, selectRows, nextSort, moveColumn, virtualWindow, copyViewConfig, type ViewConfig, type DataRow, type DataColumn, type SortKey } from "./data-model.js";
 
 export type StatusTone="info"|"success"|"warning"|"danger"|"neutral"|"running";
@@ -40,12 +41,35 @@ export function RelativeDate({value,now=Date.now()}:{value:number;now?:number}){
   const absolute=new Date(value).toLocaleString("en-GB");
   return <time dateTime={new Date(value).toISOString()} title={absolute} aria-label={relative+" ("+absolute+")"}>{relative}</time>;
 }
-export type TreeNode={id:string;label:string;icon?:IconName;children?:readonly TreeNode[]};
-export function TreeView({nodes,selected,onSelect}:{nodes:readonly TreeNode[];selected:string;onSelect:(id:string)=>void}){
-  function label(node:TreeNode){return <Tooltip text={node.label} className="wb-tree-label-anchor" overflowOnly focusOwner><span className="wb-tree-label" data-tooltip-truncate>{node.label}</span></Tooltip>;}
-  function render(items:readonly TreeNode[]){return <ul>{items.map(node=><li key={node.id}>{node.children?.length?<details open><summary><span className="wb-tree-chevron"><Icon name="expand"/></span><Icon name={node.icon??"folder"}/>{label(node)}</summary>{render(node.children)}</details>:<Button className="wb-tree-leaf" variant="secondary" icon={node.icon??"file"} aria-pressed={node.id===selected} onClick={()=>onSelect(node.id)}>{label(node)}</Button>}</li>)}</ul>;}
-  return <div className="wb-tree" role="group" aria-label="Hierarchy">{render(nodes)}</div>;
+export type TreeNode={id:string;label:string;icon?:IconName;children?:readonly TreeNode[];selectable?:boolean;disabled?:boolean;group?:boolean};
+export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey}:{nodes:readonly TreeNode[];selected:string;onSelect:(id:string)=>void;label?:string;storageKey?:string}){
+ const [remembered,setRemembered]=useState<Record<string,boolean>>(()=>{
+  try{return storageKey?JSON.parse(localStorage.getItem(storageKey)??"{}") as Record<string,boolean>:{};}catch{return {};}
+ });
+ function expand(id:string,opened:boolean){
+  const next={...remembered,[id]:opened};
+  setRemembered(next);
+  if(storageKey)try{localStorage.setItem(storageKey,JSON.stringify(next));}catch{/* The session still retains expansion. */}
+ }
+ function includesSelection(node:TreeNode):boolean{return node.id===selected||!!node.children?.some(includesSelection);}
+ function leaf(node:TreeNode,branch=false){
+  return <Button className="wb-tree-leaf" variant="link" icon={node.icon??"file"} aria-current={node.id===selected?"page":undefined} aria-pressed={node.id===selected} data-reader-destination={!node.group&&(node.selectable||!node.children)||undefined}
+   disabled={node.disabled} onClick={()=>{if(branch)expand(node.id,true);onSelect(node.id);}}>
+   <Tooltip text={node.label} className="wb-tree-label-anchor" overflowOnly focusOwner><span className="wb-tree-label" data-tooltip-truncate>{node.label}</span></Tooltip>
+  </Button>;
+ }
+ function render(items:readonly TreeNode[]){
+  return <ul>{items.map(node=>{
+   if(!node.children)return <li key={node.id}>{leaf(node)}</li>;
+   const opened=remembered[node.id]??includesSelection(node);
+   return <li key={node.id}><Accordion variant="tree" label={node.label} items={[{id:node.id,label:node.label,content:render(node.children),
+    leading:node.selectable?leaf(node,true):undefined,iconOnly:node.selectable,disabled:node.disabled}]}
+    opened={opened?[node.id]:[]} onChange={ids=>expand(node.id,ids.length>0)}/></li>;
+  })}</ul>;
+ }
+ return <nav className="wb-tree" aria-label={label}>{render(nodes)}</nav>;
 }
+
 export function SeriesBars({items,label,multicolor=false}:{items:readonly {label:string;value:number}[];label:string;multicolor?:boolean}){
   const max=Math.max(1,...items.map(x=>x.value));
   return <div className="wb-chart-bars" role="group" aria-label={label}>{items.map((item,i)=><div key={item.label} className="wb-chart-row"><span>{item.label}</span><span className="wb-chart-track" aria-hidden="true"><span className="wb-chart-fill" style={{inlineSize:Math.max(0,item.value)/max*100+"%",background:multicolor?"var(--wb-chart-"+(i%5+1)+")":"var(--wb-chart-1)"}}/></span><span className="wb-numeric">{item.value}</span></div>)}</div>;
@@ -93,7 +117,7 @@ export function DataTable({rows,columns,instanceId}:{instanceId?:string;rows:rea
     <div className="wb-data-config-group"><span className="wb-detail">Saved views</span><div className="wb-data-config-actions">
       <input className="wb-input" aria-label="Configuration name" placeholder="Configuration name" value={preset} onChange={e=>setPreset(e.target.value)}/><Button disabled={!preset.trim()} onClick={save} icon="save">Save view</Button>
       <Dropdown label="Restore saved view" value="" options={[{value:"",label:"Restore view…"},...saved.map(p=>({value:p.name,label:p.name}))]} onChange={name=>{if(name)restore(name);}}/>
-      <Button onClick={()=>{setSort([]);setHidden([]);setOrder(columns.map(c=>String(c.id)));setFilters({});setQuery("");setColumnWidths({});}}>Reset view</Button>
+      <Button icon="refresh" onClick={()=>{setSort([]);setHidden([]);setOrder(columns.map(c=>String(c.id)));setFilters({});setQuery("");setColumnWidths({});}}>Reset view</Button>
     </div></div></div>;
   return <div data-composition-id={instanceId}>
     <div className="wb-data-toolbar"><input ref={searchInput} className="wb-input" aria-label="Search all rows" placeholder="Search all rows…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<IconButton name="close" label="Clear table search" onClick={()=>{setQuery("");searchInput.current?.focus();}}/>}
@@ -101,9 +125,9 @@ export function DataTable({rows,columns,instanceId}:{instanceId?:string;rows:rea
       <Button disabled={!current} icon="view" onClick={()=>setInspector(current)}>Inspector</Button>
       <Button disabled={!current||view!=="list"} icon="expand" onClick={()=>setInline(v=>v===current?null:current)}>{inline!==null&&inline===current?"Collapse row":"Expand row"}</Button>
     </div>
-    <details className="wb-data-config"><summary className="wb-summary"><Icon name="settings"/>Columns and saved views<Icon name="expand"/></summary>{config}</details>
-    <details className="wb-data-config"><summary className="wb-summary"><Icon name="filter"/>Column filters{activeFilterCount>0&&<Tag>{activeFilterCount} active</Tag>}<Icon name="expand"/></summary><div className="wb-data-filters">{columns.map(c=><label key={c.id} className="wb-field"><span>{c.label}{hidden.includes(c.id)?" (hidden column)":""}</span><input className="wb-input" aria-label={"Filter "+c.label} placeholder={"Filter "+c.label} value={filters[c.id]??""} onChange={e=>setFilters(prev=>({...prev,[c.id]:e.target.value}))}/></label>)}</div>{activeFilterCount>0&&<div className="wb-toolbar wb-data-filter-summary"><Button size="small" onClick={()=>setFilters({})}>Clear column filters</Button>{hiddenFilterCount>0&&<span className="wb-detail">{hiddenFilterCount} on hidden columns</span>}</div>}</details>
-    <div className="wb-data-toolbar"><p className="wb-detail" role="status">{filtered.length} records · {selected.length} selected{selected.length>visibleSelected?` (${selected.length-visibleSelected} outside filter)`:""} · Shift-click headers for multi-sort</p>{selected.length>0&&<Button onClick={()=>{setSelected([]);anchor.current=null;(table.current??searchInput.current)?.focus({preventScroll:true});}}>Clear selection</Button>}</div>
+    <AccordionSection label="Columns and saved views" icon="settings">{config}</AccordionSection>
+    <AccordionSection label="Column filters" icon="filter" leading={activeFilterCount>0&&<Tag>{activeFilterCount} active</Tag>}><div className="wb-data-filters">{columns.map(c=><label key={c.id} className="wb-field"><span>{c.label}{hidden.includes(c.id)?" (hidden column)":""}</span><input className="wb-input" aria-label={"Filter "+c.label} placeholder={"Filter "+c.label} value={filters[c.id]??""} onChange={e=>setFilters(prev=>({...prev,[c.id]:e.target.value}))}/></label>)}</div>{activeFilterCount>0&&<div className="wb-toolbar wb-data-filter-summary"><Button icon="filter" size="small" onClick={()=>setFilters({})}>Clear column filters</Button>{hiddenFilterCount>0&&<span className="wb-detail">{hiddenFilterCount} on hidden columns</span>}</div>}</AccordionSection>
+    <div className="wb-data-toolbar"><p className="wb-detail" role="status">{filtered.length} records · {selected.length} selected{selected.length>visibleSelected?` (${selected.length-visibleSelected} outside filter)`:""} · Shift-click headers for multi-sort</p>{selected.length>0&&<Button icon="close" onClick={()=>{setSelected([]);anchor.current=null;(table.current??searchInput.current)?.focus({preventScroll:true});}}>Clear selection</Button>}</div>
     <div className="wb-data-layout" data-inspector={!!info}>
       <div>{view==="list"?<div ref={scroll} className="wb-data-scroll" style={{blockSize:"18rem",maxBlockSize:"18rem",overflow:"auto"}} onScroll={e=>setOffset(e.currentTarget.scrollTop)}>
         <table ref={table} className="wb-data-table" role="grid" aria-label="Project records" aria-multiselectable="true" aria-rowcount={entries.length+1} aria-colcount={visible.length} tabIndex={0}
@@ -138,5 +162,5 @@ function CardPage({rows,selected,onSelect}:{rows:readonly DataRow[];selected:rea
   const [page,setPage]=useState(0),size=24,max=Math.max(0,Math.ceil(rows.length/size)-1),current=Math.min(page,max);
   useEffect(()=>{if(page!==current)setPage(current);},[page,current]);
   return <div><div className="wb-grid">{rows.slice(current*size,(current+1)*size).map(row=><SelectableCard key={row.id} title={row.name} selected={selected.includes(row.id)} onSelect={()=>onSelect(row)}/>)}</div>
-    {!rows.length&&<p className="wb-detail">No matching records.</p>}<div className="wb-data-toolbar"><Button disabled={current===0} onClick={()=>setPage(current-1)}>Previous</Button><span className="wb-detail">{rows.length?`Page ${current+1} / ${max+1}`:"0 records"}</span><Button disabled={current>=max} onClick={()=>setPage(current+1)}>Next</Button></div></div>;
+    {!rows.length&&<p className="wb-detail">No matching records.</p>}<div className="wb-data-toolbar"><Button icon="previous" disabled={current===0} onClick={()=>setPage(current-1)}>Previous</Button><span className="wb-detail">{rows.length?`Page ${current+1} / ${max+1}`:"0 records"}</span><Button icon="next" disabled={current>=max} onClick={()=>setPage(current+1)}>Next</Button></div></div>;
 }

@@ -13,7 +13,7 @@ export function Panel({ title, children, collapsible = false, defaultOpen = true
     <header className="wb-panel-header">
       <Heading className="wb-panel-title wb-section-heading" id={id + "-title"}>
         {collapsible ? <button type="button" className="wb-panel-toggle" aria-expanded={expanded} aria-controls={id + "-body"} onClick={() => setOpen(v => !v)}>
-          <Icon name="expand" /><span className="wb-panel-title-text">{title}</span>
+          <Icon name="next" /><span className="wb-panel-title-text">{title}</span>
         </button> : <span className="wb-panel-title-static">{icon&&<span className="wb-panel-icon"><Icon name={icon}/></span>}<span className="wb-panel-title-text">{title}</span></span>}
       </Heading>
       {(actions || moreActions) && <div className="wb-panel-actions">
@@ -31,7 +31,7 @@ export function Panel({ title, children, collapsible = false, defaultOpen = true
         </details>}
       </div>}
     </header>
-    <div id={id + "-body"} className="wb-panel-body" hidden={!expanded}>{children}</div>
+    {collapsible?<div id={id+"-body"} className="wb-accordion-content wb-panel-disclosure" data-expanded={expanded} inert={!expanded}><div className="wb-accordion-inner"><div className="wb-panel-body">{children}</div></div></div>:<div className="wb-panel-body">{children}</div>}
     {footer&&expanded&&<footer className="wb-panel-footer">{footer}</footer>}
   </section>;
 }

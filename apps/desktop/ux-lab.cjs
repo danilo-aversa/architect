@@ -65,23 +65,39 @@ function button({name,partial,act}){
  const els=[...document.querySelectorAll("button,[role=button],summary")].filter(e=>e.getClientRects().length&&!e.disabled&&e.getAttribute("aria-disabled")!=="true");
  const target=els.find(e=>{
   const label=(e.getAttribute("aria-label")||e.textContent||e.title||"").trim();
-  return partial?label.includes(name):label===name;
+  return partial?!e.classList.contains("wb-accordion-trigger")&&label.includes(name):label===name;
  });
  if(!target)return false;
  if(act)target.click();return true;
 }
 async function press(w,name,partial,deadline){await wait(w,button,{name,partial,act:true},name,deadline);}
-const ADVANCED_VIEWS=new Set(["Registers","Repository","Work items","Chat Coordinator","GitHub","Chronology","Archive"]);
+const OVERVIEW_VIEWS=new Set(["Work items","Chat Coordinator","Chronology"]);
+async function openIndex(w,name){
+ if(!name)return;
+ await evaluate(w,value=>{
+  const trigger=[...document.querySelectorAll('.ar-reader-pane[data-compact=true] .ar-reader-pane-tools button')]
+   .find(button=>button.getAttribute("aria-label")===value&&button.getClientRects().length);
+  if(trigger&&trigger.getAttribute("aria-expanded")!=="true")trigger.click();
+  return true;
+ },name);
+}
 async function openView(w,nav,deadline){
- if(nav==="Documents"){
+ if(nav==="Documents"||nav==="Registers"){
   await press(w,"Knowledge",false,deadline);
-  await press(w,"Documents",false,deadline);
+  await press(w,nav,false,deadline);
+ }else if(nav==="Archive"){
+  await press(w,"Knowledge",false,deadline);
+  await openIndex(w,"Record index");
+  await press(w,"Knowledge actions",false,deadline);
+  await press(w,"Archive",false,deadline);
  }else if(nav==="AI context"){
   await press(w,"Settings",false,deadline);
   await press(w,"Permissions and transport",false,deadline);
- }else if(ADVANCED_VIEWS.has(nav)){
-  await press(w,"Settings",false,deadline);
-  await press(w,"Open workspace tools",false,deadline);
+ }else if(OVERVIEW_VIEWS.has(nav)){
+  await press(w,"Overview",false,deadline);
+  await press(w,nav,false,deadline);
+ }else if(nav==="Repository"||nav==="GitHub"){
+  await press(w,"Architecture",false,deadline);
   await press(w,nav,false,deadline);
  }else{
   await press(w,nav,false,deadline);
@@ -133,7 +149,11 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   const [nav,steps,mode]=VIEWS[scenario];
   if(scenario==="ui-ux-data-table")await evaluate(w,()=>{window.__uxLabFixture.setCatalogue([{name:"Native DataTable",uiKey:"component.data-table",uiSubtype:"Component",model:{ui:{subtype:"Component",key:"component.data-table",provenance:"Declared",nodes:[],scenarios:[]}}}]);return true;},null);
   await openView(w,nav,deadline);
-  for(const name of steps)await press(w,name,!["UI/UX","Chat history","Local connection","Remote connection","Context inspector"].includes(name),deadline);
+  for(const name of steps){
+   if(nav==="Documents")await openIndex(w,"Document index");
+   if(nav==="Knowledge"||nav==="Archive")await openIndex(w,"Record index");
+   await press(w,name,!["UI/UX","Chat history","Local connection","Remote connection","Context inspector"].includes(name),deadline);
+  }
   if(mode==="prototype"){
    await wait(w,()=>{const el=document.querySelector('[aria-label="UI/UX subtype filter"]');if(!el)return false;el.value="Prototype";el.dispatchEvent(new Event("change",{bubbles:true}));return true;},null,"prototype filter",deadline);
    await press(w,"New entity",false,deadline);

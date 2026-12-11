@@ -91,6 +91,7 @@
     "LoadingBadge",
     "LoadingState",
     "MarkdownBlocks",
+    "DocumentReader",
     "MarkdownView",
     "Metrics",
     "ModalWindow",
@@ -142,6 +143,7 @@
     "TreeView",
     "WorkspaceEmpty",
     "WorkspaceNavigation",
+    "DocumentationWorkspace",
     "WorkspacePage",
     "advanceActivityProgress",
     "bindCompositionData",
@@ -239,6 +241,7 @@
     "LoadingBadge",
     "LoadingState",
     "MarkdownBlocks",
+    "DocumentReader",
     "MarkdownView",
     "Metrics",
     "ModalWindow",
@@ -290,6 +293,7 @@
     "TreeView",
     "WorkspaceEmpty",
     "WorkspaceNavigation",
+    "DocumentationWorkspace",
     "WorkspacePage"
   ],
   "layoutClasses": [

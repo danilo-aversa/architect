@@ -41,7 +41,7 @@ function Toast({notice,onDismiss}:{notice:Notice;onDismiss:()=>void}){
     onFocusCapture={()=>setFocused(true)} onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget))setFocused(false);}}>
     <Icon name={toneIcons[notice.tone]} tone={notice.tone}/>
     <div className="wb-toast-content"><div role={notice.tone==="danger"?"alert":"status"}><strong className="wb-feedback-title">{notice.title}</strong><p className="wb-feedback-message">{notice.message}</p></div>
-      {notice.undo&&<div className="wb-toast-actions"><Button variant="outline" onClick={()=>{notice.undo?.();onDismiss();}}>Undo</Button></div>}
+      {notice.undo&&<div className="wb-toast-actions"><Button icon="undo" variant="outline" onClick={()=>{notice.undo?.();onDismiss();}}>Undo</Button></div>}
     </div><IconButton name="close" className="wb-feedback-dismiss" data-variant="secondary" label={"Dismiss "+notice.title} onClick={onDismiss}/>
   </div>;
 }
@@ -53,8 +53,8 @@ export function ToastStack({notices,onDismiss}:{notices:readonly Notice[];onDism
 export function NotificationCenter({notices,onRead,onReadAll}:{notices:readonly Notice[];onRead:(id:string)=>void;onReadAll:()=>void}){
   const [filter,setFilter]=useState("all");
   const visible=notices.filter(n=>filter==="all"||(filter==="unread"?!n.read:n.tone===filter));
-  return <div><div className="wb-toolbar"><div className="wb-field"><span>Filter</span><Dropdown label="Filter notifications" options={[{value:"all",label:"All"},{value:"unread",label:"Unread"},{value:"info",label:"Info"},{value:"success",label:"Success"},{value:"warning",label:"Warning"},{value:"danger",label:"Error"}]} value={filter} onChange={setFilter}/></div><Button disabled={!notices.some(n=>!n.read)} onClick={onReadAll}>Mark all read</Button></div>
-    <div className="wb-notification-list">{visible.map(n=><article className="wb-notification-entry" key={n.id} data-read={n.read}><span aria-hidden="true" className="wb-notification-unread" data-read={n.read}/><Icon name={toneIcons[n.tone]} tone={n.tone}/><div><strong>{n.title}</strong><p className="wb-detail">{n.message}</p><div className="wb-caption wb-notification-meta"><span><RelativeDate value={n.created}/> · {n.read?"Read":"Unread"}</span>{n.persistent&&<span className="wb-data-tag">Persistent</span>}{n.undo&&<Button size="small" aria-label={"Undo "+n.title} onClick={()=>n.undo?.()}>Undo</Button>}</div></div>{!n.read&&<IconButton name="check" label={"Mark "+n.title+" read"} onClick={()=>onRead(n.id)}/>}</article>)}
+  return <div><div className="wb-toolbar"><div className="wb-field"><span>Filter</span><Dropdown label="Filter notifications" options={[{value:"all",label:"All"},{value:"unread",label:"Unread"},{value:"info",label:"Info"},{value:"success",label:"Success"},{value:"warning",label:"Warning"},{value:"danger",label:"Error"}]} value={filter} onChange={setFilter}/></div><Button icon="check" disabled={!notices.some(n=>!n.read)} onClick={onReadAll}>Mark all read</Button></div>
+    <div className="wb-notification-list">{visible.map(n=><article className="wb-notification-entry" key={n.id} data-read={n.read}><span aria-hidden="true" className="wb-notification-unread" data-read={n.read}/><Icon name={toneIcons[n.tone]} tone={n.tone}/><div><strong>{n.title}</strong><p className="wb-detail">{n.message}</p><div className="wb-caption wb-notification-meta"><span><RelativeDate value={n.created}/> · {n.read?"Read":"Unread"}</span>{n.persistent&&<span className="wb-data-tag">Persistent</span>}{n.undo&&<Button icon="undo" size="small" aria-label={"Undo "+n.title} onClick={()=>n.undo?.()}>Undo</Button>}</div></div>{!n.read&&<IconButton name="check" label={"Mark "+n.title+" read"} onClick={()=>onRead(n.id)}/>}</article>)}
     {!visible.length&&<p className="wb-detail" role="status">{notices.length?"No notifications match this filter.":"No notifications."}</p>}</div></div>;
 }
 export function Banner({title,message,tone="info",action,onDismiss,instanceId}:{instanceId?:string;title:string;message:string;tone?:FeedbackTone;action?:ReactNode;onDismiss?:()=>void}){
@@ -74,7 +74,7 @@ export function ArmedAction({label,onConfirm,disabled=false,timeout=5000,instanc
       if(ready&&Date.now()<=deadline.current){setArmed(false);onConfirm();}
       else{deadline.current=Date.now()+timeout;setArmed(true);}
     }}><Icon name="remove"/>{ready?"Confirm "+label:label}</button>
-    {ready&&<><Button variant="secondary" onClick={cancel}>Cancel</Button><span className="wb-caption" role="status">Click again within {Math.round(timeout/1000)} seconds to confirm.</span></>}
+    {ready&&<><Button icon="close" variant="secondary" onClick={cancel}>Cancel</Button><span className="wb-caption" role="status">Click again within {Math.round(timeout/1000)} seconds to confirm.</span></>}
   </div>;
 }
 type ModalSize="small"|"medium"|"large"|"custom";
@@ -131,7 +131,7 @@ export function LoadingState({kind="spinner",label="Loading",instanceId}:{instan
 }
 export type Activity={id:string;label:string;progress:number;state:"running"|"completed"|"cancelled";cancel?:()=>void};
 export function ActivityPanel({activities}:{activities:readonly Activity[]}){
-  return <div className="wb-activity-list">{activities.map(a=><div className="wb-activity-row" key={a.id}><Icon name={a.state==="running"?"busy":a.state==="completed"?"success":"close"} busy={a.state==="running"}/><div><ProgressBar label={a.label} value={a.progress} context={a.state==="running"?"Running":a.state==="completed"?"Completed":"Cancelled"}/></div>{a.state==="running"&&a.cancel&&<Button onClick={a.cancel}>Cancel</Button>}</div>)}{!activities.length&&<p className="wb-detail">No activities.</p>}</div>;
+  return <div className="wb-activity-list">{activities.map(a=><div className="wb-activity-row" key={a.id}><Icon name={a.state==="running"?"busy":a.state==="completed"?"success":"close"} busy={a.state==="running"}/><div><ProgressBar label={a.label} value={a.progress} context={a.state==="running"?"Running":a.state==="completed"?"Completed":"Cancelled"}/></div>{a.state==="running"&&a.cancel&&<Button icon="close" onClick={a.cancel}>Cancel</Button>}</div>)}{!activities.length&&<p className="wb-detail">No activities.</p>}</div>;
 }
 export function ActivityStatus({activities}:{activities:readonly Activity[]}){
   const active=activities.filter(a=>a.state==="running");

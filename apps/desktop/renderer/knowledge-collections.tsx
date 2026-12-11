@@ -20,7 +20,7 @@ export function knowledgeCollectionOptions(items:KnowledgeCollection[]){
 }
 
 
-export function knowledgeCollectionTree(items:KnowledgeCollection[]):TreeNode[]{
+export function knowledgeCollectionTree(items:KnowledgeCollection[],active:string,pages:readonly TreeNode[]):TreeNode[]{
  const known=new Set(items.map(item=>item.id));
  const children=new Map<string|null,KnowledgeCollection[]>();
  for(const item of items){
@@ -32,10 +32,11 @@ export function knowledgeCollectionTree(items:KnowledgeCollection[]):TreeNode[]{
  function branch(parent:string|null):TreeNode[]{
   return (children.get(parent)??[]).sort((a,b)=>a.name.localeCompare(b.name)).map(item=>{
    const nested=branch(item.id);
-   return nested.length?{id:"branch:"+item.id,label:item.name,icon:"folder",children:[{id:item.id,label:"Records here",icon:"folder"},...nested]}:{id:item.id,label:item.name,icon:"folder"};
+   const content=[...nested,...(item.id===active?pages:[])];
+   return {id:item.id,label:item.name,icon:"folder",group:true,selectable:true,children:content.length?content:undefined};
   });
  }
- return [{id:"all",label:"All records",icon:"library"},{id:"unfiled",label:"Unfiled",icon:"folder"},...branch(null)];
+ return [...branch(null),{id:"unfiled",label:"Unfiled",icon:"folder",group:true,selectable:true,children:active==="unfiled"&&pages.length?pages:undefined},{id:"all",label:"All records",icon:"library",group:true,selectable:true,children:active==="all"&&pages.length?pages:undefined}];
 }
 
 export function KnowledgeCollectionsDialog({projectId,items,onSaved,onClose}:{
@@ -60,8 +61,8 @@ export function KnowledgeCollectionsDialog({projectId,items,onSaved,onClose}:{
  }
  return <ModalWindow open title="Manage collections" onClose={()=>{if(!busy)onClose();}}
   footer={<>
-   <Button onClick={onClose} disabled={busy}>Done</Button>
-   <Button variant="primary" onClick={()=>void save()} disabled={busy||!draft.name.trim()}>Save collection</Button>
+   <Button icon="check" onClick={onClose} disabled={busy}>Done</Button>
+   <Button icon="save" variant="primary" onClick={()=>void save()} disabled={busy||!draft.name.trim()}>Save collection</Button>
   </>}>
   <Layout className="arch-block">
    <FieldLabel>Collection

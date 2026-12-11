@@ -14,7 +14,7 @@ export { ContextMenu, type ContextMenuItem } from "./ContextMenu.js";
 export { statusTone, StatusBadge, Tag, ProgressBar, relativeDateText, RelativeDate, TreeView, SeriesBars, DataTable, type StatusTone, type TreeNode } from "./DataDisplay.js";
 export { NavigationFrame, BrowserTabs, ActionMenu, OverflowToolbar, Breadcrumb, CommandPalette, SecondaryNavigation, type NavSubsection, type NavItem, type SidebarLayout, type TabItem, type WorkspaceTabOptions, type NavAction, type BreadcrumbItem, type Command } from "./Navigation.js";
 export { useNotifications, ToastStack, NotificationCenter, Banner, ArmedAction, ModalWindow, InteractivePopover, LoadingBadge, LoadingState, ActivityPanel, ActivityStatus, type FeedbackTone, type Notice, type Activity } from "./Feedback.js";
-export { MarkdownView, MarkdownBlocks } from "./MarkdownView.js";
+export { MarkdownView, MarkdownBlocks, DocumentReader } from "./MarkdownView.js";
 export { SourceEditor } from "./SourceEditor.js";
 export { copyViewConfig, selectRows, filterSort, nextSort, moveColumn, virtualWindow, type Scalar, type SortKey, type DataRow, type DataColumn, type ViewConfig } from "./data-model.js";
 export { nextOptionIndex, stepActiveIndex, normalizeNumberStep, isNumberValueInvalid, tabAfterClose, advanceActivityProgress, isPaletteShortcut } from "./interaction-model.js";
@@ -24,7 +24,7 @@ export { ArchitectureGraph, GraphNodeCard, GraphNodeGlyph, type MapNode, type Ma
 
 export { Layout, Text, ScrollableContent, RecordTitleInput, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Disclosure, DisclosureTitle, NavButton, ConnectionDot, EditableGrid, GridHead, GridBody, GridRow, GridHeader, GridCell } from "./Structure.js";
 
-export { WorkspaceNavigation, WorkspacePage, CollectionHeader, WorkspaceEmpty, Metrics, RecordToolbar, RecordBody, PrototypeCanvas, PrototypeImage, PrototypeComparison, useWorkspaceNavigation } from "./Workspace.js";
+export { WorkspaceNavigation, WorkspacePage, DocumentationWorkspace, CollectionHeader, WorkspaceEmpty, Metrics, RecordToolbar, RecordBody, PrototypeCanvas, PrototypeImage, PrototypeComparison, useWorkspaceNavigation } from "./Workspace.js";
 
 export {renderComposition,workspaceComposition,catalogueComposition,chronologyComposition,type ChronologyCompositionData,bindCompositionData,exportCompositionIntegration,exportCompositionFlow,importCompositionFlow,exportCompositionFlowIntegration,linkCompositionSource,reusableComponentSource,type StudioComponentDefinition,type CatalogueCompositionData,exportCompositionSource,importCompositionSource,StudioEditor,StudioPlayer,StudioWindow,normalizeStudio,studioFrames,studioKinds,studioNativeKind,type StudioDocument,type StudioNode,type StudioFrame,type StudioCatalogueItem} from "./PrototypeStudio.js";
 

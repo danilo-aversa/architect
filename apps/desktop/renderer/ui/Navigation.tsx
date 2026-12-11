@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Icon, type IconName } from "./Icon.js";
 import { Button } from "./Buttons.js";
+import { AccordionSection } from "./Collections.js";
 import { Tooltip } from "./Tooltip.js";
 import { isPaletteShortcut,stepActiveIndex,tabAfterClose } from "./interaction-model.js";
 import { normalizeSidebarWidth } from "./layout-model.js";
@@ -252,11 +253,11 @@ export function CommandPalette({commands,label="Command palette"}: {commands:rea
       if(e.key==="Enter"){e.preventDefault();const c=filtered[selected];if(c)run(c);}
     }}/>
     <div ref={results} id={id+"-results"} className="wb-command-results" role="listbox" aria-label="Results">{filtered.map((c,i)=><button type="button" role="option" tabIndex={-1} aria-selected={i===selected} id={id+"-option-"+i} key={c.id} className="wb-button wb-command-item" data-variant="secondary" data-highlighted={i===selected} onClick={()=>run(c)}><Icon name={c.icon}/><span>{c.label}<small className="wb-caption"> · {c.category}</small></span>{c.shortcut&&<kbd>{c.shortcut}</kbd>}</button>)}{!filtered.length&&<p className="wb-detail" role="status">No results.</p>}</div>
-    <Button variant="secondary" onClick={close}>Close</Button>
+    <Button icon="close" variant="secondary" onClick={close}>Close</Button>
   </dialog></>;
 }
 
 export function SecondaryNavigation({label,items,active,onSelect,instanceId}: {instanceId?:string;label:string;items:readonly NavItem[];active:string;onSelect:(id:string)=>void}) {
   const content=<div className="wb-secondary-nav" role="group" aria-label={label}>{items.map(i=><Button key={i.id} variant="secondary" icon={i.icon} aria-pressed={i.id===active} onClick={()=>onSelect(i.id)}>{i.label}</Button>)}</div>;
-  return items.length>5?<details data-composition-id={instanceId} open><summary className="wb-summary">{label}</summary>{content}</details>:<div data-composition-id={instanceId}><h3 className="wb-h3 wb-section-heading">{label}</h3>{content}</div>;
+  return items.length>5?<AccordionSection label={label} instanceId={instanceId} defaultOpen>{content}</AccordionSection>:<div data-composition-id={instanceId}><h3 className="wb-h3 wb-section-heading">{label}</h3>{content}</div>;
 }

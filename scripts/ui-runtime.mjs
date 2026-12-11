@@ -1,5 +1,6 @@
 // Check the actual packaged renderer, not merely imports or screenshots.
 import assert from "node:assert/strict";
+import {updateFixtureAppearance} from "./ui-navigation.mjs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import {AuditReport} from "./ux-audit.mjs";
@@ -32,8 +33,8 @@ export async function assertWorkspaceLayout(page,label){
    "no horizontal shell overflow":workspace.scrollWidth<=workspace.clientWidth+2&&shell.scrollWidth<=shell.clientWidth+2,
    "bounded page content":!body||body.scrollWidth<=body.clientWidth+3,
    "canonical section header":!!pageHeader&&Math.abs(rect(pageHeader).height-headerHeight)<2&&!pageHeader.querySelector('button[aria-label^="Close"],button[title^="Close"]'),
-   "bottom controls":!!footer.querySelector("[role=switch]")&&!!footer.querySelector("[aria-label=\"Close application\"]")&&!!footer.querySelector('[aria-label="Settings"]'),
-   "compact project selector":[...top.querySelectorAll("button")].filter(shown).length===1&&!!top.querySelector('[aria-label="Select project"]'),
+   "native window controls in titlebar":["Minimize window","Maximize or restore window","Close application"].every(label=>!!top.querySelector('[aria-label="'+label+'"]'))&&!footer.querySelector("button[aria-label$='window'],button[aria-label='Close application'],[role=switch]"),
+   "compact project selector":[...top.querySelectorAll("button")].filter(e=>shown(e)&&!e.closest(".window-controls")).length===1&&!!top.querySelector('[aria-label="Select project"]'),
    "named navigation":[...sidebar.querySelectorAll("button")].filter(shown).every(e=>e.getAttribute("aria-label")||e.textContent?.trim()||e.title),
    "compact project heading":!sidebar.classList.contains("sidebar-compact")||([...sidebar.querySelectorAll(".project-section>.section-heading")].every(e=>parseFloat(getComputedStyle(e).fontSize)===0&&e.getBoundingClientRect().height<=36)),
    "no module modal":!document.querySelector("dialog[open]")
@@ -53,12 +54,12 @@ async function captureResponsive(page,app,label){
   await assertWorkspaceLayout(page,label+"-compact");await uxCapture(page,label+"-compact");
   await page.screenshot({animations:"disabled",path:join(directory,label+"-compact.png")});
   if(!label.startsWith("knowledge-")){
-   await page.getByRole("switch",{name:"Dark theme",exact:true}).click();
+   await updateFixtureAppearance(page,initial.theme==="dark"?"light":"dark");
    await page.waitForFunction(theme=>document.querySelector(".wb-shell").getAttribute("data-wb-theme")!==theme,initial.theme);
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
    await assertWorkspaceLayout(page,label+"-compact-other-theme");await uxCapture(page,label+"-compact-other-theme");
    await page.screenshot({animations:"disabled",path:join(directory,label+"-compact-other-theme.png")});
-   await page.getByRole("switch",{name:"Dark theme",exact:true}).click();
+   await updateFixtureAppearance(page,initial.theme);
    await page.waitForFunction(theme=>document.querySelector(".wb-shell").getAttribute("data-wb-theme")===theme,initial.theme);
   }
  }finally{
