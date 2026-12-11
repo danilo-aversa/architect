@@ -101,6 +101,9 @@ struct Overview { #[serde(skip_serializing_if="Option::is_none")] budget_bytes:O
 struct Search {
     /// Optional Knowledge kind, for example Decision or Requirement.
     #[serde(skip_serializing_if="Option::is_none")] kind:Option<String>,
+    /// Inclusive authored Event dates (YYYY-MM-DD). An empty query with a bound lists newest occurrences first.
+    #[serde(skip_serializing_if="Option::is_none")] occurred_from:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")] occurred_through:Option<String>,
     /// Targeted search terms. Empty returns a compact list.
     query:String,
     #[serde(skip_serializing_if="Option::is_none")] limit:Option<u32>,
