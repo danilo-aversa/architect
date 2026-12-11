@@ -20,3 +20,4 @@ addEventListener("message",async event=>{
     port.close();
   }
 });
+parent.postMessage("architect-diagram-ready","*");

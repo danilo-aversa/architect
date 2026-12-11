@@ -28,12 +28,26 @@ function diagramRenderer(){
     frame.tabIndex=-1;
     frame.setAttribute("aria-hidden","true");
     frame.className="ar-mermaid-layout";
-    frame.onload=()=>frame.contentWindow?resolve(frame.contentWindow):reject(Error("Diagram renderer unavailable"));
-    frame.onerror=()=>{
+    const cleanup=()=>{
+      window.clearTimeout(timeout);
+      window.removeEventListener("message",ready);
+      frame.removeEventListener("error",unavailable);
+    };
+    const unavailable=()=>{
+      cleanup();
       frame.remove();
       diagramFrame=undefined;
       reject(Error("Diagram renderer unavailable"));
     };
+    const ready=(event:MessageEvent)=>{
+      const renderer=frame.contentWindow;
+      if(!renderer||event.source!==renderer||event.data!=="architect-diagram-ready")return;
+      cleanup();
+      resolve(renderer);
+    };
+    const timeout=window.setTimeout(unavailable,30000);
+    window.addEventListener("message",ready);
+    frame.addEventListener("error",unavailable);
     document.body.append(frame);
   });
 }
