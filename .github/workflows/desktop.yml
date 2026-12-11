@@ -15,6 +15,10 @@ on:
           - integration
           - release
           - diagnostics
+      verify_prototypes:
+        description: "Exercise source prototypes through the installed Windows build and both MCP profiles (release profile)"
+        type: boolean
+        default: false
 permissions:
   contents: read
 # Never cancel an intentional integration/release run because main advances.
@@ -121,6 +125,28 @@ jobs:
         if: github.event_name == 'push' || inputs.profile == 'release'
         timeout-minutes: 4
         run: node scripts/ucs-mcp-release.mjs
+      - name: Installed executable prototype journeys
+        if: github.event_name == 'workflow_dispatch' && inputs.profile == 'release' && inputs.verify_prototypes
+        timeout-minutes: 8
+        env:
+          ARCHITECT_TEST_WINDOW_MODE: background
+          ARCHITECT_QA_SYSTEM_PASTE: "1"
+        shell: pwsh
+        run: |
+          node scripts/prototype-source-mcp.mjs (Join-Path $env:ARCHITECT_SMOKE_APP_DIR 'resources/core')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/prototype-runtime-electron.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/executable-prototype-installed.mjs
+          exit $LASTEXITCODE
+      - name: Upload executable prototype captures
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.profile == 'release' && inputs.verify_prototypes
+        uses: actions/upload-artifact@v4
+        with:
+          name: Architect-Executable-Prototype-Evidence
+          path: artifacts/ui/executable-prototypes/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Deep desktop integration smoke (explicit request only)
         if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         timeout-minutes: 5
