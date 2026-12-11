@@ -731,6 +731,7 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .wb-shell .wb-list-row:where(:not(.ar-nav-button)){transition:background-color var(--ar-motion,140ms) ease,color var(--ar-motion,140ms) ease;min-block-size:36px}
 .wb-shell .wb-list-row:where(:not(.ar-nav-button)):not(:disabled):hover{background:var(--wb-hover)}
 .wb-shell .wb-list-row:where(:not(.ar-nav-button))[aria-pressed=true]:not(:disabled):hover{background:var(--wb-selection-hover)}
+.wb-shell .wb-list-row:is([aria-pressed=true],[data-selected=true]){--wb-muted:var(--wb-secondary)}
 .wb-shell .ar-record-row[aria-pressed=true]{box-shadow:inset 2px 0 var(--wb-accent)}
 .ar-collection-label{font-size:var(--wb-control);font-weight:660;color:var(--wb-fg)}
 .editor,.arch-detail,.docs-detail,.register-main,.repository-preview,.collab-detail{background:var(--wb-raised)}

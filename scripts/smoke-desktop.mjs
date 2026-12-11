@@ -742,7 +742,7 @@ try{
  assert.equal(await refWindow.evaluate(()=>typeof window.architect.captureUiScreen),"undefined");
  const fixtureProjects=await refWindow.evaluate(()=>window.architect.call("project.list",{}));
  assert.ok(fixtureProjects.items.every(p=>p.name.startsWith("Fixture")));
- await refWindow.getByRole("button",{name:"Documents",exact:true}).click();
+ await refWindow.getByRole("tab",{name:"Documents",exact:true}).click();
  await refWindow.getByRole("textbox",{name:"Search documents",exact:true}).waitFor();
  const referenceHandle=await app.browserWindow(refWindow);
  const nativeRef=await referenceHandle.evaluate(w=>({id:w.id,parent:w.getParentWindow()?.id,title:w.getTitle(),visible:w.isVisible()}));
@@ -905,11 +905,11 @@ try{
  // actual renderer guard with deterministic confirm responses, not a second
  // competing CDP dialog handler.
  await page.evaluate(()=>{window.__originalConfirm=window.confirm;window.__guardPrompts=[];window.confirm=m=>{window.__guardPrompts.push(m);return false;};});
- await page.getByRole("button",{name:"Records",exact:true}).click();
+ await page.getByRole("tab",{name:"Records",exact:true}).click();
  await documentTools(page);assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Discardable document draft");
  assert.ok((await page.evaluate(()=>window.__guardPrompts)).some(m=>m.includes("unsaved document")));
  await page.evaluate(()=>{window.confirm=m=>{window.__guardPrompts.push(m);return true;};});
- await page.getByRole("button",{name:"Records",exact:true}).click();
+ await page.getByRole("tab",{name:"Records",exact:true}).click();
  await page.evaluate(()=>{window.confirm=window.__originalConfirm;delete window.__originalConfirm;delete window.__guardPrompts;});
  await desktopAction(page,"Documents");
  await page.locator(".docs-list").getByRole("button",{name:/^Smoke manual$/}).click();
