@@ -103,7 +103,13 @@ fn save_section(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     }else{
         let existing=section(&tx,d,i)?;
         if a.get("parentId").is_some(){ensure!(optional_id(a,"parentId")?==existing["parentId"].as_str(),"Use section move to change parent");}
-        ensure!(tx.execute(&format!("UPDATE document_sections SET title=?,body=?,revision=revision+1,updated_at={NOW} WHERE document_id=? AND id=? AND revision=? AND archived=0"),params![title,body,d,i,rev(a)?])?==1,"Section changed or archived; reload");
+        let expected = rev(a)?;
+        ensure!(existing["archived"] == false && rev(&existing)? == expected,
+            "Section changed or archived; reload");
+        if existing["title"] == title && existing["body"] == body {
+            return Ok(existing);
+        }
+        ensure!(tx.execute(&format!("UPDATE document_sections SET title=?,body=?,revision=revision+1,updated_at={NOW} WHERE document_id=? AND id=? AND revision=? AND archived=0"),params![title,body,d,i,expected])?==1,"Section changed or archived; reload");
         "document.section.updated"
     };
     touch_doc(&tx,d)?;let v=history(&tx,p,d,i,"section",action)?;tx.commit()?;Ok(v)
@@ -615,6 +621,10 @@ mod tests{
         let args=json!({"projectId":p,"documentId":d,"id":a["id"],"revision":"1","body":"New body"});
         let receipt=dispatch(&mut c,"document.shared.update",&args).unwrap();assert_eq!(receipt["revision"],"2");assert_eq!(receipt["saved"],true);assert!(receipt.get("body").is_none());
         let saved=section(&c,&d,a["id"].as_str().unwrap()).unwrap();assert_eq!(saved["title"],"Section");assert_eq!(saved["body"],"New body");assert_eq!(saved["parentId"],parent["id"]);
+        let outline=outline_stamp(&c,&d).unwrap();
+        let same=json!({"projectId":p,"documentId":d,"id":a["id"],"revision":"2","title":" Section ","body":"New body"});
+        assert_eq!(dispatch(&mut c,"document.shared.update",&same).unwrap(),receipt);
+        assert_eq!(outline_stamp(&c,&d).unwrap(),outline);
         assert!(dispatch(&mut c,"document.shared.update",&args).is_err());
         let mut invalid=args.clone();invalid["id"]=hidden["id"].clone();assert!(dispatch(&mut c,"document.shared.update",&invalid).is_err());
         invalid["documentId"]=json!(private);assert!(dispatch(&mut c,"document.shared.update",&invalid).is_err());

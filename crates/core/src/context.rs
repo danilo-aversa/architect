@@ -141,7 +141,7 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
     let seq=sequence(c,p)?;let b=budget(a);let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20);
     let kind = a["kind"].as_str().unwrap_or("");
     ensure!(kind.is_empty() || NOTE_KINDS.contains(&kind),"Invalid Knowledge kind");
-    let cursor_key=format!("knowledge-search-v3:{kind}:{q}");
+    let cursor_key=format!("knowledge-search-v4:{kind}:{q}");
     let offset=if let Some(token)=a.get("cursor").and_then(Value::as_str){
         let o=token.split(':').next().unwrap_or("").parse::<i64>().context("Invalid cursor")?;
         ensure!((0..=1_000_000).contains(&o)&&cursor(p,&cursor_key,seq,o)==token,"Cursor expired or search changed; restart search");o
@@ -153,10 +153,16 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
     } else { None };
     // Use scoped record fields for ranking so other projects and private notes cannot reorder a cursor.
     let mut items=if let Some(query)=query::Query::parse(q){
-        let mut st=c.prepare("SELECT n.id,n.kind,n.title,n.revision,n.summary,n.provenance,n.updated_at,snippet(notes_fts,2,'','',' … ',16)
+        let mut st=c.prepare("SELECT n.id,n.kind,n.title,n.revision,n.summary,n.provenance,n.updated_at,snippet(notes_fts,2,'','',' … ',16),
+ CASE WHEN :has_intent THEN (instr(:kinds, '|' || n.kind || '|')>0 OR
+     n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :role_title)) ELSE 0 END AS role_match
  FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid
  WHERE notes_fts MATCH :matches AND n.project_id=:project AND n.visibility='AI' AND n.archived=0 AND (:kind='' OR n.kind=:kind) AND (:exact IS NULL OR n.id<>:exact)
+ AND (NOT :explicit_role OR role_match OR n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :direct))
  ORDER BY (n.title=:literal COLLATE NOCASE) DESC,
+          CASE WHEN :has_intent AND NOT :explicit_role THEN n.rowid IN
+              (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :title_direct) ELSE 0 END DESC,
+          role_match DESC,
           (n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :title)) DESC,
           (n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :summary)) DESC,
           (n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :phrase)) DESC,
@@ -164,6 +170,12 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
         let rows=st.query_map(rusqlite::named_params!{
             ":matches": query.matches,
             ":literal": q,
+            ":explicit_role": query.explicit_role,
+            ":title_direct": format!("title : ({})", query.direct_matches),
+            ":direct": query.direct_matches,
+            ":has_intent": query.intent.is_some(),
+            ":kinds": query.intent.map_or("", |role| role.kinds()),
+            ":role_title": format!("title : ({})",query.intent.map_or("spec", |role| role.titles())),
             ":kind": kind,
             ":exact": exact.as_ref().and_then(|item| item["id"].as_str()),
             ":project": p,
@@ -437,6 +449,37 @@ mod tests{
         assert_eq!(search(&c,&args).unwrap()["items"],json!([]));
         assert_eq!(search(&c,&json!({"projectId":p,"query":private["id"]})).unwrap()["items"],json!([]));
     }
+    #[test]
+    fn search_matches_the_requested_source_role_without_changing_literal_lookup() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c, "Offline gateway");
+        for (kind,title,body) in [
+            ("Note","Storage specification","Retain unsaved changes for Glacier during a reconnect."),
+            ("Note","Integrated acceptance observations","Glacier audit query: concorrenza modifiche non salvate."),
+            ("Note","Gateway mandate","Investigate Glacier dirty guards."),
+            ("Requirement","Retention period","Glacier retains edits for three days."),
+            ("Decision","Choose a buffer","Glacier uses a durable journal."),
+            ("Solution","Recover the journal","Glacier replays entries on reconnect."),
+            ("Event","Gateway rollout","Glacier installation completed."),
+            ("Note","Different report","A separate product."),
+        ] {
+            save_note(&mut c, &json!({"projectId":p,"id":Uuid::new_v4().to_string(),"title":title,
+                "kind":kind,"summary":"","body":body,"visibility":"AI","provenance":"Declared",
+                "occurredOn":if kind=="Event" {Some("2026-01-01")}else{None}})).unwrap();
+        }
+        for (q,title) in [
+            ("concorrenza modifiche non salvate","Storage specification"),
+            ("resoconto Glacier","Integrated acceptance observations"),
+            ("mandato Glacier","Gateway mandate"),("requisiti Glacier","Retention period"),
+            ("decisione Glacier","Choose a buffer"),("soluzione Glacier","Recover the journal"),
+            ("cronologia Glacier","Gateway rollout"),("Gateway mandate","Gateway mandate"),
+        ] {
+            let r = search(&c,&json!({"projectId":p,"query":q})).unwrap();
+            assert_eq!(r["items"][0]["title"],title,"{q}");
+            assert!(r["items"].as_array().unwrap().iter().all(|i|i["title"]!="Different report"));
+        }
+    }
+
     #[test]
     fn search_prefers_title_summary_and_body_phrase_matches() {
         let mut c = init(Connection::open_in_memory().unwrap()).unwrap();

@@ -159,7 +159,20 @@ fn save_note_in(tx:&Transaction<'_>,a:&Value)->Result<Value>{
         }
         "created"
     }else{
-        ensure!(tx.execute(&format!("UPDATE notes SET title=?,kind=?,summary=?,body=?,provenance=?,visibility=?,occurred_on=?,rule_area=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived=0"),params![title,kind,summary,body,provenance,visibility,occurred,rule_area,p,n,rev(a)?])?==1,"Record changed or is archived; reload before saving");"updated"
+        let expected = rev(a)?;
+        let changed = tx.execute(&format!("UPDATE notes SET title=?1,kind=?2,summary=?3,body=?4,
+            provenance=?5,visibility=?6,occurred_on=?7,rule_area=?8,revision=revision+1,updated_at={NOW}
+            WHERE project_id=?9 AND id=?10 AND revision=?11 AND archived=0
+            AND (title,kind,summary,body,provenance,visibility,occurred_on,rule_area)
+                IS NOT (?1,?2,?3,?4,?5,?6,?7,?8)"),
+            params![title,kind,summary,body,provenance,visibility,occurred,rule_area,p,n,expected])?;
+        if changed == 0 {
+            let current = get_note(tx,p,n)?;
+            ensure!(current["archived"] == false && rev(&current)? == expected,
+                "Record changed or is archived; reload before saving");
+            return Ok(current);
+        }
+        "updated"
     };
     snapshot(tx,p,n,action)
 }
@@ -277,6 +290,10 @@ mod tests{
         let search=dispatch(&mut c,"note.list",&json!({"projectId":p,"query":"river"})).unwrap();assert_eq!(search["items"].as_array().unwrap().len(),1);assert!(search["items"][0].get("body").is_none());
         assert_eq!(dispatch(&mut c,"note.list",&json!({"projectId":q,"query":"river"})).unwrap()["items"],json!([]));
         a["revision"]=json!("1");a["body"]=json!("Updated forest");assert_eq!(dispatch(&mut c,"note.save",&a).unwrap()["revision"],"2");assert!(dispatch(&mut c,"note.save",&a).is_err());
+        a["revision"]=json!("2");
+        a["title"]=json!(" Map renderer ");
+        let current=get_note(&c,&p,&n).unwrap();
+        assert_eq!(dispatch(&mut c,"note.save",&a).unwrap(),current);
         drop(c);let mut c=open(&db).unwrap();assert_eq!(dispatch(&mut c,"note.get",&json!({"projectId":p,"id":n})).unwrap()["body"],"Updated forest");
         assert_eq!(dispatch(&mut c,"note.revision",&json!({"projectId":p,"id":n,"revision":"1"})).unwrap()["body"],"A searchable river 🌊");
         assert_eq!(dispatch(&mut c,"note.list",&json!({"projectId":p,"query":"river"})).unwrap()["items"],json!([]));

@@ -37,7 +37,7 @@ fn hit(domain:&str,v:&Value,r:&Value,scope:&Value)->Value{
         "githubIssues"|"githubCommits"=>json!({"domain":domain,"repositoryId":r["repositoryId"],"key":v["key"],"title":title("title"),"kind":v["kind"],"state":v["state"],"url":v["url"],"provenance":"Observed"}),
         _=>Value::Null
     };
-    for key in ["bodyOffset","supersededBy"] {
+    for key in ["bodyOffset","supersededBy","matchBasis"] {
         if let Some(value) = v.get(key) { pointer[key] = value.clone(); }
     }
     pointer
@@ -130,16 +130,19 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
 }
 // Resolve canonical UUIDs in the existing authored links field. Keep the
 // original text authoritative and never guess a missing or shortened ID.
-fn work_knowledge(c: &Connection, project: &str, links: &str, result: &mut Value, budget: usize) -> Result<()> {
+fn work_references(c: &Connection, project: &str, links: &str, document: Option<&str>, result: &mut Value, budget: usize) -> Result<()> {
     let ids = links.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
         .filter(|s| s.len() == 36).filter_map(|s| Uuid::parse_str(s).ok());
     let mut seen = HashSet::new();
     let mut lookup = c.prepare("SELECT id,kind,title,revision,summary,provenance FROM notes
         WHERE project_id=? AND id=? AND visibility='AI' AND archived=0")?;
+    let mut document_ids = Vec::new();
     for id in ids {
         if !seen.insert(id) { continue; }
         if seen.len() > 32 { result["linksOmitted"] = json!(true); break; }
-        let item = lookup.query_row(params![project,id.to_string()], |row| {
+        let id = id.to_string();
+        if document.is_some() { document_ids.push(id.clone()); }
+        let item = lookup.query_row(params![project,id], |row| {
             let title: String = row.get(2)?;
             let summary: String = row.get(4)?;
             Ok(json!({"id":row.get::<_,String>(0)?,"kind":row.get::<_,String>(1)?,
@@ -156,6 +159,35 @@ fn work_knowledge(c: &Connection, project: &str, links: &str, result: &mut Value
             if items.is_empty() { result.as_object_mut().unwrap().remove("linkedKnowledge"); }
             result["linksOmitted"] = json!(true);
             break;
+        }
+    }
+    let Some(doc) = document.filter(|_| !document_ids.is_empty()) else { return Ok(()); };
+    // Only the granted active document can supply pointers. Never load a section body here.
+    let mut refs = c.prepare("WITH refs AS (SELECT key,value FROM json_each(?3))
+        SELECT refs.key,'document',d.id,d.title,d.revision FROM refs
+        JOIN documents d ON d.id=refs.value WHERE d.project_id=?1 AND d.id=?2 AND d.archived=0
+        UNION ALL
+        SELECT refs.key,'section',s.id,s.title,s.revision FROM refs
+        JOIN document_sections s ON s.id=refs.value JOIN documents d ON d.id=s.document_id
+        WHERE d.project_id=?1 AND d.id=?2 AND d.archived=0 AND s.archived=0 ORDER BY 1")?;
+    let mut rows = refs.query(params![project,doc,serde_json::to_string(&document_ids)?])?;
+    while let Some(row) = rows.next()? {
+        let kind: String = row.get(1)?;
+        let mut item = json!({"kind":kind,"id":row.get::<_,String>(2)?,
+            "title":context::clip(&row.get::<_,String>(3)?,128),"revision":row.get::<_,i64>(4)?.to_string()});
+        if kind == "section" { item["documentId"] = json!(doc); }
+        if result["linkedDocuments"].is_null() { result["linkedDocuments"] = json!([]); }
+        let items = result["linkedDocuments"].as_array_mut().unwrap();
+        items.push(item);
+        if !context::fits(result,budget)? {
+            result["linkedDocuments"].as_array_mut().unwrap().last_mut().unwrap().as_object_mut().unwrap().remove("title");
+            if !context::fits(result,budget)? {
+                let items = result["linkedDocuments"].as_array_mut().unwrap();
+                items.pop();
+                if items.is_empty() { result.as_object_mut().unwrap().remove("linkedDocuments"); }
+                result["linksOmitted"] = json!(true);
+                break;
+            }
         }
     }
     Ok(())
@@ -244,7 +276,7 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
             item.remove("lastWorkDelivery");
         }
     }
-    work_knowledge(c,p,work["links"].as_str().unwrap_or(""),&mut result,b)?;
+    work_references(c,p,work["links"].as_str().unwrap_or(""),scope["documentId"].as_str(),&mut result,b)?;
     if scope["architecture"]==true{
         let knowledge_ids = result["linkedKnowledge"].as_array().into_iter().flatten()
             .filter_map(|v| v["id"].as_str()).collect::<Vec<_>>();
@@ -303,6 +335,20 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
                 if github_kind.is_some_and(|kind|result["githubLinks"].as_array().is_some_and(|items|
                     items.iter().any(|link|link["kind"]==kind && link["key"]==v["key"]
                         && link["repositoryId"]==v["repositoryId"]))){continue;}
+                if v["domain"] == "documents" {
+                    let index = result["linkedDocuments"].as_array().and_then(|items| items.iter().position(|item|
+                        item["documentId"] == v["documentId"] && item["id"] == v["id"]));
+                    if let Some(index) = index {
+                        if let Some(offset) = v.get("bodyOffset") {
+                            result["linkedDocuments"][index]["bodyOffset"] = offset.clone();
+                            if !context::fits(&result,b)? {
+                                result["linkedDocuments"][index].as_object_mut().unwrap().remove("bodyOffset");
+                                result["searchOmitted"] = json!(true);
+                            }
+                        }
+                        continue;
+                    }
+                }
                 let known = match v["domain"].as_str() {
                     Some("knowledge") => ["rules","linkedKnowledge"].as_slice(),
                     Some("architecture") => ["linkedArchitecture"].as_slice(),
@@ -367,6 +413,48 @@ mod tests{
         let narrowed=task(db,&args).unwrap();
         assert_eq!(narrowed["linkedArchitecture"],json!([]));
         assert!(narrowed["work"].is_object());
+    }
+    #[test]
+    fn task_document_references_follow_scope_revision_and_budget() {
+        let c=&mut init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=super::super::dispatch(c,"project.create",&json!({"name":"Field team"})).unwrap()["id"].clone();
+        let doc=Uuid::new_v4().to_string();let other=Uuid::new_v4().to_string();
+        let section=Uuid::new_v4().to_string();let hidden=Uuid::new_v4().to_string();
+        for (d,i) in [(&doc,&section),(&other,&hidden)] {
+            documents::dispatch(c,"document.save",&json!({"projectId":p,"id":d,"title":"Field guide","summary":""})).unwrap();
+            documents::dispatch(c,"document.section.save",&json!({"projectId":p,"documentId":d,"id":i,"title":"Procedure",
+                "body":format!("{}needle SENSOR_BODY", "context ".repeat(45))})).unwrap();
+        }
+        let work=Uuid::new_v4().to_string();
+        super::super::dispatch(c,"work.save",&json!({"projectId":p,"id":work,"requestId":Uuid::new_v4().to_string(),
+            "title":"Field response","objective":"Inspect the referenced instructions","status":"Open","nextAction":"",
+            "area":"","owner":"","priority":"Normal","links":format!("{doc}, {section}, {section}, {hidden}")})).unwrap();
+        let args=json!({"projectId":p,"id":work,"query":"needle","grant":{"collaboration":true,"documentId":doc}});
+        let initial=task(c,&args).unwrap();
+        let links=initial["linkedDocuments"].as_array().unwrap();
+        assert_eq!(links.len(),2);
+        assert_eq!(links[0]["id"],doc);
+        assert_eq!(links[1]["documentId"],doc);
+        assert_eq!(links[1]["id"],section);
+        assert_eq!(links[1]["revision"],"1");
+        assert!(links[1]["bodyOffset"].as_u64().unwrap()>0);
+        assert!(!initial["searchHits"].as_array().unwrap().iter().any(|v|v["id"]==section));
+        assert!(!initial.to_string().contains(&hidden));
+        assert!(!initial.to_string().contains("SENSOR_BODY"));
+        let mut bounded=args.clone();bounded["budgetBytes"]=json!(1024);
+        let small=task(c,&bounded).unwrap();
+        assert!(context::fits(&small,1024).unwrap());
+        assert!(small["linkedDocuments"].as_array().map_or(0,Vec::len)==2 || small["linksOmitted"]==true);
+        let mut next=args.clone();next["knownPacketRevision"]=initial["packetRevision"].clone();
+        assert_eq!(task(c,&next).unwrap()["unchanged"],true);
+        documents::dispatch(c,"document.section.archive",&json!({"projectId":p,"documentId":doc,"id":section,"revision":"1"})).unwrap();
+        let after=task(c,&next).unwrap();
+        let retained=after.get("changed").unwrap_or(&after)["linkedDocuments"].as_array().unwrap();
+        assert_eq!(retained.len(),1);assert_eq!(retained[0]["id"],doc);
+        next["grant"].as_object_mut().unwrap().remove("documentId");
+        let revoked=task(c,&next).unwrap();
+        assert!(revoked.get("linkedDocuments").is_none());
+        assert!(revoked["work"].is_object());
     }
     #[test]fn unified_search_respects_grants_and_single_budget(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
