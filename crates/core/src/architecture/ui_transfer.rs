@@ -25,6 +25,13 @@ fn snapshot_model(v:&Value,source:&str,local:&str,map:&HashMap<String,(String,bo
     let model=validate_model("UI pattern",&json!({"model":model}))?;
     Ok(json!({"id":new_id,"projectId":local,"name":field(v,"name",256,true)?,"kind":"UI pattern","status":if status=="Retired"{"Retired"}else{"Planned"},"description":field(v,"description",16*1024,false)?,"revision":revision,"archived":v["archived"].as_bool().ok_or_else(||anyhow!("Invalid archive state"))?,"updatedAt":field(v,"updatedAt",128,false)?,"model":model,"provenance":"Declared"}))
 }
+fn verify_source(c:&Connection,p:&str,v:&Value)->Result<()>{
+    if let Some(pointer)=v["model"]["ui"].get("source"){
+        let root=s(pointer,"rootHash")?;let manifest=source::load_manifest(c,p,root)?;
+        ensure!(*pointer==source::source_ref(&manifest,root),"Catalogue source reference does not match its saved manifest");
+    }
+    Ok(())
+}
 fn images(v:&Value,hashes:&mut HashSet<String>)->Result<()>{
     for a in model_list(&v["model"]["ui"],"assets",usize::MAX)?{let hash=s(a,"hash")?;ensure!(ui_assets::valid_hash(hash),"Invalid image reference");hashes.insert(hash.to_owned());}Ok(())
 }
@@ -54,7 +61,8 @@ pub(super) fn export_bundle(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let mut assets=Vec::new();let mut size=0usize;
     for hash in hashes{let mut asset=ui_assets::get(c,p,&hash)?;if !include{asset.as_object_mut().unwrap().remove("hex");}else{size+=asset["hex"].as_str().unwrap_or("").len();ensure!(size as u64<=MAX_BUNDLE,"Catalogue visual assets exceed 64 MiB export limit");}assets.push(asset);}
     let counts=json!({"exported":true,"entities":entities.len(),"history":history.len(),"relationships":edges.len(),"assets":assets.len(),"includedAssets":include});
-    let bundle=json!({"format":"architect-ui-catalogue","version":1,"sourceProject":p,"entities":entities,"history":history,"relationships":edges,"assets":assets,"includedAssets":include});
+    let sources=source::export_catalogue(c,p,entities.iter().chain(history.iter()))?;
+    let bundle=json!({"prototypeSource":sources,"format":"architect-ui-catalogue","version":1,"sourceProject":p,"entities":entities,"history":history,"relationships":edges,"assets":assets,"includedAssets":include});
     let bytes=serde_json::to_vec(&bundle)?;ensure!(bytes.len() as u64<=MAX_BUNDLE,"Catalogue bundle exceeds 64 MiB");
     let mut out=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new catalogue filename")?;
     let result=(||->Result<()>{out.write_all(&bytes)?;out.sync_all()?;Ok(())})();drop(out);if let Err(e)=result{let _=fs::remove_file(path);return Err(e);}Ok(counts)
@@ -94,6 +102,10 @@ pub(super) fn import_bundle(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         let value=snapshot_model(e,source,p,&map)?;images(&value,&mut required_hashes)?;snapshots.push((id_src.to_owned(),revision,value));
     }
     for hash in required_hashes{ensure!(ui_assets::exists(&tx,p,&hash)?,"Catalogue references an unavailable image; export with visual assets");}
+    let roots=entities.iter().chain(history.iter()).filter_map(|v|v["model"]["ui"]["source"]["rootHash"].as_str().map(str::to_owned)).collect();
+    super::source::import_catalogue(&tx,p,&bundle["prototypeSource"],&roots)?;
+    for (_,v) in &current { verify_source(&tx,p,v)?; }
+    for (_,_,v) in &snapshots { verify_source(&tx,p,v)?; }
     let mut created=0;
     for (source_id,v) in &current{
         if !map[source_id].1{continue;}
