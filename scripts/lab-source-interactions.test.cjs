@@ -1,0 +1,20 @@
+const {test}=require("node:test");
+const assert=require("node:assert/strict");
+const {previewOptions,runSteps}=require("../apps/desktop/lab-source-interactions.cjs");
+test("state identity is deterministic, independent of parameter order and element inspection",()=>{
+ const a=previewOptions({parameters:{screen:"overview",scenario:"normal"},steps:[{action:"press",key:"Tab"}]});
+ const b=previewOptions({parameters:{scenario:"normal",screen:"overview"},steps:[{action:"press",key:"Tab"}],element:{anchor:"title"}});
+ assert.equal(a.state,b.state);assert.notEqual(a.state,previewOptions({parameters:{screen:"overview",scenario:"blocked"}}).state);assert.equal(previewOptions({}).state,null);
+});
+test("reject arbitrary scripts, unbounded recipes and invalid targets",()=>{
+ for(const a of [{steps:[{action:"execute",script:"x"}]},{steps:[{action:"click",anchor:""}]},{steps:[{action:"press",key:"F12"}]},{parameters:{"../path":"x"}},{steps:Array.from({length:25},()=>({action:"press",key:"Tab"}))},{steps:[{action:"fill",anchor:"a",text:"x".repeat(513)}]}])assert.throws(()=>previewOptions(a));
+});
+test("ambiguous targets fail closed without dispatching input",async()=>{
+ const calls=[];const result=await runSteps([{action:"click",anchor:"same"}],async()=>({status:"ambiguous",matches:2}),async(...args)=>calls.push(args),()=>{});
+ assert.equal(result[0].outcome,"error");assert.equal(calls.length,0);
+});
+test("real dispatcher contract uses a matched anchor and verifies text",async()=>{
+ const calls=[];const steps=previewOptions({steps:[{action:"click",anchor:"a"},{action:"assertText",anchor:"b",text:"Ready"}]}).steps;
+ const result=await runSteps(steps,async()=>({status:"found",visible:true,hit:true,disabled:false,text:"Ready",point:{x:12,y:14}}),async(...args)=>calls.push(args),()=>{});
+ assert.equal(result.length,2);assert.ok(result.every(v=>v.outcome==="pass"));assert.equal(calls.length,2);assert.equal(calls[0][1].type,"mousePressed");
+});
