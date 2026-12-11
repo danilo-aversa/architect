@@ -131,9 +131,11 @@ fn visible_note(c:&Connection,p:&str,n:&str)->Result<Value>{
 }
 fn hit(r:&Row<'_>)->rusqlite::Result<Value>{
     let title:String=r.get(2)?;let summary:String=r.get(4)?;let excerpt:String=r.get(7)?;
-    Ok(json!({"id":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,"title":clip(&title,256),
+    let mut item=json!({"id":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,"title":clip(&title,256),
       "revision":r.get::<_,i64>(3)?.to_string(),"summary":clip(&summary,384),"provenance":r.get::<_,String>(5)?,
-      "updatedAt":r.get::<_,String>(6)?,"excerpt":clip(&excerpt,512)}))
+      "updatedAt":r.get::<_,String>(6)?,"excerpt":clip(&excerpt,512)});
+    if let Some(offset)=r.get::<_,Option<i64>>(8)?.filter(|offset| *offset>0) { item["bodyOffset"]=json!(offset); }
+    Ok(item)
 }
 fn search(c:&Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let q=a.get("query").and_then(Value::as_str).unwrap_or("").trim();
@@ -147,13 +149,15 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
         ensure!((0..=1_000_000).contains(&o)&&cursor(p,&cursor_key,seq,o)==token,"Cursor expired or search changed; restart search");o
     }else{0};
     let exact = if Uuid::parse_str(q).is_ok() {
-        c.query_row("SELECT id,kind,title,revision,summary,provenance,updated_at,'' FROM notes
+        c.query_row("SELECT id,kind,title,revision,summary,provenance,updated_at,'',NULL FROM notes
             WHERE project_id=? AND id=? COLLATE NOCASE AND visibility='AI' AND archived=0 AND (?3='' OR kind=?3)",
             params![p,q,kind],hit).optional()?
     } else { None };
+    // BLOB instr returns UTF-8 bytes for the same FTS passage without display ellipses.
     // Use scoped record fields for ranking so other projects and private notes cannot reorder a cursor.
     let mut items=if let Some(query)=query::Query::parse(q){
         let mut st=c.prepare("SELECT n.id,n.kind,n.title,n.revision,n.summary,n.provenance,n.updated_at,snippet(notes_fts,2,'','',' … ',16),
+ instr(CAST(notes_fts.body AS BLOB),CAST(snippet(notes_fts,2,'','','',16) AS BLOB))-1,
  CASE WHEN :has_intent THEN (instr(:kinds, '|' || n.kind || '|')>0 OR
      n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :role_title)) ELSE 0 END AS role_match
  FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid
@@ -186,7 +190,7 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
             ":offset": if exact.is_some(){(offset-1).max(0)}else{offset},
         },hit)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
     }else{
-        let mut st=c.prepare("SELECT id,kind,title,revision,summary,provenance,updated_at,'' FROM notes WHERE project_id=? AND visibility='AI' AND archived=0
+        let mut st=c.prepare("SELECT id,kind,title,revision,summary,provenance,updated_at,'',NULL FROM notes WHERE project_id=? AND visibility='AI' AND archived=0
  AND (?2='' OR instr(lower(title||' '||summary||' '||body),lower(?2))>0) AND (?3='' OR kind=?3) ORDER BY updated_at DESC,id LIMIT ?4 OFFSET ?5")?;
         let rows=st.query_map(params![p,q,kind,limit+1,offset],hit)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
     };
@@ -420,6 +424,19 @@ mod tests{
         let last=dispatch(&mut c,"context.changes",&json!({"projectId":p,"since":"2","until":delta["until"]})).unwrap();
         assert_eq!(last["items"][0]["action"],"removed");assert_eq!(last["nextSince"],"3");
         assert!(dispatch(&mut c,"context.get",&json!({"projectId":p,"id":first["id"]})).is_err());
+    }
+    #[test]
+    fn search_excerpt_points_into_the_original_revision_in_utf8_bytes() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c, "Review");
+        let body = format!("{}\nRéconciliation différée. Replay the previous cursor.", "Résumé 日本語. ".repeat(120));
+        let note = add(&mut c, &p, "Decision log", "AI", &body);
+        let hit = search(&c, &json!({"projectId":p,"query":"reconciliation differee"})).unwrap()["items"][0].clone();
+        let offset = hit["bodyOffset"].as_u64().unwrap() as usize;
+        assert!(offset > 0 && body.is_char_boundary(offset));
+        let page = get(&c, &json!({"projectId":p,"id":note["id"],"revision":hit["revision"],"bodyOffset":offset,"budgetBytes":1024})).unwrap();
+        assert!(page["body"].as_str().unwrap().contains("Réconciliation différée. Replay the previous cursor."));
+        assert!(search(&c, &json!({"projectId":p,"query":note["id"]})).unwrap()["items"][0].get("bodyOffset").is_none());
     }
     #[test]
     fn search_handles_title_id_concepts_and_kind_without_expanding_scope() {
