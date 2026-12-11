@@ -138,22 +138,38 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let q=a.get("query").and_then(Value::as_str).unwrap_or("").trim();
     ensure!(q.len()<=1024,"Search is too long");
     let seq=sequence(c,p)?;let b=budget(a);let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20);
+    let cursor_key=format!("knowledge-search-v2:{q}");
     let offset=if let Some(token)=a.get("cursor").and_then(Value::as_str){
         let o=token.split(':').next().unwrap_or("").parse::<i64>().context("Invalid cursor")?;
-        ensure!((0..=1_000_000).contains(&o)&&cursor(p,q,seq,o)==token,"Cursor expired or search changed; restart search");o
+        ensure!((0..=1_000_000).contains(&o)&&cursor(p,&cursor_key,seq,o)==token,"Cursor expired or search changed; restart search");o
     }else{0};
     let terms:Vec<String>=q.split(|ch:char|!ch.is_alphanumeric()).filter(|v|!v.is_empty()).take(16).map(|v|format!("\"{}\"*",v)).collect();
     let items=if !q.is_empty()&&!terms.is_empty(){
+        // BM25 uses statistics from the entire index. Rank by matches in the
+        // record's fields so out-of-scope writes cannot reorder a project cursor.
+        let any_term=terms.join(" OR ");
         let mut st=c.prepare("SELECT n.id,n.kind,n.title,n.revision,n.summary,n.provenance,n.updated_at,snippet(notes_fts,2,'','',' … ',16)
- FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid WHERE notes_fts MATCH ? AND n.project_id=? AND n.visibility='AI' AND n.archived=0
- ORDER BY bm25(notes_fts),n.updated_at DESC,n.id LIMIT ? OFFSET ?")?;
-        let rows=st.query_map(params![terms.join(" AND "),p,limit+1,offset],hit)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
+ FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid
+ WHERE notes_fts MATCH :matches AND n.project_id=:project AND n.visibility='AI' AND n.archived=0
+ ORDER BY (n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :title)) DESC,
+          (n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :summary)) DESC,
+          (n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :phrase)) DESC,
+          n.updated_at DESC,n.id LIMIT :limit OFFSET :offset")?;
+        let rows=st.query_map(rusqlite::named_params!{
+            ":matches": terms.join(" AND "),
+            ":project": p,
+            ":title": format!("title : ({any_term})"),
+            ":summary": format!("summary : ({any_term})"),
+            ":phrase": format!("body : ({})", terms.join(" + ")),
+            ":limit": limit+1,
+            ":offset": offset,
+        },hit)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
     }else{
         let mut st=c.prepare("SELECT id,kind,title,revision,summary,provenance,updated_at,'' FROM notes WHERE project_id=? AND visibility='AI' AND archived=0
  AND (?='' OR instr(lower(title||' '||summary||' '||body),lower(?))>0) ORDER BY updated_at DESC,id LIMIT ? OFFSET ?")?;
         let rows=st.query_map(params![p,q,q,limit+1,offset],hit)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
     };
-    let envelope=|list:&Vec<Value>|json!({"projectId":p,"items":list,"nextCursor":if list.len()<items.len(){Some(cursor(p,q,seq,offset+list.len() as i64))}else{None},"truncated":list.len()<items.len()});
+    let envelope=|list:&Vec<Value>|json!({"projectId":p,"items":list,"nextCursor":if list.len()<items.len(){Some(cursor(p,&cursor_key,seq,offset+list.len() as i64))}else{None},"truncated":list.len()<items.len()});
     let mut list=Vec::new();
     for item in items.iter().take(limit as usize){
         list.push(item.clone());
@@ -349,6 +365,56 @@ mod tests{
         assert_eq!(last["items"][0]["action"],"removed");assert_eq!(last["nextSince"],"3");
         assert!(dispatch(&mut c,"context.get",&json!({"projectId":p,"id":first["id"]})).is_err());
     }
+    #[test]
+    fn search_prefers_title_summary_and_body_phrase_matches() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c, "Warehouse incident follow-up");
+        let title = add(&mut c, &p, "Crane operations", "AI", "Follow freight instructions");
+        let summary = save_note(&mut c, &json!({
+            "projectId":p,"id":Uuid::new_v4().to_string(),"title":"Dispatch instructions","kind":"Note",
+            "summary":"Freight handling","body":"Review crane operations","provenance":"Declared","visibility":"AI"
+        })).unwrap();
+        let phrase = add(&mut c, &p, "Preflight check", "AI", "Inspect the freight crane");
+        let separate = add(&mut c, &p, "Safety check", "AI", "The crane services the freight zone");
+
+        let results = search(&c, &json!({"projectId":p,"query":"freight cran","limit":4})).unwrap();
+        let ids = results["items"].as_array().unwrap().iter().map(|item| &item["id"]).collect::<Vec<_>>();
+        assert_eq!(ids, vec![&title["id"], &summary["id"], &phrase["id"], &separate["id"]]);
+    }
+
+    #[test]
+    fn search_cursor_is_stable_when_out_of_scope_notes_change() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c, "Warehouse incident follow-up");
+        let other = project(&mut c, "Separate maintenance project");
+        let freight = add(&mut c, &p, "Checklist A", "AI", "freight freight freight freight freight freight crane");
+        let crane = add(&mut c, &p, "Checklist B", "AI", "crane crane crane crane crane freight crane");
+        for i in 0..20 {
+            add(&mut c, &other, &format!("Background item {i}"), "AI", "migration checklist");
+        }
+        for i in 0..8 {
+            add(&mut c, &other, &format!("Freight entry {i}"), "AI", "daily freight manifest");
+        }
+
+        let args = json!({"projectId":p,"query":"freight crane","limit":1,"budgetBytes":1000});
+        let first = search(&c, &args).unwrap();
+        let mut next = args.clone();
+        next["cursor"] = first["nextCursor"].clone();
+        assert!(next["cursor"].is_string());
+        for i in 0..36 {
+            add(&mut c, &other, &format!("Crane entry {i}"), "AI", "annual crane inspection");
+        }
+        assert_eq!(search(&c, &args).unwrap(), first);
+        for i in 0..48 {
+            add(&mut c, &p, &format!("Private freight {i}"), "Local", "daily freight manifest");
+        }
+        assert_eq!(search(&c, &args).unwrap(), first);
+        let last = search(&c, &next).unwrap();
+        assert!(last["nextCursor"].is_null());
+        let ids = [&first["items"][0]["id"], &last["items"][0]["id"]];
+        assert!(ids.contains(&&freight["id"]) && ids.contains(&&crane["id"]));
+    }
+
     #[test]fn search_cursor_and_idempotent_create(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c,"One");
         let n=Uuid::new_v4().to_string();let a=json!({"projectId":p,"id":n,"title":"Delta","kind":"Note","summary":"","body":"one","provenance":"Declared"});
