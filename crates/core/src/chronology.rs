@@ -85,12 +85,14 @@ fn import_github_event(c: &mut Connection, project: &str, input: &Value) -> Resu
 
 pub(super) fn event_date<'a>(a:&'a Value,kind:&str)->Result<Option<&'a str>>{
     if kind!="Event"{return Ok(None);}
-    let date=field(a,"occurredOn",10,true)?;
+    Ok(Some(calendar_day(field(a,"occurredOn",10,true)?)?))
+}
+pub(super) fn calendar_day(date:&str)->Result<&str>{
     let b=date.as_bytes();
     ensure!(b.len()==10&&b[4]==b'-'&&b[7]==b'-'&&b.iter().enumerate().all(|(i,c)|i==4||i==7||c.is_ascii_digit()),"Event date must be YYYY-MM-DD");
     let y=date[..4].parse::<u32>()?;let m=date[5..7].parse::<u32>()?;let day=date[8..].parse::<u32>()?;
     let max=match m{1|3|5|7|8|10|12=>31,4|6|9|11=>30,2 if y%4==0&&(y%100!=0||y%400==0)=>29,2=>28,_=>0};
-    ensure!(y>0&&day>0&&day<=max,"Invalid event date");Ok(Some(date))
+    ensure!(y>0&&day>0&&day<=max,"Invalid event date");Ok(date)
 }
 pub(super) fn ensure_unlinked(c:&Connection,p:&str,n:&str)->Result<()>{
     let linked:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM decision_links WHERE project_id=? AND (predecessor_id=? OR successor_id=?))",params![p,n,n],|r|r.get(0))?;
