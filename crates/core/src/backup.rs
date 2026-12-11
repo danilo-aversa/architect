@@ -1,25 +1,53 @@
 //! Explicit consistent SQLite backup of authored data, including uncheckpointed WAL changes.
 use super::*;
 use rusqlite::OpenFlags;
-pub(super) fn create(c:&Connection,path:&Path)->Result<Value>{
-    let file=OpenOptions::new().write(true).create_new(true).open(path).context("Choose a new backup filename; existing files are never overwritten")?;
-    drop(file);
-    let result=(||->Result<Value>{
-        let sqlite_path=sqlite_file_path(path)?;
-        let target=sqlite_path.to_str().ok_or_else(||anyhow!("Unsupported backup filename encoding"))?;
-        c.execute("VACUUM INTO ?1",[target])?;
-        let copy=open_sqlite(path,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let checked:String=copy.query_row("PRAGMA quick_check",[],|r|r.get(0))?;
-        ensure!(checked=="ok","Backup integrity check failed");
-        let version:i64=copy.query_row("PRAGMA user_version",[],|r|r.get(0))?;
-        let projects:i64=copy.query_row("SELECT count(*) FROM projects",[],|r|r.get(0))?;
-        drop(copy);
-        let file=OpenOptions::new().read(true).write(true).open(path)?;
-        file.sync_all()?;
-        Ok(json!({"saved":true,"bytes":file.metadata()?.len(),"schemaVersion":version,"projects":projects}))
-    })();
-    if result.is_err(){let _=fs::remove_file(path);}
-    result
+use tempfile::TempPath;
+
+const BACKUP_EXISTS: &str = "Choose a new backup filename; existing files are never overwritten";
+
+pub(super) fn create(c: &Connection, path: &Path) -> Result<Value> {
+    let name = path.file_name().context("Missing backup filename")?;
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let directory = fs::canonicalize(parent).context("Backup directory unavailable")?;
+    let destination = directory.join(name);
+    ensure!(!destination.try_exists()?, "{BACKUP_EXISTS}");
+
+    let (staged, receipt) = stage(c, &directory)?;
+    if let Err(error) = staged.persist_noclobber(&destination) {
+        let message = if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+            BACKUP_EXISTS
+        } else {
+            "Could not publish verified backup at the selected path"
+        };
+        return Err(anyhow::Error::new(error).context(message));
+    }
+    Ok(receipt)
+}
+
+fn stage(c: &Connection, directory: &Path) -> Result<(TempPath, Value)> {
+    // Stage alongside the final path to publish without copying across volumes.
+    // A stopped Core can leave a partial file, but the selected name stays free.
+    let staged = tempfile::Builder::new()
+        .prefix(".architect-backup-")
+        .suffix(".partial")
+        .tempfile_in(directory)
+        .context("Could not stage backup in the selected directory")?
+        .into_temp_path();
+    let sqlite_path = sqlite_file_path(staged.as_ref())?;
+    let target = sqlite_path.to_str().ok_or_else(|| anyhow!("Unsupported backup filename encoding"))?;
+    c.execute("VACUUM INTO ?1", [target])?;
+
+    let copy = open_sqlite(staged.as_ref(), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let checked: String = copy.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+    ensure!(checked == "ok", "Backup integrity check failed");
+    let version: i64 = copy.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let projects: i64 = copy.query_row("SELECT count(*) FROM projects", [], |r| r.get(0))?;
+    drop(copy);
+
+    let file = OpenOptions::new().read(true).write(true).open(&staged)?;
+    file.sync_all()?;
+    let bytes = file.metadata()?.len();
+    Ok((staged, json!({"saved":true,"bytes":bytes,"schemaVersion":version,"projects":projects})))
 }
 
 /// A backup is only accepted if its stored schema matches an actual Architect
@@ -69,6 +97,24 @@ pub(super) fn restore(source:&Path,destination:&Path)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn backup_staging_can_be_abandoned_before_publication() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = init(Connection::open_in_memory()?)?;
+        let destination = directory.path().join("selected-backup.sqlite");
+
+        let (staged, receipt) = stage(&source, directory.path())?;
+        let staged_path = staged.to_path_buf();
+        assert_eq!(receipt["bytes"], fs::metadata(&staged_path)?.len());
+        assert!(!destination.exists());
+        drop(staged);
+        assert!(!staged_path.exists());
+
+        assert_eq!(create(&source, &destination)?["bytes"], receipt["bytes"]);
+        assert_eq!(inspect(&destination)?["verified"], true);
+        Ok(())
+    }
+
     #[test]fn backup_includes_committed_wal_and_does_not_overwrite(){
         let dir=std::env::temp_dir().join(format!("architect-backup-{}",Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();
