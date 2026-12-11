@@ -241,7 +241,11 @@ struct ArchitectureSearch { query:String,limit:Option<u32>,offset:Option<u32>,bu
 struct ArchitectureGet { id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>,field:Option<String>,historical:Option<bool>,archived:Option<bool> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct ArchitectureRelations { id:String,
+struct ArchitectureRelations {
+    /// UUID of the entity or visible Knowledge record. Supply either id or path.
+    id:Option<String>,
+    /// Exact indexed relative file path to find active entities with authored evidence in the shared snapshot.
+    path:Option<String>,
     /// Use note to find linked components, or combine note with targetKind=source for their permitted indexed anchors.
     subject_kind:Option<String>,target_kind:Option<String>,generation:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>,archived:Option<bool> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
