@@ -1,6 +1,7 @@
 //! Cached external observations. No token, network or source execution in Rust.
 use super::*;
 mod evidence;
+const PAGE_LIMIT: i64 = 20;
 pub(super) fn migrate(c:&mut Connection)->Result<()>{
     let tx=c.transaction()?;
     tx.execute_batch(r#"
@@ -151,7 +152,7 @@ fn apply(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let provider=field(meta,"providerId",64,true)?;ensure!(provider.parse::<u64>().is_ok_and(|n|n>0),"Invalid GitHub repository ID");
     let name=field(meta,"fullName",201,true)?;ensure!(repo_name(name),"Invalid GitHub repository name");
     let branch=field(meta,"defaultBranch",256,true)?;let private=meta["private"].as_bool().ok_or_else(||anyhow!("Invalid private flag"))?;
-    let kind=valid_kind(a)?;let page=a["page"].as_i64().ok_or_else(||anyhow!("Invalid page"))?;ensure!((1..=20).contains(&page),"Invalid page");
+    let kind=valid_kind(a)?;let page=a["page"].as_i64().ok_or_else(||anyhow!("Invalid page"))?;ensure!((1..=PAGE_LIMIT).contains(&page),"Invalid page");
     let not_modified=a["notModified"].as_bool().unwrap_or(false);let tag=a["etag"].as_str();if let Some(tag)=tag{ensure!(tag.len()<=256&&!tag.contains(['\r','\n','\0']),"Invalid ETag");}
     let tx=c.transaction()?;get_project(&tx,p)?;let previous=link(&tx,p)?;
     ensure!(previous.as_ref().and_then(|v|v["revision"].as_str())==a["expectedRevision"].as_str(),"GitHub attachment changed; refresh");
@@ -236,9 +237,20 @@ fn shared_scope(c:&Connection,p:&str,a:&Value)->Result<Value>{
 }
 fn shared_status(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let v=shared_scope(c,p,a)?;
-    let mut result=json!({"repositoryId":v["providerId"],"fullName":v["fullName"],"defaultBranch":v["defaultBranch"],"private":v["private"],"checkedAt":v["checkedAt"],"revision":v["revision"],"evidenceShared":a["githubEvidence"]==true,"coverage":"Cached observations, not live or complete inventory"});
-    let mut st=c.prepare("SELECT kind,MAX(checked_at),count(*) FROM github_pages WHERE project_id=? GROUP BY kind ORDER BY kind")?;
-    let pages=st.query_map([p],|r|Ok(json!({"kind":r.get::<_,String>(0)?,"lastCheckedAt":r.get::<_,String>(1)?,"cachedPages":r.get::<_,i64>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut result=json!({"repositoryId":v["providerId"],"fullName":v["fullName"],"defaultBranch":v["defaultBranch"],"private":v["private"],"checkedAt":v["checkedAt"],"revision":v["revision"],"evidenceShared":a["githubEvidence"]==true,"pageLimitPerKind":PAGE_LIMIT,"coverage":"Cached observations, not live or complete inventory"});
+    // Older caches can retain page markers beyond an earlier terminal response.
+    let mut st=c.prepare("WITH summary AS (
+        SELECT kind, MAX(checked_at) AS latest, COUNT(*) AS cached_pages,
+               COALESCE(MIN(CASE WHEN has_more=0 THEN page END), MAX(page)) AS last_page
+        FROM github_pages WHERE project_id=?1 GROUP BY kind
+    )
+    SELECT s.kind,s.latest,s.cached_pages,g.page,g.has_more,g.checked_at
+    FROM summary s JOIN github_pages g ON g.project_id=?1 AND g.kind=s.kind AND g.page=s.last_page
+    ORDER BY s.kind")?;
+    let pages=st.query_map([p],|r|Ok(json!({
+        "kind":r.get::<_,String>(0)?, "lastCheckedAt":r.get::<_,String>(1)?, "cachedPages":r.get::<_,i64>(2)?,
+        "lastPage":{"number":r.get::<_,i64>(3)?, "hasMore":r.get::<_,bool>(4)?, "checkedAt":r.get::<_,String>(5)?}
+    })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     result["observations"]=json!(pages);context::bounded(result,context::budget(a))
 }
 fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
@@ -503,6 +515,11 @@ mod tests{
         assert_eq!(terminal["counts"]["issues"],1);
         a["expectedRevision"]=terminal["link"]["revision"].clone();
         c.execute("INSERT INTO github_pages(project_id,kind,page,has_more,checked_at) VALUES(?,'issues',2,1,'2026-01-01')",[&p]).unwrap();
+        let shared=shared_status(&c,&p,&json!({"githubScope":terminal["link"]["scopeId"]})).unwrap();
+        assert_eq!(shared["pageLimitPerKind"],PAGE_LIMIT);
+        let collection=&shared["observations"][0];
+        assert_eq!(collection["cachedPages"],2);
+        assert_eq!(collection["lastPage"],json!({"number":1,"hasMore":false,"checkedAt":terminal["pages"][0]["checkedAt"]}));
         a["page"]=json!(3);
         assert!(apply(&mut c,&p,&a).is_err());
         a["page"]=json!(1);
