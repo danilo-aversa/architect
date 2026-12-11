@@ -793,18 +793,25 @@ fn resolution(s: &Snapshot, from: &str, f: &semantic::Fact) -> Value {
         "configHash":source.hash,"scopeConfig":entry.path,"partialInventory":s.partial||truncated,
         "reason":matches.is_empty().then_some("No indexed target for this specifier")})
 }
+// Both the inventory and the retained change details are sorted by indexed path.
+fn entries_at_path<'a, T>(
+    entries: &'a [T], path: Option<&str>, key: impl Fn(&T) -> &str,
+) -> Result<&'a [T]> {
+    let Some(path) = path else { return Ok(entries); };
+    ensure!(path.len() <= 4096, "Path too long");
+    if path.ends_with('/') {
+        let start = entries.partition_point(|entry| key(entry) < path);
+        let candidates = &entries[start..];
+        let count = candidates.partition_point(|entry| key(entry).starts_with(path));
+        return Ok(&candidates[..count]);
+    }
+    Ok(entries.binary_search_by(|entry| key(entry).cmp(path))
+        .map_or(&[], |index| std::slice::from_ref(&entries[index])))
+}
+
 impl Snapshot {
     fn search_entries(&self, path: Option<&str>) -> Result<&[Entry]> {
-        let Some(path) = path else { return Ok(&self.files); };
-        ensure!(path.len()<=4096,"Path too long");
-        if path.ends_with('/') {
-            let start = self.files.partition_point(|entry| entry.path.as_str() < path);
-            let candidates = &self.files[start..];
-            let end = candidates.partition_point(|entry| entry.path.starts_with(path));
-            return Ok(&candidates[..end]);
-        }
-        Ok(self.files.binary_search_by(|entry| entry.path.as_str().cmp(path))
-            .map_or(&[], |index| std::slice::from_ref(&self.files[index])))
+        entries_at_path(&self.files, path, |entry| &entry.path)
     }
 }
 
@@ -974,7 +981,8 @@ fn snapshot_changes(snapshot: &Snapshot, a: &Value) -> Result<Value> {
     if let Some(expected) = a["sinceGeneration"].as_str() {
         ensure!(since == Some(expected), "Previous repository snapshot is no longer available for comparison");
     }
-    let changes = delta.map_or(&[][..], |d| d.items.as_slice());
+    let path = a["path"].as_str();
+    let changes = entries_at_path(delta.map_or(&[][..], |d| d.items.as_slice()), path, |item| &item.path)?;
     let mut result = json!({
         "generation": snapshot.generation, "sinceGeneration": since, "snapshotAtMs": snapshot.created_at_ms,
         "added": delta.map_or(0, |d| d.added), "modified": delta.map_or(0, |d| d.modified),
@@ -982,6 +990,13 @@ fn snapshot_changes(snapshot: &Snapshot, a: &Value) -> Result<Value> {
         "detailTruncated": delta.is_some_and(|d| d.detail_truncated),
         "nextOffset": null, "items": [],
     });
+    if path.is_some() {
+        // The global counters include changes whose details could not be retained.
+        // Within a path only retained observations can be counted.
+        for kind in ["added", "modified", "removed"] {
+            result[kind] = json!(changes.iter().filter(|change| change.kind == kind).count());
+        }
+    }
     let b = context::budget(a);
     let set_next = |result: &mut Value, next: usize| {
         result["nextOffset"] = json!((next < changes.len()).then_some(next));
@@ -1236,6 +1251,46 @@ mod tests{
         let cancelled=job();cancelled.cancel.store(true,Ordering::Relaxed);assert!(scan(&root,None,&cancelled,false).is_err());
         fs::remove_dir_all(temp).unwrap();
     }
+    #[test]
+    fn scoped_changes_page_confirmed_details_and_keep_completeness_flags() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        for dir in ["src", "src/nested", "src-other"] {
+            fs::create_dir(root.join(dir)).unwrap();
+        }
+        fs::write(root.join("src/nested/old.rs"), "fn old() {}").unwrap();
+        let initial = scan(&root, None, &job(), false).unwrap();
+        fs::remove_file(root.join("src/nested/old.rs")).unwrap();
+        for name in ["src/new.rs", "src-other/sibling.rs"] {
+            fs::write(root.join(name), "fn added() {}").unwrap();
+        }
+        let mut updated = scan(&root, Some(&initial), &job(), true).unwrap();
+        let page = snapshot_changes(&updated, &json!({"path":"src/","limit":1})).unwrap();
+        assert_eq!((page["added"].as_u64(), page["removed"].as_u64()), (Some(1), Some(1)));
+        assert_eq!(page["items"][0]["path"], "src/nested/old.rs");
+        assert!(page["items"][0]["hash"].is_null());
+        assert_eq!(page["nextOffset"], 1);
+        let next = snapshot_changes(&updated, &json!({"path":"src/","offset":1,"generation":updated.generation})).unwrap();
+        assert_eq!(next["items"][0]["path"], "src/new.rs");
+        assert!(next["nextOffset"].is_null());
+        let exact = snapshot_changes(&updated, &json!({"path":"src/nested/old.rs"})).unwrap();
+        assert_eq!(exact["removed"], 1);
+        assert!(exact["nextOffset"].is_null());
+        assert!(snapshot_changes(&updated, &json!({"path":"src/","sinceGeneration":"expired"})).is_err());
+
+        // Simulate a confirmed change whose detail was dropped under the retention cap.
+        let delta = updated.delta.as_mut().unwrap();
+        delta.items.retain(|entry| entry.path != "src/new.rs");
+        delta.detail_truncated = true;
+        delta.partial = true;
+        let scoped = snapshot_changes(&updated, &json!({"path":"src/new.rs"})).unwrap();
+        assert!(scoped["items"].as_array().unwrap().is_empty());
+        assert_eq!(scoped["added"], 0);
+        assert_eq!(scoped["partial"], true);
+        assert_eq!(scoped["detailTruncated"], true);
+        assert_eq!(snapshot_changes(&updated, &json!({})).unwrap()["added"], 2);
+    }
+
     #[cfg(windows)]
     #[test]
     fn case_only_rename_reconciles_exact_indexed_spellings() {

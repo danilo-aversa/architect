@@ -223,6 +223,8 @@ struct RepositoryChanges {
     generation:Option<String>,
     /// Optional previous generation to confirm a contiguous comparison.
     since_generation:Option<String>,
+    /// Exact repository-relative file or directory ending in /. Counts cover retained matches across pages. partial and detailTruncated describe the whole comparison.
+    path:Option<String>,
     limit:Option<u32>,
     offset:Option<u32>,
     budget_bytes:Option<u32>,
