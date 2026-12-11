@@ -1,7 +1,8 @@
-import {createContext,useContext,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
+import {createContext,useContext,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import {Icon,type IconName} from "./Icon.js";
 import {Button} from "./Buttons.js";
 import {EmptyState} from "./Surfaces.js";
+import {BrowserTabs,type WorkspaceTabOptions} from "./Navigation.js";
 type Leave=()=>boolean;
 type Navigation={register:(leave:Leave)=>()=>void;request:()=>boolean};
 const WorkspaceContext=createContext<Navigation|null>(null);
@@ -16,23 +17,28 @@ export function WorkspaceNavigation({children}:{children:ReactNode}){
  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
 export function useWorkspaceNavigation(){const value=useContext(WorkspaceContext);if(!value)throw Error("Missing workspace navigation");return value.request;}
-export function WorkspacePage({title,onClose,canLeave,closeDisabled=false,children,headerActions,className="",hidden=false,managed=true,instanceId}:{title:string;instanceId?:string;headerActions?:ReactNode;onClose?:()=>void;canLeave?:()=>boolean;closeDisabled?:boolean;children:ReactNode;className?:string;hidden?:boolean;managed?:boolean}){
+export function WorkspacePage({title,onClose,canLeave,closeDisabled=false,children,headerActions,tabs,subtitle,className="",hidden=false,managed=true,instanceId}:{title:string;instanceId?:string;headerActions?:ReactNode;tabs?:WorkspaceTabOptions;subtitle?:string;onClose?:()=>void;canLeave?:()=>boolean;closeDisabled?:boolean;children:ReactNode;className?:string;hidden?:boolean;managed?:boolean}){
  const navigation=useContext(WorkspaceContext);
  const leave=useRef<Leave>(()=>true);
  leave.current=()=>{if(closeDisabled||canLeave&&!canLeave())return false;onClose?.();return true;};
  const heading=useRef<HTMLHeadingElement>(null);
+ const panelId=useId();
  useLayoutEffect(()=>{if(!managed||hidden)return;const release=navigation?.register(()=>leave.current());heading.current?.focus({preventScroll:true});return release;},[navigation,managed,hidden]);
  return <section data-composition-id={instanceId} className={"ar-workspace-page "+className} aria-label={title} hidden={hidden}>
-  <header className="ar-page-header"><h1 ref={heading} tabIndex={-1}>{title}</h1>{headerActions}</header>
-  <div className="ar-page-body">{children}</div>
+  <header className="ar-page-header" data-tabbed={!!tabs}>
+   {subtitle?<div className="ar-page-heading"><h1 ref={heading} tabIndex={-1}>{title}</h1><p>{subtitle}</p></div>:<h1 ref={heading} tabIndex={-1}>{title}</h1>}
+   {headerActions&&<div className="ar-page-actions">{headerActions}</div>}
+  </header>
+  {tabs&&<BrowserTabs {...tabs} panelId={panelId}/>}
+  <div className="ar-page-body" id={tabs?panelId:undefined} role={tabs?"tabpanel":undefined} aria-labelledby={tabs?panelId+"-tab-"+tabs.active:undefined} tabIndex={tabs?0:undefined}>{children}</div>
  </section>;
 }
 
 export function CollectionHeader({label,addLabel,onAdd,disabled=false,children,instanceId}:{instanceId?:string;label:string;addLabel?:string;onAdd?:()=>void;disabled?:boolean;children?:ReactNode}){
  return <div className="ar-collection-header" data-composition-id={instanceId}><span className="ar-collection-label">{label}</span><div className="ar-collection-actions">{children}{onAdd&&<Button variant="primary" presentation="icon" aria-label={addLabel} title={addLabel} disabled={disabled} onClick={onAdd}><Icon name="add"/></Button>}</div></div>;
 }
-export function WorkspaceEmpty({icon,message,instanceId}:{icon:IconName;message:string;instanceId?:string}){
- return <div className="ar-workspace-empty" data-composition-id={instanceId}><EmptyState icon={icon} message={message}/></div>;
+export function WorkspaceEmpty({icon,message,instanceId,loading=false}:{icon:IconName;message:string;instanceId?:string;loading?:boolean}){
+ return <div className="ar-workspace-empty" data-composition-id={instanceId}><EmptyState icon={icon} message={message} loading={loading}/></div>;
 }
 export function Metrics({label,items}:{label:string;items:readonly {label:string;value:string|number}[]}){
  return <div className="ar-metrics" role="group" aria-label={label}>{items.map(item=><div className="ar-metric" key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}</div>;
@@ -53,9 +59,10 @@ export function RecordBody({children,instanceId,reading=false}:{instanceId?:stri
 export function PrototypeCanvas({theme,viewport,children}:{theme:"current"|"light"|"dark";viewport:"compact"|"tablet"|"full";children:ReactNode}){
  return <section className="ar-prototype-canvas" aria-label="Prototype canvas" data-preview-theme={theme} data-preview-width={viewport}>{children}</section>;
 }
-export function PrototypeImage({mime,hex,alt,markers=[]}:{mime:string;hex:string;alt:string;markers?:readonly {id:string;x:number;y:number;label:string;componentKey?:string}[]}){
+export function PrototypeImage({mime,hex,alt,variant="reference",markers=[]}:{mime:string;hex:string;alt:string;variant?:"reference"|"thumbnail";markers?:readonly {id:string;x:number;y:number;label:string;componentKey?:string}[]}){
  const [annotated,setAnnotated]=useState(true),[error,setError]=useState(false),[active,setActive]=useState<string|null>(null);
  const src=useMemo(()=>{if(!["image/png","image/jpeg","image/webp"].includes(mime)||hex.length>4*1024*1024||hex.length%2||!/^[a-f0-9]+$/.test(hex))return "";let bytes="";for(let i=0;i<hex.length;i+=2)bytes+=String.fromCharCode(parseInt(hex.slice(i,i+2),16));return "data:"+mime+";base64,"+btoa(bytes);},[mime,hex]);
+ if(variant==="thumbnail")return src&&!error?<img className="ar-prototype-thumbnail" src={src} alt={alt} onError={()=>setError(true)}/>:<span className="wb-card-media-icon"><Icon name="file"/></span>;
  if(!src||error)return <p role="alert">Reference image cannot be displayed.</p>;
  const mark=markers.find(m=>m.id===active);
  return <figure className="ar-prototype-image"><div className="ar-prototype-image-stage"><img src={src} alt={alt} onError={()=>setError(true)}/>{annotated&&markers.map((m,i)=><Button presentation="icon" size="small" variant="primary" className="ar-prototype-marker" key={m.id} aria-label={"Annotation "+(i+1)+": "+m.label} aria-pressed={active===m.id} style={{left:Math.max(0,Math.min(100,m.x))+"%",top:Math.max(0,Math.min(100,m.y))+"%"}} onClick={()=>setActive(v=>v===m.id?null:m.id)}>{i+1}</Button>)}</div><figcaption>{alt}</figcaption>{markers.length>0&&<Button size="small" onClick={()=>{setAnnotated(v=>!v);setActive(null);}}>{annotated?"Hide annotations":"Show annotations"}</Button>}{annotated&&mark&&<p>{mark.label}{mark.componentKey?" · "+mark.componentKey:""}</p>}</figure>;

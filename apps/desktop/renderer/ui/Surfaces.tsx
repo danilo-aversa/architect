@@ -1,20 +1,21 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent } from "react";
 import { Icon, type IconName } from "./Icon.js";
 
-type PanelProps = { instanceId?:string; title: string; children: ReactNode; collapsible?: boolean; defaultOpen?: boolean; actions?: ReactNode; moreActions?: ReactNode };
-export function Panel({ title, children, collapsible = false, defaultOpen = true, actions, moreActions, instanceId }: PanelProps) {
+type PanelProps = { instanceId?:string; title:string; children:ReactNode; collapsible?:boolean; defaultOpen?:boolean; actions?:ReactNode; moreActions?:ReactNode; variant?:"standard"|"workspace"; icon?:IconName; footer?:ReactNode };
+export function Panel({ title, children, collapsible = false, defaultOpen = true, actions, moreActions, instanceId, variant="standard", icon, footer }: PanelProps) {
   const [open, setOpen] = useState(defaultOpen),[menuOpen,setMenuOpen]=useState(false);
   const menuRef=useRef<HTMLDetailsElement>(null);
   useEffect(()=>{if(!menuOpen)return;const outside=(e:globalThis.PointerEvent)=>{const menu=menuRef.current;if(menu&&e.target instanceof Node&&!menu.contains(e.target))menu.open=false;};document.addEventListener("pointerdown",outside);return()=>document.removeEventListener("pointerdown",outside);},[menuOpen]);
   const id = useId();
   const expanded = !collapsible || open;
-  return <section data-composition-id={instanceId} className="wb-panel wb-panel-framed" aria-labelledby={id + "-title"}>
+  const Heading=variant==="workspace"?"h2":"h3";
+  return <section data-composition-id={instanceId} data-variant={variant} className="wb-panel wb-panel-framed" aria-labelledby={id + "-title"}>
     <header className="wb-panel-header">
-      <h3 className="wb-panel-title wb-section-heading" id={id + "-title"}>
+      <Heading className="wb-panel-title wb-section-heading" id={id + "-title"}>
         {collapsible ? <button type="button" className="wb-panel-toggle" aria-expanded={expanded} aria-controls={id + "-body"} onClick={() => setOpen(v => !v)}>
           <Icon name="expand" /><span className="wb-panel-title-text">{title}</span>
-        </button> : <span className="wb-panel-title-static"><span className="wb-panel-title-text">{title}</span></span>}
-      </h3>
+        </button> : <span className="wb-panel-title-static">{icon&&<span className="wb-panel-icon"><Icon name={icon}/></span>}<span className="wb-panel-title-text">{title}</span></span>}
+      </Heading>
       {(actions || moreActions) && <div className="wb-panel-actions">
         {actions}
         {moreActions && <details ref={menuRef} className="wb-panel-overflow" onToggle={e=>setMenuOpen(e.currentTarget.open)} onBlur={e=>{if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false;}} onKeyDown={event => {
@@ -31,11 +32,13 @@ export function Panel({ title, children, collapsible = false, defaultOpen = true
       </div>}
     </header>
     <div id={id + "-body"} className="wb-panel-body" hidden={!expanded}>{children}</div>
+    {footer&&expanded&&<footer className="wb-panel-footer">{footer}</footer>}
   </section>;
 }
 
-export function SelectableCard({ selected, onSelect, title, children, instanceId, onVisible }: { instanceId?:string; selected: boolean; onSelect: () => void; title: string; children?: ReactNode; onVisible?:()=>void }) {
+export function SelectableCard({selected,onSelect,title,children,instanceId,onVisible,variant="standard",icon="lab",metadata,preview,disabled=false}: {instanceId?:string; selected?:boolean; onSelect:()=>void; title:string; children?:ReactNode; onVisible?:()=>void; variant?:"standard"|"gallery"; icon?:IconName; metadata?:string; preview?:ReactNode; disabled?:boolean}) {
   const button=useRef<HTMLButtonElement>(null),notify=useRef(onVisible);
+  const descriptionId=useId();
   notify.current=onVisible;
   const observe=!!onVisible;
   useEffect(()=>{
@@ -48,14 +51,23 @@ export function SelectableCard({ selected, onSelect, title, children, instanceId
     observer.observe(button.current);
     return()=>observer.disconnect();
   },[observe]);
-  return <button ref={button} data-composition-id={instanceId} type="button" className="wb-card wb-card-selectable" aria-pressed={selected} onClick={onSelect}>
-    <span className="wb-h3" style={{ display: "block" }}>{title}</span>
-    {children && <span className="wb-detail">{children}</span>}
+  if(variant==="standard")return <button ref={button} data-composition-id={instanceId} type="button" className="wb-card wb-card-selectable" aria-pressed={selected} disabled={disabled} onClick={onSelect}>
+    <span className="wb-h3" style={{display:"block"}}>{title}</span>
+    {children&&<span className="wb-detail">{children}</span>}
+  </button>;
+  return <button ref={button} data-composition-id={instanceId} type="button" className="wb-card wb-card-selectable" data-variant="gallery" aria-label={title} aria-describedby={children?descriptionId:undefined} disabled={disabled} onClick={onSelect}>
+    <span className="wb-card-media">{preview??<span className="wb-card-media-icon"><Icon name={icon}/></span>}</span>
+    <span className="wb-card-copy">
+      {metadata&&<span className="wb-caption">{metadata}</span>}
+      <span className="wb-h3">{title}</span>
+      {children&&<span className="wb-detail" id={descriptionId}>{children}</span>}
+    </span>
+    <span className="wb-card-affordance"><Icon name="next"/></span>
   </button>;
 }
 
-export function EmptyState({ icon = "folder", message, description, action, instanceId }: { instanceId?:string; icon?: IconName; message: string; description?: string; action?: ReactNode }) {
-  return <div className="wb-empty-state" data-composition-id={instanceId}><Icon name={icon} size="navigation" /><strong>{message}</strong>
+export function EmptyState({ icon = "folder", message, description, action, instanceId, loading=false }: { instanceId?:string; icon?: IconName; message: string; description?: string; action?: ReactNode; loading?:boolean }) {
+  return <div className="wb-empty-state" data-composition-id={instanceId} role={loading?"status":undefined}><Icon name={loading?"busy":icon} busy={loading} size="navigation" /><strong>{message}</strong>
     {description && <p className="wb-description">{description}</p>}{action}
   </div>;
 }

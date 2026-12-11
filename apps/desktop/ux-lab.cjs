@@ -153,7 +153,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   if(inspection.theme!==theme)throw Error("Fixture theme did not match requested theme");
   if(!interactive&&(inspection.viewport.width!==width||inspection.viewport.height!==height))throw Error("Renderer did not reach requested viewport "+viewport);
   // Verify the visible workspace rather than the mounted hidden Knowledge page.
-  const expectedPage=prototype?"UI/UX":({"documents":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","ui-ux-catalogue":"UI/UX","ui-ux-data-table":"UI/UX","archive":"Archive"})[scenario]||VIEWS[scenario][0];
+  const expectedPage=prototype?"UI/UX":({"documents":"Knowledge","registers":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"UI/UX","ui-ux-catalogue":"UI/UX","ui-ux-data-table":"UI/UX","archive":"Archive"})[scenario]||VIEWS[scenario][0];
   if(!canonicalPrototype&&inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
   if(interactive){if(liveReference&&!liveReference.isDestroyed())liveReference.destroy();liveReference=w;w.once("closed",()=>{parent?.removeListener("closed",closeWithParent);if(liveReference===w)liveReference=null;});w.setTitle("Architect — Live reference (synthetic data)");if(w.getParentWindow()?.id!==parent.id)throw Error("Live reference owner mismatch");w.show();keep=true;return {opened:true,scenario,version:app.getVersion(),windowId:w.id};}
   let crop;

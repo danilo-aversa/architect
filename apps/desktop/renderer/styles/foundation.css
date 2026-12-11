@@ -600,12 +600,12 @@ body { margin: 0; background: var(--wb-canvas); }
 .wb-browser-tabs { position: relative; display: flex; align-items: flex-end; flex: 0 1 auto; min-inline-size: 0; overflow-x: auto; overflow-y: hidden; padding-inline: var(--wb-browser-tab-radius); gap: 4px; isolation: isolate; scrollbar-width: none; }
 .wb-shell .wb-browser-tabs::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .wb-browser-tab { display: flex; align-items: center; position: relative; flex: 0 1 var(--wb-browser-tab-width); inline-size: var(--wb-browser-tab-width); min-inline-size: var(--wb-browser-tab-min-width); --wb-tab-bottom-gap: 4px; min-block-size: calc(var(--wb-tab-height) - var(--wb-tab-bottom-gap)); margin-block-end: var(--wb-tab-bottom-gap); box-sizing: border-box; padding: 0 6px 0 12px; border: 0; border-radius: var(--wb-browser-tab-radius); background: transparent; cursor: pointer; user-select: none; transition: background-color var(--wb-browser-tab-motion) ease, opacity var(--wb-browser-tab-motion) ease; animation: wb-browser-tab-enter var(--wb-browser-tab-motion) ease-out; }
-.wb-browser-tab[data-active="true"] { background: var(--wb-raised); z-index: 2; }
+.wb-browser-tab[data-active="true"] { background: var(--wb-tab-active-surface,var(--wb-raised)); z-index: 2; }
 .wb-browser-tab[data-active="true"] { --wb-tab-bottom-gap: 0px; border-radius: var(--wb-browser-tab-radius) var(--wb-browser-tab-radius) 0 0; }
 .wb-browser-tab:not([data-active="true"]):hover { background: var(--wb-hover); }
 .wb-browser-tab::before,.wb-browser-tab::after { content: ""; position: absolute; inset-block-end: 0; inline-size: var(--wb-browser-tab-radius); block-size: var(--wb-browser-tab-radius); pointer-events: none; opacity: 0; visibility: hidden; transition: opacity var(--wb-browser-tab-motion) ease; }
-.wb-browser-tab::before { inset-inline-start: calc(-1 * var(--wb-browser-tab-radius)); background: radial-gradient(circle at 0 0, transparent calc(var(--wb-browser-tab-radius) - .5px), var(--wb-raised) var(--wb-browser-tab-radius)); }
-.wb-browser-tab::after { inset-inline-end: calc(-1 * var(--wb-browser-tab-radius)); background: radial-gradient(circle at 100% 0, transparent calc(var(--wb-browser-tab-radius) - .5px), var(--wb-raised) var(--wb-browser-tab-radius)); }
+.wb-browser-tab::before { inset-inline-start: calc(-1 * var(--wb-browser-tab-radius)); background: radial-gradient(circle at 0 0, transparent calc(var(--wb-browser-tab-radius) - .5px), var(--wb-tab-active-surface,var(--wb-raised)) var(--wb-browser-tab-radius)); }
+.wb-browser-tab::after { inset-inline-end: calc(-1 * var(--wb-browser-tab-radius)); background: radial-gradient(circle at 100% 0, transparent calc(var(--wb-browser-tab-radius) - .5px), var(--wb-tab-active-surface,var(--wb-raised)) var(--wb-browser-tab-radius)); }
 .wb-browser-tab[data-active="true"]::before,.wb-browser-tab[data-active="true"]::after { visibility: visible; opacity: 1; }
 .wb-tab-separator { position: absolute; inset-inline-end: 0; inset-block-start: 50%; transform: translateY(-50%); block-size: 16px; inline-size: 1px; background: var(--wb-border-subtle); opacity: .7; pointer-events: none; transition: opacity var(--wb-browser-tab-motion) ease; }
 .wb-browser-tab:is([data-active="true"],:hover,:last-child,:has(+ .wb-browser-tab[data-active="true"]),:has(+ .wb-browser-tab:hover)) > .wb-tab-separator { opacity: 0; }
@@ -618,6 +618,34 @@ body { margin: 0; background: var(--wb-canvas); }
 .wb-browser-tab .wb-tab-close .wb-icon { inline-size: 12px; block-size: 12px; }
 .wb-browser-tab .wb-tab-close:not(:disabled):hover,.wb-tab-add:not(:disabled):hover { background: var(--wb-hover); color: var(--wb-fg); }
 .wb-tab-add { --wb-button-height: 28px; inline-size: 28px; block-size: 28px; min-inline-size: 28px; min-block-size: 28px; padding: 0; margin-block-end: 4px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: var(--wb-secondary); transition: background-color var(--wb-browser-tab-motion) ease,color var(--wb-browser-tab-motion) ease,transform var(--wb-browser-tab-motion) ease; }
+/* Fixed tabs switch existing workspace views without close or reorder affordances. */
+.wb-browser-tabstrip[data-fixed=true] {
+  --wb-tab-active-surface: var(--wb-canvas);
+  --wb-browser-tab-radius: 12px;
+  --wb-browser-tab-width: auto;
+  --wb-browser-tab-min-width: 0px;
+  --wb-tab-height: 38px;
+  background: var(--wb-surface);
+  border: 0;
+  box-shadow: inset 0 -1px var(--wb-border-subtle);
+  padding: 2px var(--ar-page-padding,16px) 0;
+}
+.wb-browser-tabstrip[data-fixed=true] .wb-browser-tabs { gap:3px; flex:0 1 auto; margin-inline-start:calc(-1 * var(--wb-browser-tab-radius)); }
+.wb-browser-tabstrip[data-fixed=true] .wb-browser-tab { flex:0 0 auto; padding:0; box-shadow:inset 0 0 0 1px transparent; }
+.wb-browser-tabstrip[data-fixed=true] .wb-browser-tab[data-active=true] {
+  box-shadow:inset 0 1px var(--wb-border-subtle),inset 1px 0 var(--wb-border-subtle),inset -1px 0 var(--wb-border-subtle);
+}
+.wb-browser-tabstrip[data-fixed=true] .wb-tab {
+  display:flex;align-items:center;gap:8px;flex:auto;padding-inline:15px;
+  font-size:var(--wb-control);font-weight:550;letter-spacing:0;text-transform:none;
+  transition:color var(--wb-browser-tab-motion),scale var(--wb-browser-tab-motion);
+}
+.wb-browser-tabstrip[data-fixed=true] .wb-tab>.wb-icon { inline-size:14px;block-size:14px;flex:none; }
+.wb-browser-tabstrip[data-fixed=true] .wb-tab[aria-selected=true] { color:var(--wb-accent);font-weight:690; }
+.wb-browser-tabstrip[data-fixed=true] .wb-tab:focus-visible { outline:2px solid var(--wb-focus);outline-offset:-4px; }
+.wb-browser-tabstrip[data-fixed=true] .wb-browser-tab[data-disabled=true] { cursor:default;opacity:.65;background:transparent; }
+@media(max-width:760px){.wb-browser-tabstrip[data-fixed=true] .wb-tab{gap:6px;padding-inline:12px}}
+@media(forced-colors:active){.wb-browser-tabstrip[data-fixed=true] .wb-tab[aria-selected=true]{color:Highlight}}
 @keyframes wb-browser-tab-enter { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .wb-shell { --wb-browser-tab-motion: 0ms; } .wb-browser-tab { animation: none; } }
 @media (forced-colors: active) {

@@ -19,6 +19,9 @@ export async function assertWorkspaceLayout(page,label){
   const panes=[...workspace.children].filter(e=>e.matches(".ar-workspace-page")&&shown(e));
   const pane=panes[0],r=rect(pane),s=rect(sidebar),w=rect(workspace),t=rect(top),f=rect(footer),b=rect(shell);
   const pageHeader=pane?.querySelector(".ar-page-header"),body=pane?.querySelector(".ar-page-body");
+  const headerStyle=pageHeader&&getComputedStyle(pageHeader);
+  const headerPadding=headerStyle?["paddingTop","paddingBottom","borderTopWidth","borderBottomWidth"].reduce((total,prop)=>total+parseFloat(headerStyle[prop]),0):0;
+  const headerHeight=pageHeader?Math.max(parseFloat(headerStyle.minHeight),...Array.from(pageHeader.children,child=>rect(child).height+headerPadding)):0;
   const checks={
    "shell bounded":!!b&&b.left>=-1&&b.top>=-1&&b.right<=innerWidth+2&&b.bottom<=innerHeight+2,
    "permanent navigation":shown(sidebar)&&s.width>=46&&s.width<=240,
@@ -28,7 +31,7 @@ export async function assertWorkspaceLayout(page,label){
    "compact application chrome":shown(top)&&t.height<=56&&shown(footer)&&f.height<=42&&t.bottom<=w.top+2&&w.bottom<=f.top+2,
    "no horizontal shell overflow":workspace.scrollWidth<=workspace.clientWidth+2&&shell.scrollWidth<=shell.clientWidth+2,
    "bounded page content":!body||body.scrollWidth<=body.clientWidth+3,
-   "canonical section header":!!pageHeader&&rect(pageHeader).height===52&&!pageHeader.querySelector('button[aria-label^="Close"],button[title^="Close"]'),
+   "canonical section header":!!pageHeader&&Math.abs(rect(pageHeader).height-headerHeight)<2&&!pageHeader.querySelector('button[aria-label^="Close"],button[title^="Close"]'),
    "bottom controls":!!footer.querySelector("[role=switch]")&&!!footer.querySelector("[aria-label=\"Close application\"]")&&!!footer.querySelector('[aria-label="Settings"]'),
    "compact project selector":[...top.querySelectorAll("button")].filter(shown).length===1&&!!top.querySelector('[aria-label="Select project"]'),
    "named navigation":[...sidebar.querySelectorAll("button")].filter(shown).every(e=>e.getAttribute("aria-label")||e.textContent?.trim()||e.title),
@@ -68,7 +71,7 @@ export async function assertSharedUi(page,label,{snapshot=false,app}={}){
   const root=document.querySelector(".wb-shell");
   if(!root)return {violations:["Missing canonical ShellSurface"],controls:0};
   const selectors=[
-    ["button",".wb-button,.wb-graph-node,.wb-dropdown-trigger,.wb-nav-item"],
+    ["button",".wb-button,.wb-graph-node,.wb-dropdown-trigger,.wb-nav-item,.wb-tab,.wb-tab-add,.wb-card-selectable"],
     ["input",".wb-input,.wb-choice-mark > input,.wb-switch,.wb-slider"],
     ["select,textarea",".wb-input"],
     ["summary",".wb-summary"],

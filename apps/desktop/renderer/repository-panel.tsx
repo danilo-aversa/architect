@@ -256,12 +256,16 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  }
  function chooseMode(next:Mode){setIncompleteOnly(false);setExact(false);setMode(next);setScope(null);setQuery("");}
  function inFile(next:Mode){if(!preview)return;setIncompleteOnly(false);setExact(false);setMode(next);setScope(preview.path);setQuery("");}
- return <WorkspacePage title="Repository" className="repository-dialog" onClose={onClose}>
+ return <WorkspacePage title="Repository" className="repository-dialog" onClose={onClose} tabs={status?.attached?{
+  label:"Repository views",active:mode,
+  tabs:Object.entries(repositoryModes).map(([id,label])=>({id,label})),
+  onSelect(id){if(Object.hasOwn(repositoryModes,id))chooseMode(id as Mode);}
+ }:undefined}>
  {!status?<Text as="p" className="muted">Loading repository status…</Text>:!status.attached?<WorkspaceEmpty icon="studio" message="No repository attached"/>:<>
 <Layout className="repository-grid"><Layout as="section" aria-label="Indexed files and symbols" className="repository-list"><CollectionHeader label="Index"/>
  
  {scope&&<Layout className="context-tools"><Text as="small" className="muted">{scope}</Text><Button onClick={()=>setScope(null)}>All files</Button></Layout>}
- <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label={mode==="files"?"Search repository files":mode==="text"?"Search text terms":"Search syntax observations"} value={query} onChange={e=>setQuery(e.target.value)} placeholder={mode==="files"?"Search file paths":mode==="text"?"Enter a text term":"Search name or path"}/></FieldLabel> <Layout className="collection-modes">{(Object.keys(repositoryModes) as Mode[]).map(m=><Button key={m} aria-pressed={mode===m} onClick={()=>chooseMode(m)}>{repositoryModes[m]}</Button>)}</Layout>
+ <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label={mode==="files"?"Search repository files":mode==="text"?"Search text terms":"Search syntax observations"} value={query} onChange={e=>setQuery(e.target.value)} placeholder={mode==="files"?"Search file paths":mode==="text"?"Enter a text term":"Search name or path"}/></FieldLabel>
  {mode!=="files"&&<><Button variant={exact?"primary":"secondary"} onClick={()=>setExact(!exact)}>{mode==="text"?"Exact term":"Exact name"}</Button>{!scope&&mode==="calls"&&status.callPartialFiles>0&&<Text as="small" className="muted">{status.callPartialFiles} incomplete call indexes</Text>}{!scope&&mode==="references"&&status.incompleteReferenceFiles>0&&<Text as="small" className="muted">{status.incompleteReferenceFiles} files with incomplete type uses</Text>}{!scope&&mode==="text"&&status.incompleteTextFiles>0&&<Text as="small" className="muted">{status.incompleteTextFiles} files with incomplete text indexing</Text>}</>}
  {scope&&scopedPartial&&<Text as="small" className="muted">Search results may be incomplete.</Text>}
  {files.map(f=><ListRow key={f.path} selected={preview?.path===f.path} onClick={()=>open(f.path)}><Text as="strong">{f.path}</Text><Text className="muted">{f.kind} · {f.size.toLocaleString()} B</Text>{f.syntaxIssue&&<Text className="muted">{syntaxIssueLabels[f.syntaxIssue]??"Analysis incomplete"}</Text>}</ListRow>)}

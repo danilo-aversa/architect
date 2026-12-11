@@ -15,8 +15,15 @@ export function ContextPanel({projectId,onClose}:{projectId:string;onClose:()=>v
  async function changes(continuation=false){await call("context.changes",{since:continuation?result?.nextSince:since,...(continuation?{until:result?.until}:{})},"Changes");}
  useEffect(()=>{void call("context.overview",{},"Overview");return()=>{ticket.current++;};},[projectId]);
  const output=result?JSON.stringify(result,null,2):"";
- return <WorkspacePage title="AI context" className="context-dialog" onClose={onClose}>
- <Layout className="page-tabs"><Button aria-pressed={section==="connection"&&connectionMode==="local"} onClick={()=>{setConnectionMode("local");setSection("connection");}}>Local connection</Button><Button aria-pressed={section==="connection"&&connectionMode==="remote"} onClick={()=>{setConnectionMode("remote");setSection("connection");}}>Remote connection</Button><Button aria-pressed={section==="inspector"} onClick={()=>setSection("inspector")}>Context inspector</Button></Layout><Layout className="context-inspector" hidden={section!=="inspector"}>
+ return <WorkspacePage title="AI context" className="context-dialog" onClose={onClose} tabs={{
+  label:"AI context views",active:section==="inspector"?"inspector":connectionMode,
+  tabs:[{id:"local",label:"Local connection"},{id:"remote",label:"Remote connection"},{id:"inspector",label:"Context inspector"}],
+  onSelect(id){
+   if(id==="local"||id==="remote"){setConnectionMode(id);setSection("connection");}
+   else setSection("inspector");
+  }
+ }}>
+ <Layout className="context-inspector" hidden={section!=="inspector"}>
  <Layout className="context-controls"><FieldLabel>Budget<FieldSelect value={budget} onChange={e=>setBudget(Number(e.target.value))}><FieldOption value={1024}>1 KiB</FieldOption><FieldOption value={3072}>3 KiB</FieldOption><FieldOption value={6144}>6 KiB</FieldOption><FieldOption value={16384}>16 KiB</FieldOption></FieldSelect></FieldLabel><Button onClick={()=>call("context.overview",{},"Overview")}>Overview</Button><Button onClick={()=>changes()}>Changes</Button><FieldLabel>Since<FieldInput aria-label="Change cursor" value={since} onChange={e=>setSince(e.target.value)}/></FieldLabel></Layout>
  <Form className="context-search" onSubmit={e=>{e.preventDefault();void search();}}><FieldInput aria-label="Context query" placeholder="Find relevant knowledge" value={query} onChange={e=>setQuery(e.target.value)}/><Button variant="primary" type="submit">Search</Button></Form>
  {mode==="Search"&&result?.items?.map(item=><Layout key={item.id} className="context-hit"><Layout><Text as="strong">{item.title}</Text><Text as="p">{item.summary||item.excerpt||item.kind}</Text></Layout><Button onClick={()=>detail(item)}>Details</Button></Layout>)}

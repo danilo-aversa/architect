@@ -34,7 +34,9 @@ Knowledge is the reference for every collection page. WorkspacePage owns one tit
 The UI milestone includes a focused actual Electron native window probe using the same controller as the application (fullscreen by default, no menu, F11, minimize/maximize/restore). It runs only in the on-demand UX workflow, without Rust or packaging. The integrated smoke also checks the real default startup before resizing. Quick browser checks compare all eight collection pages against Knowledge and inspect actual secondary button backgrounds and bottom window command dispatch; snapshots include the previously missed empty Documents and Architecture pages.
 
 
-Knowledge is a single navigation destination containing Records and Documents views. Both use the same Knowledge heading and the shared ButtonGroup in the page header; the selected view has an accessible pressed state. Document and section dirty guards apply when switching back to Records. The independent record and document storage/API contracts remain unchanged.
+Knowledge exposes Records, Documents, and Registers under one heading. Architecture, AI context, and connected repository and GitHub views also use the fixed `BrowserTabs` variant through `WorkspacePage`. The current tab identifies its content panel. Arrow keys move focus and Enter or Space opens the focused view, so moving focus alone leaves the current draft and view in place. The active browser-style silhouette joins the content canvas. Independent dirty guards and storage contracts continue to apply.
+
+Overview and Settings use the workspace variant of the shared `Panel` with common heading, body, actions, and status treatments. Design Gallery uses shared `SelectableCard` tiles with revision-pinned reference images when available. The shared shell applies both palettes and pauses transitions during the theme change to preserve contrast between frames. Reduced motion suppresses the nonessential desktop reveals and press movement.
 
 
 ## Planned design knowledge catalogue

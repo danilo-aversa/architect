@@ -1,4 +1,4 @@
-import { ActionMenu, MarkdownView, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody } from "./ui/index.js";
+import { type WorkspaceTabOptions, ActionMenu, MarkdownView, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody } from "./ui/index.js";
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import {ArchitectureBacklinks} from "./architecture-backlinks";
 
@@ -12,7 +12,7 @@ const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
 const freshDoc=(projectId:string):Doc=>({id:crypto.randomUUID(),projectId,title:"",summary:"",revision:null,archived:false});
 const freshSection=(documentId:string,parentId:string|null):Section=>({id:crypto.randomUUID(),documentId,parentId,title:"",body:"",revision:null,archived:false});
 
-export function DocumentsPanel({projectId,onClose,headerActions,initialDocumentId,initialSectionId,onOpenArchitecture}:{projectId:string;onClose:()=>void;headerActions:ReactNode;initialDocumentId?:string;initialSectionId?:string;onOpenArchitecture:(id:string,archived:boolean)=>void}){
+export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initialSectionId,onOpenArchitecture}:{projectId:string;onClose:()=>void;tabs:WorkspaceTabOptions;initialDocumentId?:string;initialSectionId?:string;onOpenArchitecture:(id:string,archived:boolean)=>void}){
  const [authoring,setAuthoring]=useState(false);
  const [docs,setDocs]=useState<Doc[]>([]),[query,setQuery]=useState(""),[archive,setArchive]=useState(false),[docMore,setDocMore]=useState<number|null>(null);
  const [doc,setDoc]=useState<Doc|null>(null),[docDirty,setDocDirty]=useState(false);
@@ -89,7 +89,7 @@ export function DocumentsPanel({projectId,onClose,headerActions,initialDocumentI
      if(dt===docTicket.current&&st===sectionTicket.current)setHistory(v=>({kind,id:record.id,items:offset&&v?.id===record.id?[...v.items,...r.items]:r.items,nextOffset:r.nextOffset}));
    }catch(e){setError(errorText(e));}
  }
- return <WorkspacePage title="Knowledge" headerActions={headerActions} className="documents-dialog" onClose={onClose} canLeave={confirmDoc} closeDisabled={busy}>
+ return <WorkspacePage title="Knowledge" tabs={tabs} className="documents-dialog" onClose={onClose} canLeave={confirmDoc} closeDisabled={busy}>
  <Layout className="docs-layout"><Layout as="section" aria-label="Documents and contents" className="docs-list">
  <CollectionHeader label="Documents"><ActionMenu label="Document actions" disabled={busy} actions={[{id:"create",label:"New document",icon:"add",run:()=>{setAuthoring(true);newDoc();}},{id:"import",label:"Import document",icon:"file",run:importDocument}]}/></CollectionHeader>
  <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label="Search documents" placeholder="Search documents" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>
@@ -102,7 +102,7 @@ export function DocumentsPanel({projectId,onClose,headerActions,initialDocumentI
  {sections.map(s=><ListRow key={s.id} selected={section?.id===s.id} className="docs-section" depth={s.depth-1} disabled={busy} onClick={()=>selectSection(s.id)}><Text as="strong">{s.title}</Text>{s.archived&&<Text as="small">Archived</Text>}</ListRow>)}
  {sectionMore!==null&&<Button onClick={()=>loadTree(doc.id,sectionMore)}>More sections</Button>}{!sections.length&&<Text as="p" className="muted">No matching sections.</Text>}</Layout>}
  </Layout><Layout as="section" className="docs-detail">
- {doc&&!authoring&&doc.revision?<><RecordToolbar label={doc.archived?"Archived document":"Document"}><Button size="small" disabled={busy} onClick={()=>setAuthoring(true)}>Document details</Button></RecordToolbar><RecordBody reading><Text as="h2">{section?.title??doc.title}</Text>{section?<MarkdownView source={section.body} label="Section content"/>:doc.summary&&<Text as="p">{doc.summary}</Text>}{!section&&sections.length>0&&<Text as="p">Select a section from Contents.</Text>}<ArchitectureBacklinks projectId={projectId} targetKind={section?"section":"document"} targetId={section?.id??doc.id} onOpen={onOpenArchitecture}/></RecordBody></>:doc?<><RecordToolbar label={(doc.archived?"Archived":doc.revision?"Revision "+doc.revision:"New document")+(docDirty?" · Unsaved":"")}>
+ {doc&&!authoring&&doc.revision?<><RecordToolbar label={doc.archived?"Archived document":"Document"}><Button size="small" disabled={busy} onClick={()=>setAuthoring(true)}>Document details</Button></RecordToolbar><RecordBody reading><Text as="h2">{section?.title??doc.title}</Text>{section?<MarkdownView source={section.body} label="Section content"/>:doc.summary&&<Text as="p" className="reader-summary">{doc.summary}</Text>}{!section&&sections.length>0&&<Text as="p">Select a section from Contents.</Text>}<ArchitectureBacklinks projectId={projectId} targetKind={section?"section":"document"} targetId={section?.id??doc.id} onOpen={onOpenArchitecture}/></RecordBody></>:doc?<><RecordToolbar label={(doc.archived?"Archived":doc.revision?"Revision "+doc.revision:"New document")+(docDirty?" · Unsaved":"")}>
  {doc.revision&&<Button size="small" disabled={busy||docDirty||sectionDirty} onClick={()=>setAuthoring(false)}>Read</Button>}
  {doc.revision&&<><Button presentation="icon" aria-label="Document history" title="Document history" disabled={busy} onClick={()=>showHistory("document")}><Icon name="clock"/></Button><Button presentation="icon" title={doc.archived?"Restore document":"Archive document"} aria-label={doc.archived?"Restore document":"Archive document"} disabled={busy} onClick={toggleDoc}><Icon name="folder"/></Button><Button presentation="icon" aria-label="Export Markdown" title="Export Markdown" disabled={busy||docDirty||sectionDirty} onClick={exportMarkdown}><Icon name="copy"/></Button></>}
  {!doc.archived&&<Button variant="primary" disabled={busy||!doc.title.trim()||(!docDirty&&!!doc.revision)} onClick={saveDoc}><Icon name="save"/>Save document</Button>}</RecordToolbar><RecordBody>
