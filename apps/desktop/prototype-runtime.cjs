@@ -2,12 +2,13 @@
 // All durable source reads go through Core's project and revision boundary.
 const {app,protocol,session,BrowserWindow,webContents}=require("electron");
 const {join,extname}=require("node:path");
-const {readFileSync}=require("node:fs");
+const {existsSync,readFileSync,renameSync}=require("node:fs");
 const {createHash,randomUUID}=require("node:crypto");
 const {Worker}=require("node:worker_threads");
 const {presentation,restorePresentation,replaceStyles}=require("./prototype-document.cjs");
 const {mimeFor,assetModule,JS}=require("./prototype-compiler.cjs");
-const SCHEME="architect-prototype",PARTITION="persist:architect-executable-prototypes",REV=/^[1-9]\d{0,18}$/;
+const SCHEME="architect-prototype",PARTITION="persist:lab",REV=/^[1-9]\d{0,18}$/;
+const LEGACY_PARTITION="persist:architect-executable-prototypes";
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const digest=value=>createHash("sha256").update(value).digest("hex");
 const originFor=(project,id)=>SCHEME+"://p-"+digest(project+"/"+id).slice(0,48)+".invalid";
@@ -78,12 +79,26 @@ function inspectorAt({x,y}){
 function inspectWorld(wc,fn,args){
  return timed(wc.executeJavaScriptInIsolatedWorld(997,[{code:"("+fn.toString()+")("+JSON.stringify(args??null)+")"}]),3000,"Prototype inspection timed out");
 }
+function durablePartition(){
+ // Shorten the per-origin LevelDB paths under Windows cache roots.
+ const directory=join(app.getPath("sessionData"),"Partitions");
+ const current=join(directory,PARTITION.slice("persist:".length));
+ const legacy=join(directory,LEGACY_PARTITION.slice("persist:".length));
+ if(existsSync(current)||!existsSync(legacy))return PARTITION;
+ try{renameSync(legacy,current);return PARTITION;}
+ catch(error){
+  if(existsSync(current))return PARTITION;
+  console.warn("Lab browser storage migration will be retried on restart:",error.message);
+  return LEGACY_PARTITION;
+ }
+}
 const runtimeSet=new Set();
 function getRuntime(core){return [...runtimeSet].find(r=>r.core===core);}
 class PrototypeRuntime{
  constructor({core,selected,notify}){
   this.core=core;this.selected=selected;this.notify=notify;this.live=new Map();this.guests=new Map();this.jobs=new Map();this.lastStatus=new Map();this.sharing=new Set();
-  this.partition=session.fromPartition(PARTITION,{cache:false});this.configureSession(this.partition,this.live);
+  this.partitionName=durablePartition();
+  this.partition=session.fromPartition(this.partitionName,{cache:false});this.configureSession(this.partition,this.live);
   runtimeSet.add(this);
  }
  vendorData(){
@@ -156,7 +171,7 @@ class PrototypeRuntime{
   }while(offset!=null);
   if(!manifest?.entry||!files.has(manifest.entry))throw Error("Missing source entry");return {manifest,files,total};
  }
- async build(p,{check=()=>this.guard(p),mounts=this.live,partition=PARTITION,signal}={}){
+ async build(p,{check=()=>this.guard(p),mounts=this.live,partition=this.partitionName,signal}={}){
   const origin=scope(p);if(!REV.test(p.revision))throw Error("Choose an exact source revision");check();
   const priorScope=mounts.get(origin),prior=priorScope?.revisions.get(priorScope.current);
   const old=priorScope?.revisions.get(p.revision);
@@ -202,8 +217,8 @@ class PrototypeRuntime{
  bind(host){
   host.on("will-attach-webview",(e,prefs,params)=>{
    try{const u=new URL(params.src),s=this.live.get(u.protocol+"//"+u.host);
-    if(!s||s.projectId!==this.selected()||params.partition!==PARTITION||params.preload||params.allowpopups||params.webpreferences||params.disablewebsecurity||!/^\/\.architect\/r\/\d+\//.test(u.pathname))throw Error();
-    delete prefs.preload;Object.assign(prefs,safePrefs);prefs.partition=PARTITION;
+    if(!s||s.projectId!==this.selected()||params.partition!==this.partitionName||params.preload||params.allowpopups||params.webpreferences||params.disablewebsecurity||!/^\/\.architect\/r\/\d+\//.test(u.pathname))throw Error();
+    delete prefs.preload;Object.assign(prefs,safePrefs);prefs.partition=this.partitionName;
    }catch{e.preventDefault();}
   });
   host.on("did-attach-webview",(_e,wc)=>{
