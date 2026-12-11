@@ -39,3 +39,35 @@ test("source application requires explicit approval and project scope",async()=>
  const {StarterPreviewClient}=require("../apps/desktop/ucs-web-starter.cjs");const starter=new StarterPreviewClient(),manifest=starter.connect(p);const automatic={disconnect(){},discover(){return waiting;},status(){return null;}};const core={async call(){saves++;throw Error("Unexpected core call");}};
  const controller=registerExternalPreview({ipcMain:{handle:(name,fn)=>methods.set(name,fn)},trusted:e=>e===event,selected:()=>selected,approve:async()=>true,core,automatic,client:{disconnect(){},status(){return null;}}});const pending=methods.get("architect:external-preview-discover")(event,p);controller.projectChanged(q);selected=q;finish(manifest);await assert.rejects(pending,/unavailable|changed/);assert.equal(saves,0);
  });
+
+test("automatic discovery does not start a worker after its pending request is cancelled", {timeout: 10000}, async t => {
+  const fs = require("node:fs/promises");
+  const {join} = require("node:path");
+  const {tmpdir} = require("node:os");
+  const {AutomaticPreviewClient} = require("../apps/desktop/ucs-auto-preview.cjs");
+  const work = await fs.mkdtemp(join(tmpdir(), "architect-worker-cancel-"));
+  t.after(() => fs.rm(work, {recursive: true, force: true}));
+  const probe = join(work, "probe.cjs");
+  await fs.writeFile(probe, [
+    'const fs = require("node:fs");',
+    'const request = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));',
+    'fs.writeFileSync(request.output, "{}");',
+  ].join("\n"));
+
+  const requestWritten = Promise.withResolvers();
+  const resumeWrite = Promise.withResolvers();
+  const writeFile = fs.writeFile;
+  t.mock.method(fs, "writeFile", async (...args) => {
+    await writeFile(...args);
+    requestWritten.resolve();
+    await resumeWrite.promise;
+  });
+  const client = new AutomaticPreviewClient({executable: process.execPath, worker: probe});
+  const pending = client.workerCall({work, root: work, projectId: randomUUID(), files: []}, "inspect");
+  await requestWritten.promise;
+  client.disconnect();
+  resumeWrite.resolve();
+
+  await assert.rejects(pending, /Project changed/);
+  assert.deepEqual(await fs.readdir(work), ["probe.cjs"]);
+});

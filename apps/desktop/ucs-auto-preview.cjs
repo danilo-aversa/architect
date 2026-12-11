@@ -35,7 +35,9 @@ class AutomaticPreviewClient{
  async workerCall(stage,operation,extra={},epoch=this.epoch){
   ensure(epoch===this.epoch,"Project changed");const id=randomUUID(),request=path.join(stage.work,id+".json"),output=operation==="inspect"?path.join(stage.work,id+".result.json"):path.join(stage.work,id);
   await fsp.writeFile(request,JSON.stringify({operation,root:stage.root,projectId:stage.projectId,files:stage.files,compilerPath:this.compilerPath,output,...extra}),{flag:"wx"});
-  try{await new Promise((resolve,reject)=>{
+  try{
+   ensure(epoch===this.epoch,"Project changed");
+   await new Promise((resolve,reject)=>{
    const child=spawn(this.executable,[this.worker,request],{cwd:stage.root,env:allowedEnvironment(stage.work),windowsHide:true,stdio:["ignore","ignore","pipe"]});this.children.add(child);
    let stderr="";child.stderr.on("data",b=>{stderr=(stderr+b.toString()).slice(-4000);});const timer=setTimeout(()=>{child.kill();reject(Error("Project build timed out"));},120000);
    child.once("error",e=>{clearTimeout(timer);this.children.delete(child);reject(e);});child.once("exit",code=>{clearTimeout(timer);this.children.delete(child);if(code===0)resolve();else reject(Error("Project "+operation+" failed: "+stderr.slice(-2500)));});
