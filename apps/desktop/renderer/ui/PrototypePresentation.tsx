@@ -10,6 +10,7 @@ export type ContentSourceTarget={parentId:string;documentId?:string|null;parentR
 type KeyInput={key:string;ctrlKey:boolean;altKey:boolean;shiftKey:boolean;metaKey:boolean};
 type SurfaceState={applied?:boolean;incompatible?:boolean;pathname?:string;search?:string;hash?:string;scrollX?:number;scrollY?:number;width?:number;height?:number;scale?:number};
 export type PrototypeHost={
+ prototypeShareCapture:(request:Scope&{guestId:number;revision:string;mode:"local"|"remote"})=>Promise<{id:string;revision:string;captureMode:string}>;
  prototypeBuild:(request:Scope&{revision:string;contentTarget?:ContentSourceTarget})=>Promise<Build>;
  prototypeInspect:(request:Scope&{guestId:number;x:number;y:number})=>Promise<Hit|null>;
  prototypeSurface:(request:Scope&{guestId:number;action:"metadata"|"advance"|"restore";revision?:string;state?:SurfaceState})=>Promise<SurfaceState>;
