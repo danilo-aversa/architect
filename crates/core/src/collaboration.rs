@@ -63,7 +63,7 @@ pub(super) fn work_read_id(c: &Connection, project: &str, a: &Value, worker: Opt
     }
     resolved.ok_or_else(|| anyhow!("Work item not found in this project"))
 }
-fn work(c:&Connection,p:&str,n:&str)->Result<Value>{
+pub(super) fn work(c:&Connection,p:&str,n:&str)->Result<Value>{
     c.query_row(&format!("SELECT {WORK} FROM work_items WHERE project_id=? AND id=?"),params![p,n],work_row)
        .optional()?.ok_or_else(||anyhow!("Work item not found in this project"))
 }

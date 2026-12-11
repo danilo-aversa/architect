@@ -344,6 +344,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             ensure!(!patch.is_empty()&&patch.keys().all(|k|["title","kind","summary","body","bodyEdit","provenance","occurredOn","blockEdits"].contains(&k.as_str())),"Invalid patch field");
             ensure!(patch.get("kind").is_none_or(|k|k!="Rule"),"Standing rules are authored in the desktop app");
             ensure!(!(patch.contains_key("body") && patch.contains_key("bodyEdit")),"Supply either body or bodyEdit");
+            v["blockAccess"]=a["blockAccess"].clone();
             for(k,value)in patch {
                 if k=="bodyEdit" { edit_body(&mut v["body"],value)?; }
                 else { v[k.as_str()]=value.clone(); }

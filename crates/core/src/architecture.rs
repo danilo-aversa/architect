@@ -484,11 +484,11 @@ fn edge_row(r:&Row<'_>)->rusqlite::Result<Value>{
         "source":source,"rationale":r.get::<_,String>(7)?,"revision":r.get::<_,i64>(8)?.to_string(),
         "archived":r.get::<_,bool>(9)?,"updatedAt":r.get::<_,String>(10)?,"cardinality":parsed_column(r,11)?,"provenance":"Declared"}))
 }
-fn entity(c:&Connection,p:&str,i:&str)->Result<Value>{
+pub(super) fn entity(c:&Connection,p:&str,i:&str)->Result<Value>{
     c.query_row(&format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=? AND id=?"),params![p,i],entity_row)
         .optional()?.ok_or_else(||anyhow!("Architecture entity not found in this project"))
 }
-fn historical_entity(c:&Connection,p:&str,i:&str,revision:&str)->Result<Value>{
+pub(super) fn historical_entity(c:&Connection,p:&str,i:&str,revision:&str)->Result<Value>{
     entity(c,p,i)?;let r=revision.parse::<i64>().context("Invalid architecture revision")?;ensure!(r>0,"Invalid architecture revision");
     let snapshot:String=c.query_row("SELECT snapshot FROM architecture_history WHERE project_id=? AND entity_type='entity' AND id=? AND revision=?",params![p,i,r],|row|row.get(0)).optional()?.ok_or_else(||anyhow!("Architecture revision not found"))?;
     Ok(serde_json::from_str(&snapshot)?)

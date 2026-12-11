@@ -4,6 +4,9 @@ use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use serde::Deserialize;
 use std::{collections::HashSet, ops::Range};
 
+#[path="content_block_references.rs"]
+mod references;
+
 const KIND: &str = "architect-block";
 const MAX_PAYLOAD: usize = 256 * 1024;
 
@@ -141,6 +144,7 @@ fn validate(kind: &str, data: &Value) -> Result<()> {
         "diagram" => { field(data, "source", 12_000, true)?; }
         "drawing" => { field(data, "source", MAX_PAYLOAD, true)?; }
         "chart" => chart(data)?,
+        "reference" => references::validate(data)?,
         "image" => {
             ensure!(ui_assets::valid_hash(s(data,"assetHash")?), "Invalid managed image reference");
             field(data,"alt",512,true)?;
@@ -282,7 +286,7 @@ fn insert(body: &mut String, offset: usize, marker: &str) -> Result<()> {
     Ok(())
 }
 
-fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Value) -> Result<()> {
+fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Value, scope:&Value) -> Result<()> {
     let key = Uuid::parse_str(id(edit, "id")?)?;
     let operation = s(edit, "op")?;
     let existing = anchors(body).into_iter().find(|(pin, _)| pin.id == key);
@@ -310,7 +314,7 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
     let latest: i64 = tx.query_row("SELECT COALESCE(max(revision),0) FROM content_block_versions
         WHERE project_id=? AND owner_kind=? AND owner_id=? AND block_id=?",
         params![owner.project, owner.kind, owner.id, key.to_string()], |r| r.get(0))?;
-    let (kind, title, summary, payload) = if operation == "setCell" {
+    let (kind, title, summary, mut payload) = if operation == "setCell" {
         let (pin, _) = existing.as_ref().context("Block is not anchored in this parent")?;
         let old = block(tx, owner, pin, true)?.context("Block is unavailable")?;
         ensure!(old["kind"] == "table" && old["schemaVersion"] == 1, "Expected a supported table block");
@@ -337,6 +341,7 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
         (kind.to_owned(), title.to_owned(), summary.to_owned(), edit["payload"].clone())
     };
     ensure!(existing.is_some() || latest == 0, "Block ID already has history; supply a new ID");
+    if kind=="reference" { references::capture(tx,owner.project,&mut payload,scope)?; }
     validate(&kind, &payload)?;
     if kind=="image" {
         ensure!(ui_assets::exists(tx,owner.project,s(&payload,"assetHash")?)?, "Managed image unavailable in this project");
@@ -355,12 +360,12 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
     Ok(())
 }
 
-pub(super) fn prepare_body(tx: &Transaction<'_>, owner: &Owner<'_>, old: &str, draft: &str, edits: Option<&Value>) -> Result<String> {
+pub(super) fn prepare_body(tx: &Transaction<'_>, owner: &Owner<'_>, old: &str, draft: &str, edits: Option<&Value>, scope:&Value) -> Result<String> {
     let mut body = draft.to_owned();
     if let Some(edits) = edits.filter(|v| !v.is_null()) {
         let operations = edits.as_array().context("Expected block edits")?;
         ensure!(!operations.is_empty() && operations.len() <= 32, "Supply 1–32 block edits");
-        for edit in operations { apply(tx, owner, &mut body, edit)?; }
+        for edit in operations { apply(tx, owner, &mut body, edit, scope)?; }
     }
     ensure!(body.len() <= 256 * 1024, "body is too long");
     if body != old && body.contains(KIND) {
@@ -404,6 +409,10 @@ pub(super) fn read(c: &Connection, owner: &Owner<'_>, parent: &Value, a: &Value,
             break;
         }
         item["bodyOffset"] = json!(range.start);
+        if with_payload && item["kind"] == "reference" && item["schemaVersion"] == 1 {
+            item["reference"]=references::read(c,owner.project,&item["payload"],a,shared);
+            if shared { item.as_object_mut().unwrap().remove("payload"); }
+        }
         if shared && with_payload && item["kind"] == "table" && item["schemaVersion"] == 1 {
             filter_table(&mut item, a, budget)?;
         }

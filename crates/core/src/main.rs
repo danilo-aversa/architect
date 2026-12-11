@@ -161,7 +161,7 @@ fn save_note_in(tx:&Transaction<'_>,a:&Value)->Result<Value>{
     }
     ensure!(kind!="Rule" || a["blockEdits"].is_null(),"Standing rules are authored as Markdown");
     let body=content_blocks::prepare_body(tx,&content_blocks::Owner{project:p,kind:"knowledge",id:n},
-        before.as_ref().and_then(|v|v["body"].as_str()).unwrap_or(""),body,a.get("blockEdits"))?;
+        before.as_ref().and_then(|v|v["body"].as_str()).unwrap_or(""),body,a.get("blockEdits"),&a["blockAccess"])?;
     let action=if a.get("revision").map_or(true,Value::is_null){
         let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM notes WHERE id=?)",[n],|r|r.get(0))?;
         ensure!(!exists,"Record ID already exists; reload before retrying");

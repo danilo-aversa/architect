@@ -1,6 +1,6 @@
 import {useEffect,useState} from "react";
-import {AccordionSection,ActionMenu,Button,EditableGrid,FieldGroup,FieldInput,FieldLabel,FieldOption,FieldSelect,FieldTextArea,GridBody,
-  GridCell,GridHead,GridHeader,GridRow,Icon,Layout,MermaidImage,ModalWindow,PlottedChart,PrototypeImage,ScrollRegion,Text,VectorImage,type ChartPayload} from "./ui/index.js";
+import {AccordionSection,ActionMenu,ArchitectureGraph,Button,ExecutableSurface,EditableGrid,FieldGroup,FieldInput,FieldLabel,FieldOption,FieldSelect,FieldTextArea,GridBody,
+  GridCell,GridHead,GridHeader,GridRow,Icon,Layout,MermaidImage,ModalWindow,PlottedChart,PrototypeImage,ScrollRegion,StudioPlayer,Text,VectorImage,type ChartPayload,type MapEdge,type StudioDocument} from "./ui/index.js";
 
 type Parent={projectId:string;documentId?:string;id:string;revision:string|null};
 type Pin={id:string;revision:string};
@@ -9,12 +9,12 @@ type Column={id:string;title:string;type:"text"|"number"|"boolean"|"date"};
 type Table={columns:Column[];rows:{id:string;cells:Cell[]}[]};
 type Source={source:string};
 type Raster={assetHash:string;alt:string};
-type Payloads={table:Table;diagram:Source;drawing:Source;image:Raster;chart:ChartPayload};
+type Payloads={table:Table;diagram:Source;drawing:Source;image:Raster;chart:ChartPayload;reference:ReferencePayload};
 type Kind=keyof Payloads;
 type Visual<K extends Kind=Kind>={[P in K]:{kind:P;payload:Payloads[P]}}[K];
-type Block=Pin&{title?:string;summary?:string;schemaVersion?:number;status?:string}&Partial<Visual>;
+type Block=Pin&{title?:string;summary?:string;schemaVersion?:number;status?:string;reference?:ResolvedReference}&Partial<Visual>;
 type Put<K extends Kind=Kind>={op:"put";id:string;blockRevision?:string;title:string;summary:string}&Visual<K>;
-const labels:Record<Kind,string>={table:"Table",diagram:"Diagram",chart:"Chart",drawing:"Drawing",image:"Image"};
+const labels:Record<Kind,string>={table:"Table",diagram:"Diagram",chart:"Chart",drawing:"Drawing",image:"Image",reference:"Project reference"};
 type Remove={op:"remove";id:string;blockRevision:string};
 type Move={op:"move";id:string;blockRevision:string;bodyOffset?:number};
 export type ContentBlockEdit=Put|Remove|Move;
@@ -33,10 +33,10 @@ function readBlocks(parent:Parent,options:Record<string,unknown>={}){
 
 export function ContentBlockCard({parent,pin}:{parent:Parent;pin:Pin}){
   const [block,setBlock]=useState<Block|null>(null);
-  const [failed,setFailed]=useState(false),[expanded,setExpanded]=useState(false);
+  const [failed,setFailed]=useState(false),[expanded,setExpanded]=useState(false),[refresh,setRefresh]=useState(0);
   useEffect(()=>{
     let active=true;
-    setBlock(null);setFailed(false);setExpanded(false);
+    setFailed(false);
     void readBlocks(parent,{view:"data",blockId:pin.id,blockRevision:pin.revision}).then(page=>{
       if(!active)return;
       const item=page.items[0];
@@ -44,7 +44,7 @@ export function ContentBlockCard({parent,pin}:{parent:Parent;pin:Pin}){
       else setFailed(true);
     },()=>{if(active)setFailed(true);});
     return()=>{active=false;};
-  },[parent.projectId,parent.documentId,parent.id,parent.revision,pin.id,pin.revision]);
+  },[parent.projectId,parent.documentId,parent.id,parent.revision,pin.id,pin.revision,refresh]);
   if(failed)return <Text as="p" role="status">Content block unavailable</Text>;
   if(!block?.payload)return <Text as="p" role="status">Loading content block…</Text>;
   return <Layout as="section" className="arch-block" aria-label={block.title}>
@@ -53,9 +53,11 @@ export function ContentBlockCard({parent,pin}:{parent:Parent;pin:Pin}){
       <Button presentation="icon" size="small" title={"Expand "+block.kind} aria-label={"Expand "+block.kind} onClick={()=>setExpanded(true)}><Icon name="fit"/></Button>
     </Layout>
     {block.summary&&<Text as="p">{block.summary}</Text>}
-    <NativeBlockView projectId={parent.projectId} title={block.title??"Content block"} visual={block as Visual}/>
+    {block.kind==="reference"?<ProjectReferenceView reference={block.reference} projectId={parent.projectId} title={block.title??"Project source"}
+      onRefresh={()=>setRefresh(value=>value+1)}/>:<NativeBlockView projectId={parent.projectId} title={block.title??"Content block"} visual={block as Visual}/>}
     {expanded&&<ModalWindow open title={block.title??"Content block"} closeLabel={"Close expanded "+block.kind} size="large" onClose={()=>setExpanded(false)}>
-      <NativeBlockView projectId={parent.projectId} title={block.title??"Content block"} visual={block as Visual}/>
+      {block.kind==="reference"?<ProjectReferenceView reference={block.reference} projectId={parent.projectId} title={block.title??"Project source"}
+        onRefresh={()=>setRefresh(value=>value+1)}/>:<NativeBlockView projectId={parent.projectId} title={block.title??"Content block"} visual={block as Visual}/>}
     </ModalWindow>}
   </Layout>;
 }
@@ -242,6 +244,7 @@ function newDraft(kind:Kind):Put{
     case "diagram":return {...header,kind,payload:{source:"flowchart LR\n  A[Start] --> B[Finish]"}};
     case "drawing":return {...header,kind,payload:{source:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120">\n  <rect x="20" y="20" width="200" height="80" rx="8" fill="#2278bc"/>\n</svg>'}};
     case "image":return {...header,kind,payload:{assetHash:"",alt:""}};
+    case "reference":return {...header,kind,payload:{mode:"live",target:{kind:"component"}}};
     case "chart":return {...header,kind,payload:{configuration:{type:"bar",unit:""},
       data:{categories:["A","B"],series:[{id:uid(),label:"Value",values:[2,4]}]}}};
   }
@@ -330,6 +333,9 @@ function NativeBlockEditor({initial,projectId,onSave,onClose}:{initial:Put<Exclu
   }
   const canSave=draft.title.trim()&&(draft.kind==="chart"?!!chart
     :draft.kind==="image"?draft.payload.assetHash&&draft.payload.alt.trim()
+    :draft.kind==="reference"?(draft.payload.target.kind==="chronology"||!!draft.payload.target.id)
+      &&(draft.payload.mode!=="pinned"||!!draft.payload.target.revision)
+      &&(draft.payload.target.kind!=="register"||!!draft.payload.target.columnIds?.length)
     :draft.payload.source.trim());
   const resolved=draft.kind==="chart"&&chart?{...draft,payload:chart}:draft;
   return <ModalWindow open title={"Edit "+labels[draft.kind].toLowerCase()} closeLabel="Close block editor" size="large" onClose={onClose}>
@@ -343,6 +349,8 @@ function NativeBlockEditor({initial,projectId,onSave,onClose}:{initial:Put<Exclu
         <Button icon="folder" size="small" onClick={()=>void importImage()}>{draft.payload.assetHash?"Replace image":"Choose image"}</Button>
         <FieldLabel>Alternative text<FieldInput value={draft.payload.alt} maxLength={512} onChange={event=>setDraft({...draft,payload:{...draft.payload,alt:event.target.value}})}/></FieldLabel>
       </>}
+      {draft.kind==="reference"&&<ReferenceEditor projectId={projectId} value={draft.payload}
+        changed={payload=>setDraft({...draft,payload})}/>}
       {draft.kind==="chart"&&<>
         <FieldLabel>Chart type<FieldSelect value={draft.payload.configuration.type} onChange={event=>setDraft({...draft,payload:{
           ...draft.payload,configuration:{...draft.payload.configuration,type:event.target.value as ChartPayload["configuration"]["type"]}
@@ -358,8 +366,139 @@ function NativeBlockEditor({initial,projectId,onSave,onClose}:{initial:Put<Exclu
     {(message||chartError)&&<Text as="p" role="status">{message||chartError}</Text>}
     {preview&&canSave&&<NativeBlockView projectId={projectId} title={draft.title} visual={resolved}/>}
     <Layout className="context-tools">
-      <Button icon="view" size="small" disabled={!canSave||busy} onClick={()=>setPreview(value=>!value)}>{preview?"Hide preview":"Preview"}</Button>
+      {draft.kind!=="reference"&&<Button icon="view" size="small" disabled={!canSave||busy} onClick={()=>setPreview(value=>!value)}>{preview?"Hide preview":"Preview"}</Button>}
       <Button icon="save" variant="primary" disabled={!canSave||busy} onClick={()=>onSave(resolved)}>Use block</Button>
     </Layout>
   </ModalWindow>;
+}
+
+type ReferenceTarget="component"|"graph"|"prototype"|"work"|"register"|"chronology"|"event";
+type ReferencePayload={
+  mode:"live"|"pinned"|"snapshot";
+  target:{kind:ReferenceTarget;id?:string;revision?:string;columnIds?:string[]};
+  view?:"table"|ChartPayload["configuration"]["type"];
+};
+type ReferenceProjection={
+  kind:string;title?:string;status?:string;revision?:string;occurredOn?:string;workId?:string;
+  sourceTitle?:string;nextRowOffset?:number|null;partial?:boolean;
+  data?:Table|ChartPayload["data"];configuration?:ChartPayload["configuration"];
+  nodes?:{id:string;title:string;kind:string;status:string;revision:string}[];
+  edges?:MapEdge[];
+  events?:{id:string;title:string;occurredOn:string}[];
+  native?:StudioDocument;runtime?:{id:string;revision:string};
+};
+type ResolvedReference={status:"available"|"unavailable";mode?:ReferencePayload["mode"];observedAt?:string;
+  source?:ReferencePayload["target"];projection?:ReferenceProjection};
+const targets:Record<ReferenceTarget,string>={component:"Component",graph:"Dependency graph",prototype:"Prototype",
+  work:"Work Item",register:"Register",chronology:"Chronology",event:"Event"};
+
+function ProjectReferenceView({reference,title,projectId,onRefresh}:{reference?:ResolvedReference;title:string;projectId:string;
+  onRefresh:()=>void}){
+  const value=reference?.projection;
+  return <Layout as="section" aria-label={title+" reference"}>
+    <Layout className="context-tools">
+      {reference?.mode&&<Text as="small">{reference.mode==="snapshot"?"Snapshot "+(reference.observedAt??""):reference.mode==="pinned"?"Pinned revision "+(value?.revision??""):"Live reference"}</Text>}
+      <Button size="small" variant="link" icon="refresh" onClick={onRefresh}>Refresh reference</Button>
+    </Layout>
+    {!value?<Text as="p" role="status">Project reference unavailable</Text>
+      :value.kind==="table"&&value.data?<ContentTable title={title} data={value.data as Table}/>
+      :value.kind==="chart"&&value.data&&value.configuration?<PlottedChart label={title} data={value.data as ChartPayload["data"]} configuration={value.configuration}/>
+      :value.kind==="graph"&&value.nodes?<Layout className="ar-content-graph">
+        <ArchitectureGraph nodes={value.nodes.map((node,index)=>({
+          ...node,name:node.title,x:36+(index%3)*240,y:32+Math.floor(index/3)*130,width:200,height:84
+        }))} edges={value.edges??[]} selectedIds={[]} selectedEdgeId={null} onSelection={()=>{}} onEdgeSelect={()=>{}} onOpen={()=>{}}/>
+      </Layout>
+      :value.kind==="chronology"?<Layout>{value.events?.map(event=><Layout key={event.id} className="context-tools">
+        <Text as="small">{event.occurredOn}</Text><Text>{event.title}</Text>
+      </Layout>)}</Layout>
+      :value.kind==="prototype"&&value.native?.nodes?<StudioPlayer value={value.native} theme={localStorage.getItem("architect-theme")??"dark"}/>
+      :value.kind==="prototype"&&value.runtime?<KnowledgeRuntimePreview projectId={projectId} id={value.runtime.id} revision={value.runtime.revision}/>
+      :<Layout><Text as="p">{value.workId&&value.workId+" · "}{value.title}</Text>
+        {(value.status||value.occurredOn)&&<Text as="small">{value.status??value.occurredOn}</Text>}</Layout>}
+    {(value?.partial||value?.nextRowOffset!=null)&&<Text as="small">Showing a bounded source view</Text>}
+  </Layout>;
+}
+
+type PickedTarget={id:string;title?:string;name?:string;revision?:string;kind?:string;status?:string;uiSubtype?:string};
+function ReferenceEditor({projectId,value,changed}:{projectId:string;value:ReferencePayload;changed:(value:ReferencePayload)=>void}){
+  const [results,setResults]=useState<PickedTarget[]>([]),[query,setQuery]=useState("");
+  const [columns,setColumns]=useState<{id:string;name:string;kind:string}[]>([]);
+  const [failed,setFailed]=useState(false);
+  const target=value.target,kind=target.kind;
+  useEffect(()=>{
+    let active=true;
+    setResults([]);setFailed(false);
+    if(kind==="chronology")return;
+    const method=kind==="register"?"register.list":kind==="work"?"work.list":kind==="event"?"chronology.list":"architecture.list";
+    void api.call<{items:PickedTarget[]}>(method,{projectId,query,limit:30,domain:kind==="prototype"?"ui":"model"}).then(page=>{
+      if(active)setResults((page.items??[]).filter(item=>kind!=="prototype"||item.uiSubtype==="Prototype"));
+    },()=>{if(active)setFailed(true);});
+    return()=>{active=false;};
+  },[projectId,kind,query]);
+  useEffect(()=>{
+    let active=true;
+    setColumns([]);
+    if(kind==="register"&&target.id){
+      void api.call<{columns:{id:string;name:string;kind:string}[]}>("register.get",{projectId,registerId:target.id,includeReferences:false}).then(record=>{
+        if(active)setColumns(record.columns.filter(column=>["Text","Long text","Select","Number","Date","Boolean","Link"].includes(column.kind)));
+      },()=>{if(active)setFailed(true);});
+    }
+    return()=>{active=false;};
+  },[projectId,kind,target.id]);
+  function updateTarget(id:string){
+    const selected=results.find(item=>item.id===id);
+    changed({...value,target:{kind,id,revision:selected?.revision,columnIds:kind==="register"?[]:undefined}});
+  }
+  const picked=target.columnIds??[];
+  return <FieldGroup>
+    <FieldLabel>Project source<FieldSelect value={kind} onChange={event=>{
+      const kind=event.target.value as ReferenceTarget;
+      setQuery("");changed({mode:kind==="prototype"?"pinned":"live",target:{kind},view:kind==="register"?"table":undefined});
+    }}>{(Object.keys(targets) as ReferenceTarget[]).map(key=><FieldOption key={key} value={key}>{targets[key]}</FieldOption>)}</FieldSelect></FieldLabel>
+    <FieldLabel>Reference mode<FieldSelect value={value.mode} onChange={event=>changed({...value,mode:event.target.value as ReferencePayload["mode"]})}>
+      <FieldOption value="live">Live</FieldOption>
+      {["component","prototype","event"].includes(kind)&&<FieldOption value="pinned">Pinned revision</FieldOption>}
+      {["component","graph","register"].includes(kind)&&<FieldOption value="snapshot">Snapshot at save</FieldOption>}
+    </FieldSelect></FieldLabel>
+    {kind!=="chronology"&&<>
+      <FieldLabel>Find source<FieldInput value={query} onChange={event=>setQuery(event.target.value)}/></FieldLabel>
+      <FieldLabel>Source record<FieldSelect value={target.id??""} onChange={event=>updateTarget(event.target.value)}>
+        <FieldOption value="">Select a record</FieldOption>
+        {target.id&&!results.some(item=>item.id===target.id)&&<FieldOption value={target.id}>{target.id}</FieldOption>}
+        {results.map(item=><FieldOption key={item.id} value={item.id}>{item.name??item.title??item.id}</FieldOption>)}
+      </FieldSelect></FieldLabel>
+    </>}
+    {value.mode==="pinned"&&<FieldLabel>Source revision<FieldInput value={target.revision??""} onChange={event=>changed({...value,target:{...target,revision:event.target.value}})}/></FieldLabel>}
+    {kind==="register"&&target.id&&<>
+      <FieldLabel>Register view<FieldSelect value={value.view??"table"} onChange={event=>changed({...value,view:event.target.value as ReferencePayload["view"]})}>
+        {(["table","bar","line","pie","donut","area","scatter"] as const).map(item=><FieldOption key={item}>{item}</FieldOption>)}
+      </FieldSelect></FieldLabel>
+      <FieldLabel>Register column<FieldSelect value="" onChange={event=>{
+        const column=event.target.value;
+        if(column&&picked.length<8)changed({...value,target:{...target,columnIds:[...picked,column]}});
+      }}>
+        <FieldOption value="">Add a column in display order</FieldOption>
+        {columns.filter(column=>!picked.includes(column.id)).map(column=><FieldOption key={column.id} value={column.id}>{column.name}</FieldOption>)}
+      </FieldSelect></FieldLabel>
+      {picked.map(id=><Layout key={id} className="context-tools">
+        <Text>{columns.find(column=>column.id===id)?.name??id}</Text>
+        <Button size="small" icon="close" onClick={()=>changed({...value,target:{...target,columnIds:picked.filter(column=>column!==id)}})}>Remove column</Button>
+      </Layout>)}
+    </>}
+    {failed&&<Text as="p" role="status">Source list unavailable</Text>}
+  </FieldGroup>;
+}
+
+function KnowledgeRuntimePreview({projectId,id,revision}:{projectId:string;id:string;revision:string}){
+  const [open,setOpen]=useState(false),[error,setError]=useState("");
+  return <>
+    <Button size="small" icon="play" onClick={()=>{setError("");setOpen(true);}}>Run preview</Button>
+    {open&&<ModalWindow open title="Executable preview" closeLabel="Close executable preview" size="large" movable={false} onClose={()=>setOpen(false)}>
+      {error&&<Text as="p" role="alert">{error}</Text>}
+      <Layout className="ar-content-executable">
+        <ExecutableSurface projectId={projectId} id={id} revision={revision} selecting={false}
+          stop={()=>setOpen(false)} toggle={()=>{}} reveal={()=>{}} onPresented={()=>{}} onError={setError}/>
+      </Layout>
+    </ModalWindow>}
+  </>;
 }

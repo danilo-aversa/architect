@@ -311,6 +311,8 @@
     "PickerShortcutSetting"
   ],
   "layoutClasses": [
+    "ar-content-graph",
+    "ar-content-executable",
     "actions",
     "app",
     "arch-block",
@@ -496,6 +498,9 @@
     "ContentBlockEditor",
     "ContentTable",
     "ContentTableEditor",
+    "KnowledgeRuntimePreview",
+    "ProjectReferenceView",
+    "ReferenceEditor",
     "NativeBlockEditor",
     "NativeBlockView",
     "ManagedBlockImage",

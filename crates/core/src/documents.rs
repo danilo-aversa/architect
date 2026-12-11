@@ -97,7 +97,7 @@ fn save_section(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         ensure!(current["archived"]==false && current["revision"]==a["revision"],"Section changed or archived; reload");
     }
     let body=content_blocks::prepare_body(&tx,&content_blocks::Owner{project:p,kind:"section",id:i},
-        before.as_ref().and_then(|v|v["body"].as_str()).unwrap_or(""),body,a.get("blockEdits"))?;
+        before.as_ref().and_then(|v|v["body"].as_str()).unwrap_or(""),body,a.get("blockEdits"),&a["blockAccess"])?;
     let action=if a.get("revision").map_or(true,Value::is_null){
         let parent=optional_id(a,"parentId")?;
         ensure!(depth(&tx,d,parent)?<MAX_DEPTH,"Maximum section depth reached");
@@ -498,7 +498,7 @@ fn shared_section_update(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     if let Some(title)=a.get("title"){section["title"]=title.clone();}
     if let Some(body)=a.get("body"){section["body"]=body.clone();}
     if let Some(edit)=a.get("bodyEdit"){context::edit_body(&mut section["body"],edit)?;}
-    if let Some(edits)=a.get("blockEdits"){section["blockEdits"]=edits.clone();}
+    if let Some(edits)=a.get("blockEdits"){section["blockEdits"]=edits.clone();section["blockAccess"]=a["blockAccess"].clone();}
     let saved=save_section(c,p,&section)?;
     Ok(json!({"saved":true,"documentId":d,"id":i,"revision":saved["revision"]}))
 }

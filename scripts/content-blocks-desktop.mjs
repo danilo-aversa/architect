@@ -89,10 +89,25 @@ try{
     const {items:[note]}=await window.architect.call("note.list",{projectId:project.id,query:"Mixed record"});
     const doc=await window.architect.call("document.save",{projectId:project.id,id:crypto.randomUUID(),title:"Manual",summary:""});
     const top=await window.architect.call("document.section.save",{projectId:project.id,documentId:doc.id,id:crypto.randomUUID(),title:"Top",body:"Introduction"});
-    return {project:project.id,note:note.id,doc:doc.id,top:top.id};
+    const projectId=project.id, id=()=>crypto.randomUUID();
+    const make=async(name)=>window.architect.call("architecture.save",{projectId,id:id(),name,kind:"Component",status:"Implemented",description:""});
+    const producer=await make("Forecast producer"),consumer=await make("Report consumer");
+    await window.architect.call("architecture.edge.create",{projectId,id:id(),fromId:consumer.id,targetId:producer.id,targetKind:"entity",relation:"depends-on",rationale:""});
+    const source=await window.architect.call("architecture.prototype.source.edit",{projectId,id:id(),revision:null,requestId:id(),name:"Existing preview",
+      manifest:{kind:"web-static",entry:"index.html"},operations:[{op:"put",path:"index.html",text:"<h1>Existing prototype content</h1>"}]});
+    const registerId=id(),category=id(),count=id(),rowId=id();
+    await window.architect.call("register.create",{projectId,registerId,name:"Forecast"});
+    await window.architect.call("register.column.add",{projectId,registerId,columnId:category,name:"Quarter",kind:"Text",revision:"1"});
+    await window.architect.call("register.column.add",{projectId,registerId,columnId:count,name:"Demand",kind:"Number",revision:"2"});
+    await window.architect.call("register.row.add",{projectId,registerId,rowId});
+    await window.architect.call("register.cell.set",{projectId,registerId,rowId,columnId:category,revision:"0",value:"First quarter"});
+    await window.architect.call("register.cell.set",{projectId,registerId,rowId,columnId:count,revision:"0",value:4});
+    return {project:project.id,note:note.id,doc:doc.id,top:top.id,producer:producer.id,consumer:consumer.id,source:source.id,
+      forecast:{registerId,category,count,rowId}};
   });
-  const enable=(documentWrite)=>page.evaluate(async ({project,doc,documentWrite})=>
-    window.architect.mcpEnable(project,true,{documentId:doc,documentWrite},"local"),{...fixture,documentWrite});
+  const enable=(documentWrite,shareTargets=true)=>page.evaluate(async ({project,doc,forecast,documentWrite,shareTargets})=>
+    window.architect.mcpEnable(project,true,{documentId:doc,documentWrite,architectureShared:shareTargets,
+      registerId:shareTargets?forecast.registerId:null},"local"),{...fixture,documentWrite,shareTargets});
   let grant=await enable(true);
   mcp=openPrototypeMcp(join(binaries,"architect-mcp.exe"),grant.configPath);
   const tools=await mcp.start();
@@ -142,13 +157,55 @@ try{
   assert.equal(ordered.items[0].bodyOffset,0);
   await mcp.call("update_document_section",{documentId:fixture.doc,id:section,revision:"3",blockEdits:[{op:"remove",id:secondBlock,blockRevision:"1"}]});
   assert.deepEqual((await mcp.call("read_content_blocks",{documentId:fixture.doc,id:section,revision:"4"})).items,[]);
+  const [graphId,prototypeId,chartId,snapshotId]=Array.from({length:4},()=>uid());
+  const reference=(id,title,payload)=>({op:"put",id,title,summary:"",kind:"reference",payload});
+  const target={kind:"register",id:fixture.forecast.registerId,columnIds:[fixture.forecast.category,fixture.forecast.count]};
+  const linked=await mcp.call("update_document_section",{documentId:fixture.doc,id:section,revision:"4",blockEdits:[
+    reference(graphId,"Forecast dependencies",{target:{kind:"graph",id:fixture.producer},mode:"live"}),
+    reference(prototypeId,"Pinned prototype",{target:{kind:"prototype",id:fixture.source,revision:"1"},mode:"pinned"}),
+    reference(chartId,"Live forecast",{target,view:"bar",mode:"live"}),
+    reference(snapshotId,"Forecast snapshot",{target,view:"bar",mode:"snapshot"})
+  ]});
+  assert.equal(linked.revision,"5");
+  const readReference=async blockId=>(await mcp.call("read_content_blocks",{documentId:fixture.doc,id:section,revision:"5",blockId,view:"data"})).items[0];
+  const graph=(await readReference(graphId)).reference.projection;
+  assert.deepEqual(graph.nodes.map(node=>node.id),[fixture.producer,fixture.consumer]);
+  const prototype=(await readReference(prototypeId)).reference.projection;
+  assert.equal(prototype.revision,"1");
+  assert.equal(prototype.executable,true);
+  assert.equal(prototype.runtime,undefined);
+  assert.equal((await readReference(chartId)).reference.projection.data.series[0].values[0],4);
+  await page.evaluate(async ({project,forecast})=>window.architect.call("register.cell.set",{
+    projectId:project,registerId:forecast.registerId,rowId:forecast.rowId,columnId:forecast.count,revision:"1",value:8
+  }),fixture);
+  assert.equal((await readReference(chartId)).reference.projection.data.series[0].values[0],8);
+  assert.equal((await readReference(snapshotId)).reference.projection.data.series[0].values[0],4);
+
+  await openWorkspace(page,"Documents");
+  await openReaderIndex(page,"Document index");
+  const index=page.getByRole("navigation",{name:"Document index"});
+  await index.getByRole("button",{name:"Manual",exact:true}).click();
+  const topBranch=index.getByRole("button",{name:"Expand Top",exact:true});
+  const expandedBranch=index.getByRole("button",{name:"Collapse Top",exact:true});
+  await topBranch.or(expandedBranch).first().waitFor();
+  if(await topBranch.isVisible())await topBranch.click();
+  await index.getByRole("button",{name:"Nested results",exact:true}).click();
+  await page.getByRole("img",{name:"Live forecast",exact:true}).waitFor();
+  await page.getByText("Forecast producer",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Run preview",exact:true}).waitFor();
+  console.log("PASS one Documents section renders graph, pinned prototype and register chart; live edits and snapshot history verified");
   await mcp.close();mcp=null;
-  grant=await enable(false);
+  grant=await enable(false,false);
   mcp=openPrototypeMcp(join(binaries,"architect-mcp.exe"),grant.configPath);
   await mcp.start();
   await mcp.call("project_overview",{});
   await mcp.denied("update_document_section",{documentId:fixture.doc,id:section,revision:"4",blockEdits:[block]});
   await mcp.denied("read_content_blocks",{documentId:uid(),id:section});
+  for(const id of [graphId,prototypeId,chartId,snapshotId]){
+    const hidden=await readReference(id);
+    assert.deepEqual(hidden.reference,{status:"unavailable"});
+    assert.equal(hidden.payload,undefined);
+  }
   await mcp.close();mcp=null;
 
   await app.close();app=null;
