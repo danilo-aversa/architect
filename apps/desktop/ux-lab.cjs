@@ -418,10 +418,10 @@ async function renderInstalledScreen({scenario,theme,viewport},interactive=false
 }
 // Local, explicit comparison. The two captures use one isolated fixture Lab;
 // neither is inserted into a remote grant or applied to the live presentation.
-async function compareSourceRevisions({core,projectId,temp,isActive,id,baselineRevision,revision,theme,viewport}){
+async function compareSourceRevisions({core,projectId,temp,isActive,id,baselineRevision,revision,theme,viewport,parameters}){
  const lab=new VisualLab({core,projectId,temp,isActive,architectureShared:true,architectureWrite:false,mutated:()=>{}});
  try{
-  const args={id,operation:"capture",theme,viewport};
+  const args={id,operation:"capture",theme,viewport,parameters};
   const before=await lab.call("ui.source_preview",{...args,revision:baselineRevision});
   const after=await lab.call("ui.source_preview",{...args,revision});
   const result=await lab.call("ui.compare",{id:after.id,baselineId:before.id,includeDiff:true});
