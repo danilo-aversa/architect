@@ -155,6 +155,24 @@ try{
  await close();await launch();await click(page,"Lab");await connect();await open("QA Dice Roller");await onRevision(dice2.revision);
  assert.deepEqual(await observe('JSON.parse(localStorage.getItem("rolls"))'),rolls);await back();
  console.log("P01_PASS real MCP, HTML/CSS/JS and SVG, random history, revised label and cold restart");
+ // Independently authored source, not a hardcoded Architect-specific profile.
+ const scenarioId=randomUUID();
+ const scenarioSource=await edit(scenarioId,null,{name:"QA Named Scenarios",key:"prototype.qa.scenarios",manifest:{kind:"web-static",entry:"index.html",viewport:"responsive"},operations:[
+  {op:"put",path:"index.html",text:'<!doctype html><html lang="en"><meta charset="utf-8"><title>Scenario test</title><body><h1 data-architect-id="fixture-count"></h1><script src="./fixture.js"></script></body></html>'},
+  {op:"put",path:"fixture.js",text:'const mode=new URLSearchParams(location.search).get("architect.scenario")||"normal";document.querySelector("h1").textContent=mode==="empty"?"0 records":"24 records";'},
+  {op:"put",path:"architect-preview.json",text:JSON.stringify({scenarios:[{id:"normal",label:"Normal",parameters:{scenario:"normal"}},{id:"empty",label:"Empty",parameters:{scenario:"empty"}}]})}
+ ]});
+ await open("QA Named Scenarios");await onRevision(scenarioSource.revision);
+ await viewer.getByRole("combobox",{name:"Design scenario"}).selectOption("empty");
+ await until(()=>observe('document.querySelector("h1").textContent==="0 records"'),"empty live fixture");
+ assert.ok(await observe("location.pathname.startsWith('/.architect/r/"+scenarioSource.revision+"/')"));
+ await viewer.getByRole("combobox",{name:"Design scenario"}).selectOption("normal");
+ await until(()=>observe('document.querySelector("h1").textContent==="24 records"'),"normal live fixture");
+ const isolatedScenario=await preview(scenarioId,scenarioSource.revision,"capture",{parameters:{scenario:"empty"},element:{anchor:"fixture-count"}});
+ assert.equal(isolatedScenario.element.text,"0 records");assert.equal(isolatedScenario.revision,scenarioSource.revision);
+ assert.equal(await observe('document.querySelector("h1").textContent'),"24 records");
+ await back();console.log("LAB_SCENARIO_PASS live and isolated profiles, unchanged source revision");
+
 
  const shell=await edit(ids.shell,null,{template:"architect-shell",key:"prototype.qa.shell",name:"QA Application Shell"});
  await open("QA Application Shell");await onRevision(shell.revision);
