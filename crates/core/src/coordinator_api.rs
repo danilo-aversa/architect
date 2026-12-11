@@ -19,7 +19,10 @@ pub(super) fn direction(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             let v=collaboration::dispatch(c,"chat.reserve",&args)?;Ok(receipt(&v))
         },
         "coordinator.work.save"=>{
-            copy(a,&mut args,&["revision","title","objective","status","nextAction","owner","area","priority","links"]);
+            copy(a,&mut args,&["revision"]);
+            for key in collaboration::WORK_FIELDS {
+                if !a[key].is_null() { args[key]=a[key].clone(); }
+            }
             let v=collaboration::dispatch(c,"work.save",&args)?;
             Ok(json!({"saved":true,"id":v["id"],"workId":v["workId"],"revision":v["revision"],"status":v["status"]}))
         },
@@ -67,6 +70,29 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
 mod tests{
     use super::*;
     fn uid()->String{Uuid::new_v4().to_string()}
+    #[test]
+    fn work_patch_retries_after_another_edit_without_replaying_it() {
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"Handoff"})).unwrap()["id"].clone();
+        let id=uid();
+        let mut create=json!({"projectId":p,"id":id,"requestId":uid(),"title":"Upgrade","objective":"Keep all history","status":"Open","nextAction":"","owner":"","area":"","priority":"Normal","links":"evidence"});
+        let save=|c:&mut Connection,a:&Value| direction(c,"coordinator.work.save",a);
+        assert_eq!(save(&mut c,&create).unwrap()["revision"],"1");
+        let patch=json!({"projectId":p,"id":id,"requestId":uid(),"revision":"1","nextAction":"Review"});
+        let first=save(&mut c,&patch).unwrap();
+        assert_eq!(first["revision"],"2");
+        assert_eq!(save(&mut c,&json!({"projectId":p,"id":id,"requestId":uid(),"revision":"2","owner":"Successor"})).unwrap()["revision"],"3");
+        assert_eq!(save(&mut c,&patch).unwrap(),first);
+        let mut stale=patch.clone();stale["requestId"]=json!(uid());
+        assert!(save(&mut c,&stale).is_err());
+        let current=collaboration::dispatch(&mut c,"work.get",&json!({"projectId":p,"id":id})).unwrap();
+        assert_eq!(current["objective"],create["objective"]);
+        assert_eq!(current["links"],create["links"]);
+        assert_eq!(current["owner"],"Successor");
+        assert_eq!(current["nextAction"],"Review");
+        create["id"]=json!(uid());create["requestId"]=json!(uid());create.as_object_mut().unwrap().remove("title");
+        assert!(save(&mut c,&create).is_err());
+    }
     #[test]fn direction_reserve_worker_delivery_idempotency_and_handoff_revocation(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_owned();

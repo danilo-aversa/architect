@@ -327,7 +327,11 @@ struct Delivery {request_id:String,revision:String,outcome:String,result:String,
 struct Reserve {request_id:String,id:String,conversation_id:String,revision:String,work_ids:Vec<String>,brief:String}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct SaveWork {request_id:String,id:String,revision:Option<String>,title:String,objective:String,status:String,next_action:String,owner:String,area:String,priority:String,links:String}
+struct SaveWork {
+    request_id:String, id:String, revision:Option<String>,
+    title:Option<String>, objective:Option<String>, status:Option<String>, next_action:Option<String>,
+    owner:Option<String>, area:Option<String>, priority:Option<String>, links:Option<String>,
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct UiCapture {scenario:String,theme:String,viewport:String,quality:Option<bool>,journey:Option<String>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -497,7 +501,7 @@ impl Architect {
     async fn deliver_assignment(&self, Parameters(a):Parameters<Delivery>)->CallToolResult {self.call("coordinator.deliver",a).await}
     #[tool(description="Direction grant only: reserve a Free chat slot for one to sixteen existing work items and a brief, with exact conversationId/revision and requestId.")]
     async fn reserve_chat(&self, Parameters(a):Parameters<Reserve>)->CallToolResult {self.call("coordinator.reserve",a).await}
-    #[tool(description="Direction grant only: create or edit an informational work item using explicit full fields, UUID and requestId. Omit revision only for a new record; edits require exact revision.")]
+    #[tool(description="Create a Work Item with all eight authored fields, or update only changed fields using its UUID and current revision. Omitted update fields stay as saved. Use a unique requestId per change and reuse it for an identical retry. Requires direction sharing.")]
     async fn save_work_item(&self, Parameters(a):Parameters<SaveWork>)->CallToolResult {self.call("coordinator.work.save",a).await}
 }
 #[tokio::main]
