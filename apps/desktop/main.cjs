@@ -73,6 +73,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   if(tunnel.settings?.grant){try{projectAccess.migrateRemote(tunnel.settings.grant);tunnel.persist({...tunnel.settings,grant:null});}catch{tunnel.failClosed("Could not migrate project authorization");}}
   prototypeRuntime=new PrototypeRuntime({core,selected:()=>projectAccess.selected,notify:(type,value)=>{if(win&&!win.isDestroyed())win.webContents.send("architect:prototype-"+type,value);}});
   for(const [name,handler] of Object.entries({build:p=>prototypeRuntime.build(p),inspect:p=>prototypeRuntime.inspect(p),surface:p=>prototypeRuntime.surface(p),shortcut:p=>{const g=prototypeRuntime.guests.get(p.guestId);if(!g||typeof p.shortcut!=="string"||p.shortcut.length>60)throw Error("Invalid picker shortcut");prototypeRuntime.purpose(g.wc);g.shortcut=p.shortcut;return true;},release:p=>{prototypeRuntime.guard(p);prototypeRuntime.close(p.projectId,p.id);return true;}})){ipcMain.handle("architect:prototype-"+name,(e,p)=>{if(!trusted(e))throw Error("Operation not available.");return handler(p);});}
+  ipcMain.handle("architect:prototype-diagnostics",(e,p)=>{if(!trusted(e))throw Error("Operation not available.");return require("./prototype-quality.cjs").inspectLive(prototypeRuntime,p);});
   ipcMain.handle("architect:prototype-share-capture",async(e,p)=>{
    if(!trusted(e)||!p||!["local","remote"].includes(p.mode))throw Error("Operation not available.");
    const access=p.mode==="local"?local:remote,grant=access.session;
