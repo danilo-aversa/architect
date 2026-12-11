@@ -221,7 +221,7 @@ fn shared_scope(c:&Connection,p:&str,a:&Value)->Result<Value>{
 }
 fn shared_status(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let v=shared_scope(c,p,a)?;
-    let mut result=json!({"repositoryId":v["providerId"],"fullName":v["fullName"],"defaultBranch":v["defaultBranch"],"private":v["private"],"checkedAt":v["checkedAt"],"revision":v["revision"],"coverage":"Cached observations, not live or complete inventory"});
+    let mut result=json!({"repositoryId":v["providerId"],"fullName":v["fullName"],"defaultBranch":v["defaultBranch"],"private":v["private"],"checkedAt":v["checkedAt"],"revision":v["revision"],"evidenceShared":a["githubEvidence"]==true,"coverage":"Cached observations, not live or complete inventory"});
     let mut st=c.prepare("SELECT kind,MAX(checked_at),count(*) FROM github_pages WHERE project_id=? GROUP BY kind ORDER BY kind")?;
     let pages=st.query_map([p],|r|Ok(json!({"kind":r.get::<_,String>(0)?,"lastCheckedAt":r.get::<_,String>(1)?,"cachedPages":r.get::<_,i64>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     result["observations"]=json!(pages);context::bounded(result,context::budget(a))
@@ -308,7 +308,7 @@ mod tests{
         a["expectedRevision"]=v["link"]["revision"].clone();a["notModified"]=json!(true);a["repository"]["fullName"]=json!("owner/renamed");
         let v=dispatch(&mut c,"github.apply",&a).unwrap();assert_eq!(v["counts"]["issues"],1);
         assert_eq!(v["link"]["scopeId"],scope);
-        assert!(dispatch(&mut c,"github.shared.status",&args).is_ok());
+        assert_eq!(dispatch(&mut c,"github.shared.status",&args).unwrap()["evidenceShared"],false);
         let list=dispatch(&mut c,"github.list",&json!({"projectId":p,"kind":"issues"})).unwrap();assert_eq!(list["items"][0]["url"],"https://github.com/owner/renamed/issues/1");
         a["expectedRevision"]=v["link"]["revision"].clone();a["repository"]["providerId"]=json!("456");a["notModified"]=json!(false);a["records"]=json!([]);a["hasMore"]=json!(false);
         assert!(dispatch(&mut c,"github.apply",&a).is_err());assert_eq!(status(&c,&p).unwrap()["counts"]["issues"],1);
@@ -334,6 +334,7 @@ mod tests{
             "title":"Unrelated title","objective":"","status":"Open","nextAction":"Review PR #8","owner":"","area":"","priority":"Normal",
             "links":"https://github.com/owner/repo/pull/8 owner/repo#8 https://github.com/other/private/pull/9"})).unwrap();
         let read=json!({"projectId":p,"kind":"issues","key":"8","githubScope":scope,"githubEvidence":true});
+        assert_eq!(shared_status(&c,&p,&read).unwrap()["evidenceShared"],true);
         let save=json!({"kind":"issues","key":"8","externalId":"52","repositoryId":"17","expectedScope":scope,"expectedRevision":"1",
             "evidenceEtags":{"actions":"tag"},"evidence":{"observedUpdatedAt":"2026-01-01","pull":{"data":{"state":"closed","merged":true}},
             "actions":{"identity":"sha","state":"observed","data":{"runs":[{"id":"7","name":"private run","status":"completed","conclusion":"failure"}]}},
