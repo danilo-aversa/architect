@@ -22,15 +22,17 @@ async function knowledgeSearch(page){
   await ownButton(page,"Search knowledge").click();
  }
 }
-async function recordTools(page){
- const actions=page.getByRole("region",{name:/^Knowledge$|^Archive$/}).getByRole("button",{name:"Record actions",exact:true});
- const editor=page.getByRole("textbox",{name:"Record title",exact:true});
+async function recordTools(page,title){
+ const region=page.getByRole("region",{name:/^Knowledge$|^Archive$/});
+ if(title)await region.getByRole("heading",{name:title,exact:true}).waitFor();
+ const actions=region.getByRole("button",{name:"Record actions",exact:true});
+ const editor=region.getByRole("textbox",{name:"Record title",exact:true});
  await actions.or(editor).first().waitFor();
  if(await actions.isVisible()){
   await actions.click();
-  const edit=page.getByRole("menuitem",{name:"Edit or view details",exact:true});
-  if(await edit.isVisible())await edit.click();
+  await page.getByRole("menuitem",{name:"Edit or view details",exact:true}).click();
  }
+ await editor.waitFor();
 }
 async function entityTools(page){
  const action=ownButton(page,"Edit entity");
@@ -456,7 +458,8 @@ try{
  await referenceDialog.getByRole("button",{name:/^Repository decision/}).click();
  await referenceDialog.getByRole("button",{name:"Set reference",exact:true}).click();
  await page.getByRole("button",{name:"Repository decision",exact:true}).click();
- await recordTools(page);await page.waitForFunction(()=>document.querySelector('[aria-label="Record title"]')?.value==="Repository decision");
+ await recordTools(page,"Repository decision");
+ assert.equal(await page.getByRole("textbox",{name:"Record title",exact:true}).inputValue(),"Repository decision");
  await desktopAction(page,"Registers");
  await page.getByRole("button",{name:"Default fixture",exact:true}).click();
  await page.getByRole("button",{name:"Repository decision",exact:true}).waitFor();
@@ -1396,8 +1399,8 @@ try{
  await importedEvent.waitFor();
  assert.equal(await importedEvent.count(),1);
  await importedEvent.click();
- await recordTools(page);await page.waitForFunction(()=>document.querySelector('[aria-label="Record title"]')?.value==="Observed smoke commit");
- await recordTools(page);assert.equal(await page.getByRole("textbox",{name:"Record title",exact:true}).inputValue(),"Observed smoke commit");
+ await recordTools(page,"Observed smoke commit");
+ assert.equal(await page.getByRole("textbox",{name:"Record title",exact:true}).inputValue(),"Observed smoke commit");
  assert.equal(await page.getByRole("combobox",{name:"Visibility",exact:true}).inputValue(),"Local");
  console.log("GitHub chronology: cached commit imported once as a local event, visible and editable in Knowledge PASS");
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
