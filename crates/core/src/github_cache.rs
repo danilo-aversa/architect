@@ -252,7 +252,15 @@ fn shared_status(c:&Connection,p:&str,a:&Value)->Result<Value>{
         "kind":r.get::<_,String>(0)?, "lastCheckedAt":r.get::<_,String>(1)?, "cachedPages":r.get::<_,i64>(2)?,
         "lastPage":{"number":r.get::<_,i64>(3)?, "hasMore":r.get::<_,bool>(4)?, "checkedAt":r.get::<_,String>(5)?}
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    result["observations"]=json!(pages);context::bounded(result,context::budget(a))
+    result["observations"]=Value::Array(pages);
+    let budget=context::budget(a);
+    if context::fits(&result,budget)? { return Ok(result); }
+    // Preserve the original status contract for callers with a small wire budget.
+    result.as_object_mut().unwrap().remove("pageLimitPerKind");
+    for collection in result["observations"].as_array_mut().unwrap() {
+        collection.as_object_mut().unwrap().remove("lastPage");
+    }
+    context::bounded(result,budget)
 }
 fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let meta=shared_scope(c,p,a)?;let mut req=a.clone();let(l,o)=page(a);let l=l.min(20);req["limit"]=json!(l);
@@ -519,6 +527,10 @@ mod tests{
         c.execute("INSERT INTO github_pages(project_id,kind,page,has_more,checked_at) VALUES(?,'issues',2,1,'2026-01-01')",[&p]).unwrap();
         let shared=shared_status(&c,&p,&json!({"githubScope":terminal["link"]["scopeId"]})).unwrap();
         assert_eq!(shared["pageLimitPerKind"],PAGE_LIMIT);
+        let compact=shared_status(&c,&p,&json!({"githubScope":terminal["link"]["scopeId"],"budgetBytes":512})).unwrap();
+        assert_eq!(compact["observations"][0]["cachedPages"],2);
+        assert!(compact["observations"][0].get("lastPage").is_none());
+        assert!(compact.get("pageLimitPerKind").is_none());
         let collection=&shared["observations"][0];
         assert_eq!(collection["cachedPages"],2);
         assert_eq!(collection["lastPage"],json!({"number":1,"hasMore":false,"checkedAt":terminal["pages"][0]["checkedAt"]}));
