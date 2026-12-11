@@ -7,10 +7,12 @@ import {createHash} from "node:crypto";
 
 export const VERSION=1;
 import dom from "../apps/desktop/ux-dom.cjs";
+import qualityDom from "../apps/desktop/ux-quality-observations.cjs";
 export const {RULES,analyzeDom,normalizeFinding}=dom;
 export async function inspect(page,options={}){
  const t=performance.now();
- const data=await page.evaluate(analyzeDom,{deep:!!options.deep,maxNodes:options.deep?9000:3500,maxFindings:options.deep?400:160});
+ const settings={deep:!!options.deep,maxNodes:options.deep?9000:3500,maxFindings:options.deep?400:160,qualityTargets:options.qualityTargets};
+ const data=options.qualityTargets?await page.evaluate(qualityDom.inspectionExpression(settings)):await page.evaluate(analyzeDom,settings);
  data.findings=data.findings.map(normalizeFinding);data.durationMs=Math.round(performance.now()-t);return data;
 }
 export async function keyboardAudit(page,{max=45}={}){

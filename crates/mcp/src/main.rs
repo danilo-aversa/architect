@@ -329,45 +329,69 @@ struct Reserve {request_id:String,id:String,conversation_id:String,revision:Stri
 #[serde(rename_all="camelCase")]
 struct SaveWork {request_id:String,id:String,revision:Option<String>,title:String,objective:String,status:String,next_action:String,owner:String,area:String,priority:String,links:String}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-struct UiCapture {scenario:String,theme:String,viewport:String}
+struct UiCapture {scenario:String,theme:String,viewport:String,quality:Option<bool>,journey:Option<String>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-struct UiPrototypeCapture {id:String,revision:String,screen:String,theme:String,viewport:String}
+struct UiPrototypeCapture {id:String,revision:String,screen:String,theme:String,viewport:String,quality:Option<bool>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct UiId {id:String}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct UiCompare {id:String,baseline_id:String}
+enum QualityView { Summary, Findings, Rules, Interactions }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-struct UiRun {profile:String,theme:String,viewport:String}
+#[serde(rename_all="camelCase")]
+struct UiInspect {id:String,view:Option<QualityView>,offset:Option<u32>,budget_bytes:Option<u32>,group:Option<String>,rule:Option<String>}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct UiCompare {id:String,baseline_id:Option<String>,baseline:Option<UiVisualBaseline>,region:Option<UiPixelRegion>,masks:Option<Vec<UiPixelMask>>,include_diff:Option<bool>}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct UiVisualBaseline {id:String,revision:String,asset_hash:String,screen:Option<String>,implementation_scenario:Option<String>}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct UiPixelRegion {x:u32,y:u32,width:u32,height:u32}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct UiPixelMask {rect:UiPixelRegion,reason:String}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+struct UiRun {profile:String,theme:String,viewport:String,quality:Option<bool>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct UiAttach {id:String,revision:String,capture_id:String}
-#[tool_router(server_handler)]
 impl Architect {
-    #[tool(description="List isolated synthetic Electron UI/UX Lab scenarios, captures and audit progress on the existing connection. Requires the explicit UI/UX Lab option.")]
-    async fn ui_list(&self)->CallToolResult {self.call("ui.list",json!({})).await}
-    #[tool(description="Render an actual isolated Architect Electron screen using synthetic data, not the live project. Choose a scenario, theme and viewport from ui_list. Returns capture ID for ui_screenshot.")]
-    async fn ui_capture(&self, Parameters(a):Parameters<UiCapture>)->CallToolResult {self.call("ui.capture",a).await}
-    #[tool(description="Render a saved declarative prototype at an exact revision and screen using the installed isolated player. Requires UI/UX Lab and Architecture read sharing. Returns capture ID for ui_screenshot and ui_compare; this is a simulation, not implementation evidence.")]
-    async fn ui_capture_prototype(&self, Parameters(a):Parameters<UiPrototypeCapture>)->CallToolResult {self.call("ui.capture_prototype",a).await}
-    #[tool(description="Inspect observed DOM layout and accessibility diagnostics for a Lab capture. Findings are not design approval.")]
-    async fn ui_inspect(&self, Parameters(a):Parameters<UiId>)->CallToolResult {self.call("ui.inspect",a).await}
-    #[tool(description="Return the actual captured screenshot as MCP PNG image content, with capture metadata. Does not read the user's desktop.")]
-    async fn ui_screenshot(&self, Parameters(a):Parameters<UiId>)->CallToolResult {
-        let v=self.request("ui.screenshot",json!({"id":a.id})).await;
-        match v {
+    async fn ui_image_result(&self, method: &str, params: Value)->CallToolResult{
+        match self.request(method,params).await {
             Ok(mut value)=>{
-                let data=value.as_object_mut().and_then(|o|o.remove("imageBase64")).and_then(|v|v.as_str().map(str::to_owned));
-                match data.and_then(|data|serde_json::from_value::<ContentBlock>(json!({"type":"image","data":data,"mimeType":"image/png"})).ok()){
-                    Some(image)=>CallToolResult::success(vec![ContentBlock::text(value.to_string()),image]),
-                    None=>CallToolResult::error(vec![ContentBlock::text("Invalid screenshot content")])
+                let data=value.as_object_mut().and_then(|o|o.remove("imageBase64"));
+                let mut blocks=vec![ContentBlock::text(value.to_string())];
+                if let Some(data)=data {
+                    match serde_json::from_value::<ContentBlock>(json!({"type":"image","data":data,"mimeType":"image/png"})){
+                        Ok(image)=>blocks.push(image),
+                        Err(_)=>return CallToolResult::error(vec![ContentBlock::text("Invalid screenshot content")]),
+                    }
                 }
+                CallToolResult::success(blocks)
             },
             Err(e)=>tool_error(e)
         }
     }
-    #[tool(description="Compare two captures of the same scenario, theme and viewport; returns actual pixel differences. Differences are not necessarily defects.")]
-    async fn ui_compare(&self, Parameters(a):Parameters<UiCompare>)->CallToolResult {self.call("ui.compare",a).await}
+}
+#[tool_router(server_handler)]
+impl Architect {
+    #[tool(description="List isolated synthetic Electron UI/UX Lab scenarios, captures and audit progress on the existing connection. Requires the explicit UI/UX Lab option.")]
+    async fn ui_list(&self)->CallToolResult {self.call("ui.list",json!({})).await}
+    #[tool(description="Render an actual isolated Architect Electron screen using synthetic data, not the live project. Choose a scenario, theme and viewport from ui_list. Set quality to collect measured project rules and compact diagnostics. A named journey from ui_list exercises real controls.")]
+    async fn ui_capture(&self, Parameters(a):Parameters<UiCapture>)->CallToolResult {self.call("ui.capture",a).await}
+    #[tool(description="Render a saved declarative prototype at an exact revision and screen using the installed isolated player. Requires UI/UX Lab and Architecture read sharing. Returns capture ID for ui_screenshot and ui_compare; this is a simulation, not implementation evidence.")]
+    async fn ui_capture_prototype(&self, Parameters(a):Parameters<UiPrototypeCapture>)->CallToolResult {self.call("ui.capture_prototype",a).await}
+    #[tool(description="Inspect ordinary Lab diagnostics, or choose summary, findings, rules or interactions for paged quality evidence. Filter findings by rule or expand one finding group.")]
+    async fn ui_inspect(&self, Parameters(a):Parameters<UiInspect>)->CallToolResult {self.call("ui.inspect",a).await}
+    #[tool(description="Return the actual captured screenshot as MCP PNG image content, with capture metadata. Does not read the user's desktop.")]
+    async fn ui_screenshot(&self, Parameters(a):Parameters<UiId>)->CallToolResult {
+        self.ui_image_result("ui.screenshot",json!({"id":a.id})).await
+    }
+    #[tool(description="Compare matching captures or a pinned Prototype image at an exact revision. Optionally select a pixel region, documented masks and an on-demand diff image.")]
+    async fn ui_compare(&self, Parameters(a):Parameters<UiCompare>)->CallToolResult {
+        let include_image=a.include_diff==Some(true);
+        if include_image { self.ui_image_result("ui.compare",json!(a)).await } else { self.call("ui.compare",a).await }
+    }
     #[tool(description="Start a quick or deep isolated Electron fixture audit at the selected theme and viewport. Poll ui_list for progress and capture IDs.")]
     async fn ui_run_tests(&self, Parameters(a):Parameters<UiRun>)->CallToolResult {self.call("ui.run_tests",a).await}
     #[tool(description="Cancel an active Lab audit or capture.")]
