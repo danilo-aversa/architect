@@ -84,7 +84,7 @@ pub(super) fn record_change(tx:&Transaction<'_>,p:&str,n:&str,record:&Value)->Re
     Ok(())
 }
 pub(super) fn budget(a:&Value)->usize{a.get("budgetBytes").and_then(Value::as_u64).unwrap_or(6144).min(32768) as usize}
-fn wire_size(v:&Value)->Result<usize>{
+pub(super) fn wire_size(v:&Value)->Result<usize>{
     // The bridge checks the SDK result before protocol negotiation strips
     // resultType for older peers. Size pages against that complete envelope.
     Ok(serde_json::to_vec(&json!({
@@ -153,6 +153,42 @@ fn clipped_fields(preview: &Value, title: &str, summary: &str) -> Vec<&'static s
     [("title", title), ("summary", summary)].into_iter()
         .filter_map(|(key, text)| (preview[key] != text).then_some(key))
         .collect()
+}
+
+// Complete a metadata preview when it fits. Otherwise identify exactly which
+// fields were shortened, making room for the markers in the same footprint.
+pub(super) fn fit_metadata(preview: &mut Value, title: &str, summary: &str, budget: usize) -> Result<()> {
+    let candidate = |short_title: &str, short_summary: &str| {
+        let mut item = preview.clone();
+        item["title"] = json!(short_title);
+        item["summary"] = json!(short_summary);
+        let truncated = clipped_fields(&item, title, summary);
+        if !truncated.is_empty() {
+            item["truncatedFields"] = json!(truncated);
+        }
+        item
+    };
+    let full = candidate(title, summary);
+    if fits(&full, budget)? {
+        *preview = full;
+        return Ok(());
+    }
+
+    // Size the actual serialized preview, including its field list and JSON escapes.
+    let short_title = s(preview, "title")?;
+    let short_summary = s(preview, "summary")?;
+    // When only a long title was clipped, keep the already complete summary if possible.
+    if short_title != title && short_summary == summary {
+        if let Ok(item) = bounded_text(short_title, budget, |part| candidate(part, summary), "metadata title") {
+            *preview = item;
+            return Ok(());
+        }
+    }
+    *preview = bounded_text(short_summary, budget, |part| candidate(short_title, part), "metadata summary")
+        .or_else(|_| bounded(candidate(short_title, ""), budget))
+        .or_else(|_| bounded_text(short_title, budget, |part| candidate(part, ""), "metadata title"))
+        .or_else(|_| bounded(candidate("", ""), budget))?;
+    Ok(())
 }
 
 fn hit(r:&Row<'_>)->rusqlite::Result<Value>{
@@ -357,41 +393,19 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
     }else{
         let mut preview=base.clone();
         preview["bodyAvailable"]=json!(!body.is_empty());
-        let mut full=preview.clone();
-        full["title"]=note["title"].clone();
-        full["summary"]=note["summary"].clone();
-        if fits(&full,b)? { return Ok(full); }
-        let title = s(&preview, "title")?;
-        let summary = s(&preview, "summary")?;
-        let authored_title = s(&note, "title")?;
-        let authored_summary = s(&note, "summary")?;
-        let with_fields = |metadata: &Value, title: &str, summary: &str| {
-            let mut candidate = metadata.clone();
-            candidate["title"] = json!(title);
-            candidate["summary"] = json!(summary);
-            let truncated = clipped_fields(&candidate, authored_title, authored_summary);
-            candidate["truncatedFields"] = json!(truncated);
-            candidate
-        };
-        // Size the actual serialized preview, including its field list and JSON escapes.
-        // Keep the title readable when the caller can only afford one field.
-        let fit_preview = |metadata: &Value| {
-            bounded_text(summary, b, |part| with_fields(metadata, title, part), "metadata summary")
-                .or_else(|_| bounded(with_fields(metadata, title, ""), b))
-                .or_else(|_| bounded_text(title, b, |part| with_fields(metadata, part, ""), "metadata title"))
-                .or_else(|_| bounded(with_fields(metadata, "", ""), b))
-        };
-        if let Ok(candidate) = fit_preview(&preview) {
-            return Ok(candidate);
+        let title = s(&note, "title")?;
+        let summary = s(&note, "summary")?;
+        if fit_metadata(&mut preview, title, summary, b).is_ok() {
+            return Ok(preview);
         }
         let mut compact = compact_identity();
-        for key in ["bodyAvailable", "occurredOn", "ruleArea"] {
+        for key in ["title", "summary", "bodyAvailable", "occurredOn", "ruleArea"] {
             if let Some(value) = preview.get(key) {
                 compact[key] = value.clone();
             }
         }
-        if let Ok(candidate) = fit_preview(&compact) {
-            return Ok(candidate);
+        if fit_metadata(&mut compact, title, summary, b).is_ok() {
+            return Ok(compact);
         }
         if base.get("supersededBy").is_some() {
             let mut identity=compact_identity();
