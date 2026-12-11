@@ -108,9 +108,13 @@
       "target": [
         "nsis"
       ],
-      "signAndEditExecutable": false
+    "icon": "apps/desktop/renderer/public/architect-logo.ico",
+    "signAndEditExecutable": true,
+    "signExecutable": false
     },
     "nsis": {
+      "installerIcon": "apps/desktop/renderer/public/architect-logo.ico",
+      "uninstallerIcon": "apps/desktop/renderer/public/architect-logo.ico",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
