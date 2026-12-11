@@ -31,7 +31,11 @@ try{
  // Simulate the user selecting an explicitly created local root and approving
  // only the expected local developer preview consent in this isolated test.
  await app.evaluate(({dialog},root)=>{const old=dialog.showMessageBox.bind(dialog);dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root]});dialog.showMessageBox=async(...args)=>{const o=args.at(-1);return o.title==="Discover project UI"?{response:1,checkboxChecked:false}:old(...args);};},root);
- const click=(p,name)=>p.getByRole("button",{name,exact:true}).click();
+ const click=async(p,name)=>{
+  const button=p.getByRole("button",{name,exact:true});
+  if(await button.evaluate(el=>!!el.closest(".design-viewer-tools")))await button.focus();
+  await button.click();
+ };
  await click(page,"Select project");await page.getByRole("menuitem",{name:"New project",exact:true}).click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("AI UI project");await click(page,"Browse");await click(page,"Create project");
  for(const scenario of ["knowledge","ui-ux-catalogue"]){
   const capture=await page.evaluate(scenario=>window.architect.captureUiScreen({scenario,theme:"light",viewport:"1320x850"}),scenario);
