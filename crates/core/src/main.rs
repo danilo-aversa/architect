@@ -5,6 +5,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 use std::time::Duration;
+use unicode_normalization::{char::canonical_combining_class, UnicodeNormalization};
 use uuid::Uuid;
 mod context;
 mod collaboration;
@@ -168,6 +169,34 @@ fn archive_note(c:&mut Connection,a:&Value,archive:bool)->Result<Value>{
     ensure!(tx.execute(&format!("UPDATE notes SET archived=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived<>?"),params![archive,p,n,rev(a)?,archive])?==1,"Record changed or is already in that state; reload");
     let v=snapshot(&tx,p,n,if archive{"archived"}else{"restored"})?;tx.commit()?;Ok(v)
 }
+fn archive_search_text(value: &str) -> String {
+    if value.is_ascii() {
+        return value.to_ascii_lowercase();
+    }
+    // Fold decomposed Latin accents while preserving combining marks in other scripts.
+    let mut folded = String::with_capacity(value.len());
+    let mut latin = false;
+    let mut remaining = value;
+    for bytes in value.as_bytes().chunk_by(|a, b| a.is_ascii() == b.is_ascii()) {
+        // Transitions between ASCII and non-ASCII bytes are UTF-8 boundaries.
+        let (run, rest) = remaining.split_at(bytes.len());
+        remaining = rest;
+        if bytes[0].is_ascii() {
+            folded.push_str(&run.to_ascii_lowercase());
+            latin = bytes.last().is_some_and(|byte| byte.is_ascii_alphabetic());
+            continue;
+        }
+        for ch in run.nfd() {
+            if canonical_combining_class(ch) == 0 {
+                latin = ch.is_ascii_alphabetic();
+            } else if latin {
+                continue;
+            }
+            folded.extend(ch.to_lowercase());
+        }
+    }
+    folded
+}
 fn list_notes(c:&Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;get_project(c,p)?;let (limit,offset)=page(a);
     let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);let q=a.get("query").and_then(Value::as_str).unwrap_or("").trim();
@@ -181,6 +210,27 @@ fn list_notes(c:&Connection,a:&Value)->Result<Value>{
         let fields=SUMMARY.split(',').map(|x|format!("n.{x}")).collect::<Vec<_>>().join(",");
         let mut st=c.prepare(&format!("SELECT {fields} FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid WHERE notes_fts MATCH ?1 AND n.project_id=?2 AND n.archived=0 {scope} ORDER BY bm25(notes_fts),n.updated_at DESC,n.id LIMIT ?5 OFFSET ?6"))?;
         let rows=st.query_map(params![terms.join(" AND "),p,scoped,collection,limit+1,offset],summary_row)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
+    } else if archived && !q.is_empty() {
+        let query = archive_search_text(q);
+        let mut st = c.prepare(&format!("SELECT {SUMMARY}, title||' '||summary||' '||body AS search_text FROM notes n
+            WHERE project_id=?1 AND archived=?2 {scope} ORDER BY updated_at DESC,id"))?;
+        let mut rows = st.query(params![p, archived, scoped, collection])?;
+        let mut matches = Vec::new();
+        let mut skipped = 0;
+        while let Some(row) = rows.next()? {
+            if !archive_search_text(row.get_ref("search_text")?.as_str()?).contains(&query) {
+                continue;
+            }
+            if skipped < offset {
+                skipped += 1;
+                continue;
+            }
+            matches.push(summary_row(row)?);
+            if matches.len() > limit as usize {
+                break;
+            }
+        }
+        matches
     }else{
         let mut st=c.prepare(&format!("SELECT {SUMMARY} FROM notes n WHERE project_id=?1 AND archived=?2 {scope} AND (?5='' OR instr(lower(title||' '||summary||' '||body),lower(?5))>0) ORDER BY updated_at DESC,id LIMIT ?6 OFFSET ?7"))?;
         let rows=st.query_map(params![p,archived,scoped,collection,q,limit+1,offset],summary_row)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
@@ -302,6 +352,43 @@ mod tests{
     use super::*;
     fn project(c:&mut Connection,name:&str)->String{dispatch(c,"project.create",&json!({"name":name})).unwrap()["id"].as_str().unwrap().to_string()}
     fn input(p:&str,n:&str)->Value{json!({"projectId":p,"id":n,"title":"Map renderer","kind":"Note","summary":"Architecture","body":"A searchable river 🌊","provenance":"Declared","visibility":"Local","revision":null})}
+    #[test]
+    fn archive_search_folds_latin_accents_and_preserves_scoped_pagination() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c, "Archive");
+        let q = project(&mut c, "Other workspace");
+        let first = Uuid::new_v4().to_string();
+        let second = Uuid::new_v4().to_string();
+        let active = Uuid::new_v4().to_string();
+        let other = Uuid::new_v4().to_string();
+        for (project, note, title, archived) in [
+            (&p, &first, "Échantillon one", true),
+            (&p, &second, "E\u{301}CHANTILLON two", true),
+            (&p, &active, "Échantillon active", false),
+            (&q, &other, "Échantillon outside", true),
+        ] {
+            let mut record = input(project, note);
+            record["title"] = json!(title);
+            dispatch(&mut c, "note.save", &record).unwrap();
+            if archived {
+                dispatch(&mut c, "note.archive", &json!({"projectId":project,"id":note,"revision":"1"})).unwrap();
+            }
+        }
+        for query in ["échantillon", "ECHANTILLON", "E\u{301}CHANTILLON"] {
+            let mut args = json!({"projectId":p,"archived":true,"query":query,"limit":1});
+            let page = list_notes(&c, &args).unwrap();
+            assert_eq!(page["nextOffset"], 1);
+            args["offset"] = page["nextOffset"].clone();
+            let next = list_notes(&c, &args).unwrap();
+            assert!(next["nextOffset"].is_null());
+            let mut ids = vec![id(&page["items"][0], "id").unwrap(), id(&next["items"][0], "id").unwrap()];
+            ids.sort_unstable();
+            let mut expected = vec![first.as_str(), second.as_str()];
+            expected.sort_unstable();
+            assert_eq!(ids, expected);
+        }
+        assert_eq!(archive_search_text("कि"), "कि");
+    }
     #[test]fn persistence_search_scope_history(){
         let dir=std::env::temp_dir().join(format!("architect-test-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();let db=dir.join("test.sqlite");let mut c=open(&db).unwrap();
         let p=project(&mut c,"One");let q=project(&mut c,"Two");let n=Uuid::new_v4().to_string();let mut a=input(&p,&n);

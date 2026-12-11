@@ -64,6 +64,7 @@ dependencies = [
  "tree-sitter-javascript",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+ "unicode-normalization",
  "uuid",
 ]
 
