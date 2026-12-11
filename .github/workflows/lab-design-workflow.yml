@@ -1,0 +1,57 @@
+name: Lab design workflow candidate
+on:
+  push:
+    branches: [feature/lab-design-workflow]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lab-design-workflow-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  candidate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      ARCHITECT_TEST_WINDOW_MODE: background
+    steps:
+      - name: Checkout exact branch commit
+        shell: pwsh
+        run: |
+          $expected = $env:GITHUB_SHA
+          if ($expected -match '^[0-9a-f]{64}$') { $format = 'sha256' }
+          elseif ($expected -match '^[0-9a-f]{40}$') { $format = 'sha1' }
+          else { throw 'Invalid source commit identifier' }
+          git init --object-format=$format .
+          if ($LASTEXITCODE -ne 0) { throw 'Git init failed' }
+          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          git -c protocol.version=2 fetch --no-tags --depth=1 origin $expected
+          if ($LASTEXITCODE -ne 0) { throw 'Git fetch failed' }
+          git checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $expected) { throw 'Source changed' }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Focused Lab contracts and type checking
+        run: node --test scripts/lab-source-interactions.test.cjs && npm run test:ux:evidence && npm run typecheck
+      - run: npm run build
+      - name: Actual browser diagnostics
+        run: npm run test:ux:quick
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Build unpacked candidate only
+        run: npm run core:build && npm run prototype:pack && npx --no-install electron-builder --win --dir --x64 --publish never
+      - name: Actual executable Lab interaction journey
+        run: node scripts/executable-prototype-installed.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Lab-design-workflow-evidence
+          path: |
+            artifacts/ui/executable-prototypes/
+            artifacts/ux/quick/
+          if-no-files-found: warn
+          retention-days: 7
