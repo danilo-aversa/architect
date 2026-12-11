@@ -206,7 +206,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   },{canonicalPrototype,interactive});
   const errors=await evaluate(w,()=>window.__uxLabFixture.errors(),null);
   if(errors.length)throw Error("Fixture rejected renderer calls: "+errors.join("; ").slice(0,350));
-  const inspectionOptions={deep:true,maxNodes:3500,maxFindings:80,canonicalPrototype,qualityTargets};
+  const inspectionOptions={deep:true,maxNodes:3500,maxFindings:80,canonicalPrototype,presentationOnly:!!prototype&&!canonicalPrototype,qualityTargets};
   const inspection=qualityTargets?await w.webContents.executeJavaScript(
    inspectionExpression(inspectionOptions),true
   ):await evaluate(w,analyzeDom,inspectionOptions);

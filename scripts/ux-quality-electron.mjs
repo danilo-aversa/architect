@@ -95,6 +95,7 @@ try{
  const failed=await summary(before.id);
  assert.equal(failed.context.projectId,project.id);
  assert.equal(failed.ruleCount,1);
+ assert.equal(failed.summary.fail,1,"Only the missing action should fail on the saved presentation");
  const filtered=await reviewer.call("ui_inspect",{id:before.id,view:"findings",rule:ruleId,budgetBytes:1024});
  assert.equal(filtered.items[0].outcome,"fail");
  const group=await reviewer.call("ui_inspect",{id:before.id,view:"findings",group:filtered.items[0].key,budgetBytes:1024});
@@ -112,6 +113,7 @@ try{
  const after=await capture("3");
  const verified=await summary(after.id);
  assert.equal(verified.summary.pass,1);
+ assert.equal(verified.summary.fail,0,"Obscured host controls are outside the saved presentation");
  assert.equal((await reviewer.call("ui_inspect",{id:after.id,view:"findings",rule:ruleId})).total,0);
  const pinnedOptions={id:design,revision:"2",assetHash:before.sha256};
  const comparison=await reviewer.call("ui_compare",{id:after.id,baseline:pinnedOptions,includeDiff:true},{image:true});
@@ -183,16 +185,21 @@ try{
  const disclosure=await reviewer.call("ui_inspect",{id:settings.id,view:"interactions"});
  assert.deepEqual(disclosure.items.map(i=>i.outcome),["pass","pass"],JSON.stringify(disclosure));
  await reviewer.call("ui_capture",{scenario:"overview",theme:"dark",viewport:"850x580",journey:"unregistered"},{deny:true});
- const galleryRule=randomUUID();
- await create(galleryRule,"Ordinary Gallery omits authoring",{subtype:"Guideline",key:"guideline.quality.gallery-authoring",
-  qualityRule:{version:1,severity:"error",scope:{scenario:"ui-ux-gallery"},assertion:{kind:"absent",target:{key:"gallery-authoring"}}}});
- const gallery=await reviewer.call("ui_capture",{scenario:"ui-ux-gallery",theme:"dark",viewport:"1320x850",quality:true});
- const galleryFindings=await reviewer.call("ui_inspect",{id:gallery.id,view:"findings",rule:galleryRule});
- if(galleryFindings.total){
-  assert.equal(galleryFindings.items[0].outcome,"fail");
-  const actual=await reviewer.call("ui_inspect",{id:gallery.id,view:"findings",group:galleryFindings.items[0].key});
-  assert.equal(actual.items[0].target.name,"Open design tools");
- }else assert.equal((await summary(gallery.id)).summary.pass,1);
+ const catalogueChecks=[
+  ["gallery-authoring","ui-ux-gallery","absent","gallery-authoring"],
+  ["gallery-fullscreen","ui-ux-gallery","exists","fullscreen"],
+  ["library-authoring","ui-ux","absent","library-authoring"],
+  ["library-specimen","ui-ux","exists","specimen"],
+ ];
+ for(const [key,scenario,kind,targetKey] of catalogueChecks){
+  await create(randomUUID(),key,{subtype:"Guideline",key:"guideline.quality."+key,
+   qualityRule:{version:1,severity:"error",scope:{scenario},assertion:{kind,target:{key:targetKey}}}});
+ }
+ for(const scenario of ["ui-ux-gallery","ui-ux"]){
+  const capture=await reviewer.call("ui_capture",{scenario,theme:"dark",viewport:"1320x850",quality:true});
+  const evidence=await summary(capture.id);
+  assert.equal(evidence.summary.pass,2,JSON.stringify(evidence));
+ }
 
  const job=await reviewer.call("ui_run_tests",{profile:"quick",theme:"dark",viewport:"850x580",quality:true});
  let sweep;
@@ -202,7 +209,7 @@ try{
   await new Promise(resolve=>setTimeout(resolve,300));
  }
  assert.ok(sweep.coverage.available>0,JSON.stringify(sweep));
- assert.equal(sweep.ruleCount,4);
+ assert.equal(sweep.ruleCount,7);
  await reviewer.call("ui_cancel",{});
  const cancelled=await summary(job.id);
  assert.equal(cancelled.context.status,"cancelled");
