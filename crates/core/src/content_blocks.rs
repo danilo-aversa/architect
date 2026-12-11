@@ -6,6 +6,8 @@ use std::{collections::HashSet, ops::Range};
 
 #[path="content_block_references.rs"]
 mod references;
+#[path="content_block_index.rs"]
+pub(super) mod index;
 
 const KIND: &str = "architect-block";
 const MAX_PAYLOAD: usize = 256 * 1024;
@@ -292,10 +294,16 @@ fn insert(body: &mut String, offset: usize, marker: &str) -> Result<()> {
 fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Value, scope:&Value) -> Result<()> {
     let key = Uuid::parse_str(id(edit, "id")?)?;
     let operation = s(edit, "op")?;
-    let existing = anchors(body).into_iter().find(|(pin, _)| pin.id == key);
+    let mut existing = anchors(body).into_iter().find(|(pin, _)| pin.id == key);
     let offset = edit.get("bodyOffset").filter(|v| !v.is_null())
         .map(|v| v.as_u64().and_then(|n| usize::try_from(n).ok()).context("Invalid bodyOffset")).transpose()?;
     let expected = edit.get("blockRevision").and_then(Value::as_str);
+    let placeholder=if edit["draftAnchor"]==true {
+        ensure!(operation=="put"&&expected.is_none()&&offset.is_none(),"Only a new block may bind a draft anchor");
+        let (pin,range)=existing.take().context("Restore the draft anchor outside Markdown fences before saving")?;
+        ensure!(pin.revision==1,"Invalid draft block anchor");
+        Some(range)
+    }else{None};
     ensure!(existing.as_ref().map(|(pin, _)| pin.revision.to_string()).as_deref() == expected,
         "Block revision conflict; retrieve the parent and block");
 
@@ -317,7 +325,16 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
     let latest: i64 = tx.query_row("SELECT COALESCE(max(revision),0) FROM content_block_versions
         WHERE project_id=? AND owner_kind=? AND owner_id=? AND block_id=?",
         params![owner.project, owner.kind, owner.id, key.to_string()], |r| r.get(0))?;
-    let (kind, title, summary, mut payload) = if operation == "editSource" {
+    let (kind, title, summary, mut payload) = if operation == "replaceSource" {
+        let (pin,_)=existing.as_ref().context("Block is not anchored in this parent")?;
+        let old=block(tx,owner,pin,true)?.context("Block source unavailable")?;
+        let kind=s(&old,"kind")?;
+        ensure!(matches!(kind,"diagram"|"drawing")&&old["schemaVersion"]==1,"Expected a diagram or SVG drawing");
+        let mut data=old["payload"].clone();
+        context::edit_body(&mut data["source"],&json!({"oldText":edit["oldText"],"newText":edit["newText"]}))?;
+        if data==old["payload"] {return Ok(());}
+        (kind.to_owned(),s(&old,"title")?.to_owned(),s(&old,"summary")?.to_owned(),data)
+    } else if operation == "editSource" {
         let (pin, _)=existing.as_ref().context("Block is not anchored in this parent")?;
         let old=block(tx,owner,pin,false)?.context("Block unavailable")?;
         ensure!(old["kind"]=="interactive" && old["schemaVersion"]==1,"Expected an interactive content block");
@@ -363,7 +380,7 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
         ensure!(ui_assets::exists(tx,owner.project,s(&payload,"assetHash")?)?, "Managed image unavailable in this project");
     }
     let pin = Pin { id: key, revision: latest.checked_add(1).context("Block revision limit reached")? };
-    if let Some((_, range)) = existing {
+    if let Some(range)=existing.map(|(_,range)|range).or(placeholder) {
         ensure!(offset.is_none(), "Use move to reposition a block");
         body.replace_range(range, &pin.marker());
     } else {
@@ -446,6 +463,9 @@ pub(super) fn read(c: &Connection, owner: &Owner<'_>, parent: &Value, a: &Value,
         if shared && with_payload && item["kind"] == "table" && item["schemaVersion"] == 1 {
             filter_table(&mut item, a, budget)?;
         }
+        if shared && with_payload && item["kind"]=="chart" && item["schemaVersion"]==1 {
+            filter_chart(&mut item,a,budget)?;
+        }
         result["items"].as_array_mut().unwrap().push(item);
         if shared && !context::fits(&result, budget)? {
             let items = result["items"].as_array_mut().unwrap();
@@ -516,6 +536,71 @@ fn filter_table(item: &mut Value, a: &Value, budget: usize) -> Result<()> {
     Ok(())
 }
 
+
+pub(super) fn delta(c:&Connection,owner:&Owner<'_>,before:&Value,after:&Value,a:&Value,shared:bool)->Result<Value>{
+    ensure!(rev(before)?<rev(after)?,"Use an earlier parent revision for comparison");
+    ensure!(a["view"].is_null()||a["view"]=="outline","Changes return block descriptors");
+    let previous=anchors(s(before,"body")?);
+    let current=anchors(s(after,"body")?);
+    let previous_by_id=previous.iter().map(|(pin,range)|(pin.id,(pin,range.start))).collect::<std::collections::HashMap<_,_>>();
+    let current_ids=current.iter().map(|(pin,_)|pin.id).collect::<HashSet<_>>();
+    let mut changes=Vec::new();
+    for (pin,range) in current{
+        let change=match previous_by_id.get(&pin.id){
+            None=>"added",
+            Some((prior,_)) if prior.revision!=pin.revision=>"revised",
+            Some((_,offset)) if *offset!=range.start=>"relocated",
+            _=>continue,
+        };
+        if let Some(mut item)=block(c,owner,&pin,false)?{
+            item["bodyOffset"]=json!(range.start);
+            item["change"]=json!(change);
+            if let Some((prior,_))=previous_by_id.get(&pin.id){item["previousBlockRevision"]=json!(prior.revision.to_string());}
+            changes.push(item);
+        }
+    }
+    for (pin,range) in previous {
+        if current_ids.contains(&pin.id){continue;}
+        if let Some(mut item)=block(c,owner,&pin,false)?{
+            item["previousBodyOffset"]=json!(range.start);
+            item["change"]=json!("removed");
+            changes.push(item);
+        }
+    }
+    let (limit,offset)=page(a);
+    let mut metadata=json!({"id":owner.id,"revision":after["revision"],"sinceRevision":before["revision"]});
+    let source=json!({"nextOffset":(changes.len()>offset.saturating_add(limit) as usize).then_some(offset+limit)});
+    let items=changes.into_iter().skip(offset as usize).take(limit as usize).collect::<Vec<_>>();
+    if shared { shared::page_view(a,&source,items,metadata,offset) }else{
+        metadata["items"]=json!(items);metadata["nextOffset"]=source["nextOffset"].clone();Ok(metadata)
+    }
+}
+
+fn filter_chart(item:&mut Value,a:&Value,budget:usize)->Result<()> {
+    let source=item["payload"].clone();
+    let categories=source["data"]["categories"].as_array().context("Chart categories unavailable")?;
+    let series=source["data"]["series"].as_array().context("Chart series unavailable")?;
+    let requested=a["seriesId"].as_str().map(Uuid::parse_str).transpose()?;
+    let selected=series.iter().filter(|series| requested.is_none_or(|id|series["id"]==id.to_string())).collect::<Vec<_>>();
+    ensure!(!selected.is_empty(),"Chart series unavailable");
+    let offset=a["rowOffset"].as_u64().unwrap_or(0) as usize;
+    ensure!(offset<=categories.len(),"Invalid chart offset");
+    let count=a["rowLimit"].as_u64().unwrap_or(24).clamp(1,100) as usize;
+    let end=offset.saturating_add(count).min(categories.len());
+    for last in (offset..=end).rev(){
+        item["payload"]=json!({"configuration":source["configuration"],"data":{
+            "categories":&categories[offset..last],
+            "series":selected.iter().map(|series|json!({
+                "id":series["id"],"label":series["label"],
+                "values":&series["values"].as_array().unwrap()[offset..last]
+            })).collect::<Vec<_>>(),
+            "totalCategories":categories.len(),"nextRowOffset":(last<categories.len()).then_some(last)
+        }});
+        if context::fits(item,budget.saturating_sub(256))? && (last>offset||offset==end){return Ok(());}
+    }
+    bail!("Chart rows exceed the response budget; select one series")
+}
+
 pub(super) fn note_read(c: &Connection, a: &Value, shared: bool) -> Result<Value> {
     let p = id(a, "projectId")?;
     let n = id(a, "id")?;
@@ -524,12 +609,18 @@ pub(super) fn note_read(c: &Connection, a: &Value, shared: bool) -> Result<Value
         ensure!(current["visibility"] == "AI" && current["archived"] == false, "Record unavailable");
     }
     if a["activeRuntime"]==true { ensure!(current["archived"]==false,"Record unavailable"); }
-    let parent = revision(c, a, current, "SELECT snapshot FROM note_history
-        WHERE project_id=? AND note_id=? AND revision=?", &[&p, &n])?;
+    const HISTORY:&str="SELECT snapshot FROM note_history WHERE project_id=? AND note_id=? AND revision=?";
+    let parent = revision(c, a, current, HISTORY, &[&p, &n])?;
     if shared {
         ensure!(parent["visibility"] == "AI" && parent["archived"] == false, "Record revision unavailable");
     }
-    read(c, &Owner { project: p, kind: "knowledge", id:n }, &parent, a, shared)
+    let owner=Owner{project:p,kind:"knowledge",id:n};
+    if a["sinceRevision"].is_string(){
+        let before=revision(c,&json!({"revision":a["sinceRevision"]}),parent.clone(),HISTORY,&[&p,&n])?;
+        if shared {ensure!(before["visibility"]=="AI"&&before["archived"]==false,"Record revision unavailable");}
+        return delta(c,&owner,&before,&parent,a,shared);
+    }
+    read(c,&owner,&parent,a,shared)
 }
 
 pub(super) fn revision(c: &Connection, a: &Value, current: Value, sql: &str, scope: &[&dyn rusqlite::ToSql]) -> Result<Value> {

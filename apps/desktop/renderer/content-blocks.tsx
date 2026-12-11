@@ -15,7 +15,7 @@ type Payloads={table:Table;diagram:Source;drawing:Source;image:Raster;chart:Char
 type Kind=keyof Payloads;
 type Visual<K extends Kind=Kind>={[P in K]:{kind:P;payload:Payloads[P]}}[K];
 type Block=Pin&{title?:string;summary?:string;schemaVersion?:number;status?:string;reference?:ResolvedReference;runtime?:RuntimeLink}&Partial<Visual>;
-type Put<K extends Kind=Kind>={op:"put";id:string;blockRevision?:string;title:string;summary:string}&Visual<K>;
+type Put<K extends Kind=Kind>={op:"put";id:string;blockRevision?:string;draftAnchor?:boolean;title:string;summary:string}&Visual<K>;
 const labels:Record<Kind,string>={table:"Table",diagram:"Diagram",chart:"Chart",drawing:"Drawing",image:"Image",reference:"Project reference",interactive:"Interactive app"};
 type Remove={op:"remove";id:string;blockRevision:string};
 type Move={op:"move";id:string;blockRevision:string;bodyOffset?:number};
@@ -27,9 +27,18 @@ const uid=()=>crypto.randomUUID();
 const emptyTable=():Table=>({columns:[{id:uid(),title:"Column 1",type:"text"}],rows:[{id:uid(),cells:[null]}]});
 const asText=(cell:Cell)=>cell===null?"":String(cell);
 
+const waitingReads:Array<()=>void>=[];
+let activeReads=0;
 function readBlocks(parent:Parent,options:Record<string,unknown>={}){
-  return api.call<Page>(parent.documentId?"document.section.blocks.read":"note.blocks.read",{
-    projectId:parent.projectId,documentId:parent.documentId,id:parent.id,revision:parent.revision,...options
+  return new Promise<Page>((resolve,reject)=>{
+    const start=()=>{
+      activeReads++;
+      void api.call<Page>(parent.documentId?"document.section.blocks.read":"note.blocks.read",{
+        projectId:parent.projectId,documentId:parent.documentId,id:parent.id,revision:parent.revision,...options
+      }).then(resolve,reject).finally(()=>{activeReads--;waitingReads.shift()?.();});
+    };
+    if(activeReads<8)start();
+    else waitingReads.push(start);
   });
 }
 
@@ -100,8 +109,10 @@ function ContentTable({title,data}:{title:string;data:Table}){
   </ScrollRegion>;
 }
 
-export function ContentBlockEditor({parent,body,edits,onChange}:{parent:Parent;body:string;edits?:ContentBlockEdit[];
-  onChange:(edits:ContentBlockEdit[])=>void}){
+function draftMarker(id:string){return ["\x60\x60\x60architect-block",id+"@1","\x60\x60\x60"].join("\n");}
+
+export function ContentBlockEditor({parent,body,caret,edits,onChange}:{parent:Parent;body:string;caret?:number;edits?:ContentBlockEdit[];
+  onChange:(edits:ContentBlockEdit[],body?:string,nextCaret?:number)=>void}){
   const [blocks,setBlocks]=useState<Block[]>([]),[draft,setDraft]=useState<Put|null>(null);
   const [message,setMessage]=useState("");
   useEffect(()=>{
@@ -123,7 +134,17 @@ export function ContentBlockEditor({parent,body,edits,onChange}:{parent:Parent;b
   },[parent.id,parent.documentId,parent.projectId,parent.revision,body.includes("architect-block")]);
   const pending=edits??[];
   function stage(change:ContentBlockEdit){
-    onChange([...pending.filter(item=>item.id!==change.id),change]);
+    const keep=pending.filter(item=>item.id!==change.id);
+    if(change.op==="put"&&!change.blockRevision&&!change.draftAnchor&&caret!==undefined){
+      const nextLine=body.indexOf("\n",Math.min(caret,body.length));
+      const position=nextLine===-1?body.length:nextLine+1;
+      const before=body.slice(0,position),after=body.slice(position);
+      const anchored=before+(before?"\n\n":"")+draftMarker(change.id);
+      const markdown=anchored+(after?"\n\n":"")+after;
+      onChange([...keep,{...change,draftAnchor:true}],markdown,anchored.length);
+    }else{
+      onChange([...keep,change]);
+    }
   }
   async function editBlock(block:Block){
     const queued=pending.find(item=>item.id===block.id);
@@ -157,7 +178,7 @@ export function ContentBlockEditor({parent,body,edits,onChange}:{parent:Parent;b
     })}
     {pending.map(item=>item.op==="put"&&!item.blockRevision&&<Layout key={item.id} className="context-tools">
       <Text>{item.title} · Pending</Text><Button icon="edit" size="small" onClick={()=>setDraft(item)}>Edit block</Button>
-      <Button icon="close" size="small" onClick={()=>onChange(pending.filter(edit=>edit.id!==item.id))}>Discard block</Button>
+      <Button icon="close" size="small" onClick={()=>onChange(pending.filter(edit=>edit.id!==item.id),item.draftAnchor?body.replace(draftMarker(item.id),""):undefined)}>Discard block</Button>
     </Layout>)}
     {draft&&(draft.kind==="table"
       ?<ContentTableEditor key={draft.id} initial={draft} onClose={()=>setDraft(null)} onSave={value=>{stage(value);setDraft(null);}}/>

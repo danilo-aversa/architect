@@ -55,6 +55,7 @@ fn copy_project(source:&Connection,destination:&mut Connection,p:&str,include_as
  }
  validate_scope(&tx,p)?;
  architecture::source::rebuild_anchors(&tx,p)?;
+ content_blocks::index::rebuild(&tx,p)?;
  {let mut st=tx.prepare("PRAGMA foreign_key_check")?;let mut rows=st.query([])?;ensure!(rows.next()?.is_none(),"Project contains broken references");}
  let project=get_project(&tx,p)?;tx.commit()?;
  Ok(json!({"project":project,"counts":counts}))

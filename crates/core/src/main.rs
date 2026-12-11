@@ -29,7 +29,7 @@ mod github_cache;
 mod chronology;
 mod knowledge_collections;
 
-const SCHEMA_VERSION:i64=22;
+const SCHEMA_VERSION:i64=23;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const PROJECT: &str = "id,name,root,updated_at,seq";
@@ -111,6 +111,7 @@ PRAGMA user_version=1;
     if version < 20 && target >= 20 { knowledge_collections::migrate(&mut c)?; }
     if version < 21 && target >= 21 { architecture::source::migrate(&mut c)?; }
     if version < 22 && target >= 22 { content_blocks::migrate(&mut c)?; }
+    if version < 23 && target >= 23 { content_blocks::index::migrate(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
@@ -135,7 +136,9 @@ fn log(tx:&Transaction<'_>,p:&str,n:&str,action:&str,r:&str)->Result<()>{
 fn snapshot(tx:&Transaction<'_>,p:&str,n:&str,action:&str)->Result<Value>{
     let record=get_note(tx,p,n)?;let r=s(&record,"revision")?;
     tx.execute("INSERT INTO note_history VALUES(?,?,?,?)",params![n,p,r.parse::<i64>()?,serde_json::to_string(&record)?])?;
-    log(tx,p,n,action,r)?;context::record_change(tx,p,n,&record)?;Ok(record)
+    log(tx,p,n,action,r)?;context::record_change(tx,p,n,&record)?;
+    content_blocks::index::refresh(tx,&content_blocks::Owner{project:p,kind:"knowledge",id:n},s(&record,"body")?)?;
+    Ok(record)
 }
 fn save_note(c:&mut Connection,a:&Value)->Result<Value>{
     let tx=c.transaction()?;

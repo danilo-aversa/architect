@@ -56,7 +56,11 @@ fn optional_id<'a>(a:&'a Value,k:&str)->Result<Option<&'a str>>{
 fn history(tx:&Transaction<'_>,p:&str,d:&str,i:&str,typ:&str,action:&str)->Result<Value>{
     let value=if typ=="document"{doc(tx,p,d)?}else{section(tx,d,i)?};let revision=s(&value,"revision")?;
     tx.execute("INSERT INTO document_history VALUES(?,?,?,?,?,?)",params![p,d,i,typ,revision.parse::<i64>()?,value.to_string()])?;
-    log(tx,p,i,action,revision)?;Ok(value)
+    log(tx,p,i,action,revision)?;
+    if typ=="section" {
+        content_blocks::index::refresh(tx,&content_blocks::Owner{project:p,kind:"section",id:i},s(&value,"body")?)?;
+    }
+    Ok(value)
 }
 fn touch_doc(tx:&Transaction<'_>,d:&str)->Result<()>{
     tx.execute(&format!("UPDATE documents SET updated_at={NOW} WHERE id=?"),[d])?;Ok(())
@@ -531,10 +535,17 @@ fn read_blocks(c:&Connection,p:&str,a:&Value,shared:bool)->Result<Value>{
     let document=doc(c,p,d)?;
     let current=section(c,d,i)?;
     if shared || a["activeRuntime"]==true { active(&document)?; active(&current)?; }
-    let parent=content_blocks::revision(c,a,current,"SELECT snapshot FROM document_history
-        WHERE project_id=? AND document_id=? AND record_id=? AND record_kind='section' AND revision=?",&[&p,&d,&i])?;
+    const HISTORY:&str="SELECT snapshot FROM document_history
+        WHERE project_id=? AND document_id=? AND record_id=? AND record_kind='section' AND revision=?";
+    let parent=content_blocks::revision(c,a,current,HISTORY,&[&p,&d,&i])?;
     if shared { active(&parent)?; }
-    content_blocks::read(c,&content_blocks::Owner{project:p,kind:"section",id:i},&parent,a,shared)
+    let owner=content_blocks::Owner{project:p,kind:"section",id:i};
+    if a["sinceRevision"].is_string(){
+        let before=content_blocks::revision(c,&json!({"revision":a["sinceRevision"]}),parent.clone(),HISTORY,&[&p,&d,&i])?;
+        if shared { active(&before)?; }
+        return content_blocks::delta(c,&owner,&before,&parent,a,shared);
+    }
+    content_blocks::read(c,&owner,&parent,a,shared)
 }
 
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
@@ -542,6 +553,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
         "document.shared.outline"|"document.shared.get"=>shared_document(c,p,m,a),
         "document.shared.blocks.read"=>read_blocks(c,p,a,true),
+        "document.shared.blocks.search"=>{let d=id(a,"documentId")?;active(&doc(c,p,d)?)?;content_blocks::index::search(c,p,Some(d),a)},
         "document.section.blocks.read"=>read_blocks(c,p,a,false),
         "document.shared.update"=>shared_section_update(c,p,a),
         "document.shared.create"=>shared_section_create(c,p,a),

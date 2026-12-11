@@ -125,13 +125,29 @@ export function MarkdownBlocks({blocks,label="Markdown document",instanceId}:{in
   return <article data-composition-id={instanceId} className="wb-markdown" aria-label={label}>{headings.length>0&&<AccordionSection label="Contents"><div className="wb-md-outline-items">{headings.map(h=><Button key={h.index} size="small" variant="link" aria-label={"Go to heading level "+h.level+": "+h.text} onClick={event=>{const target=event.currentTarget.ownerDocument.getElementById(prefix+"-heading-"+h.index);target?.scrollIntoView({block:"start"});target?.focus({preventScroll:true});}}>{h.text}</Button>)}</div></AccordionSection>}{blocks.map((block,index)=>renderBlock(block,index,prefix,documentScope))}</article>;
 }
 
+type ReaderPin=NonNullable<Extract<Block,{kind:"code"}>["contentBlock"]>;
+function DeferredReaderBlock({pin,render,root}:{pin:ReaderPin;render:(pin:ReaderPin)=>ReactNode;root:{current:HTMLDivElement|null}}){
+  const mount=useRef<HTMLDivElement>(null);
+  const [ready,setReady]=useState(false);
+  useEffect(()=>{
+    if(ready||!mount.current)return;
+    const candidate=mount.current;
+    const observer=new IntersectionObserver(entries=>{
+      if(entries.some(entry=>entry.isIntersecting)){setReady(true);observer.disconnect();}
+    },{root:root.current,rootMargin:"440px 0px"});
+    observer.observe(candidate);
+    return()=>observer.disconnect();
+  },[ready,root]);
+  return <div ref={mount} className="ar-deferred-content" data-content-pin={pin.id}>{ready?render(pin):null}</div>;
+}
+
 type ReaderLink={label:string;onSelect:()=>void};
 type ReaderHeading={index:number;level:number;text:string;slug:string;authored?:string};
 
 export function DocumentReader({pageId,title,description,source,label,breadcrumbs=[],previous,next,notice,children,renderContentBlock}:{
  pageId:string;title:string;description?:string;source?:string;label:string;
  breadcrumbs?:readonly ReaderLink[];previous?:ReaderLink;next?:ReaderLink;notice?:ReactNode;children?:ReactNode;
- renderContentBlock?:(pin:NonNullable<Extract<Block,{kind:"code"}>["contentBlock"]>)=>ReactNode;
+ renderContentBlock?:(pin:ReaderPin)=>ReactNode;
 }){
  const id=useId();
  const blocks=useMemo(()=>parseMarkdown(source??""),[source]);
@@ -229,7 +245,7 @@ export function DocumentReader({pageId,title,description,source,label,breadcrumb
     {description&&<p className="reader-summary">{description}</p>}
     {notice}
     {!!blocks.length&&<div className="wb-markdown">{blocks.map((block,index)=>block.kind==="code"&&block.contentBlock&&renderContentBlock
-      ? <Fragment key={block.contentBlock.id+":"+index}>{renderContentBlock(block.contentBlock)}</Fragment>
+      ? <DeferredReaderBlock key={pageId+":"+block.contentBlock.id+":"+index} pin={block.contentBlock} render={renderContentBlock} root={scroll}/>
       : renderBlock(block,index,id,documentScope,resolveLink))}</div>}
     {linkError&&<p role="alert">{linkError}</p>}
     {children}

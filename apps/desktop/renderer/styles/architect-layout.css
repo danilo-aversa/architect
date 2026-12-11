@@ -987,3 +987,5 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 
 .ar-content-graph{block-size:min(38vh,28rem);min-block-size:16rem}
 .ar-content-executable{block-size:min(64vh,42rem);min-block-size:18rem;position:relative}
+
+.ar-deferred-content{min-block-size:3.5rem}

@@ -150,6 +150,8 @@ enum BlockEdit {
     Put { id:String, block_revision:Option<String>, body_offset:Option<u64>,
         kind:String, title:String, summary:String, payload:Value },
     SetCell { id:String, block_revision:String, row_id:String, column_id:String, value:Value },
+    /// Replace one exact unique passage in a diagram or SVG source.
+    ReplaceSource { id:String, block_revision:String, old_text:String, new_text:String },
     /// Modify files through the same revisioned source operations as executable prototypes.
     EditSource { id:String, block_revision:String, manifest:Option<Value>, operations:Vec<SourceOp> },
     Move { id:String, block_revision:String, body_offset:u64 },
@@ -159,14 +161,16 @@ enum BlockEdit {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct ContentBlockRead {
-    /// Knowledge record or Documents section ID.
-    id:String,
+    /// Knowledge record or Documents section ID. Omit for a scoped title/label search.
+    id:Option<String>,
     /// Supply for a section; the independently selected document grant is still required.
     document_id:Option<String>,
     /// Exact parent revision. Omit only when starting a read.
     revision:Option<String>,
     block_id:Option<String>,
     block_revision:Option<String>,
+    since_revision:Option<String>,
+    series_id:Option<String>,
     /// Omit for descriptors. Use data for a selected block or source with both exact revisions.
     view:Option<String>,
     query:Option<String>,
@@ -578,7 +582,10 @@ impl Architect {
     async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
     #[tool(description="Discover anchored blocks in one Knowledge record or shared Documents section. Descriptors omit payloads. Request one block's data by exact block ID and revision; table rows and columns can be read independently.")]
     async fn read_content_blocks(&self, Parameters(a):Parameters<ContentBlockRead>)->CallToolResult {
-        let method=if a.document_id.is_some(){"document.shared.blocks.read"}else{"context.blocks.read"};
+        let method=match (a.document_id.is_some(),a.id.is_some()) {
+            (true,true)=>"document.shared.blocks.read", (true,false)=>"document.shared.blocks.search",
+            (false,true)=>"context.blocks.read", (false,false)=>"context.blocks.search",
+        };
         self.call(method,a).await
     }
     #[tool(description="Update a shared section at its exact revision. Supply title, body or a unique bodyEdit quotation. Requires document write access.")]

@@ -333,6 +333,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "context.search"=>search(c,a),
         "context.get"=>get(c,a),
         "context.blocks.read"=>content_blocks::note_read(c,a,true),
+        "context.blocks.search"=>content_blocks::index::search(c,id(a,"projectId")?,None,a),
         "context.changes"=>changes(c,a),
         "context.decision.links"=>chronology::shared_links(c,a),
         "context.rules"=>rules(c,a),

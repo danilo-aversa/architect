@@ -16,10 +16,14 @@ const locator=join(temp,"Architect.storage.json");
 const config=storage.ensureDirs(storage.defaults(join(temp,"storage")));
 const {paths}=config;
 storage.saveConfig(locator,config,{create:true});
-const binaries=resolve(process.env.ARCHITECT_CORE_BIN_DIR||"target/release");
+const applicationDir=process.env.ARCHITECT_SMOKE_APP_DIR;
+const binaries=resolve(process.env.ARCHITECT_CORE_BIN_DIR||(applicationDir?join(applicationDir,"resources","core"):"target/release"));
 let app,mcp,core;
 const start=async()=>{
-  app=await electron.launch({args:[resolve(".")],env:desktopTest.desktopTestEnvironment({locator,windowed:true})});
+  app=await electron.launch({
+    ...(applicationDir?{executablePath:join(applicationDir,"Architect.exe"),args:[]}:{args:[resolve(".")]}),
+    env:desktopTest.desktopTestEnvironment({locator,windowed:true})
+  });
   const page=await app.firstWindow();page.setDefaultTimeout(15000);
   await page.getByText("Online",{exact:true}).waitFor();
   return page;
@@ -79,6 +83,7 @@ try{
   for(const [name,tag] of [["Offline flow","IMG"],["Quantities","svg"],["Vector sketch","IMG"]]){
     console.log("Checking "+name);
     const visual=page.getByRole("img",{name,exact:true});
+    for(const slot of await page.locator("[data-content-pin]").all())await slot.scrollIntoViewIfNeeded();
     await visual.waitFor();
     assert.equal(await visual.evaluate(element=>element.tagName),tag);
     if(tag==="IMG")await page.waitForFunction(name=>Array.from(document.images).some(image=>image.alt===name&&image.complete&&image.naturalWidth>0),name);
@@ -102,18 +107,24 @@ try{
     await window.architect.call("register.row.add",{projectId,registerId,rowId});
     await window.architect.call("register.cell.set",{projectId,registerId,rowId,columnId:category,revision:"0",value:"First quarter"});
     await window.architect.call("register.cell.set",{projectId,registerId,rowId,columnId:count,revision:"0",value:4});
+    const work=await window.architect.call("work.save",{projectId,id:id(),requestId:id(),title:"Review the visual design",objective:"Review the diagram",
+      status:"Open",nextAction:"Find the diagram",owner:"Fixture",area:"Knowledge",priority:"Normal",links:""});
+    const hidden=await window.architect.call("note.save",{projectId,id:id(),kind:"Note",title:"Local visual",summary:"",body:"",
+      visibility:"Local",provenance:"Declared",blockEdits:[{op:"put",id:id(),kind:"diagram",title:"Private compass",summary:"",
+        payload:{source:"flowchart LR\nA-->B"}}]});
     return {project:project.id,note:note.id,doc:doc.id,top:top.id,producer:producer.id,consumer:consumer.id,source:source.id,
+      work:work.id,hidden:hidden.id,
       forecast:{registerId,category,count,rowId}};
   });
-  const enable=(documentWrite,shareTargets=true)=>page.evaluate(async ({project,doc,forecast,documentWrite,shareTargets})=>
-    window.architect.mcpEnable(project,true,{documentId:doc,documentWrite,architectureShared:shareTargets,
-      registerId:shareTargets?forecast.registerId:null},"local"),{...fixture,documentWrite,shareTargets});
+  const enable=(documentWrite,shareTargets=true,mode="local")=>page.evaluate(async ({project,doc,forecast,documentWrite,shareTargets,mode})=>
+    window.architect.mcpEnable(project,true,{documentId:doc,documentWrite,architectureShared:shareTargets,collaboration:shareTargets,
+      remoteAcknowledged:mode==="remote",registerId:shareTargets?forecast.registerId:null},mode),{...fixture,documentWrite,shareTargets,mode});
   let grant=await enable(true);
   mcp=openPrototypeMcp(join(binaries,"architect-mcp.exe"),grant.configPath);
   const tools=await mcp.start();
   assert(tools.some(tool=>tool.name==="read_content_blocks"));
   await mcp.call("project_overview",{});
-  const {items:[descriptor]}=await mcp.call("read_content_blocks",{id:fixture.note,revision:"1"});
+  const {items:[descriptor]}=await mcp.call("read_content_blocks",{id:fixture.note,revision:"1",query:"Measures"});
   assert.equal(descriptor.title,"Measures");
   assert.equal(descriptor.payload,undefined);
   const table=await mcp.call("read_content_blocks",{id:fixture.note,revision:"1",blockId:descriptor.id,view:"data"});
@@ -190,9 +201,17 @@ try{
   await topBranch.or(expandedBranch).first().waitFor();
   if(await topBranch.isVisible())await topBranch.click();
   await index.getByRole("button",{name:"Nested results",exact:true}).click();
+  for(const slot of await page.locator("[data-content-pin]").all())await slot.scrollIntoViewIfNeeded();
   await page.getByRole("img",{name:"Live forecast",exact:true}).waitFor();
   await page.getByText("Forecast producer",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Run preview",exact:true}).waitFor();
+  await button(page,"Document details").click();
+  const markdownEditor=text(page,"Section Markdown");
+  await markdownEditor.fill((await markdownEditor.inputValue())+"\n\nReviewed manually.");
+  await button(page,"Save section").click();
+  await page.getByText("Section saved",{exact:true}).waitFor();
+  const manualSection=await mcp.call("get_document_section",{documentId:fixture.doc,id:section,revision:"6",bodyOffset:0});
+  assert.match(manualSection.value,/Reviewed manually\./);
   console.log("PASS one Documents section renders graph, pinned prototype and register chart; live edits and snapshot history verified");
 
   const calculatorId=uid(),reactId=uid();
@@ -204,7 +223,7 @@ try{
   const apps=await mcp.call("update_knowledge",{id:fixture.note,revision:"3",patch:{blockEdits:[
     interactive(calculatorId,"Cost simulator",{kind:"web-static",entry:"index.html"},[
       ["index.html",'<h1>Cost simulator guest</h1><label>Units <input type="number" value="2"></label><output></output><link rel="stylesheet" href="./style.css"><script type="module" src="./calc.js"></script>'],
-      ["calc.js",linkScript],["style.css","body { font: 18px system-ui; }"],["fixture.json",'{"unitCost":10}']
+      ["calc.js",linkScript],["style.css","body { font: 18px system-ui; }"],["fixture.json",JSON.stringify({unitCost:10,estimates:Array.from({length:340},(_,n)=>({sku:"SKU-"+n,region:"Office group "+(n%18),units:n+1}))})]
     ]),
     interactive(reactId,"Counter app",{kind:"web-module",entry:"main.tsx",dependencies:{react:"19.1.1","react-dom":"19.1.1"}},[["main.tsx",reactCode]])
   ]}});
@@ -219,6 +238,7 @@ try{
   await page.getByRole("navigation",{name:"Record index"}).getByRole("button",{name:"Mixed record",exact:true}).click();
   const card=(title)=>page.getByRole("region",{name:title,exact:true});
   const launch=async (title,revision="1")=>{
+    for(const slot of await page.locator("[data-content-pin]").all())await slot.scrollIntoViewIfNeeded();
     await page.waitForFunction(({title,revision})=>Array.from(document.querySelectorAll("section[data-block-revision]"))
       .some(section=>section.getAttribute("aria-label")===title&&section.getAttribute("data-block-revision")===revision),{title,revision});
     await card(title).getByRole("button",{name:"Run preview",exact:true}).click();
@@ -270,6 +290,66 @@ try{
   await stop();
   assert.equal((await source(reactId,"4","1","main.tsx")).source.text,reactCode);
   console.log("PASS explicit HTML simulator and React/TS execution, guest boundary, source patches, compile recovery and pinned source history");
+
+  // Both workflows locate the same diagram passage through actual MCP calls.
+  const baseline={calls:0,bytes:0},selected={calls:0,bytes:0};
+  const measure=(path)=>async(name,args)=>{
+    const value=await mcp.call(name,args);path.calls++;path.bytes+=Buffer.byteLength(JSON.stringify(value));return value;
+  };
+  const full=measure(baseline),narrow=measure(selected);
+  const started=performance.now();
+  await full("get_knowledge",{id:fixture.note,revision:"6",bodyOffset:0});
+  const all=await full("read_content_blocks",{id:fixture.note,revision:"6",budgetBytes:10000});
+  let found;
+  for(const block of all.items){
+    const pinned={id:fixture.note,revision:"6",blockId:block.id,blockRevision:block.revision};
+    if(block.kind==="interactive"){
+      const tree=await full("read_content_blocks",{...pinned,view:"source"});
+      for(const file of tree.source.items){
+        let offset=0;
+        while(offset!==null){
+          const window=await full("read_content_blocks",{...pinned,view:"source",path:file.path,sourceOffset:offset});
+          offset=window.source.nextOffset;
+        }
+      }
+    }else{
+      const data=await full("read_content_blocks",{...pinned,view:"data"});
+      if(block.kind==="diagram"&&data.items[0].payload.source.includes("[Finish]"))found=data.items[0].payload.source;
+    }
+  }
+  baseline.ms=Math.round(performance.now()-started);
+  const shortStart=performance.now();
+  const match=await narrow("search_project",{query:"Finish",domains:["contentBlocks"]});
+  const pointer=match.items.find(item=>item.blockId&&item.id===fixture.note);
+  assert(pointer);
+  const short=await narrow("read_content_blocks",{id:fixture.note,revision:pointer.revision,
+    blockId:pointer.blockId,blockRevision:pointer.blockRevision,view:"source"});
+  selected.ms=Math.round(performance.now()-shortStart);
+  assert.equal(short.source.text,found);
+  assert(baseline.bytes>selected.bytes);
+  const task=await mcp.call("context_for_task",{id:fixture.work,query:"Finish",budgetBytes:10000});
+  assert(JSON.stringify(task).includes(pointer.blockId));
+  assert.equal((await mcp.call("read_content_blocks",{query:"Private compass"})).items.length,0);
+  assert.equal((await mcp.raw("read_content_blocks",{id:fixture.hidden})).isError,true);
+  const updated=await mcp.call("update_knowledge",{id:fixture.note,revision:"6",patch:{blockEdits:[
+    {op:"replaceSource",id:pointer.blockId,blockRevision:pointer.blockRevision,oldText:"[Finish]",newText:"[Published]"}
+  ]}});
+  assert.equal(updated.revision,"7");
+  const delta=await mcp.call("read_content_blocks",{id:fixture.note,revision:"7",sinceRevision:"6"});
+  assert.deepEqual(delta.items.map(item=>[item.id,item.change]),[[pointer.blockId,"revised"]]);
+  const chart=all.items.find(item=>item.kind==="chart");
+  const chartData=await mcp.call("read_content_blocks",{id:fixture.note,revision:"7",blockId:chart.id,view:"data"});
+  const one=await mcp.call("read_content_blocks",{id:fixture.note,revision:"7",blockId:chart.id,view:"data",
+    seriesId:chartData.items[0].payload.data.series[0].id,rowOffset:1,rowLimit:1});
+  assert.deepEqual(one.items[0].payload.data.series[0].values,[4]);
+  console.log("PASS focused block discovery, task packet, exact diagram edit, one series values and revision delta");
+  console.log("MCP MEASUREMENT "+JSON.stringify({task:"locate diagram source",baseline,selected}));
+
+  const archived=await page.evaluate(({project,note})=>window.architect.call("note.archive",{projectId:project,id:note,revision:"7"}),fixture);
+  assert.equal(archived.archived,true);
+  assert.equal((await mcp.call("read_content_blocks",{query:"Published"})).items.length,0);
+  await page.evaluate(({project,note})=>window.architect.call("note.restore",{projectId:project,id:note,revision:"8"}),fixture);
+  assert.equal((await mcp.call("read_content_blocks",{query:"Published"})).items.length,1);
   await mcp.close();mcp=null;
   grant=await enable(false,false);
   mcp=openPrototypeMcp(join(binaries,"architect-mcp.exe"),grant.configPath);
@@ -283,6 +363,18 @@ try{
     assert.equal(hidden.payload,undefined);
   }
   await mcp.close();mcp=null;
+
+  const remote=await enable(false,true,"remote");
+  assert.equal(remote.mode,"remote");
+  mcp=openPrototypeMcp(join(binaries,"architect-mcp.exe"),remote.configPath);
+  await mcp.start();
+  await mcp.call("project_overview",{});
+  const remoteBlocks=await mcp.call("read_content_blocks",{documentId:fixture.doc,query:"Live forecast"});
+  assert.equal(remoteBlocks.items[0].id,chartId);
+  await mcp.denied("update_document_section",{documentId:fixture.doc,id:section,revision:"6",blockEdits:[block]});
+  await mcp.close();mcp=null;
+  await page.evaluate(()=>window.architect.mcpDisable("remote"));
+  console.log("PASS separately scoped Remote broker routes block reads and enforces document read-only sharing");
 
   await app.close();app=null;
   page=await start();
@@ -314,7 +406,7 @@ try{
       assert.deepEqual(historicalSection.items[0].payload.rows[0].cells,[0]);
       const retained=await instance.call("note.blocks.read",{projectId:fixture.project,id:fixture.note,revision:"4",
         blockId:calculatorId,blockRevision:"1",view:"source",path:"fixture.json"});
-      assert.equal(retained.source.text,'{"unitCost":10}');
+      assert.equal(JSON.parse(retained.source.text).unitCost,10);
     }
   }finally{for(const instance of [imported,restoredClient]){if(instance.child){const closed=once(instance.child,"close");instance.stop();await closed;}}}
   console.log("PASS native project export/import and workspace backup/restore preserve exact block revisions");
