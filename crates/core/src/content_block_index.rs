@@ -66,6 +66,7 @@ pub(crate) fn rebuild(c:&Connection,project:&str)->Result<()> {
 }
 
 pub(crate) fn search(c:&Connection,p:&str,document:Option<&str>,a:&Value)->Result<Value> {
+    ensure!(a["rowMatch"].is_null() && a["columnTitles"].is_null() && a["cellOffset"].is_null(),"Select a parent and table block for row or column selection");
     let q=field(a,"query",512,true)?.trim();
     ensure!(!q.is_empty(),"Use a targeted block query");
     let (parent,document_column,scope)=if document.is_some(){
