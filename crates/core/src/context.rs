@@ -85,6 +85,16 @@ fn wire_size(v:&Value)->Result<usize>{
 }
 pub(super) fn fits(v:&Value,b:usize)->Result<bool>{Ok(wire_size(v)?<=b)}
 pub(super) fn bounded(v:Value,b:usize)->Result<Value>{ensure!(fits(&v,b)?,"Response exceeds budget; request a larger budget or smaller scope");Ok(v)}
+pub(super) fn shared_page(a:&Value,items:Vec<Value>,more:bool,offset:i64,meta:Value)->Result<Value>{
+    let b=budget(a);let total=items.len();
+    let envelope=|included:&Vec<Value>|{let mut v=meta.clone();v["items"]=json!(included);v["nextOffset"]=json!(if included.len()<total||more{Some(offset+included.len() as i64)}else{None});v};
+    let mut out=Vec::new();
+    for item in items{
+        out.push(item);
+        if !fits(&envelope(&out),b)?{out.pop();ensure!(!out.is_empty(),"Result cannot fit budget; increase it or narrow query");break;}
+    }
+    bounded(envelope(&out),b)
+}
 pub(super) fn clip(v:&str,max:usize)->&str{let mut n=v.len().min(max);while !v.is_char_boundary(n){n-=1;}&v[..n]}
 /// Fit the largest UTF-8 prefix into a bounded response. The final window
 /// must be checked separately because a null cursor can be shorter than a
