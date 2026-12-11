@@ -44,6 +44,35 @@ async function entityTools(page){
  await action.or(editor).first().waitFor();if(await action.isVisible())await action.click();
 }
 async function documentTools(page){const details=ownButton(page,"Document details");const editor=page.getByRole("textbox",{name:"Section Markdown",exact:true});await details.or(editor).first().waitFor();if(await details.isVisible())await details.click();}
+async function deferCoreReply(app,method,expectedInput,revision){
+ await app.evaluate(({ipcMain},{method,expectedInput,revision})=>{
+  const channel="architect:call",handlers=ipcMain._invokeHandlers,original=handlers.get(channel);
+  let deliver;
+  const barrier=new Promise(resolve=>{deliver=resolve;});
+  const probe=globalThis.__smokeCoreReply={waiting:false,release:()=>{
+   handlers.set(channel,original);delete globalThis.__smokeCoreReply;deliver();
+  }};
+  handlers.set(channel,async(event,calledMethod,input)=>{
+   const reply=await original(event,calledMethod,input);
+   if(calledMethod===method&&reply?.revision===revision&&!probe.waiting&&
+    Object.entries(expectedInput).every(([key,value])=>input?.[key]===value)){
+    probe.waiting=true;await barrier;
+   }
+   return reply;
+  });
+ },{method,expectedInput,revision});
+ return {
+  async wait(){
+   const deadline=Date.now()+6000;
+   while(Date.now()<deadline){
+    if(await app.evaluate(()=>globalThis.__smokeCoreReply.waiting))return;
+    await new Promise(resolve=>setTimeout(resolve,35));
+   }
+   assert.fail("The native "+method+" reply did not reach the deferred IPC response");
+  },
+  release:()=>app.evaluate(()=>globalThis.__smokeCoreReply?.release())
+ };
+}
 async function reopenConfiguration(page){
  await desktopAction(page,"Documents");
  const index=page.getByRole("navigation",{name:"Document index",exact:true});
@@ -233,9 +262,31 @@ try{
  const created=await tool("create_knowledge",create);assert.equal(JSON.parse(created.content[0].text).saved,true);
  const update=await tool("update_knowledge",{id,revision:"1",patch:{summary:"Updated via MCP"}});assert.equal(JSON.parse(update.content[0].text).revision,"2");
  assert.equal((await tool("update_knowledge",{id,revision:"1",patch:{summary:"stale"}})).isError,true);
- await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await assertSharedUi(page,"ai-context",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
+ await desktopAction(page,"Knowledge");
  await knowledgeSearch(page);await page.getByRole("textbox",{name:"Search knowledge",exact:true}).fill("MCP record");
- await page.getByRole("button",{name:/MCP record/}).click();await page.getByText("Updated via MCP",{exact:true}).waitFor();
+ const mcpRecord=page.getByRole("button",{name:"MCP record",exact:true});
+ await mcpRecord.click();await page.getByText("Updated via MCP",{exact:true}).waitFor();
+ await recordTools(page,"MCP record");
+ const knowledgeEditor=page.getByRole("textbox",{name:"Content",exact:true});
+ const knowledgeDraft="Desktop draft started during the Knowledge refresh.";
+ const refreshedBody="MCP updated the Knowledge body during a deferred refresh.";
+ const knowledgeRefresh=await deferCoreReply(app,"note.get",{id},"3");
+ try{
+  const result=await tool("update_knowledge",{id,revision:"2",patch:{body:refreshedBody}});
+  assert.equal(result.isError,false,result.content[0]?.text);
+  await knowledgeRefresh.wait();
+  await knowledgeEditor.fill(knowledgeDraft);
+  await knowledgeRefresh.release();
+  await page.getByText("AI updated this record. Reload before saving; your draft is preserved.",{exact:true}).waitFor();
+  assert.equal(await knowledgeEditor.inputValue(),knowledgeDraft);
+ }finally{await knowledgeRefresh.release();}
+ await desktopTest.confirmRendererAction(page,()=>mcpRecord.click(),true,/Discard unsaved changes/);
+ await page.getByText(refreshedBody,{exact:true}).waitFor();
+ console.log("MCP KNOWLEDGE DRAFT PASS delayed refresh kept new desktop input");
+ await desktopAction(page,"AI context");
+ await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
+ await assertSharedUi(page,"ai-context",{snapshot:true,app});
+ await desktopAction(page,"Knowledge");
  console.log("Local MCP real stdio: scope, compact reads, read-only denial, revocation, create/update, conflict, desktop visibility PASS");
  await desktopAction(page,"Work items");
  await page.getByRole("button",{name:"New work item",exact:true}).click();
@@ -1000,35 +1051,16 @@ try{
  const childBody="MCP updated child during the deferred refresh.";
  const newDraft="Desktop draft started during the refresh.";
  await page.waitForFunction(()=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value==="New section from MCP.");
- await app.evaluate(({ipcMain},{documentId,id})=>{
-  const channel="architect:call",handlers=ipcMain._invokeHandlers,original=handlers.get(channel);
-  let release;
-  const pending=new Promise(resolve=>{release=resolve;});
-  const probe=globalThis.__smokeDocumentRefresh={waiting:false,release:()=>{handlers.set(channel,original);release();}};
-  handlers.set(channel,async(event,method,input)=>{
-   const reply=await original(event,method,input);
-   if(method==="document.section.get"&&input?.documentId===documentId&&input?.id===id&&!probe.waiting){
-    probe.waiting=true;await pending;
-   }
-   return reply;
-  });
- },{documentId:outline.documentId,id:newSection.id});
+ const sectionRefresh=await deferCoreReply(app,"document.section.get",{documentId:outline.documentId,id:newSection.id},"2");
  try{
   const replay=await tool("update_document_section",{documentId:outline.documentId,id:newSection.id,revision:"1",body:childBody});
   assert.equal(replay.isError,false,replay.content[0]?.text);
-  let waiting=false;
-  for(let i=0;i<80&&!waiting;i++){
-   waiting=await app.evaluate(()=>globalThis.__smokeDocumentRefresh.waiting);
-   if(!waiting)await new Promise(resolve=>setTimeout(resolve,35));
-  }
-  assert.equal(waiting,true,"The native section refresh must get to the deferred IPC response");
+  await sectionRefresh.wait();
   await childEditor.fill(newDraft);
-  await app.evaluate(()=>globalThis.__smokeDocumentRefresh.release());
+  await sectionRefresh.release();
   await page.getByText("AI updated this section. Your draft is preserved; reload before saving.",{exact:true}).waitFor();
   assert.equal(await childEditor.inputValue(),newDraft);
- }finally{
-  await app.evaluate(()=>{globalThis.__smokeDocumentRefresh.release();delete globalThis.__smokeDocumentRefresh;});
- }
+ }finally{await sectionRefresh.release();}
  await desktopTest.confirmRendererAction(page,()=>authoredChild.click(),true,/Discard unsaved section changes/);
  await page.waitForFunction(expected=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value===expected,childBody);
  console.log("MCP DOCUMENT DRAFT PASS delayed refresh kept new desktop input");

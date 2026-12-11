@@ -157,6 +157,8 @@ function App(){
   return()=>window.removeEventListener("storage",appearance);
  },[]);
  const listReq=useRef(0),detailReq=useRef(0),linkReq=useRef(0);
+ const draftVersion=useRef(0);
+ const sharedNoteDraftNotice="AI updated this record. Reload before saving; your draft is preserved.";
  const [links,setLinks]=useState<{noteId:string;items:KnowledgeLink[];nextOffset:number|null}|null>(null),[linksBusy,setLinksBusy]=useState(false);
  const [architectureDomain,setArchitectureDomain]=useState<"model"|"ui">("model");
  const [acquiredSource,setAcquiredSource]=useState<{projectId:string;document:StudioDocument}|null>(null);
@@ -219,7 +221,13 @@ function App(){
   return()=>{active=false;};
  },[note?.id,note?.projectId,note?.revision,positionReload]);
  useEffect(()=>{const t=setTimeout(()=>void loadNotes(project,query,archive,0),180);return()=>{clearTimeout(t);listReq.current++;}},[project?.id,query,archive,collectionFilter]);
- useEffect(()=>api.onKnowledgeChanged(change=>{if(change.projectId!==project?.id)return;void loadNotes(project,query,archive,0);if(note?.id===change.id){if(dirty||busy){setMessage("AI updated this record. Reload before saving; your draft is preserved.");}else{void selectNote(change.id);}}}),[project?.id,query,archive,collectionFilter,note?.id,dirty,busy]);
+ useEffect(()=>api.onKnowledgeChanged(change=>{
+  if(change.projectId!==project?.id)return;
+  void loadNotes(project,query,archive,0);
+  if(note?.id!==change.id)return;
+  if(dirty||busy){setMessage(sharedNoteDraftNotice);return;}
+  void selectNote(change.id,false,true);
+ }),[project?.id,query,archive,collectionFilter,note?.id,dirty,busy]);
  function fail(e:unknown){setError(e instanceof Error?e.message:String(e));}
  async function boot(){setError("");try{await api.call("ping");const p=await api.call<Page<Project>>("project.list",{limit:40});setProjects(p.items);setProjectMore(p.nextOffset);const selected=p.items.find(x=>x.id===localStorage.getItem("architect-selected-project"))||p.items[0]||null;const scope=await api.mcpSelectProject(selected?.id??null);setProject(selected);setReady(true);if(scope.errors.length)setMessage(scope.errors.join("; "));}catch(e){setReady(false);fail(e);}}
  async function refreshProjects(){const p=await api.call<Page<Project>>("project.list",{limit:40});setProjects(p.items);setProjectMore(p.nextOffset);}
@@ -229,9 +237,20 @@ function App(){
  function discard(){return !dirty||window.confirm("Discard unsaved changes?");}
  function clear(){setReadingEdit(false);detailReq.current++;setNote(null);setDirty(false);setHistory(null);setOld(null);}
  async function switchProject(p:Project){if(busy||!discard())return;setBusy(true);try{const scope=await api.mcpSelectProject(p.id);clear();setProject(p);setQuery("");setArchive(false);setNotes([]);setMore(null);if(scope.errors.length)setMessage(scope.errors.join("; "));}catch(e){fail(e);}finally{setBusy(false);}}
- async function selectNote(id:string,confirmed=false){if(busy||!project||(!confirmed&&!discard()))return;const token=++detailReq.current;setError("");try{const n=await api.call<Note>("note.get",{projectId:project.id,id});if(token===detailReq.current){if(!n.archived)localStorage.setItem("architect-note:"+n.projectId,n.id);setReadingEdit(false);setNote(n);setDirty(false);setHistory(null);setOld(null);}}catch(e){if(token===detailReq.current)fail(e);}}
+ async function selectNote(id:string,confirmed=false,refresh=false){
+  if(busy||!project||(!confirmed&&!discard()))return;
+  const token=++detailReq.current,version=draftVersion.current;
+  setError("");
+  try{
+   const n=await api.call<Note>("note.get",{projectId:project.id,id});
+   if(token!==detailReq.current)return;
+   if(refresh&&version!==draftVersion.current){setMessage(sharedNoteDraftNotice);return;}
+   if(!n.archived)localStorage.setItem("architect-note:"+n.projectId,n.id);
+   setReadingEdit(false);setNote(n);setDirty(false);setHistory(null);setOld(null);
+  }catch(e){if(token===detailReq.current)fail(e);}
+ }
  function addNote(){if(!project||busy||!discard())return;detailReq.current++;setReadingEdit(true);setArchive(false);setNote({...fresh(project.id),collectionId:collectionFilter&&collectionFilter!=="unfiled"?collectionFilter:null});setDirty(false);setHistory(null);setOld(null);setMessage("");}
- function field<K extends keyof Note>(k:K,v:Note[K]){setNote(n=>n?{...n,[k]:v}:n);setDirty(true);setMessage("");}
+ function field<K extends keyof Note>(k:K,v:Note[K]){draftVersion.current++;setNote(n=>n?{...n,[k]:v}:n);setDirty(true);setMessage("");}
  async function save(){if(!note||busy||note.archived||!note.title.trim()||(note.kind==="Event"&&!note.occurredOn))return;setBusy(true);setError("");try{const n=await api.call<Note>("note.save",note);setNote(n);setDirty(false);setMessage("Saved locally");setHistory(null);await loadNotes(project,query,archive,0);await refreshProjects();}catch(e){fail(e);}finally{setBusy(false);}}
  async function moveNoteToCollection(value:string){
   if(!note||busy||note.archived)return;
@@ -255,7 +274,7 @@ function App(){
  async function exportProject(){if(!project||busy||dirty)return;setBusy(true);try{const r=await api.exportProject(project.id);if(r.exported)setMessage("Project exported (JSON)");}catch(e){fail(e);}finally{setBusy(false);}}
  async function loadHistory(offset=0){if(!note?.revision)return;const token=detailReq.current;try{const r=await api.call<Page<History>>("note.history",{projectId:note.projectId,id:note.id,limit:30,offset});if(token===detailReq.current){setHistory(v=>offset?[...(v||[]),...r.items]:r.items);setHistoryMore(r.nextOffset);}}catch(e){fail(e);}}
  async function showRevision(revision:string){if(!note)return;const token=detailReq.current;try{const r=await api.call<Note>("note.revision",{projectId:note.projectId,id:note.id,revision});if(token===detailReq.current)setOld(r);}catch(e){fail(e);}}
- function copyRevision(){if(!old||!note||note.archived||!discard())return;const {title,kind,summary,body,provenance,visibility,occurredOn,ruleArea}=old;setNote({...note,title,kind,summary,body,provenance,visibility,occurredOn,ruleArea});setOld(null);setDirty(true);}
+ function copyRevision(){if(!old||!note||note.archived||!discard())return;const {title,kind,summary,body,provenance,visibility,occurredOn,ruleArea}=old;draftVersion.current++;setNote({...note,title,kind,summary,body,provenance,visibility,occurredOn,ruleArea});setOld(null);setDirty(true);}
  useEffect(()=>{const f=(e:KeyboardEvent)=>{if(activePage==="knowledge"&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"&&readingEdit&&note&&!note.archived&&!document.querySelector("[aria-modal=true]")){e.preventDefault();void save();}};window.addEventListener("keydown",f);return()=>window.removeEventListener("keydown",f);});
  useEffect(()=>{
   function searchShortcut(e:KeyboardEvent){
