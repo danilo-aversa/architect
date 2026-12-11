@@ -190,7 +190,10 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   if(a.node===b.node&&Math.abs(a.r.y-b.r.y)<1)continue;
   const over=intersect(a.r,b.r),fraction=area(over)/Math.min(area(a.r),area(b.r));
   if(over.width<Math.max(4,Math.min(a.font,b.font)*.4)||over.height<Math.max(3,Math.min(a.r.height,b.r.height)*.3)||fraction<.20)continue;
-  if(!exposed(a)||!exposed(b))continue;
+  // Transparent normal-flow siblings can paint over one another even when hit-testing
+  // returns only the later box. Filter occlusion only for separately positioned layers.
+  const layer=e=>{for(let n=e;n&&n!==root.parentElement;n=n.parentElement)if(["absolute","fixed","sticky"].includes(css(n).position))return n;return null;};
+  if(layer(a.e)!==layer(b.e)&&(!exposed(a)||!exposed(b)))continue;
   const pair=[selector(a.e),selector(b.e)].sort().join("|");if(pairs.has(pair))continue;pairs.add(pair);
   finding("text-overlap",b.e,"Visible text fragments intersect: "+a.text.slice(0,70)+" / "+b.text.slice(0,70),over,{other:selector(a.e),first:a.text,second:b.text,overlapFraction:Number(fraction.toFixed(3)),firstRect:round(a.r),secondRect:round(b.r)});
  }
