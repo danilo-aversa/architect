@@ -299,7 +299,11 @@ struct DocumentOutline {document_id:Option<String>,query:Option<String>,limit:Op
 struct DocumentSection {document_id:String,id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct DocumentSectionUpdate {document_id:String,id:String,revision:String,title:Option<String>,body:Option<String>}
+struct DocumentSectionUpdate {
+    document_id:String,id:String,revision:String,title:Option<String>,body:Option<String>,
+    /// Replace one exact, unique quotation. Use either body or bodyEdit.
+    #[serde(skip_serializing_if="Option::is_none")] body_edit:Option<BodyEdit>,
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct DocumentSectionCreate {document_id:String,id:String,outline_revision:String,parent_id:Option<String>,title:String,body:String}
@@ -495,7 +499,7 @@ impl Architect {
     async fn document_outline(&self, Parameters(a):Parameters<DocumentOutline>)->CallToolResult {self.call("document.shared.outline",a).await}
     #[tool(description="Read one active section of the explicitly shared document. Metadata by default. Supply its revision and bodyOffset=0 to read a UTF-8 window in value. Continue at nextOffset with the same revision until nextOffset is null.")]
     async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
-    #[tool(description="Document write grant: update title and/or body of an existing active section in the explicitly selected document. Supply exact current revision. Omitted fields and hierarchy are preserved. Returns compact saved revision.")]
+    #[tool(description="Update a shared section at its exact revision. Supply title, body or a unique bodyEdit quotation. Requires document write access.")]
     async fn update_document_section(&self, Parameters(a):Parameters<DocumentSectionUpdate>)->CallToolResult {self.call("document.shared.update",a).await}
     #[tool(description="Document write grant: create a root or child section in the selected active document, using a fresh client UUID, exact current outlineRevision, optional active parentId, title and Markdown body. Exact unchanged creation retries return the same record; reread outline after conflicts.")]
     async fn create_document_section(&self, Parameters(a):Parameters<DocumentSectionCreate>)->CallToolResult {self.call("document.shared.create",a).await}
