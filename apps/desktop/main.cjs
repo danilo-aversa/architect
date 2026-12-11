@@ -77,7 +77,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
    if(!trusted(e)||!p||projectAccess.selected!==p.projectId)throw Error("Operation not available.");
    prototypeRuntime.guard(p);
    if(p.baselineRevision===p.revision)throw Error("Choose two distinct revisions");
-   return require("./ux-lab.cjs").compareSourceRevisions({core,projectId:p.projectId,temp:activeTemp,isActive:()=>!storageChanging&&projectAccess.selected===p.projectId&&!!win&&!win.isDestroyed(),id:p.id,baselineRevision:p.baselineRevision,revision:p.revision,theme:p.theme,viewport:p.viewport});
+   return require("./ux-lab.cjs").compareSourceRevisions({core,projectId:p.projectId,temp:activeTemp,isActive:()=>!storageChanging&&projectAccess.selected===p.projectId&&!!win&&!win.isDestroyed(),id:p.id,baselineRevision:p.baselineRevision,revision:p.revision,theme:p.theme,viewport:p.viewport,parameters:p.parameters});
   });
   ipcMain.handle("architect:prototype-record",(e,p)=>{if(!trusted(e))throw Error("Operation not available.");return require("./prototype-quality.cjs").recordLive(prototypeRuntime,p);});
   ipcMain.handle("architect:prototype-diagnostics",(e,p)=>{if(!trusted(e))throw Error("Operation not available.");return require("./prototype-quality.cjs").inspectLive(prototypeRuntime,p);});
