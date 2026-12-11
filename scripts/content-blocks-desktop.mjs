@@ -11,7 +11,7 @@ import desktopTest from "./desktop-test.cjs";
 import storage from "../apps/desktop/storage.cjs";
 import coreClient from "../apps/desktop/core-client.cjs";
 
-const temp=await mkdtemp(join(tmpdir(),"architect-content-blocks-"));
+const temp=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-content-blocks-"));
 const locator=join(temp,"Architect.storage.json");
 const config=storage.ensureDirs(storage.defaults(join(temp,"storage")));
 const {paths}=config;
