@@ -20,7 +20,7 @@ The software runs in a sandboxed Electron guest with project/prototype-scoped or
 
 Authoritative source trees and deduplicated asset bytes are stored in the workspace database under the configured data directory. Backups and project packages carry those bytes and revisions. Compilation outputs are derived in memory. Archiving retains source history. **Information → Delete prototype** removes the source and its history after confirmation, respects existing references and schedules cleanup of that prototype's browser state. Janitor retries interrupted deletion cleanup and expires abandoned staged uploads. Shared content stays available while another saved revision references it.
 
-On Windows, Chromium can fail to open IndexedDB when the configured storage directory is deeply nested. A shorter workspace path allowed the same executable to open the database and persist writes.
+On Windows, Lab uses a short browser storage directory under the configured cache. Architect moves the previous Lab partition at startup to retain IndexedDB and localStorage. Chromium can still fail to open IndexedDB if the full cache path exceeds Windows limits.
 
 The Field Notes example includes IBM Plex Mono under the SIL Open Font License. Its license travels with the source tree in `fonts/OFL.txt`.
 
