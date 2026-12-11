@@ -147,7 +147,7 @@ try{
  await page.getByRole("button",{name:/^Alternative 2/}).click();
  await click(page,"Compare");
  const renders=page.getByRole("img",{name:"Actual project renderer output"});
- await renders.nth(1).waitFor();
+ await renders.nth(1).waitFor().catch(async error=>{throw new Error("Pinned UCS comparison did not render both revisions: "+(await viewer.innerText()).slice(-1600),{cause:error});});
  assert.equal(await renders.count(),2);
  assert.equal(await page.getByRole("combobox",{name:"Native comparison theme"}).count(),0);
  await page.getByText("AI authored screen · r2",{exact:true}).waitFor();
