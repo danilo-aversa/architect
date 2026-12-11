@@ -189,8 +189,8 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
       "work.summary"=>{get_project(c,p)?;let mut counts=json!({"Open":0,"In progress":0,"Done":0,"Archived":0});let mut st=c.prepare("SELECT status,count(*) FROM work_items WHERE project_id=? GROUP BY status")?;let rows=st.query_map([p],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;for (status,n) in rows{counts[&status]=json!(n);}Ok(json!({"counts":counts}))},
       "work.list"=>{get_project(c,p)?;let(l,o)=page(a);let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");let status=a.get("status").and_then(Value::as_str).unwrap_or("");ensure!(["","Open","In progress","Done","Archived"].contains(&status),"Invalid work status filter");
-        let mut st=c.prepare(&format!("SELECT {WORK} FROM work_items WHERE project_id=? AND (?='' OR status=?) AND (?='' OR instr(lower(title||' '||objective||' '||area||' '||printf('W-%04d',number)),lower(?))>0) ORDER BY number LIMIT ? OFFSET ?"))?;
-        let rows=st.query_map(params![p,status,status,q,q,l+1,o],work_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(rows,l,o))},
+        let mut st=c.prepare(&format!("SELECT {WORK} FROM work_items WHERE project_id=?1 AND (?2='' OR status=?2) AND (?3='' OR search_text_contains(title||' '||objective||' '||area||' '||printf('W-%04d',number),?3)) ORDER BY number LIMIT ?4 OFFSET ?5"))?;
+        let rows=st.query_map(params![p,status,super::fold_search_text(q),l+1,o],work_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(rows,l,o))},
       "work.get"=>work(c,p,id(a,"id")?),
       "chat.list"=>{get_project(c,p)?;let(l,o)=page(a);let filter=a.get("availability").and_then(Value::as_str).unwrap_or("");
         ensure!(["","Free","Reserved","Busy","Suspended"].contains(&filter),"Invalid availability");
@@ -198,9 +198,9 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         ensure!(query.len()<=512,"Search too long");
         let mut st=c.prepare(&format!("SELECT {SLOT} FROM chat_slots WHERE project_id=?1
           AND (?2='' OR availability=?2)
-          AND (?3='' OR instr(lower(label||' '||role||' '||area),lower(?3))>0)
+          AND (?3='' OR search_text_contains(label||' '||role||' '||area,?3))
           ORDER BY label,id LIMIT ?4 OFFSET ?5"))?;
-        let rows=st.query_map(params![p,filter,query,l+1,o],slot_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(rows,l,o))},
+        let rows=st.query_map(params![p,filter,super::fold_search_text(query),l+1,o],slot_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(rows,l,o))},
       "chat.get"=>current(c,p,id(a,"id")?),
       "chat.history"=>{let n=id(a,"id")?;slot(c,p,n)?;let(l,o)=page(a);
         let mut st=c.prepare("SELECT id,conversation_id,kind,payload,at FROM chat_events WHERE project_id=? AND slot_id=? ORDER BY rowid DESC LIMIT ? OFFSET ?")?;
@@ -230,12 +230,48 @@ mod tests{
     fn add_chat(c:&mut Connection,p:&str,label:&str)->Value{dispatch(c,"chat.create",&json!({"projectId":p,"requestId":uid(),"id":uid(),"label":label,"role":"Development","area":"UI","provider":"ChatGPT","link":""})).unwrap()}
     fn args(p:&str,v:&Value)->Value{json!({"projectId":p,"requestId":uid(),"id":v["id"],"conversationId":v["conversationId"],"revision":v["revision"]})}
     #[test]
+    fn work_list_folds_accents_before_status_filters_and_paging() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c, "Primary");
+        let other = project(&mut c, "Other");
+        let mut save = |project, title, status| dispatch(&mut c, "work.save", &json!({
+            "projectId":project,"requestId":uid(),"id":uid(),"title":title,"objective":"",
+            "nextAction":"","owner":"","area":"","status":status,"priority":"Normal","links":""
+        })).unwrap();
+        let first = save(&p, "ÉQUIPE opérationnelle", "Open");
+        let second = save(&p, "E\u{301}QUIPE architecture", "Archived");
+        save(&other, "ÉQUIPE autre projet", "Open");
+
+        for query in ["ÉQUIPE", "équipe", "equipe"] {
+            let input = json!({"projectId":p,"query":query,"limit":1});
+            let page = dispatch(&mut c, "work.list", &input).unwrap();
+            assert_eq!(page["items"][0]["id"], first["id"]);
+            assert_eq!(page["nextOffset"], 1);
+            let mut next = input.clone();
+            next["offset"] = page["nextOffset"].clone();
+            let page = dispatch(&mut c, "work.list", &next).unwrap();
+            assert_eq!(page["items"][0]["id"], second["id"]);
+            assert!(page["nextOffset"].is_null());
+
+            let mut open = input;
+            open["status"] = json!("Open");
+            let page = dispatch(&mut c, "work.list", &open).unwrap();
+            assert_eq!(page["items"][0]["id"], first["id"]);
+            assert!(page["nextOffset"].is_null());
+        }
+        let work_id = first["workId"].as_str().unwrap().to_ascii_lowercase();
+        let match_id = dispatch(&mut c, "work.list", &json!({"projectId":p,"query":work_id})).unwrap();
+        assert_eq!(match_id["items"][0]["id"], first["id"]);
+        assert_eq!(match_id["items"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
     fn chat_list_combines_search_availability_and_project_before_paging() {
         let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
         let p = project(&mut c, "Primary");
         let other = project(&mut c, "Other");
-        let alpha = add_chat(&mut c, &p, "Alpha worker");
-        let beta = add_chat(&mut c, &p, "Beta worker");
+        let alpha = add_chat(&mut c, &p, "Alpha WÓRKER");
+        let beta = add_chat(&mut c, &p, "Beta WO\u{301}RKER");
         let coder = add_chat(&mut c, &p, "Coder");
         add_chat(&mut c, &other, "Hidden worker");
         dispatch(&mut c, "chat.suspend", &args(&p, &coder)).unwrap();

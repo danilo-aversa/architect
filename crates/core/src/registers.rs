@@ -342,21 +342,6 @@ fn set_cell(tx:&Transaction<'_>,p:&str,t:&str,a:&Value)->Result<Value>{
         ON CONFLICT(register_id,row_id,column_id) DO UPDATE SET value=excluded.value,revision=excluded.revision,updated_at=excluded.updated_at"),params![t,r,k,v.to_string(),next])?;
     receipt(next)
 }
-pub(super) fn register_search_function(c: &Connection) -> Result<()> {
-    use rusqlite::functions::FunctionFlags;
-    c.create_scalar_function(
-        "register_search_contains",
-        2,
-        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_DIRECTONLY,
-        |ctx| {
-            let text = ctx.get_raw(0).as_str_or_null()?;
-            let query = ctx.get_raw(1).as_str()?;
-            Ok(text.is_some_and(|text| super::fold_search_text(text).contains(query)))
-        },
-    )?;
-    Ok(())
-}
-
 fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
     let mut meta=detail(c,p,t)?;
     let include_references=a["includeReferences"]!=false;
@@ -388,7 +373,7 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
                 FROM json_each(?6))
             SELECT r.id,r.position FROM register_rows r
             LEFT JOIN register_cells sc ON sc.register_id=r.register_id AND sc.row_id=r.id AND sc.column_id=?1
-            WHERE r.register_id=?2 AND (?3='' OR EXISTS(SELECT 1 FROM register_cells f WHERE f.register_id=r.register_id AND f.row_id=r.id AND json_type(f.value)!='null' AND register_search_contains(CAST(json_extract(f.value,'$') AS TEXT),?3)))
+            WHERE r.register_id=?2 AND (?3='' OR EXISTS(SELECT 1 FROM register_cells f WHERE f.register_id=r.register_id AND f.row_id=r.id AND json_type(f.value)!='null' AND search_text_contains(CAST(json_extract(f.value,'$') AS TEXT),?3)))
             AND NOT EXISTS (
                 SELECT 1 FROM rules rule
                 LEFT JOIN register_cells fc ON fc.register_id=r.register_id AND fc.row_id=r.id AND fc.column_id=rule.cid

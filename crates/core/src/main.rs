@@ -60,7 +60,7 @@ fn init_to_version(mut c:Connection,target:i64)->Result<Connection>{
     ensure!((1..=SCHEMA_VERSION).contains(&target),"Unsupported schema version");
     c.busy_timeout(Duration::from_secs(3))?;
     c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
-    registers::register_search_function(&c)?;
+    install_text_search(&c)?;
     let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(version >= 0 && version <= target, "Database belongs to a newer or unsupported Architect version");
     if version == 0 {
@@ -183,6 +183,21 @@ fn archive_note(c:&mut Connection,a:&Value,archive:bool)->Result<Value>{
     ensure!(tx.execute(&format!("UPDATE notes SET archived=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived<>?"),params![archive,p,n,rev(a)?,archive])?==1,"Record changed or is already in that state; reload");
     let v=snapshot(&tx,p,n,if archive{"archived"}else{"restored"})?;tx.commit()?;Ok(v)
 }
+fn install_text_search(c: &Connection) -> Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    c.create_scalar_function(
+        "search_text_contains",
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_DIRECTONLY,
+        |ctx| {
+            let text = ctx.get_raw(0).as_str_or_null()?;
+            let query = ctx.get_raw(1).as_str()?;
+            Ok(text.is_some_and(|text| fold_search_text(text).contains(query)))
+        },
+    )?;
+    Ok(())
+}
+
 fn fold_search_text(value: &str) -> String {
     if value.is_ascii() {
         return value.to_ascii_lowercase();
