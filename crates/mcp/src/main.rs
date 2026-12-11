@@ -159,15 +159,19 @@ struct Patch {
 struct Update { id:String, revision:String, patch:Patch }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct DecisionLinks { id:String,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+struct DecisionLinks {
+    id:String,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>,
+    /// Follow the ordered, uncorrected visible successors. Continue from nextFromId; restart if changeCursor changes.
+    follow_successors:Option<bool>,
+}
 
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct WorkList { query:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+struct WorkList { query:Option<String>,status:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct ChatList { availability:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+struct ChatList { availability:Option<String>,query:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct SharedDetail { id:String,revision:Option<String>,field:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32> }
@@ -230,6 +234,7 @@ struct RepositorySearch {
     kind:Option<String>,
     /// contains (default) or exact (case-sensitive syntax name or text term)
     match_mode:Option<String>,
+    /// Exact indexed file or repository-relative directory ending in / (includes descendants). With a path, partial describes this search.
     path:Option<String>,
     limit:Option<u32>,
     offset:Option<u32>,
@@ -338,7 +343,10 @@ struct StandingRules {rule_area:Option<String>,limit:Option<u32>,cursor:Option<S
 struct GithubSearch {kind:String,query:Option<String>,revision:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct GithubDetail {kind:String,key:String,budget_bytes:Option<u32>,
+struct GithubDetail {
+    kind:Option<String>,key:Option<String>,budget_bytes:Option<u32>,
+    /// UUID of a shared Event imported from the granted GitHub repository. Use instead of kind and key.
+    event_id:Option<String>,
     /// Read a bounded JSON window of pull, actions, jobs, artifacts, release, files or the full evidence object.
     field:Option<String>,revision:Option<String>,body_offset:Option<u64>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -438,17 +446,17 @@ impl Architect {
     async fn get_knowledge(&self, Parameters(a):Parameters<Detail>)->CallToolResult {self.call("context.get",a).await}
     #[tool(description="Read compact changes to AI-visible knowledge since a saved change cursor; use until and nextSince for a stable continuation.")]
     async fn knowledge_changes(&self, Parameters(a):Parameters<Changes>)->CallToolResult {self.call("context.changes",a).await}
-    #[tool(description="Read paginated supersession links between AI-visible active decisions only. Private rationale and unshared endpoints are omitted. Absence of visible links does not prove a decision is current.")]
+    #[tool(description="Read immediate decision links and corrections, or follow the visible successor path from an old decision. The path ends at the last shared decision reachable through active links.")]
     async fn decision_links(&self, Parameters(a):Parameters<DecisionLinks>)->CallToolResult {self.call("context.decision.links",a).await}
     #[tool(description="Create an AI-visible record when the user has enabled writes. Kinds: Note, Requirement, Feature, Decision, Problem, Solution, Glossary, Event. Event requires occurredOn YYYY-MM-DD. Provenance: Declared, Observed, Inferred.")]
     async fn create_knowledge(&self, Parameters(a):Parameters<Create>)->CallToolResult {self.call("context.create",a).await}
     #[tool(description="Patch named fields of an existing AI-visible record at its exact revision, only when writes are enabled. Returns a saved receipt or conflict.")]
     async fn update_knowledge(&self, Parameters(a):Parameters<Update>)->CallToolResult {self.call("context.update",a).await}
-    #[tool(description="List compact work items only when collaboration sharing is enabled. Query or paginate; retrieve one detail separately.")]
+    #[tool(description="List shared work items. Combine a text query with status (Open, In progress, Done or Archived) before paging.")]
     async fn list_work_items(&self, Parameters(a):Parameters<WorkList>)->CallToolResult {self.call("shared.work.list",a).await}
     #[tool(description="Get a work item by UUID or project Work ID (W-0001). Read its summary or one field (objective, nextAction, links) in bounded UTF-8 windows. Use returned revision for continuation.")]
     async fn get_work_item(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("shared.work.get",a).await}
-    #[tool(description="List current chat slots, optionally filtered by Free, Reserved, Busy or Suspended. Requires collaboration sharing. No full history.")]
+    #[tool(description="List shared chat slots. Search label, role or area and optionally filter by availability (Free, Reserved, Busy or Suspended).")]
     async fn list_chat_slots(&self, Parameters(a):Parameters<ChatList>)->CallToolResult {self.call("shared.chat.list",a).await}
     #[tool(description="Read one current chat slot and compact assignment/delivery. Optional field: assignmentBrief, deliveryResult, deliveryNextAction, deliveryLinks, conversationLink. Read-only.")]
     async fn get_chat_slot(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("shared.chat.get",a).await}
@@ -524,7 +532,7 @@ impl Architect {
     async fn github_cache_status(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("github.shared.status",a).await}
     #[tool(description="Search cached GitHub observations in kind issues (includes PRs) or commits. Cached results may be stale or incomplete. Continue with revision and nextOffset.")]
     async fn search_github_cache(&self, Parameters(a):Parameters<GithubSearch>)->CallToolResult {self.call("github.shared.search",a).await}
-    #[tool(description="Read a bounded cached GitHub observation by kind and key. With an explicit evidence grant, select a field for JSON windows. Continue with the same field, its returned revision, and nextOffset as bodyOffset.")]
+    #[tool(description="Read a cached GitHub observation by kind and key, or by the UUID of its imported Event. With an explicit evidence grant, select a field for JSON windows. Continue with the same field, its returned revision, and nextOffset as bodyOffset.")]
     async fn get_github_observation(&self, Parameters(a):Parameters<GithubDetail>)->CallToolResult {self.call("github.shared.get",a).await}
     #[tool(description="Build a bounded read-only packet by UUID or project Work ID (W-0001): current record, linked architecture, optional lexical discovery, and the bound worker slot if any. Requires collaboration sharing or the worker's own active assignment. Not an execution prerequisite.")]
     async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}

@@ -122,10 +122,45 @@ fn links(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let superseded:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM decision_links WHERE project_id=? AND predecessor_id=? AND corrected_at IS NULL)",params![p,n],|r|r.get(0))?;
     let mut result=paged(items,l,o);result["superseded"]=json!(superseded);Ok(result)
 }
+// Each recursive step applies the current project grant before it can become a predecessor.
+fn successor_path(c: &Connection, p: &str, start: &str, a: &Value) -> Result<Value> {
+    ensure!(a["offset"].as_u64().unwrap_or(0) == 0, "Continue a successor path from nextFromId");
+    let limit = a["limit"].as_u64().unwrap_or(12).clamp(1, 20) as usize;
+    let mut statement = c.prepare("WITH RECURSIVE path(id,title,revision,depth) AS (
+        SELECT id,title,revision,0 FROM notes
+        WHERE project_id=?1 AND id=?2 AND kind='Decision' AND visibility='AI' AND archived=0
+        UNION ALL
+        SELECT n.id,n.title,n.revision,path.depth+1 FROM path
+        JOIN decision_links l ON l.project_id=?1 AND l.predecessor_id=path.id AND l.corrected_at IS NULL
+        JOIN notes n ON n.project_id=l.project_id AND n.id=l.successor_id
+        WHERE path.depth<?3 AND n.kind='Decision' AND n.visibility='AI' AND n.archived=0
+    ) SELECT id,title,revision,(SELECT ai_seq FROM projects WHERE id=?1) FROM path ORDER BY depth")?;
+    let mut rows = statement.query(params![p,start,(limit+1) as i64])?;
+    let root = rows.next()?.context("Visible decision not found")?;
+    let revision = root.get::<_,i64>(2)?.to_string();
+    let change_cursor = root.get::<_,i64>(3)?.to_string();
+    let mut successors = Vec::new();
+    while let Some(row) = rows.next()? {
+        let title: String = row.get(1)?;
+        successors.push(json!({"id":row.get::<_,String>(0)?,"revision":row.get::<_,i64>(2)?.to_string(),
+            "title":context::clip(&title,120)}));
+    }
+    let budget = context::budget(a);
+    for count in (0..=limit.min(successors.len())).rev() {
+        let more = count < successors.len();
+        if count == 0 && more { break; }
+        let page = json!({"id":start,"revision":revision,"changeCursor":change_cursor,"successors":&successors[..count],
+            "nextFromId":if more { &successors[count-1]["id"] } else { &Value::Null }});
+        if context::fits(&page,budget)? { return Ok(page); }
+    }
+    bail!("Budget too small for successor path")
+}
 // This projection filters both endpoints before paging. Local-only or archived
 // records, their IDs, and the private rationale are never sent to MCP.
 pub(super) fn shared_links(c:&Connection,a:&Value)->Result<Value>{
-    let p=id(a,"projectId")?;let n=id(a,"id")?;let current=decision(c,p,n)?;
+    let p=id(a,"projectId")?;let n=id(a,"id")?;
+    if a["followSuccessors"]==true { return successor_path(c,p,n,a); }
+    let current=decision(c,p,n)?;
     ensure!(current["visibility"]=="AI"&&current["archived"]==false,"Visible decision not found");
     let (limit,offset)=page(a);let limit=limit.min(20);
     let mut st=c.prepare("SELECT d.id,d.predecessor_id,d.successor_id,d.created_at,d.corrected_at,o.id,o.title,o.revision
@@ -257,6 +292,67 @@ mod tests{
     fn project(c:&mut Connection)->String{super::super::dispatch(c,"project.create",&json!({"name":"Project"})).unwrap()["id"].as_str().unwrap().to_string()}
     fn record(c:&mut Connection,p:&str,kind:&str,date:Value)->Value{
         save_note(c,&json!({"id":uid(),"projectId":p,"title":kind,"kind":kind,"summary":"Summary","body":"Original rationale","provenance":"Declared","visibility":"Local","occurredOn":date})).unwrap()
+    }
+    #[test]
+    fn successor_pages_stop_at_hidden_archived_and_corrected_decisions() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let other = project(&mut c);
+        let ids: Vec<_> = (0..26).map(|_| uid()).collect();
+        let mut links = Vec::new();
+        for (index,id) in ids.iter().enumerate() {
+            save_note(&mut c,&json!({"projectId":p,"id":id,"kind":"Decision","title":format!("Policy {index}"),
+                "visibility":"AI","summary":"","body":"Declared policy","provenance":"Declared"})).unwrap();
+            if index > 0 {
+                let predecessor = &ids[index-1];
+                let prior = get_note(&c,&p,predecessor).unwrap();
+                let link = uid();
+                supersede(&mut c,&p,&json!({"id":predecessor,"revision":prior["revision"],"linkId":link,
+                    "successorId":id,"successorRevision":"1","rationale":"Internal editorial text"})).unwrap();
+                links.push(link);
+            }
+        }
+        let mut query = json!({"projectId":p,"id":ids[0],"followSuccessors":true,"limit":20,"budgetBytes":1024});
+        let initial = shared_links(&c,&query).unwrap();
+        assert!(context::fits(&initial,1024).unwrap());
+        assert!(!initial["nextFromId"].is_null());
+        let mut all = Vec::new();
+        loop {
+            let page = shared_links(&c,&query).unwrap();
+            assert_eq!(page["changeCursor"],initial["changeCursor"]);
+            let rows = page["successors"].as_array().unwrap();
+            all.extend(rows.iter().map(|r| r["id"].as_str().unwrap().to_string()));
+            if page["nextFromId"].is_null() { break; }
+            assert_eq!(page["nextFromId"],rows.last().unwrap()["id"]);
+            query["id"] = page["nextFromId"].clone();
+        }
+        assert_eq!(all,ids[1..]);
+        query["id"]=json!(ids[0]);
+        query["projectId"]=json!(other);
+        assert!(shared_links(&c,&query).is_err());
+        query["projectId"]=json!(p);
+        query["offset"]=json!(1);
+        assert!(shared_links(&c,&query).is_err());
+        query["offset"]=json!(0);
+        let mut third=get_note(&c,&p,&ids[2]).unwrap();
+        third["visibility"]=json!("Local");
+        save_note(&mut c,&third).unwrap();
+        let stopped=shared_links(&c,&query).unwrap();
+        assert_ne!(stopped["changeCursor"],initial["changeCursor"]);
+        assert_eq!(stopped["successors"].as_array().unwrap().len(),1);
+        assert_eq!(stopped["nextFromId"],Value::Null);
+        assert!(!stopped.to_string().contains(&ids[2]));
+        assert!(!stopped.to_string().contains("Internal editorial text"));
+        let mut child_query=query.clone();child_query["id"]=json!(ids[2]);
+        assert!(shared_links(&c,&child_query).is_err());
+        let mut third=get_note(&c,&p,&ids[2]).unwrap();third["visibility"]=json!("AI");
+        let third=save_note(&mut c,&third).unwrap();
+        crate::dispatch(&mut c,"note.archive",&third).unwrap();
+        assert_eq!(shared_links(&c,&query).unwrap()["successors"],stopped["successors"]);
+        correct(&mut c,&p,&json!({"linkId":links[0],"correction":"Wrong predecessor"})).unwrap();
+        let corrected=shared_links(&c,&query).unwrap();
+        assert_eq!(corrected["successors"],json!([]));
+        assert_eq!(corrected["nextFromId"],Value::Null);
     }
     #[test]
     fn github_events_are_local_idempotent_and_portable() {

@@ -400,7 +400,9 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
    if(!["https:","http:"].includes(url.protocol)||url.username||url.password)throw Error("Link unavailable.");
    await require("electron").shell.openExternal(url.href);
   });
-  win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",e=>e.preventDefault());prototypeRuntime.bind(win.webContents);
+  win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",e=>e.preventDefault());
+  // The runtime rejects attachments outside the selected project and prototype session.
+  prototypeRuntime.bind(win.webContents);
   win.on("closed",()=>{win=null;prototypeRuntime.dispose();app.quit();});core.on("unavailable",()=>{prototypeRuntime.projectChanged(null);externalPreview?.disconnect();tunnel?.revoke();try{projectAccess?.clear();}catch{}local?.disable();remote?.disable();stopWorkers();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
   const mainWindow=win;
   let closingDuringLoad=false;

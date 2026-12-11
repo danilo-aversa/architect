@@ -41,8 +41,11 @@ fn get_work_link(c:&Connection,p:&str,i:&str)->Result<Value>{
 }
 fn observation(c:&Connection,p:&str,kind:&str,key:&str)->Result<Value>{
     let meta=link(c,p)?.ok_or_else(||anyhow!("No GitHub repository attached"))?;
+    cached_observation(c,p,kind,key,&meta)
+}
+fn cached_observation(c:&Connection,p:&str,kind:&str,key:&str,meta:&Value)->Result<Value>{
     let raw:String=c.query_row("SELECT record FROM github_records WHERE project_id=? AND kind=? AND key=?",params![p,kind,key],|r|r.get(0)).optional()?.ok_or_else(||anyhow!("Observation is not in the current cache"))?;
-    let mut v=with_url(serde_json::from_str(&raw)?,s(&meta,"fullName")?)?;
+    let mut v=with_url(serde_json::from_str(&raw)?,s(meta,"fullName")?)?;
     v["repositoryId"]=meta["providerId"].clone();Ok(v)
 }
 pub(super) fn local_record(c:&Connection,p:&str,a:&Value)->Result<Value>{
@@ -241,9 +244,24 @@ fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
     context::bounded(result,b)
 }
 fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
-    let meta=shared_scope(c,p,a)?;let kind=valid_kind(a)?;let key=field(a,"key",64,true)?;
-    let raw:String=c.query_row("SELECT record FROM github_records WHERE project_id=? AND kind=? AND key=?",params![p,kind,key],|r|r.get(0)).optional()?.ok_or_else(||anyhow!("Observation is not in the current cache"))?;
-    let v=with_url(serde_json::from_str(&raw)?,s(&meta,"fullName")?)?;
+    let meta=shared_scope(c,p,a)?;
+    let v = if !a["eventId"].is_null() {
+        ensure!(a["kind"].is_null() && a["key"].is_null(), "Choose eventId or kind and key");
+        let (kind,external,url): (String,String,String) = c.query_row(
+            "SELECT s.kind,s.external_id,s.url FROM github_event_sources s
+             JOIN notes n ON n.project_id=s.project_id AND n.id=s.note_id
+             WHERE s.project_id=? AND s.note_id=? AND s.repository_id=?
+             AND n.kind='Event' AND n.visibility='AI' AND n.archived=0",
+            params![p,id(a,"eventId")?,s(&meta,"providerId")?], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))
+        ).optional()?.context("No shared event source in this GitHub attachment")?;
+        // Imported URLs retain the observation key even if the repository is renamed.
+        let key = url.rsplit('/').next().filter(|key| !key.is_empty()).context("Invalid event source URL")?;
+        let observed = cached_observation(c,p,&kind,key,&meta)?;
+        ensure!(observed["externalId"] == external, "The cached observation no longer matches the event source");
+        observed
+    } else {
+        cached_observation(c,p,valid_kind(a)?,field(a,"key",64,true)?,&meta)?
+    };
     if let Some(field)=a["field"].as_str(){
         ensure!(["evidence","pull","actions","jobs","artifacts","release","files"].contains(&field),"Unknown GitHub evidence field");
         ensure!(a["githubEvidence"]==true,"GitHub evidence is not shared on this connection");
@@ -252,7 +270,7 @@ fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
         let value=v.get("evidence").context("No evidence cached for this observation; use Refresh evidence on the desktop")?;
         let section=if field=="evidence"{value}else{value.get(field).context("Field not observed for this selection")?};
         return shared::field_window(a,field,&json!(section.to_string()),json!({"repositoryId":meta["providerId"],
-            "revision":v["evidenceRevision"],"key":key,"checkedAt":v["evidenceCheckedAt"],"encoding":"JSON"}));
+            "revision":v["evidenceRevision"],"key":v["key"],"checkedAt":v["evidenceCheckedAt"],"encoding":"JSON"}));
     }
     ensure!(a["field"].is_null(),"Unknown GitHub observation field");
     let mut result=json!({"repositoryId":meta["providerId"],"revision":meta["revision"],"key":v["key"],"kind":v["kind"],"title":context::clip(s(&v,"title")?,160),"state":v["state"],"updatedAt":v["updatedAt"],"url":v["url"],"provenance":"Observed","coverage":"Cached observation; no live fetch"});
@@ -290,6 +308,53 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn imported_event_lookup_requires_visible_event_and_matching_cached_identity() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = crate::dispatch(&mut c,"project.create",&json!({"name":"Carrier"})).unwrap()["id"].as_str().unwrap().to_owned();
+        let mut cache=json!({"projectId":p,"kind":"issues","page":1,"hasMore":false,
+            "repository":{"providerId":"17","fullName":"owner/old","private":false,"defaultBranch":"main"},
+            "records":[{"key":"8","externalId":"52","kind":"Pull request","title":"Receipt","state":"closed",
+                "updatedAt":"2026-01-03","excerpt":"","author":"owner"}]});
+        let attached=apply(&mut c,&p,&cache).unwrap();
+        let mut event=crate::dispatch(&mut c,"chronology.github.import",&json!({"projectId":p,"repositoryId":"17",
+            "kind":"issues","key":"8","externalId":"52"})).unwrap()["event"].clone();
+        let query=json!({"githubScope":attached["link"]["scopeId"],"eventId":event["id"]});
+        assert!(shared_get(&c,&p,&query).is_err());
+        event["visibility"]=json!("AI");
+        event["title"]=json!("Editorial sign-off");
+        let event=save_note(&mut c,&event).unwrap();
+        let direct=json!({"githubScope":query["githubScope"],"kind":"issues","key":"8"});
+        assert_eq!(shared_get(&c,&p,&query).unwrap(),shared_get(&c,&p,&direct).unwrap());
+        for (key,value) in [("kind",json!("issues")),("key",json!("8")),("githubScope",json!("other")),("field",json!("pull"))] {
+            let mut denied=query.clone();denied[key]=value;
+            assert!(shared_get(&c,&p,&denied).is_err());
+        }
+        cache["expectedRevision"]=attached["link"]["revision"].clone();
+        cache["repository"]["fullName"]=json!("owner/renamed");
+        let renamed=apply(&mut c,&p,&cache).unwrap();
+        assert_eq!(shared_get(&c,&p,&query).unwrap()["url"],"https://github.com/owner/renamed/pull/8");
+        cache["expectedRevision"]=renamed["link"]["revision"].clone();
+        cache["records"][0]["externalId"]=json!("53");
+        let refreshed=apply(&mut c,&p,&cache).unwrap();
+        assert!(shared_get(&c,&p,&query).is_err());
+        cache["expectedRevision"]=refreshed["link"]["revision"].clone();
+        cache["records"][0]["externalId"]=json!("52");
+        let restored=apply(&mut c,&p,&cache).unwrap();
+        assert_eq!(shared_get(&c,&p,&query).unwrap()["key"],"8");
+        cache["expectedRevision"]=restored["link"]["revision"].clone();
+        cache["replace"]=json!(true);
+        cache["repository"]["providerId"]=json!("18");
+        let swapped=apply(&mut c,&p,&cache).unwrap();
+        let mut other_repo=query.clone();other_repo["githubScope"]=swapped["link"]["scopeId"].clone();
+        assert!(shared_get(&c,&p,&other_repo).is_err());
+        cache["expectedRevision"]=swapped["link"]["revision"].clone();
+        cache["repository"]["providerId"]=json!("17");
+        let fresh=apply(&mut c,&p,&cache).unwrap();
+        let mut reconnected=query.clone();reconnected["githubScope"]=fresh["link"]["scopeId"].clone();
+        crate::dispatch(&mut c,"note.archive",&event).unwrap();
+        assert!(shared_get(&c,&p,&reconnected).is_err());
+    }
     #[test]fn stable_attachment_cache_304_and_replacement(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_owned();
         let mut a=json!({"projectId":p,"repository":{"providerId":"123","fullName":"owner/repo","defaultBranch":"main","private":false},"kind":"issues","page":1,"etag":"tag","hasMore":true,"records":[{"key":"1","externalId":"345","kind":"Issue","title":"Issue one","state":"open","updatedAt":"2026-01-01","excerpt":"Test","author":"owner"}]});
