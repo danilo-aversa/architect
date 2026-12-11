@@ -249,7 +249,12 @@ struct SourceRead {
 struct ArchitectureSearch { query:String,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>,domain:Option<String>,subtype:Option<String>,surface:Option<String>,task:Option<String>,state:Option<String>,viewport:Option<String>,modality:Option<String>,archived:Option<bool> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct ArchitectureGet { id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>,field:Option<String>,historical:Option<bool>,archived:Option<bool> }
+struct ArchitectureGet {
+    id:String, revision:Option<String>, body_offset:Option<u64>, budget_bytes:Option<u32>,
+    field:Option<String>, historical:Option<bool>, archived:Option<bool>,
+    /// Exact name within field=operations, fields or states (ASCII case-insensitive). Repeat field and itemName on continuation.
+    item_name:Option<String>,
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct ArchitectureRelations {
@@ -461,7 +466,7 @@ impl Architect {
 
     #[tool(description="Search explicitly shared authored architecture for components, interfaces or contracts. These are declared records, not automatically verified implementation.")]
     async fn search_architecture(&self, Parameters(a):Parameters<ArchitectureSearch>)->CallToolResult {self.call("architecture.shared.search",a).await}
-    #[tool(description="Read one active authored architecture entity; metadata by default, bounded description windows by bodyOffset and revision.")]
+    #[tool(description="Read architecture metadata, a description, a JSON model, or a named operation, data field or state. Continue UTF-8 windows with bodyOffset and revision.")]
     async fn get_architecture_entity(&self, Parameters(a):Parameters<ArchitectureGet>)->CallToolResult {self.call("architecture.shared.get",a).await}
     #[tool(description="Get compact incoming/outgoing architecture relations and AI-visible Knowledge pointers. For source links request targetKind=source; requires separate repository grant and original generation for continuation. Request targetKind=document or section only with a shared document, or work with collaboration sharing. Source pointers are indexed evidence, not proof of implementation.")]
     async fn architecture_relationships(&self, Parameters(a):Parameters<ArchitectureRelations>)->CallToolResult {self.call("architecture.shared.relations",a).await}
