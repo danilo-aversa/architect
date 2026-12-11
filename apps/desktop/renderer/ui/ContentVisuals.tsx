@@ -40,15 +40,43 @@ export function VectorImage({source,label,generated=false}:{source:string;label:
   return <img className="ar-content-visual" src={uri} alt={label} loading="lazy" decoding="async" draggable={false}/>;
 }
 
-type Mermaid=typeof import("mermaid")["default"];
-let engine:Promise<Mermaid>|undefined;
-function offlineMermaid(){
-  return engine??=import("mermaid").then(({default:mermaid})=>{
-    mermaid.initialize({
-      startOnLoad:false,securityLevel:"strict",htmlLabels:false,theme:"neutral",
-      suppressErrorRendering:true,maxTextSize:12000,maxEdges:200,
-    });
-    return mermaid;
+let diagramFrame:Promise<Window>|undefined;
+function diagramRenderer(){
+  return diagramFrame??=new Promise<Window>((resolve,reject)=>{
+    const frame=document.createElement("iframe");
+    frame.src="./mermaid-frame.html";
+    frame.title="Diagram renderer";
+    frame.tabIndex=-1;
+    frame.setAttribute("aria-hidden","true");
+    frame.width="800";
+    frame.height="600";
+    frame.style.cssText="position:fixed;left:-10000px;top:0;border:0;pointer-events:none";
+    frame.onload=()=>frame.contentWindow?resolve(frame.contentWindow):reject(Error("Diagram renderer unavailable"));
+    frame.onerror=()=>{
+      frame.remove();
+      diagramFrame=undefined;
+      reject(Error("Diagram renderer unavailable"));
+    };
+    document.body.append(frame);
+  });
+}
+
+async function renderDiagram(id:string,source:string){
+  const renderer=await diagramRenderer();
+  return new Promise<string>((resolve,reject)=>{
+    const {port1,port2}=new MessageChannel();
+    const timer=window.setTimeout(()=>{
+      port1.close();
+      reject(Error("Diagram rendering timed out"));
+    },30000);
+    port1.onmessage=({data})=>{
+      window.clearTimeout(timer);
+      port1.close();
+      if(typeof data?.svg==="string")resolve(data.svg);
+      else reject(Error("Diagram source unavailable"));
+    };
+    const origin=window.location.protocol==="file:"?"*":window.location.origin;
+    renderer.postMessage({id,source},origin,[port2]);
   });
 }
 
@@ -60,12 +88,8 @@ export function MermaidImage({source,label}:{source:string;label:string}){
     setSvg("");setFailed(false);
     const timer=setTimeout(()=>void (async()=>{
       try{
-        // Document authors control the diagram grammar, never the renderer configuration.
-        if(/^\s*---\s*[\r\n]|%%\s*\{/i.test(source)||source.length>12000)throw Error("Unsupported diagram directive.");
-        const mermaid=await offlineMermaid();
-        if(!active)return;
-        const result=await mermaid.render("content-diagram-"+id,source);
-        if(active)setSvg(result.svg);
+        const diagram=await renderDiagram("content-diagram-"+id,source);
+        if(active)setSvg(diagram);
       }catch{if(active)setFailed(true);}
     })(),120);
     return()=>{active=false;clearTimeout(timer);};
