@@ -845,6 +845,7 @@ try{
  await page.getByRole("button",{name:"Save",exact:true}).click();await page.getByText("Saved locally",{exact:true}).waitFor();
  await knowledgeSearch(page);await page.getByRole("textbox",{name:"Search knowledge",exact:true}).fill("Initial design choice");
  await page.getByRole("button",{name:/Initial design choice/}).click();
+ await page.getByRole("heading",{name:"Initial design choice",level:2,exact:true}).waitFor();
  await recordTools(page);await page.getByRole("button",{name:"Decision links",exact:true}).click();
  await page.getByRole("button",{name:"Choose successor",exact:true}).click();
  await page.getByRole("textbox",{name:"Find successor",exact:true}).fill("Replacement design choice");
@@ -853,8 +854,10 @@ try{
  await page.getByRole("textbox",{name:"Supersession rationale",exact:true}).fill("Simpler persistence");
  await page.getByRole("button",{name:"Save supersession",exact:true}).click();
  await page.getByText("Decision relationship saved",{exact:true}).waitFor();
- await recordTools(page);await page.getByRole("button",{name:"Decision links",exact:true}).click();
+ await ownButton(page,"Read").click();
  await page.getByText("Superseded decision",{exact:true}).waitFor();
+ await page.getByRole("button",{name:"Replacement design choice",exact:true}).waitFor();
+ await recordTools(page);if(!await ownButton(page,"Correct link").isVisible())await page.getByRole("button",{name:"Decision links",exact:true}).click();
  await page.getByRole("button",{name:"Correct link",exact:true}).click();
  await page.getByRole("textbox",{name:"Correction reason",exact:true}).fill("Correction preserves history");
  await page.getByRole("button",{name:"Save correction",exact:true}).click();
