@@ -1,6 +1,6 @@
 const {app,BrowserWindow,ipcMain,dialog,clipboard,Menu,safeStorage,session}=require("electron");
 const {join,resolve,extname}=require("node:path");const {randomUUID}=require("node:crypto");const github=require("./github-client.cjs");
-const {mkdirSync,readdirSync,realpathSync,existsSync,rmSync}=require("node:fs");
+const {mkdirSync,readdirSync,realpathSync,existsSync,rmSync,statSync}=require("node:fs");
 const {mkdtemp,rm}=require("node:fs/promises");const {once}=require("node:events");const {CoreClient}=require("./core-client.cjs");const {LocalAccess,ProjectAccess}=require("./local-access.cjs");const {installedScreen}=require("./ux-lab.cjs");
 const storageApi=require("./storage.cjs");const {registerExternalPreview}=require("./external-preview-ipc.cjs");const {StarterPreviewClient}=require("./ucs-web-starter.cjs");const {AutomaticPreviewClient}=require("./ucs-auto-preview.cjs");let externalPreview,storage;
 const {createArchitectWindow,applyWindowAction,testWindowMode,passiveTestWindow,showTestWindow,cancelPassiveDialogs,watchTestOwner}=require("./window-chrome.cjs");
@@ -311,19 +311,28 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
       await rm(directory,{recursive:true,force:true,maxRetries:3,retryDelay:100}).catch(()=>{});
     }
   }
+  function validateBackupSource(source){
+    const current=join(data,"architect.sqlite");
+    const live=statSync(current,{bigint:true,throwIfNoEntry:false});
+    if(!live)return;
+    const selected=statSync(source,{bigint:true});
+    const sameIdentity=live.ino!==0n&&live.ino===selected.ino&&live.dev===selected.dev;
+    if(sameIdentity||realpathSync(source)===realpathSync(current))throw Error("Choose a backup, not the current workspace database.");
+  }
   let lastRestored=null;
   ipcMain.handle("architect:restore-copy",async e=>{
     if(!trusted(e))throw Error("Operation not available.");
     const source=await dialog.showOpenDialog(win,{title:"Choose a trusted Architect SQLite backup",properties:["openFile"],filters:[{name:"SQLite database",extensions:["sqlite","db"]}]});
     if(source.canceled||!source.filePaths[0])return null;
-    const currentDatabase=join(data,"architect.sqlite");
-    if(existsSync(currentDatabase)&&realpathSync(source.filePaths[0])===realpathSync(currentDatabase))throw Error("Choose a backup, not the current workspace database.");
+    const backup=source.filePaths[0];
+    validateBackupSource(backup);
     const dest=await dialog.showOpenDialog(win,{title:"Choose an empty directory for the restored copy",properties:["openDirectory","createDirectory"]});
     if(dest.canceled||!dest.filePaths[0])return null;
     const directory=storageApi.outside(realpathSync(dest.filePaths[0]),storage.forbidden);
     storageApi.validate({...storage.config,paths:{...paths,data:directory}},storage.forbidden);
     if(directory===realpathSync(data)||readdirSync(directory).length!==0)throw Error("Choose a different empty directory. Existing data is not overwritten.");
-    const receipt=await recoveryCall("data.restore",{source:source.filePaths[0],destination:join(directory,"architect.sqlite")});
+    validateBackupSource(backup);
+    const receipt=await recoveryCall("data.restore",{source:backup,destination:join(directory,"architect.sqlite")});
     lastRestored=directory;return {...receipt,directory};
   });
   async function openWorkspace(directory){

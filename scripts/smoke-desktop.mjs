@@ -1,7 +1,7 @@
 import {_electron as electron} from "playwright";
 import desktopTest from "./desktop-test.cjs";
 const {desktopTestEnvironment}=desktopTest;
-import {mkdtemp,realpath,rm,readFile,mkdir,writeFile,utimes,access} from "node:fs/promises";
+import {mkdtemp,realpath,rm,readFile,mkdir,writeFile,utimes,access,link} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {resolve,join} from "node:path";
 import assert from "node:assert/strict";
@@ -1452,6 +1452,11 @@ try{
  await page.getByRole("button",{name:"Clean now",exact:true}).click();
  const janitor=await page.evaluate(()=>window.architect.janitorRun());assert.ok(janitor.last);assert.ok(janitor.activeTemp.startsWith(initialStorage.paths.temp));await assert.rejects(access(staleLog));await assert.rejects(access(manualLog));await access(keepFile);assert.ok(janitor.categories.data.bytes>0);console.log("JANITOR PASS installed executable automatic cleanup, manual cleanup, protected unknown file and storage inventory");
  await assertSharedUi(page,"settings",{snapshot:true,app});
+ const liveAlias=join(data,"live-database-alias.sqlite");
+ await link(join(initialStorage.paths.data,"architect.sqlite"),liveAlias);
+ await app.evaluate(({dialog},alias)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[alias]});},liveAlias);
+ await page.getByRole("button",{name:"Restore backup to new directory",exact:true}).click();
+ await page.getByRole("status").filter({hasText:"Choose a backup, not the current workspace database"}).waitFor();
  await page.getByRole("button",{name:"Back up database",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Backup saved"}).waitFor();
  await page.evaluate(async p=>window.architect.call("project.update",{projectId:p,name:"Changed after backup",root:null}),project.id);
