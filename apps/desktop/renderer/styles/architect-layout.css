@@ -989,3 +989,6 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .ar-content-executable{block-size:min(64vh,42rem);min-block-size:18rem;position:relative}
 
 .ar-deferred-content{min-block-size:3.5rem}
+
+.wb-modal-window[data-size="fullscreen"]{inline-size:100vw;block-size:100vh;max-inline-size:none;max-block-size:none;margin:0;border-radius:0}
+.wb-modal-window[data-size="fullscreen"] .ar-content-executable{block-size:calc(100vh - 5.5rem);min-block-size:0}

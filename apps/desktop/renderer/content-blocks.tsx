@@ -72,7 +72,7 @@ export function ContentBlockCard({parent,pin}:{parent:Parent;pin:Pin}){
     {block.summary&&<Text as="p">{block.summary}</Text>}
     {block.kind==="reference"?<ProjectReferenceView reference={block.reference} projectId={parent.projectId} title={block.title??"Project source"}
       onRefresh={()=>setRefresh(value=>value+1)}/>:<NativeBlockView projectId={parent.projectId} title={block.title??"Content block"} visual={block as Visual} runtime={block.runtime}/>}
-    {expanded&&<ModalWindow open title={block.title??"Content block"} closeLabel={"Close expanded "+block.kind} size="large" onClose={()=>setExpanded(false)}>
+    {expanded&&<ModalWindow open title={block.title??"Content block"} closeLabel={"Close expanded "+block.kind} size="fullscreen" movable={false} onClose={()=>setExpanded(false)}>
       {block.kind==="reference"?<ProjectReferenceView reference={block.reference} projectId={parent.projectId} title={block.title??"Project source"}
         onRefresh={()=>setRefresh(value=>value+1)}/>:<NativeBlockView projectId={parent.projectId} title={block.title??"Content block"} visual={block as Visual} runtime={block.runtime}/>}
     </ModalWindow>}
@@ -529,7 +529,7 @@ function KnowledgeRuntimePreview({projectId,id,revision,contentTarget}:{projectI
   const [open,setOpen]=useState(false),[error,setError]=useState("");
   return <>
     <Button size="small" icon="play" onClick={()=>{setError("");setOpen(true);}}>Run preview</Button>
-    {open&&<ModalWindow open title="Executable preview" closeLabel="Close executable preview" size="large" movable={false} onClose={()=>setOpen(false)}>
+    {open&&<ModalWindow open title="Executable preview" closeLabel="Close executable preview" size="fullscreen" movable={false} onClose={()=>setOpen(false)}>
       {error&&<Text as="p" role="alert">{error}</Text>}
       <Layout className="ar-content-executable">
         <ExecutableSurface projectId={projectId} id={id} revision={revision} contentTarget={contentTarget} selecting={false}

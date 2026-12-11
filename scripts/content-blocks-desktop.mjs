@@ -56,7 +56,11 @@ try{
   await button(page,"Knowledge actions").click();
   await page.getByRole("menuitem",{name:"New record",exact:true}).click();
   await text(page,"Record title").fill("Mixed record");
-  await text(page,"Content").fill("## Results\n\nObserved results 🌊");
+  const articleInput=text(page,"Content");
+  await articleInput.fill("## Results\n\nObserved results 🌊\n\nConclusions");
+  await articleInput.press("Control+Home");
+  await articleInput.press("ArrowDown");
+  await articleInput.press("ArrowDown");
   await page.getByRole("combobox",{name:"Visibility",exact:true}).selectOption("AI");
   console.log("Writing table");
   await button(page,"Insert content block").click();
@@ -83,7 +87,7 @@ try{
   for(const [name,tag] of [["Offline flow","IMG"],["Quantities","svg"],["Vector sketch","IMG"]]){
     console.log("Checking "+name);
     const visual=page.getByRole("img",{name,exact:true});
-    for(const slot of await page.locator("[data-content-pin]").all())await slot.scrollIntoViewIfNeeded();
+    for(const slot of await page.locator("[data-content-pin]:visible").all())await slot.scrollIntoViewIfNeeded();
     await visual.waitFor();
     assert.equal(await visual.evaluate(element=>element.tagName),tag);
     if(tag==="IMG")await page.waitForFunction(name=>Array.from(document.images).some(image=>image.alt===name&&image.complete&&image.naturalWidth>0),name);
@@ -140,10 +144,13 @@ try{
   await page.getByRole("table",{name:"Measures",exact:true}).getByText("002",{exact:true}).waitFor();
   const mixedBody=await mcp.call("get_knowledge",{id:fixture.note,revision:"2",bodyOffset:0});
   assert.match(mixedBody.body,/Observed results 🌊/);
+  assert(mixedBody.body.indexOf(descriptor.id)<mixedBody.body.indexOf("Conclusions"));
+  const imageId=uid();
   const addedImage=await mcp.call("update_knowledge",{id:fixture.note,revision:"2",patch:{blockEdits:[
-    {op:"put",id:uid(),kind:"image",title:"Project picture",summary:"",payload:{assetHash:asset.hash,alt:"Managed project raster"}}
+    {op:"put",id:imageId,kind:"image",title:"Project picture",summary:"",payload:{assetHash:asset.hash,alt:"Managed project raster"}}
   ]}});
   assert.equal(addedImage.revision,"3");
+  await page.locator('[data-content-pin="'+imageId+'"]').scrollIntoViewIfNeeded();
   await page.getByRole("img",{name:"Managed project raster",exact:true}).waitFor();
 
   const outline=await mcp.call("document_outline",{documentId:fixture.doc});
@@ -201,7 +208,7 @@ try{
   await topBranch.or(expandedBranch).first().waitFor();
   if(await topBranch.isVisible())await topBranch.click();
   await index.getByRole("button",{name:"Nested results",exact:true}).click();
-  for(const slot of await page.locator("[data-content-pin]").all())await slot.scrollIntoViewIfNeeded();
+  for(const slot of await page.locator("[data-content-pin]:visible").all())await slot.scrollIntoViewIfNeeded();
   await page.getByRole("img",{name:"Live forecast",exact:true}).waitFor();
   await page.getByText("Forecast producer",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Run preview",exact:true}).waitFor();
@@ -238,7 +245,7 @@ try{
   await page.getByRole("navigation",{name:"Record index"}).getByRole("button",{name:"Mixed record",exact:true}).click();
   const card=(title)=>page.getByRole("region",{name:title,exact:true});
   const launch=async (title,revision="1")=>{
-    for(const slot of await page.locator("[data-content-pin]").all())await slot.scrollIntoViewIfNeeded();
+    for(const slot of await page.locator("[data-content-pin]:visible").all())await slot.scrollIntoViewIfNeeded();
     await page.waitForFunction(({title,revision})=>Array.from(document.querySelectorAll("section[data-block-revision]"))
       .some(section=>section.getAttribute("aria-label")===title&&section.getAttribute("data-block-revision")===revision),{title,revision});
     await card(title).getByRole("button",{name:"Run preview",exact:true}).click();
@@ -345,11 +352,20 @@ try{
   console.log("PASS focused block discovery, task packet, exact diagram edit, one series values and revision delta");
   console.log("MCP MEASUREMENT "+JSON.stringify({task:"locate diagram source",baseline,selected}));
 
-  const archived=await page.evaluate(({project,note})=>window.architect.call("note.archive",{projectId:project,id:note,revision:"7"}),fixture);
+  await button(page,"Record actions").click();
+  await page.getByRole("menuitem",{name:"Edit or view details",exact:true}).click();
+  await button(page,"History").click();
+  await page.getByRole("region",{name:"Revision history",exact:true}).getByRole("button",{name:/^Revision 6/}).click();
+  await button(page,"Use as draft").click();
+  await button(page,"Save").click();
+  await page.getByText("Saved locally",{exact:true}).waitFor();
+  const restoredDiagram=await source(pointer.blockId,"8","1");
+  assert.match(restoredDiagram.source.text,/\[Finish\]/);
+  const archived=await page.evaluate(({project,note})=>window.architect.call("note.archive",{projectId:project,id:note,revision:"8"}),fixture);
   assert.equal(archived.archived,true);
-  assert.equal((await mcp.call("read_content_blocks",{query:"Published"})).items.length,0);
-  await page.evaluate(({project,note})=>window.architect.call("note.restore",{projectId:project,id:note,revision:"8"}),fixture);
-  assert.equal((await mcp.call("read_content_blocks",{query:"Published"})).items.length,1);
+  assert.equal((await mcp.call("read_content_blocks",{query:"Finish"})).items.length,0);
+  await page.evaluate(({project,note})=>window.architect.call("note.restore",{projectId:project,id:note,revision:"9"}),fixture);
+  assert.equal((await mcp.call("read_content_blocks",{query:"Finish"})).items.length,1);
   await mcp.close();mcp=null;
   grant=await enable(false,false);
   mcp=openPrototypeMcp(join(binaries,"architect-mcp.exe"),grant.configPath);
