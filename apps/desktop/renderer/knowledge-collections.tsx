@@ -33,10 +33,10 @@ export function knowledgeCollectionTree(items:KnowledgeCollection[],active:strin
   return (children.get(parent)??[]).sort((a,b)=>a.name.localeCompare(b.name)).map(item=>{
    const nested=branch(item.id);
    const content=[...nested,...(item.id===active?pages:[])];
-   return {id:item.id,label:item.name,icon:"folder",group:true,selectable:true,children:content.length?content:undefined};
+   return {id:item.id,label:item.name,icon:"folder",group:true,selectable:true,defaultExpanded:item.id===active,children:content.length?content:undefined};
   });
  }
- return [...branch(null),{id:"unfiled",label:"Unfiled",icon:"folder",group:true,selectable:true,children:active==="unfiled"&&pages.length?pages:undefined},{id:"all",label:"All records",icon:"library",group:true,selectable:true,children:active==="all"&&pages.length?pages:undefined}];
+ return [...branch(null),{id:"unfiled",label:"Unfiled",icon:"folder",group:true,selectable:true,defaultExpanded:active==="unfiled",children:active==="unfiled"&&pages.length?pages:undefined},{id:"all",label:"All records",icon:"library",group:true,selectable:true,defaultExpanded:active==="all",children:active==="all"&&pages.length?pages:undefined}];
 }
 
 export function KnowledgeCollectionsDialog({projectId,items,onSaved,onClose}:{

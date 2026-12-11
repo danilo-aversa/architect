@@ -354,6 +354,17 @@ async function readerAudit(){
 }
 
 async function readerListStates(){
+ const search=await contextFor({width:1320,height:850},"dark");
+ try{
+  await boot(search.p);await click(search.p,"Knowledge");await pick(search.p,/Fixture decision/);
+  await click(search.p,"Search knowledge");await field(search.p,"Search knowledge").fill("Fixture standing rule");
+  const result=search.p.getByRole("navigation",{name:"Record index",exact:true}).getByRole("button",{name:"Fixture standing rule",exact:true});
+  await result.waitFor();await result.click();
+  await search.p.getByRole("region",{name:"Record content",exact:true}).getByRole("heading",{name:"Fixture standing rule",exact:true}).waitFor();
+  assert.deepEqual(search.errors,[]);
+ }catch(e){report.errors.push({state:"record-index-search",stage:"interaction",message:String(e).slice(0,2000)});}
+ finally{await search.context.close();}
+
  for(const variant of ["reader-loading","reader-error"]){
   const {context,p,errors}=await contextFor({width:850,height:580},"dark",false,variant);
   try{

@@ -41,8 +41,8 @@ export function RelativeDate({value,now=Date.now()}:{value:number;now?:number}){
   const absolute=new Date(value).toLocaleString("en-GB");
   return <time dateTime={new Date(value).toISOString()} title={absolute} aria-label={relative+" ("+absolute+")"}>{relative}</time>;
 }
-export type TreeNode={id:string;label:string;icon?:IconName;children?:readonly TreeNode[];selectable?:boolean;disabled?:boolean;group?:boolean};
-export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey}:{nodes:readonly TreeNode[];selected:string;onSelect:(id:string)=>void;label?:string;storageKey?:string}){
+export type TreeNode={id:string;label:string;icon?:IconName;children?:readonly TreeNode[];selectable?:boolean;disabled?:boolean;group?:boolean;defaultExpanded?:boolean};
+export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,revealId}:{nodes:readonly TreeNode[];selected:string;onSelect:(id:string)=>void;label?:string;storageKey?:string;revealId?:string}){
  const [remembered,setRemembered]=useState<Record<string,boolean>>(()=>{
   try{return storageKey?JSON.parse(localStorage.getItem(storageKey)??"{}") as Record<string,boolean>:{};}catch{return {};}
  });
@@ -61,9 +61,9 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey}:
  function render(items:readonly TreeNode[]){
   return <ul>{items.map(node=>{
    if(!node.children)return <li key={node.id}>{leaf(node)}</li>;
-   const opened=remembered[node.id]??includesSelection(node);
+   const opened=node.id===revealId||(remembered[node.id]??(node.defaultExpanded||includesSelection(node)));
    return <li key={node.id}><Accordion variant="tree" label={node.label} items={[{id:node.id,label:node.label,content:render(node.children),
-    leading:node.selectable?leaf(node,true):undefined,iconOnly:node.selectable,disabled:node.disabled}]}
+    leading:node.selectable?leaf(node,true):undefined,iconOnly:node.selectable,disabled:node.disabled||node.id===revealId}]}
     opened={opened?[node.id]:[]} onChange={ids=>expand(node.id,ids.length>0)}/></li>;
   })}</ul>;
  }

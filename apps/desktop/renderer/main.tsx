@@ -379,7 +379,7 @@ function App(){
    ]}/>}
   </CollectionHeader>{searchOpen&&<FieldLabel className="search"><Icon name="search"/><FieldInput autoFocus aria-label="Search knowledge" placeholder="Search knowledge" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>}</Layout>
   <Layout className="notes-list"><TreeView key={project.id+":"+archive} nodes={collectionTree} label="Record index" storageKey={"architect-record-tree:"+project.id}
-   selected={note?.revision?"record:"+note.id:noteScope} onSelect={chooseKnowledgeNode}/>
+   selected={note?.revision?"record:"+note.id:noteScope} revealId={query.trim()?noteScope:undefined} onSelect={chooseKnowledgeNode}/>
    {notesError&&<Text as="p" role="alert">{notesError}</Text>}
    {notesPending&&!notes.length&&<Text as="p" role="status">Loading records…</Text>}
    {!notesPending&&!notesError&&(query||collectionFilter)&&!notes.length&&<Text className="list-empty">No matching records</Text>}
