@@ -273,7 +273,7 @@ struct ArchitectureGet {
 struct ArchitectureRelations {
     /// UUID of the subject entity, visible Knowledge record, shared document or section. Supply either id or path.
     id:Option<String>,
-    /// Exact indexed relative file path to find active entities with authored evidence in the shared snapshot.
+    /// Exact repository-relative file or directory ending in /. Finds active entities citing current indexed text. Directory results include the matched path and hash.
     path:Option<String>,
     /// Use note, document or section to find incoming component links. A note also accepts targetKind=source for permitted indexed anchors.
     subject_kind:Option<String>,target_kind:Option<String>,generation:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>,archived:Option<bool> }
