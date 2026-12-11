@@ -33,7 +33,11 @@ pub(super) fn rule_area(a:&Value)->Result<&str>{
 // area rules match the Work Item area exactly (case-insensitive ASCII).
 // Model writes cannot create or change rules. The read never exposes local-only
 // rule IDs, counts, text or references.
-pub(super) fn rules(c:&Connection,a:&Value)->Result<Value>{
+fn rules(c:&Connection,a:&Value)->Result<Value>{
+    Ok(rules_with_position(c,a)?.0)
+}
+
+pub(super) fn rules_with_position(c:&Connection,a:&Value)->Result<(Value,String)>{
     let p=id(a,"projectId")?;let area=rule_area(a)?;let (seq,position)=resume_position(c,p)?;let b=budget(a);
     let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(10).clamp(1,30);
     let key=format!("standing-rules:{}",area.to_ascii_lowercase());
@@ -57,7 +61,7 @@ pub(super) fn rules(c:&Connection,a:&Value)->Result<Value>{
             }break;
         }
     }
-    bounded(envelope(&list),b)
+    Ok((bounded(envelope(&list),b)?,position))
 }
 fn visible(v:&Value)->bool{v["visibility"]=="AI"&&v["archived"]==false}
 pub(super) fn record_change(tx:&Transaction<'_>,p:&str,n:&str,record:&Value)->Result<()>{
@@ -422,13 +426,17 @@ fn overview(c: &Connection, a: &Value) -> Result<Value> {
     let p = id(a, "projectId")?;
     let project = get_project(c, p)?;
     let (seq, position) = resume_position(c, p)?;
-    let mut result = json!({"projectId":p,"name":clip(s(&project,"name")?,256),
-        "changeCursor":seq.to_string(),"resumeCursor":position,
-        "scope":"AI-visible active knowledge only"});
-    if !fits(&result, budget(a))? {
-        result.as_object_mut().unwrap().remove("resumeCursor");
-    }
-    bounded(result, budget(a))
+    let result = json!({"projectId":p,"name":clip(s(&project,"name")?,256),
+        "changeCursor":seq.to_string(),"scope":"AI-visible active knowledge only"});
+    with_resume_cursor(result, position, budget(a))
+}
+
+// Give the existing payload and its continuation fields priority under a tight budget.
+pub(super) fn with_resume_cursor(mut result: Value, position: String, budget: usize) -> Result<Value> {
+    result["resumeCursor"] = Value::String(position);
+    if fits(&result, budget)? { return Ok(result); }
+    result.as_object_mut().unwrap().remove("resumeCursor");
+    bounded(result, budget)
 }
 
 fn feed_bound(c: &Connection, project: &str, token: &str, epoch: &str, mode: Option<&str>) -> Result<i64> {
