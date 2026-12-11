@@ -1,0 +1,449 @@
+//! Immutable, parent-owned payloads. Markdown is authoritative for placement and history.
+use super::*;
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
+use serde::Deserialize;
+use std::{collections::HashSet, ops::Range};
+
+const KIND: &str = "architect-block";
+const MAX_PAYLOAD: usize = 256 * 1024;
+
+pub(super) fn migrate(c: &mut Connection) -> Result<()> {
+    let tx = c.transaction()?;
+    tx.execute_batch("
+        CREATE TABLE content_block_versions (
+            project_id TEXT NOT NULL REFERENCES projects(id),
+            owner_kind TEXT NOT NULL CHECK(owner_kind IN ('knowledge','section')),
+            owner_id TEXT NOT NULL,
+            block_id TEXT NOT NULL,
+            revision INTEGER NOT NULL CHECK(revision > 0),
+            schema_version INTEGER NOT NULL DEFAULT 1,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            PRIMARY KEY(project_id, owner_kind, owner_id, block_id, revision)
+        );
+        PRAGMA user_version=22;
+    ")?;
+    tx.commit()?;
+    Ok(())
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct Pin {
+    id: Uuid,
+    revision: i64,
+}
+
+impl Pin {
+    fn parse(value: &str) -> Option<Self> {
+        let (id, revision) = value.split_once('@')?;
+        let pin = Self { id: Uuid::parse_str(id).ok()?, revision: revision.parse().ok()? };
+        (pin.revision > 0 && id == pin.id.to_string() && revision == pin.revision.to_string()).then_some(pin)
+    }
+
+    fn marker(&self) -> String {
+        format!("\x60\x60\x60{KIND}\n{}@{}\n\x60\x60\x60", self.id, self.revision)
+    }
+}
+
+fn anchors(body: &str) -> Vec<(Pin, Range<usize>)> {
+    if !body.contains(KIND) { return Vec::new(); }
+    let mut depth = 0;
+    let mut reserved = false;
+    let mut pins = Vec::new();
+    for (event, range) in Parser::new(body).into_offset_iter() {
+        match event {
+            Event::Start(tag) => {
+                if depth == 0 {
+                    reserved = matches!(tag, Tag::CodeBlock(CodeBlockKind::Fenced(ref info)) if info.as_ref() == KIND);
+                    if reserved {
+                        let source = body[range.clone()].trim_end_matches(['\r', '\n']);
+                        let mut lines = source.split('\n').map(|line| line.trim_end_matches('\r'));
+                        if let (Some("\x60\x60\x60architect-block"), Some(value), Some("\x60\x60\x60"), None) =
+                            (lines.next(), lines.next(), lines.next(), lines.next())
+                        {
+                            if let Some(pin) = Pin::parse(value) {
+                                pins.push((pin, range.start..range.start + source.len()));
+                            }
+                        }
+                    }
+                }
+                depth += 1;
+            }
+            Event::End(TagEnd::CodeBlock) if reserved => { reserved = false; depth -= 1; }
+            Event::End(_) => depth -= 1,
+            _ => {}
+        }
+    }
+    pins
+}
+
+pub(super) struct Owner<'a> {
+    pub project: &'a str,
+    pub kind: &'static str,
+    pub id: &'a str,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Column {
+    id: Uuid,
+    title: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TableRow {
+    id: Uuid,
+    cells: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Table {
+    columns: Vec<Column>,
+    rows: Vec<TableRow>,
+}
+
+fn table(payload: &Value) -> Result<Table> {
+    let data: Table = serde_json::from_value(payload.clone()).context("Invalid table payload")?;
+    ensure!((1..=64).contains(&data.columns.len()), "A table needs between 1 and 64 columns");
+    let mut columns = HashSet::new();
+    for column in &data.columns {
+        ensure!(columns.insert(column.id), "Duplicate column ID");
+        ensure!(!column.title.trim().is_empty() && column.title.len() <= 256, "Invalid column title");
+        ensure!(["text", "number", "boolean"].contains(&column.kind.as_str()), "Unknown column type");
+    }
+    let mut rows = HashSet::new();
+    for row in &data.rows {
+        ensure!(rows.insert(row.id), "Duplicate row ID");
+        ensure!(row.cells.len() == data.columns.len(), "Each row needs one cell per column");
+        for (cell, column) in row.cells.iter().zip(&data.columns) {
+            ensure!(cell.is_null() || match column.kind.as_str() {
+                "text" => cell.is_string(),
+                "number" => cell.is_number(),
+                "boolean" => cell.is_boolean(),
+                _ => false,
+            }, "Cell does not match the column type");
+        }
+    }
+    Ok(data)
+}
+
+fn validate(kind: &str, data: &Value) -> Result<()> {
+    ensure!(serde_json::to_string(data)?.len() <= MAX_PAYLOAD, "Block payload is too large");
+    match kind {
+        "table" => { table(data)?; }
+        _ => bail!("Unsupported content block kind"),
+    }
+    Ok(())
+}
+
+fn block(c: &Connection, owner: &Owner<'_>, pin: &Pin, with_payload: bool) -> Result<Option<Value>> {
+    let selection = if with_payload { "payload" } else { "NULL" };
+    let sql = format!("SELECT kind,title,summary,schema_version,{selection} FROM content_block_versions
+        WHERE project_id=? AND owner_kind=? AND owner_id=? AND block_id=? AND revision=?");
+    let value = c.query_row(&sql, params![owner.project, owner.kind, owner.id, pin.id.to_string(), pin.revision], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, Option<String>>(4)?))
+    }).optional()?;
+    value.map(|(kind, title, summary, version, payload)| {
+        let mut item = json!({"id":pin.id, "revision":pin.revision.to_string(), "kind":kind,
+            "title":title, "summary":summary, "schemaVersion":version});
+        if let Some(payload) = payload { item["payload"] = serde_json::from_str(&payload)?; }
+        Ok(item)
+    }).transpose()
+}
+
+fn insert(body: &mut String, offset: usize, marker: &str) -> Result<()> {
+    ensure!(body.is_char_boundary(offset), "Invalid UTF-8 insertion offset");
+    ensure!(offset == 0 || offset == body.len() || body.as_bytes()[offset - 1] == b'\n',
+        "Insert at a Markdown line boundary");
+    let before = if offset == 0 { "" } else { "\n\n" };
+    let after = if offset == body.len() { "" } else { "\n\n" };
+    body.insert_str(offset, &format!("{before}{marker}{after}"));
+    Ok(())
+}
+
+fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Value) -> Result<()> {
+    let key = Uuid::parse_str(id(edit, "id")?)?;
+    let operation = s(edit, "op")?;
+    let existing = anchors(body).into_iter().find(|(pin, _)| pin.id == key);
+    let offset = edit.get("bodyOffset").filter(|v| !v.is_null())
+        .map(|v| v.as_u64().and_then(|n| usize::try_from(n).ok()).context("Invalid bodyOffset")).transpose()?;
+    let expected = edit.get("blockRevision").and_then(Value::as_str);
+    ensure!(existing.as_ref().map(|(pin, _)| pin.revision.to_string()).as_deref() == expected,
+        "Block revision conflict; retrieve the parent and block");
+
+    if operation == "remove" || operation == "move" {
+        let (pin, range) = existing.context("Block is not anchored in this parent")?;
+        if operation == "remove" {
+            body.replace_range(range, "");
+        } else {
+            let at = offset.unwrap_or(body.len());
+            ensure!(!range.contains(&at), "Destination is inside the block anchor");
+            let at = if at >= range.end { at - range.len() } else { at };
+            body.replace_range(range, "");
+            insert(body, at, &pin.marker())?;
+            ensure!(anchors(body).iter().any(|(p, _)| p == &pin), "Destination is inside a Markdown code fence or container");
+        }
+        return Ok(());
+    }
+
+    let latest: i64 = tx.query_row("SELECT COALESCE(max(revision),0) FROM content_block_versions
+        WHERE project_id=? AND owner_kind=? AND owner_id=? AND block_id=?",
+        params![owner.project, owner.kind, owner.id, key.to_string()], |r| r.get(0))?;
+    let (kind, title, summary, payload) = if operation == "setCell" {
+        let (pin, _) = existing.as_ref().context("Block is not anchored in this parent")?;
+        let old = block(tx, owner, pin, true)?.context("Block is unavailable")?;
+        ensure!(old["kind"] == "table" && old["schemaVersion"] == 1, "Expected a supported table block");
+        let row_id = id(edit, "rowId")?;
+        let column_id = id(edit, "columnId")?;
+        let mut data = old["payload"].clone();
+        let column = data["columns"].as_array().context("Missing columns")?.iter()
+            .position(|column| column["id"] == column_id).context("Column not found")?;
+        let row = data["rows"].as_array_mut().context("Missing rows")?.iter_mut()
+            .find(|row| row["id"] == row_id).context("Row not found")?;
+        let value = edit.get("value").context("Missing cell value")?;
+        if row["cells"][column] == *value { return Ok(()); }
+        row["cells"][column] = value.clone();
+        ("table".to_owned(), s(&old, "title")?.to_owned(), s(&old, "summary")?.to_owned(), data)
+    } else {
+        ensure!(operation == "put", "Unknown block operation");
+        let kind = field(edit, "kind", 32, true)?;
+        let title = field(edit, "title", 256, true)?.trim();
+        let summary = field(edit, "summary", 512, false)?.trim();
+        if let Some((pin, _)) = &existing {
+            let old = block(tx, owner, pin, false)?.context("Block is unavailable")?;
+            ensure!(old["kind"] == kind && old["schemaVersion"] == 1, "Block kind or schema cannot be changed");
+        }
+        (kind.to_owned(), title.to_owned(), summary.to_owned(), edit["payload"].clone())
+    };
+    ensure!(existing.is_some() || latest == 0, "Block ID already has history; supply a new ID");
+    validate(&kind, &payload)?;
+    let pin = Pin { id: key, revision: latest.checked_add(1).context("Block revision limit reached")? };
+    if let Some((_, range)) = existing {
+        ensure!(offset.is_none(), "Use move to reposition a block");
+        body.replace_range(range, &pin.marker());
+    } else {
+        insert(body, offset.unwrap_or(body.len()), &pin.marker())?;
+    }
+    ensure!(anchors(body).iter().any(|(p, _)| p == &pin), "Block anchor must be outside Markdown fences and containers");
+    tx.execute("INSERT INTO content_block_versions
+        (project_id,owner_kind,owner_id,block_id,revision,kind,title,summary,payload) VALUES(?,?,?,?,?,?,?,?,?)",
+        params![owner.project,owner.kind,owner.id,key.to_string(),pin.revision,kind,title,summary,serde_json::to_string(&payload)?])?;
+    Ok(())
+}
+
+pub(super) fn prepare_body(tx: &Transaction<'_>, owner: &Owner<'_>, old: &str, draft: &str, edits: Option<&Value>) -> Result<String> {
+    let mut body = draft.to_owned();
+    if let Some(edits) = edits.filter(|v| !v.is_null()) {
+        let operations = edits.as_array().context("Expected block edits")?;
+        ensure!(!operations.is_empty() && operations.len() <= 32, "Supply 1–32 block edits");
+        for edit in operations { apply(tx, owner, &mut body, edit)?; }
+    }
+    ensure!(body.len() <= 256 * 1024, "body is too long");
+    if body != old && body.contains(KIND) {
+        let previous: HashSet<_> = anchors(old).into_iter().map(|(pin, _)| pin).collect();
+        let mut seen = HashSet::new();
+        for (pin, _) in anchors(&body) {
+            ensure!(seen.insert(pin.id), "A block can appear only once in its parent");
+            // An unchanged unresolved marker from a plain Markdown import remains readable.
+            if !previous.contains(&pin) {
+                ensure!(block(tx, owner, &pin, false)?.is_some(), "Block revision is unavailable in this parent");
+            }
+        }
+    }
+    Ok(body)
+}
+
+pub(super) fn read(c: &Connection, owner: &Owner<'_>, parent: &Value, a: &Value, shared: bool) -> Result<Value> {
+    let body = s(parent, "body")?;
+    let requested = a.get("blockId").filter(|v| !v.is_null())
+        .map(|_| Uuid::parse_str(id(a, "blockId")?).map_err(anyhow::Error::from)).transpose()?;
+    let with_payload = a["view"] == "data";
+    ensure!(!with_payload || requested.is_some(), "Select a block ID to read its data");
+    let query = fold_search_text(a["query"].as_str().unwrap_or(""));
+    let budget = if shared { context::budget(a) } else { MAX_PAYLOAD + 2048 };
+    let (limit, offset) = page(a);
+    let mut result = json!({"id":owner.id,"revision":parent["revision"],"items":[],"nextOffset":null});
+    let mut matched = 0;
+    for (pin, range) in anchors(body) {
+        if requested.is_some_and(|id| id != pin.id) { continue; }
+        if let Some(revision) = a["blockRevision"].as_str() {
+            ensure!(revision == pin.revision.to_string(), "Block revision is not anchored in this parent revision");
+        }
+        let mut item = block(c, owner, &pin, with_payload)?.unwrap_or_else(||
+            json!({"id":pin.id,"revision":pin.revision.to_string(),"status":"unavailable"}));
+        if !query.is_empty() && !["title","summary","kind"].iter()
+            .any(|k| fold_search_text(item[*k].as_str().unwrap_or("")).contains(&query)) { continue; }
+        matched += 1;
+        if matched <= offset { continue; }
+        if matched > offset + limit {
+            result["nextOffset"] = json!(matched - 1);
+            break;
+        }
+        item["bodyOffset"] = json!(range.start);
+        if shared && with_payload && item["kind"] == "table" && item["schemaVersion"] == 1 {
+            filter_table(&mut item, a, budget)?;
+        }
+        result["items"].as_array_mut().unwrap().push(item);
+        if shared && !context::fits(&result, budget)? {
+            let items = result["items"].as_array_mut().unwrap();
+            items.pop();
+            ensure!(!items.is_empty(), "Block response exceeds budget; request fewer rows or columns");
+            result["nextOffset"] = json!(matched - 1);
+            break;
+        }
+    }
+    Ok(result)
+}
+
+fn filter_table(item: &mut Value, a: &Value, budget: usize) -> Result<()> {
+    let data = table(&item["payload"])?;
+    let row_id = a["rowId"].as_str().map(Uuid::parse_str).transpose()?;
+    let column_id = a["columnId"].as_str().map(Uuid::parse_str).transpose()?;
+    let columns: Vec<_> = data.columns.iter().enumerate()
+        .filter(|(_, c)| column_id.is_none_or(|id| id == c.id)).collect();
+    ensure!(!columns.is_empty(), "Column not found");
+    let rows: Vec<_> = data.rows.iter().filter(|r| row_id.is_none_or(|id| id == r.id)).collect();
+    ensure!(row_id.is_none() || !rows.is_empty(), "Row not found");
+    let offset = a["rowOffset"].as_u64().unwrap_or(0) as usize;
+    let end = offset.saturating_add(a["rowLimit"].as_u64().unwrap_or(50).clamp(1, 200) as usize).min(rows.len());
+    ensure!(offset <= rows.len(), "Invalid row offset");
+    item["payload"] = json!({
+        "columns":columns.iter().map(|(_, c)|json!({"id":c.id,"title":c.title,"type":c.kind})).collect::<Vec<_>>(),
+        "rows":[],"rowCount":rows.len(),"nextRowOffset":null
+    });
+    let mut stop = offset;
+    for row in &rows[offset..end] {
+        let cells = columns.iter().map(|(index, _)| &row.cells[*index]).collect::<Vec<_>>();
+        item["payload"]["rows"].as_array_mut().unwrap().push(json!({"id":row.id,"cells":cells}));
+        if !context::fits(item, budget.saturating_sub(256))? {
+            item["payload"]["rows"].as_array_mut().unwrap().pop();
+            ensure!(stop > offset, "A table row exceeds the response budget; select a column");
+            break;
+        }
+        stop += 1;
+    }
+    if stop < rows.len() { item["payload"]["nextRowOffset"] = json!(stop); }
+    Ok(())
+}
+
+pub(super) fn note_read(c: &Connection, a: &Value, shared: bool) -> Result<Value> {
+    let p = id(a, "projectId")?;
+    let n = id(a, "id")?;
+    let current = get_note(c, p, n)?;
+    if shared {
+        ensure!(current["visibility"] == "AI" && current["archived"] == false, "Record unavailable");
+    }
+    let parent = revision(c, a, current, "SELECT snapshot FROM note_history
+        WHERE project_id=? AND note_id=? AND revision=?", &[&p, &n])?;
+    if shared {
+        ensure!(parent["visibility"] == "AI" && parent["archived"] == false, "Record revision unavailable");
+    }
+    read(c, &Owner { project: p, kind: "knowledge", id:n }, &parent, a, shared)
+}
+
+pub(super) fn revision(c: &Connection, a: &Value, current: Value, sql: &str, scope: &[&dyn rusqlite::ToSql]) -> Result<Value> {
+    if a["revision"].is_null() || a["revision"] == current["revision"] { return Ok(current); }
+    let revision = rev(a)?;
+    let mut args = scope.to_vec();
+    args.push(&revision);
+    let snapshot: String = c.query_row(sql, args.as_slice(), |r| r.get(0)).optional()?.context("Parent revision unavailable")?;
+    Ok(serde_json::from_str(&snapshot)?)
+}
+
+pub(super) fn validate_package(c: &Connection, p: &str) -> Result<()> {
+    let leaked: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM content_block_versions b WHERE b.project_id=?1 AND
+        ((b.owner_kind='knowledge' AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.project_id=?1 AND n.id=b.owner_id))
+        OR (b.owner_kind='section' AND NOT EXISTS(SELECT 1 FROM document_sections s JOIN documents d ON d.id=s.document_id
+            WHERE d.project_id=?1 AND s.id=b.owner_id))))", [p], |r| r.get(0))?;
+    ensure!(!leaked, "Content block has no parent in this project");
+    let mut st = c.prepare("SELECT block_id,schema_version,kind,title,summary,payload FROM content_block_versions WHERE project_id=?")?;
+    let mut rows = st.query([p])?;
+    while let Some(row) = rows.next()? {
+        Uuid::parse_str(&row.get::<_, String>(0)?)?;
+        let title: String = row.get(3)?;
+        let summary: String = row.get(4)?;
+        ensure!(title.len() <= 256 && !title.trim().is_empty() && summary.len() <= 512, "Invalid block description");
+        let payload: String = row.get(5)?;
+        ensure!(payload.len() <= MAX_PAYLOAD, "Block payload is too large");
+        if row.get::<_, i64>(1)? == 1 {
+            validate(row.get_ref(2)?.as_str()?, &serde_json::from_str(&payload)?)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn export(c: &Connection, p: &str, out: &mut impl Write) -> Result<()> {
+    write!(out, ",\"contentBlocks\":[")?;
+    let mut statement = c.prepare("SELECT owner_kind,owner_id,block_id,revision,schema_version,kind,title,summary,payload
+        FROM content_block_versions WHERE project_id=? ORDER BY owner_kind,owner_id,block_id,revision")?;
+    let mut rows = statement.query([p])?;
+    let mut first = true;
+    while let Some(row) = rows.next()? {
+        if !first { write!(out, ",")?; }
+        first = false;
+        serde_json::to_writer(&mut *out, &json!({
+            "ownerKind":row.get_ref(0)?.as_str()?,"ownerId":row.get_ref(1)?.as_str()?,
+            "id":row.get_ref(2)?.as_str()?,"revision":row.get::<_,i64>(3)?.to_string(),
+            "schemaVersion":row.get::<_,i64>(4)?,"kind":row.get_ref(5)?.as_str()?,
+            "title":row.get_ref(6)?.as_str()?,"summary":row.get_ref(7)?.as_str()?,
+            "payload":serde_json::from_str::<Value>(row.get_ref(8)?.as_str()?)?
+        }))?;
+    }
+    write!(out, "]")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_complete_top_level_fences_have_content_pins() {
+        let pin=Pin{id:Uuid::new_v4(),revision:2};
+        let marker=pin.marker();
+        let body=format!("Résumé 🌊\r\n\r\n{}\r\n\r\nText",marker.replace('\n',"\r\n"));
+        let items=anchors(&body);
+        assert_eq!(items,vec![(pin.clone(),17..17+marker.len()+2)]);
+        for sample in [
+            format!("\x60\x60\x60\x60markdown\n{marker}\n\x60\x60\x60\x60"),
+            marker.lines().map(|line|format!("> {line}\n")).collect(),
+            marker.lines().map(|line|format!("    {line}\n")).collect(),
+            marker.trim_end_matches('\x60').to_owned(),
+        ] {
+            assert!(anchors(&sample).is_empty(),"{sample}");
+        }
+    }
+
+    #[test]
+    fn batch_failure_leaves_parent_and_payload_unchanged() -> Result<()> {
+        let mut c=init(Connection::open_in_memory()?)?;
+        let p=dispatch(&mut c,"project.create",&json!({"name":"Blocks"}))?;
+        let n=Uuid::new_v4().to_string();
+        let block=Uuid::new_v4();
+        let row=Uuid::new_v4();
+        let column=Uuid::new_v4();
+        let mut args=json!({"projectId":p["id"],"id":n,"title":"Fixture","kind":"Note",
+            "summary":"","body":"Before","provenance":"Declared","visibility":"AI",
+            "blockEdits":[{"op":"put","id":block,"kind":"table","title":"Values","summary":"","payload":{
+                "columns":[{"id":column,"title":"Number","type":"number"}],"rows":[{"id":row,"cells":[2]}]}}]});
+        let record=dispatch(&mut c,"note.save",&args)?;
+        assert_eq!(record["revision"],"1");
+        args["revision"]=record["revision"].clone();
+        args["body"]=record["body"].clone();
+        args["blockEdits"]=json!([
+            {"op":"setCell","id":block,"rowId":row,"columnId":column,"blockRevision":"1","value":3},
+            {"op":"setCell","id":block,"rowId":row,"columnId":column,"blockRevision":"2","value":"bad"}
+        ]);
+        assert!(dispatch(&mut c,"note.save",&args).is_err());
+        let length:i64=c.query_row("SELECT count(*) FROM content_block_versions",[],|row|row.get(0))?;
+        assert_eq!(length,1);
+        assert_eq!(dispatch(&mut c,"note.get",&args)?,record);
+        Ok(())
+    }
+}

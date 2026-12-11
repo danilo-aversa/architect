@@ -128,9 +128,10 @@ export function MarkdownBlocks({blocks,label="Markdown document",instanceId}:{in
 type ReaderLink={label:string;onSelect:()=>void};
 type ReaderHeading={index:number;level:number;text:string;slug:string;authored?:string};
 
-export function DocumentReader({pageId,title,description,source,label,breadcrumbs=[],previous,next,notice,children}:{
+export function DocumentReader({pageId,title,description,source,label,breadcrumbs=[],previous,next,notice,children,renderContentBlock}:{
  pageId:string;title:string;description?:string;source?:string;label:string;
  breadcrumbs?:readonly ReaderLink[];previous?:ReaderLink;next?:ReaderLink;notice?:ReactNode;children?:ReactNode;
+ renderContentBlock?:(pin:NonNullable<Extract<Block,{kind:"code"}>["contentBlock"]>)=>ReactNode;
 }){
  const id=useId();
  const blocks=useMemo(()=>parseMarkdown(source??""),[source]);
@@ -227,7 +228,9 @@ export function DocumentReader({pageId,title,description,source,label,breadcrumb
     <h2>{title}</h2>
     {description&&<p className="reader-summary">{description}</p>}
     {notice}
-    {!!blocks.length&&<div className="wb-markdown">{blocks.map((block,index)=>renderBlock(block,index,id,documentScope,resolveLink))}</div>}
+    {!!blocks.length&&<div className="wb-markdown">{blocks.map((block,index)=>block.kind==="code"&&block.contentBlock&&renderContentBlock
+      ? <Fragment key={block.contentBlock.id+":"+index}>{renderContentBlock(block.contentBlock)}</Fragment>
+      : renderBlock(block,index,id,documentScope,resolveLink))}</div>}
     {linkError&&<p role="alert">{linkError}</p>}
     {children}
     {(previous||next)&&<nav className="ar-reader-neighbours" aria-label="Adjacent pages">

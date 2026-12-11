@@ -322,6 +322,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "context.overview"=>{let p=id(a,"projectId")?;let project=get_project(c,p)?;bounded(json!({"projectId":p,"name":clip(s(&project,"name")?,256),"changeCursor":sequence(c,p)?.to_string(),"scope":"AI-visible active knowledge only"}),budget(a))},
         "context.search"=>search(c,a),
         "context.get"=>get(c,a),
+        "context.blocks.read"=>content_blocks::note_read(c,a,true),
         "context.changes"=>changes(c,a),
         "context.decision.links"=>chronology::shared_links(c,a),
         "context.rules"=>rules(c,a),
@@ -340,7 +341,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             ensure!(v["kind"]!="Rule","Standing rules are authored in the desktop app");
             ensure!(v["revision"]==a["revision"],"Revision conflict; retrieve current record");
             let patch=a.get("patch").and_then(Value::as_object).ok_or_else(||anyhow!("Patch required"))?;
-            ensure!(!patch.is_empty()&&patch.keys().all(|k|["title","kind","summary","body","bodyEdit","provenance","occurredOn"].contains(&k.as_str())),"Invalid patch field");
+            ensure!(!patch.is_empty()&&patch.keys().all(|k|["title","kind","summary","body","bodyEdit","provenance","occurredOn","blockEdits"].contains(&k.as_str())),"Invalid patch field");
             ensure!(patch.get("kind").is_none_or(|k|k!="Rule"),"Standing rules are authored in the desktop app");
             ensure!(!(patch.contains_key("body") && patch.contains_key("bodyEdit")),"Supply either body or bodyEdit");
             for(k,value)in patch {

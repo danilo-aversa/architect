@@ -92,6 +92,12 @@ fn next_position(c:&Connection,d:&str)->Result<i64>{
 fn save_section(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let d=id(a,"documentId")?;let i=id(a,"id")?;let title=field(a,"title",256,true)?.trim();ensure!(!title.contains(['\r','\n']),"Section title must be one line");let body=field(a,"body",MAX_BODY,false)?;
     let tx=c.transaction()?;active(&doc(&tx,p,d)?)?;
+    let before=if a["revision"].is_null(){None}else{Some(section(&tx,d,i)?)};
+    if let Some(current)=&before {
+        ensure!(current["archived"]==false && current["revision"]==a["revision"],"Section changed or archived; reload");
+    }
+    let body=content_blocks::prepare_body(&tx,&content_blocks::Owner{project:p,kind:"section",id:i},
+        before.as_ref().and_then(|v|v["body"].as_str()).unwrap_or(""),body,a.get("blockEdits"))?;
     let action=if a.get("revision").map_or(true,Value::is_null){
         let parent=optional_id(a,"parentId")?;
         ensure!(depth(&tx,d,parent)?<MAX_DEPTH,"Maximum section depth reached");
@@ -101,13 +107,13 @@ fn save_section(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         tx.execute(&format!("INSERT INTO document_sections(id,document_id,parent_id,position,title,body,updated_at) VALUES(?,?,?,?,?,?,{NOW})"),params![i,d,parent,pos,title,body])?;
         "document.section.created"
     }else{
-        let existing=section(&tx,d,i)?;
+        let existing=before.as_ref().context("Section not found")?;
         if a.get("parentId").is_some(){ensure!(optional_id(a,"parentId")?==existing["parentId"].as_str(),"Use section move to change parent");}
         let expected = rev(a)?;
         ensure!(existing["archived"] == false && rev(&existing)? == expected,
             "Section changed or archived; reload");
         if existing["title"] == title && existing["body"] == body {
-            return Ok(existing);
+            return Ok(existing.clone());
         }
         ensure!(tx.execute(&format!("UPDATE document_sections SET title=?,body=?,revision=revision+1,updated_at={NOW} WHERE document_id=? AND id=? AND revision=? AND archived=0"),params![title,body,d,i,expected])?==1,"Section changed or archived; reload");
         "document.section.updated"
@@ -486,11 +492,12 @@ fn shared_section_update(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     active(&doc(c,p,d)?)?;
     let mut section=section(c,d,i)?;active(&section)?;
     ensure!(rev(&section)?==expected,"Section changed or archived; reload");
-    ensure!(["title","body","bodyEdit"].iter().any(|key| a.get(*key).is_some()),"Provide title, body or bodyEdit");
+    ensure!(["title","body","bodyEdit","blockEdits"].iter().any(|key| a.get(*key).is_some()),"Provide title, body, bodyEdit or blockEdits");
     ensure!(a.get("body").is_none() || a.get("bodyEdit").is_none(),"Supply either body or bodyEdit");
     if let Some(title)=a.get("title"){section["title"]=title.clone();}
     if let Some(body)=a.get("body"){section["body"]=body.clone();}
     if let Some(edit)=a.get("bodyEdit"){context::edit_body(&mut section["body"],edit)?;}
+    if let Some(edits)=a.get("blockEdits"){section["blockEdits"]=edits.clone();}
     let saved=save_section(c,p,&section)?;
     Ok(json!({"saved":true,"documentId":d,"id":i,"revision":saved["revision"]}))
 }
@@ -517,10 +524,24 @@ fn outline_stamp(c:&Connection,d:&str)->Result<String>{
     Ok(format!("{n}:{r}"))
 }
 
+fn read_blocks(c:&Connection,p:&str,a:&Value,shared:bool)->Result<Value>{
+    let d=id(a,"documentId")?;
+    let i=id(a,"id")?;
+    let document=doc(c,p,d)?;
+    let current=section(c,d,i)?;
+    if shared { active(&document)?; active(&current)?; }
+    let parent=content_blocks::revision(c,a,current,"SELECT snapshot FROM document_history
+        WHERE project_id=? AND document_id=? AND record_id=? AND record_kind='section' AND revision=?",&[&p,&d,&i])?;
+    if shared { active(&parent)?; }
+    content_blocks::read(c,&content_blocks::Owner{project:p,kind:"section",id:i},&parent,a,shared)
+}
+
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     match m{
         "document.shared.outline"|"document.shared.get"=>shared_document(c,p,m,a),
+        "document.shared.blocks.read"=>read_blocks(c,p,a,true),
+        "document.section.blocks.read"=>read_blocks(c,p,a,false),
         "document.shared.update"=>shared_section_update(c,p,a),
         "document.shared.create"=>shared_section_create(c,p,a),
         "document.list"=>{

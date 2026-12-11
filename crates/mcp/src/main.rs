@@ -143,9 +143,45 @@ struct Create {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase", deny_unknown_fields)]
 struct BodyEdit { old_text:String, new_text:String }
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(tag="op", rename_all="camelCase", rename_all_fields="camelCase")]
+enum BlockEdit {
+    Put { id:String, block_revision:Option<String>, body_offset:Option<u64>,
+        kind:String, title:String, summary:String, payload:Value },
+    SetCell { id:String, block_revision:String, row_id:String, column_id:String, value:Value },
+    Move { id:String, block_revision:String, body_offset:u64 },
+    Remove { id:String, block_revision:String },
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase")]
+struct ContentBlockRead {
+    /// Knowledge record or Documents section ID.
+    id:String,
+    /// Supply for a section; the independently selected document grant is still required.
+    document_id:Option<String>,
+    /// Exact parent revision. Omit only when starting a read.
+    revision:Option<String>,
+    block_id:Option<String>,
+    block_revision:Option<String>,
+    /// Omit for descriptors. Use data with an exact blockId to request payload data.
+    view:Option<String>,
+    query:Option<String>,
+    offset:Option<u64>,
+    limit:Option<u32>,
+    row_id:Option<String>,
+    column_id:Option<String>,
+    row_offset:Option<u64>,
+    row_limit:Option<u32>,
+    budget_bytes:Option<u32>,
+}
+
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct Patch {
+    /// Atomic block operations. Use pinned block revisions, stable row/column IDs and UTF-8 byte offsets.
+    #[serde(skip_serializing_if="Option::is_none")] block_edits:Option<Vec<BlockEdit>>,
     /// Replace one exact, unique quotation in the body. Include adjacent text to distinguish repeats. Use either body or bodyEdit.
     #[serde(skip_serializing_if="Option::is_none")] body_edit:Option<BodyEdit>,
     #[serde(skip_serializing_if="Option::is_none")] occurred_on:Option<String>,
@@ -313,7 +349,11 @@ struct DocumentSection {document_id:String,id:String,revision:Option<String>,bod
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct DocumentSectionUpdate {
-    document_id:String,id:String,revision:String,title:Option<String>,body:Option<String>,
+    /// Atomic block operations. Use pinned block revisions, stable row/column IDs and UTF-8 byte offsets.
+    #[serde(skip_serializing_if="Option::is_none")] block_edits:Option<Vec<BlockEdit>>,
+    document_id:String,id:String,revision:String,
+    #[serde(skip_serializing_if="Option::is_none")] title:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")] body:Option<String>,
     /// Replace one exact, unique quotation. Use either body or bodyEdit.
     #[serde(skip_serializing_if="Option::is_none")] body_edit:Option<BodyEdit>,
 }
@@ -526,6 +566,11 @@ impl Architect {
     async fn document_outline(&self, Parameters(a):Parameters<DocumentOutline>)->CallToolResult {self.call("document.shared.outline",a).await}
     #[tool(description="Read one active section of the explicitly shared document. Metadata by default. Supply its revision and bodyOffset=0 to read a UTF-8 window in value. Continue at nextOffset with the same revision until nextOffset is null.")]
     async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
+    #[tool(description="Discover anchored blocks in one Knowledge record or shared Documents section. Descriptors omit payloads. Request one block's data by exact block ID and revision; table rows and columns can be read independently.")]
+    async fn read_content_blocks(&self, Parameters(a):Parameters<ContentBlockRead>)->CallToolResult {
+        let method=if a.document_id.is_some(){"document.shared.blocks.read"}else{"context.blocks.read"};
+        self.call(method,a).await
+    }
     #[tool(description="Update a shared section at its exact revision. Supply title, body or a unique bodyEdit quotation. Requires document write access.")]
     async fn update_document_section(&self, Parameters(a):Parameters<DocumentSectionUpdate>)->CallToolResult {self.call("document.shared.update",a).await}
     #[tool(description="Document write grant: create a root or child section in the selected active document, using a fresh client UUID, exact current outlineRevision, optional active parentId, title and Markdown body. Exact unchanged creation retries return the same record; reread outline after conflicts.")]

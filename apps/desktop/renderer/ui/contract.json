@@ -485,6 +485,10 @@
     "WorkspacePage"
   ],
   "featureComposition": [
+    "ContentBlockCard",
+    "ContentBlockEditor",
+    "ContentTable",
+    "ContentTableEditor",
     "Overview",
     "App",
     "ArchitectureBacklinks",
