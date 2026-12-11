@@ -16,6 +16,8 @@ fn stage_copy(c: &Connection, staged: &Path, rebuilding:bool) -> Result<Value> {
 
     let mut copy = open_sqlite(staged, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let version:i64=copy.query_row("PRAGMA user_version",[],|row|row.get(0))?;
+    // Each published copy can evolve independently, even when opened directly as a workspace.
+    if version>=24 { copy.execute("UPDATE projects SET ai_epoch=randomblob(12)",[])?; }
     // Interrupted uploads are disposable and must not be restored as authored data.
     if version>=21 && copy.execute("DELETE FROM source_uploads",[])? > 0 { copy.execute_batch("VACUUM")?; }
     if rebuilding && version>=21 {
@@ -130,6 +132,13 @@ mod tests{
         let receipt=restore(&backup,&restored).unwrap();assert_eq!(receipt["restored"],true);
         assert!(restore(&backup,&restored).is_err());assert!(restore(&backup,&db).is_err());
         let mut copy=open(&restored).unwrap();assert_eq!(get_project(&copy,&p).unwrap()["name"],"Original");
+        let source_cursor=context::dispatch(&mut c,"context.overview",&json!({"projectId":p})).unwrap()["resumeCursor"].clone();
+        assert!(context::dispatch(&mut copy,"context.changes",&json!({"projectId":p,"since":source_cursor})).is_err());
+        let mut saved=open(&backup).unwrap();
+        let backup_cursor=context::dispatch(&mut saved,"context.overview",&json!({"projectId":p})).unwrap()["resumeCursor"].clone();
+        assert_ne!(source_cursor,backup_cursor);
+        assert!(context::dispatch(&mut copy,"context.changes",&json!({"projectId":p,"since":backup_cursor})).is_err());
+        drop(saved);
         super::super::dispatch(&mut copy,"project.update",&json!({"projectId":p,"name":"Restored change","root":null})).unwrap();
         assert_eq!(get_project(&c,&p).unwrap()["name"],"Original");
         drop(copy);

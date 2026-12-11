@@ -353,12 +353,67 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
         base["bodyAvailable"]=json!(!body.is_empty());bounded(base,b)
     }
 }
+pub(super) fn migrate_change_cursors(c: &mut Connection) -> Result<()> {
+    let tx = c.transaction()?;
+    // Portable imports insert the authored project columns and get a new local epoch.
+    tx.execute_batch("
+        ALTER TABLE projects ADD COLUMN ai_epoch BLOB;
+        UPDATE projects SET ai_epoch=randomblob(12);
+        CREATE TRIGGER projects_ai_epoch AFTER INSERT ON projects BEGIN
+            UPDATE projects SET ai_epoch=randomblob(12) WHERE id=NEW.id;
+        END;
+        PRAGMA user_version=24;
+    ")?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn feed_position(c: &Connection, project: &str) -> Result<(i64, String)> {
+    c.query_row("SELECT ai_seq,hex(ai_epoch) FROM projects WHERE id=?", [project],
+        |r| Ok((r.get(0)?, r.get(1)?))).optional()?.context("Project not found")
+}
+
+fn overview(c: &Connection, a: &Value) -> Result<Value> {
+    let p = id(a, "projectId")?;
+    let project = get_project(c, p)?;
+    let (seq, epoch) = feed_position(c, p)?;
+    let mut result = json!({"projectId":p,"name":clip(s(&project,"name")?,256),
+        "changeCursor":seq.to_string(),"resumeCursor":format!("{epoch}.{seq}"),
+        "scope":"AI-visible active knowledge only"});
+    if !fits(&result, budget(a))? {
+        result.as_object_mut().unwrap().remove("resumeCursor");
+    }
+    bounded(result, budget(a))
+}
+
+fn feed_bound(token: &str, epoch: &str, mode: Option<&str>) -> Result<i64> {
+    let mut parts = token.split('.');
+    ensure!(parts.next() == Some(epoch), "Change cursor belongs to another project or store; restart with since=start");
+    let seq = parts.next().context("Invalid change cursor")?.parse::<i64>().context("Invalid change cursor")?;
+    if let Some(tag) = parts.next() {
+        ensure!(Some(tag) == mode && parts.next().is_none(), "Change cursor mode changed; keep the original until and latestPerRecord");
+    }
+    Ok(seq)
+}
 fn changes(c:&Connection,a:&Value)->Result<Value>{
-    let p=id(a,"projectId")?;let current=sequence(c,p)?;let since=s(a,"since")?.parse::<i64>().context("Invalid change cursor")?;
-    let until=a.get("until").and_then(Value::as_str).map(str::parse::<i64>).transpose()?.unwrap_or(current);
+    let p = id(a, "projectId")?;
+    let (current, epoch) = feed_position(c, p)?;
+    let lower = s(a, "since")?;
+    let upper = a.get("until").and_then(Value::as_str);
+    let latest = a["latestPerRecord"].as_bool().unwrap_or(false);
+    let mode = if latest { "l" } else { "r" };
+    let scoped = lower == "start" || lower.contains('.');
+    let (since, until) = if scoped {
+        let since = if lower == "start" { 0 } else { feed_bound(lower, &epoch, None)? };
+        let until = upper.map(|token| feed_bound(token, &epoch, Some(mode))).transpose()?.unwrap_or(current);
+        (since, until)
+    } else {
+        let since = lower.parse::<i64>().context("Invalid change cursor")?;
+        let until = upper.map(str::parse::<i64>).transpose().context("Use matching numeric or scoped change cursors")?.unwrap_or(current);
+        (since, until)
+    };
     ensure!(since>=0&&since<=until&&until<=current,"Change cursor out of range; request orientation");
     let b=budget(a);let limit=a.get("limit").and_then(Value::as_i64).unwrap_or(20).clamp(1,100);
-    let latest = a["latestPerRecord"].as_bool().unwrap_or(false);
     let query = if latest {
         "SELECT seq,entity_id,action,revision,at FROM ai_changes
          WHERE project_id=?1 AND seq IN (
@@ -371,11 +426,14 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
     };
     let mut st=c.prepare(query)?;
     let rows=st.query_map(params![p,since,until,limit+1],|r|Ok(json!({"sequence":r.get::<_,i64>(0)?.to_string(),"id":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?,"at":r.get::<_,String>(4)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let lower_sequence = since.to_string();
+    let upper_sequence = until.to_string();
+    let upper_token = if scoped { format!("{epoch}.{until}.{mode}") } else { upper_sequence.clone() };
     let envelope=|items:&Vec<Value>| {
         let more = items.len() < rows.len();
-        let mut result=json!({"projectId":p,"items":items,"until":until.to_string(),
-            "nextSince":if more {items.last().map(|v|v["sequence"].clone()).unwrap_or(json!(since.to_string()))} else {json!(until.to_string())},
-            "hasMore":more});
+        let next = if more { items.last().and_then(|row| row["sequence"].as_str()).unwrap_or(&lower_sequence) } else { &upper_sequence };
+        let next_since = if scoped { format!("{epoch}.{next}") } else { next.to_owned() };
+        let mut result=json!({"projectId":p,"items":items,"until":upper_token,"nextSince":next_since,"hasMore":more});
         if latest { result["latestPerRecord"]=json!(true); }
         result
     };
@@ -396,7 +454,7 @@ pub(super) fn edit_body(value:&mut Value,edit:&Value)->Result<()> {
 fn receipt(v:&Value)->Value{json!({"projectId":v["projectId"],"id":v["id"],"revision":v["revision"],"saved":true})}
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
-        "context.overview"=>{let p=id(a,"projectId")?;let project=get_project(c,p)?;bounded(json!({"projectId":p,"name":clip(s(&project,"name")?,256),"changeCursor":sequence(c,p)?.to_string(),"scope":"AI-visible active knowledge only"}),budget(a))},
+        "context.overview"=>overview(c,a),
         "context.search"=>search(c,a),
         "context.get"=>get(c,a),
         "context.blocks.read"=>content_blocks::note_read(c,a,true),
@@ -846,6 +904,38 @@ mod tests{
         assert!(last["nextCursor"].is_null());
         let ids = [&first["items"][0]["id"], &last["items"][0]["id"]];
         assert!(ids.contains(&&freight["id"]) && ids.contains(&&crane["id"]));
+    }
+
+    #[test]
+    fn scoped_change_positions_bind_project_copy_and_paging_mode() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c, "Dispatch");
+        let other = project(&mut c, "Survey");
+        let args = json!({"projectId":p});
+        let origin = overview(&c, &args).unwrap();
+        assert_eq!(origin["changeCursor"], "0");
+        add(&mut c, &p, "North", "AI", "Opened");
+        add(&mut c, &p, "South", "AI", "Closed");
+        let page = changes(&c, &json!({"projectId":p,"since":origin["resumeCursor"],
+            "latestPerRecord":true,"limit":1})).unwrap();
+        assert_eq!(page["hasMore"], true);
+        let mut next = json!({"projectId":p,"since":page["nextSince"],"until":page["until"],"latestPerRecord":true});
+        add(&mut c, &p, "West", "AI", "Pending");
+        let end = changes(&c, &next).unwrap();
+        assert_eq!(end["hasMore"], false);
+        assert_eq!(end["items"][0]["sequence"], "2");
+        assert_eq!(end["until"], page["until"]);
+        next["latestPerRecord"] = json!(false);
+        assert!(changes(&c, &next).is_err());
+        assert!(changes(&c, &json!({"projectId":other,"since":origin["resumeCursor"]})).is_err());
+        assert!(changes(&c, &json!({"projectId":other,"since":"start","until":page["until"],"latestPerRecord":true})).is_err());
+        let delta = changes(&c, &json!({"projectId":p,"since":end["nextSince"]})).unwrap();
+        assert_eq!(delta["items"].as_array().unwrap().len(), 1);
+        assert_eq!(delta["items"][0]["sequence"], "3");
+        let legacy = changes(&c, &json!({"projectId":p,"since":"1","until":"2"})).unwrap();
+        assert_eq!(legacy["nextSince"], "2");
+        let replay = changes(&c, &json!({"projectId":p,"since":"start"})).unwrap();
+        assert_eq!(replay["items"].as_array().unwrap().len(), 3);
     }
 
     #[test]fn search_cursor_and_idempotent_create(){
