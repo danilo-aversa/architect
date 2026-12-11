@@ -336,6 +336,8 @@ struct UnifiedSearch {
 #[serde(rename_all="camelCase")]
 struct TaskContext {
     id:String,query:Option<String>,budget_bytes:Option<u32>,
+    /// Return only authored architecture links, including via visible Knowledge. Start at 0, or at linkedArchitecture.length after a packet with linkedMore and no linksOmitted. Follow nextOffset.
+    architecture_offset:Option<u32>,
     /// Reuse a prior packet. Apply changed fields and remove listed keys, or retain it on unchanged.
     known_packet_revision:Option<String>,
 }
