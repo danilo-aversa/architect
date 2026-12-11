@@ -498,6 +498,7 @@
     "ContentBlockEditor",
     "ContentTable",
     "ContentTableEditor",
+    "ContentSourceEditor",
     "KnowledgeRuntimePreview",
     "ProjectReferenceView",
     "ReferenceEditor",

@@ -145,6 +145,9 @@ fn validate(kind: &str, data: &Value) -> Result<()> {
         "drawing" => { field(data, "source", MAX_PAYLOAD, true)?; }
         "chart" => chart(data)?,
         "reference" => references::validate(data)?,
+        "interactive" => {
+            ensure!(data["format"]=="architect-source-v1" && ui_assets::valid_hash(s(data,"rootHash")?), "Invalid executable source pointer");
+        }
         "image" => {
             ensure!(ui_assets::valid_hash(s(data,"assetHash")?), "Invalid managed image reference");
             field(data,"alt",512,true)?;
@@ -314,7 +317,12 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
     let latest: i64 = tx.query_row("SELECT COALESCE(max(revision),0) FROM content_block_versions
         WHERE project_id=? AND owner_kind=? AND owner_id=? AND block_id=?",
         params![owner.project, owner.kind, owner.id, key.to_string()], |r| r.get(0))?;
-    let (kind, title, summary, mut payload) = if operation == "setCell" {
+    let (kind, title, summary, mut payload) = if operation == "editSource" {
+        let (pin, _)=existing.as_ref().context("Block is not anchored in this parent")?;
+        let old=block(tx,owner,pin,false)?.context("Block unavailable")?;
+        ensure!(old["kind"]=="interactive" && old["schemaVersion"]==1,"Expected an interactive content block");
+        ("interactive".to_owned(),s(&old,"title")?.to_owned(),s(&old,"summary")?.to_owned(),edit.clone())
+    } else if operation == "setCell" {
         let (pin, _) = existing.as_ref().context("Block is not anchored in this parent")?;
         let old = block(tx, owner, pin, true)?.context("Block is unavailable")?;
         ensure!(old["kind"] == "table" && old["schemaVersion"] == 1, "Expected a supported table block");
@@ -342,6 +350,14 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
     };
     ensure!(existing.is_some() || latest == 0, "Block ID already has history; supply a new ID");
     if kind=="reference" { references::capture(tx,owner.project,&mut payload,scope)?; }
+    if kind=="interactive" {
+        let old=existing.as_ref().map(|(pin,_)|block(tx,owner,pin,true)).transpose()?.flatten();
+        let initial=old.as_ref().and_then(|block|block["payload"]["rootHash"].as_str());
+        payload=architecture::source::edit_owned_tree(tx,owner.project,&key.to_string(),initial,&payload)?;
+        if old.as_ref().is_some_and(|old|old["payload"]==payload&&old["title"]==title&&old["summary"]==summary){
+            return Ok(());
+        }
+    }
     validate(&kind, &payload)?;
     if kind=="image" {
         ensure!(ui_assets::exists(tx,owner.project,s(&payload,"assetHash")?)?, "Managed image unavailable in this project");
@@ -386,8 +402,12 @@ pub(super) fn read(c: &Connection, owner: &Owner<'_>, parent: &Value, a: &Value,
     let body = s(parent, "body")?;
     let requested = a.get("blockId").filter(|v| !v.is_null())
         .map(|_| Uuid::parse_str(id(a, "blockId")?).map_err(anyhow::Error::from)).transpose()?;
-    let with_payload = a["view"] == "data";
-    ensure!(!with_payload || requested.is_some(), "Select a block ID to read its data");
+    let view=a["view"].as_str().unwrap_or("outline");
+    ensure!(["outline","data","source"].contains(&view),"Unknown content block view");
+    let with_payload = view!="outline";
+    ensure!(!with_payload || requested.is_some(), "Select a block ID to read its content");
+    ensure!(view!="source" || a["revision"].is_string() && a["blockRevision"].is_string(),
+        "Pin the parent and block revisions before reading source");
     let query = fold_search_text(a["query"].as_str().unwrap_or(""));
     let budget = if shared { context::budget(a) } else { MAX_PAYLOAD + 2048 };
     let (limit, offset) = page(a);
@@ -409,6 +429,16 @@ pub(super) fn read(c: &Connection, owner: &Owner<'_>, parent: &Value, a: &Value,
             break;
         }
         item["bodyOffset"] = json!(range.start);
+        if view=="source" {
+            return read_source(c,owner,parent,&pin,&item,a,shared,budget);
+        }
+        if view=="data" && !shared && item["kind"]=="interactive" && item["schemaVersion"]==1 {
+            let document=a["documentId"].as_str();
+            let hash=ui_assets::hash_value(format!("content/{}/{}/{}",document.unwrap_or("knowledge"),owner.id,pin.id).as_bytes());
+            let mount=format!("{}-{}-{}-{}-{}",&hash[..8],&hash[8..12],&hash[12..16],&hash[16..20],&hash[20..32]);
+            item["runtime"]=json!({"id":mount,"revision":pin.revision.to_string(),
+                "target":{"parentId":owner.id,"documentId":document,"parentRevision":parent["revision"],"blockId":pin.id}});
+        }
         if with_payload && item["kind"] == "reference" && item["schemaVersion"] == 1 {
             item["reference"]=references::read(c,owner.project,&item["payload"],a,shared);
             if shared { item.as_object_mut().unwrap().remove("payload"); }
@@ -426,6 +456,33 @@ pub(super) fn read(c: &Connection, owner: &Owner<'_>, parent: &Value, a: &Value,
         }
     }
     Ok(result)
+}
+
+fn read_source(c:&Connection,owner:&Owner<'_>,parent:&Value,pin:&Pin,item:&Value,a:&Value,shared:bool,budget:usize)->Result<Value>{
+    ensure!(item["schemaVersion"]==1,"Block source is unavailable");
+    let mut result=json!({"id":owner.id,"revision":parent["revision"],"blockId":pin.id,"blockRevision":pin.revision.to_string()});
+    if item["kind"]=="interactive" {
+        let source=json!({"offset":a["sourceOffset"],"limit":a["sourceLimit"],"path":a["path"],"section":a["section"],
+            "encoding":a["encoding"],"prefix":a["prefix"],"revision":pin.revision.to_string()});
+        let root=s(&item["payload"],"rootHash")?;
+        result["source"]=architecture::source::read_owned_tree(c,owner.project,&pin.id.to_string(),
+            &pin.revision.to_string(),root,&source,if shared { budget.saturating_sub(400) } else { 2*1024*1024 })?;
+    }else{
+        ensure!(item["kind"]=="diagram" || item["kind"]=="drawing","This block has no source document");
+        let text=s(&item["payload"],"source")?;
+        let offset=a["sourceOffset"].as_u64().unwrap_or(0) as usize;
+        ensure!(text.is_char_boundary(offset),"Invalid UTF-8 source offset");
+        let read=a["sourceLimit"].as_u64().unwrap_or(u32::MAX as u64) as usize;
+        let window=context::clip(&text[offset..],read);
+        ensure!(!window.is_empty()||offset==text.len(),"Source window does not fit the next character");
+        return context::bounded_text(window,budget,|part|{
+            let mut value=result.clone();
+            let next=offset+part.len();
+            value["source"]=json!({"text":part,"offset":offset,"size":text.len(),"nextOffset":(next<text.len()).then_some(next)});
+            value
+        },"block source");
+    }
+    if shared { context::bounded(result,budget) } else { Ok(result) }
 }
 
 fn filter_table(item: &mut Value, a: &Value, budget: usize) -> Result<()> {
@@ -466,6 +523,7 @@ pub(super) fn note_read(c: &Connection, a: &Value, shared: bool) -> Result<Value
     if shared {
         ensure!(current["visibility"] == "AI" && current["archived"] == false, "Record unavailable");
     }
+    if a["activeRuntime"]==true { ensure!(current["archived"]==false,"Record unavailable"); }
     let parent = revision(c, a, current, "SELECT snapshot FROM note_history
         WHERE project_id=? AND note_id=? AND revision=?", &[&p, &n])?;
     if shared {
@@ -499,7 +557,10 @@ pub(super) fn validate_package(c: &Connection, p: &str) -> Result<()> {
         let payload: String = row.get(5)?;
         ensure!(payload.len() <= MAX_PAYLOAD, "Block payload is too large");
         if row.get::<_, i64>(1)? == 1 {
-            validate(row.get_ref(2)?.as_str()?, &serde_json::from_str(&payload)?)?;
+            let kind=row.get_ref(2)?.as_str()?;
+            let data=serde_json::from_str(&payload)?;
+            validate(kind, &data)?;
+            if kind=="interactive" { architecture::source::check_owned_tree(c,p,&data)?; }
         }
     }
     Ok(())

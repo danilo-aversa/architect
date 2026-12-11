@@ -35,4 +35,4 @@ export {ArchitectShell,type ArchitectRoutes,type ArchitectRoute,type ArchitectSh
 
 export {ExternalStudio,ExternalPlayer,type ExternalDesign} from "./ExternalStudio.js";
 
-export {ExecutableSurface,PresentationTools,PickerShortcutSetting,type PresentedSource,type PrototypeHost} from "./PrototypePresentation.js";
+export {ExecutableSurface,PresentationTools,PickerShortcutSetting,type PresentedSource,type PrototypeHost,type ContentSourceTarget} from "./PrototypePresentation.js";

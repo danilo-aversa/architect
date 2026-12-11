@@ -1,6 +1,7 @@
 import {useEffect,useState} from "react";
 import {AccordionSection,ActionMenu,ArchitectureGraph,Button,ExecutableSurface,EditableGrid,FieldGroup,FieldInput,FieldLabel,FieldOption,FieldSelect,FieldTextArea,GridBody,
-  GridCell,GridHead,GridHeader,GridRow,Icon,Layout,MermaidImage,ModalWindow,PlottedChart,PrototypeImage,ScrollRegion,StudioPlayer,Text,VectorImage,type ChartPayload,type MapEdge,type StudioDocument} from "./ui/index.js";
+  GridCell,GridHead,GridHeader,GridRow,Icon,Layout,MermaidImage,ModalWindow,PlottedChart,PrototypeImage,ScrollRegion,StudioPlayer,Text,VectorImage,type ChartPayload,type ContentSourceTarget,type MapEdge,type StudioDocument} from "./ui/index.js";
+import {ContentSourceEditor,createBundleDraft,type BundleDraft,type BundleRef,type SourcePage} from "./content-source-editor.js";
 
 type Parent={projectId:string;documentId?:string;id:string;revision:string|null};
 type Pin={id:string;revision:string};
@@ -9,12 +10,13 @@ type Column={id:string;title:string;type:"text"|"number"|"boolean"|"date"};
 type Table={columns:Column[];rows:{id:string;cells:Cell[]}[]};
 type Source={source:string};
 type Raster={assetHash:string;alt:string};
-type Payloads={table:Table;diagram:Source;drawing:Source;image:Raster;chart:ChartPayload;reference:ReferencePayload};
+type RuntimeLink={id:string;revision:string;target?:ContentSourceTarget};
+type Payloads={table:Table;diagram:Source;drawing:Source;image:Raster;chart:ChartPayload;reference:ReferencePayload;interactive:BundleDraft|BundleRef};
 type Kind=keyof Payloads;
 type Visual<K extends Kind=Kind>={[P in K]:{kind:P;payload:Payloads[P]}}[K];
-type Block=Pin&{title?:string;summary?:string;schemaVersion?:number;status?:string;reference?:ResolvedReference}&Partial<Visual>;
+type Block=Pin&{title?:string;summary?:string;schemaVersion?:number;status?:string;reference?:ResolvedReference;runtime?:RuntimeLink}&Partial<Visual>;
 type Put<K extends Kind=Kind>={op:"put";id:string;blockRevision?:string;title:string;summary:string}&Visual<K>;
-const labels:Record<Kind,string>={table:"Table",diagram:"Diagram",chart:"Chart",drawing:"Drawing",image:"Image",reference:"Project reference"};
+const labels:Record<Kind,string>={table:"Table",diagram:"Diagram",chart:"Chart",drawing:"Drawing",image:"Image",reference:"Project reference",interactive:"Interactive app"};
 type Remove={op:"remove";id:string;blockRevision:string};
 type Move={op:"move";id:string;blockRevision:string;bodyOffset?:number};
 export type ContentBlockEdit=Put|Remove|Move;
@@ -29,6 +31,12 @@ function readBlocks(parent:Parent,options:Record<string,unknown>={}){
   return api.call<Page>(parent.documentId?"document.section.blocks.read":"note.blocks.read",{
     projectId:parent.projectId,documentId:parent.documentId,id:parent.id,revision:parent.revision,...options
   });
+}
+
+function readBlockSource(parent:Parent,blockId:string,blockRevision:string,options:Record<string,unknown>){
+  return api.call<{source:SourcePage}>(parent.documentId?"document.section.blocks.read":"note.blocks.read",{
+    projectId:parent.projectId,documentId:parent.documentId,id:parent.id,revision:parent.revision,view:"source",blockId,blockRevision,...options
+  }).then(response=>response.source);
 }
 
 export function ContentBlockCard({parent,pin}:{parent:Parent;pin:Pin}){
@@ -47,17 +55,17 @@ export function ContentBlockCard({parent,pin}:{parent:Parent;pin:Pin}){
   },[parent.projectId,parent.documentId,parent.id,parent.revision,pin.id,pin.revision,refresh]);
   if(failed)return <Text as="p" role="status">Content block unavailable</Text>;
   if(!block?.payload)return <Text as="p" role="status">Loading content block…</Text>;
-  return <Layout as="section" className="arch-block" aria-label={block.title}>
+  return <Layout as="section" className="arch-block" aria-label={block.title} data-block-revision={block.revision}>
     <Layout className="context-tools">
       <Text as="h3">{block.title}</Text>
       <Button presentation="icon" size="small" title={"Expand "+block.kind} aria-label={"Expand "+block.kind} onClick={()=>setExpanded(true)}><Icon name="fit"/></Button>
     </Layout>
     {block.summary&&<Text as="p">{block.summary}</Text>}
     {block.kind==="reference"?<ProjectReferenceView reference={block.reference} projectId={parent.projectId} title={block.title??"Project source"}
-      onRefresh={()=>setRefresh(value=>value+1)}/>:<NativeBlockView projectId={parent.projectId} title={block.title??"Content block"} visual={block as Visual}/>}
+      onRefresh={()=>setRefresh(value=>value+1)}/>:<NativeBlockView projectId={parent.projectId} title={block.title??"Content block"} visual={block as Visual} runtime={block.runtime}/>}
     {expanded&&<ModalWindow open title={block.title??"Content block"} closeLabel={"Close expanded "+block.kind} size="large" onClose={()=>setExpanded(false)}>
       {block.kind==="reference"?<ProjectReferenceView reference={block.reference} projectId={parent.projectId} title={block.title??"Project source"}
-        onRefresh={()=>setRefresh(value=>value+1)}/>:<NativeBlockView projectId={parent.projectId} title={block.title??"Content block"} visual={block as Visual}/>}
+        onRefresh={()=>setRefresh(value=>value+1)}/>:<NativeBlockView projectId={parent.projectId} title={block.title??"Content block"} visual={block as Visual} runtime={block.runtime}/>}
     </ModalWindow>}
   </Layout>;
 }
@@ -153,7 +161,8 @@ export function ContentBlockEditor({parent,body,edits,onChange}:{parent:Parent;b
     </Layout>)}
     {draft&&(draft.kind==="table"
       ?<ContentTableEditor key={draft.id} initial={draft} onClose={()=>setDraft(null)} onSave={value=>{stage(value);setDraft(null);}}/>
-      :<NativeBlockEditor key={draft.id} initial={draft} projectId={parent.projectId} onClose={()=>setDraft(null)} onSave={value=>{stage(value);setDraft(null);}}/> )}
+      :<NativeBlockEditor key={draft.id} initial={draft} projectId={parent.projectId}
+        readSource={draft.blockRevision?options=>readBlockSource(parent,draft.id,draft.blockRevision!,options):undefined} onClose={()=>setDraft(null)} onSave={value=>{stage(value);setDraft(null);}}/> )}
   </Layout>;
 }
 
@@ -245,17 +254,20 @@ function newDraft(kind:Kind):Put{
     case "drawing":return {...header,kind,payload:{source:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120">\n  <rect x="20" y="20" width="200" height="80" rx="8" fill="#2278bc"/>\n</svg>'}};
     case "image":return {...header,kind,payload:{assetHash:"",alt:""}};
     case "reference":return {...header,kind,payload:{mode:"live",target:{kind:"component"}}};
+    case "interactive":return {...header,kind,payload:createBundleDraft()};
     case "chart":return {...header,kind,payload:{configuration:{type:"bar",unit:""},
       data:{categories:["A","B"],series:[{id:uid(),label:"Value",values:[2,4]}]}}};
   }
 }
 
-function NativeBlockView({projectId,title,visual}:{projectId:string;title:string;visual:Visual}){
+function NativeBlockView({projectId,title,visual,runtime}:{projectId:string;title:string;visual:Visual;runtime?:RuntimeLink}){
   switch(visual.kind){
     case "table":return <ContentTable title={title} data={visual.payload}/>;
     case "diagram":return <MermaidImage source={visual.payload.source} label={title}/>;
     case "drawing":return <VectorImage source={visual.payload.source} label={title}/>;
     case "image":return <ManagedBlockImage projectId={projectId} hash={visual.payload.assetHash} alt={visual.payload.alt}/>;
+    case "interactive":return runtime?<KnowledgeRuntimePreview projectId={projectId} id={runtime.id} revision={runtime.revision} contentTarget={runtime.target}/>
+      :<Text as="p" role="status">Executable content unavailable</Text>;
     case "chart":{
       const {data,configuration}=visual.payload;
       const table:Table={
@@ -312,11 +324,11 @@ function chartData(source:string,previous:ChartPayload):ChartPayload["data"]{
   return {categories:rows.map(row=>row[0]!),series};
 }
 
-function NativeBlockEditor({initial,projectId,onSave,onClose}:{initial:Put<Exclude<Kind,"table">>;projectId:string;
-  onSave:(value:Put)=>void;onClose:()=>void}){
+function NativeBlockEditor({initial,projectId,readSource,onSave,onClose}:{initial:Put<Exclude<Kind,"table">>;projectId:string;
+  readSource?:(options:Record<string,unknown>)=>Promise<SourcePage>;onSave:(value:Put)=>void;onClose:()=>void}){
   const [draft,setDraft]=useState(initial),[preview,setPreview]=useState(false),[busy,setBusy]=useState(false);
   const [dataset,setDataset]=useState(initial.kind==="chart"?chartText(initial.payload.data):"");
-  const [message,setMessage]=useState("");
+  const [message,setMessage]=useState(""),[sourceReady,setSourceReady]=useState(false);
   let chart:ChartPayload|undefined;
   let chartError="";
   if(draft.kind==="chart"){
@@ -333,6 +345,7 @@ function NativeBlockEditor({initial,projectId,onSave,onClose}:{initial:Put<Exclu
   }
   const canSave=draft.title.trim()&&(draft.kind==="chart"?!!chart
     :draft.kind==="image"?draft.payload.assetHash&&draft.payload.alt.trim()
+    :draft.kind==="interactive"?sourceReady
     :draft.kind==="reference"?(draft.payload.target.kind==="chronology"||!!draft.payload.target.id)
       &&(draft.payload.mode!=="pinned"||!!draft.payload.target.revision)
       &&(draft.payload.target.kind!=="register"||!!draft.payload.target.columnIds?.length)
@@ -349,6 +362,8 @@ function NativeBlockEditor({initial,projectId,onSave,onClose}:{initial:Put<Exclu
         <Button icon="folder" size="small" onClick={()=>void importImage()}>{draft.payload.assetHash?"Replace image":"Choose image"}</Button>
         <FieldLabel>Alternative text<FieldInput value={draft.payload.alt} maxLength={512} onChange={event=>setDraft({...draft,payload:{...draft.payload,alt:event.target.value}})}/></FieldLabel>
       </>}
+      {draft.kind==="interactive"&&<ContentSourceEditor initial={draft.payload} read={readSource}
+        onChange={payload=>setDraft(value=>value.kind==="interactive"?{...value,payload}:value)} onReady={setSourceReady}/>}
       {draft.kind==="reference"&&<ReferenceEditor projectId={projectId} value={draft.payload}
         changed={payload=>setDraft({...draft,payload})}/>}
       {draft.kind==="chart"&&<>
@@ -366,7 +381,7 @@ function NativeBlockEditor({initial,projectId,onSave,onClose}:{initial:Put<Exclu
     {(message||chartError)&&<Text as="p" role="status">{message||chartError}</Text>}
     {preview&&canSave&&<NativeBlockView projectId={projectId} title={draft.title} visual={resolved}/>}
     <Layout className="context-tools">
-      {draft.kind!=="reference"&&<Button icon="view" size="small" disabled={!canSave||busy} onClick={()=>setPreview(value=>!value)}>{preview?"Hide preview":"Preview"}</Button>}
+      {draft.kind!=="reference"&&draft.kind!=="interactive"&&<Button icon="view" size="small" disabled={!canSave||busy} onClick={()=>setPreview(value=>!value)}>{preview?"Hide preview":"Preview"}</Button>}
       <Button icon="save" variant="primary" disabled={!canSave||busy} onClick={()=>onSave(resolved)}>Use block</Button>
     </Layout>
   </ModalWindow>;
@@ -489,14 +504,14 @@ function ReferenceEditor({projectId,value,changed}:{projectId:string;value:Refer
   </FieldGroup>;
 }
 
-function KnowledgeRuntimePreview({projectId,id,revision}:{projectId:string;id:string;revision:string}){
+function KnowledgeRuntimePreview({projectId,id,revision,contentTarget}:{projectId:string;id:string;revision:string;contentTarget?:ContentSourceTarget}){
   const [open,setOpen]=useState(false),[error,setError]=useState("");
   return <>
     <Button size="small" icon="play" onClick={()=>{setError("");setOpen(true);}}>Run preview</Button>
     {open&&<ModalWindow open title="Executable preview" closeLabel="Close executable preview" size="large" movable={false} onClose={()=>setOpen(false)}>
       {error&&<Text as="p" role="alert">{error}</Text>}
       <Layout className="ar-content-executable">
-        <ExecutableSurface projectId={projectId} id={id} revision={revision} selecting={false}
+        <ExecutableSurface projectId={projectId} id={id} revision={revision} contentTarget={contentTarget} selecting={false}
           stop={()=>setOpen(false)} toggle={()=>{}} reveal={()=>{}} onPresented={()=>{}} onError={setError}/>
       </Layout>
     </ModalWindow>}

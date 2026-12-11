@@ -194,6 +194,82 @@ try{
   await page.getByText("Forecast producer",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Run preview",exact:true}).waitFor();
   console.log("PASS one Documents section renders graph, pinned prototype and register chart; live edits and snapshot history verified");
+
+  const calculatorId=uid(),reactId=uid();
+  const linkScript='const input=document.querySelector("input"),out=document.querySelector("output"); const fixture=await fetch("./fixture.json").then(r=>r.json()); const update=()=>{out.value=String(Number(input.value)*fixture.unitCost);}; input.addEventListener("input",update); update();';
+  const reactCode='import React, {useState} from "react"; import {createRoot} from "react-dom/client"; function App(){ const [value,setValue]=useState<number>(0); return <button onClick={()=>setValue(value+1)}>Count {value}</button>; } createRoot(document.getElementById("root")!).render(<App/>);';
+  const interactive=(id,title,manifest,files)=>({op:"put",id,title,summary:"",kind:"interactive",payload:{
+    manifest,operations:files.map(([path,text])=>({op:"put",path,text}))
+  }});
+  const apps=await mcp.call("update_knowledge",{id:fixture.note,revision:"3",patch:{blockEdits:[
+    interactive(calculatorId,"Cost simulator",{kind:"web-static",entry:"index.html"},[
+      ["index.html",'<h1>Cost simulator guest</h1><label>Units <input type="number" value="2"></label><output></output><link rel="stylesheet" href="./style.css"><script type="module" src="./calc.js"></script>'],
+      ["calc.js",linkScript],["style.css","body { font: 18px system-ui; }"],["fixture.json",'{"unitCost":10}']
+    ]),
+    interactive(reactId,"Counter app",{kind:"web-module",entry:"main.tsx",dependencies:{react:"19.1.1","react-dom":"19.1.1"}},[["main.tsx",reactCode]])
+  ]}});
+  assert.equal(apps.revision,"4");
+  const source=(id,revision,blockRevision,path)=>mcp.call("read_content_blocks",{id:fixture.note,revision,blockId:id,blockRevision,view:"source",path});
+  const manifest=await source(calculatorId,"4","1");
+  assert.deepEqual(manifest.source.items.map(file=>file.path),["calc.js","fixture.json","index.html","style.css"]);
+  const selectedFile=await source(reactId,"4","1","main.tsx");
+  assert.equal(selectedFile.source.text,reactCode);
+  await openWorkspace(page,"Knowledge");
+  await openReaderIndex(page,"Record index");
+  await page.getByRole("navigation",{name:"Record index"}).getByRole("button",{name:"Mixed record",exact:true}).click();
+  const card=(title)=>page.getByRole("region",{name:title,exact:true});
+  const launch=async (title,revision="1")=>{
+    await page.waitForFunction(({title,revision})=>Array.from(document.querySelectorAll("section[data-block-revision]"))
+      .some(section=>section.getAttribute("aria-label")===title&&section.getAttribute("data-block-revision")===revision),{title,revision});
+    await card(title).getByRole("button",{name:"Run preview",exact:true}).click();
+    await page.getByRole("dialog",{name:"Executable preview",exact:true}).waitFor();
+  };
+  const stop=async()=>{
+    await button(page,"Close executable preview").click();
+    await page.getByRole("dialog",{name:"Executable preview",exact:true}).waitFor({state:"hidden"});
+  };
+  const guest=async(code,accepted)=>{
+    for(let i=0;i<80;i++){
+      const result=await app.evaluate(async ({webContents},source)=>{
+        const view=webContents.getAllWebContents().find(view=>view.getType()==="webview"&&view.getURL().startsWith("architect-prototype:"));
+        return view?view.executeJavaScript(source).catch(()=>null):null;
+      },code);
+      if(accepted(result))return result;
+      await new Promise(resolve=>setTimeout(resolve,150));
+    }
+    throw Error("Executable guest result did not arrive");
+  };
+  assert.equal(await page.locator("webview").count(),0);
+  await launch("Cost simulator");
+  await guest('document.querySelector("output")?.value',value=>value==="20");
+  const security=await guest('[typeof require,typeof process,typeof window.architect,location.protocol]',Array.isArray);
+  assert.deepEqual(security,["undefined","undefined","undefined","architect-prototype:"]);
+  assert.equal(await guest('(()=>{const input=document.querySelector("input"); input.value="7"; input.dispatchEvent(new Event("input")); return document.querySelector("output").value;})()',value=>value==="70"),"70");
+  await stop();
+  await launch("Counter app");
+  await guest('document.querySelector("button")?.textContent',value=>value==="Count 0");
+  assert.equal(await guest('(()=>{const button=document.querySelector("button"); if(button.textContent==="Count 0")button.click(); return button.textContent;})()',value=>value==="Count 1"),"Count 1");
+  await stop();
+
+  const broken=await mcp.call("update_knowledge",{id:fixture.note,revision:"4",patch:{blockEdits:[{
+    op:"editSource",id:reactId,blockRevision:"1",operations:[{op:"patch",path:"main.tsx",expectedHash:selectedFile.source.hash,
+      startByte:0,endByte:Buffer.byteLength(reactCode),text:"export const = ;"}]
+  }]}});
+  assert.equal(broken.revision,"5");
+  await launch("Counter app","2");
+  await page.getByRole("dialog",{name:"Executable preview"}).getByRole("alert").waitFor();
+  await stop();
+  const brokenFile=await source(reactId,"5","2","main.tsx");
+  const repaired=await mcp.call("update_knowledge",{id:fixture.note,revision:"5",patch:{blockEdits:[{
+    op:"editSource",id:reactId,blockRevision:"2",operations:[{op:"patch",path:"main.tsx",expectedHash:brokenFile.source.hash,
+      startByte:0,endByte:Buffer.byteLength(brokenFile.source.text),text:reactCode.replace("Count {value}","Working {value}")}]
+  }]}});
+  assert.equal(repaired.revision,"6");
+  await launch("Counter app","3");
+  await guest('document.querySelector("button")?.textContent',value=>value==="Working 0");
+  await stop();
+  assert.equal((await source(reactId,"4","1","main.tsx")).source.text,reactCode);
+  console.log("PASS explicit HTML simulator and React/TS execution, guest boundary, source patches, compile recovery and pinned source history");
   await mcp.close();mcp=null;
   grant=await enable(false,false);
   mcp=openPrototypeMcp(join(binaries,"architect-mcp.exe"),grant.configPath);
@@ -236,6 +312,9 @@ try{
       assert.deepEqual(old.items[0].payload.rows[0].cells,["001"]);
       const historicalSection=await instance.call("document.section.blocks.read",{projectId:fixture.project,documentId:fixture.doc,id:section,revision:"2",blockId:secondBlock,view:"data"});
       assert.deepEqual(historicalSection.items[0].payload.rows[0].cells,[0]);
+      const retained=await instance.call("note.blocks.read",{projectId:fixture.project,id:fixture.note,revision:"4",
+        blockId:calculatorId,blockRevision:"1",view:"source",path:"fixture.json"});
+      assert.equal(retained.source.text,'{"unitCost":10}');
     }
   }finally{for(const instance of [imported,restoredClient]){if(instance.child){const closed=once(instance.child,"close");instance.stop();await closed;}}}
   console.log("PASS native project export/import and workspace backup/restore preserve exact block revisions");

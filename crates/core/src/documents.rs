@@ -530,7 +530,7 @@ fn read_blocks(c:&Connection,p:&str,a:&Value,shared:bool)->Result<Value>{
     let i=id(a,"id")?;
     let document=doc(c,p,d)?;
     let current=section(c,d,i)?;
-    if shared { active(&document)?; active(&current)?; }
+    if shared || a["activeRuntime"]==true { active(&document)?; active(&current)?; }
     let parent=content_blocks::revision(c,a,current,"SELECT snapshot FROM document_history
         WHERE project_id=? AND document_id=? AND record_id=? AND record_kind='section' AND revision=?",&[&p,&d,&i])?;
     if shared { active(&parent)?; }

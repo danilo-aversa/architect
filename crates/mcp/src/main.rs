@@ -1,6 +1,6 @@
 //! Local MCP transport. The desktop owns the database and authorizes every call.
 mod source;
-use source::{PrototypeSourceRead, SourceEdit, SourcePurge, ResolveElement, SourcePreview};
+use source::{PrototypeSourceRead, SourceEdit, SourceOp, SourcePurge, ResolveElement, SourcePreview};
 use anyhow::{anyhow, ensure, Context, Result};
 use rmcp::{handler::server::wrapper::Parameters, model::{CallToolResult, ContentBlock}, schemars, tool, tool_router, ServiceExt, transport::stdio};
 use serde::{Deserialize, Serialize};
@@ -150,6 +150,8 @@ enum BlockEdit {
     Put { id:String, block_revision:Option<String>, body_offset:Option<u64>,
         kind:String, title:String, summary:String, payload:Value },
     SetCell { id:String, block_revision:String, row_id:String, column_id:String, value:Value },
+    /// Modify files through the same revisioned source operations as executable prototypes.
+    EditSource { id:String, block_revision:String, manifest:Option<Value>, operations:Vec<SourceOp> },
     Move { id:String, block_revision:String, body_offset:u64 },
     Remove { id:String, block_revision:String },
 }
@@ -165,7 +167,7 @@ struct ContentBlockRead {
     revision:Option<String>,
     block_id:Option<String>,
     block_revision:Option<String>,
-    /// Omit for descriptors. Use data with an exact blockId to request payload data.
+    /// Omit for descriptors. Use data for a selected block or source with both exact revisions.
     view:Option<String>,
     query:Option<String>,
     offset:Option<u64>,
@@ -174,6 +176,12 @@ struct ContentBlockRead {
     column_id:Option<String>,
     row_offset:Option<u64>,
     row_limit:Option<u32>,
+    path:Option<String>,
+    prefix:Option<String>,
+    section:Option<String>,
+    encoding:Option<String>,
+    source_offset:Option<u64>,
+    source_limit:Option<u32>,
     budget_bytes:Option<u32>,
 }
 
