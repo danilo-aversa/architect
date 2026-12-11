@@ -813,6 +813,8 @@ try{
   });
   assert.deepEqual(state,{visible:testMode==="inactive",focused:false,fullscreen:false});
  };
+ // Pointer movement reveals the auto-hidden presentation toolbar.
+ await image.hover();
  await page.getByRole("button",{name:"Fullscreen",exact:true}).click();
  await page.waitForFunction(()=>!!document.fullscreenElement?.querySelector("img"));
  await assertPassiveGalleryWindow();
