@@ -338,7 +338,10 @@ struct StandingRules {rule_area:Option<String>,limit:Option<u32>,cursor:Option<S
 struct GithubSearch {kind:String,query:Option<String>,revision:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct GithubDetail {kind:String,key:String,budget_bytes:Option<u32>,
+struct GithubDetail {
+    kind:Option<String>,key:Option<String>,budget_bytes:Option<u32>,
+    /// UUID of a shared Event imported from the granted GitHub repository. Use instead of kind and key.
+    event_id:Option<String>,
     /// Read a bounded JSON window of pull, actions, jobs, artifacts, release, files or the full evidence object.
     field:Option<String>,revision:Option<String>,body_offset:Option<u64>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -513,7 +516,7 @@ impl Architect {
     async fn github_cache_status(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("github.shared.status",a).await}
     #[tool(description="Search cached GitHub observations in kind issues (includes PRs) or commits. Cached results may be stale or incomplete. Continue with revision and nextOffset.")]
     async fn search_github_cache(&self, Parameters(a):Parameters<GithubSearch>)->CallToolResult {self.call("github.shared.search",a).await}
-    #[tool(description="Read a bounded cached GitHub observation by kind and key. With an explicit evidence grant, select a field for JSON windows. Continue with the same field, its returned revision, and nextOffset as bodyOffset.")]
+    #[tool(description="Read a cached GitHub observation by kind and key, or by the UUID of its imported Event. With an explicit evidence grant, select a field for JSON windows. Continue with the same field, its returned revision, and nextOffset as bodyOffset.")]
     async fn get_github_observation(&self, Parameters(a):Parameters<GithubDetail>)->CallToolResult {self.call("github.shared.get",a).await}
     #[tool(description="Build a bounded read-only packet by UUID or project Work ID (W-0001): current record, linked architecture, optional lexical discovery, and the bound worker slot if any. Requires collaboration sharing or the worker's own active assignment. Not an execution prerequisite.")]
     async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}
