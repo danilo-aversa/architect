@@ -1,13 +1,15 @@
 import {_electron as electron} from "playwright";
 import desktopTest from "./desktop-test.cjs";
 const {desktopTestEnvironment}=desktopTest;
-import {mkdtemp,realpath,rm,readFile,mkdir,writeFile,utimes,access} from "node:fs/promises";
+import {mkdtemp,realpath,rm,readFile,mkdir,writeFile,utimes,access,link} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {resolve,join} from "node:path";
 import assert from "node:assert/strict";
 import {spawn,execFileSync} from "node:child_process";
 import {createInterface} from "node:readline";
 import {randomUUID} from "node:crypto";
+import {once} from "node:events";
+import coreClient from "../apps/desktop/core-client.cjs";
 import workbookFixture from "./xlsx-fixture.cjs";
 import wordFixture from "./word-fixture.cjs";
 import {assertSharedUi,assertTokenPropagation} from "./ui-runtime.mjs";
@@ -96,7 +98,7 @@ try{
  const staleLog=join(initialStorage.paths.logs,"architect.log.1"),keepFile=join(initialStorage.paths.logs,"personal.txt");await writeFile(staleLog,"old log");await writeFile(keepFile,"keep");const oldDate=new Date(Date.now()-40*86400000);await utimes(staleLog,oldDate,oldDate);await utimes(keepFile,oldDate,oldDate);
  const {ARCHITECT_TEST_WINDOW_MODE:testMode}=desktopTestEnvironment();
  const interactive=testMode==="interactive";
- const launch=(windowed=true)=>electron.launch({executablePath:join(applicationDir,"Architect.exe"),env:desktopTestEnvironment({locator,windowed})});
+ const launch=(windowed=true,args=[])=>electron.launch({executablePath:join(applicationDir,"Architect.exe"),args,env:desktopTestEnvironment({locator,windowed})});
 
  app=await launch(!interactive);let page=await app.firstWindow();page.setDefaultTimeout(20000);await page.getByText("Online",{exact:true}).waitFor({timeout:30000});
  let startupJanitor;for(let i=0;i<80;i++){startupJanitor=await page.evaluate(()=>window.architect.janitorStatus());if(startupJanitor.last)break;await new Promise(r=>setTimeout(r,100));}assert.equal(startupJanitor.last?.reason,"startup");await assert.rejects(access(staleLog));await access(keepFile);console.log("JANITOR STARTUP PASS automatic cleanup before any manual action");
@@ -115,6 +117,9 @@ try{
   assert.deepEqual(state,{visible:testMode==="inactive",focused:false,fullscreen:false});
   console.log("NATIVE_CHROME requires interactive mode; passive startup state verified");
  }
+ await desktopAction(page,"Settings");
+ await page.getByRole("region",{name:"Settings",exact:true}).getByRole("button",{name:"Open existing workspace",exact:true}).waitFor();
+ await desktopAction(page,"Overview");
  await desktopAction(page,"New project");await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Smoke project");await page.getByRole("button",{name:"Create project",exact:true}).click();
  await desktopAction(page,"Overview");await assertTokenPropagation(page);
  await desktopAction(page,"New record");await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Repository decision");
@@ -737,10 +742,20 @@ try{
  await image.waitFor({timeout:30000});await image.evaluate(el=>el.decode());
  assert.equal(await image.evaluate(el=>el.naturalWidth),1320);
  await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-native-screen.png"});
+ const assertPassiveGalleryWindow=async()=>{
+  if(testMode==="interactive")return;
+  const state=await app.evaluate(({BrowserWindow})=>{
+   const window=BrowserWindow.getAllWindows()[0];
+   return {visible:window.isVisible(),focused:window.isFocused(),fullscreen:window.isFullScreen()};
+  });
+  assert.deepEqual(state,{visible:testMode==="inactive",focused:false,fullscreen:false});
+ };
  await page.getByRole("button",{name:"Fullscreen",exact:true}).click();
  await page.waitForFunction(()=>!!document.fullscreenElement?.querySelector("img"));
+ await assertPassiveGalleryWindow();
  await desktopTest.captureDesktopPage(app,page,{path:"artifacts/ui/visual-first-native-fullscreen.png"});
  await page.evaluate(()=>document.exitFullscreen());
+ await assertPassiveGalleryWindow();
  // Interactive fixture isolation remains available through the existing desktop API.
  const newWindow=app.waitForEvent("window",{timeout:30000});
  await page.evaluate(()=>window.architect.captureUiScreen({scenario:"knowledge",theme:"dark",viewport:"1320x850",interactive:true}));
@@ -1424,26 +1439,69 @@ try{
  await page.getByRole("button",{name:"Clean now",exact:true}).click();
  const janitor=await page.evaluate(()=>window.architect.janitorRun());assert.ok(janitor.last);assert.ok(janitor.activeTemp.startsWith(initialStorage.paths.temp));await assert.rejects(access(staleLog));await assert.rejects(access(manualLog));await access(keepFile);assert.ok(janitor.categories.data.bytes>0);console.log("JANITOR PASS installed executable automatic cleanup, manual cleanup, protected unknown file and storage inventory");
  await assertSharedUi(page,"settings",{snapshot:true,app});
+ const liveAlias=join(data,"live-database-alias.sqlite");
+ await link(join(initialStorage.paths.data,"architect.sqlite"),liveAlias);
+ await app.evaluate(({dialog},alias)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[alias]});},liveAlias);
+ await page.getByRole("button",{name:"Restore backup to new directory",exact:true}).click();
+ await page.getByRole("status").filter({hasText:"Choose a backup, not the current workspace database"}).waitFor();
  await page.getByRole("button",{name:"Back up database",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Backup saved"}).waitFor();
- await app.evaluate(({dialog},paths)=>{let i=0;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths[i++]]});},[backupFile,restoreDirectory]);
- await page.getByRole("button",{name:"Restore backup to new directory",exact:true}).click();
- await page.getByRole("status").filter({hasText:"Restored copy created"}).waitFor();
- assert.equal((await readFile(join(restoreDirectory,"architect.sqlite"))).subarray(0,16).toString(),"SQLite format 3\0");
  await page.evaluate(async p=>window.architect.call("project.update",{projectId:p,name:"Changed after backup",root:null}),project.id);
  client.stdin.end();client.kill();client=undefined;
  await app.close();app=undefined;
- storageApi.saveConfig(locator,{...initialStorage,paths:{...initialStorage.paths,data:restoreDirectory}});
- app=await launch();
+
+ const damagedDirectory=join(data,"damaged-workspace");await mkdir(damagedDirectory);
+ const damagedDb=join(damagedDirectory,"architect.sqlite"),damaged=Buffer.from((await readFile(backupFile)).subarray(0,115));
+ await writeFile(damagedDb,damaged);
+ storageApi.saveConfig(locator,{...initialStorage,paths:{...initialStorage.paths,data:damagedDirectory}});
+ app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
+ await page.getByText(/Core disconnected|core stopped/i).first().waitFor();
+ await page.getByRole("button",{name:"Settings",exact:true}).click();
+ await app.evaluate(({app,dialog},paths)=>{
+  let i=0;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths[i++]]});
+  dialog.showMessageBox=async()=>({response:1});app.relaunch=({args})=>{globalThis.__restoreArgs=args;};
+  globalThis.__originalArchitectQuit=app.quit.bind(app);app.quit=()=>{};
+ },[backupFile,restoreDirectory]);
+ await page.getByRole("button",{name:"Restore backup to new directory",exact:true}).click();
+ await page.getByRole("status").filter({hasText:"Restored copy created"}).waitFor();
+ assert.equal((await readFile(join(restoreDirectory,"architect.sqlite"))).subarray(0,16).toString(),"SQLite format 3\0");
+ assert.deepEqual(await readFile(damagedDb),damaged);
+ const openRestored=page.getByRole("button",{name:"Open restored copy",exact:true});
+ const owner=new coreClient.CoreClient(join(applicationDir,"resources","core","architect-core.exe"),join(restoreDirectory,"architect.sqlite"));
+ async function whileTargetOpen(test){
+  try{await owner.call("ping");await test();}
+  finally{if(owner.child){const closed=once(owner.child,"close");owner.stop();await closed;}}
+ }
+ await whileTargetOpen(async()=>{
+  await openRestored.click();
+  await page.getByRole("status").filter({hasText:"Workspace already open in another Architect process"}).waitFor();
+  assert.equal(JSON.parse(await readFile(locator,"utf8")).paths.data,damagedDirectory);
+ });
+ assert.equal((await page.evaluate(()=>window.architect.openRestored())).opened,true);
+ const [restartArgument]=await app.evaluate(()=>globalThis.__restoreArgs.filter(arg=>arg.startsWith("--architect-open-workspace=")));
+ assert.ok(restartArgument);
+ assert.equal(JSON.parse(await readFile(locator,"utf8")).paths.data,damagedDirectory);
+ await app.evaluate(({app})=>{app.quit=globalThis.__originalArchitectQuit;});
+ await app.close();app=undefined;
+ await whileTargetOpen(async()=>{
+  app=await launch(true,[restartArgument]);page=await app.firstWindow();page.setDefaultTimeout(20000);
+  const fallback=await page.evaluate(()=>window.architect.storageInfo());
+  assert.equal(fallback.paths.data,damagedDirectory);
+  assert.match(fallback.notice,/kept the previous workspace/);
+  assert.equal(JSON.parse(await readFile(locator,"utf8")).paths.data,damagedDirectory);
+  await app.close();app=undefined;
+ });
+ app=await launch(true,[restartArgument]);
  page=await app.firstWindow();page.setDefaultTimeout(20000);
  await page.getByRole("button",{name:"Select project",exact:true}).filter({hasText:"Smoke project"}).waitFor();
+ assert.equal(JSON.parse(await readFile(locator,"utf8")).paths.data,restoreDirectory);
  assert.equal(await page.evaluate(()=>window.architect.dataPath()),restoreDirectory);
  await reopenConfiguration(page);
  await documentTools(page);assert.equal(await page.getByRole("textbox",{name:"Section Markdown",exact:true}).inputValue(),"Revised configuration.");
  await assertSharedUi(page,"documents",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  await app.close();app=undefined;storageApi.saveConfig(locator,initialStorage);app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
  await page.getByRole("button",{name:"Select project",exact:true}).filter({hasText:"Changed after backup"}).waitFor();
- console.log("Backup restoration: real IPC, verified copy, restored workspace launch, document persistence and original workspace unchanged PASS (native picker stubbed)");
+ console.log("Backup restoration: real IPC with Core offline, locked workspace rejection, relaunch fallback, verified copy, committed workspace after relaunch and both original files preserved PASS");
  // The original workspace is a new process. Restore its explicitly attached root,
  // then observe real warm syntax reuse without trusting a previous source hash.
  await page.evaluate(({p,root})=>window.architect.call("project.update",{projectId:p,name:"Changed after backup",root}),{p:project.id,root:source});

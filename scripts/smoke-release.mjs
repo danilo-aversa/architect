@@ -8,6 +8,7 @@ import {mkdtemp,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {resolve,join} from "node:path";
 import {spawnSync} from "node:child_process";
+import {once} from "node:events";
 import assert from "node:assert/strict";
 import storageApi from "../apps/desktop/storage.cjs";
 
@@ -42,7 +43,18 @@ try{
  assert.ok(result.id&&result.found,"Real installed Core must create and read a project");
  assert.equal(result.dataPath,cfg.paths.data);
  console.log("RELEASE SMOKE: installed app online, Core IPC and SQLite create/read PASS");
- await app.close();app=undefined;
+ const secondaryHidden=await app.evaluate(({BrowserWindow})=>{
+  globalThis.__releaseSmokeSecondary=new BrowserWindow({show:false});
+  return !globalThis.__releaseSmokeSecondary.isVisible();
+ });
+ assert.equal(secondaryHidden,true);
+ const exited=once(app.process(),"exit",{signal:AbortSignal.timeout(10000)});
+ const close=page.evaluate(()=>window.architect.windowAction("close")).catch(error=>{
+  if(!/closed|destroyed/i.test(String(error)))throw error;
+ });
+ const [[exitCode]]=await Promise.all([exited,close]);
+ assert.equal(exitCode,0);
+ app=undefined;
  await rm(data,{recursive:true,force:true,maxRetries:3,retryDelay:200});data=undefined;
  console.log("RELEASE SMOKE PASS in "+((Date.now()-started)/1000).toFixed(2)+" seconds");
 }catch(e){

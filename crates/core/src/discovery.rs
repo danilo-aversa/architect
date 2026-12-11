@@ -226,11 +226,12 @@ fn component_sources(c: &Connection, project: &str, scope: &Value, result: &mut 
 // Explicit task context: authoritative Work Item plus direct authored links,
 // then optional lexical discovery. One response budget, no execution gate.
 pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
-    let p=id(a,"projectId")?;let w=id(a,"id")?;let b=context::budget(a);
+    let p=id(a,"projectId")?;let b=context::budget(a);
     let scope=a.get("grant").ok_or_else(||anyhow!("Task context requires a connection grant"))?;
     let worker=a.get("boundSlotId").and_then(Value::as_str);
     ensure!(scope["collaboration"]==true||worker.is_some(),"Work sharing not enabled");
-    if let Some(slot)=worker{ensure!(collaboration::assigned(c,p,slot,w)?,"Work item is not in this chat's current assignment");}
+    let work_id=collaboration::work_read_id(c,p,a,worker)?;
+    let w=work_id.as_str();
     let work=collaboration::dispatch(c,"work.get",&json!({"projectId":p,"id":w}))?;
     let clip=|k:&str,n:usize|context::clip(work[k].as_str().unwrap_or(""),n).to_owned();
     let overview=context::dispatch(c,"context.overview",&json!({"projectId":p}))?;
@@ -335,27 +336,27 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
                 if github_kind.is_some_and(|kind|result["githubLinks"].as_array().is_some_and(|items|
                     items.iter().any(|link|link["kind"]==kind && link["key"]==v["key"]
                         && link["repositoryId"]==v["repositoryId"]))){continue;}
-                if v["domain"] == "documents" {
-                    let index = result["linkedDocuments"].as_array().and_then(|items| items.iter().position(|item|
-                        item["documentId"] == v["documentId"] && item["id"] == v["id"]));
-                    if let Some(index) = index {
-                        if let Some(offset) = v.get("bodyOffset") {
-                            result["linkedDocuments"][index]["bodyOffset"] = offset.clone();
-                            if !context::fits(&result,b)? {
-                                result["linkedDocuments"][index].as_object_mut().unwrap().remove("bodyOffset");
-                                result["searchOmitted"] = json!(true);
-                            }
-                        }
-                        continue;
-                    }
-                }
-                let known = match v["domain"].as_str() {
-                    Some("knowledge") => ["rules","linkedKnowledge"].as_slice(),
-                    Some("architecture") => ["linkedArchitecture"].as_slice(),
+                let linked_fields: &[&str] = match v["domain"].as_str() {
+                    Some("documents") => &["linkedDocuments"],
+                    Some("knowledge") => &["rules", "linkedKnowledge"],
+                    Some("architecture") => &["linkedArchitecture"],
                     _ => &[],
                 };
-                if known.iter().any(|key| result[*key].as_array().is_some_and(|items|
-                    items.iter().any(|item| item["id"]==v["id"]))) { continue; }
+                let existing = linked_fields.iter().find_map(|&key| {
+                    let index = result[key].as_array()?.iter().position(|item|
+                        item["id"] == v["id"] && item["documentId"] == v["documentId"])?;
+                    Some((key,index))
+                });
+                if let Some((key,index)) = existing {
+                    if let Some(offset) = v.get("bodyOffset") {
+                        result[key][index]["bodyOffset"] = offset.clone();
+                        if !context::fits(&result,b)? {
+                            result[key][index].as_object_mut().unwrap().remove("bodyOffset");
+                            result["searchOmitted"] = json!(true);
+                        }
+                    }
+                    continue;
+                }
                 result["searchHits"].as_array_mut().unwrap().push(v.clone());
                 if !context::fits(&result,b)?{result["searchHits"].as_array_mut().unwrap().pop();result["searchOmitted"]=json!(true);}
             }

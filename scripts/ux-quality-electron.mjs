@@ -214,6 +214,27 @@ try{
  const cancelled=await summary(job.id);
  assert.equal(cancelled.context.status,"cancelled");
  assert.equal(cancelled.summary.error,0);
+
+ for(let index=0;index<16;index++){
+  await create(randomUUID(),"Paged quality rule "+index,{subtype:"Guideline",key:"guideline.quality.page-"+index,
+   qualityRule:{version:1,severity:"error",scope:{scenario:"overview"},assertion}});
+ }
+ const pagedCapture=await reviewer.call("ui_capture",{scenario:"overview",theme:"dark",viewport:"850x580",quality:true});
+ const rulesArgs={id:pagedCapture.id,view:"rules"};
+ const wideRules=await reviewer.call("ui_inspect",{...rulesArgs,budgetBytes:8192});
+ assert.equal(wideRules.total,sweep.ruleCount+16);
+ const pagedRules=[];
+ let offset=0;
+ do{
+  const result=await reviewer.call("ui_inspect",{...rulesArgs,budgetBytes:1024,offset});
+  assert.equal(result.total,wideRules.total);
+  assert.ok(result.items.length>0&&result.items.length<wideRules.total);
+  assert.ok(result.nextOffset===null||result.nextOffset===offset+result.items.length);
+  pagedRules.push(...result.items);
+  offset=result.nextOffset;
+ }while(offset!==null);
+ assert.deepEqual(pagedRules,wideRules.items);
+
  const second=await connect(await enable(other.id));
  await reviewer.call("ui_inspect",{id:before.id,view:"summary"},{deny:true});
  await second.call("ui_inspect",{id:before.id,view:"summary"},{deny:true});

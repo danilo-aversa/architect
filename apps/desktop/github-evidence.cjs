@@ -62,6 +62,19 @@ async function collectEvidence(meta, record, {request, clip, token, fetchImpl}) 
         mergedAt:v.merged ? clip(v.merged_at,64) : null,
         mergeSha:v.merged && v.merge_commit_sha ? revision(v.merge_commit_sha) : null};
     },true);
+    if (pr.merged && !pr.mergeSha && pr.mergedAt) {
+      const prior=previous.pull?.data;
+      if (prior?.id===pr.id && prior.mergedAt===pr.mergedAt && prior.head?.sha===pr.head.sha && sha(prior.mergeSha)) {
+        pr.mergeSha=prior.mergeSha;
+      } else {
+        const merge=await observe("mergeEvent","/issues/"+record.key+"/events?per_page=100",pr.id+":"+pr.mergedAt+":"+pr.head.sha,(v,more)=>{
+          const matches=list(v,100).filter(event=>event.event==="merged" && event.created_at===pr.mergedAt && sha(event.commit_id));
+          if(matches.length!==1)throw Error(more?"Merge event missing from the fetched page":"Merge event unavailable");
+          return {sha:matches[0].commit_id};
+        });
+        if(merge)pr.mergeSha=merge.sha;
+      }
+    }
     head=pr.head.sha;
     const oldHead=previous.pull?.data?.head?.sha;
     if (oldHead && oldHead!==head) evidence.previousHead=oldHead;

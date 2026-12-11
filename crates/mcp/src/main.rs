@@ -331,7 +331,11 @@ struct Delivery {request_id:String,revision:String,outcome:String,result:String,
 struct Reserve {request_id:String,id:String,conversation_id:String,revision:String,work_ids:Vec<String>,brief:String}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct SaveWork {request_id:String,id:String,revision:Option<String>,title:String,objective:String,status:String,next_action:String,owner:String,area:String,priority:String,links:String}
+struct SaveWork {
+    request_id:String, id:String, revision:Option<String>,
+    title:Option<String>, objective:Option<String>, status:Option<String>, next_action:Option<String>,
+    owner:Option<String>, area:Option<String>, priority:Option<String>, links:Option<String>,
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct UiCapture {scenario:String,theme:String,viewport:String,quality:Option<bool>,journey:Option<String>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -404,9 +408,9 @@ impl Architect {
     async fn ui_attach_capture(&self, Parameters(a):Parameters<UiAttach>)->CallToolResult {self.call("ui.attach",a).await}
     #[tool(description="Identify the explicitly connected project and its AI-visible change cursor. Never returns local roots or the whole project.")]
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
-    #[tool(description="Find relevant AI-visible knowledge in the connected project. Defaults to five compact hits and 6 KiB; follow the cursor only when needed.")]
+    #[tool(description="Find relevant AI-visible knowledge in the connected project. Defaults to five compact hits and 6 KiB. Use a hit’s bodyOffset and revision to read its source passage.")]
     async fn search_knowledge(&self, Parameters(a):Parameters<Search>)->CallToolResult {self.call("context.search",a).await}
-    #[tool(description="Read one AI-visible record. Metadata by default. Start a UTF-8 body window at bodyOffset=0 and supply the returned revision on continuation. Small body budgets may return the record identity and body window alone.")]
+    #[tool(description="Read one AI-visible record. Metadata by default. Read a UTF-8 body window at 0 or a search hit’s bodyOffset. Supply the revision for nonzero offsets. Small body budgets may return the record identity and body window alone.")]
     async fn get_knowledge(&self, Parameters(a):Parameters<Detail>)->CallToolResult {self.call("context.get",a).await}
     #[tool(description="Read compact changes to AI-visible knowledge since a saved change cursor; use until and nextSince for a stable continuation.")]
     async fn knowledge_changes(&self, Parameters(a):Parameters<Changes>)->CallToolResult {self.call("context.changes",a).await}
@@ -418,7 +422,7 @@ impl Architect {
     async fn update_knowledge(&self, Parameters(a):Parameters<Update>)->CallToolResult {self.call("context.update",a).await}
     #[tool(description="List compact work items only when collaboration sharing is enabled. Query or paginate; retrieve one detail separately.")]
     async fn list_work_items(&self, Parameters(a):Parameters<WorkList>)->CallToolResult {self.call("shared.work.list",a).await}
-    #[tool(description="Get a work item summary or one field (objective, nextAction, links) in bounded UTF-8 windows. Use returned revision for continuation.")]
+    #[tool(description="Get a work item by UUID or project Work ID (W-0001). Read its summary or one field (objective, nextAction, links) in bounded UTF-8 windows. Use returned revision for continuation.")]
     async fn get_work_item(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("shared.work.get",a).await}
     #[tool(description="List current chat slots, optionally filtered by Free, Reserved, Busy or Suspended. Requires collaboration sharing. No full history.")]
     async fn list_chat_slots(&self, Parameters(a):Parameters<ChatList>)->CallToolResult {self.call("shared.chat.list",a).await}
@@ -496,15 +500,15 @@ impl Architect {
     async fn github_cache_status(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("github.shared.status",a).await}
     #[tool(description="Search cached GitHub observations in kind issues (includes PRs) or commits. Cached results may be stale or incomplete. Continue with revision and nextOffset.")]
     async fn search_github_cache(&self, Parameters(a):Parameters<GithubSearch>)->CallToolResult {self.call("github.shared.search",a).await}
-    #[tool(description="Read one cached GitHub observation by kind and key. Returns a bounded excerpt, not the full issue, comments or diff.")]
+    #[tool(description="Read a bounded cached GitHub observation by kind and key. With an explicit evidence grant, select a field for JSON windows. Continue with the same field, its returned revision, and nextOffset as bodyOffset.")]
     async fn get_github_observation(&self, Parameters(a):Parameters<GithubDetail>)->CallToolResult {self.call("github.shared.get",a).await}
-    #[tool(description="Build a bounded read-only packet for an explicit Work Item UUID: current record, linked architecture, optional lexical discovery, and the bound worker slot if any. Requires collaboration sharing or the worker's own active assignment. Not an execution prerequisite.")]
+    #[tool(description="Build a bounded read-only packet by UUID or project Work ID (W-0001): current record, linked architecture, optional lexical discovery, and the bound worker slot if any. Requires collaboration sharing or the worker's own active assignment. Not an execution prerequisite.")]
     async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}
     #[tool(description="List active, explicitly user-authored AI-visible standing rules, global plus the exact optional Work Item area. Read full rule bodies by ID/revision; continue with nextCursor and same area. Never an execution authorization.")]
     async fn standing_rules(&self, Parameters(a):Parameters<StandingRules>)->CallToolResult {self.call("context.rules",a).await}
     #[tool(description="Retrieve the current assignment and availability of the conversation explicitly bound to this worker grant. No automatic chat identity detection.")]
     async fn current_chat(&self, Parameters(a):Parameters<CurrentChat>)->CallToolResult {self.call("coordinator.current",a).await}
-    #[tool(description="Read a work item linked to this worker's active assignment, using its ID and optional bounded detail field.")]
+    #[tool(description="Read a work item linked to this worker's active assignment, by UUID or project Work ID (W-0001), with an optional bounded detail field.")]
     async fn assigned_work(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("coordinator.assigned",a).await}
     #[tool(description="Mark the bound worker slot Busy from Reserved. Use current slot revision and a unique requestId. Records availability; does not authorize code execution.")]
     async fn start_assignment(&self, Parameters(a):Parameters<StartAssignment>)->CallToolResult {self.call("coordinator.start",a).await}
@@ -512,7 +516,7 @@ impl Architect {
     async fn deliver_assignment(&self, Parameters(a):Parameters<Delivery>)->CallToolResult {self.call("coordinator.deliver",a).await}
     #[tool(description="Direction grant only: reserve a Free chat slot for one to sixteen existing work items and a brief, with exact conversationId/revision and requestId.")]
     async fn reserve_chat(&self, Parameters(a):Parameters<Reserve>)->CallToolResult {self.call("coordinator.reserve",a).await}
-    #[tool(description="Direction grant only: create or edit an informational work item using explicit full fields, UUID and requestId. Omit revision only for a new record; edits require exact revision.")]
+    #[tool(description="Create a Work Item with all eight authored fields, or update only changed fields using its UUID and current revision. Omitted update fields stay as saved. Use a unique requestId per change and reuse it for an identical retry. Requires direction sharing.")]
     async fn save_work_item(&self, Parameters(a):Parameters<SaveWork>)->CallToolResult {self.call("coordinator.work.save",a).await}
 }
 #[tokio::main]

@@ -7,7 +7,7 @@ Typed records and sections, titles, short fact/summary, optional body, reference
 
 ### Knowledge collections
 
-Open **Manage collections** next to the Knowledge search field to create, rename or move a collection. Collections can nest up to six levels. Select a collection path to browse its direct records, **Unfiled** to find records without a collection, or **All collections** to search the whole project. A new record starts in the selected collection. Use the record’s **Collection** field to move it. Moving a record preserves its content revision. Archived records keep their collection and can be found through the Archive view.
+Open **Manage collections** next to the Knowledge search field to create, rename or move a collection. Collections can nest up to six levels. Select a collection path to browse its direct records, **Unfiled** to find records without a collection, or **All records** to search the whole project. A new record starts in the selected collection. Use the record’s **Collection** field to move it. Moving a record preserves its content revision. Archived records keep their collection and can be found through the Archive view. Archive search matches accented Latin letters regardless of case or accents.
 
 Collection IDs, parent links and record placement are preserved in workspace backups, portable project packages and project JSON export. Existing records start Unfiled. Collection organization is local to the desktop.
 

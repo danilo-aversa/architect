@@ -19,7 +19,10 @@ pub(super) fn direction(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             let v=collaboration::dispatch(c,"chat.reserve",&args)?;Ok(receipt(&v))
         },
         "coordinator.work.save"=>{
-            copy(a,&mut args,&["revision","title","objective","status","nextAction","owner","area","priority","links"]);
+            copy(a,&mut args,&["revision"]);
+            for key in collaboration::WORK_FIELDS {
+                if !a[key].is_null() { args[key]=a[key].clone(); }
+            }
             let v=collaboration::dispatch(c,"work.save",&args)?;
             Ok(json!({"saved":true,"id":v["id"],"workId":v["workId"],"revision":v["revision"],"status":v["status"]}))
         },
@@ -37,14 +40,12 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
             shared::dispatch(c,"shared.chat.get",&args)
         },
         "context.task"=>{
-            let w=id(params,"id")?;ensure!(collaboration::assigned(c,p,slot,w)?,"Work item is not in this chat\x27s current assignment");
             let mut args=params.clone();args["boundSlotId"]=json!(slot);discovery::task(c,&args)
         },
         "coordinator.assigned"=>{
-            let work=id(params,"id")?;
-            let active=collaboration::assigned(c,p,slot,work)?;
-            ensure!(active,"Work item is not in this chat's current assignment");
-            shared::dispatch(c,"shared.work.get",params)
+            let mut args=params.clone();
+            args["id"]=json!(collaboration::work_read_id(c,p,params,Some(slot))?);
+            shared::dispatch(c,"shared.work.get",&args)
         },
         "coordinator.start"|"coordinator.deliver"=>{
             let mut args=json!({"projectId":p,"id":slot,"conversationId":conv,"requestId":id(params,"requestId")?});
@@ -69,6 +70,29 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
 mod tests{
     use super::*;
     fn uid()->String{Uuid::new_v4().to_string()}
+    #[test]
+    fn work_patch_retries_after_another_edit_without_replaying_it() {
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"Handoff"})).unwrap()["id"].clone();
+        let id=uid();
+        let mut create=json!({"projectId":p,"id":id,"requestId":uid(),"title":"Upgrade","objective":"Keep all history","status":"Open","nextAction":"","owner":"","area":"","priority":"Normal","links":"evidence"});
+        let save=|c:&mut Connection,a:&Value| direction(c,"coordinator.work.save",a);
+        assert_eq!(save(&mut c,&create).unwrap()["revision"],"1");
+        let patch=json!({"projectId":p,"id":id,"requestId":uid(),"revision":"1","nextAction":"Review"});
+        let first=save(&mut c,&patch).unwrap();
+        assert_eq!(first["revision"],"2");
+        assert_eq!(save(&mut c,&json!({"projectId":p,"id":id,"requestId":uid(),"revision":"2","owner":"Successor"})).unwrap()["revision"],"3");
+        assert_eq!(save(&mut c,&patch).unwrap(),first);
+        let mut stale=patch.clone();stale["requestId"]=json!(uid());
+        assert!(save(&mut c,&stale).is_err());
+        let current=collaboration::dispatch(&mut c,"work.get",&json!({"projectId":p,"id":id})).unwrap();
+        assert_eq!(current["objective"],create["objective"]);
+        assert_eq!(current["links"],create["links"]);
+        assert_eq!(current["owner"],"Successor");
+        assert_eq!(current["nextAction"],"Review");
+        create["id"]=json!(uid());create["requestId"]=json!(uid());create.as_object_mut().unwrap().remove("title");
+        assert!(save(&mut c,&create).is_err());
+    }
     #[test]fn direction_reserve_worker_delivery_idempotency_and_handoff_revocation(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_owned();
@@ -84,6 +108,15 @@ mod tests{
         assert!(worker(&mut c,&wrap("context.task",json!({"id":uid(),"grant":{}}))).is_err());
         assert_eq!(worker(&mut c,&wrap("context.task",json!({"id":work,"grant":{},"budgetBytes":2048}))).unwrap()["chat"]["slotId"],slot);
         assert_eq!(worker(&mut c,&wrap("coordinator.assigned",json!({"id":work}))).unwrap()["record"]["title"],"Work");
+        // The displayed project number reaches the same record; unknown and unassigned
+        // numbers must be indistinguishable to this worker.
+        let other=uid();
+        direction(&mut c,"coordinator.work.save",&json!({"projectId":p,"requestId":uid(),"id":other,"title":"Other","objective":"Independent","status":"Open","nextAction":"","owner":"","area":"","priority":"Normal","links":""})).unwrap();
+        for method in ["coordinator.assigned","context.task"] {
+            let call=|id:&str| wrap(method,json!({"id":id,"grant":{},"budgetBytes":2048}));
+            assert_eq!(worker(&mut c,&call("W-0001")).unwrap(),worker(&mut c,&call(&work)).unwrap());
+            assert_eq!(worker(&mut c,&call("W-0002")).unwrap_err().to_string(),worker(&mut c,&call("W-9999")).unwrap_err().to_string());
+        }
         let start=wrap("coordinator.start",json!({"requestId":uid(),"revision":"2"}));
         let started=worker(&mut c,&start).unwrap();assert_eq!(started["availability"],"Busy");assert_eq!(worker(&mut c,&start).unwrap(),started);
         let finish=wrap("coordinator.deliver",json!({"requestId":uid(),"revision":"3","outcome":"Partial","result":"One part complete","nextAction":"Finish later","links":""}));

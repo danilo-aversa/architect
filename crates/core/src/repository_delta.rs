@@ -26,6 +26,21 @@ pub(super) struct Delta {
     pub items: Vec<Change>,
 }
 
+fn confirms_removal(root: &Path, previous: &str, files: &[Entry]) -> bool {
+    match checked_path(root, previous) {
+        Err(err) => err.downcast_ref::<Error>().is_some_and(|err| err.kind() == ErrorKind::NotFound),
+        Ok(path) => {
+            // A case-insensitive filesystem can still resolve the old spelling.
+            // Treat it as removed only when the canonical spelling is indexed.
+            let Some(actual) = path.strip_prefix(root).ok().and_then(Path::to_str) else {
+                return false;
+            };
+            let actual = actual.replace('\\', "/");
+            actual != previous && files.binary_search_by(|entry| entry.path.cmp(&actual)).is_ok()
+        }
+    }
+}
+
 impl Delta {
     pub fn between(root: &Path, old: &Snapshot, files: &[Entry], partial: bool, cancel: &AtomicBool, deadline: Instant) -> Self {
         let mut delta = Self {
@@ -61,9 +76,7 @@ impl Delta {
                     removals_checked += 1;
                     // A change in ignore rules or a replacement with a link must
                     // not disclose a path that currently exists outside the index.
-                    if !checked_path(root, &before.path).err().and_then(|err| err.downcast::<Error>().ok())
-                        .is_some_and(|err| err.kind() == ErrorKind::NotFound)
-                    {
+                    if !confirms_removal(root, &before.path, files) {
                         delta.partial = true;
                         continue;
                     }

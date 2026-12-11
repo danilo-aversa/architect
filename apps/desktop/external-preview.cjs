@@ -107,6 +107,7 @@ function validateRoute(manifest,raw){
  const summary=validateRouteSummary({key:raw.key,label:raw.label,revision:raw.revision});
  return {...summary,composition:validateComposition(manifest,raw.composition),scenario:validateScenario(raw.scenario)};
 }
+class RunnerUnavailable extends Error{}
 function requestJSON(connection,path,body){
  ensure(["/v1/library","/v1/render","/v1/interact","/v1/screens","/v1/screen","/v1/screen/apply"].includes(path),"Invalid runner operation");
  const payload=body===undefined?null:Buffer.from(JSON.stringify(body));
@@ -115,18 +116,18 @@ function requestJSON(connection,path,body){
   const req=http.request({hostname:"127.0.0.1",port:connection.port,path,method:payload?"POST":"GET",headers:{Authorization:"Bearer "+connection.token,"X-Architect-Project":connection.projectId,Accept:"application/json",...(payload?{"Content-Type":"application/json","Content-Length":payload.length}:{})},agent:false,timeout:15000},res=>{
    if(res.statusCode!==200||!/^application\/json(?:;|$)/i.test(String(res.headers["content-type"]||""))){res.resume();reject(Error("External project runner rejected "+path+" (HTTP "+res.statusCode+")"));return;}
    let size=0;const chunks=[];res.on("data",chunk=>{size+=chunk.length;if(size>MAX_RESPONSE){res.destroy();reject(Error("Runner response too large"));}else chunks.push(chunk);});
-   res.on("error",()=>reject(Error("Runner response interrupted")));
+   res.on("error",()=>reject(new RunnerUnavailable("Runner response interrupted")));
    res.on("end",()=>{try{resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));}catch{reject(Error("Invalid runner JSON"));}});
   });
-  const deadline=setTimeout(()=>req.destroy(Error("External project runner timed out")),15000);
+  const deadline=setTimeout(()=>req.destroy(new RunnerUnavailable("External project runner timed out")),15000);
   req.once("close",()=>clearTimeout(deadline));
-  req.on("timeout",()=>req.destroy(Error("External project runner timed out")));
-  req.on("error",()=>reject(Error("External project runner unavailable")));
+  req.on("timeout",()=>req.destroy(new RunnerUnavailable("External project runner timed out")));
+  req.on("error",error=>reject(error instanceof RunnerUnavailable?error:new RunnerUnavailable("External project runner unavailable")));
   req.end(payload||undefined);
  });
 }
 class ExternalPreviewClient{
- constructor(){this.connection=null;this.epoch=0;}
+ constructor(onUnavailable=()=>{}){this.connection=null;this.epoch=0;this.onUnavailable=onUnavailable;}
  disconnect(){this.epoch++;this.connection=null;}
  status(projectId){return this.connection?.projectId===projectId?structuredClone(this.connection.manifest):null;}
  async connect({projectId,port,token}){
@@ -136,22 +137,32 @@ class ExternalPreviewClient{
   ensure(epoch===this.epoch,"Runner connection changed");connection.manifest=manifest;this.connection=connection;return structuredClone(manifest);
  }
  require(projectId){ensure(this.connection?.projectId===projectId,"External project runner not connected");return this.connection;}
+ async request(connection,path,body){
+  try{return await requestJSON(connection,path,body);}
+  catch(error){
+   if(error instanceof RunnerUnavailable&&connection===this.connection){
+    this.disconnect();
+    this.onUnavailable(connection.projectId);
+   }
+   throw error;
+  }
+ }
  async screens(projectId){
-  const c=this.require(projectId),epoch=this.epoch,raw=await requestJSON(c,"/v1/screens");ensure(epoch===this.epoch&&c===this.connection,"Runner connection changed");
+  const c=this.require(projectId),epoch=this.epoch,raw=await this.request(c,"/v1/screens");ensure(epoch===this.epoch&&c===this.connection,"Runner connection changed");
   ensure(keys(raw,["screens"])&&Array.isArray(raw.screens)&&raw.screens.length<=512&&unique(raw.screens,x=>x?.key),"Invalid project screen catalogue");return raw.screens.map(validateRouteSummary);
  }
  async acquire(projectId,key){
-  const c=this.require(projectId),epoch=this.epoch;ensure(typeof key==="string"&&KEY.test(key),"Invalid project screen key");const result=validateRoute(c.manifest,await requestJSON(c,"/v1/screen",{key}));
+  const c=this.require(projectId),epoch=this.epoch;ensure(typeof key==="string"&&KEY.test(key),"Invalid project screen key");const result=validateRoute(c.manifest,await this.request(c,"/v1/screen",{key}));
   ensure(epoch===this.epoch&&c===this.connection&&result.key===key,"Runner screen changed");return result;
  }
  async apply(projectId,raw){
   const c=this.require(projectId),epoch=this.epoch;ensure(keys(raw,["key","label","expectedRevision","composition","scenario"])&&typeof raw.key==="string"&&KEY.test(raw.key)&&str(raw.label,64)&&raw.label.trim()&&(raw.expectedRevision===null||typeof raw.expectedRevision==="string"&&HASH.test(raw.expectedRevision)),"Invalid source application request");
-  const composition=validateComposition(c.manifest,raw.composition),scenario=validateScenario(raw.scenario),result=validateRoute(c.manifest,await requestJSON(c,"/v1/screen/apply",{key:raw.key,label:raw.label,expectedRevision:raw.expectedRevision,composition,scenario}));
+  const composition=validateComposition(c.manifest,raw.composition),scenario=validateScenario(raw.scenario),result=validateRoute(c.manifest,await this.request(c,"/v1/screen/apply",{key:raw.key,label:raw.label,expectedRevision:raw.expectedRevision,composition,scenario}));
   ensure(epoch===this.epoch&&c===this.connection&&result.key===raw.key&&JSON.stringify(result.composition)===JSON.stringify(composition)&&JSON.stringify(result.scenario)===JSON.stringify(scenario),"Applied source differs from requested composition");return result;
  }
  async render(projectId,raw,rawScenario){
   const c=this.require(projectId),composition=validateComposition(c.manifest,raw),scenario=validateScenario(rawScenario),epoch=this.epoch;
-  const frame=validateFrame(await requestJSON(c,"/v1/render",{composition,scenario}),c.manifest,composition,scenario);
+  const frame=validateFrame(await this.request(c,"/v1/render",{composition,scenario}),c.manifest,composition,scenario);
   ensure(epoch===this.epoch&&c===this.connection,"Runner connection changed");
   c.sessions.set(frame.sessionId,{composition,scenario});while(c.sessions.size>8)c.sessions.delete(c.sessions.keys().next().value);
   return frame;
@@ -159,7 +170,7 @@ class ExternalPreviewClient{
  async interact(projectId,sessionId,raw){
   const c=this.require(projectId),state=c.sessions.get(sessionId),epoch=this.epoch;ensure(state,"Preview session unavailable");
   const interaction=validateInteraction(c.manifest,state.composition,raw);
-  const frame=validateFrame(await requestJSON(c,"/v1/interact",{sessionId,interaction}),c.manifest,state.composition,state.scenario,sessionId);
+  const frame=validateFrame(await this.request(c,"/v1/interact",{sessionId,interaction}),c.manifest,state.composition,state.scenario,sessionId);
   ensure(epoch===this.epoch&&c===this.connection,"Runner connection changed");return frame;
  }
 }
