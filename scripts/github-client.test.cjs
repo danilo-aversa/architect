@@ -52,3 +52,48 @@ test("attached detail never fetches a different cached identity or a replacement
  assert.equal(calls,2);
  await assert.rejects(gh.readAttachedDetail(core,"project",args,{fetchImpl:async()=>Response.json({id:999,full_name:"owner/repo",default_branch:"main",private:false})}),/repository identity changed/);
 });
+
+test("selected PR evidence follows immutable commits, keeps conditional data and distinguishes unavailable CI",async()=>{
+ const {collectEvidence}=require("../apps/desktop/github-evidence.cjs");
+ const head="a".repeat(40),next="b".repeat(40),merge="c".repeat(40),object="d".repeat(40);
+ const meta={fullName:"owner/repo",providerId:"17"};
+ let record={key:"8",externalId:"52",kind:"Pull request",updatedAt:"2026-01-01"};
+ let phase="initial",count=0;
+ const options={request:gh.request,clip:(s,n)=>String(s??"").slice(0,n),fetchImpl:async(url,options)=>{
+   count++;assert.equal(options.method,"GET");assert.equal(url.origin,"https://api.github.com");
+   const path=url.pathname.slice("/repositories/17".length), sha=phase==="merged"?merge:head;
+   const reply=v=>Response.json(v,{headers:{etag:'"check"'}});
+   if(path==="/issues/8")return reply({id:52,number:8,pull_request:{}});
+   if(path==="/pulls/8"){
+     if(phase==="limited") {assert.equal(options.headers["If-None-Match"],'"check"');return new Response(null,{status:304});}
+     return reply({id:614,number:8,state:phase==="merged"?"closed":"open",merged:phase==="merged",merged_at:phase==="merged"?"2026-01-02":null,
+       merge_commit_sha:merge,head:{ref:"feature/editor",sha:phase==="merged"?next:head,repo:{id:18}},base:{ref:"main",sha:next,repo:{id:17}}});
+   }
+   if(path==="/actions/runs"){
+      assert.equal(url.searchParams.get("head_sha"),sha);
+      if(phase==="limited")return new Response(null,{status:429,headers:{"retry-after":"30"}});
+      return reply({workflow_runs:[{id:31,head_sha:sha,run_attempt:1,name:"Integration",status:"completed",conclusion:phase==="merged"?"skipped":"failure"}]});
+   }
+   if(path==="/actions/runs/31/attempts/1/jobs")return reply({jobs:[{id:77,name:"Build",status:"completed",conclusion:"failure"}]});
+   if(path==="/actions/runs/31/artifacts")return reply({artifacts:[{id:71,name:"Build",expired:true}]});
+   if(path==="/commits/"+sha)return reply({sha,files:[{filename:"src/editor.rs",patch:"NOT_CACHED"}]});
+   if(path==="/releases/latest")return reply({id:14,draft:false,published_at:"2026-01-02",tag_name:"v2",target_commitish:"main"});
+   if(path==="/git/ref/tags/v2")return reply({ref:"refs/tags/v2",object:{type:"tag",sha:object}});
+   if(path==="/git/tags/"+object)return reply({sha:object,object:{type:"commit",sha:merge}});
+   throw Error("Unexpected route "+path);
+ }};
+ let result=await collectEvidence(meta,record,options);let e=result.evidence;
+ assert.equal(e.pull.data.mergeSha,null);assert.equal(e.pull.data.head.repositoryId,"18");
+ assert.equal(e.actions.data.runs[0].conclusion,"failure");assert.equal(e.release.data.match,false);
+ assert.equal(JSON.stringify(result).includes("NOT_CACHED"),false);
+ record={...record,...result};phase="limited";
+ result=await collectEvidence(meta,record,options);e=result.evidence;
+ assert.equal(e.actions.state,"unavailable");assert.equal(e.actions.data.runs[0].conclusion,"failure");
+ assert.equal(e.jobs.state,"unavailable");assert.equal(e.artifacts.data.artifacts[0].expired,true);
+ record={...record,...result};phase="merged";
+ result=await collectEvidence(meta,record,options);e=result.evidence;
+ assert.equal(e.previousHead,head);assert.equal(e.pull.data.head.sha,next);
+ assert.equal(e.actions.identity,merge);assert.equal(e.actions.data.runs[0].conclusion,"skipped");
+ assert.equal(e.release.data.sourceSha,merge);assert.equal(e.release.data.tag,"v2");
+ assert.ok(count<=30);
+});

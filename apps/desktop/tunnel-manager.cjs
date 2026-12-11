@@ -5,7 +5,7 @@ const {spawn,spawnSync}=require("node:child_process");
 const bool=v=>v===true;
 function scopeOf(s){
  if(!s)return null;
- return {projectId:s.projectId,allowWrite:bool(s.allowWrite),scope:{remoteAcknowledged:true,collaboration:bool(s.collaboration),direction:bool(s.direction),architectureShared:bool(s.architectureShared),architectureWrite:bool(s.architectureWrite),uiLab:!!s.lab,registerId:s.registerId??null,registerWrite:bool(s.registerWrite),documentId:s.documentId??null,repositoryScope:s.repositoryScope??null,githubScope:s.githubScope??null}};
+ return {projectId:s.projectId,allowWrite:bool(s.allowWrite),scope:{remoteAcknowledged:true,collaboration:bool(s.collaboration),direction:bool(s.direction),architectureShared:bool(s.architectureShared),architectureWrite:bool(s.architectureWrite),uiLab:!!s.lab,registerId:s.registerId??null,registerWrite:bool(s.registerWrite),documentId:s.documentId??null,repositoryScope:s.repositoryScope??null,githubScope:s.githubScope??null,githubEvidence:bool(s.githubEvidence)}};
 }
 function executable(p){
  if(typeof p!=="string"||!path.isAbsolute(p)||/[\r\n"\0]/.test(p)||path.basename(p).toLowerCase()!=="tunnel-client.exe"||!fs.statSync(p).isFile())throw Error("Select the installed tunnel-client.exe");

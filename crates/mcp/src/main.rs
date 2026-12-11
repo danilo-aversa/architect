@@ -310,7 +310,9 @@ struct StandingRules {rule_area:Option<String>,limit:Option<u32>,cursor:Option<S
 struct GithubSearch {kind:String,query:Option<String>,revision:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct GithubDetail {kind:String,key:String,budget_bytes:Option<u32>}
+struct GithubDetail {kind:String,key:String,budget_bytes:Option<u32>,
+    /// Read a bounded JSON window of pull, actions, jobs, artifacts, release, files or the full evidence object.
+    field:Option<String>,revision:Option<String>,body_offset:Option<u64>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct CurrentChat {revision:Option<String>,field:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>}

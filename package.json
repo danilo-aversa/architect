@@ -68,6 +68,7 @@
       "package.json",
       "apps/desktop/local-access.cjs",
       "apps/desktop/github-client.cjs",
+      "apps/desktop/github-evidence.cjs",
       "apps/desktop/xlsx-import.cjs",
       "apps/desktop/office-package.cjs",
       "apps/desktop/word-import.cjs",

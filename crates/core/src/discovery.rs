@@ -274,8 +274,17 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
     if scope["githubScope"].is_string(){
         result["githubLinks"]=json!([]);result["githubLinksMore"]=json!(true);
         if context::fits(&result,b)?{
-            if let Ok(links)=github_cache::task_links(c,p,w,scope){
-                for v in links.iter().take(8){result["githubLinks"].as_array_mut().unwrap().push(v.clone());if !context::fits(&result,b)?{result["githubLinks"].as_array_mut().unwrap().pop();break;}}
+            if let Ok(links)=github_cache::task_links(c,p,w,scope,result["linkedArchitecture"].as_array().unwrap()){
+                for v in links.iter().take(8){
+                    result["githubLinks"].as_array_mut().unwrap().push(v.clone());
+                    if !context::fits(&result,b)?{
+                        let last=result["githubLinks"].as_array_mut().unwrap().last_mut().unwrap();
+                        let fields=last.as_object_mut().unwrap();
+                        fields.remove("evidence");fields.remove("possibleImpact");
+                        fields.insert("detailOnRequest".to_owned(),json!(true));
+                        if !context::fits(&result,b)?{result["githubLinks"].as_array_mut().unwrap().pop();break;}
+                    }
+                }
                 result["githubLinksMore"]=json!(result["githubLinks"].as_array().unwrap().len()<links.len());
             }
         }else{result.as_object_mut().unwrap().remove("githubLinks");result.as_object_mut().unwrap().remove("githubLinksMore");}
@@ -288,6 +297,12 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
         else{
             for v in found["items"].as_array().unwrap(){
                 if v["domain"]=="work"&&v["id"]==w{continue;}
+                let github_kind=match v["domain"].as_str(){
+                    Some("githubIssues")=>Some("issues"),Some("githubCommits")=>Some("commits"),_=>None,
+                };
+                if github_kind.is_some_and(|kind|result["githubLinks"].as_array().is_some_and(|items|
+                    items.iter().any(|link|link["kind"]==kind && link["key"]==v["key"]
+                        && link["repositoryId"]==v["repositoryId"]))){continue;}
                 let known = match v["domain"].as_str() {
                     Some("knowledge") => ["rules","linkedKnowledge"].as_slice(),
                     Some("architecture") => ["linkedArchitecture"].as_slice(),
