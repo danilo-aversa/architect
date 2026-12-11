@@ -358,7 +358,8 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
     let (limit,offset)=page(a);let limit=limit.min(MAX_ROWS);
     let row_position=|r:&Row<'_>|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?));
     let order=if direction=="desc"{"DESC"}else{"ASC"};
-    let ids=if sort.is_empty()&&q.is_empty()&&filters.is_empty(){
+    let row_id = if a["rowId"].is_null() { None } else { Some(id(a,"rowId")?) };
+    let ids=if row_id.is_none()&&sort.is_empty()&&q.is_empty()&&filters.is_empty(){
         let sql=format!("SELECT id,position FROM register_rows WHERE register_id=? ORDER BY position {order} LIMIT ? OFFSET ?");
         let mut st=c.prepare(&sql)?;
         let rows=st.query_map(params![t,limit+1,offset],row_position)?;
@@ -366,6 +367,8 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
     }else{
         // Apply the direction to row order only when no column supplies the primary order.
         let position_order=if sort.is_empty(){order}else{"ASC"};
+        // A saved row UUID uses its index; a general search keeps the original query plan.
+        let row_filter = if row_id.is_some() { "r.id=?7" } else { "?7 IS NULL" };
         // JSON preserves type and null. Sort nulls last; position is the stable tie-break.
         let sql=format!("WITH rules AS MATERIALIZED (
                 SELECT json_extract(value,'$.columnId') cid,json_extract(value,'$.operator') op,
@@ -373,7 +376,7 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
                 FROM json_each(?6))
             SELECT r.id,r.position FROM register_rows r
             LEFT JOIN register_cells sc ON sc.register_id=r.register_id AND sc.row_id=r.id AND sc.column_id=?1
-            WHERE r.register_id=?2 AND (?3='' OR EXISTS(SELECT 1 FROM register_cells f WHERE f.register_id=r.register_id AND f.row_id=r.id AND json_type(f.value)!='null' AND search_text_contains(CAST(json_extract(f.value,'$') AS TEXT),?3)))
+            WHERE r.register_id=?2 AND {row_filter} AND (?3='' OR EXISTS(SELECT 1 FROM register_cells f WHERE f.register_id=r.register_id AND f.row_id=r.id AND json_type(f.value)!='null' AND search_text_contains(CAST(json_extract(f.value,'$') AS TEXT),?3)))
             AND NOT EXISTS (
                 SELECT 1 FROM rules rule
                 LEFT JOIN register_cells fc ON fc.register_id=r.register_id AND fc.row_id=r.id AND fc.column_id=rule.cid
@@ -394,7 +397,7 @@ fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
             ORDER BY CASE WHEN ?1='' THEN 0 WHEN sc.value IS NULL OR json_type(sc.value)='null' THEN 1 ELSE 0 END,
             json_extract(sc.value,'$') {order},r.position {position_order},r.id LIMIT ?4 OFFSET ?5");
         let mut st=c.prepare(&sql)?;
-        let rows=st.query_map(params![sort,t,super::fold_search_text(q),limit+1,offset,serde_json::to_string(&filters)?],row_position)?;
+        let rows=st.query_map(params![sort,t,super::fold_search_text(q),limit+1,offset,serde_json::to_string(&filters)?,row_id],row_position)?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     let refs:HashSet<&str>=cols.iter().filter(|col|col["kind"]=="Record reference").filter_map(|col|col["id"].as_str()).collect();
