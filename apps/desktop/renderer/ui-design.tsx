@@ -180,6 +180,7 @@ type DisplayRaster={image:DesignRaster;revision:string;screen:string;source:stri
 export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}:{projectId:string;id:string;name:string;revision:string;value:UiDesign;onBack?:()=>void;onDeleted?:()=>void}){
  const [chosen,setChosen]=useState(value.initialScreen||""),[theme,setTheme]=useState<"Current"|"Light"|"Dark">("Current");
  const [info,setInfo]=useState(false),[full,setFull]=useState(false),[error,setError]=useState("");
+ const [shareModes,setShareModes]=useState<Array<"local"|"remote">>([]),[sharing,setSharing]=useState(false),[captureNotice,setCaptureNotice]=useState("");
  const [raster,setRaster]=useState<DisplayRaster|null>(null);
  const [externalFrame,setExternalFrame]=useState<{screen:string;revision:string;theme:string;width:number;height:number}|null>(null);
  const source=value.source?.format==="architect-source-v1"?value.source:undefined;
@@ -221,6 +222,24 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
  },[projectId,asset?.hash,asset?.caption,value.observations,revision,fixture,rasterTheme]);
  useEffect(()=>{const sync=()=>setFull(document.fullscreenElement?.id===viewerId);document.addEventListener("fullscreenchange",sync);return()=>document.removeEventListener("fullscreenchange",sync);},[viewerId]);
  async function toggleFullscreen(){try{if(document.fullscreenElement?.id===viewerId)await document.exitFullscreen();else await document.getElementById(viewerId)?.requestFullscreen();}catch(e){setError(String(e));}}
+ useEffect(()=>{
+  if(!info||!source){setShareModes([]);return;}
+  let active=true;
+  const modes=["local","remote"] as const;
+  void Promise.all(modes.map(async mode=>{try{const status=await window.architect.mcpStatus(mode);return status.active&&status.projectId===projectId&&status.uiLab&&status.architectureShared?mode:null;}catch{return null;}})).then(values=>{if(active)setShareModes(values.filter((v):v is "local"|"remote"=>v!==null));});
+  return()=>{active=false;};
+ },[info,projectId,!!source]);
+ async function shareCapture(mode:"local"|"remote"){
+  if(!source||!shown||sharing)return;
+  setSharing(true);setCaptureNotice("");setError("");
+  try{
+   const guest=document.getElementById(viewerId)?.querySelector("webview") as (HTMLElement&{getWebContentsId():number})|null;
+   if(!guest)throw Error("Presentation is not ready");
+   const result=await window.architect.prototypeShareCapture({projectId,id,guestId:guest.getWebContentsId(),revision:shown.revision,mode});
+   if(!await window.architect.copyText(result.id))throw Error("Capture saved; copying failed: "+result.id);
+   setCaptureNotice("Capture ID copied");
+  }catch(e){setError(String(e));}finally{setSharing(false);}
+ }
  async function removeSource(){
   if(!source||!onDeleted||!window.confirm("Permanently delete this prototype, its source history and simulation data?"))return;
   try{await window.architect.call("architecture.prototype.source.purge",{projectId,id,revision,confirm:true,requestId:crypto.randomUUID()});onDeleted();}catch(e){setError(String(e));}
@@ -238,7 +257,7 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
    <Button presentation="icon" aria-label={full?"Exit fullscreen":"Fullscreen"} onClick={()=>void toggleFullscreen()}><Icon name={full?"restore":"maximize"}/></Button>
    <Button presentation="icon" aria-label="Information" aria-expanded={info} onClick={()=>setInfo(v=>!v)}><Icon name="info"/></Button>
   </PresentationTools>
-  {info&&<Layout className="design-viewer-info" aria-label="Design information">{fields.filter(([,v])=>v).map(([k,v])=><Layout key={k}><Text as="strong">{k}</Text><Text>{v}</Text></Layout>)}{source&&onDeleted&&<Button variant="danger" icon="remove" onClick={()=>void removeSource()}>Delete prototype</Button>}</Layout>}
+  {info&&<Layout className="design-viewer-info" aria-label="Design information">{fields.filter(([,v])=>v).map(([k,v])=><Layout key={k}><Text as="strong">{k}</Text><Text>{v}</Text></Layout>)}{source&&shown&&shareModes.map(mode=><Button key={mode} icon="copy" disabled={sharing} onClick={()=>void shareCapture(mode)}>Copy {mode==="local"?"local":"remote"} live capture</Button>)}{captureNotice&&<Text role="status">{captureNotice}</Text>}{source&&onDeleted&&<Button variant="danger" icon="remove" onClick={()=>void removeSource()}>Delete prototype</Button>}</Layout>}
   {error&&<Text role="alert">{error}</Text>}
   {source?<ExecutableSurface projectId={projectId} id={id} revision={revision} viewport={source.viewport} width={source.width} height={source.height} selecting={selecting} toggle={()=>setSelecting(v=>!v)} stop={()=>setSelecting(false)} reveal={()=>setActivity(v=>v+1)} onPresented={setShown} onError={setError}/>:external?<ExternalPlayer projectId={projectId} value={external} presentationScreen={selected?.id} onPresented={size=>setExternalFrame(size&&extScreen?{...size,screen:extScreen.name,theme:extScreen.scenario.theme,revision}:null)} passive/>:value.externalLibrary?<ProjectLibraryVisual projectId={projectId} manifest={value.externalLibrary}/>:specimen?<NativeComponentPreview componentKey={specimen} theme={actualTheme}/>:frame?<StudioPlayer value={value} presentationScreen={frame.name} theme={actualTheme==="dark"?"Dark":"Light"}/>:saved||fixture?displayed?<PrototypeImage variant="presentation" mime={displayed.image.mime} hex={displayed.image.hex} alt={name}/>:!error&&<Text role="status">Loading preview…</Text>:value.subtype==="Study"?<StudyAlternatives projectId={projectId} value={value} onChange={()=>{}} readOnly/>:<Text role="status">No visual reference available.</Text>}
  </Layout>;
