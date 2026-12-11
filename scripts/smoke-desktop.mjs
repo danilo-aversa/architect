@@ -53,6 +53,17 @@ async function openDraftTable(page){
  await cell.fill("0007");
  return {table,cell};
 }
+async function verifyBlockDraftPreventsNativeClose(app){
+ const vetoed=await app.evaluate(({BrowserWindow})=>new Promise(resolve=>{
+  const [window]=BrowserWindow.getAllWindows();
+  const view=window.webContents;
+  const veto=()=>{clearTimeout(timer);resolve(true);};
+  const timer=setTimeout(()=>{view.removeListener("will-prevent-unload",veto);resolve(false);},5000);
+  view.once("will-prevent-unload",veto);
+  window.close();
+ }));
+ assert.equal(vetoed,true,"The open block draft must veto native window closure");
+}
 async function deferCoreReply(app,method,expectedInput,revision){
  await app.evaluate(({ipcMain},{method,expectedInput,revision})=>{
   const channel="architect:call",handlers=ipcMain._invokeHandlers,original=handlers.get(channel);
@@ -302,12 +313,13 @@ try{
   const {table,cell}=await openDraftTable(page);
   await blockRefresh.release();
   await page.getByText("AI updated this record. Reload before saving; your draft is preserved.",{exact:true}).waitFor();
+  await verifyBlockDraftPreventsNativeClose(app);
   assert.equal(await cell.inputValue(),"0007");
   await table.getByRole("button",{name:"Close table editor",exact:true}).click();
  }finally{await blockRefresh.release();}
  await mcpRecord.click();
  await page.getByText(updatedWithOpenBlock,{exact:true}).waitFor();
- console.log("MCP KNOWLEDGE BLOCK DRAFT PASS delayed refresh kept open table input");
+ console.log("MCP KNOWLEDGE BLOCK DRAFT PASS delayed refresh and native close kept open table input");
  await desktopAction(page,"AI context");
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
  await assertSharedUi(page,"ai-context",{snapshot:true,app});
@@ -1127,11 +1139,12 @@ try{
  const replay=await tool("update_document_section",{documentId:outline.documentId,id:newSection.id,revision:"3",body:updatedWithBlockOpen});
  assert.equal(replay.isError,false,replay.content[0]?.text);
  await page.getByText("AI updated this section. Your draft is preserved; reload before saving.",{exact:true}).waitFor();
+ await verifyBlockDraftPreventsNativeClose(app);
  assert.equal(await documentBlockCell.inputValue(),"0007");
  await documentBlockTable.getByRole("button",{name:"Close table editor",exact:true}).click();
  await authoredChild.click();
  await page.waitForFunction(expected=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value===expected,updatedWithBlockOpen);
- console.log("MCP DOCUMENT BLOCK DRAFT PASS live refresh kept open table input");
+ console.log("MCP DOCUMENT BLOCK DRAFT PASS live refresh and native close kept open table input");
  console.log("MCP document section creation: native persistence, hierarchy, UI refresh, safe retry, stale and foreign scope denial PASS");
  await desktopAction(page,"AI context");
  console.log("Documents MCP: scoped outline, exact revision body window, authorized section update, stale and foreign-document denial PASS");

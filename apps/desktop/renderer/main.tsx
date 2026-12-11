@@ -210,7 +210,7 @@ function App(){
  useEffect(()=>{localStorage.setItem("architect-theme",theme)},[theme]);
  useEffect(()=>{if(project)localStorage.setItem("architect-selected-project",project.id);},[project?.id]);
  useEffect(()=>{const clean=api.onUnavailable(()=>{setReady(false);setError("Core disconnected. Reconnect before retrying a write.");});void boot();void api.dataPath().then(setDataPath).catch(()=>{});void api.storageInfo().then(info=>{setStorageInfo(info);if(info.notice)setMessage(info.notice);}).catch(e=>setError(String(e)));return clean;},[]);
- useEffect(()=>{const f=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue="";}};window.addEventListener("beforeunload",f);return()=>window.removeEventListener("beforeunload",f);},[dirty]);
+ useEffect(()=>{const f=(e:BeforeUnloadEvent)=>{if(dirty||blockEditorOpen.current){e.preventDefault();e.returnValue="";}};window.addEventListener("beforeunload",f);return()=>window.removeEventListener("beforeunload",f);},[dirty]);
  useEffect(()=>{
   if(!project)return;
   let active=true;const projectId=project.id;
@@ -241,7 +241,7 @@ function App(){
  async function loadNotes(p:Project|null,q:string,a:boolean,offset:number){const token=++listReq.current;if(!p){setNotes([]);setMore(null);setNotesPending(false);return;}setNotesPending(true);setNotesError("");try{const r=await api.call<Page<Summary>>("note.list",{projectId:p.id,query:q,archived:a,limit:40,offset,
   ...(collectionFilter?{collectionId:collectionFilter==="unfiled"?null:collectionFilter}:{})});
   if(token===listReq.current){setNotes(v=>offset?[...v,...r.items]:r.items);setMore(r.nextOffset);}}catch(e){if(token===listReq.current){setNotesError(e instanceof Error?e.message:String(e));fail(e);}}finally{if(token===listReq.current)setNotesPending(false);}}
- function discard(){return !dirty||window.confirm("Discard unsaved changes?");}
+ function discard(){return !(dirty||blockEditorOpen.current)||window.confirm("Discard unsaved changes?");}
  function clear(){setReadingEdit(false);detailReq.current++;setNote(null);setDirty(false);setHistory(null);setOld(null);}
  async function switchProject(p:Project){if(busy||!discard())return;setBusy(true);try{const scope=await api.mcpSelectProject(p.id);clear();setProject(p);setQuery("");setArchive(false);setNotes([]);setMore(null);if(scope.errors.length)setMessage(scope.errors.join("; "));}catch(e){fail(e);}finally{setBusy(false);}}
  async function selectNote(id:string,confirmed=false,refresh=false){

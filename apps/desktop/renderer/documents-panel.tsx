@@ -29,8 +29,8 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
    blockEditorOpen.current=editing;
    if(editing)draftVersion.current++;
  },[]);
- function confirmDoc(){return !action.current&&(!(docDirty||sectionDirty)||confirm("Discard unsaved document or section changes?"));}
- function confirmSection(){return !action.current&&(!sectionDirty||confirm("Discard unsaved section changes?"));}
+ function confirmDoc(){return !action.current&&(!(docDirty||sectionDirty||blockEditorOpen.current)||confirm("Discard unsaved document or section changes?"));}
+ function confirmSection(){return !action.current&&(!(sectionDirty||blockEditorOpen.current)||confirm("Discard unsaved section changes?"));}
  function clearSection(){sectionTicket.current++;setSection(null);setSectionDirty(false);setParent("");setHistory(null);}
  function clearDoc(){docTicket.current++;treeTicket.current++;clearSection();setDoc(null);setDocDirty(false);setSections([]);setSectionMore(null);setSectionQuery("");setIncludeArchived(false);}
  async function loadDocs(offset=0,archived=archive){
@@ -46,7 +46,7 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  }
  useEffect(()=>{const timer=setTimeout(()=>void loadDocs(),180);return()=>{clearTimeout(timer);listTicket.current++;};},[projectId,query,archive]);
  useEffect(()=>{if(!doc?.revision)return;setSections([]);setSectionMore(null);const timer=setTimeout(()=>void loadTree(doc.id),160);return()=>{clearTimeout(timer);treeTicket.current++;};},[doc?.id,doc?.revision===null,sectionQuery,includeArchived]);
- useEffect(()=>{const handler=(event:BeforeUnloadEvent)=>{if(docDirty||sectionDirty||busy){event.preventDefault();event.returnValue="";}};window.addEventListener("beforeunload",handler);return()=>window.removeEventListener("beforeunload",handler);},[docDirty,sectionDirty,busy]);
+ useEffect(()=>{const handler=(event:BeforeUnloadEvent)=>{if(docDirty||sectionDirty||blockEditorOpen.current||busy){event.preventDefault();event.returnValue="";}};window.addEventListener("beforeunload",handler);return()=>window.removeEventListener("beforeunload",handler);},[docDirty,sectionDirty,busy]);
  async function selectDoc(id:string){
    if(!confirmDoc())return;if(doc?.id===id){clearSection();return;}clearDoc();setError("");setMessage("");const t=++docTicket.current;
    try{const d=await api.call<Doc>("document.get",{projectId,id});if(t===docTicket.current){setDoc(d);}}
