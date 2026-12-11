@@ -6,6 +6,10 @@ const {join,resolve,relative,isAbsolute}=require("node:path");
 const {fileURLToPath,pathToFileURL}=require("node:url");
 const {randomUUID,createHash}=require("node:crypto");
 const {analyzeDom,normalizeFinding}=require("./ux-dom.cjs");
+const {inspectionExpression}=require("./ux-quality-observations.cjs");
+const {targetsFor,reportQuality,inspectQuality,inspectSweep,ruleRevisions}=require("./ux-quality.cjs");
+const {JOURNEYS,runJourney}=require("./ux-quality-journeys.cjs");
+const {comparePixels,conditions,incompatibility}=require("./ux-visual-comparison.cjs");
 const {mkdtemp,writeFile,rm}=require("node:fs/promises");
 const ROOT=resolve(__dirname,"../../build/renderer");
 const PRELOAD=join(__dirname,"ux-lab-preload.cjs");
@@ -15,6 +19,7 @@ const VIEWS={
  documents:["Documents",["Fixture design document","Fixture section"]],
  architecture:["Architecture",[]],
  "ui-ux":["UI/UX",["Native Button"]],
+ "ui-ux-gallery":["UI/UX",["Prototype capture"]],
  "ui-ux-catalogue":["UI/UX",[]],
  "ui-ux-data-table":["UI/UX",["Native DataTable"]],
  registers:["Registers",["Fixture release register"]],
@@ -32,7 +37,7 @@ const VIEWS={
 const SIZES=["850x580","1024x640","1320x850","1920x1080"],THEMES=["dark","light"];
 const READY={"ui-ux-catalogue":".arch-list .wb-list-row","ui-ux-data-table":'[data-native-component="component.data-table"]',"ui-ux":'[data-native-component="component.button"]',knowledge:'[aria-label="Record content"]',documents:'[aria-label="Section content"]',architecture:'[aria-label="Architecture graph canvas"]',registers:".ar-editable-grid",repository:".source-code","work-items":'[aria-label="Work title"]',"chat-coordinator":".collab-record","ai-local":'[aria-label="Shared register"]',"ai-remote":'[aria-label="Shared document"]',"ai-inspector":'[aria-label="Context query"]',settings:'[aria-label="Storage root directory"]',archive:'[aria-label="Record title"]'};
 const QUICK=["overview","knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"];
-const CAP=16; // per grant; retain useful captures, not a second project store
+const CAP=Math.max(16,Object.keys(VIEWS).length); // per grant; retain useful captures, not a second project store
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const isolated=new Map();let activeWindow=null,liveReference=null;
 function previewSession(interactive=false){
@@ -82,7 +87,7 @@ async function openIndex(w,name){
   return true;
  },name);
 }
-async function openView(w,nav,deadline){
+async function openView(w,nav,deadline,gallery=false){
  if(nav==="Documents"||nav==="Registers"){
   await press(w,"Knowledge",false,deadline);
   await press(w,nav,false,deadline);
@@ -102,10 +107,10 @@ async function openView(w,nav,deadline){
   await press(w,nav,false,deadline);
  }else{
   await press(w,nav,false,deadline);
-  if(nav==="UI/UX")await press(w,"Design library",false,deadline);
+  if(nav==="UI/UX")await press(w,gallery?"Design gallery":"Design library",false,deadline);
  }
 }
-async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revision,screen},interactive=false,parent=null,testMode){
+async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revision,screen,qualityTargets,journey},interactive=false,parent=null,testMode){
  if(!prototype&&!Object.hasOwn(VIEWS,scenario)||!THEMES.includes(theme)||!SIZES.includes(viewport))throw Error("Unknown fixture scenario, theme or viewport");
  if(activeWindow)throw Error("Another visual capture is running");
  const [width,height]=viewport.split("x").map(Number);
@@ -135,21 +140,34 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   await wait(w,()=>!!window.__uxLabFixture&&document.body?.innerText.includes("Online"),null,"fixture startup",deadline);
   const canonicalPrototype=!!prototype?.model?.ui?.frames?.some(f=>f.name===screen&&f.compositionVersion===1);
   if(prototype){
-   await evaluate(w,record=>{window.__uxLabFixture.setPrototype(record);return true;},prototype);
-   await openView(w,"UI/UX",deadline);
+   // Canonical source responds to the requested Lab viewport. Change only the
+   // isolated fixture frame, leaving the revision stored in Core untouched.
+   const ui=prototype.model.ui;
+   const frames=ui.frames?.map(frame=>canonicalPrototype&&frame.name===screen?{...frame,width,height}:frame);
+   await evaluate(w,record=>{window.__uxLabFixture.setPrototype(record);return true;},{...prototype,model:{ui:{...ui,frames}}});
+   await press(w,"UI/UX",false,deadline);
    await press(w,"Prototype capture",true,deadline);
-   await press(w,"Concept",false,deadline);
-   await press(w,"Full screen preview",false,deadline);
-   await wait(w,name=>[...document.querySelectorAll(".studio-window[data-presentation=true][open] .studio-frame")].some(el=>el.getAttribute("aria-label")==="Prototype screen "+name&&el.getBoundingClientRect().width>0),screen,"saved prototype presentation",deadline);
+   await wait(w,()=>!!document.querySelector(".design-viewer .studio-frame"),null,"saved design",deadline);
+   await w.webContents.insertCSS(".design-viewer:popover-open{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;box-sizing:border-box;margin:0;padding:0;border:0}.design-viewer-tools{display:none!important}.design-viewer .studio-stage-scroll{padding:0!important}");
+   await evaluate(w,()=>{const viewer=document.querySelector(".design-viewer");viewer.popover="manual";viewer.showPopover();},null);
+   await wait(w,name=>[...document.querySelectorAll(".design-viewer .studio-frame")].some(el=>el.getAttribute("aria-label")==="Prototype screen "+name&&el.getBoundingClientRect().width>0),screen,"saved prototype presentation",deadline);
    if(canonicalPrototype){
-    await wait(w,expected=>{const frame=document.querySelector('.studio-window[data-presentation=true][open] iframe[title="Composition viewport"]'),doc=frame?.contentDocument,root=doc?.querySelector(".composition-preview-root");return !!root?.querySelector("[data-composition-id]")&&frame.contentWindow.innerWidth===expected.width&&frame.contentWindow.innerHeight===expected.height;},{width,height},"mounted canonical composition at exact viewport",deadline);
-    await evaluate(w,async()=>{const doc=document.querySelector('.studio-window[data-presentation=true][open] iframe[title="Composition viewport"]').contentDocument;await doc.fonts.ready;return true;},null);
+    await wait(w,expected=>{const frame=document.querySelector('.design-viewer iframe[title="Composition viewport"]'),doc=frame?.contentDocument,root=doc?.querySelector(".composition-preview-root");return !!root?.querySelector("[data-composition-id]")&&frame.contentWindow.innerWidth===expected.width&&frame.contentWindow.innerHeight===expected.height;},{width,height},"mounted canonical composition at exact viewport",deadline);
+    await evaluate(w,async()=>{const doc=document.querySelector('.design-viewer iframe[title="Composition viewport"]').contentDocument;await doc.fonts.ready;return true;},null);
    }
    await w.webContents.insertCSS(".studio-window[data-presentation=true] .studio-exit,.studio-window[data-presentation=true] .studio-monitor,.studio-window[data-presentation=true] .studio-player-sizing{visibility:hidden!important}");
   }else{
   const [nav,steps,mode]=VIEWS[scenario];
+  const gallery=scenario==="ui-ux-gallery";
+  if(gallery)await evaluate(w,()=>{
+   const ui={key:"prototype.lab.gallery",subtype:"Prototype",provenance:"Declared",initialScreen:"Main",scenarios:[],
+    frames:[{name:"Main",width:850,height:580,background:"#15181e"}],
+    nodes:[{id:"8a7feca8-e979-4d23-afa0-d1a50df5cf58",kind:"Button",screen:"Main",label:"Fixture Gallery action",value:"",
+     variant:"primary",state:"Default",rect:{x:120,y:120,width:180,height:44}}]};
+   window.__uxLabFixture.setPrototype({revision:"1",model:{ui}});return true;
+  },null);
   if(scenario==="ui-ux-data-table")await evaluate(w,()=>{window.__uxLabFixture.setCatalogue([{name:"Native DataTable",uiKey:"component.data-table",uiSubtype:"Component",model:{ui:{subtype:"Component",key:"component.data-table",provenance:"Declared",nodes:[],scenarios:[]}}}]);return true;},null);
-  await openView(w,nav,deadline);
+  await openView(w,nav,deadline,gallery);
   for(const name of steps){
    if(nav==="Documents")await openIndex(w,"Document index");
    if(nav==="Knowledge"||nav==="Archive")await openIndex(w,"Record index");
@@ -160,14 +178,16 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
    await press(w,"New entity",false,deadline);
    await wait(w,button,{name:"Import implementation capture",partial:false,act:false},"prototype editor",deadline);
   }
+  if(gallery)await wait(w,button,{name:"Back to design gallery",partial:false,act:false},"selected Gallery design",deadline);
   if(READY[scenario])await wait(w,selector=>{const el=document.querySelector(selector);return !!el&&el.getClientRects().length>0;},READY[scenario],"expected "+scenario+" screen",deadline);
   if(scenario==="chronology")await wait(w,button,{name:"Fixture decision",partial:true,act:false},"chronology results",deadline);
   if(scenario==="github")await wait(w,button,{name:"Copy GitHub link",partial:false,act:false},"GitHub observation",deadline);
   if(scenario==="settings"){await press(w,"Advanced storage locations",false,deadline);await wait(w,()=>!!document.querySelector('[aria-label="MCP directory"]')?.getClientRects().length,null,"advanced settings",deadline);}
   }
+  const interactions=journey?await runJourney(journey,scenario,w,fn=>evaluate(w,fn,null)):[];
   // Compare settled frames from both the app and the composition iframe.
   await evaluate(w,async({canonicalPrototype,interactive})=>{
-   const frame=canonicalPrototype?document.querySelector('.studio-window[data-presentation=true][open] iframe[title="Composition viewport"]')?.contentDocument:null;
+   const frame=canonicalPrototype?document.querySelector('.design-viewer iframe[title="Composition viewport"]')?.contentDocument:null;
    const documents=frame?[document,frame]:[document];
    const renderFrame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
    await Promise.all(documents.map(doc=>doc.fonts.ready));
@@ -186,7 +206,10 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   },{canonicalPrototype,interactive});
   const errors=await evaluate(w,()=>window.__uxLabFixture.errors(),null);
   if(errors.length)throw Error("Fixture rejected renderer calls: "+errors.join("; ").slice(0,350));
-  const inspection=await evaluate(w,analyzeDom,{deep:true,maxNodes:3500,maxFindings:80,canonicalPrototype});
+  const inspectionOptions={deep:true,maxNodes:3500,maxFindings:80,canonicalPrototype,presentationOnly:!!prototype&&!canonicalPrototype,qualityTargets};
+  const inspection=qualityTargets?await w.webContents.executeJavaScript(
+   inspectionExpression(inspectionOptions),true
+  ):await evaluate(w,analyzeDom,inspectionOptions);
   inspection.findings=inspection.findings.map(normalizeFinding);
   if(inspection.theme!==theme)throw Error("Fixture theme did not match requested theme");
   if(!interactive&&(inspection.viewport.width!==width||inspection.viewport.height!==height))throw Error("Renderer did not reach requested viewport "+viewport);
@@ -195,7 +218,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   if(!canonicalPrototype&&inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
   if(interactive){if(liveReference&&!liveReference.isDestroyed())liveReference.destroy();liveReference=w;w.once("closed",()=>{parent?.removeListener("closed",closeWithParent);if(liveReference===w)liveReference=null;});w.setTitle("Architect — Live reference (synthetic data)");if(w.getParentWindow()?.id!==parent.id)throw Error("Live reference owner mismatch");showTestWindow(w,testMode);keep=true;return {opened:true,scenario,version:app.getVersion(),windowId:w.id};}
   let crop;
-  if(prototype)crop=await evaluate(w,()=>{const el=document.querySelector(".studio-window[data-presentation=true][open] .studio-frame");const r=el.getBoundingClientRect(),x=Math.max(0,Math.ceil(r.left)),y=Math.max(0,Math.ceil(r.top));return{x,y,width:Math.floor(Math.min(innerWidth,r.right))-x,height:Math.floor(Math.min(innerHeight,r.bottom))-y};},null);
+  if(prototype)crop=await evaluate(w,()=>{const el=document.querySelector(".design-viewer .studio-frame");const r=el.getBoundingClientRect(),x=Math.max(0,Math.ceil(r.left)),y=Math.max(0,Math.ceil(r.top));return{x,y,width:Math.floor(Math.min(innerWidth,r.right))-x,height:Math.floor(Math.min(innerHeight,r.bottom))-y};},null);
   if(crop&&(!crop.width||!crop.height))throw Error("Prototype frame is not visible");
   let image;
   if(debuggerOwned){
@@ -214,17 +237,19 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   }
   let compositionSource;
   if(!prototype&&["ui-ux","ui-ux-catalogue","ui-ux-data-table","chronology"].includes(scenario)){
-   await press(w,scenario==="chronology"?"Design chronology from source":scenario==="ui-ux-catalogue"?"Design catalogue from source":"Design from source",false,deadline);
+   if(scenario==="chronology"){
+   await press(w,"Design chronology from source",false,deadline);
    await press(w,"Open Prototype Studio",false,deadline);
    await press(w,"Composition source",false,deadline);
    await press(w,"Export composition JSON",false,deadline);
    compositionSource=await evaluate(w,()=>document.querySelector('textarea[aria-label="Composition source JSON"]')?.value||"",null);
+   }else compositionSource=await evaluate(w,()=>window.__uxLabFixture.readCatalogueSource(),null);
    const source=JSON.parse(compositionSource);
    if(Buffer.byteLength(compositionSource)>250000||source.format!=="architect-composition-v1"||source.frame.width!==width||source.frame.height!==height||!source.nodes?.length)throw Error("Invalid actual source acquisition");
    const sourceErrors=await evaluate(w,()=>window.__uxLabFixture.errors(),null);if(sourceErrors.length)throw Error("Source acquisition fixture rejected calls: "+sourceErrors.join("; ").slice(0,350));
   }
   const id=randomUUID(),size={width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)};if(size.width*size.height>16000000)throw Error("Capture dimensions exceed image limit");
-  return {id,scenario,theme,viewport:inspection.viewport,imageSize:size,source:prototype?"electron-declarative-prototype":"electron-renderer-fixture",...(prototype?{prototypeId,revision,screen}:{}),version:app.getVersion(),createdAt:new Date().toISOString(),sha256:createHash("sha256").update(bytes).digest("hex"),inspection,bytes,...(compositionSource?{compositionSource}: {})};
+  return {id,scenario,theme,viewport:inspection.viewport,imageSize:size,source:prototype?"electron-declarative-prototype":"electron-renderer-fixture",...(prototype?{prototypeId,revision,screen}:{}),version:app.getVersion(),runtime:process.versions.chrome+"/"+process.platform+"/"+process.arch,deviceScaleFactor:1,createdAt:new Date().toISOString(),sha256:createHash("sha256").update(bytes).digest("hex"),inspection,bytes,interactions,...(compositionSource?{compositionSource}: {})};
  };
  try{return await Promise.race([work(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Visual capture timed out")),16000);})]);}
  finally{clearTimeout(timer);if(!keep)parent?.removeListener("closed",closeWithParent);if(debuggerOwned&&!w.isDestroyed()&&w.webContents.debugger.isAttached())w.webContents.debugger.detach();if(!keep&&!w.isDestroyed())w.destroy();if(activeWindow===w)activeWindow=null;if(owner.window===w)owner.window=null;}
@@ -235,11 +260,28 @@ class VisualLab{
  ensure(){if(this.closed||!this.isActive())throw Error("Visual Lab grant revoked");}
  get(id){this.ensure();if(typeof id!=="string"||!this.captures.has(id))throw Error("Capture not available in this grant");return this.captures.get(id);}
  dispose(){this.closed=true;if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();this.captures.clear();}
- async capture(a,internal=false){
+ async capture(a,internal=false,snapshot){
   this.ensure();if(this.running||!internal&&this.job?.status==="running")throw Error("Visual capture already running");
   this.running=true;
-  try{const v=await render(this,a);this.ensure();this.captures.set(v.id,v);while(this.captures.size>CAP)this.captures.delete(this.captures.keys().next().value);return meta(v);}
+  try{
+   const quality=a.quality===true||!!a.journey;
+   if(a.journey&&(!Object.hasOwn(JOURNEYS,a.journey)||JOURNEYS[a.journey].scenario!==a.scenario))throw Error("Choose a named journey for this fixture scenario");
+   if(!SIZES.includes(a.viewport))throw Error("Unknown fixture viewport");
+   const [width,height]=a.viewport.split("x").map(Number);
+   const records=quality?(snapshot??await this.snapshotRules()):[];this.ensure();
+   const context={projectId:this.projectId,scenario:a.scenario,theme:a.theme,viewport:{width,height},state:"default",...(a.screen?{screen:a.screen,designKey:a.prototype.model.ui.key}:{}),rulesAccessible:this.architectureShared,adapter:a.prototype?"declarative-prototype":"architect-fixture",...(a.journey?{journey:a.journey}:{})};
+   const {targets,indices}=targetsFor(records,context);
+   const v=await render(this,{...a,qualityTargets:quality?targets:undefined});this.ensure();
+   if(quality)v.quality=reportQuality({...context,version:v.version},v.inspection,records,indices,v.interactions);
+   this.captures.set(v.id,v);while(this.captures.size>CAP)this.captures.delete(this.captures.keys().next().value);
+   return {...meta(v),...(quality?{quality:true}: {})};
+  }
   finally{this.running=false;}
+ }
+ async snapshotRules(){
+  if(!this.architectureShared)return [];
+  const {rules}=await this.core.call("architecture.ui.quality_rules",{projectId:this.projectId});
+  this.ensure();return rules;
  }
  async capturePrototype(a){
   this.ensure();if(!this.architectureShared)throw Error("Architecture read sharing is required for saved prototypes");
@@ -248,25 +290,32 @@ class VisualLab{
   if(current.archived)throw Error("Restore archived prototype before rendering");
   const record=current.revision===a.revision?current:await this.core.call("architecture.revision",{projectId:this.projectId,id:a.id,revision:a.revision});this.ensure();
   const ui=record.model?.ui;if(record.archived||ui?.subtype!=="Prototype"||record.revision!==a.revision)throw Error("Invalid prototype revision");
+  if(a.quality&&ui.externalComposition)return {status:"unsupported",reason:"The external renderer does not provide an approved DOM capture to the Lab"};
+  if(a.quality&&ui.assets?.length&&!ui.frames?.length&&!ui.nodes?.length)return {status:"unsupported",reason:"This design is an image reference; use its pinned asset for visual comparison"};
   const names=ui.frames?.length?ui.frames.map(f=>f.name):[...new Set((ui.nodes||[]).map(n=>n.screen||"Main"))];
   if(!names.length)names.push("Main");
   if(!names.includes(a.screen))throw Error("Unknown prototype screen");
   // Only the chosen validated declarative model goes into the isolated renderer.
   // Never send source files, images, other records, credentials or application code.
   const prototype={revision:record.revision,model:{ui:{key:ui.key,subtype:"Prototype",provenance:"Declared",scenarios:[],nodes:ui.nodes||[],frames:ui.frames,initialScreen:a.screen,theme:"Current"}}};
-  return this.capture({scenario:"prototype:"+a.id+":"+a.screen,prototype,prototypeId:a.id,revision:a.revision,screen:a.screen,theme:a.theme,viewport:a.viewport});
+  return this.capture({scenario:"prototype:"+a.id+":"+a.screen,prototype,prototypeId:a.id,revision:a.revision,screen:a.screen,theme:a.theme,viewport:a.viewport,quality:a.quality});
  }
  start(a){
   this.ensure();if(this.running||this.job?.status==="running")throw Error("Visual audit already running");
   if(!["quick","deep"].includes(a.profile)||!THEMES.includes(a.theme)||!SIZES.includes(a.viewport))throw Error("Invalid audit configuration");
   const scenarios=a.profile==="quick"?QUICK:Object.keys(VIEWS);
-  const job=this.job={id:randomUUID(),status:"running",total:scenarios.length,completed:0,errors:[],captures:[]};
+  const job=this.job={id:randomUUID(),status:"running",total:scenarios.length,completed:0,errors:[],captures:[],
+   ...(a.quality?{quality:true,context:{projectId:this.projectId,profile:a.profile,theme:a.theme,viewport:a.viewport,rulesAccessible:this.architectureShared}}:{})};
   // This is a cancellable ordinary in-app development job, not an AI approval workflow.
-  void (async()=>{for(const scenario of scenarios){
+  void (async()=>{
+   let snapshot;
+   try{if(a.quality){snapshot=await this.snapshotRules();job.rules=ruleRevisions(snapshot);}}
+   catch(e){if(job.status==="running"){job.errors.push({message:String(e.message||e).slice(0,200)});job.status="completed-with-errors";}return;}
+   for(const scenario of scenarios){
    if(this.closed||job.status!=="running")break;
-   try{const v=await this.capture({scenario,theme:a.theme,viewport:a.viewport},true);job.captures.push(v.id);}
-   catch(e){if(!this.closed)job.errors.push({scenario,message:String(e.message||e).slice(0,200)});}
-   job.completed++;
+   try{const v=await this.capture({scenario,theme:a.theme,viewport:a.viewport,quality:a.quality},true,snapshot);job.captures.push(v.id);}
+   catch(e){if(job.status==="running")job.errors.push({scenario,message:String(e.message||e).slice(0,200)});}
+   if(job.status==="running")job.completed++;
   }if(job.status==="running")job.status=job.errors.length?"completed-with-errors":"completed";})();
   return {...job,note:"Poll ui_list; each capture is actual fixture-rendered Electron content."};
  }
@@ -286,29 +335,67 @@ class VisualLab{
    const path=join(dir,"capture.png");await writeFile(path,v.bytes,{flag:"wx",mode:0o600});this.ensure();
    const asset=await this.core.call("architecture.ui.asset.import",{projectId:this.projectId,path});
    if(asset.hash!==v.sha256)throw Error("Unexpected stored image fingerprint");this.ensure();
-   const result=await this.core.call("architecture.shared.update",{projectId:this.projectId,id:a.id,revision:a.revision,architectureWrite:true,patch:{model:{...current.model,ui:{...ui,assets:[...assets,{hash:asset.hash,caption,markers:[]}],observations,theme:ui.theme||v.theme,viewport:ui.viewport||v.viewport.width+"x"+v.viewport.height}}}});
+   const result=await this.core.call("architecture.shared.update",{projectId:this.projectId,id:a.id,revision:a.revision,architectureWrite:true,patch:{model:{...current.model,ui:{...ui,assets:[...assets,{hash:asset.hash,caption,markers:[],capture:conditions(v)}],observations,theme:ui.theme||v.theme,viewport:ui.viewport||v.viewport.width+"x"+v.viewport.height}}}});
    this.mutated({type:"architecture",projectId:this.projectId,id:result.id,revision:result.revision});return result;
   }finally{await rm(dir,{recursive:true,force:true});}
  }
+ async compare(v,a){
+  if((a.baselineId==null)===(a.baseline==null))throw Error("Choose exactly one capture or saved baseline");
+  let prior,baseline;
+  const x=v.imageSize;
+  if(a.baseline){
+   if(!this.architectureShared)throw Error("Architecture read sharing is required for a saved reference");
+   const selected=a.baseline;
+   const current=await this.core.call("architecture.get",{projectId:this.projectId,id:selected.id});this.ensure();
+   if(current.archived)throw Error("Restore the archived reference before comparing");
+   const record=current.revision===selected.revision?current:await this.core.call("architecture.revision",{projectId:this.projectId,id:selected.id,revision:selected.revision});
+   this.ensure();
+   if(record.archived||record.model?.ui?.subtype!=="Prototype")throw Error("Choose an exact revision of a saved Prototype");
+   const asset=record.model.ui.assets?.find(item=>item.hash===selected.assetHash);
+   if(!asset)throw Error("Image is unavailable at the selected reference revision");
+   baseline={id:record.id,revision:record.revision,assetHash:asset.hash,...(asset.capture?{conditions:asset.capture}:{})};
+   const reason=incompatibility(v,asset.capture,selected);
+   if(reason)return {id:v.id,baseline,status:"incomparable",reason};
+   const content=await this.core.call("architecture.ui.asset.get",{projectId:this.projectId,hash:asset.hash});
+   this.ensure();
+   prior={imageSize:{width:content.width,height:content.height},bytes:Buffer.from(content.hex,"hex"),conditions:asset.capture};
+  }else{
+   prior=this.get(a.baselineId);
+   const crossSource=!!v.prototypeId!==!!prior.prototypeId;
+   baseline={id:prior.id,conditions:conditions(prior)};
+   if((!crossSource&&v.scenario!==prior.scenario)||v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height)
+    return {id:v.id,baseline,status:"incomparable",reason:"Capture scenario, theme or viewport differs"};
+   if(crossSource&&(a.region||a.masks?.length||a.includeDiff))
+    return {id:v.id,baseline,status:"incomparable",reason:"Use a pinned saved reference for a cross-renderer comparison with region or diff options"};
+  }
+  const y=prior.imageSize;
+  if(x.width!==y.width||x.height!==y.height)return {id:v.id,baseline,status:"incomparable",reason:"Image dimensions differ"};
+  const before=nativeImage.createFromBuffer(prior.bytes).toBitmap(),after=nativeImage.createFromBuffer(v.bytes).toBitmap();
+  const {overlay,...result}=comparePixels(before,after,x.width,x.height,a);
+  let bytes;
+  if(overlay){
+   const image=nativeImage.createFromBitmap(overlay,{width:x.width,height:x.height,scaleFactor:1});
+   bytes=(a.region?image.crop(result.region):image).toPNG();
+  }
+  if(bytes&&bytes.length>2*1024*1024)throw Error("Diff exceeds the image budget; choose a smaller comparison region");
+  return {id:v.id,baselineId:prior.id,baseline,implementation:conditions(v),
+   comparison:a.baseline?"pinned-reference":v.source===prior.source?"same-scenario":"prototype-to-implementation",
+   ...result,...(bytes?{imageBase64:bytes.toString("base64")}:{})};
+ }
  async call(method,a){
   this.ensure();
-  if(method==="ui.list")return {scenarios:Object.keys(VIEWS),themes:THEMES,viewports:SIZES,captures:[...this.captures.values()].map(meta),job:this.job,note:"Synthetic fixture data only; no access to the user's live project or desktop."};
-  if(method==="ui.capture")return this.capture(a);
+  if(method==="ui.list")return {scenarios:Object.keys(VIEWS),themes:THEMES,viewports:SIZES,journeys:Object.entries(JOURNEYS).map(([name,{scenario}])=>({name,scenario})),captures:[...this.captures.values()].map(meta),job:this.job?(({rules,context,...job})=>job)(this.job):null,note:"Synthetic fixture data only; no access to the user's live project or desktop."};
+  if(method==="ui.capture"){const {scenario,theme,viewport,quality,journey}=a;return this.capture({scenario,theme,viewport,quality,journey});}
   if(method==="ui.capture_prototype")return this.capturePrototype(a);
   if(method==="ui.run_tests")return this.start(a);
   if(method==="ui.cancel"){if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();return {cancelled:true};}
   if(method==="ui.attach")return this.attach(a);
+  if(method==="ui.inspect"&&a.view&&this.job?.quality&&a.id===this.job.id)return inspectSweep(this.job,this.captures,a);
   const v=this.get(a.id);
+  if(method==="ui.inspect"&&a.view)return inspectQuality(v,a);
   if(method==="ui.inspect")return {...meta(v),...(v.compositionSource?{compositionSource:JSON.parse(v.compositionSource)}:{}),coverage:v.inspection.coverage,activePage:v.inspection.activePage,regions:v.inspection.metrics.regions.slice(0,12),findings:v.inspection.findings.slice(0,30),truncated:v.inspection.findings.length>30};
   if(method==="ui.screenshot")return {...meta(v),imageBase64:v.bytes.toString("base64")};
-  if(method==="ui.compare"){
-   const prior=this.get(a.baselineId),x=v.imageSize,y=prior.imageSize;
-   const crossSource=!!v.prototypeId!==!!prior.prototypeId;
-   if((!crossSource&&v.scenario!==prior.scenario)||v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height||x.width!==y.width||x.height!==y.height)throw Error("Compare matching scenario (or explicit prototype/implementation pair), theme and dimensions");
-   const before=nativeImage.createFromBuffer(prior.bytes).toBitmap(),after=nativeImage.createFromBuffer(v.bytes).toBitmap();if(before.length!==after.length||before.length!==x.width*x.height*4)throw Error("Incompatible pixel buffers");let changed=0,exact=0,maxDelta=0;
-   for(let i=0;i<before.length;i+=4){const delta=Math.max(Math.abs(before[i]-after[i]),Math.abs(before[i+1]-after[i+1]),Math.abs(before[i+2]-after[i+2]),Math.abs(before[i+3]-after[i+3]));if(delta>0)exact++;if(delta>16)changed++;maxDelta=Math.max(maxDelta,delta);}
-   return {id:v.id,baselineId:prior.id,comparison:crossSource?"prototype-to-implementation":"same-scenario",changedPixels:changed,ratio:changed/(x.width*x.height),exactChangedPixels:exact,exactRatio:exact/(x.width*x.height),maxDelta,note:"Exact differences are unmasked; changedPixels retains the historical threshold of 16. Match fixture data and state before interpreting parity."};
-  }
+  if(method==="ui.compare")return this.compare(v,a);
   throw Error("Unknown Visual Lab operation");
  }
 }

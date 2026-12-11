@@ -23,7 +23,7 @@ if(!process.versions.electron){process.exitCode=require("./desktop-test.cjs").ru
    await page.addInitScript(install+(useRealCore?"const fixtureCall=window.architect.call;window.architect.call=(m,a)=>m.startsWith('architecture.')?window.__realArchitecture(m,a):fixtureCall(m,a);":""));
    await page.goto("http://127.0.0.1:"+server.address().port+"/");
    const click=(p,name)=>p.getByRole("button",{name,exact:true}).click(),field=(p,name)=>p.getByRole("textbox",{name,exact:true});
-   await page.getByText("Online",{exact:true}).waitFor();await require("./desktop-test.cjs").openDesignLibrary(page);client.disconnect();await click(page,"Discover UI");
+   await page.getByText("Online",{exact:true}).waitFor();const {openAuthoringFixture}=require("./desktop-test.cjs");client.disconnect();await openAuthoringFixture(page,projectId,"Discovered UI","prototype.auto.fixture",{discover:true});
    const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true}),rail=studio.locator(".studio-rail"),inspector=studio.locator(".studio-inspector");await studio.waitFor();
    await click(studio,"Register project library");await studio.getByText("Project library registered",{exact:true}).waitFor();
    const routes=await client.screens(projectId),workspace=routes.find(r=>r.label==="Workspace");assert.ok(workspace);
@@ -32,11 +32,11 @@ if(!process.versions.electron){process.exitCode=require("./desktop-test.cjs").ru
    await page.waitForFunction(src=>[...document.querySelectorAll("dialog[open] img")].some(i=>i.src===src),"data:image/png;base64,"+expected.pngBase64);
    await click(studio,"View source changes");await field(studio,"Source changes").waitFor();
    await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();
-   await click(page,"New entity");await field(page,"Architecture name").fill("Independent discovered library study");await page.getByRole("combobox",{name:"UI/UX subtype",exact:true}).selectOption("Prototype");await field(page,"Canonical key").fill("prototype.auto.second");await click(page,"Concept");client.disconnect();await click(page,"Use project library");await studio.waitFor();await click(studio,"Use saved project library");await click(rail,"Button");await field(inspector,"content").fill("Reusable real component");
+   await openAuthoringFixture(page,projectId,"Independent discovered library study","prototype.auto.second");client.disconnect();await click(page,"Use project library");await studio.waitFor();await click(studio,"Use saved project library");await click(rail,"Button");await field(inspector,"content").fill("Reusable real component");
    await click(studio,"Export composition JSON");await studio.getByText("Canonical source ready",{exact:true}).waitFor();const result=JSON.parse(await field(studio,"External composition JSON").inputValue());assert.equal(result.libraryRevision,manifest.revision);assert.equal(result.nodes[0].props.content,"Reusable real component");
    await click(studio,"Close Prototype Studio");await click(page,"Save entity");await page.getByText("Architecture saved",{exact:true}).waitFor();
    if(useRealCore){const list=await core.call("architecture.list",{projectId,domain:"ui",query:"library.external",limit:30,offset:0}),lib=list.items.find(i=>i.uiKey==="library.external");assert.ok(lib);const record=await core.call("architecture.get",{projectId,id:lib.id});assert.deepEqual(record.model.ui.externalLibrary,manifest);const second=await core.call("architecture.list",{projectId,domain:"ui",query:"prototype.auto.second",limit:30,offset:0}),saved=await core.call("architecture.get",{projectId,id:second.items.find(i=>i.uiKey==="prototype.auto.second").id});assert.equal(saved.model.ui.externalComposition.screens[0].composition.nodes[0].props.content,"Reusable real component");}
-   assert.deepEqual(errors,[]);console.log("AUA_DISCOVER_UI PASS",JSON.stringify({catalogueCommand:true,realProjectPreview:true,sourceDiff:true,registeredLibrary:true,independentSavedStudy:true,realCore:useRealCore}));
+   assert.deepEqual(errors,[]);console.log("AUA_DISCOVER_UI PASS",JSON.stringify({internalAcquisition:true,realProjectPreview:true,sourceDiff:true,registeredLibrary:true,independentSavedStudy:true,realCore:useRealCore}));
   }finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}
  }
 

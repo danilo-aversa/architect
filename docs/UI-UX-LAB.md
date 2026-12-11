@@ -65,3 +65,47 @@ Large prototype authoring uses `read_prototype` and `edit_prototype` on the exis
 ### Bundled Architect screen library
 
 In UI/UX, open Catalogue transfer and select Import Architect screen library. The import creates editable screen reconstructions and galleries of shared components for both themes. Reference images preserve the observed renderer with synthetic data. The bundled build identity distinguishes screen libraries across builds. Reimporting the same build preserves existing records and revisions.
+
+## Project quality rules and evidence
+
+Enable the existing UI/UX Lab and Architecture read sharing. Use Architecture write sharing to create or revise a rule. The Lab snapshots the connected project's active rules when an opted-in capture or sweep starts. An Implemented UI Guideline with a `qualityRule` participates in runs. Planned, retired and archived records remain ordinary catalogue records.
+
+Create a Guideline with `create_architecture_entity` and place the assertion under `model.ui.qualityRule`. The usual `get_architecture_entity` and exact-revision `update_architecture_entity` calls apply. This example expects the existing window controls on the Overview fixture.
+
+```json
+{
+  "subtype": "Guideline",
+  "key": "guideline.quality.titlebar",
+  "provenance": "Declared",
+  "qualityRule": {
+    "version": 1,
+    "severity": "error",
+    "scope": {"scenario": "overview"},
+    "assertion": {
+      "kind": "count",
+      "target": {"key": "window-controls"},
+      "range": {"min": 1, "max": 1}
+    }
+  }
+}
+```
+
+A target can match a registered adapter key, an exact role and accessible name, or a compiled component key. Supported checks include presence, absence, count, computed properties, property equality or difference between observed elements, geometry, built-in diagnostics and named journey steps. A property can also use `tokenKey` to read the current theme value from an Implemented Foundation token. Its revision is included in evidence. Scope may use scenario, stable design key, screen, state, theme or CSS viewport ranges. An exception requires a specific scope and a reason. Stable design keys preserve scope when a catalogue is transferred. Catalogue import keeps the existing Planned status for imported rules until they are explicitly put into use in the destination project.
+
+| Rule family | Runtime observations |
+| --- | --- |
+| R01 selection treatment | Selected element, leading border or measured pseudo-element. Ambiguous decoration and focus treatment need review. |
+| R02 window controls | Titlebar group, semantic controls, top and right alignment, footer duplicates. OS chrome outside the DOM is unavailable. |
+| R03 theme location | Footer and Settings appearance targets. |
+| R04 Gallery | Selected composition, fullscreen control and authoring controls in the ordinary view. |
+| R05 Library | Compiled specimen and contextual authoring controls. |
+| R06 operational actions | Visible icon and accessible name. Scope rules to operational controls and record exceptions for approved text actions. |
+| R07 design contract | Runtime component identity and explicitly authored dimensions, computed colors, radius, gap or typography. The existing source contract lint validates shared UI imports and component use. |
+| R08 chrome tabs | Active and inactive surfaces, neighboring content geometry and keyboard behavior. |
+| R09 general diagnostics | Existing DOM layout and accessibility measurements. Incomplete contrast and unobserved checks stay unknown. |
+
+Use `ui_capture`, `ui_capture_prototype` or `ui_run_tests` with `quality: true`. `ui_list` advertises supported named interaction journeys. A `journey` in `ui_capture` runs real inputs in the isolated fixture and collects evidence automatically. `ui_inspect` accepts the capture or quality sweep ID and a `view` of `summary`, `findings`, `rules` or `interactions`. Filter findings by rule, then use a group key for its occurrences. Use `offset` and `budgetBytes` for text pages. Findings refer to their screenshot by capture ID. Coverage includes how much was observed and whether evidence was truncated. A sweep reports execution errors and cancellation separately.
+
+`ui_attach_capture` saves a capture in a revisioned Prototype with its observed render conditions. To compare it later, pass `baseline: {id, revision, assetHash}` to `ui_compare`. A cross-renderer pair requires the reference screen and matching implementation scenario. Comparison requires matching theme, viewport, rendering runtime, device scale and image dimensions. Legacy reference images without structured conditions can still be viewed. The strict comparison returns `incomparable` when conditions cannot be established. Use `region` for an explicit rectangle in image pixels, `masks` for rectangles with reasons, and `includeDiff` to retrieve overlay pixels. The selected revision and original image stay pinned. Interpret differences using the design context.
+
+The Playwright developer audit uses the shared analyzer for an isolated built web example. Its explicitly selected report exposes quality views and screenshots through the existing read-only developer MCP. The desktop Lab's current external UCS runner provides pixels and node geometry through its separately approved connection. DOM diagnostics and named actions over that connection require a supported observation adapter. An unobserved check reports unknown. Review screenshots through the connected AI only when requested.

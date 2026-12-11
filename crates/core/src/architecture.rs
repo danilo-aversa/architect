@@ -4,6 +4,7 @@ use super::*;
 mod ui_transfer;
 mod external_ucs;
 mod graph_map;
+mod quality_rules;
 pub(super) fn migrate_map(c:&mut Connection)->Result<()>{graph_map::migrate(c)}
 
 const ENTITY:&str="id,project_id,name,kind,status,description,revision,archived,updated_at,model_json";
@@ -410,7 +411,9 @@ fn validate_ui_at(model:&Value,ancestors:&[String])->Result<Value>{
             ensure!((0.0..=100.0).contains(&x)&&(0.0..=100.0).contains(&y),"Annotation outside image");
             markers.push(json!({"id":i,"x":x,"y":y,"label":field(mark,"label",512,true)?,"componentKey":ui_text(mark,"componentKey",128)?}));
         }
-        assets.push(json!({"hash":hash,"caption":ui_text(row,"caption",512)?,"markers":markers}));
+        let mut asset=json!({"hash":hash,"caption":ui_text(row,"caption",512)?,"markers":markers});
+        if let Some(capture)=row.get("capture"){asset["capture"]=quality_rules::capture_conditions(capture)?;}
+        assets.push(asset);
     }
     record["assets"]=json!(assets);
     let mut alternatives=Vec::new();let mut alternative_ids=std::collections::HashSet::new();let mut refs=std::collections::HashSet::new();
@@ -426,6 +429,10 @@ fn validate_ui_at(model:&Value,ancestors:&[String])->Result<Value>{
         let source_project=id(origin,"projectId")?;let source_id=id(origin,"id")?;let revision=s(origin,"revision")?;
         ensure!(revision.parse::<i64>().is_ok_and(|r|r>0),"Invalid catalogue origin revision");
         record["origin"]=json!({"projectId":source_project,"id":source_id,"revision":revision,"status":ui_choice(origin,"status",&["Planned","Implemented","Retired"])?});
+    }
+    if let Some(rule)=ui.get("qualityRule"){
+        ensure!(subtype=="Guideline","Quality rules require a UI Guideline");
+        record["qualityRule"]=quality_rules::validate(rule)?;
     }
     result["ui"]=record;
     Ok(result)
@@ -1243,6 +1250,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "architecture.map.layout"=>graph_map::write(c,p,a),
         "architecture.map.edge.get"=>{let v=edge(c,p,id(a,"id")?)?;ensure!(v["targetKind"]=="entity","Not a structural relationship");Ok(v)},
         "architecture.map.edge.update"=>graph_map::edit_relationship(c,p,a),
+        "architecture.ui.quality_rules"=>quality_rules::active(c,p),
         "architecture.ui.seed"=>seed_ui(c,p),
         "architecture.ui.bundle.export"=>ui_transfer::export_bundle(c,p,a),
         "architecture.ui.bundle.import"=>ui_transfer::import_bundle(c,p,a),
