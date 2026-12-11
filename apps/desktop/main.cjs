@@ -85,10 +85,10 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
       const repository=await github.metadata(name,{token});
       const replacement=old&&old.providerId!==repository.providerId;
       if(replacement&&request.replace!==true)throw Error("Repository identity changed; explicitly connect the replacement");
-      const current=old&&!replacement&&old.defaultBranch===repository.defaultBranch;
+      const current=old&&!replacement&&old.defaultBranch===repository.defaultBranch&&old.private===repository.private;
       const previous=current?cached.pages.find(v=>v.kind===kind&&v.page===page):null;
       const result=await github.fetchPage(repository,kind,page,{token,etag:previous?.etag});
-      const applied=await core.call("github.apply",{projectId:p,repository,kind,page,expectedRevision:old?.revision??null,replace:!!replacement,...result});
+      const applied=await core.call("github.apply",{projectId:p,repository,kind,page,expectedRevision:old?.revision??null,expectedScope:old?.scopeId??null,replace:!!replacement,...result});
       if(token)githubTokens.set(p,{name:repository.fullName,token});else githubTokens.delete(p);
       return applied;
     }finally{githubBusy.delete(p);}

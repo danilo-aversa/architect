@@ -1,5 +1,6 @@
 //! Cached external observations. No token, network or source execution in Rust.
 use super::*;
+mod evidence;
 pub(super) fn migrate(c:&mut Connection)->Result<()>{
     let tx=c.transaction()?;
     tx.execute_batch(r#"
@@ -45,7 +46,11 @@ fn observation(c:&Connection,p:&str,kind:&str,key:&str)->Result<Value>{
     v["repositoryId"]=meta["providerId"].clone();Ok(v)
 }
 pub(super) fn local_record(c:&Connection,p:&str,a:&Value)->Result<Value>{
-    let v=observation(c,p,valid_kind(a)?,field(a,"key",64,true)?)?;
+    let mut v=observation(c,p,valid_kind(a)?,field(a,"key",64,true)?)?;
+    if a["includeEvidence"]!=true{
+        let fields=v.as_object_mut().unwrap();
+        for key in ["evidence","evidenceEtags","evidenceCheckedAt","evidenceRevision"]{fields.remove(key);}
+    }
     if let Some(expected)=a.get("repositoryId").and_then(Value::as_str){ensure!(v["repositoryId"]==expected,"Repository attachment changed");}
     if let Some(expected)=a.get("externalId").and_then(Value::as_str){ensure!(v["externalId"]==expected,"External identity changed");}
     Ok(v)
@@ -94,15 +99,16 @@ fn archive_work_link(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let v=decorate_work_link(&tx,p,get_work_link(&tx,p,i)?)?;tx.commit()?;Ok(v)
 }
 // Only matching observations in the currently granted cache are returned to AI.
-pub(super) fn task_links(c:&Connection,p:&str,w:&str,scope:&Value)->Result<Vec<Value>>{
+pub(super) fn task_links(c:&Connection,p:&str,w:&str,scope:&Value,components:&[Value])->Result<Vec<Value>>{
     let meta=shared_scope(c,p,scope)?;
     let mut st=c.prepare("SELECT l.kind,l.key,g.record FROM work_github_links l JOIN github_records g ON g.project_id=l.project_id AND g.kind=l.kind AND g.key=l.key AND json_extract(g.record,'$.externalId')=l.external_id WHERE l.project_id=? AND l.work_id=? AND l.provider_id=? AND l.archived_at IS NULL ORDER BY l.created_at,l.id LIMIT 9")?;
     let rows=st.query_map(params![p,w,s(&meta,"providerId")?],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut result=Vec::new();
-    for (kind,key,raw) in rows{
+    for (kind,_key,raw) in rows{
         let v=with_url(serde_json::from_str(&raw)?,s(&meta,"fullName")?)?;
-        result.push(json!({"kind":kind,"key":key,"repositoryId":meta["providerId"],"recordKind":v["kind"],"title":context::clip(s(&v,"title")?,120),"state":v["state"],"url":v["url"],"provenance":"Observed"}));
+        result.push(evidence::pointer(&kind,&v,&meta,"authored link",components,scope["githubEvidence"]==true)?);
     }
+    evidence::related(c,p,w,&meta,&mut result,components,scope["githubEvidence"]==true)?;
     Ok(result)
 }
 pub(super) fn export_work_links(c:&Connection,p:&str,out:&mut impl Write)->Result<()>{
@@ -146,6 +152,7 @@ fn apply(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let not_modified=a["notModified"].as_bool().unwrap_or(false);let tag=a["etag"].as_str();if let Some(tag)=tag{ensure!(tag.len()<=256&&!tag.contains(['\r','\n','\0']),"Invalid ETag");}
     let tx=c.transaction()?;get_project(&tx,p)?;let previous=link(&tx,p)?;
     ensure!(previous.as_ref().and_then(|v|v["revision"].as_str())==a["expectedRevision"].as_str(),"GitHub attachment changed; refresh");
+    if let Some(expected)=a["expectedScope"].as_str(){ensure!(previous.as_ref().and_then(|v|v["scopeId"].as_str())==Some(expected),"GitHub attachment changed; refresh");}
     let replacement=previous.as_ref().is_some_and(|v|v["providerId"]!=provider);
     if replacement{ensure!(a["replace"]==true&&page==1&&!not_modified,"Confirm replacing the GitHub attachment");tx.execute("DELETE FROM github_links WHERE project_id=?",[p])?;}
     if previous.is_none()||replacement{
@@ -153,6 +160,11 @@ fn apply(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         tx.execute(&format!("INSERT INTO github_links(project_id,provider_id,full_name,default_branch,private,checked_at,scope_id) VALUES(?,?,?,?,?,{NOW},?)"),params![p,provider,name,branch,private,Uuid::new_v4().simple().to_string()])?;
     }else{
         let old=previous.as_ref().unwrap();
+        if old["private"]!=private{
+            ensure!(page==1&&!not_modified,"Repository visibility changed; refresh from page one");
+            tx.execute("DELETE FROM github_records WHERE project_id=?",[p])?;
+            tx.execute("DELETE FROM github_pages WHERE project_id=?",[p])?;
+        }
         if old["defaultBranch"]!=branch{ensure!(kind!="commits"||page==1&&!not_modified,"Default branch changed; refresh commits from page one");tx.execute("DELETE FROM github_records WHERE project_id=? AND kind='commits'",[p])?;tx.execute("DELETE FROM github_pages WHERE project_id=? AND kind='commits'",[p])?;}
         tx.execute(&format!("UPDATE github_links SET full_name=?,default_branch=?,private=?,scope_id=CASE WHEN private<>? THEN ? ELSE scope_id END,revision=revision+1,checked_at={NOW} WHERE project_id=?"),params![name,branch,private,private,Uuid::new_v4().simple().to_string(),p])?;
     }
@@ -169,7 +181,15 @@ fn apply(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
             let record=valid_record(kind,v)?;let key=s(&record,"key")?;ensure!(keys.insert(key.to_owned()),"Duplicate external record");
             // Do not replace a more recent observation with an older one
             // from shifting page boundaries.
-            tx.execute("INSERT INTO github_records VALUES(?,?,?,?,?) ON CONFLICT(project_id,kind,key) DO UPDATE SET updated_at=excluded.updated_at,record=excluded.record WHERE excluded.updated_at>=github_records.updated_at",
+            tx.execute("INSERT INTO github_records VALUES(?,?,?,?,?) ON CONFLICT(project_id,kind,key) DO UPDATE SET updated_at=excluded.updated_at,record=CASE
+                WHEN json_extract(github_records.record,'$.externalId')=json_extract(excluded.record,'$.externalId')
+                AND json_type(github_records.record,'$.evidence')='object' THEN json_set(excluded.record,
+                    '$.evidence',json_extract(github_records.record,'$.evidence'),
+                    '$.evidenceEtags',json_extract(github_records.record,'$.evidenceEtags'),
+                    '$.evidenceCheckedAt',json_extract(github_records.record,'$.evidenceCheckedAt'),
+                    '$.evidenceRevision',json_extract(github_records.record,'$.evidenceRevision'))
+                ELSE excluded.record END WHERE excluded.updated_at>=github_records.updated_at
+                  AND excluded.record<>json_remove(github_records.record,'$.evidence','$.evidenceEtags','$.evidenceCheckedAt','$.evidenceRevision')",
                 params![p,kind,key,s(&record,"updatedAt")?,record.to_string()])?;
         }
         // External observations are a disposable cache, not authored history.
@@ -190,7 +210,7 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let meta=link(c,p)?.ok_or_else(||anyhow!("No GitHub repository attached"))?;let kind=valid_kind(a)?;
     let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
     let(l,o)=page(a);let l=l.min(30);
-    let mut st=c.prepare("SELECT record FROM github_records WHERE project_id=? AND kind=? AND (?='' OR instr(lower(json_extract(record,'$.title')||' '||json_extract(record,'$.excerpt')||' '||key),lower(?))>0) ORDER BY updated_at DESC,key LIMIT ? OFFSET ?")?;
+    let mut st=c.prepare("SELECT json_remove(record,'$.evidence','$.evidenceEtags','$.evidenceRevision','$.evidenceCheckedAt') FROM github_records WHERE project_id=? AND kind=? AND (?='' OR instr(lower(json_extract(record,'$.title')||' '||json_extract(record,'$.excerpt')||' '||key),lower(?))>0) ORDER BY updated_at DESC,key LIMIT ? OFFSET ?")?;
     let rows=st.query_map(params![p,kind,q,q,l+1,o],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let items=rows.into_iter().map(|r|with_url(serde_json::from_str(&r)?,s(&meta,"fullName")?)).collect::<Result<Vec<_>>>()?;
     let mut v=paged(items,l,o);v["repository"]=meta;v["coverage"]=json!("Cached observed pages; not a complete repository inventory");Ok(v)
@@ -224,7 +244,26 @@ fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let meta=shared_scope(c,p,a)?;let kind=valid_kind(a)?;let key=field(a,"key",64,true)?;
     let raw:String=c.query_row("SELECT record FROM github_records WHERE project_id=? AND kind=? AND key=?",params![p,kind,key],|r|r.get(0)).optional()?.ok_or_else(||anyhow!("Observation is not in the current cache"))?;
     let v=with_url(serde_json::from_str(&raw)?,s(&meta,"fullName")?)?;
+    if let Some(field)=a["field"].as_str(){
+        ensure!(["evidence","pull","actions","jobs","artifacts","release","files"].contains(&field),"Unknown GitHub evidence field");
+        ensure!(a["githubEvidence"]==true,"GitHub evidence is not shared on this connection");
+        ensure!(a["bodyOffset"].as_u64().unwrap_or(0)==0 || a["revision"].as_str().is_some(),"Continue with the original cache revision");
+        if let Some(revision)=a["revision"].as_str(){ensure!(v["evidenceRevision"]==revision,"Evidence changed; restart the read");}
+        let value=v.get("evidence").context("No evidence cached for this observation; use Refresh evidence on the desktop")?;
+        let section=if field=="evidence"{value}else{value.get(field).context("Field not observed for this selection")?};
+        return shared::field_window(a,field,&json!(section.to_string()),json!({"repositoryId":meta["providerId"],
+            "revision":v["evidenceRevision"],"key":key,"checkedAt":v["evidenceCheckedAt"],"encoding":"JSON"}));
+    }
+    ensure!(a["field"].is_null(),"Unknown GitHub observation field");
     let mut result=json!({"repositoryId":meta["providerId"],"revision":meta["revision"],"key":v["key"],"kind":v["kind"],"title":context::clip(s(&v,"title")?,160),"state":v["state"],"updatedAt":v["updatedAt"],"url":v["url"],"provenance":"Observed","coverage":"Cached observation; no live fetch"});
+    if let Some(evidence)=(a["githubEvidence"]==true).then(||evidence::summary(&v)).flatten(){
+        result["evidenceRevision"]=v["evidenceRevision"].clone();
+        result["evidence"]=evidence;
+        if !context::fits(&result,context::budget(a).saturating_sub(100))?{
+            result.as_object_mut().unwrap().remove("evidence");
+            result["evidenceOnRequest"]=json!(true);
+        }
+    }
     let excerpt=s(&v,"excerpt")?;let b=context::budget(a);let mut n=excerpt.len().min(1024);
     loop{result["excerpt"]=json!(context::clip(excerpt,n));result["excerptTruncated"]=json!(context::clip(excerpt,n).len()<excerpt.len());if context::fits(&result,b)?{break;}if n==0{bail!("Budget too small");}n/=2;}
     context::bounded(result,b)
@@ -233,6 +272,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     match m{
         "github.status"=>status(c,p),
+        "github.evidence.save"=>evidence::save(c,p,a),
         "github.shared.status"=>shared_status(c,p,a),
         "github.shared.search"=>shared_search(c,p,a),
         "github.shared.get"=>shared_get(c,p,a),
@@ -259,7 +299,7 @@ mod tests{
         collaboration::dispatch(&mut c,"work.save",&json!({"projectId":p,"id":work,"requestId":Uuid::new_v4().to_string(),"title":"Work","objective":"","status":"Open","nextAction":"","owner":"","area":"","priority":"Normal","links":""})).unwrap();
         let request=json!({"projectId":p,"id":link_id,"workId":work,"kind":"issues","key":"1","repositoryId":"123","externalId":"345"});
         assert_eq!(dispatch(&mut c,"github.work.link",&request).unwrap()["observation"]["title"],"Issue one");
-        assert_eq!(task_links(&c,&p,&work,&json!({"githubScope":scope})).unwrap().len(),1);
+        assert_eq!(task_links(&c,&p,&work,&json!({"githubScope":scope}),&[]).unwrap().len(),1);
         assert_eq!(dispatch(&mut c,"github.record.links",&request).unwrap()["items"][0]["work"]["id"],work);
         let args=json!({"projectId":p,"kind":"issues","githubScope":scope,"budgetBytes":1024});
         assert_eq!(dispatch(&mut c,"github.shared.search",&args).unwrap()["items"][0]["key"],"1");
@@ -275,12 +315,52 @@ mod tests{
         a["replace"]=json!(true);let v=dispatch(&mut c,"github.apply",&a).unwrap();assert_eq!(v["counts"]["issues"],0);
         assert!(dispatch(&mut c,"github.shared.status",&args).is_err());
         let refs=dispatch(&mut c,"github.work.links",&json!({"projectId":p,"workId":work})).unwrap();assert_eq!(refs["items"][0]["id"],link_id);assert!(refs["items"][0]["observation"].is_null());
-        assert!(task_links(&c,&p,&work,&json!({"githubScope":scope})).is_err());
+        assert!(task_links(&c,&p,&work,&json!({"githubScope":scope}),&[]).is_err());
         dispatch(&mut c,"github.work.unlink",&json!({"projectId":p,"id":link_id})).unwrap();assert_eq!(dispatch(&mut c,"github.work.links",&json!({"projectId":p,"workId":work})).unwrap()["items"],json!([]));
         assert_eq!(dispatch(&mut c,"github.work.links",&json!({"projectId":p,"workId":work,"includeArchived":true})).unwrap()["items"].as_array().unwrap().len(),1);
         dispatch(&mut c,"github.detach",&json!({"projectId":p,"revision":v["link"]["revision"]})).unwrap();assert!(status(&c,&p).unwrap()["link"].is_null());
     }
 
+    #[test]
+    fn selected_evidence_survives_page_refresh_and_respects_grants_and_work_references(){
+        let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
+        let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_owned();
+        let mut page=json!({"projectId":p,"repository":{"providerId":"17","fullName":"owner/repo","defaultBranch":"main","private":true},
+            "kind":"issues","page":1,"hasMore":false,"records":[{"key":"8","externalId":"52","kind":"Pull request",
+            "title":"Editor work","state":"open","updatedAt":"2026-01-01","excerpt":"","author":"fixture"}]});
+        let first=apply(&mut c,&p,&page).unwrap();let scope=first["link"]["scopeId"].clone();
+        let work=Uuid::new_v4().to_string();
+        collaboration::dispatch(&mut c,"work.save",&json!({"projectId":p,"id":work,"requestId":Uuid::new_v4().to_string(),
+            "title":"Unrelated title","objective":"","status":"Open","nextAction":"Review PR #8","owner":"","area":"","priority":"Normal",
+            "links":"https://github.com/owner/repo/pull/8 owner/repo#8 https://github.com/other/private/pull/9"})).unwrap();
+        let read=json!({"projectId":p,"kind":"issues","key":"8","githubScope":scope,"githubEvidence":true});
+        let save=json!({"kind":"issues","key":"8","externalId":"52","repositoryId":"17","expectedScope":scope,"expectedRevision":"1",
+            "evidenceEtags":{"actions":"tag"},"evidence":{"observedUpdatedAt":"2026-01-01","pull":{"data":{"state":"closed","merged":true}},
+            "actions":{"identity":"sha","state":"observed","data":{"runs":[{"id":"7","name":"private run","status":"completed","conclusion":"failure"}]}},
+            "files":{"data":{"paths":["editor.rs"]}}}});
+        let receipt=evidence::save(&mut c,&p,&save).unwrap();
+        assert!(evidence::save(&mut c,&p,&save).is_err());
+        let component=json!({"id":"editor","sources":[{"path":"editor.rs"}]});
+        let links=task_links(&c,&p,&work,&read,&[component]).unwrap();
+        assert_eq!(links.len(),1);assert_eq!(links[0]["association"],"work reference");
+        assert!(links[0]["reviewHint"].is_string());assert_eq!(links[0]["possibleImpact"]["provenance"],"Inferred");
+        assert_eq!(links[0]["evidence"]["actions"]["runs"][0]["conclusion"],"failure");
+        let mut field=read.clone();field["field"]=json!("actions");
+        field["revision"]=receipt["revision"].clone();
+        assert!(shared_get(&c,&p,&field).unwrap()["value"].as_str().unwrap().contains("private run"));
+        field["githubEvidence"]=json!(false);assert!(shared_get(&c,&p,&field).is_err());
+        assert!(!task_links(&c,&p,&work,&field,&[]).unwrap()[0].to_string().contains("private run"));
+        page["expectedRevision"]=first["link"]["revision"].clone();
+        page["records"][0]["updatedAt"]=json!("2026-01-02");
+        let second=apply(&mut c,&p,&page).unwrap();
+        assert_eq!(shared_get(&c,&p,&read).unwrap()["evidence"]["refreshSuggested"],true);
+        page["expectedRevision"]=second["link"]["revision"].clone();
+        page["repository"]["private"]=json!(false);
+        let reset=apply(&mut c,&p,&page).unwrap();
+        assert!(shared_get(&c,&p,&read).is_err());
+        let mut reconnected=read.clone();reconnected["githubScope"]=reset["link"]["scopeId"].clone();
+        assert!(shared_get(&c,&p,&reconnected).unwrap().get("evidence").is_none());
+    }
     #[test]fn terminal_page_discards_later_page_markers_but_keeps_observations(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_owned();

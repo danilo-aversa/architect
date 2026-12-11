@@ -7,6 +7,11 @@ import {NavButton,Text,Layout,ConnectionDot} from "./Structure.js";
 import {ActionMenu,type NavAction} from "./Navigation.js";
 const primaryRoutes=[["overview","Overview","map"],["knowledge","Knowledge","library"],["architecture","Architecture","architecture"],["ui-ux","UI/UX","lab"]] as const;
 const groups=[{label:"Workspace",routes:[["knowledge","Knowledge","library"],["architecture","Architecture","architecture"],["ui-ux","UI/UX","lab"],["timeline","Chronology","clock"],["registers","Registers","office"],["archive","Archive","archive"]]},{label:"Development",routes:[["repository","Repository","studio"],["github","GitHub","github"],["collaboration","Work items","tasks"],["chat","Chat Coordinator","chat"],["context","AI context","ai"]]}] as const;
+const primaryChildren:Readonly<Record<string,readonly string[]>>={
+ overview:["timeline","collaboration","chat","context"],
+ knowledge:["registers"],
+ architecture:["repository","github"],
+};
 const footerRoutes=[["settings","Settings","settings"],["project-settings","Project settings","settings"],["export-project","Export project","copy"]] as const;
 export type ArchitectRoute={active?:boolean;disabled?:boolean;run:()=>void};
 export type ArchitectRoutes=Record<string,ArchitectRoute>;
@@ -29,7 +34,10 @@ export function ArchitectShell({instanceId,projectName,expanded,onExpanded,hasPr
    <Layout className="footer-controls">{c.mcpActive&&<Text className="connection online"><ConnectionDot/>Local MCP</Text>}{c.remoteActive&&<Text className="connection"><ConnectionDot className="grant-dot"/>Remote grant</Text>}<Text className={"connection "+(c.ready?"online":"")}><ConnectionDot/>{c.ready?"Online":"Disconnected"}</Text></Layout>
   </>;
  }
- function route([id,label,icon]:readonly [string,string,IconName]){const r=routes[id];return <NavButton key={id} aria-label={label} title={label} active={r?.active} disabled={!r||r.disabled} onClick={r?.run}><Icon name={icon}/><Text className="nav-item-label">{label}</Text></NavButton>;}
+ function route([id,label,icon]:readonly [string,string,IconName]){
+  const r=routes[id];
+  const active=r?.active||primaryChildren[id]?.some(child=>routes[child]?.active);
+  return <NavButton key={id} aria-label={label} title={label} active={active} disabled={!r||r.disabled} onClick={r?.run}><Icon name={icon}/><Text className="nav-item-label">{label}</Text></NavButton>;}
  return <div className="app" data-composition-id={instanceId}>
  <header className="top"><div className="brand"><Icon name="workbench"/><Text as="b">Architect</Text></div>{selector??<div className="top-title" title={projectName}>{projectName}</div>}{windowControls}</header>
  <div className="workspace"><aside className={"sidebar "+(expanded?"sidebar-expanded":"sidebar-compact")}><div className="nav-toggle"><Button presentation="icon" title={expanded?"Collapse sidebar":"Expand sidebar"} aria-label={expanded?"Collapse sidebar":"Expand sidebar"} aria-expanded={expanded} onClick={()=>onExpanded(!expanded)}><Icon name="menu"/></Button></div>

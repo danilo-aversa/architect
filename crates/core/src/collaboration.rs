@@ -58,6 +58,18 @@ fn event_row(r:&Row<'_>)->rusqlite::Result<Value>{
 fn event(c:&Connection,p:&str,n:Option<&str>)->Result<Value>{
     match n{None=>Ok(Value::Null),Some(n)=>Ok(c.query_row("SELECT id,conversation_id,kind,payload,at FROM chat_events WHERE project_id=? AND id=?",params![p,n],event_row)?)}
 }
+pub(super) fn last_work_delivery(c:&Connection, p:&str, chat:&Value, work:&str) -> Result<Option<Value>> {
+    let delivery=&chat["latestDelivery"];
+    let Some(assignment)=delivery["payload"]["assignmentId"].as_str() else { return Ok(None); };
+    let prior=event(c,p,Some(assignment))?;
+    if !prior["payload"]["workIds"].as_array().is_some_and(|ids| ids.iter().any(|id| id==work)) {
+        return Ok(None);
+    }
+    let payload=&delivery["payload"];
+    Ok(Some(json!({"id":delivery["id"],"outcome":payload["outcome"],
+        "resultExcerpt":context::clip(payload["result"].as_str().unwrap_or(""),180),
+        "nextActionExcerpt":context::clip(payload["nextAction"].as_str().unwrap_or(""),140)})))
+}
 fn current(c:&Connection,p:&str,n:&str)->Result<Value>{
     let mut v=slot(c,p,n)?;
     let conv=s(&v,"conversationId")?;
@@ -266,6 +278,9 @@ mod tests{
         assert!(dispatch(&mut c,"chat.finish",&old).is_err());
         let free=dispatch(&mut c,"chat.finish",&finish).unwrap();assert_eq!(free["availability"],"Free");assert!(free["assignmentId"].is_null());
         assert_eq!(free["latestDelivery"]["payload"]["outcome"],"Partial");assert_eq!(work(&c,&p,w["id"].as_str().unwrap()).unwrap()["status"],"Open");
+        let detail=last_work_delivery(&c,&p,&free,w["id"].as_str().unwrap()).unwrap().unwrap();
+        assert_eq!(detail["nextActionExcerpt"],"Verify selection");
+        assert!(last_work_delivery(&c,&p,&free,&uid()).unwrap().is_none());
         let history=dispatch(&mut c,"chat.history",&json!({"projectId":p,"id":a["id"],"limit":20})).unwrap();assert_eq!(history["items"].as_array().unwrap().len(),5);
         assert!(dispatch(&mut c,"chat.get",&json!({"projectId":q,"id":a["id"]})).is_err());
         assert_eq!(dispatch(&mut c,"chat.list",&json!({"projectId":p,"availability":"Free"})).unwrap()["items"].as_array().unwrap().len(),2);

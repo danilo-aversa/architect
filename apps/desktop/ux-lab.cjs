@@ -165,8 +165,25 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   if(scenario==="github")await wait(w,button,{name:"Copy GitHub link",partial:false,act:false},"GitHub observation",deadline);
   if(scenario==="settings"){await press(w,"Advanced storage locations",false,deadline);await wait(w,()=>!!document.querySelector('[aria-label="MCP directory"]')?.getClientRects().length,null,"advanced settings",deadline);}
   }
-  // Wait for real rendered UI and fonts; two animation frames settle layout.
-  await evaluate(w,async()=>{if(document.fonts)await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return true;},null);
+  // Compare settled frames from both the app and the composition iframe.
+  await evaluate(w,async({canonicalPrototype,interactive})=>{
+   const frame=canonicalPrototype?document.querySelector('.studio-window[data-presentation=true][open] iframe[title="Composition viewport"]')?.contentDocument:null;
+   const documents=frame?[document,frame]:[document];
+   const renderFrame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   await Promise.all(documents.map(doc=>doc.fonts.ready));
+   await renderFrame();
+   if(!interactive){
+    const finite=[];
+    for(const animation of documents.flatMap(doc=>doc.getAnimations())){
+     if(!Number.isFinite(animation.effect?.getComputedTiming().endTime)){
+      animation.pause();animation.currentTime=0;
+     }else if(animation.playState==="running"||animation.pending)finite.push(animation.finished);
+    }
+    await Promise.allSettled(finite);
+    await renderFrame();
+   }
+   return true;
+  },{canonicalPrototype,interactive});
   const errors=await evaluate(w,()=>window.__uxLabFixture.errors(),null);
   if(errors.length)throw Error("Fixture rejected renderer calls: "+errors.join("; ").slice(0,350));
   const inspection=await evaluate(w,analyzeDom,{deep:true,maxNodes:3500,maxFindings:80,canonicalPrototype});

@@ -155,11 +155,18 @@ fn sections(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let d=id(a,"documentId")?;let meta=doc(c,p,d)?;let(l,o)=page(a);
     let include_archived=a.get("includeArchived").and_then(Value::as_bool).unwrap_or(false);
     let query=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(query.len()<=512,"Search too long");
-    let sql=format!("{TREE} SELECT s.id,s.parent_id,s.title,s.revision,s.archived,t.depth,length(CAST(s.body AS BLOB))
+    let sql=format!("{TREE} SELECT s.id,s.parent_id,s.title,s.revision,s.archived,t.depth,length(CAST(s.body AS BLOB)),
+       CASE WHEN ?3<>'' AND instr(lower(s.body),lower(?3))>0
+            THEN length(CAST(substr(s.body,1,instr(lower(s.body),lower(?3))-1) AS BLOB)) END
        FROM tree t JOIN document_sections s ON t.id=s.id WHERE (?2 OR s.archived=0)
-       AND (?3='' OR instr(lower(s.title||' '||s.body),lower(?3))>0) ORDER BY t.sort_key LIMIT ?4 OFFSET ?5");
+       AND (?3='' OR s.id=?3 COLLATE NOCASE OR instr(lower(s.title||' '||s.body),lower(?3))>0)
+       ORDER BY (s.id=?3 COLLATE NOCASE OR s.title=?3 COLLATE NOCASE) DESC,t.sort_key LIMIT ?4 OFFSET ?5");
     let mut st=c.prepare(&sql)?;
-    let items=st.query_map(params![d,include_archived,query,l+1,o],|r|Ok(json!({"id":r.get::<_,String>(0)?,"parentId":r.get::<_,Option<String>>(1)?,"title":r.get::<_,String>(2)?,"revision":r.get::<_,i64>(3)?.to_string(),"archived":r.get::<_,bool>(4)?,"depth":r.get::<_,i64>(5)?,"bodyBytes":r.get::<_,i64>(6)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let items=st.query_map(params![d,include_archived,query,l+1,o],|r|{
+        let mut item=json!({"id":r.get::<_,String>(0)?,"parentId":r.get::<_,Option<String>>(1)?,"title":r.get::<_,String>(2)?,"revision":r.get::<_,i64>(3)?.to_string(),"archived":r.get::<_,bool>(4)?,"depth":r.get::<_,i64>(5)?,"bodyBytes":r.get::<_,i64>(6)?});
+        if let Some(offset)=r.get::<_,Option<i64>>(7)? { item["bodyOffset"]=json!(offset); }
+        Ok(item)
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut result=paged(items,l,o);result["document"]=meta;Ok(result)
 }
 #[derive(Debug)]
@@ -441,10 +448,10 @@ fn shared_document(c:&Connection,p:&str,m:&str,a:&Value)->Result<Value>{
             let (_,offset)=page(&req);
             if offset>0{ensure!(a["outlineRevision"]==stamp,"Document outline changed or missing revision; restart search");}
             let r=sections(c,p,&req)?;
-            let items=r["items"].as_array().ok_or_else(||anyhow!("Invalid outline response"))?.iter().map(|v|json!({
+            let items=r["items"].as_array().ok_or_else(||anyhow!("Invalid outline response"))?.iter().map(|v|{let mut item=json!({
                 "id":v["id"],"parentId":v["parentId"],"title":context::clip(v["title"].as_str().unwrap_or(""),128),
                 "revision":v["revision"],"depth":v["depth"],"bodyBytes":v["bodyBytes"]
-            })).collect::<Vec<_>>();
+            });if let Some(offset)=v.get("bodyOffset"){item["bodyOffset"]=offset.clone();}item}).collect::<Vec<_>>();
             shared::page_view(a,&r,items,json!({"documentId":d,"title":context::clip(s(&document,"title")?,128),
                 "outlineRevision":stamp,"documentRevision":document["revision"]}),offset)
         },
@@ -581,6 +588,8 @@ mod tests{
         let mut args=json!({"projectId":p,"documentId":d,"id":b["id"],"revision":"2","bodyOffset":0,"budgetBytes":1024});
         let mut body=String::new();loop{let r=dispatch(&mut c,"document.shared.get",&args).unwrap();assert!(context::fits(&r,1024).unwrap());body.push_str(r["value"].as_str().unwrap());if let Some(next)=r["nextOffset"].as_u64(){assert!(next>args["bodyOffset"].as_u64().unwrap());args["bodyOffset"]=json!(next);}else{break;}}
         assert_eq!(body,expected);
+        let match_page=dispatch(&mut c,"document.shared.outline",&json!({"projectId":p,"documentId":d,"query":"\""})).unwrap();
+        assert_eq!(match_page["items"][0]["bodyOffset"],"🌊 ".len() as u64);
         dispatch(&mut c,"document.archive",&json!({"projectId":p,"id":d,"revision":"1"})).unwrap();
         assert!(dispatch(&mut c,"document.shared.get",&args).is_err());
     }

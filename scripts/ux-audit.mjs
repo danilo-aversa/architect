@@ -42,12 +42,12 @@ export class AuditReport{
  constructor(directory,{profile="deep",source="fixture",commit=process.env.GITHUB_SHA||"local"}={}){
   this.directory=resolve(directory);this.meta={version:VERSION,profile,source,commit,createdAt:new Date().toISOString(),note:"Observed defects and heuristic review prompts, not aesthetic certification. No automatic baseline acceptance."};this.states=[];this.errors=[];this.journeys=[];
  }
- async capture(page,label,{deep=this.meta.profile==="deep",keyboard=false,extra=[],latencyMs=null,axeSource=null}={}){
+ async capture(page,label,{deep=this.meta.profile==="deep",keyboard=false,extra=[],latencyMs=null,axeSource=null,screenshot=options=>page.screenshot(options)}={}){
   await mkdir(this.directory,{recursive:true});
   // Stable layout frame, no injected styles or UI mutation.
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   const s=await inspect(page,{deep});s.id=safe(String(this.states.length+1).padStart(3,"0")+"-"+label);s.label=label;s.source=this.meta.source;s.latencyMs=latencyMs;
-  const png=s.id+".png";await page.screenshot({path:join(this.directory,png),animations:"disabled",scale:"css"});s.screenshot=png;
+  const png=s.id+".png";await screenshot({path:join(this.directory,png),animations:"disabled",scale:"css"});s.screenshot=png;
   if(axeSource){
    try{
     if(!await page.evaluate(()=>!!window.axe))await page.addScriptTag({content:axeSource});
