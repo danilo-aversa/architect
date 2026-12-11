@@ -145,7 +145,7 @@ static SCHEDULER:OnceLock<std::result::Result<(),String>>=OnceLock::new();
 struct ScanPermit;
 impl ScanPermit{
     fn acquire()->Result<Self>{
-        ACTIVE_WORKERS.fetch_update(Ordering::AcqRel,Ordering::Acquire,|n|if n<2{Some(n+1)}else{None})
+        ACTIVE_WORKERS.try_update(Ordering::AcqRel,Ordering::Acquire,|n|if n<2{Some(n+1)}else{None})
           .map_err(|_|anyhow!("At most two repository scans can run concurrently"))?;
         Ok(Self)
     }

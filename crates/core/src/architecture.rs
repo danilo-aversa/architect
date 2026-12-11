@@ -157,7 +157,7 @@ fn studio_slots(node:&Value)->&'static [&'static str]{
         "component.architect-shell"=>&["body","status"],
         "component.application-frame"=>&["body","header","inspector","bottom","status"],
         "component.split-pane"=>&["first","second"],
-        "component.tooltip"|"component.rich-tooltip"|"component.interactive-popover"|"component.split-button"|"component.overflow-toolbar"|"component.breadcrumb"|"component.secondary-navigation"|"component.context-menu"|"component.form"|"component.field-group"|"component.scrollable-content"|"component.setting-row"|"component.selectable-card"|"component.field-label"|"component.field-select"|"component.accordion"|"component.list-row"|"component.action-menu"|"component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.field-group"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
+        "component.tooltip"|"component.rich-tooltip"|"component.interactive-popover"|"component.split-button"|"component.overflow-toolbar"|"component.breadcrumb"|"component.secondary-navigation"|"component.context-menu"|"component.form"|"component.field-group"|"component.scrollable-content"|"component.setting-row"|"component.selectable-card"|"component.field-label"|"component.field-select"|"component.accordion"|"component.list-row"|"component.action-menu"|"component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
         "" if node["kind"]=="Frame"&&node.get("layout").is_some()=>&["body"],
         _=>&[]
     }
@@ -274,7 +274,7 @@ fn validate_ui_at(model:&Value,ancestors:&[String])->Result<Value>{
             let mut origins=Vec::new();let mut original=std::collections::HashSet::new();let mut local=std::collections::HashSet::new();
             for entry in model_list(link,"origins",4000)?{
                 let from=id(entry,"source")?;let to=id(entry,"local")?;
-                ensure!(original.insert(from.clone())&&local.insert(to.clone()),"Duplicate source identity");
+                ensure!(original.insert(from)&&local.insert(to),"Duplicate source identity");
                 origins.push(json!({"source":from,"local":to}));
             }
             ensure!(checked["ui"]["nodes"].as_array().is_some_and(|nodes|nodes.iter().all(|n|n["id"].as_str().is_some_and(|id|local.contains(id)))),"Source baseline identity missing");
@@ -379,7 +379,7 @@ fn validate_ui_at(model:&Value,ancestors:&[String])->Result<Value>{
                 ensure!(node["componentKey"]=="component.architect-shell"&&chrome.is_object(),"Invalid shell data");
                 let mut normalized=json!({});let mut project_ids=std::collections::HashSet::new();let mut projects=Vec::new();
                 for project in model_list(chrome,"projects",1000)?{
-                    let project_id=field(project,"id",128,true)?;ensure!(project_ids.insert(project_id.clone()),"Duplicate shell project");
+                    let project_id=field(project,"id",128,true)?;ensure!(project_ids.insert(project_id),"Duplicate shell project");
                     projects.push(json!({"id":project_id,"name":field(project,"name",512,true)?}));
                 }
                 normalized["projects"]=json!(projects);let selected=chrome.get("selectedProjectId").ok_or_else(||anyhow!("Missing selected project"))?;
