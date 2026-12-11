@@ -322,6 +322,9 @@ async function readerAudit(){
     assert.ok(!await outline.isVisible());
     await show.focus();await show.press("Enter");
     await outline.waitFor();await p.waitForFunction(()=>document.querySelector('.ar-reader-pane[data-side="outline"] button')?.getAttribute("aria-expanded")==="true");
+    const drawer=await outline.evaluate(nav=>{const panel=nav.parentElement,box=panel.getBoundingClientRect();return {bottom:box.bottom,viewport:innerHeight,height:panel.clientHeight,scroll:panel.scrollHeight};});
+    assert.ok(drawer.bottom<=drawer.viewport-28,"The compact outline stays above the status bar");
+    assert.ok(drawer.scroll>drawer.height,"A long outline scrolls independently");
    }else assert.ok(await outline.isVisible());
    const repeated=outline.getByRole("link",{name:"Repeated heading",exact:true});
    assert.equal(await repeated.count(),2);

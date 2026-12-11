@@ -9,6 +9,7 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
  const body=variant==="reader"?[
   "[Go to the second repeated heading](#repeated-heading-1).","## Introduction",standardBody,
   "## Repeated heading",standardBody,"### Nested detail",standardBody,"## Repeated heading",standardBody,
+  ...Array.from({length:18},(_,i)=>"### Verification "+(i+1)+"\n\n"+("Keep evidence with its source. ").repeat(12)),
   "## Closing notes",("Validate the published document against its source. ").repeat(50)
  ].join("\n\n"):standardBody;
  const root="H:\\Architect QA\\Projects\\a-long-project-directory\\source\\application";

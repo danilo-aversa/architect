@@ -352,7 +352,6 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .wb-shell .ar-nav-button[aria-current=page],.wb-shell .wb-list-row[aria-pressed=true]{background:var(--wb-selection)}
 .wb-shell .wb-accordion{margin-block:8px}.wb-shell .wb-accordion-trigger{width:100%;justify-content:flex-start;--wb-button-bg:var(--wb-surface);--wb-button-hover:var(--wb-hover);border:1px solid var(--wb-border-subtle)}
 .wb-shell .wb-accordion-content{padding:12px 0}
-.wb-shell .wb-accordion-trigger[aria-expanded=true]>.wb-icon{transform:rotate(90deg)}
 .status{height:38px;min-height:38px;padding:3px 8px 3px 12px;font-size:12px}
 .footer-controls,.window-controls{display:flex;align-items:center;gap:8px}
 .footer-controls{margin-left:auto;flex-shrink:0}.window-controls{border-left:1px solid var(--wb-border-subtle);padding-left:6px;gap:3px}
@@ -870,7 +869,8 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .ar-reader-pane[data-compact=true] .ar-reader-pane-tools{padding:3px 8px}
 .ar-reader-pane[data-compact=true]{width:auto;border:0;overflow:visible}
 .ar-reader-pane[data-compact=true]>.ar-reader-pane-scroll{
- position:fixed;inset:calc(44px + var(--ar-header-height) + 71px) auto 42px var(--ar-drawer-start,74px);margin:0;padding:8px;width:min(330px,calc(100vw - 24px));max-height:none;
+ --ar-reader-drawer-top:calc(44px + var(--ar-header-height) + 71px);
+ position:fixed;inset:var(--ar-reader-drawer-top) auto auto var(--ar-drawer-start,74px);margin:0;padding:8px;width:min(330px,calc(100vw - 24px));max-block-size:calc(100dvh - var(--ar-reader-drawer-top) - 42px);
  background:var(--wb-raised);color:var(--wb-fg);border:1px solid var(--wb-border-subtle);border-radius:var(--ar-radius-panel);
  box-shadow:var(--wb-overlay-shadow);overscroll-behavior:contain;
 }
@@ -937,8 +937,6 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .wb-shell .wb-tree .wb-accordion-item{background:transparent;border:0}
 .wb-shell .wb-tree .wb-tree-leaf{block-size:auto;padding-block:6px;min-block-size:32px;line-height:1.28}
 .wb-shell .wb-tree .wb-tree-label{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
-.wb-shell .wb-accordion-trigger>.wb-icon{transform:none}
-.wb-shell .wb-accordion-trigger[aria-expanded=true]>.wb-icon{transform:rotate(90deg)}
 
 .workspace:has(>.sidebar-expanded){--ar-drawer-start:202px}
 

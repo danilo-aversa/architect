@@ -1019,6 +1019,7 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("component.nav-button","NavButton","Component","Persistent route navigation with current-state semantics.","sidebar","navigate","apps/desktop/renderer/ui/Structure.tsx"),
       ("component.list-row","ListRow","Component","Select a record from a collection; preserve selection semantics.","collection","select","apps/desktop/renderer/ui/Collections.tsx"),
       ("layout.workspace-page","WorkspacePage","Layout","Permanent full-height workspace, one title, contextual header actions; no page close.","workspace","navigate","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("component.documentation-workspace","DocumentationWorkspace","Layout","Pair a hierarchical index with a reader and keep the compact index within the window.","collection","navigate","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.collection-header","CollectionHeader","Component","Collection label and icon-only creation action.","collection","create","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.record-toolbar","RecordToolbar","Component","Revision/status and record actions outside scrolling body.","editor","edit","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.workspace-empty","WorkspaceEmpty","Component","Consistent empty collection or unselected editor.","workspace","empty","apps/desktop/renderer/ui/Workspace.tsx"),
@@ -1075,6 +1076,7 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("component.loading-badge","LoadingBadge","Component","Indicate a specific ongoing small operation.","detail","progress","apps/desktop/renderer/ui/Feedback.tsx"),
       ("component.loading-state","LoadingState","Component","Replace an unavailable content region while loading, not the entire app unnecessarily.","workspace","progress","apps/desktop/renderer/ui/Feedback.tsx"),
       ("component.markdown-blocks","MarkdownBlocks","Component","Render parsed Markdown blocks in a larger composed view.","detail","read","apps/desktop/renderer/ui/MarkdownView.tsx"),
+      ("component.document-reader","DocumentReader","Component","Read Markdown with breadcrumbs, ordered navigation and a keyboard-accessible heading outline.","detail","read","apps/desktop/renderer/ui/MarkdownView.tsx"),
       ("component.markdown-view","MarkdownView","Component","Render safe Markdown using the shared parser; do not execute markup.","detail","read","apps/desktop/renderer/ui/MarkdownView.tsx"),
       ("component.metrics","Metrics","Component","Show a compact set of actual labelled numeric or status metrics.","detail","inspect","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.navigation-frame","NavigationFrame","Layout","Compose persistent navigation around content.","workspace","navigate","apps/desktop/renderer/ui/Navigation.tsx"),
@@ -1374,7 +1376,7 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
         let seed=json!({"projectId":p});
-        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],122);
+        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],124);
         let contract:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/contract.json")).unwrap();
         for name in contract["components"].as_array().unwrap(){let found:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND kind='UI pattern' AND name=?2)",params![p,name.as_str().unwrap()],|r|r.get(0)).unwrap();assert!(found,"Missing UI catalogue component {}",name);}
         assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);
