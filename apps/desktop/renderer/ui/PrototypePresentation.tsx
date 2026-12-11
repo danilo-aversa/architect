@@ -3,7 +3,8 @@ import {Button} from "./Buttons.js";
 import {Icon} from "./Icon.js";
 import {FieldLabel,FieldSelect} from "./Structure.js";
 
-type Build={src:string;partition:string;revision:string;entry:string;toolchain:string};
+export type PreviewScenario={id:string;label:string;parameters:Record<string,string>};
+type Build={src:string;partition:string;revision:string;entry:string;toolchain:string;scenarios?:PreviewScenario[]};
 type Hit={anchor:string;instance?:string;label:string;rect:{x:number;y:number;width:number;height:number};revision:string};
 type Scope={projectId:string;id:string};
 export type ContentSourceTarget={parentId:string;documentId?:string|null;parentRevision:string;blockId:string};
@@ -26,7 +27,7 @@ export type PrototypeHost={
  onPrototypeActivity:(fn:(input:{guestId:number})=>void)=>()=>void;
 };
 type Guest=HTMLElement&{getWebContentsId():number;getURL():string};
-export type PresentedSource={revision:string;width:number;height:number;scale:number;cssScale:number;toolchain:string};
+export type PresentedSource={revision:string;width:number;height:number;scale:number;cssScale:number;toolchain:string;scenarios?:PreviewScenario[];scenarioId?:string};
 const shortcutKey="architect-element-picker-key";
 const shortcuts=["F1","F2","F4","F6","F7","F8","F9","Shift+F1","Shift+F2","Shift+F8"];
 function savedShortcut(){const key=localStorage.getItem(shortcutKey);return key&&shortcuts.includes(key)?key:"F1";}
@@ -37,13 +38,14 @@ export function PickerShortcutSetting({sample=false}:{sample?:boolean}={}){
 }
 function binding(input:KeyInput){return [input.ctrlKey&&"Ctrl",input.altKey&&"Alt",input.shiftKey&&"Shift",input.metaKey&&"Meta",input.key.length===1?input.key.toUpperCase():input.key].filter(Boolean).join("+");}
 function activeGuest(el:Guest|null){try{return el?.getWebContentsId()||0;}catch{return 0;}}
-type SourceProps=Scope&{revision:string;diagnostics?:boolean;contentTarget?:ContentSourceTarget;viewport?:"responsive"|"fixed";width?:number;height?:number;selecting:boolean;stop:()=>void;toggle:()=>void;reveal:()=>void;onPresented:(value:PresentedSource)=>void;onError:(message:string)=>void};
+type SourceProps=Scope&{revision:string;diagnostics?:boolean;scenarioId?:string;contentTarget?:ContentSourceTarget;viewport?:"responsive"|"fixed";width?:number;height?:number;selecting:boolean;stop:()=>void;toggle:()=>void;reveal:()=>void;onPresented:(value:PresentedSource)=>void;onError:(message:string)=>void};
 export function ExecutableSurface(props:SourceProps|{unbound:true}){
  if("unbound" in props)return <div className="native-specimen-surface" role="status">Select a source prototype</div>;
  return <MountedPrototype {...props}/>;
 }
 function MountedPrototype(props:SourceProps){
  const {projectId,id,revision,selecting}=props,host=window.architect;
+ const scenarioId=props.scenarioId||"";
  const outer=useRef<HTMLDivElement>(null),stage=useRef<HTMLDivElement>(null);
  const [board,setBoard]=useState<{width:number;height:number}|null>(null),[fit,setFit]=useState(1);
  const pendingBoard=useRef<{width:number;height:number}|null>(null);
@@ -63,13 +65,13 @@ function MountedPrototype(props:SourceProps){
   const invalidate=()=>{++diagnosticEpoch.current;setDiagnosticReport(null);};
   window.addEventListener("resize",invalidate);
   return()=>{++diagnosticEpoch.current;window.removeEventListener("resize",invalidate);};
- },[props.diagnostics,selecting,projectId,id,revision,host]);
+ },[props.diagnostics,selecting,projectId,id,revision,scenarioId,host]);
  useEffect(()=>{if(!status||selecting)return;const t=setTimeout(()=>setStatus(""),2000);return()=>clearTimeout(t);},[status,selecting]);
  useLayoutEffect(()=>{const el=outer.current;if(!el||!board){setFit(1);return;}const measure=()=>setFit(Math.min(el.clientWidth/board.width,el.clientHeight/board.height));measure();const ro=new ResizeObserver(measure);ro.observe(el);return()=>ro.disconnect();},[board]);
  const report=useCallback(async()=>{
   const current=active.current,guestId=activeGuest(guest.current);if(!current||!guestId)return;
   try{const state=await host.prototypeSurface({projectId,id,guestId,action:"metadata"});
-   if(active.current===current&&guest.current)callbacks.current.onPresented({revision:current.revision,width:state.width??guest.current.clientWidth,height:state.height??guest.current.clientHeight,scale:state.scale??window.devicePixelRatio,cssScale:stage.current&&stage.current.clientWidth?stage.current.getBoundingClientRect().width/stage.current.clientWidth:1,toolchain:current.toolchain});
+   if(active.current===current&&guest.current)callbacks.current.onPresented({revision:current.revision,width:state.width??guest.current.clientWidth,height:state.height??guest.current.clientHeight,scale:state.scale??window.devicePixelRatio,cssScale:stage.current&&stage.current.clientWidth?stage.current.getBoundingClientRect().width/stage.current.clientWidth:1,toolchain:current.toolchain,scenarios:current.scenarios,scenarioId:current.scenarios?.find(s=>s.id===callbacks.current.scenarioId)?.id});
   }catch{/* Navigation invalidates metadata from the previous document. */}
  },[projectId,id,host]);
  useEffect(()=>{
@@ -85,6 +87,9 @@ function MountedPrototype(props:SourceProps){
   const ticket=++generation.current;let valid=true;
   async function load(){
    const build=await host.prototypeBuild({projectId,id,revision,contentTarget:callbacks.current.contentTarget});if(!valid||ticket!==generation.current||!mount.current)return;
+   const selectedScenario=build.scenarios?.find(s=>s.id===scenarioId);
+   const targetUrl=new URL(build.src);for(const [key,value] of Object.entries(selectedScenario?.parameters||{}))targetUrl.searchParams.set("architect."+key,value);
+   build.src=targetUrl.href;
    let el=guest.current;
    if(!el){
     el=document.createElement("webview") as Guest;guest.current=el;
@@ -92,7 +97,7 @@ function MountedPrototype(props:SourceProps){
     el.addEventListener("dom-ready",async()=>{
      const next=desired.current,guestId=activeGuest(el);if(!next||!guestId||!el||el!==guest.current)return;
      // A ready event from a superseded navigation must not relabel an older document.
-     const loaded=new URL(el.getURL()),expected=new URL(next.src);if(loaded.origin!==expected.origin||loaded.pathname!==expected.pathname)return;
+     const loaded=new URL(el.getURL()),expected=new URL(next.src);if(loaded.origin!==expected.origin||loaded.pathname!==expected.pathname||loaded.search!==expected.search)return;
      active.current=next;setBoard(pendingBoard.current);
      try{await host.prototypeShortcut({guestId,shortcut:savedShortcut()});if(restore.current)await host.prototypeSurface({projectId,id,guestId,action:"restore",state:restore.current});}catch(e){if(next===desired.current)callbacks.current.onError(String(e));}
      restore.current=undefined;void report();
@@ -101,12 +106,12 @@ function MountedPrototype(props:SourceProps){
     el.addEventListener("did-fail-load",event=>{const load=event as Event&{errorCode:number;errorDescription:string;isMainFrame:boolean};if(load.isMainFrame&&load.errorCode!==-3)callbacks.current.onError(load.errorDescription);});
    }else if(active.current){
     const guestId=activeGuest(el);
-    if(guestId){
+    if(guestId&&new URL(active.current.src).search===targetUrl.search){
      const result=await host.prototypeSurface({projectId,id,guestId,action:"advance",revision}).catch(()=>undefined);
      if(!valid||ticket!==generation.current)return;
      if(result?.applied){active.current=build;desired.current=build;callbacks.current.onError("");void report();return;}
      restore.current=result?.incompatible?undefined:result;
-    }
+    }else{restore.current=undefined;}
    }
    if(!valid||ticket!==generation.current||!mount.current)return;
    pendingBoard.current=callbacks.current.viewport==="fixed"&&callbacks.current.width&&callbacks.current.height?{width:callbacks.current.width,height:callbacks.current.height}:null;
@@ -114,7 +119,7 @@ function MountedPrototype(props:SourceProps){
   }
   void load().catch(e=>{if(valid&&ticket===generation.current)callbacks.current.onError(String(e));});
   return()=>{valid=false;};
- },[projectId,id,revision,host,report]);
+ },[projectId,id,revision,scenarioId,host,report]);
  useLayoutEffect(()=>{pickEpoch.current++;lastPoint.current=null;setHit(null);if(selecting){setStatus("");shield.current?.focus();}},[selecting,revision]);
  async function inspect(x:number,y:number){const guestId=activeGuest(guest.current);if(!guestId)return null;return host.prototypeInspect({projectId,id,guestId,x,y});}
  async function move(x:number,y:number){
