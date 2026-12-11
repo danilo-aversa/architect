@@ -4,6 +4,8 @@ import {rolldown} from "rolldown";
 import {createRequire} from "node:module";
 import {mkdir, writeFile, copyFile, readFile, readdir, unlink} from "node:fs/promises";
 import {resolve} from "node:path";
+// Discover the same production exports that Rolldown puts in the browser bundle.
+process.env.NODE_ENV="production";
 const require=createRequire(import.meta.url);
 const {dependencies}=require("../package.json");
 const names=["react","react/jsx-runtime","react-dom","react-dom/client",
@@ -11,7 +13,8 @@ const names=["react","react/jsx-runtime","react-dom","react-dom/client",
  "@fortawesome/free-regular-svg-icons","@fortawesome/react-fontawesome"];
 const entries=Object.fromEntries(names.map(name=>[name.replaceAll("/","__"),"architect-vendor:"+name]));
 const bundle=await rolldown({
- input:entries,platform:"browser",define:{"process.env.NODE_ENV":JSON.stringify("production"),"process.env":JSON.stringify({NODE_ENV:"production"})},
+ input:entries,platform:"browser",
+ transform:{define:{"process.env.NODE_ENV":JSON.stringify("production"),"process.env":JSON.stringify({NODE_ENV:"production"})}},
  plugins:[{name:"installed-browser-vendor",resolveId(id){if(id.startsWith("architect-vendor:"))return "\0"+id;},
   load(id){if(!id.startsWith("\0architect-vendor:"))return;
    const name=id.slice("\0architect-vendor:".length),entry=require.resolve(name);
