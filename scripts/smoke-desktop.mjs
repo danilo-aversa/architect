@@ -1358,7 +1358,7 @@ try{
  assert.equal(await page.getByRole("button",{name:/Observed smoke issue/}).count(),1);
  await page.getByRole("button",{name:"Fetch next GitHub page",exact:true}).click();
  await page.getByRole("button",{name:/Observed smoke PR/}).waitFor();
- await page.getByRole("button",{name:/^Commits \(/}).click();
+ await page.getByRole("tab",{name:/^Commits \(/}).click();
  await page.getByRole("button",{name:"Refresh latest",exact:true}).click();
  await page.getByRole("button",{name:/Observed smoke commit/}).waitFor();
  await app.evaluate(()=>{globalThis.fetch=async()=>new Response(null,{status:429,headers:{"retry-after":"60"}});});
