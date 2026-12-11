@@ -1,4 +1,4 @@
-import { Icon, Layout, Text, ScrollableContent, FieldGroup, FieldLabel, FieldInput, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, Metrics } from "./ui/index.js";
+import { Icon, Layout, Text, ScrollableContent, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, Metrics } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
 type Kind="issues"|"commits";
 type DetailView="body"|"comments"|"changes"|"evidence";
@@ -21,6 +21,7 @@ const api=window.architect;
 export function GithubPanel({projectId,onClose,initialRecord,initialWorkId,onOpenWork}:{projectId:string;onClose:()=>void;initialRecord?:Target;initialWorkId?:string;onOpenWork:(id:string)=>void}){
  const [status,setStatus]=useState<Status|null>(null),[name,setName]=useState(""),[token,setToken]=useState(""),[kind,setKind]=useState<Kind>(initialRecord?.kind||"issues");
  const [query,setQuery]=useState(""),[items,setItems]=useState<RecordItem[]>([]),[more,setMore]=useState<number|null>(null),[selected,setSelected]=useState<RecordItem|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
+ const [recordKind,setRecordKind]=useState(""),[state,setState]=useState(""),[listReady,setListReady]=useState(false);
  const [detail,setDetail]=useState<GithubDetail|null>(null),[detailBusy,setDetailBusy]=useState(false),[detailError,setDetailError]=useState("");
  const detailTicket=useRef(0),chronologyAction=useRef(false);
  const [chronologyBusy,setChronologyBusy]=useState(false);
@@ -53,10 +54,10 @@ export function GithubPanel({projectId,onClose,initialRecord,initialWorkId,onOpe
  useEffect(()=>{void loadStatus();return()=>{ticket.current++;};},[projectId]);
  async function load(offset=0){
   if(!status?.link)return;const t=++ticket.current;
-  try{const r=await api.call<{items:RecordItem[];nextOffset:number|null}>("github.list",{projectId,kind,query,offset,limit:30});if(t===ticket.current){setItems(v=>offset?[...v,...r.items]:r.items);setMore(r.nextOffset);if(initial.current){const wanted=initial.current;initial.current=undefined;try{const v=await api.call<RecordItem>("github.record.get",{projectId,...wanted});if(t===ticket.current)setSelected(v);}catch(e){if(t===ticket.current)setMessage(String(e));}}}}
+  try{const r=await api.call<{items:RecordItem[];nextOffset:number|null}>("github.list",{projectId,kind,query,offset,limit:30,...(kind==="issues"?{recordKind:recordKind||undefined,state:state||undefined}:{})});if(t===ticket.current){setItems(v=>offset?[...v,...r.items]:r.items);setMore(r.nextOffset);setListReady(true);if(initial.current){const wanted=initial.current;initial.current=undefined;try{const v=await api.call<RecordItem>("github.record.get",{projectId,...wanted});if(t===ticket.current)setSelected(v);}catch(e){if(t===ticket.current)setMessage(String(e));}}}}
   catch(e){if(t===ticket.current)setMessage(String(e));}
  }
- useEffect(()=>{setItems([]);setMore(null);setSelected(null);const timer=setTimeout(()=>void load(),150);return()=>{clearTimeout(timer);ticket.current++;};},[status?.link?.providerId,status?.link?.revision,kind,query]);
+ useEffect(()=>{setListReady(false);setItems([]);setMore(null);setSelected(null);const timer=setTimeout(()=>void load(),150);return()=>{clearTimeout(timer);ticket.current++;};},[projectId,status?.link?.providerId,status?.link?.revision,kind,query,recordKind,state]);
  const pages=status?.pages.filter(p=>p.kind===kind)||[];
  let nextPage:number|null=1;
  for(let page=1;page<=20;page++){const found=pages.find(p=>p.page===page);if(!found){nextPage=page;break;}if(!found.hasMore||page===20){nextPage=null;break;}}
@@ -79,8 +80,16 @@ export function GithubPanel({projectId,onClose,initialRecord,initialWorkId,onOpe
   onSelect(id){if(id==="issues"||id==="commits")setKind(id);}
  }:undefined}>
  <Layout className="repository-grid"><Layout as="section" aria-label="GitHub observations" className="repository-list"><CollectionHeader label="Observations"/><FieldLabel className="search"><Icon name="search"/><FieldInput aria-label="Search cached GitHub records" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search cached records" disabled={!status?.link}/></FieldLabel>
+ {kind==="issues"&&status?.link&&<Layout className="context-tools">
+  <FieldSelect aria-label="GitHub observation type" value={recordKind} onChange={e=>setRecordKind(e.target.value)}>
+   <FieldOption value="">All types</FieldOption><FieldOption value="Issue">Issues</FieldOption><FieldOption value="Pull request">Pull requests</FieldOption>
+  </FieldSelect>
+  <FieldSelect aria-label="GitHub observation state" value={state} onChange={e=>setState(e.target.value)}>
+   <FieldOption value="">All states</FieldOption><FieldOption value="open">Open</FieldOption><FieldOption value="closed">Closed</FieldOption>
+  </FieldSelect>
+ </Layout>}
  {items.map(item=><ListRow key={item.key} selected={selected?.key===item.key} onClick={()=>setSelected(item)}><Text as="strong">{item.kind==="Commit"?item.key.slice(0,8):"#"+item.key} · {item.title}</Text><Text as="small">{item.kind}{item.state?" · "+item.state:""} · {item.author}</Text></ListRow>)}
- {more!==null&&<Button icon="down" onClick={()=>load(more)}>More cached records</Button>}{query&&!items.length&&<Text as="p" className="muted">No results</Text>}</Layout>
+ {more!==null&&<Button icon="down" onClick={()=>load(more)}>More cached records</Button>}{listReady&&(query||(kind==="issues"&&(recordKind||state)))&&!items.length&&<Text as="p" className="muted">No matching cached records</Text>}</Layout>
  <Layout as="section" className="repository-preview"> <AccordionSection key={status?.link?"connected":"disconnected"} defaultOpen={!status?.link} label={status?.link?"Connection settings":"Connect a repository"}><FieldGroup disabled={busy} className="github-connect"><FieldLabel className="edit-label">Repository<FieldInput aria-label="GitHub repository" placeholder="owner/repository" value={name} onChange={e=>setName(e.target.value)}/></FieldLabel>
  <FieldLabel className="edit-label">Read-only token (session only)<FieldInput aria-label="GitHub token" type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)}/></FieldLabel>
  <Button icon="link" variant="primary" disabled={!name.trim()||!status} onClick={()=>sync(1,true)}>Connect repository</Button><Button icon="unlink" onClick={async()=>{try{await api.githubForgetToken(projectId);setToken("");setMessage("Session token forgotten");}catch(e){setMessage(String(e));}}}>Forget session token</Button></FieldGroup>

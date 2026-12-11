@@ -212,9 +212,21 @@ fn with_url(mut v:Value,name:&str)->Result<Value>{
 fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let meta=link(c,p)?.ok_or_else(||anyhow!("No GitHub repository attached"))?;let kind=valid_kind(a)?;
     let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
+    let record_kind=a["recordKind"].as_str();
+    let state=a["state"].as_str();
+    ensure!(a["recordKind"].is_null() || matches!((kind,record_kind),
+        ("issues",Some("Issue"|"Pull request")) | ("commits",Some("Commit"))),
+        "Choose a recordKind in the selected GitHub collection");
+    ensure!(a["state"].is_null() || (kind=="issues" && matches!(state,Some("open"|"closed"))),
+        "Use open or closed with the issues collection");
     let(l,o)=page(a);let l=l.min(30);
-    let mut st=c.prepare("SELECT json_remove(record,'$.evidence','$.evidenceEtags','$.evidenceRevision','$.evidenceCheckedAt') FROM github_records WHERE project_id=? AND kind=? AND (?='' OR instr(lower(json_extract(record,'$.title')||' '||json_extract(record,'$.excerpt')||' '||key),lower(?))>0) ORDER BY updated_at DESC,key LIMIT ? OFFSET ?")?;
-    let rows=st.query_map(params![p,kind,q,q,l+1,o],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut st=c.prepare("SELECT json_remove(record,'$.evidence','$.evidenceEtags','$.evidenceRevision','$.evidenceCheckedAt')
+        FROM github_records WHERE project_id=?1 AND kind=?2
+        AND (?3 IS NULL OR json_extract(record,'$.kind')=?3)
+        AND (?4 IS NULL OR json_extract(record,'$.state')=?4)
+        AND (?5='' OR instr(lower(json_extract(record,'$.title')||' '||json_extract(record,'$.excerpt')||' '||key),lower(?5))>0)
+        ORDER BY updated_at DESC,key LIMIT ?6 OFFSET ?7")?;
+    let rows=st.query_map(params![p,kind,record_kind,state,q,l+1,o],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let items=rows.into_iter().map(|r|with_url(serde_json::from_str(&r)?,s(&meta,"fullName")?)).collect::<Result<Vec<_>>>()?;
     let mut v=paged(items,l,o);v["repository"]=meta;v["coverage"]=json!("Cached observed pages; not a complete repository inventory");Ok(v)
 }
@@ -355,6 +367,32 @@ mod tests{
         crate::dispatch(&mut c,"note.archive",&event).unwrap();
         assert!(shared_get(&c,&p,&reconnected).is_err());
     }
+    #[test]
+    fn filter_issue_observations_before_paging() -> Result<()> {
+        let c=&mut init(Connection::open_in_memory()?)?;
+        let p=super::super::dispatch(c,"project.create",&json!({"name":"Integration"}))?["id"].clone();
+        let data=[("1","Issue","open"),("2","Pull request","closed"),("3","Pull request","open"),("4","Pull request","open")];
+        let records:Vec<_>=data.iter().map(|(key,kind,state)|json!({
+            "key":key,"externalId":key,"kind":kind,"state":state,"title":"Review","updatedAt":"2026-01-01",
+            "excerpt":"open pull request","author":"owner"
+        })).collect();
+        let source=dispatch(c,"github.apply",&json!({"projectId":p,"kind":"issues","page":1,"hasMore":true,
+            "repository":{"providerId":"17","fullName":"owner/repo","defaultBranch":"main","private":false},"records":records}))?;
+        let mut args=json!({"projectId":p,"githubScope":source["link"]["scopeId"],"kind":"issues",
+            "recordKind":"Pull request","state":"open","query":"Review","limit":1});
+        let first=dispatch(c,"github.shared.search",&args)?;
+        assert_eq!(first["items"][0]["key"],"3");
+        assert_eq!(first["nextOffset"],1);
+        args["offset"]=first["nextOffset"].clone();
+        args["revision"]=first["revision"].clone();
+        let second=dispatch(c,"github.shared.search",&args)?;
+        assert_eq!(second["items"][0]["key"],"4");
+        assert!(second["nextOffset"].is_null());
+        args["kind"]=json!("commits");
+        assert!(dispatch(c,"github.list",&args).is_err());
+        Ok(())
+    }
+
     #[test]fn stable_attachment_cache_304_and_replacement(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_owned();
         let mut a=json!({"projectId":p,"repository":{"providerId":"123","fullName":"owner/repo","defaultBranch":"main","private":false},"kind":"issues","page":1,"etag":"tag","hasMore":true,"records":[{"key":"1","externalId":"345","kind":"Issue","title":"Issue one","state":"open","updatedAt":"2026-01-01","excerpt":"Test","author":"owner"}]});
