@@ -92,13 +92,16 @@ try{
  await app.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];w.restore();w.setSize(1320,850);});await waitNative(v=>!v.minimized,"Restore native window");
  console.log("NATIVE_CHROME PASS default fullscreen, no menu, F11, maximize/restore and minimize");
  await desktopAction(page,"New project");await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Smoke project");await page.getByRole("button",{name:"Create project",exact:true}).click();
+ await desktopAction(page,"Overview");await assertTokenPropagation(page);
  await desktopAction(page,"New record");await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Repository decision");
  await page.getByRole("textbox",{name:"Summary",exact:true}).fill("Use incremental scanning");await page.getByRole("combobox",{name:"Visibility",exact:true}).selectOption("AI");await page.getByRole("textbox",{name:"Content",exact:true}).fill("A persistent delta and UTF-8 🌊");
  await page.getByRole("button",{name:"Save",exact:true}).click();await page.getByText("Saved locally",{exact:true}).waitFor();
- await assertSharedUi(page,"knowledge-dark",{snapshot:true,app});await assertTokenPropagation(page);
+ await assertSharedUi(page,"knowledge-dark",{snapshot:true,app});
  await changeAppearance(page,"light");await desktopAction(page,"Knowledge");
- await recordTools(page);await assertSharedUi(page,"knowledge-light",{snapshot:true,app});await assertTokenPropagation(page);
+ await recordTools(page);await assertSharedUi(page,"knowledge-light",{snapshot:true,app});
+ await desktopAction(page,"Overview");await assertTokenPropagation(page);
  await changeAppearance(page,"dark");await desktopAction(page,"Knowledge");
+ await page.getByRole("navigation",{name:"Record index",exact:true}).getByRole("button",{name:"Repository decision",exact:true}).click();
  // Actual direct navigation between full-height pages must honor the original draft guard.
  await desktopAction(page,"Architecture");
  await desktopAction(page,"New entity");
