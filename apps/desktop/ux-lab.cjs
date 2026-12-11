@@ -9,6 +9,7 @@ const {mkdtemp,writeFile,rm}=require("node:fs/promises");
 const ROOT=resolve(__dirname,"../../build/renderer");
 const PRELOAD=join(__dirname,"ux-lab-preload.cjs");
 const VIEWS={
+ overview:["Overview",[]],
  knowledge:["Knowledge",["Fixture decision"]],
  documents:["Documents",["Fixture design document","Fixture section"]],
  architecture:["Architecture",[]],
@@ -20,7 +21,7 @@ const VIEWS={
  "work-items":["Work items",["Fixture work item"]],
  "chat-coordinator":["Chat Coordinator",["Fixture development slot","Chat history"]],
  github:["GitHub",["Fixture observed issue"]],
- chronology:["Chronology",["Fixture decision"]],
+ chronology:["Chronology",[]],
  "ai-local":["AI context",["Local connection"]],
  "ai-remote":["AI context",["Remote connection"]],
  "ai-inspector":["AI context",["Context inspector"]],
@@ -28,8 +29,8 @@ const VIEWS={
  archive:["Archive",["Fixture archived decision"]]
 };
 const SIZES=["850x580","1024x640","1320x850","1920x1080"],THEMES=["dark","light"];
-const READY={"ui-ux-catalogue":".arch-list .wb-list-row","ui-ux-data-table":'[data-native-component="component.data-table"]',"ui-ux":'[data-native-component="component.button"]',knowledge:'[aria-label="Record title"]',documents:'[aria-label="Section Markdown"]',architecture:'[aria-label="Architecture graph canvas"]',registers:".ar-editable-grid",repository:".source-code","work-items":'[aria-label="Work title"]',"chat-coordinator":".collab-record","ai-local":'[aria-label="Shared register"]',"ai-remote":'[aria-label="Shared document"]',"ai-inspector":'[aria-label="Context query"]',settings:'[aria-label="Storage root directory"]',archive:'[aria-label="Record title"]'};
-const QUICK=["knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"];
+const READY={"ui-ux-catalogue":".arch-list .wb-list-row","ui-ux-data-table":'[data-native-component="component.data-table"]',"ui-ux":'[data-native-component="component.button"]',knowledge:'[aria-label="Record content"]',documents:'[aria-label="Section content"]',architecture:'[aria-label="Architecture graph canvas"]',registers:".ar-editable-grid",repository:".source-code","work-items":'[aria-label="Work title"]',"chat-coordinator":".collab-record","ai-local":'[aria-label="Shared register"]',"ai-remote":'[aria-label="Shared document"]',"ai-inspector":'[aria-label="Context query"]',settings:'[aria-label="Storage root directory"]',archive:'[aria-label="Record title"]'};
+const QUICK=["overview","knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"];
 const CAP=16; // per grant; retain useful captures, not a second project store
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const isolated=new Map();let activeWindow=null,liveReference=null;
@@ -70,6 +71,23 @@ function button({name,partial,act}){
  if(act)target.click();return true;
 }
 async function press(w,name,partial,deadline){await wait(w,button,{name,partial,act:true},name,deadline);}
+const ADVANCED_VIEWS=new Set(["Registers","Repository","Work items","Chat Coordinator","GitHub","Chronology","Archive"]);
+async function openView(w,nav,deadline){
+ if(nav==="Documents"){
+  await press(w,"Knowledge",false,deadline);
+  await press(w,"Documents",false,deadline);
+ }else if(nav==="AI context"){
+  await press(w,"Settings",false,deadline);
+  await press(w,"Permissions and transport",false,deadline);
+ }else if(ADVANCED_VIEWS.has(nav)){
+  await press(w,"Settings",false,deadline);
+  await press(w,"Open workspace tools",false,deadline);
+  await press(w,nav,false,deadline);
+ }else{
+  await press(w,nav,false,deadline);
+  if(nav==="UI/UX")await press(w,"Design library",false,deadline);
+ }
+}
 async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revision,screen},interactive=false,parent=null){
  if(!prototype&&!Object.hasOwn(VIEWS,scenario)||!THEMES.includes(theme)||!SIZES.includes(viewport))throw Error("Unknown fixture scenario, theme or viewport");
  if(activeWindow)throw Error("Another visual capture is running");
@@ -101,7 +119,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   const canonicalPrototype=!!prototype?.model?.ui?.frames?.some(f=>f.name===screen&&f.compositionVersion===1);
   if(prototype){
    await evaluate(w,record=>{window.__uxLabFixture.setPrototype(record);return true;},prototype);
-   await press(w,"UI/UX",false,deadline);
+   await openView(w,"UI/UX",deadline);
    await press(w,"Prototype capture",true,deadline);
    await press(w,"Concept",false,deadline);
    await press(w,"Full screen preview",false,deadline);
@@ -114,7 +132,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   }else{
   const [nav,steps,mode]=VIEWS[scenario];
   if(scenario==="ui-ux-data-table")await evaluate(w,()=>{window.__uxLabFixture.setCatalogue([{name:"Native DataTable",uiKey:"component.data-table",uiSubtype:"Component",model:{ui:{subtype:"Component",key:"component.data-table",provenance:"Declared",nodes:[],scenarios:[]}}}]);return true;},null);
-  if(nav!=="Knowledge")await press(w,nav,false,deadline);
+  await openView(w,nav,deadline);
   for(const name of steps)await press(w,name,!["UI/UX","Chat history","Local connection","Remote connection","Context inspector"].includes(name),deadline);
   if(mode==="prototype"){
    await wait(w,()=>{const el=document.querySelector('[aria-label="UI/UX subtype filter"]');if(!el)return false;el.value="Prototype";el.dispatchEvent(new Event("change",{bubbles:true}));return true;},null,"prototype filter",deadline);
@@ -122,7 +140,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
    await wait(w,button,{name:"Import implementation capture",partial:false,act:false},"prototype editor",deadline);
   }
   if(READY[scenario])await wait(w,selector=>{const el=document.querySelector(selector);return !!el&&el.getClientRects().length>0;},READY[scenario],"expected "+scenario+" screen",deadline);
-  if(scenario==="chronology"){await press(w,"Chronology",false,deadline);await wait(w,button,{name:"Fixture decision",partial:true,act:false},"chronology results",deadline);}
+  if(scenario==="chronology")await wait(w,button,{name:"Fixture decision",partial:true,act:false},"chronology results",deadline);
   if(scenario==="github")await wait(w,button,{name:"Copy GitHub link",partial:false,act:false},"GitHub observation",deadline);
   if(scenario==="settings"){await press(w,"Advanced storage locations",false,deadline);await wait(w,()=>!!document.querySelector('[aria-label="MCP directory"]')?.getClientRects().length,null,"advanced settings",deadline);}
   }

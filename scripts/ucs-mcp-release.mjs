@@ -30,7 +30,12 @@ try{
  // only the expected local developer preview consent in this isolated test.
  await app.evaluate(({dialog},root)=>{const old=dialog.showMessageBox.bind(dialog);dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root]});dialog.showMessageBox=async(...args)=>{const o=args.at(-1);return o.title==="Discover project UI"?{response:1,checkboxChecked:false}:old(...args);};},root);
  const click=(p,name)=>p.getByRole("button",{name,exact:true}).click();
- await page.getByRole("button",{name:"New project",exact:true}).first().click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("AI UI project");await click(page,"Browse");await click(page,"Create project");
+ await click(page,"Select project");await page.getByRole("menuitem",{name:"New project",exact:true}).click();await page.getByRole("textbox",{name:"Project name",exact:true}).fill("AI UI project");await click(page,"Browse");await click(page,"Create project");
+ for(const scenario of ["knowledge","ui-ux-catalogue"]){
+  const capture=await page.evaluate(scenario=>window.architect.captureUiScreen({scenario,theme:"light",viewport:"1320x850"}),scenario);
+  assert.deepEqual(capture.imageSize,{width:1320,height:850});
+  assert.ok(capture.hex.length>1000);
+ }
  await click(page,"UI/UX");await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
  const project=await page.evaluate(async()=>{const r=await window.architect.call("project.list",{limit:10});return r.items.find(p=>p.name==="AI UI project");});assert.ok(project.id);
  // Actual packaged worker, Core inventory and graphical renderer.
@@ -64,8 +69,26 @@ try{
  await mcp.tool("edit_prototype",{id,revision:"2",operations:[set]},true);
  const read=await mcp.tool("read_prototype",{id,revision:"3",section:"externalNodes",screen:screenId});assert.equal(read.items.find(n=>n.id===textId).props.text,"Edited by AI");
  // Open the same saved prototype through real app navigation.
- await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.ai.installed");
+
+ const one=randomUUID(),two=randomUUID(),studyId=randomUUID();
+ const study=await mcp.tool("create_architecture_entity",{id:studyId,kind:"UI pattern",name:"Pinned UCS comparison",description:"Compare two saved revisions of one design",status:"Planned",model:{ui:{key:"study.qa.pinned.ucs",subtype:"Study",provenance:"Declared",question:"How did the demonstration change?",nodes:[],scenarios:[],chosenAlternative:one,alternatives:[{id:one,entityId:id,revision:"2",evaluation:"Initial authored content"},{id:two,entityId:id,revision:"3",evaluation:"After AI edit"}]}}});
+ assert.equal(study.saved,true);
+ await page.getByRole("button",{name:/^Pinned UCS comparison/}).click();
+ await page.getByRole("button",{name:/^Alternative 2/}).click();
+ await click(page,"Compare");
+ const renders=page.getByRole("img",{name:"Actual project renderer output"});
+ await renders.nth(1).waitFor();
+ assert.equal(await renders.count(),2);
+ assert.equal(await page.getByRole("combobox",{name:"Native comparison theme"}).count(),0);
+ await page.getByText("AI authored screen · r2",{exact:true}).waitFor();
+ await page.getByText("AI authored screen · r3",{exact:true}).waitFor();
+ console.log("UCS_PINNED_COMPARISON_PASS two independently rendered saved revisions");
+ await click(page,"Back to design gallery");
+ await click(page,"Search designs");await page.getByRole("textbox",{name:"Search designs",exact:true}).fill("prototype.ai.installed");
  await page.getByRole("button",{name:/AI authored screen/}).click();
+ await page.getByRole("heading",{name:"Project renderer preview",exact:true}).waitFor();
+ await page.getByRole("img",{name:"Actual project renderer output"}).waitFor();
+ await click(page,"Open design tools");
  await click(page,"Open Prototype Studio");const studio=page.getByRole("dialog",{name:"Prototype Studio",exact:true});await studio.waitFor();
  const img=studio.getByRole("img",{name:"Actual project renderer output"});await img.waitFor();
  await studio.locator(".studio-inspector").getByRole("button",{name:"↳ ↳ Text content",exact:true}).click();
@@ -80,11 +103,19 @@ try{
  const reopened=await app.firstWindow();reopened.setDefaultTimeout(45000);await reopened.getByText("Online",{exact:true}).waitFor();
  await app.evaluate(({dialog})=>{const old=dialog.showMessageBox.bind(dialog);globalThis.__ucsResumePrompts=0;dialog.showMessageBox=async(...args)=>{const o=args.at(-1);if(o.title==="Discover project UI"){globalThis.__ucsResumePrompts++;return {response:1,checkboxChecked:false};}return old(...args);};});
  assert.equal(await reopened.evaluate(p=>window.architect.externalPreviewStatus(p),project.id),null);
- await click(reopened,"UI/UX");await reopened.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.ai.installed");await reopened.getByRole("button",{name:/AI authored screen/}).click();
+ await click(reopened,"UI/UX");await click(reopened,"Design library");await reopened.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("prototype.ai.installed");await reopened.getByRole("button",{name:/AI authored screen/}).click();
  await click(reopened,"Open Prototype Studio");const reopenedStudio=reopened.getByRole("dialog",{name:"Prototype Studio",exact:true});await reopenedStudio.getByRole("img",{name:"Actual project renderer output"}).waitFor();
  assert.equal((await reopened.evaluate(p=>window.architect.externalPreviewStatus(p),project.id)).revision,manifest.revision);
  await click(reopenedStudio,"Preview full screen");const full=reopened.getByRole("dialog",{name:"Full screen project preview",exact:true});await full.getByRole("img",{name:"Actual project renderer output"}).waitFor();
  assert.equal(await app.evaluate(()=>globalThis.__ucsResumePrompts),1);
+ const pack=await reopened.evaluate(p=>window.architect.importUiDesignPack(p),project.id);
+ assert.equal(pack.created.length,4);
+ assert.deepEqual(pack.created.filter(item=>item.key.endsWith(".screens")).map(item=>item.frames),[22,22]);
+ const repeatedPack=await reopened.evaluate(p=>window.architect.importUiDesignPack(p),project.id);
+ assert.equal(repeatedPack.created.length,0);
+ assert.equal(repeatedPack.skipped.length,4);
+ console.log("UCS_INSTALLED_DESIGN_PACK PASS");
+
  console.log("UCS_INSTALLED_RESTART PASS",JSON.stringify({coldStart:true,automaticReconnect:true,oneLocalConsent:true,studioRendered:true,fullScreenRendered:true}));
  console.log("UCS_INSTALLED_MCP PASS",JSON.stringify({realInstalled:true,automaticDiscovery:true,libraryPaged:true,componentCreated:true,screenCreated:true,mcpEdited:true,staleRejected:true,studioRendered:true,studioEditReadBack:true}));
 }catch(e){console.error("UCS_INSTALLED_MCP FAILED",e);process.exitCode=1;}

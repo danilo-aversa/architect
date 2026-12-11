@@ -16,7 +16,11 @@ The native OS window chrome, trusted Electron file picker/message boxes and inde
 
 Static checks prevent ordinary source-level bypasses, not every possible semantically equivalent program. Runtime probes complement, not replace, visual/accessibility review or real user-machine validation. The tests do not introduce approval, certification or execution governance inside Architect.
 
-## Workspace redesign (0.23)
+## Workspace navigation and read-first views
+
+Overview, Knowledge, Architecture and UI/UX are the four primary destinations in the shared ArchitectShell. Settings stays in the footer. Select or create a project from the project menu. Settings groups project, connection, appearance, storage and advanced workspace tools.
+
+Knowledge uses the shared TreeView and Markdown reader. Record, document and register editing starts from an explicit action. Architecture uses the same ArchitectureGraph for read-only exploration and layout editing. Explore keeps collapse and camera state in the view. UI/UX opens saved studies and designs first; the Design library and Prototype Studio are explicit actions. The gallery observes an already connected external renderer and leaves reconnection to the existing consent path.
 
 Architect uses permanent navigation and one full-height `WorkspacePage` for each functional module. The shared `WorkspaceNavigation` provider routes direct page changes through the same dirty/busy guard as close. Short project/revision dialogs remain dialogs. The existing Workbench primitives remain the only presentation API. Shared semantic tokens provide restrained neutral dark/light surfaces, a blue accent, readable hierarchy and responsive rail/list/detail layouts. Keep common tasks visible; place optional/technical actions behind explicit tabs, icon controls with accessible names, or disclosures. Do not scatter repeated buttons, duplicate captions, nested decorative cards, or oversized centered empty states. `scripts/ui-runtime.mjs` measures eleven actual layout invariants per populated view and captures normal/minimum-size screenshots, both themes, in the integrated packaged smoke. These measurable checks complement human visual review, not replace it; no per-commit installer or aesthetic certification gate.
 

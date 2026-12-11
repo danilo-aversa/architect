@@ -1,4 +1,4 @@
-import {Button,FieldInput,FieldLabel,FieldOption,FieldSelect,Layout,ModalWindow,Text} from "./ui/index.js";
+import {type TreeNode,Button,FieldInput,FieldLabel,FieldOption,FieldSelect,Layout,ModalWindow,Text} from "./ui/index.js";
 import {useState} from "react";
 
 export type KnowledgeCollection={id:string;name:string;parentId:string|null;revision:string};
@@ -17,6 +17,25 @@ export function knowledgeCollectionOptions(items:KnowledgeCollection[]){
   }
   return {...item,path:names.join(" / ")};
  }).sort((a,b)=>a.path.localeCompare(b.path));
+}
+
+
+export function knowledgeCollectionTree(items:KnowledgeCollection[]):TreeNode[]{
+ const known=new Set(items.map(item=>item.id));
+ const children=new Map<string|null,KnowledgeCollection[]>();
+ for(const item of items){
+  const parent=item.parentId&&known.has(item.parentId)?item.parentId:null;
+  const siblings=children.get(parent)??[];
+  siblings.push(item);
+  children.set(parent,siblings);
+ }
+ function branch(parent:string|null):TreeNode[]{
+  return (children.get(parent)??[]).sort((a,b)=>a.name.localeCompare(b.name)).map(item=>{
+   const nested=branch(item.id);
+   return nested.length?{id:"branch:"+item.id,label:item.name,icon:"folder",children:[{id:item.id,label:"Records here",icon:"folder"},...nested]}:{id:item.id,label:item.name,icon:"folder"};
+  });
+ }
+ return [{id:"all",label:"All records",icon:"library"},{id:"unfiled",label:"Unfiled",icon:"folder"},...branch(null)];
 }
 
 export function KnowledgeCollectionsDialog({projectId,items,onSaved,onClose}:{

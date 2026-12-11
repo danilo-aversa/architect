@@ -44,7 +44,9 @@ export function RecordToolbar({label,children,instanceId}:{instanceId?:string;la
 }
 
 /** Keep record actions outside the scrolling content, as in Knowledge. */
-export function RecordBody({children,instanceId}:{instanceId?:string;children:ReactNode}){return <div data-composition-id={instanceId} className="ar-record-body">{children}</div>;}
+export function RecordBody({children,instanceId,reading=false}:{instanceId?:string;children:ReactNode;reading?:boolean}){
+ return <div data-composition-id={instanceId} className="ar-record-body">{reading?<article className="ar-reader-article">{children}</article>:children}</div>;
+}
 
 // Bounded local-only visual preview. The data URL is constructed solely from a
 // validated raster MIME and hex bytes, never an arbitrary imported URL.
