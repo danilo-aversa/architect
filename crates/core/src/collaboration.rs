@@ -118,8 +118,22 @@ fn add_conversation(tx:&Transaction<'_>,p:&str,n:&str,conv:&str,provider:&str,li
     tx.execute(&format!("INSERT INTO chat_conversations(id,project_id,slot_id,provider,link,predecessor_id,created_at) VALUES(?,?,?,?,?,?,{NOW})"),
         params![conv,p,n,provider,link,previous])?;Ok(())
 }
+pub(super) const WORK_FIELDS: [&str; 8] = ["title","objective","status","nextAction","owner","area","priority","links"];
+
 fn work_save(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
-    let n=id(a,"id")?;let title=field(a,"title",512,true)?.trim();let objective=field(a,"objective",4096,false)?;
+    let n=id(a,"id")?;
+    // Fill omitted update fields after the retry receipt check, in the same transaction.
+    let mut merged;
+    let a = if !a["revision"].is_null() && WORK_FIELDS.iter().any(|key| a.get(*key).is_none()) {
+        ensure!(WORK_FIELDS.iter().any(|key| a.get(*key).is_some()),"Supply a work item field to update");
+        let mut current=work(tx,p,n).context("Work item changed; reload")?;
+        merged=a.clone();
+        for key in WORK_FIELDS {
+            if a.get(key).is_none() { merged[key]=current[key].take(); }
+        }
+        &merged
+    } else { a };
+    let title=field(a,"title",512,true)?.trim();let objective=field(a,"objective",4096,false)?;
     let status=s(a,"status")?;ensure!(["Open","In progress","Done","Archived"].contains(&status),"Invalid work status");
     let next=field(a,"nextAction",4096,false)?;let owner=field(a,"owner",256,false)?;let area=field(a,"area",256,false)?;
     let priority=s(a,"priority")?;ensure!(["Low","Normal","High","Urgent"].contains(&priority),"Invalid priority");
