@@ -17,15 +17,22 @@ test("desktop watchdog preserves exit codes and stops the entire owned Windows p
   assert.equal(await runBoundedDesktopTest(["-e","process.exit(7)"],{timeoutMs:2000}),7);
   const dir=await mkdtemp(join(tmpdir(),"architect-test-watchdog-"));
   try{
+   const logPath=join(dir,"smoke.log");
    const marker=join(dir,"children.json");
    const script=[
+    'console.log("desktop audit output");',
+    'console.error("desktop audit diagnostic");',
     'const {spawn}=require("node:child_process");',
     'const child=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore",windowsHide:true});',
     'require("node:fs").writeFileSync(process.argv[1],JSON.stringify([process.pid,child.pid]));',
     'setInterval(()=>{},1000);'
    ].join("\n");
-   const exitCode=await runBoundedDesktopTest(["-e",script,marker],{timeoutMs:2000});
+   const exitCode=await runBoundedDesktopTest(["-e",script,marker],{timeoutMs:2000,logPath});
    assert.equal(exitCode,1);
+   const log=await readFile(logPath,"utf8");
+   assert.match(log,/desktop audit output/);
+   assert.match(log,/desktop audit diagnostic/);
+   assert.match(log,/Desktop test exceeded 2000 ms/);
    const pids=JSON.parse(await readFile(marker,"utf8"));
    for(let i=0;i<30&&pids.some(isRunning);i++)await delay(100);
    assert.deepEqual(pids.filter(isRunning),[]);

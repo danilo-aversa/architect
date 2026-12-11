@@ -119,13 +119,9 @@ jobs:
         run: npm run core:build && npm run build && npm run prototype:pack && npx --no-install electron-builder --win --dir --x64 --publish never
       - name: Real desktop UX audit during functional smoke
         timeout-minutes: 26
-        shell: pwsh
         env:
           ARCHITECT_TEST_WINDOW_MODE: interactive
-        run: |
-          New-Item -ItemType Directory -Force artifacts/ux/desktop | Out-Null
-          npm run test:ux:desktop 2>&1 | Tee-Object -FilePath artifacts/ux/desktop/smoke.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: npm run test:ux:desktop
       - name: Upload annotated real desktop UX report
         if: always()
         uses: actions/upload-artifact@v4
