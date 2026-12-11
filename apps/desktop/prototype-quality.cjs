@@ -7,7 +7,7 @@ const {inspectionExpression}=require("./ux-quality-observations.cjs");
 const {normalizeFinding}=require("./ux-dom.cjs");
 const {targetsFor,reportQuality}=require("./ux-quality.cjs");
 const {runJourney}=require("./ux-quality-journeys.cjs");
-const {previewOptions,inspectTarget,runSteps}=require("./lab-source-interactions.cjs");
+const {previewOptions,inspectTarget,runSteps,recordInGuest}=require("./lab-source-interactions.cjs");
 
 async function sourcePreview(lab,a,{sizes,themes,meta,capacity}){
  lab.ensure();if(!lab.architectureShared)throw Error("Architecture read sharing is required for executable prototypes");
@@ -104,4 +104,14 @@ async function inspectLive(rt,p){
  const report=await timed(wc.executeJavaScriptInIsolatedWorld(997,[{code:inspectionExpression({deep:true,maxNodes:3500,maxFindings:80})}]),8000,"Live diagnostics timed out");
  check();return {revision,viewport:report.viewport,coverage:report.coverage,findings:report.findings.map(normalizeFinding)};
 }
-module.exports={sourcePreview,captureLive,inspectLive};
+async function recordLive(rt,p){
+ if(!["start","stop","cancel"].includes(p.action))throw Error("Unknown recorder action");
+ const {wc}=rt.guest(p),scope=rt.purpose(wc);
+ if(scope.content||p.action!=="cancel"&&scope.revision!==p.revision)throw Error("Presentation revision changed");
+ const url=wc.getURL();
+ const result=await inspectWorld(wc,recordInGuest,{action:p.action});
+ if(rt.guest(p).wc!==wc||wc.getURL()!==url||p.action!=="cancel"&&rt.purpose(wc).revision!==scope.revision)throw Error("Presentation changed during recording");
+ if(result.steps)return {...result,steps:previewOptions({steps:result.steps}).steps};
+ return result;
+}
+module.exports={sourcePreview,captureLive,inspectLive,recordLive};
