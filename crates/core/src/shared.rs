@@ -99,13 +99,35 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
         "shared.register.info"=>{
             let r=super::registers::dispatch(c,"register.get",&args)?;let(l,o)=paging(a,20);
-            let columns=r["columns"].as_array().unwrap();
-            let items=columns.iter().skip(o as usize).take(l as usize).map(|col|{
+            let all=r["columns"].as_array().unwrap();
+            let mut meta=json!({"registerId":r["id"],"name":short(&r["name"],128),"revision":r["revision"]});
+            let mut columns=Vec::new();
+            let mut limit=l;
+            if a["columnNames"].is_null() {
+                columns.extend(all);
+            } else {
+                let names=a["columnNames"].as_array().context("Supply a list of column names")?;
+                ensure!((1..=8).contains(&names.len()),"Select 1–8 column names");
+                let mut missing=Vec::new();
+                let mut seen=std::collections::HashSet::new();
+                for requested in names {
+                    let name=requested.as_str().context("Invalid column name")?;
+                    ensure!(!name.trim().is_empty() && name.len()<=128,"Invalid column name");
+                    if !seen.insert(name.to_ascii_lowercase()) { continue; }
+                    match all.iter().find(|col| col["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name))) {
+                        Some(col)=>columns.push(col),
+                        None=>missing.push(name),
+                    }
+                }
+                if !missing.is_empty() { meta["missingColumnNames"]=json!(missing); }
+                if a["limit"].is_null() { limit=names.len() as i64; }
+            }
+            let items=columns.iter().skip(o as usize).take(limit as usize).map(|col|{
                 let mut v=object_fields(col,&["id","name","kind","position"]);
                 v["optionCount"]=json!(col["options"].as_array().map(|a|a.len()).unwrap_or(0));v
             }).collect::<Vec<_>>();
-            let source=json!({"nextOffset":if ((o+l) as usize)<columns.len(){Some(o+l)}else{None}});
-            page_view(a,&source,items,json!({"registerId":r["id"],"name":short(&r["name"],128),"revision":r["revision"]}),o)
+            let source=json!({"nextOffset":if ((o+limit) as usize)<columns.len(){Some(o+limit)}else{None}});
+            page_view(a,&source,items,meta,o)
         },
         "shared.register.column"=>{
             let r=super::registers::dispatch(c,"register.get",&args)?;
@@ -188,6 +210,16 @@ mod tests{
                 "projectId":p,"registerId":register,"rowId":row,"columnId":column,"revision":"0","value":value
             })).unwrap();
         }
+        let mut labels=json!({"projectId":p,"registerId":register,"columnNames":["PAYLOAD","missing","Code","payload"],"limit":1});
+        let first=dispatch(c,"shared.register.info",&labels).unwrap();
+        assert_eq!(first["items"][0]["id"],payload);
+        assert_eq!(first["missingColumnNames"],json!(["missing"]));
+        labels["offset"]=first["nextOffset"].clone();
+        let second=dispatch(c,"shared.register.info",&labels).unwrap();
+        assert_eq!(second["items"][0]["id"],code);
+        assert!(second["nextOffset"].is_null());
+        labels["columnNames"]=json!([]);
+        assert!(dispatch(c,"shared.register.info",&labels).is_err());
         let mut input = json!({"projectId":p,"registerId":register,"columnIds":[code,payload],"budgetBytes":900});
         let compact = dispatch(c, "shared.register.query", &input).unwrap();
         assert!(fits(&compact, 900).unwrap());

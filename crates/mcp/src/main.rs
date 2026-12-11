@@ -169,7 +169,10 @@ struct ChatList { availability:Option<String>,limit:Option<u32>,offset:Option<u3
 struct SharedDetail { id:String,revision:Option<String>,field:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct RegisterInfo { limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
+struct RegisterInfo {
+    /// Resolve up to eight displayed column names in request order. Missing names are reported.
+    column_names:Option<Vec<String>>, limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct RegisterColumn { register_id:String,column_id:String,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32> }
