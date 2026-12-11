@@ -99,9 +99,21 @@ export function NavigationFrame({ items, active, activeSubsection, onNavigate, c
   </div>;
 }
 
-export type TabItem = { id:string; label:string; content:ReactNode; closable?:boolean };
-export function BrowserTabs({ tabs, active, onSelect, onClose, onMove, onAdd }: { tabs:readonly TabItem[]; active:string; onSelect:(id:string)=>void; onClose:(id:string)=>void|boolean; onMove:(from:string,to:string)=>void; onAdd?:()=>void }) {
-  const prefix=useId();
+type BrowserTab = { id:string; label:string; disabled?:boolean; icon?:IconName; closable?:boolean };
+export type TabItem = BrowserTab & { content:ReactNode };
+export type WorkspaceTabOptions = {
+  label:string; tabs:readonly BrowserTab[]; active:string; onSelect:(id:string)=>void;
+};
+type BrowserTabsProps = WorkspaceTabOptions & { panelId:string }
+  | { label?:string; tabs:readonly TabItem[]; active:string; onSelect:(id:string)=>void; onClose:(id:string)=>void|boolean; onMove:(from:string,to:string)=>void; onAdd?:()=>void };
+
+export function BrowserTabs(props:BrowserTabsProps) {
+  const {tabs,active,onSelect}=props;
+  const fixed="panelId" in props;
+  const onMove=fixed?undefined:props.onMove;
+  const onAdd=fixed?undefined:props.onAdd;
+  const generatedId=useId();
+  const prefix=fixed?props.panelId:generatedId;
   const buttons=useRef(new Map<string,HTMLButtonElement>());
   const dragged=useRef<string|null>(null);
   const [drop,setDrop]=useState<string|null>(null),[dragging,setDragging]=useState<string|null>(null);
@@ -130,24 +142,40 @@ export function BrowserTabs({ tabs, active, onSelect, onClose, onMove, onAdd }: 
     const removed=previousTabs.current.some(id=>!tabs.some(tab=>tab.id===id));previousTabs.current=tabs.map(tab=>tab.id);
     if(removed&&button)requestAnimationFrame(()=>{if(button.isConnected&&!document.querySelector("dialog[open]")&&document.activeElement===document.body)button.focus({preventScroll:true});});
   },[tabs,active]);
-  function focus(id:string){onSelect(id);buttons.current.get(id)?.focus({preventScroll:true});}
-  function close(tab:TabItem){if(!tab.closable)return;const next=tabAfterClose(tabs.map(t=>t.id),active,tab.id);if(onClose(tab.id)===false)return;if(tab.id===active&&next)focus(next);}
-  function key(e:ReactKeyboardEvent<HTMLButtonElement>,tab:TabItem){const i=tabs.indexOf(tab);
-    if(e.key==="Delete"&&tab.closable){e.preventDefault();close(tab);return;}
-    if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
-    e.preventDefault();const j=e.key==="Home"?0:e.key==="End"?tabs.length-1:(i+(e.key==="ArrowRight"?1:-1)+tabs.length)%tabs.length;const next=tabs[j];if(!next)return;
-    if(e.altKey){onMove(tab.id,next.id);buttons.current.get(tab.id)?.focus();}else focus(next.id);
+  function focus(id:string){
+    if(!fixed)onSelect(id);
+    buttons.current.get(id)?.focus({preventScroll:!fixed});
   }
-  return <><div className="wb-browser-tabstrip"><div ref={strip} role="tablist" aria-label="Subsections" className="wb-browser-tabs">{tabs.map(tab=><div role="presentation" className="wb-browser-tab" key={tab.id} data-active={tab.id===active} data-drop={drop===tab.id} data-dragging={dragging===tab.id}
-    onClick={e=>{if(e.target===e.currentTarget)focus(tab.id);}}
-    draggable onDragStart={e=>{dragged.current=tab.id;setDragging(tab.id);e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",tab.id);}}
-    onDragOver={e=>{if(dragged.current){e.preventDefault();e.dataTransfer.dropEffect="move";setDrop(tab.id);}}}
-    onDrop={e=>{if(!dragged.current)return;e.preventDefault();if(dragged.current!==tab.id)onMove(dragged.current,tab.id);dragged.current=null;setDragging(null);setDrop(null);}} onDragEnd={()=>{dragged.current=null;setDragging(null);setDrop(null);}}>
-      <button ref={el=>{if(el)buttons.current.set(tab.id,el);else buttons.current.delete(tab.id);}} type="button" role="tab" id={prefix+"-tab-"+tab.id} aria-controls={prefix+"-panel-"+tab.id} aria-selected={tab.id===active} tabIndex={tab.id===active?0:-1} className="wb-tab" onClick={()=>onSelect(tab.id)} onKeyDown={e=>key(e,tab)}>{tab.label}</button>
-      {tab.closable&&<button type="button" className="wb-button wb-tab-close" data-variant="secondary" aria-label={"Close "+tab.label} tabIndex={-1} onClick={()=>close(tab)}><Icon name="close"/></button>}
+  function close(tab:BrowserTab){if(!tab.closable)return;const next=tabAfterClose(tabs.map(t=>t.id),active,tab.id);if(fixed||props.onClose(tab.id)===false)return;if(tab.id===active&&next)focus(next);}
+  function key(e:ReactKeyboardEvent<HTMLButtonElement>,tab:BrowserTab){
+    if(e.key==="Delete"&&!fixed&&tab.closable){e.preventDefault();close(tab);return;}
+    if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
+    if(e.altKey&&!onMove)return;
+    const available=tabs.filter(item=>!item.disabled);
+    if(!available.length)return;
+    e.preventDefault();
+    const i=available.indexOf(tab);
+    const rtl=getComputedStyle(e.currentTarget).direction==="rtl";
+    const step=(e.key==="ArrowRight")!==rtl?1:-1;
+    const j=e.key==="Home"?0:e.key==="End"?available.length-1:(i+step+available.length)%available.length;
+    const next=available[j];
+    if(e.altKey){onMove?.(tab.id,next.id);buttons.current.get(tab.id)?.focus();}
+    else focus(next.id);
+  }
+  return <><div className="wb-browser-tabstrip" data-fixed={fixed}><div ref={strip} role="tablist" aria-label={props.label??"Subsections"} className="wb-browser-tabs">{tabs.map(tab=>{
+    const selected=tab.id===active,disabled=tab.disabled&&!selected;
+    const activate=()=>{if(!disabled&&(!fixed||!selected))onSelect(tab.id);};
+    return <div role="presentation" className="wb-browser-tab" key={tab.id} data-active={selected} data-disabled={disabled} data-drop={drop===tab.id} data-dragging={dragging===tab.id}
+      onClick={e=>{if(e.target===e.currentTarget&&!disabled){activate();buttons.current.get(tab.id)?.focus({preventScroll:true});}}}
+      draggable={!!onMove} onDragStart={e=>{if(!onMove)return;dragged.current=tab.id;setDragging(tab.id);e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",tab.id);}}
+      onDragOver={e=>{if(dragged.current){e.preventDefault();e.dataTransfer.dropEffect="move";setDrop(tab.id);}}}
+      onDrop={e=>{if(!dragged.current||!onMove)return;e.preventDefault();if(dragged.current!==tab.id)onMove(dragged.current,tab.id);dragged.current=null;setDragging(null);setDrop(null);}} onDragEnd={()=>{dragged.current=null;setDragging(null);setDrop(null);}}>
+      <button ref={el=>{if(el)buttons.current.set(tab.id,el);else buttons.current.delete(tab.id);}} type="button" role="tab" id={prefix+"-tab-"+tab.id} aria-controls={fixed?props.panelId:prefix+"-panel-"+tab.id} aria-selected={selected} disabled={disabled} tabIndex={selected?0:-1} className="wb-tab" onClick={activate} onKeyDown={e=>key(e,tab)}>{tab.icon&&<Icon name={tab.icon}/>}<span>{tab.label}</span></button>
+      {(!fixed&&tab.closable)&&<button type="button" className="wb-button wb-tab-close" data-variant="secondary" aria-label={"Close "+tab.label} tabIndex={-1} onClick={()=>close(tab)}><Icon name="close"/></button>}
       <span className="wb-tab-separator" aria-hidden="true"/>
-    </div>)}</div>{onAdd&&<button type="button" className="wb-button wb-tab-add" aria-label="New tab" title="New tab" onClick={()=>{pendingAddFocus.current=true;onAdd();}}><Icon name="add"/></button>}</div>
-    {tabs.map(tab=><div key={tab.id} id={prefix+"-panel-"+tab.id} role="tabpanel" aria-labelledby={prefix+"-tab-"+tab.id} hidden={tab.id!==active} className="wb-nav-body" tabIndex={0}>{tab.content}</div>)}
+    </div>;
+  })}</div>{onAdd&&<button type="button" className="wb-button wb-tab-add" aria-label="New tab" title="New tab" onClick={()=>{pendingAddFocus.current=true;onAdd();}}><Icon name="add"/></button>}</div>
+    {!fixed&&props.tabs.map(tab=><div key={tab.id} id={prefix+"-panel-"+tab.id} role="tabpanel" aria-labelledby={prefix+"-tab-"+tab.id} hidden={tab.id!==active} className="wb-nav-body" tabIndex={0}>{tab.content}</div>)}
   </>;
 }
 

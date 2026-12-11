@@ -34,7 +34,9 @@ let browser;
 const advancedTools=new Set(["Archive","Chronology","Repository","GitHub","Work items","Chat Coordinator","Registers"]);
 async function click(page,name){
  const button=page.getByRole("button",{name,exact:true});
- if(name==="Documents"&&!await button.first().isVisible())await click(page,"Knowledge");
+ const tab=page.locator(".ar-workspace-page:visible").getByRole("tab",{name,exact:true});
+ if(name==="Documents"&&!await tab.isVisible())await click(page,"Knowledge");
+ if(await tab.isVisible())return tab.click();
  if(name==="New project"){await click(page,"Select project");return page.getByRole("menuitem",{name,exact:true}).click();}
  if(name==="AI context"){await click(page,"Settings");return click(page,"Permissions and transport");}
  if(name==="Project settings"&&!await button.first().isVisible()){await click(page,"Settings");return click(page,name);}
@@ -47,7 +49,7 @@ async function click(page,name){
  if(name==="New map node"&&!await button.first().isVisible())await click(page,"Edit map");
  if(name==="New entity"&&!await button.first().isVisible()){
   const library=page.getByRole("button",{name:"Design library",exact:true});
-  const records=page.getByRole("group",{name:"Architecture views"}).getByRole("button",{name:"Records",exact:true});
+  const records=page.getByRole("tablist",{name:"Architecture views"}).getByRole("tab",{name:"Records",exact:true});
   if(await library.isVisible())await library.click();else if(await records.isVisible())await records.click();
  }
  if(name==="UI/UX"){
@@ -157,7 +159,7 @@ const scenarios=[
    const previousZoom=await p.getByRole("group",{name:"Architecture map navigation"}).getByText(/^\d+%$/).textContent();
    await click(p,"Open entity");await click(p,"Edit entity");await field(p,"Architecture name").waitFor();await click(p,"Show map");
    await p.getByLabel("Current relationship neighborhood").waitFor();
-   await p.getByRole("group",{name:"Architecture views"}).getByRole("button",{name:"Map",exact:true}).click();await graph.waitFor();
+   await p.getByRole("tablist",{name:"Architecture views"}).getByRole("tab",{name:"Map",exact:true}).click();await graph.waitFor();
    await p.getByRole("group",{name:"Architecture map navigation"}).getByText(previousZoom,{exact:true}).waitFor();
    await graph.getByRole("button",{name:"Fixture related component · Component",exact:true}).waitFor();
    await click(p,"Fit to view");
@@ -307,6 +309,40 @@ async function themeAndMenus(){
 }
 
 
+async function workspaceTabsAudit(){
+ for(const theme of ["light","dark"]){
+  const {context,p,errors}=await contextFor({width:850,height:580},theme);
+  try{
+   await boot(p);await click(p,"Knowledge");
+   const list=p.getByRole("tablist",{name:"Knowledge views"}),records=list.getByRole("tab",{name:"Records"}),documents=list.getByRole("tab",{name:"Documents"}),registers=list.getByRole("tab",{name:"Registers"});
+   await records.focus();await records.press("ArrowRight");
+   assert.equal(await documents.evaluate(e=>document.activeElement===e),true);
+   assert.equal(await records.getAttribute("aria-selected"),"true","Arrows move focus before committing a workspace switch");
+   assert.equal(await documents.evaluate(e=>getComputedStyle(e).outlineStyle),"solid");
+   await documents.press("Enter");
+   assert.equal(await documents.getAttribute("aria-selected"),"true");
+   await registers.click();
+   assert.equal(await registers.getAttribute("aria-selected"),"true");
+   const panel=p.getByRole("tabpanel",{name:"Registers"});
+   assert.equal(await registers.getAttribute("aria-controls"),await panel.getAttribute("id"));
+   const visual=await registers.evaluate(tab=>{
+    const cap=tab.parentElement,track=cap.closest(".wb-browser-tabstrip"),panel=document.getElementById(tab.getAttribute("aria-controls"));
+    const corner=getComputedStyle(cap,"::before");
+    return {active:getComputedStyle(cap).backgroundColor,body:getComputedStyle(panel).backgroundColor,track:getComputedStyle(track).backgroundColor,radius:getComputedStyle(cap).borderStartStartRadius,corner:corner.visibility,aligned:Math.abs(cap.getBoundingClientRect().bottom-panel.getBoundingClientRect().top)<1.5};
+   });
+   assert.equal(visual.active,visual.body,"The active tab meets the same surface as the content");
+   assert.notEqual(visual.track,visual.body);
+   assert.equal(visual.corner,"visible");
+   assert.ok(parseFloat(visual.radius)>=8&&visual.aligned);
+   await p.emulateMedia({reducedMotion:"reduce"});
+   assert.equal(await registers.evaluate(e=>getComputedStyle(e.parentElement).animationName),"none");
+   await records.click();assert.equal(await records.getAttribute("aria-selected"),"true");
+   assert.deepEqual(errors,[]);
+  }finally{await context.close();}
+ }
+ report.journeys.push({name:"Chrome-style Knowledge tabs, keyboard focus, panel seam and reduced motion in both themes",status:"PASS",source:"renderer-fixture"});
+}
+
 async function compositionAudit(){
  const {context,p,errors}=await contextFor({width:1320,height:850},"dark",false,"empty-project");
  try{
@@ -315,8 +351,12 @@ async function compositionAudit(){
   let canonical;
   for(const name of pages){
    await click(p,name);
-   if(name==="Documents"){assert.equal(await p.locator(".sidebar").getByRole("button",{name:"Documents",exact:true}).count(),0);assert.equal(await p.getByRole("group",{name:"Knowledge views"}).getByRole("button",{name:"Documents",exact:true}).getAttribute("aria-pressed"),"true");}
-   const pane=p.locator(".ar-workspace-page:visible");await pane.getByRole("heading",{level:1,name:name==="Documents"?"Knowledge":name,exact:true}).waitFor();await settle(p);
+   const knowledgeView=name==="Documents"||name==="Registers";
+   if(knowledgeView){
+    assert.equal(await p.locator(".sidebar").getByRole("button",{name,exact:true}).count(),0);
+    assert.equal(await p.getByRole("tablist",{name:"Knowledge views"}).getByRole("tab",{name,exact:true}).getAttribute("aria-selected"),"true");
+   }
+   const pane=p.locator(".ar-workspace-page:visible");await pane.getByRole("heading",{level:1,name:knowledgeView?"Knowledge":name,exact:true}).waitFor();await settle(p);
    const result=await p.evaluate(()=>{
     const page=document.querySelector(".ar-workspace-page:not([hidden])"),header=page.querySelector(".ar-page-header"),h=header.querySelector("h1"),rail=page.querySelector(".collection,.docs-list,.arch-list,.register-list,.collab-list,.repository-list"),collection=rail?.querySelector(".ar-collection-header"),empty=page.querySelector(".ar-workspace-empty"),sidebar=document.querySelector(".sidebar"),bottom=document.querySelector(".status");
     const box=e=>{const b=e.getBoundingClientRect();return{x:Math.round(b.x),y:Math.round(b.y),w:Math.round(b.width),h:Math.round(b.height)};};
@@ -981,7 +1021,7 @@ async function graphJourneys(){
   await status().waitFor();await settle(p);
   const moved=await p.evaluate(async()=>{const v=await window.architect.call("architecture.map",{projectId:"00000000-0000-4000-8000-000000000001"});return v.nodes.find(n=>n.name==="Fixture related component");});
   assert.equal(moved.manual,true);assert.equal(moved.x%16,0);assert.equal(moved.y%16,0);
-  await click(p,"Records");await p.getByRole("group",{name:"Architecture views"}).getByRole("button",{name:"Map",exact:true}).click();await click(p,"Edit map");await status().waitFor();
+  await click(p,"Records");await p.getByRole("tablist",{name:"Architecture views"}).getByRole("tab",{name:"Map",exact:true}).click();await click(p,"Edit map");await status().waitFor();
   const retained=await p.evaluate(async()=>{const v=await window.architect.call("architecture.map",{projectId:"00000000-0000-4000-8000-000000000001"});return v.nodes.find(n=>n.name==="Fixture related component");});
   assert.equal(retained.x,moved.x);assert.equal(retained.y,moved.y);
   await click(p,"Map layout");p.once("dialog",d=>d.accept());await p.getByRole("menuitem",{name:"Reset automatic layout",exact:true}).click();await status().waitFor();
@@ -1065,7 +1105,7 @@ try{
  const channel=process.env.UX_BROWSER_CHANNEL||(process.platform==="win32"?"msedge":undefined);
  browser=await chromium.launch({headless:true,...(channel?{channel}:{}),...(process.env.UX_BROWSER_EXECUTABLE?{executablePath:process.env.UX_BROWSER_EXECUTABLE}:{})});
  if(pack){await buildPrototypePack();}else{
- if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await compositionAudit();await nativeCatalogueAudit();await graphJourneys();if(process.argv.includes("--graph-benchmark"))await graphBenchmark();}
+ if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await workspaceTabsAudit();await compositionAudit();await nativeCatalogueAudit();await graphJourneys();if(process.argv.includes("--graph-benchmark"))await graphBenchmark();}
  if(baseline)await compareBaseline(report,browser,resolve(baseline));
  }
 }catch(e){report.errors.push({state:"harness",stage:"execution",message:String(e).slice(0,2000)});}

@@ -205,20 +205,20 @@ function ArchitectureMapView({memory,projectId,query,onQuery,railHidden,editing,
  const from=draft?allNodes.get(draft.fromId):undefined,to=draft?allNodes.get(draft.targetId):undefined;
  const linkTypes=relations.entity.filter(r=>!["applies-to","alternative-to","derived-from","illustrates","supersedes","conforms-to"].includes(r)&&(!["produces","consumes"].includes(r)||to?.kind==="Event"));
  if(loadError&&!data)return <Layout className="architecture-map-view"><Text role="alert">{loadError}</Text><Button onClick={refresh}>Reload map</Button></Layout>;
- if(!data||!data.nodes.length)return <WorkspaceEmpty icon="map" message={loading?"Loading architecture map":"No entities"}/>;
+ if(!data||!data.nodes.length)return <WorkspaceEmpty icon="map" message={loading?"Loading architecture map":"No entities"} loading={loading}/>;
  return <Layout className="architecture-map-view">
-  <Layout className="architecture-map-toolbar">{railHidden&&<FieldInput className="architecture-map-search" aria-label="Search architecture" placeholder="Search architecture" value={query} onChange={e=>onQuery(e.target.value)}/>}{editing&&<><FieldSelect aria-label="Map entity type" value={kind} onChange={e=>setKind(e.target.value)}><FieldOption value="">All entity types</FieldOption>{types.filter(t=>t!=="UI pattern").map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>
+  <Layout className="architecture-map-toolbar">{railHidden&&<Layout className="architecture-map-search"><FieldLabel className="search"><Icon name="search"/><FieldInput aria-label="Search architecture" placeholder="Search architecture" value={query} onChange={e=>onQuery(e.target.value)}/></FieldLabel></Layout>}{editing&&<><FieldSelect aria-label="Map entity type" value={kind} onChange={e=>setKind(e.target.value)}><FieldOption value="">All entity types</FieldOption>{types.filter(t=>t!=="UI pattern").map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>
    <FieldSelect aria-label="Map lifecycle" value={lifecycle} onChange={e=>setLifecycle(e.target.value)}><FieldOption value="">All lifecycles</FieldOption>{states.map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>
    <FieldSelect aria-label="Map relationship type" value={relation} onChange={e=>setRelation(e.target.value)}><FieldOption value="">All relationships</FieldOption>{relations.entity.map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect></>}
-   <Button size="small" aria-pressed={focus} disabled={!selectedIds.length} onClick={()=>setFocus(v=>!v)}>Focus</Button>
-   {!editing&&projected.children.size>0&&<Button size="small" aria-pressed={showAll} onClick={()=>setShowAll(v=>!v)}>{showAll?"Group graph":"Show full graph"}</Button>}
+   <ButtonGroup label="Graph visibility"><Button size="small" icon="view" aria-pressed={focus} disabled={!selectedIds.length} onClick={()=>setFocus(v=>!v)}>Focus</Button>
+   {!editing&&projected.children.size>0&&<Button size="small" icon="architecture" aria-pressed={showAll} onClick={()=>setShowAll(v=>!v)}>{showAll?"Group graph":"Show full graph"}</Button>}</ButtonGroup>
    {editing&&<ActionMenu label="Map layout" disabled={blocked} actions={[
     {id:"snap",label:snap?"Disable grid snap":"Snap to grid",icon:"settings",run:()=>setSnap(v=>!v)},
     {id:"select",label:"Select all visible nodes",icon:"check",run:()=>{setSelectedIds(filtered.nodes.map(n=>n.id));setSelectedEdge(null);}},
     {id:"expand",label:"Expand all groups",icon:"view",run:()=>changeLayout([],{expandAll:true})},
     {id:"reset",label:"Reset automatic layout",icon:"view",run:()=>{if(confirm("Reset all manual node positions?"))changeLayout([],{resetPositions:true});}}
    ]}/>}
-   <Text as="small">{filtered.nodes.length}/{data.nodes.length} entities · {data.edges.length} links{projected.hidden?" · "+projected.hidden+" hidden":""}{loading?" · Refreshing":busy?" · Saving":""}</Text>
+   <Text as="small" className="graph-summary">{filtered.nodes.length}/{data.nodes.length} entities · {data.edges.length} links{projected.hidden?" · "+projected.hidden+" hidden":""}{loading?" · Refreshing":busy?" · Saving":""}</Text>
   </Layout>
   {filtered.nodes.length?<ArchitectureGraph nodes={filtered.nodes} edges={filtered.edges} selectedIds={selectedIds} selectedEdgeId={selectedEdge} onSelection={choose} onEdgeSelect={setSelectedEdge} onOpen={onOpen} onMove={editing?(positions:MapPosition[])=>changeLayout(expandGroupMove(positions,data.nodes,projected.ownerByHidden)):undefined} onCreate={editing?newNode:undefined} busy={blocked} snap={snap} viewBookmark={memory.camera} viewKey={[projectId,kind,lifecycle,q,showAll?"all":"grouped",focus?selectedIds.join(","):""].join("|")}/>:<WorkspaceEmpty icon="map" message="No matching entities"/>}
   <Layout className="architecture-map-selection">
@@ -447,15 +447,29 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  if(gallery){
   const cards=visibleGalleryRecords;
   const studies=cards.filter(item=>item.uiSubtype==="Study");
-  return <WorkspacePage title="UI/UX" className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy} headerActions={<ButtonGroup label="Design gallery actions"><Button size="small" presentation="icon" aria-label="Search designs" aria-expanded={gallerySearch} onClick={()=>{setGallerySearch(v=>!v);if(gallerySearch)setGalleryQuery("");}}><Icon name="search"/></Button><Button size="small" onClick={()=>{setGallery(false);clean();}}>Design library</Button></ButtonGroup>}>
-   <RecordBody>{gallerySearch&&<FieldInput autoFocus aria-label="Search designs" placeholder="Search designs" value={galleryQuery} onChange={e=>{galleryLoad.current++;setGalleryQuery(e.target.value);}}/>}
+  const search=<FieldLabel className="search"><Icon name="search"/><FieldInput autoFocus aria-label="Search designs" placeholder="Search designs" value={galleryQuery} onChange={e=>{galleryLoad.current++;setGalleryQuery(e.target.value);}}/></FieldLabel>;
+  return <WorkspacePage title="UI/UX" subtitle="Design gallery" className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}
+   headerActions={<ButtonGroup label="Design gallery actions"><Button size="small" presentation="icon" aria-label="Search designs" title="Search designs" aria-expanded={gallerySearch} onClick={()=>{setGallerySearch(v=>!v);if(gallerySearch)setGalleryQuery("");}}><Icon name="search"/></Button><Button icon="library" onClick={()=>{setGallery(false);clean();}}>Design library</Button></ButtonGroup>}>
+   <Layout className="workspace-content gallery-content">
+    {gallerySearch&&<Layout className="gallery-search">{search}</Layout>}
     {galleryError&&<Layout className="context-tools"><Text role="alert">{galleryError}</Text><Button onClick={()=>setGalleryEpoch(v=>v+1)}>Retry</Button></Layout>}
-    {draft?.model?.ui?<><Button variant="link" onClick={()=>{if(canLeave())clean();}}>Back to design gallery</Button><Button size="small" onClick={()=>{setGallery(false);setVisualMode(defaultUiView(draft.model?.ui));}}>Open design tools</Button>
+    {draft?.model?.ui?<><ButtonGroup label="Design actions"><Button icon="view" onClick={()=>{if(canLeave())clean();}}>Back to design gallery</Button><Button variant="primary" icon="studio" onClick={()=>{setGallery(false);setVisualMode(defaultUiView(draft.model?.ui));}}>Open design tools</Button></ButtonGroup>
      <UiVisualView key={draft.id+":"+draft.revision} projectId={projectId} name={draft.name} value={draft.model.ui} concept={defaultUiView(draft.model.ui)==="concept"} disabled readOnly onChange={()=>{}}/>
-    </>:cards.length?<Layout className="settings-grid">{cards.map(item=>{const reference=galleryReferences[item.id];const preview=reference?.revision===item.revision?reference.image:undefined;const groups=studies.filter(study=>galleryReferences[study.id]?.revision===study.revision&&galleryReferences[study.id].study?.includes(item.id));return <SelectableCard key={item.id+":"+item.revision} selected={false} title={item.name} onVisible={()=>queueGalleryReference(item)} onSelect={()=>{if(!busy)void select(item.id);}}>{preview&&<><PrototypeImage mime={preview.mime} hex={preview.hex} alt={preview.alt}/><Text as="small">Saved reference</Text></>}<Text as="small">{item.uiSubtype==="Study"?"Study":groups.length?groups.map(group=>group.name).join(" · "):"Design"}</Text>{item.description&&<Text as="p" className="excerpt">{item.description}</Text>}</SelectableCard>;})}</Layout>:!galleryError&&<WorkspaceEmpty icon="lab" message={!galleryPages.Study?"Loading designs":galleryQuery?"No matching designs":"No designs yet"}/>}
+    </>:cards.length?<Layout className="gallery-grid">{cards.map(item=>{
+     const reference=galleryReferences[item.id];
+     const preview=reference?.revision===item.revision?reference.image:undefined;
+     const groups=studies.filter(study=>galleryReferences[study.id]?.revision===study.revision&&galleryReferences[study.id].study?.includes(item.id));
+     const study=item.uiSubtype==="Study";
+     const metadata=study?"Study":groups.length?groups.map(group=>group.name).join(" · "):"Design";
+     return <SelectableCard key={item.id+":"+item.revision} variant="gallery" title={item.name} icon={study?"lab":"view"} metadata={metadata}
+      preview={preview&&<PrototypeImage variant="thumbnail" mime={preview.mime} hex={preview.hex} alt={preview.alt}/>}
+      disabled={busy} onVisible={()=>queueGalleryReference(item)} onSelect={()=>void select(item.id)}>
+      {item.description&&<Text className="excerpt">{item.description}</Text>}
+     </SelectableCard>;
+    })}</Layout>:!galleryError&&<WorkspaceEmpty icon="lab" message={!galleryPages.Study?"Loading designs":galleryQuery?"No matching designs":"No designs yet"} loading={!galleryPages.Study}/>}
     {!draft&&(["Study","Prototype"] as const).map(subtype=>galleryPages[subtype]?.nextOffset!=null&&<Button key={subtype} disabled={galleryPaging} onClick={()=>void moreGallery(subtype)}>{subtype==="Study"?"More studies":"More designs"}</Button>)}
     {error&&<Text role="alert">{error}</Text>}
-   </RecordBody>
+   </Layout>
   </WorkspacePage>;
  }
  if(nativeDetail){const page=catalogueComposition(catalogueData,"page");return <>{renderComposition({frame:page.frames![0],nodes:page.nodes,controlled:true,onAction:catalogueAction,pageRuntime:{onClose,canLeave,closeDisabled:busy}})}{nativeFull&&<StudioWindow title="Full screen native component" presentation onClose={()=>setNativeFull(false)}><NativeComponentPreview componentKey={nativeDetail.key} theme={nativeTheme==="Light"?"light":nativeTheme==="Dark"?"dark":"current"}/></StudioWindow>}</>;}
@@ -464,7 +478,16 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
   return renderComposition({frame:page.frames![0],nodes:page.nodes,controlled:true,onAction:catalogueAction,pageRuntime:{onClose,canLeave,closeDisabled:busy}});
  }
  const catalogueRail=domain==="ui"?catalogueComposition(catalogueData,"rail"):undefined;
- return <WorkspacePage title={domain==="ui"?"UI/UX":"Architecture"} className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy} headerActions={domain==="model"&&<ButtonGroup label="Architecture views">{mapMode&&<Button presentation="icon" aria-label={mapRailHidden?"Show entity list":"Hide entity list"} title={mapRailHidden?"Show entity list":"Hide entity list"} aria-pressed={!mapRailHidden} onClick={()=>setMapRailHidden(v=>!v)}><Icon name="menu"/></Button>}{mapMode&&<Button aria-pressed={mapEditing} disabled={busy} onClick={()=>setMapEditing(v=>!v)}>{mapEditing?"Explore map":"Edit map"}</Button>}<Button aria-pressed={mapMode} onClick={()=>{if(!mapMode&&canLeave()){clean();setArchived(false);setMapEditing(false);setMapMode(true);}}}>Map</Button><Button aria-pressed={!mapMode} disabled={busy} onClick={()=>{if(!busy)setMapMode(false);}}>Records</Button></ButtonGroup>}>
+ return <WorkspacePage title={domain==="ui"?"UI/UX":"Architecture"} className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}
+  tabs={domain==="model"?{
+   label:"Architecture views",active:mapMode?"map":"records",
+   tabs:[{id:"map",label:"Map",icon:"map",disabled:busy},{id:"records",label:"Records",icon:"library",disabled:busy}],
+   onSelect(id){if(id==="records")setMapMode(false);else if(canLeave()){clean();setArchived(false);setMapEditing(false);setMapMode(true);}}
+  }:undefined}
+  headerActions={domain==="model"&&mapMode&&<ButtonGroup label="Map actions">
+   <Button presentation="icon" aria-label={mapRailHidden?"Show entity list":"Hide entity list"} title={mapRailHidden?"Show entity list":"Hide entity list"} aria-pressed={!mapRailHidden} onClick={()=>setMapRailHidden(v=>!v)}><Icon name="menu"/></Button>
+   <Button variant={mapEditing?"primary":"secondary"} icon={mapEditing?"view":"edit"} aria-pressed={mapEditing} disabled={busy} onClick={()=>setMapEditing(v=>!v)}>{mapEditing?"Explore map":"Edit map"}</Button>
+  </ButtonGroup>}>
  <Layout className={mapMode&&mapRailHidden?"arch-layout arch-map-wide":"arch-layout"}>{catalogueRail?renderComposition({frame:catalogueRail.frames![0],nodes:catalogueRail.nodes,controlled:true,onAction:catalogueAction}):<Layout as="section" aria-label="Architecture records" className="arch-list" hidden={domain==="model"&&mapMode&&mapRailHidden}>
  <CollectionHeader label={domain==="ui"?"UI/UX catalogue":"Entities"} addLabel="New entity" onAdd={create} disabled={blocked}>{domain==="ui"&&<Button presentation="icon" title="Import Architect UI catalogue" aria-label="Import Architect UI catalogue" disabled={blocked||dirty} onClick={()=>void mutate("architecture.ui.seed",{},async v=>{setMessage("Imported "+v.created+" catalogue entries");await load();})}><Icon name="library"/></Button>}{domain==="ui"&&<ActionMenu label="Catalogue transfer" disabled={blocked||dirty} actions={[{id:"design-pack",label:"Import Architect screen library",icon:"library",run:()=>void transferCatalogue("design-pack")},{id:"import",label:"Import catalogue bundle",icon:"file",run:()=>void transferCatalogue("import")},{id:"export",label:"Export catalogue bundle",icon:"copy",run:()=>void transferCatalogue("export")}]}/>}</CollectionHeader>
  <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label={domain==="ui"?"Search UI/UX":"Search architecture"} placeholder={domain==="ui"?"Search UI/UX":"Search architecture"} value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>

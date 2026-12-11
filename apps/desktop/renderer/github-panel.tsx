@@ -65,9 +65,12 @@ export function GithubPanel({projectId,onClose,initialRecord,initialWorkId,onOpe
   action.current=true;setBusy(true);try{await api.githubDetach(projectId,status.link.revision);setStatus({link:null,pages:[],counts:{issues:0,commits:0}});setName("");setToken("");setMessage("GitHub disconnected");}
   catch(e){setMessage(String(e));}finally{action.current=false;setBusy(false);}
  }
- return <WorkspacePage title="GitHub" className="github-dialog" onClose={onClose} closeDisabled={busy||linkBusy||detailBusy}>
- <Layout className="repository-grid"><Layout as="section" aria-label="GitHub observations" className="repository-list"><CollectionHeader label="Observations"/><FieldLabel className="search"><Icon name="search"/><FieldInput aria-label="Search cached GitHub records" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search cached records" disabled={!status?.link}/></FieldLabel>{status?.link&&<Layout className="collection-modes"><Button disabled={busy} aria-pressed={kind==="issues"} onClick={()=>setKind("issues")}>Issues / PRs ({status.counts.issues})</Button><Button disabled={busy} aria-pressed={kind==="commits"} onClick={()=>setKind("commits")}>Commits ({status.counts.commits})</Button>
-</Layout>}
+ return <WorkspacePage title="GitHub" className="github-dialog" onClose={onClose} closeDisabled={busy||linkBusy||detailBusy} tabs={status?.link?{
+  label:"GitHub views",active:kind,
+  tabs:[{id:"issues",label:"Issues / PRs ("+status.counts.issues+")",icon:"tasks",disabled:busy},{id:"commits",label:"Commits ("+status.counts.commits+")",icon:"github",disabled:busy}],
+  onSelect(id){if(id==="issues"||id==="commits")setKind(id);}
+ }:undefined}>
+ <Layout className="repository-grid"><Layout as="section" aria-label="GitHub observations" className="repository-list"><CollectionHeader label="Observations"/><FieldLabel className="search"><Icon name="search"/><FieldInput aria-label="Search cached GitHub records" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search cached records" disabled={!status?.link}/></FieldLabel>
  {items.map(item=><ListRow key={item.key} selected={selected?.key===item.key} onClick={()=>setSelected(item)}><Text as="strong">{item.kind==="Commit"?item.key.slice(0,8):"#"+item.key} · {item.title}</Text><Text as="small">{item.kind}{item.state?" · "+item.state:""} · {item.author}</Text></ListRow>)}
  {more!==null&&<Button onClick={()=>load(more)}>More cached records</Button>}{query&&!items.length&&<Text as="p" className="muted">No results</Text>}</Layout>
  <Layout as="section" className="repository-preview"> <AccordionSection key={status?.link?"connected":"disconnected"} defaultOpen={!status?.link} label={status?.link?"Connection settings":"Connect a repository"}><FieldGroup disabled={busy} className="github-connect"><FieldLabel className="edit-label">Repository<FieldInput aria-label="GitHub repository" placeholder="owner/repository" value={name} onChange={e=>setName(e.target.value)}/></FieldLabel>

@@ -1,4 +1,4 @@
-import { renderComposition, workspaceComposition, chronologyComposition, linkCompositionSource, type StudioDocument, ArchitectShell, RecordTitleInput, ScrollableContent, Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, NavButton, ConnectionDot, Button, ButtonGroup, ListRow, Icon, ShellSurface, ModalWindow, WorkspacePage, WorkspaceNavigation, useWorkspaceNavigation, AccordionSection, ActionMenu, MarkdownView, SplitPane, TreeView, CollectionHeader, WorkspaceEmpty, Switch, RecordBody, RecordToolbar } from "./ui/index.js";
+import { renderComposition, workspaceComposition, chronologyComposition, linkCompositionSource, type StudioDocument, ArchitectShell, RecordTitleInput, ScrollableContent, Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, NavButton, ConnectionDot, Button, ButtonGroup, ListRow, Icon, ShellSurface, ModalWindow, WorkspacePage, Panel, StatusBadge, statusTone, WorkspaceNavigation, useWorkspaceNavigation, AccordionSection, ActionMenu, MarkdownView, SplitPane, TreeView, CollectionHeader, WorkspaceEmpty, Switch, RecordBody, RecordToolbar } from "./ui/index.js";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {createRoot} from "react-dom/client";
 import {ContextPanel} from "./context-panel";
@@ -31,6 +31,7 @@ function Overview({projectId,ready,error,connections,lastRequest,onConnections,o
  lastRequest?:{mode:string;at:string};onConnections:()=>void;onWork:(id:string|null)=>void;onNote:(id:string)=>void;
 }){
  const [snapshot,setSnapshot]=useState<OverviewSnapshot>({});
+ const [loading,setLoading]=useState(true);
  const [selectedWork,setSelectedWork]=useState<string|null>(null),[workDetail,setWorkDetail]=useState<OverviewWork|null>(null),[workError,setWorkError]=useState("");
  useEffect(()=>{
   if(!projectId||!selectedWork)return;
@@ -51,6 +52,7 @@ function Overview({projectId,ready,error,connections,lastRequest,onConnections,o
    ]);
    if(!live||ticket!==current)return;
    setSnapshot({work:work.status==="fulfilled"?work.value:undefined,entries:entries.status==="fulfilled"?entries.value.items:undefined});
+   setLoading(false);
   }
   function changed(change:{projectId:string}){
    if(change.projectId!==projectId)return;
@@ -62,40 +64,41 @@ function Overview({projectId,ready,error,connections,lastRequest,onConnections,o
   return()=>{live=false;clearTimeout(refresh);off.forEach(unsubscribe=>unsubscribe());};
  },[projectId,ready]);
  const pending=snapshot.work??[];
- function transport(mode:"local"|"remote"){
-  const status=connections[mode];
-  if(!status)return "Unknown";
-  return status.active&&status.projectId===projectId?"Enabled for this project":"Disabled for this project";
- }
+ const connectionRows=[{mode:"local",label:"Local MCP"},{mode:"remote",label:"Remote grant"}] as const;
  return <WorkspacePage title="Overview">
-  {!projectId?<WorkspaceEmpty icon="folder" message={error?"Workspace unavailable":"Select, create or import a project from the project selector."}/>:<ScrollableContent label="Project overview">
-   <Layout className="settings-grid">
-    <Layout className="settings-section">
-     <Text as="h2">AI connections</Text>
-     <Text as="p">Local MCP · {transport("local")}</Text>
-     <Text as="p">Remote grant · {transport("remote")}</Text>
+  {!projectId?<WorkspaceEmpty icon="folder" message={error?"Workspace unavailable":"Select, create or import a project from the project selector."}/>:<ScrollableContent label="Project overview" className="workspace-content">
+   {error&&<Panel variant="workspace" icon="warning" title="Needs attention"><Text role="alert">{error}</Text></Panel>}
+   <Layout className="dashboard-grid">
+    <Panel variant="workspace" title={workDetail?.title??"Current work"} icon="tasks" actions={selectedWork&&<Button presentation="icon" aria-label="Close work item" title="Close work item" onClick={()=>setSelectedWork(null)}><Icon name="close"/></Button>}
+     footer={selectedWork?workDetail&&<Button variant="primary" icon="next" onClick={()=>onWork(workDetail.id)}>Open work item tools</Button>:<Button icon="next" onClick={()=>onWork(null)}>View all work items</Button>}>
+     {selectedWork?workError?<Text role="alert">{workError}</Text>:workDetail?<>
+      <Layout className="context-tools"><StatusBadge label={workDetail.status} tone={statusTone(workDetail.status)}/>{workDetail.owner&&<Text as="small">{workDetail.owner}</Text>}</Layout>
+      {workDetail.objective&&<MarkdownView source={workDetail.objective} label="Work item objective"/>}
+      {workDetail.nextAction&&<Text as="p">{workDetail.nextAction}</Text>}
+     </>:<WorkspaceEmpty icon="tasks" message="Loading work item…" loading/>:pending.length?<Layout className="panel-list">
+      {pending.slice(0,6).map(item=><ListRow key={item.id} icon="tasks" extra={<StatusBadge label={item.status} tone={statusTone(item.status)}/>} onClick={()=>setSelectedWork(item.id)}><Text as="strong">{item.title}</Text><Text as="small">{item.workId}</Text></ListRow>)}
+     </Layout>:<WorkspaceEmpty icon="tasks" message={!ready?"Work items unavailable":loading?"Loading work items…":snapshot.work?"No current work recorded":"Work items unavailable"} loading={ready&&loading}/>}
+    </Panel>
+    <Panel variant="workspace" title="AI connections" icon="ai" footer={<Button icon="settings" onClick={onConnections}>Connection settings</Button>}>
+     <Layout className="panel-list">
+      {connectionRows.map(({mode,label})=>{
+        const state=connections[mode];
+        const enabled=state?.active&&state.projectId===projectId;
+        return <Layout className="status-line" key={mode}><Text as="strong">{label}</Text><StatusBadge label={!state?"Unknown":enabled?"Enabled":"Disabled"} tone={enabled?"success":"neutral"}/></Layout>;
+      })}
+     </Layout>
      <Text as="p" className="muted">{lastRequest?"Last observed "+lastRequest.mode+" MCP request · "+date(lastRequest.at):"No MCP request observed in this session."}</Text>
-     <Button variant="link" onClick={onConnections}>Connection settings</Button>
-    </Layout>
-    {error&&<Layout className="settings-section"><Text as="h2">Needs attention</Text><Text role="alert" className="error">{error}</Text></Layout>}
-    <Layout className="settings-section">
-     <Text as="h2">Current work</Text>
-     {snapshot.work?pending.slice(0,6).map(item=><ListRow key={item.id} onClick={()=>setSelectedWork(item.id)}><Text as="strong">{item.title}</Text><Text className="muted">{item.workId} · {item.status}</Text></ListRow>):<Text className="muted">Work items unavailable.</Text>}
-     {snapshot.work&&pending.length===0&&<Text className="muted">No current work recorded.</Text>}
-     <Button variant="link" onClick={()=>onWork(null)}>View all work items</Button>
-    </Layout>
-    <Layout className="settings-section">
-     <Text as="h2">Recent project history</Text>
-     {snapshot.entries?snapshot.entries.map(item=><ListRow key={item.id} onClick={()=>onNote(item.id)}><Text as="strong">{item.title}</Text><Text className="muted">{item.date??item.kind}</Text></ListRow>):<Text className="muted">Project history unavailable.</Text>}
-     {snapshot.entries?.length===0&&<Text className="muted">No history recorded.</Text>}
-    </Layout>
+    </Panel>
    </Layout>
-   {selectedWork&&<Layout className="settings-section"><Button variant="link" onClick={()=>setSelectedWork(null)}>Close work item</Button>
-    {workError?<Text role="alert">{workError}</Text>:workDetail?<><Text as="h2">{workDetail.title}</Text><Text as="p">{workDetail.status}{workDetail.owner?" · "+workDetail.owner:""}</Text>{workDetail.objective&&<MarkdownView source={workDetail.objective} label="Work item objective"/>}{workDetail.nextAction&&<Text as="p">{workDetail.nextAction}</Text>}<Button onClick={()=>onWork(workDetail.id)}>Open work item tools</Button></>:<Text role="status">Loading work item…</Text>}
-   </Layout>}
+   <Panel variant="workspace" title="Recent project history" icon="clock">
+    {snapshot.entries?.length?<Layout className="panel-list">
+     {snapshot.entries.map(item=><ListRow key={item.id} icon={item.kind==="Decision"?"check":"clock"} onClick={()=>onNote(item.id)}><Text as="strong">{item.title}</Text><Text as="small">{item.date??item.kind}</Text></ListRow>)}
+    </Layout>:<WorkspaceEmpty icon="clock" message={!ready?"Project history unavailable":loading?"Loading project history…":snapshot.entries?"No history recorded":"Project history unavailable"} loading={ready&&loading}/>}
+   </Panel>
   </ScrollableContent>}
  </WorkspacePage>;
 }
+
 function App(){
  const requestLeave=useWorkspaceNavigation();
  const [basePage,setBasePage]=useState<"overview"|"knowledge">("overview");
@@ -254,7 +257,23 @@ function App(){
  function go(page:string,action:()=>void){if(activePage===page&&page!=="knowledge")return;if(!requestLeave())return;action();}
  function showRecords(){go("knowledge",()=>{if(archive){if(!discard())return;clear();setArchive(false);}setBasePage("knowledge");if(project&&!note&&!archive){const saved=localStorage.getItem("architect-note:"+project.id);if(saved)void selectNote(saved,true);}});}
  function showDocuments(){go("documents",()=>{setDocumentTarget(null);setDocumentsOpen(true);});}
- function knowledgeViews(view:"records"|"documents"){return <ButtonGroup label="Knowledge views" joined><Button size="small" variant={view==="records"?"primary":"secondary"} aria-pressed={view==="records"} disabled={busy} onClick={showRecords}>Records</Button>{view==="records"&&<Button size="small" presentation="icon" aria-label={readerRail?"Hide contents":"Show contents"} aria-expanded={readerRail} onClick={()=>setReaderRail(v=>!v)}><Icon name="menu"/></Button>}<Button size="small" variant={view==="documents"?"primary":"secondary"} aria-pressed={view==="documents"} disabled={busy||!ready} onClick={showDocuments}>Documents</Button><Button size="small" disabled={busy||!ready} onClick={()=>go("registers",()=>setRegistersOpen(true))}>Registers</Button></ButtonGroup>;}
+ async function changeStorage(category:string){
+  setBackupBusy(true);setBackupResult("");
+  try{await api.storageChange(category);}
+  catch(error){setBackupResult(String(error));}
+  finally{setBackupBusy(false);}
+ }
+ function knowledgeTabs(active:"records"|"documents"|"registers"){
+  return {
+   label:"Knowledge views",active,
+   tabs:[{id:"records",label:"Records",icon:"library",disabled:busy},{id:"documents",label:"Documents",icon:"document",disabled:busy||!ready},{id:"registers",label:"Registers",icon:"office",disabled:busy||!ready}] as const,
+   onSelect(id:string){
+    if(id==="records")showRecords();
+    if(id==="documents")showDocuments();
+    if(id==="registers")go("registers",()=>setRegistersOpen(true));
+   }
+  };
+ }
 
  const shellChrome={projects:projects.map(({id,name})=>({id,name})),selectedProjectId:project?.id??null,moreProjects:projectMore!==null,busy,ready,backupBusy,error,message,mcpActive,remoteActive,darkTheme:theme==="dark"};
  function shellAction(id:string,value?:string|boolean){
@@ -289,7 +308,7 @@ function App(){
  }
  const routes={
       overview:{active:activePage==="overview",disabled:busy,run:()=>go("overview",()=>{if(discard()){clear();setBasePage("overview");}})},
-      knowledge:{active:activePage==="documents"||(activePage==="knowledge"&&!archive),disabled:busy,run:showRecords},
+      knowledge:{active:activePage==="documents"||activePage==="registers"||(activePage==="knowledge"&&!archive),disabled:busy,run:showRecords},
       architecture:{active:activePage==="architecture",disabled:busy||!ready,run:()=>go("architecture",()=>{setArchitectureTarget(null);setArchitectureDomain("model");setArchitectureOpen(true);})},
       "ui-ux":{active:activePage==="ui-ux",disabled:busy||!ready,run:()=>go("ui-ux",()=>{setArchitectureTarget(null);setArchitectureDomain("ui");setArchitectureOpen(true);})},
       timeline:{active:activePage==="timeline",disabled:busy||!ready,run:()=>go("timeline",()=>{setTimeline(null);setTimelineArchive(false);setTimelineOpen(true);})},
@@ -315,7 +334,7 @@ function App(){
  <Layout className="notes-list">{notes.map(n=><ListRow selected={note?.id===n.id} key={n.id} onClick={()=>selectNote(n.id)} disabled={busy}><Text as="strong">{n.title}</Text>{n.summary&&<Text className="excerpt">{n.summary}</Text>}</ListRow>)}{(query||collectionFilter)&&!notes.length&&<Layout className="list-empty">No matching records</Layout>}{more!==null&&<Button variant="link" onClick={()=>loadNotes(project,query,archive,more)}>Load more</Button>}</Layout></Layout>):null;
  const knowledgeReader=project?(<Layout as="section" className="editor">{!note?<WorkspaceEmpty icon="library" message={archive?"No record selected":notes.length?"Select a record":"No records"}/>:!readingEdit&&note.revision&&!archive?<>
  <RecordToolbar label={note.archived?"Archived record":"Record"}>{architectureLinksAction}<ActionMenu label="Record actions" actions={[{id:"details",label:note.archived?"View details":"Edit or view details",icon:note.archived?"info":"edit",run:()=>setReadingEdit(true)}]}/></RecordToolbar>
- <RecordBody reading><Text as="h2">{note.title}</Text>{decisions?.noteId===note.id&&decisions.superseded&&<Layout className="arch-block"><Text role="status">Superseded decision</Text>{decisions.items.filter(link=>link.predecessorId===note.id&&!link.correctedAt).map(link=><Button key={link.id} variant="link" onClick={()=>void selectNote(link.other.id,true)}>{link.other.title}</Button>)}</Layout>}{note.summary&&<Text as="p">{note.summary}</Text>}{note.body&&<MarkdownView source={note.body} label="Record content"/>}{linkedArchitecture}</RecordBody>
+ <RecordBody reading><Text as="h2">{note.title}</Text>{decisions?.noteId===note.id&&decisions.superseded&&<Layout className="arch-block"><Text role="status">Superseded decision</Text>{decisions.items.filter(link=>link.predecessorId===note.id&&!link.correctedAt).map(link=><Button key={link.id} variant="link" onClick={()=>void selectNote(link.other.id,true)}>{link.other.title}</Button>)}</Layout>}{note.summary&&<Text as="p" className="reader-summary">{note.summary}</Text>}{note.body&&<MarkdownView source={note.body} label="Record content"/>}{linkedArchitecture}</RecordBody>
  </>:<>
  <RecordToolbar label={(note.archived?"Archived":note.revision?"Revision "+note.revision:"New record")+(dirty?" · Unsaved":"")}>{note.revision&&!archive&&<Button size="small" disabled={busy} onClick={()=>{if(!discard())return;if(dirty)void selectNote(note.id,true);else setReadingEdit(false);}}>Read</Button>}{note.revision&&<><Button presentation="icon" aria-label="History" title="History" disabled={busy} onClick={()=>history?setHistory(null):loadHistory()}><Icon name="clock"/></Button>{architectureLinksAction}{note.kind==="Decision"&&<Button presentation="icon" aria-label="Decision links" title="Decision links" disabled={busy||dirty} onClick={()=>{if(decisions){decisionTicket.current++;candidateTicket.current++;setDecisions(null);setCandidates(null);setSuccessor(null);setLinkId("");}else void loadDecisionLinks();}}><Icon name="file"/></Button>}<Button presentation="icon" aria-label={note.archived?"Restore":"Archive"} title={note.archived?"Restore":"Archive"} disabled={busy} onClick={toggleArchive}><Icon name="folder"/></Button></>}{!note.archived&&<Button variant="primary" disabled={busy||!note.title.trim()||(!dirty&&!!note.revision)||(note.kind==="Event"&&!note.occurredOn)} onClick={save}><Icon name="save"/>Save</Button>}</RecordToolbar>
  <Layout className="editor-scroll"><FieldGroup className="record-editor" disabled={busy||note.archived}><RecordTitleInput label="Record title" placeholder="Untitled record" value={note.title} maxLength={512} onChange={v=>field("title",v)}/>
@@ -346,7 +365,7 @@ function App(){
     chrome={shellChrome} onChromeAction={shellAction}
     routes={routes}>
  {activePage==="overview"&&<Overview key={project?.id??"workspace"} projectId={project?.id??null} ready={ready} error={error} connections={connections} lastRequest={project?lastRequest[project.id]:undefined} onConnections={()=>go("context",()=>setContextOpen(true))} onWork={id=>go("collaboration",()=>{setWorkTarget(id);setChatPage(false);setCollaborationOpen(true);})} onNote={id=>{setArchive(false);setBasePage("knowledge");void selectNote(id,true);}}/>}
- {!project?renderComposition({frame:workspaceContent.frames![0],nodes:workspaceContent.nodes,hidden:activePage!=="knowledge"}):<WorkspacePage title={archive?"Archive":"Knowledge"} managed={false} hidden={activePage!=="knowledge"} className="knowledge-page" headerActions={!archive?knowledgeViews("records"):undefined}><Layout className="knowledge-workspace">
+ {!project?renderComposition({frame:workspaceContent.frames![0],nodes:workspaceContent.nodes,hidden:activePage!=="knowledge"}):<WorkspacePage title={archive?"Archive":"Knowledge"} managed={false} hidden={activePage!=="knowledge"} className="knowledge-page" tabs={!archive?knowledgeTabs("records"):undefined} headerActions={!archive&&<Button presentation="icon" aria-label={readerRail?"Hide contents":"Show contents"} title={readerRail?"Hide contents":"Show contents"} aria-expanded={readerRail} onClick={()=>setReaderRail(v=>!v)}><Icon name="menu"/></Button>}><Layout className="knowledge-workspace">
  {readerRail?<SplitPane resizable initialPercent={25} label="Resize Knowledge contents" firstSide="left" secondSide="right" first={knowledgeContents} second={knowledgeReader}/>:knowledgeReader}
  {collectionDialog===project.id&&activeCollections&&<KnowledgeCollectionsDialog projectId={project.id} items={activeCollections}
   onClose={()=>setCollectionDialog(null)} onSaved={value=>setCollections(current=>{
@@ -356,13 +375,51 @@ function App(){
  </Layout></WorkspacePage>}
  {chronologyPage&&renderComposition({frame:chronologyPage.frames![0],nodes:chronologyPage.nodes,controlled:true,onAction:chronologyAction,pageRuntime:{onClose:()=>setTimelineOpen(false),canLeave:()=>true,closeDisabled:false}})}
  {githubOpen&&project&&<GithubPanel key={project.id} projectId={project.id} initialRecord={githubTarget||undefined} initialWorkId={githubWork||undefined} onOpenWork={openWorkFromGithub} onClose={()=>{setGithubOpen(false);setGithubTarget(null);setGithubWork(null);}}/>}
- {documentsOpen&&project&&<DocumentsPanel key={project.id} projectId={project.id} headerActions={knowledgeViews("documents")} initialDocumentId={documentTarget?.id} initialSectionId={documentTarget?.sectionId} onOpenArchitecture={openArchitecture} onClose={()=>{setDocumentsOpen(false);setDocumentTarget(null);}}/>}
+ {documentsOpen&&project&&<DocumentsPanel key={project.id} projectId={project.id} tabs={knowledgeTabs("documents")} initialDocumentId={documentTarget?.id} initialSectionId={documentTarget?.sectionId} onOpenArchitecture={openArchitecture} onClose={()=>{setDocumentsOpen(false);setDocumentTarget(null);}}/>}
  {architectureOpen&&project&&<ArchitecturePanel key={project.id+":"+architectureDomain} projectId={project.id} projectName={project.name} chrome={shellChrome} shellExpanded={sidebarExpanded} domain={architectureDomain} onOpenDomain={(domain,id,archived)=>{setArchitectureTarget({id,archived});setArchitectureDomain(domain);}} initialSource={acquiredSource?.projectId===project.id&&architectureDomain==="ui"?acquiredSource.document:undefined} initialEntityId={architectureTarget?.id} initialArchived={architectureTarget?.archived} onOpenExternal={openExternal} onClose={()=>{setArchitectureOpen(false);setArchitectureTarget(null);setAcquiredSource(null);}} onOpenNote={(id,archived)=>{if(!discard())return;setArchitectureOpen(false);setBasePage("knowledge");setArchive(archived);void selectNote(id,true);}}/>}
  {repositoryOpen&&project&&<RepositoryPanel projectId={project.id} onClose={()=>setRepositoryOpen(false)}/>}
- {registersOpen&&project&&<RegisterPanel projectId={project.id} onClose={()=>setRegistersOpen(false)} onOpenReference={openRegisterReference}/>}
+ {registersOpen&&project&&<RegisterPanel projectId={project.id} tabs={knowledgeTabs("registers")} onClose={()=>setRegistersOpen(false)} onOpenReference={openRegisterReference}/>}
  {collaborationOpen&&project&&<CollaborationPanel key={chatPage?"chat":"work"} projectId={project.id} initialTab={chatPage?"chat":"work"} initialWorkId={workTarget||undefined} initialSlotId={chatTarget||undefined} onOpenGithub={openGithub} onOpenArchitecture={openArchitecture} onClose={()=>{setCollaborationOpen(false);setWorkTarget(null);setChatTarget(null);}}/>}
  {contextOpen&&project&&<ContextPanel projectId={project.id} onClose={()=>setContextOpen(false)}/>}
- {modal==="settings"&&<WorkspacePage title="Settings" closeDisabled={busy||backupBusy} onClose={()=>setModal(null)}><Layout className="settings-grid"><Layout className="settings-section"><Text as="h2">Project</Text>{project?<Layout className="context-tools"><Button onClick={()=>{if(requestLeave())openProjectDialog(true);}}>Project settings</Button><Button disabled={busy||dirty} onClick={exportProject}>Export project JSON</Button><Button disabled={busy||dirty} onClick={()=>void exportPortableProject()}>Export portable project</Button></Layout>:<Text>Select a project to configure it.</Text>}</Layout><Layout className="settings-section"><Text as="h2">AI connections</Text><Text as="p">Local MCP · {mcpActive?"Grant enabled":"Grant disabled"}</Text><Text as="p">Remote grant · {remoteActive?"Enabled":"Disabled"}</Text><Button disabled={!project||!ready||busy} onClick={routes.context.run}>Permissions and transport</Button></Layout><Layout className="settings-section"><Text as="h2">Appearance</Text><Layout className="context-tools"><Switch label="Use dark appearance" checked={theme==="dark"} onChange={v=>setTheme(v?"dark":"light")}/><Switch label="Expand sidebar labels" checked={sidebarExpanded} onChange={setSidebarExpanded}/></Layout></Layout><Layout className="settings-section"><Text as="h2">Advanced tools</Text><AccordionSection label="Open workspace tools"><Layout className="context-tools">{([{label:"Chronology",route:routes.timeline},{label:"Registers",route:routes.registers},{label:"Archive",route:routes.archive},{label:"Repository",route:routes.repository},{label:"GitHub",route:routes.github},{label:"Work items",route:routes.collaboration},{label:"Chat Coordinator",route:routes.chat}]).map(({label,route})=><Button key={label} disabled={!project||route.disabled} onClick={route.run}>{label}</Button>)}</Layout></AccordionSection></Layout><Layout className="settings-section"><Text as="h2">Storage</Text>{storageInfo?<><FieldLabel className="edit-label">Storage configuration<Text as="code" className="path">{storageInfo.locator}</Text></FieldLabel>{[["root","Storage root",storageInfo.root],["data","Data",storageInfo.paths.data]].map(([category,label,value])=><FieldLabel className="edit-label" key={category}>{label}<Layout className="path-control"><FieldInput readOnly value={value} aria-label={label+" directory"}/><Button disabled={backupBusy||busy||dirty||!ready} onClick={async()=>{setBackupBusy(true);setBackupResult("");try{await api.storageChange(category);}catch(e){setBackupResult(String(e));}finally{setBackupBusy(false);}}}>Change {label}</Button></Layout></FieldLabel>)}<AccordionSection label="Advanced storage locations">{Object.entries(storageInfo.paths).filter(([k])=>k!=="data").map(([category,value])=>{const label=category==="mcp"?"MCP":category.charAt(0).toUpperCase()+category.slice(1);return <FieldLabel className="edit-label" key={category}>{label}<Layout className="path-control"><FieldInput readOnly value={value} aria-label={label+" directory"}/><Button disabled={backupBusy||busy||dirty||!ready} onClick={async()=>{setBackupBusy(true);setBackupResult("");try{await api.storageChange(category);}catch(e){setBackupResult(String(e));}finally{setBackupBusy(false);}}}>Change {label}</Button></Layout></FieldLabel>;})}</AccordionSection></>:<FieldLabel className="edit-label">Data directory<Text as="code" className="path">{dataPath}</Text></FieldLabel>}</Layout><JanitorPanel/><Layout className="settings-section"><Text as="h2">Backup &amp; recovery</Text><Button disabled={backupBusy||!ready} onClick={async()=>{setBackupBusy(true);setBackupResult("");try{const r=await api.backup();if(r.saved)setBackupResult("Backup saved · "+r.projects+" projects · "+r.bytes?.toLocaleString()+" bytes");}catch(e){setBackupResult(String(e));}finally{setBackupBusy(false);}}}>{backupBusy?"Backing up…":"Back up database"}</Button>{backupResult&&<Text as="p" role="status">{backupResult}</Text>}<Text as="h3">Restore workspace</Text><Text as="p" className="muted">Restore to an empty directory without replacing your database. Opening a workspace restarts Architect and revokes MCP grants.</Text><Layout className="context-tools"><Button disabled={backupBusy||!ready||busy||dirty} onClick={async()=>{setBackupBusy(true);setBackupResult("");try{const r=await api.restoreCopy();if(r?.restored){setRestored(r);setBackupResult("Restored copy created · "+r.projects+" projects");}}catch(e){setBackupResult(String(e));}finally{setBackupBusy(false);}}}>Restore backup to new directory</Button><Button disabled={backupBusy||!ready||busy||dirty} onClick={async()=>{setBackupBusy(true);try{await api.openWorkspace();}catch(e){setBackupResult(String(e));}finally{setBackupBusy(false);}}}>Open existing workspace</Button></Layout>{restored&&<Layout className="arch-block"><Text as="code" className="path">{restored.directory}</Text><Button disabled={backupBusy||busy||dirty||!ready} onClick={async()=>{setBackupBusy(true);try{await api.openRestored();}catch(e){setBackupResult(String(e));}finally{setBackupBusy(false);}}}>Open restored copy</Button></Layout>}{dirty&&<Text as="p" className="muted">Save the current draft before switching workspaces.</Text>}</Layout></Layout></WorkspacePage>}</ArchitectShell>}
+ {modal==="settings"&&<WorkspacePage title="Settings" closeDisabled={busy||backupBusy} onClose={()=>setModal(null)}>
+  <Layout className="workspace-content settings-columns">
+   <Layout className="panel-stack">
+    <Panel variant="workspace" icon="folder" title="Project">
+     {project?<ButtonGroup label="Project actions"><Button variant="primary" icon="settings" onClick={()=>{if(requestLeave())openProjectDialog(true);}}>Project settings</Button><Button disabled={busy||dirty} onClick={exportProject}>Export project JSON</Button><Button disabled={busy||dirty} onClick={()=>void exportPortableProject()}>Export portable project</Button></ButtonGroup>:<Text as="p" className="muted">Select a project to configure it.</Text>}
+    </Panel>
+    <Panel variant="workspace" icon="ai" title="AI connections" footer={<Button disabled={!project||!ready||busy} onClick={routes.context.run}>Permissions and transport</Button>}>
+     <Layout className="panel-list">
+      <Layout className="status-line"><Text as="strong">Local MCP</Text><StatusBadge label={mcpActive?"Grant enabled":"Grant disabled"} tone={mcpActive?"success":"neutral"}/></Layout>
+      <Layout className="status-line"><Text as="strong">Remote grant</Text><StatusBadge label={remoteActive?"Enabled":"Disabled"} tone={remoteActive?"success":"neutral"}/></Layout>
+     </Layout>
+    </Panel>
+    <Panel variant="workspace" icon="view" title="Appearance">
+     <Layout className="panel-list"><Layout className="status-line"><Switch label="Use dark appearance" checked={theme==="dark"} onChange={v=>setTheme(v?"dark":"light")}/></Layout><Layout className="status-line"><Switch label="Expand sidebar labels" checked={sidebarExpanded} onChange={setSidebarExpanded}/></Layout></Layout>
+    </Panel>
+    <Panel variant="workspace" icon="studio" title="Advanced tools">
+     <AccordionSection label="Open workspace tools"><ButtonGroup label="Workspace tools">{([{label:"Chronology",route:routes.timeline},{label:"Registers",route:routes.registers},{label:"Archive",route:routes.archive},{label:"Repository",route:routes.repository},{label:"GitHub",route:routes.github},{label:"Work items",route:routes.collaboration},{label:"Chat Coordinator",route:routes.chat}]).map(({label,route})=><Button key={label} disabled={!project||route.disabled} onClick={route.run}>{label}</Button>)}</ButtonGroup></AccordionSection>
+    </Panel>
+   </Layout>
+   <Layout className="panel-stack">
+    <Panel variant="workspace" icon="archive" title="Storage">
+     {storageInfo?<><FieldLabel className="edit-label">Storage configuration<Text as="code" className="path">{storageInfo.locator}</Text></FieldLabel>
+      {[["root","Storage root",storageInfo.root],["data","Data",storageInfo.paths.data]].map(([category,label,value])=><FieldLabel className="edit-label" key={category}>{label}<Layout className="path-control"><FieldInput readOnly value={value} aria-label={label+" directory"}/><Button disabled={backupBusy||busy||dirty||!ready} onClick={()=>void changeStorage(category)}>Change {label}</Button></Layout></FieldLabel>)}
+      <AccordionSection label="Advanced storage locations">{Object.entries(storageInfo.paths).filter(([k])=>k!=="data").map(([category,value])=>{const label=category==="mcp"?"MCP":category.charAt(0).toUpperCase()+category.slice(1);return <FieldLabel className="edit-label" key={category}>{label}<Layout className="path-control"><FieldInput readOnly value={value} aria-label={label+" directory"}/><Button disabled={backupBusy||busy||dirty||!ready} onClick={()=>void changeStorage(category)}>Change {label}</Button></Layout></FieldLabel>;})}</AccordionSection>
+     </>:<FieldLabel className="edit-label">Data directory<Text as="code" className="path">{dataPath}</Text></FieldLabel>}
+    </Panel>
+    <Panel variant="workspace" icon="copy" title="Backup &amp; recovery">
+     <Button disabled={backupBusy||!ready} onClick={async()=>{setBackupBusy(true);setBackupResult("");try{const r=await api.backup();if(r.saved)setBackupResult("Backup saved · "+r.projects+" projects · "+r.bytes?.toLocaleString()+" bytes");}catch(e){setBackupResult(String(e));}finally{setBackupBusy(false);}}}>{backupBusy?"Backing up…":"Back up database"}</Button>
+     {backupResult&&<Text as="p" role="status">{backupResult}</Text>}
+     <Layout className="panel-stack"><Text as="h3">Restore workspace</Text><Text as="p" className="muted">Restore to an empty directory without replacing your database. Opening a workspace restarts Architect and revokes MCP grants.</Text>
+      <ButtonGroup label="Restore actions"><Button disabled={backupBusy||!ready||busy||dirty} onClick={async()=>{setBackupBusy(true);setBackupResult("");try{const r=await api.restoreCopy();if(r?.restored){setRestored(r);setBackupResult("Restored copy created · "+r.projects+" projects");}}catch(e){setBackupResult(String(e));}finally{setBackupBusy(false);}}}>Restore backup to new directory</Button><Button disabled={backupBusy||!ready||busy||dirty} onClick={async()=>{setBackupBusy(true);try{await api.openWorkspace();}catch(e){setBackupResult(String(e));}finally{setBackupBusy(false);}}}>Open existing workspace</Button></ButtonGroup>
+     </Layout>
+     {restored&&<Layout className="arch-block"><Text as="code" className="path">{restored.directory}</Text><Button disabled={backupBusy||busy||dirty||!ready} onClick={async()=>{setBackupBusy(true);try{await api.openRestored();}catch(e){setBackupResult(String(e));}finally{setBackupBusy(false);}}}>Open restored copy</Button></Layout>}
+     {dirty&&<Text as="p" className="muted">Save the current draft before switching workspaces.</Text>}
+    </Panel>
+    <JanitorPanel/>
+   </Layout>
+  </Layout>
+ </WorkspacePage>}</ArchitectShell>}
  {modal&&modal!=="settings"&&<ModalWindow open title={modal==="new"?"New project":"Project settings"} closeLabel="Close dialog" size="medium" critical movable={false} closeDisabled={busy||backupBusy} onClose={()=>setModal(null)}><Form onSubmit={e=>{e.preventDefault();void submitProject();}}><FieldLabel className="edit-label">Project name<FieldInput autoFocus aria-label="Project name" value={name} onChange={e=>setName(e.target.value)} required maxLength={512}/></FieldLabel><FieldLabel className="edit-label">Local source root (optional)<Layout className="path-control"><FieldInput readOnly value={root||""} placeholder="Not attached"/><Button type="button" onClick={async()=>{try{const r=await api.chooseRoot();if(r)setRoot(r);}catch(e){fail(e);}}}>Browse</Button>{root&&<Button type="button" onClick={()=>setRoot(null)}>Clear</Button>}</Layout></FieldLabel><Layout className="actions">{modal==="edit"&&<Button type="button" disabled={busy||dirty} onClick={exportPortableProject}>Export portable project</Button>}<Button type="button" disabled={busy} onClick={()=>setModal(null)}>Cancel</Button><Button type="submit" variant="primary" disabled={busy||!name.trim()}>{modal==="new"?"Create project":"Save project"}</Button></Layout></Form></ModalWindow>}</ShellSurface>
 }
 createRoot(document.getElementById("root")!).render(<WorkspaceNavigation><App/></WorkspaceNavigation>);

@@ -38,7 +38,13 @@ async function entityTools(page){
 async function documentTools(page){const details=ownButton(page,"Document details");const editor=page.getByRole("textbox",{name:"Section Markdown",exact:true});await details.or(editor).first().waitFor();if(await details.isVisible())await details.click();}
 async function desktopAction(page,name){
  const action=ownButton(page,name);
- if(name==="Documents"&&!await action.isVisible())await ownButton(page,"Knowledge").click();
+ const tab=page.locator(".ar-workspace-page:visible").getByRole("tab",{name,exact:true});
+ if(name==="Documents"&&!await tab.isVisible())await ownButton(page,"Knowledge").click();
+ if(await tab.isVisible()){
+  await tab.click();
+  if(name==="Registers"&&await ownButton(page,"Manage registers").isVisible())await ownButton(page,"Manage registers").click();
+  return;
+ }
  if(projectMenuItems.has(name)){
   await ownButton(page,"Select project").click();
   return page.getByRole("menuitem",{name,exact:true}).click();
@@ -63,11 +69,11 @@ async function desktopAction(page,name){
   if(await open.getAttribute("aria-expanded")!=="true")await open.click();
  }
  if(name==="New entity"&&!await action.isVisible()){
-  const records=page.getByRole("group",{name:"Architecture views"}).getByRole("button",{name:"Records",exact:true});
+  const records=page.getByRole("tablist",{name:"Architecture views"}).getByRole("tab",{name:"Records",exact:true});
   if(await records.isVisible())await records.click();
  }
  await action.click();
- if(name==="Architecture")await page.getByRole("group",{name:"Architecture views"}).getByRole("button",{name:"Records",exact:true}).click();
+ if(name==="Architecture")await page.getByRole("tablist",{name:"Architecture views"}).getByRole("tab",{name:"Records",exact:true}).click();
  if(name==="Registers"&&await ownButton(page,"Manage registers").isVisible())await ownButton(page,"Manage registers").click();
  if(name==="UI/UX"&&await ownButton(page,"Design library").isVisible())await ownButton(page,"Design library").click();
 }
@@ -119,9 +125,9 @@ try{
  await app.close();app=undefined;app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);await desktopAction(page,"Knowledge");await page.getByRole("button",{name:/Repository decision/}).click();
  await recordTools(page);assert.equal(await page.getByRole("textbox",{name:"Content",exact:true}).inputValue(),"A persistent delta and UTF-8 🌊");
  await recordTools(page);await page.getByRole("button",{name:"History",exact:true}).click();await page.getByRole("button",{name:/Revision 1/}).waitFor();
- await desktopAction(page,"AI context");await page.getByRole("button",{name:"Context inspector",exact:true}).click();await page.getByRole("textbox",{name:"Context query",exact:true}).fill("delta");await page.getByRole("button",{name:"Search",exact:true}).click();await page.getByRole("button",{name:"Details",exact:true}).click();await page.getByRole("button",{name:"Read content",exact:true}).click();await page.locator(".context-output").filter({hasText:"persistent delta"}).waitFor();await assertSharedUi(page,"context-inspector",{snapshot:true,app});
+ await desktopAction(page,"AI context");await page.getByRole("tab",{name:"Context inspector",exact:true}).click();await page.getByRole("textbox",{name:"Context query",exact:true}).fill("delta");await page.getByRole("button",{name:"Search",exact:true}).click();await page.getByRole("button",{name:"Details",exact:true}).click();await page.getByRole("button",{name:"Read content",exact:true}).click();await page.locator(".context-output").filter({hasText:"persistent delta"}).waitFor();await assertSharedUi(page,"context-inspector",{snapshot:true,app});
  console.log("Packaged desktop: create, save, search, restart, history, bounded AI context PASS");
- await page.getByRole("button",{name:"Local connection",exact:true}).click();
+ await page.getByRole("tab",{name:"Local connection",exact:true}).click();
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();
  await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
  let config=join(mcpData,"mcp-local.json");const cfg=JSON.parse(await readFile(config,"utf8"));
@@ -500,17 +506,17 @@ try{
  await page.getByRole("button",{name:"Incomplete syntax (1)",exact:true}).click();
  await page.getByRole("button",{name:/example\.rs/}).waitFor();
  console.log("Repository syntax coverage: incomplete files and diagnostic reason PASS");
- await page.getByRole("button",{name:"Text",exact:true}).click();
+ await page.getByRole("tab",{name:"Text",exact:true}).click();
  await page.getByRole("textbox",{name:"Search text terms",exact:true}).fill("énergie circuit");
  await page.getByRole("button",{name:/^ÉnergieCircuit.*settings\.yml/}).click();
  await page.locator(".source-highlight").filter({hasText:"ÉnergieCircuit"}).waitFor();
- await page.getByRole("button",{name:"Imports",exact:true}).click();
+ await page.getByRole("tab",{name:"Imports",exact:true}).click();
  await page.getByRole("textbox",{name:"Search syntax observations",exact:true}).fill("crate::store::StoreEntry");
  await page.getByRole("button",{name:/^crate::store::StoreEntry/}).click();
  await page.getByRole("button",{name:"src/store.rs",exact:true}).click();
  await page.locator(".source-code").filter({hasText:"pub struct StoreEntry"}).waitFor();
  console.log("Repository Rust modules: candidate from declared mod and native source navigation PASS");
- await page.getByRole("button",{name:"Type uses",exact:true}).click();
+ await page.getByRole("tab",{name:"Type uses",exact:true}).click();
  await page.getByRole("textbox",{name:"Search syntax observations",exact:true}).fill("store entry");
  await page.getByRole("button",{name:/^StoreEntry.*struct construction/}).click();
  await page.locator(".source-highlight").filter({hasText:"StoreEntry"}).waitFor();
@@ -519,13 +525,13 @@ try{
  await page.getByRole("button",{name:/^StoreEntry.*struct.*store\.rs/}).click();
  await page.locator(".source-highlight").filter({hasText:"StoreEntry"}).waitFor();
  console.log("Repository Rust uses: indexed construction and exact source highlight PASS");
- await page.getByRole("button",{name:"Type uses",exact:true}).click();
+ await page.getByRole("tab",{name:"Type uses",exact:true}).click();
  await page.getByRole("textbox",{name:"Search syntax observations",exact:true}).fill("record view");
  await page.getByRole("button",{name:/^RecordView.*type use.*view[.]tsx/}).click();
  await page.locator(".source-highlight").filter({hasText:"RecordView"}).waitFor();
  await page.getByText("type use · RecordView",{exact:true}).waitFor();
  console.log("Repository TypeScript uses: observed TSX type and exact source highlight PASS");
- await page.getByRole("button",{name:"Files",exact:true}).click();
+ await page.getByRole("tab",{name:"Files",exact:true}).click();
  await page.getByRole("button",{name:/example.rs/}).click();
  console.log("Repository text terms: case-insensitive Unicode match with exact source navigation PASS");
  await writeFile(join(source,"example.rs"),"fn changed_smoke() {}\n");
@@ -589,14 +595,14 @@ try{
  assert.equal(await page.evaluate(async p=>(await window.architect.call("repository.git.head",{projectId:p})).commit,project.id),firstGit);
  console.log("Local Git history and diff: packed SHA-256 commits, actual native object tree, desktop history and text comparison PASS");
  assert.equal(await page.getByRole("button",{name:/\.git\/HEAD/}).count(),0);console.log("Local Git HEAD: real Core metadata, explicit desktop refresh, detached SHA-256 and excluded .git PASS");
- await page.getByRole("button",{name:"Symbols",exact:true}).click();
+ await page.getByRole("tab",{name:"Symbols",exact:true}).click();
  await page.getByRole("textbox",{name:"Search syntax observations"}).fill("smoke");
  await page.getByRole("button",{name:/^smoke function/}).click();
  await page.getByRole("status").filter({hasText:"File changed; reopen preview"}).waitFor();
  await page.getByRole("button",{name:"Scan repository",exact:true}).click();
  await page.getByRole("button",{name:/^changed_smoke function/}).click();
  await page.locator(".source-highlight").filter({hasText:"fn changed_smoke()"}).waitFor();
- await page.getByRole("button",{name:"Imports",exact:true}).click();
+ await page.getByRole("tab",{name:"Imports",exact:true}).click();
  await page.getByRole("button",{name:/^\.\/helper import/}).click();
  await page.locator(".syntax-evidence").filter({hasText:"Module path: candidate"}).waitFor();
  await page.locator(".syntax-evidence").getByRole("button",{name:"helper.ts",exact:true}).click();
@@ -605,7 +611,7 @@ try{
  await page.locator(".syntax-evidence").getByText("Module path: candidate. Configured in alias-base.json",{exact:true}).waitFor();
  await page.locator(".syntax-evidence").getByRole("button",{name:"helper.ts",exact:true}).click();
  await page.locator(".source-code").filter({hasText:"export function helper()"}).waitFor();
- await page.getByRole("button",{name:"Calls",exact:true}).click();
+ await page.getByRole("tab",{name:"Calls",exact:true}).click();
  await page.getByRole("textbox",{name:"Search syntax observations"}).fill("helper");
  await page.getByRole("button",{name:"Exact name",exact:true}).click();
  await page.getByRole("button",{name:/^helper call.*main.ts/}).click();
@@ -614,7 +620,7 @@ try{
  await page.getByRole("button",{name:"Enable auto refresh",exact:true}).click();
  await page.getByRole("button",{name:"Disable auto refresh",exact:true}).waitFor();
  await writeFile(join(source,"watched.ts"),"export function watchedSymbol() {}\n");
- await page.getByRole("button",{name:"Symbols",exact:true}).click();
+ await page.getByRole("tab",{name:"Symbols",exact:true}).click();
  await page.getByRole("textbox",{name:"Search syntax observations"}).fill("watchedSymbol");
  await page.getByRole("button",{name:/^watchedSymbol function/}).waitFor({timeout:30000});
  const beforeDelete=await page.evaluate(async p=>(await window.architect.call("repository.status",{projectId:p})).generation,project.id);
@@ -696,7 +702,7 @@ try{
  // Use the real Rust store, renderer IPC, and native picker seam for UI/UX.
  await desktopAction(page,"UI/UX");
  await page.getByRole("heading",{name:"UI/UX",exact:true}).waitFor();
- assert.equal(await page.getByRole("group",{name:"Architecture views"}).count(),0);
+ assert.equal(await page.getByRole("tablist",{name:"Architecture views"}).count(),0);
  await page.getByRole("button",{name:"Import Architect UI catalogue",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Imported 122 catalogue entries"}).waitFor();
  await page.getByRole("textbox",{name:"Search UI/UX",exact:true}).fill("component.button");
@@ -1134,7 +1140,7 @@ try{
  await desktopAction(page,"AI context");
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
  const localConfig=JSON.parse(await readFile(join(mcpData,"mcp-local.json"),"utf8"));
- await page.getByRole("button",{name:"Remote connection",exact:true}).click();
+ await page.getByRole("tab",{name:"Remote connection",exact:true}).click();
  assert.equal(await page.getByRole("button",{name:"Enable remote grant",exact:true}).isEnabled(),false);
  assert.equal(await page.evaluate(async p=>{try{await window.architect.mcpEnable(p,false,{},"remote");return false;}catch{return true;}},project.id),true);
  await assertSharedUi(page,"remote-connection",{snapshot:true,app});
@@ -1198,7 +1204,7 @@ try{
  assert.equal((await tool("project_overview",{})).isError,true);
  const localStill=JSON.parse(await readFile(join(mcpData,"mcp-local.json"),"utf8"));assert.equal(localStill.token,localConfig.token);
  client.stdin.end();client.kill();config=join(mcpData,"mcp-local.json");connect();await initialize();assert.equal((await tool("project_overview",{})).isError,false);
- await page.getByRole("button",{name:"Local connection",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
+ await page.getByRole("tab",{name:"Local connection",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
  console.log("Separate tunnel-facing stdio grant: explicit opt-in, read-only default, distinct tokens, independent revocation PASS (no external tunnel)");
  await page.getByRole("checkbox",{name:"Share Work Items and current chat coordination (read only)"}).check();
  await page.getByRole("checkbox",{name:"Enable Direction delegation and Work Item writes"}).check();
