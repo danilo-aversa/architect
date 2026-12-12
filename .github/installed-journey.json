@@ -1,7 +1,7 @@
 {
   "version": "0.24.4",
-  "build": "243",
-  "commit": "8862362611fcbc96754a0626663dec2bb98d5474fd750680636808de609f7541",
-  "sha256": "44b50c1f8fe460b0f9c03bf09f7b1a3b8db183bda2b361aa2f0c94338a6190a9",
-  "scenario": "interruption"
+  "build": "248",
+  "commit": "509503ff1325f6613c59d6ace7d1d27d7b2e5acf3268bfe4729a8671fb70c733",
+  "sha256": "77f624a4ec72048bb5a790b3ce175e2a634ecd657d9082532c6aef5f8ad958b7",
+  "scenario": "routes"
 }

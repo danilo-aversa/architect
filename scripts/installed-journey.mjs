@@ -338,6 +338,10 @@ async function routesJourney(){
       const overview=JSON.parse(raw.content[0].text);
       console.log("Project identity",budgetBytes,size,overview.projectId,overview.lab?.application?.build);
       assert.equal(overview.projectId,projectId);
+      if(budgetBytes===4096||overview.lab?.application){
+        assert.equal(overview.lab.application.build,expected.build);
+        assert.equal(overview.lab.application.commit,expected.commit);
+      }
       assert.ok(size<=budgetBytes);
     }
     const {generation}=await client.call("repository_overview",{});
