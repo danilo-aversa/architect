@@ -30,14 +30,22 @@ static GENERATED: LazyLock<Regex> = LazyLock::new(|| {
 
 // Match marker values across quote and spacing changes. A marker the author
 // had already written in the repository belongs to the source.
-pub(super) fn clean(original: &str, base: &str, design: &str) -> String {
-    let mut markers = GENERATED
-        .captures_iter(base)
+pub(super) fn marker_ids(text: &str) -> BTreeSet<&str> {
+    GENERATED
+        .captures_iter(text)
         .map(|m| m.get(1).unwrap().as_str())
-        .collect::<BTreeSet<_>>();
+        .collect()
+}
+
+pub(super) fn clean(original: &str, base: &str, design: &str) -> String {
+    let mut markers = marker_ids(base);
     for authored in GENERATED.captures_iter(original) {
         markers.remove(&authored[1]);
     }
+    strip_markers(design, &markers)
+}
+
+pub(super) fn strip_markers(design: &str, markers: &BTreeSet<&str>) -> String {
     GENERATED
         .replace_all(design, |c: &regex::Captures| {
             if markers.contains(&c[1]) {

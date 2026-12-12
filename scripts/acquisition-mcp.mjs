@@ -28,7 +28,9 @@ try{
  await write("index.html",html);await write("style.css",css);
  await write("start.js",'import "@/Panel"; fetch("/api/tasks");');
  await write("tsconfig.json",JSON.stringify({compilerOptions:{paths:{"@/*":["./*"]}}}));
- await write("Panel.tsx",'export function Panel(){return <button>Start</button>}');
+ const ownId="acq-1234567890abcdefabcdef12";
+ const originalPanel='export function Panel(){return <><button>Start</button><span data-architect-id="'+ownId+'">Ready</span></>}';
+ await write("Panel.tsx",originalPanel);
  await write("unavailable.ts",'import "@fontsource/jetbrains-mono/600.css";');
  await write(".env","DO_NOT_IMPORT");await write("secret.ts","never imported");
  const git=(...args)=>execFileSync("git",args,{cwd:root,windowsHide:true,encoding:"utf8"}).trim();
@@ -127,8 +129,14 @@ try{
  assert.equal(await readFile(join(root,"index.html"),"utf8"),html);
  const extra="ui/Review card.tsx",empty="ui/empty.css";
  const legacy=await read(design.revision,"Panel.tsx");
+ const panelButton=legacy.text.match(/<button data-architect-id="(acq-[0-9a-f]{24})">Start<\/button>/);
+ assert.ok(panelButton);
+ const extracted=legacy.text.replace("Panel()","Review()").replace("Start","Review")
+  .replace('id="','id = "').replace("</>","<button data-architect-id=\"authored\">Confirm 🌱</button></>");
+ const page=await read(design.revision,"index.html");
  design=await author.call("edit_prototype_source",{id,revision:design.revision,requestId:randomUUID(),operations:[
-  {op:"put",path:extra,text:'export function Review(){return <button data-architect-id="authored">Confirm 🌱</button>}'},
+  {op:"put",path:extra,text:extracted},
+  {op:"put",path:"index.html",text:page.text.replace("</main>",panelButton[0]+"</main>"),expectedHash:page.hash},
   {op:"put",path:empty,text:""},
   {op:"put",path:"Secret.ts",text:"A new design file must not replace an indexed file"},
   {op:"put",path:"private-study.css",text:"/* local experiment */"},
@@ -140,13 +148,24 @@ try{
  assert.match(additions.diff,/new file mode 100644/);
  assert.match(additions.diff,/deleted file mode 100644/);
  assert.match(additions.diff,/data-architect-id="authored"/);
+ assert.ok(additions.diff.includes(ownId)&&additions.diff.includes("<button>Review</button>"));
+ assert.ok(!additions.diff.includes(panelButton[1]));
  assert.doesNotMatch(additions.diff,/private-study|Secret.ts|local experiment|index.html/);
  execFileSync("git",["apply","--check","-"],{input:additions.diff,cwd:root,windowsHide:true});
+ // A moved annotation still belongs to the acquisition when the donor is outside the patch.
+ for(const path of ["index.html",extra]){
+  const single=await acquire("diff",{id,revision:design.revision,approvedPaths:[path],budgetBytes:16000});
+  assert.equal(single.nextOffset,null);
+  assert.ok(!single.diff.includes(panelButton[1]));
+  assert.ok(single.diff.includes(path===extra?"<button>Review</button>":"<button>Start</button>"));
+  execFileSync("git",["apply","--check","-"],{input:single.diff,cwd:root,windowsHide:true});
+ }
+ assert.equal((await read(design.revision,extra)).text,extracted);
  for(const path of ["Secret.ts","architect-fixture.js","architect-acquisition.json","architect-preview.json","missing.ts"]){
   const refused=await author.raw(name,{operation:"diff",id,revision:design.revision,approvedPaths:[path],generation});
   assert.equal(refused.isError,true,path);
  }
- assert.equal(await readFile(join(root,"Panel.tsx"),"utf8"),'export function Panel(){return <button>Start</button>}');
+ assert.equal(await readFile(join(root,"Panel.tsx"),"utf8"),originalPanel);
  await write("style.css",upstream.replace("red","blue"));
  generation=await scan();
  const unresolved=await acquire("plan",{id,revision:design.revision,budgetBytes:16000});

@@ -147,6 +147,50 @@ fn unified(path: &str, before: Option<&str>, after: Option<&str>) -> Result<Stri
     Ok(out)
 }
 
+// Consult the pinned baselines only when local cleanup leaves a marker that
+// could have arrived from another file. Index these once per patch, regardless
+// of the approved paths or their order.
+#[derive(Default)]
+struct PickerIds {
+    generated: BTreeSet<String>,
+    unverified: BTreeSet<String>,
+}
+
+fn picker_ids(
+    c: &Connection,
+    p: &str,
+    repo: &BrowserSources,
+    tree: &Tree,
+    report: &Report,
+) -> Result<PickerIds> {
+    let mut ids = PickerIds::default();
+    for (path, file) in &report.files {
+        if file.facts.anchors == 0 {
+            continue;
+        }
+        let base = text(c, p, tree, &baseline(path))?;
+        let mut markers = analysis::marker_ids(&base);
+        // A source can also contain an author's own acq-* attributes. If
+        // removing all IDs cannot reproduce the original, verify the mixture
+        // against the same indexed source before removing anything.
+        if digest(analysis::strip_markers(&base, &markers).as_bytes()) != file.hash {
+            let original = repo.read(path).ok().and_then(|v| String::from_utf8(v).ok());
+            let Some(original) = original.filter(|s| {
+                digest(s.as_bytes()) == file.hash && analysis::clean(s, &base, &base) == *s
+            }) else {
+                ids.unverified
+                    .extend(markers.into_iter().map(str::to_owned));
+                continue;
+            };
+            for authored in analysis::marker_ids(&original) {
+                markers.remove(authored);
+            }
+        }
+        ids.generated.extend(markers.into_iter().map(str::to_owned));
+    }
+    Ok(ids)
+}
+
 pub(super) fn export(
     c: &Connection,
     p: &str,
@@ -163,6 +207,29 @@ pub(super) fn export(
     let mut seen = BTreeSet::new();
     let mut patch = String::new();
     let mut selected = Vec::new();
+    let mut index = None;
+    let mut clean_moved = |original: &str, design: String| -> Result<String> {
+        let mut moved = analysis::marker_ids(&design);
+        if moved.is_empty() {
+            return Ok(design);
+        }
+        for authored in analysis::marker_ids(original) {
+            moved.remove(authored);
+        }
+        if moved.is_empty() {
+            return Ok(design);
+        }
+        let ids = match &index {
+            Some(ids) => ids,
+            None => index.insert(picker_ids(c, p, repo, tree, report)?),
+        };
+        ensure!(
+            !moved.iter().any(|id| ids.unverified.contains(*id)),
+            "Refresh before exporting moved controls with ambiguous picker IDs"
+        );
+        moved.retain(|id| ids.generated.contains(*id));
+        Ok(analysis::strip_markers(&design, &moved))
+    };
     for path in paths {
         let path = path.as_str().context("Expected source path")?;
         valid_path(path)?;
@@ -203,19 +270,18 @@ pub(super) fn export(
             );
             let clean = design
                 .as_deref()
-                .map(|s| analysis::clean(&source, &base, s));
+                .map(|s| clean_moved(&source, analysis::clean(&source, &base, s)))
+                .transpose()?;
             patch.push_str(&unified(path, Some(&source), clean.as_deref())?);
         } else {
             // New files must be present in the approved design revision.
             // A create-only hunk cannot overwrite an unindexed local file.
-            let added = design
-                .as_deref()
-                .context("No such file in the selected design")?;
+            let added = design.context("No such file in the selected design")?;
             ensure!(
                 !tree.contains_key(&baseline(path)) && !repo.occupied(path),
                 "A new design file overlaps a repository path at {path}"
             );
-            patch.push_str(&unified(path, None, Some(added))?);
+            patch.push_str(&unified(path, None, Some(&clean_moved("", added)?))?);
         }
         ensure!(patch.len() <= 8 * 1024 * 1024, "Select fewer changes");
     }
