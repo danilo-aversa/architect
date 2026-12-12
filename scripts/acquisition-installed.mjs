@@ -1,0 +1,162 @@
+// Run against the checkout or a packaged installation. The chosen repository
+// is read-only. Everything else belongs to this disposable workspace.
+import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
+import {randomUUID} from "node:crypto";
+import {mkdtemp,rm,mkdir,writeFile} from "node:fs/promises";
+import {join,resolve} from "node:path";
+import {tmpdir} from "node:os";
+import {_electron as electron} from "playwright";
+import {openPrototypeMcp} from "./prototype-mcp-client.mjs";
+import storage from "../apps/desktop/storage.cjs";
+import desktop from "./desktop-test.cjs";
+
+const installation=process.env.ARCHITECT_SMOKE_APP_DIR;
+const root=resolve(process.argv[2]||".");
+const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-import-"));
+const locator=join(data,"storage.json");
+storage.saveConfig(locator,storage.ensureDirs(storage.defaults(join(data,"Storage"))),{create:true});
+const env={...desktop.desktopTestEnvironment({locator}),ARCHITECT_TEST_WINDOW_MODE:"background"};
+let app,client;
+async function until(fn,label,ms=35000){
+ const deadline=Date.now()+ms;let error;
+ while(Date.now()<deadline){
+  try{const v=await fn();if(v)return v;}catch(e){error=e;}
+  await new Promise(r=>setTimeout(r,150));
+ }
+ throw Error("Timeout: "+label,{cause:error});
+}
+
+try {
+ app=await electron.launch({...installation?{executablePath:join(installation,"Architect.exe")}:{args:["."]},env,timeout:25000});
+ const page=await app.firstWindow();page.setDefaultTimeout(20000);
+ await page.getByText("Online",{exact:true}).waitFor();
+ await app.evaluate(({clipboard})=>{clipboard.writeText=value=>{globalThis.acquisitionClipboard=value;};});
+ const pasted=()=>app.evaluate(()=>globalThis.acquisitionClipboard);
+ const click=name=>page.getByRole("button",{name,exact:true}).click();
+ await click("Select project");await page.getByRole("menuitem",{name:"New project",exact:true}).click();
+ await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Acquisition");await click("Create project");
+ const projectId=await until(()=>page.evaluate(async()=>(await window.architect.call("project.list",{})).items[0]?.id),"project");
+ const call=(method,params={})=>page.evaluate(({method,params})=>window.architect.call(method,params),{method,params:{projectId,...params}});
+ await call("project.update",{root,name:"Acquisition"});
+ await call("repository.scan");
+ await until(async()=> (await call("repository.status")).status==="ready","repository index",95000);
+ const {scopeId}=await call("repository.share.info");
+ const grant=await page.evaluate(({projectId,scopeId})=>window.architect.mcpEnable(projectId,false,{architectureShared:true,architectureWrite:true,repositoryScope:scopeId,uiLab:true},"local"),{projectId,scopeId});
+ client=openPrototypeMcp(installation?join(installation,"resources/core/architect-mcp.exe"):resolve("target/release/architect-mcp.exe"),grant.configPath);
+ assert.ok((await client.start()).some(tool=>tool.name==="acquire_prototype"));
+ const {generation}=await client.call("repository_overview",{});
+ const acquire=(operation,args={})=>client.call("acquire_prototype",{operation,generation,...args});
+ const id=randomUUID(),requestId=randomUUID(),name="Imported application";
+ const discovered=await acquire("discover");
+ console.log("Entry",discovered.entries[0]);
+ if(root===resolve("."))assert.equal(discovered.entries[0],"apps/desktop/renderer/index.html");
+ const result=await acquire("import",{id,requestId,name});
+ const {adapter}=result.acquisition;
+ console.log(adapter,result.acquisition);
+ assert.equal(result.revision,"1");
+ assert.deepEqual(await acquire("import",{id,requestId,name}),result);
+ const preview=(revision,more={})=>client.call("ui_source_preview",{id,revision,operation:"capture",theme:"dark",viewport:"1320x850",...more});
+ const status=await preview("1",{operation:"status"});
+ assert.equal(status.state,"built",status.message);
+ await click("Lab");await click(name);
+ const viewer=page.getByLabel("Design presentation",{exact:true});
+ const guest=viewer.locator("webview");
+ const guestId=await until(()=>guest.evaluate(el=>el.getWebContentsId()),"executable guest");
+ const observe=expression=>app.evaluate(({webContents},{guestId,expression})=>webContents.fromId(guestId).executeJavaScript(expression),{guestId,expression});
+ await until(()=>observe("document.body.innerText.trim().length>20"),"rendered application");
+ const out=resolve("build/acquisition-checks");await mkdir(out,{recursive:true});
+ const snapshot=async suffix=>{
+  const png=await app.evaluate(async({webContents},id)=>(await webContents.fromId(id).capturePage()).toPNG().toString("base64"),guestId);
+  await writeFile(join(out,adapter+"-"+suffix+".png"),Buffer.from(png,"base64"));
+ };
+ await page.waitForTimeout(600);
+ console.log("Rendered",await observe("document.body.innerText.slice(0,250)"));
+ await snapshot("start");
+ const baseline=await preview("1");assert.ok(baseline.quality);
+ console.log("Quality",baseline.viewport);
+ const screen=async text=>until(()=>observe("document.body.innerText.includes("+JSON.stringify(text)+")"),text);
+ const select=async value=>viewer.getByRole("combobox",{name:"Design scenario"}).selectOption(value);
+ if(adapter==="architect"){
+  assert.equal(result.acquisition.missing,0);
+  await screen("Current work");
+  const button=async name=>{const el=viewer.getByRole("button",{name,exact:true});await el.focus();await el.click();};
+  await button("Fullscreen");await page.waitForFunction(()=>!!document.fullscreenElement);
+  const shield=viewer.getByRole("group",{name:"Select a design element"});
+  await app.evaluate(({webContents},id)=>{
+   const wc=webContents.fromId(id);wc.focus();
+   for(const type of ["keyDown","keyUp"])wc.sendInputEvent({type,keyCode:"F1"});
+  },guestId);
+  await shield.waitFor();const bounds=await shield.boundingBox();
+  // Measure after entering fullscreen. The guest has its own responsive layout.
+  const point=await until(()=>observe(`(()=>{
+   const el=document.querySelector('button[aria-label="Knowledge"]');
+   if (!el || !el.getClientRects().length) return null;
+   const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+   return document.elementFromPoint(x,y)?.closest("button")===el?{x,y}:null;
+  })()`),"knowledge navigation button");
+  await page.mouse.move(bounds.x+point.x,bounds.y+point.y);
+  await viewer.locator(".prototype-pick-outline").waitFor();
+  await page.mouse.click(bounds.x+point.x,bounds.y+point.y);await shield.waitFor({state:"detached"});
+  const reference=await pasted();
+  const resolved=await client.call("resolve_prototype_element",{reference});
+  assert.equal(resolved.status,"resolved");assert.match(resolved.path,/ArchitectShell.tsx$/);
+  assert.equal(resolved.instance,"Knowledge");
+  const target={anchor:resolved.anchor,instance:resolved.instance};
+  const inspected=await preview("1",{element:target,steps:[{action:"click",...target}],viewport:"850x580"});
+
+  const screenshot=async (capture,suffix)=>{
+   const response=await client.raw("ui_screenshot",{id:capture.id});
+   const png=response.content.find(v=>v.type==="image");
+   await writeFile(join(out,adapter+"-"+suffix+".png"),Buffer.from(png.data,"base64"));
+  };
+  await screenshot(baseline,"baseline");await screenshot(inspected,"inspected");
+  assert.equal(inspected.element.status,"found");assert.ok(inspected.interactions.every(v=>v.outcome==="pass"));
+  console.log("F1 and inspector",resolved.path,inspected.element.label);
+  await select("knowledge");await screen("Fixture decision");await snapshot("knowledge");
+
+  await button("Information");await button("Copy local live capture");
+  await viewer.getByText("Capture ID copied",{exact:true}).waitFor();
+  const captureId=await pasted();
+  const live=(await client.call("ui_list",{})).captures.find(c=>c.id===captureId);
+  assert.equal(live?.captureMode,"live");assert.equal(live.revision,"1");
+  await button("Information");
+  for(const [scenario,text] of [["documents","Fixture design document"],["registers","Fixture release register"],["work","Fixture work item"],["chat","Fixture development slot"],["github","Fixture observed issue"]]){
+   await select(scenario);await screen(text);
+  }
+  await select("populated");await screen("Current work");
+  const path="apps/desktop/renderer/main.tsx";
+  let offset=0,source="",hash;
+  do{
+   const block=await client.call("read_prototype_source",{id,revision:"1",path,offset,budgetBytes:24000});
+   source+=block.text;hash=block.hash;offset=block.nextOffset;
+  }while(offset!=null&&!source.includes("Current work"));
+  const startByte=Buffer.from(source).indexOf("Current work");
+  assert.ok(startByte>=0);
+  const edit=await client.call("edit_prototype_source",{id,requestId:randomUUID(),revision:"1",operations:[
+   {op:"patch",path,expectedHash:hash,startByte,endByte:startByte+12,text:"Current assignment"}
+  ]});
+  await screen("Current assignment");
+  const after=await preview(edit.revision);
+  const compare=await client.call("ui_compare",{id:after.id,baselineId:baseline.id});
+  assert.equal(compare.status,"compared");assert.ok(compare.changedPixels>0);
+  const diff=await acquire("diff",{id,revision:edit.revision,approvedPaths:[path],budgetBytes:32000});
+  assert.match(diff.diff,/Current assignment/);assert.doesNotMatch(diff.diff,/data-architect-id="acq-/);
+  assert.equal(diff.nextOffset,null);
+  execFileSync("git",["apply","--check","-"],{input:diff.diff,cwd:root,windowsHide:true});
+  console.log("PASS live capture, scenario navigation, revision comparison, patch",compare.changedPixels);
+ }else if(adapter==="praxis"){
+  await screen("Algorithms and data structures");await select("library");await screen("Installed courses");
+  await screen("Operating systems");await snapshot("library");await select("setup");await screen("Choose your data directory");
+  console.log("PASS populated library, setup");
+ }else if(adapter==="session-companion"){
+  await screen("The glass harbour");await screen("The silent archive");
+  await select("settings");
+  await until(()=>observe("location.hash==='#/settings'"),"settings route");await snapshot("settings");
+  console.log("PASS isolated library and settings route");
+ }
+} finally {
+ if(client)await client.close();
+ if(app)await app.close();
+ await rm(data,{recursive:true,force:true,maxRetries:4,retryDelay:300});
+}

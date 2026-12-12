@@ -14,7 +14,8 @@ const documentReads=new Set(["document.shared.outline","document.shared.get","do
 const documentWrites=new Set(["document.shared.update","document.shared.create"]);
 const githubReads=new Set(["github.shared.status","github.shared.search","github.shared.get"]);
 const architectureReads=new Set(["architecture.shared.search","architecture.shared.get","architecture.shared.relations","architecture.shared.prototype.read","architecture.shared.prototype.source.read","architecture.shared.prototype.source.resolve"]);
-const architectureWrites=new Set(["architecture.shared.create","architecture.shared.update","architecture.shared.prototype.edit","architecture.shared.prototype.source.edit","architecture.shared.prototype.source.purge","architecture.shared.archive","architecture.shared.restore","architecture.shared.edge.create","architecture.shared.edge.update","architecture.shared.edge.archive","architecture.shared.edge.restore"]);
+const acquire="architecture.shared.prototype.source.acquire";
+const architectureWrites=new Set([acquire,"architecture.shared.create","architecture.shared.update","architecture.shared.prototype.edit","architecture.shared.prototype.source.edit","architecture.shared.prototype.source.purge","architecture.shared.archive","architecture.shared.restore","architecture.shared.edge.create","architecture.shared.edge.update","architecture.shared.edge.archive","architecture.shared.edge.restore"]);
 const repositoryReads=new Set(["repository.shared.status","repository.shared.changes","repository.shared.search","repository.shared.read"]);
 const uiLabMethods=new Set(["ui.list","ui.capture","ui.capture_prototype","ui.source_preview","ui.inspect","ui.screenshot","ui.compare","ui.run_tests","ui.cancel","ui.attach"]);
 const MAX=1024*1024;
@@ -70,6 +71,7 @@ class LocalAccess {
     const r=JSON.parse(frame.subarray(0,newline).toString("utf8"));
     if(this.session!==s||typeof r.token!=="string"||!/^[0-9a-f]{64}$/.test(r.token)||!timingSafeEqual(Buffer.from(r.token,"utf8"),Buffer.from(s.token,"utf8")))return deny("Connection not authorized");
     if(!r.params||typeof r.params!=="object"||Array.isArray(r.params)||r.params.projectId!==s.projectId)return deny("Project scope mismatch");
+    if(r.method===acquire&&!s.repositoryScope)return deny("Enable repository sharing for acquisition");
     if(uiLabMethods.has(r.method)){
      if(!s.lab)return deny("Enable Lab on this connection");
      if(r.method==="ui.source_preview"){
@@ -92,7 +94,8 @@ class LocalAccess {
     // Live server capabilities are authoritative even when a client caches tool descriptions.
     if(r.method==="context.overview"&&result&&typeof result==="object"&&!Array.isArray(result))result.uiUcs={protocol:"external-ucs-v1",architectureRead:s.architectureShared,architectureWrite:s.architectureWrite,visualLab:!!s.lab,readSections:s.architectureShared?["frames","nodes","library","externalScreens","externalNodes"]:[],libraryKey:"library.external"};
     if(r.method==="context.overview"&&result?.uiUcs)result.prototypeSource={format:"architect-source-v1",read:s.architectureShared,write:s.architectureWrite,preview:s.architectureShared&&!!s.lab};
-    if(architectureWrites.has(r.method)&&!(r.method==="architecture.shared.prototype.source.edit"&&result.uploadId))this.mutated({type:"architecture",projectId:s.projectId,id:result.id,revision:result.revision,fromId:result.fromId??null,...(r.method==="architecture.shared.prototype.source.purge"?{kind:"prototype-source-purged"}:r.method==="architecture.shared.archive"?{kind:"architecture-archived"}:{})});
+    if(r.method==="context.overview"&&result?.prototypeSource&&s.repositoryScope&&s.architectureWrite)result.prototypeSource.acquisition="acquire_prototype";
+    if(architectureWrites.has(r.method)&&(r.method!==acquire||result.saved)&&!(r.method==="architecture.shared.prototype.source.edit"&&result.uploadId))this.mutated({type:"architecture",projectId:s.projectId,id:result.id,revision:result.revision,fromId:result.fromId??null,...(r.method==="architecture.shared.prototype.source.purge"?{kind:"prototype-source-purged"}:r.method==="architecture.shared.archive"?{kind:"architecture-archived"}:{})});
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});
     if(["coordinator.reserve","coordinator.work.save","coordinator.start","coordinator.deliver"].includes(r.method))this.mutated({type:"collaboration",kind:r.method==="coordinator.work.save"?"work":"chat",projectId:s.projectId,id:result.id,revision:result.revision});
     if(documentWrites.has(r.method))this.mutated({type:"document",projectId:s.projectId,documentId:s.documentId,id:result.id,revision:result.revision});

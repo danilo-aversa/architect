@@ -952,6 +952,49 @@ fn authorized_snapshot(p:&str,root:&Path,a:&Value)->Result<Arc<Snapshot>>{
     state.snapshot.clone().ok_or_else(||anyhow!("Repository snapshot unavailable"))
 }
 
+/// Lab reads the same pinned, scoped inventory as read_source. No fallback
+/// to the filesystem for missing browser dependencies.
+pub(crate) struct BrowserSources {
+    index: SharedReferenceIndex,
+    root: PathBuf,
+}
+pub(crate) fn browser_sources(c:&Connection,p:&str,a:&Value)->Result<BrowserSources>{
+    let index=shared_reference_index(c,p,a)?;
+    ensure!(a["generation"]==index.generation(), "Pin the current repository generation");
+    Ok(BrowserSources{index,root:attached(c,p)?.context("Repository unavailable")?})
+}
+impl BrowserSources {
+    pub fn paths(&self)->impl Iterator<Item=&str> {
+        self.index.0.files.iter().filter(|e|e.kind=="text").map(|e|e.path.as_str())
+    }
+    pub fn partial(&self)->bool { self.index.partial() }
+    pub fn alias(&self,from:&str,spec:&str)->Result<Option<String>> {
+        let snapshot=&self.index.0;
+        let index=snapshot.files.binary_search_by(|e|e.path.as_str().cmp(from)).map_err(|_|anyhow!("Source missing from snapshot"))?;
+        let fact=snapshot.files[index].analysis.as_ref().and_then(|analysis|analysis.facts.iter().find(|f|f.is_import&&f.name==spec));
+        let Some(fact)=fact else{return Ok(None)};
+        let resolved=resolution(snapshot,from,fact);
+        if resolved["status"]!="candidate"{return Ok(None)}
+        for config in ["scopeConfig","config"]{
+            if let Some(path)=resolved[config].as_str(){self.read(path)?;}
+        }
+        Ok(resolved["candidates"][0].as_str().filter(|path|self.fingerprint(path).is_some()).map(str::to_owned))
+    }
+    pub fn matches_asset(&self,path:&str,bytes:&[u8])->bool{
+        let files=&self.index.0.files;
+        files.binary_search_by(|e|e.path.as_str().cmp(path)).ok().is_some_and(|i|files[i].hash.as_deref()==Some(&hash(bytes)))
+    }
+    pub fn fingerprint(&self,path:&str)->Option<&str>{
+        self.index.hash(path)
+    }
+    pub fn read(&self,path:&str)->Result<Vec<u8>> {
+        let expected=self.fingerprint(path).context("Not in the shared text inventory")?;
+        let (bytes,_)=read_source(&self.root,path).map_err(|_|anyhow!("Unavailable source {path}, rescan locally"))?;
+        ensure!(hash(&bytes)==expected&&!bytes.contains(&0)&&std::str::from_utf8(&bytes).is_ok(),"Source changed at {path}, rescan locally");
+        Ok(bytes)
+    }
+}
+
 /// Read-only membership view used by explicitly shared Architecture source links.
 pub(super) struct SharedReferenceIndex(Arc<Snapshot>);
 impl SharedReferenceIndex {
