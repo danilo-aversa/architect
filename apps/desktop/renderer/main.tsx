@@ -101,15 +101,16 @@ function Overview({projectId,ready,error,connections,lastRequest,tabs,onConnecti
  </WorkspacePage>;
 }
 
-function transferError(error:unknown,operation:"import"|"export"|"restore"|"backup"|"open"){
+function transferError(error:unknown,operation:"import"|"export"|"restore"|"backup"|"open"|"storage"){
  const text=error instanceof Error?error.message:String(error);
  const reason=text.replace(/^(?:Error: )?Error invoking remote method 'architect:[^']+': (?:Error: )?/,"");
  if(reason.startsWith("Lab source integrity check failed")){
   if(operation==="backup")return "Backup not saved. Lab source integrity check failed. Keep your earlier backups.";
+  if(operation==="storage")return "Storage unchanged. Lab source integrity check failed. Keep your earlier backups.";
   if(operation==="restore")return "Lab source integrity check failed. Choose an intact backup.";
  }
  if(!/^Reference image (?:checksum|metadata) mismatch$/.test(reason))return reason;
- if(operation==="backup"||operation==="export")return reason+". Reimport the original image, then try again.";
+ if(operation==="backup"||operation==="export"||operation==="storage")return reason+". Reimport the original image, then try again.";
  if(operation==="restore")return reason+". Choose an intact backup.";
  return reason+". Choose an intact copy of the "+(operation==="open"?"workspace.":"project.");
 }
@@ -340,7 +341,7 @@ function App(){
  async function changeStorage(category:string){
   setBackupBusy(true);setBackupResult("");
   try{await api.storageChange(category);}
-  catch(error){setBackupResult(String(error));}
+  catch(error){setBackupResult(transferError(error,"storage"));}
   finally{setBackupBusy(false);}
  }
  function knowledgeTabs(active:"records"|"documents"|"registers"){
