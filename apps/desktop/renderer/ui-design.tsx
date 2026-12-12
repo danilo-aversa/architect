@@ -180,7 +180,13 @@ type DisplayRaster={image:DesignRaster;revision:string;screen:string;source:stri
 export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}:{projectId:string;id:string;name:string;revision:string;value:UiDesign;onBack?:()=>void;onDeleted?:()=>void}){
  const [chosen,setChosen]=useState(value.initialScreen||""),[theme,setTheme]=useState<"Current"|"Light"|"Dark">("Current");
  const [info,setInfo]=useState(false),[full,setFull]=useState(false),[error,setError]=useState("");
- const [diagnostics,setDiagnostics]=useState(false),[scenarioId,setScenarioId]=useState("");
+ const preference="architect-lab-scenario:"+projectId+":"+id;
+ const [diagnostics,setDiagnostics]=useState(false),[savedScenario,rememberScenario]=useState(()=>({key:preference,id:localStorage.getItem(preference)||""}));
+ const scenarioId=savedScenario.key===preference?savedScenario.id:localStorage.getItem(preference)||"";
+ function setScenarioId(next:string){
+  rememberScenario({key:preference,id:next});
+  if(next)localStorage.setItem(preference,next);else localStorage.removeItem(preference);
+ }
  const [compareOpen,setCompareOpen]=useState(false),[revisionOptions,setRevisionOptions]=useState<string[]>([]),[priorRevision,setPriorRevision]=useState(""),[compareBusy,setCompareBusy]=useState(false),[compareResult,setCompareResult]=useState<Awaited<ReturnType<typeof window.architect.prototypeCompareRevisions>>|null>(null),[compareView,setCompareView]=useState<"split"|"diff">("split");
  const [compareViewport,setCompareViewport]=useState("1320x850");
  const compareTicket=useRef(0);

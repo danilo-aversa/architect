@@ -184,6 +184,16 @@ try{
  await until(()=>observe('document.querySelector("h1").textContent==="24 records"'),"normal live fixture");
  const isolatedScenario=await preview(scenarioId,scenarioSource.revision,"capture",{parameters:{scenario:"empty"},element:{anchor:"fixture-count"}});
  assert.equal(isolatedScenario.element.text,"0 records");assert.equal(isolatedScenario.revision,scenarioSource.revision);
+ const selected=await preview(scenarioId,scenarioSource.revision,"inspect",{scenario:"empty",discover:{limit:1},element:{anchor:"fixture-count"}});
+ assert.equal(selected.discover.items[0].anchor,"fixture-count");
+ assert.equal(selected.conditions.profile.resolved.scenario,"empty");
+ assert.equal(selected.conditions.readiness.status,"settled");
+ assert.equal(selected.element.source.path,"index.html");
+ assert.equal((await reviewer.call("ui_compare",{baselineId:isolatedScenario.id,id:selected.id})).exactChangedPixels,0);
+ const missing=await preview(scenarioId,scenarioSource.revision,"capture",{steps:[{action:"waitFor",anchor:"no-target",condition:"visible",timeoutMs:100},{action:"press",key:"Tab"}]});
+ assert.equal(missing.interactions.length,1);assert.equal(missing.interactions[0].observed.status,"missing");
+ assert.equal(missing.conditions.readiness.status,"unstable");
+ assert.equal((await reviewer.raw("ui_source_preview",{id:scenarioId,revision:scenarioSource.revision,operation:"capture",scenario:"absent"})).isError,true);
  for(const client of [author,reviewer]){
   const check=await client.call("ui_source_preview",{id:scenarioId,revision:scenarioSource.revision,operation:"inspect",parameters:{scenario:"empty"},steps:[{action:"assertText",anchor:"fixture-count",text:"0 records"}],element:{anchor:"fixture-count"}});
   assert.equal(check.interactions[0].outcome,"pass");assert.equal(check.element.text,"0 records");assert.ok(check.previewState);
@@ -235,8 +245,10 @@ export function ProjectSelector({actions,triggerLabel,disabled}:{label:string,ac
  const after=await preview(ids.shell,changed.revision,"journey",{journey:"keyboard-navigation"});assert.equal(after.revision,changed.revision);
  assert.ok(after.interactions.length);assert.ok(after.interactions.every(v=>v.outcome==="pass"),JSON.stringify(after.interactions));
  const positive=await reviewer.call("ui_inspect",{id:after.id,view:"findings",rule:ruleId});assert.equal(positive.total,0);
- const compare=await reviewer.call("ui_compare",{id:after.id,baselineId:baseline.id});assert.ok(compare.changedPixels>0);
- const overlay=await reviewer.raw("ui_compare",{id:after.id,baselineId:baseline.id,includeDiff:true});
+ assert.equal((await reviewer.call("ui_compare",{id:after.id,baselineId:baseline.id})).status,"incomparable");
+ const aligned=await preview(ids.shell,changed.revision);
+ const compare=await reviewer.call("ui_compare",{id:aligned.id,baselineId:baseline.id});assert.ok(compare.changedPixels>0,JSON.stringify(compare));
+ const overlay=await reviewer.raw("ui_compare",{id:aligned.id,baselineId:baseline.id,includeDiff:true});
  assert.ok(overlay.content.some(x=>x.type==="image"&&x.mimeType==="image/png"));
  // Replay an actual separate guest at the identical source revision. The
  // open user presentation must not be changed by this isolated inspection.
@@ -245,6 +257,12 @@ export function ProjectSelector({actions,triggerLabel,disabled}:{label:string,ac
  assert.equal(replay.revision,changed.revision);assert.equal(replay.interactions.length,recipe.length);
  assert.ok(replay.interactions.every(v=>v.outcome==="pass"),JSON.stringify(replay.interactions));
  assert.equal(replay.element.status,"found");assert.equal(replay.element.styles.borderRadius,"11px");
+ assert.equal(replay.element.captureId,replay.id);assert.equal(replay.element.source.path,resolved.path);
+ assert.equal(replay.element.source.hash,(await file(ids.shell,changed.revision,resolved.path)).hash);
+ const expanded=await preview(ids.shell,changed.revision,"inspect",{steps:[{action:"hover",anchor:"project-selector"},...recipe.slice(0,2)],checkpoints:[1],element:{anchor:"project-selector"}});
+ assert.equal(expanded.checkpoints.length,1);assert.equal(expanded.interactions.length,3);
+ assert.ok(expanded.interactions.every(v=>v.outcome==="pass"));
+ assert.ok((await reviewer.raw("ui_screenshot",{id:expanded.checkpoints[0].id})).content.some(x=>x.type==="image"));
  assert.equal(replay.element.label,"Choose workspace");assert.ok(replay.element.rect.width>0);
  const otherState=await preview(ids.shell,changed.revision,"capture",{steps:[{action:"click",anchor:"project-selector"},{action:"assertVisible",anchor:"project-menu"}]});
  assert.notEqual(otherState.previewState,replay.previewState);

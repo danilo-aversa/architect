@@ -368,6 +368,10 @@ class VisualLab{
    prior=this.get(a.baselineId);
    const crossSource=!!v.prototypeId!==!!prior.prototypeId;
    baseline={id:prior.id,conditions:conditions(prior)};
+   if(v.source==="electron-executable-prototype"&&prior.source===v.source){
+    const reason=incompatibility(v,baseline.conditions);
+    if(reason)return {id:v.id,baseline,status:"incomparable",reason};
+   }
    if((!crossSource&&v.scenario!==prior.scenario)||v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height)
     return {id:v.id,baseline,status:"incomparable",reason:"Capture scenario, theme or viewport differs"};
    if(crossSource&&(a.region||a.masks?.length||a.includeDiff))

@@ -60,7 +60,7 @@ Architecture sharing is read-only unless the user independently enables entity/r
 
 ### Rediscover the Lab contract
 
-After updating the installed program, launch that build and reconnect the existing stdio client to its installed bridge. Request `tools/list` again. For a registered remote app refresh its tools on the existing connection and reopen the conversation with the updated tool catalogue. Keep the same tunnel and grants. Updating a plugin skill alone cannot replace a cached tool definition.
+After updating the installed program, launch that build and reconnect the existing stdio client to its installed bridge. Request `tools/list` again. In ChatGPT web, open app settings, select the existing Architect app details and refresh its tools. Open a conversation with the refreshed catalogue. See [OpenAI’s custom MCP guide](https://developers.openai.com/api/docs/guides/custom-mcp-server). Keep the same tunnel and grants. Updating a plugin skill alone cannot replace a cached tool definition.
 
 Read `project_overview` with its ordinary budget. Compare `lab.version` with `lab.bridgeContract`, and `lab.schemaSha256` with the SHA-256 of compact JSON of the returned `ui_source_preview.inputSchema` in server order. A missing contract on an ordinary response indicates an older build. A new bridge reports `legacy-host` for an earlier desktop. Check `application.version`, `build`, `commit` (null when unavailable) and `analyzer` before comparing installations. An enabled Lab also returns the contract through `ui_list`. Disabled scopes report `lab-disabled` or `architecture-disabled` and denied calls return `ACCESS_DENIED`. Transport errors and a source status of `failed` describe separate connection and compilation failures.
 
