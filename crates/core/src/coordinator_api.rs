@@ -232,11 +232,34 @@ mod tests{
         assert!(read(c,&busy,current,args).is_err());
         let detail = json!({"field":"handoffNote"});
         assert_eq!(read(c,&busy,current,detail.clone())?["value"],note);
-        let free = change(c,"chat.interrupt",&busy,json!({"result":"Paused","nextAction":"","links":""}))?;
+        let report = "The service is paused. ".repeat(14);
+        let free = change(c,"chat.interrupt",&busy,json!({"result":report,"nextAction":"","links":""}))?;
         assert!(read(c,&free,current,detail.clone())?["value"].is_null());
+        let finished = read(c,&free,current,json!({}))?;
+        assert_eq!(finished["record"]["deliveryOutcome"],"Interrupted");
+        assert!(finished["record"].get("deliveryForPreviousAssignment").is_none());
         let other = change(c,"chat.reserve",&free,reserve)?;
         assert!(read(c,&other,current,detail)?["value"].is_null());
         assert!(read(c,&other,"context.task",request)?["chat"].get("handoffNoteOnRequest").is_none());
+        let rotated = change(c,"chat.handoff",&other,json!({"provider":"","link":"","note":"Use the west hall."}))?;
+        let summary = read(c,&rotated,current,json!({}))?;
+        let direction = shared::dispatch(c,"shared.chat.get",&general)?;
+        for view in [&summary,&direction] {
+            assert_eq!(view["record"]["deliveryForPreviousAssignment"],true);
+            assert_eq!(view["record"]["deliveryOutcome"],"Interrupted");
+            assert_eq!(view["record"]["assignmentId"],other["assignmentId"]);
+            assert_eq!(view["record"]["deliveryId"],free["deliveryId"]);
+            assert!(!view.to_string().contains(s(&busy,"assignmentId")?));
+        }
+        let compact = read(c,&rotated,current,json!({"budgetBytes":1200}))?;
+        assert!(context::fits(&compact,1200)?);
+        assert_eq!(compact["record"]["handoffNote"],"Use the west hall.");
+        assert_eq!(compact["record"]["assignmentBriefExcerpt"],"Prepare the platform.");
+        assert_eq!(compact["record"]["linkedWorkIds"][0]["workId"],"W-0001");
+        assert_eq!(compact["record"]["deliveryForPreviousAssignment"],true);
+        let prior = read(c,&rotated,current,json!({"revision":rotated["revision"],"field":"deliveryResult"}))?;
+        assert_eq!(prior["deliveryForPreviousAssignment"],true);
+        assert_eq!(prior["value"],report);
         Ok(())
     }
 

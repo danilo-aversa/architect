@@ -23,7 +23,7 @@ For a bound worker use `current_chat` first. Pass the linked UUID or supported d
 
 Give a successor the unresolved question, a case that distinguishes the alternatives and the next action. Link the responsible component to the Work Item where supported. Split independent results, such as a domain check and a UI study. Each owner should identify what the other can reuse.
 
-On a bound successor, verify the live assignment in `current_chat`. Start a Reserved assignment or resume a Busy one. Never replay a predecessor's pending write with a new identity. For isolated drills see [the measurement recipe](../architect-project-adoption/references/resume.md).
+On a bound successor, verify the live assignment in `current_chat`. When `deliveryForPreviousAssignment` is true, the result belongs to an earlier assignment on this slot. Start a Reserved assignment or resume a Busy one. Never replay a predecessor's pending write with a new identity. For isolated drills see [the measurement recipe](../architect-project-adoption/references/resume.md).
 
 For a design handoff, include both the observation and the proposed feature in the Work Item links. Cite the register case key and the headings needed to interpret it. Name the actual linked records or cases in the assignment brief. If a separate document matters, give its title or section ID. A vague reference to “the project brief” can send a successor looking for a document that does not exist.
 
