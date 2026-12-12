@@ -190,6 +190,11 @@ pub(super) fn export(
     let mut changes = Vec::new();
     let mut verified = BTreeSet::new();
     let mut wanted = BTreeSet::new();
+    let read_design = |path: &str| {
+        tree.contains_key(path)
+            .then(|| text(c, p, tree, path))
+            .transpose()
+    };
     for path in paths {
         let path = path.as_str().context("Expected source path")?;
         valid_path(path)?;
@@ -201,10 +206,7 @@ pub(super) fn export(
                 && !path.split('/').any(|p| p.eq_ignore_ascii_case(".git")),
             "Generated and internal files cannot be exported"
         );
-        let design = tree
-            .contains_key(path)
-            .then(|| text(c, p, tree, path))
-            .transpose()?;
+        let design = read_design(path)?;
         ensure!(
             design
                 .as_ref()
@@ -232,7 +234,10 @@ pub(super) fn export(
         if let Some(content) = &design {
             wanted.extend(analysis::markers(content));
         }
-        changes.push((path, source, design));
+        // Keep the checked repository bytes. The design is already pinned by
+        // the immutable tree and can be read one file at a time after the
+        // picker IDs are known, even if the patch is too large to return.
+        changes.push((path, source));
     }
     wanted.retain(|id| !verified.contains(id));
     for (path, file) in &report.files {
@@ -248,10 +253,14 @@ pub(super) fn export(
             wanted.retain(|id| !verified.contains(id));
         }
     }
-    for (path, source, design) in changes {
-        let clean = design
-            .as_deref()
-            .map(|s| analysis::strip(s, &verified, source.as_deref().unwrap_or_default()));
+    for (path, source) in changes {
+        let clean = read_design(path)?.map(|s| {
+            if verified.is_empty() {
+                s
+            } else {
+                analysis::strip(&s, &verified, source.as_deref().unwrap_or_default())
+            }
+        });
         patch.push_str(&unified(path, source.as_deref(), clean.as_deref())?);
         ensure!(patch.len() <= 8 * 1024 * 1024, "Select fewer changes");
     }

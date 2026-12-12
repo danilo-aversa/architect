@@ -238,6 +238,26 @@ try{
  assert.ok((await extractFile(extracted.revision,modulePath)).text.includes(approve.replace('id=','id = ')));
  assert.equal(await readFile(join(root,origin),"utf8"),decisions);
  console.log("PASS extracted controls, independent destinations, authored IDs, reversed selection and stale marker evidence");
+ // Include the actual Git headers and UTF-8 bytes when checking the aggregate patch limit.
+ const catalogs=Array.from({length:16},(_,i)=>"locale/region-"+String(i).padStart(2,"0")+"/labels.json");
+ const editCatalogs=(revision,operations)=>author.call("edit_prototype_source",{id:extract,revision,requestId:randomUUID(),operations});
+ const catalog=content=>({op:"put",path:catalogs[0],text:JSON.stringify({name:"Équipe",content})+"\n"});
+ const sample=await editCatalogs(extracted.revision,[catalog("")]);
+ const small=await acquire("diff",{id:extract,revision:sample.revision,approvedPaths:[catalogs[0]]});
+ const maxBytes=8*1024*1024,fill="a".repeat(maxBytes/catalogs.length-small.totalBytes);
+ const seed=await editCatalogs(sample.revision,[catalog(fill)]);
+ const copies=await editCatalogs(seed.revision,catalogs.slice(1).map(path=>({
+  op:"copy",fromId:extract,fromRevision:seed.revision,fromPath:catalogs[0],path
+ })));
+ const selectionAt=revision=>({id:extract,revision,approvedPaths:catalogs,budgetBytes:4096});
+ const full=await acquire("diff",selectionAt(copies.revision));
+ assert.equal(full.totalBytes,maxBytes);assert.ok(full.nextOffset>0);
+ const oversized=await editCatalogs(copies.revision,[catalog(fill+"b")]);
+ const rejected=await author.raw(name,{operation:"diff",generation,...selectionAt(oversized.revision)});
+ assert.equal(rejected.isError,true);assert.match(rejected.content[0].text,/Select fewer changes/);
+ const reduced=await acquire("diff",{...selectionAt(oversized.revision),approvedPaths:catalogs.slice(1)});
+ assert.equal(reduced.totalBytes,maxBytes-maxBytes/catalogs.length);
+ console.log("PASS exact 8 MiB patch, one-byte excess and narrower retry");
  const another=randomUUID();
  await acquire("import",{id:another,requestId:randomUUID()});
  const prior={id:another,revision:"1"};
