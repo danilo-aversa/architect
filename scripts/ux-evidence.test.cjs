@@ -35,3 +35,19 @@ test("read-only MCP returns image content and refuses disabled execution",async 
  assert.equal(out[1].result.tools.length,4);assert.equal(out[2].result.content[1].type,"image");
  assert.equal(out[2].result.content[1].data,png.toString("base64"));assert.equal(out[3].result.isError,true);assert.equal(out[4].result.isError,true);
 });
+
+test("text overlap rule distinguishes measured clean, missing, truncated and actual collision evidence",()=>{
+ const {reportQuality,targetsFor}=require("../apps/desktop/ux-quality.cjs");
+ const context={scenario:"prototype:fixture",theme:"dark",state:"default",viewport:{width:850,height:580}};
+ const records=[{id:"fixture-overlap",revision:"1",key:"guideline.fixture.overlap",rule:{version:1,severity:"warning",assertion:{kind:"diagnostics",diagnostic:"text-overlap"}}}];
+ const {indices}=targetsFor(records,context);
+ const report=(coverage,findings=[])=>reportQuality(context,{coverage:{inspectedNodes:4,controls:0,...coverage},findings,counts:{"text-overlap":findings.length}},records,indices);
+ assert.equal(report({}).summary.unknown,1);
+ assert.equal(report({textLineBoxes:0}).summary.notApplicable,1);
+ assert.equal(report({textLineBoxes:4,textOverlapTruncated:false}).summary.pass,1);
+ assert.equal(report({textLineBoxes:4,textOverlapTruncated:true}).summary.unknown,1);
+ const collision={rule:"text-overlap",severity:"warning",selector:"#second",element:"Second",message:"Visible text fragments intersect",rect:{x:10,y:15,width:20,height:10},evidence:{first:"First",second:"Second"}};
+ const bad=report({textLineBoxes:4,textOverlapTruncated:false},[collision]);
+ assert.equal(bad.summary.pass,0);
+ assert.ok(bad.groups.some(g=>g.rule.id==="fixture-overlap"&&g.occurrences[0].outcome==="warning"));
+});
