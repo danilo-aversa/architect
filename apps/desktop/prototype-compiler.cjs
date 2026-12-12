@@ -48,10 +48,13 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
   }
  }
  const {webRoot,pins}=applicationRoots(manifest);
+ pins.sort((a,b)=>b.prefix.length-a.prefix.length);
+ const sortedPaths=[...paths].sort();
+ const globBudget={patterns:512,comparisons:8000000};
  const defaults={MODE:"production",DEV:false,PROD:true,SSR:false,BASE_URL:"/"};
  const environment={...defaults};
  if(acquired)for(const [key,value] of Object.entries(manifest.provenance.browserEnv??{}))if(/^VITE_[A-Z0-9_]+$/.test(key)&&typeof value==="string")environment[key]=value;
- const context=createHash("sha256").update(JSON.stringify([ts.version,manifest.entry,acquired,webRoot,pins,environment,aliases,[...paths].sort(),deps,vendor,descriptors.map(f=>f.hash)])).digest("hex");
+ const context=createHash("sha256").update(JSON.stringify([ts.version,manifest.entry,acquired,webRoot,pins,environment,aliases,sortedPaths,deps,vendor,descriptors.map(f=>f.hash)])).digest("hex");
  const packageName=s=>s.startsWith("@")?s.split("/").slice(0,2).join("/"):s.split("/")[0];
  function specifier(spec,from){
   // Keep resource semantics separate from lookup. A published component
@@ -110,16 +113,24 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
   // from either the original project or the consuming application.
   const base=pin&&("../".repeat(from.slice(pin.prefix.length).split("/").length-1)||"./");
   const env=pin?"({..."+JSON.stringify(defaults)+",BASE_URL:new URL("+JSON.stringify(base)+",import.meta.url).href})":"("+JSON.stringify(environment)+")";
+  const imports=[];
+  let names,nextId=0;
+  const bind=url=>{
+   names??=new Set(code.match(/__architectGlob_\d+/g));
+   let id;
+   do{id="__architectGlob_"+nextId++;}while(names.has(id));
+   imports.push("import * as "+id+" from "+url+";\n");
+   return id;
+  };
   function walk(n){let lit;
    if((acquired||pin)&&ts.isPropertyAccessExpression(n)&&n.expression.kind===ts.SyntaxKind.MetaProperty&&n.expression.keywordToken===ts.SyntaxKind.ImportKeyword&&n.name.text==="env"){
     replacements.push([n.getStart(tree),n.getEnd(),env]);
     return;
    }
-   if(acquired&&ts.isCallExpression(n)&&ts.isPropertyAccessExpression(n.expression)&&n.expression.expression.kind===ts.SyntaxKind.MetaProperty&&n.expression.name.text==="glob"){
-    const arg=n.arguments[0];
-    if(n.arguments.length!==1||!arg||!ts.isStringLiteralLike(arg)||/[*?{}]/.test(arg.text))throw Error(from+": only literal module paths are supported for import.meta.glob");
-    const id=JSON.stringify(arg.text),resolved=JSON.stringify(specifier(arg.text,from));
-    replacements.push([n.getStart(tree),n.getEnd(),"({["+id+"]:()=>import("+resolved+")})"]);
+   if((acquired||pin)&&ts.isCallExpression(n)&&ts.isPropertyAccessExpression(n.expression)&&
+      n.expression.expression.kind===ts.SyntaxKind.MetaProperty&&n.expression.expression.keywordToken===ts.SyntaxKind.ImportKeyword&&n.expression.name.text==="glob"){
+    const value=require("./prototype-globs.cjs").expand({ts,node:n,paths:sortedPaths,from,pin,pins,webRoot,specifier,bind,globBudget});
+    replacements.push([n.getStart(tree),n.getEnd(),value]);
     return;
    }
    if(ts.isImportDeclaration(n)||ts.isExportDeclaration(n))lit=n.moduleSpecifier;
@@ -137,6 +148,11 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
   for(const [start,end,value] of replacements.reverse()){
    // Only generated JavaScript literals can be new markup in an HTML page.
    code=code.slice(0,start)+(inline?value.replaceAll("<","\\u003c"):value)+code.slice(end);
+  }
+  if(imports.length){
+   const start=code.startsWith("#!")?code.indexOf("\n")+1:0;
+   const declarations=imports.join("");
+   code=code.slice(0,start)+(inline?declarations.replaceAll("<","\\u003c"):declarations)+code.slice(start);
   }
   return code;
  }
