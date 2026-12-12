@@ -1,7 +1,7 @@
 {
   "version": "0.24.4",
-  "build": "230",
-  "commit": "b5b5f02e81fb7687b23b962d2e7ed800275e9d2416292268db7071a960dd5cea",
-  "sha256": "c36275addeab6ba11b6c7eac17f64df4226a4a1f653314da852b5682cf3808fd",
-  "scenario": "blocks"
+  "build": "240",
+  "commit": "36d96294b89341c169d315bc378fa06e252bb5a224fd171b13555294de73234c",
+  "sha256": "be252f8628c58204c69566d8c3b614d111c75d181ce9bc6bf0704741ed7a16ed",
+  "scenario": "graph-library"
 }
