@@ -1,5 +1,5 @@
-//! Resolve immutable URL inputs and the browser fetch function without treating every local named
-//! "fetch" as HTTP. A declaration anywhere in the same scope shadows the
+//! Resolve URL inputs, local route helpers and the browser fetch function.
+//! A local named "fetch" need not be HTTP. A declaration anywhere in the same scope shadows the
 //! global, even when it follows the call. Only follow direct const aliases.
 use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
@@ -8,6 +8,7 @@ use tree_sitter::Node;
 enum Binding<'t> {
     Local,
     Constant(Node<'t>),
+    Function(Node<'t>),
     Fetch(&'static str, Node<'t>),
 }
 
@@ -184,7 +185,9 @@ impl<'s, 't> Bindings<'s, 't> {
                     } else {
                         n
                     };
-                    self.bind(src, owner, name, None)?;
+                    let helper =
+                        (n.kind() == "function_declaration").then_some(Binding::Function(n));
+                    self.bind(src, owner, name, helper)?;
                 }
             }
             if let Some(params) = n
@@ -251,7 +254,7 @@ impl<'s, 't> Bindings<'s, 't> {
 
     pub(super) fn collect(root: Node<'t>, src: &'s str, jsx: bool) -> Option<Self> {
         let mut bindings = Self::default();
-        if !jsx && !src.contains("fetch") {
+        if !jsx && !src.contains("fetch") && !src.contains("location.hash") {
             return Some(bindings);
         }
         let mut cursor = root.walk();
@@ -289,6 +292,30 @@ impl<'s, 't> Bindings<'s, 't> {
         }
     }
 
+    pub(super) fn is_global(&self, n: Node, name: &str) -> bool {
+        self.lookup(n, name).is_none()
+    }
+
+    pub(super) fn function_body(&self, callee: Node, src: &str) -> Option<Node<'t>> {
+        if callee.kind() != "identifier" {
+            return None;
+        }
+        let function = match self.lookup(callee, &src[callee.byte_range()])? {
+            Binding::Function(n) => n,
+            Binding::Constant(n)
+                if n.end_byte() <= callee.start_byte()
+                    && matches!(n.kind(), "arrow_function" | "function_expression") =>
+            {
+                n
+            }
+            _ => return None,
+        };
+        if function.child(0)?.kind() == "async" {
+            return None;
+        }
+        function.child_by_field_name("body")
+    }
+
     pub(super) fn is_fetch(&self, callee: Node, src: &str) -> bool {
         if callee.kind() == "identifier" {
             let key = &src[callee.byte_range()];
@@ -297,7 +324,7 @@ impl<'s, 't> Bindings<'s, 't> {
             }
             match self.lookup(callee, key) {
                 None => key == "fetch",
-                Some(Binding::Local | Binding::Constant(_)) => false,
+                Some(Binding::Local | Binding::Function(_) | Binding::Constant(_)) => false,
                 Some(Binding::Fetch(name, init)) => {
                     init.end_byte() <= callee.start_byte() && self.lookup(init, name).is_none()
                 }

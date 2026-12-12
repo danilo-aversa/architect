@@ -9,6 +9,7 @@ import {tmpdir} from "node:os";
 import {_electron as electron} from "playwright";
 import {openPrototypeMcp} from "./prototype-mcp-client.mjs";
 import storage from "../apps/desktop/storage.cjs";
+import {comparePixels} from "../apps/desktop/ux-visual-comparison.cjs";
 import desktop from "./desktop-test.cjs";
 
 const installation=process.env.ARCHITECT_SMOKE_APP_DIR;
@@ -216,6 +217,7 @@ try {
   const response=await client.raw("ui_screenshot",{id:capture.id});
   const png=response.content.find(v=>v.type==="image");
   await writeFile(join(out,adapter+"-"+suffix+".png"),Buffer.from(png.data,"base64"));
+  return png.data;
  };
  if(example){
   const rescan=async()=>{
@@ -364,7 +366,35 @@ try {
   await checkProfile("adventure",".sc-detail-heading h2",/The glass harbour/);
   await observe("document.querySelector('.sc-list li:first-child button').click()");
   await screen("Investigate the missing letters");
-  console.log("PASS isolated library, detail navigation, themes, workspace and scenario readiness");
+  await select("characters");await screen("No characters imported");
+  const heading=await pickElement(".sc-c-heading h1");
+  assert.equal(heading.status,"resolved");
+  assert.equal(heading.path,"src/views/CharacterLibrary.tsx");
+  for(const viewport of ["390x844","850x580","1320x850"]){
+   let baseline;
+   for(const options of [{scenario:"characters"},{parameters:{acquiredHash:"#/characters"}}]){
+    const capture=await preview("1",{...options,element:{anchor:heading.anchor},viewport});
+    assert.equal(capture.conditions.readiness.status,"settled",capture.conditions.readiness.reason);
+    assert.equal(capture.element.text,"Characters");
+    const png=await screenshot(capture,"characters-"+viewport+(baseline?"-direct":""));
+    const bytes=await app.evaluate(({nativeImage},data)=>
+     nativeImage.createFromBuffer(Buffer.from(data,"base64")).toBitmap().toString("base64"),png);
+    const pixels=Buffer.from(bytes,"base64");
+    if(baseline){
+     // Chromium occasionally rounds a few background pixels by one RGB level.
+     const {width,height}=capture.imageSize;
+     const comparison=comparePixels(baseline,pixels,width,height);
+     console.log("Characters",viewport,comparison.exactChangedPixels,"different pixels, maximum delta",comparison.maxDelta);
+     assert.ok(comparison.maxDelta<=1&&comparison.exactRatio<0.0001);
+    }
+    baseline=pixels;
+   }
+  }
+  await observe(`document.querySelector('button[aria-label="Import options"]').click()`);
+  await screen("Import character");
+  await observe(`document.querySelector('button[aria-label="Close import"]').click()`);
+  await screen("No characters imported");
+  console.log("PASS library, detail, themes, workspace, Characters F1, options and matching routes at three widths");
  }
 } finally {
  if(client)await client.close();
