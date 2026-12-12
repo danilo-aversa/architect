@@ -36,6 +36,8 @@ When membership changes, record the old result before applying the new set. Comp
 
 For an interrupted list, preserve order and repeated requests. Compare the first position you could no longer verify with the first earlier answer that changed on a fresh read. Count historical records visited as well as duplicate answers. A valid restart may cost less than checking every remaining item. Compare the same set after swapping one member for another without changing the count.
 
+When pages cross a process boundary, compare a frozen result with a reference checked once per group. Include a repeated inquiry across the gap, a correction near the beginning and an unrelated append. Count setup, work after the pause and transferred bytes separately. Check whether the snapshot discloses results the operator has yet to request.
+
 For a change of operator, test a reconnect that leaves the summary unchanged. Ask which live facts the summary omits, whether an old confirmation can still act, and who can cancel the successor's choice. Compare a fresh decision with automatically replaying the old intent.
 
 ## Identify the authoritative history
@@ -43,6 +45,8 @@ For a change of operator, test a reconnect that leaves the summary unchanged. As
 For an uncertain submission, check where the caller retains the key and exact input before the first send. Distinguish an absent record on a successful read from a failed lookup, an inaccessible archive or an identity conflict. Keep a changed precondition separate from a repeat of the old command.
 
 If backups or copies matter, compare an independent store using the same key with a copy made before the operation. The copy may retain the store ID. Let both reach the same visible state, then compare their receipts before another write. Identify the evidence that would select the authoritative history. Leave the choice open if the system cannot establish it.
+
+For a deliberate restore, test one ticket from before the copy, one from after it and one unsubmitted command that still fits the item. State which history owns each receipt and what a new action requires. Test the behavior of another writer that kept the previous copy open.
 
 ## Recover the evidence in a new conversation
 
