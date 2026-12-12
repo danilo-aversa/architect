@@ -39,7 +39,7 @@ fn hit(domain:&str,v:&Value,r:&Value,scope:&Value)->Value{
         "githubIssues"|"githubCommits"=>json!({"domain":domain,"repositoryId":r["repositoryId"],"key":v["key"],"title":title("title"),"kind":v["kind"],"state":v["state"],"url":v["url"],"provenance":"Observed"}),
         _=>Value::Null
     };
-    for key in ["bodyOffset","supersededBy","matchBasis","occurredOn"] {
+    for key in ["bodyOffset","supersededBy","matchBasis","occurredOn","modelMatch"] {
         if let Some(value) = v.get(key) { pointer[key] = value.clone(); }
     }
     pointer
@@ -122,6 +122,7 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
     ensure!(context::fits(&result,b)?,"Budget too small for selected domains; choose fewer domains");
     // Interleave instead of exhausting the budget on the first domain.
     let mut consumed=vec![0usize;groups.len()];
+    let mut hints = Vec::new();
     for rank in 0..n as usize{
         let mut order: Vec<_> = (0..groups.len()).collect();
         order.sort_by_key(|i| !groups[*i].get(rank).is_some_and(|item|
@@ -130,7 +131,9 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
             let group=&groups[i];
             let Some(item)=group.get(rank)else{continue;};
             if consumed[i]!=rank{continue;}
-            result["items"].as_array_mut().unwrap().push(item.clone());
+            let mut candidate = item.clone();
+            let hint = candidate.as_object_mut().and_then(|v| v.remove("modelMatch"));
+            result["items"].as_array_mut().unwrap().push(candidate);
             // Count the final pagination flag with the item it describes.
             result["domains"][i]["more"] = json!(upstream[i] || rank + 1 < group.len());
             if !context::fits(&result,b)?{
@@ -138,10 +141,13 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
                 result["domains"][i]["more"] = json!(true);
                 continue;
             }
+            if let Some(hint) = hint {
+                hints.push(("items",result["items"].as_array().unwrap().len()-1, hint));
+            }
             consumed[i]+=1;
         }
     }
-    context::bounded(result,b)
+    architecture::with_model_matches(context::bounded(result,b)?,b,hints)
 }
 // Resolve canonical UUIDs in the existing authored links field. Keep the
 // original text authoritative and never guess a missing or shortened ID.
@@ -495,11 +501,12 @@ pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> 
             }
         }else{result.as_object_mut().unwrap().remove("githubLinks");result.as_object_mut().unwrap().remove("githubLinksMore");}
     }
-    if let Some(found) = found {
+    let mut hints = Vec::new();
+    if let Some(mut found) = found {
         result["searchDomains"]=found["domains"].clone();
         if !context::fits(&result,optional_budget)?{result["searchDomains"]=json!([]);result["searchOmitted"]=json!(true);}
         else{
-            for v in found["items"].as_array().unwrap(){
+            for v in found["items"].as_array_mut().unwrap(){
                 if v["domain"]=="work"&&v["id"]==w{continue;}
                 let github_kind=match v["domain"].as_str(){
                     Some("githubIssues")=>Some("issues"),Some("githubCommits")=>Some("commits"),_=>None,
@@ -518,7 +525,11 @@ pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> 
                         item["id"] == v["id"] && item["documentId"] == v["documentId"])?;
                     Some((key,index))
                 });
+                let hint = v.as_object_mut().and_then(|v| v.remove("modelMatch"));
                 if let Some((key,index)) = existing {
+                    if let Some(hint) = hint.filter(|_| result[key][index]["revision"] == v["revision"]) {
+                        hints.push((key,index,hint));
+                    }
                     if let Some(offset) = v.get("bodyOffset") {
                         // A passage is only valid for the revision searched.
                         if result[key][index]["revision"] != v["revision"] {
@@ -534,8 +545,11 @@ pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> 
                     }
                     continue;
                 }
-                result["searchHits"].as_array_mut().unwrap().push(v.clone());
+                result["searchHits"].as_array_mut().unwrap().push(v.take());
                 if !context::fits(&result,optional_budget)?{result["searchHits"].as_array_mut().unwrap().pop();result["searchOmitted"]=json!(true);}
+                else if let Some(hint) = hint {
+                    hints.push(("searchHits", result["searchHits"].as_array().unwrap().len()-1, hint));
+                }
             }
         }
     }
@@ -580,6 +594,7 @@ pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> 
             append_source(&mut result["linkedArchitecture"][index], &anchor, false, &mut spare)?;
         }
     }
+    let result=architecture::with_model_matches(result,b.saturating_sub(256),hints)?;
     let reply=packet::finish(result,scope,&query,a["knownPacketRevision"].as_str(),b)?;
     context::with_resume_cursor(reply,position,b)
 }
@@ -764,6 +779,48 @@ mod tests{
         a["grant"]=json!({"collaboration":true,"architecture":true});let r=task(&mut c,&a).unwrap();
         assert_eq!(r["work"]["id"],w);assert_eq!(r["linkedArchitecture"][0]["id"],e);assert!(context::fits(&r,2048).unwrap());assert!(!r.to_string().contains("PRIVATE_RATIONALE"));
         a["budgetBytes"]=json!(1024);assert!(context::fits(&task(&mut c,&a).unwrap(),1024).unwrap());
+    }
+    #[test]
+    fn model_matches_address_one_item_without_displacing_a_hit() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = super::super::dispatch(c,"project.create",&json!({"name":"Dispatch"}))?["id"].clone();
+        let uuid = || Uuid::new_v4().to_string();
+        let (w,e,key) = (uuid(),uuid(),uuid());
+        super::super::dispatch(c,"work.save",&json!({"projectId":p,"id":w,"requestId":uuid(),
+            "title":"Review","objective":"Inspect","status":"Open","nextAction":"","owner":"","area":"","priority":"Normal","links":""}))?;
+        architecture::dispatch(c,"architecture.save",&json!({"projectId":p,"id":e,"name":"Schedule",
+            "kind":"Contract","status":"Planned","description":"Timetable","model":{"operations":[
+                {"id":uuid(),"name":"ReviewBooking","input":"Reserve"},
+                {"id":key,"name":"Reserve","errors":"Route already assigned 🚋","output":"Whole contract payload"}
+            ]}}))?;
+        let grant = json!({"architecture":true,"collaboration":true});
+        let mut query = json!({"projectId":p,"grant":grant,"query":"already assigned","domains":["architecture"]});
+        let full = search(c,&query)?;
+        let hint = &full["items"][0]["modelMatch"];
+        assert_eq!(hint,&json!({"field":"operations","itemName":"Reserve","property":"errors"}));
+        assert!(!full.to_string().contains("Whole contract payload"));
+        let selected = architecture::dispatch(c,"architecture.shared.get",&json!({"projectId":p,"id":e,
+            "revision":"1","field":hint["field"],"itemName":hint["itemName"]}))?;
+        assert_eq!(serde_json::from_str::<Value>(s(&selected,"value")?)?["id"],key);
+        let mut tight = full.clone();
+        tight["items"][0].as_object_mut().unwrap().remove("modelMatch");
+        query["budgetBytes"] = json!(context::wire_size(&tight)?);
+        assert_eq!(search(c,&query)?,tight);
+        let mut dedicated = |q:&str| architecture::dispatch(c,"architecture.shared.search",&json!({"projectId":p,"query":q}));
+        assert_eq!(dedicated("reserve")?["items"][0]["modelMatch"],
+            json!({"field":"operations","itemName":"Reserve","property":"name","more":true}));
+        assert_eq!(dedicated(&key)?["items"][0]["modelMatch"]["property"],"id");
+        assert!(dedicated("Timetable")?["items"][0].get("modelMatch").is_none());
+        let mut args = json!({"projectId":p,"id":w,"grant":grant,"query":"already assigned"});
+        assert_eq!(&task(c,&args)?["searchHits"][0]["modelMatch"],hint);
+        architecture::dispatch(c,"architecture.edge.create",&json!({"projectId":p,"id":uuid(),
+            "fromId":e,"targetKind":"work","targetId":w,"relation":"implements","rationale":"Dispatch"}))?;
+        let linked = task(c,&args)?;
+        assert_eq!(&linked["linkedArchitecture"][0]["modelMatch"],hint);
+        assert!(linked["searchHits"].as_array().unwrap().is_empty());
+        args["grant"]["architecture"] = json!(false);
+        assert!(!task(c,&args)?.to_string().contains("Reserve"));
+        Ok(())
     }
     #[test]
     fn task_architecture_continues_the_preview_and_pages_standalone() {
