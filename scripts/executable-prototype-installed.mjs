@@ -181,12 +181,63 @@ async function screenshot(capture,name){
 }
 const preview=(id,revision,operation="capture",more={})=>reviewer.call("ui_source_preview",{id,revision,operation,theme:"dark",viewport:"850x580",...more});
 
+async function verifyCaptureNavigation(){
+ console.log("LAB_CAPTURE_NAVIGATION: starting isolated regression");
+ // Regression: the mounted screen and target identity must follow actual input.
+ const navId=randomUUID();
+ const nav=await edit(navId,null,{name:"QA Capture Navigation",key:"prototype.qa.capture-navigation",manifest:{kind:"web-static",entry:"index.html",viewport:"responsive"},operations:[
+  {op:"put",path:"index.html",text:'<!doctype html><html lang="en"><meta charset="utf-8"><title>Navigation regression</title><body><main data-architect-screen="overview"><h1>Overview</h1><button data-architect-id="go">Go to tasks</button><button data-architect-id="shared" data-architect-instance="primary">Overview action</button><button data-architect-id="obsolete">Overview only</button></main><main hidden data-architect-screen="tasks"><h1>Tasks</h1><button data-architect-id="shared" data-architect-instance="primary">Tasks action</button><button data-architect-id="task-only">Task only</button><button style="display:block;margin-top:1200px" data-architect-id="far-away">Offscreen task</button></main><script src="./nav.js"></script></body></html>'},
+  {op:"put",path:"nav.js",text:'document.querySelector("[data-architect-id=go]").onclick=()=>{document.querySelector("[data-architect-screen=overview]").hidden=true;document.querySelector("[data-architect-id=obsolete]").remove();document.querySelector("[data-architect-screen=tasks]").hidden=false;location.hash="/tasks";};'}
+ ]});
+ const beforeNav=await preview(navId,nav.revision);
+ assert.equal(beforeNav.screen,"overview");assert.equal(beforeNav.screenObservation.source,"marker");
+ const navSteps=[{action:"assertText",anchor:"shared",instance:"primary",text:"Overview action"},{action:"click",anchor:"go"},{action:"assertText",anchor:"shared",instance:"primary",text:"Tasks action"}];
+ const afterNav=await preview(navId,nav.revision,"inspect",{steps:navSteps,checkpoints:[1,2],element:{anchor:"shared",instance:"primary"},budgetBytes:32768});
+ assert.deepEqual(afterNav.interactions.map(s=>s.outcome),["pass","pass","pass"]);
+ assert.equal(afterNav.screen,"tasks");assert.match(afterNav.screenObservation.route,/#\/tasks$/);
+ assert.equal(afterNav.launchScreen,beforeNav.launchScreen);assert.equal(afterNav.element.text,"Tasks action");
+ assert.deepEqual(afterNav.checkpoints.map(c=>c.screen),["overview","tasks"]);
+ assert.equal(afterNav.conditions.readiness.status,"settled",afterNav.conditions.readiness.reason);
+ for(const cp of afterNav.checkpoints){
+  const details=await reviewer.call("ui_inspect",{id:cp.id});assert.equal(details.screen,cp.screen);
+ }
+ assert.equal((await reviewer.call("ui_compare",{id:afterNav.id,baselineId:beforeNav.id})).status,"incomparable");
+ const stale=await preview(navId,nav.revision,"inspect",{steps:[{action:"click",anchor:"go"},{action:"click",anchor:"obsolete"},{action:"click",anchor:"task-only"}],budgetBytes:32768});
+ assert.deepEqual(stale.interactions.map(s=>s.outcome),["pass","error"]);
+ assert.equal(stale.screen,"tasks");assert.equal(stale.interactions[1].observed.status,"missing");
+ assert.ok(stale.interactions[1].observed.alternatives.some(x=>x.anchor==="task-only"));
+ assert.ok(!stale.interactions[1].observed.alternatives.some(x=>x.anchor==="far-away"),"Rediscovery must not scroll an offscreen control into the viewport");
+ // Purge through one grant and verify every capture of that prototype disappears
+ // from both independent grants, including checkpoints, without deleting others.
+ const localNav=await author.call("ui_source_preview",{id:navId,revision:nav.revision,operation:"capture",theme:"dark",viewport:"850x580"});
+ const controlId=randomUUID();
+ const controlSource=await edit(controlId,null,{name:"QA Unrelated Capture",key:"prototype.qa.unrelated-capture",manifest:{kind:"web-static",entry:"index.html",viewport:"responsive"},operations:[{op:"put",path:"index.html",text:'<!doctype html><html lang="en"><meta charset="utf-8"><title>Control</title><body><main data-architect-screen="control">Unrelated evidence</main></body></html>'}]});
+ const control=await preview(controlId,controlSource.revision);
+ console.log("LAB_CAPTURE_NAVIGATION: checking cross-grant purge");
+ await author.call("purge_prototype_source",{id:navId,revision:nav.revision,confirm:true});
+ for(const client of [author,reviewer]){
+  const list=await client.call("ui_list",{});assert.ok(!list.captures.some(c=>c.prototypeId===navId));
+ }
+ for(const id of [beforeNav.id,afterNav.id,stale.id,...afterNav.checkpoints.map(c=>c.id)]){
+  assert.equal((await reviewer.raw("ui_screenshot",{id})).isError,true);
+  assert.equal((await reviewer.raw("ui_inspect",{id})).isError,true);
+ }
+ assert.equal((await author.raw("ui_screenshot",{id:localNav.id})).isError,true);
+ assert.equal((await reviewer.raw("ui_compare",{id:control.id,baselineId:afterNav.id})).isError,true);
+ assert.ok((await reviewer.raw("ui_screenshot",{id:control.id})).content.some(x=>x.type==="image"));
+ await author.call("purge_prototype_source",{id:controlId,revision:controlSource.revision,confirm:true});
+ console.log("LAB_CAPTURE_NAVIGATION_PASS observed screens, checkpoint metadata, stable visible targets, stale target recovery and cross-grant purge");
+}
+
 try{
  await launch();
  await click(page,"Select project");await page.getByRole("menuitem",{name:"New project",exact:true}).click();
  await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Architect");await click(page,"Create project");
  project=await page.evaluate(async()=>(await window.architect.call("project.list",{})).items.find(p=>p.name==="Architect"));assert.ok(project.id);
  await click(page,"Lab");await connect();
+ await verifyCaptureNavigation();
+ if(!process.argv.includes("--capture-navigation-only")){
+
  await verifyTextOverlap({author,reviewer,edit,preview,screenshot});
  await verifySourceQuality({author,reviewer,edit,preview,screenshot});
  const dice=await edit(ids.dice,null,{template:"dice-roller",key:"prototype.qa.dice",name:"QA Dice Roller"});
@@ -245,46 +296,7 @@ try{
  assert.equal(await observe('document.querySelector("h1").textContent'),"24 records");
  await back();console.log("LAB_SCENARIO_PASS live and isolated profiles, unchanged source revision");
 
- // Regression: the mounted screen and target identity must follow actual input.
- const navId=randomUUID();
- const nav=await edit(navId,null,{name:"QA Capture Navigation",key:"prototype.qa.capture-navigation",manifest:{kind:"web-static",entry:"index.html",viewport:"responsive"},operations:[
-  {op:"put",path:"index.html",text:'<!doctype html><html lang="en"><meta charset="utf-8"><title>Navigation regression</title><body><main data-architect-screen="overview"><h1>Overview</h1><button data-architect-id="go">Go to tasks</button><button data-architect-id="shared" data-architect-instance="primary">Overview action</button><button data-architect-id="obsolete">Overview only</button></main><main hidden data-architect-screen="tasks"><h1>Tasks</h1><button data-architect-id="shared" data-architect-instance="primary">Tasks action</button><button data-architect-id="task-only">Task only</button><button style="display:block;margin-top:1200px" data-architect-id="far-away">Offscreen task</button></main><script src="./nav.js"></script></body></html>'},
-  {op:"put",path:"nav.js",text:'document.querySelector("[data-architect-id=go]").onclick=()=>{document.querySelector("[data-architect-screen=overview]").hidden=true;document.querySelector("[data-architect-id=obsolete]").remove();document.querySelector("[data-architect-screen=tasks]").hidden=false;location.hash="/tasks";};'}
- ]});
- const beforeNav=await preview(navId,nav.revision);
- assert.equal(beforeNav.screen,"overview");assert.equal(beforeNav.screenObservation.source,"marker");
- const navSteps=[{action:"assertText",anchor:"shared",instance:"primary",text:"Overview action"},{action:"click",anchor:"go"},{action:"assertText",anchor:"shared",instance:"primary",text:"Tasks action"}];
- const afterNav=await preview(navId,nav.revision,"inspect",{steps:navSteps,checkpoints:[1,2],element:{anchor:"shared",instance:"primary"},budgetBytes:32768});
- assert.deepEqual(afterNav.interactions.map(s=>s.outcome),["pass","pass","pass"]);
- assert.equal(afterNav.screen,"tasks");assert.match(afterNav.screenObservation.route,/#\/tasks$/);
- assert.equal(afterNav.launchScreen,beforeNav.launchScreen);assert.equal(afterNav.element.text,"Tasks action");
- assert.deepEqual(afterNav.checkpoints.map(c=>c.screen),["overview","tasks"]);
- assert.equal(afterNav.conditions.readiness.status,"settled",afterNav.conditions.readiness.reason);
- for(const cp of afterNav.checkpoints){
-  const details=await reviewer.call("ui_inspect",{id:cp.id});assert.equal(details.screen,cp.screen);
- }
- assert.equal((await reviewer.call("ui_compare",{id:afterNav.id,baselineId:beforeNav.id})).status,"incomparable");
- const stale=await preview(navId,nav.revision,"inspect",{steps:[{action:"click",anchor:"go"},{action:"click",anchor:"obsolete"},{action:"click",anchor:"task-only"}],budgetBytes:32768});
- assert.deepEqual(stale.interactions.map(s=>s.outcome),["pass","error"]);
- assert.equal(stale.screen,"tasks");assert.equal(stale.interactions[1].observed.status,"missing");
- assert.ok(stale.interactions[1].observed.alternatives.some(x=>x.anchor==="task-only"));
- assert.ok(!stale.interactions[1].observed.alternatives.some(x=>x.anchor==="far-away"),"Rediscovery must not scroll an offscreen control into the viewport");
- // Purge through one grant and verify every capture of that prototype disappears
- // from both independent grants, including checkpoints, without deleting others.
- const localNav=await author.call("ui_source_preview",{id:navId,revision:nav.revision,operation:"capture",theme:"dark",viewport:"850x580"});
- const control=await preview(scenarioId,scenarioSource.revision);
- await author.call("purge_prototype_source",{id:navId,revision:nav.revision,confirm:true});
- for(const client of [author,reviewer]){
-  const list=await client.call("ui_list",{});assert.ok(!list.captures.some(c=>c.prototypeId===navId));
- }
- for(const id of [beforeNav.id,afterNav.id,stale.id,...afterNav.checkpoints.map(c=>c.id)]){
-  assert.equal((await reviewer.raw("ui_screenshot",{id})).isError,true);
-  assert.equal((await reviewer.raw("ui_inspect",{id})).isError,true);
- }
- assert.equal((await author.raw("ui_screenshot",{id:localNav.id})).isError,true);
- assert.equal((await reviewer.raw("ui_compare",{id:control.id,baselineId:afterNav.id})).isError,true);
- assert.ok((await reviewer.raw("ui_screenshot",{id:control.id})).content.some(x=>x.type==="image"));
- console.log("LAB_CAPTURE_NAVIGATION_PASS observed screens, checkpoint metadata, stable visible targets, stale target recovery and cross-grant purge");
+
 
 
 
@@ -497,6 +509,7 @@ export function Signal(){
  await viewer.waitFor({state:"detached"});assert.equal((await author.raw("resolve_prototype_element",{reference:ref})).isError,true);
  console.log("P06_PASS exact-revision DOM quality findings, screenshot comparison, guest crash recovery, capture cancellation, project switch, scope revocation and purge");
  console.log(systemPaste?"PICKER_SYSTEM_CTRL_V_PASS":"PICKER_ISOLATED_CLIPBOARD_PASS");
-}finally{
+ }
+}catch(error){console.error(error);throw error;}finally{
  try{await close();}finally{await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:200});}
 }

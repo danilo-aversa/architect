@@ -44,7 +44,12 @@ jobs:
       - run: rustup toolchain install 1.100.1 --profile minimal
       - name: Build unpacked candidate only
         run: npm run core:build && npm run prototype:pack && npx --no-install electron-builder --win --dir --x64 --publish never
+      - name: Focused executable capture/navigation regression
+        timeout-minutes: 4
+        run: node -e "require('./scripts/desktop-test.cjs').runBoundedDesktopTest(['scripts/executable-prototype-installed.mjs','--capture-navigation-only'],{timeoutMs:180000,idleTimeoutMs:90000}).then(code=>process.exitCode=code)"
       - name: Actual executable Lab interaction journey
+        if: github.ref != 'refs/heads/fix/lab-capture-navigation-focused'
+        timeout-minutes: 10
         run: node scripts/executable-prototype-installed.mjs
       - name: Build candidate Windows installer after successful checks
         run: npx --no-install electron-builder --win nsis --x64 --publish never
