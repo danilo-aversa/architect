@@ -189,6 +189,53 @@ async function checkBackup(projectId){
   await call("context.changes",{projectId,since:resumeCursor});
   console.log("PASS backup isolation, original and restored revisions diverged safely, stale cursor refused");
 }
+async function maintenanceJourney(){
+  const {utimes,access}=await import("node:fs/promises");
+  const config=storage.ensureDirs(storage.defaults(join(root,"maintenance")));
+  storage.saveConfig(join(root,"maintenance.json"),config,{create:true});
+  const policyFile=join(config.paths.configuration,"janitor-policy.json");
+  await writeFile(policyFile,'{"cacheMB":');
+  const log=join(config.paths.logs,"architect.log.1");
+  const unknown=join(config.paths.logs,"team-retrospective.txt");
+  const retained=join(config.paths.backups,"architect.log.1");
+  const old=new Date(Date.now()-5*86400000);
+  for(const path of [log,unknown,retained]){
+    await writeFile(path,"retention fixture");
+    await utimes(path,old,old);
+  }
+  await start("maintenance",false);
+  const project=await call("project.create",{name:"Fleet archive",root:null});
+  const status=()=>page.evaluate(()=>window.architect.janitorStatus());
+  const button=name=>page.getByRole("button",{name,exact:true}).first();
+  await button("Settings").click();
+  const warning=page.getByText("Invalid saved maintenance policy; defaults used.",{exact:true});
+  await warning.waitFor();
+  assert.equal((await status()).policy.logDays,14);
+  await access(log);
+  console.log("PASS invalid policy reported, five-day log retained under defaults");
+  await page.getByText("Maintenance policy",{exact:true}).first().click();
+  await page.getByRole("spinbutton",{name:"Log retention (days)",exact:true}).fill("2");
+  await button("Save maintenance policy").click();
+  await page.waitForFunction(async()=> (await window.architect.janitorStatus()).policy.logDays===2);
+  assert.equal(JSON.parse(await readFile(policyFile,"utf8")).logDays,2);
+  await button("Refresh usage").click();
+  await button("Clean now").click();
+  await page.waitForFunction(async()=> (await window.architect.janitorStatus()).last?.reason==="manual");
+  await assert.rejects(access(log),{code:"ENOENT"});
+  for(const path of [unknown,retained])assert.equal(await readFile(path,"utf8"),"retention fixture");
+  const after=await status();
+  const stale=await warning.isVisible();
+  console.log("Policy after save and cleanup",JSON.stringify({policy:after.policy,warning:after.warning,visible:stale}));
+  await app.close();
+  await start("maintenance",false);
+  const reopened=await status();
+  assert.equal(reopened.warning,"");
+  assert.equal(reopened.policy.logDays,2);
+  assert.ok((await call("project.list")).items.some(p=>p.id===project.id));
+  console.log("PASS retention and project survived restart, unknown files and backups preserved");
+  assert.equal(after.warning,"","Saved maintenance settings must clear the defaults warning");
+  assert.equal(stale,false);
+}
 async function coordinationJourney(){
   await start("coordination");
   const {id:projectId}=await call("project.create",{name:"Dispatch operations",root:null});
@@ -489,6 +536,7 @@ try {
   else if(expected.scenario==="knowledge") await knowledgeJourney();
   else if(expected.scenario==="documents") await documentsJourney();
   else if(expected.scenario==="coordination") await coordinationJourney();
+  else if(expected.scenario==="maintenance") await maintenanceJourney();
   else if(expected.scenario==="portable") await portableJourney();
   else throw Error("Unknown installed scenario");
 } finally {
