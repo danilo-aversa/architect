@@ -1308,6 +1308,98 @@ async function workspaceJourney(){
   await check(original,"Desk A – lock refused");
   console.log("PASS empty destination untouched, prior selection and both histories preserved");
 }
+async function taskPacketJourney(){
+  await start("task");
+  const {id:projectId}=await call("project.create",{name:"Timetable migration",root:null});
+  const documentId=randomUUID(),sectionId=randomUUID();
+  await call("document.save",{projectId,id:documentId,title:"Platform routing",summary:"Assisted transfers"});
+  const section={projectId,documentId,id:sectionId,title:"East platform access",body:"Arrivée 08:15 🚆",parentId:null};
+  await call("document.section.save",section);
+  const note={projectId,id:randomUUID(),title:"Service times",summary:"Use revised handover",body:"Night platform",
+    kind:"Decision",visibility:"AI",provenance:"Declared",revision:null};
+  await call("note.save",note);
+  const work={projectId,id:randomUUID(),requestId:randomUUID(),title:"Confirm the transfer and arrange passenger assistance",
+    objective:"Confirm access in Zürich. ".repeat(12),status:"In progress",owner:"Night",area:"Dispatch",priority:"Normal",
+    nextAction:"Find the final transfer time in the attached evidence before authorizing passenger service for the current period.",
+    links:[note.id,sectionId.toUpperCase(),note.id].join("\n")};
+  const item=await call("work.save",work);
+  const query=sectionId.toUpperCase();
+  async function connect(share){
+    const path=await page.evaluate(async({projectId,documentId})=>{
+      await window.architect.mcpSelectProject(projectId);
+      return (await window.architect.mcpEnable(projectId,false,{collaboration:true,documentId},"local")).configPath;
+    },{projectId,documentId:share?documentId:null});
+    const client=openPrototypeMcp(join(dest,"resources","core","architect-mcp.exe"),path);
+    await client.start();
+    assert.equal((await client.call("project_overview",{})).projectId,projectId);
+    return client;
+  }
+  async function read(client,budgetBytes,knownPacketRevision){
+    const raw=await client.raw("context_for_task",{id:item.workId,query,budgetBytes,knownPacketRevision});
+    assert.ok(!raw.isError,JSON.stringify(raw.content));
+    const reply=JSON.parse(raw.content[0].text);
+    const bytes=Buffer.byteLength(JSON.stringify(raw));
+    assert.ok(bytes<=budgetBytes,"MCP envelope exceeded requested budget");
+    console.log("Task read",budgetBytes,bytes,reply.unchanged?"unchanged":reply.changed?"delta":"full");
+    return reply;
+  }
+  const merge=(packet,response)=>{
+    if(!response.changed)return response;
+    const updated={...packet,...response.changed,packetRevision:response.packetRevision,changeCursor:response.changeCursor};
+    for(const key of response.removed??[])delete updated[key];
+    return updated;
+  };
+  let saved;
+  const reader=await connect(true);
+  try{
+    const compact=await read(reader,1024);
+    assert.equal(compact.work.nextActionExcerpt,work.nextAction);
+    assert.equal(compact.linkedDocuments[0].id,sectionId);
+    assert.equal(compact.linkedDocuments[0].documentId,documentId);
+    assert.equal(compact.linkedDocuments[0].revision,"1");
+    assert.equal((await reader.call("get_document_section",{id:sectionId,documentId,bodyOffset:0,revision:"1"})).value,section.body);
+    const first=await read(reader,4096);
+    assert.ok(first.packetRevision);
+    assert.deepEqual(first.linkedKnowledge.map(v=>v.id),[note.id]);
+    assert.deepEqual(first.linkedDocuments.map(v=>v.id),[sectionId]);
+    assert.equal((await read(reader,4096,first.packetRevision)).unchanged,true);
+    const edited=await reader.raw("update_document_section",{id:sectionId,documentId,body:"Rejected",revision:"1"});
+    assert.equal(edited.isError,true);
+    await call("document.section.save",{...section,revision:"1",body:"Departure 08:45 🚆"});
+    await call("note.save",{...note,revision:"1",visibility:"Local"});
+    const delta=await read(reader,4096,first.packetRevision);
+    assert.ok(!delta.unchanged);
+    const second=merge(first,delta);
+    const fresh=await read(reader,4096);
+    for(const name of ["work","rules","linkedDocuments","linkedKnowledge","linkedArchitecture","searchHits","packetRevision"]){
+      assert.deepEqual(second[name],fresh[name],name);
+    }
+    assert.equal(second.linkedDocuments[0].revision,"2");
+    assert.ok(!JSON.stringify(second).includes(note.id));
+    saved=second.packetRevision;
+    console.log("PASS task differential read after document edit and private decision, exact active link in 1024 bytes");
+  }finally{await reader.close();}
+  await page.evaluate(()=>window.architect.mcpDisable("local"));
+  const limited=await connect(false);
+  try{
+    const view=await read(limited,4096,saved);
+    assert.ok(!view.unchanged&&!view.changed);
+    assert.equal(view.work.id,item.id);
+    assert.ok(!view.linkedDocuments?.length);
+    assert.ok(!JSON.stringify(view).includes(section.title));
+    assert.equal((await limited.raw("get_document_section",{documentId,id:sectionId})).isError,true);
+  }finally{await limited.close();}
+  await app.close();
+  await start("task",false);
+  const restored=await connect(true);
+  try{
+    const view=await read(restored,4096);
+    assert.equal(view.linkedDocuments[0].revision,"2");
+    assert.ok(!view.linkedKnowledge?.length);
+    assert.equal((await restored.call("get_document_section",{documentId,id:sectionId,revision:"2",bodyOffset:0})).value,"Departure 08:45 🚆");
+    console.log("PASS task grant narrowed, new connection and revision persisted across restart");
+  }finally{await restored.close();}
+}
 async function githubJourney(){
   await start("triage");
   const {id:projectId}=await call("project.create",{name:"Upstream dispatch triage",root:null});
@@ -1718,6 +1810,7 @@ try {
   else if(expected.scenario==="coordination") await coordinationJourney();
   else if(expected.scenario==="maintenance") await maintenanceJourney();
   else if(expected.scenario==="github") await githubJourney();
+  else if(expected.scenario==="task-context") await taskPacketJourney();
   else if(expected.scenario==="workspace") await workspaceJourney();
   else if(expected.scenario==="headings") await headingJourney();
   else if(expected.scenario==="worker-source") await workerRepositoryJourney();
