@@ -296,6 +296,100 @@ async function blocksJourney(){
   await start("arrivals",false);
   await verify("after transfer and restart");
 }
+async function routesJourney(){
+  const folder=join(root,"regional");
+  await mkdir(folder);
+  await writeFile(join(folder,"index.html"),'<!doctype html><html><body><h1>Depot report</h1><a href="summary.html?lang=fr">France</a> <a href="summary.html?lang=it">Italy</a></body></html>');
+  const report='<!doctype html><html><body><h1 id="heading">Regional report</h1><nav></nav><script>'+
+    'const language=new URLSearchParams(location.search).get("lang");'+
+    'for(const page of ["ledger","sales"]){let link=document.createElement("a");link.href="#/"+page;link.textContent=page;link.style.display="block";document.querySelector("nav").append(link)}'+
+    'document.getElementById("heading").textContent=language+" "+location.hash;</script></body></html>';
+  await writeFile(join(folder,"summary.html"),report);
+  await start("regional");
+  const button = name=>page.getByRole("button",{name,exact:true}).first();
+  const projectName="Depots – Milano";
+  await button("Select project").click();
+  await page.getByRole("menuitem",{name:"New project",exact:true}).click();
+  await page.getByRole("textbox",{name:"Project name",exact:true}).fill(projectName);
+  await button("Create project").click();
+  await button("Select project").filter({hasText:projectName}).waitFor();
+  const projectId=(await call("project.list")).items[0].id;
+  await call("project.update",{projectId,root:folder,name:projectName});
+  await call("repository.scan",{projectId,full:true});
+  for(let i=0;i<200;i++){
+    if((await call("repository.status",{projectId})).status==="ready")break;
+    await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  const {scopeId}=await call("repository.share.info",{projectId});
+  const exe=join(dest,"resources","core","architect-mcp.exe");
+  const id=randomUUID(),name="Regional statements";
+  const config=await page.evaluate(async({projectId,scopeId})=>
+    (await window.architect.mcpEnable(projectId,false,{architectureShared:true,architectureWrite:true,repositoryScope:scopeId,uiLab:true},"local")).configPath,{projectId,scopeId});
+  let client=openPrototypeMcp(exe,config);
+  const preview=(revision,more={})=>client.call("ui_source_preview",{id,revision,operation:"inspect",theme:"light",viewport:"390x844",...more});
+  const chosen=[];
+  let revision;
+  try{
+    await client.start();
+    for(const budgetBytes of [512,1024,4096]){
+      const raw=await client.raw("project_overview",{budgetBytes});
+      assert.ok(!raw.isError,JSON.stringify(raw));
+      const size=Buffer.byteLength(raw.content[0].text);
+      const overview=JSON.parse(raw.content[0].text);
+      console.log("Project identity",budgetBytes,size,overview.projectId,overview.lab?.application?.build);
+      assert.equal(overview.projectId,projectId);
+      assert.ok(size<=budgetBytes);
+    }
+    const {generation}=await client.call("repository_overview",{});
+    const result=await client.call("acquire_prototype",{operation:"import",entry:"index.html",generation,id,requestId:randomUUID(),name});
+    revision=result.revision;
+    const available=(await preview(revision,{operation:"status"})).scenarios.items;
+    console.log("Regional profiles before edits",JSON.stringify(available));
+    for(const lang of ["fr","it"]){
+      const params={acquiredPage:"summary.html",acquiredQuery:"lang="+lang};
+      const found=(await preview(revision,{parameters:params,discover:{routes:true}})).discover;
+      console.log("Regional routes",lang,JSON.stringify(found.items));
+      assert.equal(found.total,2);
+      for(const proposal of found.items){
+        assert.equal(proposal.parameters.acquiredPage,params.acquiredPage);
+        assert.equal(proposal.parameters.acquiredQuery,params.acquiredQuery);
+        chosen.push(proposal);
+      }
+      const updated=await client.call("edit_prototype_source",found.edit);
+      revision=updated.revision;
+      assert.equal((await preview(revision,{parameters:params,discover:{routes:true}})).discover.total,0);
+    }
+    assert.equal(new Set(chosen.map(item=>item.id)).size,4);
+  }finally{await client.close();}
+  await app.close();
+  await start("regional",false);
+  await button("Lab").click();
+  await button(name).click();
+  const viewer=page.getByLabel("Design presentation",{exact:true});
+  const selector=viewer.getByRole("combobox",{name:"Design scenario"});
+  const guest=viewer.locator("webview");
+  await selector.waitFor();
+  const labels=[];
+  for(const item of chosen){
+    labels.push(await selector.locator("option").evaluateAll((opts,id)=>opts.find(option=>option.value===id)?.textContent,item.id));
+    await selector.selectOption(item.id);
+    const expected=item.parameters.acquiredQuery.slice(5)+" "+item.parameters.acquiredHash;
+    let actual;
+    for(let i=0;i<100;i++){
+      try{
+        const guestId=await guest.evaluate(el=>el.getWebContentsId());
+        actual=await app.evaluate(({webContents},id)=>webContents.fromId(id).executeJavaScript('document.getElementById("heading")?.textContent'),guestId);
+        if(actual===expected)break;
+      }catch{}
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    console.log("Regional selection",labels.at(-1),actual);
+    assert.equal(actual,expected);
+  }
+  assert.equal(await readFile(join(folder,"summary.html"),"utf8"),report);
+  console.log("PASS four profiles replayed correct language and page after restart");
+  assert.equal(new Set(labels).size,4,"Different locale choices should be distinguishable in the scenario selector");
+}
 async function interruptedImportJourney(){
   const {stat}=await import("node:fs/promises");
   await start("origin");
@@ -1115,6 +1209,7 @@ try {
   else if(expected.scenario==="library") await libraryJourney();
   else if(expected.scenario==="scopes") await scopeJourney();
   else if(expected.scenario==="interruption") await interruptedImportJourney();
+  else if(expected.scenario==="routes") await routesJourney();
   else if(expected.scenario==="graph-library"){
     await graphJourney();
     await app.close();
