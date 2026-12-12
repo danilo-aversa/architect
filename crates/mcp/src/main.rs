@@ -276,7 +276,7 @@ struct ContentBlockRead {
     /// Read one selected cell as a bounded value. Zero starts at the beginning; negative offsets count UTF-8 bytes from the end. Continue at nextOffset with the returned parent revision.
     cell_offset:Option<i64>,
     series_id:Option<String>,
-    /// Omit for descriptors. Use data for a selected block or source with both exact revisions.
+    /// Omit for descriptors. With id, use data with blockId or an exact unique title in query. Source requires blockId and both revisions.
     view:Option<String>,
     query:Option<String>,
     offset:Option<u64>,
@@ -819,7 +819,7 @@ impl Architect {
     async fn document_outline(&self, Parameters(a):Parameters<DocumentOutline>)->CallToolResult {self.call("document.shared.outline",a).await}
     #[tool(description="Read one active section of the explicitly shared document. Metadata by default. Supply its revision and bodyOffset=0 to read a UTF-8 window in value. Continue at nextOffset with the same revision until nextOffset is null.")]
     async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
-    #[tool(description="Find existing Knowledge or Documents blocks by title or parent before duplicating content. Reuse parent and block IDs and revisions for updates. Descriptors omit payloads. Select one block for data or source, a table cell or chart series.")]
+    #[tool(description="Find Knowledge or Documents blocks by title or parent. Select one for data, source, a table cell or chart series. Reuse parent and block IDs and revisions for updates.")]
     async fn read_content_blocks(&self, Parameters(a):Parameters<ContentBlockRead>)->CallToolResult {
         let method=match (a.document_id.is_some(),a.id.is_some()) {
             (true,true)=>"document.shared.blocks.read", (true,false)=>"document.shared.blocks.search",
