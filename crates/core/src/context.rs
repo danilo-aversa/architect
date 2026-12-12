@@ -336,6 +336,11 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
     chronology::include_successor(c,p,&mut base)?;
     if note["kind"]=="Rule"{base["ruleArea"]=note["ruleArea"].clone();}
     if !fits(&base,b.saturating_sub(256))?{base["title"]=json!(clip(s(&note,"title")?,80));base["summary"]=json!(clip(s(&note,"summary")?,100));}
+    // A nonzero body window already pins this record and revision. Avoid
+    // retransmitting the same summary on every page of the source text.
+    if a["bodyOffset"].as_u64().is_some_and(|start| start > 0) {
+        base.as_object_mut().unwrap().remove("summary");
+    }
     if note["kind"]=="Event"{base["occurredOn"]=note["occurredOn"].clone();}
     let compact_identity = || {
         let mut identity=json!({"projectId":p,"id":n,"kind":note["kind"],"revision":note["revision"]});
@@ -865,11 +870,19 @@ mod tests{
         let mut read = json!({"projectId":p,"id":note["id"],"bodyOffset":0,"budgetBytes":1024});
         let first = dispatch(&mut c, "context.get", &read).unwrap();
         assert_eq!(first["revision"], "1");
+        assert_eq!(first["summary"],"Summary");
         assert!(first["nextOffset"].as_u64().is_some_and(|offset| offset > 0));
         read["bodyOffset"] = first["nextOffset"].clone();
         assert!(dispatch(&mut c, "context.get", &read).is_err());
         read["revision"] = first["revision"].clone();
-        assert!(dispatch(&mut c, "context.get", &read).is_ok());
+        let next = dispatch(&mut c, "context.get", &read).unwrap();
+        assert!(next.get("summary").is_none());
+        assert_eq!(next["id"],first["id"]);
+        assert_eq!(next["title"],first["title"]);
+        assert_eq!(next["provenance"],first["provenance"]);
+        assert_eq!(next["bodyOffset"],first["nextOffset"]);
+        let summary=dispatch(&mut c,"context.get",&json!({"projectId":p,"id":note["id"],"revision":"1","field":"summary"})).unwrap();
+        assert_eq!(summary["value"],first["summary"]);
         dispatch(&mut c, "context.update", &json!({
             "projectId":p,"id":note["id"],"revision":"1","patch":{"body":"Revised steps."}
         })).unwrap();
