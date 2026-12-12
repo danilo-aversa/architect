@@ -162,6 +162,40 @@ try{
  assert.equal(conflict.saved,false);assert.deepEqual(conflict.conflicts,["style.css"]);
  assert.equal((await read(design.revision,"style.css")).text,upstream.replace("red","green"));
  assert.equal((await author.raw(name,{operation:"diff",id,revision:design.revision,approvedPaths,generation})).isError,true);
+ // A new button above an edited one must not steal its F1 reference.
+ const shelf=randomUUID();
+ const rowFile="actions.html";
+ const actions="<main>\n<button>Open</button>\n<button>Archive</button>\n</main>\n";
+ const readRow=async revision=>author.call("read_prototype_source",{id:shelf,revision,path:rowFile});
+ await write(rowFile,actions);
+ generation=await scan();
+ await acquire("import",{id:shelf,requestId:randomUUID(),entry:rowFile});
+ const row1=await readRow("1");
+ const anchors=text=>[...text.matchAll(/<button data-architect-id="([^"]+)">([^<]+)<\/button>/g)].map(m=>[m[2],m[1]]);
+ const original=Object.fromEntries(anchors(row1.text));
+ assert.ok(original.Open&&original.Archive);
+ const customize=await author.call("edit_prototype_source",{id:shelf,revision:"1",requestId:randomUUID(),operations:[
+  {op:"put",path:rowFile,text:row1.text.replace(">Archive<",">File away<"),expectedHash:row1.hash}
+ ]});
+ const inserted=actions.replace("<main>\n","<main>\n<button>New</button>\n");
+ await write(rowFile,inserted);
+ generation=await scan();
+ const insertedRow=await acquire("refresh",{id:shelf,revision:customize.revision,requestId:randomUUID()});
+ assert.equal(insertedRow.saved,true,JSON.stringify(insertedRow));
+ const row2=await readRow(insertedRow.revision);
+ const next=Object.fromEntries(anchors(row2.text));
+ assert.equal(next.Open,original.Open);assert.equal(next["File away"],original.Archive);
+ assert.equal(new Set(Object.values(next)).size,3);
+ const updateRow=await acquire("diff",{id:shelf,revision:insertedRow.revision,approvedPaths:[rowFile]});
+ assert.doesNotMatch(updateRow.diff,/data-architect-id/);
+ execFileSync("git",["apply","--check","-"],{input:updateRow.diff,cwd:root,windowsHide:true});
+ await write(rowFile,inserted.replace("<button>Open</button>\n",""));
+ generation=await scan();
+ const removedRow=await acquire("refresh",{id:shelf,revision:insertedRow.revision,requestId:randomUUID()});
+ assert.equal(removedRow.saved,true);
+ const remaining=Object.fromEntries(anchors((await readRow(removedRow.revision)).text));
+ assert.deepEqual(remaining,{New:next.New,"File away":original.Archive});
+ console.log("PASS stable picker references across insertion and removal above an edited control");
  const another=randomUUID();
  await acquire("import",{id:another,requestId:randomUUID()});
  const prior={id:another,revision:"1"};

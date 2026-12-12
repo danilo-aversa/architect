@@ -41,7 +41,9 @@ pub(super) fn merge(base: &str, design: &str, incoming: &str) -> Option<String> 
     let mut cursor = 0;
     let mut last = None;
     for edit in edits {
-        if edit.lines.start < cursor || last == Some(edit.lines.start) {
+        // Inserting immediately before a changed line is disjoint. Two
+        // different insertions at the same boundary are still a conflict.
+        if edit.lines.start < cursor || edit.lines.is_empty() && last == Some(edit.lines.start) {
             return None;
         }
         output.extend(lines[cursor..edit.lines.start].iter().copied());
@@ -243,6 +245,10 @@ mod tests {
     #[test]
     fn disjoint_and_overlapping_edits() {
         assert_eq!(merge("a\nb\nc", "D\nb\nc", "a\nb\nT").unwrap(), "D\nb\nT");
+        assert_eq!(
+            merge("a\nb\n", "a\nB\n", "a\nnew\nb\n").unwrap(),
+            "a\nnew\nB\n"
+        );
         assert!(merge("a\n", "d\n", "t\n").is_none());
         assert!(merge("a", "d\na", "t\na").is_none());
         assert_eq!(merge("x", "🌊", "🌊").unwrap(), "🌊");
