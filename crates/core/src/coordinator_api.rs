@@ -58,11 +58,7 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
                 let meta = json!({"projectId":p,"id":slot,"revision":bound["revision"]});
                 return shared::field_window(params,"handoffNote",&collaboration::handoff_note(c,&bound)?,meta);
             }
-            let mut view = shared::dispatch(c,"shared.chat.get",&args)?;
-            if params["field"].is_null() {
-                show_handoff(collaboration::handoff_note(c,&bound)?,&mut view,"record",context::budget(params))?;
-            }
-            Ok(view)
+            shared::collaboration(c,"shared.chat.get",&args,Some(&bound))
         },
         "context.task"=>discovery::task_for(c,params,Some(&bound)),
         "coordinator.assigned"=>{
@@ -116,6 +112,61 @@ mod tests{
         create["id"]=json!(uid());create["requestId"]=json!(uid());create.as_object_mut().unwrap().remove("title");
         assert!(save(&mut c,&create).is_err());
     }
+    #[test]
+    fn workers_can_pick_from_a_full_assignment_with_a_small_chat_budget() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(c,"project.create",&json!({"name":"Dispatch"}))?["id"].clone();
+        let slot = uid();
+        let created = collaboration::dispatch(c,"chat.create",&json!({"projectId":p,"requestId":uid(),
+            "id":slot,"label":"Relay","role":"Night","area":"","provider":"","link":""}))?;
+        let mut ids = Vec::new();
+        let mut titles = Vec::new();
+        for n in 0..16 {
+            let id = uid();
+            let title = format!("Train {n} → Zürich");
+            direction(c,"coordinator.work.save",&json!({"projectId":p,"requestId":uid(),"id":id,
+                "title":title,"status":"Open","objective":"","nextAction":"","owner":"","area":"",
+                "priority":"Normal","links":""}))?;
+            ids.push(id);
+            titles.push(title);
+        }
+        let brief = "Check Train 15 first.";
+        let mut state = direction(c,"coordinator.reserve",&json!({"projectId":p,"requestId":uid(),
+            "id":slot,"conversationId":created["conversationId"],"revision":"1","workIds":ids,"brief":brief}))?;
+        state = collaboration::dispatch(c,"chat.handoff",&json!({"projectId":p,"requestId":uid(),
+            "id":slot,"conversationId":state["conversationId"],"revision":state["revision"],
+            "note":"Use the east hall.","provider":"","link":""}))?;
+        let read = |c: &mut Connection, b: usize| worker(c,&json!({"projectId":p,"slotId":slot,
+            "conversationId":state["conversationId"],"method":"coordinator.current",
+            "params":{"projectId":p,"budgetBytes":b}}));
+        for b in [1024,1280,1536,1792,2048,2304,2560,3072,6144] {
+            let r = read(c,b)?;
+            assert!(context::fits(&r,b)?);
+            assert_eq!(r["record"]["handoffNote"],"Use the east hall.", "budget {b}");
+            if let Some(items) = r["record"]["linkedWorkIds"].as_array() {
+                assert_eq!(items.len(),16);
+                for (i,item) in items.iter().enumerate() {
+                    assert_eq!(item["workId"],format!("W-{:04}",i+1));
+                    if b == 2048 || b == 6144 || item.get("title").is_some() {
+                        assert_eq!(item["title"],titles[i]);
+                    }
+                    if b == 6144 {
+                        assert_eq!(item["id"],ids[i]);
+                        assert_eq!(item["status"],"Open");
+                    }
+                }
+            } else { assert!(b < 2048); }
+            if b >= 2048 { assert_eq!(r["record"]["assignmentBriefExcerpt"],brief); }
+        }
+        let renamed = "駅 \"North\" ".repeat(23) + "terminal";
+        direction(c,"coordinator.work.save",&json!({"projectId":p,"id":ids[0],"requestId":uid(),
+            "revision":"1","title":renamed}))?;
+        assert_eq!(read(c,6144)?["record"]["linkedWorkIds"][0]["title"],renamed);
+        let general = shared::dispatch(c,"shared.chat.get",&json!({"projectId":p,"id":slot}))?;
+        assert!(general["record"]["linkedWorkIds"][0].get("title").is_none());
+        Ok(())
+    }
+
     #[test]
     fn successor_reads_only_the_note_for_its_current_assignment() -> Result<()> {
         let c = &mut init(Connection::open_in_memory()?)?;

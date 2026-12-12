@@ -93,7 +93,41 @@ pub(super) fn field_window(a:&Value,field:&str,value:&Value,mut meta:Value)->Res
 pub(super) fn check_revision(a:&Value,v:&Value)->Result<()>{
     if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(v["revision"]==expected,"Record changed; retrieve current revision");}Ok(())
 }
-fn collaboration(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
+// The worker already has the assigned Work IDs. Preserve the selected list
+// and note before spending any spare space on complete, live titles.
+fn fit_assignment(view: &mut Value, chat: &Value, limit: usize) -> Result<()> {
+    let Some(rows) = chat["linkedWorkItems"].as_array().filter(|v| !v.is_empty()) else { return Ok(()); };
+    if view["record"].get("linkedWorkIds").is_none() {
+        // The full list did not fit. Every displayed Work ID is accepted by
+        // assigned_work and context_for_task. Never imply a partial assignment.
+        view["record"]["linkedWorkIds"] = Value::Array(rows.iter()
+            .map(|w| object_fields(w,&["workId"])).collect());
+        if !fits(view,limit)? {
+            view["record"].as_object_mut().unwrap().remove("linkedWorkIds");
+            return Ok(());
+        }
+        // Keep a short brief with the IDs when the original view lost both.
+        let brief = &chat["currentAssignment"]["payload"]["brief"];
+        if brief.as_str().is_some_and(|s| s.len() <= 192) {
+            view["record"]["assignmentBriefExcerpt"] = brief.clone();
+            if !fits(view,limit)? {
+                view["record"].as_object_mut().unwrap().remove("assignmentBriefExcerpt");
+            }
+        }
+    }
+    let mut spare = limit.saturating_sub(context::wire_size(view)?).min(1024);
+    let empty = context::wire_size(&json!({}))?;
+    for (item, row) in view["record"]["linkedWorkIds"].as_array_mut().unwrap().iter_mut().zip(rows) {
+        let cost = context::wire_size(&json!({"title":row["title"]}))? - empty + 1;
+        if cost <= spare {
+            item["title"] = row["title"].clone();
+            spare -= cost;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn collaboration(c:&mut Connection,m:&str,a:&Value,bound:Option<&Value>)->Result<Value>{
     let mut args=project_args(a)?;
     match m{
         "shared.work.list"|"shared.chat.list"=>{
@@ -155,6 +189,14 @@ fn collaboration(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                         if !fits(&meta, budget(a))? { meta["detailFields"].as_array_mut().unwrap().pop(); }
                     }
                 }
+            } else if let Some(slot) = bound {
+                if r["deliveryId"].is_null() && r["assignmentId"].is_string() {
+                    let record = meta["record"].as_object_mut().unwrap();
+                    record.remove("deliveryOutcome");
+                    record.remove("deliveryResultExcerpt");
+                }
+                coordinator_api::show_handoff(collaboration::handoff_note(c,slot)?,&mut meta,"record",budget(a))?;
+                fit_assignment(&mut meta,&r,budget(a))?;
             }
             bounded(meta,budget(a))
         },
@@ -284,7 +326,7 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     }
 }
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
-    if m.starts_with("shared.register."){register(c,m,a)}else{collaboration(c,m,a)}
+    if m.starts_with("shared.register."){register(c,m,a)}else{collaboration(c,m,a,None)}
 }
 #[cfg(test)]
 mod tests{
