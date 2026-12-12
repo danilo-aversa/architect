@@ -657,7 +657,7 @@ impl Architect {
     async fn repository_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("repository.shared.status",a).await}
     #[tool(description="Read bounded file changes between the two latest completed scans of the explicitly shared repository. An incomplete comparison cannot prove that a path was removed.")]
     async fn repository_changes(&self, Parameters(a):Parameters<RepositoryChanges>)->CallToolResult {self.call("repository.shared.changes",a).await}
-    #[tool(description="Search the shared snapshot. Syntax hits are observations. For partial results use kind=coverage, query=the previous kind, same path and generation. Continue at nextOffset.")]
+    #[tool(description="Search the shared snapshot. Check rescanReason on an exact file. For partial results use kind=coverage, query=previous kind, same path and generation. Continue at nextOffset.")]
     async fn search_repository(&self, Parameters(a):Parameters<RepositorySearch>)->CallToolResult {self.call("repository.shared.search",a).await}
     #[tool(description="Read one indexed UTF-8 file. Use startByte with optional endByte (continue at nextOffset), or ranges for 1–8 exact excerpts in order that fit together. Byte ends are exclusive. Refuses changed files.")]
     async fn read_source(&self, Parameters(a):Parameters<SourceRead>)->CallToolResult {self.call("repository.shared.read",a).await}
