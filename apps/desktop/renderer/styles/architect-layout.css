@@ -924,6 +924,22 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .wb-shell .top>.window-controls .wb-icon-button:not(:disabled):hover{background:var(--wb-hover)}
 .wb-shell .top>.window-controls .wb-icon-button:last-child:not(:disabled):hover{background:var(--wb-danger);color:var(--wb-inverse)}
 .wb-shell .top>.window-controls .wb-icon-button:focus-visible{outline-offset:-2px}
+@media(max-width:760px){
+ .wb-shell .top{position:relative;gap:8px;padding-inline:8px}
+ .top>.window-controls{flex:none}
+ .wb-shell .top>.wb-nav-menu-anchor{position:static;flex:0 1 auto}
+ .top .wb-nav-menu-anchor>button{max-inline-size:100%;min-inline-size:0}
+ .top .wb-nav-menu-anchor>button>span{min-inline-size:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .top .wb-nav-menu{inset-inline-start:8px;max-inline-size:calc(100vw - 16px)}
+ .top .wb-nav-menu>[role=menuitem]>span{white-space:normal;overflow-wrap:anywhere}
+}
+@media(max-width:480px){
+ .top .brand>b,.top .brand::after{display:none}
+ .ar-workspace-page>.wb-browser-tabstrip[data-fixed=true]{padding-inline:10px;--wb-browser-tab-radius:9px}
+ .ar-workspace-page>.wb-browser-tabstrip[data-fixed=true] .wb-browser-tabs{flex-wrap:wrap}
+ .ar-workspace-page>.wb-browser-tabstrip[data-fixed=true] .wb-tab{padding-inline:clamp(4px,calc(6vw - 15px),12px)}
+ .ar-workspace-page>.wb-browser-tabstrip[data-fixed=true] .wb-tab>.wb-icon{display:none}
+}
 .status{height:28px;min-height:28px}
 .sidebar .nav-footer{margin-block-start:auto;border-block-start:1px solid var(--wb-border-subtle)}
 
@@ -954,6 +970,7 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .design-viewer-tools [aria-pressed=true]{outline:2px solid var(--wb-accent)}
 .prototype-surface,.prototype-stage,.prototype-guest{position:absolute;inset:0;overflow:hidden}
 .prototype-guest webview{display:flex;width:100%;height:100%;border:0}
+.prototype-guest webview[data-light-canvas]{color-scheme:light;background-color:Canvas}
 .prototype-drag-shield{position:absolute;inset:0;z-index:4;touch-action:none;cursor:grabbing}
 .prototype-picker{position:absolute;inset:0;z-index:2;cursor:crosshair;outline:none;touch-action:none}
 .prototype-pick-outline{position:absolute;outline:2px solid Highlight;background:color-mix(in srgb,Highlight 12%,transparent);pointer-events:none}

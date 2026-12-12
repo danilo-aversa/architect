@@ -9,7 +9,7 @@ type Hit={anchor:string;instance?:string;label:string;rect:{x:number;y:number;wi
 type Scope={projectId:string;id:string};
 export type ContentSourceTarget={parentId:string;documentId?:string|null;parentRevision:string;blockId:string};
 type KeyInput={key:string;ctrlKey:boolean;altKey:boolean;shiftKey:boolean;metaKey:boolean};
-type SurfaceState={applied?:boolean;incompatible?:boolean;pathname?:string;search?:string;hash?:string;scrollX?:number;scrollY?:number;width?:number;height?:number;scale?:number};
+type SurfaceState={applied?:boolean;incompatible?:boolean;pathname?:string;search?:string;hash?:string;scrollX?:number;scrollY?:number;width?:number;height?:number;scale?:number;lightCanvas?:boolean};
 type DiagnosticFinding={rule:string;severity:string;message:string;rect:{x:number;y:number;width:number;height:number}};
 export type RevisionComparisonResult={before:{revision:string;hex:string};after:{revision:string;hex:string};comparison:{status:string;ratio?:number;reason?:string;changedPixels?:number};diff?:string};
 export type PrototypeHost={
@@ -71,7 +71,9 @@ function MountedPrototype(props:SourceProps){
  const report=useCallback(async()=>{
   const current=active.current,guestId=activeGuest(guest.current);if(!current||!guestId)return;
   try{const state=await host.prototypeSurface({projectId,id,guestId,action:"metadata"});
-   if(active.current===current&&guest.current)callbacks.current.onPresented({revision:current.revision,width:state.width??guest.current.clientWidth,height:state.height??guest.current.clientHeight,scale:state.scale??window.devicePixelRatio,cssScale:stage.current&&stage.current.clientWidth?stage.current.getBoundingClientRect().width/stage.current.clientWidth:1,toolchain:current.toolchain,scenarios:current.scenarios,scenarioId:current.scenarios?.find(s=>s.id===callbacks.current.scenarioId)?.id});
+   if(active.current!==current||!guest.current)return;
+   guest.current.toggleAttribute("data-light-canvas",state.lightCanvas===true);
+   callbacks.current.onPresented({revision:current.revision,width:state.width??guest.current.clientWidth,height:state.height??guest.current.clientHeight,scale:state.scale??window.devicePixelRatio,cssScale:stage.current&&stage.current.clientWidth?stage.current.getBoundingClientRect().width/stage.current.clientWidth:1,toolchain:current.toolchain,scenarios:current.scenarios,scenarioId:current.scenarios?.find(s=>s.id===callbacks.current.scenarioId)?.id});
   }catch{/* Navigation invalidates metadata from the previous document. */}
  },[projectId,id,host]);
  useEffect(()=>{

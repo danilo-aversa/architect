@@ -1,7 +1,12 @@
 // These functions execute in Chromium's isolated inspection world. Their only
 // inputs are bounded presentation state and paths from verified Core revisions.
 function presentation(){
- return {width:innerWidth,height:innerHeight,scale:devicePixelRatio,pathname:location.pathname,search:location.search,hash:location.hash,scrollX,scrollY};
+ // Electron composites a transparent page directly over the Lab theme.
+ // Supply the browser canvas only behind default dark text on a clear page.
+ const clear=style=>style.backgroundColor==="rgba(0, 0, 0, 0)"&&style.backgroundImage==="none";
+ const body=document.body&&getComputedStyle(document.body);
+ const lightCanvas=!!body&&body.color==="rgb(0, 0, 0)"&&clear(body)&&clear(getComputedStyle(document.documentElement));
+ return {width:innerWidth,height:innerHeight,scale:devicePixelRatio,pathname:location.pathname,search:location.search,hash:location.hash,scrollX,scrollY,lightCanvas};
 }
 function restorePresentation(state){
  const old=location.href;

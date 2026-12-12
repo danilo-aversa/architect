@@ -121,7 +121,7 @@ export function NativeInstance({node:n,onAction=()=>{},slots}:{node:StudioNode;o
   case "component.markdown-view":control=<MarkdownView source={n.value} label={n.label}/>;break;
   case "component.accordion-group":control=<Accordion label={n.label} items={labels.map((label,i)=>({id:String(i),label,content:<Text>{label}</Text>}))} opened={opened} onChange={setOpened} multiple/>;break;
   case "component.relative-date":control=<RelativeDate value={Number(n.value)||1768478400000}/>;break;
-  case "component.form":control=<Form onSubmit={event=>{event.preventDefault();action();}}><TextField label={n.label} value={value} onChange={setValue}/><Button variant={n.variant} type="submit">{n.actionLabel||"Save"}</Button></Form>;break;
+  case "component.form":control=<Form onSubmit={event=>{event.preventDefault();action();}}>{body??<><TextField label={n.label} value={value} onChange={setValue}/><Button variant={n.variant} type="submit">{n.actionLabel||"Save"}</Button></>}</Form>;break;
   case "component.field-group":control=<FieldGroup disabled={disabled}>{body??<TextField label={n.label} value={value} onChange={setValue}/>}</FieldGroup>;break;
   case "component.browser-tabs":control=<BrowserTabs tabs={tabs} active={choice} onSelect={setChoice} onMove={(from,to)=>setTabs(current=>{const a=[...current],i=a.findIndex(v=>v.id===from),j=a.findIndex(v=>v.id===to);if(i>=0&&j>=0)a.splice(j,0,a.splice(i,1)[0]);return a;})} onClose={id=>setTabs(current=>current.filter(v=>v.id!==id))}/>;break;
   case "component.activity-panel":control=<ActivityPanel activities={activities.map(a=>({...a,cancel:()=>setActivities(current=>current.map(v=>v.id===a.id?{...v,state:"cancelled"}:v))}))}/>;break;

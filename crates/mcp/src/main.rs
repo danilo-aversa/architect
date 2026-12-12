@@ -20,7 +20,7 @@ struct Config { port:u16, token:String, project_id:String }
 struct Architect {
     config_path: PathBuf,
     project: Arc<Mutex<Option<String>>>,
-    observations: Arc<Observations>,
+    observations: Arc<std::sync::OnceLock<Observations>>,
 }
 
 #[derive(Default)]
@@ -33,20 +33,39 @@ struct Observations {
 }
 
 impl Observations {
+    fn resume(config: &Path) -> Result<Self> {
+        let history = revision_pins::History::open(config)?;
+        Ok(Self {
+            sections: Mutex::new(history.resume(0)?),
+            records: Mutex::new(history.resume(1)?),
+            cells: Mutex::new(history.resume(2)?),
+            work: Mutex::new(history.resume(3)?),
+            slots: Mutex::new(history.resume(4)?),
+        })
+    }
+
     fn discovery(&self, project: &str, reply: &mut Value) -> Result<()> {
         let Some(Value::Array(receipts)) = reply.as_object_mut().and_then(|v| v.remove("revisionPins")) else {
             return Ok(());
         };
-        for mut item in receipts {
-            let pins = match item["domain"].as_str() {
-                Some("knowledge") => &self.records,
-                Some("documents") => &self.sections,
-                Some("work") => &self.work,
-                Some("chat") => &self.slots,
+        // A task can contain many links. Persist each domain in one batch.
+        let mut batches: [Vec<Value>; 4] = Default::default();
+        for item in receipts {
+            let group = match item["domain"].as_str() {
+                Some("knowledge") => 0,
+                Some("documents") => 1,
+                Some("work") => 2,
+                Some("chat") => 3,
                 _ => continue,
             };
+            batches[group].push(item);
+        }
+        for (pins, batch) in [&self.records, &self.sections, &self.work, &self.slots].into_iter().zip(batches) {
+            if batch.is_empty() { continue; }
+            let mut view = json!({});
+            view["revisionPins"] = Value::Array(batch);
             pins.lock().map_err(|_| anyhow!("Revision context unavailable"))?
-                .observe(project, &mut item, false);
+                .observe(project, &mut view, false);
         }
         Ok(())
     }
@@ -85,19 +104,28 @@ fn limit_tool_result(result: CallToolResult, budget: Option<u64>) -> CallToolRes
 }
 
 impl Architect {
+    // The bridge may start before Desktop creates the selected grant. Open
+    // the cache only after a connection file has been read successfully.
+    fn observations(&self) -> &Observations {
+        self.observations.get_or_init(|| Observations::resume(&self.config_path).unwrap_or_else(|_| {
+            eprintln!("Architect revision cache unavailable. Re-read records after restarting MCP.");
+            Observations::default()
+        }))
+    }
+
     fn pins(&self, method: &str) -> Result<Option<std::sync::MutexGuard<'_, RevisionPins>>> {
         let pins = match method {
             "document.shared.blocks.read" | "document.shared.blocks.search"
             | "document.shared.outline" | "document.shared.get"
-            | "document.shared.create" | "document.shared.update" => &self.observations.sections,
+            | "document.shared.create" | "document.shared.update" => &self.observations().sections,
             "context.blocks.read" | "context.blocks.search"
             | "context.get" | "context.search" | "context.changes" | "context.rules" | "context.decision.links"
-            | "context.create" | "context.update" => &self.observations.records,
-            "shared.register.query" | "shared.register.cell" | "shared.register.set" => &self.observations.cells,
+            | "context.create" | "context.update" => &self.observations().records,
+            "shared.register.query" | "shared.register.cell" | "shared.register.set" => &self.observations().cells,
             "shared.work.list" | "shared.work.get" | "coordinator.assigned"
-            | "coordinator.work.save" => &self.observations.work,
+            | "coordinator.work.save" => &self.observations().work,
             "shared.chat.list" | "shared.chat.get" | "coordinator.current"
-            | "coordinator.reserve" | "coordinator.start" | "coordinator.deliver" => &self.observations.slots,
+            | "coordinator.reserve" | "coordinator.start" | "coordinator.deliver" => &self.observations().slots,
             _ => return Ok(None),
         };
         Ok(Some(pins.lock().map_err(|_| anyhow!("Revision context unavailable"))?))
@@ -156,7 +184,7 @@ impl Architect {
             }
         }).await.context("Architect request timed out; retrieve the record before retrying a write")??;
         if discovery {
-            self.observations.discovery(&config.project_id, &mut response)?;
+            self.observations().discovery(&config.project_id, &mut response)?;
         }
         if let Some(mut pins) = self.pins(method)? {
             let refresh = method == "shared.register.set"
@@ -1152,7 +1180,9 @@ mod selected_project_tests {
 
     #[tokio::test]
     async fn one_bridge_follows_selected_grant_without_reinitialization() -> Result<()> {
-        let path=std::env::temp_dir().join(format!("architect-mcp-switch-{}-{}.json",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
+        let dir=std::env::temp_dir().join(format!("architect-mcp-switch-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
+        std::fs::create_dir(&dir)?;
+        let path=dir.join("mcp-local.json");
         let server=TcpListener::bind(("127.0.0.1",0)).await?;
         let port=server.local_addr()?.port();
         let host=tokio::spawn(async move {
@@ -1190,6 +1220,9 @@ mod selected_project_tests {
         std::fs::remove_file(&path)?;
         assert!(bridge.request("context.overview",json!({})).await.is_err());
         host.await?;
+        drop(bridge);
+        std::fs::remove_file(dir.join("mcp-revision-cache.sqlite"))?;
+        std::fs::remove_dir(dir)?;
         Ok(())
     }
 }

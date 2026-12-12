@@ -1,16 +1,41 @@
 //! A bridge can outlive a desktop restart or a restore. Numeric revisions
 //! alone cannot distinguish two edits made independently in different copies.
+mod history;
+pub(super) use history::History;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 
 // Each domain can keep several full outlines or search pages, never their text.
 const CAPACITY: usize = 4096;
 type Key = (String, String, i64);
 
+// Neither the project and entity IDs nor any client content need to be
+// persisted. Keep the case-folded index for unambiguous Work Item reads.
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+struct Index {
+    exact: [u8; 32],
+    folded: [u8; 32],
+}
+
+fn index((project, id, revision): Key) -> Index {
+    let prefix = Sha256::new().chain_update(revision.to_le_bytes())
+        .chain_update(project.as_bytes()).chain_update([0]);
+    let exact = prefix.clone().chain_update(id.as_bytes()).finalize().into();
+    let folded = if id.bytes().any(|b| b.is_ascii_uppercase()) {
+        prefix.chain_update(id.to_ascii_lowercase()).finalize().into()
+    } else {
+        exact
+    };
+    Index { exact, folded }
+}
+
 #[derive(Default)]
 pub(super) struct RevisionPins {
-    pins: HashMap<Key, String>,
-    order: VecDeque<Key>,
+    pins: HashMap<Index, String>,
+    order: VecDeque<Index>,
+    history: Option<History>,
+    pending: Vec<(Index, String, bool)>,
 }
 
 // Both UUIDs are primary keys across registers. A batch may omit registerId
@@ -57,16 +82,15 @@ impl RevisionPins {
     // differs only by ASCII case. Keep distinct exact IDs separate.
     pub(super) fn match_work_case(&self, project: &str, params: &mut Value) {
         if params.get("revisionPin").is_some() { return; }
-        let Some((_, id, revision)) = key(project, params) else { return };
-        let mut candidates = self.pins.iter().filter(|((p, item, rev), _)|
-            p == project && *rev == revision && item.eq_ignore_ascii_case(&id));
+        let Some(request) = key(project, params).map(index) else { return };
+        let mut candidates = self.pins.iter().filter(|(k, _)| k.folded == request.folded);
         if let (Some((_, pin)), None) = (candidates.next(), candidates.next()) {
             params["revisionPin"] = json!(pin);
         }
     }
 
     fn attach(&self, project: &str, params: &mut Value) {
-        if let Some(pin) = key(project, params).and_then(|k| self.pins.get(&k)) {
+        if let Some(pin) = key(project, params).and_then(|k| self.pins.get(&index(k))) {
             params["revisionPin"] = json!(pin);
         }
     }
@@ -90,6 +114,16 @@ impl RevisionPins {
                     }
                 }
             }
+        }
+        // Flush the complete response before the client can use the receipt,
+        // even if the stdio process is killed immediately afterwards.
+        if !self.pending.is_empty() {
+            if let Some(history) = &self.history {
+                if history.save(&self.pending).is_err() {
+                    eprintln!("Architect could not save revision history. Re-read records after restarting MCP.");
+                }
+            }
+            self.pending.clear();
         }
     }
 
@@ -115,12 +149,17 @@ impl RevisionPins {
     }
 
     fn insert(&mut self, k: Key, pin: String, refresh: bool) {
+        let k = index(k);
         // Browsing a list must not silently rebase a pending edit.
         // A fresh read or a confirmed cell write may replace a same-numbered pin.
+        if !refresh && self.pins.contains_key(&k) { return; }
+        // A second process may have a different persistent observation even
+        // when this client's own in-memory value already matches the review.
+        if self.history.is_some() {
+            self.pending.push((k, pin.clone(), refresh));
+        }
         if let Some(previous) = self.pins.get_mut(&k) {
-            if refresh {
-                *previous = pin;
-            }
+            *previous = pin;
             return;
         }
         if self.order.len() == CAPACITY {
@@ -128,7 +167,7 @@ impl RevisionPins {
                 self.pins.remove(&expired);
             }
         }
-        self.order.push_back(k.clone());
+        self.order.push_back(k);
         self.pins.insert(k, pin);
     }
 }

@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import {AuditReport,inspect,compareBaseline} from "./ux-audit.mjs";
 import {verifyQualityFixture} from "./ux-quality-fixture.mjs";
 import {installFixture} from "./ux-fixture.mjs";
+import prototypeDocument from "../apps/desktop/prototype-document.cjs";
 import {changeAppearance,openReaderIndex,openWorkspace} from "./ui-navigation.mjs";
 import reconstruction from "../apps/desktop/ux-reconstruct.cjs";
 const pack=process.argv.includes("--prototype-pack");
@@ -156,9 +157,9 @@ async function selftest(){
 }
 
 
-async function openStudioFixture(page,{withAction=false}={}){
+async function openStudioFixture(page,{withAction=false,extraNodes=[]}={}){
  const nodes=withAction?[{id:"00000000-0000-4000-8000-000000000910",kind:"Button",label:"Action",value:"",screen:"Main",targetScreen:"",variant:"primary",state:"Default",rect:{x:16,y:24,width:128,height:44}}]:[];
- await page.evaluate(nodes=>window.__uxFixture.setPrototype({revision:"1",model:{ui:{key:"prototype.fixture.editor",subtype:"Prototype",provenance:"Declared",initialScreen:"Main",nodes,scenarios:[]}}}),nodes);
+ await page.evaluate(nodes=>window.__uxFixture.setPrototype({revision:"1",model:{ui:{key:"prototype.fixture.editor",subtype:"Prototype",provenance:"Declared",initialScreen:"Main",nodes,scenarios:[]}}}),[...nodes,...extraNodes]);
  await click(page,"Chronology");
  await click(page,"Design chronology from source");
  const row=page.locator(".arch-list").getByRole("button",{name:"Prototype capture",exact:true});
@@ -453,13 +454,52 @@ async function workspaceTabsAudit(){
    await p.emulateMedia({reducedMotion:"reduce"});
    assert.equal(await registers.evaluate(e=>getComputedStyle(e.parentElement).animationName),"none");
    await records.click();assert.equal(await records.getAttribute("aria-selected"),"true");
+   for(const width of [390,320,430]){
+    await p.setViewportSize({width,height:844});
+    const fit=await list.evaluate(tabs=>{
+     const top=document.querySelector("header.top");
+     return [top,tabs,...top.querySelectorAll(".window-controls button"),...tabs.querySelectorAll("[role=tab]")].every(el=>{
+      const rect=el.getBoundingClientRect();
+      return rect.width>0&&rect.left>=0&&rect.right<=innerWidth+0.5&&el.scrollWidth<=el.clientWidth+1;
+     });
+    });
+    assert.ok(fit,"Window buttons and Knowledge tabs must fit at "+width);
+    await registers.click();assert.equal(await registers.getAttribute("aria-selected"),"true");
+    await records.click();
+   }
    assert.deepEqual(errors,[]);
   }finally{await context.close();}
  }
  report.journeys.push({name:"Chrome-style Knowledge tabs, keyboard focus, panel seam and reduced motion in both themes",status:"PASS",source:"renderer-fixture"});
 }
 
+async function checkFormAndCanvas(){
+ const page=await browser.newPage();
+ try{
+  for(const [css,expected] of [["",true],["body{background:#324365;color:white}",false],["body{background:transparent;color:white}",false]]){
+   await page.setContent("<!doctype html><style>"+css+"</style><p>Handbook</p>");
+   assert.equal((await page.evaluate(prototypeDocument.presentation)).lightCanvas,expected);
+  }
+ }finally{await page.close();}
+ const {context,p,errors}=await contextFor({width:1320,height:850},"dark");
+ try{
+  await boot(p);
+  const node=(key,label,y,parentId)=>({id:crypto.randomUUID(),componentKey:"component."+key,componentRevision:"1",
+   label,kind:key==="button"?"Button":"Frame",variant:"secondary",state:"Default",screen:"Main",value:"",targetScreen:"",
+   rect:{x:12,y,width:parentId?240:440,height:parentId?48:170},...(parentId?{parentId,slot:"body"}:{})});
+  const form=node("form","Order",10),child=node("button","Send order",12,form.id),empty=node("form","Example",210);
+  await openStudioFixture(p,{extraNodes:[form,child,empty]});
+  const dialog=p.getByRole("dialog",{name:"Prototype Studio",exact:true});
+  await dialog.getByRole("button",{name:"Select Send order",exact:true}).click();
+  assert.equal(await dialog.getByRole("textbox",{name:"Element label",exact:true}).inputValue(),"Send order");
+  assert.equal(await dialog.locator('[data-node-id="'+form.id+'"] form [data-node-id="'+child.id+'"]').count(),1);
+  assert.equal(await dialog.locator('[data-node-id="'+empty.id+'"] form button[type=submit]').count(),1);
+  assert.deepEqual(errors,[]);
+ }finally{await context.close();}
+}
+
 async function compositionAudit(){
+ await checkFormAndCanvas();
  const {context,p,errors}=await contextFor({width:1320,height:850},"dark",false,"empty-project");
  try{
   await boot(p);
