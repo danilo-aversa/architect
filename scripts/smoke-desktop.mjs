@@ -337,6 +337,7 @@ try{
  await mcpRecord.click();await page.getByText("Updated via MCP",{exact:true}).waitFor();
  await recordTools(page,"MCP record");
  const knowledgeEditor=page.getByRole("textbox",{name:"Content",exact:true});
+ const peerNotice=page.getByText("AI updated this record. Reload before saving; your draft is preserved.",{exact:true});
  const knowledgeDraft="Desktop draft started during the Knowledge refresh.";
  const refreshedBody="MCP updated the Knowledge body during a deferred refresh.";
  const knowledgeRefresh=await deferCoreReply(app,"note.get",{id},"3");
@@ -346,7 +347,7 @@ try{
   await knowledgeRefresh.wait();
   await knowledgeEditor.fill(knowledgeDraft);
   await knowledgeRefresh.release();
-  await page.getByText("AI updated this record. Reload before saving; your draft is preserved.",{exact:true}).waitFor();
+  await peerNotice.waitFor();
   assert.equal(await knowledgeEditor.inputValue(),knowledgeDraft);
  }finally{await knowledgeRefresh.release();}
  const manualRead=await deferCoreReply(app,"note.get",{id},"3");
@@ -374,13 +375,14 @@ try{
   await blockRefresh.wait();
   const {table,cell}=await openDraftTable(page);
   await blockRefresh.release();
-  await page.getByText("AI updated this record. Reload before saving; your draft is preserved.",{exact:true}).waitFor();
+  await peerNotice.waitFor();
   await verifyDraftPreventsNativeClose(app);
   assert.equal(await cell.inputValue(),"0007");
   await table.getByRole("button",{name:"Close table editor",exact:true}).click();
  }finally{await blockRefresh.release();}
  await mcpRecord.click();
  await page.getByText(updatedWithOpenBlock,{exact:true}).waitFor();
+ await peerNotice.waitFor({state:"detached"});
  console.log("MCP KNOWLEDGE BLOCK DRAFT PASS delayed refresh and native close kept open table input");
  await desktopAction(page,"AI context");
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();

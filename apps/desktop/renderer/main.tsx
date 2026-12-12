@@ -276,7 +276,7 @@ function App(){
    if(token!==detailReq.current)return;
    // A discard confirmation only applies to the draft at the time of the click.
    if(version!==draftVersion.current){setMessage(refresh?sharedNoteDraftNotice:selectionDraftNotice);return;}
-   setMessage(current=>current===selectionDraftNotice?"":current);
+   setMessage(current=>current===selectionDraftNotice||current===sharedNoteDraftNotice?"":current);
    if(!n.archived)localStorage.setItem("architect-note:"+n.projectId,n.id);
    resetDecisionDraft();setReadingEdit(false);setNote(n);setDirty(false);setHistory(null);setOld(null);
   }catch(e){if(token===detailReq.current)fail(e);}
