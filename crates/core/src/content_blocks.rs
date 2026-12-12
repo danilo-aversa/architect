@@ -657,15 +657,9 @@ fn read_table_cell(item: &Value, a: &Value, mut meta: Value, offset: i64) -> Res
     let [row] = rows.as_slice() else { bail!("The cell window requires exactly one matching row"); };
     let value = &row.cells[*index];
     ensure!(offset==0 || value.is_string(),"A byte offset requires a text value");
-    let start = if offset<0 {
-        let text=value.as_str().unwrap();
-        let mut byte=(text.len() as u64).saturating_sub(offset.unsigned_abs()) as usize;
-        while !text.is_char_boundary(byte) { byte-=1; }
-        byte as u64
-    } else { offset as u64 };
     meta["rowId"]=json!(row.id);
     meta["columnId"]=json!(column.id);
-    let window=json!({"bodyOffset":start,"revision":meta["revision"],"budgetBytes":a["budgetBytes"]});
+    let window=json!({"bodyOffset":offset,"revision":meta["revision"],"budgetBytes":a["budgetBytes"]});
     shared::field_window(&window,"value",value,meta)
 }
 
