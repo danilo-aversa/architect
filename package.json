@@ -72,6 +72,7 @@
       "apps/desktop/main.cjs",
       "apps/desktop/prototype-*.cjs",
       "apps/desktop/lab-source-interactions.cjs",
+      "build/lab-build.json",
       "build/prototype-vendor/**/*",
       "apps/desktop/preload.cjs",
       "apps/desktop/core-client.cjs",

@@ -3,6 +3,18 @@
 const {createHash}=require("node:crypto");
 const actions=new Set(["click","fill","press","assertVisible","assertText"]);
 const keys=new Set(["Tab","Enter","Escape","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," "]);
+const limits=Object.freeze({steps:24,text:512,parameters:12,timeoutMs:45000});
+function previewContract(scope){
+ const enabled=!!scope.lab&&scope.architectureShared;
+ let build={commit:null,build:null};
+ try{build=require("../../build/lab-build.json");}catch{}
+ const {analyzeDom}=require("./ux-dom.cjs");
+ return {version:2,status:enabled?"enabled":!scope.lab?"lab-disabled":"architecture-disabled",
+  application:{version:require("../../package.json").version,...build},
+  analyzer:createHash("sha256").update(analyzeDom.toString()).digest("hex"),
+  operations:["status","capture","inspect","journey"],steps:[...actions],keys:[...keys],limits,
+  features:["parameters","steps","element","scenarios","recorder","userSharedCapture"]};
+}
 const bounded=(v,max)=>typeof v==="string"&&v.length>0&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
 function target(value){
  if(!value||!bounded(value.anchor,160)||value.instance!=null&&!bounded(value.instance,160))throw Error("Choose a stable prototype element anchor");
@@ -10,11 +22,11 @@ function target(value){
 }
 function previewOptions(a){
  const parameters=a.parameters??{};
- if(typeof parameters!=="object"||Array.isArray(parameters)||Object.keys(parameters).length>12)throw Error("Invalid preview parameters");
+ if(typeof parameters!=="object"||Array.isArray(parameters)||Object.keys(parameters).length>limits.parameters)throw Error("Invalid preview parameters");
  const entries=Object.entries(parameters).sort(([a],[b])=>a.localeCompare(b));
  if(entries.some(([k,v])=>!(/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(k))||!bounded(v,160)))throw Error("Invalid preview parameter");
  const supplied=a.steps??[];
- if(!Array.isArray(supplied)||supplied.length>24)throw Error("At most 24 interaction steps are supported");
+ if(!Array.isArray(supplied)||supplied.length>limits.steps)throw Error("At most 24 interaction steps are supported");
  const steps=supplied.map(s=>{
   if(!s||!actions.has(s.action))throw Error("Unknown prototype interaction");
   if(s.action==="press"){if(!keys.has(s.key))throw Error("Unsupported prototype key");return {action:s.action,key:s.key};}
@@ -134,4 +146,4 @@ function readScenarios(file){
  });
 }
 
-module.exports={previewOptions,inspectTarget,runSteps,recordInGuest,readScenarios};
+module.exports={previewContract,limits,previewOptions,inspectTarget,runSteps,recordInGuest,readScenarios};

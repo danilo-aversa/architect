@@ -34,6 +34,12 @@ try{
   assert.ok(one);assert.deepEqual(one.inputSchema,two.inputSchema);
  }
  const overview=async client=>(await client.call("project_overview",{})).prototypeSource;
+ for(const client of [a,b]){
+  const {lab}=await client.call("project_overview",{});
+  assert.equal(lab.status,"lab-disabled");assert.equal(lab.bridgeContract,lab.version);
+  assert.equal(lab.schemaSha256,createHash("sha256").update(JSON.stringify(toolsA.find(t=>t.name==="ui_source_preview").inputSchema)).digest("hex"));
+  await client.denied("ui_list",{});
+ }
  assert.deepEqual(await overview(a),{format:"architect-source-v1",read:true,write:true,preview:false});
  assert.deepEqual(await overview(b),{format:"architect-source-v1",read:true,write:false,preview:false});
  const id=randomUUID(),page='<html><body><button data-architect-id="roll">Roll</button></body></html>';
