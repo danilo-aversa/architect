@@ -4,6 +4,7 @@ const {app,session,BrowserWindow,nativeImage}=require("electron");
 const {randomUUID,createHash}=require("node:crypto");
 const {getRuntime,safePrefs,inspectWorld,timed,originFor}=require("./prototype-runtime.cjs");
 const {inspectionExpression}=require("./ux-quality-observations.cjs");
+const {visibleRoutes,routeDiscovery}=require("./prototype-routes.cjs");
 const {normalizeFinding}=require("./ux-dom.cjs");
 const {targetsFor,reportQuality}=require("./ux-quality.cjs");
 const {runJourney}=require("./ux-quality-journeys.cjs");
@@ -108,13 +109,16 @@ async function sourceElement(lab,wc,query,q,captureId,state){
  return element;
 }
 
-function boundedPreview(result,budget=16384){
+function boundedPreview(result,budget=16384,updateRoutes){
  const fits=()=>Buffer.byteLength(JSON.stringify({resultType:"complete",content:[{type:"text",text:JSON.stringify(result)}],isError:false}))<=budget;
  if(!Number.isInteger(budget)||budget<1024||budget>32768)throw Error("Invalid preview budget");
  for(const key of ["discover","scenarios"]){
   const page=result[key];
   if(!page)continue;
-  while(page.items.length>1&&!fits()){page.items.pop();page.nextOffset=page.offset+page.items.length;}
+  while(page.items.length>1&&!fits()){
+   page.items.pop();page.nextOffset=page.offset+page.items.length;
+   if(key==="discover")updateRoutes?.();
+  }
  }
  if(!fits()&&result.interactions?.length){
   result.interactions=result.interactions.map(({index,outcome,step,reason,observed})=>({index,outcome,step,reason,observed}));
@@ -131,6 +135,8 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
  const q={id:a.id,projectId:lab.projectId,revision:a.revision},origin=originFor(q.projectId,q.id);
  if(!["status","capture","inspect","journey"].includes(a.operation))throw Error("Unknown prototype preview operation");
  const theme=a.theme??"light",viewport=a.viewport??"1320x850",options=previewOptions(a);
+ const routes=options.discover?.routes;
+ if(routes&&(!["capture","inspect"].includes(a.operation)||a.animated))throw Error("Route discovery requires a static capture or inspection");
  if(a.operation==="status"&&(options.state||options.inspect||a.scenario!=null))throw Error("Preview state and element inspection require a capture");
  if(a.operation==="journey"&&options.steps.length)throw Error("Choose a named journey or explicit interaction steps, not both");
  if(!themes.includes(theme)||!sizes.includes(viewport))throw Error("Unsupported capture theme or viewport");
@@ -188,6 +194,7 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
   let error="";wc.on("console-message",details=>{if(details.level==="error")error=String(details.message).slice(0,500);});
   const url=new URL(dep.src);for(const [key,value] of Object.entries(profile.resolved))url.searchParams.set("architect."+key,value);
   const acquired=source.manifest.provenance?.acquisition==="repository-v1";
+  if(routes&&!acquired)throw Error("Route discovery requires an acquired prototype");
   if(acquired&&!url.searchParams.has("architect.theme"))url.searchParams.set("architect.theme",theme);
   // Match scripts that sample CSS media queries only once during application startup.
   stage="initialize renderer";await win.loadURL("about:blank");check();
@@ -212,6 +219,7 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
    while(bytes.length>2*1024*1024){const w=image.getSize().width;if(w<500)throw Error("Prototype image exceeds the capture budget");image=image.resize({width:Math.floor(w*.8)});bytes=image.toPNG();}
    return bytes;
   };
+  let updateRoutes;
   const capture=async(interactions,step)=>{
    const final=step==null,recipeHash=final?state:stateFor(options.steps.slice(0,step));
    stage="settle";
@@ -219,7 +227,8 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
    const id=randomUUID();
    stage="inspect";check();
    const element=final&&options.inspect?await sourceElement(lab,wc,options.inspect,q,id,recipeHash):undefined;
-   const discover=final&&options.discover?await inspectWorld(wc,inspectTarget,{page:options.discover}):undefined;
+   let discover;
+   if(final&&options.discover&&!routes)discover=await inspectWorld(wc,inspectTarget,{page:options.discover});
    stage="DOM diagnostics";check();
    const inspected=await wc.executeJavaScriptInIsolatedWorld(997,[{code:inspectionExpression({deep:true,maxNodes:3500,maxFindings:80,qualityTargets:targets})}]);
    inspected.findings=inspected.findings.map(normalizeFinding);
@@ -239,6 +248,12 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
    }
    if(interactions.some(r=>r.outcome!=="pass"))Object.assign(readiness,{status:"unstable",reason:"Recipe did not complete"});
    if(initial.status!=="settled"&&readiness.status==="settled")Object.assign(readiness,initial);
+   if(final&&routes){
+    stage="route discovery";
+    const observed=await inspectWorld(wc,visibleRoutes,{documentURL:url.href.split("#")[0]});check();
+    observed.error=!!error;
+    ({page:discover,update:updateRoutes}=routeDiscovery(source,q,observed,options.discover,readiness,profile.resolved));
+   }
    const comparisonKey=fingerprint([q.projectId,screen,fixtureHash,recipeHash,contract.application,contract.analyzer]);
    check();
    const v={id,prototypeId:q.id,scenario:effective.state||a.operation==="journey"?scenario+":state:"+recipeHash.slice(0,20):scenario,
@@ -258,7 +273,8 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
   stage="interactions";
   const interactions=a.operation==="journey"?await runJourney("shell-keyboard","overview",win,fn=>inspectWorld(wc,fn,null)):
    await runSteps(options.steps,(fn,args)=>inspectWorld(wc,fn,args),(method,args)=>{check();return channel.sendCommand(method,args);},check,checkpoint);
-  return boundedPreview(await capture(interactions),a.budgetBytes);
+  const result=await capture(interactions);
+  return boundedPreview(result,a.budgetBytes,updateRoutes);
  };
  try{return await timed(work(),limits.timeoutMs,"Executable prototype preview timed out",stop);}
  catch(e){if(a.operation==="status"&&stage==="build"){check();return {id:q.id,revision:q.revision,state:"failed",message:String(e.message||e).slice(0,1200)};}throw Error("Source preview ("+stage+"): "+String(e.message||e));}

@@ -61,23 +61,30 @@ pub(super) fn clipped_work_fields(summary: &Value, work: &Value) -> Vec<(&'stati
 pub(super) fn fit_work_fields(
     summary: &mut Value, work: &Value, clipped: Vec<(&str, &str)>, mut spare: usize,
 ) -> Result<usize> {
+    // A longer prefix still requires a field read. Only spend space on
+    // a complete value, including any extra escaping in the MCP envelope.
+    let complete = |summary: &mut Value, key: &str, field: &str, space: usize| -> Result<Option<usize>> {
+        if s(work, field)?.len() > s(summary, key)?.len() + space { return Ok(None); }
+        let cost = context::wire_size(&work[field])? - context::wire_size(&summary[key])?;
+        if cost > space { return Ok(None); }
+        summary[key] = work[field].clone();
+        Ok(Some(cost))
+    };
     let mut partial = Vec::new();
     for (key, field) in clipped {
-        // A longer prefix still requires a field read. Only spend space on
-        // a complete value, including any extra escaping in the MCP envelope.
-        if s(work, field)?.len() <= s(summary, key)?.len() + spare {
-            let cost = context::wire_size(&work[field])? - context::wire_size(&summary[key])?;
-            if cost <= spare {
-                summary[key] = work[field].clone();
-                spare -= cost;
-                continue;
-            }
-        }
-        partial.push((key, field));
+        if let Some(cost) = complete(summary,key,field,spare)? { spare -= cost; }
+        else { partial.push((key,field)); }
     }
-    if let Some(&(key, _)) = partial.last() {
+    if let Some((&(key, last), earlier)) = partial.split_last() {
         let limit = context::wire_size(summary)? + spare;
-        summary["truncatedFields"] = json!(partial.iter().map(|(_, field)| field).collect::<Vec<_>>());
+        let mut markers = Vec::with_capacity(partial.len());
+        for &(preview, field) in earlier {
+            // Removing one selector saves its ASCII name, two escaped quotes
+            // and a comma. A short ending can cost less than that marker.
+            if complete(summary,preview,field,field.len()+5)?.is_none() { markers.push(field); }
+        }
+        markers.push(last);
+        summary["truncatedFields"] = json!(markers);
         // Pay for the marker inside an already shortened excerpt, never a sibling.
         if !fits(summary, limit)? {
             let current = s(summary, key)?;
@@ -620,6 +627,25 @@ mod tests{
                 assert!(expected.starts_with(s(item, key)?));
                 assert_eq!(fields.contains(&json!(field)), item[key] != full["value"]);
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_complete_action_can_cost_less_than_its_truncation_marker() -> Result<()> {
+        let prefix="a".repeat(120);
+        let original=json!({"nextActionExcerpt":prefix,"objectiveExcerpt":"b".repeat(200)});
+        let limit=context::wire_size(&original)?;
+        for (ending, expected) in [(" r59.",true),("🚚🚚🚚abc",true),("🚚🚚🚚abcd",false),("\"\"\"\"",false)] {
+            let work=json!({"nextAction":format!("{prefix}{ending}"),"objective":"b".repeat(500)});
+            let mut view=original.clone();
+            let clipped=clipped_work_fields(&view,&work);
+            assert_eq!(fit_work_fields(&mut view,&work,clipped,0)?,0);
+            assert!(fits(&view,limit)?);
+            assert_eq!(view["nextActionExcerpt"]==work["nextAction"],expected);
+            let fields=if expected { json!(["objective"]) } else { json!(["nextAction","objective"]) };
+            assert_eq!(view["truncatedFields"],fields);
+            assert!(s(&view,"objectiveExcerpt")?.len()>=149);
         }
         Ok(())
     }
