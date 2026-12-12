@@ -248,15 +248,19 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
     // BLOB instr returns UTF-8 bytes for the same FTS passage without display ellipses.
     // Use scoped record fields for ranking so other projects and private notes cannot reorder a cursor.
     let mut items=if let Some(query)=query::Query::parse(q){
-        let mut st=c.prepare(&format!("SELECT n.id,n.kind,n.title,n.revision,n.summary,n.provenance,n.updated_at,snippet(notes_fts,2,'','',' … ',16),
- instr(CAST(notes_fts.body AS BLOB),CAST(snippet(notes_fts,2,'','','',16) AS BLOB))-1,n.occurred_on,
+        // A title lookup identifies the record. A body snippet for the same
+        // words can point into an unrelated historical entry.
+        let exact_title = "n.title=:literal COLLATE NOCASE";
+        let mut st=c.prepare(&format!("SELECT n.id,n.kind,n.title,n.revision,n.summary,n.provenance,n.updated_at,
+ CASE WHEN {exact_title} THEN '' ELSE snippet(notes_fts,2,'','',' … ',16) END,
+ CASE WHEN {exact_title} THEN NULL ELSE instr(CAST(notes_fts.body AS BLOB),CAST(snippet(notes_fts,2,'','','',16) AS BLOB))-1 END,n.occurred_on,
  CASE WHEN :has_intent THEN (instr(:kinds, '|' || n.kind || '|')>0 OR
      n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :role_title)) ELSE 0 END AS role_match
  FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid
  WHERE notes_fts MATCH :matches AND n.project_id=:project AND n.visibility='AI' AND n.archived=0 AND (:kind='' OR n.kind=:kind) AND (:exact IS NULL OR n.id<>:exact)
  AND (:first_day IS NULL OR n.occurred_on>=:first_day) AND (:last_day IS NULL OR n.occurred_on<=:last_day){successor_filter}
  AND (NOT :explicit_role OR role_match OR n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :direct))
- ORDER BY (n.title=:literal COLLATE NOCASE) DESC,
+ ORDER BY ({exact_title}) DESC,
           CASE WHEN :has_intent AND NOT :explicit_role THEN n.rowid IN
               (SELECT rowid FROM notes_fts WHERE notes_fts MATCH :title_direct) ELSE 0 END DESC,
           role_match DESC,
@@ -1295,6 +1299,28 @@ mod tests{
         a["occurredFrom"]=json!("2024-03-01");assert!(search(&c,&a).is_err());
         a["occurredFrom"]=json!("2023-02-29");assert!(search(&c,&a).is_err());
     }
+    #[test]
+    fn exact_title_opens_the_record_but_a_passage_still_points_into_its_body() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c,"Operations");
+        let name = "W-0001 — Night routes and implementation checkpoint";
+        let body = format!("New timetable\n{}\nNight routes and implementation checkpoint for W-0001. OLD731.", "Zürich 南駅. ".repeat(600));
+        let note = add(c,&p,name,"AI",&body);
+        for title in [name.to_owned(), name.to_ascii_uppercase()] {
+            let result = search(c,&json!({"projectId":p,"query":title}))?;
+            let hit = &result["items"][0];
+            assert_eq!(hit["id"],note["id"]);
+            assert!(hit.get("bodyOffset").is_none());
+            assert_eq!(hit["excerpt"],"");
+        }
+        let result = search(c,&json!({"projectId":p,"query":"Night routes OLD731"}))?;
+        let hit = &result["items"][0];
+        let offset = hit["bodyOffset"].as_u64().unwrap() as usize;
+        assert!(offset>8000 && body[offset..].contains("OLD731"));
+        assert!(s(hit,"excerpt")?.contains("OLD731"));
+        Ok(())
+    }
+
     #[test]
     fn compact_search_keeps_the_source_passage_without_changing_the_page() -> Result<()> {
         let c = &mut init(Connection::open_in_memory()?)?;
