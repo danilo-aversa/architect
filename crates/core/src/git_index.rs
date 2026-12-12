@@ -303,7 +303,7 @@ pub(super) fn unstaged(location: &GitLocation, args: &Value) -> Result<Value> {
                 _ => "modified",
             };
             let text_eligible = content.as_ref().map_or(true, |data|
-                data.len() <= 64 * 1024 && !data.contains(&0) && std::str::from_utf8(data).is_ok()
+                data.len() <= MAX_DIFF_BYTES && !data.contains(&0) && std::str::from_utf8(data).is_ok()
             );
             items.push(json!({
                 "path":path, "status":status, "textEligible":text_eligible,
@@ -347,7 +347,7 @@ pub(super) fn unstaged_patch(location: &GitLocation, args: &Value) -> Result<Val
     ensure!((!entry.id.is_null()).then_some(entry.id) != actual, "No unstaged text content change for this path");
     let before = if entry.id.is_null() { String::new() } else { blob_text(&repo, entry.id)? };
     let after = if let Some(bytes) = &current {
-        ensure!(bytes.len() <= 64 * 1024 && !bytes.contains(&0), "Binary or large file; text comparison unavailable");
+        ensure!(bytes.len() <= MAX_DIFF_BYTES && !bytes.contains(&0), "Binary or large file; text comparison unavailable");
         std::str::from_utf8(bytes).context("Non-UTF-8 file; text comparison unavailable")?
     } else {
         ""
