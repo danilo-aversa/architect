@@ -306,6 +306,17 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
                     list[0]["title"] = json!(clip(preview, preview.len().saturating_sub(excess)));
                 }
                 ensure!(fits(&envelope(&list),b)?,"Budget too small");
+                // A compact hit can still lead straight to the matching passage.
+                // Keep the selected page, date and successor before optional text.
+                if item.get("bodyOffset").is_some() {
+                    for key in ["bodyOffset", "provenance", "excerpt"] {
+                        list[0][key] = item[key].clone();
+                        if !fits(&envelope(&list),b)? {
+                            list[0].as_object_mut().unwrap().remove(key);
+                            break;
+                        }
+                    }
+                }
             }
             break;
         }
@@ -906,6 +917,47 @@ mod tests{
         a["occurredFrom"]=json!("2024-03-01");assert!(search(&c,&a).is_err());
         a["occurredFrom"]=json!("2023-02-29");assert!(search(&c,&a).is_err());
     }
+    #[test]
+    fn compact_search_keeps_the_source_passage_without_changing_the_page() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c,"Operations");
+        let body = format!("{}\nRoute TRN736514 moved to hall K. Confirm the last transfer.", "Übergang 南駅. ".repeat(600));
+        for title in ["Night log A", "Night log B"] {
+            save_note(c,&json!({"projectId":p,"id":Uuid::new_v4().to_string(),"kind":"Note",
+                "title":title,"summary":"Dispatch notices. ".repeat(32),"body":body,
+                "visibility":"AI","provenance":"Observed"}))?;
+        }
+        add(c,&p,"Private log","Local",&body);
+        let mut args = json!({"projectId":p,"query":"TRN736514","limit":1});
+        let full = search(c,&args)?;
+        let first = &full["items"][0];
+        let offset = first["bodyOffset"].as_u64().unwrap() as usize;
+        assert!(offset > 8000 && body.is_char_boundary(offset));
+        for b in [512,640,768] {
+            args["budgetBytes"] = json!(b);
+            let page = search(c,&args)?;
+            assert!(fits(&page,b)?);
+            assert_eq!(page["nextCursor"], full["nextCursor"]);
+            let hit = &page["items"][0];
+            assert_eq!(hit["id"],first["id"]);
+            assert_eq!(hit["detailOnRequest"],true);
+            assert_eq!(hit["bodyOffset"],offset);
+            if b >= 640 {
+                assert_eq!(hit["provenance"],first["provenance"]);
+                assert_eq!(hit["excerpt"],first["excerpt"]);
+            }
+            let read = get(c,&json!({"projectId":p,"id":hit["id"],"revision":hit["revision"],
+                "bodyOffset":hit["bodyOffset"],"budgetBytes":1024}))?;
+            assert!(s(&read,"body")?.contains("TRN736514 moved to hall K."));
+        }
+        args["cursor"] = full["nextCursor"].clone();
+        let last = search(c,&args)?;
+        assert!(last["nextCursor"].is_null());
+        assert_ne!(last["items"][0]["id"],first["id"]);
+        assert_eq!(last["items"][0]["bodyOffset"],offset);
+        Ok(())
+    }
+
     #[test]
     fn search_excerpt_points_into_the_original_revision_in_utf8_bytes() {
         let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
