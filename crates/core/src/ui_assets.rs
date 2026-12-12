@@ -64,7 +64,14 @@ pub(super) fn decode(s:&str)->Result<Vec<u8>>{
 }
 pub(super) fn insert(c:&Connection,p:&str,bytes:&[u8])->Result<Value>{
     get_project(c,p)?;let(mime,w,h)=image_info(bytes,true)?;let hash=hash_value(bytes);
-    c.execute(&format!("INSERT OR IGNORE INTO ui_assets(project_id,hash,mime,width,height,bytes,created_at) VALUES(?,?,?,?,?,?,{NOW})"),params![p,hash,mime,w,h,bytes])?;
+    // The validated input reproduces this exact digest. Repair a damaged copy
+    // in place, keeping its references and creation time. Healthy retries leave the row unchanged.
+    c.execute(&format!("INSERT INTO ui_assets(project_id,hash,mime,width,height,bytes,created_at)
+        VALUES(?,?,?,?,?,?,{NOW}) ON CONFLICT(project_id,hash) DO UPDATE SET
+        mime=excluded.mime,width=excluded.width,height=excluded.height,bytes=excluded.bytes
+        WHERE ui_assets.mime<>excluded.mime OR ui_assets.width<>excluded.width
+           OR ui_assets.height<>excluded.height OR ui_assets.bytes<>excluded.bytes"),
+        params![p,hash,mime,w,h,bytes])?;
     Ok(json!({"hash":hash,"mime":mime,"width":w,"height":h,"size":bytes.len()}))
 }
 pub(super) fn import(c:&Connection,p:&str,a:&Value)->Result<Value>{
@@ -128,6 +135,38 @@ pub(super) mod tests{
         assert_eq!(error.to_string(),"PNG image data is corrupted");
         assert_eq!(count(&c,id).unwrap(),0);
     }
+    #[test]
+    fn reimport_repairs_only_the_matching_project_image() -> Result<()> {
+        let mut c = init(Connection::open_in_memory()?)?;
+        let a = super::super::dispatch(&mut c, "project.create", &json!({"name":"Dispatch"}))?;
+        let b = super::super::dispatch(&mut c, "project.create", &json!({"name":"Delivery"}))?;
+        let p = a["id"].as_str().unwrap();
+        let q = b["id"].as_str().unwrap();
+        let bytes = decode(PNG_HEX)?;
+        let asset = insert(&c, p, &bytes)?;
+        let hash = asset["hash"].as_str().unwrap();
+        insert(&c, q, &bytes)?;
+        let mut damaged = bytes.clone();
+        let idat = damaged.windows(4).position(|v| v == b"IDAT").unwrap();
+        damaged[idat + 7] ^= 1;
+        c.execute("UPDATE ui_assets SET bytes=?,created_at='2025-01-01' WHERE project_id=?",params![damaged,p])?;
+        c.execute("UPDATE ui_assets SET width=2 WHERE project_id=?", [q])?;
+        assert!(insert(&c, p, &damaged).is_err());
+        assert!(get(&c, p, hash).is_err());
+        assert_eq!(insert(&c, p, &bytes)?, asset);
+        assert_eq!(get(&c, p, hash)?["hex"], PNG_HEX);
+        assert_eq!(c.query_row("SELECT created_at FROM ui_assets WHERE project_id=?", [p], |row| row.get::<_, String>(0))?, "2025-01-01");
+        assert!(get(&c, q, hash).is_err());
+        assert_eq!(insert(&c, q, &bytes)?, asset);
+        assert_eq!(get(&c, q, hash)?["width"], 1);
+        let before = c.total_changes();
+        assert_eq!(insert(&c, q, &bytes)?, asset);
+        assert_eq!(c.total_changes(), before);
+        assert_eq!(count(&c, p)?, 1);
+        assert_eq!(count(&c, q)?, 1);
+        Ok(())
+    }
+
     #[test]
     fn historical_image_with_its_original_hash_survives_transfer() -> Result<()> {
         let mut c = init(Connection::open_in_memory()?)?;
