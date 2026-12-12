@@ -1030,6 +1030,52 @@ async function nativeCatalogueAudit(){
  }catch(e){report.errors.push({state:"native-catalogue",stage:"interaction",message:String(e).slice(0,2000)});}
  finally{await context.close();}
 }
+async function sourceReviewChoices(p){
+ await p.evaluate(()=>{
+  const call=window.architect.call;
+  const source={name:"Ledger",path:"ledger.ts",startByte:13,endByte:20,state:"Verified",revision:"1"};
+  const items=[
+   {...source,id:"first",choiceGroup:"first",attachment:"1",rationale:"Original balance"},
+   {...source,id:"second",choiceGroup:"first",attachment:"2",rationale:"Updated balance"},
+   {...source,id:"total",startByte:39,endByte:44}
+  ];
+  window.__reconnectBatches=[];
+  window.architect.call=async(method,args)=>{
+   if(method==="architecture.source.review")return {items,next:null};
+   if(method==="architecture.source.reconnect"){
+    window.__reconnectBatches.push(args.links);
+    if(window.__reconnectBatches.length===1)throw Error("Error invoking remote method 'architect:call': Error: Source link changed. Review the links again.");
+    return {reconnected:args.links.length};
+   }
+   return call(method,args);
+  };
+ });
+ await p.getByText("Index details",{exact:true}).click();
+ await p.getByRole("button",{name:"Review source links",exact:true}).click();
+ const dialog=p.getByRole("dialog",{name:"Review source links",exact:true});
+ const bulk=dialog.getByRole("checkbox",{name:/^Select all without alternatives/});
+ const first=dialog.getByRole("checkbox",{name:/Original balance/});
+ const second=dialog.getByRole("checkbox",{name:/Updated balance/});
+ const reconnect=dialog.getByRole("button",{name:"Reconnect selected (2)",exact:true});
+ await bulk.check();
+ assert.equal(await first.isChecked()||await second.isChecked(),false);
+ await first.check();await second.check();
+ assert.equal(await first.isChecked(),false);
+ await bulk.uncheck();assert.equal(await second.isChecked(),true);await bulk.check();
+ await reconnect.click();
+ await dialog.getByText("Source link changed. Review the links again.",{exact:true}).waitFor();
+ await dialog.getByRole("button",{name:"Review again",exact:true}).click();
+ await dialog.getByRole("button",{name:"Reconnect selected (0)",exact:true}).waitFor();
+ await first.check();await bulk.check();await reconnect.click();
+ await dialog.getByText("Reconnected 2 source links. History preserved.",{exact:true}).waitFor();
+ assert.equal(await dialog.getByText("Already linked",{exact:true}).count(),1);
+ assert.equal(await dialog.getByRole("checkbox").count(),0);
+ const batches=await p.evaluate(()=>window.__reconnectBatches);
+ assert.deepEqual(batches,[["second","total"],["first","total"]].map(batch=>batch.map(id=>({id,revision:"1"}))));
+ await dialog.getByRole("button",{name:"Close",exact:true}).click();
+ report.journeys.push({name:"Choose source attachment history, recheck after conflict and reconnect the independent range",status:"PASS",source:"renderer-fixture"});
+}
+
 async function journeys(){
  // Separate bounded keyboard/data-interaction scenarios on fixtures.
  const {context,p,errors}=await contextFor({width:1320,height:850},"dark");
@@ -1088,6 +1134,7 @@ async function journeys(){
   await sourceRow.click();
   await p.getByText("Current source",{exact:true}).waitFor();
   report.journeys.push({name:"Discard delayed source preview after repository snapshot changes",status:"PASS",source:"renderer-fixture"});
+  await sourceReviewChoices(p);
   if(deep){
    await boot(p);await click(p,"Knowledge");await click(p,"Search knowledge");await field(p,"Search knowledge").fill("not-a-matching-record");await p.getByText("No matching records",{exact:true}).waitFor();await capture(p,"knowledge-no-results-dark-1320x850",{axe:true});
    await field(p,"Search knowledge").fill("");await pick(p,/Fixture decision/);await click(p,"History");await p.getByText("REVISION HISTORY",{exact:true}).waitFor();await capture(p,"knowledge-history-dark-1320x850",{keyboard:true,axe:true});

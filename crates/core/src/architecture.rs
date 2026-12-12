@@ -1954,6 +1954,77 @@ mod tests{
         fs::remove_dir_all(dir)?;
         Ok(())
     }
+    #[test]
+    fn source_review_keeps_attachment_choices_explicit_across_pages() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("architect-reconnect-{}", uid()));
+        fs::create_dir(&dir)?;
+        let mut c = init(Connection::open_in_memory()?)?;
+        let p = project(&mut c);
+        let owner = create(&mut c, &p, "Ledger");
+        let other = create(&mut c, &p, "Audit");
+        let attach = |c: &mut Connection, name: &str| -> Result<Value> {
+            let path = dir.join(name);
+            fs::create_dir(&path)?;
+            fs::write(path.join("ledger.rs"), format!("fn balance() {{}}\n// {}\n", "x".repeat(40)))?;
+            crate::dispatch(c, "project.update", &json!({"projectId":p,"name":"Ledger","root":path}))?;
+            let generation = scan_fixture(c, &p);
+            let symbols = crate::dispatch(c, "repository.semantic.search",
+                &json!({"projectId":p,"query":"balance","kind":"symbols","generation":generation}))?;
+            Ok(json!({"path":"ledger.rs","hash":symbols["items"][0]["hash"],"generation":generation}))
+        };
+        let add = |c: &mut Connection, mut source: Value, entity: &Value, n: usize, start: usize, rationale: &str| {
+            source["startByte"] = json!(start);
+            source["endByte"] = json!(start + 1);
+            dispatch(c, "architecture.edge.create", &json!({"projectId":p,
+                "id":format!("00000000-0000-4000-8000-{n:012}"),"fromId":entity["id"],
+                "relation":"evidence","targetKind":"source","source":source,"rationale":rationale}))
+        };
+        let first = attach(&mut c, "first")?;
+        let original = add(&mut c, first.clone(), &owner, 1, 3, "Original")?;
+        let independent = add(&mut c, first.clone(), &other, 2, 3, "Other owner")?;
+        for n in 3..=40 {
+            add(&mut c, first.clone(), &owner, n, 16 + n, "Other range")?;
+        }
+        let second = attach(&mut c, "second")?;
+        let replacement = add(&mut c, second, &owner, 41, 3, "Updated rationale")?;
+        let current = attach(&mut c, "current")?;
+        let mut request = json!({"projectId":p,"generation":current["generation"]});
+        let page = dispatch(&mut c, "architecture.source.review", &request)?;
+        assert_eq!(page["items"].as_array().unwrap().len(), 40);
+        let choice = &page["items"][0];
+        assert_eq!(choice["id"], original["id"]);
+        assert!(choice["choiceGroup"].is_string());
+        assert_eq!(choice["rationale"], "Original");
+        assert!(page["items"].as_array().unwrap()[1..].iter().all(|i|
+            i["state"] == "Verified" && i.get("choiceGroup").is_none()));
+        request["after"] = page["next"].clone();
+        let last = dispatch(&mut c, "architecture.source.review", &request)?;
+        let updated = &last["items"][0];
+        assert_eq!(updated["id"], replacement["id"]);
+        assert_eq!(updated["choiceGroup"], choice["choiceGroup"]);
+        assert_eq!(updated["rationale"], "Updated rationale");
+        assert_ne!(updated["attachment"], choice["attachment"]);
+        assert!(last["next"].is_null());
+
+        let mut batch = json!({"projectId":p,"generation":current["generation"],
+            "links":[independent,original,replacement]});
+        assert!(dispatch(&mut c, "architecture.source.reconnect", &batch).is_err());
+        assert_eq!(dispatch(&mut c, "architecture.source.review", &request)?, last);
+        batch["links"] = json!([independent,replacement]);
+        assert_eq!(dispatch(&mut c, "architecture.source.reconnect", &batch)?["reconnected"], 2);
+        request["after"] = Value::Null;
+        let remaining = dispatch(&mut c, "architecture.source.review", &request)?;
+        assert_eq!(remaining["items"][0]["state"], "Already linked");
+        assert_eq!(remaining["items"][0]["revision"], "1");
+        assert!(remaining["items"][0].get("choiceGroup").is_none());
+        let history = dispatch(&mut c, "architecture.history", &json!({"projectId":p,
+            "id":replacement["id"],"entityType":"edge"}))?;
+        assert_eq!(history["items"][1], replacement);
+        assert_eq!(history["items"][0]["rationale"], "Updated rationale");
+        repository::invalidate(&p);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
     #[test]fn source_reference_persists_without_source_bytes_and_detects_changes(){
         let dir=std::env::temp_dir().join(format!("architect-arch-src-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();
         fs::create_dir(dir.join("routes[%]")).unwrap();
