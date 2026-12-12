@@ -34,4 +34,10 @@ For an action that can invalidate work or reveal a previous state, try these che
 4. Inspect the caption next to the value and the controls needed for the next action. An interaction can scroll a control into view. If simultaneous visibility matters, compare the whole frame at the shortest supported height for that task. Where available, compare `rect` with `documentRect` to spot a scroll. Vertical scrolling can be intentional.
 5. Give a successor the Work ID, case keys, starting state and one open boundary. Specify whether the assignment calls for a review of saved evidence or a new replay.
 
+## Compare the same claim across alternatives
+
+Use a revision-specific replay to describe each design. Then run one unchanged assertion of the intended outcome against each pinned alternative, with the same initial conditions and viewport. Record the first differing step and inspect the frame. Distinguish automatic layout findings, checks of the intended result and a person's or agent's direct inspection of the image. A receipt that matches a deliberately weak example can pass every step and still contradict the intended rule.
+
+For a total, compare the summary, the named rows and the next action. For example, disconnect one of two required recipients after the first confirms. Check whether the missing row is still counted, what the completion message promises and whether the operator can reconnect it. Verify the old reply and the replacement separately. Keep the product policy open if the required set is undecided.
+
 The main-sidebar Lab contains Design Gallery and Design Library. Architecture contains structural models. Follow links between the two pages without duplicating records.

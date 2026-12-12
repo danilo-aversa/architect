@@ -15,6 +15,18 @@ Trace one request through its actual producer, state owner and consumer. Record 
 
 Select only relevant rows. Record the precise stop point and observation surface. A thrown exception, child termination and power loss test different conditions. For a channel, name the actual transport, substituted clock or renderer and untested routes.
 
+## Decide what still holds after a change
+
+Separate the identity of the operation, the evidence that remains and the state now visible. Pick the change that could make the earlier claim misleading.
+
+| Change | Comparison to run | Question to preserve |
+| --- | --- | --- |
+| A result expires | Compare an expired ID, an unused ID and a retained retry after another edit. Try the original inputs and then the same ID with an updated precondition and a different action. Include the old writer. | A stale retry may fail even when a changed request can reuse the ID. If the design keeps a marker, what does the old reader show, how long is the key reserved and what remains stored? |
+| A member disappears | Compare the intended set with the connected set after one confirmation. Rejoin using a new session. Deliver the old reply, an old disconnect and a current reply. | Is a destination temporarily absent or explicitly removed? Check the named outcomes, numerator and denominator against the agreed rule. |
+| A verified history changes | Keep count and last ID stable. Change one earlier result to break replay. Separately change a valid input while preserving replay. Interleave a second writer between comparison and retrieval. | Does the answer refer to one consistent read view? A changed digest may still describe a valid history. Restoring the same content can hide intervening events. |
+
+When comparing history, name the rules and inputs covered by the baseline. Verify the baseline independently. A digest over every row still reads every row. Count that work before proposing a performance improvement. Keep any write path's validation explicit.
+
 ## Recover the evidence in a new conversation
 
 Use the live assignment and the linked observation, design and open question. Read the specified case keys with their scope and outcome. Verify the proposed transition and the weaker control in source. Explain which result the control cannot distinguish. End with the smallest unresolved experiment and the invariant it must preserve. Keep an evidence review separate from executing that experiment.
