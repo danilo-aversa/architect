@@ -11,7 +11,7 @@ Use the actual connected project. Check `project_overview` for general access or
 
 For a bound handoff, start with `current_chat({})`, then `context_for_task({"id":"<linked work UUID>"})`. Pass the identifier in `id`, even when the displayed label is called Work ID. To read a Knowledge body, use `get_knowledge({"id":"<record UUID>","revision":"<current revision>","bodyOffset":0})`. Omit `field` for the body. For section text use `get_document_section({"documentId":"<document UUID>","id":"<section UUID>","revision":"<section revision>","bodyOffset":0})`. Follow [the short retrieval routes](references/resume.md) when needed.
 
-For a Register, discover unknown column IDs with `shared_register_info({})` before `query_register`. If you know the titles, `columnNames` takes an array of names. Select the key and result column UUIDs or an applicable saved view.
+For a Register, discover unknown column IDs with `shared_register_info({})` before `query_register`. If you know the titles, `columnNames` takes an array of names. Read the matching UUIDs from `items[].id` and request the key and result columns or an applicable saved view.
 
 ## Reconstruct an existing behavior
 

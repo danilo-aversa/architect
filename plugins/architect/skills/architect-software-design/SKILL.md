@@ -21,6 +21,8 @@ Trace the action from the consumer to the authoritative transition and back to t
 
 For a new product, start with one user-visible outcome and one invariant. Model the owner, consumer, failure result and smallest useful interaction. Keep unimplemented entities Planned. For a full project reconstruction see [project adoption](../architect-project-adoption/SKILL.md).
 
+When a change affects persisted requests, compare historical responses as well as current state. Test an earlier reader and writer separately, before and after the first changed response. See [compatibility during a migration](references/compatibility.md) for a focused experiment.
+
 ## Existing UI libraries
 
 If the project declares a canonical UI library, inspect its public component API and tokens before writing renderer code. Reuse primitives and composed elements; put missing reusable variants in that library, not local CSS or copied controls. For Architect itself, use the recovered Workbench React/Foundation library via `apps/desktop/renderer/ui/index.ts`, follow `docs/UI-LIBRARY.md`, and run `npm run test:ui` for renderer changes; use packaged functional smoke for significant integrated changes. Do not trigger complete builds on minor changes. The tests reject raw DOM in feature JSX, private imports and styling bypasses without a legacy baseline. Do not treat UI compliance as authorization to develop.
