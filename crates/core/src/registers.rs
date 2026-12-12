@@ -152,16 +152,35 @@ fn validate_filter(column:&Value, op:&str, value:&Value)->Result<()> {
     validate_cell(column,value)
 }
 
-fn normalize_filters(columns:&[Value], raw:Option<&Value>)->Result<Vec<Value>> {
+fn key_index(keys:&[Value], cell:&Value)->Option<usize> {
+    // SQLite treats integer and real representations of a number as equal.
+    keys.iter().position(|key|key==cell || (key.is_number() && key.as_f64()==cell.as_f64()))
+}
+
+fn normalize_filters(columns:&[Value], raw:Option<&Value>, selected:Option<&HashSet<&str>>)->Result<Vec<Value>> {
     let Some(raw)=raw else { return Ok(Vec::new()); };
     let items=raw.as_array().ok_or_else(||anyhow!("Filters must be an array"))?;
     ensure!(items.len()<=MAX_FILTERS,"Use at most {MAX_FILTERS} filters");
+    let mut has_set=false;
     items.iter().map(|filter|{
         let key=id(filter,"columnId")?;
         let column=columns.iter().find(|column| column["id"]==key).context("Filter column is outside this register")?;
         let op=s(filter,"operator")?;
         let value=filter.get("value").unwrap_or(&Value::Null);
-        validate_filter(column,op,value)?;
+        if op=="in" {
+            ensure!(!has_set,"Use at most one 'in' filter per query");
+            has_set=true;
+            ensure!(selected.context("The 'in' filter is only available in a query")?.contains(key),
+                "Include the 'in' filter column in the selected columns");
+            let keys=value.as_array().context("The 'in' filter requires a list of values")?;
+            ensure!((1..=16).contains(&keys.len()),"Supply 1–16 distinct values");
+            for (i,key) in keys.iter().enumerate() {
+                validate_filter(column,"eq",key)?;
+                ensure!(key_index(&keys[..i],key).is_none(),"Supply distinct values for 'in'");
+            }
+        } else {
+            validate_filter(column,op,value)?;
+        }
         Ok(json!({"columnId":key,"operator":op,"value":value}))
     }).collect()
 }
@@ -356,7 +375,9 @@ pub(super) fn query_rows(c:&Connection,meta:&Value,a:&Value)->Result<Value>{
     let sort=a.get("sortColumnId").and_then(Value::as_str).unwrap_or("");ensure!(sort.is_empty()||valid.contains(sort),"Unknown sort column");
     let direction=a.get("direction").and_then(Value::as_str).unwrap_or("asc");ensure!(["asc","desc"].contains(&direction),"Invalid sort direction");
     let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
-    let filters=normalize_filters(cols,a.get("filters"))?;
+    let filters=normalize_filters(cols,a.get("filters"),Some(&selected))?;
+    let lookup=filters.iter().find(|f| f["operator"]=="in")
+        .map(|f| (f["columnId"].as_str().unwrap(),f["value"].as_array().unwrap()));
     let (limit,offset)=page(a);let limit=limit.min(MAX_ROWS);
     let row_position=|r:&Row<'_>|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?));
     let order=if direction=="desc"{"DESC"}else{"ASC"};
@@ -375,7 +396,9 @@ pub(super) fn query_rows(c:&Connection,meta:&Value,a:&Value)->Result<Value>{
         let sql=format!("WITH rules AS MATERIALIZED (
                 SELECT json_extract(value,'$.columnId') cid,json_extract(value,'$.operator') op,
                        json_type(value,'$.value') kind,json_extract(value,'$.value') operand
-                FROM json_each(?6))
+                FROM json_each(?6)),
+            keys AS MATERIALIZED (
+                SELECT k.type,k.value FROM rules f,json_each(CASE WHEN f.op='in' THEN f.operand END) k)
             SELECT r.id,r.position FROM register_rows r
             LEFT JOIN register_cells sc ON sc.register_id=r.register_id AND sc.row_id=r.id AND sc.column_id=?1
             WHERE r.register_id=?2 AND {row_filter} AND (?3='' OR EXISTS(SELECT 1 FROM register_cells f WHERE f.register_id=r.register_id AND f.row_id=r.id AND json_type(f.value)!='null' AND search_text_contains(CAST(json_extract(f.value,'$') AS TEXT),?3)))
@@ -385,6 +408,10 @@ pub(super) fn query_rows(c:&Connection,meta:&Value,a:&Value)->Result<Value>{
                 WHERE (CASE rule.op
                     WHEN 'null' THEN COALESCE(json_type(fc.value),'null')='null'
                     WHEN 'notNull' THEN json_type(fc.value)<>'null'
+                    WHEN 'in' THEN EXISTS (SELECT 1 FROM keys k
+                        WHERE (json_type(fc.value)=k.type OR
+                            (json_type(fc.value) IN ('integer','real') AND k.type IN ('integer','real')))
+                        AND json_extract(fc.value,'$')=k.value)
                     ELSE (json_type(fc.value)=rule.kind
                           OR (json_type(fc.value) IN ('integer','real') AND rule.kind IN ('integer','real')))
                          AND (CASE rule.op
@@ -404,6 +431,7 @@ pub(super) fn query_rows(c:&Connection,meta:&Value,a:&Value)->Result<Value>{
     };
     let refs:HashSet<&str>=cols.iter().filter(|col|col["kind"]=="Record reference").filter_map(|col|col["id"].as_str()).collect();
     let mut items=Vec::new();let mut response_bytes=serde_json::to_vec(&meta)?.len()+512;let mut cellq=c.prepare("SELECT column_id,value,revision,source_link FROM register_cells WHERE register_id=? AND row_id=?")?;
+    let mut counts=lookup.map_or_else(Vec::new,|(_,keys)|vec![0;keys.len()]);
     for (r,pos) in ids.iter().take(limit as usize){
         let mut cells=cellq.query(params![t,r])?;
         let mut map=HashMap::new();
@@ -423,13 +451,21 @@ pub(super) fn query_rows(c:&Connection,meta:&Value,a:&Value)->Result<Value>{
                 map.insert(k,value);
             }
         }
-        let item=json!({"id":r,"position":pos,"cells":map});let cost=serde_json::to_vec(&item)?.len()+1;
+        let mut item=json!({"id":r,"position":pos,"cells":map});
+        if let Some((column,keys))=lookup {
+            let index=key_index(keys,&item["cells"][column]["value"]).context("Register key changed. Retry the query.")?;
+            counts[index]+=1;
+            item["matchIndex"]=json!(index);
+        }
+        let cost=serde_json::to_vec(&item)?.len()+1;
         if response_bytes+cost>MAX_QUERY_BYTES{ensure!(!items.is_empty(),"A row exceeds the query budget; select fewer columns");break;}
         response_bytes+=cost;items.push(item);
     }
     let count:i64=c.query_row("SELECT count(*) FROM register_rows WHERE register_id=?",[t],|r|r.get(0))?;
     let next=if ids.len()>items.len(){Some(offset+items.len() as i64)}else{None};
-    Ok(json!({"items":items,"totalRows":count,"nextOffset":next}))
+    let mut result=json!({"items":items,"totalRows":count,"nextOffset":next});
+    if offset==0 && next.is_none() && !counts.is_empty() { result["matchCounts"]=json!(counts); }
+    Ok(result)
 }
 
 // Import is deliberately text-only: no coercion of identifiers, dates, zeroes,
