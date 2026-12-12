@@ -1196,6 +1196,12 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
                 if let Some(reason) = issue {
                     result["indexIssue"] = json!(reason);
                     if index != "text" && entry.text_index.is_some() { result["tryKind"] = json!("text"); }
+                    // A parsed file has no lexical postings. Reuse its permitted
+                    // fingerprint for a literal read without a second file lookup.
+                    if kind == "text" && reason == "no-text-index" && entry.kind == "text" {
+                        result["source"] = json!({"path":path,"hash":entry.hash});
+                        if !context::fits(&result,b)? { result.as_object_mut().unwrap().remove("source"); }
+                    }
                     if !context::fits(&result,b)? { result = envelope(&out); }
                 }
             }
@@ -1219,27 +1225,34 @@ fn shared_read(p:&str,root:&Path,a:&Value)->Result<Value>{
     ensure!(!bytes.contains(&0),"Binary content is not shared");
     let text=std::str::from_utf8(&bytes).context("Unsupported source encoding")?;
     let b = context::budget(a);
-    let window = |range: &Value, default_end: Option<u64>| -> Result<_> {
-        let start = range["startByte"].as_u64().ok_or_else(||anyhow!("Explicit startByte required"))?;
-        let end = range["endByte"].as_u64().or(default_end).ok_or_else(||anyhow!("Each range requires endByte"))?;
+    let find = (!a["find"].is_null()).then(||field(a,"find",512,true)).transpose()?;
+    let window = |range: &Value, single: bool| -> Result<_> {
+        let start = if single && find.is_some() && range["startByte"].is_null() { 0 }
+            else { range["startByte"].as_u64().ok_or_else(||anyhow!("Supply startByte, find or ranges"))? };
+        let end = if single && range["endByte"].is_null() { bytes.len() as u64 }
+            else { range["endByte"].as_u64().ok_or_else(||anyhow!("Each range requires endByte"))? };
         ensure!(start <= end && end <= bytes.len() as u64, "Invalid source range");
         let (start,end) = (start as usize,end as usize);
         ensure!(text.is_char_boundary(start) && text.is_char_boundary(end), "Range must use UTF-8 byte boundaries");
+        Ok((start,end))
+    };
+    let position = |start: usize| {
         let line = 1 + bytes[..start].iter().filter(|b| **b == b'\n').count();
         let line_start = bytes[..start].iter().rposition(|b| *b == b'\n').map(|i| i+1).unwrap_or(0);
-        Ok((start,end,line,start-line_start+1))
+        (line,start-line_start+1)
     };
     // A batch shares one verified file. Keep its exact ranges in request order
     // and fail the whole read if any range is invalid or the result cannot fit.
     if !a["ranges"].is_null() {
-        ensure!(a["startByte"].is_null() && a["endByte"].is_null(), "Use ranges or a single startByte and optional endByte");
+        ensure!(find.is_none() && a["startByte"].is_null() && a["endByte"].is_null(), "Supply ranges without find, startByte or endByte");
         let ranges = a["ranges"].as_array().filter(|r| (1..=8).contains(&r.len()))
             .ok_or_else(||anyhow!("Supply 1 to 8 byte ranges for one file"))?;
         let mut items = Vec::with_capacity(ranges.len());
         let mut spare = b;
         let too_large = "Use fewer or shorter ranges, or a single startByte for a paged read";
         for range in ranges {
-            let (start,end,line,column) = window(range,None)?;
+            let (start,end) = window(range,false)?;
+            let (line,column) = position(start);
             ensure!(end-start <= spare, too_large);
             spare -= end-start;
             items.push(json!({"startByte":start,"endByte":end,"firstLine":line,"firstByteColumn":column,"text":&text[start..end]}));
@@ -1248,12 +1261,38 @@ fn shared_read(p:&str,root:&Path,a:&Value)->Result<Value>{
         ensure!(context::fits(&result,b)?, too_large);
         return Ok(result);
     }
-    let (start,requested_end,line,column) = window(a,Some(bytes.len() as u64))?;
+    let (mut start,requested_end) = window(a,true)?;
+    // Locate a literal in the already verified bytes, including strings and
+    // comments outside the syntax index. Never return bytes outside the window.
+    let matched = if let Some(needle) = find {
+        let Some(relative) = text[start..requested_end].find(needle) else {
+            return context::bounded(json!({"path":path,"hash":expected,"generation":generation,
+                "match":null,"nextOffset":null}),b);
+        };
+        let at = start + relative;
+        let line_start = text[start..at].rfind('\n').map_or(start, |i| start+i+1);
+        start = line_start.max(context::clip(text,at.saturating_sub(96)).len());
+        Some((at,at+needle.len()))
+    } else { None };
+    let (line,column) = position(start);
     let remain = &text[start..requested_end];
-    let make=|part:&str|json!({"path":path,"hash":expected,"generation":generation,"startByte":start,
-      "endByte":start+part.len(),"requestedEndByte":requested_end,"firstLine":line,"firstByteColumn":column,
-      "text":part,"nextOffset":if start+part.len()<requested_end{Some(start+part.len())}else{None},"evidence":"indexed source bytes"});
-    context::bounded_text(remain, b, make, "source window")
+    let remain = if matched.is_some() { context::clip(remain,1024) } else { remain };
+    let make = |part:&str| {
+        let end = start+part.len();
+        let mut reply = json!({"path":path,"hash":expected,"generation":generation,"startByte":start,
+            "endByte":end,"requestedEndByte":requested_end,"firstLine":line,"firstByteColumn":column,
+            "text":part,"nextOffset":(end<requested_end).then_some(end),"evidence":"indexed source bytes"});
+        if let Some((from,to)) = matched {
+            reply["match"] = json!({"startByte":from,"endByte":to});
+        }
+        reply
+    };
+    let reply = context::bounded_text(remain,b,make,"source window")?;
+    if let Some((_,end)) = matched {
+        ensure!(reply["endByte"].as_u64().is_some_and(|last|last >= end as u64),
+            "Increase budgetBytes to include the full match");
+    }
+    Ok(reply)
 }
 
 
@@ -1892,6 +1931,60 @@ fn inspect(_: Here) {}
         for path in ["src/",".env","binary.dat","unindexed.rs"] {
             assert!(find(path,"after",1024)?.get("rescanReason").is_none());
         }
+        invalidate(&project);
+        fs::remove_dir_all(temp)?;
+        Ok(())
+    }
+    #[test]
+    fn literal_reads_locate_labels_in_verified_code_and_preserve_byte_bounds() -> Result<()> {
+        let temp = std::env::temp_dir().join(format!("architect-literal-{}",Uuid::new_v4()));
+        fs::create_dir(&temp)?;
+        let root = temp.canonicalize()?;
+        let label = "Nuit 🚉 [1].*";
+        let code = format!("// 北\r\ntest(\"{label}\", () => {{}});\n// {}\n// {label}\n","北".repeat(900));
+        let file = root.join("cases.ts");
+        fs::write(&file,&code)?;
+        fs::write(root.join(".env"),label)?;
+        let project = Uuid::new_v4().to_string();
+        let scope = Uuid::new_v4().to_string();
+        let snap = Arc::new(scan(&root,None,&job(),false)?);
+        let generation = snap.generation.clone();
+        lock()?.insert(project.clone(),State{scope_id:scope.clone(),root:root.clone(),watch:None,
+            snapshot:Some(snap),job:None,status:"ready",error:None,last_used:Instant::now()});
+        let mut query = json!({"repositoryScope":scope,"generation":generation,"path":"cases.ts",
+            "kind":"text","query":label,"budgetBytes":1024});
+        let hint = shared_search(&project,&root,&query)?;
+        assert_eq!(hint["indexIssue"],"no-text-index");
+        assert_eq!(hint["source"]["hash"],hash(code.as_bytes()));
+        query["path"] = json!(".env");
+        assert!(shared_search(&project,&root,&query)?.get("source").is_none());
+        let mut args = json!({"repositoryScope":scope,"generation":generation,"path":hint["source"]["path"],
+            "hash":hint["source"]["hash"],"find":label,"budgetBytes":1024});
+        let first = shared_read(&project,&root,&args)?;
+        assert!(context::fits(&first,1024)?);
+        assert_eq!(first["firstLine"],2);
+        assert_eq!(first["firstByteColumn"],1);
+        assert_eq!(first["match"]["startByte"],code.find(label).unwrap());
+        assert_eq!(first["match"]["endByte"],code.find(label).unwrap()+label.len());
+        assert_eq!(first["nextOffset"],first["endByte"]);
+        assert!(s(&first,"text")?.contains(label));
+        args["startByte"] = first["match"]["endByte"].clone();
+        let last = shared_read(&project,&root,&args)?;
+        assert_eq!(last["firstLine"],4);
+        assert_eq!(last["match"]["startByte"],code.rfind(label).unwrap());
+        args["endByte"] = last["match"]["startByte"].clone();
+        let miss = shared_read(&project,&root,&args)?;
+        assert_eq!(miss.get("match"),Some(&Value::Null));
+        assert!(miss.get("text").is_none());
+        args["find"] = json!("北".repeat(150));
+        args["budgetBytes"] = json!(600);
+        assert!(shared_read(&project,&root,&args).is_err());
+        args["budgetBytes"] = json!(2048);
+        args["ranges"] = json!([{"startByte":0,"endByte":1}]);
+        assert!(shared_read(&project,&root,&args).is_err());
+        args["ranges"] = Value::Null;
+        fs::write(&file,"// changed")?;
+        assert!(shared_read(&project,&root,&args).is_err());
         invalidate(&project);
         fs::remove_dir_all(temp)?;
         Ok(())

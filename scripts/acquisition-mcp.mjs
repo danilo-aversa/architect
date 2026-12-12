@@ -238,31 +238,33 @@ try{
  assert.ok((await extractFile(extracted.revision,modulePath)).text.includes(approve.replace('id=','id = ')));
  assert.equal(await readFile(join(root,origin),"utf8"),decisions);
  console.log("PASS extracted controls, independent destinations, authored IDs, reversed selection and stale marker evidence");
- // Include the actual Git headers and UTF-8 bytes when checking the aggregate patch limit.
- const catalogs=Array.from({length:16},(_,i)=>"locale/region-"+String(i).padStart(2,"0")+"/labels.html");
- const editCatalogs=(revision,operations)=>author.call("edit_prototype_source",{id:extract,revision,requestId:randomUUID(),operations});
- const catalog=(content,control="<button>Approve</button>")=>({op:"put",path:catalogs[0],text:"<p>Équipe "+content+"</p>"+control.repeat(64)+"\n"});
- const sample=await editCatalogs(extracted.revision,[catalog("")]);
- const small=await acquire("diff",{id:extract,revision:sample.revision,approvedPaths:[catalogs[0]]});
- const maxBytes=8*1024*1024,fill="a".repeat(maxBytes/catalogs.length-small.totalBytes);
- const seed=await editCatalogs(sample.revision,[catalog(fill)]);
- const copies=await editCatalogs(seed.revision,catalogs.slice(1).map(path=>({
-  op:"copy",fromId:extract,fromRevision:seed.revision,fromPath:catalogs[0],path
- })));
- const selectionAt=revision=>({id:extract,revision,approvedPaths:catalogs,budgetBytes:4096});
- const full=await acquire("diff",selectionAt(copies.revision));
- assert.equal(full.totalBytes,maxBytes);assert.ok(full.nextOffset>0);
- const withMarkers=catalog(fill,approve);
- assert.ok(Buffer.byteLength(withMarkers.text)+(catalogs.length-1)*Buffer.byteLength(catalog(fill).text)>maxBytes);
- const annotatedCatalog=await editCatalogs(copies.revision,[withMarkers]);
- const cleaned=await acquire("diff",selectionAt(annotatedCatalog.revision));
- assert.equal(cleaned.hash,full.hash);
- const oversized=await editCatalogs(annotatedCatalog.revision,[catalog(fill+"b")]);
- const rejected=await author.raw(name,{operation:"diff",generation,...selectionAt(oversized.revision)});
- assert.equal(rejected.isError,true);assert.match(rejected.content[0].text,/Select fewer changes/);
- const reduced=await acquire("diff",{...selectionAt(oversized.revision),approvedPaths:catalogs.slice(1)});
- assert.equal(reduced.totalBytes,maxBytes-maxBytes/catalogs.length);
- console.log("PASS exact 8 MiB patch, one-byte excess and narrower retry");
+ {
+  // Include the actual Git headers and UTF-8 bytes when checking the aggregate patch limit.
+  const catalogs=Array.from({length:16},(_,i)=>"locale/region-"+String(i).padStart(2,"0")+"/labels.html");
+  const editCatalogs=(revision,operations)=>author.call("edit_prototype_source",{id:extract,revision,requestId:randomUUID(),operations});
+  const catalog=(content,control="<button>Approve</button>")=>({op:"put",path:catalogs[0],text:"<p>Équipe "+content+"</p>"+control.repeat(64)+"\n"});
+  const sample=await editCatalogs(extracted.revision,[catalog("")]);
+  const small=await acquire("diff",{id:extract,revision:sample.revision,approvedPaths:[catalogs[0]]});
+  const maxBytes=8*1024*1024,fill="a".repeat(maxBytes/catalogs.length-small.totalBytes);
+  const seed=await editCatalogs(sample.revision,[catalog(fill)]);
+  const copies=await editCatalogs(seed.revision,catalogs.slice(1).map(path=>({
+   op:"copy",fromId:extract,fromRevision:seed.revision,fromPath:catalogs[0],path
+  })));
+  const selectionAt=revision=>({id:extract,revision,approvedPaths:catalogs,budgetBytes:4096});
+  const full=await acquire("diff",selectionAt(copies.revision));
+  assert.equal(full.totalBytes,maxBytes);assert.ok(full.nextOffset>0);
+  const withMarkers=catalog(fill,approve);
+  assert.ok(Buffer.byteLength(withMarkers.text)+(catalogs.length-1)*Buffer.byteLength(catalog(fill).text)>maxBytes);
+  const annotatedCatalog=await editCatalogs(copies.revision,[withMarkers]);
+  const cleaned=await acquire("diff",selectionAt(annotatedCatalog.revision));
+  assert.equal(cleaned.hash,full.hash);
+  const oversized=await editCatalogs(annotatedCatalog.revision,[catalog(fill+"b")]);
+  const rejected=await author.raw(name,{operation:"diff",generation,...selectionAt(oversized.revision)});
+  assert.equal(rejected.isError,true);assert.match(rejected.content[0].text,/Select fewer changes/);
+  const reduced=await acquire("diff",{...selectionAt(oversized.revision),approvedPaths:catalogs.slice(1)});
+  assert.equal(reduced.totalBytes,maxBytes-maxBytes/catalogs.length);
+  console.log("PASS exact 8 MiB patch, one-byte excess and narrower retry");
+ }
  const another=randomUUID();
  await acquire("import",{id:another,requestId:randomUUID()});
  const prior={id:another,revision:"1"};
@@ -363,6 +365,26 @@ try{
  assert.ok(!(await readAt(nextRef,panel)).text.includes(anchor));
  assert.equal((await author.call("resolve_prototype_element",{reference:"architect:element/"+nextRef.id+"/"+anchor+"?r="+nextRef.revision})).path,renamed);
  console.log("PASS exact upstream rename, retained edit, F1, preview, patch and safe conflict handling");
+ // Many large files can share one source blob. A failed patch request
+ // must leave the edited tree readable and allow smaller approved subsets.
+ const seed="translations.js",locales=randomUUID();
+ const template='export default "'+"Paper ".repeat(141047)+'";\n';
+ await write(seed,template);
+ generation=await scan();
+ await acquire("import",{id:locales,entry:seed,requestId:randomUUID()});
+ const copies=Array.from({length:64},(_,i)=>"regional/feed-"+i+".js");
+ const batch=await author.call("edit_prototype_source",{id:locales,revision:"1",requestId:randomUUID(),
+  operations:copies.map(path=>({op:"copy",fromId:locales,fromRevision:"1",fromPath:seed,path}))});
+ const subset={id:locales,revision:batch.revision,generation,budgetBytes:1600};
+ const small=await acquire("diff",{...subset,approvedPaths:copies.slice(0,9)});
+ assert.ok(small.totalBytes>9*template.length && small.totalBytes<=8388608);
+ for(const count of [10,64]){
+  const rejected=await author.raw(name,{...subset,operation:"diff",approvedPaths:copies.slice(0,count)});
+  assert.equal(rejected.isError,true);
+  assert.match(rejected.content[0].text,/Select fewer changes/);
+ }
+ assert.deepEqual(await acquire("diff",{...subset,approvedPaths:copies.slice(0,9)}),small);
+ console.log("PASS bounded multi-file export, large rejection and unchanged small retry");
  assert.ok(events.every(e=>e.id&&e.revision));
  console.log("PASS isolated acquisition, exact grants, retry, editable fixtures, library, F1, refresh, conflict preservation, Unicode patch, file creation, deletion, collision handling and git apply --check");
 }finally{
