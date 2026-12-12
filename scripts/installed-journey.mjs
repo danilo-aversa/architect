@@ -189,6 +189,98 @@ async function checkBackup(projectId){
   await call("context.changes",{projectId,since:resumeCursor});
   console.log("PASS backup isolation, original and restored revisions diverged safely, stale cursor refused");
 }
+async function coordinationJourney(){
+  await start("coordination");
+  const {id:projectId}=await call("project.create",{name:"Dispatch operations",root:null});
+  const work=await call("work.save",{projectId,requestId:randomUUID(),id:randomUUID(),title:"Plan dispatch queue",
+    objective:"Preserve priority after a failover",status:"Open",nextAction:"Restore the queue",owner:"",area:"Scheduler",priority:"High",links:""});
+  const slot=await call("chat.create",{projectId,requestId:randomUUID(),id:randomUUID(),label:"Queue engineer",
+    role:"Maintainer",area:"Scheduler",provider:"ChatGPT",link:""});
+  const key={projectId,id:slot.id};
+  const action=s=>({...key,conversationId:s.conversationId,revision:s.revision,requestId:randomUUID()});
+  const plans=["Replay from the journal","Restore the snapshot"].map(brief=>({...action(slot),workIds:[work.id],brief}));
+  const bids=await Promise.allSettled(plans.map(plan=>call("chat.reserve",plan)));
+  const won=bids.findIndex(b=>b.status==="fulfilled");
+  assert.equal(bids.filter(b=>b.status==="fulfilled").length,1);
+  const reservation=bids[won].value;
+  assert.deepEqual(await call("chat.reserve",plans[won]),reservation);
+  assert.equal(reservation.availability,"Reserved");
+  const connect=async conversationId=>{
+    const config=await page.evaluate(async({projectId,id,conversationId})=>{
+      await window.architect.mcpSelectProject(projectId);
+      return (await window.architect.workerEnable(projectId,{workerSlotId:id,workerConversationId:conversationId},"local")).configPath;
+    },{...key,conversationId});
+    const client=openPrototypeMcp(join(dest,"resources","core","architect-mcp.exe"),config);
+    await client.start();
+    assert.equal((await client.call("assigned_work",{id:work.id})).record.title,work.title);
+    return client;
+  };
+  const predecessor=await connect(slot.conversationId);
+  let replacement;
+  try {
+    const request={requestId:randomUUID(),revision:reservation.revision};
+    const started=await predecessor.call("start_assignment",request);
+    assert.deepEqual(await predecessor.call("start_assignment",request),started);
+    assert.equal(started.availability,"Busy");
+    const handoff={...action({...slot,revision:started.revision}),provider:"ChatGPT",link:"",note:"Restore the priority queue first."};
+    replacement=await call("chat.handoff",handoff);
+    assert.equal(replacement.id,slot.id);
+    assert.notEqual(replacement.conversationId,slot.conversationId);
+    assert.equal(replacement.assignmentId,reservation.assignmentId);
+    assert.equal((await predecessor.raw("current_chat",{})).isError,true);
+  } finally {await predecessor.close();}
+  const successor=await connect(replacement.conversationId);
+  try{
+    const current=(await successor.call("current_chat",{})).record;
+    assert.equal(current.availability,"Busy");
+    const delivered=await successor.call("deliver_assignment",{revision:current.revision,requestId:randomUUID(),
+      outcome:"Partial",result:"Queue restored",nextAction:"Verify priority order after reconnect",links:""});
+    assert.equal(delivered.availability,"Free");
+  }finally{await successor.close();}
+  const history=async()=>{
+    const list=[];
+    for(let offset=0;offset!==null;){
+      const result=await call("chat.history",{...key,offset,limit:2});
+      list.push(...result.items);
+      offset=result.nextOffset;
+    }
+    return list;
+  };
+  const before=await history();
+  console.log("Before transfer",before.map(e=>e.kind));
+  assert.deepEqual(before.map(e=>e.kind),["Delivery","Handoff","Started","Assignment","Created"]);
+  assert.equal(before[0].conversationId,replacement.conversationId);
+  assert.equal(before[2].conversationId,slot.conversationId);
+  const check=async()=>{
+    const current=await call("chat.get",key);
+    assert.equal(current.latestDelivery.payload.outcome,"Partial");
+    assert.equal(current.availability,"Free");
+    assert.equal(current.conversationId,replacement.conversationId);
+    const task=await call("work.get",{projectId,id:work.id});
+    assert.equal(task.workId,work.workId);
+    assert.equal(task.status,"Open");
+  };
+  await check();
+  await app.close();
+  await start("coordination",false);
+  assert.deepEqual(await history(),before);
+  console.log("PASS reservation race, handoff, retired client, successor delivery and restart");
+  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},file);
+  const receipt=await page.evaluate(id=>window.architect.exportPortableProject(id),projectId);
+  assert.equal(receipt.counts.chat_events,5);
+  await app.close();
+  await start("team");
+  assert.equal((await importFile()).project.id,projectId);
+  await check();
+  const after=await history();
+  console.log("After transfer",after.map(e=>e.kind));
+  await app.close();
+  await start("team",false);
+  assert.deepEqual(await history(),after);
+  await check();
+  assert.deepEqual(after,before,"Portable transfer must preserve ordered chat history");
+  console.log("PASS portable chat history, authorship, Work ID and latest delivery through restart");
+}
 async function documentsJourney(){
   await start("manual");
   const {id:projectId}=await call("project.create",{name:"Fleet supervisor handbook",root:null});
@@ -396,6 +488,7 @@ try {
   if(expected.scenario==="repository") await repositoryJourney();
   else if(expected.scenario==="knowledge") await knowledgeJourney();
   else if(expected.scenario==="documents") await documentsJourney();
+  else if(expected.scenario==="coordination") await coordinationJourney();
   else if(expected.scenario==="portable") await portableJourney();
   else throw Error("Unknown installed scenario");
 } finally {
