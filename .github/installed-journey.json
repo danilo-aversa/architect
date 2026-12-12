@@ -3,5 +3,5 @@
   "build": "213",
   "commit": "c45f3e339a8d4efeca6966e8c5e02c27217873bdf1739dd7759a7efe50730f5e",
   "sha256": "0739914c1399b39702e7b06cf0a14dc9aa5eb560adf5ff5671cfa02f8b862266",
-  "scenario": "knowledge"
+  "scenario": "documents"
 }

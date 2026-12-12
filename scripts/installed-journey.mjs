@@ -189,6 +189,74 @@ async function checkBackup(projectId){
   await call("context.changes",{projectId,since:resumeCursor});
   console.log("PASS backup isolation, original and restored revisions diverged safely, stale cursor refused");
 }
+async function documentsJourney(){
+  await start("manual");
+  const {id:projectId}=await call("project.create",{name:"Fleet supervisor handbook",root:null});
+  const documentId=randomUUID(),parentId=randomUUID(),id=randomUUID();
+  await call("document.save",{projectId,id:documentId,title:"Night operations",summary:"On-call escalation"});
+  await call("document.section.save",{projectId,documentId,id:parentId,parentId:null,title:"Dispatch",body:"Monitor incoming calls."});
+  const config=await page.evaluate(async({projectId,documentId})=>{
+    await window.architect.mcpSelectProject(projectId);
+    return (await window.architect.mcpEnable(projectId,false,{documentId,documentWrite:true},"local")).configPath;
+  },{projectId,documentId});
+  const client=openPrototypeMcp(join(dest,"resources","core","architect-mcp.exe"),config);
+  const prose="Rescue units — équipe de nuit 🚒 東京\r\n".repeat(75)+"~~~js\n# inside code\n~~~\n  ";
+  const desired=prose.replace("inside code","inside dispatch");
+  try{
+    await client.start();
+    const {outlineRevision}=await client.call("document_outline",{documentId});
+    const args={id,documentId,parentId,outlineRevision,title:"  Dispatch checklist  ",body:prose};
+    const created=await client.call("create_document_section",args);
+    assert.deepEqual(await client.call("create_document_section",args),created);
+    assert.equal((await client.raw("create_document_section",{...args,id:randomUUID()})).isError,true);
+    const first=await client.call("document_outline",{documentId,limit:1});
+    assert.equal(first.nextOffset,1);
+    const patch={documentId,id,revision:created.revision,bodyEdit:{oldText:"inside code",newText:"inside dispatch"}};
+    const edited=await client.call("update_document_section",patch);
+    assert.equal((await client.raw("update_document_section",patch)).isError,true);
+    assert.equal((await client.raw("document_outline",{documentId,offset:1,outlineRevision:first.outlineRevision})).isError,true);
+    const current=await client.call("document_outline",{documentId,ancestorId:parentId});
+    assert.deepEqual(current.items.map(i=>i.id),[id]);
+    assert.equal(current.items[0].title,"Dispatch checklist");
+    let offset=0,body="",pages=0;
+    do{
+      const window=await client.call("get_document_section",{documentId,id,revision:edited.revision,bodyOffset:offset,budgetBytes:900});
+      body+=window.value;
+      pages++;
+      if(window.nextOffset!=null)assert.equal(window.nextOffset,Buffer.byteLength(body));
+      offset=window.nextOffset;
+      assert.ok(pages<50);
+    }while(offset!=null);
+    assert.ok(pages>1);
+    assert.equal(body,desired);
+    console.log("PASS document creation retries, stale outline and edit conflicts, UTF-8 body pages",pages);
+  }finally{await client.close();}
+  const markdown=join(root,"night manual.md");
+  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},markdown);
+  const exported=await page.evaluate(([p,d])=>window.architect.exportDocument(p,d),[projectId,documentId]);
+  assert.ok(exported.exported);
+  await assert.rejects(page.evaluate(([p,d])=>window.architect.exportDocument(p,d),[projectId,documentId]),/existing files|new export filename/i);
+  await app.close();
+  await start("handoff");
+  const target=await call("project.create",{name:"Maintenance handbook",root:null});
+  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},markdown);
+  const transfer=()=>page.evaluate(p=>window.architect.importDocument(p),target.id);
+  const imported=await transfer();
+  assert.equal(imported.document.id,documentId);
+  assert.equal(imported.sections,2);
+  const key={projectId:target.id,documentId,id};
+  const restored=await call("document.section.get",key);
+  assert.equal(restored.parentId,parentId);
+  assert.equal(restored.body,desired);
+  const localBody=desired+"\nFollow-up after import.";
+  await call("document.section.save",{...key,title:restored.title,revision:restored.revision,parentId,body:localBody});
+  assert.equal((await transfer()).alreadyImported,true);
+  await app.close();
+  await start("handoff",false);
+  assert.equal((await call("document.section.get",key)).body,localBody);
+  assert.deepEqual((await call("document.sections",{projectId:target.id,documentId,query:"Follow-up"})).items.map(item=>item.id),[id]);
+  console.log("PASS Markdown transfer, stable parent and child, import replay retained later changes across restart");
+}
 async function knowledgeJourney() {
   await start("dispatch");
   const {id:projectId}=await call("project.create",{name:"Dispatch planning",root:null});
@@ -327,6 +395,7 @@ async function portableJourney() {
 try {
   if(expected.scenario==="repository") await repositoryJourney();
   else if(expected.scenario==="knowledge") await knowledgeJourney();
+  else if(expected.scenario==="documents") await documentsJourney();
   else if(expected.scenario==="portable") await portableJourney();
   else throw Error("Unknown installed scenario");
 } finally {
