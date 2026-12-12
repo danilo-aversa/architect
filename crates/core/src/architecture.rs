@@ -2046,6 +2046,28 @@ mod tests{
         input["entityKind"] = json!("Unknown");
         assert!(dispatch(&mut c, "architecture.list", &input).is_err());
     }
+    #[test]
+    fn duplicate_relationships_report_the_conflict_on_create_and_restore() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let from = create(&mut c, &p, "Rail freight");
+        let to = create(&mut c, &p, "Router");
+        let first = link(&mut c, &p, &from, &to, "depends-on").unwrap();
+        let duplicate = link(&mut c, &p, &from, &to, "depends-on").unwrap_err();
+        let original = json!({"projectId":p,"id":first["id"],"revision":"1"});
+        dispatch(&mut c, "architecture.edge.archive", &original).unwrap();
+        let replacement = link(&mut c, &p, &from, &to, "depends-on").unwrap();
+        let restore = json!({"projectId":p,"id":first["id"],"revision":"2"});
+        let conflict = dispatch(&mut c, "architecture.edge.restore", &restore).unwrap_err();
+        for error in [duplicate, conflict] {
+            assert_eq!(error.to_string(), "Relationship already exists");
+        }
+        let retiring = json!({"projectId":p,"id":replacement["id"],"revision":"1"});
+        dispatch(&mut c, "architecture.edge.archive", &retiring).unwrap();
+        assert_eq!(dispatch(&mut c, "architecture.edge.restore", &restore).unwrap()["revision"], "3");
+        link(&mut c, &p, &to, &from, "depends-on").unwrap();
+        link(&mut c, &p, &from, &to, "uses").unwrap();
+    }
     #[test]fn relationships_scope_cycles_revision_and_archive(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);
         let a=create(&mut c,&p,"Core");let b=create(&mut c,&p,"Store");let d=create(&mut c,&p,"Index");let foreign=create(&mut c,&q,"Private");
