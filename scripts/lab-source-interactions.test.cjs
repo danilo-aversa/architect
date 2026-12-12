@@ -56,7 +56,7 @@ function suggest(value,extra={}){
  const file={bytes,hash:"observed"};
  const source={raw:new Map([["architect-preview.json",file]]),manifest:{entry:"index.html"},
   catalogue:require("../apps/desktop/lab-source-interactions.cjs").readCatalogue(bytes)};
- const observed={hashes:["#/archive","#/notes","#/today"],truncated:false,...extra.observed};
+ const observed={links:["#/archive","#/notes","#/today"],truncated:false,...extra.observed};
  const result=routeDiscovery(source,{id:"design",revision:"7"},observed,{offset:0,limit:10,...extra.page},
   {status:extra.status??"settled"},extra.launch);
  return {...result,bytes};
@@ -85,7 +85,7 @@ test("suggestions preserve UTF-8 bytes, unrelated fields and catalogue formattin
 });
 test("route labels distinguish pages and locale queries in the same scenario selector",()=>{
  const value={scenarios:[]},hash="#/sales";
- const route=launch=>suggest(value,{launch,observed:{hashes:[hash]}}).page.items[0];
+ const route=launch=>suggest(value,{launch,observed:{links:[hash]}}).page.items[0];
  const fr=route({acquiredPage:"summary.html",acquiredQuery:"lang=fr"});
  const it=route({acquiredPage:"summary.html",acquiredQuery:"lang=it"});
  assert.equal(fr.label,"summary.html?lang=fr#/sales");
@@ -102,6 +102,17 @@ test("route labels distinguish pages and locale queries in the same scenario sel
  assert.notEqual(first.label,second.label);
  assert.equal(first.parameters.acquiredPage,long.acquiredPage);
  assert.equal(first.parameters.acquiredHash,hash);
+});
+test("query links replace previous parameters while equivalent fragments share a single scenario",()=>{
+ const launch={acquiredPage:"reports.html",acquiredQuery:"lang=it"};
+ const value={scenarios:[{id:"personal",label:"Favourite",parameters:{...launch,acquiredHash:"#/archive"}}]};
+ const observed={links:["#/archive","#/today","?lang=it#/today","?view=history","?lang=fr&view=history#/today"]};
+ const {page}=suggest(value,{launch,observed});
+ assert.deepEqual(page.items.map(v=>v.label),["reports.html?lang=it#/today","reports.html?view=history","reports.html?lang=fr&view=history#/today"]);
+ assert.deepEqual(page.items[1].parameters,{acquiredPage:"reports.html",acquiredQuery:"view=history"});
+ assert.deepEqual(page.items[2].parameters,{acquiredPage:"reports.html",acquiredQuery:"lang=fr&view=history",acquiredHash:"#/today"});
+ const repeated=suggest({scenarios:value.scenarios.concat(page.items)},{launch,observed});
+ assert.equal(repeated.page.total,0);assert.equal(repeated.page.edit,undefined);
 });
 test("scenario discovery respects a full catalogue, custom dimensions and unstable captures",()=>{
  const scenarios=Array.from({length:64},(_,i)=>({id:String(i),label:"Old",parameters:{}}));

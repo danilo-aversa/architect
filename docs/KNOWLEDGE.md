@@ -26,6 +26,14 @@ Knowledge records of kind Decision and Event form a separate editorial chronolog
 Create a Rule in the Knowledge editor, specify the scope (empty for whole project, or exact Work Item area), write the rule body and deliberately choose visibility. Rules require declared provenance. Amendments create ordinary revisions; archive retires outdated rules. Only the local editor may author these records. The AI receives active shared rule pointers through standing_rules or context_for_task; it must read relevant full text before applying it as project guidance.
 
 
+## Reading a Markdown section over MCP
+
+When you know a heading, pass its exact text without the heading markers to `get_knowledge` or `get_document_section`. For example, use `heading: "Limits"` for `## Limits`. Supply the record or section ID and revision. The heading must occur once in that body. Use ordinary byte windows if the title repeats.
+
+`value` starts with the original heading line and includes nested headings through the last byte before the next heading of equal or higher rank. Code examples, quotations and list contents do not define sections. The reader uses the same Markdown parser as document import.
+
+For each page, keep the heading and revision and pass `nextOffset` as `bodyOffset`. Stop at a null `nextOffset`. Offsets and the exclusive `sectionEndByte` are absolute UTF-8 byte positions in the original body. `totalBytes` describes the whole body. Negative offsets apply only to ordinary windows.
+
 ## Documents and Markdown interchange
 
 Markdown exports from Documents carry a readable outline and metadata for the document title, summary and stable document and section IDs. Importing an intact export into another workspace restores the hierarchy and exact section bodies. An existing ID is a collision unless the same file has already been imported into that project. Use a portable project package to transfer complete revision history and other project records. Ordinary Markdown files are accepted and assigned new IDs.
