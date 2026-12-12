@@ -114,20 +114,46 @@ impl Architect {
             value["lab"]["bridgeContract"] = json!(2);
             value["lab"]["schemaSha256"] = json!(Self::preview_fingerprint());
         }
-        let bounded = |v: &Value| limit_tool_result(CallToolResult::success(vec![ContentBlock::text(v.to_string())]), budget);
-        let result = bounded(&value);
+        let result = Self::text_reply(&value,budget);
         if method=="context.overview" && result.is_error==Some(true) {
-            // Preserve the original compact overview for small legacy budgets.
-            value.as_object_mut().map(|v| v.remove("lab"));
-            let compact = bounded(&value);
-            if compact.is_error != Some(true) { return compact; }
-        }
-        // Desktop adds live capabilities after Core budgets the overview.
-        if method == "context.overview" && result.is_error == Some(true)
-            && value.as_object_mut().and_then(|v| v.remove("resumeCursor")).is_some() {
-            return bounded(&value);
+            if let Value::Object(fields) = value { return Self::compact_overview(fields,budget); }
         }
         result
+    }
+
+    fn text_reply(value: &impl Serialize, budget: Option<u64>) -> CallToolResult {
+        let text = serde_json::to_string(value).expect("JSON response");
+        limit_tool_result(CallToolResult::success(vec![ContentBlock::text(text)]), budget)
+    }
+
+    fn compact_overview(mut fields: serde_json::Map<String,Value>, budget: Option<u64>) -> CallToolResult {
+        // Keep the host identity and actual bridge fingerprint together when
+        // the complete list of preview operations and limits does not fit.
+        if let Some(lab) = fields.get_mut("lab").and_then(Value::as_object_mut) {
+            lab.retain(|key, _| matches!(key.as_str(),
+                "status" | "version" | "application" | "bridgeContract" | "schemaSha256"));
+            lab.insert("detailOnRequest".into(), json!(true));
+            let brief = Self::text_reply(&fields,budget);
+            if brief.is_error != Some(true) { return brief; }
+        }
+        // Preserve the two existing compact forms, including the grant flags.
+        fields.remove("lab");
+        let compact = Self::text_reply(&fields,budget);
+        if compact.is_error != Some(true) { return compact; }
+        if let Some(cursor) = fields.remove("resumeCursor") {
+            let legacy = Self::text_reply(&fields,budget);
+            if legacy.is_error != Some(true) { return legacy; }
+            fields.insert("resumeCursor".into(),cursor);
+        }
+        // Desktop appends these groups after Core budgets the project identity.
+        // Fall back to the original identity and cursor even with more grants.
+        fields.remove("uiUcs");
+        fields.remove("prototypeSource");
+        fields.insert("detailOnRequest".into(), json!(true));
+        let summary = Self::text_reply(&fields,budget);
+        if summary.is_error != Some(true) { return summary; }
+        fields.remove("detailOnRequest");
+        Self::text_reply(&fields,budget)
     }
 }
 
@@ -731,7 +757,7 @@ impl Architect {
     async fn ui_cancel(&self)->CallToolResult {self.call("ui.cancel",json!({})).await}
     #[tool(description="Attach an observed Lab capture to a saved Prototype in the connected project's UI/UX catalogue. Requires independent Architecture write sharing and exact prototype revision.")]
     async fn ui_attach_capture(&self, Parameters(a):Parameters<UiAttach>)->CallToolResult {self.call("ui.attach",a).await}
-    #[tool(description="Identify the connected project. Save resumeCursor to resume its Knowledge feed across sessions.")]
+    #[tool(description="Identify the project. Save resumeCursor for Knowledge. Omit budgetBytes for full capabilities.")]
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
     #[tool(description="Find relevant AI-visible knowledge in the connected project. A hit’s truncatedFields lists shortened title or summary text. Use bodyOffset and revision for its source passage.")]
     async fn search_knowledge(&self, Parameters(a):Parameters<Search>)->CallToolResult {self.call("context.search",a).await}
@@ -989,6 +1015,35 @@ mod selected_project_tests {
         let compact = limit_tool_result(denied,Some(200));
         assert_eq!(compact.structured_content,Some(json!({"error_code":"ACCESS_DENIED"})));
         assert!(serde_json::to_vec(&compact).unwrap().len()<=200);
+    }
+
+    #[test]
+    fn overview_preserves_identity_and_reports_only_available_capabilities() -> Result<()> {
+        let project=json!({"projectId":"one","name":"Depot 🧭","changeCursor":"8","resumeCursor":"history.8"});
+        let mut host=project.clone();
+        host["uiUcs"]=json!({"architectureRead":true,"architectureWrite":false,"readSections":["frames","nodes"]});
+        host["prototypeSource"]=json!({"read":true,"write":false,"preview":false});
+        host["lab"]=json!({"application":{"build":"42","commit":"a".repeat(64)},"version":2,
+            "status":"lab-disabled","bridgeContract":2,"schemaSha256":"b".repeat(64),"steps":["long".repeat(400)]});
+        let compact=|bytes|Architect::compact_overview(host.as_object().unwrap().clone(),Some(bytes));
+        let read=|bytes|->Result<Value>{
+            let reply=compact(bytes);
+            assert_eq!(reply.is_error,Some(false));
+            assert!(serde_json::to_vec(&reply)?.len()<=bytes as usize);
+            Ok(serde_json::from_str(serde_json::to_value(reply)?["content"][0]["text"].as_str().unwrap())?)
+        };
+        let brief=read(1024)?;
+        assert_eq!(brief["uiUcs"],host["uiUcs"]);
+        assert_eq!(brief["prototypeSource"],host["prototypeSource"]);
+        assert_eq!(brief["lab"]["application"],host["lab"]["application"]);
+        assert_eq!(brief["lab"]["schemaSha256"],host["lab"]["schemaSha256"]);
+        assert_eq!(brief["lab"]["detailOnRequest"],true);
+        assert!(brief["lab"].get("steps").is_none());
+        let min=serde_json::to_vec(&Architect::text_reply(&project,None))?.len() as u64;
+        assert_eq!(read(min)?,project);
+        assert_eq!(compact(min-1).is_error,Some(true));
+        assert_eq!(read(min+40)?["detailOnRequest"],true);
+        Ok(())
     }
 
     #[tokio::test]
