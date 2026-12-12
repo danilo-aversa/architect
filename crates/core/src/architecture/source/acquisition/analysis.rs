@@ -7,6 +7,8 @@ use tree_sitter::Node;
 #[derive(Default, serde::Serialize, serde::Deserialize, Clone)]
 pub(super) struct Facts {
     pub imports: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub resources: BTreeSet<String>,
     pub components: BTreeSet<String>,
     #[serde(default)]
     pub exports: BTreeSet<String>,
@@ -39,6 +41,43 @@ pub(super) fn clean(base: &str, design: &str) -> String {
             }
         })
         .into_owned()
+}
+
+// The opening tag has already been isolated by the HTML walker. For inline
+// code use the same raw-text end as that walker and parse JS without injecting
+// any JSX annotations into the enclosing HTML.
+static INLINE_STYLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)\sstyle\s*=\s*(?:"([^"]+)"|'([^']+)')"#).unwrap());
+static SRCSET: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)\ssrcset\s*=\s*(?:"([^"]+)"|'([^']+)')"#).unwrap());
+static SCRIPT_TYPE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)\stype\s*=\s*["']?([^\s"'>]+)"#).unwrap());
+
+fn css_imports(text: &str, imports: &mut BTreeSet<String>) {
+    imports.extend(CSS.captures_iter(text).map(|cap| cap[1].to_owned()));
+}
+
+fn srcset_imports(raw: &str, imports: &mut BTreeSet<String>) {
+    for cap in SRCSET.captures_iter(raw) {
+        let mut rest = cap.iter().skip(1).flatten().next().unwrap().as_str();
+        // Commas inside a data URL are part of the URL. Descriptors end
+        // at the next comma. A trailing comma permits an omitted descriptor.
+        while !rest.is_empty() {
+            rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+            let end = rest
+                .find(|c: char| c.is_ascii_whitespace())
+                .unwrap_or(rest.len());
+            let (url, tail) = rest.split_at(end);
+            if !url.is_empty() && !url.starts_with("data:") {
+                imports.insert(url.trim_end_matches(',').to_owned());
+            }
+            rest = if url.ends_with(',') {
+                tail
+            } else {
+                tail.split_once(',').map_or("", |(_, t)| t)
+            };
+        }
+    }
 }
 
 fn literal<'a>(n: Node, src: &'a str) -> Option<&'a str> {
@@ -148,12 +187,19 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                         facts.dynamic = true;
                     }
                 } else if matches!(call, "fetch" | "window.fetch") {
-                    if let Some(endpoint) =
-                        arg.filter(|s| s.starts_with('/') && !s.starts_with("//"))
-                    {
-                        facts
-                            .endpoints
-                            .insert(endpoint.split('?').next().unwrap().into());
+                    if let Some(url) = arg {
+                        let path = url.split(['?', '#']).next().unwrap();
+                        if !path.contains(':')
+                            && !path.starts_with("//")
+                            && matches!(extension(path), "json" | "svg" | "txt" | "csv")
+                        {
+                            facts.resources.insert(path.into());
+                        } else if path.starts_with('/') && !path.starts_with("//") && path.len() > 1
+                        {
+                            facts.endpoints.insert(path.trim_end_matches('/').into());
+                        } else {
+                            facts.dynamic = true;
+                        }
                     } else {
                         facts.dynamic = true;
                     }
@@ -188,6 +234,29 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
             "jsx_opening_element" | "jsx_self_closing_element" => {
                 if let Some(name) = n.child_by_field_name("name") {
                     let tag = &src[name.byte_range()];
+                    if matches!(
+                        tag,
+                        "img" | "source" | "audio" | "video" | "track" | "image"
+                    ) {
+                        let mut cursor = n.walk();
+                        for attr in n
+                            .named_children(&mut cursor)
+                            .filter(|v| v.kind() == "jsx_attribute")
+                        {
+                            if let (Some(key), Some(value)) =
+                                (attr.named_child(0), attr.named_child(1))
+                            {
+                                if matches!(&src[key.byte_range()], "src" | "poster" | "href") {
+                                    if let Some(url) = literal(value, src) {
+                                        if !url.starts_with("data:") {
+                                            facts.resources.insert(url.to_owned());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        srcset_imports(&src[n.byte_range()], &mut facts.resources);
+                    }
                     // A more specific ID from a caller wins through a props spread.
                     if tag.starts_with(|c: char| c.is_ascii_lowercase())
                         || matches!(
@@ -226,16 +295,60 @@ pub(super) fn inspect(path: &str, src: &str) -> Result<(String, Facts)> {
     };
     match extension(path) {
         "html" | "htm" => {
+            let lower = src.to_ascii_lowercase();
+            let mut scripts = String::new();
             anchors::visit_html(src, |tag, start, end| {
                 let raw = &src[start..end];
+                if matches!(tag, "script" | "style") {
+                    let close = if tag == "style" {
+                        "</style"
+                    } else {
+                        "</script"
+                    };
+                    let len = lower[end..].find(close).unwrap_or(src.len() - end);
+                    let body = &src[end..end + len];
+                    if tag == "style" {
+                        css_imports(body, &mut facts.imports);
+                    } else if SCRIPT_TYPE.captures(&lower[start..end]).is_none_or(|cap| {
+                        matches!(
+                            &cap[1],
+                            "module" | "text/javascript" | "application/javascript"
+                        )
+                    }) {
+                        scripts.push_str(body);
+                        scripts.push_str("\n;\n");
+                    }
+                }
+                for cap in INLINE_STYLE.captures_iter(raw) {
+                    css_imports(
+                        cap.iter().skip(1).flatten().next().unwrap().as_str(),
+                        &mut facts.imports,
+                    );
+                }
+                if matches!(tag, "img" | "source") {
+                    srcset_imports(raw, &mut facts.imports);
+                }
                 if matches!(
                     tag,
-                    "link" | "script" | "img" | "source" | "video" | "audio" | "a"
+                    "link"
+                        | "script"
+                        | "img"
+                        | "source"
+                        | "video"
+                        | "audio"
+                        | "a"
+                        | "image"
+                        | "track"
                 ) {
                     for cap in URL.captures_iter(raw) {
                         if let Some(v) = cap.iter().skip(1).flatten().next() {
                             let url = v.as_str();
-                            if tag != "a" || url.ends_with(".html") || url.ends_with(".htm") {
+                            if tag != "a"
+                                || matches!(
+                                    extension(url.split(['?', '#']).next().unwrap()),
+                                    "html" | "htm"
+                                )
+                            {
                                 facts.imports.insert(url.to_owned());
                             }
                         }
@@ -256,12 +369,16 @@ pub(super) fn inspect(path: &str, src: &str) -> Result<(String, Facts)> {
                     tags.tag(tag, "", raw, start + 1 + tag.len());
                 }
             });
-        }
-        "css" => {
-            for cap in CSS.captures_iter(src) {
-                facts.imports.insert(cap[1].into());
+            if !scripts.is_empty() {
+                let mut ignored = Tags {
+                    path,
+                    counts: BTreeMap::new(),
+                    edits: vec![],
+                };
+                visit_js("inline.js", &scripts, &mut facts, &mut ignored)?;
             }
         }
+        "css" => css_imports(src, &mut facts.imports),
         "ts" | "tsx" | "js" | "mjs" | "jsx" => visit_js(path, src, &mut facts, &mut tags)?,
         _ => {}
     }
@@ -275,4 +392,51 @@ pub(super) fn inspect(path: &str, src: &str) -> Result<(String, Facts)> {
     }
     text.push_str(&src[offset..]);
     Ok((text, facts))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn inline_code_respects_raw_text_and_collects_document_assets() {
+        let html = r#"<style>@import "./base.css"; body{background:url(./paper.svg)}</style>
+        <script type="application/json">{"template":"<button>"}</script>
+        <!-- <script>fetch("/private")</script> -->
+        <script TYPE="module">import {label} from "./ui.js"; fetch("/api/tasks?limit=1");</script>
+        <script>fetch("./data.json"); const example = "<button>Click</button>";</script>
+        <img src="first.svg" srcset="data:image/svg+xml;base64,YQ== 1x, second.svg 2x, third.svg 3x">
+        <a href="info.html?lang=en">Help</a>
+        <button style="background:url(./tile.svg)">Open</button>"#;
+        let (text, facts) = inspect("index.html", html).unwrap();
+        assert_eq!(clean(&text, &text), html);
+        assert_eq!(facts.anchors, 3);
+        assert_eq!(facts.endpoints, BTreeSet::from(["/api/tasks".into()]));
+        assert_eq!(facts.resources, BTreeSet::from(["./data.json".into()]));
+        assert_eq!(
+            facts.imports,
+            [
+                "./base.css",
+                "./paper.svg",
+                "./tile.svg",
+                "./ui.js",
+                "first.svg",
+                "second.svg",
+                "third.svg",
+                "info.html?lang=en"
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect()
+        );
+    }
+
+    #[test]
+    fn jsx_asset_paths_resolve_from_the_document() {
+        let (_, facts) = inspect("src/View.tsx",r#"import icon from "./icon.svg"; export const View=()=> <img src="cover.svg" srcSet="one.svg 1x, two.svg 2x"/>;"#).unwrap();
+        assert_eq!(facts.imports, BTreeSet::from(["./icon.svg".into()]));
+        assert_eq!(
+            facts.resources,
+            BTreeSet::from(["cover.svg".into(), "one.svg".into(), "two.svg".into()])
+        );
+    }
 }

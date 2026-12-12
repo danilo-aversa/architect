@@ -14,6 +14,7 @@ const FIXTURE: &str = "architect-fixture.js";
 const CACHE: &str = ".acquired/";
 const MAX_BYTES: usize = 24 * 1024 * 1024;
 const MAX_FILES: usize = 768;
+const ANALYSIS_VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct Source {
@@ -24,6 +25,8 @@ struct Source {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct Report {
+    #[serde(default)]
+    analysis_version: u32,
     entry: String,
     generation: String,
     files: BTreeMap<String, Source>,
@@ -162,6 +165,7 @@ fn inspect_graph(
     old: &mut Report,
 ) -> Result<(Report, BTreeMap<String, String>)> {
     let mut report = Report {
+        analysis_version: ANALYSIS_VERSION,
         entry: entry.into(),
         generation: generation.into(),
         partial_inventory: repo.partial(),
@@ -189,7 +193,11 @@ fn inspect_graph(
         total += bytes.len();
         ensure!(total <= MAX_BYTES, "Browser graph exceeds 24 MiB");
         let hash = digest(&bytes);
-        let source = if let Some(source) = old.files.remove(&path).filter(|s| s.hash == hash) {
+        let source = if let Some(source) = old
+            .files
+            .remove(&path)
+            .filter(|s| s.hash == hash && old.analysis_version == ANALYSIS_VERSION)
+        {
             source
         } else {
             let (text, facts) = analysis::inspect(&path, std::str::from_utf8(&bytes)?)?;
@@ -216,7 +224,15 @@ fn inspect_graph(
             report.screens.insert(path.clone());
         }
         let module = matches!(ext, "ts" | "tsx" | "js" | "jsx" | "mjs");
-        for raw in &source.facts.imports {
+        // fetch and JSX resource URLs resolve against the document, even
+        // when the script lives several module directories below it.
+        for (raw, document_url) in source
+            .facts
+            .imports
+            .iter()
+            .map(|s| (s, false))
+            .chain(source.facts.resources.iter().map(|s| (s, true)))
+        {
             let spec = raw.split(['?', '#']).next().unwrap_or("");
             if spec.is_empty() || spec.starts_with("data:") {
                 continue;
@@ -234,7 +250,7 @@ fn inspect_graph(
                 deps.insert(package(spec).into());
                 continue;
             }
-            if module && !spec.starts_with(['.', '/']) {
+            if module && !document_url && !spec.starts_with(['.', '/']) {
                 if let Some(target) = repo.alias(&path, spec)? {
                     report
                         .aliases
@@ -247,7 +263,12 @@ fn inspect_graph(
                 }
                 continue;
             }
-            if let Some(found) = resolve(repo, directory(entry), &path, spec) {
+            if let Some(found) = resolve(
+                repo,
+                directory(entry),
+                if document_url { entry } else { &path },
+                spec,
+            ) {
                 queue.push(found);
             } else {
                 report.missing.insert(format!("{path} → {spec}"));
