@@ -203,6 +203,25 @@ pub(super) fn collaboration(c:&mut Connection,m:&str,a:&Value,bound:Option<&Valu
         _=>bail!("Unknown shared collaboration operation")
     }
 }
+fn named_columns<'a,'b>(all:&'a [Value],requested:&'b Value)->Result<(Vec<&'a Value>,Vec<&'b str>)>{
+    let names=requested.as_array().context("Supply a list of column names")?;
+    ensure!((1..=8).contains(&names.len()),"Select 1–8 column names");
+    let mut columns=Vec::new();
+    let mut missing=Vec::new();
+    let mut seen=std::collections::HashSet::new();
+    for requested in names {
+        let name=requested.as_str().context("Invalid column name")?;
+        ensure!(!name.trim().is_empty() && name.len()<=128,"Invalid column name");
+        if !seen.insert(name.to_ascii_lowercase()) {continue;}
+        let mut matches=all.iter().filter(|col|col["name"].as_str().is_some_and(|n|n.eq_ignore_ascii_case(name)));
+        match matches.next() {
+            Some(col)=>columns.push(col),
+            None=>missing.push(name),
+        }
+        ensure!(matches.next().is_none(),"Ambiguous heading. Use columnIds.");
+    }
+    Ok((columns,missing))
+}
 fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let mut args=project_args(a)?;args["registerId"]=json!(id(a,"registerId")?);
     args["includeReferences"]=json!(false);
@@ -216,27 +235,13 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             let r=super::registers::dispatch(c,"register.get",&args)?;
             let all=r["columns"].as_array().unwrap();
             let mut meta=json!({"registerId":r["id"],"name":short(&r["name"],128),"revision":r["revision"]});
-            let mut columns=Vec::new();
-            let mut limit=l;
-            if a["columnNames"].is_null() {
-                columns.extend(all);
+            let (columns,limit)=if a["columnNames"].is_null() {
+                (all.iter().collect(),l)
             } else {
-                let names=a["columnNames"].as_array().context("Supply a list of column names")?;
-                ensure!((1..=8).contains(&names.len()),"Select 1–8 column names");
-                let mut missing=Vec::new();
-                let mut seen=std::collections::HashSet::new();
-                for requested in names {
-                    let name=requested.as_str().context("Invalid column name")?;
-                    ensure!(!name.trim().is_empty() && name.len()<=128,"Invalid column name");
-                    if !seen.insert(name.to_ascii_lowercase()) { continue; }
-                    match all.iter().find(|col| col["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name))) {
-                        Some(col)=>columns.push(col),
-                        None=>missing.push(name),
-                    }
-                }
+                let (columns,missing)=named_columns(all,&a["columnNames"])?;
                 if !missing.is_empty() { meta["missingColumnNames"]=json!(missing); }
-                if a["limit"].is_null() { limit=names.len() as i64; }
-            }
+                (columns,if a["limit"].is_null(){8}else{l})
+            };
             let items=columns.iter().skip(o as usize).take(limit as usize).map(|col|{
                 let mut v=object_fields(col,&["id","name","kind","position"]);
                 v["optionCount"]=json!(col["options"].as_array().map(|a|a.len()).unwrap_or(0));v
@@ -257,21 +262,30 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             for k in ["columnIds","query","sortColumnId","direction","filters","rowId"] {
                 if !a[k].is_null() { args[k]=a[k].clone(); }
             }
+            let named=!a["columnNames"].is_null();
             let mut meta = if !a["viewName"].is_null() || !a["viewId"].is_null() {
+                ensure!(!named,"Choose columnNames or a saved view");
                 super::registers::apply_shared_view(c,a,&mut args)?
             } else {
                 ensure!(a["viewRevision"].is_null() && a["columnOffset"].is_null(),"Select a saved view first");
                 json!({})
             };
+            let register=super::registers::detail(c,id(a,"projectId")?,id(a,"registerId")?)?;
+            let schema=register["columns"].as_array().context("Missing register columns")?;
+            if named {
+                ensure!(a["columnIds"].is_null(),"Choose columnNames or columnIds");
+                let (columns,missing)=named_columns(schema,&a["columnNames"])?;
+                ensure!(missing.is_empty(),"Unknown heading. Check shared_register_info(columnNames).");
+                args["columnIds"]=Value::Array(columns.iter().map(|col|col["id"].clone()).collect());
+            }
             let (l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);
             let cols=args["columnIds"].as_array().filter(|v| (1..=8).contains(&v.len()))
-                .context("Use 1–8 columnIds from shared_register_info(columnNames), or a saved viewName or viewId")?;
-            let r=super::registers::dispatch(c,"register.query",&args)?;
+                .context("Use 1–8 columnNames or columnIds from shared_register_info, or viewName/viewId")?;
+            let r=super::registers::query_rows(c,&register,&args)?;
             meta["registerId"]=args["registerId"].clone();
             meta["totalRows"]=r["totalRows"].clone();
             meta["columnIds"]=args["columnIds"].clone();
-            if meta["viewId"].is_string() {
-                let schema=r["register"]["columns"].as_array().context("Missing register columns")?;
+            if named||meta["viewId"].is_string() {
                 meta["columnNames"]=Value::Array(cols.iter().filter_map(|id|schema.iter().find(|c|c["id"]==*id))
                     .map(|column|column["name"].clone()).collect());
             }
@@ -498,6 +512,22 @@ mod tests{
         input["budgetBytes"] = json!(1900);
         let full = dispatch(c, "shared.register.query", &input).unwrap();
         assert_eq!(full["items"][0]["cells"][&payload]["value"].as_str().unwrap().len(), 192);
+        let mut by_name=json!({"projectId":p,"registerId":register,
+            "columnNames":["payload","CODE","Code"],"budgetBytes":1900});
+        let direct=dispatch(c,"shared.register.query",&by_name).unwrap();
+        assert_eq!(direct["items"],full["items"]);
+        assert_eq!(direct["columnNames"],json!(["Payload","Code"]));
+        assert_eq!(direct["columnIds"],json!([payload,code]));
+        assert!(fits(&direct,1900).unwrap());
+        for key in ["columnIds","viewId","viewName"] {
+            let mut mixed=by_name.clone();
+            mixed[key]=if key=="columnIds"{json!([code])}else{json!("unknown")};
+            assert!(dispatch(c,"shared.register.query",&mixed).is_err());
+        }
+        by_name["columnNames"]=json!(["Code","misspelled"]);
+        assert!(dispatch(c,"shared.register.query",&by_name).unwrap_err().to_string().contains("shared_register_info"));
+        let ambiguous=json!([{"name":"Code"},{"name":"CODE"}]);
+        assert!(named_columns(ambiguous.as_array().unwrap(),&json!(["code"])).is_err());
         let another = Uuid::new_v4().to_string();
         crate::dispatch(c,"register.row.add",&json!({"projectId":p,"registerId":register,"rowId":another})).unwrap();
         input["rowId"]=json!(row);

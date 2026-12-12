@@ -303,13 +303,14 @@ struct RegisterColumn { register_id:String,column_id:String,limit:Option<u32>,of
 #[serde(rename_all="camelCase")]
 struct RegisterQuery {
     register_id:Option<String>,column_ids:Option<Vec<String>>,query:Option<String>,sort_column_id:Option<String>,direction:Option<String>,
-    /// Exact saved view name in the selected register. Uses its current query, filters, sorting and visible columns.
+    column_names:Option<Vec<String>>,
+    /// Exact saved view. Uses its search, filters, sort and visible columns.
     view_name:Option<String>,
-    /// Stable alternative to viewName. Repeat with viewRevision when paging rows or columns.
+    /// Repeat with viewRevision for saved view pages.
     view_id:Option<String>,view_revision:Option<String>,
-    /// Follow nextColumnOffset for views wider than eight columns, or select up to eight visible columnIds.
+    /// Follow nextColumnOffset for wide views, or request visible columnIds.
     column_offset:Option<u32>,
-    /// Restrict the projection to one saved row UUID in the shared register.
+    /// Select one row by UUID.
     row_id:Option<String>,
     /// Up to eight typed conditions, combined with AND and applied before paging.
     filters:Option<Vec<RegisterFilter>>,
@@ -638,7 +639,7 @@ impl Architect {
     async fn shared_register_info(&self, Parameters(a):Parameters<RegisterInfo>)->CallToolResult {self.call("shared.register.info",a).await}
     #[tool(description="Read one shared register column's metadata and paginated select options.")]
     async fn get_register_column(&self, Parameters(a):Parameters<RegisterColumn>)->CallToolResult {self.call("shared.register.column",a).await}
-    #[tool(description="Pass 1–8 columnIds from shared_register_info or a saved viewName/viewId. Use rowId for one row, nextOffset for more, get_register_cell for full values.")]
+    #[tool(description="Select 1–8 columnNames (exact headings), columnIds or a saved viewName/viewId. Page at nextOffset with returned IDs. Use get_register_cell for full values.")]
     async fn query_register(&self, Parameters(a):Parameters<RegisterQuery>)->CallToolResult {self.call("shared.register.query",a).await}
     #[tool(description="Get one shared register cell and revision. Continue bounded UTF-8 windows with the returned revision. Null, false and zero remain distinct.")]
     async fn get_register_cell(&self, Parameters(a):Parameters<RegisterCell>)->CallToolResult {self.call("shared.register.cell",a).await}

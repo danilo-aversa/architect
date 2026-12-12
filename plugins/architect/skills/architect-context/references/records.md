@@ -8,9 +8,9 @@ With an explicit document write grant, use update_document_section with document
 
 ## A register lookup
 
-If a view name or column IDs are known, go directly to `query_register`. Otherwise pass up to eight actual headings as `columnNames` to `shared_register_info`. Map `items[].id` into `columnIds`. Include the key column and check for an exact match before updating. A saved view may hide rows.
+Use `query_register` with a known view or column IDs. If the schema offers `columnNames`, pass 1–8 exact headings instead of IDs. The response pairs headings with stable `columnIds` in request order. Use those IDs for further pages, filters and edits. On older bridges or for missing headings, resolve the names together with `shared_register_info`. Include the key column and verify the exact match before updating.
 
-`shared_register_info` also supports `viewQuery` for a view name fragment. get_register_column gives select options. query_register accepts 1–8 columnIds, viewName or viewId. A saved view applies its current filters, sorting and visible columns. Use the returned viewId and viewRevision for row or column continuation; get_register_cell returns typed value and revision. Use bodyOffset for a longer string; never reconstruct an entire register by default.
+`shared_register_info` supports `viewQuery` for a view name fragment. A saved view applies its current filters, sorting and visible columns. Continue with the returned viewId and viewRevision. get_register_column gives select options. get_register_cell returns typed value and revision. Use bodyOffset for longer text.
 
 ## Write only the requested change
 
