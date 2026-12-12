@@ -757,7 +757,14 @@ fn list_entities(c:&Connection,p:&str,a:&Value,include_model_matches:bool)->Resu
     let facet=|key:&str|a.get(key).and_then(Value::as_str).unwrap_or("");
     let (surface,task,state,viewport,modality)=(facet("surface"),facet("task"),facet("state"),facet("viewport"),facet("modality"));
     ensure!([surface,task,state,viewport,modality].iter().all(|s|s.len()<=512),"Facet too long");
-    let mut st=c.prepare(&format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=?1 AND archived=?2 AND (?3='' OR id=?3 COLLATE NOCASE OR instr(lower(name||' '||description||' '||model_json),lower(?3))>0
+    // Match the model's JSON encoding first. Only escaped queries need a
+    // decoded check, since a trailing backslash plus a JSON delimiter can
+    // otherwise look like a literal quote. Filter before LIMIT and OFFSET.
+    let encoded = serde_json::to_string(query)?;
+    let model_query = &encoded[1..encoded.len()-1];
+    let mut st=c.prepare(&format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=?1 AND archived=?2 AND (?3='' OR id=?3 COLLATE NOCASE OR instr(lower(name||' '||description),lower(?3))>0
+          OR (instr(lower(model_json),lower(?16))>0 AND (?3=?16 OR EXISTS (
+              SELECT 1 FROM json_tree(model_json) v WHERE v.type='text' AND instr(lower(v.atom),lower(?3))>0)))
           OR (?15<>'[]' AND EXISTS (SELECT 1 FROM json_each(?15) f WHERE instr(lower(name||' '||description),f.value)>0)))
       AND (?4='all' OR (?4='ui' AND kind='UI pattern') OR (?4='model' AND kind<>'UI pattern'))
       AND (?5='' OR (kind='UI pattern' AND COALESCE(json_extract(model_json,'$.ui.subtype'),'Pattern')=?5))
@@ -770,7 +777,7 @@ fn list_entities(c:&Connection,p:&str,a:&Value,include_model_matches:bool)->Resu
       AND (?11='' OR kind=?11)
       AND (NOT ?12 OR (kind='UI pattern' AND (COALESCE(json_extract(model_json,'$.ui.subtype'),'Pattern') NOT IN ('Study','Prototype') OR json_extract(model_json,'$.ui.source.component')=1)))
       ORDER BY CASE WHEN ?3<>'' AND json_extract(model_json,'$.ui.key')=?3 THEN 0 WHEN id=?3 COLLATE NOCASE OR name=?3 COLLATE NOCASE THEN 0 ELSE 1 END,CASE WHEN status='Retired' THEN 1 ELSE 0 END,name COLLATE NOCASE,id LIMIT ?13 OFFSET ?14"))?;
-    let mut rows=st.query_map(params![p,archived,query,domain,subtype,surface,task,state,viewport,modality,kind,ui_references_only,l+1,o,serde_json::to_string(&context::query::concept_forms(query))?],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut rows=st.query_map(params![p,archived,query,domain,subtype,surface,task,state,viewport,modality,kind,ui_references_only,l+1,o,serde_json::to_string(&context::query::concept_forms(query))?,model_query],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     for v in &mut rows{
         let description=v["description"].as_str().unwrap_or("");let short=context::clip(description,320).to_owned();v["description"]=json!(short);
         if v["kind"]=="UI pattern"{
