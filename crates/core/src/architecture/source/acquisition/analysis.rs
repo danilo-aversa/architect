@@ -202,50 +202,138 @@ fn fetch_prefix<'a>(n: Node, src: &'a str) -> Option<&'a str> {
     .then_some(prefix)
 }
 
-// Only infer an envelope when a direct JSON consumer selects a known list
-// field. The generated mapping stays editable in the browser fixture.
-fn response_field<'a>(mut n: Node, src: &'a str, endpoint: &str) -> Option<&'a str> {
-    let collection = endpoint.rsplit('/').next()?;
-    let list = |key: &str| {
-        matches!(key, "data" | "items" | "results" | "records" | "rows") || key == collection
-    };
-    let mut decoded = false;
+fn outer_value(mut node: Node) -> Node {
     for _ in 0..12 {
-        n = n.parent()?;
-        match n.kind() {
-            "parenthesized_expression" | "await_expression" => {}
-            "member_expression" if !decoded => {
-                if &src[n.child_by_field_name("property")?.byte_range()] != "json" {
-                    return None;
-                }
-                n = n.parent()?;
-                if n.kind() != "call_expression" {
-                    return None;
-                }
-                decoded = true;
+        let Some(parent) = node.parent() else { break };
+        if !matches!(
+            parent.kind(),
+            "parenthesized_expression"
+                | "await_expression"
+                | "as_expression"
+                | "satisfies_expression"
+                | "non_null_expression"
+        ) {
+            break;
+        }
+        node = parent;
+    }
+    node
+}
+
+// Follow just one immutable binding in the same statement list. The response
+// and its decoded JSON share a bounded search. Do not follow references into
+// a nested scope or silently choose a field when the node budget runs out.
+fn uses<'t>(value: Node<'t>, src: &str, budget: &mut usize) -> Option<Vec<Node<'t>>> {
+    let value = outer_value(value);
+    let mut found = vec![value];
+    let Some(binding) = value.parent().filter(|n| n.kind() == "variable_declarator") else {
+        return Some(found);
+    };
+    let name = binding.child_by_field_name("name")?;
+    let declaration = binding.parent()?;
+    if name.kind() != "identifier"
+        || binding.child_by_field_name("value") != Some(value)
+        || declaration.kind() != "lexical_declaration"
+        || !declaration
+            .child_by_field_name("kind")
+            .is_some_and(|k| k.kind() == "const")
+        || !matches!(declaration.parent()?.kind(), "statement_block" | "program")
+    {
+        return Some(found);
+    }
+    let mut statement = declaration;
+    for _ in 0..16 {
+        let Some(next) = statement.next_named_sibling() else {
+            break;
+        };
+        statement = next;
+        if !matches!(
+            statement.kind(),
+            "lexical_declaration" | "expression_statement" | "return_statement"
+        ) {
+            continue;
+        }
+        let mut cursor = statement.walk();
+        'visit: loop {
+            *budget = budget.checked_sub(1)?;
+            let n = cursor.node();
+            if n.kind() == "identifier" && src[n.byte_range()] == src[name.byte_range()] {
+                found.push(outer_value(n));
             }
-            "member_expression" if decoded => {
-                let key = &src[n.child_by_field_name("property")?.byte_range()];
-                return list(key).then_some(key);
+            if !matches!(
+                n.kind(),
+                "statement_block"
+                    | "function_expression"
+                    | "generator_function"
+                    | "arrow_function"
+                    | "method_definition"
+                    | "class"
+                    | "type_annotation"
+            ) && cursor.goto_first_child()
+            {
+                continue;
             }
-            "variable_declarator" if decoded => {
-                let pattern = n.child_by_field_name("name")?;
-                if pattern.kind() != "object_pattern" {
-                    return None;
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    break 'visit;
                 }
-                let mut fields = pattern.walk();
-                let mut matches = pattern.named_children(&mut fields).filter_map(|field| {
-                    let key = field.child_by_field_name("key").unwrap_or(field);
-                    let value = &src[key.byte_range()];
-                    list(value).then_some(value)
-                });
-                let key = matches.next()?;
-                return matches.next().is_none().then_some(key);
             }
-            _ => return None,
+        }
+        if statement.kind() == "return_statement" {
+            break;
         }
     }
-    None
+    Some(found)
+}
+
+fn property<'a>(object: Node, src: &'a str) -> Option<&'a str> {
+    let member = object.parent()?;
+    if member.kind() != "member_expression" || member.child_by_field_name("object") != Some(object)
+    {
+        return None;
+    }
+    Some(&src[member.child_by_field_name("property")?.byte_range()])
+}
+
+// Only infer an envelope when a JSON consumer selects one known list field.
+fn response_field<'a>(n: Node, src: &'a str, endpoint: &str) -> Option<&'a str> {
+    let collection = endpoint.rsplit('/').next()?;
+    let mut fields = BTreeSet::new();
+    let mut observe = |key: &'a str| {
+        if matches!(key, "data" | "items" | "results" | "records" | "rows") || key == collection {
+            fields.insert(key);
+        }
+    };
+    let mut budget = 768;
+    for response in uses(n, src, &mut budget)? {
+        if property(response, src) != Some("json") {
+            continue;
+        }
+        let member = response.parent()?;
+        let call = member.parent()?;
+        if call.kind() != "call_expression" || call.child_by_field_name("function") != Some(member)
+        {
+            continue;
+        }
+        for decoded in uses(call, src, &mut budget)? {
+            if let Some(key) = property(decoded, src) {
+                observe(key);
+            } else if let Some(binding) = decoded
+                .parent()
+                .filter(|n| n.kind() == "variable_declarator")
+            {
+                let pattern = binding.child_by_field_name("name")?;
+                if pattern.kind() == "object_pattern" {
+                    let mut cursor = pattern.walk();
+                    for field in pattern.named_children(&mut cursor) {
+                        let key = field.child_by_field_name("key").unwrap_or(field);
+                        observe(&src[key.byte_range()]);
+                    }
+                }
+            }
+        }
+    }
+    (fields.len() == 1).then(|| *fields.first().unwrap())
 }
 
 fn route_segment(segment: &str) -> bool {
@@ -669,6 +757,50 @@ mod tests {
             BTreeSet::from(["/static/list.json".into()])
         );
         assert!(facts.dynamic);
+    }
+
+    #[test]
+    fn response_bindings_are_local_immutable_and_unambiguous() {
+        let (_, facts) = inspect(
+            "pages.ts",
+            r#"
+          async function projects(page:number) {
+            const response = await fetch(`/api/projects?page=${page}`);
+            if (!response.ok) return [];
+            const body = await response.json() as {results: string[], total:number};
+            const consume = (body: any) => body.records;
+            return body.results.map(item => item.toUpperCase());
+          }
+          async function contacts() {
+            const response = await window.fetch("/api/people");
+            const { people: names, total } = await response.json();
+            return names;
+          }
+          async function plain() {
+            const response = await fetch("/api/tasks");
+            const tasks = await response.json();
+            return tasks.map(row => row.items);
+          }
+          const conflict = await (await fetch("/api/unresolved")).json();
+          show(conflict.results, conflict.items);
+          let changed = await fetch("/api/changed");
+          changed = mocked;
+          const {records} = await changed.json();
+          const skipped = await fetch("/api/shadowed");
+          function nested(skipped: Response) { return skipped.json().items; }
+          const wrong = await fetch("/api/unused");
+          const notJson = await wrong.text();
+          show(notJson.items);
+        "#,
+        )
+        .unwrap();
+        assert_eq!(
+            facts.envelopes,
+            BTreeSet::from([
+                ("/api/projects".into(), "results".into()),
+                ("/api/people".into(), "people".into())
+            ])
+        );
     }
 
     #[test]

@@ -54,7 +54,10 @@ async function save(path,method,payload){
 }
 await render();
 async function products(page){
- const {items,total}=await (await fetch(\`/api/products?sort=price&limit=1&page=\${page}\`)).json();
+ const response=await fetch(\`/api/products?sort=price&limit=1&page=\${page}\`);
+ if(!response.ok)return;
+ const pageData=await response.json();
+ const items=pageData.items, total=pageData.total;
  document.querySelector("#products").textContent=items?.length?items[0].name+" / "+total:"No products";
 }
 async function person(id){
@@ -71,7 +74,43 @@ await products(1);await person(2);
  for(const [name,size] of [["badge",28],["large",56],["paper",2]]){
   await write(name+".svg",'<svg xmlns="http://www.w3.org/2000/svg" width="'+size+'" height="'+size+'"><circle cx="12" cy="12" r="11" fill="teal"/></svg>');
  }
+ // Publish an exported module without creating an alternate implementation.
+ await write("Tally.tsx",`import {useState} from "react";
+export function Tally({label="Reviews"}:{label?: string}){
+ const [count,setCount]=useState(0);
+ return <button onClick={()=>setCount(count+1)}>{label} {count}</button>;
+}`);
  return dir;
+}
+
+async function verifyPublishedComponent(client,acquire,preview){
+ const path="Tally.tsx",library=randomUUID(),consumer=randomUUID();
+ const result=await acquire("publish",{id:library,entry:path,component:"Tally",requestId:randomUUID()});
+ assert.equal(result.source.component,true);
+ const read=(id,revision,path)=>client.call("read_prototype_source",{id,revision,path});
+ const tree=await read(library,"1");
+ const source=await read(library,"1",path);
+ const anchor=source.text.match(/<button data-architect-id="([^"]+)"/)[1];
+ const click=async (id,revision,expected)=>{
+  const capture=await preview(revision,{id,steps:[{action:"click",anchor}],element:{anchor}});
+  assert.equal(capture.interactions[0].outcome,"pass");
+  assert.equal(capture.element.text,expected);
+ };
+ await click(library,"1","Reviews 1");
+ const edit=(id,revision,args)=>client.call("edit_prototype_source",{id,revision,requestId:randomUUID(),...args});
+ await edit(consumer,null,{name:"Review toolbar",key:"prototype.test."+consumer,
+  manifest:{kind:"web-module",entry:"main.tsx",dependencies:tree.manifest.dependencies},
+  operations:[
+   {op:"import",fromId:library,fromRevision:"1",into:"widgets"},
+   {op:"put",path:"main.tsx",text:'import {createRoot} from "react-dom/client";import {Tally} from "./widgets/Tally";createRoot(document.getElementById("root")!).render(<Tally label="Queue"/>);'}
+  ]});
+ assert.equal((await read(consumer,"1")).manifest.libraryPins[0].rootHash,tree.rootHash);
+ await edit(library,"1",{operations:[{op:"put",path,expectedHash:source.hash,text:source.text.replace("count+1","count+4")}]});
+ await click(library,"2","Reviews 4");
+ await click(consumer,"1","Queue 1");
+ const ref=await client.call("resolve_prototype_element",{reference:"architect:element/"+consumer+"/"+anchor+"?r=1"});
+ assert.equal(ref.path,"widgets/Tally.tsx");
+ console.log("PASS published React module, independent interactive preview, pinned consumer and retained picker");
 }
 
 export async function verifyBrowserExample({root,rescan,client,id,preview,select,screen,observe,snapshot,report}){
@@ -85,7 +124,8 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
   assert.ok(faces>0,"Expected a loaded "+family+" face");
  }
  assert.equal(await observe("document.querySelector('img').naturalWidth>0"),true);
- await screen("Linen folder / 2");await screen("sam.lee@example.test");
+ await screen("sam.lee@example.test");
+ assert.equal(await observe("document.querySelector('#products').textContent"),"Linen folder / 2");
  const readApi=async path=>observe("fetch("+JSON.stringify(path)+").then(async r=>({code:r.status,total:r.headers.get('x-total-count'),value:await r.json()}))");
  const second=await readApi("/api/products?sort=price&limit=1&page=2");
  assert.equal(second.value.items[0].name,"Graphite notebook");assert.equal(second.value.total,2);
@@ -95,7 +135,7 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  assert.equal((await readApi("/api/tasks?completed=false")).value[0].id,2);
  assert.equal((await readApi("/api/users/300")).code,404);
  assert.equal((await readApi("/api/products?limit=invalid")).value.items.length,2);
- console.log("PASS dynamic queries, collection envelope, order, pagination, filters, item details and missing record");
+ console.log("PASS dynamic queries, response and JSON variables, collection envelope, order, pagination, filters, item details and missing record");
  const target=async key=>({anchor:await observe("document.getElementById('"+key+"').dataset.architectId")});
  const status=await preview("1",{operation:"status"});
  const presets=status.scenarios.items;
@@ -183,4 +223,5 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  execFileSync("git",["apply","--check","-"],{input:diff.diff,cwd:root,windowsHide:true});
  assert.equal(await readFile(path,"utf8"),upstream);
  console.log("PASS inline modules, CSS, SVG, JSON, scenarios, CRUD replay, navigation, live refresh, stable F1 and diff");
+ await verifyPublishedComponent(client,acquire,preview);
 }
