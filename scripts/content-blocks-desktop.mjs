@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import {randomUUID as uid} from "node:crypto";
 import {once} from "node:events";
-import {mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
+import {mkdir,mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {_electron as electron} from "playwright";
 import {openPrototypeMcp} from "./prototype-mcp-client.mjs";
-import {openReaderIndex,openWorkspace} from "./ui-navigation.mjs";
+import {openReaderIndex,openWorkspace,updateFixtureAppearance} from "./ui-navigation.mjs";
+import {inspect} from "./ux-audit.mjs";
 import desktopTest from "./desktop-test.cjs";
 import storage from "../apps/desktop/storage.cjs";
 import coreClient from "../apps/desktop/core-client.cjs";
@@ -19,12 +20,29 @@ storage.saveConfig(locator,config,{create:true});
 const applicationDir=process.env.ARCHITECT_SMOKE_APP_DIR;
 const binaries=resolve(process.env.ARCHITECT_CORE_BIN_DIR||(applicationDir?join(applicationDir,"resources","core"):"target/release"));
 let app,mcp,core;
+const rendererErrors=[];
+async function capture(page,name){
+  const dir=process.env.ARCHITECT_CONTENT_CAPTURES;
+  if(!dir)return;
+  await mkdir(dir,{recursive:true});
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await page.waitForTimeout(250);
+  await desktopTest.captureDesktopPage(app,page,{path:join(dir,name+".png")});
+  const audit=await inspect(page,{deep:true});
+  await writeFile(join(dir,name+".json"),JSON.stringify(audit,null,2));
+  console.log("Desktop inspection",name,audit.findings.length,"observations");
+}
 const start=async()=>{
   app=await electron.launch({
     ...(applicationDir?{executablePath:join(applicationDir,"Architect.exe"),args:[]}:{args:[resolve(".")]}),
     env:desktopTest.desktopTestEnvironment({locator,windowed:true})
   });
   const page=await app.firstWindow();page.setDefaultTimeout(15000);
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(false));
+  page.on("pageerror",error=>{rendererErrors.push(error.message);console.error("Renderer error:",error.message);});
+  page.on("console",message=>{
+    if(message.type()==="error"&&message.text().includes("Content Security Policy"))rendererErrors.push(message.text());
+  });
   await page.getByText("Online",{exact:true}).waitFor();
   return page;
 };
@@ -40,7 +58,6 @@ try{
     asset=await seed.call("architecture.ui.asset.import",{projectId:project.id,path:picture});
   }finally{if(seed.child){const closed=once(seed.child,"close");seed.stop();await closed;}}
   let page=await start();
-  page.on("pageerror",error=>console.error("Renderer error:",error.message));
   console.log("Compiled app online");
   const projectPicker=button(page,"Select project");
   if(await projectPicker.isVisible()){
@@ -63,8 +80,68 @@ try{
   await articleInput.press("ArrowDown");
   await page.getByRole("combobox",{name:"Visibility",exact:true}).selectOption("AI");
   console.log("Writing table");
+  await button(page,"Insert content block").press("Enter");
+  await page.getByRole("menuitem",{name:"Table",exact:true}).press("Enter");
+  // Dispatch a local paste event without using the system clipboard.
+  const paste=source=>text(page,"Paste spreadsheet rows").evaluate((field,source)=>{
+    const data=new DataTransfer();
+    data.setData("text/plain",source);
+    field.dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:data}));
+  },source);
+  const columnType=n=>page.getByRole("combobox",{name:"Column "+n+" type",exact:true});
+  await paste("12\t2024-02-29\ttrue\nno\t2025-01-01\tfalse");
+  await columnType(1).selectOption("number");
+  await page.getByText("Row 2, column 1 needs a valid number.",{exact:true}).waitFor();
+  assert.equal(await columnType(1).inputValue(),"text");
+  assert.equal(await text(page,"Column 1, row 1").inputValue(),"12");
+  assert.equal(await text(page,"Column 1, row 2").inputValue(),"no");
+  await text(page,"Column 1, row 2").fill("5.75");
+  await columnType(1).selectOption("number");
+  await columnType(2).selectOption("date");
+  await columnType(3).selectOption("boolean");
+  await paste("1\t2025-02-29\ttrue");
+  await page.getByText(/Row 3, column 2 needs a valid date/).waitFor();
+  assert.equal(await page.getByRole("table",{name:"Editable table"}).getByRole("row").count(),3);
+  await paste(Array.from({length:24},(_,i)=>i+"\t2024-12-01\tfalse").join("\r\n"));
+  await page.getByText("1–25 of 26",{exact:true}).waitFor();
+  await capture(page,"table");
+  const previousSize=await app.evaluate(({BrowserWindow})=>{
+    const win=BrowserWindow.getAllWindows()[0],size=win.getSize();
+    win.setSize(850,580);return size;
+  });
+  await page.waitForFunction(()=>innerWidth<=880&&innerHeight<=610);
+  await button(page,"Next rows").click();
+  await page.getByText("26–26 of 26",{exact:true}).waitFor();
+  assert(await page.getByRole("region",{name:"Table editor",exact:true}).evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await updateFixtureAppearance(page,"light");
+  await capture(page,"table-compact");
+  await updateFixtureAppearance(page,"dark");
+  await button(page,"Previous rows").click();
+  assert.equal(await page.getByRole("spinbutton",{name:"Column 1, row 2",exact:true}).inputValue(),"5.75");
+  await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setSize(...size),previousSize);
+  await button(page,"Close table editor").click();
+  await button(page,"Insert content block").click();
+  await page.getByRole("menuitem",{name:"Interactive app",exact:true}).click();
+  const template=page.getByRole("combobox",{name:"Runtime template",exact:true});
+  await text(page,"Source for index.html").fill("<h1>Draft calculator</h1>");
+  await text(page,"New relative file path").fill("../invalid.js");
+  await button(page,"Add file").click();
+  await page.getByText("Enter a unique relative file path.",{exact:true}).waitFor();
+  await template.selectOption("web-module");
+  await text(page,"Source for main.tsx").fill("const title = 'Draft counter';");
+  await template.selectOption("web-static");
+  assert.equal(await text(page,"Source for index.html").inputValue(),"<h1>Draft calculator</h1>");
+  await template.selectOption("web-module");
+  assert.equal(await text(page,"Source for main.tsx").inputValue(),"const title = 'Draft counter';");
+  assert.equal(await page.locator("webview").count(),0);
+  await capture(page,"app-editor");
+  await button(page,"Close block editor").click();
+  console.log("PASS independent draft sources survive template changes without starting a guest");
   await button(page,"Insert content block").click();
   await page.getByRole("menuitem",{name:"Table",exact:true}).click();
+  console.log("PASS atomic typed conversions, isolated TSV paste, date validation and compact table paging");
+  await text(page,"Title").fill("🌊".repeat(70));
+  assert(await button(page,"Use table").isDisabled());
   await text(page,"Title").fill("Measures");
   await text(page,"Column 1 title").fill("Sample");
   await text(page,"Sample, row 1").fill("001");
@@ -75,12 +152,18 @@ try{
     await page.getByRole("menuitem",{name:kind,exact:true}).click();
     await text(page,"Title").fill(title);
     if(kind==="Chart")await page.getByRole("combobox",{name:"Chart type"}).selectOption("pie");
+    if(kind==="Drawing")await text(page,"SVG source").fill('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120">'+
+      '<rect x="20" y="20" width="200" height="80" rx="8" fill="#2278bc" style="opacity:.9"/></svg>');
     await button(page,"Use block").click();
   }
   await button(page,"Save").click();
   await page.getByText("Saved locally",{exact:true}).waitFor();
   await button(page,"Read").click();
   await page.getByRole("table",{name:"Measures",exact:true}).getByText("001",{exact:true}).waitFor();
+  await page.getByRole("checkbox",{name:"Select row 1"}).check();
+  await page.getByText("1 selected",{exact:true}).waitFor();
+  await button(page,"Clear selection").click();
+  assert(!await page.getByRole("checkbox",{name:"Select row 1"}).isChecked());
   await button(page,"Expand table").click();
   await page.getByRole("dialog",{name:"Measures"}).getByText("001",{exact:true}).waitFor();
   await button(page,"Close expanded table").click();
@@ -91,7 +174,15 @@ try{
     await visual.waitFor();
     assert.equal(await visual.evaluate(element=>element.tagName),tag);
     if(tag==="IMG")await page.waitForFunction(name=>Array.from(document.images).some(image=>image.alt===name&&image.complete&&image.naturalWidth>0),name);
+    if(name==="Vector sketch"){
+      const svg=decodeURIComponent(await visual.getAttribute("src"));
+      assert(svg.includes('fill="#2278bc"'));
+      assert(!svg.includes("style="));
+    }
   }
+  assert.deepEqual(rendererErrors,[]);
+  assert.equal(await page.locator("iframe.ar-mermaid-layout").count(),0);
+  await capture(page,"reader");
 
   const fixture=await page.evaluate(async () => {
     const {items:[project]}=await window.architect.call("project.list");
@@ -116,8 +207,14 @@ try{
     const hidden=await window.architect.call("note.save",{projectId,id:id(),kind:"Note",title:"Local visual",summary:"",body:"",
       visibility:"Local",provenance:"Declared",blockEdits:[{op:"put",id:id(),kind:"diagram",title:"Private compass",summary:"",
         payload:{source:"flowchart LR\nA-->B"}}]});
+    const block=id();
+    const original=await window.architect.call("note.save",{projectId,id:id(),kind:"Note",title:"Publication",summary:"",body:"",
+      visibility:"Local",provenance:"Declared",blockEdits:[{op:"put",id:block,kind:"diagram",title:"Local revision",summary:"",
+        payload:{source:"graph LR\nPrivate-->Local"}}]});
+    const published=await window.architect.call("note.save",{...original,visibility:"AI",blockEdits:[
+      {op:"put",id:block,blockRevision:"1",kind:"diagram",title:"Public revision",summary:"",payload:{source:"graph LR\nA-->B"}}]});
     return {project:project.id,note:note.id,doc:doc.id,top:top.id,producer:producer.id,consumer:consumer.id,source:source.id,
-      work:work.id,hidden:hidden.id,
+      work:work.id,hidden:hidden.id,publication:{id:published.id,revision:published.revision,block},
       forecast:{registerId,category,count,rowId}};
   });
   const enable=(documentWrite,shareTargets=true,mode="local")=>page.evaluate(async ({project,doc,forecast,documentWrite,shareTargets,mode})=>
@@ -128,19 +225,41 @@ try{
   const tools=await mcp.start();
   assert(tools.some(tool=>tool.name==="read_content_blocks"));
   await mcp.call("project_overview",{});
+  async function checkPublication(){
+    const {id,revision,block}=fixture.publication;
+    for(const patch of [
+      {bodyEdit:{oldText:"@2",newText:"@1"}},
+      {bodyEdit:{oldText:"@2",newText:"@1"},blockEdits:[{op:"replaceSource",id:block,blockRevision:"1",oldText:"graph LR",newText:"graph TD"}]}
+    ])assert.equal((await mcp.raw("update_knowledge",{id,revision,patch})).isError,true);
+    assert.equal((await mcp.raw("read_content_blocks",{id,revision:"1"})).isError,true);
+    const current=await mcp.call("read_content_blocks",{id,view:"data",blockId:block});
+    assert.equal(current.revision,revision);
+    assert.equal(current.items[0].payload.source,"graph LR\nA-->B");
+    const same=await mcp.call("update_knowledge",{id,revision,patch:{blockEdits:[
+      {op:"put",id:block,blockRevision:"2",kind:"diagram",title:"Public revision",summary:"",payload:current.items[0].payload}
+    ]}});
+    assert.equal(same.revision,revision);
+  }
+  await checkPublication();
+  console.log("PASS Local MCP preserves private history and avoids duplicate revisions");
   const {items:[descriptor]}=await mcp.call("read_content_blocks",{id:fixture.note,revision:"1",query:"Measures"});
   assert.equal(descriptor.title,"Measures");
   assert.equal(descriptor.payload,undefined);
   const table=await mcp.call("read_content_blocks",{id:fixture.note,revision:"1",blockId:descriptor.id,view:"data"});
   const data=table.items[0].payload;
   const rowId=data.rows[0].id,columnId=data.columns[0].id;
-  const cell={op:"setCell",id:descriptor.id,blockRevision:"1",rowId,columnId,value:"002"};
+  const cell={op:"setCell",id:descriptor.id,blockRevision:"1",rowId:rowId.toUpperCase(),columnId:columnId.replaceAll("-",""),value:"002"};
   const note=await mcp.call("update_knowledge",{id:fixture.note,revision:"1",patch:{blockEdits:[cell]}});
   assert.equal(note.revision,"2");
   const stale=await mcp.raw("update_knowledge",{id:fixture.note,revision:"1",patch:{blockEdits:[cell]}});
   assert.equal(stale.isError,true);
   const historic=await mcp.call("read_content_blocks",{id:fixture.note,revision:"1",blockId:descriptor.id,view:"data",rowId,columnId});
   assert.deepEqual(historic.items[0].payload.rows[0].cells,["001"]);
+  const focused=await mcp.call("read_content_blocks",{id:fixture.note,revision:"2",blockId:descriptor.id,view:"data",
+    rowMatch:{columnTitle:"Sample",value:"002"},columnTitles:["Sample"],cellOffset:0});
+  assert.equal(focused.value,"002");
+  assert.equal(focused.rowId,rowId);
+  assert.equal(focused.columnId,columnId);
   await page.getByRole("table",{name:"Measures",exact:true}).getByText("002",{exact:true}).waitFor();
   const mixedBody=await mcp.call("get_knowledge",{id:fixture.note,revision:"2",bodyOffset:0});
   assert.match(mixedBody.body,/Observed results 🌊/);
@@ -213,12 +332,28 @@ try{
   await page.getByText("Forecast producer",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Run preview",exact:true}).waitFor();
   await button(page,"Document details").click();
+  const editBlock=async title=>{
+    await button(page,"Actions for "+title).click();
+    await page.getByRole("menuitem",{name:"Edit block",exact:true}).click();
+  };
+  await editBlock("Forecast snapshot");
+  await text(page,"Title").fill("Original forecast");
+  await button(page,"Use block").click();
+  await editBlock("Original forecast");
+  assert.equal(await text(page,"Title").inputValue(),"Original forecast");
+  await text(page,"Description").fill("Before review");
+  await button(page,"Use block").click();
   const markdownEditor=text(page,"Section Markdown");
   await markdownEditor.fill((await markdownEditor.inputValue())+"\n\nReviewed manually.");
   await button(page,"Save section").click();
   await page.getByText("Section saved",{exact:true}).waitFor();
   const manualSection=await mcp.call("get_document_section",{documentId:fixture.doc,id:section,revision:"6",bodyOffset:0});
   assert.match(manualSection.value,/Reviewed manually\./);
+  const renamed=(await mcp.call("read_content_blocks",{documentId:fixture.doc,id:section,revision:"6",blockId:snapshotId,view:"data"})).items[0];
+  assert.equal(renamed.title,"Original forecast");
+  assert.equal(renamed.summary,"Before review");
+  assert.equal(renamed.reference.projection.data.series[0].values[0],4);
+  assert.equal(renamed.reference.observedAt,(await readReference(snapshotId)).reference.observedAt);
   console.log("PASS one Documents section renders graph, pinned prototype and register chart; live edits and snapshot history verified");
 
   const calculatorId=uid(),reactId=uid();
@@ -386,6 +521,8 @@ try{
   await mcp.start();
   await mcp.call("project_overview",{});
   const remoteBlocks=await mcp.call("read_content_blocks",{documentId:fixture.doc,query:"Live forecast"});
+  await checkPublication();
+  console.log("PASS Remote MCP preserves private history and avoids duplicate revisions");
   assert.equal(remoteBlocks.items[0].id,chartId);
   await mcp.denied("update_document_section",{documentId:fixture.doc,id:section,revision:"6",blockEdits:[block]});
   await mcp.close();mcp=null;
@@ -399,6 +536,26 @@ try{
   await page.getByRole("navigation",{name:"Record index"}).getByRole("button",{name:"Mixed record",exact:true}).click();
   await page.getByRole("table",{name:"Measures",exact:true}).getByText("002",{exact:true}).waitFor();
   console.log("PASS compiled Electron table, offline Mermaid, pie chart, SVG and managed raster; restart and real stdio MCP grants, edits and history");
+  await button(page,"Record actions").click();
+  await page.getByRole("menuitem",{name:"Edit or view details",exact:true}).click();
+  await editBlock("Quantities");
+  await page.getByRole("combobox",{name:"Chart type"}).selectOption("bar");
+  const dataset=text(page,"Chart data (tab separated)");
+  await dataset.fill("Category\tEstimate\tValue\nA\t3\t2\nB\t5\t4");
+  await button(page,"Preview").click();
+  await page.getByRole("dialog",{name:"Edit chart"}).getByRole("img",{name:"Quantities"}).waitFor();
+  await capture(page,"chart-editor");
+  await button(page,"Use block").click();
+  await button(page,"Save").click();
+  await page.getByText("Saved locally",{exact:true}).waitFor();
+  const revisedChart=await page.evaluate(({projectId,id,blockId})=>window.architect.call("note.blocks.read",{
+    projectId,id,blockId,view:"data"
+  }),{projectId:fixture.project,id:fixture.note,blockId:chart.id});
+  const series=revisedChart.items[0].payload.data.series;
+  assert.equal(series[1].id,chartData.items[0].payload.data.series[0].id);
+  assert.notEqual(series[0].id,series[1].id);
+  assert.deepEqual(series[1].values,[2,4]);
+  console.log("PASS chart editor retains the original series ID when a new series is inserted before it");
 
   await app.close();app=null;
   const db=new coreClient.CoreClient(join(binaries,"architect-core.exe"),join(paths.data,"architect.sqlite"));
@@ -426,8 +583,16 @@ try{
     }
   }finally{for(const instance of [imported,restoredClient]){if(instance.child){const closed=once(instance.child,"close");instance.stop();await closed;}}}
   console.log("PASS native project export/import and workspace backup/restore preserve exact block revisions");
+  assert.deepEqual(rendererErrors,[]);
 }catch(error){
   console.error(error);
+  if(app){
+    const page=app.windows()[0];
+    if(page)await capture(page,"failure").catch(()=>{});
+    // Discard only the failing synthetic fixture. A native prompt in a hidden
+    // window would otherwise wait indefinitely for the unsaved draft.
+    await app.evaluate(({BrowserWindow})=>{for(const win of BrowserWindow.getAllWindows())win.destroy();}).catch(()=>{});
+  }
   throw error;
 }finally{
   if(mcp)await mcp.close();

@@ -6,69 +6,51 @@ export type ChartPayload={
   configuration:{type:"pie"|"donut"|"bar"|"line"|"area"|"scatter";unit:string};
 };
 
-const SVG="http://www.w3.org/2000/svg";
-const shapes=new Set(["svg","g","defs","title","desc","path","rect","circle","ellipse","line","polyline","polygon",
-  "text","tspan","linearGradient","radialGradient","stop","clipPath","mask","marker","pattern","symbol","use"]);
-const linkAttr=new Set(["href","xlink:href","fill","stroke","filter","clip-path","mask","marker-start","marker-mid","marker-end"]);
-function secureSvg(source:string,generated:boolean){
-  if(/<!DOCTYPE|<!ENTITY/i.test(source))throw Error("SVG document declarations are unsupported.");
-  const document=new DOMParser().parseFromString(source,"image/svg+xml");
-  const root=document.documentElement;
-  if(root.namespaceURI!==SVG||root.localName!=="svg"||document.querySelector("parsererror"))throw Error("Invalid SVG.");
-  for(const node of [root,...Array.from(root.querySelectorAll("*"))]){
-    const style=generated&&node.localName==="style";
-    if(node.namespaceURI!==SVG||(!style&&!shapes.has(node.localName))){node.remove();continue;}
-    if(style) node.textContent=(node.textContent??"").replace(/@import[^;]*;?/gi,"").replace(/url\((?!\s*['"]?#)[^)]*\)/gi,"none");
-    for(const attr of Array.from(node.attributes)){
-      const name=attr.name.toLowerCase(),value=attr.value.trim();
-      const destination=name==="href"||name==="xlink:href";
-      const safeFragment=/^#[\w:.-]+$/.test(value);
-      const safeUrl=/^url\(\s*#[\w:.-]+\s*\)$/.test(value);
-      if(name.startsWith("on")||name==="xml:base"||(name==="style"&&!generated)||
-        (destination&&!safeFragment)||(linkAttr.has(name)&&/url\s*\(/i.test(value)&&!safeUrl)){
-        node.removeAttributeNode(attr);
-      }
-    }
-  }
-  return "data:image/svg+xml;charset=utf-8,"+encodeURIComponent(new XMLSerializer().serializeToString(root));
-}
-
-export function VectorImage({source,label,generated=false}:{source:string;label:string;generated?:boolean}){
-  let uri:string;
-  try{uri=secureSvg(source,generated);}
-  catch{return <p role="status">Drawing unavailable. Check the SVG source.</p>;}
-  return <img className="ar-content-visual" src={uri} alt={label} loading="lazy" decoding="async" draggable={false}/>;
+export function VectorImage({source,label}:{source:string;label:string}){
+  return <LayoutImage source={source} label={label} diagram={false}/>;
 }
 
 export function MermaidImage({source,label}:{source:string;label:string}){
+  return <LayoutImage source={source} label={label} diagram/>;
+}
+
+function LayoutImage({source,label,diagram}:{source:string;label:string;diagram:boolean}){
+  const [result,setResult]=useState<ImageResult|null>(null);
+  if(result?.source===source){
+    return result.image?<img className="ar-content-visual" src={result.image} alt={label} decoding="async" draggable={false}/>:
+      <p role="status">{diagram?"Diagram unavailable. Check the Mermaid source.":"Drawing unavailable. Check the SVG source."}</p>;
+  }
+  // Drop the layout frame and its engine as soon as the static image is ready.
+  return <>
+    <ImageRequest source={source} diagram={diagram} complete={setResult}/>
+    <p role="status">{diagram?"Rendering diagram…":"Rendering drawing…"}</p>
+  </>;
+}
+
+type ImageResult={source:string;image:string|null};
+function ImageRequest({source,diagram,complete}:{source:string;diagram:boolean;complete:(result:ImageResult)=>void}){
   const [frame,setFrame]=useState<Window|null>(null);
-  const [svg,setSvg]=useState(""),[failed,setFailed]=useState(false);
   useEffect(()=>{
-    setSvg("");setFailed(false);
-    if(!frame)return;
+    const timeout=setTimeout(()=>complete({source,image:null}),10000);
+    if(!frame)return()=>clearTimeout(timeout);
     const channel=new MessageChannel();
-    const timeout=setTimeout(()=>{channel.port1.close();setFailed(true);},10000);
     channel.port1.onmessage=({data})=>{
       clearTimeout(timeout);
       channel.port1.close();
-      if(typeof data?.svg==="string")setSvg(data.svg);
-      else setFailed(true);
+      const image=typeof data?.image==="string"&&data.image.startsWith("data:image/svg+xml;charset=utf-8,")?data.image:null;
+      complete({source,image});
     };
     // A sandboxed frame has an opaque origin. The transferred port confines the reply.
-    const request=setTimeout(()=>frame.postMessage(source,"*",[channel.port2]),120);
+    const request=setTimeout(()=>frame.postMessage(source,"*",[channel.port2]),diagram?120:0);
     return()=>{
       clearTimeout(request);
       clearTimeout(timeout);
       channel.port1.close();
       channel.port2.close();
     };
-  },[source,frame]);
-  return <>
-    <iframe src="./mermaid-layout.html" sandbox="allow-scripts" title="Diagram layout" aria-hidden="true" tabIndex={-1}
-      className="ar-mermaid-layout" onLoad={event=>setFrame(event.currentTarget.contentWindow)}/>
-    {failed?<p role="status">Diagram unavailable. Check the Mermaid source.</p>:
-      svg?<VectorImage source={svg} label={label} generated/>:<p role="status">Rendering diagram…</p>}
-  </>;
+  },[source,frame,diagram,complete]);
+  return <iframe src={diagram?"./mermaid-layout.html":"./drawing-layout.html"} sandbox="allow-scripts" title={diagram?"Diagram layout":"Drawing layout"} aria-hidden="true" tabIndex={-1}
+    className="ar-mermaid-layout" onLoad={event=>setFrame(event.currentTarget.contentWindow)}/>;
 }
 
 const colors=["#2278bc","#bd5487","#278865","#c47e2d","#7961b5","#228495","#9b513b","#6d7965"];
