@@ -185,6 +185,8 @@ enum KnowledgeTextField { Title, Summary, Body }
 #[serde(rename_all="camelCase")]
 struct Detail {
     id:String,
+    /// Exact unique Markdown heading with subsections. Repeat with revision at nextOffset.
+    #[serde(skip_serializing_if="Option::is_none")] heading:Option<String>,
     /// Read one field in value. Continue at nextOffset with the same field and revision.
     #[serde(skip_serializing_if="Option::is_none")] field:Option<KnowledgeTextField>,
     #[serde(skip_serializing_if="Option::is_none")] revision:Option<String>,
@@ -579,7 +581,11 @@ struct DocumentOutline {
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct DocumentSection {document_id:Option<String>,id:String,revision:Option<String>,body_offset:Option<i64>,budget_bytes:Option<u32>}
+struct DocumentSection {
+    document_id:Option<String>,id:String,revision:Option<String>,
+    /// Exact unique Markdown heading in this body. Repeat when paging.
+    heading:Option<String>,body_offset:Option<i64>,budget_bytes:Option<u32>
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct DocumentSectionUpdate {
@@ -761,7 +767,7 @@ impl Architect {
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
     #[tool(description="Find relevant AI-visible knowledge in the connected project. A hit’s truncatedFields lists shortened title or summary text. Use bodyOffset and revision for its source passage.")]
     async fn search_knowledge(&self, Parameters(a):Parameters<Search>)->CallToolResult {self.call("context.search",a).await}
-    #[tool(description="Read shared metadata by id. Choose field=title, summary or body, bodyOffset for text with metadata, or sinceRevision for changes.")]
+    #[tool(description="Read metadata, field or heading in value, bodyOffset with metadata, or changes sinceRevision.")]
     async fn get_knowledge(&self, Parameters(a):Parameters<Detail>)->CallToolResult {self.call("context.get",a).await}
     #[tool(description="Read AI-visible Knowledge changes. Use resumeCursor as since, or start to replay. Continue with nextSince and unchanged until and mode.")]
     async fn knowledge_changes(&self, Parameters(a):Parameters<Changes>)->CallToolResult {self.call("context.changes",a).await}
@@ -843,7 +849,7 @@ impl Architect {
 
     #[tool(description="Browse or search the outline of the one explicitly shared active document. Returns section IDs, parent IDs, one-based depth and revisions. Continue with outlineRevision and nextOffset.")]
     async fn document_outline(&self, Parameters(a):Parameters<DocumentOutline>)->CallToolResult {self.call("document.shared.outline",a).await}
-    #[tool(description="Read shared section metadata. For text in value, supply revision and bodyOffset in UTF-8 bytes from start or negative from end. Continue at nextOffset with the same revision.")]
+    #[tool(description="Read section metadata. For value use revision and heading or UTF-8 bodyOffset (negative from end). Continue at nextOffset with the same revision.")]
     async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
     #[tool(description="Find Knowledge or Documents blocks by title or parent. Select one for data, source, a table cell or chart series. Reuse parent and block IDs and revisions for updates.")]
     async fn read_content_blocks(&self, Parameters(a):Parameters<ContentBlockRead>)->CallToolResult {
