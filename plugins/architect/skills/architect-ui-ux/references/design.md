@@ -39,7 +39,7 @@ For an action that can invalidate work or reveal a previous state, try these che
 
 Use a revision-specific replay to describe each design. Then run one unchanged assertion of the intended outcome against each pinned alternative, with the same initial conditions and viewport. Record the first differing step and inspect the frame. Distinguish automatic layout findings, checks of the intended result and a person's or agent's direct inspection of the image. A receipt that matches a deliberately weak example can pass every step and still contradict the intended rule.
 
-When two designs offer the same advice, keep the advice check fixed and count the clicks and scrolls that reveal it. Capture the initial frame before scrolling to a hidden target. Record the successful path separately from a failed discovery attempt. Report interactions and assertions separately if comparing user effort.
+When two designs offer the same advice, keep the advice check fixed. Count clicks, explicit scrolls and assertions separately. Record any scroll caused by automation before measuring the result. If the advice moves above a comparison, check both panels and the full advice together at the shortest height. Keep the initial frame separate from any retry. Report a tie if both alternatives meet the criterion. A visibility check cannot establish comprehension.
 
 For a total, compare the summary, the named rows and the next action. For example, disconnect one of two required recipients after the first confirms. Check whether the missing row is still counted, what the completion message promises and whether the operator can reconnect it. Verify the old reply and the replacement separately. Keep the product policy open if the required set is undecided.
 

@@ -23,7 +23,7 @@ Use Knowledge, Decision, Defect or Delivery format as appropriate. For simple ed
 
 When recording a comparison, identify the observation point and what could invalidate the claim. Distinguish an identical result, identical underlying content and an uninterrupted history. Store the counterexample beside the observation and link the decision to its intended scope.
 
-For a recurring handoff, put the current decision first. If readers often need only the limitations, give that final paragraph a consistent, distinct heading. Keep the references and older entries above it. This lets a successor check the whole paragraph in a bounded read. Preserve earlier evidence when a later check narrows a claim.
+For a recurring handoff, lead with the current decision. Give its limits a distinct Markdown heading and cite the exact text of that heading with the record ID and revision. A reader can then request the section even after later notes are appended. On clients without a heading selector, give a verified passage or a short record. Preserve earlier evidence when a later check narrows a claim.
 
 Read the proposed register row with only the columns a successor will request. Put the unit, system or revision and decisive effect together when the result would otherwise be ambiguous. A value such as “14 shapes” or “the baseline dropped the session” can save a second lookup. Keep the procedure and caveats in the linked evidence. Read the row back with the same projection to catch a clipped conclusion.
 
