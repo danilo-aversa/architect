@@ -1,13 +1,7 @@
 {
   "version": "0.24.4",
-  "build": "229",
-  "commit": "3fbdf862e637373e2a4b1303cb00760b98c9a32956ff69876a1bfbc6d24e7293",
-  "sha256": "2cf542329f87a74264db993c0f2466fa18b62a4ea90ad196a75993cd19d6bb6c",
-  "scenario": "register",
-  "previous": {
-    "version": "0.24.4",
-    "build": "222",
-    "commit": "718a8b70e90293355f55723966a568da8ea4f1a967ba8138e79fedbf020a30c2",
-    "sha256": "4e2b56c31b0935ae7ebc58f5a62c7a90a55133c22a98f6f1cb11d1d214c71122"
-  }
+  "build": "230",
+  "commit": "b5b5f02e81fb7687b23b962d2e7ed800275e9d2416292268db7071a960dd5cea",
+  "sha256": "c36275addeab6ba11b6c7eac17f64df4226a4a1f653314da852b5682cf3808fd",
+  "scenario": "blocks"
 }
