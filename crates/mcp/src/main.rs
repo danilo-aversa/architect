@@ -541,7 +541,7 @@ struct UiCapture {scenario:String,theme:String,viewport:String,quality:Option<bo
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct UiPrototypeCapture {id:String,revision:String,screen:String,theme:String,viewport:String,quality:Option<bool>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-struct UiId {id:String}
+struct UiId {id:String,group:Option<String>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 enum QualityView { Summary, Findings, Rules, Interactions }
@@ -559,7 +559,11 @@ struct UiPixelRegion {x:u32,y:u32,width:u32,height:u32}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct UiPixelMask {rect:UiPixelRegion,reason:String}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-struct UiRun {profile:String,theme:String,viewport:String,quality:Option<bool>}
+struct UiRun {
+    profile:String,theme:String,viewport:String,quality:Option<bool>,
+    /// With profile "source", audit up to eight exact source capture or inspect cases.
+    cases:Option<Vec<SourcePreview>>
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct UiAttach {id:String,revision:String,capture_id:String}
@@ -591,16 +595,16 @@ impl Architect {
     async fn ui_capture_prototype(&self, Parameters(a):Parameters<UiPrototypeCapture>)->CallToolResult {self.call("ui.capture_prototype",a).await}
     #[tool(description="Inspect ordinary Lab diagnostics, or choose summary, findings, rules or interactions for paged quality evidence. Filter findings by rule or expand one finding group.")]
     async fn ui_inspect(&self, Parameters(a):Parameters<UiInspect>)->CallToolResult {self.call("ui.inspect",a).await}
-    #[tool(description="Return the actual captured screenshot as MCP PNG image content, with capture metadata. Does not read the user's desktop.")]
+    #[tool(description="Return the isolated capture as PNG and metadata. An optional finding group from ui_inspect highlights observed rectangles on a copy.")]
     async fn ui_screenshot(&self, Parameters(a):Parameters<UiId>)->CallToolResult {
-        self.ui_image_result("ui.screenshot",json!({"id":a.id})).await
+        self.ui_image_result("ui.screenshot",json!({"id":a.id,"group":a.group})).await
     }
     #[tool(description="Compare matching captures or a pinned Prototype image at an exact revision. Optionally select a pixel region, documented masks and an on-demand diff image.")]
     async fn ui_compare(&self, Parameters(a):Parameters<UiCompare>)->CallToolResult {
         let include_image=a.include_diff==Some(true);
         if include_image { self.ui_image_result("ui.compare",json!(a)).await } else { self.call("ui.compare",a).await }
     }
-    #[tool(description="Start a quick or deep isolated Electron fixture audit at the selected theme and viewport. Poll ui_list for progress and capture IDs.")]
+    #[tool(description="Start a quick or deep fixture audit, or use profile source with 1–8 source cases at exact revisions and optional scenarios and recipes. Poll ui_list, then page ui_inspect on the job or capture ID.")]
     async fn ui_run_tests(&self, Parameters(a):Parameters<UiRun>)->CallToolResult {self.call("ui.run_tests",a).await}
     #[tool(description="Cancel an active Lab audit or capture.")]
     async fn ui_cancel(&self)->CallToolResult {self.call("ui.cancel",json!({})).await}

@@ -34,7 +34,7 @@ function geometry(relation,a,b,t){
  }
 }
 const diagnosticChecks=new Set([
- "control-name","title-only","target-size","control-overlap","covered-control","sticky-occlusion",
+ "invalid-geometry","keyboard-reachability","runtime-error","control-name","title-only","target-size","control-overlap","covered-control","sticky-occlusion",
  "horizontal-clipping","text-clipping","text-overlap","text-contrast","small-text","horizontal-overflow","unreachable-content",
  "toolbar-density","primary-competition","toolbar-wrap","toolbar-gap","field-alignment","tiny-scroll-region",
  "unused-surface","long-line","heading-order","duplicate-id","scrollable-region-focus","clipped-label",
@@ -48,13 +48,15 @@ function diagnostic(a,inspection){
  const code=a.diagnostic;
  if(!diagnosticChecks.has(code))return [unknown("This capture did not execute the diagnostic")];
  const coverage=inspection.coverage;
+ if(code==="runtime-error"&&!coverage.runtimeObserved)return [unknown("Guest runtime errors were not observed")];
+ if(code==="invalid-geometry"&&!Number.isInteger(coverage.geometryChecked))return [unknown("Geometry was not measured")];
  if(code==="text-overlap"&&!Number.isInteger(coverage.textLineBoxes))return [unknown("The active renderer did not execute text-overlap analysis")];
- const issues=inspection.findings.filter(f=>f.rule===code).map(f=>finding(diagnosticOutcome(f.severity),f.evidence??null,"No matching diagnostic finding",{selector:f.selector,name:f.element,rect:f.rect},f.message));
+ const issues=inspection.findings.filter(f=>f.rule===code).map(f=>finding(diagnosticOutcome(f.severity),f.evidence??null,"No matching diagnostic finding",{...f.target,selector:f.selector,name:f.element,rect:f.rect},f.message));
  if(coverage.truncated||(inspection.counts[code]||0)>issues.length)issues.push(unknown("Diagnostic evidence is incomplete"));
  if(code==="text-overlap"&&(coverage.textOverlapTruncated||coverage.findingsTruncated))issues.push(unknown("Text overlap coverage is incomplete"));
  if(code==="text-contrast"&&(!coverage.contrastChecked||coverage.contrastUnknown))issues.push(unknown("Some text contrast could not be calculated"));
  if(issues.length)return issues;
- if(!coverage.inspectedNodes||controlChecks.has(code)&&!coverage.controls||code==="text-overlap"&&!coverage.textLineBoxes)return [finding("notApplicable",null,null,null,"No eligible targets in the observed scope")];
+ if(code==="invalid-geometry"&&!coverage.geometryChecked||code==="keyboard-reachability"&&!coverage.controls||!coverage.inspectedNodes||controlChecks.has(code)&&!coverage.controls||code==="text-overlap"&&!coverage.textLineBoxes)return [finding("notApplicable",null,null,null,"No eligible targets in the observed scope")];
  return [finding("pass",0,"No matching diagnostic finding")];
 }
 
@@ -124,6 +126,7 @@ function check(a,get,inspection,interactions,token,theme){
 
 function reportQuality(context,inspection,records,indices,interactions=[]){
  const groups=new Map();
+ const coverage={...inspection.coverage,builtInFindings:inspection.findings.length,authored:{active:records.length,eligible:0,observed:0,notApplicable:0,unknown:0,skipped:0,truncated:!!(inspection.coverage.truncated||inspection.coverage.findingsTruncated)}};
  const summary={pass:0,fail:0,warning:0,observation:0,notApplicable:0,unknown:0,error:0};
  function add(item,rule){
   summary[item.outcome]++;
@@ -134,21 +137,28 @@ function reportQuality(context,inspection,records,indices,interactions=[]){
   groups.get(key).occurrences.push(item);
  }
  for(const issue of inspection.findings)add(finding(diagnosticOutcome(issue.severity),issue.evidence??null,null,
-  {selector:issue.selector,name:issue.element,rect:issue.rect},issue.message),{key:issue.rule,severity:issue.severity});
+  {...issue.target,selector:issue.selector,name:issue.element,rect:issue.rect},issue.message),{key:issue.rule,severity:issue.severity});
  for(const step of interactions)if(step.outcome!=="pass")add(step,{key:step.journey+"/"+step.step,severity:step.outcome==="error"?"error":"warning"});
  const get=target=>inspection.quality?.[indices.get(JSON.stringify(target))];
  for(const record of records){
   const {rule,token,...reference}=record;
   const source={...reference,severity:rule.severity};
-  if(!applies(rule.scope,context)){add(finding("notApplicable",null,null,null,"Scenario, state, theme or viewport outside rule scope"),source);continue;}
-  if(rule.exception&&applies(rule.exception.scope,context)){add(finding("notApplicable",null,null,null,rule.exception.reason),source);continue;}
-  for(const item of check(rule.assertion,get,inspection,interactions,token,context.theme)){
+  if(!applies(rule.scope,context)){coverage.authored.notApplicable++;add(finding("notApplicable",null,null,null,"Scenario, state, theme or viewport outside rule scope"),source);continue;}
+  if(rule.exception&&applies(rule.exception.scope,context)){coverage.authored.skipped++;add(finding("notApplicable",null,null,null,rule.exception.reason),source);continue;}
+  const outcomes=check(rule.assertion,get,inspection,interactions,token,context.theme);
+  if(outcomes.length&&outcomes.every(v=>v.outcome==="notApplicable"))coverage.authored.notApplicable++;
+  else{
+   coverage.authored.eligible++;
+   if(!outcomes.length||outcomes.some(v=>v.outcome==="unknown"))coverage.authored.unknown++;
+   else coverage.authored.observed++;
+  }
+  for(const item of outcomes){
    if(item.outcome==="fail")item.outcome=diagnosticOutcome(rule.severity);
    add(item,source);
   }
  }
  return {context,summary,groups:[...groups.values()],rules:ruleRevisions(records),
-  coverage:inspection.coverage,interactions};
+  coverage,interactions};
 }
 
 function ruleRevisions(records){
@@ -201,6 +211,11 @@ function inspectSweep(job,captures,a){
  const summary={pass:0,fail:0,warning:0,observation:0,notApplicable:0,unknown:0,error:job.errors.length};
  const coverage={completed:job.completed,scheduled:job.total,available:reports.length,lost:job.captures.length-reports.length};
  for(const capture of reports){
+  if(capture.quality.coverage.authored){
+   coverage.authored??={active:job.rules?.length??0,eligible:0,observed:0,notApplicable:0,unknown:0,skipped:0,truncated:false};
+   for(const name of ["eligible","observed","notApplicable","unknown","skipped"])coverage.authored[name]+=capture.quality.coverage.authored[name];
+   coverage.authored.truncated||=capture.quality.coverage.authored.truncated;
+  }
   for(const key of Object.keys(summary))summary[key]+=capture.quality.summary[key];
   for(const group of capture.quality.groups){
    if(!groups.has(group.key))groups.set(group.key,{key:group.key,rule:group.rule,occurrences:[]});
