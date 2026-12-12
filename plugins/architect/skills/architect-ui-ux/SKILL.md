@@ -26,6 +26,8 @@ Check the requested transition and the resulting state. For a visual claim inspe
 
 For a comparison, hold the user expectation fixed across revisions. Try two states with identical labels, such as different instants on one displayed date or a reused send number after restart. Check the consequence for pending work or current confirmations. Record which step distinguished the revisions. Identify whether the UI consumed live results or replayed observations.
 
+For a resumed action, identify the historical result and the current item separately. Show what an interrupted check could still establish, what needs a new read and what would create a new action. Compare an absent result with an unavailable or conflicting history. Verify that inspection alone leaves state unchanged.
+
 ## Adapt to the client
 
 Check the client's exposed inputs before sending optional fields. If `parameters`, `steps` or `element` is missing, a basic capture can still answer a layout question. For an interaction that needs those fields, identify exactly what could not be exercised. Never silently change the test. For a suspected mismatch, compare the [Lab contract and diagnostics](references/source.md) once. A missing tool does not justify changing projects, installing a second connection or resetting the tunnel.
