@@ -6,6 +6,8 @@ use std::{collections::HashSet, ops::Range};
 
 #[path="content_block_references.rs"]
 mod references;
+#[path="content_block_create.rs"]
+pub(super) mod create;
 #[path="content_block_index.rs"]
 pub(super) mod index;
 

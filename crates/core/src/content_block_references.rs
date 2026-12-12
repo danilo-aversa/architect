@@ -149,7 +149,7 @@ fn register(c:&Connection,p:&str,key:&str,value:&Value,a:&Value,shared:bool)->Re
     Ok(resolved)
 }
 
-fn resolve(c:&Connection,p:&str,value:&Value,grants:Option<&Value>,a:&Value)->Result<Value>{
+pub(super) fn resolve(c:&Connection,p:&str,value:&Value,grants:Option<&Value>,a:&Value)->Result<Value>{
     let target=&value["target"];
     ensure!(granted(target,grants),"Project reference unavailable");
     let shared=grants.is_some();

@@ -99,8 +99,14 @@ fn next_position(c:&Connection,d:&str)->Result<i64>{
     let n:i64=c.query_row("SELECT COALESCE(max(position),0)+1 FROM document_sections WHERE document_id=?",[d],|r|r.get(0))?;ensure!(n>0,"Invalid section position");Ok(n)
 }
 fn save_section(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let tx=c.transaction()?;
+    let saved=save_section_in(&tx,p,a)?;
+    tx.commit()?;
+    Ok(saved)
+}
+fn save_section_in(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     let d=id(a,"documentId")?;let i=id(a,"id")?;let title=field(a,"title",256,true)?.trim();ensure!(!title.contains(['\r','\n']),"Section title must be one line");let body=field(a,"body",MAX_BODY,false)?;
-    let tx=c.transaction()?;active(&doc(&tx,p,d)?)?;
+    active(&doc(tx,p,d)?)?;
     let before=if a["revision"].is_null(){None}else{Some(section(&tx,d,i)?)};
     if let Some(current)=&before {
         ensure!(current["archived"]==false && current["revision"]==a["revision"],"Section changed or archived; reload");
@@ -127,7 +133,7 @@ fn save_section(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         ensure!(tx.execute(&format!("UPDATE document_sections SET title=?,body=?,revision=revision+1,updated_at={NOW} WHERE document_id=? AND id=? AND revision=? AND archived=0"),params![title,body,d,i,expected])?==1,"Section changed or archived; reload");
         "document.section.updated"
     };
-    touch_doc(&tx,d)?;let v=history(&tx,p,d,i,"section",action)?;tx.commit()?;Ok(v)
+    touch_doc(tx,d)?;history(tx,p,d,i,"section",action)
 }
 fn move_section(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let d=id(a,"documentId")?;let i=id(a,"id")?;let expected=rev(a)?;let mode=s(a,"mode")?;
@@ -509,7 +515,10 @@ fn shared_section_update(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     if let Some(title)=a.get("title"){section["title"]=title.clone();}
     if let Some(body)=a.get("body"){section["body"]=body.clone();}
     if let Some(edit)=a.get("bodyEdit"){context::edit_body(&mut section["body"],edit)?;}
-    if let Some(edits)=a.get("blockEdits"){section["blockEdits"]=edits.clone();section["blockAccess"]=a["blockAccess"].clone();}
+    if let Some(edits)=a.get("blockEdits"){
+        section["blockEdits"]=edits.clone();
+        section["blockAccess"]=if a["blockAccess"].is_object(){a["blockAccess"].clone()}else{json!({})};
+    }
     let saved=save_section(c,p,&section)?;
     Ok(json!({"saved":true,"documentId":d,"id":i,"revision":saved["revision"]}))
 }
@@ -517,17 +526,32 @@ fn shared_section_update(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
 fn shared_section_create(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let d=id(a,"documentId")?;let i=id(a,"id")?;let expected=field(a,"outlineRevision",80,true)?;
     let title=field(a,"title",256,true)?.trim();let body=field(a,"body",MAX_BODY,false)?;let parent=optional_id(a,"parentId")?;
-    active(&doc(c,p,d)?)?;
+    let tx=c.transaction()?;
+    active(&doc(&tx,p,d)?)?;
     let receipt=|v:&Value,c:&Connection|->Result<Value>{Ok(json!({"saved":true,"documentId":d,"id":i,"revision":v["revision"],"outlineRevision":outline_stamp(c,d)?}))};
     // Do not mistake unrelated IDs, changed payloads or archived sections for a retry.
-    let existing:Option<Value>=c.query_row(&format!("SELECT {SECTION} FROM document_sections WHERE document_id=? AND id=?"),params![d,i],section_row).optional()?;
+    let existing:Option<Value>=tx.query_row(&format!("SELECT {SECTION} FROM document_sections WHERE document_id=? AND id=?"),params![d,i],section_row).optional()?;
+    if !a["blockEdits"].is_null() {
+        let owner=content_blocks::Owner{project:p,kind:"section",id:i};
+        let mut input=a.clone();
+        input["revision"]=Value::Null;
+        depth(&tx,d,parent)?;
+        let result=content_blocks::create::save(&tx,&owner,&input,existing.as_ref(),|request|{
+            ensure!(outline_stamp(&tx,d)?==expected,"Document outline changed; retrieve current outline");
+            receipt(&save_section_in(&tx,p,request)?,&tx)
+        })?;
+        tx.commit()?;
+        return Ok(result);
+    }
     if let Some(v)=existing{
         ensure!(v["revision"]=="1"&&v["archived"]==false&&v["title"]==title&&v["body"]==body&&v["parentId"].as_str()==parent,"Section ID already exists with different content or revision");
-        return receipt(&v,c);
+        return receipt(&v,&tx);
     }
-    ensure!(outline_stamp(c,d)?==expected,"Document outline changed; retrieve current outline");
+    ensure!(outline_stamp(&tx,d)?==expected,"Document outline changed; retrieve current outline");
     let req=json!({"documentId":d,"id":i,"title":title,"body":body,"parentId":parent});
-    let v=save_section(c,p,&req)?;receipt(&v,c)
+    let result=receipt(&save_section_in(&tx,p,&req)?,&tx)?;
+    tx.commit()?;
+    Ok(result)
 }
 fn outline_stamp(c:&Connection,d:&str)->Result<String>{
     // Stable across restarts and changes to other documents. Sum of monotonic

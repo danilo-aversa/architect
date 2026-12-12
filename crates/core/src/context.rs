@@ -602,6 +602,16 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             let p=id(a,"projectId")?;let n=id(a,"id")?;
             ensure!(a["kind"]!="Rule","Standing rules are authored in the desktop app");
             let mut v=a.clone();v["visibility"]=json!("AI");v["revision"]=Value::Null;
+            if !a["blockEdits"].is_null() {
+                let tx=c.transaction()?;
+                let owner=content_blocks::Owner{project:p,kind:"knowledge",id:n};
+                let previous=tx.query_row(&format!("SELECT {NOTE} FROM notes WHERE project_id=? AND id=? AND visibility='AI' AND archived=0"),
+                    params![p,n],note_row).optional()?;
+                let result=content_blocks::create::save(&tx,&owner,&v,previous.as_ref(),
+                    |request| Ok(receipt(&save_note_in(&tx,request)?)))?;
+                tx.commit()?;
+                return Ok(result);
+            }
             if let Ok(existing)=visible_note(c,p,n){
                 ensure!(["title","kind","summary","body","provenance","occurredOn"].iter().all(|k|existing[*k]==v[*k]),"Record ID already used; retrieve current record");
                 return Ok(receipt(&existing));

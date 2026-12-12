@@ -198,6 +198,28 @@ mod tests {
     use serde_json::{json, Value};
 
     #[test]
+    fn create_advertises_only_new_typed_puts() {
+        for schema in [schemars::schema_for!(crate::Create), schemars::schema_for!(crate::DocumentSectionCreate)] {
+            let schema = serde_json::to_value(schema).unwrap();
+            assert!(schema["properties"]["blockEdits"].is_object());
+            let variants = schema["$defs"]["NewBlock"]["oneOf"].as_array().unwrap();
+            assert_eq!(variants.len(), 1);
+            let fields = &variants[0]["properties"];
+            assert_eq!(fields["op"]["const"], "put");
+            assert!(fields["afterText"].is_object());
+            assert!(fields["payload"]["anyOf"].as_array().unwrap().iter().all(|v|v["type"]=="object"));
+            assert!(fields.get("blockRevision").is_none());
+            assert!(fields.get("bodyOffset").is_none());
+        }
+        let put = json!({"op":"put","id":"a","kind":"diagram","title":"Flow","summary":"","payload":{"source":"graph TD"}});
+        let edit: crate::NewBlock = serde_json::from_value(put.clone()).unwrap();
+        assert_eq!(serde_json::to_value(edit).unwrap(), put);
+        let mut invalid = put;
+        invalid["blockRevision"] = json!("1");
+        assert!(serde_json::from_value::<crate::NewBlock>(invalid).is_err());
+    }
+
+    #[test]
     fn both_writers_describe_block_objects_and_typed_cells() {
         for schema in [
             schemars::schema_for!(Update),

@@ -1,0 +1,125 @@
+// Real stdio and broker sessions over a disposable project. No user's project or network tunnel.
+import assert from "node:assert/strict";
+import {randomUUID as uid} from "node:crypto";
+import {once} from "node:events";
+import {mkdtemp,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join,resolve} from "node:path";
+import {openPrototypeMcp} from "./prototype-mcp-client.mjs";
+import access from "../apps/desktop/local-access.cjs";
+import coreApi from "../apps/desktop/core-client.cjs";
+
+const binaries=resolve(process.argv[2]||process.env.ARCHITECT_CORE_BIN_DIR||"target/debug");
+const exe=name=>join(binaries,"architect-"+name+(process.platform==="win32"?".exe":""));
+const root=await mkdtemp(join(tmpdir(),"architect-first-revision-"));
+const database=join(root,"test.sqlite");
+let core,grant,client;
+async function stop(){
+  if(client){await client.close();client=null;}
+  grant?.disable();
+  if(core?.child){const exit=once(core.child,"close");core.stop();await exit;}
+}
+const put=(kind,title,payload,afterText)=>({op:"put",id:uid(),kind,title,summary:"",payload,afterText});
+const rejected=async(name,args)=>{
+  const raw=await client.raw(name,args).catch(e=>({isError:true,message:e.message}));
+  assert.equal(raw.isError,true,JSON.stringify(raw));
+};
+
+async function journey(mode){
+  core=new coreApi.CoreClient(exe("core"),database);
+  const {id:projectId}=await core.call("project.create",{name:"Mixed authoring "+mode});
+  const documentId=uid(),foreign=uid();
+  for(const id of [documentId,foreign])await core.call("document.save",{projectId,id,title:id,summary:""});
+  const component=uid();
+  await core.call("architecture.save",{projectId,id:component,name:"Before",kind:"Component",status:"Implemented",description:""});
+  const connect=async(shared,write=true,doc=documentId)=>{
+    grant=new access.LocalAccess(core,root,exe("mcp"),()=>{},()=>{},mode);
+    await grant.enable(projectId,write,{documentId:doc,documentWrite:write,architectureShared:shared});
+    client=openPrototypeMcp(exe("mcp"),grant.path);
+    const tools=await client.start();
+    for(const name of ["create_knowledge","create_document_section"]){
+      const schema=tools.find(t=>t.name===name).inputSchema;
+      assert(schema.properties.blockEdits);
+      assert.match(JSON.stringify(schema),/afterText/);
+    }
+    await client.call("project_overview",{});
+  };
+  await connect(true);
+  const {outlineRevision}=await client.call("document_outline",{documentId});
+  const intro="Présentation 🌊";
+  const table=put("table","Rates",{
+    columns:[{id:uid(),title:"Code",type:"text"},{id:uid(),title:"Price",type:"number"}],
+    rows:[{id:uid(),cells:["001",0]},{id:uid(),cells:["002",12]}]
+  },intro);
+  const diagram=put("diagram","Paths",{source:"flowchart LR\nA-->B"},intro);
+  const snapshot=()=>put("reference","Original",{mode:"snapshot",target:{kind:"component",id:component}});
+  const app=put("interactive","Example",{manifest:{kind:"web-static",entry:"index.html"},
+    operations:[{op:"put",path:"index.html",text:"<strong>Example</strong>"}]});
+  const section={documentId,outlineRevision,id:uid(),body:intro+"\n\nLast paragraph.",title:"Results",
+    blockEdits:[app,table,diagram,snapshot()]};
+  const note={id:uid(),kind:"Note",title:"Observations",summary:"",provenance:"Declared",body:"Evidence",
+    blockEdits:[snapshot(),put("chart","Delays",{configuration:{type:"line",unit:"h"},
+      data:{categories:["Week one","Week two"],series:[{id:uid(),label:"Median",values:[3,4]}]}})]};
+
+  await rejected("create_document_section",{...section,outlineRevision:"stale"});
+  await rejected("create_document_section",{...section,blockEdits:[app,{...table,payload:{}}]});
+  assert.equal((await client.call("document_outline",{documentId})).outlineRevision,outlineRevision);
+  const docReceipt=await client.call("create_document_section",section);
+  assert.equal(docReceipt.revision,"1");
+  assert.deepEqual(docReceipt.blocks.map(b=>b.id),[table.id,diagram.id,app.id,section.blockEdits[3].id]);
+  const receipt=await client.call("create_knowledge",note);
+  assert.equal(receipt.revision,"1");
+  assert.deepEqual(receipt.blocks,note.blockEdits.map(({id})=>({id,revision:"1"})));
+  await rejected("create_knowledge",{...note,blockEdits:note.blockEdits.slice(0,1)});
+  await rejected("create_document_section",{...section,blockEdits:[...section.blockEdits].reverse()});
+  const captured=async()=> (await client.call("read_content_blocks",{id:note.id,blockId:note.blockEdits[0].id,view:"data"})).items[0].reference;
+  const before=await captured();
+  assert.equal(before.projection.title,"Before");
+  await core.call("architecture.save",{projectId,id:component,name:"After",kind:"Component",status:"Implemented",description:"",revision:"1"});
+  await stop();
+
+  core=new coreApi.CoreClient(exe("core"),database);
+  await connect(false);
+  await rejected("create_knowledge",note);
+  await rejected("create_document_section",section);
+  for(const mode of ["live","snapshot","pinned"]){
+    const target={kind:"component",id:component,...(mode==="pinned"?{revision:"1"}:{})};
+    const block=put("reference","Restricted",{mode,target});
+    await rejected("create_knowledge",{...note,id:uid(),blockEdits:[block],blockAccess:{architecture:true}});
+    await rejected("create_document_section",{...section,id:uid(),outlineRevision:docReceipt.outlineRevision,blockEdits:[block]});
+  }
+  await client.close();grant.disable();
+  await connect(true,false);
+  await client.denied("create_knowledge",note);
+  await client.denied("create_document_section",section);
+  await client.close();grant.disable();
+  await connect(true,true,foreign);
+  await client.denied("create_document_section",section);
+  await client.close();grant.disable();
+  await connect(true);
+  assert.deepEqual(await client.call("create_document_section",section),docReceipt);
+  assert.deepEqual(await client.call("create_knowledge",note),receipt);
+  assert.deepEqual(await captured(),before);
+  const parent={id:section.id,documentId,revision:"1"};
+  const source=await client.call("read_content_blocks",{...parent,blockId:app.id,blockRevision:"1",view:"source",path:"index.html"});
+  assert.equal(source.source.text,app.payload.operations[0].text);
+  const cell=async revision=>(await client.call("read_content_blocks",{...parent,revision,blockId:table.id,view:"data",
+    rowMatch:{columnTitle:"Code",value:"001"},columnTitles:["Price"]})).items[0].payload.rows[0].cells[0];
+  assert.equal(await cell("1"),0);
+  const change={...parent,blockEdits:[{op:"setCell",id:table.id,blockRevision:"1",rowId:table.payload.rows[0].id,
+    columnId:table.payload.columns[1].id,value:8}]};
+  assert.equal((await client.call("update_document_section",change)).revision,"2");
+  await rejected("update_document_section",change);
+  await rejected("create_document_section",section);
+  assert.equal(await cell("1"),0);
+  assert.equal(await cell("2"),8);
+  console.log("PASS",mode,"mixed first revision, source recovery, atomic rollback, retries across restart, scope changes, snapshots and typed follow-up");
+  await stop();
+}
+try{
+  await journey("local");
+  await journey("remote");
+}finally{
+  await stop();
+  await rm(root,{recursive:true,force:true,maxRetries:3});
+}
