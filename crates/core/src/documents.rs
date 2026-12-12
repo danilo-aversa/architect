@@ -499,7 +499,7 @@ fn shared_document(c:&Connection,p:&str,m:&str,a:&Value)->Result<Value>{
         "document.shared.get"=>{
             let i=id(a,"id")?;let v=section(c,d,i)?;active(&v)?;
             if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(v["revision"]==expected,"Section changed; retrieve current metadata");}
-            check_section_pin(c,d,i,a)?;
+            check_section_pin(c,p,d,&v,a)?;
             let mut meta=json!({"documentId":d,"id":i,"revision":v["revision"]});
             if a.get("bodyOffset").is_some(){
                 ensure!(a["revision"].as_str().is_some(),"Read section metadata first and supply its revision");
@@ -518,7 +518,7 @@ fn shared_section_update(c:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     active(&doc(c,p,d)?)?;
     let mut section=section(c,d,i)?;active(&section)?;
     ensure!(rev(&section)?==expected,"Section changed or archived; reload");
-    check_section_pin(c,d,i,a)?;
+    check_section_pin(c,p,d,&section,a)?;
     ensure!(["title","body","bodyEdit","blockEdits"].iter().any(|key| a.get(*key).is_some()),"Provide title, body, bodyEdit or blockEdits");
     ensure!(a.get("body").is_none() || a.get("bodyEdit").is_none(),"Supply either body or bodyEdit");
     if let Some(title)=a.get("title"){section["title"]=title.clone();}
@@ -570,41 +570,55 @@ pub(super) fn install_outline_cache(c: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn outline_stamp(c: &Connection, d: &str) -> Result<String> {
-    document_stamp(c, d, None)
-}
-
-fn check_section_pin(c: &Connection, d: &str, i: &str, a: &Value) -> Result<()> {
+fn check_section_pin(c: &Connection, p: &str, d: &str, v: &Value, a: &Value) -> Result<()> {
     if let Some(pin) = a.get("revisionPin") {
-        ensure!(pin == &document_stamp(c, d, Some(i))?,
+        ensure!(pin == &section_pin(c, p, d, v)?,
             "Section changed in this workspace. Retrieve current section metadata before continuing");
     }
     Ok(())
 }
 
-fn document_stamp(c: &Connection, d: &str, section: Option<&str>) -> Result<String> {
-    // An individual section must survive edits elsewhere in the document.
+// Block reads can select a historical snapshot. A search result or receipt
+// only has metadata, in which case it must describe the active section.
+pub(super) fn section_pin(c: &Connection, p: &str, d: &str, v: &Value) -> Result<String> {
+    let i = id(v, "id")?;
+    let revision = s(v, "revision")?;
+    context::cached_pin(c, p, "section", i, revision, || {
+        let current;
+        let snapshot = if v.get("body").is_some() {
+            v
+        } else {
+            current = section(c, d, i)?;
+            ensure!(current["revision"] == revision, "Section changed. Retrieve current section metadata");
+            &current
+        };
+        let epoch: String = c.prepare_cached("SELECT hex(ai_epoch) FROM projects WHERE id=?")?
+            .query_row([p], |row| row.get(0))?;
+        let identity = json!([epoch,p,d,i,revision,snapshot["parentId"],snapshot["position"],snapshot["title"]]);
+        let owner = content_blocks::Owner { project: p, kind: "section", id: i };
+        let mut stamp = Sha256::new().chain_update(identity.to_string());
+        content_blocks::hash_body(c, &owner, s(snapshot, "body")?, &mut stamp)?;
+        Ok(format!("{:x}", stamp.finalize())[..24].to_owned())
+    })
+}
+
+fn outline_stamp(c: &Connection, d: &str) -> Result<String> {
     let identity: String = c.query_row(
-        "SELECT CASE WHEN ?2 IS NULL THEN json_array(hex(p.ai_epoch),d.project_id,d.id,d.revision,d.title)
-                     ELSE json_array(hex(p.ai_epoch),d.project_id,d.id) END
+        "SELECT json_array(hex(p.ai_epoch),d.project_id,d.id,d.revision,d.title)
          FROM documents d JOIN projects p ON p.id=d.project_id WHERE d.id=?1",
-        params![d, section], |r| r.get(0),
+        [d], |r| r.get(0),
     )?;
     let mut stamp = Sha256::new().chain_update(identity);
     // Position order and parent IDs determine traversal. Body matches can
     // change filtered pages even when the titles and byte lengths agree.
-    let scope = if section.is_some() { "AND s.id=?2" } else { "ORDER BY s.position" };
-    let mut st = c.prepare_cached(&format!(
+    let mut st = c.prepare_cached(
         "SELECT json_array(s.id,s.parent_id,s.position,s.revision,s.title),
                 b.digest, s.id, s.revision, CASE WHEN b.id IS NULL THEN s.body END
          FROM document_sections s LEFT JOIN temp.outline_bodies b
            ON b.id=s.id AND b.revision=s.revision
-         WHERE s.document_id=?1 AND s.archived=0 {scope}"
-    ))?;
-    let mut rows = match section {
-        Some(i) => st.query([d, i])?,
-        None => st.query([d])?,
-    };
+         WHERE s.document_id=?1 AND s.archived=0 ORDER BY s.position"
+    )?;
+    let mut rows = st.query([d])?;
     let mut missing = Vec::new();
     while let Some(row) = rows.next()? {
         stamp.update(row.get_ref(0)?.as_str()?);
@@ -639,7 +653,7 @@ fn shared_sections(c: &mut Connection, p: &str, m: &str, a: &Value) -> Result<Va
     if a["trackRevisions"] == true {
         let d = id(a, "documentId")?;
         let attach = |v: &mut Value| -> Result<()> {
-            v["revisionPin"] = json!(document_stamp(&tx, d, Some(id(v, "id")?))?);
+            v["revisionPin"] = json!(section_pin(&tx, p, d, v)?);
             Ok(())
         };
         if let Some(items) = result.get_mut("items").and_then(Value::as_array_mut) {
@@ -665,12 +679,12 @@ fn read_blocks(c:&Connection,p:&str,a:&Value,shared:bool)->Result<Value>{
     let parent=content_blocks::revision(c,a,current,HISTORY,&[&p,&d,&i])?;
     if shared { active(&parent)?; }
     let owner=content_blocks::Owner{project:p,kind:"section",id:i};
-    if a["sinceRevision"].is_string(){
+    let before = if a["sinceRevision"].is_string(){
         let before=content_blocks::revision(c,&json!({"revision":a["sinceRevision"]}),parent.clone(),HISTORY,&[&p,&d,&i])?;
         if shared { active(&before)?; }
-        return content_blocks::delta(c,&owner,&before,&parent,a,shared);
-    }
-    content_blocks::read(c,&owner,&parent,a,shared)
+        Some(before)
+    } else { None };
+    content_blocks::read_parent(c,&owner,&parent,before.as_ref(),a,shared)
 }
 
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{

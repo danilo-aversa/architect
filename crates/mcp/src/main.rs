@@ -59,9 +59,11 @@ fn limit_tool_result(result: CallToolResult, budget: Option<u64>) -> CallToolRes
 impl Architect {
     fn pins(&self, method: &str) -> Result<Option<std::sync::MutexGuard<'_, RevisionPins>>> {
         let pins = match method {
-            "document.shared.outline" | "document.shared.get"
+            "document.shared.blocks.read" | "document.shared.blocks.search"
+            | "document.shared.outline" | "document.shared.get"
             | "document.shared.create" | "document.shared.update" => &self.sections,
-            "context.get" | "context.search" | "context.changes"
+            "context.blocks.read" | "context.blocks.search"
+            | "context.get" | "context.search" | "context.changes"
             | "context.create" | "context.update" => &self.records,
             _ => return Ok(None),
         };

@@ -6,7 +6,7 @@ Documents store titles and summaries separately from stable, independently revis
 
 Treat `outlineRevision` as an opaque value. A restart with the same unchanged workspace preserves it. After switching to a backup, or if two copies of a document have diverged, read the outline again and confirm the intended parent before creating a child. A client with a revision from an earlier format can restart at offset zero.
 
-Two copies can have different text at the same section revision. A running MCP bridge remembers up to 4,096 section revisions seen in outlines, reads and write receipts. If a copy differs, a pending read or update against a remembered revision returns a conflict. Call `get_document_section` with just the document and section IDs, then read the current text from byte zero before editing. Follow the same steps after changing workspaces or starting a new bridge. The numeric revision alone cannot identify the original copy.
+Two copies can have different text or embedded tables at the same section revision. A running MCP bridge remembers up to 4,096 section revisions seen in outlines, reads, block searches and write receipts. If a copy differs, a pending read or update against a remembered revision returns a conflict. Call `get_document_section` with just the document and section IDs, then read the current text or block from the beginning before editing. Follow the same steps after changing workspaces or starting a new bridge. The numeric revision alone cannot identify the original copy.
 
 ## Transfer an Architect Markdown export
 

@@ -16,10 +16,16 @@ pub(super) struct RevisionPins {
 fn key(project: &str, item: &Value) -> Option<Key> {
     // Section IDs are unique across the store. A get may omit documentId
     // because the desktop supplies it from the current grant.
+    // Block search hits expose their own identity alongside the parent's.
+    let (id, revision) = if item.get("parentRevision").is_some() {
+        (&item["parentId"], &item["parentRevision"])
+    } else {
+        (&item["id"], &item["revision"])
+    };
     Some((
         project.to_owned(),
-        item["id"].as_str()?.to_owned(),
-        item["revision"].as_str()?.parse().ok()?,
+        id.as_str()?.to_owned(),
+        revision.as_str()?.parse().ok()?,
     ))
 }
 
@@ -32,12 +38,12 @@ impl RevisionPins {
     }
 
     pub(super) fn observe(&mut self, project: &str, result: &mut Value, refresh: bool) {
+        // A selected parent's block page also contains an items array.
+        self.remember(project, result, refresh);
         if let Some(items) = result.get_mut("items").and_then(Value::as_array_mut) {
             for item in items {
                 self.remember(project, item, false);
             }
-        } else {
-            self.remember(project, result, refresh);
         }
     }
 
@@ -68,6 +74,24 @@ impl RevisionPins {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn block_pages_and_search_results_bind_the_parent_and_hide_private_stamps() {
+        let mut pins = RevisionPins::default();
+        let mut page = json!({"id":"section","revision":"2","revisionPin":"a",
+            "items":[{"id":"table","revision":"1","title":"Timetable"}]});
+        let mut hits = json!({"items":[{"id":"table","revision":"1","parentId":"note",
+            "parentRevision":"3","revisionPin":"b"}]});
+        for result in [&mut page, &mut hits] {
+            pins.observe("p", result, false);
+            assert!(!result.to_string().contains("revisionPin"));
+        }
+        for (id, revision, pin) in [("section","2",json!("a")), ("note","3",json!("b")), ("table","1",Value::Null)] {
+            let mut req = json!({"id":id,"revision":revision});
+            pins.prepare("p", &mut req);
+            assert_eq!(req["revisionPin"], pin);
+        }
+    }
 
     #[test]
     fn pins_stay_private_and_only_metadata_rebinds_divergent_revisions() {
