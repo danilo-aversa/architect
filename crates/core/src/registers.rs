@@ -357,7 +357,28 @@ fn touch(tx:&Transaction<'_>,p:&str,t:&str,action:&str,r:&str,schema:bool)->Resu
     tx.execute(&format!("UPDATE registers SET updated_at={NOW},revision=revision+? WHERE id=? AND project_id=?"),params![if schema{1}else{0},t,p])?;
     log(tx,p,t,action,r)
 }
-fn set_cell(tx:&Transaction<'_>,p:&str,t:&str,a:&Value)->Result<Value>{
+// A row cursor changes on any write. Cell edits must instead survive changes
+// to other cells, but detect divergent values at the same numeric revision.
+pub(super) struct CellPins(Sha256);
+
+impl CellPins {
+    pub(super) fn tracked(c: &Connection, a: &Value) -> Result<Option<Self>> {
+        if a["trackRevisions"] != true { return Ok(None); }
+        let project = id(a,"projectId")?;
+        let epoch: String = c.prepare_cached("SELECT hex(ai_epoch) FROM projects WHERE id=?")?
+            .query_row([project], |row| row.get(0))?;
+        let scope = serde_json::to_vec(&(epoch, project, id(a,"registerId")?))?;
+        Ok(Some(Self(Sha256::new().chain_update(scope))))
+    }
+
+    pub(super) fn pin(&self, row: &str, column: &Value, value: &Value) -> Result<String> {
+        let identity = (row, &column["id"], &column["name"], &column["kind"], value);
+        let digest = self.0.clone().chain_update(serde_json::to_vec(&identity)?).finalize();
+        Ok(format!("{digest:x}")[..24].to_owned())
+    }
+}
+
+fn set_cell(tx:&Transaction<'_>,p:&str,t:&str,a:&Value,pins:Option<&CellPins>)->Result<Value>{
     let r=id(a,"rowId")?;let k=id(a,"columnId")?;ensure_row(tx,t,r)?;let col=column(tx,t,k)?;
     let v=a.get("value").ok_or_else(||anyhow!("Cell value required"))?;validate_cell(&col,v)?;
     let expected=s(a,"revision")?.parse::<i64>().context("Invalid cell revision")?;ensure!(expected>=0&&expected<i64::MAX,"Invalid cell revision");
@@ -365,6 +386,9 @@ fn set_cell(tx:&Transaction<'_>,p:&str,t:&str,a:&Value)->Result<Value>{
     let current=old.as_ref().map(|(_,r,_)|*r).unwrap_or(0);
     let receipt=|revision:i64|->Result<Value>{
         let mut result=json!({"rowId":r,"columnId":k,"value":v,"revision":revision.to_string()});
+        if let Some(pins) = pins {
+            result["revisionPin"] = json!(pins.pin(r,&col,v)?);
+        }
         if a["includeReferences"]!=false {
             if let Some(target)=old.as_ref().and_then(|cell|cell.2.as_ref()) { result["sourceLink"]=json!(target); }
         }
@@ -374,7 +398,12 @@ fn set_cell(tx:&Transaction<'_>,p:&str,t:&str,a:&Value)->Result<Value>{
         Ok(result)
     };
     ensure!(current==expected,"Cell changed; reload current value and revision before saving");
-    if old.as_ref().is_some_and(|(s,_,_)|serde_json::from_str::<Value>(s).ok().as_ref()==Some(v))||old.is_none()&&v.is_null(){return receipt(current);}
+    let previous = old.as_ref().map(|(raw,_,_)| serde_json::from_str::<Value>(raw))
+        .transpose()?.unwrap_or(Value::Null);
+    if let (Some(pins), Some(pin)) = (pins, a.get("revisionPin")) {
+        ensure!(pin == &pins.pin(r,&col,&previous)?, "Cell changed in this workspace. Reload current value and revision before saving");
+    }
+    if &previous == v { return receipt(current); }
     if col["kind"]=="Record reference"{
         if let Some(grant)=a.get("referenceGrant"){references::shared_allowed(tx,p,v,grant)?;}else{references::active(tx,p,v)?;}
     }
@@ -692,6 +721,9 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 }
                 Ok(cell)
             }).optional()?.unwrap_or(json!({"value":null,"revision":"0"}));
+            if let Some(pins) = CellPins::tracked(c,a)? {
+                v["revisionPin"] = json!(pins.pin(r,&col,&v["value"])?);
+            }
             if a["includeReferences"]!=false&&col["kind"]=="Record reference"&&!v["value"].is_null(){
                 v["reference"]=references::resolve(c,p,&v["value"])?;
             }
@@ -713,12 +745,18 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 (col["id"].as_str().unwrap().to_owned(),json!({"value":col["defaultValue"],"revision":"1"})))
                 .collect::<serde_json::Map<_,_>>();
             touch(&tx,p,t,m,"",false)?;tx.commit()?;Ok(json!({"id":r,"position":position,"cells":cells}))},
-        "register.cell.set"=>{let tx=c.transaction()?;table(&tx,p,t)?;let v=set_cell(&tx,p,t,a)?;touch(&tx,p,t,m,s(&v,"revision")?,false)?;tx.commit()?;Ok(v)},
+        "register.cell.set"=>{
+            let tx=c.transaction()?;table(&tx,p,t)?;
+            let pins = CellPins::tracked(&tx,a)?;
+            let v=set_cell(&tx,p,t,a,pins.as_ref())?;
+            touch(&tx,p,t,m,s(&v,"revision")?,false)?;tx.commit()?;Ok(v)
+        },
         "register.cells.set"=>{let edits=a.get("edits").and_then(Value::as_array).ok_or_else(||anyhow!("Edits required"))?;ensure!(!edits.is_empty()&&edits.len()<=100,"Batch requires 1–100 edits");
             let tx=c.transaction()?;table(&tx,p,t)?;let mut result=Vec::new();let mut seen=HashSet::new();
+            let pins = CellPins::tracked(&tx,a)?;
             for (index, edit) in edits.iter().enumerate() {
                 ensure!(seen.insert((id(edit,"rowId")?,id(edit,"columnId")?)),"Duplicate cell in batch");
-                let saved = set_cell(&tx,p,t,edit).map_err(|error| {
+                let saved = set_cell(&tx,p,t,edit,pins.as_ref()).map_err(|error| {
                     let message = format!("Edit {}: {error}",index+1);
                     error.context(message)
                 })?;

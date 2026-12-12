@@ -22,6 +22,7 @@ struct Architect {
     project: Arc<Mutex<Option<String>>>,
     sections: Arc<Mutex<RevisionPins>>,
     records: Arc<Mutex<RevisionPins>>,
+    cells: Arc<Mutex<RevisionPins>>,
 }
 fn read_config(path:&Path)->Result<Config>{
     let file=std::fs::File::open(path).context("No grant for the selected project; enable project access in Architect")?;
@@ -65,6 +66,7 @@ impl Architect {
             "context.blocks.read" | "context.blocks.search"
             | "context.get" | "context.search" | "context.changes"
             | "context.create" | "context.update" => &self.records,
+            "shared.register.query" | "shared.register.cell" | "shared.register.set" => &self.cells,
             _ => return Ok(None),
         };
         Ok(Some(pins.lock().map_err(|_| anyhow!("Revision context unavailable"))?))
@@ -116,7 +118,8 @@ impl Architect {
             }
         }).await.context("Architect request timed out; retrieve the record before retrying a write")??;
         if let Some(mut pins) = self.pins(method)? {
-            let refresh = matches!(method, "document.shared.get" | "context.get")
+            let refresh = method == "shared.register.set"
+                || matches!(method, "document.shared.get" | "context.get" | "shared.register.cell")
                 && params["revision"].is_null();
             pins.observe(&config.project_id, &mut response, refresh);
         }
@@ -921,7 +924,7 @@ async fn main()->Result<()>{
     ensure!(args.next().is_none(),"Unexpected argument");
     ensure!(config.is_absolute(),"Use the explicit absolute Architect connection path");
     let project=read_config(&config).ok().map(|c|c.project_id);
-    let service=Architect{config_path:config,project:Arc::new(Mutex::new(project)),sections:Default::default(),records:Default::default()}.serve(stdio()).await?;
+    let service=Architect{config_path:config,project:Arc::new(Mutex::new(project)),sections:Default::default(),records:Default::default(),cells:Default::default()}.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
 }
@@ -1095,7 +1098,7 @@ mod selected_project_tests {
                 reader.get_mut().write_all(reply.as_bytes()).await.unwrap();
             }
         });
-        let bridge=Architect{config_path:path.clone(),project:Arc::new(Mutex::new(None)),sections:Default::default(),records:Default::default()};
+        let bridge=Architect{config_path:path.clone(),project:Arc::new(Mutex::new(None)),sections:Default::default(),records:Default::default(),cells:Default::default()};
         let set=|project:&str,token:&str|std::fs::write(&path,json!({"port":port,"token":token.repeat(64),"projectId":project}).to_string());
         assert!(bridge.request("context.overview",json!({})).await.is_err());
         set("one","a")?;

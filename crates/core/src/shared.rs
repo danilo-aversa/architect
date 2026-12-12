@@ -300,6 +300,7 @@ fn named_columns<'a,'b>(all:&'a [Value],requested:&'b Value)->Result<(Vec<&'a Va
 fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let mut args=project_args(a)?;args["registerId"]=json!(id(a,"registerId")?);
     args["includeReferences"]=json!(false);
+    if a["trackRevisions"] == true { args["trackRevisions"] = json!(true); }
     match m{
         "shared.register.info"=>{
             let(l,o)=paging(a,20);
@@ -427,13 +428,31 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                     }
                 }
             }
+            // Only pin the returned rows, after fitting the public page. Use
+            // the complete typed values from the very same read transaction.
+            if let Some(pins) = super::registers::CellPins::tracked(c,a)? {
+                let rows = r["items"].as_array().unwrap();
+                for (preview, row) in out["items"].as_array_mut().unwrap().iter_mut().zip(rows) {
+                    for column in schema {
+                        let k = s(column,"id")?;
+                        if let Some(cell) = preview["cells"].get_mut(k) {
+                            cell["revisionPin"] = json!(pins.pin(s(row,"id")?,column,&row["cells"][k]["value"])?);
+                        }
+                    }
+                }
+            }
             tx.commit()?;
             Ok(out)
         },
         "shared.register.cell"=>{
             args["rowId"]=json!(id(a,"rowId")?);args["columnId"]=json!(id(a,"columnId")?);
             let r=super::registers::dispatch(c,"register.cell.get",&args)?;check_revision(a,&r)?;
-            field_window(a,"value",&r["value"],json!({"registerId":args["registerId"],"rowId":args["rowId"],"columnId":args["columnId"],"revision":r["revision"]}))
+            if let Some(pin) = a.get("revisionPin") {
+                ensure!(pin == &r["revisionPin"], "Cell changed in this workspace. Retrieve current cell before continuing");
+            }
+            let mut out = field_window(a,"value",&r["value"],json!({"registerId":args["registerId"],"rowId":args["rowId"],"columnId":args["columnId"],"revision":r["revision"]}))?;
+            if let Some(pin) = r.get("revisionPin") { out["revisionPin"] = pin.clone(); }
+            Ok(out)
         },
         "shared.register.set"=>{
             if let Some(edits) = a.get("edits") {
@@ -442,20 +461,29 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 let edits = edits.as_array().context("Edits must be an array")?;
                 ensure!((1..=100).contains(&edits.len()), "Batch requires 1–100 edits");
                 args["edits"] = Value::Array(edits.iter().map(|edit| {
-                    let mut cell = object_fields(edit,&["rowId","columnId","revision","value"]);
+                    let mut cell = object_fields(edit,&["rowId","columnId","revision","value","revisionPin"]);
                     cell["referenceGrant"] = a["referenceGrant"].clone();
                     cell["includeReferences"] = json!(false);
                     cell
                 }).collect());
                 let saved = super::registers::dispatch(c,"register.cells.set",&args)?;
-                let revisions: Vec<_> = saved["items"].as_array().unwrap().iter().map(|item| &item["revision"]).collect();
-                return Ok(json!({"registerId":args["registerId"],"atomic":true,"revisions":revisions}));
+                let items = saved["items"].as_array().unwrap();
+                let revisions: Vec<_> = items.iter().map(|item| &item["revision"]).collect();
+                let mut out = json!({"registerId":args["registerId"],"atomic":true,"revisions":revisions});
+                if a["trackRevisions"] == true {
+                    out["revisionPins"] = Value::Array(items.iter().map(|item|
+                        object_fields(item,&["rowId","columnId","revision","revisionPin"])).collect());
+                }
+                return Ok(out);
             }
             args["rowId"]=json!(id(a,"rowId")?);args["columnId"]=json!(id(a,"columnId")?);args["revision"]=json!(s(a,"revision")?);
             args["value"]=a.get("value").ok_or_else(||anyhow!("Cell value required"))?.clone();
             args["referenceGrant"]=a["referenceGrant"].clone();
+            if let Some(pin) = a.get("revisionPin") { args["revisionPin"] = pin.clone(); }
             let r=super::registers::dispatch(c,"register.cell.set",&args)?;
-            Ok(json!({"registerId":args["registerId"],"rowId":r["rowId"],"columnId":r["columnId"],"revision":r["revision"],"saved":true}))
+            let mut out = json!({"registerId":args["registerId"],"rowId":r["rowId"],"columnId":r["columnId"],"revision":r["revision"],"saved":true});
+            if let Some(pin) = r.get("revisionPin") { out["revisionPin"] = pin.clone(); }
+            Ok(out)
         },
         _=>bail!("Unknown shared register operation")
     }
@@ -893,6 +921,72 @@ mod tests{
         assert_eq!(dispatch(c,"shared.register.query",&input).unwrap()["items"],json!([]));
         input["rowId"]=json!("invalid");
         assert!(dispatch(c,"shared.register.query",&input).is_err());
+    }
+
+    #[test]
+    fn register_pins_reject_divergent_cells_and_roll_back_the_whole_batch() -> Result<()> {
+        let mut north = init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(&mut north,"project.create",&json!({"name":"Dispatch"}))?["id"].clone();
+        let uid = || Uuid::new_v4().to_string();
+        let (t,row,route,seats) = (uid(),uid(),uid(),uid());
+        crate::dispatch(&mut north,"register.create",&json!({"projectId":p,"registerId":t,"name":"Trips"}))?;
+        for (i,col) in [&route,&seats].into_iter().enumerate() {
+            crate::dispatch(&mut north,"register.column.add",&json!({"projectId":p,"registerId":t,
+                "columnId":col,"name":col,"kind":"Text","revision":(i+1).to_string()}))?;
+        }
+        crate::dispatch(&mut north,"register.row.add",&json!({"projectId":p,"registerId":t,"rowId":row}))?;
+        let dir = tempfile::tempdir()?;
+        let copy = dir.path().join("south.db");
+        north.execute("VACUUM INTO ?1",[copy.to_str().unwrap()])?;
+        let mut south = init(Connection::open(copy)?)?;
+        let mut cell = json!({"projectId":p,"registerId":t,"rowId":row,"columnId":route,
+            "trackRevisions":true,"budgetBytes":1024});
+        let mut edit = cell.clone();
+        edit["revision"] = json!("0");
+        let prefix = "same preview ".repeat(120);
+        for (db,end) in [(&mut north,"North"),(&mut south,"South")] {
+            edit["value"] = json!(format!("{prefix}{end}"));
+            dispatch(db,"shared.register.set",&edit)?;
+        }
+        let query = json!({"projectId":p,"registerId":t,"trackRevisions":true,
+            "columnIds":[route,seats],"budgetBytes":1024});
+        let page = dispatch(&mut north,"shared.register.query",&query)?;
+        let cells = &page["items"][0]["cells"];
+        assert_eq!(cells[&route]["detailOnRequest"],true);
+        let first = dispatch(&mut north,"shared.register.cell",&cell)?;
+        assert!(first["nextOffset"].is_number());
+        let pin = &cells[&route]["revisionPin"];
+        assert_eq!(first["revisionPin"],*pin);
+        let mut next = cell.clone();
+        next["bodyOffset"] = first["nextOffset"].clone();
+        next["revision"] = json!("1");
+        next["revisionPin"] = pin.clone();
+        assert!(dispatch(&mut north,"shared.register.cell",&next).is_ok());
+        assert!(dispatch(&mut south,"shared.register.cell",&next).is_err());
+        edit["revision"] = json!("1");
+        edit["revisionPin"] = pin.clone();
+        edit["value"] = json!("stale");
+        assert!(dispatch(&mut south,"shared.register.set",&edit).is_err());
+        let mut batch = json!({"projectId":p,"registerId":t,"trackRevisions":true,"edits":[
+            {"rowId":row,"columnId":seats,"revision":"0","revisionPin":cells[&seats]["revisionPin"],"value":"26"},
+            edit]});
+        let error = dispatch(&mut south,"shared.register.set",&batch).unwrap_err();
+        assert!(error.to_string().contains("Edit 2"),"{error}");
+        let restored = dispatch(&mut south,"shared.register.query",&query)?;
+        let untouched = &restored["items"][0]["cells"];
+        assert_eq!(untouched[&seats]["revision"],"0");
+        assert_eq!(untouched[&route]["value"],cells[&route]["value"]);
+        assert_ne!(untouched[&route]["revisionPin"],*pin);
+        let fresh = dispatch(&mut south,"shared.register.cell",&cell)?;
+        batch["edits"][1]["revisionPin"] = fresh["revisionPin"].clone();
+        batch["edits"][1]["value"] = json!("South revised");
+        let receipt = dispatch(&mut south,"shared.register.set",&batch)?;
+        assert_eq!(receipt["revisions"],json!(["1","2"]));
+        cell["revision"] = json!("2");
+        cell["revisionPin"] = receipt["revisionPins"][1]["revisionPin"].clone();
+        assert!(cell["revisionPin"].is_string());
+        assert_eq!(dispatch(&mut south,"shared.register.cell",&cell)?["value"],"South revised");
+        Ok(())
     }
 
     #[test]fn bounded_register_projection_and_revision(){
