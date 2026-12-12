@@ -104,9 +104,8 @@ fn fit_assignment(view: &mut Value, chat: &Value, limit: usize) -> Result<()> {
             .map(|w| object_fields(w,&["workId"])).collect());
         if !fits(view,limit)? {
             view["record"].as_object_mut().unwrap().remove("linkedWorkIds");
-            return Ok(());
         }
-        // Keep a short brief with the IDs when the original view lost both.
+        // A short, complete brief can still fit even when all IDs cannot.
         let brief = &chat["currentAssignment"]["payload"]["brief"];
         if brief.as_str().is_some_and(|s| s.len() <= 192) {
             view["record"]["assignmentBriefExcerpt"] = brief.clone();
@@ -117,7 +116,8 @@ fn fit_assignment(view: &mut Value, chat: &Value, limit: usize) -> Result<()> {
     }
     let mut spare = limit.saturating_sub(context::wire_size(view)?).min(1024);
     let empty = context::wire_size(&json!({}))?;
-    for (item, row) in view["record"]["linkedWorkIds"].as_array_mut().unwrap().iter_mut().zip(rows) {
+    let Some(items) = view["record"].get_mut("linkedWorkIds").and_then(Value::as_array_mut) else { return Ok(()); };
+    for (item, row) in items.iter_mut().zip(rows) {
         let cost = context::wire_size(&json!({"title":row["title"]}))? - empty + 1;
         if cost <= spare {
             item["title"] = row["title"].clone();
@@ -154,11 +154,15 @@ pub(super) fn collaboration(c:&mut Connection,m:&str,a:&Value,bound:Option<&Valu
             args["id"]=if work { json!(super::collaboration::work_read_id(c,id(a,"projectId")?,a,None)?) } else { json!(id(a,"id")?) };
             let r=super::collaboration::dispatch(c,if work{"work.get"}else{"chat.get"},&args)?;check_revision(a,&r)?;
             let mut meta=json!({"projectId":args["projectId"],"id":r["id"],"revision":r["revision"]});
+            let delivery = &r["latestDelivery"]["payload"];
+            let prior = r["assignmentId"].is_string() && delivery["assignmentId"].is_string()
+                && r["assignmentId"] != delivery["assignmentId"];
             if let Some(field)=a.get("field").and_then(Value::as_str){
                 let value=if work{match field{"title"|"objective"|"nextAction"|"links"=>&r[field],_=>bail!("Unknown work detail field")}}
-                  else{match field{"assignmentBrief"=>&r["currentAssignment"]["payload"]["brief"],"deliveryResult"=>&r["latestDelivery"]["payload"]["result"],
-                    "deliveryNextAction"=>&r["latestDelivery"]["payload"]["nextAction"],"deliveryLinks"=>&r["latestDelivery"]["payload"]["links"],
+                  else{match field{"assignmentBrief"=>&r["currentAssignment"]["payload"]["brief"],"deliveryResult"=>&delivery["result"],
+                    "deliveryNextAction"=>&delivery["nextAction"],"deliveryLinks"=>&delivery["links"],
                     "conversationLink"=>&r["conversation"]["link"],_=>bail!("Unknown chat detail field")}};
+                if prior && field.starts_with("delivery") { meta["deliveryForPreviousAssignment"] = json!(true); }
                 return field_window(a,field,value,meta);
             }
             if work {
@@ -167,11 +171,14 @@ pub(super) fn collaboration(c:&mut Connection,m:&str,a:&Value,bound:Option<&Valu
             }
             else{
                 let mut out=chat_summary(&r);
-                let assignment=&r["currentAssignment"];let delivery=&r["latestDelivery"];
-                out["assignmentBriefExcerpt"]=short(&assignment["payload"]["brief"],192);
+                out["assignmentBriefExcerpt"]=short(&r["currentAssignment"]["payload"]["brief"],192);
                 out["linkedWorkIds"]=json!(r["linkedWorkItems"].as_array().map(|v|v.iter().map(|w|object_fields(w,&["id","workId","status"])).collect::<Vec<_>>()).unwrap_or_default());
-                out["deliveryOutcome"]=delivery["payload"]["outcome"].clone();
-                out["deliveryResultExcerpt"]=short(&delivery["payload"]["result"],192);
+                if prior {
+                    out["deliveryForPreviousAssignment"] = json!(true);
+                } else if bound.is_none() || r["deliveryId"].is_string() || r["assignmentId"].is_null() {
+                    out["deliveryOutcome"]=delivery["outcome"].clone();
+                    out["deliveryResultExcerpt"]=short(&delivery["result"],192);
+                }
                 out["provider"]=short(&r["conversation"]["provider"],80);
                 meta["record"]=out;meta["detailFields"]=json!(["assignmentBrief","deliveryResult","deliveryNextAction","deliveryLinks","conversationLink"]);
             }
@@ -190,13 +197,18 @@ pub(super) fn collaboration(c:&mut Connection,m:&str,a:&Value,bound:Option<&Valu
                     }
                 }
             } else if let Some(slot) = bound {
-                if r["deliveryId"].is_null() && r["assignmentId"].is_string() {
-                    let record = meta["record"].as_object_mut().unwrap();
-                    record.remove("deliveryOutcome");
-                    record.remove("deliveryResultExcerpt");
-                }
                 coordinator_api::show_handoff(collaboration::handoff_note(c,slot)?,&mut meta,"record",budget(a))?;
                 fit_assignment(&mut meta,&r,budget(a))?;
+            }
+            // A reused slot retains its delivery. Spend space on the live work
+            // and handoff first, without revealing the prior assignment's IDs.
+            if prior {
+                meta["record"]["deliveryOutcome"] = delivery["outcome"].clone();
+                meta["record"]["deliveryResultExcerpt"] = short(&delivery["result"],192);
+                for field in ["deliveryResultExcerpt","deliveryOutcome"] {
+                    if fits(&meta,budget(a))? { break; }
+                    meta["record"].as_object_mut().unwrap().remove(field);
+                }
             }
             bounded(meta,budget(a))
         },
