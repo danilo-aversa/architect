@@ -340,9 +340,9 @@ struct RepositoryChanges {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct RepositorySearch {
-    /// Targeted path, syntax name or text term; never enumerate an entire project by default.
+    /// Path fragment, name or term. For coverage, use the index name, e.g. symbols.
     query:String,
-    /// files, symbols, imports, calls, references (observed Rust and TypeScript types, Rust constructions and patterns), or text (lexical terms from files without a syntax grammar)
+    /// files, symbols, imports, calls, references (Rust/TypeScript types), text (files without a syntax grammar), or coverage (incomplete files and reasons).
     kind:Option<String>,
     /// contains (default) or exact (case-sensitive syntax name or text term)
     match_mode:Option<String>,
@@ -619,7 +619,7 @@ impl Architect {
     async fn repository_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("repository.shared.status",a).await}
     #[tool(description="Read bounded file changes between the two latest completed scans of the explicitly shared repository. An incomplete comparison cannot prove that a path was removed.")]
     async fn repository_changes(&self, Parameters(a):Parameters<RepositoryChanges>)->CallToolResult {self.call("repository.shared.changes",a).await}
-    #[tool(description="Search the explicitly shared repository by path, symbol or static import. Returns syntax observations and path candidates, not compiler resolution. Follow a returned snapshot generation and offset only when needed.")]
+    #[tool(description="Search the shared snapshot. Syntax hits are observations. For partial results use kind=coverage, query=the previous kind, same path and generation. Continue at nextOffset.")]
     async fn search_repository(&self, Parameters(a):Parameters<RepositorySearch>)->CallToolResult {self.call("repository.shared.search",a).await}
     #[tool(description="Read a requested UTF-8 byte range from an indexed text file using its exact path, fingerprint and snapshot generation. Bounded response; continue only at nextOffset. Refuses changed or unindexed content. Read-only.")]
     async fn read_source(&self, Parameters(a):Parameters<SourceRead>)->CallToolResult {self.call("repository.shared.read",a).await}
