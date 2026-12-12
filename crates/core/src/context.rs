@@ -353,7 +353,7 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
     if !fits(&base,b.saturating_sub(256))?{base["title"]=json!(clip(s(&note,"title")?,80));base["summary"]=json!(clip(s(&note,"summary")?,100));}
     // A nonzero body window already pins this record and revision. Avoid
     // retransmitting the same summary on every page of the source text.
-    if a["bodyOffset"].as_u64().is_some_and(|start| start > 0) {
+    if a["bodyOffset"].as_i64().is_some_and(|start| start != 0) {
         base.as_object_mut().unwrap().remove("summary");
     }
     if note["kind"]=="Event"{base["occurredOn"]=note["occurredOn"].clone();}
@@ -367,14 +367,14 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
     if let Some(selected) = a.get("field") {
         let field = selected.as_str().context("Invalid Knowledge field")?;
         ensure!(matches!(field,"title"|"summary"|"body"),"Choose title, summary or body");
-        ensure!(a.get("bodyOffset").is_none_or(Value::is_u64),"Invalid field offset");
+        ensure!(a.get("bodyOffset").is_none_or(Value::is_i64),"Invalid field offset");
         return shared::field_window(a,field,&note[field],compact_identity());
     }
     let body=s(&note,"body")?;
     if let Some(offset)=a.get("bodyOffset"){
-        let start=offset.as_u64().ok_or_else(||anyhow!("Invalid body offset"))? as usize;
-        ensure!(start==0||a["revision"].is_string(),"Supply the record revision for body continuation");
-        ensure!(start<=body.len()&&body.is_char_boundary(start),"Invalid UTF-8 body offset");
+        let offset=offset.as_i64().ok_or_else(||anyhow!("Invalid body offset"))?;
+        ensure!(offset==0||a["revision"].is_string(),"Supply the record revision for body continuation");
+        let start=shared::text_start(body,offset)?;
         let window = |metadata: &Value| {
             bounded_text(&body[start..], b, |text| {
                 let end = start + text.len();
@@ -768,6 +768,33 @@ mod tests{
         assert!(get(c,&args).is_err());
         args.as_object_mut().unwrap().remove("revision");
         assert!(get(c,&args).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn knowledge_suffix_is_pinned_and_returns_absolute_boundaries() -> Result<()> {
+        let c=&mut init(Connection::open_in_memory()?)?;
+        let p=project(c,"Shift log");
+        let prefix="first shift\n".repeat(90);
+        let note=add(c,&p,"Depot","AI",&format!("{prefix}🚚 done"));
+        let mut a=json!({"projectId":p,"id":note["id"],"bodyOffset":-6,"budgetBytes":512});
+        assert!(get(c,&a).is_err());
+        a["revision"]=note["revision"].clone();
+        let tail=get(c,&a)?;
+        assert_eq!(tail["body"],"🚚 done");
+        assert_eq!(tail["bodyOffset"],prefix.len());
+        assert!(tail["nextOffset"].is_null() && tail.get("summary").is_none());
+        a["field"]=json!("body");
+        assert_eq!(get(c,&a)?["value"],tail["body"]);
+        a["bodyOffset"]=json!(i64::MIN);
+        let first=get(c,&a)?;
+        assert_eq!(first["bodyOffset"],0);
+        assert!(first["nextOffset"].as_u64().unwrap()>0);
+        a["bodyOffset"]=json!(prefix.len()+1);
+        assert!(get(c,&a).is_err());
+        a["bodyOffset"]=json!(-6);
+        a["revision"]=json!("99");
+        assert!(get(c,&a).is_err());
         Ok(())
     }
 
