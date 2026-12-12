@@ -307,7 +307,7 @@ fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let (r,revision)=query_records(c,p,&req,&meta,head)?;
     if o>0||!a["revision"].is_null(){ensure!(a["revision"]==revision,"GitHub cache changed; restart search");}
     let source=r["items"].as_array().unwrap();let b=context::budget(a);
-    let coverage=if head.is_some(){"Cached PR evidence only. Check head repository IDs for forks."}else{"Cached observations only"};
+    let coverage=if head.is_some(){"Cached PR evidence only. Check head.repositoryId for forks."}else{"Cached observations only"};
     let mut result=json!({"repositoryId":meta["providerId"],"revision":revision,"coverage":coverage,"items":[],"nextOffset":1000000});
     for v in source{
         let mut item=observation_preview(v)?;
@@ -325,6 +325,16 @@ fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
     }
     let count=result["items"].as_array().unwrap().len();
     result["nextOffset"]=json!(if count<source.len()||r["nextOffset"].is_number(){Some(o+count as i64)}else{None});
+    // The branch cursor covers every match. Detail reads use the page or the
+    // selected PR's evidence revision. Keep the same hits on tight budgets.
+    if head.is_some() && count>0 {
+        let mut pinned=result.clone();
+        pinned["cacheRevision"]=meta["revision"].clone();
+        for (item,record) in pinned["items"].as_array_mut().unwrap().iter_mut().zip(source) {
+            item["evidenceRevision"]=record["evidenceRevision"].clone();
+        }
+        if context::fits(&pinned,b)? { return Ok(pinned); }
+    }
     context::bounded(result,b)
 }
 // Keep commit identities, freshness and individual run outcomes together.
@@ -526,12 +536,19 @@ mod tests{
         let second=dispatch(c,"github.shared.search",&a)?;
         assert_eq!(second["items"][0]["pull"]["head"]["repositoryId"],"18");
         assert!(second["nextOffset"].is_null());
+        let detail=json!({"projectId":p,"githubScope":scope,"githubEvidence":true,"kind":"issues","key":"2",
+            "field":"jobs","revision":second["items"][0]["evidenceRevision"]});
+        assert_eq!(detail["revision"],old["revision"]);
+        assert_eq!(dispatch(c,"github.shared.get",&detail)?["value"],r#"{"data":["internal job"]}"#);
         save(c,"2","feature/other",&old["revision"])?;
+        assert!(dispatch(c,"github.shared.get",&detail).unwrap_err().to_string().contains("Evidence changed"));
         assert!(dispatch(c,"github.shared.search",&a).unwrap_err().to_string().contains("restart"));
         let ordinary=dispatch(c,"github.shared.search",&json!({"projectId":p,"kind":"issues","githubScope":scope}))?;
         assert_eq!(ordinary["revision"],"1");
         assert_eq!(ordinary["items"].as_array().unwrap().len(),4);
         assert!(ordinary["items"][0].get("pull").is_none());
+        assert_eq!(second["cacheRevision"],ordinary["revision"]);
+        assert!(ordinary.get("cacheRevision").is_none() && ordinary["items"][0].get("evidenceRevision").is_none());
         Ok(())
     }
 
