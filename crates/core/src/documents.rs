@@ -493,6 +493,7 @@ fn shared_document(c:&Connection,p:&str,m:&str,a:&Value)->Result<Value>{
         "document.shared.get"=>{
             let i=id(a,"id")?;let v=section(c,d,i)?;active(&v)?;
             if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(v["revision"]==expected,"Section changed; retrieve current metadata");}
+            check_section_pin(c,d,i,a)?;
             let mut meta=json!({"documentId":d,"id":i,"revision":v["revision"]});
             if a.get("bodyOffset").is_some(){
                 ensure!(a["revision"].as_str().is_some(),"Read section metadata first and supply its revision");
@@ -511,6 +512,7 @@ fn shared_section_update(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     active(&doc(c,p,d)?)?;
     let mut section=section(c,d,i)?;active(&section)?;
     ensure!(rev(&section)?==expected,"Section changed or archived; reload");
+    check_section_pin(c,d,i,a)?;
     ensure!(["title","body","bodyEdit","blockEdits"].iter().any(|key| a.get(*key).is_some()),"Provide title, body, bodyEdit or blockEdits");
     ensure!(a.get("body").is_none() || a.get("bodyEdit").is_none(),"Supply either body or bodyEdit");
     if let Some(title)=a.get("title"){section["title"]=title.clone();}
@@ -547,22 +549,40 @@ pub(super) fn install_outline_cache(c: &Connection) -> Result<()> {
 }
 
 fn outline_stamp(c: &Connection, d: &str) -> Result<String> {
+    document_stamp(c, d, None)
+}
+
+fn check_section_pin(c: &Connection, d: &str, i: &str, a: &Value) -> Result<()> {
+    if let Some(pin) = a.get("sectionPin") {
+        ensure!(pin == &document_stamp(c, d, Some(i))?,
+            "Section changed in this workspace. Retrieve current section metadata before continuing");
+    }
+    Ok(())
+}
+
+fn document_stamp(c: &Connection, d: &str, section: Option<&str>) -> Result<String> {
+    // An individual section must survive edits elsewhere in the document.
     let identity: String = c.query_row(
-        "SELECT json_array(hex(p.ai_epoch),d.project_id,d.id,d.revision,d.title)
-         FROM documents d JOIN projects p ON p.id=d.project_id WHERE d.id=?",
-        [d], |r| r.get(0),
+        "SELECT CASE WHEN ?2 IS NULL THEN json_array(hex(p.ai_epoch),d.project_id,d.id,d.revision,d.title)
+                     ELSE json_array(hex(p.ai_epoch),d.project_id,d.id) END
+         FROM documents d JOIN projects p ON p.id=d.project_id WHERE d.id=?1",
+        params![d, section], |r| r.get(0),
     )?;
     let mut stamp = Sha256::new().chain_update(identity);
     // Position order and parent IDs determine traversal. Body matches can
     // change filtered pages even when the titles and byte lengths agree.
-    let mut st = c.prepare(
+    let scope = if section.is_some() { "AND s.id=?2" } else { "ORDER BY s.position" };
+    let mut st = c.prepare_cached(&format!(
         "SELECT json_array(s.id,s.parent_id,s.position,s.revision,s.title),
                 b.digest, s.id, s.revision, CASE WHEN b.id IS NULL THEN s.body END
          FROM document_sections s LEFT JOIN temp.outline_bodies b
            ON b.id=s.id AND b.revision=s.revision
-         WHERE s.document_id=? AND s.archived=0 ORDER BY s.position"
-    )?;
-    let mut rows = st.query([d])?;
+         WHERE s.document_id=?1 AND s.archived=0 {scope}"
+    ))?;
+    let mut rows = match section {
+        Some(i) => st.query([d, i])?,
+        None => st.query([d])?,
+    };
     let mut missing = Vec::new();
     while let Some(row) = rows.next()? {
         stamp.update(row.get_ref(0)?.as_str()?);
@@ -581,6 +601,31 @@ fn outline_stamp(c: &Connection, d: &str) -> Result<String> {
         }
     }
     Ok(format!("{:x}", stamp.finalize())[..24].to_owned())
+}
+
+// Only the desktop-to-bridge response carries these stamps. Size the public
+// response first and fingerprint only the sections actually returned.
+fn shared_sections(c: &mut Connection, p: &str, m: &str, a: &Value) -> Result<Value> {
+    let mut result = match m {
+        "document.shared.update" => shared_section_update(c, p, a)?,
+        "document.shared.create" => shared_section_create(c, p, a)?,
+        _ => shared_document(c, p, m, a)?,
+    };
+    if a["trackSections"] == true {
+        let d = id(a, "documentId")?;
+        let attach = |v: &mut Value| -> Result<()> {
+            v["sectionPin"] = json!(document_stamp(c, d, Some(id(v, "id")?))?);
+            Ok(())
+        };
+        if let Some(items) = result.get_mut("items").and_then(Value::as_array_mut) {
+            for item in items { attach(item)?; }
+        } else if m == "document.shared.get" && a["sectionPin"].is_string() {
+            result["sectionPin"] = a["sectionPin"].clone();
+        } else {
+            attach(&mut result)?;
+        }
+    }
+    Ok(result)
 }
 
 fn read_blocks(c:&Connection,p:&str,a:&Value,shared:bool)->Result<Value>{
@@ -605,12 +650,10 @@ fn read_blocks(c:&Connection,p:&str,a:&Value,shared:bool)->Result<Value>{
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     match m{
-        "document.shared.outline"|"document.shared.get"=>shared_document(c,p,m,a),
+        "document.shared.outline"|"document.shared.get"|"document.shared.update"|"document.shared.create"=>shared_sections(c,p,m,a),
         "document.shared.blocks.read"=>read_blocks(c,p,a,true),
         "document.shared.blocks.search"=>{let d=id(a,"documentId")?;active(&doc(c,p,d)?)?;content_blocks::index::search(c,p,Some(d),a)},
         "document.section.blocks.read"=>read_blocks(c,p,a,false),
-        "document.shared.update"=>shared_section_update(c,p,a),
-        "document.shared.create"=>shared_section_create(c,p,a),
         "document.list"=>{
             get_project(c,p)?;let(l,o)=page(a);let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
             let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);
@@ -826,7 +869,42 @@ mod tests{
         let east = outline_stamp(&other, &d)?;
         assert_ne!(west, east);
         drop(other);
-        assert_eq!(outline_stamp(&open(&temp)?, &d)?, east);
+        let mut other = open(&temp)?;
+        assert_eq!(outline_stamp(&other, &d)?, east);
+
+        // A section can be read with or without a preceding outline. The
+        // bridge keeps the same private stamp in either case.
+        let head = json!({"projectId":p,"documentId":d,"id":parent["id"],"trackSections":true});
+        let meta = dispatch(c, "document.shared.get", &head)?;
+        assert!(meta["sectionPin"].is_string());
+        let outline = dispatch(c, "document.shared.outline", &json!({
+            "projectId":p,"documentId":d,"trackSections":true
+        }))?;
+        assert_eq!(outline["items"][1]["sectionPin"], meta["sectionPin"]);
+        let mut window = head.clone();
+        window["revision"] = meta["revision"].clone();
+        window["bodyOffset"] = json!(1);
+        window["sectionPin"] = meta["sectionPin"].clone();
+        let mut edit = head.clone();
+        edit["revision"] = meta["revision"].clone();
+        edit["sectionPin"] = meta["sectionPin"].clone();
+        edit["body"] = json!("Changed");
+        for (method, args) in [("document.shared.get", &window), ("document.shared.update", &edit)] {
+            let err = dispatch(&mut other, method, args).unwrap_err();
+            assert!(err.to_string().contains("Section changed"), "{err}");
+        }
+        assert_eq!(outline_stamp(&other, &d)?, east);
+        let here = dispatch(&mut other, "document.shared.get", &head)?;
+        assert_ne!(here["sectionPin"], meta["sectionPin"]);
+        window["sectionPin"] = here["sectionPin"].clone();
+        assert_eq!(dispatch(&mut other, "document.shared.get", &window)?["value"], "ast");
+        create(c, &p, &d, "Unrelated", None);
+        window["sectionPin"] = meta["sectionPin"].clone();
+        assert_eq!(dispatch(c, "document.shared.get", &window)?["value"], "est");
+        let receipt = dispatch(c, "document.shared.update", &edit)?;
+        assert_eq!(receipt["revision"], "4");
+        assert_ne!(receipt["sectionPin"], meta["sectionPin"]);
+        assert_eq!(receipt["sectionPin"], dispatch(c, "document.shared.get", &head)?["sectionPin"]);
         Ok(())
     }
 
