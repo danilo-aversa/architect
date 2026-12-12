@@ -150,7 +150,7 @@ fn linked_uuids(links: &str) -> impl Iterator<Item=Uuid> + '_ {
         .filter(|s| s.len() == 36).filter_map(|s| Uuid::parse_str(s).ok())
 }
 
-fn work_references(c: &Connection, project: &str, links: &str, document: Option<&str>, result: &mut Value, budget: usize) -> Result<Vec<(usize, String, String)>> {
+fn work_references(c: &Connection, project: &str, links: &str, document: Option<&str>, hits: &[Value], result: &mut Value, budget: usize) -> Result<Vec<(usize, String, String)>> {
     // The authored links field is bounded to 4096 bytes. Resolve the visible
     // subset in authored order without counting unrelated IDs against a page.
     let mut seen = HashSet::new();
@@ -158,10 +158,19 @@ fn work_references(c: &Connection, project: &str, links: &str, document: Option<
     let mut shortened = Vec::new();
     if ids.is_empty() { return Ok(shortened); }
     let references = serde_json::to_string(&ids)?;
-    let mut lookup = c.prepare("SELECT n.id,n.kind,n.title,n.revision,n.summary,n.provenance,n.occurred_on
+    // Reserve the first explicit search match that is also an authored link.
+    // The usual visibility checks still apply. Restore authored order below.
+    let focus = hits.iter().find(|v| v["domain"] == "knowledge"
+        && v["id"].as_str().and_then(|s| Uuid::parse_str(s).ok()).is_some_and(|id| seen.contains(&id)));
+    let mut lookup = c.prepare("SELECT n.id,n.kind,n.title,n.revision,n.summary,n.provenance,n.occurred_on,ref.key
         FROM json_each(?2) ref CROSS JOIN notes n ON n.id=ref.value
-        WHERE n.project_id=?1 AND n.visibility='AI' AND n.archived=0 ORDER BY ref.key")?;
-    let mut visible = lookup.query(params![project,references])?;
+        WHERE n.project_id=?1 AND n.visibility='AI' AND n.archived=0 ORDER BY (n.id=?3) DESC,ref.key")?;
+    let mut visible = lookup.query(params![project,references,focus.and_then(|v| v["id"].as_str())])?;
+    let mut selected = Vec::new();
+    result["linkedKnowledge"] = json!([]);
+    let mut spare = budget.saturating_sub(context::wire_size(result)?);
+    // Measure each object once, excluding the common MCP wrapper.
+    let wrapper = context::wire_size(&json!([]))? - 2;
     while let Some(row) = visible.next()? {
         let title: String = row.get(2)?;
         let summary: String = row.get(4)?;
@@ -170,18 +179,38 @@ fn work_references(c: &Connection, project: &str, links: &str, document: Option<
             "summary":context::clip(&summary,180),"provenance":row.get::<_,String>(5)?});
         if item["kind"]=="Event" { item["occurredOn"]=json!(row.get::<_,Option<String>>(6)?); }
         chronology::include_successor(c, project, &mut item)?;
-        let clipped = item["title"] != title || item["summary"] != summary;
-        if result["linkedKnowledge"].is_null() { result["linkedKnowledge"] = json!([]); }
-        result["linkedKnowledge"].as_array_mut().unwrap().push(item);
-        if !context::fits(result, budget)? {
-            let items = result["linkedKnowledge"].as_array_mut().unwrap();
-            items.pop();
-            if items.is_empty() { result.as_object_mut().unwrap().remove("linkedKnowledge"); }
+        let requested = focus.filter(|v| v["id"] == item["id"]);
+        if let Some(offset) = requested.filter(|v| v["revision"] == item["revision"]).and_then(|v| v.get("bodyOffset")) {
+            item["bodyOffset"] = offset.clone();
+        }
+        let comma = usize::from(!selected.is_empty());
+        let mut cost = context::wire_size(&item)? - wrapper + comma;
+        if requested.is_some() && cost > spare && !summary.is_empty() {
+            // Even when the summary will not fit, identify the requested
+            // source and its matching passage as a direct link.
+            item.as_object_mut().unwrap().remove("summary");
+            item["truncatedFields"] = if item["title"] == title {
+                json!(["summary"])
+            } else { json!(["title","summary"]) };
+            cost = context::wire_size(&item)? - wrapper + comma;
+        }
+        if cost > spare {
             result["linksOmitted"] = json!(true);
+            if requested.is_some() { continue; }
             break;
         }
-        if clipped {
-            shortened.push((result["linkedKnowledge"].as_array().unwrap().len()-1, title, summary));
+        spare -= cost;
+        let clipped = item.get("summary").is_some() && (item["title"] != title || item["summary"] != summary);
+        selected.push((row.get::<_,usize>(7)?,item,clipped.then_some((title,summary))));
+    }
+    if selected.is_empty() {
+        result.as_object_mut().unwrap().remove("linkedKnowledge");
+    } else {
+        selected.sort_by_key(|row| row.0);
+        let items = result["linkedKnowledge"].as_array_mut().unwrap();
+        for (_,item,fields) in selected {
+            if let Some((title,summary)) = fields { shortened.push((items.len(),title,summary)); }
+            items.push(item);
         }
     }
     let Some(doc) = document else { return Ok(shortened); };
@@ -373,7 +402,13 @@ pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> 
             item.remove("lastWorkDelivery");
         }
     }
-    let shortened=work_references(c,p,work["links"].as_str().unwrap_or(""),scope["documentId"].as_str(),&mut result,b)?;
+    let query=match a.get("query"){None|Some(Value::Null)=>clip("title",512),Some(_)=>field(a,"query",512,true)?.trim().to_owned()};
+    let found = if query.trim().is_empty() { None } else {
+        Some(search(c,&json!({"projectId":p,"query":query,"grant":scope,"perDomain":2,"budgetBytes":32768}))?)
+    };
+    let hits = found.as_ref().filter(|_| a["query"].is_string())
+        .and_then(|v| v["items"].as_array()).map(Vec::as_slice).unwrap_or_default();
+    let shortened=work_references(c,p,work["links"].as_str().unwrap_or(""),scope["documentId"].as_str(),hits,&mut result,b)?;
     if scope["architecture"]==true{
         let knowledge_ids = result["linkedKnowledge"].as_array().into_iter().flatten()
             .filter_map(|v| v["id"].as_str().map(str::to_owned)).collect::<Vec<_>>();
@@ -420,9 +455,7 @@ pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> 
             }
         }else{result.as_object_mut().unwrap().remove("githubLinks");result.as_object_mut().unwrap().remove("githubLinksMore");}
     }
-    let query=match a.get("query"){None|Some(Value::Null)=>clip("title",512),Some(_)=>field(a,"query",512,true)?.trim().to_owned()};
-    if !query.trim().is_empty(){
-        let found=search(c,&json!({"projectId":p,"query":query,"grant":scope,"perDomain":2,"budgetBytes":32768}))?;
+    if let Some(found) = found {
         result["searchDomains"]=found["domains"].clone();
         if !context::fits(&result,optional_budget)?{result["searchDomains"]=json!([]);result["searchOmitted"]=json!(true);}
         else{
@@ -447,6 +480,12 @@ pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> 
                 });
                 if let Some((key,index)) = existing {
                     if let Some(offset) = v.get("bodyOffset") {
+                        // A passage is only valid for the revision searched.
+                        if result[key][index]["revision"] != v["revision"] {
+                            result["searchOmitted"] = json!(true);
+                            continue;
+                        }
+                        if result[key][index]["bodyOffset"] == *offset { continue; }
                         result[key][index]["bodyOffset"] = offset.clone();
                         if !context::fits(&result,optional_budget)? {
                             result[key][index].as_object_mut().unwrap().remove("bodyOffset");
@@ -574,6 +613,54 @@ mod tests{
             let r = task(c,&args)?;
             assert!(!r["rules"].to_string().contains(denied));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn focused_task_retains_a_late_link_in_authored_order_and_tracks_archival() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(c,"project.create",&json!({"name":"Dispatch"}))?["id"].clone();
+        let mut ids = Vec::new();
+        for n in 0..7 {
+            let id = Uuid::new_v4().to_string();
+            let body = if n == 4 { "Revised arrêt. 南駅 ".repeat(200) + "TRN736514 east hall" } else { String::new() };
+            crate::dispatch(c,"note.save",&json!({"projectId":p,"id":id,"kind":"Note",
+                "title":format!("Night transfer {n}"),"summary":format!("Line {n}. {}", "Check gates. ".repeat(17)),
+                "visibility":if n==6 {"Local"} else {"AI"},"provenance":"Declared","body":body}))?;
+            ids.push(id);
+        }
+        let w = Uuid::new_v4().to_string();
+        crate::dispatch(c,"work.save",&json!({"projectId":p,"id":w,"requestId":Uuid::new_v4().to_string(),
+            "title":"Plan","objective":"Station changes. ".repeat(15),"nextAction":"Contact dispatch. ".repeat(6),
+            "status":"Open","area":"Station","owner":"","priority":"Normal","links":ids.join(" ")}))?;
+        let mut a = json!({"projectId":p,"id":w,"grant":{"collaboration":true},"budgetBytes":2048});
+        let plain = task(c,&a)?;
+        assert_eq!(plain["linkedKnowledge"][0]["id"],ids[0]);
+        assert!(!plain.to_string().contains(&ids[4]));
+        for query in [&ids[4][..],"Night transfer 4","TRN736514"] {
+            a["query"] = json!(query);
+            for b in [1536,2048,6144] {
+                a["budgetBytes"] = json!(b);
+                let view = task(c,&a)?;
+                assert!(context::fits(&view,b)?);
+                let links = view["linkedKnowledge"].as_array().unwrap();
+                let order: Vec<_> = links.iter().map(|v| ids.iter().position(|id| id==&v["id"]).unwrap()).collect();
+                assert!(order.windows(2).all(|pair|pair[0]<pair[1]));
+                assert_eq!(view["linksOmitted"],links.len()<6);
+                assert!(order.contains(&4) && !order.contains(&6));
+                assert!(!view["searchHits"].as_array().unwrap().iter().any(|v| v["id"]==ids[4]));
+                if query=="TRN736514" {
+                    let hit = links.iter().find(|v|v["id"]==ids[4]).unwrap();
+                    assert!(hit["bodyOffset"].as_u64().unwrap() > 2000);
+                }
+            }
+        }
+        a["budgetBytes"] = json!(2048);
+        a["knownPacketRevision"] = task(c,&a)?["packetRevision"].clone();
+        assert_eq!(task(c,&a)?["unchanged"],true);
+        crate::dispatch(c,"note.archive",&json!({"projectId":p,"id":ids[4],"revision":"1"}))?;
+        let updated = task(c,&a)?;
+        assert!(updated["unchanged"]!=true && !updated.to_string().contains(&ids[4]));
         Ok(())
     }
 
