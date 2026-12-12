@@ -34,6 +34,58 @@ const syntaxIssueLabels:Record<string,string>={
 const api=window.architect;
 const encoder=new TextEncoder();
 const formatError=(e:unknown)=>e instanceof Error?e.message:String(e);
+type SourceLink={id:string;revision:string;name:string;path:string;startByte:number;endByte:number;state:string};
+type SourcePage={items:SourceLink[];next:string|null};
+function SourceLinkReview({projectId,generation,stale,onClose}:{
+ projectId:string;generation:string;stale:boolean;onClose:()=>void;
+}){
+ const [page,setPage]=useState<SourcePage|null>(null);
+ const [after,setAfter]=useState<string|null>(null);
+ const [selected,setSelected]=useState<string[]>([]);
+ const [saving,setSaving]=useState(false),[error,setError]=useState("");
+ const [saved,setSaved]=useState(0);
+ useEffect(()=>{
+  let active=true;
+  setPage(null);setError("");setSelected([]);
+  void api.call<SourcePage>("architecture.source.review",{projectId,generation,after})
+   .then(result=>{if(active)setPage({...result,items:result.items.sort((a,b)=>a.name.localeCompare(b.name)||a.path.localeCompare(b.path,undefined,{numeric:true})||a.startByte-b.startByte)});})
+   .catch(e=>{if(active)setError(formatError(e));});
+  return()=>{active=false;};
+ },[projectId,generation,after]);
+ const verified=page?.items.filter(row=>row.state==="Verified")??[];
+ const locked=stale||saving||!!error;
+ async function reconnect(){
+  if(!page||locked||!selected.length)return;
+  const links=verified.filter(row=>selected.includes(row.id)).map(({id,revision})=>({id,revision}));
+  setSaving(true);
+  try{
+   const result=await api.call<{reconnected:number}>("architecture.source.reconnect",{projectId,generation,links});
+   setSaved(n=>n+result.reconnected);
+   setPage({...page,items:page.items.map(row=>selected.includes(row.id)?{...row,state:"Reconnected"}:row)});
+   setSelected([]);
+  }catch(e){setError(formatError(e));}
+  finally{setSaving(false);}
+ }
+ return <ModalWindow open title="Review source links" onClose={()=>{if(!saving)onClose();}} footer={<>
+  <Button disabled={saving} onClick={onClose}>Close</Button>
+  <Button variant="primary" disabled={locked||!selected.length} onClick={reconnect}>Reconnect selected ({selected.length})</Button>
+ </>}>
+  {stale&&<Text as="p" role="status">The scan changed. Close and reopen this review.</Text>}
+  {error&&<Text as="p" role="alert">{error}</Text>}
+  {!page&&!error&&<Text as="p" role="status">Checking the attached files…</Text>}
+  {saved>0&&<Text as="p" role="status">Reconnected {saved} {saved===1?"source link":"source links"}. History preserved.</Text>}
+  {page&&(page.items.length?<><Text as="p">Select links to identical files. Architect checks each byte range again before saving and keeps the previous revision.</Text>
+   {verified.length>0&&<FieldLabel className="arch-check"><FieldInput type="checkbox" disabled={locked} checked={selected.length===verified.length} onChange={e=>setSelected(e.target.checked?verified.map(row=>row.id):[])}/>Select all verified on this page ({verified.length})</FieldLabel>}
+   <ScrollableContent label="Source links">{page.items.map(row=>{
+    const label=row.name+" · "+row.path+" · bytes "+row.startByte+"–"+row.endByte;
+    return row.state==="Verified"
+     ?<FieldLabel key={row.id} className="arch-check"><FieldInput type="checkbox" disabled={locked} checked={selected.includes(row.id)} onChange={e=>setSelected(e.target.checked?[...selected,row.id]:selected.filter(id=>id!==row.id))}/>{label}</FieldLabel>
+     :<Text key={row.id} as="p"><Text as="strong">{row.state}</Text> · {label}</Text>;
+   })}</ScrollableContent>
+   {page.next&&<Button disabled={locked||selected.length>0} onClick={()=>setAfter(page.next)}>Next links</Button>}
+  </>:<Text as="p">No source links from an earlier repository attachment.</Text>)}
+ </ModalWindow>;
+}
 function RepositoryScanChangesDialog({projectId,generation,stale,onClose,onOpen}:{
  projectId:string;generation:string;stale:boolean;onClose:()=>void;onOpen:(path:string,hash:string)=>void;
 }){
@@ -201,7 +253,8 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  async function refreshGit(){const t=++gitTicket.current;setGitBusy(true);try{const v=await api.call<GitHead>("repository.git.head",{projectId});if(t===gitTicket.current)setGit(v);}catch(e){if(t===gitTicket.current){setGit(null);setMessage(formatError(e));}}finally{if(t===gitTicket.current)setGitBusy(false);}}
  useEffect(()=>{setGit(null);if(status?.attached&&status.status!=="unavailable")void refreshGit();return()=>{gitTicket.current++;};},[projectId,status?.attached,status?.status==="unavailable"]);
  const [scanChangesGeneration,setScanChangesGeneration]=useState<string|null>(null);
- useEffect(()=>setScanChangesGeneration(null),[projectId]);
+ const [reviewGeneration,setReviewGeneration]=useState<string|null>(null);
+ useEffect(()=>{setScanChangesGeneration(null);setReviewGeneration(null);},[projectId]);
  const mounted=useRef(false),listTicket=useRef(0),previewTicket=useRef(0),statusTicket=useRef(0);
  async function refresh(){
    const ticket=++statusTicket.current;
@@ -279,6 +332,7 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  {status.watchEnabled&&<Text as="p" className="muted">{status.watchFaulted?"Auto refresh degraded; disable and re-enable to restore notifications. Periodic reconciliation continues.":status.watchPending?"File changes pending; displayed snapshot may be stale.":"Auto refresh enabled while Architect is running."}</Text>}
  {status.partial&&<Text as="p" className="muted">Inventory is incomplete. Deletion counts are suppressed; missing paths are not proof of deletion.</Text>}
  {generation&&<Button icon="file" onClick={()=>setScanChangesGeneration(generation)}>Index changes</Button>}
+ {generation&&<Button disabled={status.status==="scanning"} onClick={()=>setReviewGeneration(generation)}>Review source links</Button>}
  {(status.semanticPartialFiles>0||incompleteOnly)&&<Button aria-pressed={mode==="files"&&incompleteOnly} onClick={()=>{
   const active=mode==="files"&&incompleteOnly;
   chooseMode("files");
@@ -293,6 +347,7 @@ export function RepositoryPanel({projectId,onClose}:{projectId:string;onClose:()
  {selected.resolution&&<><Text as="p">Module path: {selected.resolution.status}. {selected.resolution.reason||(selected.resolution.config?"Configured in "+selected.resolution.config:selected.kind==="use"?selected.resolution.evidence:"Candidates from indexed paths.")}</Text>{selected.resolution.partialInventory&&<Text as="p" className="muted">Inventory incomplete.</Text>}{selected.resolution.conditional&&<Text as="small" className="muted">Conditional module declaration.</Text>}{selected.resolution.partialResolution&&<Text as="small" className="muted">Some Rust paths were unresolved or coverage was incomplete.</Text>}{selected.resolution.candidates?.map(path=><ListRow  key={path} onClick={()=>open(path)}>{path}</ListRow>)}</>}
  </Layout>}
  <SourceLines preview={preview} range={selected?.range??null}/><Layout className="context-tools"><Text>Byte {preview.offset.toLocaleString()} · {preview.size.toLocaleString()} bytes total</Text>{preview.nextOffset!==null&&<Button icon="next" onClick={()=>open(preview.path,preview.nextOffset!,preview.hash)}>Next window</Button>}</Layout></>:<WorkspaceEmpty icon="studio" message="Select a source record"/>}</Layout></Layout></>}
+ {reviewGeneration&&<SourceLinkReview key={projectId+reviewGeneration} projectId={projectId} generation={reviewGeneration} stale={reviewGeneration!==generation||status?.status==="scanning"} onClose={()=>setReviewGeneration(null)}/>}
  {scanChangesGeneration&&<RepositoryScanChangesDialog key={scanChangesGeneration} projectId={projectId} generation={scanChangesGeneration} stale={scanChangesGeneration!==generation} onClose={()=>setScanChangesGeneration(null)} onOpen={(path,hash)=>{setScanChangesGeneration(null);void open(path,0,hash);}}/>}
  {gitChangesOpen&&git?.commit&&<LocalGitChangesDialog key={projectId + git.commit} projectId={projectId} head={git.commit} onClose={()=>setGitChangesOpen(false)}/>}
  {historyOpen&&<ModalWindow open title="Local Git history" onClose={closeHistory} footer={<Button icon="close" onClick={closeHistory}>Close</Button>}>
