@@ -6,7 +6,7 @@ const {existsSync,readFileSync,renameSync}=require("node:fs");
 const {createHash,randomUUID}=require("node:crypto");
 const {Worker}=require("node:worker_threads");
 const {presentation,restorePresentation,replaceStyles}=require("./prototype-document.cjs");
-const {mimeFor,assetModule,JS}=require("./prototype-compiler.cjs");
+const {mimeFor,assetModule,JS,applicationRoots}=require("./prototype-compiler.cjs");
 const SCHEME="architect-prototype",PARTITION="persist:lab",REV=/^[1-9]\d{0,18}$/;
 const LEGACY_PARTITION="persist:architect-executable-prototypes";
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -204,8 +204,17 @@ class PrototypeRuntime{
       return new Response(req.method==="HEAD"?null:layout.bytes,{headers:{...headers,"Content-Type":"text/html","Content-Security-Policy":layout.policy}});
      }
      if(versioned)path=versioned[2];
-     const asset=built.files.get(path)??(!versioned&&built.webRoot!==undefined?
-      built.files.get(built.webRoot+path)??built.files.get("public/"+path):undefined);
+     let asset=built.files.get(path);
+     if(!versioned&&built.webRoot!==undefined){
+      const root=built.webRoot;
+      asset=built.files.get(root+path)??built.files.get(root+"public/"+path)??built.files.get("public/"+path)??asset;
+     }else if(!asset&&versioned){
+      const pin=built.pins.find(p=>path.startsWith(p.prefix));
+      if(pin){
+       const name=path.slice(pin.prefix.length),root=pin.prefix+pin.root;
+       asset=built.files.get(root+name)??built.files.get(root+"public/"+name)??built.files.get(pin.prefix+"public/"+name);
+      }
+     }
      if(asset){
       mime=asset.mime;bytes=asset.bytes;
       const mode=u.searchParams.get("module");
@@ -315,9 +324,8 @@ class PrototypeRuntime{
    const page=moduleEntry?".architect-entry.html":manifest.entry;
    if(moduleEntry&&raw.has(page))throw Error("Entry path conflicts with generated module document");
    let html=moduleEntry?'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><div id="root"></div><script type="module" src="./'+manifest.entry.split("/").map(encodeURIComponent).join("/")+'"></script></body></html>':undefined;
-   let webRoot;
-   if(manifest.provenance?.acquisition==="repository-v1"){
-    webRoot=page.slice(0,page.lastIndexOf("/")+1);
+   const {webRoot,pins}=applicationRoots(manifest);
+   if(webRoot!==undefined){
     for(const [path,f] of files)if(/\.css$/i.test(path)){
      const css=f.bytes.toString("utf8").replace(/(["'])(@fontsource\/[a-z0-9-]+\/\d+\.css)\1/g,(match,quote,spec)=>
       Object.hasOwn(v.styles??{},spec)?quote+"/.architect/vendor/"+v.styles[spec]+quote:match);
@@ -337,7 +345,7 @@ class PrototypeRuntime{
    }
    const catalogue=require("./lab-source-interactions.cjs").readCatalogue(raw.get("architect-preview.json")?.bytes);
    const layouts=imageLayouts(manifest,origin,p.revision,page,raw);
-   const result={files,raw,manifest,page,html,webRoot,layouts,transforms,total,toolchain:built.toolchain,rootHash,catalogue};
+   const result={files,raw,manifest,page,html,webRoot,pins,layouts,transforms,total,toolchain:built.toolchain,rootHash,catalogue};
    const current=await this.available(p,valid);
    if(current){
     const observed=current.revision===p.revision?current:await this.core.call("architecture.revision",{projectId:p.projectId,id:p.id,revision:p.revision});valid();result.designKey=observed.model.ui.key;

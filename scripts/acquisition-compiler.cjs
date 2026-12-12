@@ -49,6 +49,29 @@ assert.equal(resource("/logo.svg?raw",{priorKeys}).output.length,0);
 assert.match(prepared("/logo.svg?raw",{priorKeys,entry:"index.html"}),/"\.\.\/logo\.svg\?module=raw"/);
 console.log("PASS local raw, URL and inline modes, alias, root, public fallback, cache and rejected unresolved imports");
 
+
+// Two components can import the same public name. A pin keeps its own
+// assets and receives none of the consuming application's VITE_ settings.
+function libraryAssets({pinned=true,priorKeys=[]}={}){
+ const manifest={entry:"main.js",dependencies:{},provenance:{acquisition:"repository-v1",browserEnv:{VITE_FLAGS:"consumer-only"}},
+  libraryPins:pinned?[{into:"copy",module:"web/Tally.ts",acquisition:"repository-v1"}]:[]};
+ const files=["main.js","public/theme.json","copy/web/Tally.ts","copy/web/public/theme.json","copy/public/theme.json"].map(path=>({
+  path,hash:path,bytes:Buffer.from(path==="copy/web/Tally.ts"?'import theme from "/theme.json";console.log(import.meta.env.BASE_URL,theme)':"console.log(import.meta.env.BASE_URL)")
+ }));
+ return compile({files,manifest,vendor,compilerPath,priorKeys});
+}
+const local=libraryAssets();
+assert.match(local.output[0][1],/consumer-only/);
+const pin=local.output[1][1];
+assert.match(pin,/"\.\/public\/theme\.json\?module"/);
+assert.match(pin,/new URL\("\.\.\/",import.meta.url\)/);
+assert.doesNotMatch(pin,/consumer-only/);
+const depinned=libraryAssets({pinned:false,priorKeys:local.keys.map(v=>v[1])});
+assert.equal(depinned.output.length,2);
+assert.match(depinned.output[1][1],/"\.\.\/\.\.\/public\/theme\.json\?module"/);
+assert.match(depinned.output[1][1],/consumer-only/);
+console.log("PASS isolated public root and environment in a nested library copy, cache invalidation on a changed pin");
+
 async function verifyKeys(){
  const {jsx,jsxs}=await import("../build/prototype-vendor/"+vendor.acquiredJsx);
  const instance="data-architect-instance";

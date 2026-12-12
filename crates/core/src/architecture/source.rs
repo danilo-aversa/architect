@@ -587,6 +587,8 @@ fn apply(
         if published["provenance"]["acquisition"] == "repository-v1" {
             // Keep path mappings local to the copied tree. Do not opt the
             // consumer into the original application's fixture or environment.
+            pin["acquisition"] = json!("repository-v1");
+            pin["module"] = published["component"]["module"].clone();
             if let Some(aliases) = published["provenance"]["aliases"].as_object() {
                 pin["aliases"] = json!(aliases);
             }

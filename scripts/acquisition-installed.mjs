@@ -352,6 +352,12 @@ try {
   const dark=await checkProfile("settings",".sc-preferences-row h3",/Color theme/);
   const light=await checkProfile("settings",".sc-preferences-row h3",/Color theme/,"light");
   assert.notEqual(dark.element.styles.color,light.element.styles.color);
+  // A generated archive is outside the text inventory. The original guest
+  // should retain its unavailable state without a fake HTTP collection.
+  await observe("document.querySelector('.sc-preferences-nav button:last-child').click()");
+  await screen("AI Authoring Kit");
+  assert.equal(await observe("fetch('/authoring-kit.zip').then(r=>r.status)"),404);
+  console.log("PASS missing binary has no simulated service response");
   await select("workspace");await screen("Adventure library");
   await checkProfile("workspace",".sc-meridian-library h1",/Adventure library/);
   await select("adventure");await screen("A lighthouse keeper");
