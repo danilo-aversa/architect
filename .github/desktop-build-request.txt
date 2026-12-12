@@ -30,3 +30,5 @@ Build request: UCS 68 native components, real Lab source acquisition and Chronol
 2026-12-11 — Integrated AI-first UI/UX refactor (PR #51) and functional optimization (PR #50), source e50176255e94e6a124b22038516ad6d3db545d9213398e6a081bbf745f40f158. Build Windows x64, verify installed startup and real MCP/UCS, then publish through existing Desktop workflow.
 
 2026-12-11 — User-requested Windows x64 test build from current MAIN, source b36c48ca84b036c1a7d1272280e6bec1e34a9146463bb6d8cc1d5ef50748f0a2. Publish using existing installed smoke workflow.
+
+2026-12-12 — User-requested installer: Lab text-overlap rule coverage and packaged analyzer verification, PR #107 merged ff0cecd76142c5dd3efdb9c3dc77b2fcbe946a4544d012763c867fc875e8dd9c; candidate installed MCP acceptance passed, build and publish Windows x64 through the official release workflow.
