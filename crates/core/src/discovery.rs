@@ -266,6 +266,50 @@ fn task_architecture(c:&Connection,p:&str,w:&str,knowledge_ids:&[String],limit:i
     Ok(rows)
 }
 
+// Only prioritize declarations already selected for this task's area and grant.
+fn reserve_rules(result: &mut Value, page: &mut Value, query: Option<&str>, budget: usize) -> Result<()> {
+    let more = !page["nextCursor"].is_null();
+    let rules = page["items"].as_array_mut().unwrap();
+    if let Some(q) = query.map(str::trim).filter(|q| !q.is_empty()) {
+        let target = rules.iter().position(|v| v["id"] == q)
+            .or_else(|| rules.iter().position(|v| v["title"] == q));
+        if let Some(i) = target { rules[..=i].rotate_right(1); }
+    }
+    let pointer = |v: &Value| json!({"id":v["id"],"revision":v["revision"],"title":v["title"],"detailOnRequest":true});
+    if let Some(rule) = rules.first() {
+        result["rules"] = json!([rule]);
+    }
+    // Reserve the first rule and the action, then identify the remaining
+    // rules in standing_rules order before expanding additional excerpts.
+    let used = context::wire_size(result)?;
+    if used > budget {
+        if let Some(first) = rules.first() { result["rules"][0] = pointer(first); }
+        if !context::fits(result, budget)? {
+            result["work"].as_object_mut().unwrap().remove("nextActionExcerpt");
+        }
+        if !rules.is_empty() && !context::fits(result, budget)? {
+            result["rules"][0].as_object_mut().unwrap().remove("title");
+            if !context::fits(result, budget)? { result["rules"] = json!([]); }
+        }
+        ensure!(context::fits(result, budget)?, "Task area and identity exceed budget. Request a larger budget");
+    } else if rules.len() > 1 {
+        let empty = context::wire_size(&json!([]))?;
+        let mut spare = budget - used;
+        for rule in rules.iter().skip(1) {
+            let item = pointer(rule);
+            // Measure a single array entry and its comma after MCP escaping.
+            let cost = context::wire_size(&json!([item]))? - empty + 1;
+            if cost > spare { break; }
+            result["rules"].as_array_mut().unwrap().push(item);
+            spare -= cost;
+        }
+    }
+    if more || result["rules"].as_array().unwrap().len() < rules.len() {
+        result["rulesStatus"] = json!("more");
+    }
+    Ok(())
+}
+
 // Explicit task context: authoritative Work Item plus direct authored links,
 // then optional lexical discovery. One response budget, no execution gate.
 pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
@@ -289,33 +333,30 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
     let clip=|k:&str,n:usize|context::clip(work[k].as_str().unwrap_or(""),n).to_owned();
     let area=work["area"].as_str().unwrap_or("").trim();
     // Reuse the Knowledge position read before the rules, even if the packet is unchanged.
-    let (rule_page,position)=context::rules_with_position(c,&json!({"projectId":p,"ruleArea":area,"budgetBytes":32768,"limit":30}))?;
-    let mut result=json!({"projectId":p,"changeCursor":rule_page["changeCursor"],"work":{"id":w,"workId":work["workId"],"revision":work["revision"],"title":clip("title",120),"status":work["status"],"objectiveExcerpt":clip("objective",200),"nextActionExcerpt":clip("nextAction",120)},
-        "linkedArchitecture":[],"linkedMore":false,"searchHits":[],"searchDomains":[],"searchOmitted":false,"rules":[],"rulesStatus":"more","linksOmitted":false});
-    if !context::fits(&result,b)?{result["work"].as_object_mut().unwrap().remove("objectiveExcerpt");result["work"].as_object_mut().unwrap().remove("nextActionExcerpt");}
-    ensure!(context::fits(&result,b)?,"Budget too small for task identity");
+    let (mut rule_page,position)=context::rules_with_position(c,&json!({"projectId":p,"ruleArea":area,"budgetBytes":32768,"limit":30}))?;
+    let mut result=json!({"projectId":p,"changeCursor":rule_page["changeCursor"],"work":{"id":w,"workId":work["workId"],"revision":work["revision"],"title":clip("title",120),"status":work["status"],"nextActionExcerpt":clip("nextAction",120)},
+        "linkedArchitecture":[],"linkedMore":false,"searchHits":[],"searchDomains":[],"searchOmitted":false,"rules":[],"ruleArea":area,"rulesStatus":"all pointers","linksOmitted":false});
+    reserve_rules(&mut result, &mut rule_page, a["query"].as_str(), b)?;
+    result["work"]["objectiveExcerpt"] = json!(clip("objective",200));
+    if !context::fits(&result,b)? { result["work"].as_object_mut().unwrap().remove("objectiveExcerpt"); }
     let bound_chat=if let Some(slot)=worker{
         let chat=collaboration::dispatch(c,"chat.get",&json!({"projectId":p,"id":slot}))?;
         result["chat"]=json!({"slotId":slot,"conversationId":chat["conversationId"],"revision":chat["revision"],"availability":chat["availability"],"assignmentId":chat["assignmentId"],"deliveryId":chat["deliveryId"]});
         if !context::fits(&result,b)?{result.as_object_mut().unwrap().remove("chat");}
         Some(chat)
     }else{None};
-    // Rules take priority over optional architecture and lexical hits.
-    result["ruleArea"]=json!(area);
-    if !context::fits(&result,b.saturating_sub(12))?{result.as_object_mut().unwrap().remove("chat");result["work"].as_object_mut().unwrap().remove("objectiveExcerpt");result["work"].as_object_mut().unwrap().remove("nextActionExcerpt");}
-    ensure!(context::fits(&result,b.saturating_sub(12))?,"Task area and identity exceed budget; request a larger budget");
-    let rule_items=rule_page["items"].as_array().unwrap();
-    for v in rule_items{
-        result["rules"].as_array_mut().unwrap().push(v.clone());
-        if !context::fits(&result,b.saturating_sub(12))?{
-            result["rules"].as_array_mut().unwrap().pop();
-            let pointer=json!({"id":v["id"],"revision":v["revision"],"detailOnRequest":true});
-            result["rules"].as_array_mut().unwrap().push(pointer);
-            if !context::fits(&result,b.saturating_sub(12))?{result["rules"].as_array_mut().unwrap().pop();break;}
+    let rules = rule_page["items"].as_array().unwrap();
+    if !rules.is_empty() {
+        let mut spare = b.saturating_sub(context::wire_size(&result)?);
+        for (item, rule) in result["rules"].as_array_mut().unwrap().iter_mut().zip(rules) {
+            if item.get("excerpt").is_some() { continue; }
+            let extra = context::wire_size(rule)?.saturating_sub(context::wire_size(item)?);
+            if extra <= spare {
+                *item = rule.clone();
+                spare -= extra;
+            }
         }
     }
-    let complete=result["rules"].as_array().unwrap().len()==rule_items.len()&&rule_page["nextCursor"].is_null();
-    result["rulesStatus"]=json!(if complete{"all pointers"}else{"more"});
     if let Some(chat)=bound_chat.filter(|_| result["chat"].is_object()) {
         let detail=&mut result["chat"];
         if let Some(brief)=chat["currentAssignment"]["payload"]["brief"].as_str() {
@@ -417,7 +458,8 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
     }
     // Spend at most one search excerpt on richer previews, after all links,
     // rules and search hits. Reserve space for both revision and feed cursors.
-    if !shortened.is_empty() {
+    let clipped = shared::clipped_work_fields(&result["work"], &work);
+    if !shortened.is_empty() || !clipped.is_empty() {
         let mut spare = b.saturating_sub(context::wire_size(&result)? + 256).min(512);
         for (index,title,summary) in shortened {
             let item = &mut result["linkedKnowledge"][index];
@@ -425,6 +467,7 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
             context::fit_metadata(item, &title, &summary, before + spare)?;
             spare = spare.saturating_sub(context::wire_size(item)?.saturating_sub(before));
         }
+        shared::fit_work_fields(&mut result["work"], &work, clipped, spare)?;
     }
     let reply=packet::finish(result,scope,&query,a["knownPacketRevision"].as_str(),b)?;
     context::with_resume_cursor(reply,position,b)
@@ -464,6 +507,53 @@ mod tests{
         let delta = task(c,&args)?;
         assert_eq!(delta["changed"]["work"]["title"],work["title"]);
         assert_eq!(delta["resumeCursor"],same["resumeCursor"]);
+        Ok(())
+    }
+
+    #[test]
+    fn rule_references_survive_larger_budgets_and_exact_queries_stay_in_scope() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(c,"project.create",&json!({"name":"Dispatch"}))?["id"].clone();
+        let w = Uuid::new_v4().to_string();
+        crate::dispatch(c,"work.save",&json!({"projectId":p,"id":w,"requestId":Uuid::new_v4().to_string(),
+            "title":"Review service","status":"Open","nextAction":"Check the current boarding plan. ".repeat(5),
+            "objective":"Review ".repeat(36),"owner":"","area":"Dispatch","priority":"Normal","links":""}))?;
+        let mut ids = Vec::new();
+        for (name, area, visibility) in [
+            ("Privacy","","AI"),("Platform","Dispatch","AI"),("Zürich transfer","Dispatch","AI"),
+            ("Elsewhere","Maintenance","AI"),("Local","Dispatch","Local"),("Retired","Dispatch","AI")
+        ] {
+            let id = Uuid::new_v4().to_string();
+            crate::dispatch(c,"note.save",&json!({"projectId":p,"id":id,"kind":"Rule","ruleArea":area,
+                "title":name,"visibility":visibility,"provenance":"Declared","summary":"",
+                "body":format!("Follow {name} \"guide\".\n").repeat(6)}))?;
+            ids.push(id);
+        }
+        crate::dispatch(c,"note.archive",&json!({"projectId":p,"id":ids[5],"revision":"1"}))?;
+        let mut args = json!({"projectId":p,"id":w,"grant":{"collaboration":true}});
+        let mut previous = Vec::new();
+        for budget in [720,768,896,1024,1136,1280,1408,1536,1664,1792,2048,3072,6144] {
+            args["budgetBytes"] = json!(budget);
+            let r = task(c,&args)?;
+            assert!(context::fits(&r,budget)?);
+            let listed: Vec<_> = r["rules"].as_array().unwrap().iter().map(|v| v["id"].clone()).collect();
+            assert!(listed.starts_with(&previous), "lost rule at {budget}");
+            assert_eq!(r["rulesStatus"] == "all pointers",listed.len() == 3);
+            previous = listed;
+        }
+        assert_eq!(previous, json!(&ids[..3]).as_array().unwrap().clone());
+        args["budgetBytes"] = json!(1200);
+        for query in ["Zürich transfer", &ids[2]] {
+            args["query"] = json!(query);
+            let r = task(c,&args)?;
+            assert_eq!(r["rules"][0]["id"], ids[2]);
+            assert!(s(&r["rules"][0],"excerpt")?.contains("Zürich"));
+        }
+        for denied in &ids[3..] {
+            args["query"] = json!(denied);
+            let r = task(c,&args)?;
+            assert!(!r["rules"].to_string().contains(denied));
+        }
         Ok(())
     }
 
