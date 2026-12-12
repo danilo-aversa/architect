@@ -101,6 +101,15 @@ function Overview({projectId,ready,error,connections,lastRequest,tabs,onConnecti
  </WorkspacePage>;
 }
 
+function transferError(error:unknown,operation:"import"|"export"|"restore"|"backup"|"open"){
+ const text=error instanceof Error?error.message:String(error);
+ const reason=text.replace(/^(?:Error: )?Error invoking remote method 'architect:[^']+': (?:Error: )?/,"");
+ if(!/^Reference image (?:checksum|metadata) mismatch$/.test(reason))return reason;
+ if(operation==="backup"||operation==="export")return reason+". Reimport the original image, then try again.";
+ if(operation==="restore")return reason+". Choose an intact backup.";
+ return reason+". Choose an intact copy of the "+(operation==="open"?"workspace.":"project.");
+}
+
 function App(){
  const requestLeave=useWorkspaceNavigation();
  const [basePage,setBasePage]=useState<"overview"|"knowledge">("overview");
@@ -301,9 +310,9 @@ function App(){
  async function toggleArchive(){if(!note?.revision||busy||!discard())return;const was=note.archived;if(!was&&!window.confirm("Archive this record? Its history will be preserved."))return;setBusy(true);setError("");try{const n=await api.call<Note>(was?"note.restore":"note.archive",{projectId:note.projectId,id:note.id,revision:note.revision});setNote(n);setDirty(false);setHistory(null);setOld(null);setMessage(was?"Record restored":"Record archived");await loadNotes(project,query,archive,0);}catch(e){fail(e);}finally{setBusy(false);}}
  function openProjectDialog(edit:boolean){if(busy||(!edit&&!discard()))return;setName(edit&&project?project.name:"");setRoot(edit&&project?project.root:null);setModal(edit?"edit":"new");}
  async function submitProject(){if(busy||!name.trim())return;setBusy(true);setError("");try{const p=await api.call<Project>(modal==="edit"?"project.update":"project.create",{name,root,projectId:project?.id});if(modal==="new"){const scope=await api.mcpSelectProject(p.id);clear();setQuery("");setArchive(false);if(scope.errors.length)setMessage(scope.errors.join("; "));}setProject(p);setModal(null);await refreshProjects();setMessage("Project saved");}catch(e){fail(e);}finally{setBusy(false);}}
- async function exportPortableProject(){if(!project||busy||dirty||projectDirty)return;setBusy(true);setError("");try{const r=await api.exportPortableProject(project.id);if(r.exported){setModal(null);setMessage("Portable project exported · "+r.bytes?.toLocaleString()+" bytes");}}catch(e){fail(e);}finally{setBusy(false);}}
- async function importPortableProject(){if(busy||!ready||!requestLeave()||!discard())return;setBusy(true);setError("");try{const r=await api.importPortableProject();if(r?.imported){await refreshProjects();setMessage("Project imported · "+r.project.name+" · Select it in Projects");}}catch(e){fail(e);}finally{setBusy(false);}}
- async function exportProject(){if(!project||busy||dirty)return;setBusy(true);try{const r=await api.exportProject(project.id);if(r.exported)setMessage("Project exported (JSON)");}catch(e){fail(e);}finally{setBusy(false);}}
+ async function exportPortableProject(){if(!project||busy||dirty||projectDirty)return;setBusy(true);setError("");try{const r=await api.exportPortableProject(project.id);if(r.exported){setModal(null);setMessage("Portable project exported · "+r.bytes?.toLocaleString()+" bytes");}}catch(e){setError(transferError(e,"export"));}finally{setBusy(false);}}
+ async function importPortableProject(){if(busy||!ready||!requestLeave()||!discard())return;setBusy(true);setError("");try{const r=await api.importPortableProject();if(r?.imported){await refreshProjects();setMessage("Project imported · "+r.project.name+" · Select it in Projects");}}catch(e){setError(transferError(e,"import"));}finally{setBusy(false);}}
+ async function exportProject(){if(!project||busy||dirty)return;setBusy(true);try{const r=await api.exportProject(project.id);if(r.exported)setMessage("Project exported (JSON)");}catch(e){setError(transferError(e,"export"));}finally{setBusy(false);}}
  async function loadHistory(offset=0){if(!note?.revision)return;const token=detailReq.current;try{const r=await api.call<Page<History>>("note.history",{projectId:note.projectId,id:note.id,limit:30,offset});if(token===detailReq.current){setHistory(v=>offset?[...(v||[]),...r.items]:r.items);setHistoryMore(r.nextOffset);}}catch(e){fail(e);}}
  async function showRevision(revision:string){if(!note)return;const token=detailReq.current;try{const r=await api.call<Note>("note.revision",{projectId:note.projectId,id:note.id,revision});if(token===detailReq.current)setOld(r);}catch(e){fail(e);}}
  function copyRevision(){if(!old||!note||note.archived||!discard())return;const {title,kind,summary,body,provenance,visibility,occurredOn,ruleArea}=old;resetDecisionDraft();draftVersion.current++;setNote({...note,title,kind,summary,body,provenance,visibility,occurredOn,ruleArea,blockEdits:undefined});setOld(null);setDirty(true);}
@@ -519,12 +528,12 @@ function App(){
      </>:<FieldLabel className="edit-label">Data directory<Text as="code" className="path">{dataPath}</Text></FieldLabel>}
     </Panel>
     <Panel variant="workspace" icon="copy" title="Backup &amp; recovery">
-     <Button icon="archive" disabled={backupBusy||!ready} onClick={async()=>{setBackupBusy(true);setBackupResult("");try{const r=await api.backup();if(r.saved)setBackupResult("Backup saved · "+r.projects+" projects · "+r.bytes?.toLocaleString()+" bytes");}catch(e){setBackupResult(String(e));}finally{setBackupBusy(false);}}}>{backupBusy?"Backing up…":"Back up database"}</Button>
+     <Button icon="archive" disabled={backupBusy||!ready} onClick={async()=>{setBackupBusy(true);setBackupResult("");try{const r=await api.backup();if(r.saved)setBackupResult("Backup saved · "+r.projects+" projects · "+r.bytes?.toLocaleString()+" bytes");}catch(e){setBackupResult(transferError(e,"backup"));}finally{setBackupBusy(false);}}}>{backupBusy?"Backing up…":"Back up database"}</Button>
      {backupResult&&<Text as="p" role="status">{backupResult}</Text>}
      <Layout className="panel-stack"><Text as="h3">Restore workspace</Text><Text as="p" className="muted">Restore to an empty directory without replacing your database. Opening a workspace restarts Architect and revokes MCP grants.</Text>
-      <ButtonGroup label="Restore actions"><Button icon="restore" disabled={backupBusy||busy||dirty} onClick={async()=>{setBackupBusy(true);setBackupResult("");try{const r=await api.restoreCopy();if(r?.restored){setRestored(r);setBackupResult("Restored copy created · "+r.projects+" projects");}}catch(e){setBackupResult(String(e));}finally{setBackupBusy(false);}}}>Restore backup to new directory</Button><Button icon="external" disabled={backupBusy||busy||dirty} onClick={async()=>{setBackupBusy(true);try{await api.openWorkspace();}catch(e){setBackupResult(String(e));}finally{setBackupBusy(false);}}}>Open existing workspace</Button></ButtonGroup>
+      <ButtonGroup label="Restore actions"><Button icon="restore" disabled={backupBusy||busy||dirty} onClick={async()=>{setBackupBusy(true);setBackupResult("");try{const r=await api.restoreCopy();if(r?.restored){setRestored(r);setBackupResult("Restored copy created · "+r.projects+" projects");}}catch(e){setBackupResult(transferError(e,"restore"));}finally{setBackupBusy(false);}}}>Restore backup to new directory</Button><Button icon="external" disabled={backupBusy||busy||dirty} onClick={async()=>{setBackupBusy(true);try{await api.openWorkspace();}catch(e){setBackupResult(transferError(e,"open"));}finally{setBackupBusy(false);}}}>Open existing workspace</Button></ButtonGroup>
      </Layout>
-     {restored&&<Layout className="arch-block"><Text as="code" className="path">{restored.directory}</Text><Button icon="external" disabled={backupBusy||busy||dirty} onClick={async()=>{setBackupBusy(true);try{await api.openRestored();}catch(e){setBackupResult(String(e));}finally{setBackupBusy(false);}}}>Open restored copy</Button></Layout>}
+     {restored&&<Layout className="arch-block"><Text as="code" className="path">{restored.directory}</Text><Button icon="external" disabled={backupBusy||busy||dirty} onClick={async()=>{setBackupBusy(true);try{await api.openRestored();}catch(e){setBackupResult(transferError(e,"open"));}finally{setBackupBusy(false);}}}>Open restored copy</Button></Layout>}
      {dirty&&<Text as="p" className="muted">Save the current draft before switching workspaces.</Text>}
     </Panel>
     <JanitorPanel/>

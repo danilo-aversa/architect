@@ -1681,6 +1681,7 @@ try{
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},portableFile);
  await desktopAction(page,"Import portable project");
  await page.getByText(/Project already exists/).waitFor();
+ assert.doesNotMatch(await page.getByText(/Project already exists/).innerText(),/Error invoking remote method|architect:project-package-import/);
  await page.getByRole("button",{name:"Dismiss",exact:true}).click();
  const backupFile=join(data,"smoke-backup.sqlite"),restoreDirectory=join(data,"restored-workspace");await mkdir(restoreDirectory);
  // Stub native file selection only. All SQLite backup/restore operations,
@@ -1713,6 +1714,7 @@ try{
  await app.evaluate(({dialog},alias)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[alias]});},liveAlias);
  await page.getByRole("button",{name:"Restore backup to new directory",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Choose a backup, not the current workspace database"}).waitFor();
+ assert.doesNotMatch(await page.getByRole("status").filter({hasText:"Choose a backup, not the current workspace database"}).innerText(),/Error invoking remote method|architect:restore-copy/);
  await page.getByRole("button",{name:"Back up database",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Backup saved"}).waitFor();
  await page.evaluate(async p=>window.architect.call("project.update",{projectId:p,name:"Changed after backup",root:null}),project.id);
