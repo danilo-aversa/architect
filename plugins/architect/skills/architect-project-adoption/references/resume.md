@@ -32,6 +32,10 @@ A task can link a note, decision, problem and document section together. Raw `li
 | Check whether a direction still applies | `decision_links` on the cited decision | Follow visible successors and read their rationale. Missing visibility is an open question. |
 | Resume cached decisions after a copy | Check the scoped `resumeCursor` with `knowledge_changes` before reusing prior results. | Copies may share IDs, revisions and sequence numbers after different edits. On rejection rebuild the visible set. Follow changed endpoints as well as direct record edits. See [history and linked decisions](../../architect-context/references/history.md). |
 
+## Check the test population
+
+Verify the stored identities and counts after setup. Two input files with different IDs can share a business key. Conversely, two issued requests can both change the same item. Use a second control with genuinely distinct records, prove that both are active and check the unaffected record after the experiment.
+
 ## Compare approaches
 
 Hold the question, fixture revision, visible records and required answer constant. Count actual MCP tool calls and UTF-8 result text bytes. State whether session setup, retries, errors, images and local operations are included. Keep a separate count of human interventions. Keep tool names and sizes, omit source bodies and secrets. Compare the returned artifact or typed value before comparing cost. Treat time from one local run as descriptive.

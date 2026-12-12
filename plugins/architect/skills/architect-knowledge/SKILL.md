@@ -21,7 +21,9 @@ Give adjacent blocks distinct titles that identify their question. A reader who 
 
 Use Knowledge, Decision, Defect or Delivery format as appropriate. For simple edits return changed fields and stable reference only. No approval queue or certification to create ordinary records.
 
-When recording a comparison, identify the observation point and what could invalidate the claim. Distinguish an identical result, identical underlying content and an uninterrupted history. Store the counterexample beside the observation and link the decision to its intended scope. A later check can narrow an earlier claim without erasing its original evidence.
+When recording a comparison, identify the observation point and what could invalidate the claim. Distinguish an identical result, identical underlying content and an uninterrupted history. Store the counterexample beside the observation and link the decision to its intended scope.
+
+For a recurring handoff, put the current decision first. If readers often need only the limitations, give that final paragraph a consistent, distinct heading. Keep the references and older entries above it. This lets a successor check the whole paragraph in a bounded read. Preserve earlier evidence when a later check narrows a claim.
 
 Read the proposed register row with only the columns a successor will request. Put the unit, system or revision and decisive effect together when the result would otherwise be ambiguous. A value such as “14 shapes” or “the baseline dropped the session” can save a second lookup. Keep the procedure and caveats in the linked evidence. Read the row back with the same projection to catch a clipped conclusion.
 

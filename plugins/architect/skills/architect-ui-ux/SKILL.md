@@ -24,7 +24,7 @@ Use a saved ID and revision, theme, viewport and scenario. For source layouts ch
 
 Check the requested transition and the resulting state. For a visual claim inspect the actual image. For a requested interaction verify its receipt. A successful response or zero findings alone cannot establish either. Reuse a matching capture and page its findings via `ui_inspect` instead of rerunning the scenario.
 
-For a comparison, hold the user expectation fixed across revisions. Try two states with identical labels, such as different instants on one displayed date or a reused send number after restart. Check the consequence for pending work or current confirmations. Record which step distinguished the revisions. Identify whether the UI consumed live results or replayed observations.
+Hold the user expectation fixed across revisions. Try identical labels with different consequences, such as a historical receipt alongside a later schedule, or an active channel with no selected scene. Check pending work, current confirmations and which step distinguishes the revisions. Identify live and replayed results. Open any details the decision depends on and verify their values and reset behavior.
 
 Pair a result heading with independent evidence from the same run, such as a retained count or the desk holding a receipt. Check zero, one and several when possible. Inspect wrapping and singular wording on the narrow capture. If the wording changes, preserve the original comparison and add a separate check for the new revision.
 

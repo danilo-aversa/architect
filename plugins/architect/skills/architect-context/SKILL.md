@@ -19,7 +19,7 @@ Use the selected connection. In ChatGPT use the registered Architect app. Never 
 | Mixed IDs in work links | Inspect `linkedKnowledge` and `linkedDocuments` in `context_for_task` | Use each visible pointer’s kind. A section needs its document and section IDs. With `linksOmitted`, try a query for the relevant ID or a wider read. A new subset can omit earlier hits. |
 | Saved task packet | Repeat the same ID, query and budget with `knownPacketRevision` if offered | Keep fields on `unchanged`. Apply changed fields, delete `removed` keys or replace with a full packet. An unchanged task says nothing about unrelated Knowledge changes. |
 | One record ID | `get_knowledge` with `id` and the known `revision` | For current metadata omit offsets. For just the summary use `field:"summary"` and read `value`. For the body omit `field`, pass `bodyOffset:0` or the hit offset and read `body`. |
-| A phrase | `search_knowledge` with a focused query and a few hits | Answer from a complete hit. For `truncatedFields`, `detailOnRequest` or a passage, follow its ID, revision and offset directly. |
+| A title or phrase | `search_knowledge` with a focused query and a few hits | Distinguish a title match from a passage. For the beginning use the verified ID and revision with `bodyOffset:0`. For a passage follow its offset. Reuse an adequate hit. [Record windows](references/history.md) |
 | Several domains | `search_project` with only the relevant `domains` | Check each domain’s state and remaining results. Expand just the matching pointer. |
 | A saved feed position | `knowledge_changes` with that `since` | Follow `nextSince` while keeping the returned `until` and mode fixed. Save the final position after processing every page. |
 
