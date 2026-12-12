@@ -22,7 +22,7 @@ For a Register, discover unknown column IDs with `shared_register_info({})` befo
 
 ## Review a changed implementation
 
-Start from the consumer. Use the linked source ranges in `context_for_task` to read the call and its import or receiver. Check `sourcesOmitted` on each linked component. The packet can show only some of the verified sources. If a target is missing, use `architecture_relationships` on its component with `targetKind="source"`. Read the relevant part of the current declaration and check what still uses the former name. A verified old file can belong to a different path after the caller changes. See [changing responsibilities](references/portable.md) for aliases and negative controls.
+Start from the consumer. Use the linked source ranges in `context_for_task` to read the call and its import or receiver. Check `sourcesOmitted` on each linked component. The packet can show only some of the verified sources. If a target is missing, use `architecture_relationships` on its component with `targetKind="source"`. Read the relevant part of the current declaration and check what still uses the former name. An older source link may still apply to just one consumer. For change impact, also look outside the edited directory for direct clients, tests and adapters. See [changing responsibilities](references/portable.md) for aliases, partial indexes and compatibility checks.
 
 ## Design a new behavior
 
