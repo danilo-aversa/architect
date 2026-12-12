@@ -39,8 +39,6 @@ try{
  const modules=Object.fromEntries(names.map(name=>[name,name.replaceAll("/","__")+".mjs"]));
  const sheet="fontawesome.css";
  await copyFile(require.resolve("@fortawesome/fontawesome-svg-core/styles.css"),resolve(dir,sheet));
- modules["@fortawesome/fontawesome-svg-core/styles.css"]="fontawesome-style.mjs";
- await writeFile(resolve(dir,"fontawesome-style.mjs"),"const s=document.createElement('link');s.rel='stylesheet';s.href=new URL('./fontawesome.css',import.meta.url).href;document.head.append(s);export default s.href;");
  const versions=Object.fromEntries(names.map(name=>{const pkg=name.startsWith("@")?name.split("/").slice(0,2).join("/"):name.split("/")[0];return [pkg,dependencies[pkg]??devDependencies[pkg]];}));
  await copyFile(resolve("node_modules/qrcode-generator/dist/qrcode.mjs"),resolve(dir,"qrcode.mjs"));
  modules["qrcode-generator"]="qrcode.mjs";
@@ -68,7 +66,13 @@ try{
  for(const pkg of ["clipper2-ts","@flatten-js/core","@flatten-js/interval-tree",...Object.keys(families).map(f=>"@fontsource/"+f)]){
   await copyFile(resolve("node_modules",pkg,"LICENSE"),resolve(dir,pkg.replace("/","-")+"-LICENSE.txt"));
  }
- const files=[...new Set([...result.output.map(asset=>asset.fileName),sheet,"fontawesome-style.mjs","qrcode.mjs",...Object.values(styles),...assets])].sort();
+ // Module imports need a JavaScript entry even when CSS imports already resolve the sheet.
+ for(const [spec,file] of Object.entries({"@fortawesome/fontawesome-svg-core/styles.css":sheet,...styles})){
+  const entry=file===sheet?"fontawesome-style.mjs":file+".mjs";
+  modules[spec]=entry;
+  await writeFile(resolve(dir,entry),"const s=document.createElement('link');s.rel='stylesheet';s.href=new URL("+JSON.stringify("./"+file)+",import.meta.url).href;document.head.append(s);export default s.href;");
+ }
+ const files=[...new Set([...result.output.map(asset=>asset.fileName),sheet,...Object.values(modules),...Object.values(styles),...assets])].sort();
  await writeFile(resolve(dir,"manifest.json"),JSON.stringify({modules,versions,styles,files}));
  const old=new Set([...(previous.files||Object.values(previous.modules||{})),...(await readdir(dir)).filter(n=>/^shared-[a-zA-Z0-9_-]+\.mjs$/.test(n))]);
  for(const name of old)if(typeof name==="string"&&/^[a-zA-Z0-9@_.-]+\.(?:mjs|css)$/.test(name)&&!files.includes(name))await unlink(resolve(dir,name)).catch(e=>{if(e.code!=="ENOENT")throw e;});
