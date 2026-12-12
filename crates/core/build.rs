@@ -111,7 +111,52 @@ fn acquire_shell(files: &mut Vec<Value>) {
     }
 }
 
+// A numeric schema alone cannot distinguish builds from parallel branches.
+// Hash the syntax inputs once at build time. Source line endings and local
+// checkout directories must not invalidate an otherwise identical cache.
+fn analysis_key() {
+    use sha2::{Digest, Sha256};
+    let root = Path::new("src/architecture/source");
+    let mut files = vec![
+        root.join("anchors.rs"),
+        root.join("acquisition/analysis.rs"),
+    ];
+    let dir = root.join("acquisition/analysis");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "rs") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    let mut digest = Sha256::new();
+    for path in files {
+        let source = String::from_utf8(read(&path))
+            .unwrap()
+            .replace("\r\n", "\n");
+        let body = source.split("\n#[cfg(test)]\nmod tests").next().unwrap();
+        digest.update(path.file_name().unwrap().as_encoded_bytes());
+        digest.update([0]);
+        digest.update(body.as_bytes());
+        digest.update([0]);
+    }
+    let packages = String::from_utf8(read(Path::new("Cargo.toml"))).unwrap();
+    for dep in packages
+        .lines()
+        .filter(|line| line.starts_with("tree-sitter"))
+    {
+        digest.update(dep.as_bytes());
+        digest.update([0]);
+    }
+    println!(
+        "cargo:rustc-env=ARCHITECT_ANALYSIS_KEY={:x}",
+        digest.finalize()
+    );
+}
+
 fn main() {
+    analysis_key();
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     for name in ["architect-shell", "dice-roller", "field-notes"] {
         let root = Path::new("templates").join(name);
