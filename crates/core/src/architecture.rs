@@ -6,6 +6,7 @@ mod ui_transfer;
 mod external_ucs;
 mod graph_map;
 mod quality_rules;
+mod reconnect;
 pub(crate) mod source;
 pub(super) fn migrate_map(c:&mut Connection)->Result<()>{graph_map::migrate(c)}
 
@@ -654,6 +655,9 @@ fn cardinality(c:&Connection,p:&str,from:&str,kind:&str,target:Option<&str>,rela
     ensure!(allowed.contains(&left)&&allowed.contains(&right),"Invalid cardinality");
     Ok(Some(json!({"from":left,"to":right}).to_string()))
 }
+fn reference_exists(c:&Connection,p:&str,from:&str,src:&str)->Result<bool> {
+    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_edges WHERE project_id=? AND from_id=? AND target_kind='source' AND source_json=? AND archived=0)",params![p,from,src],|r|r.get(0))?)
+}
 fn create_edge(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let i=id(a,"id")?;let from=id(a,"fromId")?;let relation=s(a,"relation")?;
     let kind=s(a,"targetKind")?;let rationale=field(a,"rationale",2048,false)?;
@@ -666,8 +670,7 @@ fn create_edge(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     if let Some(v)=source.as_mut(){v["rootRevision"]=json!(root_revision(&tx,p)?);}
     let encoded=source.map(|v|v.to_string());
     if let Some(src)=&encoded{
-        let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM architecture_edges WHERE project_id=? AND from_id=? AND target_kind='source' AND source_json=? AND archived=0)",params![p,from,src],|r|r.get(0))?;
-        ensure!(!exists,"This source reference already exists");
+        ensure!(!reference_exists(&tx,p,from,src)?,"This source reference already exists");
     }
     tx.execute(&format!("INSERT INTO architecture_edges(id,project_id,from_id,relation,target_kind,target_id,source_json,rationale,updated_at,cardinality_json) VALUES(?,?,?,?,?,?,?,?,{NOW},?)"),
         params![i,p,from,relation,kind,target,encoded,rationale,multiplicity])?;
@@ -1384,6 +1387,8 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "architecture.edge.archive"=>archive(c,p,a,"edge",true),
         "architecture.edge.restore"=>archive(c,p,a,"edge",false),
         "architecture.source.inspect"=>inspect_source(c,p,a),
+        "architecture.source.review"=>reconnect::review(c,p,a),
+        "architecture.source.reconnect"=>reconnect::apply(c,p,a),
         "architecture.history"=>{
             let i=id(a,"id")?;let typ=s(a,"entityType")?;
             ensure!(["entity","edge"].contains(&typ),"Invalid history kind");
@@ -1879,6 +1884,17 @@ mod tests{
         assert_eq!(history["items"][1]["name"],"Core");
         let mut out=Vec::new();export(&c,&p,&mut out).unwrap();let value:Value=serde_json::from_str(&format!("{{\"test\":0{}}}",String::from_utf8(out).unwrap())).unwrap();assert_eq!(value["architecture"]["entities"].as_array().unwrap().len(),3);
     }
+    fn scan_fixture(c:&mut Connection,p:&str)->Value{
+        let query=json!({"projectId":p});
+        crate::dispatch(c,"repository.scan",&query).unwrap();
+        let start=std::time::Instant::now();
+        loop {
+            let st=crate::dispatch(c,"repository.status",&query).unwrap();
+            if st["status"]=="ready" {return st["generation"].clone();}
+            assert!(start.elapsed()<Duration::from_secs(10),"Scan timed out: {st}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
     #[test]fn source_reference_persists_without_source_bytes_and_detects_changes(){
         let dir=std::env::temp_dir().join(format!("architect-arch-src-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();
         fs::create_dir(dir.join("routes[%]")).unwrap();
@@ -1886,10 +1902,8 @@ mod tests{
         let db=dir.join("project.sqlite");let mut c=open(&db).unwrap();
         let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"Source fixture","root":dir.to_str().unwrap()})).unwrap()["id"].as_str().unwrap().to_owned();
         let e=create(&mut c,&p,"API");
-        super::super::dispatch(&mut c,"repository.scan",&json!({"projectId":p})).unwrap();
-        let start=std::time::Instant::now();
-        let status=loop{let st=super::super::dispatch(&mut c,"repository.status",&json!({"projectId":p})).unwrap();if st["status"]=="ready"{break st;}assert!(start.elapsed()<Duration::from_secs(10),"Scan timed out: {st}");std::thread::sleep(Duration::from_millis(20));};
-        let hits=super::super::dispatch(&mut c,"repository.semantic.search",&json!({"projectId":p,"query":"api","kind":"symbols","generation":status["generation"]})).unwrap();
+        let generation=scan_fixture(&mut c,&p);
+        let hits=crate::dispatch(&mut c,"repository.semantic.search",&json!({"projectId":p,"query":"api","kind":"symbols","generation":generation})).unwrap();
         let fact=&hits["items"][0];
         let a=json!({"projectId":p,"id":uid(),"fromId":e["id"],"targetKind":"source","relation":"evidence","rationale":"Implements declared component","source":{"path":fact["path"],"hash":fact["hash"],"generation":hits["generation"],"startByte":fact["declarationRange"]["startByte"],"endByte":fact["declarationRange"]["endByte"]}});
         let edge=dispatch(&mut c,"architecture.edge.create",&a).unwrap();assert_eq!(edge["source"]["symbol"],"api");assert!(edge["source"].get("text").is_none());
@@ -1955,6 +1969,33 @@ mod tests{
         assert_eq!(dispatch(&mut c,"architecture.source.inspect",&inspect).unwrap()["state"],"changed");
         super::super::dispatch(&mut c,"project.update",&json!({"projectId":p,"name":"Source fixture","root":null})).unwrap();
         assert_eq!(dispatch(&mut c,"architecture.source.inspect",&inspect).unwrap()["state"],"attachment-changed");
+        // Reattaching an identical checkout cannot implicitly revive a shared link.
+        fs::write(dir.join("routes[%]/api.rs"),"fn api() {}\n").unwrap();
+        crate::dispatch(&mut c,"project.update",&json!({"projectId":p,"name":"Source fixture","root":dir})).unwrap();
+        let generation=scan_fixture(&mut c,&p);
+        let grant=crate::dispatch(&mut c,"repository.share.info",&json!({"projectId":p})).unwrap();
+        let shared=json!({"projectId":p,"id":e["id"],"targetKind":"source","repositoryScope":grant["scopeId"],"generation":generation});
+        let request=json!({"projectId":p,"generation":generation});
+        let proposal=dispatch(&mut c,"architecture.source.review",&request).unwrap();
+        assert_eq!(proposal["items"][0]["state"],"Verified");
+        let link=json!({"id":edge["id"],"revision":"1"});
+        let mut batch=json!({"projectId":p,"generation":generation,"links":[link,link]});
+        assert!(dispatch(&mut c,"architecture.source.reconnect",&batch).is_err());
+        batch["links"]=json!([link]);
+        fs::write(dir.join("routes[%]/api.rs"),"fn changed_after_review() {}").unwrap();
+        assert!(dispatch(&mut c,"architecture.source.reconnect",&batch).is_err());
+        assert_eq!(dispatch(&mut c,"architecture.shared.relations",&shared).unwrap()["items"],json!([]));
+        fs::write(dir.join("routes[%]/api.rs"),"fn api() {}\n").unwrap();
+        assert_eq!(dispatch(&mut c,"architecture.source.reconnect",&batch).unwrap()["reconnected"],1);
+        assert!(dispatch(&mut c,"architecture.source.reconnect",&batch).is_err());
+        assert_eq!(dispatch(&mut c,"architecture.source.review",&request).unwrap()["items"],json!([]));
+        let restored=dispatch(&mut c,"architecture.shared.relations",&shared).unwrap();
+        assert_eq!(restored["items"][0]["id"],edge["id"]);
+        assert_eq!(restored["items"][0]["revision"],"2");
+        let history=dispatch(&mut c,"architecture.history",&json!({"projectId":p,"id":edge["id"],"entityType":"edge"})).unwrap();
+        assert_eq!(history["items"][1],edge);
+        assert_eq!(history["items"][0]["rationale"],edge["rationale"]);
+        assert_ne!(history["items"][0]["source"]["rootRevision"],edge["source"]["rootRevision"]);
         drop(c);fs::remove_dir_all(dir).unwrap();
     }
     #[test]fn shared_relations_filter_private_before_paging_and_bound_description(){

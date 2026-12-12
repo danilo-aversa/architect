@@ -1028,7 +1028,7 @@ impl BrowserSources {
     }
 }
 
-/// Read-only membership view used by explicitly shared Architecture source links.
+/// Read-only membership view of an indexed checkout.
 pub(super) struct SharedReferenceIndex(Arc<Snapshot>);
 impl SharedReferenceIndex {
     pub(super) fn partial(&self)->bool{self.0.partial}
@@ -1041,6 +1041,13 @@ impl SharedReferenceIndex {
     pub(super) fn contains(&self,path:&str,hash:&str)->bool{
         self.hash(path)==Some(hash)
     }
+}
+// Desktop review uses the attached root. MCP always requires authorized_snapshot below.
+pub(super) fn desktop_reference_index(c:&Connection,p:&str,a:&Value)->Result<SharedReferenceIndex>{
+    let root=attached(c,p)?.context("Attach a repository first")?;
+    let current=snapshot(p,&root)?;
+    ensure!(current.generation==id(a,"generation")?,"Repository scan changed. Review the links again.");
+    Ok(SharedReferenceIndex(current))
 }
 pub(super) fn shared_reference_index(c:&Connection,p:&str,a:&Value)->Result<SharedReferenceIndex>{
     let root=attached(c,p)?.ok_or_else(||anyhow!("Repository scope unavailable"))?;
