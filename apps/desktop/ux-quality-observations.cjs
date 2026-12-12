@@ -1,6 +1,7 @@
 // Runs inside the existing DOM analyzer. Selectors are renderer adapter code,
 // never rule parameters. Authored targets match only literal DOM observations.
 function observeQuality({targets, elements, css, rect, selector, name, view, document, truncated}) {
+ if(!targets.length)return [];
  const targetSelectors={
   selection:'[aria-current]:not([aria-current="false"]),[aria-selected="true"],.wb-list-row[data-selected="true"]',
   titlebar:".wb-app-titlebar,.app > header.top",
@@ -21,13 +22,18 @@ function observeQuality({targets, elements, css, rect, selector, name, view, doc
   "inactive-tab":'.wb-browser-tab[data-active="false"]',
   "tab-content":".wb-browser-tab-content,.wb-workspace-content",
  };
- const roleOf=e=>e.getAttribute("role")?.split(" ")[0]||({
-  BUTTON:"button",A:e.hasAttribute("href")?"link":null,SELECT:e.multiple?"listbox":"combobox",
-  TEXTAREA:"textbox",SUMMARY:"button",H1:"heading",H2:"heading",H3:"heading",H4:"heading",
-  NAV:"navigation",MAIN:"main",HEADER:"banner",FOOTER:"contentinfo",IMG:"img",
-  INPUT:({checkbox:"checkbox",radio:"radio",button:"button",submit:"button",range:"slider",search:"searchbox"})[e.type]||
-    (["text","email","password","tel","url"].includes(e.type)?"textbox":null),
- })[e.tagName]||null;
+ const roles={BUTTON:"button",TEXTAREA:"textbox",SUMMARY:"button",H1:"heading",H2:"heading",H3:"heading",H4:"heading",H5:"heading",H6:"heading",
+  NAV:"navigation",MAIN:"main",HEADER:"banner",FOOTER:"contentinfo",IMG:"img"};
+ const inputRoles={checkbox:"checkbox",radio:"radio",button:"button",submit:"button",reset:"button",range:"slider",search:"searchbox",
+  text:"textbox",email:"textbox",password:"textbox",tel:"textbox",url:"textbox"};
+ function roleOf(e){
+  const explicit=e.getAttribute("role")?.trim().split(/\s+/)[0];
+  if(explicit)return explicit;
+  if(e.tagName==="A")return e.hasAttribute("href")?"link":null;
+  if(e.tagName==="SELECT")return e.multiple?"listbox":"combobox";
+  if(e.tagName==="INPUT")return inputRoles[e.type]||null;
+  return roles[e.tagName]||null;
+ }
  const numeric=v=>/^\d+(?:\.\d+)?px$/.test(v)?Number.parseFloat(v):null;
  const isTransparent=v=>v==="transparent"||/^rgba\(.+,\s*0\)$/.test(v);
  function selectionAccent(e,style) {
@@ -64,40 +70,55 @@ function observeQuality({targets, elements, css, rect, selector, name, view, doc
  };
  const facts=new WeakMap();
  let factBudget=768;
- function describe(e) {
+ function describe(e,countOnly) {
   if(facts.has(e))return facts.get(e);
-  const label=name(e),style=css(e),bounds=rect(e);
-  const icon=e.querySelector("svg,[data-wb-icon],[data-icon]");
-  const iconBounds=icon?.getBoundingClientRect();
+  const label=name(e),bounds=rect(e);
   const fact={
    role:roleOf(e),name:label.value,component:e.getAttribute("data-native-component"),selector:selector(e).slice(0,320),
    rect:Object.fromEntries(Object.entries(bounds).map(([k,v])=>[k,Math.round(v*100)/100])),
-   properties:{width:bounds.width,height:bounds.height,color:style.color,backgroundColor:style.backgroundColor,
+  };
+  if(countOnly)return fact;
+  const style=css(e),icon=e.querySelector("svg,[data-wb-icon],[data-icon]");
+  const iconBounds=icon?.getBoundingClientRect();
+  fact.properties={width:bounds.width,height:bounds.height,color:style.color,backgroundColor:style.backgroundColor,
     gap:numeric(style.gap),fontSize:numeric(style.fontSize),borderRadius:numeric(style.borderRadius),display:style.display,
     hasIcon:!!(iconBounds?.width&&iconBounds?.height&&view.getComputedStyle(icon).visibility==="visible"),
-    hasAccessibleName:label.value.length>0&&label.source!=="title",selectionAccent:selectionAccent(e,style)},
-  };
+    hasAccessibleName:label.value.length>0&&label.source!=="title",selectionAccent:selectionAccent(e,style)};
   facts.set(e,fact);return fact;
  }
  const visibleMatches=selector=>elements.some(e=>e.matches(selector));
  const native=!!document.querySelector(".wb-shell,.composition-preview-root");
- const hasComponentIdentity=elements.some(e=>e.hasAttribute("data-native-component"));
+ // Index only the requested dimensions, once per capture and in DOM order.
+ function indexBy(read){
+  const index=new Map();
+  for(const e of elements){
+   const key=read(e);
+   if(!key)continue;
+   if(!index.has(key))index.set(key,[]);
+   index.get(key).push(e);
+  }
+  return index;
+ }
+ const byName=targets.some(t=>t.name)&&indexBy(e=>name(e).value);
+ const byRole=targets.some(t=>t.role&&!t.name&&!t.componentKey)&&indexBy(roleOf);
+ const byComponent=targets.some(t=>t.componentKey)&&indexBy(e=>e.getAttribute("data-native-component"));
  return targets.map(target=>{
   if(target.key&&!Object.hasOwn(targetSelectors,target.key))return {supported:false,reason:"Unknown adapter target"};
   if(target.key&&!native)return {supported:false,reason:"Architect-specific semantic target unavailable"};
-  if(target.componentKey&&!hasComponentIdentity)return {supported:false,reason:"This renderer does not expose component identities"};
+  if(target.componentKey&&!byComponent.size)return {supported:false,reason:"This renderer does not expose component identities"};
   const container=containers[target.key];
   if(container&&!visibleMatches(targetSelectors[container]||container))return {supported:false,reason:"Target surface has not been observed"};
   let count=0;const matches=[];
-  for(const e of elements){
+  const candidates=target.name?byName.get(target.name):target.componentKey?byComponent.get(target.componentKey):target.role?byRole.get(target.role):elements;
+  for(const e of candidates??[]){
    if(target.key&&!e.matches(targetSelectors[target.key]))continue;
-   if(target.role&&roleOf(e)!==target.role)continue;
-   if(target.name&&name(e).value!==target.name)continue;
+   if(target.role&&(target.name||target.componentKey)&&roleOf(e)!==target.role)continue;
    if(aliases[target.key]&&!aliases[target.key].test(name(e).value))continue;
-   if(target.componentKey&&e.getAttribute("data-native-component")!==target.componentKey)continue;
-   count++;if(matches.length<64&&factBudget>0){matches.push(describe(e));factBudget--;}
+   if(target.componentKey&&target.name&&e.getAttribute("data-native-component")!==target.componentKey)continue;
+   count++;
+   if(matches.length<(target.countOnly?1:64)&&factBudget>0){matches.push(describe(e,target.countOnly));factBudget--;}
   }
-  return {supported:true,count,matches,truncated:truncated||count>matches.length,searchTruncated:truncated};
+  return {supported:true,count,matches,truncated:truncated||(target.countOnly?count>0&&!matches.length:count>matches.length),searchTruncated:truncated};
  });
 }
 const {analyzeDom}=require("./ux-dom.cjs");

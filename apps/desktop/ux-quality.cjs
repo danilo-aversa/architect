@@ -6,6 +6,7 @@ function applies(scope={},context){
   (!scope.height||inRange(context.viewport.height,scope.height));
 }
 const inRange=(value,range)=>value>=range.min&&value<=range.max;
+const countsOnly=kind=>kind==="exists"||kind==="absent"||kind==="count";
 function targetsFor(records,context){
  const targets=[],indices=new Map();
  for(const {rule} of records){
@@ -13,7 +14,11 @@ function targetsFor(records,context){
   for(const target of [rule.assertion.target,rule.assertion.reference]){
    if(!target)continue;
    const key=JSON.stringify(target);
-   if(!indices.has(key)){indices.set(key,targets.length);targets.push(target);}
+   const countOnly=countsOnly(rule.assertion.kind);
+   if(!indices.has(key)){
+    indices.set(key,targets.length);
+    targets.push({...target,countOnly});
+   }else if(!countOnly)targets[indices.get(key)].countOnly=false;
   }
  }
  return {targets,indices};
@@ -39,15 +44,18 @@ const diagnosticChecks=new Set([
  "toolbar-density","primary-competition","toolbar-wrap","toolbar-gap","field-alignment","tiny-scroll-region",
  "unused-surface","long-line","heading-order","duplicate-id","scrollable-region-focus","clipped-label",
 ]);
-const controlChecks=new Set(["control-name","title-only","target-size","control-overlap","covered-control","clipped-label"]);
+const deepChecks=new Set(["scrollable-region-focus","clipped-label","long-line","toolbar-gap","tiny-scroll-region","unused-surface"]);
+const controlChecks=new Set(["control-name","title-only","keyboard-reachability"]);
+const hitChecks=new Set(["covered-control","sticky-occlusion"]);
 const diagnosticOutcome=severity=>({error:"fail",warning:"warning",review:"observation"})[severity]||"observation";
 const finding=(outcome,observed,expected,target,reason)=>({outcome,observed,expected,target,reason});
-const unknown=reason=>finding("unknown",null,null,null,reason);
+const unknown=(reason,target=null)=>finding("unknown",null,null,target,reason);
 const evidenceOf=e=>e&&({role:e.role,name:e.name,component:e.component,selector:e.selector,rect:e.rect});
 function diagnostic(a,inspection){
  const code=a.diagnostic;
  if(!diagnosticChecks.has(code))return [unknown("This capture did not execute the diagnostic")];
  const coverage=inspection.coverage;
+ if(deepChecks.has(code)&&!coverage.deep)return [unknown("This diagnostic requires a deep inspection")];
  if(code==="runtime-error"&&!coverage.runtimeObserved)return [unknown("Guest runtime errors were not observed")];
  if(code==="invalid-geometry"&&!Number.isInteger(coverage.geometryChecked))return [unknown("Geometry was not measured")];
  if(code==="text-overlap"&&!Number.isInteger(coverage.textLineBoxes))return [unknown("The active renderer did not execute text-overlap analysis")];
@@ -56,21 +64,34 @@ function diagnostic(a,inspection){
  if(code==="text-overlap"&&(coverage.textOverlapTruncated||coverage.findingsTruncated))issues.push(unknown("Text overlap coverage is incomplete"));
  if(code==="text-contrast"&&(!coverage.contrastChecked||coverage.contrastUnknown))issues.push(unknown("Some text contrast could not be calculated"));
  if(issues.length)return issues;
- if(code==="invalid-geometry"&&!coverage.geometryChecked||code==="keyboard-reachability"&&!coverage.controls||!coverage.inspectedNodes||controlChecks.has(code)&&!coverage.controls||code==="text-overlap"&&!coverage.textLineBoxes)return [finding("notApplicable",null,null,null,"No eligible targets in the observed scope")];
+ const noTargets=!coverage.inspectedNodes||controlChecks.has(code)&&!coverage.controls||
+  code==="invalid-geometry"&&!coverage.geometryChecked||code==="text-overlap"&&!coverage.textLineBoxes||
+  code==="target-size"&&coverage.targetSizeChecked===0||hitChecks.has(code)&&coverage.hitTested===0||
+  code==="control-overlap"&&coverage.visibleControls<2||code==="small-text"&&coverage.textRuns===0;
+ if(noTargets)return [finding("notApplicable",null,null,null,"No eligible targets in the observed scope")];
  return [finding("pass",0,"No matching diagnostic finding")];
 }
 
 function normalizedColor(value){
  if(typeof value!=="string")return null;
- const hex=/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(value.trim())?.[1];
+ value=value.trim();
+ if(value==="transparent")return "00000000";
+ const hex=/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(value)?.[1];
  if(hex){
   const full=hex.length<=4?[...hex].map(char=>char+char).join(""):hex;
   return (full.length===6?full+"ff":full).toLowerCase();
  }
- const rgb=/^rgba?\(\s*(\d{1,3}),\s*(\d{1,3}),\s*(\d{1,3})(?:,\s*(\d+(?:\.\d+)?))?\s*\)$/.exec(value);
+ const rgb=/^rgba?\(\s*(\d{1,3}),\s*(\d{1,3}),\s*(\d{1,3})(?:,\s*(\d+(?:\.\d+)?|\.\d+))?\s*\)$/.exec(value);
  if(!rgb)return null;
  const [r,g,b]=rgb.slice(1,4).map(Number),alpha=Number(rgb[4]??1);
  return [r,g,b].some(v=>v>255)||alpha>1?null:[r,g,b,Math.round(alpha*255)].map(n=>n.toString(16).padStart(2,"0")).join("");
+}
+function allowedColor(value,allowed){
+ if(allowed.includes(value))return true;
+ const observed=normalizedColor(value),expected=allowed.map(normalizedColor);
+ if(observed===null)return null;
+ if(expected.includes(observed))return true;
+ return expected.includes(null)?null:false;
 }
 function checkToken(a,token,theme,value,target){
  const literal=token?.values?.[theme]?.trim();
@@ -95,18 +116,19 @@ function check(a,get,inspection,interactions,token,theme){
   return [step?finding(step.outcome,step.observed,step.expected,step.target,step.reason):unknown("The named journey step was not observed")];
  }
  const observed=get(a.target);
- if(!observed?.supported)return [unknown(observed?.reason||"Semantic observations unavailable")];
- if(["exists","absent","count"].includes(a.kind)){
+ if(!observed?.supported)return [unknown(observed?.reason||"Semantic observations unavailable",a.target)];
+ if(countsOnly(a.kind)){
   const range=a.kind==="exists"?{min:1,max:null}:a.kind==="absent"?{min:0,max:0}:a.range;
   const count=observed.count;
-  if(observed.searchTruncated&&(range.max===null?count<range.min:count<=range.max))return [unknown("Target search was truncated")];
+  if(observed.searchTruncated&&(range.max===null?count<range.min:count<=range.max))return [unknown("Target search was truncated",a.target)];
   const ok=count>=range.min&&(range.max===null||count<=range.max);
-  return [finding(ok?"pass":"fail",count,range,evidenceOf(observed.matches[0]))];
+  return [finding(ok?"pass":"fail",count,range,evidenceOf(observed.matches[0])??a.target)];
  }
- if(!observed.count)return [unknown("The semantic target was not observed")];
+ if(!observed.count)return [unknown("The semantic target was not observed",a.target)];
  const reference=a.reference?get(a.reference):null;
- if(a.reference&&(!reference?.supported||reference.count!==1||reference.searchTruncated))return [unknown("Reference target is missing, ambiguous or incomplete")];
- const other=reference?.matches[0];
+ const other=reference?.matches?.[0];
+ if(a.reference&&(!reference?.supported||reference.count!==1||reference.searchTruncated||!other))
+  return [unknown("Reference target is missing, ambiguous or incomplete",a.reference)];
  const findings=observed.matches.map(item=>{
   const target=evidenceOf(item);
   if(a.kind==="geometry"){
@@ -117,16 +139,20 @@ function check(a,get,inspection,interactions,token,theme){
   if(a.tokenKey)return checkToken(a,token,theme,value,target);
   const expected=a.kind==="matchProperty"?{relation:a.relation,reference:evidenceOf(other),value:other.properties[a.property]}:a.allowed??a.range;
   if(value==null||(a.kind==="matchProperty"&&expected.value==null))return finding("unknown",value,expected,target,"Computed property is unavailable or ambiguous");
-  const ok=a.kind==="matchProperty"?(a.relation==="same")===(value===expected.value):a.allowed?a.allowed.includes(value):inRange(value,a.range);
+  let ok;
+  if(a.kind==="matchProperty")ok=(a.relation==="same")===(value===expected.value);
+  else if(a.property==="color"||a.property==="backgroundColor")ok=allowedColor(value,a.allowed);
+  else ok=a.allowed?a.allowed.includes(value):inRange(value,a.range);
+  if(ok===null)return finding("unknown",value,expected,target,"Color is not a comparable literal");
   return finding(ok?"pass":"fail",value,expected,target);
  });
- if(observed.truncated)findings.push(unknown("Target observations were truncated"));
+ if(observed.truncated)findings.push(unknown("Target observations were truncated",a.target));
  return findings;
 }
 
 function reportQuality(context,inspection,records,indices,interactions=[]){
  const groups=new Map();
- const coverage={...inspection.coverage,builtInFindings:inspection.findings.length,authored:{active:records.length,eligible:0,observed:0,notApplicable:0,unknown:0,skipped:0,truncated:!!(inspection.coverage.truncated||inspection.coverage.findingsTruncated)}};
+ const coverage={...inspection.coverage,builtInFindings:inspection.findings.length,authored:{active:records.length,eligible:0,observed:0,notApplicable:0,unknown:0,skipped:0,truncated:!!(inspection.coverage.truncated||inspection.coverage.findingsTruncated||inspection.quality?.some(o=>o.truncated))}};
  const summary={pass:0,fail:0,warning:0,observation:0,notApplicable:0,unknown:0,error:0};
  function add(item,rule){
   summary[item.outcome]++;
@@ -164,10 +190,10 @@ function reportQuality(context,inspection,records,indices,interactions=[]){
 function ruleRevisions(records){
  return records.map(({id,revision,token})=>({id,revision,...(token?{token:{id:token.id,revision:token.revision}}:{})}));
 }
-function fitsEvidenceBudget(evidence,budget){
+function evidenceBytes(evidence){
  // The stdio bridge measures the complete result, including the escaped JSON in its text block.
  const result={resultType:"complete",content:[{type:"text",text:JSON.stringify(evidence)}],isError:false};
- return Buffer.byteLength(JSON.stringify(result))<=budget;
+ return Buffer.byteLength(JSON.stringify(result));
 }
 function inspectQuality(capture,a){
  const report=capture.quality;
@@ -175,33 +201,45 @@ function inspectQuality(capture,a){
  const budget=a.budgetBytes??4096,offset=a.offset??0;
  if(!Number.isInteger(budget)||budget<1024||budget>32768||!Number.isInteger(offset)||offset<0)throw Error("Invalid evidence page or byte budget");
  const {context,summary,coverage,rules,groups,interactions}=report;
- const out={id:capture.id,context,summary,coverage,ruleCount:rules.length,groupCount:groups.length,
-  ruleSnapshot:createHash("sha256").update(JSON.stringify(rules)).digest("hex")};
  if(a.view==="summary"){
-  out.journeySteps=interactions.length;
-  if(!fitsEvidenceBudget(out,budget))throw Error("Budget cannot fit quality summary");
+  const out={id:capture.id,context,summary,coverage,ruleCount:rules.length,groupCount:groups.length,
+   ruleSnapshot:createHash("sha256").update(JSON.stringify(rules)).digest("hex"),journeySteps:interactions.length};
+  if(evidenceBytes(out)<=budget)return out;
+  // Keep the outcome, rule snapshot and coverage limits intact at the minimum budget.
+  const {authored,truncated,findingsTruncated,textOverlapTruncated,contrastUnknown,completed,scheduled,available,lost}=coverage;
+  out.compact=true;
+  out.coverage={authored,truncated,findingsTruncated,textOverlapTruncated,contrastUnknown,completed,scheduled,available,lost};
+  if(evidenceBytes(out)<=budget)return out;
+  const {projectId,status,rulesAccessible,scenario,theme,viewport,state}=context;
+  out.context={projectId,status,rulesAccessible,scenario,theme,viewport,state};
+  if(evidenceBytes(out)>budget)out.context={projectId,status,rulesAccessible};
+  if(evidenceBytes(out)>budget)throw Error("Budget cannot fit quality summary");
   return out;
  }
- let items;
+ let items,group;
  if(a.view==="rules")items=rules;
  else if(a.view==="interactions")items=interactions;
  else if(a.group){
-  const group=groups.find(g=>g.key===a.group);
+  group=groups.find(g=>g.key===a.group);
   if(!group)throw Error("Finding group not available in this capture");
-  out.group=group.key;out.rule=group.rule;
-  items=group.occurrences.map(item=>({...item,screenshotId:Object.hasOwn(item,"screenshotId")?item.screenshotId:capture.id}));
+  items=group.occurrences;
  }else items=groups.filter(g=>!a.rule||a.rule===(g.rule.id??g.rule.key))
    .map(g=>({key:g.key,rule:g.rule,outcome:g.occurrences[0].outcome,count:g.occurrences.length}));
  // Pages repeat only the run ID and the selected evidence, not the full summary.
- const page={id:capture.id,...(out.group?{group:out.group,rule:out.rule}:{}),total:items.length,items:[],nextOffset:null};
+ const page={id:capture.id,...(group?{group:group.key,rule:group.rule}:{}),total:items.length,items:[],nextOffset:null};
+ // Count the escaped UTF-8 bytes once per item. The empty page already includes [] and a four-byte null cursor.
+ let used=evidenceBytes(page)-4;
  for(let i=offset;i<items.length;i++){
-  page.items.push(items[i]);page.nextOffset=i+1<items.length?i+1:null;
-  if(fitsEvidenceBudget(page,budget))continue;
-  page.items.pop();page.nextOffset=i;
-  if(!page.items.length)throw Error("Budget cannot fit this evidence item; request a larger budget");
-  break;
+  const item=group&&!Object.hasOwn(items[i],"screenshotId")?{...items[i],screenshotId:capture.id}:items[i];
+  const next=i+1<items.length?i+1:null;
+  const size=Buffer.byteLength(JSON.stringify(JSON.stringify(item)))-2+(page.items.length?1:0);
+  if(used+size+String(next).length>budget){
+   if(!page.items.length)throw Error("Budget cannot fit this evidence item; request a larger budget");
+   break;
+  }
+  page.items.push(item);page.nextOffset=next;used+=size;
  }
- if(!fitsEvidenceBudget(page,budget))throw Error("Budget cannot fit evidence page");
+ if(evidenceBytes(page)>budget)throw Error("Budget cannot fit evidence page");
  return page;
 }
 
@@ -219,6 +257,7 @@ function inspectSweep(job,captures,a){
   for(const key of Object.keys(summary))summary[key]+=capture.quality.summary[key];
   for(const group of capture.quality.groups){
    if(!groups.has(group.key))groups.set(group.key,{key:group.key,rule:group.rule,occurrences:[]});
+   if(a.view!=="findings")continue;
    groups.get(group.key).occurrences.push(...group.occurrences.map(item=>({
     ...item,scenario:capture.scenario,screenshotId:capture.id,
    })));
