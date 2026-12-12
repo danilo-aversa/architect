@@ -22,7 +22,7 @@ For a Register, use a known view, `columnIds` or supported `columnNames` directl
 
 ## Review a changed implementation
 
-Start from the consumer. Use the linked source ranges in `context_for_task` to read the call and its import or receiver. Check `sourcesOmitted` on each linked component. The packet can show only some of the verified sources. If a target is missing, use `architecture_relationships` on its component with `targetKind="source"`. Read the relevant part of the current declaration and check what still uses the former name. An older source link may still apply to just one consumer. For change impact, also look outside the edited directory for direct clients, tests and adapters. See [changing responsibilities](references/portable.md) for aliases, partial indexes and compatibility checks.
+Start from the consumer. Use the linked source ranges in `context_for_task` to read the call and its import or receiver. Check `sourcesOmitted` on each linked component. Continue omitted links with `architecture_relationships` on its component, `targetKind="source"`, `offset=nextSourceOffset` and the displayed `generation` when available. Read the relevant part of the current declaration and check what still uses the former name. An older source link may still apply to just one consumer. For change impact, also look outside the edited directory for direct clients, tests and adapters. See [changing responsibilities](references/portable.md) for aliases, partial indexes and compatibility checks.
 
 ## Design a new behavior
 

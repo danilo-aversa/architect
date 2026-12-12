@@ -20,6 +20,12 @@ const ANALYSIS_VERSION: u32 = 4;
 #[derive(Serialize, Deserialize)]
 struct Source {
     hash: String,
+    #[serde(
+        default,
+        rename = "anchorSeed",
+        skip_serializing_if = "Option::is_none"
+    )]
+    anchor_seed: Option<String>,
     #[serde(flatten)]
     facts: analysis::Facts,
 }
@@ -185,6 +191,13 @@ fn inspect_graph(
     let packages: Value = serde_json::from_str(include_str!("../../../../../package.json"))?;
     let fonts: BTreeMap<String, Vec<u16>> =
         serde_json::from_str(include_str!("../../../../../scripts/prototype-fonts.json"))?;
+    // A filename reused after a rename needs a distinct seed. Reserve old
+    // names before moving cached facts out of the previous report.
+    let mut reserved = old
+        .files
+        .values()
+        .filter_map(|s| s.anchor_seed.clone())
+        .collect::<BTreeSet<_>>();
     let mut deps = BTreeSet::new();
     while let Some(path) = queue.pop() {
         if report.files.contains_key(&path) {
@@ -210,9 +223,28 @@ fn inspect_graph(
         {
             old.files.remove(&path).unwrap()
         } else {
-            let (text, facts) = analysis::inspect(&path, std::str::from_utf8(&bytes)?)?;
+            let anchor_seed = if let Some(prior) = old.files.get(&path) {
+                prior.anchor_seed.clone()
+            } else if reserved.contains(&path) {
+                let mut seed = format!("{path}#{hash}");
+                while !reserved.insert(seed.clone()) {
+                    seed = digest(seed.as_bytes());
+                }
+                Some(seed)
+            } else {
+                None
+            };
+            let (text, facts) = analysis::inspect_with_seed(
+                &path,
+                anchor_seed.as_deref().unwrap_or(&path),
+                std::str::from_utf8(&bytes)?,
+            )?;
             incoming.insert(path.clone(), text);
-            Source { hash, facts }
+            Source {
+                hash,
+                facts,
+                anchor_seed,
+            }
         };
         let ext = extension(&path);
         if matches!(ext, "tsx" | "jsx") {
@@ -535,7 +567,40 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, a: &Value, b: usize) -> Resu
         .chain(&report.generated)
         .cloned()
         .collect::<BTreeSet<_>>();
+    let renames = reconciliation::renames(&repo, &base_hashes, &report);
+    let mut relocated = BTreeSet::new();
+    for (from, to) in &renames {
+        let key = baseline(from);
+        let base = tree
+            .get(&key)
+            .context("Acquisition baseline missing on rename")?;
+        let edited = tree.get(from).map(|file| &file["hash"]) != Some(&base["hash"]);
+        // Relative imports added in a design may not resolve in a new directory.
+        if !tree.contains_key(from) || (edited && directory(from) != directory(to)) {
+            conflicts.push(from.clone());
+        } else if reconciliation::target_occupied(&tree, to) || tree.contains_key(&baseline(to)) {
+            conflicts.push(to.clone());
+        } else {
+            let original = String::from_utf8(repo.read(to)?)?;
+            let annotated = text(c, p, &tree, &key)?;
+            ensure!(
+                analysis::clean(&original, &annotated, &annotated) == original,
+                "Baseline mismatch at {from}"
+            );
+            let prior = &previous.files[from];
+            let next = report.files.get_mut(to).unwrap();
+            next.anchor_seed = Some(prior.anchor_seed.clone().unwrap_or_else(|| from.clone()));
+            incoming.insert(to.clone(), annotated);
+            ops.push(json!({"op":"rename","path":from,"to":to}));
+            ops.push(json!({"op":"rename","path":key,"to":baseline(to)}));
+        }
+        relocated.insert(from);
+        relocated.insert(to);
+    }
     for path in old_paths.union(&new_paths) {
+        if relocated.contains(path) {
+            continue;
+        }
         let key = baseline(path);
         let existing = tree.get(path);
         let old = tree.get(&key);
@@ -607,6 +672,7 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, a: &Value, b: usize) -> Resu
             tree: &tree,
             root: &design_root,
             incoming: &incoming,
+            renames: &renames,
             conflicts: &conflicts,
         };
         let fingerprint = plan.fingerprint(p, a)?;

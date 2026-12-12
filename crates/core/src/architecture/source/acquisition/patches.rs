@@ -147,48 +147,28 @@ fn unified(path: &str, before: Option<&str>, after: Option<&str>) -> Result<Stri
     Ok(out)
 }
 
-// Consult the pinned baselines only when local cleanup leaves a marker that
-// could have arrived from another file. Index these once per patch, regardless
-// of the approved paths or their order.
-#[derive(Default)]
-struct PickerIds {
-    generated: BTreeSet<String>,
-    unverified: BTreeSet<String>,
-}
-
-fn picker_ids(
-    c: &Connection,
-    p: &str,
+// A button can move to another module while retaining its picker ID. Only
+// use evidence from this pinned revision and byte-checked repository files.
+// An unselected contributor supplies marker evidence, never a patch hunk.
+fn verify_markers(
     repo: &BrowserSources,
-    tree: &Tree,
-    report: &Report,
-) -> Result<PickerIds> {
-    let mut ids = PickerIds::default();
-    for (path, file) in &report.files {
-        if file.facts.anchors == 0 {
-            continue;
-        }
-        let base = text(c, p, tree, &baseline(path))?;
-        let mut markers = analysis::marker_ids(&base);
-        // A source can also contain an author's own acq-* attributes. If
-        // removing all IDs cannot reproduce the original, verify the mixture
-        // against the same indexed source before removing anything.
-        if digest(analysis::strip_markers(&base, &markers).as_bytes()) != file.hash {
-            let original = repo.read(path).ok().and_then(|v| String::from_utf8(v).ok());
-            let Some(original) = original.filter(|s| {
-                digest(s.as_bytes()) == file.hash && analysis::clean(s, &base, &base) == *s
-            }) else {
-                ids.unverified
-                    .extend(markers.into_iter().map(str::to_owned));
-                continue;
-            };
-            for authored in analysis::marker_ids(&original) {
-                markers.remove(authored);
-            }
-        }
-        ids.generated.extend(markers.into_iter().map(str::to_owned));
-    }
-    Ok(ids)
+    path: &str,
+    file: &Source,
+    base: &str,
+    verified: &mut BTreeSet<String>,
+) -> Result<String> {
+    let source = String::from_utf8(repo.read(path)?)?;
+    ensure!(
+        digest(source.as_bytes()) == file.hash,
+        "Refresh before exporting {path}"
+    );
+    let ids = analysis::generated(&source, base);
+    ensure!(
+        analysis::strip(base, &ids, "") == source,
+        "Baseline mismatch at {path}"
+    );
+    verified.extend(ids);
+    Ok(source)
 }
 
 pub(super) fn export(
@@ -207,29 +187,9 @@ pub(super) fn export(
     let mut seen = BTreeSet::new();
     let mut patch = String::new();
     let mut selected = Vec::new();
-    let mut index = None;
-    let mut clean_moved = |original: &str, design: String| -> Result<String> {
-        let mut moved = analysis::marker_ids(&design);
-        if moved.is_empty() {
-            return Ok(design);
-        }
-        for authored in analysis::marker_ids(original) {
-            moved.remove(authored);
-        }
-        if moved.is_empty() {
-            return Ok(design);
-        }
-        let ids = match &index {
-            Some(ids) => ids,
-            None => index.insert(picker_ids(c, p, repo, tree, report)?),
-        };
-        ensure!(
-            !moved.iter().any(|id| ids.unverified.contains(*id)),
-            "Refresh before exporting moved controls with ambiguous picker IDs"
-        );
-        moved.retain(|id| ids.generated.contains(*id));
-        Ok(analysis::strip_markers(&design, &moved))
-    };
+    let mut changes = Vec::new();
+    let mut verified = BTreeSet::new();
+    let mut wanted = BTreeSet::new();
     for path in paths {
         let path = path.as_str().context("Expected source path")?;
         valid_path(path)?;
@@ -257,32 +217,42 @@ pub(super) fn export(
              "designHash":tree.get(path).map(|v|&v["hash"]),"blob":report.git["blobs"][path]}),
             );
         }
-        if let Some(file) = report.files.get(path) {
-            let source = String::from_utf8(repo.read(path)?)?;
-            ensure!(
-                digest(source.as_bytes()) == file.hash,
-                "Refresh before exporting {path}"
-            );
+        let source = if let Some(file) = report.files.get(path) {
             let base = text(c, p, tree, &baseline(path))?;
-            ensure!(
-                analysis::clean(&source, &base, &base) == source,
-                "Baseline mismatch at {path}"
-            );
-            let clean = design
-                .as_deref()
-                .map(|s| clean_moved(&source, analysis::clean(&source, &base, s)))
-                .transpose()?;
-            patch.push_str(&unified(path, Some(&source), clean.as_deref())?);
+            Some(verify_markers(repo, path, file, &base, &mut verified)?)
         } else {
-            // New files must be present in the approved design revision.
             // A create-only hunk cannot overwrite an unindexed local file.
-            let added = design.context("No such file in the selected design")?;
+            ensure!(design.is_some(), "No such file in the selected design");
             ensure!(
                 !tree.contains_key(&baseline(path)) && !repo.occupied(path),
                 "A new design file overlaps a repository path at {path}"
             );
-            patch.push_str(&unified(path, None, Some(&clean_moved("", added)?))?);
+            None
+        };
+        if let Some(content) = &design {
+            wanted.extend(analysis::markers(content));
         }
+        changes.push((path, source, design));
+    }
+    wanted.retain(|id| !verified.contains(id));
+    for (path, file) in &report.files {
+        if wanted.is_empty() {
+            break;
+        }
+        if seen.contains(path.as_str()) || file.facts.anchors == 0 {
+            continue;
+        }
+        let base = text(c, p, tree, &baseline(path))?;
+        if !analysis::markers(&base).is_disjoint(&wanted) {
+            verify_markers(repo, path, file, &base, &mut verified)?;
+            wanted.retain(|id| !verified.contains(id));
+        }
+    }
+    for (path, source, design) in changes {
+        let clean = design
+            .as_deref()
+            .map(|s| analysis::strip(s, &verified, source.as_deref().unwrap_or_default()));
+        patch.push_str(&unified(path, source.as_deref(), clean.as_deref())?);
         ensure!(patch.len() <= 8 * 1024 * 1024, "Select fewer changes");
     }
     let offset = a["offset"].as_u64().unwrap_or(0) as usize;

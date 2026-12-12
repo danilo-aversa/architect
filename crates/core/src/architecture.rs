@@ -1895,6 +1895,65 @@ mod tests{
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+    #[test]
+    fn task_source_previews_continue_without_replaying_or_skipping_anchors() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("architect-task-src-{}", uid()));
+        fs::create_dir(&dir)?;
+        fs::write(dir.join("api.rs"), "fn api() {}\n")?;
+        let mut c = init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(&mut c,"project.create",&json!({"name":"Calls","root":dir}))?["id"].as_str().unwrap().to_owned();
+        let generation = scan_fixture(&mut c,&p);
+        let scope = crate::dispatch(&mut c,"repository.share.info",&json!({"projectId":p}))?["scopeId"].clone();
+        let file = crate::dispatch(&mut c,"repository.semantic.search",&json!({"projectId":p,"query":"api","kind":"symbols","generation":generation}))?;
+        let work = uid();
+        crate::dispatch(&mut c,"work.save",&json!({"projectId":p,"id":work,"requestId":uid(),"title":"Trace",
+            "priority":"Normal","status":"Open","objective":"Verify","owner":"","area":"","links":"","nextAction":""}))?;
+        for (name,count) in [("A",3),("B",4),("C",3)] {
+            let component = create(&mut c,&p,name);
+            let mut edge = json!({"projectId":p,"id":uid(),"fromId":component["id"],"targetKind":"work",
+                "targetId":work,"relation":"implements","rationale":""});
+            dispatch(&mut c,"architecture.edge.create",&edge)?;
+            for start in 0..count {
+                edge = json!({"projectId":p,"id":uid(),"fromId":component["id"],"targetKind":"source","relation":"evidence",
+                    "rationale":"PRIVATE","source":{"generation":generation,"path":"api.rs","hash":file["items"][0]["hash"],
+                    "startByte":start,"endByte":start+1}});
+                dispatch(&mut c,"architecture.edge.create",&edge)?;
+            }
+        }
+        let mut query = json!({"projectId":p,"id":work,"grant":{"collaboration":true,"architecture":true}});
+        let private = discovery::task(&mut c,&query)?;
+        assert!(!private.to_string().contains("api.rs"));
+        assert!(!private.to_string().contains("sourcesOmitted"));
+        query["grant"]["repositoryScope"] = scope.clone();
+        let packet = discovery::task(&mut c,&query)?;
+        for (index,expected) in [3,2,3].into_iter().enumerate() {
+            let component = &packet["linkedArchitecture"][index];
+            assert_eq!(component["sources"].as_array().unwrap().len(),expected);
+            assert_eq!(component["sourcesOmitted"] == true,index == 1);
+            assert_eq!(component.get("nextSourceOffset").is_some(),index == 1);
+        }
+        query["budgetBytes"] = json!(2400);
+        let small = discovery::task(&mut c,&query)?;
+        assert!(context::fits(&small,2400)?);
+        assert_eq!(small["linkedArchitecture"].as_array().unwrap().len(),3);
+        assert!(!small.to_string().contains("PRIVATE"));
+        for component in small["linkedArchitecture"].as_array().unwrap() {
+            let shown = component["sources"].as_array().unwrap();
+            assert!(!shown.is_empty());
+            assert_eq!(component["nextSourceOffset"],shown.len());
+            assert_eq!(component["sourcesOmitted"],true);
+            let mut args = json!({"projectId":p,"id":component["id"],"targetKind":"source","repositoryScope":scope});
+            let all = dispatch(&mut c,"architecture.shared.relations",&args)?;
+            args["offset"] = component["nextSourceOffset"].clone();
+            assert!(dispatch(&mut c,"architecture.shared.relations",&args).is_err());
+            args["generation"] = shown[0]["generation"].clone();
+            let rest = dispatch(&mut c,"architecture.shared.relations",&args)?;
+            let joined = shown.iter().chain(rest["items"].as_array().unwrap().iter().map(|e| &e["source"]));
+            assert!(joined.eq(all["items"].as_array().unwrap().iter().map(|e| &e["source"])));
+        }
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
     #[test]fn source_reference_persists_without_source_bytes_and_detects_changes(){
         let dir=std::env::temp_dir().join(format!("architect-arch-src-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();
         fs::create_dir(dir.join("routes[%]")).unwrap();

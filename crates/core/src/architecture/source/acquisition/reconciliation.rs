@@ -2,6 +2,64 @@
 //! receiver recomputes the plan under the same grants before preview or refresh.
 use super::*;
 
+// Match only exact, unique files. The graph can drop an import while
+// leaving its source in the checkout, or start using a duplicate elsewhere.
+// Count those cases in the full shared inventory before moving any edits.
+pub(super) fn renames(
+    repo: &BrowserSources,
+    base: &BTreeMap<String, String>,
+    upstream: &Report,
+) -> BTreeMap<String, String> {
+    if repo.partial() || base.keys().all(|from| upstream.files.contains_key(from)) {
+        return BTreeMap::new();
+    }
+    let mut by_hash = BTreeMap::new();
+    for (from, hash) in base {
+        by_hash
+            .entry(hash.as_str())
+            .and_modify(|v| *v = None)
+            .or_insert(Some(from));
+    }
+    let mut current = BTreeMap::new();
+    for path in repo.paths() {
+        if let Some(hash) = repo.fingerprint(path).filter(|h| by_hash.contains_key(h)) {
+            current
+                .entry(hash)
+                .and_modify(|v| *v = None)
+                .or_insert(Some(path));
+        }
+    }
+    let mut moves = BTreeMap::new();
+    for (to, next) in &upstream.files {
+        let hash = next.hash.as_str();
+        let Some(&Some(from)) = by_hash.get(hash) else {
+            continue;
+        };
+        if !base.contains_key(to)
+            && !upstream.files.contains_key(from)
+            && current.get(hash) == Some(&Some(to.as_str()))
+            && extension(from) == extension(to)
+            && !repo.occupied(from)
+        {
+            moves.insert(from.clone(), to.clone());
+        }
+    }
+    moves
+}
+
+pub(super) fn target_occupied(tree: &Tree, target: &str) -> bool {
+    let path = target.to_lowercase();
+    let dir = format!("{path}/");
+    tree.keys().any(|key| {
+        let key = key.to_lowercase();
+        key == path
+            || key.starts_with(&dir)
+            || path
+                .strip_prefix(&key)
+                .is_some_and(|tail| tail.starts_with('/'))
+    })
+}
+
 pub(super) struct Plan<'a> {
     pub base: &'a Report,
     pub base_hashes: &'a BTreeMap<String, String>,
@@ -9,6 +67,7 @@ pub(super) struct Plan<'a> {
     pub tree: &'a Tree,
     pub root: &'a str,
     pub incoming: &'a BTreeMap<String, String>,
+    pub renames: &'a BTreeMap<String, String>,
     pub conflicts: &'a [String],
 }
 
@@ -30,24 +89,9 @@ impl Plan<'_> {
             self.root,
             self.upstream,
             generated,
+            self.renames,
             self.conflicts,
         ))?))
-    }
-
-    fn moved_to(&self, path: &str) -> Option<&str> {
-        let hash = self.base_hashes.get(path)?;
-        if self.upstream.files.contains_key(path)
-            || self.base_hashes.values().filter(|v| *v == hash).count() != 1
-        {
-            return None;
-        }
-        let mut candidates = self
-            .upstream
-            .files
-            .iter()
-            .filter(|(k, f)| !self.base_hashes.contains_key(*k) && &f.hash == hash);
-        let (key, _) = candidates.next()?;
-        candidates.next().is_none().then_some(key)
     }
 
     fn describe(&self, c: &Connection, p: &str, path: &str) -> Result<Value> {
@@ -58,7 +102,7 @@ impl Plan<'_> {
         let conflict = self.conflicts.iter().any(|k| k == path);
         let generated =
             self.base.generated.contains(path) || self.upstream.generated.contains(path);
-        let moved_to = self.moved_to(path);
+        let moved_to = self.renames.get(path);
         let state = if conflict {
             "conflict"
         } else if generated {
@@ -86,6 +130,8 @@ impl Plan<'_> {
           "designHash":current,"upstreamHash":upstream,"fixtureOnly":generated});
         if let Some(next) = moved_to {
             out["movedTo"] = json!(next);
+        } else if let Some((from, _)) = self.renames.iter().find(|(_, to)| to.as_str() == path) {
+            out["movedFrom"] = json!(from);
         }
         if !self.upstream.git.is_null() && upstream.is_some() {
             out["trackedAtHead"] = json!(self.upstream.git["blobs"][path].is_string());
