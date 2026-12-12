@@ -21,7 +21,8 @@ pub(super) fn validate(value:&Value)->Result<()> {
             ensure!(ids.insert(column),"Duplicate register column");
         }
         let view=s(value,"view")?;
-        ensure!(["table","bar","line","pie","area","donut","scatter"].contains(&view),"Unsupported register view");
+        ensure!(["table","bar","line","pie","area","donut","scatter"].contains(&view),
+            "Unsupported register view. Choose table, bar, line, pie, area, donut or scatter");
         ensure!(view=="table"||columns.len()>=2,"A chart requires a category column and at least one numeric series");
         ensure!(view!="pie"&&view!="donut"||columns.len()==2,"Pie and donut require just one numeric series");
     }

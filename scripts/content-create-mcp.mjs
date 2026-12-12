@@ -70,6 +70,10 @@ async function journey(mode){
   const receipt=await client.call("create_knowledge",note);
   assert.equal(receipt.revision,"1");
   assert.deepEqual(receipt.blocks,note.blockEdits.map(({id})=>({id,revision:"1"})));
+  const {value}=await client.call("get_document_section",{id:section.id,documentId,revision:"1",bodyOffset:0});
+  assert.match(value,/architect-block/);
+  const {blockEdits,...textOnly}=section;
+  await rejected("create_document_section",{...textOnly,body:value});
   await rejected("create_knowledge",{...note,blockEdits:note.blockEdits.slice(0,1)});
   await rejected("create_document_section",{...section,blockEdits:[...section.blockEdits].reverse()});
   const captured=async()=> (await client.call("read_content_blocks",{id:note.id,blockId:note.blockEdits[0].id,view:"data"})).items[0].reference;
@@ -101,6 +105,8 @@ async function journey(mode){
   assert.deepEqual(await client.call("create_knowledge",note),receipt);
   assert.deepEqual(await captured(),before);
   const parent={id:section.id,documentId,revision:"1"};
+  const headers=(await client.call("read_content_blocks",{...parent,blockId:table.id,view:"data",rowLimit:0})).items[0].payload;
+  assert.deepEqual(headers,{columns:table.payload.columns,rows:[],rowCount:2,nextRowOffset:null});
   const source=await client.call("read_content_blocks",{...parent,blockId:app.id,blockRevision:"1",view:"source",path:"index.html"});
   assert.equal(source.source.text,app.payload.operations[0].text);
   const cell=async revision=>(await client.call("read_content_blocks",{...parent,revision,blockId:table.id,view:"data",

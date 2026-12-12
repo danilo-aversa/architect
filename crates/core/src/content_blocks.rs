@@ -660,6 +660,8 @@ fn filter_table(item: &mut Value, a: &Value, budget: usize) -> Result<()> {
         "columns":columns.iter().map(|(_, c)|json!({"id":c.id,"title":c.title,"type":c.kind})).collect::<Vec<_>>(),
         "rows":[],"rowCount":rows.len(),"nextRowOffset":null
     });
+    // Let an editor discover column IDs and types without reading an unrelated row.
+    if a["rowLimit"] == 0 { return Ok(()); }
     let mut stop = offset;
     for row in &rows[offset..end] {
         let cells = columns.iter().map(|(index, _)| &row.cells[*index]).collect::<Vec<_>>();

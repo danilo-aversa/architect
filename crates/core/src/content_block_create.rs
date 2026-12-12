@@ -29,7 +29,7 @@ fn prepare(request: &mut Value) -> Result<()> {
     ensure!(anchors(body).is_empty(), "Supply new blocks through blockEdits, without authored anchors");
     let edits = request["blockEdits"].as_array().context("Expected block edits")?;
     ensure!((1..=32).contains(&edits.len()), "Supply 1–32 new blocks");
-    let paragraphs = paragraphs(body);
+    let paragraphs = edits.iter().any(|e| !e["afterText"].is_null()).then(|| paragraphs(body));
     let mut ids = HashSet::new();
     let mut groups = BTreeMap::<usize, Vec<String>>::new();
     for edit in edits {
@@ -42,17 +42,19 @@ fn prepare(request: &mut Value) -> Result<()> {
             body.len()
         } else {
             let quote = field(edit, "afterText", MAX_PAYLOAD, true)?;
-            paragraphs.get(quote).copied().flatten()
+            paragraphs.as_ref().and_then(|p| p.get(quote)).copied().flatten()
                 .context("afterText must match exactly one complete top-level Markdown paragraph")?
         };
         groups.entry(at).or_default().push(Pin { id: key, revision: 1 }.marker());
     }
     let mut draft = body.to_owned();
     for (at, markers) in groups.into_iter().rev() {
-        let before = if at == 0 { "" } else { "\n\n" };
-        let after = if at == body.len() { "" } else { "\n\n" };
-        draft.insert_str(at, &format!("{before}{}{after}", markers.join("\n\n")));
+        let before = if at == 0 || body[..at].ends_with("\n\n") { "" }
+            else if body[..at].ends_with('\n') { "\n" } else { "\n\n" };
+        // A matched paragraph already ends at a line break or at end-of-body.
+        draft.insert_str(at, &format!("{before}{}", markers.join("\n\n")));
     }
+    ensure!(draft.len() <= MAX_PAYLOAD, "body with block anchors is too long");
     // Bind these draft markers through the same save path as the desktop editor.
     request["body"] = json!(draft);
     for edit in request["blockEdits"].as_array_mut().context("Expected block edits")? {
@@ -65,6 +67,17 @@ fn prepare(request: &mut Value) -> Result<()> {
 // project packages. Its public request IDs are UUIDs, disjoint from this prefix.
 fn request_key(owner: &Owner<'_>) -> String {
     format!("content.create:{}:{}", owner.kind, owner.id)
+}
+
+// Neither a copy of the stored anchors nor removing every block in a later
+// revision turns the original mixed request into a text-only create.
+pub(crate) fn check_text_retry(c: &Connection, owner: &Owner<'_>, body: &str) -> Result<()> {
+    let mixed: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM collaboration_requests WHERE project_id=? AND request_id=?)",
+        params![owner.project, request_key(owner)], |r| r.get(0),
+    )?;
+    ensure!(!mixed && anchors(body).is_empty(), "Parent ID already used. Retrieve the current revision");
+    Ok(())
 }
 
 fn digest(request: &Value) -> Result<String> {
@@ -163,6 +176,10 @@ mod tests {
         assert!(positions[2].1.end < text.find("End").unwrap());
         assert!(positions[3].1.start > text.find("End").unwrap());
         assert_eq!(dispatch(&mut c, "context.create", &req)?, receipt);
+        let mut copied = req.clone();
+        copied["body"] = body["body"].clone();
+        copied.as_object_mut().unwrap().remove("blockEdits");
+        assert!(dispatch(&mut c, "context.create", &copied).is_err());
         let mut changed = req.clone();
         changed["blockEdits"][0]["payload"]["source"] = json!("flowchart LR\nB-->C");
         assert!(dispatch(&mut c, "context.create", &changed).is_err());

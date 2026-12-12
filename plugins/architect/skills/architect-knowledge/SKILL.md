@@ -1,10 +1,14 @@
 ---
 name: architect-knowledge
-description: Maintain project architecture, knowledge, decisions, chronology, documents, registers and source references accurately in Architect; import or update information without duplication.
+description: Write and update Knowledge and Documents in Architect, including native diagrams, tables, charts and references. Maintain architecture, decisions, chronology and registers without duplication.
 ---
 # Knowledge stewardship
 
 Use Architect as the source of truth for authored project knowledge; the source repository and GitHub remain authoritative for code and external issue/PR state.
+
+Choose the form that helps the next reader. Respect explicit format requests. Keep short explanations and isolated facts in Markdown. For branching flows use a native `diagram` with Mermaid source, for independently editable values a `table`, for trends a `chart`, and for shared project data a permitted `reference`. For hands-on exploration reuse a prototype or offer an `interactive` block. Write the conclusion in prose without copying the dataset.
+
+Use `blockEdits` on create when listed. Each new block uses `op="put"`, a fresh UUID, kind, searchable title, summary and an object payload. Assign UUIDs to table columns, rows and chart series. Reuse IDs for edits. On older clients create the text first, then use `update_knowledge.patch.blockEdits` or `update_document_section.blockEdits` at the returned revision. See [examples and recovery](../architect-context/references/blocks.md) when needed.
 
 1. Locate the existing relevant record by stable ID or targeted search. Reuse it instead of creating duplicates. Do not require every optional field.
 2. Record facts, decisions, requirements, features, components, documents or events using their appropriate type. Separate declared design, observed source behavior and inferred claims; include useful source and revision references. Never overwrite an adopted decision with a code-derived inference.

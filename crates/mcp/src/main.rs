@@ -182,10 +182,17 @@ struct Changes {
     #[serde(skip_serializing_if="Option::is_none")] budget_bytes:Option<u32>
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[schemars(inline)]
+enum RecordKind { Note, Requirement, Feature, Decision, Problem, Solution, Glossary, Event }
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct Create {
     /// Client-generated UUID; use the same ID and fields when retrying.
-    id:String, title:String, kind:String, summary:String, body:String, provenance:String,
+    id:String, title:String,
+    /// The enclosing record, usually Note. Table, chart and diagram belong in blockEdits[].kind.
+    kind:RecordKind,
+    summary:String, body:String, provenance:String,
     /// Required for Event records: YYYY-MM-DD.
     #[serde(skip_serializing_if="Option::is_none")] occurred_on:Option<String>,
     /// Optional new blocks in the first revision. Omit for plain Markdown.
@@ -194,18 +201,22 @@ struct Create {
 
 // Keep the create schema small and exclude operations that need a prior revision.
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(tag="op", rename_all="camelCase", rename_all_fields="camelCase", deny_unknown_fields)]
-enum NewBlock {
-    Put {
-        /// A fresh UUID. Keep it and the entire request unchanged on retry.
-        id:String,
-        #[schemars(with = "block_schema::Kind")] kind:String,
-        title:String, summary:String,
-        /// An object, e.g. {"source":"flowchart LR\nA-->B"} for a diagram. Use UUIDs for table rows and columns.
-        #[schemars(schema_with = "block_schema::payload")] payload:Value,
-        /// Exact unique top-level Markdown paragraph. Omit to append. Ties use list order.
-        #[serde(skip_serializing_if="Option::is_none")] after_text:Option<String>,
-    },
+#[serde(rename_all="lowercase")]
+#[schemars(inline)]
+enum CreateOp { Put }
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+struct NewBlock {
+    op:CreateOp,
+    /// A fresh UUID. Keep it and the entire request unchanged on retry.
+    id:String,
+    #[schemars(with = "block_schema::Kind")] kind:String,
+    title:String, summary:String,
+    /// JSON object. For diagrams, put Mermaid in source. Use UUIDs for table rows and columns.
+    #[schemars(schema_with = "block_schema::payload")] payload:Value,
+    /// Exact unique top-level Markdown paragraph. Omit to append. Ties use list order.
+    #[serde(skip_serializing_if="Option::is_none")] after_text:Option<String>,
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase", deny_unknown_fields)]
@@ -267,6 +278,7 @@ struct ContentBlockRead {
     row_id:Option<String>,
     column_id:Option<String>,
     row_offset:Option<u64>,
+    /// For table data, use 0 for column IDs, types and row count without cells.
     row_limit:Option<u32>,
     path:Option<String>,
     prefix:Option<String>,
@@ -709,7 +721,7 @@ impl Architect {
     async fn knowledge_changes(&self, Parameters(a):Parameters<Changes>)->CallToolResult {self.call("context.changes",a).await}
     #[tool(description="Read immediate decision links and corrections, or follow the visible successor path from an old decision. The path ends at the last shared decision reachable through active links.")]
     async fn decision_links(&self, Parameters(a):Parameters<DecisionLinks>)->CallToolResult {self.call("context.decision.links",a).await}
-    #[tool(description="Create an AI-visible record with write access. Keep prose in body. Use blockEdits in this call for editable tables, Mermaid diagrams of branches, charts of trends or references to shared data. Each put takes a UUID and an object payload. Kinds: Note, Requirement, Feature, Decision, Problem, Solution, Glossary, Event (occurredOn YYYY-MM-DD). Provenance: Declared, Observed, Inferred.")]
+    #[tool(description="Create an AI-visible record with write access. Use kind=Note for documentation. Keep prose in body. Add blockEdits in this call for editable tables, branching diagrams, trend charts or references to shared data. Each put takes a UUID and an object payload. Event requires occurredOn YYYY-MM-DD. Provenance: Declared, Observed, Inferred.")]
     async fn create_knowledge(&self, Parameters(a):Parameters<Create>)->CallToolResult {self.call("context.create",a).await}
     #[tool(description="Update an AI-visible record with write access at its exact revision. Use patch.bodyEdit for a unique quotation or patch.blockEdits for native content. Reuse block IDs and revisions for setCell, replaceSource or editSource. Returns a saved receipt or conflict.")]
     async fn update_knowledge(&self, Parameters(a):Parameters<Update>)->CallToolResult {self.call("context.update",a).await}

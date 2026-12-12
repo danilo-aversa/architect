@@ -1,5 +1,7 @@
 # Documents and registers
 
+For Knowledge and document authoring, keep prose concise. Use [native blocks](blocks.md) for branching flows, data readers will edit independently, trends or shared references. Check the create tool for `blockEdits` before planning a second write.
+
 Use search_project for a targeted question that spans multiple shared domains. Prefer the narrowest domains; the default searches enabled Knowledge, architecture, documents, work, files, symbols, register and GitHub cache domains (imports/calls require explicit domain selection). It returns compact pointers within one budget, not full records. Check each domain state and more flag; an unavailable/partial index is not evidence of absence. Expand with the domain-specific search or exact-ID getter, not by requesting all data.
 
 For documents, document_outline returns section IDs, parent IDs, one-based depth and revisions. Pass ancestorId to browse or search only descendants of a known section. Keep the same ancestor and query on continuation. Call get_document_section with the section id, exact revision and bodyOffset of the match (zero for the beginning). The selected document supplies documentId when omitted. Read the returned text in value. Continue with the same revision and nextOffset only if needed. A stale outlineRevision requires restarting the outline search. Archived sections and unshared documents remain unavailable.

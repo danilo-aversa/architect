@@ -107,18 +107,18 @@ fn save_section(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
 fn save_section_in(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     let d=id(a,"documentId")?;let i=id(a,"id")?;let title=field(a,"title",256,true)?.trim();ensure!(!title.contains(['\r','\n']),"Section title must be one line");let body=field(a,"body",MAX_BODY,false)?;
     active(&doc(tx,p,d)?)?;
-    let before=if a["revision"].is_null(){None}else{Some(section(&tx,d,i)?)};
+    let before=if a["revision"].is_null(){None}else{Some(section(tx,d,i)?)};
     if let Some(current)=&before {
         ensure!(current["archived"]==false && current["revision"]==a["revision"],"Section changed or archived; reload");
     }
-    let body=content_blocks::prepare_body(&tx,&content_blocks::Owner{project:p,kind:"section",id:i},
+    let body=content_blocks::prepare_body(tx,&content_blocks::Owner{project:p,kind:"section",id:i},
         before.as_ref().and_then(|v|v["body"].as_str()).unwrap_or(""),body,a.get("blockEdits"),&a["blockAccess"])?;
     let action=if a.get("revision").map_or(true,Value::is_null){
         let parent=optional_id(a,"parentId")?;
-        ensure!(depth(&tx,d,parent)?<MAX_DEPTH,"Maximum section depth reached");
+        ensure!(depth(tx,d,parent)?<MAX_DEPTH,"Maximum section depth reached");
         let count:i64=tx.query_row("SELECT count(*) FROM document_sections WHERE document_id=?",[d],|r|r.get(0))?;
         ensure!(count<MAX_SECTIONS,"Document section limit reached");
-        let pos=next_position(&tx,d)?;
+        let pos=next_position(tx,d)?;
         tx.execute(&format!("INSERT INTO document_sections(id,document_id,parent_id,position,title,body,updated_at) VALUES(?,?,?,?,?,?,{NOW})"),params![i,d,parent,pos,title,body])?;
         "document.section.created"
     }else{
@@ -531,8 +531,8 @@ fn shared_section_create(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let receipt=|v:&Value,c:&Connection|->Result<Value>{Ok(json!({"saved":true,"documentId":d,"id":i,"revision":v["revision"],"outlineRevision":outline_stamp(c,d)?}))};
     // Do not mistake unrelated IDs, changed payloads or archived sections for a retry.
     let existing:Option<Value>=tx.query_row(&format!("SELECT {SECTION} FROM document_sections WHERE document_id=? AND id=?"),params![d,i],section_row).optional()?;
+    let owner=content_blocks::Owner{project:p,kind:"section",id:i};
     if !a["blockEdits"].is_null() {
-        let owner=content_blocks::Owner{project:p,kind:"section",id:i};
         let mut input=a.clone();
         input["revision"]=Value::Null;
         depth(&tx,d,parent)?;
@@ -545,6 +545,7 @@ fn shared_section_create(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     }
     if let Some(v)=existing{
         ensure!(v["revision"]=="1"&&v["archived"]==false&&v["title"]==title&&v["body"]==body&&v["parentId"].as_str()==parent,"Section ID already exists with different content or revision");
+        content_blocks::create::check_text_retry(&tx,&owner,body)?;
         return receipt(&v,&tx);
     }
     ensure!(outline_stamp(&tx,d)?==expected,"Document outline changed; retrieve current outline");
