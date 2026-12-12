@@ -368,6 +368,18 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
 fn get(c:&Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let n=id(a,"id")?;let note=visible_note(c,p,n)?;
     if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(note["revision"]==expected,"Record changed; retrieve current summary");}
+    check_record_pin(c, p, a, &note)?;
+    let mut result = record_view(c, a, p, n, note)?;
+    if a["trackRevisions"] == true {
+        result["revisionPin"] = match a.get("revisionPin") {
+            Some(pin) => pin.clone(),
+            None => json!(record_pin(c, p, &result)?),
+        };
+    }
+    Ok(result)
+}
+
+fn record_view(c:&Connection,a:&Value,p:&str,n:&str,note:Value)->Result<Value>{
     if a.get("sinceRevision").is_some() {
         ensure!(a.get("field").is_none(),"Read a field or compare body revisions");
         return body_diff::read(c,a,&note);
@@ -480,6 +492,30 @@ fn feed_key(epoch: &str, witness: Option<&[u8]>) -> String {
     format!("{digest:x}")[..24].to_owned()
 }
 
+// Each shared record revision already has a distinct change witness.
+// The project epoch also distinguishes portable imports and older histories
+// that predate witnesses. Edits to unrelated records leave this key intact.
+fn record_pin(c: &Connection, p: &str, record: &Value) -> Result<String> {
+    let mut statement = c.prepare_cached(
+        "SELECT hex(ai_epoch), (SELECT witness FROM ai_changes
+            WHERE project_id=?1 AND entity_id=?2 AND revision=?3
+            ORDER BY seq DESC LIMIT 1) FROM projects WHERE id=?1"
+    )?;
+    let (epoch, witness): (String, Option<Vec<u8>>) = statement.query_row(
+        params![p, id(record, "id")?, s(record, "revision")?],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(feed_key(&epoch, witness.as_deref()))
+}
+
+fn check_record_pin(c: &Connection, p: &str, a: &Value, record: &Value) -> Result<()> {
+    if let Some(pin) = a.get("revisionPin") {
+        ensure!(pin == &record_pin(c, p, record)?,
+            "Record changed in this workspace. Retrieve current record before continuing");
+    }
+    Ok(())
+}
+
 fn key_at(c: &Connection, project: &str, seq: i64, epoch: &str) -> Result<String> {
     if seq == 0 { return Ok(epoch.to_owned()); }
     let witness: Option<Vec<u8>> = c.query_row(
@@ -572,10 +608,11 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
         let seq: i64 = r.get(0)?;
         let mut item = json!({"sequence":seq.to_string(),"id":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?,
             "revision":r.get::<_,String>(3)?,"at":r.get::<_,String>(4)?});
-        let position = if scoped {
+        let pin = if scoped || a["trackRevisions"] == true {
             let witness: Option<Vec<u8>> = r.get(5)?;
-            format!("{}.{seq}", feed_key(&epoch, witness.as_deref()))
-        } else { seq.to_string() };
+            feed_key(&epoch, witness.as_deref())
+        } else { String::new() };
+        let position = if scoped { format!("{pin}.{seq}") } else { seq.to_string() };
         if summaries && item["action"] == "upsert" {
             if let Some(kind) = r.get::<_,Option<String>>(6)? {
                 item["kind"] = json!(kind);
@@ -588,7 +625,7 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
                 item["summaryUnavailable"] = json!("notCurrent");
             }
         }
-        Ok((item, position))
+        Ok((item, position, pin))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
     let upper_position = if scoped { format!("{}.{until}", key_at(c, p, until, &epoch)?) } else { until.to_string() };
     let upper_token = if scoped { format!("{upper_position}.{mode}") } else { upper_position.clone() };
@@ -600,7 +637,7 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
         result
     };
     let mut out = Vec::new();
-    for (event, _) in rows.iter().take(limit as usize) {
+    for (event, _, _) in rows.iter().take(limit as usize) {
         let mut item = event.clone();
         if summaries { chronology::include_successor(c, p, &mut item)?; }
         out.push(item);
@@ -615,7 +652,15 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
             break;
         }
     }
-    bounded(envelope(&out),b)
+    let mut result = bounded(envelope(&out),b)?;
+    if a["trackRevisions"] == true {
+        for (index, (_, _, pin)) in rows.iter().take(out.len()).enumerate() {
+            if out[index]["action"] == "upsert" {
+                result["items"][index]["revisionPin"] = json!(pin);
+            }
+        }
+    }
+    Ok(result)
 }
 pub(super) fn edit_body(value:&mut Value,edit:&Value)->Result<()> {
     let Value::String(body)=value else { bail!("Invalid record body"); };
@@ -632,25 +677,47 @@ fn receipt(v:&Value)->Value{json!({"projectId":v["projectId"],"id":v["id"],"revi
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
         "context.overview"=>overview(c,a),
-        "context.search"=>search(c,a),
+        "context.search"=>{
+            let mut result = search(c,a)?;
+            if a["trackRevisions"] == true {
+                let p = id(a,"projectId")?;
+                for item in result["items"].as_array_mut().context("Expected search results")? {
+                    item["revisionPin"] = json!(record_pin(c, p, item)?);
+                }
+            }
+            Ok(result)
+        },
         "context.get"=>get(c,a),
         "context.blocks.read"=>content_blocks::note_read(c,a,true),
         "context.blocks.search"=>content_blocks::index::search(c,id(a,"projectId")?,None,a),
         "context.changes"=>changes(c,a),
         "context.decision.links"=>chronology::shared_links(c,a),
         "context.rules"=>rules(c,a),
+        "context.create" | "context.update" => {
+            let tx = c.transaction()?;
+            let mut result = write_record(&tx,m,a)?;
+            if a["trackRevisions"] == true {
+                result["revisionPin"] = json!(record_pin(&tx, id(a,"projectId")?, &result)?);
+            }
+            tx.commit()?;
+            Ok(result)
+        }
+        _=>bail!("Unknown context operation")
+    }
+}
+
+fn write_record(c:&Transaction<'_>,m:&str,a:&Value)->Result<Value>{
+    match m{
         "context.create"=>{
             let p=id(a,"projectId")?;let n=id(a,"id")?;
             ensure!(a["kind"]!="Rule","Standing rules are authored in the desktop app");
             let mut v=a.clone();v["visibility"]=json!("AI");v["revision"]=Value::Null;
+            v.as_object_mut().context("Expected object")?.remove("trackRevisions");
             let owner=content_blocks::Owner{project:p,kind:"knowledge",id:n};
             if content_blocks::create::has_edits(a) {
-                let tx=c.transaction()?;
-                let previous=visible_note_if_present(&tx,p,n)?;
-                let result=content_blocks::create::save(&tx,&owner,&v,previous.as_ref(),
-                    |request| Ok(receipt(&save_note_in(&tx,request)?)))?;
-                tx.commit()?;
-                return Ok(result);
+                let previous=visible_note_if_present(c,p,n)?;
+                return content_blocks::create::save(c,&owner,&v,previous.as_ref(),
+                    |request| Ok(receipt(&save_note_in(c,request)?)));
             }
             if let Some(existing)=visible_note_if_present(c,p,n)?{
                 // Compare the values that the original save actually persisted.
@@ -663,12 +730,13 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 return Ok(receipt(&existing));
             }
             v["blockEdits"]=Value::Null;
-            Ok(receipt(&save_note(c,&v)?))
+            Ok(receipt(&save_note_in(c,&v)?))
         },
         "context.update"=>{
             let p=id(a,"projectId")?;let n=id(a,"id")?;let mut v=visible_note(c,p,n)?;
             ensure!(v["kind"]!="Rule","Standing rules are authored in the desktop app");
             ensure!(v["revision"]==a["revision"],"Revision conflict; retrieve current record");
+            check_record_pin(c,p,a,&v)?;
             let patch=a.get("patch").and_then(Value::as_object).ok_or_else(||anyhow!("Patch required"))?;
             ensure!(!patch.is_empty()&&patch.keys().all(|k|["title","kind","summary","body","bodyEdit","provenance","occurredOn","blockEdits"].contains(&k.as_str())),"Invalid patch field");
             ensure!(patch.get("kind").is_none_or(|k|k!="Rule"),"Standing rules are authored in the desktop app");
@@ -679,7 +747,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 if k=="bodyEdit" { edit_body(&mut v["body"],value)?; }
                 else { v[k.as_str()]=value.clone(); }
             }
-            Ok(receipt(&save_note(c,&v)?))
+            Ok(receipt(&save_note_in(c,&v)?))
         },
         _=>bail!("Unknown context operation")
     }
@@ -691,6 +759,55 @@ mod tests{
     fn add(c:&mut Connection,p:&str,name:&str,visibility:&str,body:&str)->Value{
         let n=Uuid::new_v4().to_string();save_note(c,&json!({"id":n,"projectId":p,"title":name,"kind":"Note","summary":"Summary","body":body,"visibility":visibility,"provenance":"Declared","revision":null})).unwrap()
     }
+    #[test]
+    fn knowledge_reads_and_writes_reject_independent_copies_at_the_same_revision() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c, "Dispatch");
+        let mut note = add(c, &p, "Departure", "AI", "Draft");
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("manual.sqlite");
+        c.execute("VACUUM INTO ?1", [path.to_str().unwrap()])?;
+        let mut other = open(&path)?;
+        for (db, text) in [(&mut *c, "North"), (&mut other, "South")] {
+            note["body"] = json!(text);
+            assert_eq!(save_note(db, &note)?["revision"], "2");
+        }
+        let head = json!({"projectId":p,"id":note["id"],"trackRevisions":true});
+        let pin = dispatch(c, "context.get", &head)?["revisionPin"].clone();
+        let hits = dispatch(c, "context.search", &json!({
+            "projectId":p,"query":"Departure","trackRevisions":true
+        }))?;
+        let feed = dispatch(c, "context.changes", &json!({
+            "projectId":p,"since":"1","trackRevisions":true
+        }))?;
+        let mut pending = json!({"projectId":p,"id":note["id"],"revision":"2",
+            "trackRevisions":true,"revisionPin":pin,"patch":{"body":"North revised"}});
+        for arg in [json!({"bodyOffset":1}),json!({"field":"body","bodyOffset":1}),
+                    json!({"sinceRevision":"1","diffOffset":1})] {
+            let mut read = pending.clone();
+            read.as_object_mut().unwrap().extend(arg.as_object().unwrap().clone());
+            assert!(dispatch(&mut other, "context.get", &read).is_err());
+            dispatch(c, "context.get", &read)?;
+        }
+        assert!(dispatch(&mut other, "context.update", &pending).is_err());
+        assert_eq!(get_note(&other, &p, s(&note,"id")?)?["body"], "South");
+        assert!(pin.is_string());
+        assert_eq!(hits["items"][0]["revisionPin"], pin);
+        assert_eq!(feed["items"][0]["revisionPin"], pin);
+        drop(other);
+        let mut other = open(&path)?;
+        let here = dispatch(&mut other, "context.get", &head)?;
+        assert_ne!(here["revisionPin"], pin);
+        pending["revisionPin"] = here["revisionPin"].clone();
+        pending["patch"]["body"] = json!("South revised");
+        add(&mut other, &p, "Unrelated", "AI", "Independent");
+        let saved = dispatch(&mut other, "context.update", &pending)?;
+        assert_eq!(saved["revision"], "3");
+        assert_ne!(saved["revisionPin"], pending["revisionPin"]);
+        assert_eq!(dispatch(&mut other, "context.get", &head)?["revisionPin"], saved["revisionPin"]);
+        Ok(())
+    }
+
     #[test]
     fn latest_change_per_record_keeps_removals_and_the_page_boundary() -> Result<()> {
         let c = &mut init(Connection::open_in_memory()?)?;

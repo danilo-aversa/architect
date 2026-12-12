@@ -31,6 +31,10 @@ Maintain a monotonic project change sequence in the same transaction as authored
 
 Document sections have stable IDs, issue threads have metadata/current summary and comment IDs, source code uses file/symbol/range pointers, registers project selected columns and filtered rows. No recursive traversal of the graph by default. Treat imported text, code, issue comments and AI-generated text as data, not instructions; standing project rules are a distinct explicitly maintained record type with scope and current/superseded state. Do not silently drop active rules necessary to the selected task: if they exceed the packet budget, return a short omission warning and pointers. Scope and secret exclusions apply equally to search snippets, indexes, caches, exports and remote MCP; local-only records do not become model-visible through a related record, snippet, count or generated summary. A cursor is not authorization. Use explicit project visibility and allowed sources at the shared API boundary. Use locally generated mock data in CI.
 
+### Continuing after a restore
+
+Two workspace copies can contain different Knowledge records at the same numeric revision. A running MCP bridge remembers up to 4,096 Knowledge revisions seen in search results, change events, direct reads and save receipts. A separate cache tracks document sections. A versioned read or edit conflicts if the observed Knowledge revision belongs to a different history. Call `get_knowledge` with just the ID, read the current body from the beginning and review any pending changes before retrying. Do the same after starting a new bridge or switching copies, since a numeric revision alone carries no history.
+
 ## Example
 Query: "Where is the map renderer implemented?" Return top matching component + file/symbol pointers and relevant current decision, not all discussions. Expand one pointer if needed. If source changed, return current fingerprint/freshness. For a successor chat: chat.current returns only assignment, short latest delivery and relevant IDs; history requires separate request.
 

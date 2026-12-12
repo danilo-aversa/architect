@@ -1,7 +1,8 @@
 //! Local MCP transport. The desktop owns the database and authorizes every call.
 mod source;
 mod block_schema;
-mod section_pins;
+mod revision_pins;
+use revision_pins::RevisionPins;
 use source::{AcquirePrototype, PrototypeSourceRead, SourceEdit, SourceOp, SourcePurge, ResolveElement, SourcePreview};
 use anyhow::{anyhow, ensure, Context, Result};
 use rmcp::{handler::server::wrapper::Parameters, model::{CallToolResult, ContentBlock}, schemars, tool, tool_router, ServiceExt, transport::stdio};
@@ -19,7 +20,8 @@ struct Config { port:u16, token:String, project_id:String }
 struct Architect {
     config_path: PathBuf,
     project: Arc<Mutex<Option<String>>>,
-    sections: Arc<Mutex<section_pins::SectionPins>>,
+    sections: Arc<Mutex<RevisionPins>>,
+    records: Arc<Mutex<RevisionPins>>,
 }
 fn read_config(path:&Path)->Result<Config>{
     let file=std::fs::File::open(path).context("No grant for the selected project; enable project access in Architect")?;
@@ -55,6 +57,17 @@ fn limit_tool_result(result: CallToolResult, budget: Option<u64>) -> CallToolRes
 }
 
 impl Architect {
+    fn pins(&self, method: &str) -> Result<Option<std::sync::MutexGuard<'_, RevisionPins>>> {
+        let pins = match method {
+            "document.shared.outline" | "document.shared.get"
+            | "document.shared.create" | "document.shared.update" => &self.sections,
+            "context.get" | "context.search" | "context.changes"
+            | "context.create" | "context.update" => &self.records,
+            _ => return Ok(None),
+        };
+        Ok(Some(pins.lock().map_err(|_| anyhow!("Revision context unavailable"))?))
+    }
+
     // Fingerprint the actual schema published by rmcp (including nested step types).
     fn preview_fingerprint() -> &'static str {
         static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -76,11 +89,8 @@ impl Architect {
         }
         if let Some(obj)=params.as_object_mut(){obj.retain(|k,v|k=="value"||!v.is_null()||(k=="revision"&&method=="architecture.shared.prototype.source.edit"));}
         params["projectId"]=json!(config.project_id);
-        let track_sections = matches!(method, "document.shared.outline" | "document.shared.get"
-            | "document.shared.create" | "document.shared.update");
-        let sections = || self.sections.lock().map_err(|_| anyhow!("Section context unavailable"));
-        if track_sections {
-            sections()?.prepare(&config.project_id, &mut params);
+        if let Some(pins) = self.pins(method)? {
+            pins.prepare(&config.project_id, &mut params);
         }
         let mut frame=serde_json::to_vec(&json!({"token":config.token,"method":method,"params":params}))?;
         ensure!(frame.len()<=1024*1024,"Request too large"); frame.push(b'\n');
@@ -103,9 +113,10 @@ impl Architect {
                 else{Err(anyhow!("{message}"))}
             }
         }).await.context("Architect request timed out; retrieve the record before retrying a write")??;
-        if track_sections {
-            let refresh = method == "document.shared.get" && params["revision"].is_null();
-            sections()?.observe(&config.project_id, &mut response, refresh);
+        if let Some(mut pins) = self.pins(method)? {
+            let refresh = matches!(method, "document.shared.get" | "context.get")
+                && params["revision"].is_null();
+            pins.observe(&config.project_id, &mut response, refresh);
         }
         if method=="context.overview" {
             *self.project.lock().map_err(|_|anyhow!("Project context unavailable"))?=Some(config.project_id);
@@ -868,7 +879,7 @@ async fn main()->Result<()>{
     ensure!(args.next().is_none(),"Unexpected argument");
     ensure!(config.is_absolute(),"Use the explicit absolute Architect connection path");
     let project=read_config(&config).ok().map(|c|c.project_id);
-    let service=Architect{config_path:config,project:Arc::new(Mutex::new(project)),sections:Default::default()}.serve(stdio()).await?;
+    let service=Architect{config_path:config,project:Arc::new(Mutex::new(project)),sections:Default::default(),records:Default::default()}.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
 }
@@ -1013,7 +1024,7 @@ mod selected_project_tests {
                 reader.get_mut().write_all(reply.as_bytes()).await.unwrap();
             }
         });
-        let bridge=Architect{config_path:path.clone(),project:Arc::new(Mutex::new(None)),sections:Default::default()};
+        let bridge=Architect{config_path:path.clone(),project:Arc::new(Mutex::new(None)),sections:Default::default(),records:Default::default()};
         let set=|project:&str,token:&str|std::fs::write(&path,json!({"port":port,"token":token.repeat(64),"projectId":project}).to_string());
         assert!(bridge.request("context.overview",json!({})).await.is_err());
         set("one","a")?;

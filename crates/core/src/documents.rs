@@ -543,7 +543,7 @@ fn shared_section_create(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     if content_blocks::create::has_edits(a) {
         let mut input=a.clone();
         // The retry ledger must remain independent of bridge capabilities.
-        input.as_object_mut().context("Expected object")?.remove("trackSections");
+        input.as_object_mut().context("Expected object")?.remove("trackRevisions");
         input["revision"]=Value::Null;
         depth(tx,d,parent)?;
         return content_blocks::create::save(tx,&owner,&input,existing.as_ref(),|request|{
@@ -575,7 +575,7 @@ fn outline_stamp(c: &Connection, d: &str) -> Result<String> {
 }
 
 fn check_section_pin(c: &Connection, d: &str, i: &str, a: &Value) -> Result<()> {
-    if let Some(pin) = a.get("sectionPin") {
+    if let Some(pin) = a.get("revisionPin") {
         ensure!(pin == &document_stamp(c, d, Some(i))?,
             "Section changed in this workspace. Retrieve current section metadata before continuing");
     }
@@ -636,16 +636,16 @@ fn shared_sections(c: &mut Connection, p: &str, m: &str, a: &Value) -> Result<Va
         "document.shared.create" => shared_section_create(&tx, p, a)?,
         _ => shared_document(&tx, p, m, a)?,
     };
-    if a["trackSections"] == true {
+    if a["trackRevisions"] == true {
         let d = id(a, "documentId")?;
         let attach = |v: &mut Value| -> Result<()> {
-            v["sectionPin"] = json!(document_stamp(&tx, d, Some(id(v, "id")?))?);
+            v["revisionPin"] = json!(document_stamp(&tx, d, Some(id(v, "id")?))?);
             Ok(())
         };
         if let Some(items) = result.get_mut("items").and_then(Value::as_array_mut) {
             for item in items { attach(item)?; }
-        } else if m == "document.shared.get" && a["sectionPin"].is_string() {
-            result["sectionPin"] = a["sectionPin"].clone();
+        } else if m == "document.shared.get" && a["revisionPin"].is_string() {
+            result["revisionPin"] = a["revisionPin"].clone();
         } else {
             attach(&mut result)?;
         }
@@ -900,20 +900,20 @@ mod tests{
 
         // A section can be read with or without a preceding outline. The
         // bridge keeps the same private stamp in either case.
-        let head = json!({"projectId":p,"documentId":d,"id":parent["id"],"trackSections":true});
+        let head = json!({"projectId":p,"documentId":d,"id":parent["id"],"trackRevisions":true});
         let meta = dispatch(c, "document.shared.get", &head)?;
-        assert!(meta["sectionPin"].is_string());
+        assert!(meta["revisionPin"].is_string());
         let outline = dispatch(c, "document.shared.outline", &json!({
-            "projectId":p,"documentId":d,"trackSections":true
+            "projectId":p,"documentId":d,"trackRevisions":true
         }))?;
-        assert_eq!(outline["items"][1]["sectionPin"], meta["sectionPin"]);
+        assert_eq!(outline["items"][1]["revisionPin"], meta["revisionPin"]);
         let mut window = head.clone();
         window["revision"] = meta["revision"].clone();
         window["bodyOffset"] = json!(1);
-        window["sectionPin"] = meta["sectionPin"].clone();
+        window["revisionPin"] = meta["revisionPin"].clone();
         let mut edit = head.clone();
         edit["revision"] = meta["revision"].clone();
-        edit["sectionPin"] = meta["sectionPin"].clone();
+        edit["revisionPin"] = meta["revisionPin"].clone();
         edit["body"] = json!("Changed");
         for (method, args) in [("document.shared.get", &window), ("document.shared.update", &edit)] {
             let err = dispatch(&mut other, method, args).unwrap_err();
@@ -921,16 +921,16 @@ mod tests{
         }
         assert_eq!(outline_stamp(&other, &d)?, east);
         let here = dispatch(&mut other, "document.shared.get", &head)?;
-        assert_ne!(here["sectionPin"], meta["sectionPin"]);
-        window["sectionPin"] = here["sectionPin"].clone();
+        assert_ne!(here["revisionPin"], meta["revisionPin"]);
+        window["revisionPin"] = here["revisionPin"].clone();
         assert_eq!(dispatch(&mut other, "document.shared.get", &window)?["value"], "ast");
         create(c, &p, &d, "Unrelated", None);
-        window["sectionPin"] = meta["sectionPin"].clone();
+        window["revisionPin"] = meta["revisionPin"].clone();
         assert_eq!(dispatch(c, "document.shared.get", &window)?["value"], "est");
         let receipt = dispatch(c, "document.shared.update", &edit)?;
         assert_eq!(receipt["revision"], "4");
-        assert_ne!(receipt["sectionPin"], meta["sectionPin"]);
-        assert_eq!(receipt["sectionPin"], dispatch(c, "document.shared.get", &head)?["sectionPin"]);
+        assert_ne!(receipt["revisionPin"], meta["revisionPin"]);
+        assert_eq!(receipt["revisionPin"], dispatch(c, "document.shared.get", &head)?["revisionPin"]);
         Ok(())
     }
 
@@ -948,15 +948,15 @@ mod tests{
                     "summary":"","payload":{"source":"flowchart LR\nA-->B"}}]
             });
             let mut tracked_input = input.clone();
-            tracked_input["trackSections"] = json!(true);
+            tracked_input["trackRevisions"] = json!(true);
             let create = "document.shared.create";
             let request = |track: bool| if track { &tracked_input } else { &input };
             let mut first = dispatch(c, create, request(tracked))?;
             let mut retry = dispatch(c, create, request(!tracked))?;
-            assert_eq!(first["sectionPin"].is_string(), tracked);
-            assert_eq!(retry["sectionPin"].is_string(), !tracked);
+            assert_eq!(first["revisionPin"].is_string(), tracked);
+            assert_eq!(retry["revisionPin"].is_string(), !tracked);
             for receipt in [&mut first, &mut retry] {
-                receipt.as_object_mut().unwrap().remove("sectionPin");
+                receipt.as_object_mut().unwrap().remove("revisionPin");
             }
             assert_eq!(first, retry);
             assert_eq!(first["blocks"][0]["revision"], "1");

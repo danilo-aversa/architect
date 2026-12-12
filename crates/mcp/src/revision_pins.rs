@@ -3,31 +3,31 @@
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 
-// Keep several full outlines (at most 1,000 sections each), never their text.
+// Each domain can keep several full outlines or search pages, never their text.
 const CAPACITY: usize = 4096;
 type Key = (String, String, i64);
 
 #[derive(Default)]
-pub(super) struct SectionPins {
+pub(super) struct RevisionPins {
     pins: HashMap<Key, String>,
     order: VecDeque<Key>,
 }
 
-fn key(project: &str, section: &Value) -> Option<Key> {
+fn key(project: &str, item: &Value) -> Option<Key> {
     // Section IDs are unique across the store. A get may omit documentId
     // because the desktop supplies it from the current grant.
     Some((
         project.to_owned(),
-        section["id"].as_str()?.to_owned(),
-        section["revision"].as_str()?.parse().ok()?,
+        item["id"].as_str()?.to_owned(),
+        item["revision"].as_str()?.parse().ok()?,
     ))
 }
 
-impl SectionPins {
+impl RevisionPins {
     pub(super) fn prepare(&self, project: &str, params: &mut Value) {
-        params["trackSections"] = json!(true);
+        params["trackRevisions"] = json!(true);
         if let Some(pin) = key(project, params).and_then(|k| self.pins.get(&k)) {
-            params["sectionPin"] = json!(pin);
+            params["revisionPin"] = json!(pin);
         }
     }
 
@@ -42,12 +42,12 @@ impl SectionPins {
     }
 
     fn remember(&mut self, project: &str, item: &mut Value, refresh: bool) {
-        let Some(Value::String(pin)) = item.as_object_mut().and_then(|v| v.remove("sectionPin"))
+        let Some(Value::String(pin)) = item.as_object_mut().and_then(|v| v.remove("revisionPin"))
         else {
             return;
         };
         let Some(k) = key(project, item) else { return };
-        // Browsing another outline must not silently rebase a pending edit.
+        // Browsing a list must not silently rebase a pending edit.
         // Only a fresh metadata request may replace a same-numbered pin.
         if let Some(previous) = self.pins.get_mut(&k) {
             if refresh {
@@ -71,16 +71,16 @@ mod tests {
 
     #[test]
     fn pins_stay_private_and_only_metadata_rebinds_divergent_revisions() {
-        let mut pins = SectionPins::default();
+        let mut pins = RevisionPins::default();
         let item = json!({"id":"a","revision":"2"});
-        let mut outline = json!({"items":[{"id":"a","revision":"2","sectionPin":"north"}]});
+        let mut outline = json!({"items":[{"id":"a","revision":"2","revisionPin":"north"}]});
         pins.observe("p", &mut outline, false);
         assert_eq!(outline["items"][0], item);
-        let mut different = json!({"id":"a","revision":"2","sectionPin":"south"});
+        let mut different = json!({"id":"a","revision":"2","revisionPin":"south"});
         pins.observe("p", &mut different.clone(), false);
         let mut req = json!({"id":"a","documentId":"d","revision":"02"});
         pins.prepare("p", &mut req);
-        assert_eq!(req["sectionPin"], "north");
+        assert_eq!(req["revisionPin"], "north");
         for (project, mut input) in [
             ("other", item.clone()),
             ("p", json!({"id":"a"})),
@@ -88,12 +88,12 @@ mod tests {
             ("p", json!({"id":"a","revision":"3"})),
         ] {
             pins.prepare(project, &mut input);
-            assert!(input.get("sectionPin").is_none());
-            assert_eq!(input["trackSections"], true);
+            assert!(input.get("revisionPin").is_none());
+            assert_eq!(input["trackRevisions"], true);
         }
         pins.observe("p", &mut different, true);
         assert_eq!(different, item);
         pins.prepare("p", &mut different);
-        assert_eq!(different["sectionPin"], "south");
+        assert_eq!(different["revisionPin"], "south");
     }
 }
