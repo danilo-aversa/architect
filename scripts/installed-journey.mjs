@@ -194,6 +194,87 @@ async function checkBackup(projectId){
   await call("context.changes",{projectId,since:resumeCursor});
   console.log("PASS backup isolation, original and restored revisions diverged safely, stale cursor refused");
 }
+async function blocksJourney(){
+  await start("road");
+  const {id:projectId}=await call("project.create",{name:"Fleet capacity planning",root:null});
+  const source=join(dest,"resources","core","architect-mcp.exe");
+  async function connect(){
+    const config=await page.evaluate(async p=>{
+      await window.architect.mcpSelectProject(p);
+      return (await window.architect.mcpEnable(p,true,{},"local")).configPath;
+    },projectId);
+    return async()=>{
+      const peer=openPrototypeMcp(source,config);
+      await peer.start();
+      assert.equal((await peer.call("project_overview",{})).projectId,projectId);
+      return peer;
+    };
+  }
+  const id=randomUUID(),rowId=randomUUID(),columnId=randomUUID(),path="index.html";
+  const quote="Livraisons à Lyon 🚚";
+  const html=n=>"<main>"+quote+" <output>"+n+"</output></main>";
+  const table={id:randomUUID(),op:"put",kind:"table",title:"Depot capacity",summary:"Vans per shift",
+    afterText:quote,payload:{columns:[{id:randomUUID(),title:"Depot",type:"text"},{id:columnId,title:"Vans",type:"number"}],
+    rows:[{id:rowId,cells:["007",0]},{id:randomUUID(),cells:["008",12]}]}};
+  const widget={id:randomUUID(),op:"put",kind:"interactive",title:"Capacity board",summary:"Vans available today",
+    payload:{manifest:{kind:"web-static",entry:path},operations:[{op:"put",path,text:html(0)}]}};
+  const request={id,title:"Peak capacity",kind:"Decision",provenance:"Declared",body:quote+"\n\nUse the dispatch limit.",
+    summary:"Coordinate with the depot",blockEdits:[widget,table]};
+  const check=async(client,revision,n)=>{
+    const data=await client.call("read_content_blocks",{id,revision,blockId:table.id,view:"data",
+      rowMatch:{columnTitle:"Depot",value:"007"},columnTitles:["Vans"]});
+    assert.deepEqual(data.items[0].payload.rows[0].cells,[n]);
+    const file=await client.call("read_content_blocks",{id,revision,blockId:widget.id,blockRevision:revision,view:"source",path});
+    assert.equal(file.source.text,html(n));
+    return file.source.hash;
+  };
+  const make=await connect(),clients=await Promise.all([make(),make()]);
+  let winning;
+  try{
+    const receipt=await clients[0].call("create_knowledge",request);
+    assert.deepEqual(receipt.blocks.map(b=>b.id),[table.id,widget.id]);
+    assert.deepEqual(await clients[1].call("create_knowledge",request),receipt);
+    const hash=await check(clients[1],"1",0);
+    const modify=(n,expectedHash)=>({id,revision:"1",patch:{blockEdits:[
+      {op:"setCell",id:table.id,blockRevision:"1",rowId,columnId,value:n},
+      {op:"editSource",id:widget.id,blockRevision:"1",operations:[{op:"patch",path,expectedHash,
+        startByte:0,endByte:Buffer.byteLength(html(0)),text:html(n)}]}
+    ]}});
+    assert.equal((await clients[0].raw("update_knowledge",modify(4,"0".repeat(64)))).isError,true);
+    assert.equal((await call("note.get",{projectId,id})).revision,"1");
+    assert.equal(await check(clients[1],"1",0),hash);
+    const attempts=await Promise.all(clients.map((client,i)=>client.raw("update_knowledge",modify(i+8,hash))));
+    assert.equal(attempts.filter(x=>!x.isError).length,1,JSON.stringify(attempts));
+    winning=8+attempts.findIndex(x=>!x.isError);
+    console.log("PASS mixed creation and replay, atomic failure, two competing clients. Accepted",winning);
+  }finally{await Promise.all(clients.map(c=>c.close()));}
+  const stopped=app.waitForEvent("close",{timeout:15000});
+  assert.equal(app.process().kill(),true);
+  await stopped;
+  app=null;
+  await start("road",false);
+  async function verify(label){
+    const reader=await (await connect())();
+    try{
+      assert.equal((await call("note.get",{projectId,id})).revision,"2");
+      await check(reader,"1",0);
+      await check(reader,"2",winning);
+      const hits=await reader.call("read_content_blocks",{query:"Depot capacity"});
+      assert.ok(hits.items.some(item=>item.parentId===id&&item.id===table.id));
+      console.log("PASS",label,"table and interactive source match in both revisions, block search finds the correct parent");
+    }finally{await reader.close();}
+  }
+  await verify("after abrupt process exit");
+  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},file);
+  const receipt=await page.evaluate(p=>window.architect.exportPortableProject(p),projectId);
+  assert.equal(receipt.counts.content_block_versions,4);
+  await app.close();
+  await start("arrivals");
+  assert.equal((await importFile()).project.id,projectId);
+  await app.close();
+  await start("arrivals",false);
+  await verify("after transfer and restart");
+}
 async function registerJourney(){
   await start("fleet");
   const {id:projectId}=await call("project.create",{name:"Depot migration",root:null});
@@ -668,6 +749,7 @@ try {
   else if(expected.scenario==="maintenance") await maintenanceJourney();
   else if(expected.scenario==="github") await githubJourney();
   else if(expected.scenario==="register") await registerJourney();
+  else if(expected.scenario==="blocks") await blocksJourney();
   else if(expected.scenario==="portable") await portableJourney();
   else throw Error("Unknown installed scenario");
 } finally {
