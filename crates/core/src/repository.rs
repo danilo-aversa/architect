@@ -1764,6 +1764,22 @@ fn inspect(_: Here) {}
         fs::remove_dir_all(temp).unwrap();
     }
     #[test]
+    fn exact_symbol_search_includes_compact_decimal_conditionals() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        for (name, expression) in [("dense", "dim?.5:1"), ("spaced", "dim ? .5 : 1"), ("zero", "dim?0.5:1")] {
+            let function = "export function opacity(dim:boolean)";
+            fs::write(root.join(format!("{name}.ts")), format!("{function}{{return {expression}}}")).unwrap();
+            fs::write(root.join(format!("{name}.tsx")), format!("{function}{{return <div style={{{{opacity:{expression}}}}} />}}")).unwrap();
+        }
+        let snapshot = scan(&root, None, &job(), true).unwrap();
+        let query = json!({"query":"opacity","kind":"symbols","matchMode":"exact","limit":8});
+        let result = semantic_search(&snapshot, &query).unwrap();
+        assert_eq!(result["items"].as_array().unwrap().len(), 6);
+        assert_eq!(result["partial"], false);
+    }
+
+    #[test]
     fn semantic_name_hits_precede_path_only_hits_across_pages() {
         let temp = std::env::temp_dir().join(format!("architect-ranked-symbols-{}", Uuid::new_v4()));
         fs::create_dir(&temp).unwrap();

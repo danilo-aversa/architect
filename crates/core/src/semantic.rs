@@ -15,7 +15,7 @@ pub(crate) const MAX_CALLS_PER_FILE: usize = 256;
 pub(crate) const MAX_REFERENCES_PER_FILE: usize = 256;
 pub(crate) const MAX_REFERENCES_TOTAL: usize = 100_000;
 const MAX_NAME_BYTES: usize = 256;
-pub(crate) const VERSION: &str = "syntax-v5/ts0.25.10-rs0.24.2-js0.23.1-ts0.23.2";
+pub(crate) const VERSION: &str = "syntax-v6/ts0.25.10-rs0.24.2-js0.23.1-ts0.23.2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Grammar { Rust, JavaScript, TypeScript, Tsx }
@@ -325,6 +325,47 @@ fn reference_fact(kind: &'static str, node: Node<'_>, expression: Node<'_>, sour
     })
 }
 
+// The pinned TS/TSX lexer consumes ?. before a digit as optional chaining.
+// Retry a failed parse with whitespace before the fraction. Undo the inserted
+// bytes on the tree so every observation still addresses the original source.
+#[allow(deprecated)]
+fn decimal_conditionals(parser: &mut Parser, source: &[u8], cancel: &AtomicBool, started: Instant) -> Option<tree_sitter::Tree> {
+    use tree_sitter::{InputEdit, Point};
+    let remaining = || Duration::from_millis(150).checked_sub(started.elapsed());
+    const MAX_EDITS: usize = 64;
+    let mut edits = Vec::new();
+    let mut spaced = Vec::new();
+    let mut from = 0;
+    let mut row = 0;
+    let mut line_start = 0;
+    for (i, bytes) in source.windows(3).enumerate() {
+        if !bytes.starts_with(b"?.") || !bytes[2].is_ascii_digit() { continue; }
+        if edits.len() >= MAX_EDITS || cancel.load(Ordering::Relaxed) { return None; }
+        for &byte in &source[from..=i] {
+            spaced.push(byte);
+            if byte == b'\n' { row += 1; line_start = spaced.len(); }
+        }
+        let at = spaced.len();
+        let point = Point::new(row, at - line_start);
+        edits.push(InputEdit {
+            start_byte: at, old_end_byte: at + 1, new_end_byte: at,
+            start_position: point, old_end_position: Point::new(row, point.column + 1), new_end_position: point,
+        });
+        spaced.push(b' ');
+        from = i + 1;
+    }
+    if edits.is_empty() { return None; }
+    spaced.extend_from_slice(&source[from..]);
+    parser.set_timeout_micros(remaining()?.as_micros().max(1) as u64);
+    let mut tree = parser.parse(&spaced, None)?;
+    if tree.root_node().has_error() { return None; }
+    for edit in edits.iter().rev() {
+        if cancel.load(Ordering::Relaxed) || remaining().is_none() { return None; }
+        tree.edit(edit);
+    }
+    Some(tree)
+}
+
 #[allow(deprecated)]
 pub(crate) fn analyze(grammar:Grammar,source:&[u8],cancel:&AtomicBool,max_facts:usize)->Analysis{
     if source.len()>MAX_PARSE_BYTES{return Analysis::empty(grammar,"too-large");}
@@ -335,7 +376,13 @@ pub(crate) fn analyze(grammar:Grammar,source:&[u8],cancel:&AtomicBool,max_facts:
     // Supported in the pinned Tree-sitter version. A fresh parser prevents timeout
     // state from contaminating the next file. Cancellation is checked between files.
     parser.set_timeout_micros(150_000);
-    let Some(tree)=parser.parse(source,None)else{return Analysis::empty(grammar,"parse-timeout");};
+    let started = Instant::now();
+    let Some(mut tree)=parser.parse(source,None)else{return Analysis::empty(grammar,"parse-timeout");};
+    if tree.root_node().has_error() && matches!(grammar, Grammar::TypeScript | Grammar::Tsx) {
+        if let Some(recovered) = decimal_conditionals(&mut parser, source, cancel, started) {
+            tree = recovered;
+        }
+    }
     let root=tree.root_node();let syntax_errors=root.has_error();
     let mut result=Analysis{grammar,facts:Vec::new(),calls:Vec::new(),calls_partial:syntax_errors,references:Vec::new(),references_partial:grammar.supports_type_references()&&syntax_errors,status:"complete",syntax_errors};
     let max=max_facts.min(MAX_FACTS_PER_FILE);
@@ -402,6 +449,34 @@ mod tests{
         assert!(a.facts.iter().any(|f|f.name=="actual"));assert!(!a.facts.iter().any(|f|f.name=="fake"));
         for f in &a.facts{assert_eq!(&src[f.range.start..f.range.end],f.name);assert!(f.declaration.start<=f.range.start&&f.range.end<=f.declaration.end);}
         let later=a.facts.iter().find(|f|f.name=="later").unwrap();assert_eq!(later.range.line,6);assert_eq!(later.range.column,4);
+    }
+    #[test]
+    fn compact_decimal_conditionals_keep_declarations_and_original_ranges() {
+        for (grammar, expr) in [
+            (Grammar::TypeScript, "dim?.5:1"),
+            (Grammar::Tsx, "<div style={{opacity:dim?.5:1}} />"),
+            (Grammar::TypeScript, "dim?.05:other?.25e-2:1"),
+        ] {
+            let src=format!("/* 🌊 */ export function opacity(dim:boolean){{return {expr}}} export function later(){{return api?.get()}}");
+            let a=parse(grammar,&src);
+            assert!(!a.syntax_errors, "{src}");
+            for name in ["opacity","later"] {
+                let fact=a.facts.iter().find(|f| f.name==name).unwrap();
+                assert_eq!(&src[fact.range.start..fact.range.end],name);
+                assert_eq!(fact.range.column,src.find(name).unwrap()+1);
+                assert!(src[fact.declaration.start..fact.declaration.end].ends_with('}'));
+            }
+        }
+        let lines = "import './v?.5';\r\nfunction shade(){return dim?.5:dark?.25:1}\r\nfunction next(){}";
+        let parsed = parse(Grammar::TypeScript, lines);
+        assert!(!parsed.syntax_errors);
+        assert!(parsed.facts.iter().any(|f| f.is_import && f.name == "./v?.5"));
+        let next = parsed.facts.iter().find(|f| f.name == "next").unwrap();
+        assert_eq!((next.range.line, next.range.column), (3, 10));
+        assert_eq!(&lines[next.range.start..next.range.end], "next");
+        let invalid=parse(Grammar::TypeScript,"function broken(){return dim?.5:}");
+        assert!(invalid.syntax_errors);
+        assert!(invalid.facts.iter().all(|f|f.name!="broken"));
     }
     #[test]fn typescript_static_imports_and_symbols(){
         let src="import {x} from './x';\nexport {y} from '../y';\ninterface Model { id: string }\nconst run = () => x();\nconst text = 'import fake from \"bad\"';\nimport('./dynamic');";
