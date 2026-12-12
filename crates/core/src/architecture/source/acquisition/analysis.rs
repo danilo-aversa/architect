@@ -49,6 +49,66 @@ pub(super) fn clean(original: &str, base: &str, design: &str) -> String {
         .into_owned()
 }
 
+// An ordinal is a useful first identity for an unlabelled control, but it
+// changes when a sibling is inserted. Match unchanged, unique opening tags
+// and their immediate text before computing the three-way merge. Never
+// rewrite an authored marker or use the designer's edits as upstream evidence.
+pub(super) fn reconcile(base: &str, old: &Source, next: &mut String, new: &Source) {
+    if old.facts.anchors == 0 || new.facts.anchors == 0 || old.hash == new.hash {
+        return;
+    }
+    fn unique(text: &str) -> BTreeMap<(&str, &str), Option<&str>> {
+        let mut keys = BTreeMap::new();
+        for cap in GENERATED.captures_iter(text) {
+            let marker = cap.get(0).unwrap();
+            let Some((_, tag)) = text[..marker.start()].rsplit_once('<') else {
+                continue;
+            };
+            let tail = text[marker.end()..]
+                .split(['<', '\n', '\r'])
+                .next()
+                .unwrap();
+            let id = cap.get(1).unwrap().as_str();
+            keys.entry((tag, tail.trim()))
+                .and_modify(|v| *v = None)
+                .or_insert(Some(id));
+        }
+        keys
+    }
+    // A project may use the same prefix for its own identifiers. Check the
+    // recorded source fingerprints before treating these attributes as ours.
+    let original = |text: &str| digest(GENERATED.replace_all(text, "").as_bytes());
+    if original(base) != old.hash || original(next) != new.hash {
+        return;
+    }
+    let previous = unique(base);
+    let mut matched = BTreeMap::new();
+    let mut reserved = BTreeSet::new();
+    for (signature, candidate) in unique(next) {
+        if let (Some(id), Some(prior)) = (candidate, previous.get(&signature).copied().flatten()) {
+            matched.insert(id, prior);
+            reserved.insert(prior);
+        }
+    }
+    if matched.iter().all(|(id, prior)| id == prior) {
+        return;
+    }
+    *next = GENERATED
+        .replace_all(next, |cap: &regex::Captures| {
+            let id = &cap[1];
+            if let Some(prior) = matched.get(id) {
+                format!(" data-architect-id=\"{prior}\"")
+            } else if reserved.contains(id) {
+                // The new sibling was assigned a key retained by a moved element.
+                let hash = digest(format!("{}\0{id}", new.hash).as_bytes());
+                format!(" data-architect-id=\"acq-{}\"", &hash[..24])
+            } else {
+                cap[0].to_owned()
+            }
+        })
+        .into_owned();
+}
+
 // The opening tag has already been isolated by the HTML walker. For inline
 // code use the same raw-text end as that walker and parse JS without injecting
 // any JSX annotations into the enclosing HTML.
@@ -434,6 +494,38 @@ mod tests {
             .map(String::from)
             .collect()
         );
+    }
+
+    #[test]
+    fn refresh_preserves_unique_reordered_jsx_and_authored_controls() {
+        let inspect_source = |text: &str| {
+            let (annotated, facts) = inspect("Menu.tsx", text).unwrap();
+            (
+                annotated,
+                Source {
+                    hash: digest(text.as_bytes()),
+                    facts,
+                },
+            )
+        };
+        let (base, old) = inspect_source(
+            r#"const Menu=()=> <><button>Open</button><button>Archive</button><button data-architect-id="user">Done</button></>"#,
+        );
+        let fresh = r#"const Menu=()=> <><button>Archive</button><button>New</button><button>Open</button><button data-architect-id="user">Done</button></>"#;
+        let (mut text, new) = inspect_source(fresh);
+        reconcile(&base, &old, &mut text, &new);
+        let ids = |s: &str| {
+            GENERATED
+                .captures_iter(s)
+                .map(|c| c[1].to_owned())
+                .collect::<Vec<_>>()
+        };
+        let original = ids(&base);
+        let current = ids(&text);
+        assert_eq!(current[0], original[1]);
+        assert_eq!(current[2], original[0]);
+        assert!(!original.contains(&current[1]));
+        assert_eq!(clean(fresh, &text, &text), fresh);
     }
 
     #[test]
