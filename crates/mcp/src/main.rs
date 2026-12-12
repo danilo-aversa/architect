@@ -1,5 +1,6 @@
 //! Local MCP transport. The desktop owns the database and authorizes every call.
 mod source;
+mod block_schema;
 use source::{AcquirePrototype, PrototypeSourceRead, SourceEdit, SourceOp, SourcePurge, ResolveElement, SourcePreview};
 use anyhow::{anyhow, ensure, Context, Result};
 use rmcp::{handler::server::wrapper::Parameters, model::{CallToolResult, ContentBlock}, schemars, tool, tool_router, ServiceExt, transport::stdio};
@@ -196,12 +197,16 @@ struct BodyEdit { old_text:String, new_text:String }
 #[serde(tag="op", rename_all="camelCase", rename_all_fields="camelCase")]
 enum BlockEdit {
     Put { id:String, block_revision:Option<String>, body_offset:Option<u64>,
-        kind:String, title:String, summary:String, payload:Value },
-    SetCell { id:String, block_revision:String, row_id:String, column_id:String, value:Value },
+        #[schemars(with = "block_schema::Kind")] kind:String, title:String, summary:String,
+        /// Object for this kind. Use UUIDs for table columns and rows, cells in column order.
+        #[schemars(schema_with = "block_schema::payload")] payload:Value },
+    SetCell { id:String, block_revision:String, row_id:String, column_id:String,
+        #[schemars(with = "Scalar")] value:Value },
     /// Replace one exact unique passage in a diagram or SVG source.
     ReplaceSource { id:String, block_revision:String, old_text:String, new_text:String },
-    /// Modify files through the same revisioned source operations as executable prototypes.
-    EditSource { id:String, block_revision:String, manifest:Option<Value>, operations:Vec<SourceOp> },
+    EditSource { id:String, block_revision:String,
+        #[schemars(with = "Option<block_schema::Manifest>")] manifest:Option<Value>,
+        #[schemars(with = "Vec<block_schema::FileEdit>")] operations:Vec<SourceOp> },
     Move { id:String, block_revision:String, body_offset:u64 },
     Remove { id:String, block_revision:String },
 }

@@ -29,14 +29,14 @@ pub enum SourceEncoding {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
-enum RuntimeKind {
+pub(super) enum RuntimeKind {
     WebStatic,
     WebModule,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
-enum Viewport {
+pub(super) enum Viewport {
     Responsive,
     Fixed,
 }
@@ -53,7 +53,7 @@ struct LibraryPin {
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-struct SourceAnchor {
+pub(super) struct SourceAnchor {
     id: String,
     path: String,
     r#match: String,
