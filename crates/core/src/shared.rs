@@ -429,25 +429,6 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
 mod tests{
     use super::*;
     #[test]
-    fn a_complete_action_can_cost_less_than_its_truncation_marker() -> Result<()> {
-        let prefix="a".repeat(120);
-        let original=json!({"nextActionExcerpt":prefix,"objectiveExcerpt":"b".repeat(200)});
-        let limit=context::wire_size(&original)?;
-        for (ending, expected) in [(" r59.",true),("🚚🚚🚚abc",true),("🚚🚚🚚abcd",false),("\"\"\"\"",false)] {
-            let work=json!({"nextAction":format!("{prefix}{ending}"),"objective":"b".repeat(500)});
-            let mut view=original.clone();
-            let clipped=clipped_work_fields(&view,&work);
-            assert_eq!(fit_work_fields(&mut view,&work,clipped,0)?,0);
-            assert!(fits(&view,limit)?);
-            assert_eq!(view["nextActionExcerpt"]==work["nextAction"],expected);
-            let fields=if expected { json!(["objective"]) } else { json!(["nextAction","objective"]) };
-            assert_eq!(view["truncatedFields"],fields);
-            assert!(s(&view,"objectiveExcerpt")?.len()>=149);
-        }
-        Ok(())
-    }
-
-    #[test]
     fn work_handoff_keeps_late_constraints_and_marks_exact_field_reads() -> Result<()> {
         let c = &mut init(Connection::open_in_memory()?)?;
         let project = crate::dispatch(c, "project.create", &json!({"name":"Dispatch"}))?["id"].clone();
@@ -509,6 +490,25 @@ mod tests{
                 assert!(expected.starts_with(s(item, key)?));
                 assert_eq!(fields.contains(&json!(field)), item[key] != full["value"]);
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_complete_action_can_cost_less_than_its_truncation_marker() -> Result<()> {
+        let prefix="a".repeat(120);
+        let original=json!({"nextActionExcerpt":prefix,"objectiveExcerpt":"b".repeat(200)});
+        let limit=context::wire_size(&original)?;
+        for (ending, expected) in [(" r59.",true),("🚚🚚🚚abc",true),("🚚🚚🚚abcd",false),("\"\"\"\"",false)] {
+            let work=json!({"nextAction":format!("{prefix}{ending}"),"objective":"b".repeat(500)});
+            let mut view=original.clone();
+            let clipped=clipped_work_fields(&view,&work);
+            assert_eq!(fit_work_fields(&mut view,&work,clipped,0)?,0);
+            assert!(fits(&view,limit)?);
+            assert_eq!(view["nextActionExcerpt"]==work["nextAction"],expected);
+            let fields=if expected { json!(["objective"]) } else { json!(["nextAction","objective"]) };
+            assert_eq!(view["truncatedFields"],fields);
+            assert!(s(&view,"objectiveExcerpt")?.len()>=149);
         }
         Ok(())
     }
