@@ -15,7 +15,7 @@ const FIXTURE: &str = "architect-fixture.js";
 const CACHE: &str = ".acquired/";
 const MAX_BYTES: usize = 24 * 1024 * 1024;
 const MAX_FILES: usize = 768;
-const ANALYSIS_VERSION: u32 = 4;
+const ANALYSIS_VERSION: u32 = 5;
 
 #[derive(Serialize, Deserialize)]
 struct Source {
