@@ -445,6 +445,19 @@ struct ArchitecturePatch {
     #[serde(skip_serializing_if="Option::is_none")]
     #[schemars(with="Option<serde_json::Map<String,Value>>")]
     model:Option<Value>,
+    /// Existing field, operation or state. Send its ID and only changed properties. Omit model and kind.
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    #[schemars(schema_with="model_item_edit")]
+    model_item:Option<Value>,
+}
+fn model_item_edit(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type":"object","required":["id"],"minProperties":2,"additionalProperties":false,
+        "properties":{
+            "id":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},
+            "type":{"type":"string"},"required":{"type":"boolean"},"protocol":{"type":"string"},
+            "input":{"type":"string"},"output":{"type":"string"},"errors":{"type":"string"}
+        }
+    })
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct ArchitectureUpdate { id:String,revision:String,patch:ArchitecturePatch }
@@ -703,7 +716,7 @@ impl Architect {
     async fn architecture_relationships(&self, Parameters(a):Parameters<ArchitectureRelations>)->CallToolResult {self.call("architecture.shared.relations",a).await}
     #[tool(description="Architecture write grant. Create with a fresh UUID and a model object. Use fields for data/events, operations for interfaces/contracts, states/initialState/transitions for machines, version/role for technology, ui for UI patterns and {} for components. Read back before retrying.")]
     async fn create_architecture_entity(&self, Parameters(a):Parameters<ArchitectureCreate>)->CallToolResult {self.call("architecture.shared.create",a).await}
-    #[tool(description="Patch named fields at the exact revision with Architecture write access. A model replaces the entire object. Read field=model first and parse its complete JSON.")]
+    #[tool(description="Architecture write access. Patch at the exact revision. For one modelItem use the ID from get_architecture_entity with itemName. A full model replaces all items, so read field=model first.")]
     async fn update_architecture_entity(&self, Parameters(a):Parameters<ArchitectureUpdate>)->CallToolResult {self.call("architecture.shared.update",a).await}
     #[tool(description="Page native frames/nodes or external project library component contracts (section library), externalScreens, externalNodes (screen ID or name). Accepts the registered library Design system record or a Prototype. Supply exact record revision on continuation. The external response identifies libraryId and libraryRevision.")]
     async fn read_prototype(&self, Parameters(a):Parameters<PrototypeRead>)->CallToolResult {self.call("architecture.shared.prototype.read",a).await}
@@ -835,6 +848,12 @@ mod selected_project_tests {
         let patch = &update["$defs"]["ArchitecturePatch"];
         assert!(patch.get("required").is_none());
         assert_eq!(patch["properties"]["model"]["type"], json!(["object","null"]));
+        let item = &patch["properties"]["modelItem"];
+        assert_eq!(item["required"], json!(["id"]));
+        assert_eq!(item["properties"]["required"]["type"], "boolean");
+        let change = json!({"id":"a","revision":"1","patch":{"modelItem":{"id":"b","required":false}}});
+        let field: ArchitectureUpdate = serde_json::from_value(change.clone())?;
+        assert_eq!(serde_json::to_value(field)?,change);
         let operations = &edit["properties"]["operations"];
         assert_eq!(operations["minItems"], 1);
         assert_eq!(operations["items"]["type"], "object");

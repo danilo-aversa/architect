@@ -912,6 +912,29 @@ fn shared_edge_scope(c:&Connection,p:&str,a:&Value,e:&Value)->Result<()>{
     }
     Ok(())
 }
+// Select by the stable ID returned from a named read. The usual save path still
+// validates the entire model, including unique names and state transitions.
+fn edit_model_item(entity: &mut Value, changes: &Value) -> Result<()> {
+    let collection = match s(entity, "kind")? {
+        "Data entity" | "Event" => "fields",
+        "Interface" | "Contract" => "operations",
+        "State machine" => "states",
+        _ => bail!("This entity has no editable fields, operations or states"),
+    };
+    let key = id(changes, "id")?;
+    let patch = changes.as_object().context("Expected a model item object")?;
+    ensure!(patch.len() > 1, "Supply the item ID and at least one changed property");
+    let item = entity["model"][collection].as_array_mut()
+        .and_then(|items| items.iter_mut().find(|row| row["id"] == key))
+        .ok_or_else(|| anyhow!("No matching item ID in {collection} at this revision"))?;
+    for (name, value) in patch {
+        if name == "id" { continue; }
+        let current = item.get_mut(name)
+            .ok_or_else(|| anyhow!("Unknown property for {collection}"))?;
+        *current = value.clone();
+    }
+    Ok(())
+}
 fn shared_write(c:&mut Connection,p:&str,m:&str,a:&Value)->Result<Value>{
     ensure!(a["architectureWrite"]==true,"Architecture write sharing not enabled");
     let i=id(a,"id")?;
@@ -923,7 +946,16 @@ fn shared_write(c:&mut Connection,p:&str,m:&str,a:&Value)->Result<Value>{
             let patch=a.get("patch").and_then(Value::as_object).ok_or_else(||anyhow!("Patch required"))?;
             ensure!(!patch.is_empty(),"Patch required");
             let mut merged=old;
-            for (key,value) in patch{ensure!(["name","kind","status","description","model"].contains(&key.as_str())&&!value.is_null(),"Invalid architecture patch field");merged[key]=value.clone();}
+            for (key,value) in patch {
+                if key == "modelItem" {
+                    ensure!(!patch.contains_key("model") && !patch.contains_key("kind"),
+                        "Use modelItem without changing kind or replacing model");
+                    edit_model_item(&mut merged, value)?;
+                } else {
+                    ensure!(["name","kind","status","description","model"].contains(&key.as_str())&&!value.is_null(),"Invalid architecture patch field");
+                    merged[key]=value.clone();
+                }
+            }
             save_entity(c,p,&merged)?
         },
         "architecture.shared.archive"|"architecture.shared.restore"=>archive(c,p,a,"entity",m.ends_with(".archive"))?,
@@ -1657,6 +1689,49 @@ mod tests{
         study_req["projectId"]=json!(q);study_req["id"]=json!(uid());assert!(dispatch(&mut c,"architecture.save",&study_req).is_err());
         let shared=dispatch(&mut c,"architecture.shared.get",&json!({"projectId":p,"id":proto,"revision":"1","historical":true,"field":"model","budgetBytes":4096})).unwrap();
         assert_eq!(shared["revision"],"1");
+    }
+    #[test]
+    fn one_model_item_update_preserves_siblings_and_checks_scope_before_mutation() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c);
+        let id = uid();
+        let key = uid();
+        let request = json!({"projectId":p,"id":id,"name":"Station","kind":"Data entity","status":"Planned",
+            "description":"Transfers","model":{"fields":[
+                {"id":key,"name":"Stop","type":"string","required":true,"description":"Stop name"},
+                {"id":uid(),"name":"Order","type":"number","required":true}
+            ]}});
+        dispatch(&mut c, "architecture.save", &request).unwrap();
+        let before = entity(&c,&p,&id).unwrap();
+        let mut edit = json!({"projectId":p,"architectureWrite":true,"id":id,"revision":"1",
+            "patch":{"description":"Accessible transfers","modelItem":{"id":key,"required":false}}});
+        let method = "architecture.shared.update";
+        for bad in [
+            json!({"id":key}),json!({"id":uid(),"name":"Missing"}),json!({"name":"No ID"}),
+            json!({"id":key,"protocol":"POST"}),json!({"id":key,"required":"false"}),
+            json!({"id":key,"name":"order"}),json!({"id":key,"description":null})
+        ] {
+            let mut denied = edit.clone();
+            denied["patch"]["modelItem"] = bad;
+            assert!(dispatch(&mut c, method, &denied).is_err());
+        }
+        for (k,v) in [("model", json!({})), ("kind",json!("Event"))] {
+            let mut mixed = edit.clone();
+            mixed["patch"][k] = v;
+            assert!(dispatch(&mut c, method, &mixed).is_err());
+        }
+        edit["architectureWrite"] = json!(false);
+        assert!(dispatch(&mut c, method, &edit).is_err());
+        assert_eq!(entity(&c,&p,&id).unwrap(), before);
+        edit["architectureWrite"] = json!(true);
+        assert_eq!(dispatch(&mut c, method, &edit).unwrap()["revision"], "2");
+        assert!(dispatch(&mut c, method, &edit).is_err());
+        let after = entity(&c,&p,&id).unwrap();
+        let mut expected = before["model"].clone();
+        expected["fields"][0]["required"] = json!(false);
+        assert_eq!(after["model"],expected);
+        assert_eq!(after["description"],"Accessible transfers");
+        assert_eq!(historical_entity(&c,&p,&id,"1").unwrap()["model"],before["model"]);
     }
     #[test]
     fn contract_operation_windows_follow_the_selected_revision() {
