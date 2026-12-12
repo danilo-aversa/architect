@@ -343,10 +343,11 @@ fn set_cell(tx:&Transaction<'_>,p:&str,t:&str,a:&Value)->Result<Value>{
         ON CONFLICT(register_id,row_id,column_id) DO UPDATE SET value=excluded.value,revision=excluded.revision,updated_at=excluded.updated_at"),params![t,r,k,v.to_string(),next])?;
     receipt(next)
 }
-pub(super) fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
-    let mut meta=detail(c,p,t)?;
+// Use the same project-scoped detail that was used to select the columns.
+// Callers load it from this connection, never from client arguments.
+pub(super) fn query_rows(c:&Connection,meta:&Value,a:&Value)->Result<Value>{
+    let p=id(meta,"projectId")?;let t=id(meta,"id")?;
     let include_references=a["includeReferences"]!=false;
-    if include_references { add_column_source_links(c,t,&mut meta)?; }
     let cols=meta["columns"].as_array().unwrap();let valid:HashSet<&str>=cols.iter().filter_map(|v|v["id"].as_str()).collect();
     let selected:HashSet<&str>=if let Some(v)=a.get("columnIds"){
         let arr=v.as_array().ok_or_else(||anyhow!("Invalid column selection"))?;ensure!(!arr.is_empty()&&arr.len()<=MAX_COLS as usize,"Invalid column selection");
@@ -428,7 +429,7 @@ pub(super) fn query(c:&Connection,p:&str,t:&str,a:&Value)->Result<Value>{
     }
     let count:i64=c.query_row("SELECT count(*) FROM register_rows WHERE register_id=?",[t],|r|r.get(0))?;
     let next=if ids.len()>items.len(){Some(offset+items.len() as i64)}else{None};
-    Ok(json!({"register":meta,"items":items,"totalRows":count,"nextOffset":next}))
+    Ok(json!({"items":items,"totalRows":count,"nextOffset":next}))
 }
 
 // Import is deliberately text-only: no coercion of identifiers, dates, zeroes,
@@ -616,7 +617,13 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             Ok(json!({"rows":rows}))
         },
         "register.export.csv"=>export_csv(c,p,t,Path::new(field(a,"path",16384,true)?)),
-        "register.query"=>query(c,p,t,a),
+        "register.query"=>{
+            let mut meta=detail(c,p,t)?;
+            if a["includeReferences"]!=false {add_column_source_links(c,t,&mut meta)?;}
+            let mut result=query_rows(c,&meta,a)?;
+            result["register"]=meta;
+            Ok(result)
+        },
         "register.column.preview"=>edit_column(c,p,t,a,false),
         "register.column.update"=>edit_column(c,p,t,a,true),
         "register.cell.get"=>{table(c,p,t)?;let r=id(a,"rowId")?;let k=id(a,"columnId")?;ensure_row(c,t,r)?;let col=column(c,t,k)?;

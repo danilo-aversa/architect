@@ -22,14 +22,22 @@ export async function makeBrowserExample(data){
 <button id="finish">Finish last</button>
 <button id="remove">Remove last</button>
 <a href="help.html?topic=review">Help</a>
+<a href="#/completed">Completed</a>
+<p id="route"></p>
+<output id="products"></output>
+<output id="person"></output>
 </main>
 <script type="module">
 import "./start.ts";
 import {describe} from "./ui.js";
 const {label}=await (await fetch("./labels.json")).json();
 const summary=document.querySelector("#summary");
+function route(){
+ document.querySelector("#route").textContent=location.hash==="#/completed"?"Completed reviews":"All reviews";
+}
+route();addEventListener("hashchange",route);
 async function render(){
- const response=await fetch("/api/tasks?sort=title");
+ const response=await fetch("/api/tasks?sort=id");
  if(!response.ok){summary.textContent="Offline "+response.status;return;}
  const tasks=await response.json();
  summary.textContent=describe(label,tasks);
@@ -45,12 +53,21 @@ async function save(path,method,payload){
  await render();
 }
 await render();
+async function products(page){
+ const {items,total}=await (await fetch(\`/api/products?sort=price&limit=1&page=\${page}\`)).json();
+ document.querySelector("#products").textContent=items?.length?items[0].name+" / "+total:"No products";
+}
+async function person(id){
+ const response=await fetch("/api/users/"+id);
+ if(response.ok)document.querySelector("#person").textContent=(await response.json()).email;
+}
+await products(1);await person(2);
 </script></body></html>`);
  await write("start.ts",'import "@fontsource/space-grotesk/400.css"; const ready:boolean = true;');
  await write("base.css",`@import "@fontsource/ibm-plex-sans/400.css"; main{font:18px 'Space Grotesk';max-width:560px;margin:auto} h1{font:400 30px 'IBM Plex Sans'}`);
  await write("labels.json",JSON.stringify({label:"Reviews"}));
  await write("ui.js",'export function describe(label,tasks){ const last=tasks.at(-1); return label+" "+tasks.length+(last?" "+last.title+(last.completed?" done":""):""); }');
- await write("help.html",'<h1>Review help</h1><a href="index.html">Return to board</a>');
+ await write("help.html",'<h1 id="topic">Review help</h1><a href="index.html">Return to board</a><script>document.getElementById("topic").textContent+=" "+new URLSearchParams(location.search).get("topic");</script>');
  for(const [name,size] of [["badge",28],["large",56],["paper",2]]){
   await write(name+".svg",'<svg xmlns="http://www.w3.org/2000/svg" width="'+size+'" height="'+size+'"><circle cx="12" cy="12" r="11" fill="teal"/></svg>');
  }
@@ -68,7 +85,38 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
   assert.ok(faces>0,"Expected a loaded "+family+" face");
  }
  assert.equal(await observe("document.querySelector('img').naturalWidth>0"),true);
+ await screen("Linen folder / 2");await screen("sam.lee@example.test");
+ const readApi=async path=>observe("fetch("+JSON.stringify(path)+").then(async r=>({code:r.status,total:r.headers.get('x-total-count'),value:await r.json()}))");
+ const second=await readApi("/api/products?sort=price&limit=1&page=2");
+ assert.equal(second.value.items[0].name,"Graphite notebook");assert.equal(second.value.total,2);
+ const query=await readApi("/api/products?q=NOTE&offset=0&limit=10");
+ assert.equal(query.total,"1");assert.equal(query.value.items.length,1);
+ assert.equal((await readApi("/api/users?role=viewer")).value[0].email,"sam.lee@example.test");
+ assert.equal((await readApi("/api/tasks?completed=false")).value[0].id,2);
+ assert.equal((await readApi("/api/users/300")).code,404);
+ assert.equal((await readApi("/api/products?limit=invalid")).value.items.length,2);
+ console.log("PASS dynamic queries, collection envelope, order, pagination, filters, item details and missing record");
  const target=async key=>({anchor:await observe("document.getElementById('"+key+"').dataset.architectId")});
+ const status=await preview("1",{operation:"status"});
+ const presets=status.scenarios.items;
+ assert.equal(presets.length,5);
+ for(const [label,key,expected] of [["help.html?topic=review","topic","Review help review"],["#/completed","route","Completed reviews"]]){
+  const preset=presets.find(s=>s.label===label);
+  assert.ok(preset,"Missing discovered scenario "+label);
+  await select(preset.id);await screen(expected);
+  const element=await target(key);
+  for(const start of [{scenario:preset.id},{parameters:preset.parameters}]){
+   const shot=await preview("1",{...start,element});
+   assert.equal(shot.conditions.readiness.status,"settled",shot.conditions.readiness.reason);
+   assert.equal(shot.element.text,expected);
+  }
+  console.log("PASS discovered launch, capture and replay",label);
+ }
+ for(const parameters of [{acquiredPage:"../other.html"},{acquiredPage:"ui.js"},{acquiredQuery:"architect.scenario=empty"},{acquiredHash:"#//invalid"}]){
+  const result=await client.raw("ui_source_preview",{id,revision:"1",operation:"capture",parameters});
+  assert.equal(result.isError,true,JSON.stringify(parameters));
+ }
+ await select("populated");await screen("All reviews");
  const summary=await target("summary");
  const reference="architect:element/"+id+"/"+summary.anchor+"?r=1";
  const resolved=await client.call("resolve_prototype_element",{reference});
@@ -82,6 +130,8 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  assert.equal(demo.element.text,"Reviews 2 Review the prototype");
  for(const [scenario,text] of [["empty","Reviews 0"],["unavailable","Offline 503"],["populated","Reviews 2 Review the prototype"]]){
   await select(scenario);await screen(text);
+  if(scenario==="empty")assert.deepEqual((await readApi("/api/products")).value.items,[]);
+  if(scenario==="unavailable")assert.equal((await readApi("/api/users/1")).code,503);
  }
  await snapshot("board");
  const read=async revision=>client.call("read_prototype_source",{id,revision,path:"index.html"});
@@ -114,6 +164,8 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  assert.match(trial.text,/Add task/);assert.doesNotMatch((await read(edit.revision)).text,/Add task/);
  const refreshed=await acquire("refresh",{revision:edit.revision,requestId:randomUUID(),planHash:plan.planHash});
  assert.equal(refreshed.acquisition.parsed,1);
+ const latest=await preview(refreshed.revision,{operation:"status"});
+ assert.deepEqual(latest.scenarios.items,presets);
  await screen("Team queue");await screen("Add task");
  assert.equal((await target("summary")).anchor,summary.anchor);
  const accepted=await preview(refreshed.revision,{element:summary});

@@ -15,6 +15,10 @@ pub(super) struct Facts {
     pub anchors: usize,
     pub dynamic: bool,
     pub endpoints: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub envelopes: BTreeSet<(String, String)>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub routes: BTreeSet<String>,
 }
 static CSS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)(?:url\(\s*|@import\s+)["']?([^"'\s)]+)"#).unwrap());
@@ -160,6 +164,122 @@ fn literal<'a>(n: Node, src: &'a str) -> Option<&'a str> {
         .then(|| &s[1..s.len() - 1])
 }
 
+// A changing query or final record identifier does not change the service
+// collection. Never evaluate expressions or guess the host, path or middle
+// route segments.
+fn fetch_prefix<'a>(n: Node, src: &'a str) -> Option<&'a str> {
+    let (prefix, one_value) = match n.kind() {
+        "template_string" => {
+            let fragment = n.named_child(0)?;
+            if fragment.kind() != "string_fragment"
+                || n.named_child(1)?.kind() != "template_substitution"
+            {
+                return None;
+            }
+            (&src[fragment.byte_range()], n.named_child_count() == 2)
+        }
+        "binary_expression" => {
+            let left = n.child_by_field_name("left")?;
+            let right = n.child_by_field_name("right")?;
+            if src[left.end_byte()..right.start_byte()].trim() != "+" {
+                return None;
+            }
+            (literal(left, src)?, true)
+        }
+        _ => return None,
+    };
+    (prefix.starts_with('/')
+        && !prefix.starts_with("//")
+        && prefix.len() > 1
+        && (prefix.contains('?') || (one_value && prefix.ends_with('/'))))
+    .then_some(prefix)
+}
+
+// Only infer an envelope when a direct JSON consumer selects a known list
+// field. The generated mapping stays editable in the browser fixture.
+fn response_field<'a>(mut n: Node, src: &'a str, endpoint: &str) -> Option<&'a str> {
+    let collection = endpoint.rsplit('/').next()?;
+    let list = |key: &str| {
+        matches!(key, "data" | "items" | "results" | "records" | "rows") || key == collection
+    };
+    let mut decoded = false;
+    for _ in 0..12 {
+        n = n.parent()?;
+        match n.kind() {
+            "parenthesized_expression" | "await_expression" => {}
+            "member_expression" if !decoded => {
+                if &src[n.child_by_field_name("property")?.byte_range()] != "json" {
+                    return None;
+                }
+                n = n.parent()?;
+                if n.kind() != "call_expression" {
+                    return None;
+                }
+                decoded = true;
+            }
+            "member_expression" if decoded => {
+                let key = &src[n.child_by_field_name("property")?.byte_range()];
+                return list(key).then_some(key);
+            }
+            "variable_declarator" if decoded => {
+                let pattern = n.child_by_field_name("name")?;
+                if pattern.kind() != "object_pattern" {
+                    return None;
+                }
+                let mut fields = pattern.walk();
+                let mut matches = pattern.named_children(&mut fields).filter_map(|field| {
+                    let key = field.child_by_field_name("key").unwrap_or(field);
+                    let value = &src[key.byte_range()];
+                    list(value).then_some(value)
+                });
+                let key = matches.next()?;
+                return matches.next().is_none().then_some(key);
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn route_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+fn hash_route(value: &str) -> bool {
+    value.len() <= 120
+        && value
+            .strip_prefix("#/")
+            .is_some_and(|path| path.split('/').all(route_segment))
+}
+
+fn route(facts: &mut Facts, value: &str) {
+    // Ordinary fragments scroll the document. Templates are not destinations.
+    if facts.routes.len() < 64 && hash_route(value) {
+        facts.routes.insert(value.to_owned());
+    }
+}
+
+pub(super) fn destination(page: &str, link: &str) -> (String, String, String) {
+    let (path, hash) = link.split_at(link.find('#').unwrap_or(link.len()));
+    let hash = if hash_route(hash) { hash } else { "" };
+    // Omit the entire query if it contains session-specific fields.
+    let safe = |field: &str| {
+        field.split_once('=').is_some_and(|(key, value)| {
+            matches!(key, "page" | "tab" | "section" | "view" | "lang" | "topic")
+                && route_segment(value)
+        })
+    };
+    let query = path
+        .split_once('?')
+        .map(|(_, q)| q)
+        .filter(|q| q.len() <= 120 && q.split('&').all(safe))
+        .unwrap_or("");
+    (page.to_owned(), query.to_owned(), hash.to_owned())
+}
+
 fn owner<'a>(mut n: Node, src: &'a str) -> &'a str {
     while let Some(p) = n.parent() {
         if matches!(
@@ -242,16 +362,34 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                     }
                 }
             }
+            "binary_expression" | "assignment_expression" => {
+                if let (Some(left), Some(right)) = (
+                    n.child_by_field_name("left"),
+                    n.child_by_field_name("right"),
+                ) {
+                    if matches!(
+                        &src[left.byte_range()],
+                        "location.hash" | "window.location.hash"
+                    ) && matches!(
+                        src[left.end_byte()..right.start_byte()].trim(),
+                        "=" | "===" | "=="
+                    ) {
+                        if let Some(value) = literal(right, src) {
+                            route(facts, value);
+                        }
+                    }
+                }
+            }
             "call_expression" | "new_expression" => {
                 let call = n
                     .child_by_field_name("function")
                     .or_else(|| n.child_by_field_name("constructor"))
                     .map(|v| &src[v.byte_range()])
                     .unwrap_or("");
-                let arg = n
+                let argument = n
                     .child_by_field_name("arguments")
-                    .and_then(|v| v.named_child(0))
-                    .and_then(|v| literal(v, src));
+                    .and_then(|v| v.named_child(0));
+                let arg = argument.and_then(|v| literal(v, src));
                 if matches!(call, "import" | "import.meta.glob")
                     || call == "URL" && src[n.byte_range()].contains("import.meta.url")
                 {
@@ -261,7 +399,7 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                         facts.dynamic = true;
                     }
                 } else if matches!(call, "fetch" | "window.fetch") {
-                    if let Some(url) = arg {
+                    if let Some(url) = arg.or_else(|| argument.and_then(|v| fetch_prefix(v, src))) {
                         let path = url.split(['?', '#']).next().unwrap();
                         if !path.contains(':')
                             && !path.starts_with("//")
@@ -270,7 +408,11 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                             facts.resources.insert(path.into());
                         } else if path.starts_with('/') && !path.starts_with("//") && path.len() > 1
                         {
-                            facts.endpoints.insert(path.trim_end_matches('/').into());
+                            let collection = path.trim_end_matches('/');
+                            facts.endpoints.insert(collection.into());
+                            if let Some(field) = response_field(n, src, collection) {
+                                facts.envelopes.insert((collection.into(), field.into()));
+                            }
                         } else {
                             facts.dynamic = true;
                         }
@@ -310,7 +452,7 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                     let tag = &src[name.byte_range()];
                     if matches!(
                         tag,
-                        "img" | "source" | "audio" | "video" | "track" | "image"
+                        "img" | "source" | "audio" | "video" | "track" | "image" | "a"
                     ) {
                         let mut cursor = n.walk();
                         for attr in n
@@ -322,6 +464,17 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                             {
                                 if matches!(&src[key.byte_range()], "src" | "poster" | "href") {
                                     if let Some(url) = literal(value, src) {
+                                        if tag == "a" {
+                                            route(facts, url);
+                                            if !matches!(
+                                                extension(url.split(['?', '#']).next().unwrap()),
+                                                "html" | "htm"
+                                            ) || url.contains(':')
+                                                || url.starts_with("//")
+                                            {
+                                                continue;
+                                            }
+                                        }
                                         if !url.starts_with("data:") {
                                             facts.resources.insert(url.to_owned());
                                         }
@@ -417,6 +570,9 @@ pub(super) fn inspect(path: &str, src: &str) -> Result<(String, Facts)> {
                     for cap in URL.captures_iter(raw) {
                         if let Some(v) = cap.iter().skip(1).flatten().next() {
                             let url = v.as_str();
+                            if tag == "a" {
+                                route(&mut facts, url);
+                            }
                             if tag != "a"
                                 || matches!(
                                     extension(url.split(['?', '#']).next().unwrap()),
@@ -471,6 +627,80 @@ pub(super) fn inspect(path: &str, src: &str) -> Result<(String, Facts)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn infer_only_literal_collections_and_direct_json_fields() {
+        let (_, facts) = inspect("app.ts", r#"
+          const {items: page, total}=await (await fetch(`/api/products?sort=id&page=${pageIndex}`)).json();
+          const people=(await (await window.fetch("/api/people?" + query)).json()).people;
+          fetch("/api/users/"+id); fetch(`/api/messages/${index}`);
+          fetch(`/api/${section}/more`);fetch(`//cdn/${file}`);fetch(`/api/${tenant}/members?limit=2`);
+          fetch(`/static/list.json?v=${id}`); fetch(path);
+        "#).unwrap();
+        assert_eq!(
+            facts.endpoints,
+            BTreeSet::from([
+                "/api/products".into(),
+                "/api/people".into(),
+                "/api/users".into(),
+                "/api/messages".into()
+            ])
+        );
+        assert_eq!(
+            facts.envelopes,
+            BTreeSet::from([
+                ("/api/products".into(), "items".into()),
+                ("/api/people".into(), "people".into())
+            ])
+        );
+        assert_eq!(
+            facts.resources,
+            BTreeSet::from(["/static/list.json".into()])
+        );
+        assert!(facts.dynamic);
+    }
+
+    #[test]
+    fn document_destinations_preserve_safe_views_and_discard_session_queries() {
+        let page = "docs/help.html";
+        assert_eq!(
+            destination(page, "help.html?topic=review&lang=en#/setup"),
+            (page.into(), "topic=review&lang=en".into(), "#/setup".into())
+        );
+        for url in [
+            "help.html?topic=review&token=private#top",
+            "help.html?topic=a/b",
+            "help.html#//other",
+        ] {
+            assert_eq!(
+                destination(page, url),
+                (page.into(), String::new(), String::new())
+            );
+        }
+    }
+
+    #[test]
+    fn only_concrete_routes_and_local_jsx_pages_become_destinations() {
+        let (_, html) = inspect(
+            "index.html",
+            r##"<a href="#/orders/open">Orders</a>
+        <a href="#top">Top</a><a href="#/:id">Dynamic</a><a href="#//other">External</a>
+        <script>if (location.hash === "#/recent") window.location.hash="#/orders/open";</script>"##,
+        )
+        .unwrap();
+        assert_eq!(
+            html.routes,
+            BTreeSet::from(["#/orders/open".into(), "#/recent".into()])
+        );
+        let (_, jsx) = inspect(
+            "app.tsx",
+            r##"const view=<><a href="info.html">Page</a>
+        <a href="#/people">List</a><a href="https://example.test/a.html">Skip</a></>"##,
+        )
+        .unwrap();
+        assert_eq!(jsx.routes, BTreeSet::from(["#/people".into()]));
+        assert_eq!(jsx.resources, BTreeSet::from(["info.html".into()]));
+    }
+
     #[test]
     fn inline_code_respects_raw_text_and_collects_document_assets() {
         let html = r#"<style>@import "./base.css"; body{background:url(./paper.svg)}</style>

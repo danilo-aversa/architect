@@ -152,7 +152,8 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
     mounts.set(origin,{projectId:q.projectId,id:q.id,current:q.revision,revisions:new Map([[q.revision,prior.source]])});
    }
   }
-  const dep=await rt.build(q,{mounts,partition:"architect-source-quality",check,signal:abort.signal});check();
+  const dep=await rt.build({...q,scenarioId:a.scenario},{mounts,partition:"architect-source-quality",check,signal:abort.signal,
+   startParameters:Object.fromEntries(options.parameters)});check();
   const source=mounts.get(origin).revisions.get(q.revision),catalogue=source.catalogue;
   if(source.manifest.provenance?.acquisition==="repository-v1"&&source.rootHash){
    lab.acquiredBuild={origin,revision:q.revision,source};

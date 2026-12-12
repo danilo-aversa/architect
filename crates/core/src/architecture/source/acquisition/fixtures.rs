@@ -98,16 +98,62 @@ pub(super) fn generate(report: &mut Report) -> Result<BTreeMap<String, String>> 
     if report.adapter == "browser" && !endpoints.is_empty() {
         scenarios.push(("unavailable", "Service unavailable"));
     }
+    let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
+    for (path, field) in report.files.values().flat_map(|s| &s.facts.envelopes) {
+        groups.entry(path).or_default().insert(field);
+    }
+    let envelopes = groups
+        .into_iter()
+        .filter_map(|(path, fields)| (fields.len() == 1).then(|| (path, *fields.first().unwrap())))
+        .collect::<BTreeMap<_, _>>();
     let setup = format!(
-        "(() => {{\nconst endpoints={};\n{}\n{setup}\n}})();\n",
+        "(() => {{\nconst endpoints={};\nconst envelopes={};\n{}\n{setup}\n}})();\n",
         serde_json::to_string(&endpoints)?,
+        serde_json::to_string(&envelopes)?,
         include_str!("browser.js")
     );
     files.insert(FIXTURE.into(), setup);
-    let list = scenarios
+    let mut list = scenarios
         .into_iter()
         .map(|(id, label)| json!({"id":id,"label":label,"parameters":{"scenario":id}}))
         .collect::<Vec<_>>();
+    if report.adapter == "browser" {
+        for (page, query, route) in &report.destinations {
+            if list.len() >= 64 {
+                break;
+            }
+            if page.len() > 160 || page.chars().any(char::is_control) {
+                continue;
+            }
+            let mut parameters = json!({"scenario":"populated"});
+            let mut label = String::new();
+            if page != &report.entry {
+                parameters["acquiredPage"] = json!(page);
+                label.push_str(page);
+            }
+            if !query.is_empty() {
+                parameters["acquiredQuery"] = json!(query);
+                label.push('?');
+                label.push_str(query);
+            }
+            if !route.is_empty() {
+                parameters["acquiredHash"] = json!(route);
+                label.push_str(route);
+            }
+            let key = digest(serde_json::to_string(&(page, query, route))?.as_bytes());
+            if label.len() > 120 {
+                let mut end = 100;
+                while !label.is_char_boundary(end) {
+                    end -= 1;
+                }
+                label.truncate(end);
+                label.push_str(&format!("… {}", &key[..8]));
+            }
+            list.push(
+                json!({"id":format!("route-{}", &key[..16]),"label":label,"parameters":parameters}),
+            );
+        }
+    }
     files.insert(
         PREVIEW.into(),
         serde_json::to_string_pretty(&json!({"scenarios":list}))?,
