@@ -5,6 +5,7 @@ import {randomUUID, createHash} from "node:crypto";
 import {mkdtemp, mkdir, readdir, writeFile, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
+import {spawnSync} from "node:child_process";
 import {_electron as electron} from "playwright";
 import storage from "../apps/desktop/storage.cjs";
 import desktop from "./desktop-test.cjs";
@@ -63,9 +64,38 @@ async function connect(){
   assert.equal(list.diagnosticRuntime.fingerprint,v.lab.analyzer);
  }
 }
+async function within(label,work,ms){
+ let timer;
+ try{return await Promise.race([Promise.resolve().then(work),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label+" exceeded "+ms+" ms")),ms);})]);}
+ finally{clearTimeout(timer);}
+}
 async function close(){
- if(stopper){await stopper.close();stopper=null;}if(author){await author.close();author=null;}if(reviewer){await reviewer.close();reviewer=null;}
- if(app){await app.close();app=null;}
+ const errors=[];
+ // Close each resource even when a previous cleanup fails. Log before awaiting
+ // so a timeout identifies the exact owner rather than hiding behind the last PASS.
+ const step=async(label,work)=>{
+  console.log("LAB_TEARDOWN_BEGIN "+label);
+  try{const receipt=await work();console.log("LAB_TEARDOWN_DONE "+label+(receipt?.forced?" (owned MCP terminated after EOF deadline)":""));}
+  catch(error){console.error("LAB_TEARDOWN_FAILED "+label,error);errors.push(error);}
+ };
+ const handles=[["MCP stopper",stopper],["MCP author",author],["MCP reviewer",reviewer]];
+ stopper=author=reviewer=null;
+ for(const [label,handle] of handles)if(handle)await step(label,()=>handle.close());
+ const owned=app;app=null;
+ if(owned)await step("Electron",async()=>{
+  const processHandle=owned.process();
+  try{await within("Electron close",()=>owned.close(),10000);}
+  catch(error){
+   // Do not turn an actual app shutdown failure into PASS. Kill only this
+   // isolated test application's process tree; the outer watchdog is a fallback.
+   if(processHandle.pid&&processHandle.exitCode===null&&processHandle.signalCode===null){
+    if(process.platform==="win32")spawnSync(join(process.env.SystemRoot||"C:\\Windows","System32","taskkill.exe"),["/PID",String(processHandle.pid),"/T","/F"],{windowsHide:true,stdio:"ignore",timeout:4000});
+    else processHandle.kill("SIGKILL");
+   }
+   throw error;
+  }
+ });
+ if(errors.length)throw new AggregateError(errors,"Executable Lab cleanup failed");
 }
 const edit=(id,revision,changes,client=author)=>client.call("edit_prototype_source",{id,revision,requestId:randomUUID(),...changes});
 async function open(name){
@@ -497,6 +527,15 @@ export function Signal(){
  await viewer.waitFor({state:"detached"});assert.equal((await author.raw("resolve_prototype_element",{reference:ref})).isError,true);
  console.log("P06_PASS exact-revision DOM quality findings, screenshot comparison, guest crash recovery, capture cancellation, project switch, scope revocation and purge");
  console.log(systemPaste?"PICKER_SYSTEM_CTRL_V_PASS":"PICKER_ISOLATED_CLIPBOARD_PASS");
+}catch(error){
+ console.error("LAB_EXECUTABLE_FAILED",error);
+ throw error;
 }finally{
- try{await close();}finally{await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:200});}
+ try{await close();}
+ finally{
+  console.log("LAB_TEARDOWN_BEGIN temporary workspace");
+  await within("Temporary workspace removal",()=>rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:200}),8000);
+  console.log("LAB_TEARDOWN_DONE temporary workspace");
+ }
+ console.log("LAB_TEARDOWN_PASS all test-owned resources closed");
 }

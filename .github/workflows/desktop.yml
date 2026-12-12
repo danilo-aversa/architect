@@ -137,7 +137,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/prototype-runtime-electron.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/executable-prototype-installed.mjs
+          node scripts/run-executable-prototype-tests.mjs
           exit $LASTEXITCODE
       - name: Upload executable prototype captures
         if: always() && github.event_name == 'workflow_dispatch' && inputs.profile == 'release' && inputs.verify_prototypes
