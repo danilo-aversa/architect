@@ -479,8 +479,6 @@ fn shared_document(c:&Connection,p:&str,m:&str,a:&Value)->Result<Value>{
         "document.shared.outline"=>{
             let mut req=a.clone();req["includeArchived"]=json!(false);
             req["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20));
-            // The structure is mutable independently of document metadata.
-            // Use the project event sequence to detect intervening edits while paging.
             let stamp=outline_stamp(c,d)?;
             let (_,offset)=page(&req);
             if offset>0{ensure!(a["outlineRevision"]==stamp,"Document outline changed or missing revision; restart search");}
@@ -538,11 +536,51 @@ fn shared_section_create(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let req=json!({"documentId":d,"id":i,"title":title,"body":body,"parentId":parent});
     let v=save_section(c,p,&req)?;receipt(&v,c)
 }
-fn outline_stamp(c:&Connection,d:&str)->Result<String>{
-    // Stable across restarts and changes to other documents. Sum of monotonic
-    // revisions plus count changes on every supported section mutation.
-    let (n,r):(i64,i64)=c.query_row("SELECT count(*),COALESCE(sum(revision),0) FROM document_sections WHERE document_id=?",[d],|r|Ok((r.get(0)?,r.get(1)?)))?;
-    Ok(format!("{n}:{r}"))
+// Revisions are unique within a section on this connection, but two copies
+// of the workspace can independently reach the same revision. Cache only the
+// current body digest locally so later pages need not reread large bodies.
+pub(super) fn install_outline_cache(c: &Connection) -> Result<()> {
+    c.execute_batch("CREATE TEMP TABLE outline_bodies(
+        id TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest BLOB NOT NULL
+    ) WITHOUT ROWID")?;
+    Ok(())
+}
+
+fn outline_stamp(c: &Connection, d: &str) -> Result<String> {
+    let identity: String = c.query_row(
+        "SELECT json_array(hex(p.ai_epoch),d.project_id,d.id,d.revision,d.title)
+         FROM documents d JOIN projects p ON p.id=d.project_id WHERE d.id=?",
+        [d], |r| r.get(0),
+    )?;
+    let mut stamp = Sha256::new().chain_update(identity);
+    // Position order and parent IDs determine traversal. Body matches can
+    // change filtered pages even when the titles and byte lengths agree.
+    let mut st = c.prepare(
+        "SELECT json_array(s.id,s.parent_id,s.position,s.revision,s.title),
+                b.digest, s.id, s.revision, CASE WHEN b.id IS NULL THEN s.body END
+         FROM document_sections s LEFT JOIN temp.outline_bodies b
+           ON b.id=s.id AND b.revision=s.revision
+         WHERE s.document_id=? AND s.archived=0 ORDER BY s.position"
+    )?;
+    let mut rows = st.query([d])?;
+    let mut missing = Vec::new();
+    while let Some(row) = rows.next()? {
+        stamp.update(row.get_ref(0)?.as_str()?);
+        if let Some(digest) = row.get_ref(1)?.as_blob_or_null()? {
+            stamp.update(digest);
+        } else {
+            let digest = Sha256::digest(row.get_ref(4)?.as_str()?);
+            stamp.update(digest);
+            missing.push((row.get::<_, String>(2)?, row.get::<_, i64>(3)?, digest));
+        }
+    }
+    if !missing.is_empty() {
+        let mut save = c.prepare("INSERT OR REPLACE INTO temp.outline_bodies VALUES(?,?,?)")?;
+        for (id, revision, digest) in missing {
+            save.execute(params![id, revision, &digest[..]])?;
+        }
+    }
+    Ok(format!("{:x}", stamp.finalize())[..24].to_owned())
 }
 
 fn read_blocks(c:&Connection,p:&str,a:&Value,shared:bool)->Result<Value>{
@@ -742,6 +780,56 @@ mod tests{
         dispatch(&mut c,"document.section.archive",&json!({"projectId":p,"documentId":d,"id":first["id"],"revision":"1"})).unwrap();
         assert!(dispatch(&mut c,"document.shared.outline",&args).is_err());
     }
+    #[test]
+    fn outline_pages_and_creates_reject_diverging_copies_with_equal_revision_totals() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c);
+        let d = uid();
+        dispatch(c, "document.save", &json!({"projectId":p,"id":d,"title":"Manual","summary":""}))?;
+        let first = create(c, &p, &d, "North", None);
+        let parent = create(c, &p, &d, "Transfers", None);
+        let edit = |c: &mut Connection, title: &str| dispatch(c, "document.section.save", &json!({
+            "projectId":p,"documentId":d,"id":parent["id"],"revision":"1","title":title,"body":"Plan"
+        }));
+
+        // Two independent edits starting from the same closed workspace.
+        let dir = tempfile::tempdir()?;
+        let temp = dir.path().join("manual.sqlite");
+        c.execute("VACUUM INTO ?1", [temp.to_str().unwrap()])?;
+        let mut other = open(&temp)?;
+        assert_eq!(outline_stamp(c, &d)?, outline_stamp(&other, &d)?);
+        edit(c, "Route 17")?;
+        let page = json!({"projectId":p,"documentId":d,"limit":1});
+        let before = dispatch(c, "document.shared.outline", &page)?;
+        assert_eq!(before["items"][0]["id"], first["id"]);
+        edit(&mut other, "Route 42")?;
+        let mut next = page.clone();
+        next["offset"] = before["nextOffset"].clone();
+        next["outlineRevision"] = before["outlineRevision"].clone();
+        let pending = json!({"projectId":p,"documentId":d,"parentId":parent["id"],"id":uid(),
+            "outlineRevision":before["outlineRevision"],"title":"Train 17","body":"Transfer notes"});
+        for (method, args) in [("document.shared.outline", &next), ("document.shared.create", &pending)] {
+            let err = dispatch(&mut other, method, args).unwrap_err();
+            assert!(err.to_string().contains("Document outline changed"), "{err}");
+        }
+        assert!(section(&other, &d, s(&pending, "id")?).is_err());
+        next["outlineRevision"] = dispatch(&mut other, "document.shared.outline", &page)?["outlineRevision"].clone();
+        assert_eq!(dispatch(&mut other, "document.shared.outline", &next)?["items"][0]["title"], "Route 42");
+
+        // Same titles, IDs, revisions and byte counts, different search results.
+        for (db, body) in [(&mut *c, "West"), (&mut other, "East")] {
+            dispatch(db, "document.section.save", &json!({
+                "projectId":p,"documentId":d,"id":parent["id"],"revision":"2","title":"Transfer","body":body
+            }))?;
+        }
+        let west = outline_stamp(c, &d)?;
+        let east = outline_stamp(&other, &d)?;
+        assert_ne!(west, east);
+        drop(other);
+        assert_eq!(outline_stamp(&open(&temp)?, &d)?, east);
+        Ok(())
+    }
+
     #[test]fn shared_section_create_is_scoped_revisioned_and_retry_safe(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);let d=uid();let private=uid();
         for (project,doc) in [(&p,&d),(&q,&private)]{dispatch(&mut c,"document.save",&json!({"projectId":project,"id":doc,"title":"Manual","summary":""})).unwrap();}
