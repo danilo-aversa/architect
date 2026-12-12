@@ -1,6 +1,6 @@
 # Inspect the GitHub cache
 
-Use the cache for observed state. For current merge or release decisions, verify live GitHub separately.
+Use the cache for observed state. For current merge or release decisions, verify live GitHub separately. Pass the returned revision unchanged. Restart from the first page after switching GitHub attachments or opening a backup copy, even when the repository name and issue number match.
 
 When GitHub cache sharing is enabled, github_cache_status identifies the attachment, freshness and whether this connection shares CI/release evidence (evidenceShared). For each cached collection, lastPage records the page number, whether GitHub advertised a successor (hasMore), and when that page was checked. The desktop can fetch a successor while the number is below pageLimitPerKind. Refreshing an earlier page may advance lastCheckedAt. Searches can include observations retained from earlier refreshes. If lastPage is absent, retry with the default budget. Older runtimes may omit these fields.
 
