@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import {randomUUID,createHash} from "node:crypto";
 import {execFileSync} from "node:child_process";
-import {mkdtemp,readFile,writeFile,mkdir,rm} from "node:fs/promises";
+import {mkdtemp,readFile,writeFile,mkdir,rm,rename} from "node:fs/promises";
 import {join,resolve} from "node:path";
 import {tmpdir} from "node:os";
 import {openPrototypeMcp} from "./prototype-mcp-client.mjs";
@@ -152,11 +152,43 @@ try{
  const unresolved=await acquire("plan",{id,revision:design.revision,budgetBytes:16000});
  assert.equal(unresolved.conflictCount,1);assert.equal(unresolved.items[0].classification,"conflict");
  assert.match(JSON.stringify(unresolved.items[0].hunks),/blue/);
+ const handoff=await acquire("diff",{id,revision:design.revision,approvedPaths:[extra],handoff:true,planHash:unresolved.planHash,budgetBytes:16000});
+ assert.equal(handoff.handoff.reconciledFrom.commit,baseCommit);
+ assert.deepEqual(handoff.handoff.unresolved.paths,["style.css"]);
+ assert.equal(handoff.handoff.files[0].baseHash,null);
+ assert.doesNotMatch(handoff.diff,/style.css|architect-fixture/);
  assert.equal((await acquire("preview",{id,revision:design.revision,requestId:randomUUID(),candidateId:randomUUID(),planHash:unresolved.planHash})).saved,false);
  const conflict=await acquire("refresh",{id,revision:design.revision,requestId:randomUUID()});
  assert.equal(conflict.saved,false);assert.deepEqual(conflict.conflicts,["style.css"]);
  assert.equal((await read(design.revision,"style.css")).text,upstream.replace("red","green"));
  assert.equal((await author.raw(name,{operation:"diff",id,revision:design.revision,approvedPaths,generation})).isError,true);
+ const another=randomUUID();
+ await acquire("import",{id:another,requestId:randomUUID()});
+ const prior={id:another,revision:"1"};
+ const old=await acquire("plan",prior);
+ await rename(join(root,"Panel.tsx"),join(root,"Moved.tsx"));
+ await write("start.js",'import "./Moved"; fetch("/api/tasks");');
+ await write("index.html",html.replace('<link rel="stylesheet" href="style.css">',''));
+ await rm(join(root,"style.css"));
+ generation=await scan();
+ assert.equal((await author.raw(name,{operation:"refresh",generation,...prior,planHash:old.planHash,requestId:randomUUID()})).isError,true);
+ const moved=await acquire("plan",{...prior,budgetBytes:1800});
+ const paths=[...moved.items];
+ let cursor=moved.nextOffset;
+ assert.ok(cursor);
+ while(cursor!=null){
+  const page=await acquire("plan",{...prior,offset:cursor,planHash:moved.planHash,budgetBytes:1800});
+  paths.push(...page.items);cursor=page.nextOffset;
+ }
+ assert.equal(paths.length,moved.total);
+ assert.equal(paths.find(v=>v.path==="Panel.tsx").classification,"renamed");
+ assert.equal(paths.find(v=>v.path==="Panel.tsx").movedTo,"Moved.tsx");
+ assert.equal(paths.find(v=>v.path==="Moved.tsx").trackedAtHead,false);
+ assert.equal(paths.find(v=>v.path==="style.css").classification,"deleted");
+ const applied=await acquire("refresh",{...prior,planHash:moved.planHash,requestId:randomUUID()});
+ assert.equal(applied.revision,"2");
+ assert.match((await author.call("read_prototype_source",{...prior,path:"Panel.tsx"})).text,/Start/);
+ assert.match((await author.call("read_prototype_source",{...prior,revision:"2",path:"Moved.tsx"})).text,/Start/);
  assert.ok(events.every(e=>e.id&&e.revision));
  console.log("PASS isolated acquisition, exact grants, retry, editable fixtures, library, F1, refresh, conflict preservation, Unicode patch, file creation, deletion, collision handling and git apply --check");
 }finally{

@@ -54,12 +54,14 @@ pub(super) fn merge(base: &str, design: &str, incoming: &str) -> Option<String> 
 }
 
 // The same line boundaries as merge(), with bounded excerpts for manual review.
-pub(super) fn conflict_hunks(base:&str,design:&str,next:&str)->Value{
-    let slice=|s:&str|s.chars().take(180).collect::<String>();
-    let hunks=|after:&str|changes(base,after).into_iter().take(3).map(|change|{
+pub(super) fn conflict_hunks(base: &str, design: &str, next: &str) -> Value {
+    let slice = |s: &str| s.chars().take(180).collect::<String>();
+    let hunks = |after: &str| {
+        changes(base,after).into_iter().take(3).map(|change|{
         let before=base.split_inclusive('\n').skip(change.lines.start).take(change.lines.len()).collect::<String>();
         json!({"startLine":change.lines.start+1,"removedLines":change.lines.len(),"before":slice(&before),"replacement":slice(&change.insert)})
-    }).collect::<Vec<_>>();
+    }).collect::<Vec<_>>()
+    };
     json!({"design":hunks(design),"upstream":hunks(next),"excerpt":true})
 }
 
@@ -158,6 +160,7 @@ pub(super) fn export(
     ensure!((1..=64).contains(&paths.len()), "Select 1–64 paths");
     let mut seen = BTreeSet::new();
     let mut patch = String::new();
+    let mut selected = Vec::new();
     for path in paths {
         let path = path.as_str().context("Expected source path")?;
         valid_path(path)?;
@@ -179,6 +182,12 @@ pub(super) fn export(
                 .is_none_or(|v| v.len() <= 4 * 1024 * 1024 && !v.contains('\0')),
             "Choose a text edit up to 4 MiB"
         );
+        if a["handoff"] == true {
+            selected.push(
+                json!({"path":path,"baseHash":report.files.get(path).map(|v|&v.hash),
+             "designHash":tree.get(path).map(|v|&v["hash"]),"blob":report.git["blobs"][path]}),
+            );
+        }
         if let Some(file) = report.files.get(path) {
             let source = String::from_utf8(repo.read(path)?)?;
             ensure!(
@@ -215,10 +224,11 @@ pub(super) fn export(
         b,
         |part| {
             let end = offset + part.len();
-            let mut page=json!({"revision":a["revision"],"diff":part,"hash":hash,"totalBytes":patch.len(),"nextOffset":(end<patch.len()).then_some(end)});
-            if offset==0 && a["handoff"]==true {
-                page["handoff"]=json!({"id":a["id"],"rootHash":a["designRootHash"],"base":reconciliation::origin(report),
-                    "upstream":a["upstream"],"paths":paths,"captures":a["evidence"],"excluded":"Generated fixtures, bootstrap, annotations and unselected files",
+            let mut page = json!({"revision":a["revision"],"diff":part,"hash":hash,"totalBytes":patch.len(),"nextOffset":(end<patch.len()).then_some(end)});
+            if offset == 0 && a["handoff"] == true {
+                page["handoff"] = json!({"id":a["id"],"rootHash":a["designRootHash"],"base":reconciliation::origin(report),
+                    "reconciledFrom":report.reconciled_from,"upstream":a["upstream"],"paths":paths,"files":selected,"unresolved":a["review"],
+                    "captures":a["evidence"],"excluded":"Generated fixtures, bootstrap, acquisition annotations and unselected files",
                     "verification":"Check the assembled SHA-256 and git apply --check in a disposable checkout. Replay accepted profiles and review unselected conflicts in plan."});
             }
             page

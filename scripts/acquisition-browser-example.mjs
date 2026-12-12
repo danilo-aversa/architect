@@ -120,6 +120,10 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  assert.equal(accepted.sha256,combined.sha256);
  const diff=await acquire("diff",{revision:refreshed.revision,approvedPaths:["index.html","board-title.js"],handoff:true,captureIds:[accepted.id],budgetBytes:16000});
  assert.equal(diff.handoff.captures[0].sha256,accepted.sha256);
+ assert.equal(diff.handoff.unresolved.conflictCount,0);
+ assert.equal(diff.handoff.files.length,2);
+ const stale=await client.raw("acquire_prototype",{id,generation,operation:"diff",revision:refreshed.revision,approvedPaths:["index.html"],handoff:true,captureIds:[original.id]});
+ assert.equal(stale.isError,true);
  assert.equal(diff.handoff.captures[0].element.path,"index.html");
  assert.equal(diff.handoff.rootHash,accepted.conditions.rootHash);
  assert.match(diff.diff,/new file mode 100644/);
