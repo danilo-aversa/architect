@@ -285,6 +285,12 @@ fn block(c: &Connection, owner: &Owner<'_>, pin: &Pin, with_payload: bool) -> Re
     }).transpose()
 }
 
+// Payloads may have been imported with uppercase or unhyphenated UUIDs.
+// The projected table normalizes IDs, so mutations must compare UUID values.
+fn matches_id(item: &Value, id: Uuid) -> bool {
+    item["id"].as_str().and_then(|s|Uuid::parse_str(s).ok()) == Some(id)
+}
+
 fn insert(body: &mut String, offset: usize, marker: &str) -> Result<()> {
     ensure!(body.is_char_boundary(offset), "Invalid UTF-8 insertion offset");
     ensure!(offset == 0 || offset == body.len() || body.as_bytes()[offset - 1] == b'\n',
@@ -295,7 +301,27 @@ fn insert(body: &mut String, offset: usize, marker: &str) -> Result<()> {
     Ok(())
 }
 
-fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Value, scope:&Value) -> Result<()> {
+// A raw Markdown edit may restore a shared revision, but an older local-only
+// payload must not become readable by binding it to a new shared snapshot.
+fn check_shared_pin(c: &Connection, owner: &Owner<'_>, pin: &Pin, allowed: &mut HashSet<Pin>) -> Result<()> {
+    if allowed.contains(pin) { return Ok(()); }
+    let mut statement = c.prepare("SELECT json_extract(snapshot,'$.body') FROM note_history
+        WHERE project_id=? AND note_id=? AND instr(snapshot,?)>0
+        AND json_extract(snapshot,'$.visibility')='AI' AND json_extract(snapshot,'$.archived')=0
+        ORDER BY revision DESC")?;
+    let mut rows = statement.query(params![owner.project, owner.id, format!("{}@{}",pin.id,pin.revision)])?;
+    while let Some(row) = rows.next()? {
+        // A quoted example or an ID prefix is not an anchor.
+        if anchors(row.get_ref(0)?.as_str()?).iter().any(|(candidate,_)|candidate==pin) {
+            allowed.insert(pin.clone());
+            return Ok(());
+        }
+    }
+    bail!("Block revision is unavailable in this parent")
+}
+
+fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Value, scope:&Value,
+    mut allowed: Option<&mut HashSet<Pin>>) -> Result<()> {
     let key = Uuid::parse_str(id(edit, "id")?)?;
     let operation = s(edit, "op")?;
     let mut existing = anchors(body).into_iter().find(|(pin, _)| pin.id == key);
@@ -310,6 +336,9 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
     }else{None};
     ensure!(existing.as_ref().map(|(pin, _)| pin.revision.to_string()).as_deref() == expected,
         "Block revision conflict; retrieve the parent and block");
+    if let (Some((pin,_)), Some(allowed)) = (&existing, allowed.as_deref_mut()) {
+        check_shared_pin(tx,owner,pin,allowed)?;
+    }
 
     if operation == "remove" || operation == "move" {
         let (pin, range) = existing.context("Block is not anchored in this parent")?;
@@ -317,6 +346,7 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
             body.replace_range(range, "");
         } else {
             let at = offset.unwrap_or(body.len());
+            if at==range.start || at==range.end { return Ok(()); }
             ensure!(!range.contains(&at), "Destination is inside the block anchor");
             let at = if at >= range.end { at - range.len() } else { at };
             body.replace_range(range, "");
@@ -326,6 +356,7 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
         return Ok(());
     }
 
+    ensure!(existing.is_none() || offset.is_none(), "Use move to reposition a block");
     let latest: i64 = tx.query_row("SELECT COALESCE(max(revision),0) FROM content_block_versions
         WHERE project_id=? AND owner_kind=? AND owner_id=? AND block_id=?",
         params![owner.project, owner.kind, owner.id, key.to_string()], |r| r.get(0))?;
@@ -347,15 +378,15 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
         let (pin, _) = existing.as_ref().context("Block is not anchored in this parent")?;
         let old = block(tx, owner, pin, true)?.context("Block is unavailable")?;
         ensure!(old["kind"] == "table" && old["schemaVersion"] == 1, "Expected a supported table block");
-        let row_id = id(edit, "rowId")?;
-        let column_id = id(edit, "columnId")?;
+        let row_id = Uuid::parse_str(s(edit, "rowId")?)?;
+        let column_id = Uuid::parse_str(s(edit, "columnId")?)?;
         let mut data = old["payload"].clone();
         let column = data["columns"].as_array().context("Missing columns")?.iter()
-            .position(|column| column["id"] == column_id).context("Column not found")?;
+            .position(|column| matches_id(column,column_id)).context("Column not found")?;
         let row = data["rows"].as_array_mut().context("Missing rows")?.iter_mut()
-            .find(|row| row["id"] == row_id).context("Row not found")?;
+            .find(|row| matches_id(row,row_id)).context("Row not found")?;
         let value = edit.get("value").context("Missing cell value")?;
-        if row["cells"][column] == *value { return Ok(()); }
+        if equal_table_cells(&row["cells"][column],value) { return Ok(()); }
         row["cells"][column] = value.clone();
         ("table".to_owned(), s(&old, "title")?.to_owned(), s(&old, "summary")?.to_owned(), data)
     } else {
@@ -363,21 +394,26 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
         let kind = field(edit, "kind", 32, true)?;
         let title = field(edit, "title", 256, true)?.trim();
         let summary = field(edit, "summary", 512, false)?.trim();
-        if let Some((pin, _)) = &existing {
-            let old = block(tx, owner, pin, false)?.context("Block is unavailable")?;
-            ensure!(old["kind"] == kind && old["schemaVersion"] == 1, "Block kind or schema cannot be changed");
-        }
         (kind.to_owned(), title.to_owned(), summary.to_owned(), edit["payload"].clone())
     };
     ensure!(existing.is_some() || latest == 0, "Block ID already has history; supply a new ID");
-    if kind=="reference" { references::capture(tx,owner.project,&mut payload,scope)?; }
+    let old = if operation=="put" || kind=="interactive" {
+        existing.as_ref().map(|(pin,_)|block(tx,owner,pin,true)?.context("Block is unavailable")).transpose()?
+    } else { None };
+    if let Some(old)=&old {
+        ensure!(old["kind"] == kind && old["schemaVersion"] == 1, "Block kind or schema cannot be changed");
+    }
+    // The local editor returns the exact captured payload when only the title
+    // or description changed. Keep the observation and its original date.
+    let unchanged_snapshot = scope.is_null() && payload["mode"]=="snapshot"
+        && old.as_ref().is_some_and(|v|v["payload"]==payload);
+    if kind=="reference" && !unchanged_snapshot { references::capture(tx,owner.project,&mut payload,scope)?; }
     if kind=="interactive" {
-        let old=existing.as_ref().map(|(pin,_)|block(tx,owner,pin,true)).transpose()?.flatten();
         let initial=old.as_ref().and_then(|block|block["payload"]["rootHash"].as_str());
         payload=architecture::source::edit_owned_tree(tx,owner.project,&key.to_string(),initial,&payload)?;
-        if old.as_ref().is_some_and(|old|old["payload"]==payload&&old["title"]==title&&old["summary"]==summary){
-            return Ok(());
-        }
+    }
+    if old.as_ref().is_some_and(|old|old["payload"]==payload&&old["title"]==title&&old["summary"]==summary){
+        return Ok(());
     }
     validate(&kind, &payload)?;
     if kind=="image" {
@@ -385,7 +421,6 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
     }
     let pin = Pin { id: key, revision: latest.checked_add(1).context("Block revision limit reached")? };
     if let Some(range)=existing.map(|(_,range)|range).or(placeholder) {
-        ensure!(offset.is_none(), "Use move to reposition a block");
         body.replace_range(range, &pin.marker());
     } else {
         insert(body, offset.unwrap_or(body.len()), &pin.marker())?;
@@ -394,24 +429,27 @@ fn apply(tx: &Transaction<'_>, owner: &Owner<'_>, body: &mut String, edit: &Valu
     tx.execute("INSERT INTO content_block_versions
         (project_id,owner_kind,owner_id,block_id,revision,kind,title,summary,payload) VALUES(?,?,?,?,?,?,?,?,?)",
         params![owner.project,owner.kind,owner.id,key.to_string(),pin.revision,kind,title,summary,serde_json::to_string(&payload)?])?;
+    if let Some(allowed) = allowed { allowed.insert(pin); }
     Ok(())
 }
 
 pub(super) fn prepare_body(tx: &Transaction<'_>, owner: &Owner<'_>, old: &str, draft: &str, edits: Option<&Value>, scope:&Value) -> Result<String> {
     let mut body = draft.to_owned();
+    let shared_note = owner.kind=="knowledge" && !scope.is_null();
+    let mut allowed: HashSet<_> = anchors(old).into_iter().map(|(pin, _)| pin).collect();
     if let Some(edits) = edits.filter(|v| !v.is_null()) {
         let operations = edits.as_array().context("Expected block edits")?;
         ensure!(!operations.is_empty() && operations.len() <= 32, "Supply 1–32 block edits");
-        for edit in operations { apply(tx, owner, &mut body, edit, scope)?; }
+        for edit in operations { apply(tx, owner, &mut body, edit, scope, shared_note.then_some(&mut allowed))?; }
     }
     ensure!(body.len() <= 256 * 1024, "body is too long");
     if body != old && body.contains(KIND) {
-        let previous: HashSet<_> = anchors(old).into_iter().map(|(pin, _)| pin).collect();
         let mut seen = HashSet::new();
         for (pin, _) in anchors(&body) {
             ensure!(seen.insert(pin.id), "A block can appear only once in its parent");
             // An unchanged unresolved marker from a plain Markdown import remains readable.
-            if !previous.contains(&pin) {
+            if !allowed.contains(&pin) {
+                if shared_note { check_shared_pin(tx,owner,&pin,&mut allowed)?; }
                 ensure!(block(tx, owner, &pin, false)?.is_some(), "Block revision is unavailable in this parent");
             }
         }
@@ -681,7 +719,7 @@ fn filter_chart(item:&mut Value,a:&Value,budget:usize)->Result<()> {
     let categories=source["data"]["categories"].as_array().context("Chart categories unavailable")?;
     let series=source["data"]["series"].as_array().context("Chart series unavailable")?;
     let requested=a["seriesId"].as_str().map(Uuid::parse_str).transpose()?;
-    let selected=series.iter().filter(|series| requested.is_none_or(|id|series["id"]==id.to_string())).collect::<Vec<_>>();
+    let selected=series.iter().filter(|series| requested.is_none_or(|id|matches_id(series,id))).collect::<Vec<_>>();
     ensure!(!selected.is_empty(),"Chart series unavailable");
     let offset=a["rowOffset"].as_u64().unwrap_or(0) as usize;
     ensure!(offset<=categories.len(),"Invalid chart offset");
@@ -780,6 +818,91 @@ pub(super) fn export(c: &Connection, p: &str, out: &mut impl Write) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_edits_only_reuse_revisions_from_visible_parents() -> Result<()> {
+        let mut c = init(Connection::open_in_memory()?)?;
+        let project = dispatch(&mut c, "project.create", &json!({"name":"Mixed visibility"}))?;
+        let id = Uuid::new_v4();
+        let block = Uuid::new_v4();
+        let private = save_note(&mut c, &json!({
+            "projectId":project["id"], "id":id, "kind":"Note", "title":"Results",
+            "summary":"", "body":"", "visibility":"Local", "provenance":"Declared",
+            "blockEdits":[{"op":"put","id":block,"kind":"diagram","title":"Draft","summary":"",
+                "payload":{"source":"graph TD\nPrivate-->Local"}}]
+        }))?;
+        let mut public = private.clone();
+        public["visibility"] = json!("AI");
+        public["blockEdits"] = json!([{"op":"put","id":block,"blockRevision":"1","kind":"diagram",
+            "title":"Published","summary":"","payload":{"source":"graph TD\nA-->B"}}]);
+        let public = save_note(&mut c, &public)?;
+        let update = |revision: &str, patch: Value| json!({"projectId":project["id"],"id":id,
+            "revision":revision,"patch":patch,"blockAccess":{}});
+        for patch in [
+            json!({"body":private["body"]}),
+            json!({"bodyEdit":{"oldText":"@2","newText":"@1"}}),
+            json!({"body":private["body"],"blockEdits":[{"op":"replaceSource","id":block,
+                "blockRevision":"1","oldText":"graph TD","newText":"graph LR"}]}),
+        ] {
+            assert!(dispatch(&mut c,"context.update",&update("2",patch)).is_err());
+            assert_eq!(dispatch(&mut c,"note.get",&public)?,public);
+        }
+        dispatch(&mut c,"context.update",&update("2",json!({"body":"Summary"})))?;
+        dispatch(&mut c,"context.update",&update("3",json!({"body":public["body"]})))?;
+        let restored = dispatch(&mut c,"context.blocks.read",&json!({"projectId":project["id"],
+            "id":id,"blockId":block,"view":"data"}))?;
+        assert_eq!(restored["items"][0]["payload"]["source"],"graph TD\nA-->B");
+        Ok(())
+    }
+
+    #[test]
+    fn identical_put_keeps_parent_and_block_revisions() -> Result<()> {
+        let mut c = init(Connection::open_in_memory()?)?;
+        let project = dispatch(&mut c,"project.create",&json!({"name":"No-op edits"}))?;
+        let mut put = json!({"op":"put","id":Uuid::new_v4(),"kind":"diagram","title":"Diagram",
+            "summary":"","payload":{"source":"graph TD\nA-->B"}});
+        let note = save_note(&mut c,&json!({"projectId":project["id"],"id":Uuid::new_v4(),
+            "title":"Test","body":"","summary":"","kind":"Note","visibility":"AI",
+            "provenance":"Declared","blockEdits":[put]}))?;
+        let mut draft = note.clone();
+        put["blockRevision"] = json!("1");
+        draft["blockEdits"] = json!([put]);
+        assert_eq!(save_note(&mut c,&draft)?,note);
+        draft["blockEdits"][0]["bodyOffset"] = json!(0);
+        assert!(save_note(&mut c,&draft).is_err());
+        for offset in [0, s(&note,"body")?.len()] {
+            draft["blockEdits"] = json!([{"op":"move","id":put["id"],"blockRevision":"1","bodyOffset":offset}]);
+            assert_eq!(save_note(&mut c,&draft)?,note);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn projected_ids_address_imported_cells_and_series() -> Result<()> {
+        let mut c = init(Connection::open_in_memory()?)?;
+        let project = dispatch(&mut c,"project.create",&json!({"name":"Imported data"}))?;
+        let (row,col,block)=(Uuid::new_v4(),Uuid::new_v4(),Uuid::new_v4());
+        let mut note = save_note(&mut c,&json!({"projectId":project["id"],"id":Uuid::new_v4(),
+            "title":"Test","body":"","summary":"","kind":"Note","visibility":"AI","provenance":"Declared",
+            "blockEdits":[{"op":"put","id":block,"kind":"table","title":"Imported","summary":"","payload":{
+                "columns":[{"id":col.simple().to_string(),"title":"Total","type":"number"}],
+                "rows":[{"id":row.to_string().to_uppercase(),"cells":[2]}]}}]}))?;
+        let read=json!({"projectId":project["id"],"id":note["id"],"blockId":block,"view":"data"});
+        let table=dispatch(&mut c,"context.blocks.read",&read)?;
+        let data=&table["items"][0]["payload"];
+        note["blockEdits"]=json!([{"op":"setCell","id":block,"blockRevision":"1","value":2.0,
+            "rowId":data["rows"][0]["id"],"columnId":data["columns"][0]["id"]}]);
+        assert_eq!(save_note(&mut c,&note)?["revision"],"1");
+        note["blockEdits"][0]["value"]=json!(3);
+        assert_eq!(save_note(&mut c,&note)?["revision"],"2");
+        let after=dispatch(&mut c,"context.blocks.read",&read)?;
+        assert_eq!(after["items"][0]["payload"]["rows"][0]["cells"],json!([3]));
+        let mut item=json!({"payload":{"configuration":{"type":"bar","unit":""},"data":{
+            "categories":["A"],"series":[{"id":col.simple().to_string(),"label":"Total","values":[5]}]}}});
+        filter_chart(&mut item,&json!({"seriesId":col}),4096)?;
+        assert_eq!(item["payload"]["data"]["series"][0]["values"],json!([5]));
+        Ok(())
+    }
 
     #[test]
     fn typed_table_match_and_projection() -> Result<()> {

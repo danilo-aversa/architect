@@ -26,6 +26,7 @@ export async function makeBrowserExample(data){
 <p id="route"></p>
 <output id="products"></output>
 <output id="person"></output>
+<output id="queue"></output>
 </main>
 <script type="module">
 import "./start.ts";
@@ -67,6 +68,9 @@ async function person(id){
  if(response.ok)document.querySelector("#person").textContent=(await response.json()).email;
 }
 await products(1);await person(2);
+await fetch("/api/queue?limit=1").then(response=>response.json()).then(({records,total})=>{
+ document.querySelector("#queue").textContent=records?.length?records[0].title+" / "+total:"No requests";
+});
 </script></body></html>`);
  await write("tsconfig.json",JSON.stringify({compilerOptions:{paths:{"@/*":["./*"]}}}));
  await write("start.ts",`import "@fontsource/space-grotesk/400.css";
@@ -163,6 +167,7 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  }
  assert.equal(await observe("document.querySelector('img').naturalWidth>0"),true);
  await screen("sam.lee@example.test");
+ assert.equal(await observe("document.querySelector('#queue').textContent"),"Plan the release / 2");
  assert.equal(await observe("document.querySelector('#products').textContent"),"Linen folder / 2");
  const readApi=async path=>observe("fetch("+JSON.stringify(path)+").then(async r=>({code:r.status,total:r.headers.get('x-total-count'),value:await r.json()}))");
  const second=await readApi("/api/products?sort=price&limit=1&page=2");
@@ -173,7 +178,7 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  assert.equal((await readApi("/api/tasks?completed=false")).value[0].id,2);
  assert.equal((await readApi("/api/users/300")).code,404);
  assert.equal((await readApi("/api/products?limit=invalid")).value.items.length,2);
- console.log("PASS dynamic queries, response and JSON variables, collection envelope, order, pagination, filters, item details and missing record");
+ console.log("PASS dynamic queries, response and JSON variables, Promise chains, collection envelope, order, pagination, filters, item details and missing record");
  const target=async key=>({anchor:await observe("document.getElementById('"+key+"').dataset.architectId")});
  const status=await preview("1",{operation:"status"});
  const presets=status.scenarios.items;
@@ -208,7 +213,11 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  assert.equal(demo.element.text,"Reviews 2 Review the prototype");
  for(const [scenario,text] of [["empty","Reviews 0"],["unavailable","Offline 503"],["populated","Reviews 2 Review the prototype"]]){
   await select(scenario);await screen(text);
-  if(scenario==="empty")assert.deepEqual((await readApi("/api/products")).value.items,[]);
+  if(scenario==="empty"){
+   await screen("No requests");
+   assert.deepEqual((await readApi("/api/products")).value.items,[]);
+   assert.deepEqual((await readApi("/api/queue")).value.records,[]);
+  }
   if(scenario==="unavailable")assert.equal((await readApi("/api/users/1")).code,503);
  }
  await snapshot("board");

@@ -1,5 +1,4 @@
 import {useEffect,useId,useState} from "react";
-import {svgImageUrl} from "./svg-image-url.js";
 
 type Series={id:string;label:string;values:(number|null)[]};
 export type ChartPayload={
@@ -7,86 +6,51 @@ export type ChartPayload={
   configuration:{type:"pie"|"donut"|"bar"|"line"|"area"|"scatter";unit:string};
 };
 
-function SvgImage({src,label}:{src:string;label:string}){
-  return <img className="ar-content-visual" src={src} alt={label} loading="lazy" decoding="async" draggable={false}/>;
-}
-
 export function VectorImage({source,label}:{source:string;label:string}){
-  let src:string;
-  try{src=svgImageUrl(source);}
-  catch{return <p role="status">Drawing unavailable. Check the SVG source.</p>;}
-  return <SvgImage src={src} label={label}/>;
-}
-
-let diagramFrame:Promise<Window>|undefined;
-function diagramRenderer(){
-  return diagramFrame??=new Promise<Window>((resolve,reject)=>{
-    const frame=document.createElement("iframe");
-    frame.src="./mermaid-layout.html";
-    frame.sandbox.add("allow-scripts");
-    frame.title="Diagram layout";
-    frame.tabIndex=-1;
-    frame.setAttribute("aria-hidden","true");
-    frame.className="ar-mermaid-layout";
-    const cleanup=()=>{
-      window.clearTimeout(timeout);
-      window.removeEventListener("message",ready);
-      frame.removeEventListener("error",unavailable);
-    };
-    const unavailable=()=>{
-      cleanup();
-      frame.remove();
-      diagramFrame=undefined;
-      reject(Error("Diagram renderer unavailable"));
-    };
-    const ready=(event:MessageEvent)=>{
-      const renderer=frame.contentWindow;
-      if(!renderer||event.source!==renderer||event.data!=="architect-diagram-ready")return;
-      cleanup();
-      resolve(renderer);
-    };
-    const timeout=window.setTimeout(unavailable,30000);
-    window.addEventListener("message",ready);
-    frame.addEventListener("error",unavailable);
-    document.body.append(frame);
-  });
-}
-
-async function renderDiagram(id:string,source:string){
-  const renderer=await diagramRenderer();
-  return new Promise<string>((resolve,reject)=>{
-    const {port1,port2}=new MessageChannel();
-    const timer=window.setTimeout(()=>{
-      port1.close();
-      reject(Error("Diagram rendering timed out"));
-    },30000);
-    port1.onmessage=({data})=>{
-      window.clearTimeout(timer);
-      port1.close();
-      if(typeof data?.imageUrl==="string")resolve(data.imageUrl);
-      else reject(Error("Diagram source unavailable"));
-    };
-    // The opaque frame replies only through the transferred port.
-    renderer.postMessage({id,source},"*",[port2]);
-  });
+  return <LayoutImage source={source} label={label} diagram={false}/>;
 }
 
 export function MermaidImage({source,label}:{source:string;label:string}){
-  const id=useId().replace(/[^a-zA-Z0-9_-]/g,"");
-  const [imageUrl,setImageUrl]=useState(""),[failed,setFailed]=useState(false);
+  return <LayoutImage source={source} label={label} diagram/>;
+}
+
+function LayoutImage({source,label,diagram}:{source:string;label:string;diagram:boolean}){
+  const [result,setResult]=useState<ImageResult|null>(null);
+  if(result?.source===source){
+    return result.image?<img className="ar-content-visual" src={result.image} alt={label} decoding="async" draggable={false}/>:
+      <p role="status">{diagram?"Diagram unavailable. Check the Mermaid source.":"Drawing unavailable. Check the SVG source."}</p>;
+  }
+  // Drop the layout frame and its engine as soon as the static image is ready.
+  return <>
+    <ImageRequest source={source} diagram={diagram} complete={setResult}/>
+    <p role="status">{diagram?"Rendering diagram…":"Rendering drawing…"}</p>
+  </>;
+}
+
+type ImageResult={source:string;image:string|null};
+function ImageRequest({source,diagram,complete}:{source:string;diagram:boolean;complete:(result:ImageResult)=>void}){
+  const [frame,setFrame]=useState<Window|null>(null);
   useEffect(()=>{
-    let active=true;
-    setImageUrl("");setFailed(false);
-    const timer=setTimeout(()=>void (async()=>{
-      try{
-        const diagram=await renderDiagram("content-diagram-"+id,source);
-        if(active)setImageUrl(diagram);
-      }catch{if(active)setFailed(true);}
-    })(),120);
-    return()=>{active=false;clearTimeout(timer);};
-  },[source,id]);
-  if(failed)return <p role="status">Diagram unavailable. Check the Mermaid source.</p>;
-  return imageUrl?<SvgImage src={imageUrl} label={label}/>:<p role="status">Rendering diagram…</p>;
+    const timeout=setTimeout(()=>complete({source,image:null}),10000);
+    if(!frame)return()=>clearTimeout(timeout);
+    const channel=new MessageChannel();
+    channel.port1.onmessage=({data})=>{
+      clearTimeout(timeout);
+      channel.port1.close();
+      const image=typeof data?.image==="string"&&data.image.startsWith("data:image/svg+xml;charset=utf-8,")?data.image:null;
+      complete({source,image});
+    };
+    // A sandboxed frame has an opaque origin. The transferred port confines the reply.
+    const request=setTimeout(()=>frame.postMessage(source,"*",[channel.port2]),diagram?120:0);
+    return()=>{
+      clearTimeout(request);
+      clearTimeout(timeout);
+      channel.port1.close();
+      channel.port2.close();
+    };
+  },[source,frame,diagram,complete]);
+  return <iframe src={diagram?"./mermaid-layout.html":"./drawing-layout.html"} sandbox="allow-scripts" title={diagram?"Diagram layout":"Drawing layout"} aria-hidden="true" tabIndex={-1}
+    className="ar-mermaid-layout" onLoad={event=>setFrame(event.currentTarget.contentWindow)}/>;
 }
 
 const colors=["#2278bc","#bd5487","#278865","#c47e2d","#7961b5","#228495","#9b513b","#6d7965"];
@@ -113,13 +77,14 @@ export function PlottedChart({data,configuration,label}:{data:ChartPayload["data
     const slices=series[0]?.values??[];
     const total=slices.reduce<number>((sum,value)=>sum+(value??0),0);
     if(!(total>0))return <p role="status">No positive chart values</p>;
+    if(!Number.isFinite(total))return <p role="status">Chart total is too large</p>;
     let angle=-Math.PI/2;
     return <figure className="ar-content-chart">
       <svg viewBox="0 0 240 240" className="ar-content-pie" role="img" aria-labelledby={title}>
         <title id={title}>{label}</title>
         {slices.map((value,i)=>{
           if(value===null||value<=0)return null;
-          const start=angle;angle+=TAU*value/total;
+          const start=angle;angle+=TAU*(value/total);
           return <path key={i} d={sector(start,angle,type==="donut")} fill={color(i)}><title>{categories[i]} {value} {unit}</title></path>;
         })}
       </svg>

@@ -1,4 +1,4 @@
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {Button,FieldGroup,FieldInput,FieldLabel,FieldOption,FieldSelect,Layout,SourceEditor,Text} from "./ui/index.js";
 
 type RuntimeKind="web-static"|"web-module";
@@ -61,6 +61,8 @@ export function ContentSourceEditor({initial,read,onChange,onReady}:{initial:Bun
   const [selected,setSelected]=useState(""),[path,setPath]=useState("");
   const [content,setContent]=useState<{path:string;text:string}|null>(null);
   const [message,setMessage]=useState(""),[busy,setBusy]=useState(true);
+  const [readError,setReadError]=useState("");
+  const templates=useRef(new Map<RuntimeKind,{manifest:BundleManifest;files:DraftFile[];selected:string}>());
   useEffect(()=>{
     let active=true;
     async function initialize(){
@@ -78,17 +80,20 @@ export function ContentSourceEditor({initial,read,onChange,onReady}:{initial:Bun
       const assembledFiles=assembled(original,edits);
       const effective="manifest" in initial?initial.manifest:observed??initial;
       setManifest(effective);setBase(original);setFiles(assembledFiles);
-      setSelected(effective.entry);setBusy(false);onReady(assembledFiles.some(file=>file.path===effective.entry));
+      setSelected(effective.entry);setBusy(false);
     }
     void initialize().catch(error=>{if(active){setMessage(String(error));setBusy(false);}});
     return()=>{active=false;};
   },[]);
+  useEffect(()=>{
+    onReady(!busy&&files.some(file=>file.path===manifest.entry));
+  },[busy,files,manifest.entry,onReady]);
   const file=files.find(file=>file.path===selected);
   const binary=!!file&&file.text===undefined&&(file.hex!==undefined||(file.mime&&!file.mime.startsWith("text/")&&
     file.mime!=="image/svg+xml"&&file.mime!=="application/json"));
   useEffect(()=>{
     let active=true;
-    setContent(null);
+    setContent(null);setReadError("");
     if(!read||!file?.hash||file.text!==undefined||binary)return;
     async function fetch(){
       let offset:number|null=0,text="";
@@ -100,7 +105,7 @@ export function ContentSourceEditor({initial,read,onChange,onReady}:{initial:Bun
       }
       if(active)setContent({path:selected,text});
     }
-    void fetch().catch(error=>{if(active)setMessage(String(error));});
+    void fetch().catch(error=>{if(active)setReadError(error instanceof Error?error.message:String(error));});
     return()=>{active=false;};
   },[selected,file?.hash,file?.text!==undefined,binary]);
 
@@ -113,45 +118,56 @@ export function ContentSourceEditor({initial,read,onChange,onReady}:{initial:Bun
       operations.push({op:"put",path:file.path,expectedHash:file.hash,text:file.text,hex:file.hex});
     }
     onChange({manifest:nextManifest,operations});
-    onReady(nextFiles.some(file=>file.path===nextManifest.entry));
   }
   function add(data:DraftFile){
     const value=data.path.trim();
-    if(!value||files.some(file=>file.path.toLowerCase()===value.toLowerCase())){setMessage("Enter a unique relative file path.");return;}
+    if(!value||value.split("/").some(part=>!part||part.endsWith(".")||part.endsWith(" "))||/[\\:*?"<>|#%]/.test(value)
+      ||files.some(file=>file.path.toLowerCase()===value.toLowerCase())){setMessage("Enter a unique relative file path.");return;}
     setMessage("");setPath("");setSelected(value);
-    update(manifest,[...files,{...data,path:value}]);
+    update(manifest,[...files,{...data,path:value,hash:base.find(file=>file.path===value)?.hash}]);
   }
   async function importAsset(file:File|undefined){
     if(!file)return;
     if(file.size>384*1024){setMessage("Choose an asset of at most 384 KiB.");return;}
-    const bytes=new Uint8Array(await file.arrayBuffer());
-    const hex=Array.from(bytes,byte=>byte.toString(16).padStart(2,"0")).join("");
-    add({path:path||file.name,hex});
+    setBusy(true);
+    try{
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      const hex=Array.from(bytes,byte=>byte.toString(16).padStart(2,"0")).join("");
+      add({path:path||file.name,hex});
+    }finally{setBusy(false);}
+  }
+  function switchTemplate(kind:RuntimeKind){
+    if(kind===manifest.kind)return;
+    templates.current.set(manifest.kind,{manifest,files,selected});
+    setPath("");setMessage("");
+    const saved=templates.current.get(kind);
+    if(saved){setSelected(saved.selected);update(saved.manifest,saved.files);return;}
+    const template=createBundleDraft(kind);
+    setSelected(template.manifest.entry);update(template.manifest,assembled([],template.operations));
   }
   function setText(text:string){
     update(manifest,files.map(file=>file.path===selected?{...file,text,hex:undefined}:file));
   }
   const visible=file?.text??(content?.path===selected?content.text:undefined);
-  return <FieldGroup disabled={busy}>
-    {!read&&<FieldLabel>Runtime template<FieldSelect value={manifest.kind} onChange={event=>{
-      const template=createBundleDraft(event.target.value as RuntimeKind);
-      const files=assembled([],template.operations);
-      setSelected(template.manifest.entry);update(template.manifest,files);
-    }}><FieldOption value="web-static">HTML / CSS / JavaScript</FieldOption><FieldOption value="web-module">React / TypeScript</FieldOption></FieldSelect></FieldLabel>}
+  return <FieldGroup disabled={busy} className="record-editor">
+    <Layout className="metadata record-properties">
+    {!read&&<FieldLabel>Runtime template<FieldSelect value={manifest.kind} onChange={event=>switchTemplate(event.target.value as RuntimeKind)}>
+      <FieldOption value="web-static">HTML / CSS / JavaScript</FieldOption><FieldOption value="web-module">React / TypeScript</FieldOption></FieldSelect></FieldLabel>}
     <FieldLabel>Entry file<FieldSelect value={manifest.entry} onChange={event=>update({...manifest,entry:event.target.value},files)}>
       <FieldOption value="">Select the entry file</FieldOption>{files.map(file=><FieldOption key={file.path} value={file.path}>{file.path}</FieldOption>)}
     </FieldSelect></FieldLabel>
     <FieldLabel>Source file<FieldSelect value={selected} onChange={event=>setSelected(event.target.value)}>
       <FieldOption value="">Select a file</FieldOption>{files.map(file=><FieldOption key={file.path} value={file.path}>{file.path}</FieldOption>)}
     </FieldSelect></FieldLabel>
+    </Layout>
     {file&&<>{binary?<Text as="p">Binary asset</Text>:visible!==undefined
       ?<SourceEditor label={"Source for "+selected} language={selected.split(".").at(-1)??"text"} value={visible} onChange={setText}/>
-      :<Text as="p" role="status">Loading source…</Text>}
-      <Button icon="close" size="small" onClick={()=>{setSelected("");update(manifest,files.filter(file=>file.path!==selected));}}>Remove file</Button></>}
+      :readError?<Text as="p" role="alert">{readError}</Text>:<Text as="p" role="status">Loading source…</Text>}</>}
     <Layout className="context-tools">
       <FieldLabel>New relative file path<FieldInput value={path} onChange={event=>setPath(event.target.value)}/></FieldLabel>
       <Button icon="add" size="small" disabled={!path.trim()} onClick={()=>add({path,text:""})}>Add file</Button>
       <FieldLabel>Import asset<FieldInput type="file" onChange={event=>void importAsset(event.currentTarget.files?.[0]).catch(error=>setMessage(String(error)))}/></FieldLabel>
+      {file&&<Button icon="close" size="small" onClick={()=>{setSelected("");update(manifest,files.filter(file=>file.path!==selected));}}>Remove file</Button>}
     </Layout>
     {message&&<Text as="p" role="alert">{message}</Text>}
   </FieldGroup>;
