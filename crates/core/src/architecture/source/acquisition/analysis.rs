@@ -34,17 +34,32 @@ static GENERATED: LazyLock<Regex> = LazyLock::new(|| {
 
 // Match marker values across quote and spacing changes. A marker the author
 // had already written in the repository belongs to the source.
-pub(super) fn clean(original: &str, base: &str, design: &str) -> String {
-    let mut markers = GENERATED
-        .captures_iter(base)
-        .map(|m| m.get(1).unwrap().as_str())
-        .collect::<BTreeSet<_>>();
+pub(super) fn markers(text: &str) -> BTreeSet<String> {
+    GENERATED
+        .captures_iter(text)
+        .map(|m| m[1].to_owned())
+        .collect()
+}
+
+pub(super) fn generated(original: &str, base: &str) -> BTreeSet<String> {
+    let mut ids = markers(base);
     for authored in GENERATED.captures_iter(original) {
-        markers.remove(&authored[1]);
+        ids.remove(&authored[1]);
     }
+    ids
+}
+
+pub(super) fn clean(original: &str, base: &str, design: &str) -> String {
+    strip(design, &generated(original, base), "")
+}
+
+pub(super) fn strip(design: &str, markers: &BTreeSet<String>, original: &str) -> String {
+    // An authored value in the destination always belongs to that file,
+    // even if another module happened to generate exactly the same ID.
+    let protected = self::markers(original);
     GENERATED
         .replace_all(design, |c: &regex::Captures| {
-            if markers.contains(&c[1]) {
+            if markers.contains(&c[1]) && !protected.contains(&c[1]) {
                 String::new()
             } else {
                 c[0].to_owned()
@@ -505,10 +520,15 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
     }
 }
 
-pub(super) fn inspect(path: &str, src: &str) -> Result<(String, Facts)> {
+#[cfg(test)]
+fn inspect(path: &str, src: &str) -> Result<(String, Facts)> {
+    inspect_with_seed(path, path, src)
+}
+
+pub(super) fn inspect_with_seed(path: &str, seed: &str, src: &str) -> Result<(String, Facts)> {
     let mut facts = Facts::default();
     let mut tags = Tags {
-        path,
+        path: seed,
         counts: BTreeMap::new(),
         edits: vec![],
     };
@@ -734,6 +754,7 @@ mod tests {
                 annotated,
                 Source {
                     hash: digest(text.as_bytes()),
+                    anchor_seed: None,
                     facts,
                 },
             )
@@ -770,6 +791,16 @@ mod tests {
             clean(authored, &base, &updated),
             authored.replace(">OK</", ">Save</")
         );
+    }
+
+    #[test]
+    fn preserve_authored_values_even_when_another_file_generated_the_same_id() {
+        let source = "<button>Run</button>";
+        let (base, _) = inspect("A.tsx", source).unwrap();
+        let generated = generated(source, &base);
+        let other = base.replace("Run", "Test");
+        assert_eq!(strip(&other, &generated, &base), other);
+        assert_eq!(strip(&other, &generated, ""), "<button>Test</button>");
     }
 
     #[test]
