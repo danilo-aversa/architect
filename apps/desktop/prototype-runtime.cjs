@@ -454,6 +454,8 @@ class PrototypeRuntime{
   if(failed)throw Error(failed+" prototype storage cleanup(s) pending");
  }
  async purge(projectId,id){
+  // Invalidate every grant immediately after Core commits the purge, before asynchronous storage cleanup.
+  require("./ux-lab.cjs").invalidatePrototype(this.core,projectId,id);
   const origin=originFor(projectId,id);const closing=[...this.guests.values()].filter(g=>!g.wc.isDestroyed()&&g.wc.getURL().startsWith(origin+"/")).map(g=>new Promise(resolve=>g.wc.once("destroyed",resolve)));
   this.close(projectId,id);await timed(Promise.all(closing),4000,"Prototype guest did not close");
   await this.partition.clearStorageData({origin});

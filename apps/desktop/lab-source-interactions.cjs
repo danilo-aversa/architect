@@ -57,6 +57,37 @@ function previewOptions(a){
  if(discover&&(!Number.isInteger(discover.offset)||discover.offset<0||!Number.isInteger(discover.limit)||discover.limit<1||discover.limit>40))throw Error("Invalid element page");
  return {parameters:entries,steps,inspect,state,discover,checkpoints};
 }
+// Observe the mounted screen, never infer it from the launch profile alone.
+// Only bounded source-owned markers, visible workspace labels and safe local
+// route fields leave the guest. Arbitrary state, query values and URLs do not.
+function observeScreen({entry="document"}={}){
+ const safe=value=>typeof value==="string"&&value.length>0&&value.length<=160&&/^[A-Za-z0-9._/~-]+$/.test(value)&&!/\b(?:token|secret|password|api[-_]?key)\b/i.test(value);
+ const visible=e=>{
+  if(e.closest("[hidden],[inert],[aria-hidden=true],[data-architect-sensitive]")||!e.checkVisibility({opacityProperty:true,visibilityProperty:true}))return false;
+  const r=e.getBoundingClientRect();
+  return Math.min(innerWidth,r.right)>Math.max(0,r.left)&&Math.min(innerHeight,r.bottom)>Math.max(0,r.top);
+ };
+ const select=(selector,key)=>{
+  const candidates=[...document.querySelectorAll(selector)].slice(0,128).filter(visible).map(key).filter(safe);
+  const keys=[...new Set(candidates)];return keys.length===1?keys[0]:null;
+ };
+ const marker=select("[data-architect-screen]",e=>e.getAttribute("data-architect-screen"));
+ const workspace=select(".ar-workspace-page[aria-label]",e=>(e.getAttribute("aria-label")||"").trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,""));
+ const relative=location.pathname.replace(/^\/.architect\/r\/[^/]+\//,"").replace(/^\//,"");
+ const path=safe(relative)?relative:safe(entry)?entry:"document";
+ const routeFields=[];
+ for(const [k,v] of new URLSearchParams(location.search)){
+  if(["page","tab","section","view","lang","topic"].includes(k)&&safe(v)&&v.length<=80)routeFields.push([k,v]);
+ }
+ routeFields.sort(([a],[b])=>a.localeCompare(b));
+ const query=routeFields.length?"?"+new URLSearchParams(routeFields).toString():"";
+ const hash=location.hash.length<=121&&/^#\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(location.hash)&&safe(location.hash.slice(1))?location.hash:"";
+ const route=path+query+hash;
+ if(marker)return {screen:marker,source:"marker",route};
+ if(workspace)return {screen:workspace,source:"workspace",route};
+ return {screen:route,source:query||hash||path!==entry?"route":"document"};
+}
+
 // Serialized into the isolated world. No DOM handles, form values or caller selectors escape.
 function inspectTarget({anchor,instance,scroll=false,page,brief=false,focusCheck=false}){
  const clean=(value,n=160)=>String(value??"").replace(/\s+/g," ").trim().slice(0,n);
@@ -77,7 +108,7 @@ function inspectTarget({anchor,instance,scroll=false,page,brief=false,focusCheck
  const candidates=document.querySelectorAll("[data-architect-id]");
  const describe=(e,compact=false)=>{
   const sensitive=secret(e);
-  if(scroll&&!sensitive)e.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
+  if(scroll&&!compact&&!sensitive)e.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
   const r=e.getBoundingClientRect(),s=getComputedStyle(e);
   let left=Math.max(0,r.left),right=Math.min(innerWidth,r.right),top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);
   let rendered=e.checkVisibility({opacityProperty:true,visibilityProperty:true})&&r.width>0&&r.height>0;
@@ -126,9 +157,24 @@ function inspectTarget({anchor,instance,scroll=false,page,brief=false,focusCheck
   }
   return {items,total:candidates.length,offset:page.offset,nextOffset:page.offset+items.length<candidates.length?page.offset+items.length:null};
  }
- let match=null,matches=0;
- for(const e of candidates)if(id(e)===anchor&&(instance==null||key(e)===instance)){match=e;matches++;}
- return matches===1?describe(match):{status:matches?"ambiguous":"missing",matches,anchor,instance};
+ const matches=[...candidates].filter(e=>id(e)===anchor&&(instance==null||key(e)===instance));
+ if(matches.length===1)return describe(matches[0]);
+ // Same semantic instance may exist in an intentionally hidden page.
+ // Only prefer a uniquely rendered copy; distinct instances remain ambiguous.
+ const rendered=e=>!e.closest("[hidden],[inert],[aria-hidden=true]")&&e.checkVisibility({opacityProperty:true,visibilityProperty:true})&&e.getClientRects().length>0;
+ if(matches.length>1&&new Set(matches.map(key)).size===1){
+  const active=matches.filter(rendered);if(active.length===1)return describe(active[0]);
+ }
+ const alternatives=[];
+ const same=[...candidates].filter(e=>id(e)===anchor);
+ const pool=same.length?same:[...candidates].slice(0,1024).filter(e=>e.matches('button,[role="tab"],[role="menuitem"],a[href]'));
+ for(const e of pool){
+  if(alternatives.length===6)break;
+  if(!rendered(e)||secret(e))continue;
+  const item=describe(e,true);
+  if(item.visible&&item.anchor)alternatives.push({anchor:item.anchor,instance:item.instance,name:item.name,role:item.role});
+ }
+ return {status:matches.length?"ambiguous":"missing",matches:matches.length,anchor,instance,alternatives};
 }
 
 async function runSteps(steps,sample,send,check,checkpoint=async()=>{}){
@@ -170,7 +216,7 @@ async function runSteps(steps,sample,send,check,checkpoint=async()=>{}){
      if(ready())break;
      await new Promise(r=>setTimeout(r,40));
     }while(Date.now()<until);
-    if(!ready())throw Error(s.action==="waitFor"?"Timed out waiting for "+condition:found.status!=="found"||!found.visible?"Target is not visible":assertion?"Expected text was not rendered":"Target cannot receive input");
+    if(!ready())throw Error(s.action==="waitFor"?"Timed out waiting for "+condition:found.status==="missing"?"Target is missing in the current screen; rediscover anchors":found.status!=="found"||!found.visible?"Target is not visible":assertion?"Expected text was not rendered":"Target cannot receive input");
     if(!assertion){
      check();
      const mouse=(type,data={})=>send("Input.dispatchMouseEvent",{type,...found.point,...data});
@@ -199,7 +245,7 @@ async function runSteps(steps,sample,send,check,checkpoint=async()=>{}){
    results.push({...receipt,outcome:"pass",expected:assertion?"Condition observed":"Input dispatched"});
   }catch(e){
    check();
-   const observed=found&&{status:found.status,matches:found.matches,visible:found.visible,disabled:found.disabled,hit:found.hit,rect:found.rect,focused:found.focused,expanded:found.expanded,selected:found.selected};
+   const observed=found&&{status:found.status,matches:found.matches,visible:found.visible,disabled:found.disabled,hit:found.hit,rect:found.rect,focused:found.focused,expanded:found.expanded,selected:found.selected,...(found.alternatives?.length?{alternatives:found.alternatives}:{})};
    results.push({...receipt,outcome:assertion?"fail":"error",reason:String(e.message||e).slice(0,200),observed});break;
   }
   await checkpoint(i+1,results);
@@ -303,4 +349,4 @@ function resolveScenario(catalog,{scenario,parameters}){
 
 function readScenarios(file){return readCatalogue(file).scenarios;}
 
-module.exports={readCatalogue,resolveScenario,previewContract,limits,previewOptions,inspectTarget,runSteps,recordInGuest,readScenarios};
+module.exports={readCatalogue,resolveScenario,previewContract,limits,previewOptions,inspectTarget,observeScreen,runSteps,recordInGuest,readScenarios};

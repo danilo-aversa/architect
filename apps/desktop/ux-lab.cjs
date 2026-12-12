@@ -258,7 +258,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
  try{return await Promise.race([work(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Visual capture timed out")),16000);})]);}
  finally{clearTimeout(timer);if(!keep)parent?.removeListener("closed",closeWithParent);if(debuggerOwned&&!w.isDestroyed()&&w.webContents.debugger.isAttached())w.webContents.debugger.detach();if(!keep&&!w.isDestroyed())w.destroy();if(activeWindow===w)activeWindow=null;if(owner.window===w)owner.window=null;}
 }
-function meta(v){return {id:v.id,scenario:v.scenario,theme:v.theme,viewport:v.viewport,imageSize:v.imageSize,source:v.source,...(v.captureMode?{captureMode:v.captureMode}:{}),...(v.prototypeId?{prototypeId:v.prototypeId,revision:v.revision,screen:v.screen}:{}),version:v.version,createdAt:v.createdAt,sha256:v.sha256,findings:v.inspection.findings.length,hasCompositionSource:!!v.compositionSource};}
+function meta(v){return {id:v.id,scenario:v.scenario,theme:v.theme,viewport:v.viewport,imageSize:v.imageSize,source:v.source,...(v.captureMode?{captureMode:v.captureMode}:{}),...(v.prototypeId?{prototypeId:v.prototypeId,revision:v.revision,screen:v.screen}:{}),...(v.screenObservation?{screenObservation:v.screenObservation,launchScreen:v.launchScreen}:{}),version:v.version,createdAt:v.createdAt,sha256:v.sha256,findings:v.inspection.findings.length,hasCompositionSource:!!v.compositionSource};}
 // Mark a bounded copy in image pixels. Capture bytes and hashes remain immutable.
 function highlighted(v,key){
  const group=v.quality?.groups.find(g=>g.key===key);
@@ -284,22 +284,44 @@ function highlighted(v,key){
  return {...meta(v),derived:"finding-highlight",group:key,boxes,baselineSha256:v.sha256,
   sha256:createHash("sha256").update(bytes).digest("hex"),imageBase64:bytes.toString("base64")};
 }
+// Captures are grant-local, but deletion of their source is project-wide.
+// This registry includes short-lived local comparison Labs and is cleared on disposal.
+const activeLabs=new Set();
+const sameId=(a,b)=>typeof a==="string"&&typeof b==="string"&&a.toLowerCase()===b.toLowerCase();
+function invalidatePrototype(core,projectId,id){
+ for(const lab of activeLabs){
+  if(lab.core!==core||!sameId(lab.projectId,projectId))continue;
+  const removed=new Set();
+  for(const [key,capture] of lab.captures)if(sameId(capture.prototypeId,id)){
+   lab.captures.delete(key);removed.add(key);
+  }
+  if(sameId(lab.acquiredBuild?.prototypeId,id))lab.acquiredBuild=undefined;
+  if(lab.job&&removed.size){
+   const before=lab.job.captures.length;
+   lab.job.captures=lab.job.captures.filter(key=>!removed.has(key));
+   lab.job.invalidated=(lab.job.invalidated||0)+before-lab.job.captures.length;
+  }
+  // Cancel the matching producer before it can republish a purged frame.
+  // Never cancel an unrelated capture or invalidate its evidence.
+  if(sameId(lab.activePrototypeId,id)||sameId(lab.sourcePreview?.id,id))lab.stopSource?.();
+ }
+}
 class VisualLab{
- constructor({core,projectId,temp,architectureShared,architectureWrite,mutated,isActive}){Object.assign(this,{core,projectId,temp,architectureShared,architectureWrite,mutated,isActive});this.captures=new Map();this.window=null;this.job=null;this.closed=false;this.running=false;}
+ constructor({core,projectId,temp,architectureShared,architectureWrite,mutated,isActive}){Object.assign(this,{core,projectId,temp,architectureShared,architectureWrite,mutated,isActive});this.captures=new Map();this.window=null;this.job=null;this.closed=false;this.running=false;activeLabs.add(this);}
  ensure(){if(this.closed||!this.isActive())throw Error("Visual Lab grant revoked");}
  get(id){this.ensure();if(typeof id!=="string"||!this.captures.has(id))throw Error("Capture not available in this grant");return this.captures.get(id);}
- dispose(){this.closed=true;this.acquiredBuild=undefined;this.stopSource?.();if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();this.captures.clear();}
- async runCapture(work,internal=false){
+ dispose(){activeLabs.delete(this);this.closed=true;this.acquiredBuild=undefined;this.stopSource?.();if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();this.captures.clear();}
+ async runCapture(work,internal=false,prototypeId=null){
   this.ensure();if(this.running||!internal&&this.job?.status==="running")throw Error("Visual capture already running");
   // A grant can be cancelled while Core is still preparing the input.
   // Keep the flag local so a retry cannot re-enable an earlier response.
   const cancelled=Promise.withResolvers();
   let stopped=false;
   const check=()=>{this.ensure();if(stopped)throw Error("Visual capture cancelled");};
-  this.running=true;
+  this.running=true;this.activePrototypeId=prototypeId;
   this.stopSource=()=>{stopped=true;cancelled.reject(Error("Visual capture cancelled"));};
   try{return await Promise.race([work(check),cancelled.promise]);}
-  finally{stopped=true;this.stopSource=null;this.running=false;}
+  finally{stopped=true;this.stopSource=null;this.running=false;this.activePrototypeId=null;}
  }
  capture(a,internal=false,snapshot){
   return this.runCapture(check=>this.renderCapture(a,check,snapshot),internal);
@@ -318,7 +340,7 @@ class VisualLab{
   return {...meta(v),...(quality?{quality:true}: {})};
  }
  captureLive(runtime,p){
-  return this.runCapture(check=>require("./prototype-quality.cjs").captureLive(this,runtime,p,{meta,capacity:CAP,check}));
+  return this.runCapture(check=>require("./prototype-quality.cjs").captureLive(this,runtime,p,{meta,capacity:CAP,check}),false,p.id);
  }
  async snapshotRules(){
   if(!this.architectureShared)return [];
@@ -342,7 +364,7 @@ class VisualLab{
    // Never send source files, images, other records, credentials or application code.
    const prototype={revision:record.revision,model:{ui:{key:ui.key,subtype:"Prototype",provenance:"Declared",scenarios:[],nodes:ui.nodes||[],frames:ui.frames,initialScreen:a.screen,theme:"Current"}}};
    return this.renderCapture({scenario:"prototype:"+a.id+":"+a.screen,prototype,prototypeId:a.id,revision:a.revision,screen:a.screen,theme:a.theme,viewport:a.viewport,quality:a.quality},check);
-  });
+  },false,a.id);
  }
  start(a){
   this.ensure();if(this.running||this.job?.status==="running")throw Error("Visual audit already running");
@@ -379,7 +401,7 @@ class VisualLab{
  }
  async attach(a){
   this.ensure();if(!this.architectureWrite)throw Error("Architecture write sharing is required");
-  const v=this.get(a.captureId),current=await this.core.call("architecture.get",{projectId:this.projectId,id:a.id});
+  const v=this.get(a.captureId),current=await this.core.call("architecture.get",{projectId:this.projectId,id:a.id});this.get(v.id);
   if(current.archived||current.revision!==a.revision||current.model?.ui?.subtype!=="Prototype")throw Error("Choose a current Prototype and exact revision");
   const ui=current.model.ui,assets=ui.assets||[];
   if(assets.some(x=>x.hash===v.sha256))return {saved:false,alreadyAttached:true,id:a.id,revision:current.revision,sha256:v.sha256};
@@ -390,9 +412,9 @@ class VisualLab{
   if(Buffer.byteLength(observations)>2048)throw Error("Observations are full; choose another prototype");
   const dir=await mkdtemp(join(this.temp,"ux-capture-"));
   try{
-   const path=join(dir,"capture.png");await writeFile(path,v.bytes,{flag:"wx",mode:0o600});this.ensure();
+   const path=join(dir,"capture.png");await writeFile(path,v.bytes,{flag:"wx",mode:0o600});this.get(v.id);
    const asset=await this.core.call("architecture.ui.asset.import",{projectId:this.projectId,path});
-   if(asset.hash!==v.sha256)throw Error("Unexpected stored image fingerprint");this.ensure();
+   if(asset.hash!==v.sha256)throw Error("Unexpected stored image fingerprint");this.get(v.id);
    const result=await this.core.call("architecture.shared.update",{projectId:this.projectId,id:a.id,revision:a.revision,architectureWrite:true,patch:{model:{...current.model,ui:{...ui,assets:[...assets,{hash:asset.hash,caption,markers:[],capture:conditions(v)}],observations,theme:ui.theme||v.theme,viewport:ui.viewport||v.viewport.width+"x"+v.viewport.height}}}});
    this.mutated({type:"architecture",projectId:this.projectId,id:result.id,revision:result.revision});return result;
   }finally{await rm(dir,{recursive:true,force:true});}
@@ -415,7 +437,7 @@ class VisualLab{
    const reason=incompatibility(v,asset.capture,selected);
    if(reason)return {id:v.id,baseline,status:"incomparable",reason};
    const content=await this.core.call("architecture.ui.asset.get",{projectId:this.projectId,hash:asset.hash});
-   this.ensure();
+   this.get(v.id);
    prior={imageSize:{width:content.width,height:content.height},bytes:Buffer.from(content.hex,"hex"),conditions:asset.capture};
   }else{
    prior=this.get(a.baselineId);
@@ -491,4 +513,4 @@ async function compareSourceRevisions({core,projectId,temp,isActive,id,baselineR
   return {before:{...before,hex:lab.get(before.id).bytes.toString("hex")},after:{...after,hex:lab.get(after.id).bytes.toString("hex")},comparison:{status:result.status,ratio:result.ratio,reason:result.reason,changedPixels:result.changedPixels},diff:result.imageBase64?Buffer.from(result.imageBase64,"base64").toString("hex"):undefined};
  }finally{lab.dispose();}
 }
-module.exports={VisualLab,VIEWS,SIZES,THEMES,installedScreen,compareSourceRevisions};
+module.exports={VisualLab,VIEWS,SIZES,THEMES,installedScreen,compareSourceRevisions,invalidatePrototype};

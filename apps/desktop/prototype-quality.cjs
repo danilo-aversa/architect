@@ -8,7 +8,7 @@ const {visibleRoutes,routeDiscovery}=require("./prototype-routes.cjs");
 const {normalizeFinding}=require("./ux-dom.cjs");
 const {targetsFor,reportQuality}=require("./ux-quality.cjs");
 const {runJourney}=require("./ux-quality-journeys.cjs");
-const {previewContract,limits,resolveScenario,previewOptions,inspectTarget,runSteps,recordInGuest}=require("./lab-source-interactions.cjs");
+const {previewContract,limits,resolveScenario,previewOptions,inspectTarget,observeScreen,runSteps,recordInGuest}=require("./lab-source-interactions.cjs");
 
 const fingerprint=value=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
@@ -164,7 +164,7 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
    startParameters:Object.fromEntries(options.parameters)});check();
   const source=mounts.get(origin).revisions.get(q.revision),catalogue=source.catalogue;
   if(source.manifest.provenance?.acquisition==="repository-v1"&&source.rootHash){
-   lab.acquiredBuild={origin,revision:q.revision,source};
+   lab.acquiredBuild={origin,prototypeId:q.id,revision:q.revision,source};
   }
   if(a.operation==="status"){
    stage="catalogue";
@@ -179,7 +179,7 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
   const contract=previewContract({architectureShared:true,lab});
   const stateFor=steps=>fingerprint({parameters:profile.resolved,steps,journey:a.operation==="journey"?a.journey:null});
   const state=stateFor(options.steps);
-  const screen=profile.resolved.screen||dep.entry;
+  const launchScreen=profile.resolved.screen||profile.resolved.acquiredPage||dep.entry;
   const link=source.manifest.provenance?.reconciliation;
   let base=null;
   if(link&&source.manifest.provenance.acquisition==="repository-v1"&&typeof link.id==="string"&&typeof link.revision==="string"){
@@ -206,8 +206,8 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
   stage="initial layout";
   const initial=await inspectWorld(wc,settleAcquisition,{});check();
   if(error&&a.operation==="journey")throw Error("Prototype execution failed before journey");
-  const scenario="prototype:"+q.id,context={projectId:q.projectId,scenario,theme,viewport:{width,height},state:profile.resolved.state||effective.state||"default",screen,rulesAccessible:true,adapter:"executable-prototype",designKey:source.designKey,revision:q.revision,...(a.journey?{journey:a.journey}:{})};
-  stage="rules";const rules=snapshot??await lab.snapshotRules();check();const {targets,indices}=targetsFor(rules,context);
+  const scenario="prototype:"+q.id,contextBase={projectId:q.projectId,scenario,theme,viewport:{width,height},state:profile.resolved.state||effective.state||"default",rulesAccessible:true,adapter:"executable-prototype",designKey:source.designKey,revision:q.revision,...(a.journey?{journey:a.journey}:{})};
+  stage="rules";const rules=snapshot??await lab.snapshotRules();check();
   // Reuse the existing keyboard-navigation journey; it dispatches genuine
   // Chromium Tab events in the isolated guest, never arbitrary caller scripts.
   const checkpoints=[];
@@ -226,6 +226,9 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
    const readiness=a.animated||!final?{status:"animated"}:await inspectWorld(wc,settleAcquisition,{freeze:true});
    const id=randomUUID();
    stage="inspect";check();
+   const screenObservation=await inspectWorld(wc,observeScreen,{entry:dep.entry});check();
+   const screen=screenObservation.screen,context={...contextBase,screen};
+   const {targets,indices}=targetsFor(rules,context);
    const element=final&&options.inspect?await sourceElement(lab,wc,options.inspect,q,id,recipeHash):undefined;
    let discover;
    if(final&&options.discover&&!routes)discover=await inspectWorld(wc,inspectTarget,{page:options.discover});
@@ -246,6 +249,8 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
     const second=await shoot();
     if(!bytes.equals(second))Object.assign(readiness,{status:"unstable",reason:"Pixels changed after layout settled"});
    }
+   const terminalScreen=await inspectWorld(wc,observeScreen,{entry:dep.entry});check();
+   if(JSON.stringify(screenObservation)!==JSON.stringify(terminalScreen))Object.assign(readiness,{status:"unstable",reason:"Screen changed during capture"});
    if(interactions.some(r=>r.outcome!=="pass"))Object.assign(readiness,{status:"unstable",reason:"Recipe did not complete"});
    if(initial.status!=="settled"&&readiness.status==="settled")Object.assign(readiness,initial);
    if(final&&routes){
@@ -254,10 +259,10 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
     observed.error=!!error;
     ({page:discover,update:updateRoutes}=routeDiscovery(source,q,observed,options.discover,readiness,profile.resolved));
    }
-   const comparisonKey=fingerprint([q.projectId,screen,fixtureHash,recipeHash,contract.application,contract.analyzer]);
+   const comparisonKey=fingerprint([q.projectId,screen,screenObservation.route??null,fixtureHash,recipeHash,contract.application,contract.analyzer]);
    check();
    const v={id,prototypeId:q.id,scenario:effective.state||a.operation==="journey"?scenario+":state:"+recipeHash.slice(0,20):scenario,
-    theme,viewport:{width,height},screen,revision:q.revision,source:"electron-executable-prototype",version:app.getVersion(),runtime:process.versions.chrome+"/"+process.platform+"/"+process.arch,deviceScaleFactor:1,createdAt:new Date().toISOString(),
+    theme,viewport:{width,height},screen,launchScreen,screenObservation,revision:q.revision,source:"electron-executable-prototype",version:app.getVersion(),runtime:process.versions.chrome+"/"+process.platform+"/"+process.arch,deviceScaleFactor:1,createdAt:new Date().toISOString(),
     imageSize:{width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)},sha256:createHash("sha256").update(bytes).digest("hex"),bytes,inspection:inspected,interactions,
     conditions:{...identity,recipeHash,readiness,comparisonKey,...(base?{base}:{})}};
    if(element?.source?.hash)v.elementEvidence={reference:element.reference,path:element.source.path,hash:element.source.hash,startByte:element.source.startByte,endByte:element.source.endByte,tokens:element.tokens};
@@ -268,7 +273,7 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
   const checkpoint=async(step,results)=>{
    if(!options.checkpoints.includes(step))return;
    const {id,sha256}=await capture([...results],step);
-   checkpoints.push({step,id,sha256});stage="interactions";
+   const frame=lab.get(id);checkpoints.push({step,id,sha256,screen:frame.screen,screenObservation:frame.screenObservation});stage="interactions";
   };
   stage="interactions";
   const interactions=a.operation==="journey"?await runJourney("shell-keyboard","overview",win,fn=>inspectWorld(wc,fn,null)):
@@ -297,13 +302,18 @@ async function captureLive(lab,rt,p,{meta,capacity,check:checkCapture}){
    check();const {width,height,scale}=state;
    if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width*height>16000000)throw Error("Presentation exceeds the capture viewport budget");
    const id=randomUUID(),scenario="prototype:"+p.id+":live:"+id,theme=state.theme==="light"?"light":"dark";
-   const context={projectId:p.projectId,scenario:"prototype:"+p.id,theme,viewport:{width,height},state:"live",rulesAccessible:true,adapter:"executable-prototype",designKey:scope.revisions.get(revision).designKey,revision};
+   const launchScreen=scope.revisions.get(revision).manifest.entry;
+   const screenObservation=await inspectWorld(wc,observeScreen,{entry:launchScreen});check();
+   const screen=screenObservation.screen;
+   const context={projectId:p.projectId,scenario:"prototype:"+p.id,theme,viewport:{width,height},state:"live",screen,rulesAccessible:true,adapter:"executable-prototype",designKey:scope.revisions.get(revision).designKey,revision};
    const rules=await lab.snapshotRules();check();const {targets,indices}=targetsFor(rules,context);
    const inspection=await wc.executeJavaScriptInIsolatedWorld(997,[{code:inspectionExpression({deep:true,maxNodes:3500,maxFindings:80,qualityTargets:targets})}]);
    check();inspection.findings=inspection.findings.map(normalizeFinding);
-   const image=await wc.capturePage(undefined,{stayHidden:true});check();const bytes=image.toPNG();
+   const image=await wc.capturePage(undefined,{stayHidden:true});check();
+   if(JSON.stringify(screenObservation)!==JSON.stringify(await inspectWorld(wc,observeScreen,{entry:launchScreen})))throw Error("Screen changed during live capture");
+   check();const bytes=image.toPNG();
    if(image.isEmpty()||bytes.length>2*1024*1024)throw Error("Live capture exceeds the PNG budget");
-   const v={id,prototypeId:p.id,scenario,theme,viewport:{width,height},screen:scope.revisions.get(revision).manifest.entry,revision,source:"electron-executable-prototype",captureMode:"live",version:app.getVersion(),runtime:process.versions.chrome+"/"+process.platform+"/"+process.arch,deviceScaleFactor:scale,createdAt:new Date().toISOString(),imageSize:{width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)},sha256:createHash("sha256").update(bytes).digest("hex"),bytes,inspection,interactions:[]};
+   const v={id,prototypeId:p.id,scenario,theme,viewport:{width,height},screen,launchScreen,screenObservation,revision,source:"electron-executable-prototype",captureMode:"live",version:app.getVersion(),runtime:process.versions.chrome+"/"+process.platform+"/"+process.arch,deviceScaleFactor:scale,createdAt:new Date().toISOString(),imageSize:{width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)},sha256:createHash("sha256").update(bytes).digest("hex"),bytes,inspection,interactions:[]};
    v.quality=reportQuality({...context,version:v.version},inspection,rules,indices,[]);
    check();lab.captures.set(id,v);while(lab.captures.size>capacity)lab.captures.delete(lab.captures.keys().next().value);
    return {...meta(v),captureMode:"live"};

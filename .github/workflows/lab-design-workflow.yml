@@ -1,7 +1,7 @@
 name: Lab design workflow candidate
 on:
   push:
-    branches: [feature/lab-design-workflow, 'fix/lab-text-overlap']
+    branches: [feature/lab-design-workflow, 'fix/lab-*']
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,7 +37,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Focused Lab contracts and type checking
-        run: npm run test:ui && node --test scripts/lab-source-interactions.test.cjs && npm run test:ux:evidence && npm run typecheck
+        run: npm run test:ui && node --test scripts/lab-source-interactions.test.cjs scripts/prototype-mcp-client.test.mjs scripts/desktop-test.test.cjs && npm run test:ux:evidence && npm run typecheck
       - run: npm run build
       - name: Actual browser diagnostics
         run: npm run test:ux:quick
@@ -45,7 +45,8 @@ jobs:
       - name: Build unpacked candidate only
         run: npm run core:build && npm run prototype:pack && npx --no-install electron-builder --win --dir --x64 --publish never
       - name: Actual executable Lab interaction journey
-        run: node scripts/executable-prototype-installed.mjs
+        timeout-minutes: 7
+        run: node scripts/run-executable-prototype-tests.mjs
       - name: Build candidate Windows installer after successful checks
         run: npx --no-install electron-builder --win nsis --x64 --publish never
       - uses: actions/upload-artifact@v4

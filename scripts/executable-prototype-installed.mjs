@@ -5,6 +5,7 @@ import {randomUUID, createHash} from "node:crypto";
 import {mkdtemp, mkdir, readdir, writeFile, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
+import {spawnSync} from "node:child_process";
 import {_electron as electron} from "playwright";
 import storage from "../apps/desktop/storage.cjs";
 import desktop from "./desktop-test.cjs";
@@ -63,9 +64,38 @@ async function connect(){
   assert.equal(list.diagnosticRuntime.fingerprint,v.lab.analyzer);
  }
 }
+async function within(label,work,ms){
+ let timer;
+ try{return await Promise.race([Promise.resolve().then(work),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label+" exceeded "+ms+" ms")),ms);})]);}
+ finally{clearTimeout(timer);}
+}
 async function close(){
- if(stopper){await stopper.close();stopper=null;}if(author){await author.close();author=null;}if(reviewer){await reviewer.close();reviewer=null;}
- if(app){await app.close();app=null;}
+ const errors=[];
+ // Close each resource even when a previous cleanup fails. Log before awaiting
+ // so a timeout identifies the exact owner rather than hiding behind the last PASS.
+ const step=async(label,work)=>{
+  console.log("LAB_TEARDOWN_BEGIN "+label);
+  try{const receipt=await work();console.log("LAB_TEARDOWN_DONE "+label+(receipt?.forced?" (owned MCP terminated after EOF deadline)":""));}
+  catch(error){console.error("LAB_TEARDOWN_FAILED "+label,error);errors.push(error);}
+ };
+ const handles=[["MCP stopper",stopper],["MCP author",author],["MCP reviewer",reviewer]];
+ stopper=author=reviewer=null;
+ for(const [label,handle] of handles)if(handle)await step(label,()=>handle.close());
+ const owned=app;app=null;
+ if(owned)await step("Electron",async()=>{
+  const processHandle=owned.process();
+  try{await within("Electron close",()=>owned.close(),10000);}
+  catch(error){
+   // Do not turn an actual app shutdown failure into PASS. Kill only this
+   // isolated test application's process tree; the outer watchdog is a fallback.
+   if(processHandle.pid&&processHandle.exitCode===null&&processHandle.signalCode===null){
+    if(process.platform==="win32")spawnSync(join(process.env.SystemRoot||"C:\\Windows","System32","taskkill.exe"),["/PID",String(processHandle.pid),"/T","/F"],{windowsHide:true,stdio:"ignore",timeout:4000});
+    else processHandle.kill("SIGKILL");
+   }
+   throw error;
+  }
+ });
+ if(errors.length)throw new AggregateError(errors,"Executable Lab cleanup failed");
 }
 const edit=(id,revision,changes,client=author)=>client.call("edit_prototype_source",{id,revision,requestId:randomUUID(),...changes});
 async function open(name){
@@ -244,6 +274,48 @@ try{
  }
  assert.equal(await observe('document.querySelector("h1").textContent'),"24 records");
  await back();console.log("LAB_SCENARIO_PASS live and isolated profiles, unchanged source revision");
+
+ // Regression: the mounted screen and target identity must follow actual input.
+ const navId=randomUUID();
+ const nav=await edit(navId,null,{name:"QA Capture Navigation",key:"prototype.qa.capture-navigation",manifest:{kind:"web-static",entry:"index.html",viewport:"responsive"},operations:[
+  {op:"put",path:"index.html",text:'<!doctype html><html lang="en"><meta charset="utf-8"><title>Navigation regression</title><body><main data-architect-screen="overview"><h1>Overview</h1><button data-architect-id="go">Go to tasks</button><button data-architect-id="shared" data-architect-instance="primary">Overview action</button><button data-architect-id="obsolete">Overview only</button></main><main hidden data-architect-screen="tasks"><h1>Tasks</h1><button data-architect-id="shared" data-architect-instance="primary">Tasks action</button><button data-architect-id="task-only">Task only</button><button style="display:block;margin-top:1200px" data-architect-id="far-away">Offscreen task</button></main><script src="./nav.js"></script></body></html>'},
+  {op:"put",path:"nav.js",text:'document.querySelector("[data-architect-id=go]").onclick=()=>{document.querySelector("[data-architect-screen=overview]").hidden=true;document.querySelector("[data-architect-id=obsolete]").remove();document.querySelector("[data-architect-screen=tasks]").hidden=false;location.hash="/tasks";};'}
+ ]});
+ const beforeNav=await preview(navId,nav.revision);
+ assert.equal(beforeNav.screen,"overview");assert.equal(beforeNav.screenObservation.source,"marker");
+ const navSteps=[{action:"assertText",anchor:"shared",instance:"primary",text:"Overview action"},{action:"click",anchor:"go"},{action:"assertText",anchor:"shared",instance:"primary",text:"Tasks action"}];
+ const afterNav=await preview(navId,nav.revision,"inspect",{steps:navSteps,checkpoints:[1,2],element:{anchor:"shared",instance:"primary"},budgetBytes:32768});
+ assert.deepEqual(afterNav.interactions.map(s=>s.outcome),["pass","pass","pass"]);
+ assert.equal(afterNav.screen,"tasks");assert.match(afterNav.screenObservation.route,/#\/tasks$/);
+ assert.equal(afterNav.launchScreen,beforeNav.launchScreen);assert.equal(afterNav.element.text,"Tasks action");
+ assert.deepEqual(afterNav.checkpoints.map(c=>c.screen),["overview","tasks"]);
+ assert.equal(afterNav.conditions.readiness.status,"settled",afterNav.conditions.readiness.reason);
+ for(const cp of afterNav.checkpoints){
+  const details=await reviewer.call("ui_inspect",{id:cp.id});assert.equal(details.screen,cp.screen);
+ }
+ assert.equal((await reviewer.call("ui_compare",{id:afterNav.id,baselineId:beforeNav.id})).status,"incomparable");
+ const stale=await preview(navId,nav.revision,"inspect",{steps:[{action:"click",anchor:"go"},{action:"click",anchor:"obsolete"},{action:"click",anchor:"task-only"}],budgetBytes:32768});
+ assert.deepEqual(stale.interactions.map(s=>s.outcome),["pass","error"]);
+ assert.equal(stale.screen,"tasks");assert.equal(stale.interactions[1].observed.status,"missing");
+ assert.ok(stale.interactions[1].observed.alternatives.some(x=>x.anchor==="task-only"));
+ assert.ok(!stale.interactions[1].observed.alternatives.some(x=>x.anchor==="far-away"),"Rediscovery must not scroll an offscreen control into the viewport");
+ // Purge through one grant and verify every capture of that prototype disappears
+ // from both independent grants, including checkpoints, without deleting others.
+ const localNav=await author.call("ui_source_preview",{id:navId,revision:nav.revision,operation:"capture",theme:"dark",viewport:"850x580"});
+ const control=await preview(scenarioId,scenarioSource.revision);
+ await author.call("purge_prototype_source",{id:navId,revision:nav.revision,confirm:true});
+ for(const client of [author,reviewer]){
+  const list=await client.call("ui_list",{});assert.ok(!list.captures.some(c=>c.prototypeId===navId));
+ }
+ for(const id of [beforeNav.id,afterNav.id,stale.id,...afterNav.checkpoints.map(c=>c.id)]){
+  assert.equal((await reviewer.raw("ui_screenshot",{id})).isError,true);
+  assert.equal((await reviewer.raw("ui_inspect",{id})).isError,true);
+ }
+ assert.equal((await author.raw("ui_screenshot",{id:localNav.id})).isError,true);
+ assert.equal((await reviewer.raw("ui_compare",{id:control.id,baselineId:afterNav.id})).isError,true);
+ assert.ok((await reviewer.raw("ui_screenshot",{id:control.id})).content.some(x=>x.type==="image"));
+ console.log("LAB_CAPTURE_NAVIGATION_PASS observed screens, checkpoint metadata, stable visible targets, stale target recovery and cross-grant purge");
+
 
 
  const shell=await edit(ids.shell,null,{template:"architect-shell",key:"prototype.qa.shell",name:"QA Application Shell"});
@@ -455,6 +527,15 @@ export function Signal(){
  await viewer.waitFor({state:"detached"});assert.equal((await author.raw("resolve_prototype_element",{reference:ref})).isError,true);
  console.log("P06_PASS exact-revision DOM quality findings, screenshot comparison, guest crash recovery, capture cancellation, project switch, scope revocation and purge");
  console.log(systemPaste?"PICKER_SYSTEM_CTRL_V_PASS":"PICKER_ISOLATED_CLIPBOARD_PASS");
+}catch(error){
+ console.error("LAB_EXECUTABLE_FAILED",error);
+ throw error;
 }finally{
- try{await close();}finally{await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:200});}
+ try{await close();}
+ finally{
+  console.log("LAB_TEARDOWN_BEGIN temporary workspace");
+  await within("Temporary workspace removal",()=>rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:200}),8000);
+  console.log("LAB_TEARDOWN_DONE temporary workspace");
+ }
+ console.log("LAB_TEARDOWN_PASS all test-owned resources closed");
 }
