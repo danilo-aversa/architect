@@ -147,6 +147,37 @@ fn pages_validate_boundaries_and_disambiguate_only_real_anchors() {
 }
 
 #[test]
+fn source_owners_include_interactive_history_only_in_the_same_project() -> Result<()> {
+    // The first source schema has no content_block_versions table.
+    let legacy = crate::init_to_version(Connection::open_in_memory()?, 21)?;
+    validate_package(&legacy, &uuid())?;
+    let mut c = init(Connection::open_in_memory()?)?;
+    let p = project(&mut c);
+    let other = project(&mut c);
+    let block = uuid();
+    let payload = json!({"manifest":{"kind":"web-static","entry":"index.html"},
+        "operations":[{"op":"put","path":"index.html","text":"<p>First</p>"}]});
+    let mut note = json!({"projectId":p,"id":uuid(),"kind":"Note","title":"Inspection",
+        "summary":"","body":"Plan","provenance":"Declared","visibility":"AI",
+        "blockEdits":[{"op":"put","id":block,"kind":"interactive","title":"Plan","summary":"","payload":payload}]});
+    let saved = crate::dispatch(&mut c, "note.save", &note)?;
+    note["revision"] = saved["revision"].clone();
+    note["body"] = saved["body"].clone();
+    note["blockEdits"] = json!([{"op":"editSource","id":block,"blockRevision":"1",
+        "operations":[{"op":"put","path":"index.html","text":"<p>Second</p>"}]}]);
+    crate::dispatch(&mut c, "note.save", &note)?;
+    assert_eq!(count(&c, "source_roots"), 2);
+    validate_package(&c, &p)?;
+
+    // Identical content belonging to another project cannot justify an orphan.
+    edit_owned_tree(&c, &other, &uuid(), None, &payload)?;
+    let issue = validate_package(&c, &other).unwrap_err();
+    assert_eq!(issue.to_string(), "Unreferenced portable source tree");
+    validate_package(&c, &p)?;
+    Ok(())
+}
+
+#[test]
 fn backups_reject_damaged_lab_history_before_publication() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut c = init(Connection::open_in_memory()?)?;
