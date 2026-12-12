@@ -41,12 +41,13 @@ const executablePath = join(dest, "Architect.exe");
 const file = join(root,"Beacon.sqlite");
 const projectName = "Beacon dispatch service";
 let app, page;
-async function start(name, create=true, dataPath) {
+async function start(name, create=true, dataPath, requestedWorkspace, inspectSelection=false) {
   const locator = join(root, name + ".json");
   const config = storage.defaults(join(root,name));
   if(dataPath) config.paths.data=dataPath;
   if (create) storage.saveConfig(locator,storage.ensureDirs(config),{create:true});
-  app = await _electron.launch({executablePath,env:desktop.desktopTestEnvironment({locator})});
+  const args=requestedWorkspace?["--architect-open-workspace="+requestedWorkspace]:[];
+  app = await _electron.launch({executablePath,args,env:desktop.desktopTestEnvironment({locator})});
   page = await app.firstWindow();
   page.setDefaultTimeout(15000);
   await page.getByText("Online",{exact:true}).waitFor();
@@ -65,7 +66,7 @@ async function start(name, create=true, dataPath) {
     assert.equal(installed.build,"115");
     assert.deepEqual(identity,{path:executablePath,packaged:true,version:installed.version,mainBlob:installed.mainBlob});
   }else assert.deepEqual(identity,{path:executablePath,packaged:true,version:installed.version,build:installed.build,commit:installed.commit});
-  assert.equal(await page.evaluate(()=>window.architect.dataPath()),config.paths.data);
+  if(!inspectSelection)assert.equal(await page.evaluate(()=>window.architect.dataPath()),config.paths.data);
 }
 const call = (method,params={})=>page.evaluate(([m,p])=>window.architect.call(m,p),[method,params]);
 const importFile = async () => {
@@ -1230,6 +1231,83 @@ async function headingJourney(){
   assert.equal((await call("document.section.get",{projectId,documentId,id})).body,body.replace("Important","Attention 🚉"));
   console.log("PASS cross-feature Markdown reads, exclusions, stale revision, exact edit and restart");
 }
+async function workspaceJourney(){
+  const local="dispatch-desk",other="second-desk";
+  await start(local);
+  const original=await page.evaluate(()=>window.architect.dataPath());
+  const {id:projectId}=await call("project.create",{name:"Dispatch",root:null});
+  const entry={projectId,id:randomUUID(),title:"Morning cutoff",kind:"Decision",visibility:"AI",provenance:"Declared",
+    summary:"Train to Milan",body:"Arrivée à 07:10 🚉",revision:null};
+  await call("note.save",entry);
+  const backup=join(root,"desk-backup.sqlite");
+  await app.evaluate(({dialog},p)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:p});},backup);
+  assert.ok((await page.evaluate(()=>window.architect.backup())).saved);
+  const recovery=join(root,"Copia – Torino 🚆");
+  await mkdir(recovery);
+  await app.evaluate(({dialog},paths)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths.shift()]});},[backup,recovery]);
+  assert.ok((await page.evaluate(()=>window.architect.restoreCopy())).restored);
+  await call("note.save",{...entry,revision:"1",body:"Desk A"});
+  const base=await readFile(backup);
+  const locator=join(root,local+".json");
+  const check=async(path,body,fallback=false)=>{
+    const info=await page.evaluate(()=>window.architect.storageInfo());
+    assert.equal(info.paths.data,path);
+    if(fallback)assert.match(info.notice,/kept the previous workspace/);
+    else assert.equal(info.notice,undefined);
+    assert.equal(JSON.parse(await readFile(locator,"utf8")).paths.data,path);
+    assert.equal((await call("note.get",{projectId,id:entry.id})).body,body);
+  };
+  await app.close();
+  await start(other,true,recovery);
+  await call("note.save",{...entry,revision:"1",body:"Desk B"});
+  const owner=app;
+  try{
+    await start(local,false,original,recovery);
+    await check(original,"Desk A",true);
+    await call("note.save",{...entry,revision:"2",body:"Desk A – lock refused"});
+    await app.close();
+  }finally{await owner.close();}
+  await start(local,false,recovery,recovery);
+  await check(recovery,"Desk B");
+  await app.close();
+  await start(local,false,recovery);
+  await check(recovery,"Desk B");
+  console.log("PASS concurrent owner refused, independent revisions, retry selected persisted Unicode workspace");
+  const target=join(root,"synchronized");
+  await mkdir(target);
+  const path=join(target,"architect.sqlite");
+  await writeFile(path,base,{flag:"wx"});
+  await app.evaluate(({dialog},dir)=>{
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[dir]});
+    dialog.showMessageBox=async(_window,options)=>{
+      if(options.title==="Switch Architect workspace")globalThis.sawSwitchConfirmation=true;
+      return {response:0};
+    };
+  },target);
+  assert.equal((await page.evaluate(()=>window.architect.openWorkspace())).opened,false);
+  assert.equal(await app.evaluate(()=>globalThis.sawSwitchConfirmation),true);
+  await check(recovery,"Desk B");
+  await app.close();
+  // Reproduce a file that became empty after inspection and before the
+  // separately launched restart handles its open-existing argument.
+  await writeFile(path,Buffer.alloc(0));
+  await start(local,false,undefined,target,true);
+  const after=await page.evaluate(()=>window.architect.storageInfo());
+  const size=(await readFile(path)).length;
+  const persisted=JSON.parse(await readFile(locator,"utf8")).paths.data;
+  console.log("Empty destination",JSON.stringify({size,switched:after.paths.data===target,persisted:persisted===target,
+    projects:(await call("project.list")).items.length,notice:after.notice}));
+  assert.deepEqual(await readFile(backup),base);
+  assert.equal(size,0,"Opening an existing workspace should not initialize a file that became empty");
+  await check(recovery,"Desk B",true);
+  await app.close();
+  await start(local,false,recovery);
+  await check(recovery,"Desk B");
+  await app.close();
+  await start(local,false,original,original);
+  await check(original,"Desk A – lock refused");
+  console.log("PASS empty destination untouched, prior selection and both histories preserved");
+}
 async function githubJourney(){
   await start("triage");
   const {id:projectId}=await call("project.create",{name:"Upstream dispatch triage",root:null});
@@ -1640,8 +1718,14 @@ try {
   else if(expected.scenario==="coordination") await coordinationJourney();
   else if(expected.scenario==="maintenance") await maintenanceJourney();
   else if(expected.scenario==="github") await githubJourney();
+  else if(expected.scenario==="workspace") await workspaceJourney();
   else if(expected.scenario==="headings") await headingJourney();
   else if(expected.scenario==="worker-source") await workerRepositoryJourney();
+  else if(expected.scenario==="worker-workspace"){
+    await workerRepositoryJourney();
+    await app.close();
+    await workspaceJourney();
+  }
   else if(expected.scenario==="workrefs") await workReferenceJourney();
   else if(expected.scenario==="workrefs-headings"){
     await workReferenceJourney();
