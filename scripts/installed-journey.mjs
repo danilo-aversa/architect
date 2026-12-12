@@ -1159,6 +1159,77 @@ async function workerRepositoryJourney(){
   assert.deepEqual(stale,[],"Current chat should report current worker repository access");
   console.log("PASS worker status follows the active attachment");
 }
+async function headingJourney(){
+  await start("protocol");
+  const {id:projectId}=await call("project.create",{name:"Route operating manual",root:null});
+  const documentId=randomUUID(),id=randomUUID(),noteId=randomUUID();
+  await call("document.save",{projectId,id:documentId,title:"Dispatch handbook",summary:"Changeovers"});
+  const heading="Arrêt 東京 🚉";
+  const prefix="---\r\nservice: dispatch\r\n---\r\n# Index\n\n> ## "+heading+"\r\n\n- ## "+heading+"\n\n~~~md\r\n## "+heading+"\r\n~~~\r\n\n";
+  const suffix="Next stop\r\n---------\r\nPEER-CONTENT\r\n## Logs\r\nA\r\n## Logs\r\nB\r\n";
+  const section="  ## "+heading+" ###\r\nImportant\r\n### Access\n"+"Billet à contrôler 🚆 – 東京\r\n".repeat(75)+"\n~~~\n## Code\n~~~\r\n\n";
+  const body=prefix+section+suffix;
+  const note={projectId,id:noteId,kind:"Note",title:"Operating rules",summary:"Read before dispatch",
+    body,revision:null,provenance:"Declared",visibility:"AI"};
+  await call("note.save",note);
+  await call("document.section.save",{projectId,documentId,id,parentId:null,title:"Operating rules",body});
+  const len=s=>Buffer.byteLength(s);
+  function config(){
+    return page.evaluate(async({projectId,documentId})=>{
+      await window.architect.mcpSelectProject(projectId);
+      return (await window.architect.mcpEnable(projectId,true,{documentId,documentWrite:true},"local")).configPath;
+    },{projectId,documentId});
+  }
+  async function check(round){
+    const reader=openPrototypeMcp(join(dest,"resources","core","architect-mcp.exe"),await config());
+    try{
+      await reader.start();
+      assert.equal((await reader.call("project_overview",{})).projectId,projectId);
+      for(const [method,identity] of [["get_knowledge",{id:noteId}],["get_document_section",{id,documentId}]]){
+        const meta=await reader.call(method,identity);
+        const revision=meta.revision;
+        const expected=round===1?section:section.replace("Important","Attention 🚉");
+        const current=prefix+expected+suffix;
+        const req={...identity,heading,revision,budgetBytes:575};
+        const first=await reader.call(method,req);
+        assert.equal(first.bodyOffset,len(prefix));
+        assert.ok(first.nextOffset>first.bodyOffset);
+        for(const extra of [{heading:"Logs"},{heading:"Code"},{bodyOffset:1},{bodyOffset:-1},{bodyOffset:len(prefix+expected)},{bodyOffset:first.nextOffset,revision:undefined}]){
+          assert.equal((await reader.raw(method,{...req,...extra})).isError,true,JSON.stringify(extra));
+        }
+        let window=first,assembled="",pages=0;
+        do{
+          assert.equal(window.bodyOffset,len(prefix)+len(assembled));
+          assert.equal(window.sectionEndByte,len(prefix+expected));
+          assert.equal(window.totalBytes,len(current));
+          assembled+=window.value;
+          pages++;
+          assert.ok(pages<60);
+          if(window.nextOffset==null)break;
+          assert.equal(window.nextOffset,len(prefix)+len(assembled));
+          window=await reader.call(method,{...req,bodyOffset:window.nextOffset});
+        }while(true);
+        assert.equal(assembled,expected);
+        const peer=await reader.call(method,{...req,heading:"Next stop"});
+        assert.equal(peer.value,"Next stop\r\n---------\r\nPEER-CONTENT\r\n");
+        if(round===1){
+          const bodyEdit={oldText:"Important",newText:"Attention 🚉"};
+          if(method==="get_knowledge")await reader.call("update_knowledge",{...identity,revision,patch:{bodyEdit}});
+          else await reader.call("update_document_section",{...identity,revision,bodyEdit});
+          assert.equal((await reader.raw(method,{...req,bodyOffset:first.nextOffset})).isError,true);
+        }
+        console.log("PASS heading windows",method,"round",round,pages,"pages",len(assembled),"bytes");
+      }
+    }finally{await reader.close();}
+  }
+  await check(1);
+  await app.close();
+  await start("protocol",false);
+  await check(2);
+  assert.equal((await call("note.revision",{projectId,id:noteId,revision:"1"})).body,body);
+  assert.equal((await call("document.section.get",{projectId,documentId,id})).body,body.replace("Important","Attention 🚉"));
+  console.log("PASS cross-feature Markdown reads, exclusions, stale revision, exact edit and restart");
+}
 async function githubJourney(){
   await start("triage");
   const {id:projectId}=await call("project.create",{name:"Upstream dispatch triage",root:null});
@@ -1569,8 +1640,14 @@ try {
   else if(expected.scenario==="coordination") await coordinationJourney();
   else if(expected.scenario==="maintenance") await maintenanceJourney();
   else if(expected.scenario==="github") await githubJourney();
+  else if(expected.scenario==="headings") await headingJourney();
   else if(expected.scenario==="worker-source") await workerRepositoryJourney();
   else if(expected.scenario==="workrefs") await workReferenceJourney();
+  else if(expected.scenario==="workrefs-headings"){
+    await workReferenceJourney();
+    await app.close();
+    await headingJourney();
+  }
   else if(expected.scenario==="register") await registerJourney();
   else if(expected.scenario==="blocks") await blocksJourney();
   else if(expected.scenario==="register-graph"){
