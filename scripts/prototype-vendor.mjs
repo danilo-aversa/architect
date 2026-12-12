@@ -2,6 +2,7 @@
 // never loaded as tooling or Node modules, either here or in the installed app.
 import {rolldown} from "rolldown";
 import {createRequire} from "node:module";
+import {execFileSync} from "node:child_process";
 import {mkdir, writeFile, copyFile, readFile, readdir, unlink} from "node:fs/promises";
 import {resolve} from "node:path";
 const require=createRequire(import.meta.url);
@@ -20,6 +21,14 @@ const bundle=await rolldown({
   }}]
 });
 const dir=resolve("build/prototype-vendor");
+// Package identity is captured at build time. Never read a user's repository at runtime.
+let commit=null;
+try{
+ const head=execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();
+ if(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head)&&!execFileSync("git",["status","--porcelain","--untracked-files=no"],{encoding:"utf8"}).trim())commit=head;
+}catch{}
+await mkdir(resolve("build"),{recursive:true});
+await writeFile(resolve("build/lab-build.json"),JSON.stringify({commit,build:/^\d+$/.test(process.env.GITHUB_RUN_NUMBER??"")?process.env.GITHUB_RUN_NUMBER:null}));
 try{
  await mkdir(dir,{recursive:true});
  const previous=await readFile(resolve(dir,"manifest.json"),"utf8").then(JSON.parse).catch(()=>({}));

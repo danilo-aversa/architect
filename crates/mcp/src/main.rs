@@ -5,6 +5,7 @@ use anyhow::{anyhow, ensure, Context, Result};
 use rmcp::{handler::server::wrapper::Parameters, model::{CallToolResult, ContentBlock}, schemars, tool, tool_router, ServiceExt, transport::stdio};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{io::Read, path::{Path,PathBuf}, sync::{Arc,Mutex}, time::Duration};
 use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, net::TcpStream, time::timeout};
 
@@ -48,6 +49,16 @@ fn limit_tool_result(result: CallToolResult, budget: Option<u64>) -> CallToolRes
 }
 
 impl Architect {
+    // Fingerprint the actual schema published by rmcp (including nested step types).
+    fn preview_fingerprint() -> &'static str {
+        static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        HASH.get_or_init(|| {
+            let router = Self::tool_router();
+            let schema = &router.get("ui_source_preview").expect("preview tool").input_schema;
+            format!("{:x}", Sha256::digest(serde_json::to_vec(schema).expect("JSON schema")))
+        })
+    }
+
     async fn request(&self, method:&str, mut params:Value) -> Result<Value> {
         let config=read_config(&self.config_path)?;
         {
@@ -66,7 +77,9 @@ impl Architect {
         let response=timeout(Duration::from_secs(seconds),async {
             let mut stream=TcpStream::connect(("127.0.0.1",config.port)).await?;
             stream.write_all(&frame).await?;
-            let cap=if method=="ui.screenshot"{3*1024*1024}else{65536};
+            // Both paths carry a bounded 2 MiB PNG encoded as base64.
+            let image = method=="ui.screenshot" || method=="ui.compare" && params["includeDiff"]==true;
+            let cap=if image{3*1024*1024}else{65536};
             let mut reader=BufReader::new(stream).take((cap+1) as u64);
             let mut reply=Vec::new(); reader.read_until(b'\n',&mut reply).await?;
             ensure!(!reply.is_empty() && reply.len()<=cap && reply.ends_with(b"\n"),"Invalid desktop reply");
@@ -93,8 +106,21 @@ impl Architect {
             Ok(value) => value,
             Err(error) => return limit_tool_result(tool_error(error), budget),
         };
+        if matches!(method, "context.overview" | "ui.list") {
+            if !value["lab"].is_object() {
+                value["lab"] = json!({"status":"legacy-host","version":null});
+            }
+            value["lab"]["bridgeContract"] = json!(2);
+            value["lab"]["schemaSha256"] = json!(Self::preview_fingerprint());
+        }
         let bounded = |v: &Value| limit_tool_result(CallToolResult::success(vec![ContentBlock::text(v.to_string())]), budget);
         let result = bounded(&value);
+        if method=="context.overview" && result.is_error==Some(true) {
+            // Preserve the original compact overview for small legacy budgets.
+            value.as_object_mut().map(|v| v.remove("lab"));
+            let compact = bounded(&value);
+            if compact.is_error != Some(true) { return compact; }
+        }
         // Desktop adds live capabilities after Core budgets the overview.
         if method == "context.overview" && result.is_error == Some(true)
             && value.as_object_mut().and_then(|v| v.remove("resumeCursor")).is_some() {

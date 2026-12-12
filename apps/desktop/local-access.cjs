@@ -3,6 +3,7 @@ const {createServer}=require("node:net");
 const {randomBytes,timingSafeEqual}=require("node:crypto");
 const {writeFileSync,renameSync,rmSync,existsSync,statSync,readFileSync}=require("node:fs");
 const {join}=require("node:path");
+const {previewContract}=require("./lab-source-interactions.cjs");
 const reads=new Set(["context.overview","context.search","context.get","context.blocks.read","context.blocks.search","context.changes","context.unified","context.decision.links","context.rules"]);
 const writes=new Set(["context.create","context.update"]);
 const collaborationReads=new Set(["shared.work.list","shared.work.get","shared.chat.list","shared.chat.get","context.task"]);
@@ -79,6 +80,7 @@ class LocalAccess {
       socket.setTimeout(52000);
      }
      const result=await s.lab.call(r.method,r.params);
+     if(r.method==="ui.list")result.lab=previewContract(s);
      if(this.session!==s)return deny("Connection disabled");
      s.lastSuccess=new Date().toISOString();this.changed(this.status());return reply({ok:true,result});
     }
@@ -94,6 +96,7 @@ class LocalAccess {
     // Live server capabilities are authoritative even when a client caches tool descriptions.
     if(r.method==="context.overview"&&result&&typeof result==="object"&&!Array.isArray(result))result.uiUcs={protocol:"external-ucs-v1",architectureRead:s.architectureShared,architectureWrite:s.architectureWrite,visualLab:!!s.lab,readSections:s.architectureShared?["frames","nodes","library","externalScreens","externalNodes"]:[],libraryKey:"library.external"};
     if(r.method==="context.overview"&&result?.uiUcs)result.prototypeSource={format:"architect-source-v1",read:s.architectureShared,write:s.architectureWrite,preview:s.architectureShared&&!!s.lab};
+    if(r.method==="context.overview"&&result?.prototypeSource)result.lab=previewContract(s);
     if(r.method==="context.overview"&&result?.prototypeSource&&s.repositoryScope&&s.architectureWrite)result.prototypeSource.acquisition="acquire_prototype";
     if(architectureWrites.has(r.method)&&(r.method!==acquire||result.saved)&&!(r.method==="architecture.shared.prototype.source.edit"&&result.uploadId))this.mutated({type:"architecture",projectId:s.projectId,id:result.id,revision:result.revision,fromId:result.fromId??null,...(r.method==="architecture.shared.prototype.source.purge"?{kind:"prototype-source-purged"}:r.method==="architecture.shared.archive"?{kind:"architecture-archived"}:{})});
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});

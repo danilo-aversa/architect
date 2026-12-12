@@ -5,7 +5,7 @@ const mode=process.argv[3]||'remote';if(!['local','remote'].includes(mode))throw
 const source=resolve('plugins/architect');
 const manifest=JSON.parse(await readFile(join(source,'plugin.json'),'utf8'));
 manifest.name='architect-'+mode;
-manifest.extensions['com.openai'].interface={displayName:mode==='remote'?'Architect Remote':'Architect Local',shortDescription:'Project knowledge and software collaboration',longDescription:'Private project memory, targeted software design context, consistent work coordination and engineering guidance.',category:'Productivity',capabilities:['Read','Write'],defaultPrompt:['Identify the current Architect project and summarize its relevant context.','Retrieve the assigned work and applicable standing rules.','Find the declared architecture and related source evidence.']};
+manifest.extensions['com.openai'].interface={displayName:mode==='remote'?'Architect Remote':'Architect Local',shortDescription:manifest.extensions['com.openai'].interface.shortDescription,longDescription:'Private project memory, targeted software design context, consistent work coordination and engineering guidance.',category:'Productivity',capabilities:['Read','Write'],defaultPrompt:['Identify the current Architect project and summarize its relevant context.','Retrieve the assigned work and applicable standing rules.','Find the declared architecture and related source evidence.']};
 if(mode==='local')manifest.extensions['com.openai'].requires_local_executor=true;else delete manifest.extensions['com.openai'].requires_local_executor;
 delete manifest.extensions['com.openai'].apps;
 await mkdir(out,{recursive:false});
