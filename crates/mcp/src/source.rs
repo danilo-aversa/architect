@@ -214,6 +214,7 @@ pub struct ResolveElement {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
+#[schemars(inline)]
 pub enum PreviewOperation {
     Status,
     Capture,
@@ -223,6 +224,7 @@ pub enum PreviewOperation {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(inline)]
 pub struct PreviewElement {
     anchor: String,
     instance: Option<String>,
@@ -230,6 +232,7 @@ pub struct PreviewElement {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(inline, transform = group_preview_actions)]
 pub enum PreviewStep {
     Click { anchor: String, instance: Option<String> },
     DoubleClick { anchor: String, instance: Option<String> },
@@ -243,14 +246,73 @@ pub enum PreviewStep {
     AssertText { anchor: String, instance: Option<String>, text: String },
 }
 
+// Both preview tools describe these steps. Group actions only when their
+// entire schemas, including required fields and descriptions, otherwise match.
+fn group_preview_actions(schema: &mut schemars::Schema) {
+    let Some(steps) = schema.get_mut("oneOf").and_then(Value::as_array_mut) else {
+        return;
+    };
+    if steps.iter().any(|s| !s["properties"]["action"]["const"].is_string()) {
+        return;
+    }
+    let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
+    for mut step in std::mem::take(steps) {
+        let name = step["properties"]["action"]["const"].take();
+        if let Some((_, names)) = groups.iter_mut().find(|(shape, _)| *shape == step) {
+            names.push(name);
+        } else {
+            groups.push((step, vec![name]));
+        }
+    }
+    for (mut step, names) in groups {
+        let tag = &mut step["properties"]["action"];
+        if names.len() == 1 {
+            tag["const"] = names[0].clone();
+        } else {
+            tag.as_object_mut().unwrap().remove("const");
+            tag["enum"] = Value::Array(names);
+        }
+        steps.push(step);
+    }
+}
+
+#[test]
+fn preview_actions_keep_their_distinct_input_requirements() {
+    let schema = serde_json::to_value(schemars::schema_for!(SourcePreview)).unwrap();
+    let variants = schema["properties"]["steps"]["items"]["oneOf"].as_array().unwrap();
+    let mut actions = BTreeMap::new();
+    for step in variants {
+        assert_eq!(step["additionalProperties"], false);
+        let tag = &step["properties"]["action"];
+        let names = match tag["enum"].as_array() {
+            Some(values) => values.as_slice(),
+            None => std::slice::from_ref(&tag["const"]),
+        };
+        for name in names {
+            assert!(actions.insert(name.as_str().unwrap(), step).is_none());
+        }
+    }
+    for name in ["doubleClick", "hover", "assertVisible"] {
+        assert_eq!(actions[name], actions["click"]);
+    }
+    assert_eq!(actions["click"]["required"], serde_json::json!(["action","anchor"]));
+    assert_eq!(actions["fill"], actions["assertText"]);
+    assert_eq!(actions["fill"]["required"], serde_json::json!(["action","anchor","text"]));
+    assert_eq!(actions["press"]["required"], serde_json::json!(["action","key"]));
+    assert_eq!(actions["waitFor"]["required"], serde_json::json!(["action","anchor","condition"]));
+    assert!(actions["scroll"]["properties"]["deltaY"].is_object());
+}
+
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(inline)]
 pub enum WaitCondition {
     Visible, Hidden, Enabled, Expanded, Selected, Focused, Text,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(inline)]
 pub struct SourcePreview {
     pub id: String,
     pub revision: String,
@@ -278,6 +340,7 @@ pub struct SourcePreview {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(inline)]
 pub struct Discovery {
     offset: Option<u32>,
     limit: Option<u32>,
