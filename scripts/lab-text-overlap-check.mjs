@@ -7,7 +7,11 @@ import dom from "../apps/desktop/ux-dom.cjs";
 export async function verifyTextOverlap({author,reviewer,edit,preview,screenshot}){
  const runtime=(await reviewer.call("ui_list",{})).diagnosticRuntime;
  assert.ok(runtime?.rules.includes("text-overlap"),"Connected Lab does not advertise text overlap");
- assert.equal(runtime.fingerprint,createHash("sha256").update(dom.analyzeDom.toString()).digest("hex"),"Installed diagnostic implementation must match candidate source");
+ // A Windows package and a source checkout can use different Git line endings.
+ // Keep the runtime fingerprint exact and accept only the two Git representations.
+ const lf=dom.analyzeDom.toString().replaceAll("\r\n","\n");
+ const fingerprints=[lf,lf.replaceAll("\n","\r\n")].map(source=>createHash("sha256").update(source).digest("hex"));
+ assert.ok(fingerprints.includes(runtime.fingerprint),"Installed diagnostic implementation must match candidate source");
  const id=randomUUID(),ruleId=randomUUID(),key="prototype.qa.overlap";
  const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Overlap regression</title><link rel="stylesheet" href="style.css"></head><body><main><h1>Overlap regression</h1><div class="row"><p data-architect-id="first-title">First event title</p><span>First event description extending below the next title</span></div><div class="row"><p data-architect-id="second-title">Second event title</p><span>Second event description</span></div><button data-architect-id="action">Continue</button></main></body></html>';
  const css="body{margin:24px;font:16px sans-serif;color:#111;background:#fff}.row{height:20px;overflow:visible}.row p{margin:0;line-height:24px}.row span{display:block;line-height:24px}button{margin-top:60px;min-height:32px}";
