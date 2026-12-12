@@ -52,6 +52,7 @@ dependencies = [
  "anyhow",
  "filetime",
  "gix",
+ "globset",
  "ignore",
  "imara-diff",
  "jsonc-parser",

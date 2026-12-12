@@ -16,6 +16,7 @@ Use the selected connection. In ChatGPT use the registered Architect app. Never 
 | --- | --- | --- |
 | Only one task field | Use `get_work_item` or the worker’s `assigned_work` with the ID and named field | Read `value`. For longer fields pin the revision and pass `nextOffset` as `bodyOffset`. |
 | Work ID or UUID for resumption | `context_for_task({"id":"W-0012"})` with the actual ID | Use the returned task, rules and authored links. Skip the work list and duplicate searches. Read missing rule bodies or clipped fields only when relevant. |
+| Mixed IDs in work links | Inspect `linkedKnowledge` and `linkedDocuments` in `context_for_task` | Use each visible pointer’s kind. A section needs its document and section IDs. With `linksOmitted`, try a query for the relevant ID or a wider read. A new subset can omit earlier hits. |
 | Saved task packet | Repeat the same ID, query and budget with `knownPacketRevision` if offered | Keep fields on `unchanged`. Apply changed fields, delete `removed` keys or replace with a full packet. An unchanged task says nothing about unrelated Knowledge changes. |
 | One record ID | `get_knowledge` with `id` and the known `revision` | For current metadata omit offsets. For just the summary use `field:"summary"` and read `value`. For the body omit `field`, pass `bodyOffset:0` or the hit offset and read `body`. |
 | A phrase | `search_knowledge` with a focused query and a few hits | Answer from a complete hit. For `truncatedFields`, `detailOnRequest` or a passage, follow its ID, revision and offset directly. |

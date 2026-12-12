@@ -166,8 +166,8 @@ struct Detail {
     #[serde(skip_serializing_if="Option::is_none")] since_revision:Option<String>,
     /// UTF-8 byte offset within the diff. Continue with the same baseline and returned revision.
     #[serde(skip_serializing_if="Option::is_none")] diff_offset:Option<u64>,
-    /// UTF-8 byte offset. Without field, use 0 to start reading body.
-    #[serde(skip_serializing_if="Option::is_none")] body_offset:Option<u64>,
+    /// UTF-8 bytes from start or negative from end. Nonzero requires revision.
+    #[serde(skip_serializing_if="Option::is_none")] body_offset:Option<i64>,
     #[serde(skip_serializing_if="Option::is_none")] budget_bytes:Option<u32>
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -276,7 +276,7 @@ struct ContentBlockRead {
     /// Read one selected cell as a bounded value. Zero starts at the beginning; negative offsets count UTF-8 bytes from the end. Continue at nextOffset with the returned parent revision.
     cell_offset:Option<i64>,
     series_id:Option<String>,
-    /// Omit for descriptors. Use data for a selected block or source with both exact revisions.
+    /// Omit for descriptors. With id, use data with blockId or an exact unique title in query. Source requires blockId and both revisions.
     view:Option<String>,
     query:Option<String>,
     offset:Option<u64>,
@@ -553,7 +553,7 @@ struct DocumentOutline {
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct DocumentSection {document_id:Option<String>,id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>}
+struct DocumentSection {document_id:Option<String>,id:String,revision:Option<String>,body_offset:Option<i64>,budget_bytes:Option<u32>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct DocumentSectionUpdate {
@@ -817,9 +817,9 @@ impl Architect {
 
     #[tool(description="Browse or search the outline of the one explicitly shared active document. Returns section IDs, parent IDs, one-based depth and revisions. Continue with outlineRevision and nextOffset.")]
     async fn document_outline(&self, Parameters(a):Parameters<DocumentOutline>)->CallToolResult {self.call("document.shared.outline",a).await}
-    #[tool(description="Read one active section of the explicitly shared document. Metadata by default. Supply its revision and bodyOffset=0 to read a UTF-8 window in value. Continue at nextOffset with the same revision until nextOffset is null.")]
+    #[tool(description="Read shared section metadata. For text in value, supply revision and bodyOffset in UTF-8 bytes from start or negative from end. Continue at nextOffset with the same revision.")]
     async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
-    #[tool(description="Find existing Knowledge or Documents blocks by title or parent before duplicating content. Reuse parent and block IDs and revisions for updates. Descriptors omit payloads. Select one block for data or source, a table cell or chart series.")]
+    #[tool(description="Find Knowledge or Documents blocks by title or parent. Select one for data, source, a table cell or chart series. Reuse parent and block IDs and revisions for updates.")]
     async fn read_content_blocks(&self, Parameters(a):Parameters<ContentBlockRead>)->CallToolResult {
         let method=match (a.document_id.is_some(),a.id.is_some()) {
             (true,true)=>"document.shared.blocks.read", (true,false)=>"document.shared.blocks.search",

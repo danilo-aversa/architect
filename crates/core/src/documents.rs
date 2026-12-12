@@ -495,7 +495,7 @@ fn shared_document(c:&Connection,p:&str,m:&str,a:&Value)->Result<Value>{
             let mut meta=json!({"documentId":d,"id":i,"revision":v["revision"]});
             if a.get("bodyOffset").is_some(){
                 ensure!(a["revision"].as_str().is_some(),"Read section metadata first and supply its revision");
-                ensure!(a["bodyOffset"].is_u64(),"Invalid bodyOffset");
+                ensure!(a["bodyOffset"].is_i64(),"Invalid bodyOffset");
                 return shared::field_window(a,"body",&v["body"],meta);
             }
             meta["title"]=json!(context::clip(s(&v,"title")?,128));meta["parentId"]=v["parentId"].clone();
@@ -717,6 +717,11 @@ mod tests{
         let mut args=json!({"projectId":p,"documentId":d,"id":b["id"],"revision":"2","bodyOffset":0,"budgetBytes":1024});
         let mut body=String::new();loop{let r=dispatch(&mut c,"document.shared.get",&args).unwrap();assert!(context::fits(&r,1024).unwrap());body.push_str(r["value"].as_str().unwrap());if let Some(next)=r["nextOffset"].as_u64(){assert!(next>args["bodyOffset"].as_u64().unwrap());args["bodyOffset"]=json!(next);}else{break;}}
         assert_eq!(body,expected);
+        args["bodyOffset"]=json!(-5);
+        let tail=dispatch(&mut c,"document.shared.get",&args).unwrap();
+        assert_eq!(tail["value"],"🌊 \"\\\n");
+        assert_eq!(tail["bodyOffset"],expected.len()-"🌊 \"\\\n".len());
+        assert!(tail["nextOffset"].is_null());
         let match_page=dispatch(&mut c,"document.shared.outline",&json!({"projectId":p,"documentId":d,"query":"\""})).unwrap();
         assert_eq!(match_page["items"][0]["bodyOffset"],"🌊 ".len() as u64);
         dispatch(&mut c,"document.archive",&json!({"projectId":p,"id":d,"revision":"1"})).unwrap();

@@ -221,6 +221,7 @@ fn inspect_graph(
     };
     let mut incoming = BTreeMap::new();
     let mut queue = vec![entry.to_owned()];
+    let mut glob_budget = analysis::globs::Budget::default();
     let mut total = 0usize;
     let packages: Value = serde_json::from_str(include_str!("../../../../../package.json"))?;
     let fonts: BTreeMap<String, Vec<u16>> =
@@ -326,6 +327,14 @@ fn inspect_graph(
                     .missing
                     .insert(format!("{path} → unsupported frame {url}"));
             }
+        }
+        // Cache syntax, never a membership list. A new or removed page
+        // changes the graph even when its importing module is byte-identical.
+        for group in &source.facts.globs {
+            let paths = glob_budget
+                .expand(repo.paths(), directory(entry), &path, group)
+                .with_context(|| format!("Cannot expand import.meta.glob in {path}"))?;
+            queue.extend(paths);
         }
         // fetch and JSX resource URLs resolve against the document, even
         // when the script lives several module directories below it.

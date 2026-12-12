@@ -10,6 +10,8 @@ On a subsequent check within the same grant, reuse `knownPacketRevision` with th
 
 For a clipped task summary use `assigned_work` on a worker connection. For a known record use `get_knowledge({"id":"<UUID>","revision":"<revision>","bodyOffset":0})` and read `body`. This works when the client lists only parameter names. Omit `field` on that route. Omitting both field and offset requests metadata. Only use a field value confirmed by the active schema. If links are clipped, target a distinctive phrase or UUID in the packet query.
 
+A task can link a note, decision, problem and document section together. Raw `links` alone do not tell you which reader to use. For a `linkedDocuments` section, pass `documentId`, `id`, `revision` and `bodyOffset:0` to `get_document_section` and read `value`. If a small packet omits one link, try the relevant UUID as `query`. Where supported, naming the decisive linked ID in `nextAction` can help a successor find it without a query. Preserve enough surrounding text to explain why it matters.
+
 ## Choose a short route
 
 | Question | First operation | Follow only as needed |
