@@ -46,6 +46,7 @@ async function connect(status){
    const {isError,content}=response.result;
    if(options.deny){assert.equal(isError,true);return;}
    assert.equal(!!isError,false,content[0]?.text);
+   if(name==="ui_inspect"&&args.budgetBytes)assert.ok(Buffer.byteLength(JSON.stringify(response.result))<=args.budgetBytes,"MCP evidence exceeded its budget");
    if(options.image)assert.equal(content[1]?.type,"image");
    return JSON.parse(content[0].text);
   },
@@ -95,11 +96,16 @@ try{
  const failed=await summary(before.id);
  assert.equal(failed.context.projectId,project.id);
  assert.equal(failed.ruleCount,1);
+ const full=await reviewer.call("ui_inspect",{id:before.id,view:"summary"});
+ assert.deepEqual(failed.summary,full.summary);
+ assert.equal(failed.ruleSnapshot,full.ruleSnapshot);
+ assert.deepEqual(failed.coverage.authored,full.coverage.authored);
  assert.equal(failed.summary.fail,1,"Only the missing action should fail on the saved presentation");
  const filtered=await reviewer.call("ui_inspect",{id:before.id,view:"findings",rule:ruleId,budgetBytes:1024});
  assert.equal(filtered.items[0].outcome,"fail");
  const group=await reviewer.call("ui_inspect",{id:before.id,view:"findings",group:filtered.items[0].key,budgetBytes:1024});
  assert.equal(group.items[0].observed,0);
+ assert.deepEqual(group.items[0].target,assertion.target);
  assert.equal(group.items[0].expected.min,1);
  assert.equal(group.items[0].screenshotId,before.id);
  await reviewer.call("ui_screenshot",{id:before.id},{image:true});

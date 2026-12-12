@@ -113,7 +113,7 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   findings.push({rule:id,target,selector:where,element:clean(name(e).value||e.innerText||e.textContent||e.localName),message,rect:round(box),evidence,...(severity?{severity}:{})});
  }
  const list=[...root.querySelectorAll("*")],elements=list.slice(0,maxNodes).filter(e=>e instanceof HTMLElement&&visible(e)),controls=elements.filter(e=>e.matches("button,input:not([type=hidden]),select,textarea,a[href],summary,[role=button],[role=tab],[role=checkbox],[role=switch]")&&!e.disabled&&e.getAttribute("aria-disabled")!=="true");
- let geometryChecked=0;
+ let geometryChecked=0,targetSizeChecked=0,hitTested=0;
  for(const e of list.slice(0,maxNodes)){
   if(!e.matches("button,input:not([type=hidden]),select,textarea,a[href],[role=button]")||ignored(e)||!e.checkVisibility({opacityProperty:true,visibilityProperty:true})||e.disabled||e.closest("details:not([open])")||activeDialog&&!activeDialog.contains(e))continue;
   const r=rect(e);geometryChecked++;
@@ -142,6 +142,7 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   // A native checkbox/radio label is itself a pointer target, unlike a bare icon.
   const labels=e.matches("input[type=checkbox],input[type=radio]")?[...(e.labels||[])].filter(l=>visible(l)&&l.control===e&&l.querySelectorAll("input,button,select,textarea,a[href]").length<=1):[];
   const target=labels.map(l=>l.getBoundingClientRect()).find(b=>b.width>=24&&b.height>=24)||r;
+  targetSizeChecked++;
   if(target.width<23.5||target.height<23.5)finding("target-size",e,"Hit target "+Math.round(target.width)+" × "+Math.round(target.height)+" px.",target,{width:target.width,height:target.height,labelTarget:labels.length>0});
   // Intentional scrolling is not clipping: only non-scrollable ancestors are diagnosed.
   for(let p=e.parentElement;p&&p!==root.parentElement;p=p.parentElement){
@@ -154,6 +155,7 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
    }
   }
   if(v.width>=8&&v.height>=8&&s.pointerEvents!=="none"){
+   hitTested++;
    const points=[[.5,.5],[.2,.25],[.8,.75]];
    const hits=points.map(([x,y])=>document.elementFromPoint(v.x+v.width*x,v.y+v.height*y));
    if(hits.every(hit=>hit&&!e.contains(hit)&&!hit.contains(e)&&!hit.closest("label")?.contains(e))){
@@ -262,10 +264,13 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
    const a=children[i],b=children[j];if(Math.abs(a.r.y-b.r.y)>3&&Math.abs(a.r.y-b.r.y)<22&&Math.abs(a.r.x-b.r.x)>a.r.width*.65)finding("field-alignment",b.e,"Adjacent field starts differ by "+Math.round(Math.abs(a.r.y-b.r.y))+" px.",b.r,{other:selector(a.e)});
   }
  }
+ const sparse=new Map();
  if(deep)for(const e of displayed.filter(e=>e.matches(".editor-scroll,.ar-page-body,.arch-detail,.docs-detail,.collab-detail,.repository-preview,.register-main,.context-connection,.settings-section,.notes-list,.arch-list,.docs-list,.collab-list,.register-scroll"))){
   const r=clipped(e),s=css(e);if(r.width<90||r.height<40)continue;
-  const populated=[...e.querySelectorAll("button,input,textarea,select,p,h1,h2,h3,pre,table,.source-code")].filter(v=>visible(v)&&area(clipped(v))>4);
-  const candidates=populated.map(v=>intersect(rect(v),r)).filter(v=>area(v)>0);
+  const populated=[...e.querySelectorAll("button,input,textarea,select,p,h1,h2,h3,pre,table,.source-code")].filter(visible).map(v=>clipped(v)).filter(box=>area(box)>4);
+  // A design preview or graph can occupy the working area with very few text controls.
+  const media=[...e.querySelectorAll("img,video,canvas,iframe,webview,.studio-frame")].filter(visible).map(v=>clipped(v));
+  const candidates=[...populated,...media].map(box=>intersect(box,r)).filter(v=>area(v)>0);
   let covered=0,total=0;
   // Coarse union occupancy, not sum of nested rectangles. Transparent text
   // boxes are only a rough proxy, not a measure of actual painted pixels.
@@ -273,10 +278,17 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   const occupancy=total?covered/total:0;
   regions.push({selector:selector(e),type:"surface",rect:round(r),controls:populated.length,occupancy:Number(occupancy.toFixed(3)),scrollDepth:e.clientHeight?Number((e.scrollHeight/e.clientHeight).toFixed(2)):null});
   if(["auto","scroll"].includes(s.overflowY)&&e.scrollHeight>e.clientHeight+20&&r.height<100&&populated.length>=3)finding("tiny-scroll-region",e,"Populated scroll area is only "+Math.round(r.height)+" px tall.",r,{scrollHeight:e.scrollHeight,clientHeight:e.clientHeight});
-  if(populated.length>=5&&r.width>400&&r.height>220&&occupancy<.22&&!e.matches(".notes-list,.arch-list,.docs-list,.collab-list,.register-scroll"))finding("unused-surface",e,"Only "+Math.round(occupancy*100)+"% coarse occupancy in a populated working region.",r,{occupancy:Number(occupancy.toFixed(3)),sampled:total});
+  if(populated.length>=5&&r.width>400&&r.height>220&&occupancy<.22&&!e.matches(".notes-list,.arch-list,.docs-list,.collab-list,.register-scroll")){
+   // Nested regions containing exactly the same controls need one review, at the more specific location.
+   for(let p=e.parentElement;p&&p!==root.parentElement;p=p.parentElement){
+    if(sparse.get(p)?.count===populated.length)sparse.delete(p);
+   }
+   sparse.set(e,{count:populated.length,r,occupancy,total});
+  }
  }
+ for(const [e,{r,occupancy,total}] of sparse)finding("unused-surface",e,"Only "+Math.round(occupancy*100)+"% coarse occupancy in a populated working region.",r,{occupancy:Number(occupancy.toFixed(3)),sampled:total});
  const quality=observeQuality?observeQuality({targets:qualityTargets,elements,css,rect,selector,name,view,document,truncated:list.length>maxNodes}):undefined;
- return {...(quality?{quality}:{}),viewport:{width:innerWidth,height:innerHeight},theme:documentRoot.getAttribute("data-wb-theme")||"unknown",activePage:[...documentRoot.querySelectorAll(".ar-workspace-page:not([hidden])")].find(e=>e.getClientRects().length>0)?.getAttribute("aria-label")||"Workspace / startup",coverage:{geometryChecked,exclusions,domNodes:list.length,inspectedNodes:elements.length,nodeLimit:maxNodes,truncated:list.length>maxNodes,controls:controls.length,visibleControls:actionable.length,textRuns:seenText,textLineBoxes:textBoxes.length,textOverlapTruncated:textBoxesTruncated||overlapTruncated,contrastChecked:checkedContrast,contrastUnknown:unknownContrast.count,findingsTruncated:Object.values(counts).reduce((a,b)=>a+b,0)>findings.length},metrics:{fonts,colors,borders,regions},counts,findings};
+ return {...(quality?{quality}:{}),viewport:{width:innerWidth,height:innerHeight},theme:documentRoot.getAttribute("data-wb-theme")||"unknown",activePage:[...documentRoot.querySelectorAll(".ar-workspace-page:not([hidden])")].find(e=>e.getClientRects().length>0)?.getAttribute("aria-label")||"Workspace / startup",coverage:{deep,geometryChecked,targetSizeChecked,hitTested,exclusions,domNodes:list.length,inspectedNodes:elements.length,nodeLimit:maxNodes,truncated:list.length>maxNodes,controls:controls.length,visibleControls:actionable.length,textRuns:seenText,textLineBoxes:textBoxes.length,textOverlapTruncated:textBoxesTruncated||overlapTruncated,contrastChecked:checkedContrast,contrastUnknown:unknownContrast.count,findingsTruncated:Object.values(counts).reduce((a,b)=>a+b,0)>findings.length},metrics:{fonts,colors,borders,regions},counts,findings};
 }
 function normalizeFinding(f){const [severity,remediation]=RULES[f.rule]||["warning","Inspect this finding manually."];return{...f,severity:f.severity||severity,remediation:f.remediation||remediation};}
 
