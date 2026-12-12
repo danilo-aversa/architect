@@ -66,17 +66,12 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity}){
 
 // A local user gesture may share exactly one active prototype surface with
 // one already-authorized Lab connection. No remote call can invoke this path.
-async function captureLive(lab,rt,p,{meta,capacity}){
- lab.ensure();
+async function captureLive(lab,rt,p,{meta,capacity,check:checkCapture}){
  if(!lab.architectureShared||lab.projectId!==p.projectId)throw Error("Choose an authorized Lab connection for this project");
- if(lab.running||lab.job?.status==="running")throw Error("Visual capture already running");
  const {wc}=rt.guest(p),scope=rt.purpose(wc),revision=scope.revision,url=wc.getURL();
  if(revision!==p.revision||scope.content)throw Error("Choose the currently displayed design revision");
- const cancelled=Promise.withResolvers();
- let stopped=false;
  const check=()=>{
-  lab.ensure();
-  if(stopped)throw Error("Live capture cancelled");
+  checkCapture();
   const current=rt.guest(p);
   if(current.wc!==wc||rt.purpose(wc).revision!==revision||wc.getURL()!==url)throw Error("Presentation changed during capture");
  };
@@ -96,13 +91,7 @@ async function captureLive(lab,rt,p,{meta,capacity}){
    check();lab.captures.set(id,v);while(lab.captures.size>capacity)lab.captures.delete(lab.captures.keys().next().value);
    return {...meta(v),captureMode:"live"};
  };
- // The live guest belongs to the user. Reject the caller immediately and
- // discard any frame Electron finishes after cancellation or timeout.
- lab.running=true;
- lab.stopSource=()=>{stopped=true;cancelled.reject(Error("Live capture cancelled"));};
- try{
-  return await timed(Promise.race([capture(),cancelled.promise]),12000,"Live presentation capture timed out",lab.stopSource);
- }finally{lab.stopSource=null;lab.running=false;}
+ return timed(capture(),12000,"Live presentation capture timed out");
 }
 
 // Local diagnostics for the visible guest, without transferring any image or

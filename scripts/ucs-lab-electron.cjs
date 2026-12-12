@@ -11,10 +11,36 @@ const {VisualLab}=require("../apps/desktop/ux-lab.cjs");
 const projectId=randomUUID(),id=randomUUID(),screen="Main";
 const rect={x:0,y:0,width:1,height:1};
 let record={revision:"1",archived:false,model:{ui:{subtype:"Prototype",key:"prototype.lab-native",frames:[{name:screen,width:800,height:500,background:"",compositionVersion:1}],nodes:[{id:randomUUID(),kind:"Button",label:"Lab native button",value:"",variant:"primary",state:"Default",screen,rect,componentKey:"component.button",componentRevision:"1"}],initialScreen:screen}}};
+async function verifyCancelledReads(args){
+ for(const method of ["architecture.ui.quality_rules","architecture.get","architecture.revision"]){
+  const entered=Promise.withResolvers(),reply=Promise.withResolvers();
+  const core={async call(name){
+   if(method==="architecture.revision"&&name==="architecture.get")return {...record,revision:"2"};
+   assert.equal(name,method);
+   entered.resolve();
+   return reply.promise;
+  }};
+  const lab=new VisualLab({core,projectId,architectureShared:true,architectureWrite:false,isActive:()=>true});
+  try{
+   const pending=method==="architecture.ui.quality_rules"
+    ?lab.call("ui.capture",{scenario:"knowledge",quality:true,theme:args.theme,viewport:args.viewport})
+    :lab.capturePrototype(args);
+   await Promise.race([entered.promise,pending.then(()=>assert.fail("Expected a pending Core read"))]);
+   await lab.call("ui.cancel",{});
+   reply.resolve(method==="architecture.ui.quality_rules"?{rules:[]}:record);
+   await assert.rejects(pending,/cancelled/i);
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.deepEqual((await lab.call("ui.list",{})).captures,[]);
+   assert.equal(lab.window,null);
+  }finally{lab.dispose();}
+ }
+ console.log("UCS_LAB_CANCEL_READS PASS rules, current record and historical revision");
+}
 app.whenReady().then(async()=>{
  const lab=new VisualLab({core:{call:async(method,args)=>{assert.equal(method,"architecture.get");assert.equal(args.projectId,projectId);assert.equal(args.id,id);return record;}},projectId,architectureShared:true,architectureWrite:false,isActive:()=>true});
  try{
   const args={id,revision:"1",screen,theme:"light",viewport:"1320x850"};
+  await verifyCancelledReads(args);
   const result=await lab.capturePrototype(args);
   assert.deepEqual(result.imageSize,{width:1320,height:850});
   const inspection=await lab.call("ui.inspect",{id:result.id});assert.equal(inspection.coverage.controls,1);assert.equal(inspection.viewport.width,1320);
