@@ -1,8 +1,8 @@
 // Explicit, revocable local MCP connection to the existing single-writer core.
 const {createServer}=require("node:net");
 const {createHash,randomBytes,timingSafeEqual}=require("node:crypto");
-const {writeFileSync,renameSync,rmSync,existsSync,statSync,readFileSync}=require("node:fs");
-const {join}=require("node:path");
+const {writeFileSync,renameSync,rmSync,existsSync,statSync,lstatSync,realpathSync,readFileSync}=require("node:fs");
+const {join,isAbsolute}=require("node:path");
 const {previewContract}=require("./lab-source-interactions.cjs");
 const reads=new Set(["context.overview","context.search","context.get","context.blocks.read","context.blocks.search","context.changes","context.unified","context.decision.links","context.rules"]);
 const writes=new Set(["context.create","context.update"]);
@@ -20,9 +20,20 @@ const architectureWrites=new Set([acquire,"architecture.shared.create","architec
 const repositoryReads=new Set(["repository.shared.status","repository.shared.changes","repository.shared.search","repository.shared.read"]);
 const uiLabMethods=new Set(["ui.list","ui.capture","ui.capture_prototype","ui.source_preview","ui.inspect","ui.screenshot","ui.compare","ui.run_tests","ui.cancel","ui.attach"]);
 const MAX=1024*1024;
+// An index scope belongs to one Core process. Only an explicit desktop opt-in
+// can bind a later scan to the same filesystem object. Never trust a client ID.
+function repositoryIdentity(root){
+ if(!root||!isAbsolute(root))return null;
+ try{
+  const path=realpathSync.native(root);
+  const st=lstatSync(root,{bigint:true});
+  if(!st.isDirectory()||st.isSymbolicLink()||!st.ino||st.birthtimeNs<=0n)return null;
+  return createHash("sha256").update(JSON.stringify([root,path,String(st.dev),String(st.ino),String(st.birthtimeNs)])).digest("hex");
+ }catch{return null;}
+}
 class LocalAccess {
  constructor(core,data,bridge,changed,mutated=()=>{},mode="local",grantId=null,labTemp=null){this.labTemp=labTemp;this.mode=mode;this.grantId=grantId;this.mutated=mutated;this.core=core;this.path=join(data,grantId?"mcp-chat-"+grantId+".json":mode==="remote"?"mcp-remote.json":"mcp-local.json");this.bridge=bridge;this.changed=changed;this.session=null;this.starting=false;this.generation=0;rmSync(this.path,{force:true});}
- status(){const s=this.session;return {mode:this.mode,grantId:this.grantId,direction:s?.direction??false,workerSlotId:s?.workerSlotId??null,workerConversationId:s?.workerConversationId??null,workerLabel:s?.workerLabel??null,active:!!s,lastSuccess:s?.lastSuccess??null,projectId:s?.projectId??null,allowWrite:s?.allowWrite??false,collaboration:s?.collaboration??false,registerId:s?.registerId??null,registerName:s?.registerName??null,registerWrite:s?.registerWrite??false,documentId:s?.documentId??null,documentTitle:s?.documentTitle??null,documentWrite:s?.documentWrite??false,architectureShared:s?.architectureShared??false,architectureWrite:s?.architectureWrite??false,uiLab:!!s?.lab,repositoryShared:!!s?.repositoryScope,repositoryRoot:s?.repositoryRoot??null,githubShared:!!s?.githubScope,githubName:s?.githubName??null,configPath:this.path,bridge:this.bridge};}
+ status(){const s=this.session;return {mode:this.mode,grantId:this.grantId,direction:s?.direction??false,workerSlotId:s?.workerSlotId??null,workerConversationId:s?.workerConversationId??null,workerLabel:s?.workerLabel??null,active:!!s,lastSuccess:s?.lastSuccess??null,projectId:s?.projectId??null,allowWrite:s?.allowWrite??false,collaboration:s?.collaboration??false,registerId:s?.registerId??null,registerName:s?.registerName??null,registerWrite:s?.registerWrite??false,documentId:s?.documentId??null,documentTitle:s?.documentTitle??null,documentWrite:s?.documentWrite??false,architectureShared:s?.architectureShared??false,architectureWrite:s?.architectureWrite??false,uiLab:!!s?.lab,repositoryShared:!!s?.repositoryScope,repositoryRestore:s?.repositoryRestore??null,repositoryRoot:s?.repositoryRoot??null,githubShared:!!s?.githubScope,githubName:s?.githubName??null,configPath:this.path,bridge:this.bridge};}
  async enable(projectId,allowWrite,scope={}){
   if(this.starting)throw Error("Connection is starting");
   if(typeof projectId!=="string"||typeof allowWrite!=="boolean")throw Error("Invalid connection settings");
@@ -33,13 +44,16 @@ class LocalAccess {
    await this.core.call("context.overview",{projectId});
    let registerName=null;if(registerId){const info=await this.core.call("register.get",{projectId,registerId});registerName=info.name;}
    let repositoryScope=null,repositoryRoot=null;if(scope.repositoryScope!=null){const info=await this.core.call("repository.share.info",{projectId});if(!info.ready||info.scopeId!==scope.repositoryScope)throw Error("Repository attachment changed; refresh the sharing panel");repositoryScope=info.scopeId;repositoryRoot=info.root;}
+   const remember=repositoryScope&&!this.grantId&&scope.rememberRepository===true;
+   const identity=remember?repositoryIdentity(repositoryRoot):null;
+   if(remember&&!identity)throw Error("Cannot verify this source folder. Use session-only sharing.");
    let githubScope=null,githubName=null;if(scope.githubScope!=null){const info=await this.core.call("github.status",{projectId});if(!info.link||info.link.scopeId!==scope.githubScope)throw Error("GitHub attachment changed; refresh the sharing panel");githubScope=info.link.scopeId;githubName=info.link.fullName;}
    const documentId=typeof scope.documentId==="string"&&scope.documentId?scope.documentId:null;const canWriteDocument=!!documentId&&scope.documentWrite===true;let documentTitle=null;
    if(documentId){const doc=await this.core.call("document.get",{projectId,id:documentId});if(doc.archived)throw Error("Document archived");documentTitle=doc.title;}
    const direction=!this.grantId&&collaboration&&scope.direction===true;let workerSlotId=null,workerConversationId=null,workerLabel=null;
    if(this.grantId){const slot=await this.core.call("chat.get",{projectId,id:scope.workerSlotId});if(slot.conversationId!==scope.workerConversationId)throw Error("Conversation changed; refresh the chat list");workerSlotId=slot.id;workerConversationId=slot.conversationId;workerLabel=slot.label;}
    if(generation!==this.generation)throw Error("Connection setup cancelled");this.disable();generation=this.generation;
-   const s={projectId,allowWrite,lab:null,direction,workerSlotId,workerConversationId,workerLabel,documentId,documentTitle,documentWrite:canWriteDocument,architectureShared,architectureWrite,repositoryScope,repositoryRoot,githubScope,githubName,githubEvidence:!!githubScope&&scope.githubEvidence===true,collaboration,registerId,registerName,registerWrite,lastSuccess:null,token:randomBytes(32).toString("hex"),server:null,sockets:new Set()};
+   const s={projectId,allowWrite,lab:null,direction,workerSlotId,workerConversationId,workerLabel,documentId,documentTitle,documentWrite:canWriteDocument,architectureShared,architectureWrite,repositoryScope,repositoryRoot,identity,repositoryRestore:identity?"verified":null,githubScope,githubName,githubEvidence:!!githubScope&&scope.githubEvidence===true,collaboration,registerId,registerName,registerWrite,lastSuccess:null,token:randomBytes(32).toString("hex"),server:null,sockets:new Set()};
    if(!this.grantId&&scope.uiLab===true&&this.labTemp){const {VisualLab}=require("./ux-lab.cjs");s.lab=new VisualLab({core:this.core,projectId,temp:this.labTemp,architectureShared,architectureWrite,mutated:this.mutated,isActive:()=>this.session===s});}
    s.server=createServer(socket=>this.accept(s,socket));
    try{
@@ -72,6 +86,9 @@ class LocalAccess {
     const r=JSON.parse(frame.subarray(0,newline).toString("utf8"));
     if(this.session!==s||typeof r.token!=="string"||!/^[0-9a-f]{64}$/.test(r.token)||!timingSafeEqual(Buffer.from(r.token,"utf8"),Buffer.from(s.token,"utf8")))return deny("Connection not authorized");
     if(!r.params||typeof r.params!=="object"||Array.isArray(r.params)||r.params.projectId!==s.projectId)return deny("Project scope mismatch");
+    if(s.identity&&s.repositoryScope&&repositoryIdentity(s.repositoryRoot)!==s.identity){
+     s.repositoryScope=null;s.repositoryRoot=null;s.repositoryRestore="unavailable";this.changed(this.status());
+    }
     if(r.method===acquire&&!s.repositoryScope)return deny("Enable repository sharing for acquisition");
     if(uiLabMethods.has(r.method)){
      if(!s.lab)return deny("Enable Lab on this connection");
@@ -171,6 +188,42 @@ class ProjectAccess {
   }
  }
  run(fn){const next=this.queue.then(fn);this.queue=next.catch(()=>{});return next;}
+ // Activate the other grants immediately. A shared scan can finish later, but
+ // only the sessions that requested it may receive the resulting scope.
+ async restoreRepository(projectId,entries){
+  const current=({connection,session})=>this.selected===projectId&&connection.session===session;
+  const core=entries[0].connection.core;
+  const info=()=>core.call("repository.share.info",{projectId});
+  try{
+   let repo=await info();
+   const matches=entry=>current(entry)&&entry.identity===repositoryIdentity(repo.root);
+   if(!entries.some(matches))return;
+   if(!repo.ready){
+    let state=await core.call("repository.status",{projectId});
+    if(!entries.some(matches))return;
+    if(state.status!=="scanning"&&!state.hasSnapshot)state=await core.call("repository.scan",{projectId,full:false});
+    for(let i=0;state.status==="scanning"&&i<240;i++){
+     await new Promise(resolve=>setTimeout(resolve,250));
+     if(!entries.some(current))return;
+     state=await core.call("repository.status",{projectId});
+    }
+    if(state.status!=="ready")return;
+    repo=await info();
+   }
+   if(!repo.ready||!repo.scopeId)return;
+   for(const entry of entries){
+    if(!matches(entry))continue;
+    Object.assign(entry.session,{repositoryScope:repo.scopeId,repositoryRoot:repo.root,identity:entry.identity,repositoryRestore:"verified"});
+   }
+  }catch{
+   // Missing attachment or failed scan. Leave source access off.
+  }finally{
+   for(const entry of entries.filter(current)){
+    if(!entry.session.repositoryScope)entry.session.repositoryRestore="unavailable";
+    entry.connection.changed(entry.connection.status());
+   }
+  }
+ }
  select(projectId){
   if(projectId!==null&&typeof projectId!=="string")throw Error("Invalid selected project");
   if(this.selected===projectId)return this.queue.then(()=>({errors:[]}));
@@ -178,13 +231,35 @@ class ProjectAccess {
   this.connections.local.disable();this.connections.remote.disable();
   const versions={...this.versions};
   return this.run(async()=>{
-   const errors=[];
+   const errors=[],pending=[];
    for(const mode of ["local","remote"]){
     if(epoch!==this.epoch||versions[mode]!==this.versions[mode])continue;
     const grant=this.grants[mode].get(projectId);if(!grant)continue;
-    try{await this.connections[mode].enable(projectId,grant.allowWrite,grant.scope);}
+    try{
+     const connection=this.connections[mode],scope={...grant.scope};
+     const identity=grant.repositoryIdentity;
+     let expired=false;
+     if(scope.repositoryScope){
+      // A session-only grant is still valid when switching projects within
+      // the same scan lifetime. Never upgrade a legacy grant to persistent.
+      const info=await connection.core.call("repository.share.info",{projectId}).catch(()=>null);
+      if(epoch!==this.epoch||versions[mode]!==this.versions[mode])continue;
+      if(!info?.ready||info.scopeId!==scope.repositoryScope){scope.repositoryScope=null;expired=true;}
+     }
+     await connection.enable(projectId,grant.allowWrite,scope);
+     if(epoch!==this.epoch||versions[mode]!==this.versions[mode]){connection.disable();continue;}
+     if(identity){
+      connection.session.repositoryRestore="checking";
+      connection.changed(connection.status());
+      pending.push({connection,session:connection.session,identity});
+     }else if(expired){
+      connection.session.repositoryRestore="unavailable";
+      connection.changed(connection.status());
+     }
+    }
     catch(e){if(epoch===this.epoch&&versions[mode]===this.versions[mode]){this.connections[mode].disable();errors.push(mode+": "+String(e.message||e));}}
    }
+   if(pending.length&&epoch===this.epoch)void this.restoreRepository(projectId,pending);
    return {errors};
   });
  }
@@ -197,7 +272,7 @@ class ProjectAccess {
    const status=await c.enable(projectId,allowWrite,scope);
    if(epoch!==this.epoch||version!==this.versions[mode]){c.disable();throw Error("Project authorization changed");}
    const s=c.session;
-   this.grants[mode].set(projectId,{projectId,allowWrite:s.allowWrite,scope:{remoteAcknowledged:mode==="remote",collaboration:s.collaboration,direction:s.direction,architectureShared:s.architectureShared,architectureWrite:s.architectureWrite,uiLab:!!s.lab,registerId:s.registerId,registerWrite:s.registerWrite,documentId:s.documentId,documentWrite:s.documentWrite,repositoryScope:s.repositoryScope,githubScope:s.githubScope,githubEvidence:s.githubEvidence}});
+   this.grants[mode].set(projectId,{projectId,allowWrite:s.allowWrite,repositoryIdentity:s.identity,scope:{remoteAcknowledged:mode==="remote",collaboration:s.collaboration,direction:s.direction,architectureShared:s.architectureShared,architectureWrite:s.architectureWrite,uiLab:!!s.lab,registerId:s.registerId,registerWrite:s.registerWrite,documentId:s.documentId,documentWrite:s.documentWrite,repositoryScope:s.identity?null:s.repositoryScope,githubScope:s.githubScope,githubEvidence:s.githubEvidence}});
    this.save();return status;
   });
  }

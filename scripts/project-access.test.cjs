@@ -67,3 +67,97 @@ test("document writing needs an independent persisted grant and cannot cross doc
  const {access,local}=setup(t);await access.select("one");await access.enable("one",false,{},"local");let overview=(await request(config(local),"context.overview")).result;assert.equal(overview.uiUcs.protocol,"external-ucs-v1");assert.deepEqual(overview.uiUcs.readSections,[]);assert.equal(overview.uiUcs.architectureWrite,false);
  await access.enable("one",false,{architectureShared:true,architectureWrite:true},"local");overview=(await request(config(local),"context.overview")).result;assert.equal(overview.uiUcs.architectureRead,true);assert.equal(overview.uiUcs.architectureWrite,true);assert.ok(overview.uiUcs.readSections.includes("externalNodes"));await access.select("two");await access.enable("two",false,{},"local");overview=(await request(config(local),"context.overview")).result;assert.equal(overview.uiUcs.architectureWrite,false);
 });
+
+function repositoryFixture(t){
+ const f=setup(t);
+ const root=fs.mkdtempSync(path.join(f.directory,"source-"));
+ const repo={root,ready:true,scopeId:"first"};
+ let scans=0;
+ const core=f.local.core,other=core.call.bind(core);
+ core.call=async(method,args)=>{
+  if(method==="repository.share.info")return {...repo};
+  if(method==="repository.status")return {status:"idle"};
+  if(method==="repository.scan"){
+   scans++;
+   Object.assign(repo,{scopeId:"second",ready:true});
+   return {status:"ready"};
+  }
+  return other(method,args);
+ };
+ return {...f,repo,scans:()=>scans,restart:async()=>{
+  f.local.disable();f.remote.disable();
+  const next=new ProjectAccess(f.options);
+  assert.deepEqual((await next.select("one")).errors,[]);
+  return next;
+ }};
+}
+async function waitForScope(connection){
+ for(let attempt=0;attempt<100&&connection.status().repositoryRestore==="checking";attempt++){
+  await new Promise(resolve=>setTimeout(resolve,10));
+ }
+ assert.notEqual(connection.status().repositoryRestore,"checking");
+}
+test("one scan restores both opted-in transports using a new scope, without saving a bearer token",async t=>{
+ const {access,local,remote,restart,repo,scans,options}=repositoryFixture(t);
+ await access.select("one");
+ for(const mode of ["local","remote"])await access.enable("one",mode==="local",{repositoryScope:"first",rememberRepository:true,remoteAcknowledged:mode==="remote"},mode);
+ const saved=options.crypto.decryptString(fs.readFileSync(access.file));
+ assert.ok(!saved.includes(config(local).token)&&!saved.includes("first")&&!saved.includes(repo.root));
+ repo.ready=false;
+ await restart();
+ await waitForScope(local);await waitForScope(remote);
+ assert.equal(scans(),1);
+ for(const c of [local,remote]){
+  assert.equal(c.status().repositoryShared,true);
+  assert.equal(c.session.repositoryScope,"second");
+  assert.equal(c.status().allowWrite,c===local);
+ }
+});
+test("session-only repository consent expires independently of other permissions",async t=>{
+ const {access,local,remote,restart,repo,scans}=repositoryFixture(t);
+ await access.select("one");
+ await access.enable("one",true,{repositoryScope:"first",rememberRepository:true},"local");
+ await access.enable("one",false,{remoteAcknowledged:true,repositoryScope:"first",architectureShared:true},"remote");
+ repo.ready=false;
+ await restart();await waitForScope(local);
+ assert.equal(scans(),1);
+ assert.equal(local.status().repositoryShared,true);
+ assert.equal(remote.status().active,true);
+ assert.equal(remote.status().architectureShared,true);
+ assert.equal(remote.status().repositoryShared,false);
+ assert.equal((await request(config(remote),"repository.shared.status")).ok,false);
+});
+test("a replacement at the same path cannot inherit the original source grant",async t=>{
+ const {access,local,restart,repo,scans}=repositoryFixture(t);
+ await access.select("one");
+ await access.enable("one",true,{repositoryScope:"first",rememberRepository:true},"local");
+ fs.renameSync(repo.root,repo.root+"-old");
+ fs.mkdirSync(repo.root);
+ assert.equal((await request(config(local),"repository.shared.status")).ok,false);
+ repo.ready=false;
+ await restart();await waitForScope(local);
+ assert.equal(scans(),0);
+ assert.equal(local.status().active,true);
+ assert.equal(local.status().repositoryShared,false);
+ assert.equal((await request(config(local),"context.overview")).ok,true);
+});
+test("revoking a connection during repository restoration discards its pending result",async t=>{
+ const {access,local,restart,repo}=repositoryFixture(t);
+ await access.select("one");
+ await access.enable("one",true,{repositoryScope:"first",rememberRepository:true},"local");
+ repo.ready=false;
+ let start,finish;
+ const entered=new Promise(resolve=>{start=resolve;});
+ const scan=new Promise(resolve=>{finish=resolve;});
+ const original=local.core.call;
+ local.core.call=async(method,args)=>{
+  if(method==="repository.scan"){start();await scan;}
+  return original(method,args);
+ };
+ const next=await restart();await entered;
+ assert.equal(local.status().active,true);assert.equal(local.status().repositoryShared,false);
+ next.revoke("local");finish();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(local.status().active,false);
+ assert.equal(fs.existsSync(local.path),false);
+});
