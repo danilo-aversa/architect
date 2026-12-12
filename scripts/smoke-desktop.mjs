@@ -93,7 +93,7 @@ async function deferCoreReply(app,method,expectedInput,revision){
   release:()=>app.evaluate(()=>globalThis.__smokeCoreReply?.release())
  };
 }
-async function verifyCollectionDrafts(app,page,projectId){
+async function verifyCollectionDrafts(app,page,projectId,tool){
  await openReaderIndex(page,"Record index");
  await ownButton(page,"Knowledge actions").click();
  await page.getByRole("menuitem",{name:"Manage collections",exact:true}).click();
@@ -129,13 +129,14 @@ async function verifyCollectionDrafts(app,page,projectId){
  await done();
  await dialog.waitFor({state:"detached"});
  console.log("Knowledge collections: native close, discard, revision conflict and explicit reload PASS");
- await verifyCollectionPlacement(app,page,projectId,id);
+ await verifyCollectionPlacement(app,page,projectId,id,tool);
 }
-async function verifyCollectionPlacement(app,page,projectId,collectionId){
+async function verifyCollectionPlacement(app,page,projectId,collectionId,tool){
  await desktopAction(page,"New record");
  const title=page.getByRole("textbox",{name:"Record title",exact:true});
  const placement=page.getByRole("combobox",{name:"Record collection",exact:true});
  await title.fill("Dispatch order");
+ await page.getByRole("combobox",{name:"Visibility",exact:true}).selectOption("AI");
  await placement.selectOption(collectionId);
  await ownButton(page,"Save").click();
  await page.getByText("Saved locally",{exact:true}).waitFor();
@@ -161,6 +162,27 @@ async function verifyCollectionPlacement(app,page,projectId,collectionId){
  await page.getByText("Collection updated",{exact:true}).waitFor();
  assert.deepEqual(await position(),{collectionId,revision:"3"});
  console.log("Knowledge placement survives a delayed read and a second move");
+ const notice=page.getByText(/AI updated this record\. Reload before saving/);
+ const summary="Dispatch reviewed by a second editor";
+ const moving=await deferCoreReply(app,"knowledge.position.set",{projectId,id},"4");
+ try{
+  await page.evaluate(p=>window.architect.mcpEnable(p,true,{},"local"),projectId);
+  await placement.selectOption("");
+  await moving.wait();
+  assert.ok(await placement.isDisabled());
+  const updated=await tool("update_knowledge",{id,revision:"2",patch:{summary}});
+  assert.equal(updated.isError,false,updated.content[0]?.text);
+  await notice.waitFor();
+ }finally{
+  await moving.release();
+  await page.evaluate(()=>window.architect.mcpDisable("local"));
+ }
+ await page.waitForFunction(()=>document.querySelector('[aria-label="Record collection"]')?.matches(":enabled"));
+ assert.deepEqual(await position(),{collectionId:null,revision:"4"});
+ assert.ok(await notice.isVisible(),"Moving the record must preserve the concurrent edit notice");
+ const current=await page.evaluate(args=>window.architect.call("note.get",args),{projectId,id});
+ assert.equal(current.summary,summary);
+ console.log("Knowledge placement preserves the concurrent record update notice");
 }
 async function reopenConfiguration(page){
  await desktopAction(page,"Documents");
@@ -1693,7 +1715,7 @@ try{
  const ghDiscovery=JSON.parse((await tool("search_project",{query:"smoke issue",domains:["githubIssues"]})).content[0].text);assert.equal(ghDiscovery.items[0].key,"1");
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  console.log("GitHub MCP: explicit cache grant, bounded observations and cross-domain search PASS");
- await verifyCollectionDrafts(app,page,project.id);
+ await verifyCollectionDrafts(app,page,project.id,tool);
  const portableFile=join(data,"portable-project.sqlite");
  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});dialog.showMessageBox=async()=>({response:1});},portableFile);
  await desktopAction(page,"Project settings");

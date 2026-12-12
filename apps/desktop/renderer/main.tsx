@@ -311,7 +311,9 @@ function App(){
    const position=await api.call<NoteCollectionPosition>("knowledge.position.set",{
     projectId:note.projectId,id:note.id,revision:notePosition.value.revision,collectionId:value||null
    });
-   setNotePosition({noteId:note.id,value:position});setMessage("Collection updated");
+   setNotePosition({noteId:note.id,value:position});
+   // A placement receipt says nothing about a concurrent edit to the text.
+   setMessage(current=>current===sharedNoteDraftNotice?current:"Collection updated");
    await loadNotes(project,query,archive,0);
   }catch(reason){fail(reason);setPositionReload(count=>count+1);}
   finally{setBusy(false);}
