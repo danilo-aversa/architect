@@ -8,6 +8,8 @@ For a matching passage, pass the hit’s id, revision and bodyOffset to get_know
 
 For Decisions, `supersededBy` points to a visible replacement. A small search hit may omit it. Use `search_knowledge` with `hasVisibleSuccessor=true` to find Decisions with a shared replacement or `false` for those without one. `decision_links(followSuccessors=true)` follows active visible links in order. Continue from `nextFromId` until null. Restart from the original UUID if `changeCursor` changes. The last visible successor may include its complete summary and provenance. For more detail, call `get_knowledge` at that ID and revision. Use the original ID if the path is empty. Private, archived and corrected links end the visible path. Ordinary `decision_links` shows immediate links and corrections.
 
+When retaining several decisions, remember the visible successor IDs used by each displayed entry. A successor rename can change the displayed title while the predecessor revision stays fixed. On a scoped change, refresh affected entries even if only the linked ID changed. Drop withdrawn links, respect current visibility and rebuild dependencies after a restore or scope change. For one question, follow the cited link directly.
+
 Event reads include `occurredOn`, an authored date distinct from `updatedAt`. For a shared Event imported from GitHub, pass its UUID as `eventId` to `get_github_observation` to recover the exact cached source in the granted repository, even after editorial changes.
 
 ## Resume a scoped feed
