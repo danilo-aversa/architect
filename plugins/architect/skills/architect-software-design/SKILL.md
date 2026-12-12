@@ -21,6 +21,8 @@ Trace the action from the consumer to the authoritative transition and back to t
 
 For a new product, start with one user-visible outcome and one invariant. Model the owner, consumer, failure result and smallest useful interaction. Keep unimplemented entities Planned. For a full project reconstruction see [project adoption](../architect-project-adoption/SKILL.md).
 
+For a delayed action, move a change of permission across the last handoff the sender controls. Compare what was prepared, queued and received. A lost acknowledgement and a failed send can look alike to the sender. For a replacement store, try an unused earlier command against a fresh store and an exact restored copy. State what independent evidence survives each case.
+
 When two editors change a shared operation, field or state, compare the proposed change against the latest item and its dependencies. Use [concurrent contract edits](references/concurrent-edits.md) for stale revisions, renames and uncertain saves.
 
 When a change affects persisted requests, compare historical responses as well as current state. Test an earlier reader and writer separately, before and after the first changed response. See [compatibility during a migration](references/compatibility.md) for a focused experiment.
