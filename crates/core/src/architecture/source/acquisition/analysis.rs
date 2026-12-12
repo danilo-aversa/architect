@@ -9,6 +9,12 @@ mod urls;
 #[derive(Default, serde::Serialize, serde::Deserialize, Clone)]
 pub(super) struct Facts {
     pub imports: BTreeSet<String>,
+    #[serde(
+        default,
+        rename = "inlineImports",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
+    pub inline_imports: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub resources: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -166,8 +172,64 @@ static INLINE_STYLE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)\sstyle\s*=\s*(?:"([^"]+)"|'([^']+)')"#).unwrap());
 static SRCSET: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)\ssrcset\s*=\s*(?:"([^"]+)"|'([^']+)')"#).unwrap());
-static SCRIPT_TYPE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)\stype\s*=\s*["']?([^\s"'>]+)"#).unwrap());
+// Read actual attributes in the opening tag, skipping values such as
+// title='type="module"'. A script with src never executes its inline text.
+static SCRIPT_ATTR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?is)\s+([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?"#)
+        .unwrap()
+});
+
+enum Script {
+    Module,
+    Classic,
+    Inert,
+}
+
+fn script(raw: &str) -> Script {
+    let mut kind = None;
+    for attr in SCRIPT_ATTR.captures_iter(raw) {
+        if attr[1].eq_ignore_ascii_case("src") {
+            return Script::Inert;
+        }
+        if kind.is_none() && attr[1].eq_ignore_ascii_case("type") {
+            let value = attr
+                .iter()
+                .skip(2)
+                .flatten()
+                .next()
+                .map_or("", |v| v.as_str());
+            kind = Some(value.trim().to_ascii_lowercase());
+        }
+    }
+    match kind.as_deref() {
+        Some("module") => Script::Module,
+        None | Some("" | "text/javascript" | "application/javascript") => Script::Classic,
+        _ => Script::Inert,
+    }
+}
+
+// Report byte ranges from the actual revision, including any designer edits.
+// These ranges are a disposable compiler input and never change saved HTML.
+pub(crate) fn script_ranges(src: &str) -> (usize, Vec<[usize; 2]>) {
+    let mut modules = vec![];
+    let mut fixture_at = None;
+    anchors::visit_html(src, |tag, start, end, body| {
+        if fixture_at.is_none() {
+            fixture_at = match tag {
+                "head" => Some(end),
+                "body" | "script" | "template" => Some(start),
+                _ => None,
+            };
+        }
+        if tag == "script"
+            && !body.trim().is_empty()
+            && matches!(script(&src[start..end]), Script::Module)
+        {
+            modules.push([end, end + body.len()]);
+        }
+    });
+    (fixture_at.unwrap_or(src.len()), modules)
+}
 
 fn css_imports(text: &str, imports: &mut BTreeSet<String>) {
     imports.extend(CSS.captures_iter(text).map(|cap| cap[1].to_owned()));
@@ -617,6 +679,16 @@ impl Tags<'_> {
     }
 }
 
+// Module specifiers and document attributes have different bare-name
+// semantics even when they are written in the same HTML file.
+fn module_import(facts: &mut Facts, path: &str, name: &str) {
+    if matches!(extension(path), "html" | "htm") && !name.starts_with(['.', '/']) {
+        facts.inline_imports.insert(name.into());
+    } else {
+        facts.imports.insert(name.into());
+    }
+}
+
 fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result<()> {
     let mut parser = tree_sitter::Parser::new();
     let language = if path.ends_with(".ts") {
@@ -645,7 +717,7 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                         .child_by_field_name("source")
                         .and_then(|v| literal(v, src))
                     {
-                        facts.imports.insert(name.into());
+                        module_import(facts, path, name);
                     }
                 }
             }
@@ -694,7 +766,7 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                     || call == "URL" && src[n.byte_range()].contains("import.meta.url")
                 {
                     if let Some(name) = arg.filter(|s| !s.contains('*')) {
-                        facts.imports.insert(name.into());
+                        module_import(facts, path, name);
                     } else {
                         facts.dynamic = true;
                     }
@@ -850,15 +922,13 @@ pub(super) fn inspect_with_seed(path: &str, seed: &str, src: &str) -> Result<(St
                     if tag == "style" {
                         css_imports(body, &mut facts.imports);
                     } else if !body.trim().is_empty() {
-                        let tag_lower = raw.to_ascii_lowercase();
-                        let kind = SCRIPT_TYPE.captures(&tag_lower);
-                        match kind.as_ref().map(|cap| &cap[1]) {
-                            Some("module") => modules.push(body),
-                            None | Some("text/javascript" | "application/javascript") => {
+                        match script(raw) {
+                            Script::Module => modules.push(body),
+                            Script::Classic => {
                                 scripts.push_str(body);
                                 scripts.push_str("\n;\n");
                             }
-                            _ => {}
+                            Script::Inert => {}
                         }
                     }
                 }
@@ -937,7 +1007,7 @@ pub(super) fn inspect_with_seed(path: &str, seed: &str, src: &str) -> Result<(St
                     counts: BTreeMap::new(),
                     edits: vec![],
                 };
-                visit_js("inline.js", script, &mut facts, &mut ignored)?;
+                visit_js(path, script, &mut facts, &mut ignored)?;
             }
         }
         "css" => css_imports(src, &mut facts.imports),
@@ -1062,6 +1132,36 @@ mod tests {
             facts.endpoints,
             BTreeSet::from(["/api/orders".into(), "/api/people".into()])
         );
+    }
+
+    #[test]
+    fn inline_modules_are_distinct_from_document_files_and_inert_examples() {
+        let html = r#"<!doctype html><title>Messaggi</title>
+          <!-- <script type=module>import "hidden";</script> -->
+          <script data-example=' type="module" '>window.classic=true</script>
+          <script type="application/json">{"label":"<script type=module>"}</script>
+          <script type="module" src="boot.js">import "ignored";</script>
+          <script type="MODULE">import {version} from "react"; fetch(import.meta.env.BASE_URL+"info.json");</script>
+          <script type=module>const heading="Caffè"; import("./next.ts");</script>"#;
+        let (stored, facts) = inspect("index.html", html).unwrap();
+        assert_eq!(facts.inline_imports, BTreeSet::from(["react".into()]));
+        assert_eq!(
+            facts.imports,
+            BTreeSet::from(["boot.js".into(), "./next.ts".into()])
+        );
+        assert_eq!(facts.resources, BTreeSet::from(["/info.json".into()]));
+        for input in [html, &stored, &stored.replace("Messaggi", "È cambiato ☕")] {
+            let (at, modules) = script_ranges(input);
+            assert!(input[at..].starts_with("<script data-example"));
+            assert_eq!(modules.len(), 2);
+            let ranges = modules
+                .iter()
+                .map(|[a, b]| &input[*a..*b])
+                .collect::<Vec<_>>();
+            assert!(ranges[0].starts_with("import {version}"));
+            assert!(ranges[1].starts_with("const heading"));
+            assert!(ranges[1].ends_with("next.ts\");"));
+        }
     }
 
     #[test]
@@ -1377,6 +1477,8 @@ mod tests {
         let (text, facts) = inspect("index.html", html).unwrap();
         assert_eq!(facts.anchors, 2);
         assert_eq!(facts.imports, BTreeSet::from(["./paper.svg".into(), "./summary.js".into()]));
+        let (_, modules) = script_ranges(html);
+        assert_eq!(modules, [[html.find("const item=").unwrap(), html.find("</ScRiPt>").unwrap()]]);
         assert!(text.contains(r#"</script-card><button>Open</button>""#));
         assert!(text.contains(r#"</style-guide><em>Theme</em>""#));
         assert!(text.contains("</title-bar> and <nav></TITLE>"));

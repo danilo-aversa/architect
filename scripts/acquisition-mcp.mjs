@@ -101,6 +101,25 @@ try{
  assert.deepEqual(inventory.files["app/resources.ts"].endpoints,["/api/people"]);
  assert.match(inventory.missing[0],/bundle\.zip$/);
  console.log("PASS nested public precedence, repository fallback, optional cache query and missing binary");
+ // The same version can be written by different branches. Simulate a
+ // foreign derived report in this disposable design, keeping all paths,
+ // source hashes and authored files byte-identical.
+ assert.match(inventory.analysisKey,/^[a-f0-9]{64}$/);
+ const stale=structuredClone(inventory);
+ stale.analysisKey="0".repeat(64);
+ stale.files["app/resources.ts"].endpoints=[];
+ stale.files["app/resources.ts"].resources=[];
+ const previousReport=await author.call("edit_prototype_source",{id:resources.id,revision:"1",requestId:randomUUID(),
+  operations:[{op:"put",path:"architect-acquisition.json",text:JSON.stringify(stale),expectedHash:result.hash}]});
+ const refreshedReport=await acquire("refresh",{id:resources.id,revision:previousReport.revision,requestId:randomUUID()});
+ assert.equal(refreshedReport.acquisition.parsed,3);
+ assert.equal(refreshedReport.acquisition.files,3);
+ const recovered=await author.call("read_prototype_source",{id:resources.id,revision:refreshedReport.revision,path:"architect-acquisition.json"});
+ assert.deepEqual(JSON.parse(recovered.text).files,inventory.files);
+ const nextRefresh=await acquire("refresh",{id:resources.id,revision:refreshedReport.revision,requestId:randomUUID()});
+ assert.equal(nextRefresh.unchanged,true);
+ assert.equal(nextRefresh.acquisition.parsed,0);
+ console.log("PASS mismatched syntax cache, unchanged source, recovered graph and reuse on the next refresh");
  const initial=await acquire("import",{id,requestId});
  assert.equal(initial.revision,"1");assert.equal(initial.acquisition.files,4);
  assert.deepEqual(await acquire("import",{id,requestId}),initial);

@@ -103,7 +103,7 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
  }
  // Transpile first (including automatic JSX-runtime imports), then resolve
  // import/export declarations in the emitted program against the saved tree.
- function rewrite(code,from){
+ function rewrite(code,from,inline=false){
   const tree=ts.createSourceFile(from+".mjs",code,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),replacements=[];
   const pin=pins.find(p=>from.startsWith(p.prefix));
   // A pin has its own revision-relative base. Do not inherit VITE_ settings
@@ -111,7 +111,7 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
   const base=pin&&("../".repeat(from.slice(pin.prefix.length).split("/").length-1)||"./");
   const env=pin?"({..."+JSON.stringify(defaults)+",BASE_URL:new URL("+JSON.stringify(base)+",import.meta.url).href})":"("+JSON.stringify(environment)+")";
   function walk(n){let lit;
-   if((acquired||pin)&&ts.isPropertyAccessExpression(n)&&n.expression.kind===ts.SyntaxKind.MetaProperty&&n.name.text==="env"){
+   if((acquired||pin)&&ts.isPropertyAccessExpression(n)&&n.expression.kind===ts.SyntaxKind.MetaProperty&&n.expression.keywordToken===ts.SyntaxKind.ImportKeyword&&n.name.text==="env"){
     replacements.push([n.getStart(tree),n.getEnd(),env]);
     return;
    }
@@ -124,15 +124,40 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
    }
    if(ts.isImportDeclaration(n)||ts.isExportDeclaration(n))lit=n.moduleSpecifier;
    else if(ts.isCallExpression(n)&&n.expression.kind===ts.SyntaxKind.ImportKeyword)lit=n.arguments[0];
-   if(lit&&ts.isStringLiteralLike(lit))replacements.push([lit.getStart(tree),lit.getEnd(),JSON.stringify(specifier(lit.text,from))]);
+   if(lit&&ts.isStringLiteralLike(lit)){
+    const name=lit.text;
+    // Leave unknown bare names to the document's own import map.
+    if(!inline||name.startsWith(".")||name.startsWith("/")||Object.hasOwn(deps,packageName(name))||aliases[from]?.[name]){
+     replacements.push([lit.getStart(tree),lit.getEnd(),JSON.stringify(specifier(name,from))]);
+    }
+   }
    ts.forEachChild(n,walk);
   }
-  walk(tree);for(const [start,end,value] of replacements.reverse())code=code.slice(0,start)+value+code.slice(end);
+  walk(tree);
+  for(const [start,end,value] of replacements.reverse()){
+   // Only generated JavaScript literals can be new markup in an HTML page.
+   code=code.slice(0,start)+(inline?value.replaceAll("<","\\u003c"):value)+code.slice(end);
+  }
   return code;
  }
  for(const file of files){
-  if(!JS.test(file.path))continue;
+  const inline=acquired&&/\.html?$/i.test(file.path)&&file.inlineModules?.length;
+  if(!inline&&!JS.test(file.path))continue;
   const key=context+"."+file.hash+"."+file.path;keys.push([file.path,key]);if(prior.has(key))continue;
+  if(inline){
+   // Core indexes UTF-8 bytes. Slice bytes before decoding so edited or
+   // international text before a module cannot move its replacements.
+   const bytes=Buffer.from(file.bytes),parts=[];
+   let cursor=0;
+   for(const [start,end] of file.inlineModules){
+    if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<cursor||end<start||end>bytes.length)throw Error(file.path+": stale inline module range");
+    parts.push(bytes.toString("utf8",cursor,start),rewrite(bytes.toString("utf8",start,end),file.path,true));
+    cursor=end;
+   }
+   parts.push(bytes.toString("utf8",cursor));
+   output.push([key,parts.join("")]);
+   continue;
+  }
   const source=Buffer.from(file.bytes).toString("utf8"),result=ts.transpileModule(source,{fileName:file.path,reportDiagnostics:true,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX,allowJs:true,isolatedModules:true,inlineSourceMap:true,inlineSources:true}});
   const error=result.diagnostics?.find(d=>d.category===ts.DiagnosticCategory.Error);
   if(error){const pos=error.file&&error.start!=null?error.file.getLineAndCharacterOfPosition(error.start):null;
