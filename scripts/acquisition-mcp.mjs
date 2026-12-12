@@ -196,9 +196,65 @@ try{
  const remaining=Object.fromEntries(anchors((await readRow(removedRow.revision)).text));
  assert.deepEqual(remaining,{New:next.New,"File away":original.Archive});
  console.log("PASS stable picker references across insertion and removal above an edited control");
+ // A reviewed subset may contain only the destination of an extraction.
+ // The ID's acquisition evidence belongs to the source file, even if it is
+ // no longer part of the design. Authored lookalikes must survive.
+ const extract=randomUUID(),modulePath="Review button.tsx",target="Summary.tsx";
+ const origin="Decisions.tsx",entry="extract.ts";
+ const real="acq-123456789012345678901234",additional="acq-abcdef0123456789abcdef01";
+ const decisions='export const Decisions=()=> <><button>Approve</button><button>Reject</button><i data-architect-id="'+real+'">Footer</i></>';
+ await write(entry,'import "./Decisions"; import "./Summary";');
+ await write(origin,decisions);
+ await write(target,'export const Summary=()=> <aside>Pending</aside>');
+ generation=await scan();
+ await acquire("import",{id:extract,entry,requestId:randomUUID()});
+ const extractFile=(revision,path)=>author.call("read_prototype_source",{id:extract,revision,path});
+ const annotated=(await extractFile("1",origin)).text,summary=(await extractFile("1",target)).text;
+ const [approve,reject]=annotated.match(/<button[^>]*>[^<]+<\/button>/g);
+ const extracted=await author.call("edit_prototype_source",{id:extract,revision:"1",requestId:randomUUID(),operations:[
+  {op:"put",path:origin,text:'export { Review as Decisions } from "./Review button";'},
+  {op:"put",path:modulePath,text:'export const Review=()=> <>'+approve.replace('id=','id = ')+
+   '<i data-architect-id="'+real+'">Footer</i><b data-architect-id="'+additional+'">More</b></>'},
+  {op:"put",path:target,text:summary.replace("Pending",reject.replaceAll('"',"'"))}
+ ]});
+ const extractArgs={id:extract,revision:extracted.revision,budgetBytes:16000};
+ for(const approvedPaths of [[modulePath],[target],[origin,modulePath,target],[target,modulePath,origin]]){
+  const view=await acquire("diff",{...extractArgs,approvedPaths});
+  assert.equal(view.nextOffset,null);
+  assert.equal(view.hash,createHash("sha256").update(view.diff).digest("hex"));
+  execFileSync("git",["apply","--check","-"],{input:view.diff,cwd:root,windowsHide:true});
+  const additions=view.diff.split("\n").filter(line=>line.startsWith("+")&&!line.startsWith("+++")).join("\n");
+  assert.deepEqual(additions.match(/acq-[0-9a-f]{24}/g)??[],approvedPaths.includes(modulePath)?[real,additional]:[]);
+  assert.equal(additions.includes("<button>Approve"),approvedPaths.includes(modulePath));
+  assert.equal(additions.includes("<button>Reject"),approvedPaths.includes(target));
+  assert.equal(view.diff.includes("a/"+origin+" "),approvedPaths.includes(origin));
+ }
+ await write(origin,decisions.replace("Approve","Proceed"));
+ assert.equal((await author.raw(name,{...extractArgs,operation:"diff",generation,approvedPaths:[modulePath]})).isError,true);
+ generation=await scan();
+ assert.equal((await author.raw(name,{...extractArgs,operation:"diff",generation,approvedPaths:[target]})).isError,true);
+ await write(origin,decisions);generation=await scan();
+ assert.equal((await extractFile("1",origin)).text,annotated);
+ assert.ok((await extractFile(extracted.revision,modulePath)).text.includes(approve.replace('id=','id = ')));
+ assert.equal(await readFile(join(root,origin),"utf8"),decisions);
+ console.log("PASS extracted controls, independent destinations, authored IDs, reversed selection and stale marker evidence");
  const another=randomUUID();
  await acquire("import",{id:another,requestId:randomUUID()});
  const prior={id:another,revision:"1"};
+ const panel="Panel.tsx",renamed="Moved.tsx";
+ const readAt=(ref,path)=>author.call("read_prototype_source",{...ref,path});
+ const annotatedPanel=(await readAt(prior,panel)).text;
+ const anchor=annotatedPanel.match(/data-architect-id="([^"]+)"/)[1];
+ const editedPanel=annotatedPanel.replace(">Start<",">Go<");
+ const variant=async operations=>{
+  const id=randomUUID();await acquire("import",{id,entry:"index.html",requestId:randomUUID()});
+  const result=await author.call("edit_prototype_source",{id,revision:"1",requestId:randomUUID(),operations});
+  return {id,revision:result.revision};
+ };
+ const movedDesign=await variant([{op:"put",path:panel,text:editedPanel}]);
+ const deleted=await variant([{op:"remove",path:panel}]);
+ const clash=await variant([{op:"put",path:"moved.tsx",text:"// In progress"}]);
+ const ambiguous=await variant([{op:"put",path:panel,text:editedPanel}]);
  const old=await acquire("plan",prior);
  await rename(join(root,"Panel.tsx"),join(root,"Moved.tsx"));
  await write("start.js",'import "./Moved"; fetch("/api/tasks");');
@@ -219,10 +275,69 @@ try{
  assert.equal(paths.find(v=>v.path==="Panel.tsx").movedTo,"Moved.tsx");
  assert.equal(paths.find(v=>v.path==="Moved.tsx").trackedAtHead,false);
  assert.equal(paths.find(v=>v.path==="style.css").classification,"deleted");
+ const checkMove=async()=>{
+  const movePlan=await acquire("plan",{...movedDesign,budgetBytes:16000});
+  assert.equal(movePlan.conflictCount,0,"An exact rename should carry the edited module");
+  assert.equal(movePlan.items.find(v=>v.path===panel).movedTo,renamed);
+  assert.equal(movePlan.items.find(v=>v.path===renamed).movedFrom,panel);
+  const review={...movedDesign,planHash:movePlan.planHash};
+  const candidate=await acquire("preview",{...review,candidateId:randomUUID(),requestId:randomUUID()});
+  assert.equal((await readAt({id:candidate.id,revision:"1"},renamed)).text,editedPanel);
+  const updated=await acquire("refresh",{...review,requestId:randomUUID()});
+  const ref={id:movedDesign.id,revision:updated.revision};
+  assert.equal((await readAt(ref,renamed)).text,editedPanel);
+  assert.equal((await readAt(movedDesign,panel)).text,editedPanel);
+  assert.equal((await readAt({...movedDesign,revision:"1"},panel)).text,annotatedPanel);
+  const locate=rev=>author.call("resolve_prototype_element",{reference:"architect:element/"+ref.id+"/"+anchor+"?r="+rev});
+  assert.equal((await locate(movedDesign.revision)).path,panel);
+  assert.equal((await locate(ref.revision)).path,renamed);
+  const exported=await acquire("diff",{...ref,approvedPaths:[renamed]});
+  assert.match(exported.diff,/b\/Moved\.tsx/);assert.match(exported.diff,/>Go</);
+  assert.doesNotMatch(exported.diff,/Panel\.tsx|data-architect-id/);
+  execFileSync("git",["apply","--check","-"],{input:exported.diff,cwd:root,windowsHide:true});
+  assert.equal((await acquire("refresh",{...ref,requestId:randomUUID()})).unchanged,true);
+  return ref;
+ };
+ const remapped=await checkMove();
+ async function expectConflict(ref){
+  const plan=await acquire("plan",{...ref,budgetBytes:16000});
+  assert.ok(plan.conflictCount>0);
+  const result=await acquire("refresh",{...ref,planHash:plan.planHash,requestId:randomUUID()});
+  assert.equal(result.saved,false);assert.equal(result.revision,ref.revision);
+ }
+ await expectConflict(deleted);
+ await expectConflict(clash);
  const applied=await acquire("refresh",{...prior,planHash:moved.planHash,requestId:randomUUID()});
  assert.equal(applied.revision,"2");
  assert.match((await author.call("read_prototype_source",{...prior,path:"Panel.tsx"})).text,/Start/);
  assert.match((await author.call("read_prototype_source",{...prior,revision:"2",path:"Moved.tsx"})).text,/Start/);
+ assert.equal((await readAt({...prior,revision:"2"},renamed)).text,annotatedPanel);
+ const duplicate=await readFile(join(root,renamed),"utf8");
+ await write("Copy.tsx",duplicate);
+ generation=await scan();
+ await expectConflict(ambiguous);
+ await rm(join(root,"Copy.tsx"));
+ await mkdir(join(root,"moved"));
+ await rename(join(root,renamed),join(root,"moved",renamed));
+ await write("start.js",'import "./moved/Moved"; fetch("/api/tasks");');
+ generation=await scan();
+ await expectConflict(ambiguous);
+ await rename(join(root,"moved",renamed),join(root,renamed));
+ await write("start.js",'import "./Moved"; fetch("/api/tasks");');
+ await write(panel,duplicate);
+ generation=await scan();
+ await expectConflict(ambiguous);
+ // Returning the original filename must not steal the relocated F1 reference.
+ await write("start.js",'import "./Moved"; import "./Panel"; fetch("/api/tasks");');
+ await write(renamed,"// metadata\n"+duplicate);
+ generation=await scan();
+ const nextMove=await acquire("refresh",{...remapped,requestId:randomUUID()});
+ assert.equal(nextMove.saved,true);
+ const nextRef={...remapped,revision:nextMove.revision};
+ assert.equal((await readAt(nextRef,renamed)).text,"// metadata\n"+editedPanel);
+ assert.ok(!(await readAt(nextRef,panel)).text.includes(anchor));
+ assert.equal((await author.call("resolve_prototype_element",{reference:"architect:element/"+nextRef.id+"/"+anchor+"?r="+nextRef.revision})).path,renamed);
+ console.log("PASS exact upstream rename, retained edit, F1, preview, patch and safe conflict handling");
  assert.ok(events.every(e=>e.id&&e.revision));
  console.log("PASS isolated acquisition, exact grants, retry, editable fixtures, library, F1, refresh, conflict preservation, Unicode patch, file creation, deletion, collision handling and git apply --check");
 }finally{
