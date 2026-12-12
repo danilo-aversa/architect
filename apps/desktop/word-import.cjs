@@ -33,6 +33,7 @@ function inline(node,rels,markdown){
  if(!isWord(node))return "";
  if(node.local==="t")return markdown?escapeText(node.text):node.text;
  if(node.local==="tab")return "\t";
+ if(node.local==="noBreakHyphen")return "\u2011";
  if(node.local==="br"||node.local==="cr")return "\n";
  if(inlineContainers.has(node.local))return node.children.map(n=>inline(n,rels,markdown)).join("");
  if(node.local!=="hyperlink")return "";
@@ -81,9 +82,18 @@ function paragraph(node,rels,markdown=true){
 }
 
 function table(node,rels){
- return [...wordContent(node,["tr"])].map(row=>[...wordContent(row,["tc"])].map(cell=>
-  [...wordContent(cell,["p"])].map(p=>paragraph(p,rels).trim().replace(/\s*\n\s*/g," ")).join(" / ")
- ).join(" | ")).join("\n");
+ const lines=[];
+ for(const row of wordContent(node,["tr"])){
+  // Tracked deletions can mark the row or cell while leaving its runs intact.
+  if(wordChild(wordChild(row,"trPr"),"del"))continue;
+  const cells=[];
+  for(const cell of wordContent(row,["tc"])){
+   if(wordChild(wordChild(cell,"tcPr"),"cellDel"))continue;
+   cells.push([...wordContent(cell,["p"])].map(p=>paragraph(p,rels).trim().replace(/\s*\n\s*/g," ")).join(" / "));
+  }
+  if(cells.length)lines.push(cells.join(" | "));
+ }
+ return lines.length?lines.join("\n"):null;
 }
 
 async function parseWordDocument(bytes){
@@ -133,7 +143,7 @@ async function parseWordDocument(bytes){
    }
   }
   const text=block.local==="tbl"?table(block,rels):paragraph(block,rels);
-  if(!current&&!text.trim())continue;
+  if(text===null||(!current&&!text.trim()))continue;
   current??=section("Introduction",null);
   currentBytes+=Buffer.byteLength(text)+2;
   check(currentBytes<=256*1024,"Word section exceeds 256 KiB");

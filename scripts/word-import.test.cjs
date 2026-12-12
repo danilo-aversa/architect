@@ -67,3 +67,32 @@ test("preserves visible content controls and tracked moves in document order",as
   body:"Controlled paragraph\n\nTagged paragraph\n\nMoved here\n\n001 | Second cell\n\n"
  });
 });
+
+test("omits deleted rows and cells but keeps current values and tracked insertions",async()=>{
+ const source=fixture();
+ const revision=(kind,id)=>'<w:'+kind+' w:id="'+id+'" w:author="Editor"/>';
+ const cell=(value,props="")=>"<w:tc><w:tcPr>"+props+"</w:tcPr><w:p><w:r><w:t>"+value+"</w:t></w:r></w:p></w:tc>";
+ const row=(cells,props="")=>"<w:tr><w:trPr>"+props+"</w:trPr>"+cells+"</w:tr>";
+ const control=content=>"<w:sdt><w:sdtContent>"+content+"</w:sdtContent></w:sdt>";
+ const replaced=control(row(cell("Former 047")+cell("Retired depot"),revision("del",1)));
+ const inserted=row(cell("NW-048")+cell("North quay"),revision("ins",2));
+ const corrected=row(control(cell("Superseded route",revision("cellDel",3)))+cell("Current route",revision("cellIns",4)));
+ const removed=row(cell("Withdrawn",revision("cellDel",5)));
+ const table="<w:tbl>"+replaced+inserted+corrected+removed+"</w:tbl>";
+ source["word/document.xml"]=source["word/document.xml"].replace(/<w:tbl>.*?<\/w:tbl>/s,
+  table+"<w:tbl>"+row(cell("Obsolete"),revision("del",6))+"</w:tbl>");
+ const result=await parseWordDocument(zip(source));
+ assert.equal(result.sections.at(-1).body,"NW-048 | North quay\nCurrent route\n\nVisible field result\n\n");
+});
+
+test("keeps Word nonbreaking hyphens in headings, paragraphs and cells",async()=>{
+ const source=fixture();
+ const hyphen="</w:t><w:noBreakHyphen/><w:t>";
+ source["word/document.xml"]=source["word/document.xml"]
+  .replace("Overview","Runbook"+hyphen+"48")
+  .replace("First cell","NW"+hyphen+"048")
+  .replace("Visible field result","Route"+hyphen+"A");
+ const result=await parseWordDocument(zip(source));
+ assert.equal(result.sections[1].title,"Runbook\u201148");
+ assert.equal(result.sections[2].body,"NW\u2011048 | 007\n\nRoute\u2011A\n\n");
+});
