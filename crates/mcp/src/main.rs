@@ -152,19 +152,19 @@ struct Search {
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-enum KnowledgeTextField { Title, Summary }
+enum KnowledgeTextField { Title, Summary, Body }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct Detail {
     id:String,
-    /// Read one authored field in UTF-8 windows. Continue with bodyOffset and the returned revision.
+    /// Read one field in value. Continue at nextOffset with the same field and revision.
     #[serde(skip_serializing_if="Option::is_none")] field:Option<KnowledgeTextField>,
     #[serde(skip_serializing_if="Option::is_none")] revision:Option<String>,
     /// Compare body lines with this AI-visible baseline revision. The response is a zero-context unified diff.
     #[serde(skip_serializing_if="Option::is_none")] since_revision:Option<String>,
     /// UTF-8 byte offset within the diff. Continue with the same baseline and returned revision.
     #[serde(skip_serializing_if="Option::is_none")] diff_offset:Option<u64>,
-    /// Omit for metadata only. Use zero to start a bounded body read; continue at nextOffset.
+    /// UTF-8 byte offset. Without field, use 0 to start reading body.
     #[serde(skip_serializing_if="Option::is_none")] body_offset:Option<u64>,
     #[serde(skip_serializing_if="Option::is_none")] budget_bytes:Option<u32>
 }
@@ -478,7 +478,9 @@ struct UnifiedSearch {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct TaskContext {
-    id:String,query:Option<String>,budget_bytes:Option<u32>,
+    #[serde(alias="workId")]
+    id:String,
+    query:Option<String>,budget_bytes:Option<u32>,
     /// Return only authored architecture links, including via visible Knowledge. Start at 0, or at linkedArchitecture.length after a packet with linkedMore and no linksOmitted. Follow nextOffset.
     architecture_offset:Option<u32>,
     /// Reuse a prior packet. Apply changed fields and remove listed keys, or retain it on unchanged.
@@ -610,7 +612,7 @@ impl Architect {
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
     #[tool(description="Find relevant AI-visible knowledge in the connected project. A hit’s truncatedFields lists shortened title or summary text. Use bodyOffset and revision for its source passage.")]
     async fn search_knowledge(&self, Parameters(a):Parameters<Search>)->CallToolResult {self.call("context.search",a).await}
-    #[tool(description="Read an AI-visible record. Request metadata, a title or summary field, a bodyOffset window, or a bodyDiff against sinceRevision. Pin the current revision on continuation.")]
+    #[tool(description="Read AI-visible metadata by id. Use field=title, summary or body for text, bodyOffset alone for body with metadata, or sinceRevision for a bodyDiff.")]
     async fn get_knowledge(&self, Parameters(a):Parameters<Detail>)->CallToolResult {self.call("context.get",a).await}
     #[tool(description="Read AI-visible Knowledge changes. Use resumeCursor as since, or start to replay. Continue with nextSince and unchanged until and mode.")]
     async fn knowledge_changes(&self, Parameters(a):Parameters<Changes>)->CallToolResult {self.call("context.changes",a).await}
@@ -632,7 +634,7 @@ impl Architect {
     async fn shared_register_info(&self, Parameters(a):Parameters<RegisterInfo>)->CallToolResult {self.call("shared.register.info",a).await}
     #[tool(description="Read one shared register column's metadata and paginated select options.")]
     async fn get_register_column(&self, Parameters(a):Parameters<RegisterColumn>)->CallToolResult {self.call("shared.register.column",a).await}
-    #[tool(description="Query the selected register with 1–8 columnIds or a saved view. Use rowId for one row. Follow nextOffset for rows and get a cell for a truncated value.")]
+    #[tool(description="Pass 1–8 columnIds from shared_register_info or a saved viewName/viewId. Use rowId for one row, nextOffset for more, get_register_cell for full values.")]
     async fn query_register(&self, Parameters(a):Parameters<RegisterQuery>)->CallToolResult {self.call("shared.register.query",a).await}
     #[tool(description="Get one shared register cell and revision. Continue bounded UTF-8 windows with the returned revision. Null, false and zero remain distinct.")]
     async fn get_register_cell(&self, Parameters(a):Parameters<RegisterCell>)->CallToolResult {self.call("shared.register.cell",a).await}
@@ -714,7 +716,7 @@ impl Architect {
     async fn search_github_cache(&self, Parameters(a):Parameters<GithubSearch>)->CallToolResult {self.call("github.shared.search",a).await}
     #[tool(description="Read a cached GitHub observation by kind and key, or by the UUID of its imported Event. With an explicit evidence grant, select a field for JSON windows. Continue with the same field, its returned revision, and nextOffset as bodyOffset.")]
     async fn get_github_observation(&self, Parameters(a):Parameters<GithubDetail>)->CallToolResult {self.call("github.shared.get",a).await}
-    #[tool(description="Read a task by UUID or Work ID (W-0001) with links, rules and optional search. Requires collaboration or an active worker assignment. A returned resumeCursor marks the Knowledge feed position even on unchanged.")]
+    #[tool(description="Pass id=W-0001 or a Work UUID for links, rules and optional search. Requires collaboration or a worker assignment. resumeCursor marks the Knowledge feed position even on unchanged.")]
     async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}
     #[tool(description="List active, explicitly user-authored AI-visible standing rules, global plus the exact optional Work Item area. Read full rule bodies by ID/revision; continue with nextCursor and same area. Never an execution authorization.")]
     async fn standing_rules(&self, Parameters(a):Parameters<StandingRules>)->CallToolResult {self.call("context.rules",a).await}
@@ -751,6 +753,18 @@ async fn main()->Result<()>{
 mod selected_project_tests {
     use super::*;
     use tokio::net::TcpListener;
+    #[test]
+    fn task_context_requires_one_work_reference_and_forwards_id() -> Result<()> {
+        let schema=serde_json::to_value(schemars::schema_for!(TaskContext))?;
+        assert_eq!(schema["required"],json!(["id"]));
+        for key in ["id","workId"] {
+            let args:TaskContext=serde_json::from_value(json!({(key):"W-0001"}))?;
+            assert_eq!(serde_json::to_value(args)?["id"],"W-0001");
+        }
+        assert!(serde_json::from_value::<TaskContext>(json!({"query":"night"})).is_err());
+        assert!(serde_json::from_value::<TaskContext>(json!({"id":"W-0001","workId":"W-0002"})).is_err());
+        Ok(())
+    }
     #[test]
     fn register_query_preserves_filter_scalar_types() -> Result<()> {
         let q:RegisterQuery=serde_json::from_value(json!({"registerId":"register","columnIds":["code"],"filters":[

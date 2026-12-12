@@ -264,8 +264,8 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 json!({})
             };
             let (l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);
-            let cols=args["columnIds"].as_array().context("Explicit columnIds or a saved view required")?;
-            ensure!(!cols.is_empty()&&cols.len()<=8,"Select 1–8 columns per request");
+            let cols=args["columnIds"].as_array().filter(|v| (1..=8).contains(&v.len()))
+                .context("Use 1–8 columnIds from shared_register_info(columnNames), or a saved viewName or viewId")?;
             let r=super::registers::dispatch(c,"register.query",&args)?;
             meta["registerId"]=args["registerId"].clone();
             meta["totalRows"]=r["totalRows"].clone();
@@ -479,6 +479,12 @@ mod tests{
         assert!(second["nextOffset"].is_null());
         labels["columnNames"]=json!([]);
         assert!(dispatch(c,"shared.register.info",&labels).is_err());
+        let mut unscoped=json!({"projectId":p,"registerId":register});
+        for ids in [Value::Null,json!([]),json!(vec![&code;9])] {
+            unscoped["columnIds"]=ids;
+            let error=dispatch(c,"shared.register.query",&unscoped).unwrap_err();
+            assert!(error.to_string().contains("shared_register_info"));
+        }
         let mut input = json!({"projectId":p,"registerId":register,"columnIds":[code,payload],"budgetBytes":900});
         let compact = dispatch(c, "shared.register.query", &input).unwrap();
         assert!(fits(&compact, 900).unwrap());

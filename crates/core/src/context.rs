@@ -364,7 +364,7 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
     };
     if let Some(selected) = a.get("field") {
         let field = selected.as_str().context("Invalid Knowledge field")?;
-        ensure!(matches!(field,"title"|"summary"),"Unknown Knowledge field");
+        ensure!(matches!(field,"title"|"summary"|"body"),"Choose title, summary or body");
         ensure!(a.get("bodyOffset").is_none_or(Value::is_u64),"Invalid field offset");
         return shared::field_window(a,field,&note[field],compact_identity());
     }
@@ -707,7 +707,8 @@ mod tests{
     fn exact_metadata_and_field_windows_respect_the_wire_budget() -> Result<()> {
         let c=&mut init(Connection::open_in_memory()?)?;
         let p=project(c,"Handoff");
-        let mut note=add(c,&p,"Night inspection","AI","Local checklist");
+        let body="🚉 Check the night route.\n".repeat(75);
+        let mut note=add(c,&p,"Night inspection","AI",&body);
         let title="Station 🚉 ".repeat(35);
         let summary="Passenger notice 🌊\n".repeat(45);
         note["title"]=json!(title.trim());
@@ -724,17 +725,30 @@ mod tests{
         let preview=get(c,&args)?;
         assert_eq!(preview["truncatedFields"],json!(["title","summary"]));
         assert!(wire_size(&preview)?<exact);
-        args["field"]=json!("summary");
         args["budgetBytes"]=json!(512);
-        let mut reconstructed=String::new();
-        loop {
-            let page=get(c,&args)?;
-            assert!(wire_size(&page)?<=512);
-            reconstructed.push_str(s(&page,"value")?);
-            if page["nextOffset"].is_null() { break; }
-            args["bodyOffset"]=page["nextOffset"].clone();
+        for field in ["title","summary","body"] {
+            args["field"]=json!(field);
+            args.as_object_mut().unwrap().remove("bodyOffset");
+            let mut reconstructed=String::new();
+            loop {
+                let page=get(c,&args)?;
+                assert!(wire_size(&page)?<=512);
+                assert_eq!(page["field"],field);
+                assert_eq!(page["bodyOffset"],reconstructed.len());
+                assert!(page.get("body").is_none());
+                reconstructed.push_str(s(&page,"value")?);
+                if page["nextOffset"].is_null() { break; }
+                args["bodyOffset"]=page["nextOffset"].clone();
+            }
+            assert_eq!(reconstructed,s(&current,field)?);
         }
-        assert_eq!(reconstructed,summary);
+        args["bodyOffset"]=json!(1);
+        assert!(get(c,&args).is_err());
+        args["bodyOffset"]=json!(4);
+        args["revision"]=json!("1");
+        assert!(get(c,&args).is_err());
+        args.as_object_mut().unwrap().remove("revision");
+        assert!(get(c,&args).is_err());
         Ok(())
     }
 
