@@ -353,6 +353,9 @@ pub struct SourcePreview {
 pub struct Discovery {
     offset: Option<u32>,
     limit: Option<u32>,
+    /// Suggest new scenarios from visible local hash links in an acquired capture or inspection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    routes: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
