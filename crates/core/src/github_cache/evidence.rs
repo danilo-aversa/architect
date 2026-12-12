@@ -69,9 +69,23 @@ pub(super) fn summary(v: &Value) -> Option<Value> {
         out["actions"]["more"] = actions["data"]["more"].clone();
     }
     let release = &e["release"];
-    if release["data"]["sourceSha"].is_string() {
-        out["release"] = json!({"tag":release["data"]["tag"],"sourceSha":release["data"]["sourceSha"],
-            "state":release["state"],"publishedAt":release["data"]["publishedAt"],"url":release["data"]["url"]});
+    // A different latest tag says nothing about older releases. A failed
+    // refresh can retain a prior match, with its original observation time.
+    if let Some(state) = release.get("state") {
+        let data = &release["data"];
+        let mut info = json!({"state":state});
+        if data["sourceSha"].is_string() {
+            for key in ["tag", "sourceSha", "publishedAt", "url"] {
+                info[key] = data[key].clone();
+            }
+        } else if data["match"] == false {
+            info["match"] = json!(false);
+            info["coverage"] = data["coverage"].clone();
+        }
+        if state == "unavailable" && release["checkedAt"].is_string() {
+            info["checkedAt"] = release["checkedAt"].clone();
+        }
+        out["release"] = info;
     }
     Some(out)
 }
