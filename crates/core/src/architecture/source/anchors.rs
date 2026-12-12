@@ -72,7 +72,10 @@ fn html(src: &str) -> Vec<Value> {
 
 // Supply the body of text-only elements so dependency discovery and picker
 // annotations agree on the end of inline code.
-pub(super) fn visit_html(src: &str, mut visit: impl FnMut(&str, usize, usize, &str)) -> Vec<Value> {
+pub(super) fn visit_html<'a>(
+    src: &'a str,
+    mut visit: impl FnMut(&str, usize, usize, &'a str),
+) -> Vec<Value> {
     let bytes = src.as_bytes();
     let lower = src.to_ascii_lowercase();
     let mut at = 0;

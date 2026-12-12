@@ -3,6 +3,7 @@ use super::*;
 use regex::Regex;
 use std::sync::LazyLock;
 use tree_sitter::Node;
+mod fetch;
 
 #[derive(Default, serde::Serialize, serde::Deserialize, Clone)]
 pub(super) struct Facts {
@@ -644,6 +645,10 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
     let tree = parser
         .parse(src, None)
         .context("Browser syntax parser unavailable")?;
+    let bindings = fetch::Bindings::collect(tree.root_node(), src);
+    if bindings.is_none() {
+        facts.dynamic = true;
+    }
     let mut cursor = tree.walk();
     loop {
         let n = cursor.node();
@@ -708,7 +713,11 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                     } else {
                         facts.dynamic = true;
                     }
-                } else if matches!(call, "fetch" | "window.fetch") {
+                } else if n.kind() == "call_expression"
+                    && n.child_by_field_name("function").is_some_and(|callee| {
+                        bindings.as_ref().is_some_and(|b| b.is_fetch(callee, src))
+                    })
+                {
                     if let Some(url) = arg.or_else(|| argument.and_then(|v| fetch_prefix(v, src))) {
                         let path = url.split(['?', '#']).next().unwrap();
                         if !path.contains(':')
@@ -851,19 +860,23 @@ pub(super) fn inspect_with_seed(path: &str, seed: &str, src: &str) -> Result<(St
     match extension(path) {
         "html" | "htm" => {
             let mut scripts = String::new();
+            let mut modules = vec![];
             anchors::visit_html(src, |tag, start, end, body| {
                 let raw = &src[start..end];
                 if matches!(tag, "script" | "style") {
                     if tag == "style" {
                         css_imports(body, &mut facts.imports);
-                    } else if SCRIPT_TYPE.captures(&raw.to_ascii_lowercase()).is_none_or(|cap| {
-                        matches!(
-                            &cap[1],
-                            "module" | "text/javascript" | "application/javascript"
-                        )
-                    }) {
-                        scripts.push_str(body);
-                        scripts.push_str("\n;\n");
+                    } else if !body.trim().is_empty() {
+                        let tag_lower = raw.to_ascii_lowercase();
+                        let kind = SCRIPT_TYPE.captures(&tag_lower);
+                        match kind.as_ref().map(|cap| &cap[1]) {
+                            Some("module") => modules.push(body),
+                            None | Some("text/javascript" | "application/javascript") => {
+                                scripts.push_str(body);
+                                scripts.push_str("\n;\n");
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 for cap in INLINE_STYLE.captures_iter(raw) {
@@ -930,13 +943,18 @@ pub(super) fn inspect_with_seed(path: &str, seed: &str, src: &str) -> Result<(St
                     tags.tag(tag, "", raw, start + 1 + tag.len());
                 }
             });
-            if !scripts.is_empty() {
+            // Module scripts have private lexical scopes. Classic scripts
+            // on the same page still share their global declarations.
+            for script in modules
+                .into_iter()
+                .chain((!scripts.is_empty()).then_some(scripts.as_str()))
+            {
                 let mut ignored = Tags {
                     path,
                     counts: BTreeMap::new(),
                     edits: vec![],
                 };
-                visit_js("inline.js", &scripts, &mut facts, &mut ignored)?;
+                visit_js("inline.js", script, &mut facts, &mut ignored)?;
             }
         }
         "css" => css_imports(src, &mut facts.imports),
@@ -958,6 +976,125 @@ pub(super) fn inspect_with_seed(path: &str, seed: &str, src: &str) -> Result<(St
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_global_fetch_is_an_http_dependency() {
+        let (_,facts)=inspect("view.tsx",r#"
+            function panel() {
+                fetch('/api/local');
+                async function fetch(path:string) { return path; }
+            }
+            const typed=(fetch:Function)=>fetch('/api/param');
+            const local=fetch=>fetch('/api/short');
+            function outer(){ if (ready) {var fetch = other;} fetch('/api/var'); }
+            { const fetch=read; fetch('/api/block'); window.fetch('/api/explicit'); }
+            function nested(window:any, {fetch}:Api){window.fetch('/api/window');fetch('/api/input');}
+            try{}catch(fetch){fetch('/api/catch');}
+            for(let fetch of handlers)fetch('/api/loop');
+            const helper=function fetch(){fetch('/api/internal')};
+            const h={fetch(){return fetch('/api/member');}};
+            const pass=({source:fetch})=>fetch('/api/alias');
+            fetch('/api/real');
+        "#).unwrap();
+        assert_eq!(
+            facts.endpoints,
+            BTreeSet::from([
+                "/api/explicit".into(),
+                "/api/member".into(),
+                "/api/real".into()
+            ])
+        );
+        assert!(!facts.dynamic);
+        for prefix in [
+            "import fetch from 'client';",
+            "import {read as fetch} from 'client';",
+            "import * as fetch from 'client';",
+            "class fetch {}",
+            "const {fetch}=other;",
+        ] {
+            let (_, facts) = inspect(
+                "m.js",
+                &format!("{prefix} fetch('/api/internal'); globalThis.fetch('/api/tasks');"),
+            )
+            .unwrap();
+            assert_eq!(
+                facts.endpoints,
+                BTreeSet::from(["/api/tasks".into()]),
+                "{prefix}"
+            );
+        }
+    }
+
+    #[test]
+    fn immutable_fetch_aliases_retain_data_shapes_and_resources() {
+        let (_, facts) = inspect(
+            "requests.ts",
+            r#"
+            import type {fetch} from "types";
+            const get=window.fetch, read=fetch;
+            const {fetch:send}=globalThis;
+            get('/api/library').then(r=>r.json()).then(({rows})=>rows);
+            const data=await (await send('/api/queue')).json();
+            const count=data.items;
+            read('./labels.json');
+            function f(get:Function){get('/api/param');}
+            { const send=alternative;send('/api/shadowed'); }
+            function local(globalThis:any){const call=globalThis.fetch;call('/api/custom');}
+            function other(fetch:Function){const call=fetch;call('/api/wrapped');}
+            let mutable=fetch;mutable=custom;mutable('/api/ambiguous');
+            const obj=other.fetch;obj('/api/property');
+            const {fetch:otherRead}=library;otherRead('/api/other');
+        "#,
+        )
+        .unwrap();
+        assert_eq!(
+            facts.endpoints,
+            BTreeSet::from(["/api/library".into(), "/api/queue".into()])
+        );
+        assert_eq!(
+            facts.envelopes,
+            BTreeSet::from([
+                ("/api/library".into(), "rows".into()),
+                ("/api/queue".into(), "items".into())
+            ])
+        );
+        assert_eq!(facts.resources, BTreeSet::from(["./labels.json".into()]));
+        assert!(!facts.dynamic);
+    }
+
+    #[test]
+    fn only_a_matching_bound_receiver_preserves_the_request_argument() {
+        let (_, facts) = inspect(
+            "view.js",
+            r#"
+            const read=window.fetch.bind(window);
+            const wrong=globalThis.fetch.bind(other);
+            const first=window.fetch.bind(window,"/fixed");
+            function nested(window){const local=window.fetch.bind(window); local("/private");}
+            read("/api/orders"); wrong("/wrong"); first("/decoy");
+            const {fetch}=globalThis;fetch("/api/people");
+        "#,
+        )
+        .unwrap();
+        assert_eq!(
+            facts.endpoints,
+            BTreeSet::from(["/api/orders".into(), "/api/people".into()])
+        );
+    }
+
+    #[test]
+    fn inline_module_bindings_are_private() {
+        let (_, facts) = inspect(
+            "view.html",
+            r#"
+            <script type=module>const fetch=local;fetch("/api/private");</script>
+            <script type=module>fetch("/api/visible");</script>
+            <script>function fetch(key){return key}</script>
+            <script>fetch("/api/local");</script>"#,
+        )
+        .unwrap();
+        assert_eq!(facts.endpoints, BTreeSet::from(["/api/visible".into()]));
+    }
+
     #[test]
     fn embedded_documents_are_not_imports() {
         let (_,facts)=inspect("view.tsx",r#"

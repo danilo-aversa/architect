@@ -419,8 +419,10 @@ struct ArchitectureSearch { query:String,limit:Option<u32>,offset:Option<u32>,bu
 struct ArchitectureGet {
     id:String, revision:Option<String>, body_offset:Option<u64>, budget_bytes:Option<u32>,
     field:Option<String>, historical:Option<bool>, archived:Option<bool>,
-    /// Exact name within field=operations, fields or states (ASCII case-insensitive). Repeat field and itemName on continuation.
+    /// Exact name (ASCII case-insensitive). Use itemId instead after a rename.
     item_name:Option<String>,
+    /// Stable UUID of one operation, data field or state. Omit field. Repeat the selector on continuation.
+    item_id:Option<String>,
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
@@ -552,6 +554,8 @@ struct StandingRules {rule_area:Option<String>,limit:Option<u32>,cursor:Option<S
 #[serde(rename_all="camelCase")]
 struct GithubSearch {
     kind:String,query:Option<String>,
+    /// Exact case-sensitive PR branch (up to 252 UTF-8 bytes). Requires kind=issues and shared cached evidence. Check head.repositoryId for forks.
+    head_ref:Option<String>,
     /// Observation type within the collection: Issue, Pull request, or Commit.
     record_kind:Option<GithubRecordKind>,
     /// Applies to the issues collection, including pull requests.
@@ -717,13 +721,13 @@ impl Architect {
 
     #[tool(description="Search explicitly shared authored architecture for components, interfaces or contracts. These are declared records, not automatically verified implementation.")]
     async fn search_architecture(&self, Parameters(a):Parameters<ArchitectureSearch>)->CallToolResult {self.call("architecture.shared.search",a).await}
-    #[tool(description="Read architecture metadata, a description, a JSON model, or a named operation, data field or state. Continue UTF-8 windows with bodyOffset and revision.")]
+    #[tool(description="Read architecture metadata, description, field=model or one item by itemId or itemName. Continue UTF-8 windows with bodyOffset and revision.")]
     async fn get_architecture_entity(&self, Parameters(a):Parameters<ArchitectureGet>)->CallToolResult {self.call("architecture.shared.get",a).await}
     #[tool(description="Read architecture links and visible Knowledge pointers. For indexed anchors use targetKind=source with repository access. Continue at offset=nextSourceOffset from a task or nextOffset from a page with the same id and generation. Document and section links require a shared document. Work links require collaboration.")]
     async fn architecture_relationships(&self, Parameters(a):Parameters<ArchitectureRelations>)->CallToolResult {self.call("architecture.shared.relations",a).await}
     #[tool(description="Architecture write grant. Create with a fresh UUID and a model object. Use fields for data/events, operations for interfaces/contracts, states/initialState/transitions for machines, version/role for technology, ui for UI patterns and {} for components. Read back before retrying.")]
     async fn create_architecture_entity(&self, Parameters(a):Parameters<ArchitectureCreate>)->CallToolResult {self.call("architecture.shared.create",a).await}
-    #[tool(description="Architecture write access. Patch at the exact revision. For one modelItem use the ID from get_architecture_entity with itemName. A full model replaces all items, so read field=model first.")]
+    #[tool(description="Architecture write access. Patch at the exact revision. For one modelItem use its stable ID from get_architecture_entity. A full model replaces all items, so read field=model first.")]
     async fn update_architecture_entity(&self, Parameters(a):Parameters<ArchitectureUpdate>)->CallToolResult {self.call("architecture.shared.update",a).await}
     #[tool(description="Page native frames/nodes or external project library component contracts (section library), externalScreens, externalNodes (screen ID or name). Accepts the registered library Design system record or a Prototype. Supply exact record revision on continuation. The external response identifies libraryId and libraryRevision.")]
     async fn read_prototype(&self, Parameters(a):Parameters<PrototypeRead>)->CallToolResult {self.call("architecture.shared.prototype.read",a).await}

@@ -210,8 +210,8 @@ fn with_url(mut v:Value,name:&str)->Result<Value>{
     let path=match s(&v,"kind")?{"Issue"=>"issues","Pull request"=>"pull","Commit"=>"commit",_=>bail!("Unknown cached record")};
     v["url"]=json!(format!("https://github.com/{name}/{path}/{}",s(&v,"key")?));v["provenance"]=json!("Observed");Ok(v)
 }
-fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
-    let meta=link(c,p)?.ok_or_else(||anyhow!("No GitHub repository attached"))?;let kind=valid_kind(a)?;
+fn query_records(c:&Connection,p:&str,a:&Value,meta:&Value,head:Option<&str>)->Result<(Value,Value)>{
+    let kind=valid_kind(a)?;
     let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
     let record_kind=a["recordKind"].as_str();
     let state=a["state"].as_str();
@@ -222,15 +222,42 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
         "Use open or closed with the issues collection");
     let query=super::fold_search_text(q);
     let(l,o)=page(a);let l=l.min(30);
-    let mut st=c.prepare("SELECT json_remove(record,'$.evidence','$.evidenceEtags','$.evidenceRevision','$.evidenceCheckedAt')
-        FROM github_records WHERE project_id=?1 AND kind=?2
+    let filters="FROM github_records WHERE project_id=?1 AND kind=?2
         AND (?3 IS NULL OR json_extract(record,'$.kind')=?3)
         AND (?4 IS NULL OR json_extract(record,'$.state')=?4)
-        AND (?5='' OR search_text_contains(json_extract(record,'$.title')||' '||json_extract(record,'$.excerpt')||' '||key,?5))
-        ORDER BY updated_at DESC,key LIMIT ?6 OFFSET ?7")?;
-    let rows=st.query_map(params![p,kind,record_kind,state,query,l+1,o],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let items=rows.into_iter().map(|r|with_url(serde_json::from_str(&r)?,s(&meta,"fullName")?)).collect::<Result<Vec<_>>>()?;
-    let mut v=paged(items,l,o);v["repository"]=meta;v["coverage"]=json!("Cached observed pages; not a complete repository inventory");Ok(v)
+        AND (?5='' OR search_text_contains(json_extract(record,'$.title')||' '||json_extract(record,'$.excerpt')||' '||key,?5))";
+    let order="ORDER BY updated_at DESC,key";
+    let mut items=Vec::new();
+    let mut revision=meta["revision"].clone();
+    let name=s(meta,"fullName")?;
+    if let Some(head)=head {
+        use sha2::{Digest,Sha256};
+        ensure!(kind=="issues" && matches!(record_kind,None|Some("Pull request")),
+            "Use headRef with kind=issues and pull requests");
+        // A selected pull can refresh independently of the page cache. Bind
+        // continuation to matching evidence even outside the requested window.
+        let mut digest=Sha256::new().chain_update(serde_json::to_vec(&(&meta["scopeId"],&revision,head,state,q))?);
+        let mut st=c.prepare(&format!("SELECT record,json_extract(record,'$.evidenceRevision') {filters}
+            AND json_extract(record,'$.evidence.pull.data.head.ref')=?6 {order}"))?;
+        let mut rows=st.query(params![p,kind,"Pull request",state,query,head])?;
+        let mut index=0;
+        while let Some(row)=rows.next()? {
+            digest.update(row.get::<_,String>(1)?);
+            if (o..=o+l).contains(&index) {
+                items.push(with_url(serde_json::from_str(&row.get::<_,String>(0)?)?,name)?);
+            }
+            index+=1;
+        }
+        revision=json!(&format!("{:x}",digest.finalize())[..24]);
+    } else {
+        let mut st=c.prepare(&format!("SELECT json_remove(record,'$.evidence','$.evidenceEtags','$.evidenceRevision','$.evidenceCheckedAt')
+            {filters} {order} LIMIT ?6 OFFSET ?7"))?;
+        let mut rows=st.query(params![p,kind,record_kind,state,query,l+1,o])?;
+        while let Some(row)=rows.next()? {
+            items.push(with_url(serde_json::from_str(&row.get::<_,String>(0)?)?,name)?);
+        }
+    }
+    Ok((paged(items,l,o),revision))
 }
 fn shared_scope(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let expected=s(a,"githubScope")?;let v=link(c,p)?.ok_or_else(||anyhow!("GitHub attachment unavailable"))?;
@@ -264,11 +291,28 @@ fn shared_status(c:&Connection,p:&str,a:&Value)->Result<Value>{
 }
 fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let meta=shared_scope(c,p,a)?;let mut req=a.clone();let(l,o)=page(a);let l=l.min(20);req["limit"]=json!(l);
-    if o>0||a.get("revision").is_some_and(|v|!v.is_null()){ensure!(a["revision"]==meta["revision"],"GitHub cache changed; restart search");}
-    let r=list(c,p,&req)?;let source=r["items"].as_array().unwrap();let b=context::budget(a);
-    let mut result=json!({"repositoryId":meta["providerId"],"revision":meta["revision"],"coverage":"Cached observations only","items":[],"nextOffset":1000000});
+    let head=if a["headRef"].is_null() { None } else {
+        ensure!(a["githubEvidence"]==true,"GitHub evidence is not shared on this connection");
+        // The desktop caps refs at 256 UTF-8 bytes. The last scalar may take
+        // four bytes, so a longer cached prefix can be ambiguous.
+        Some(field(a,"headRef",252,true)?)
+    };
+    let (r,revision)=query_records(c,p,&req,&meta,head)?;
+    if o>0||!a["revision"].is_null(){ensure!(a["revision"]==revision,"GitHub cache changed; restart search");}
+    let source=r["items"].as_array().unwrap();let b=context::budget(a);
+    let coverage=if head.is_some(){"Cached PR evidence only. Check head repository IDs for forks."}else{"Cached observations only"};
+    let mut result=json!({"repositoryId":meta["providerId"],"revision":revision,"coverage":coverage,"items":[],"nextOffset":1000000});
     for v in source{
-        let item=json!({"key":v["key"],"kind":v["kind"],"title":context::clip(s(v,"title")?,160),"state":v["state"],"updatedAt":v["updatedAt"],"url":v["url"],"provenance":"Observed"});
+        let mut item=json!({"key":v["key"],"kind":v["kind"],"title":context::clip(s(v,"title")?,160),"state":v["state"],"updatedAt":v["updatedAt"],"url":v["url"],"provenance":"Observed"});
+        if head.is_some() {
+            let e=&v["evidence"];
+            let pr=&e["pull"]["data"];
+            let h=&pr["head"];
+            item["pull"]=json!({"head":{"ref":h["ref"],"sha":h["sha"],"repositoryId":h["repositoryId"]},
+                "base":{"ref":pr["base"]["ref"]},"state":pr["state"],
+                "merged":pr["merged"],"mergeSha":pr["mergeSha"],"checkedAt":v["evidenceCheckedAt"]});
+            if e["observedUpdatedAt"]!=v["updatedAt"] || pr["state"]!=v["state"] {item["refreshSuggested"]=json!(true);}
+        }
         result["items"].as_array_mut().unwrap().push(item);
         if !context::fits(&result,b)?{result["items"].as_array_mut().unwrap().pop();ensure!(!result["items"].as_array().unwrap().is_empty(),"Budget too small");break;}
     }
@@ -350,7 +394,13 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "github.shared.status"=>shared_status(c,p,a),
         "github.shared.search"=>shared_search(c,p,a),
         "github.shared.get"=>shared_get(c,p,a),
-        "github.list"=>list(c,p,a),
+        "github.list"=>{
+            let meta=link(c,p)?.context("No GitHub repository attached")?;
+            let (mut result,_)=query_records(c,p,a,&meta,None)?;
+            result["repository"]=meta;
+            result["coverage"]=json!("Cached observed pages; not a complete repository inventory");
+            Ok(result)
+        },
         "github.record.get"=>local_record(c,p,a),
         "github.work.links"=>work_links(c,p,a,false),
         "github.record.links"=>work_links(c,p,a,true),
@@ -411,6 +461,47 @@ mod tests{
         crate::dispatch(&mut c,"note.archive",&event).unwrap();
         assert!(shared_get(&c,&p,&reconnected).is_err());
     }
+    #[test]
+    fn branch_lookup_requires_evidence_and_tracks_independent_head_changes() -> Result<()> {
+        let c=&mut init(Connection::open_in_memory()?)?;
+        let p=crate::dispatch(c,"project.create",&json!({"name":"Integration"}))?["id"].clone();
+        let records:Vec<_>=(1..=4).map(|key|json!({
+            "key":key.to_string(),"externalId":key.to_string(),"kind":"Pull request",
+            "title":"Review","updatedAt":"2026-01-01","state":"closed","excerpt":"feature/trips","author":"owner"
+        })).collect();
+        let source=dispatch(c,"github.apply",&json!({"projectId":p,"kind":"issues","page":1,"hasMore":false,
+            "repository":{"providerId":"17","fullName":"owner/repo","defaultBranch":"main","private":true},"records":records}))?;
+        let scope=&source["link"]["scopeId"];
+        let save=|c:&mut Connection,key:&str,head:&str,previous:&Value|dispatch(c,"github.evidence.save",&json!({
+            "projectId":p,"expectedScope":scope,"expectedRevision":"1","repositoryId":"17","kind":"issues",
+            "key":key,"externalId":key,"expectedEvidenceRevision":previous,"evidenceEtags":{},
+            "evidence":{"observedUpdatedAt":"2026-01-01","pull":{"data":{
+                "head":{"ref":head,"sha":"a".repeat(40),"repositoryId":if key=="2" {"18"} else {"17"}},
+                "base":{"ref":"main"},"state":"closed","merged":key=="1"}},
+                "jobs":{"data":["internal job"]}}}));
+        save(c,"1","feature/trips",&Value::Null)?;
+        let old=save(c,"2","feature/trips",&Value::Null)?;
+        save(c,"3","Feature/trips",&Value::Null)?;
+        let mut a=json!({"projectId":p,"githubScope":scope,"kind":"issues","headRef":"feature/trips","limit":1});
+        assert!(dispatch(c,"github.shared.search",&a).is_err());
+        a["githubEvidence"]=json!(true);
+        let first=dispatch(c,"github.shared.search",&a)?;
+        assert_eq!(first["items"][0]["pull"]["merged"],true);
+        assert!(!first.to_string().contains("internal job"));
+        a["offset"]=first["nextOffset"].clone();
+        a["revision"]=first["revision"].clone();
+        let second=dispatch(c,"github.shared.search",&a)?;
+        assert_eq!(second["items"][0]["pull"]["head"]["repositoryId"],"18");
+        assert!(second["nextOffset"].is_null());
+        save(c,"2","feature/other",&old["revision"])?;
+        assert!(dispatch(c,"github.shared.search",&a).unwrap_err().to_string().contains("restart"));
+        let ordinary=dispatch(c,"github.shared.search",&json!({"projectId":p,"kind":"issues","githubScope":scope}))?;
+        assert_eq!(ordinary["revision"],"1");
+        assert_eq!(ordinary["items"].as_array().unwrap().len(),4);
+        assert!(ordinary["items"][0].get("pull").is_none());
+        Ok(())
+    }
+
     #[test]
     fn filter_issue_observations_before_paging() -> Result<()> {
         let c=&mut init(Connection::open_in_memory()?)?;

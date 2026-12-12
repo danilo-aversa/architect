@@ -16,7 +16,7 @@ const CACHE: &str = ".acquired/";
 const MAX_BYTES: usize = 24 * 1024 * 1024;
 const MAX_FILES: usize = 768;
 const CONTENT_VISUALS: &str = "apps/desktop/renderer/ui/ContentVisuals.tsx";
-const ANALYSIS_VERSION: u32 = 8;
+const ANALYSIS_VERSION: u32 = 9;
 
 #[derive(Serialize, Deserialize)]
 struct Source {
