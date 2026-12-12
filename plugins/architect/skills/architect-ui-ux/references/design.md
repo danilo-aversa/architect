@@ -1,0 +1,19 @@
+# Design choices
+
+Use when designing, reviewing, prototyping or changing an interface. The project's current design system is the source of declared design intent; source files are authoritative for implementation.
+
+1. Establish the user goal, screen/flow, state, task, surface, input modality and viewport constraints. Use search_architecture with domain=ui, targeted query or specific context facets. Start with current records, exact canonical keys and applicable scenarios, not a full catalogue dump.
+2. Retrieve get_architecture_entity(field=model) for each relevant record and its exact revision. Read Preferred/Allowed/Avoid/Not applicable directives, rationale and exceptions. Distinguish variants and components with similar appearance but different semantics. Do not treat a matching facet as an automatic recommendation when directives conflict.
+3. Reuse a suitable existing pattern, tokens and layout. Inspect its actual code evidence if needed; a declared source reference or prototype does not prove implementation. Write local components in the prototype source whenever needed. Publish a reusable definition only when it has a concrete consumer.
+4. Save studies as structured alternatives with explicit evaluation criteria, observations and a chosen alternative when decided. Pin a saved prototype entity ID and revision. Use historical=true with the exact revision to inspect a preserved prototype; keep alternatives and rejected rationale. No mandatory approval workflow.
+5. New interactive designs use a saved editable source tree. Gallery presents the sandboxed web application, native declarative design or original image according to its actual source. A preview is evidence of the design at that revision.
+6. Connect the selected reference to the real screen/layout, components, tokens, relevant decision and exact source evidence. Mark mismatches or stale fingerprints; do not overwrite declared design from observation.
+7. When independently authorized for Architecture writes, use create/update_architecture_entity and create/update_architecture_relationship to persist structured studies, components, prototypes and links, then read back the returned revision. Preserve full models when editing, and use archive/restore rather than destructive deletion. If access is read-only, state what remains unsaved. Do not claim a write or an image read that did not occur. Respect scoped sharing, never expose private images or project data. Use explicit catalogue transfer for cross-project reuse.
+
+Use Design format: goal / context / applicable catalogue IDs + revisions / directives and exceptions / proposal or alternatives / reference prototype / evidence and missing information. Use Delivery format after implementation: changed source references / affected catalogue records / actual verification / next action. Continue external development if Architect is offline; state the unsaved catalogue updates.
+
+## Study a state transition
+
+Pick a specific question for the preview. Exercise the transition in both directions where meaningful, including a loss of confirmation, stale data or an unchanged value. Check the visible consequence and what disappears. Keep private state out of the guest even when a control hides it. Use stable element anchors and the same saved revision for comparable steps. Record viewport, fixture, omitted dependencies and any manual findings. For source previews, choose a viewport advertised by `ui_list.sourceViewports`. Use `viewports` for installed desktop screens. Where available, `390x844` checks portrait CSS layout in Chromium. Touch, device hardware and mobile browser behavior remain untested.
+
+The main-sidebar Lab contains Design Gallery and Design Library. Architecture contains structural models; the existing architecture MCP tools still address the shared underlying graph. Follow links between the two pages without duplicating records.

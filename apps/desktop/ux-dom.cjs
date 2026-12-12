@@ -75,9 +75,9 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   for(let n=e;n&&n!==root.parentElement;n=n.parentElement)if(Number(css(n).opacity)===0||n.hidden)return false;
   return true;
  }
- function clipped(e,r=rect(e),includeViewport=true){
+ function clipped(e,r=rect(e),includeViewport=true,includeSelf=false){
   let b=includeViewport?intersect(r,vp):{...r};
-  for(let p=e.parentElement;p&&p!==root.parentElement;p=p.parentElement){
+  for(let p=includeSelf?e:e.parentElement;p&&p!==root.parentElement;p=p.parentElement){
    const s=css(p),q=rect(p);const x=!["visible","unset"].includes(s.overflowX),y=!["visible","unset"].includes(s.overflowY);
    if(x||y){const cr={x:x?q.x+p.clientLeft:b.x,y:y?q.y+p.clientTop:b.y,width:x?p.clientWidth:b.width,height:y?p.clientHeight:b.height};b=intersect(b,cr);}
    if(!area(b))break;
@@ -196,10 +196,14 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   const e=node.parentElement;if(!e||!visible(e)||!clean(node.textContent)||e.closest("textarea,select,option,pre,code,[aria-hidden=true]")||e.closest(":disabled"))continue;
   const s=css(e),font=parseFloat(s.fontSize);if(font<1)continue;
   const range=document.createRange();range.selectNodeContents(node);const boxes=[...range.getClientRects()].filter(r=>r.width>1&&r.height>1).map(r=>({x:r.x,y:r.y,width:r.width,height:r.height}));
-  const visibleBoxes=boxes.filter(b=>area(clipped(e,b))>area(b)*.6);if(!visibleBoxes.length)continue;
+  // DOM Range also returns the unpainted lines beyond a line clamp. Text
+  // starts inside its own overflow box, unlike the control's border box.
+  const visibleBoxes=boxes.map(box=>({box,painted:clipped(e,box,true,true)}))
+   .filter(({box,painted})=>area(painted)>area(box)*.6).map(v=>v.painted);
+  if(!visibleBoxes.length)continue;
   seenText++;const b=visibleBoxes[0];
   // Retain visible line fragments rather than enclosing element boxes.
-  for(const box of visibleBoxes){if(textBoxes.length>=4000){textBoxesTruncated=true;break;}const clippedBox=clipped(e,box);if(area(clippedBox)>4)textBoxes.push({e,node,r:clippedBox,font,text:clean(node.textContent)});}
+  for(const box of visibleBoxes){if(textBoxes.length>=4000){textBoxesTruncated=true;break;}if(area(box)>4)textBoxes.push({e,node,r:box,font,text:clean(node.textContent)});}
   fonts[s.fontSize]=(fonts[s.fontSize]||0)+1;colors[s.color]=(colors[s.color]||0)+1;
   const large=font>=24||(font>=18.66&&parseInt(s.fontWeight)>=700),threshold=large?3:4.5;
   const background=bg(e),foreground=color(s.color);

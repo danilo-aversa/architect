@@ -1,0 +1,19 @@
+# Documents and registers
+
+Use search_project for a targeted question that spans multiple shared domains. Prefer the narrowest domains; the default searches enabled Knowledge, architecture, documents, work, files, symbols, register and GitHub cache domains (imports/calls require explicit domain selection). It returns compact pointers within one budget, not full records. Check each domain state and more flag; an unavailable/partial index is not evidence of absence. Expand with the domain-specific search or exact-ID getter, not by requesting all data.
+
+For documents, document_outline returns section IDs, parent IDs, one-based depth and revisions. Pass ancestorId to browse or search only descendants of a known section. Keep the same ancestor and query on continuation. Call get_document_section with the section id, exact revision and bodyOffset of the match (zero for the beginning). The selected document supplies documentId when omitted. Read the returned text in value. Continue with the same revision and nextOffset only if needed. A stale outlineRevision requires restarting the outline search. Archived sections and unshared documents remain unavailable.
+
+With an explicit document write grant, use update_document_section with documentId/id, exact revision and the changed fields. For a passage correction, bodyEdit takes an exact unique oldText and its newText replacement. Supply body for a full replacement. Retrieve the current revision before retrying a conflict. For a new section use create_document_section with a fresh UUID, current outlineRevision, optional active parentId, title and body. A retry of an unchanged creation uses the same ID; reread the outline after a conflict.
+
+## A register lookup
+
+If a view name or column IDs are known, go directly to `query_register`. Otherwise pass up to eight actual headings as `columnNames` to `shared_register_info`. Map `items[].id` into `columnIds`. Include the key column and check for an exact match before updating. A saved view may hide rows.
+
+`shared_register_info` also supports `viewQuery` for a view name fragment. get_register_column gives select options. query_register accepts 1–8 columnIds, viewName or viewId. A saved view applies its current filters, sorting and visible columns. Use the returned viewId and viewRevision for row or column continuation; get_register_cell returns typed value and revision. Use bodyOffset for a longer string; never reconstruct an entire register by default.
+
+## Write only the requested change
+
+Use create_knowledge with a client UUID, update_knowledge with exact revision and patch, set_register_cell with register/row/column IDs and exact cell revision. For related changes, use set_register_cells with an edits array of rowId, columnId, revision and value. The whole batch succeeds or rolls back. Returned revisions follow edit order. An untouched cell has revision "0". Writes require the relevant independent grant.
+
+A denied scope, revoked connection or unavailable tool is not permission to search another project or expose local data. The user must change the grant explicitly. Local and remote grants are distinct. General transport configuration stays fixed: the user selects a project in Architect, which applies only that project's saved permissions. After the selection changes, call project_overview again and verify the requested project before writing; do not reconnect or request a tunnel reset merely to change project. Explicitly bound worker grants remain scoped to their original conversation. Repository sharing is read-only; Architecture has independent read and optional write sharing. Compiler type resolution is not provided. Explicit task packets are available through context_for_task. A connection can explicitly share one document read-only by default; an independent write grant enables creating and editing sections.
