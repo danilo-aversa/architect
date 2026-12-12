@@ -1,6 +1,6 @@
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {AccordionSection,ActionMenu,ArchitectureGraph,Button,ExecutableSurface,EditableGrid,FieldGroup,FieldInput,FieldLabel,FieldOption,FieldSelect,FieldTextArea,GridBody,
-  GridCell,GridHead,GridHeader,GridRow,Icon,Layout,MermaidImage,ModalWindow,PlottedChart,PrototypeImage,ScrollRegion,StudioPlayer,Text,VectorImage,type ChartPayload,type ContentSourceTarget,type MapEdge,type StudioDocument} from "./ui/index.js";
+  GridCell,GridHead,GridHeader,GridRow,Icon,Layout,MermaidImage,ModalWindow,PlottedChart,PrototypeImage,ScrollRegion,StudioPlayer,Text,VectorImage,type ChartPayload,type ContentSourceTarget,type MapEdge,type NavAction,type StudioDocument} from "./ui/index.js";
 import {ContentSourceEditor,createBundleDraft,type BundleDraft,type BundleRef,type SourcePage} from "./content-source-editor.js";
 
 type Parent={projectId:string;documentId?:string;id:string;revision:string|null};
@@ -26,6 +26,19 @@ const api=window.architect;
 const uid=()=>crypto.randomUUID();
 const emptyTable=():Table=>({columns:[{id:uid(),title:"Column 1",type:"text"}],rows:[{id:uid(),cells:[null]}]});
 const asText=(cell:Cell)=>cell===null?"":String(cell);
+const encoder=new TextEncoder();
+const bytes=(text:string)=>encoder.encode(text).length;
+const payloadLimit=256*1024;
+function blockError(draft:Put){
+  if(bytes(draft.title)>256)return "Shorten the title to 256 UTF-8 bytes.";
+  if(bytes(draft.summary)>512)return "Shorten the description to 512 UTF-8 bytes.";
+  if(draft.kind==="interactive"||draft.kind==="reference")return "";
+  if(draft.kind==="table"&&draft.payload.columns.some(column=>bytes(column.title)>256))return "Shorten column titles to 256 UTF-8 bytes.";
+  if(draft.kind==="diagram"&&bytes(draft.payload.source)>12000)return "Shorten the Mermaid source to 12,000 UTF-8 bytes.";
+  if(draft.kind==="image"&&bytes(draft.payload.alt)>512)return "Shorten the alternative text to 512 UTF-8 bytes.";
+  if(draft.kind==="chart"&&bytes(draft.payload.configuration.unit)>64)return "Shorten the unit to 64 UTF-8 bytes.";
+  return bytes(JSON.stringify(draft.payload))>payloadLimit?"Reduce the block data to 256 KiB.":"";
+}
 
 const waitingReads:Array<()=>void>=[];
 let activeReads=0;
@@ -88,10 +101,11 @@ function ContentTable({title,data}:{title:string;data:Table}){
     return sort.ascending?order:-order;
   }):data.rows;
   const start=Math.min(page*50,Math.max(0,Math.ceil(items.length/50)-1)*50);
-  return <ScrollRegion label={title}>
+  return <>
+    <ScrollRegion label={title} maxHeight="55vh">
     <EditableGrid aria-label={title}>
       <GridHead><GridRow>
-        <GridHeader scope="col">Select</GridHeader>
+        <GridHeader scope="col" columnWidth={76}>Select</GridHeader>
         {data.columns.map((column,index)=><GridHeader key={column.id} scope="col" aria-sort={sort?.index===index?(sort.ascending?"ascending":"descending"):undefined}>
           <Button size="small" variant="link" onClick={()=>{setSort({index,ascending:sort?.index===index?!sort.ascending:true});setPage(0);}}>{column.title}</Button>
         </GridHeader>)}
@@ -102,11 +116,20 @@ function ContentTable({title,data}:{title:string;data:Table}){
         {row.cells.map((cell,n)=><GridCell key={data.columns[n]?.id}>{asText(cell)}</GridCell>)}
       </GridRow>)}</GridBody>
     </EditableGrid>
-    {items.length>50&&<Layout className="context-tools">
-      <Button icon="previous" size="small" disabled={!start} onClick={()=>setPage(start/50-1)}>Previous rows</Button>
-      <Button icon="next" size="small" disabled={start+50>=items.length} onClick={()=>setPage(start/50+1)}>Next rows</Button>
+    </ScrollRegion>
+    {!items.length&&<Text as="p" role="status">No rows</Text>}
+    {(items.length>50||selected.length>0)&&<Layout className="context-tools">
+      {items.length>50&&<>
+        <Button icon="previous" size="small" disabled={!start} onClick={()=>setPage(start/50-1)}>Previous rows</Button>
+        <Text as="small" role="status">{start+1}–{Math.min(start+50,items.length)} of {items.length}</Text>
+        <Button icon="next" size="small" disabled={start+50>=items.length} onClick={()=>setPage(start/50+1)}>Next rows</Button>
+      </>}
+      {selected.length>0&&<>
+        <Text as="small" role="status">{selected.length} selected</Text>
+        <Button variant="link" size="small" onClick={()=>setSelected([])}>Clear selection</Button>
+      </>}
     </Layout>}
-  </ScrollRegion>;
+  </>;
 }
 
 function draftMarker(id:string){return ["\x60\x60\x60architect-block",id+"@1","\x60\x60\x60"].join("\n");}
@@ -115,6 +138,7 @@ export function ContentBlockEditor({parent,body,caret,edits,onChange}:{parent:Pa
   onChange:(edits:ContentBlockEdit[],body?:string,nextCaret?:number)=>void}){
   const [blocks,setBlocks]=useState<Block[]>([]),[draft,setDraft]=useState<Put|null>(null);
   const [message,setMessage]=useState("");
+  const request=useRef(0);
   useEffect(()=>{
     let active=true;
     setBlocks([]);setDraft(null);setMessage("");
@@ -130,10 +154,11 @@ export function ContentBlockEditor({parent,body,caret,edits,onChange}:{parent:Pa
       }
       void load().catch(()=>{if(active)setMessage("Could not load content blocks.");});
     }
-    return()=>{active=false;};
+    return()=>{active=false;request.current++;};
   },[parent.id,parent.documentId,parent.projectId,parent.revision,body.includes("architect-block")]);
   const pending=edits??[];
   function stage(change:ContentBlockEdit){
+    request.current++;
     const keep=pending.filter(item=>item.id!==change.id);
     if(change.op==="put"&&!change.blockRevision&&!change.draftAnchor&&caret!==undefined){
       const nextLine=body.indexOf("\n",Math.min(caret,body.length));
@@ -147,20 +172,34 @@ export function ContentBlockEditor({parent,body,caret,edits,onChange}:{parent:Pa
     }
   }
   async function editBlock(block:Block){
+    const ticket=++request.current;
     const queued=pending.find(item=>item.id===block.id);
     if(queued?.op==="put"){setDraft(queued);return;}
     setMessage("");
     try{
       const current=(await readBlocks(parent,{view:"data",blockId:block.id,blockRevision:block.revision})).items[0];
+      if(ticket!==request.current)return;
       if(!current?.kind||!current.payload)throw Error("Content block unavailable.");
       setDraft({op:"put",id:block.id,blockRevision:block.revision,kind:current.kind,title:block.title??"",summary:block.summary??"",payload:current.payload} as Put);
-    }catch(error){setMessage(String(error));}
+    }catch(error){if(ticket===request.current)setMessage(String(error));}
+  }
+  function actions(block:Block,queued?:ContentBlockEdit){
+    const menu:NavAction[]=[];
+    if(!queued||queued.op==="put")menu.push({id:"edit",label:"Edit block",icon:"edit",run:()=>void editBlock(block)});
+    if(queued)menu.push({id:"undo",label:"Discard block change",icon:"close",run:()=>onChange(pending.filter(item=>item.id!==block.id))});
+    else menu.push(
+      {id:"start",label:"Move to start",icon:"up",run:()=>stage({op:"move",id:block.id,blockRevision:block.revision,bodyOffset:0})},
+      {id:"end",label:"Move to end",icon:"down",run:()=>stage({op:"move",id:block.id,blockRevision:block.revision})},
+      {id:"remove",label:"Remove block",icon:"close",run:()=>stage({op:"remove",id:block.id,blockRevision:block.revision})}
+    );
+    return menu;
   }
   return <Layout className="arch-block">
     <Layout className="context-tools">
-      <ActionMenu label="Insert content block" triggerIcon="add" align="start" actions={(Object.keys(labels) as Kind[]).map(kind=>({
-        id:kind,label:labels[kind],icon:"document",run:()=>setDraft(newDraft(kind))
+      <ActionMenu label="Insert content block" triggerIcon="add" align="start" disabled={pending.length>=32} actions={(Object.keys(labels) as Kind[]).map(kind=>({
+        id:kind,label:labels[kind],icon:"document",run:()=>{request.current++;setDraft(newDraft(kind));}
       }))}/>
+      {pending.length>=32&&<Text as="small" role="status">Save these 32 changes before adding more.</Text>}
     </Layout>
     {message&&<Text as="p" role="alert">{message}</Text>}
     {blocks.filter(block=>block.kind&&block.schemaVersion===1).map(block=>{
@@ -168,16 +207,11 @@ export function ContentBlockEditor({parent,body,caret,edits,onChange}:{parent:Pa
       const label=queued?.op==="put"?queued.title:block.title;
       return <Layout key={block.id} className="context-tools">
         <Text>{label}{queued&&" · Pending"}</Text>
-        <ActionMenu label={"Actions for "+label} align="start" actions={queued?[{id:"undo",label:"Discard block change",icon:"close",run:()=>onChange(pending.filter(item=>item.id!==block.id))}]:[
-          {id:"edit",label:"Edit block",icon:"edit",run:()=>void editBlock(block)},
-          {id:"start",label:"Move to start",icon:"up",run:()=>stage({op:"move",id:block.id,blockRevision:block.revision,bodyOffset:0})},
-          {id:"end",label:"Move to end",icon:"down",run:()=>stage({op:"move",id:block.id,blockRevision:block.revision})},
-          {id:"remove",label:"Remove block",icon:"close",run:()=>stage({op:"remove",id:block.id,blockRevision:block.revision})}
-        ]}/>
+        <ActionMenu label={"Actions for "+label} align="start" disabled={!queued&&pending.length>=32} actions={actions(block,queued)}/>
       </Layout>;
     })}
     {pending.map(item=>item.op==="put"&&!item.blockRevision&&<Layout key={item.id} className="context-tools">
-      <Text>{item.title} · Pending</Text><Button icon="edit" size="small" onClick={()=>setDraft(item)}>Edit block</Button>
+      <Text>{item.title} · Pending</Text><Button icon="edit" size="small" onClick={()=>{request.current++;setDraft(item);}}>Edit block</Button>
       <Button icon="close" size="small" onClick={()=>onChange(pending.filter(edit=>edit.id!==item.id),item.draftAnchor?body.replace(draftMarker(item.id),""):undefined)}>Discard block</Button>
     </Layout>)}
     {draft&&(draft.kind==="table"
@@ -187,69 +221,97 @@ export function ContentBlockEditor({parent,body,caret,edits,onChange}:{parent:Pa
   </Layout>;
 }
 
+function typedCell(value:string,type:Column["type"],row:number,column:number):Cell{
+  if(type==="text")return value;
+  const where="Row "+row+", column "+column;
+  if(type==="number"){
+    const number=Number(value);
+    if(!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())||!Number.isFinite(number)
+      ||(Number.isInteger(number)&&!Number.isSafeInteger(number)))throw Error(where+" needs a valid number.");
+    return number;
+  }
+  if(type==="boolean"){
+    if(/^true$/i.test(value))return true;
+    if(/^false$/i.test(value))return false;
+    throw Error(where+" needs true or false.");
+  }
+  const date=new Date(value+"T00:00:00Z");
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||value.startsWith("0000")||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==value){
+    throw Error(where+" needs a valid date in YYYY-MM-DD format.");
+  }
+  return value;
+}
+
 function ContentTableEditor({initial,onSave,onClose}:{initial:Put<"table">;onSave:(value:Put<"table">)=>void;onClose:()=>void}){
   const [draft,setDraft]=useState(initial),[page,setPage]=useState(0),[message,setMessage]=useState("");
   const {columns,rows}=draft.payload;
   const start=Math.min(page*25,Math.max(0,Math.ceil(rows.length/25)-1)*25);
-  function update(payload:Table){setDraft(current=>({...current,payload}));}
+  const error=blockError(draft);
+  function update(payload:Table){setMessage("");setDraft(current=>({...current,payload}));}
   function setCell(rowId:string,index:number,value:Cell){
     update({columns,rows:rows.map(row=>row.id===rowId?{...row,cells:row.cells.map((cell,n)=>n===index?value:cell)}:row)});
   }
   function changeColumn(index:number,column:Column){
-    update({columns:columns.map((item,n)=>n===index?column:item),rows:rows.map(row=>({...row,cells:row.cells.map((cell,n)=>{
-      if(n!==index||column.type===columns[index]?.type||cell===null)return cell;
-      if(column.type==="text")return String(cell);
-      if(column.type==="boolean")return typeof cell==="boolean"?cell:null;
-      return typeof cell==="number"?cell:null;
-    })}))});
+    try{
+      const converted=column.type===columns[index]?.type?rows:rows.map((row,i)=>({...row,
+        cells:row.cells.map((cell,n)=>n!==index||cell===null?cell:typedCell(String(cell),column.type,i+1,n+1))}));
+      update({columns:columns.map((item,n)=>n===index?column:item),rows:converted});
+    }catch(error){setMessage(error instanceof Error?error.message:String(error));}
   }
   function paste(source:string){
+    if(!source)return;
+    if(bytes(source)>payloadLimit)throw Error("Paste at most 256 KiB at a time.");
     const lines=source.replace(/\r\n?/g,"\n").replace(/\n$/,"").split("\n").map(line=>line.split("\t"));
+    if(lines.length>Math.floor(payloadLimit/36))throw Error("These rows exceed the 256 KiB table limit.");
     const width=lines.reduce((largest,line)=>Math.max(largest,line.length),0);
     if(width>64){setMessage("Paste at most 64 columns.");return;}
     const added=Array.from({length:Math.max(0,width-columns.length)},(_,index):Column=>({id:uid(),title:"Column "+(columns.length+index+1),type:"text"}));
     const all=[...columns,...added];
-    const imported=lines.map(line=>({id:uid(),cells:all.map(({type},n)=>{
-      const value=line[n];if(value===undefined||value==="")return null;
-      if(type==="number"){
-        const number=Number(value);
-        if(!value.trim()||!Number.isFinite(number))throw Error("Pasted value is not a number.");
-        return number;
-      }
-      if(type==="boolean"){
-        if(value==="true")return true;
-        if(value==="false")return false;
-        throw Error("Pasted boolean must be true or false.");
-      }
-      return value;
+    const blank=!initial.blockRevision&&rows.length===1&&rows[0]!.cells.every(cell=>cell===null);
+    const kept=blank?[]:rows;
+    const imported=lines.map((line,i)=>({id:blank&&i===0?rows[0]!.id:uid(),cells:all.map(({type},n)=>{
+      const value=line[n];return value?typedCell(value,type,kept.length+i+1,n+1):null;
     })}));
-    update({columns:all,rows:[...rows.map(row=>({...row,cells:[...row.cells,...added.map(()=>null)]})),...imported]});
-    setPage(Math.floor(rows.length/25));setMessage("");
+    const next={columns:all,rows:[...kept.map(row=>({...row,cells:[...row.cells,...added.map(()=>null)]})),...imported]};
+    if(bytes(JSON.stringify(next))>payloadLimit)throw Error("These rows exceed the 256 KiB table limit.");
+    update(next);setPage(Math.floor(kept.length/25));
   }
-  return <ModalWindow open title="Edit table" closeLabel="Close table editor" size="large" onClose={onClose}>
-    <FieldGroup>
+  const actions=<Layout className="context-tools">
+      {rows.length>25&&<><Button icon="previous" size="small" disabled={!start} onClick={()=>setPage(start/25-1)}>Previous rows</Button>
+        <Text as="small" role="status">{start+1}–{Math.min(start+25,rows.length)} of {rows.length}</Text>
+        <Button icon="next" size="small" disabled={start+25>=rows.length} onClick={()=>setPage(start/25+1)}>Next rows</Button></>}
+      <Button icon="add" size="small" onClick={()=>{update({columns,rows:[...rows,{id:uid(),cells:columns.map(()=>null)}]});setPage(Math.floor(rows.length/25));}}>Add row</Button>
+      <Button icon="add" size="small" disabled={columns.length>=64} onClick={()=>update({columns:[...columns,{id:uid(),title:"Column "+(columns.length+1),type:"text"}],rows:rows.map(row=>({...row,cells:[...row.cells,null]}))})}>Add column</Button>
+      <Button icon="save" variant="primary" disabled={!!error||!draft.title.trim()||columns.some(column=>!column.title.trim())} onClick={()=>onSave(draft)}>Use table</Button>
+    </Layout>;
+  return <ModalWindow open title="Edit table" closeLabel="Close table editor" size="large" onClose={onClose} footer={actions}>
+    <FieldGroup className="record-editor">
+      <Layout className="metadata record-properties">
       <FieldLabel>Title<FieldInput value={draft.title} maxLength={256} onChange={e=>setDraft({...draft,title:e.target.value})}/></FieldLabel>
       <FieldLabel>Description<FieldInput value={draft.summary} maxLength={512} onChange={e=>setDraft({...draft,summary:e.target.value})}/></FieldLabel>
       <FieldLabel>Paste spreadsheet rows<FieldInput value="" onChange={()=>{}}
-        onPaste={e=>{e.preventDefault();try{paste(e.clipboardData.getData("text/plain"));}catch(error){setMessage(String(error));}}}/></FieldLabel>
+        onPaste={e=>{e.preventDefault();try{paste(e.clipboardData.getData("text/plain"));}catch(error){setMessage(error instanceof Error?error.message:String(error));}}}/></FieldLabel>
+      </Layout>
     </FieldGroup>
-    {message&&<Text as="p" role="alert">{message}</Text>}
-    <ScrollRegion label="Table editor">
+    {(error||message)&&<Text as="p" role="alert">{error||message}</Text>}
+    <ScrollRegion label="Table editor" maxHeight="42vh">
       <EditableGrid aria-label="Editable table">
-        <GridHead><GridRow><GridHeader scope="col">Row</GridHeader>{columns.map((column,index)=><GridHeader key={column.id} scope="col">
+        <GridHead><GridRow><GridHeader scope="col" columnWidth={76}>Row</GridHeader>{columns.map((column,index)=><GridHeader key={column.id} scope="col" columnWidth={208}>
           <FieldInput aria-label={"Column "+(index+1)+" title"} maxLength={256} value={column.title} onChange={e=>changeColumn(index,{...column,title:e.target.value})}/>
           <FieldSelect aria-label={"Column "+(index+1)+" type"} value={column.type} onChange={e=>changeColumn(index,{...column,type:e.target.value as Column["type"]})}>
             <FieldOption value="text">Text</FieldOption><FieldOption value="number">Number</FieldOption><FieldOption value="boolean">Boolean</FieldOption><FieldOption value="date">Date</FieldOption>
           </FieldSelect>
         </GridHeader>)}</GridRow></GridHead>
         <GridBody>{rows.slice(start,start+25).map((row,position)=><GridRow key={row.id}>
-          <GridCell><Button presentation="icon" size="small" aria-label={"Remove row "+(start+position+1)} onClick={()=>update({columns,rows:rows.filter(item=>item.id!==row.id)})}><Icon name="close"/></Button></GridCell>
+          <GridHeader scope="row">{start+position+1} <Button presentation="icon" size="small" aria-label={"Remove row "+(start+position+1)} onClick={()=>update({columns,rows:rows.filter(item=>item.id!==row.id)})}><Icon name="close"/></Button></GridHeader>
           {columns.map(({id,title,type},index)=>{
             const cell=row.cells[index]??null,label=title+", row "+(start+position+1);
             return <GridCell key={id}>{type==="boolean"
               ?<FieldSelect aria-label={label} value={asText(cell)} onChange={e=>setCell(row.id,index,e.target.value===""?null:e.target.value==="true")}>
                 <FieldOption value="">Empty</FieldOption><FieldOption value="true">True</FieldOption><FieldOption value="false">False</FieldOption>
               </FieldSelect>
+              :type==="text"&&typeof cell==="string"&&/[\n\r]/.test(cell)
+              ?<FieldTextArea aria-label={label} value={cell} onChange={e=>setCell(row.id,index,e.target.value||null)}/>
               :<FieldInput aria-label={label} type={type==="number"||type==="date"?type:"text"} step={type==="number"?"any":undefined}
                 value={asText(cell)} onChange={e=>setCell(row.id,index,e.target.value===""?null:type==="number"?e.target.valueAsNumber:e.target.value)}/>}
             </GridCell>;
@@ -257,13 +319,6 @@ function ContentTableEditor({initial,onSave,onClose}:{initial:Put<"table">;onSav
         </GridRow>)}</GridBody>
       </EditableGrid>
     </ScrollRegion>
-    <Layout className="context-tools">
-      {rows.length>25&&<><Button icon="previous" size="small" disabled={!start} onClick={()=>setPage(start/25-1)}>Previous rows</Button>
-        <Button icon="next" size="small" disabled={start+25>=rows.length} onClick={()=>setPage(start/25+1)}>Next rows</Button></>}
-      <Button icon="add" size="small" onClick={()=>{update({columns,rows:[...rows,{id:uid(),cells:columns.map(()=>null)}]});setPage(Math.floor(rows.length/25));}}>Add row</Button>
-      <Button icon="add" size="small" disabled={columns.length>=64} onClick={()=>update({columns:[...columns,{id:uid(),title:"Column "+(columns.length+1),type:"text"}],rows:rows.map(row=>({...row,cells:[...row.cells,null]}))})}>Add column</Button>
-      <Button icon="save" variant="primary" disabled={!draft.title.trim()||columns.some(column=>!column.title.trim())} onClick={()=>onSave(draft)}>Use table</Button>
-    </Layout>
   </ModalWindow>;
 }
 
@@ -287,7 +342,7 @@ function NativeBlockView({projectId,title,visual,runtime}:{projectId:string;titl
     case "diagram":return <MermaidImage source={visual.payload.source} label={title}/>;
     case "drawing":return <VectorImage source={visual.payload.source} label={title}/>;
     case "image":return <ManagedBlockImage projectId={projectId} hash={visual.payload.assetHash} alt={visual.payload.alt}/>;
-    case "interactive":return runtime?<KnowledgeRuntimePreview projectId={projectId} id={runtime.id} revision={runtime.revision} contentTarget={runtime.target}/>
+    case "interactive":return runtime?<KnowledgeRuntimePreview key={runtime.id+":"+runtime.revision} projectId={projectId} id={runtime.id} revision={runtime.revision} contentTarget={runtime.target}/>
       :<Text as="p" role="status">Executable content unavailable</Text>;
     case "chart":{
       const {data,configuration}=visual.payload;
@@ -331,7 +386,16 @@ function chartData(source:string,previous:ChartPayload):ChartPayload["data"]{
     throw Error("Enter 1–8 named series and 1–240 categories as tab-separated values.");
   }
   if(rows.some(row=>row.length>names.length+1||!row[0]?.trim()))throw Error("Each row needs a category and the advertised columns.");
-  const series=names.map((label,j)=>({id:previous.data.series[j]?.id??uid(),label,values:rows.map(row=>{
+  if(names.some(label=>bytes(label)>256)||rows.some(row=>bytes(row[0]!)>256))throw Error("Shorten series and category labels to 256 UTF-8 bytes.");
+  // Match labels before falling back to position for a rename. Reordering
+  // columns must not redirect a saved MCP series ID to different values.
+  const available=new Set(previous.data.series);
+  const ids=names.map(label=>{
+    const item=[...available].find(series=>series.label===label);
+    if(item)available.delete(item);
+    return item?.id;
+  });
+  const series=names.map((label,j)=>({id:ids[j]??previous.data.series.find((item,i)=>i===j&&available.has(item))?.id??uid(),label,values:rows.map(row=>{
     const value=row[j+1];
     if(!value?.trim())return null;
     const number=Number(value);
@@ -342,6 +406,9 @@ function chartData(source:string,previous:ChartPayload):ChartPayload["data"]{
   if((kind==="pie"||kind==="donut")&&(series.length!==1||series[0]!.values.some(value=>value!==null&&value<0))){
     throw Error("Pie and donut charts need one series with nonnegative values.");
   }
+  if((kind==="pie"||kind==="donut")&&!Number.isFinite(series[0]!.values.reduce<number>((sum,value)=>sum+(value??0),0))){
+    throw Error("The total of these values is too large for a circular chart.");
+  }
   return {categories:rows.map(row=>row[0]!),series};
 }
 
@@ -349,7 +416,7 @@ function NativeBlockEditor({initial,projectId,readSource,onSave,onClose}:{initia
   readSource?:(options:Record<string,unknown>)=>Promise<SourcePage>;onSave:(value:Put)=>void;onClose:()=>void}){
   const [draft,setDraft]=useState(initial),[preview,setPreview]=useState(false),[busy,setBusy]=useState(false);
   const [dataset,setDataset]=useState(initial.kind==="chart"?chartText(initial.payload.data):"");
-  const [message,setMessage]=useState(""),[sourceReady,setSourceReady]=useState(false);
+  const [message,setMessage]=useState(""),[sourceReady,setSourceReady]=useState(false),[referenceError,setReferenceError]=useState("");
   let chart:ChartPayload|undefined;
   let chartError="";
   if(draft.kind==="chart"){
@@ -364,18 +431,25 @@ function NativeBlockEditor({initial,projectId,readSource,onSave,onClose}:{initia
       if(asset)setDraft({...draft,payload:{...draft.payload,assetHash:asset.hash}});
     }catch(error){setMessage(String(error));}finally{setBusy(false);}
   }
-  const canSave=draft.title.trim()&&(draft.kind==="chart"?!!chart
+  const resolved=draft.kind==="chart"&&chart?{...draft,payload:chart}:draft;
+  const error=chartError||referenceError||blockError(resolved);
+  const canSave=!error&&draft.title.trim()&&(draft.kind==="chart"?!!chart
     :draft.kind==="image"?draft.payload.assetHash&&draft.payload.alt.trim()
     :draft.kind==="interactive"?sourceReady
     :draft.kind==="reference"?(draft.payload.target.kind==="chronology"||!!draft.payload.target.id)
       &&(draft.payload.mode!=="pinned"||!!draft.payload.target.revision)
       &&(draft.payload.target.kind!=="register"||!!draft.payload.target.columnIds?.length)
     :draft.payload.source.trim());
-  const resolved=draft.kind==="chart"&&chart?{...draft,payload:chart}:draft;
-  return <ModalWindow open title={"Edit "+labels[draft.kind].toLowerCase()} closeLabel="Close block editor" size="large" onClose={onClose}>
-    <FieldGroup disabled={busy}>
+  const actions=<Layout className="context-tools">
+      {draft.kind!=="reference"&&draft.kind!=="interactive"&&<Button icon="view" size="small" disabled={!canSave||busy} onClick={()=>setPreview(value=>!value)}>{preview?"Hide preview":"Preview"}</Button>}
+      <Button icon="save" variant="primary" disabled={!canSave||busy} onClick={()=>onSave(resolved)}>Use block</Button>
+    </Layout>;
+  return <ModalWindow open title={"Edit "+labels[draft.kind].toLowerCase()} closeLabel="Close block editor" size="large" onClose={onClose} footer={actions}>
+    <FieldGroup disabled={busy} className="record-editor">
+      <Layout className="arch-fields">
       <FieldLabel>Title<FieldInput value={draft.title} maxLength={256} onChange={event=>setDraft({...draft,title:event.target.value})}/></FieldLabel>
       <FieldLabel>Description<FieldInput value={draft.summary} maxLength={512} onChange={event=>setDraft({...draft,summary:event.target.value})}/></FieldLabel>
+      </Layout>
       {(draft.kind==="diagram"||draft.kind==="drawing")&&<FieldLabel>{draft.kind==="diagram"?"Mermaid source":"SVG source"}
         <FieldTextArea className="body-input" spellCheck={false} value={draft.payload.source} onChange={event=>setDraft({...draft,payload:{source:event.target.value}})}/>
       </FieldLabel>}
@@ -385,9 +459,10 @@ function NativeBlockEditor({initial,projectId,readSource,onSave,onClose}:{initia
       </>}
       {draft.kind==="interactive"&&<ContentSourceEditor initial={draft.payload} read={readSource}
         onChange={payload=>setDraft(value=>value.kind==="interactive"?{...value,payload}:value)} onReady={setSourceReady}/>}
-      {draft.kind==="reference"&&<ReferenceEditor projectId={projectId} value={draft.payload}
+      {draft.kind==="reference"&&<ReferenceEditor projectId={projectId} value={draft.payload} onError={setReferenceError}
         changed={payload=>setDraft({...draft,payload})}/>}
       {draft.kind==="chart"&&<>
+        <Layout className="arch-fields">
         <FieldLabel>Chart type<FieldSelect value={draft.payload.configuration.type} onChange={event=>setDraft({...draft,payload:{
           ...draft.payload,configuration:{...draft.payload.configuration,type:event.target.value as ChartPayload["configuration"]["type"]}
         }})}>
@@ -396,15 +471,12 @@ function NativeBlockEditor({initial,projectId,readSource,onSave,onClose}:{initia
         <FieldLabel>Unit<FieldInput value={draft.payload.configuration.unit} maxLength={64} onChange={event=>setDraft({...draft,payload:{
           ...draft.payload,configuration:{...draft.payload.configuration,unit:event.target.value}
         }})}/></FieldLabel>
+        </Layout>
         <FieldLabel>Chart data (tab separated)<FieldTextArea className="body-input" value={dataset} onChange={event=>setDataset(event.target.value)}/></FieldLabel>
       </>}
     </FieldGroup>
-    {(message||chartError)&&<Text as="p" role="status">{message||chartError}</Text>}
+    {(message||error)&&<Text as="p" role="status">{message||error}</Text>}
     {preview&&canSave&&<NativeBlockView projectId={projectId} title={draft.title} visual={resolved}/>}
-    <Layout className="context-tools">
-      {draft.kind!=="reference"&&draft.kind!=="interactive"&&<Button icon="view" size="small" disabled={!canSave||busy} onClick={()=>setPreview(value=>!value)}>{preview?"Hide preview":"Preview"}</Button>}
-      <Button icon="save" variant="primary" disabled={!canSave||busy} onClick={()=>onSave(resolved)}>Use block</Button>
-    </Layout>
   </ModalWindow>;
 }
 
@@ -448,7 +520,7 @@ function ProjectReferenceView({reference,title,projectId,onRefresh}:{reference?:
         <Text as="small">{event.occurredOn}</Text><Text>{event.title}</Text>
       </Layout>)}</Layout>
       :value.kind==="prototype"&&value.native?.nodes?<StudioPlayer value={value.native} theme={localStorage.getItem("architect-theme")??"dark"}/>
-      :value.kind==="prototype"&&value.runtime?<KnowledgeRuntimePreview projectId={projectId} id={value.runtime.id} revision={value.runtime.revision}/>
+      :value.kind==="prototype"&&value.runtime?<KnowledgeRuntimePreview key={value.runtime.id+":"+value.runtime.revision} projectId={projectId} id={value.runtime.id} revision={value.runtime.revision}/>
       :<Layout><Text as="p">{value.workId&&value.workId+" · "}{value.title}</Text>
         {(value.status||value.occurredOn)&&<Text as="small">{value.status??value.occurredOn}</Text>}</Layout>}
     {(value?.partial||value?.nextRowOffset!=null)&&<Text as="small">Showing a bounded source view</Text>}
@@ -456,7 +528,7 @@ function ProjectReferenceView({reference,title,projectId,onRefresh}:{reference?:
 }
 
 type PickedTarget={id:string;title?:string;name?:string;revision?:string;kind?:string;status?:string;uiSubtype?:string};
-function ReferenceEditor({projectId,value,changed}:{projectId:string;value:ReferencePayload;changed:(value:ReferencePayload)=>void}){
+function ReferenceEditor({projectId,value,changed,onError}:{projectId:string;value:ReferencePayload;changed:(value:ReferencePayload)=>void;onError:(error:string)=>void}){
   const [results,setResults]=useState<PickedTarget[]>([]),[query,setQuery]=useState("");
   const [columns,setColumns]=useState<{id:string;name:string;kind:string}[]>([]);
   const [failed,setFailed]=useState(false);
@@ -486,7 +558,18 @@ function ReferenceEditor({projectId,value,changed}:{projectId:string;value:Refer
     changed({...value,target:{kind,id,revision:selected?.revision,columnIds:kind==="register"?[]:undefined}});
   }
   const picked=target.columnIds??[];
-  return <FieldGroup>
+  useEffect(()=>{
+    let error="";
+    if(value.mode==="pinned"&&target.revision&&!/^[1-9]\d*$/.test(target.revision))error="Choose a positive revision number.";
+    if(kind==="register"&&target.id&&value.view!=="table"){
+      const selected=target.columnIds??[];
+      if(selected.length<2)error="Select a category column followed by a numeric series.";
+      else if((value.view==="pie"||value.view==="donut")&&selected.length!==2)error="Select one category column and one numeric series.";
+      else if(selected.slice(1).some(id=>columns.some(column=>column.id===id&&column.kind!=="Number")))error="Only the first chart column can be nonnumeric.";
+    }
+    onError(error);
+  },[kind,value.mode,value.view,target,columns,onError]);
+  return <FieldGroup className="record-editor">
     <FieldLabel>Project source<FieldSelect value={kind} onChange={event=>{
       const kind=event.target.value as ReferenceTarget;
       setQuery("");changed({mode:kind==="prototype"?"pinned":"live",target:{kind},view:kind==="register"?"table":undefined});

@@ -2,6 +2,7 @@
   "version": 1,
   "libraryFiles": [
     "ContentVisuals.tsx",
+    "content-image-layout.js",
     "AdvancedInputs.tsx",
     "ApplicationFrame.tsx",
     "Buttons.tsx",
