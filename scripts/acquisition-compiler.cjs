@@ -24,6 +24,31 @@ assert.throws(()=>run("@fontsource/space-grotesk/400.css",{dependencies:{}}),/un
 assert.throws(()=>run("@fontsource/space-grotesk/400.css",{dependencies:{"@fontsource/space-grotesk":"0.0.0"}}),/Offline dependency unavailable/);
 console.log("PASS",Object.keys(vendor.styles).length,"pinned stylesheets and unknown weight, dependency and version rejection");
 
+// The same source can be served in several modes. Resolve only saved files,
+// including entry-relative and public assets, and keep aliases project-rooted.
+function resource(spec,{entry="web/entry.html",aliases={},acquired=true,priorKeys=[]}={}){
+ const provenance=acquired?{acquisition:"repository-v1",aliases}:undefined;
+ const manifest={entry,dependencies:{},provenance};
+ const files=["index.html","web/entry.html","web/logo.svg","logo.svg","public/read me.md","web/style.css","web/app.ts"].map(path=>({
+  path,hash:path,bytes:Buffer.from(path==="web/app.ts"?"export {default as asset} from "+JSON.stringify(spec)+";":"")
+ }));
+ return compile({files,manifest,vendor,compilerPath,priorKeys});
+}
+const prepared=(spec,options)=>resource(spec,options).output[0][1].split("\n")[0];
+assert.match(prepared("/logo.svg?raw"),/"\.\/logo\.svg\?module=raw"/);
+assert.match(prepared("/read me.md?url"),/"\.\.\/public\/read%20me\.md\?module=url"/);
+assert.match(prepared("@/mark?raw",{aliases:{"web/app.ts":{"@/mark":"logo.svg"}}}),/"\.\.\/logo\.svg\?module=raw"/);
+assert.match(prepared("./style.css?inline",{acquired:false}),/"\.\/style\.css\?module=inline"/);
+assert.match(prepared("./style.css"),/"\.\/style\.css\?module"/);
+assert.throws(()=>prepared("./logo.svg?inline"),/requires a CSS file/);
+for(const invalid of ["./missing.md?raw","../../logo.svg?url","./logo.svg?unknown","./logo.svg?url?raw","https://example.test/a?raw","./logo.svg?raw&url"]){
+ assert.throws(()=>prepared(invalid),/source import not found|expected local asset/);
+}
+const first=resource("/logo.svg?raw"),priorKeys=first.keys.map(pair=>pair[1]);
+assert.equal(resource("/logo.svg?raw",{priorKeys}).output.length,0);
+assert.match(prepared("/logo.svg?raw",{priorKeys,entry:"index.html"}),/"\.\.\/logo\.svg\?module=raw"/);
+console.log("PASS local raw, URL and inline modes, alias, root, public fallback, cache and rejected unresolved imports");
+
 async function verifyKeys(){
  const {jsx,jsxs}=await import("../build/prototype-vendor/"+vendor.acquiredJsx);
  const instance="data-architect-instance";

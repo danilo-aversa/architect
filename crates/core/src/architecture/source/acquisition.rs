@@ -305,7 +305,7 @@ fn inspect_graph(
                 continue;
             }
             if module && !document_url && !spec.starts_with(['.', '/']) {
-                if let Some(target) = repo.alias(&path, spec)? {
+                if let Some(target) = repo.alias(&path, raw)? {
                     report
                         .aliases
                         .entry(path.clone())
