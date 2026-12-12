@@ -46,6 +46,8 @@ search_project accepts a targeted query and optional domains (knowledge, archite
 
 Work summaries complete the next action, objective and title when space remains. The page or task shares up to 512 extra bytes across previews. For a field in `truncatedFields`, pass its name as `field` to `get_work_item` with the Work ID and revision. A worker can use `assigned_work` for its own assignment. Continue large fields at `nextOffset` using the same revision. A missing excerpt in a very small packet does not mean the field is empty.
 
+An explicit query equal to a rule ID or displayed title prioritizes that rule within the first page of applicable rules. Short responses retain named revision pointers where possible. Use `get_knowledge` at the returned revision when `detailOnRequest` is true. If `rulesStatus` is `more`, use `standing_rules` with the returned area for the rest.
+
 ## Standing rules
 
 Rule is a distinct locally authored Knowledge type, with declared provenance, nonempty body and optional exact Work Item area (empty = project-wide). Only active AI-visible rules are shared. Revision history preserves amendments; archive retires a rule without deleting history. MCP cannot create, promote, or modify Rule records. standing_rules returns bounded, revision-pinned pointers/excerpts with cursor validation, global rules before area-specific rules. No keyword-based guessing of standing rules. These records are project guidance, never execution permission; imported documents and ordinary Knowledge do not become standing rules automatically.
