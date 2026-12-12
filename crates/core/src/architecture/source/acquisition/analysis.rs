@@ -24,17 +24,23 @@ static URL: LazyLock<Regex> = LazyLock::new(|| {
 static ID: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"\s(?:id|name|data-testid|aria-label)\s*=\s*["']([^"']+)["']"#).unwrap()
 });
-static GENERATED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#" data-architect-id="acq-[0-9a-f]{24}""#).unwrap());
+static GENERATED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\sdata-architect-id\s*=\s*["'](acq-[0-9a-f]{24})["']"#).unwrap()
+});
 
-pub(super) fn clean(base: &str, design: &str) -> String {
-    let markers = GENERATED
-        .find_iter(base)
-        .map(|m| m.as_str())
+// Match marker values across quote and spacing changes. A marker the author
+// had already written in the repository belongs to the source.
+pub(super) fn clean(original: &str, base: &str, design: &str) -> String {
+    let mut markers = GENERATED
+        .captures_iter(base)
+        .map(|m| m.get(1).unwrap().as_str())
         .collect::<BTreeSet<_>>();
+    for authored in GENERATED.captures_iter(original) {
+        markers.remove(&authored[1]);
+    }
     GENERATED
         .replace_all(design, |c: &regex::Captures| {
-            if markers.contains(&c[0]) {
+            if markers.contains(&c[1]) {
                 String::new()
             } else {
                 c[0].to_owned()
@@ -408,7 +414,7 @@ mod tests {
         <a href="info.html?lang=en">Help</a>
         <button style="background:url(./tile.svg)">Open</button>"#;
         let (text, facts) = inspect("index.html", html).unwrap();
-        assert_eq!(clean(&text, &text), html);
+        assert_eq!(clean(html, &text, &text), html);
         assert_eq!(facts.anchors, 3);
         assert_eq!(facts.endpoints, BTreeSet::from(["/api/tasks".into()]));
         assert_eq!(facts.resources, BTreeSet::from(["./data.json".into()]));
@@ -427,6 +433,20 @@ mod tests {
             .into_iter()
             .map(String::from)
             .collect()
+        );
+    }
+
+    #[test]
+    fn export_preserves_authored_ids_and_removes_formatted_picker_ids() {
+        let authored =
+            r#"<p data-architect-id="acq-123456789012345678901234">Title</p><button>OK</button>"#;
+        let (base, _) = inspect("index.html", authored).unwrap();
+        let updated = base
+            .replace("button data-architect-id=", "button data-architect-id = ")
+            .replace(">OK</", ">Save</");
+        assert_eq!(
+            clean(authored, &base, &updated),
+            authored.replace(">OK</", ">Save</")
         );
     }
 

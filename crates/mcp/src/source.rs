@@ -276,7 +276,7 @@ pub struct AcquirePrototype {
     entry: Option<String>,
     /// Named export for a reusable Design Library component (publish only).
     component: Option<String>,
-    /// Explicit selection of acquired source paths to export at this revision.
+    /// Explicitly approve repository-relative text paths to edit, delete or create from this revision.
     approved_paths: Option<Vec<String>>,
     offset: Option<u64>,
     budget_bytes: Option<u32>,

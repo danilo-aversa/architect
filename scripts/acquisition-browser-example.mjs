@@ -81,7 +81,10 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  const read=async revision=>client.call("read_prototype_source",{id,revision,path:"index.html"});
  const before=await read("1");
  const edit=await client.call("edit_prototype_source",{id,revision:"1",requestId:randomUUID(),
-  operations:[{op:"put",path:"index.html",expectedHash:before.hash,text:before.text.replace("Review board</h1>","Team queue</h1>")}]});
+  operations:[
+   {op:"put",path:"index.html",expectedHash:before.hash,text:before.text.replace('import {describe}', 'import {title} from "./board-title.js";\ndocument.querySelector("h1").textContent=title;\nimport {describe}')},
+   {op:"put",path:"board-title.js",text:'export const title="Team queue";\n'}
+  ]});
  await screen("Team queue");
  assert.equal((await read(edit.revision)).text.includes(summary.anchor),true);
  await observe("document.querySelector('a').click()");await screen("Review help");
@@ -97,7 +100,8 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  assert.equal(refreshed.acquisition.parsed,1);
  await screen("Team queue");await screen("Add task");
  assert.equal((await target("summary")).anchor,summary.anchor);
- const diff=await acquire("diff",{revision:refreshed.revision,approvedPaths:["index.html"]});
+ const diff=await acquire("diff",{revision:refreshed.revision,approvedPaths:["index.html","board-title.js"]});
+ assert.match(diff.diff,/new file mode 100644/);
  assert.match(diff.diff,/Team queue/);assert.doesNotMatch(diff.diff,/data-architect-id/);
  execFileSync("git",["apply","--check","-"],{input:diff.diff,cwd:root,windowsHide:true});
  assert.equal(await readFile(path,"utf8"),upstream);

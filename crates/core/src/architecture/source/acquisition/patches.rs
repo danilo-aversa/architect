@@ -61,16 +61,27 @@ fn line(patch: &mut String, prefix: char, text: &str) {
     }
 }
 
-fn unified(path: &str, before: &str, after: Option<&str>) -> Result<String> {
+fn unified(path: &str, before: Option<&str>, after: Option<&str>) -> Result<String> {
     let mut out = String::new();
-    if after == Some(before) {
+    if after == before {
         return Ok(out);
     }
     writeln!(out, "diff --git a/{path} b/{path}")?;
-    if after.is_none() {
+    if before.is_none() {
+        writeln!(out, "new file mode 100644")?;
+    } else if after.is_none() {
         writeln!(out, "deleted file mode 100644")?;
     }
-    writeln!(out, "--- a/{path}\t")?;
+    // Git uses a mode-only patch for an empty file creation or removal.
+    if before.unwrap_or_default().is_empty() && after.unwrap_or_default().is_empty() {
+        return Ok(out);
+    }
+    if before.is_some() {
+        writeln!(out, "--- a/{path}\t")?;
+    } else {
+        writeln!(out, "--- /dev/null")?;
+    }
+    let before = before.unwrap_or_default();
     if after.is_some() {
         writeln!(out, "+++ b/{path}\t")?;
     } else {
@@ -141,19 +152,12 @@ pub(super) fn export(
         let path = path.as_str().context("Expected source path")?;
         valid_path(path)?;
         ensure!(seen.insert(path), "Duplicate approved path");
-        let file = report
-            .files
-            .get(path)
-            .context("Select repository files only")?;
-        let source = String::from_utf8(repo.read(path)?)?;
         ensure!(
-            digest(source.as_bytes()) == file.hash,
-            "Refresh before exporting {path}"
-        );
-        let base = text(c, p, tree, &baseline(path))?;
-        ensure!(
-            analysis::clean(&base, &base) == source,
-            "Baseline mismatch at {path}"
+            !path.starts_with(CACHE)
+                && ![REPORT, FIXTURE, PREVIEW].contains(&path)
+                && !report.generated.contains(path)
+                && !path.split('/').any(|p| p.eq_ignore_ascii_case(".git")),
+            "Generated and internal files cannot be exported"
         );
         let design = tree
             .contains_key(path)
@@ -165,8 +169,33 @@ pub(super) fn export(
                 .is_none_or(|v| v.len() <= 4 * 1024 * 1024 && !v.contains('\0')),
             "Choose a text edit up to 4 MiB"
         );
-        let clean = design.as_deref().map(|s| analysis::clean(&base, s));
-        patch.push_str(&unified(path, &source, clean.as_deref())?);
+        if let Some(file) = report.files.get(path) {
+            let source = String::from_utf8(repo.read(path)?)?;
+            ensure!(
+                digest(source.as_bytes()) == file.hash,
+                "Refresh before exporting {path}"
+            );
+            let base = text(c, p, tree, &baseline(path))?;
+            ensure!(
+                analysis::clean(&source, &base, &base) == source,
+                "Baseline mismatch at {path}"
+            );
+            let clean = design
+                .as_deref()
+                .map(|s| analysis::clean(&source, &base, s));
+            patch.push_str(&unified(path, Some(&source), clean.as_deref())?);
+        } else {
+            // New files must be present in the approved design revision.
+            // A create-only hunk cannot overwrite an unindexed local file.
+            let added = design
+                .as_deref()
+                .context("No such file in the selected design")?;
+            ensure!(
+                !tree.contains_key(&baseline(path)) && !repo.occupied(path),
+                "A new design file overlaps a repository path at {path}"
+            );
+            patch.push_str(&unified(path, None, Some(added))?);
+        }
         ensure!(patch.len() <= 8 * 1024 * 1024, "Select fewer changes");
     }
     let offset = a["offset"].as_u64().unwrap_or(0) as usize;
