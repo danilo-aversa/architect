@@ -60,7 +60,16 @@ pub(super) fn work_search(query: &str) -> String {
 pub(super) fn work_read_id(c: &Connection, project: &str, a: &Value, worker: Option<&str>) -> Result<String> {
     let reference = s(a, "id")?;
     let resolved = if Uuid::parse_str(reference).is_ok() {
-        Some(reference.to_owned())
+        // Keep the indexed exact lookup first. Fall back to the spelling
+        // found by Work search only if it identifies a single stored ID.
+        c.query_row(
+            "SELECT COALESCE(
+                (SELECT id FROM work_items WHERE project_id=?1 AND id=?2),
+                (SELECT min(id) FROM work_items WHERE project_id=?1 AND id=?2 COLLATE NOCASE
+                 HAVING count(*)=1)
+            )",
+            params![project, reference], |row| row.get::<_, Option<String>>(0),
+        )?
     } else {
         let digits = reference.strip_prefix("W-").or_else(|| reference.strip_prefix("w-")).unwrap_or("");
         ensure!((4..=19).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()),
@@ -316,6 +325,43 @@ mod tests{
     fn add_work(c:&mut Connection,p:&str)->Value{dispatch(c,"work.save",&json!({"projectId":p,"requestId":uid(),"id":uid(),"title":"Build renderer","objective":"Wire UI","status":"Open","nextAction":"Implement","owner":"","area":"UI","priority":"Normal","links":""})).unwrap()}
     fn add_chat(c:&mut Connection,p:&str,label:&str)->Value{dispatch(c,"chat.create",&json!({"projectId":p,"requestId":uid(),"id":uid(),"label":label,"role":"Development","area":"UI","provider":"ChatGPT","link":""})).unwrap()}
     fn args(p:&str,v:&Value)->Value{json!({"projectId":p,"requestId":uid(),"id":v["id"],"conversationId":v["conversationId"],"revision":v["revision"]})}
+    #[test]
+    fn work_uuid_reads_follow_search_without_crossing_assignments_or_projects() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c, "Terminal");
+        let other = project(c, "Freight");
+        let lower = "ac100001-2fe2-491c-a111-123456abcdef";
+        let upper = lower.to_ascii_uppercase();
+        let mixed = lower.replacen('a', "A", 1);
+        let create = |c: &mut Connection, id: &str| dispatch(c, "work.save", &json!({
+            "projectId":p,"requestId":uid(),"id":id,"title":"Review","objective":"","owner":"",
+            "area":"","nextAction":"Visit platform","links":"","status":"Open","priority":"Normal"
+        }));
+        create(c, lower)?;
+        let slot = add_chat(c, &p, "Planner");
+        let mut reserve = args(&p, &slot);
+        reserve["workIds"] = json!([lower]);
+        reserve["brief"] = json!("Check route");
+        dispatch(c, "chat.reserve", &reserve)?;
+        let read = |id: &str| json!({"projectId":p,"id":id});
+        let worker = slot["id"].as_str();
+        let found = dispatch(c, "work.list", &json!({"projectId":p,"query":upper}))?;
+        assert_eq!(found["items"][0]["id"], lower);
+        assert_eq!(crate::dispatch(c, "shared.work.get", &read(&upper))?["record"]["id"], lower);
+        assert_eq!(work_read_id(c, &p, &read(&upper), worker)?, lower);
+        assert!(work_read_id(c, &other, &read(&upper), None).is_err());
+
+        // Case variants can already coexist. Prefer exact identifiers and
+        // reject ambiguous spellings instead of authorizing a different item.
+        create(c, &upper)?;
+        assert_eq!(work_read_id(c, &p, &read(&upper), None)?, upper);
+        assert!(work_read_id(c, &p, &read(&upper), worker).is_err());
+        assert_eq!(work_read_id(c, &p, &read(lower), worker)?, lower);
+        assert!(work_read_id(c, &p, &read(&mixed), None).is_err());
+        assert!(work_read_id(c, &p, &read(&mixed), worker).is_err());
+        Ok(())
+    }
+
     #[test]
     fn handoff_search_keeps_direct_ids_ahead_of_mentions_and_filters_before_paging() {
         let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
