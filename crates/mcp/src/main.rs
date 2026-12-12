@@ -590,11 +590,11 @@ impl Architect {
     async fn update_knowledge(&self, Parameters(a):Parameters<Update>)->CallToolResult {self.call("context.update",a).await}
     #[tool(description="List shared work items. Combine a text query with status (Open, In progress, Done or Archived) before paging.")]
     async fn list_work_items(&self, Parameters(a):Parameters<WorkList>)->CallToolResult {self.call("shared.work.list",a).await}
-    #[tool(description="Get a work item by UUID or project Work ID (W-0001). Read its summary or one field (objective, nextAction, links) in bounded UTF-8 windows. Use returned revision for continuation.")]
+    #[tool(description="Get a work item by UUID or project Work ID (W-0001). Read its summary or a field (title, owner, area, objective, nextAction, links) in bounded UTF-8 windows. For truncatedFields request the named field. Continue with the revision and nextOffset as bodyOffset.")]
     async fn get_work_item(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("shared.work.get",a).await}
     #[tool(description="List shared chat slots. Search label, role or area and optionally filter by availability (Free, Reserved, Busy or Suspended).")]
     async fn list_chat_slots(&self, Parameters(a):Parameters<ChatList>)->CallToolResult {self.call("shared.chat.list",a).await}
-    #[tool(description="Read one current chat slot and compact assignment/delivery. Optional field: assignmentBrief, deliveryResult, deliveryNextAction, deliveryLinks, conversationLink. Read-only.")]
+    #[tool(description="Read one current chat slot and compact assignment/delivery. Read a field (label, role, area, provider, assignmentBrief, deliveryResult, deliveryNextAction, deliveryLinks, conversationLink). Continue with the revision and nextOffset as bodyOffset.")]
     async fn get_chat_slot(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("shared.chat.get",a).await}
     #[tool(description="Describe the single explicitly shared register, with paginated column IDs and types. No cell values.")]
     async fn shared_register_info(&self, Parameters(a):Parameters<RegisterInfo>)->CallToolResult {self.call("shared.register.info",a).await}
@@ -684,9 +684,9 @@ impl Architect {
     async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}
     #[tool(description="List active, explicitly user-authored AI-visible standing rules, global plus the exact optional Work Item area. Read full rule bodies by ID/revision; continue with nextCursor and same area. Never an execution authorization.")]
     async fn standing_rules(&self, Parameters(a):Parameters<StandingRules>)->CallToolResult {self.call("context.rules",a).await}
-    #[tool(description="Retrieve the current assignment and availability of the conversation explicitly bound to this worker grant. No automatic chat identity detection.")]
+    #[tool(description="Retrieve the current assignment and availability of the conversation explicitly bound to this worker grant. No automatic chat identity detection. Use field to read label, role, area, provider or a listed detail in UTF-8 windows.")]
     async fn current_chat(&self, Parameters(a):Parameters<CurrentChat>)->CallToolResult {self.call("coordinator.current",a).await}
-    #[tool(description="Read a work item linked to this worker's active assignment, by UUID or project Work ID (W-0001), with an optional bounded detail field.")]
+    #[tool(description="Read a work item linked to this worker's active assignment, by UUID or project Work ID (W-0001), with an optional bounded field (title, owner, area, objective, nextAction, links).")]
     async fn assigned_work(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("coordinator.assigned",a).await}
     #[tool(description="Mark the bound worker slot Busy from Reserved. Use current slot revision and a unique requestId. Records availability; does not authorize code execution.")]
     async fn start_assignment(&self, Parameters(a):Parameters<StartAssignment>)->CallToolResult {self.call("coordinator.start",a).await}

@@ -19,16 +19,37 @@ pub(super) fn page_view(a:&Value,source:&Value,items:Vec<Value>,meta:Value,offse
     let mut out=Vec::new();for item in items{out.push(item);if !fits(&envelope(&out),b)?{out.pop();ensure!(!out.is_empty(),"Result cannot fit budget; reduce columns or increase budget");break;}}
     bounded(envelope(&out),b)
 }
+const WORK_METADATA: &[(&str, usize)] = &[("title",160), ("owner",160), ("area",160)];
+const CHAT_METADATA: &[(&str, usize)] = &[("label",128), ("role",128), ("area",128), ("provider",80)];
+
+fn compact_metadata(record: &mut Value, fields: &[(&str, usize)]) -> Result<()> {
+    let mut clipped = Vec::new();
+    for &(key, limit) in fields {
+        if record[key].as_str().is_some_and(|text| text.len() > limit) {
+            record[key] = short(&record[key], limit);
+            clipped.push(key);
+        }
+    }
+    if let Some(&key) = clipped.iter().max_by_key(|&&key| record[key].as_str().map_or(0, str::len)) {
+        // Keep the marker inside the previous preview footprint, including
+        // JSON string escaping, so a page that fit before still fits.
+        let previous = context::wire_size(record)?;
+        record["truncatedFields"] = json!(clipped);
+        let overhead = context::wire_size(record)? - previous;
+        let text = s(record, key)?;
+        record[key] = json!(clip(text, text.len().saturating_sub(overhead)));
+    }
+    Ok(())
+}
+
 fn work_summary(v:&Value)->Value{
     let mut out=object_fields(v,&["id","workId","title","status","priority","owner","area","revision"]);
-    for key in ["title","owner","area"]{out[key]=short(&out[key],160);}
     out["objectiveExcerpt"]=short(&v["objective"],320);
     out["nextActionExcerpt"]=short(&v["nextAction"],160);
     out
 }
 fn chat_summary(v:&Value)->Value{
-    let mut out=object_fields(v,&["id","label","role","area","availability","conversationId","assignmentId","deliveryId","revision","updatedAt"]);
-    for key in ["label","role","area"]{out[key]=short(&out[key],128);}out
+    object_fields(v,&["id","label","role","area","availability","conversationId","assignmentId","deliveryId","revision","updatedAt"])
 }
 pub(super) fn field_window(a:&Value,field:&str,value:&Value,mut meta:Value)->Result<Value>{
     let b=budget(a);meta["field"]=json!(field);
@@ -52,23 +73,30 @@ fn check_revision(a:&Value,v:&Value)->Result<()>{
 }
 fn collaboration(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let mut args=project_args(a)?;
+    let work = matches!(m, "shared.work.list" | "shared.work.get");
+    let metadata = if work { WORK_METADATA } else { CHAT_METADATA };
     match m{
         "shared.work.list"|"shared.chat.list"=>{
-            let work=m=="shared.work.list";let(l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);
+            let(l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);
             args["query"]=a["query"].clone();
             let filter=if work{"status"}else{"availability"};
             args[filter]=a[filter].clone();
             let r=super::collaboration::dispatch(c,if work{"work.list"}else{"chat.list"},&args)?;
-            let items=r["items"].as_array().unwrap().iter().map(|v|if work{work_summary(v)}else{chat_summary(v)}).collect();
+            let items = r["items"].as_array().unwrap().iter().map(|v| {
+                let mut summary = if work { work_summary(v) } else { chat_summary(v) };
+                compact_metadata(&mut summary, metadata)?;
+                Ok(summary)
+            }).collect::<Result<Vec<_>>>()?;
             page_view(a,&r,items,json!({"projectId":args["projectId"],"scope":if work{"work items"}else{"current chat slots"}}),o)
         },
         "shared.work.get"|"shared.chat.get"=>{
-            let work=m=="shared.work.get";
             args["id"]=if work { json!(super::collaboration::work_read_id(c,id(a,"projectId")?,a,None)?) } else { json!(id(a,"id")?) };
             let r=super::collaboration::dispatch(c,if work{"work.get"}else{"chat.get"},&args)?;check_revision(a,&r)?;
             let mut meta=json!({"projectId":args["projectId"],"id":r["id"],"revision":r["revision"]});
             if let Some(field)=a.get("field").and_then(Value::as_str){
-                let value=if work{match field{"objective"|"nextAction"|"links"=>&r[field],_=>bail!("Unknown work detail field")}}
+                let value = if metadata.iter().any(|&(key, _)| key == field) {
+                    if field == "provider" { &r["conversation"]["provider"] } else { &r[field] }
+                } else if work{match field{"objective"|"nextAction"|"links"=>&r[field],_=>bail!("Unknown work detail field")}}
                   else{match field{"assignmentBrief"=>&r["currentAssignment"]["payload"]["brief"],"deliveryResult"=>&r["latestDelivery"]["payload"]["result"],
                     "deliveryNextAction"=>&r["latestDelivery"]["payload"]["nextAction"],"deliveryLinks"=>&r["latestDelivery"]["payload"]["links"],
                     "conversationLink"=>&r["conversation"]["link"],_=>bail!("Unknown chat detail field")}};
@@ -82,9 +110,13 @@ fn collaboration(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 out["linkedWorkIds"]=json!(r["linkedWorkItems"].as_array().map(|v|v.iter().map(|w|object_fields(w,&["id","workId","status"])).collect::<Vec<_>>()).unwrap_or_default());
                 out["deliveryOutcome"]=delivery["payload"]["outcome"].clone();
                 out["deliveryResultExcerpt"]=short(&delivery["payload"]["result"],192);
-                out["provider"]=short(&r["conversation"]["provider"],80);
+                out["provider"]=r["conversation"]["provider"].clone();
                 meta["record"]=out;meta["detailFields"]=json!(["assignmentBrief","deliveryResult","deliveryNextAction","deliveryLinks","conversationLink"]);
             }
+            // Prefer exact names on individual reads, keeping the compact list
+            // representation and revision-pinned field reads for tighter budgets.
+            if fits(&meta, budget(a))? { return Ok(meta); }
+            compact_metadata(&mut meta["record"], metadata)?;
             if !fits(&meta,budget(a))?{
                 if let Some(obj)=meta["record"].as_object_mut(){obj.remove("linkedWorkIds");obj.remove("objectiveExcerpt");obj.remove("nextActionExcerpt");obj.remove("assignmentBriefExcerpt");obj.remove("deliveryResultExcerpt");}
                 meta["detailsOmitted"]=json!(true);
@@ -222,6 +254,69 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn collaboration_metadata_can_be_recovered_exactly_from_a_compact_preview() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(c, "project.create", &json!({"name":"Dispatch"}))?["id"].clone();
+        let uid = || Uuid::new_v4().to_string();
+        let name = "Départ 🧭 \"Nord\" ".repeat(11);
+        let work = crate::dispatch(c, "work.save", &json!({
+            "projectId":p,"requestId":uid(),"id":uid(),"title":format!("{name}{name}A"),
+            "owner":format!("{name}B"),"area":format!("{name}C"),"status":"Open","priority":"Normal",
+            "objective":"Check manifests","nextAction":"","links":""
+        }))?;
+        let chat = crate::dispatch(c, "chat.create", &json!({
+            "projectId":p,"requestId":uid(),"id":uid(),"label":format!("{name}D"),
+            "role":format!("{name}E"),"area":format!("{name}F"),"provider":"Équipe ".repeat(14),"link":""
+        }))?;
+        for (domain, row, keys) in [
+            ("work", &work, vec!["title", "owner", "area"]),
+            ("chat", &chat, vec!["label", "role", "area", "provider"]),
+        ] {
+            let method = format!("shared.{domain}.get");
+            let args = json!({"projectId":p,"id":row["id"],"budgetBytes":32768});
+            let full = dispatch(c, &method, &args)?;
+            assert!(full["record"].get("truncatedFields").is_none());
+            let list = dispatch(c, &format!("shared.{domain}.list"), &json!({"projectId":p}))?;
+            let item = &list["items"][0];
+            let mut legacy = item.clone();
+            legacy.as_object_mut().unwrap().remove("truncatedFields");
+            let limits = if domain == "work" { WORK_METADATA } else { CHAT_METADATA };
+            for &(key, cap) in limits {
+                if key != "provider" { legacy[key] = short(&row[key], cap); }
+            }
+            assert!(context::wire_size(item)? <= context::wire_size(&legacy)?);
+            assert_eq!(item["truncatedFields"], json!(&keys[..3]));
+            assert!(item.get("provider").is_none());
+            let mut query = args.clone();
+            query["budgetBytes"] = json!(context::wire_size(&full)? - 1);
+            let preview = dispatch(c, &method, &query)?;
+            assert!(fits(&preview, budget(&query))?);
+            assert_eq!(preview["record"]["truncatedFields"], json!(keys));
+            for field in keys {
+                let value = if field == "provider" { &row["conversation"][field] } else { &row[field] };
+                assert_eq!(&full["record"][field], value);
+                let mut read = json!({"projectId":p,"id":row["id"],"field":field,"budgetBytes":385});
+                let mut assembled = String::new();
+                loop {
+                    let piece = dispatch(c, &method, &read)?;
+                    assert!(fits(&piece, 385)?);
+                    assert_eq!(piece["bodyOffset"], assembled.len());
+                    assembled.push_str(s(&piece, "value")?);
+                    if piece["nextOffset"].is_null() { break; }
+                    read["bodyOffset"] = piece["nextOffset"].clone();
+                    read["revision"] = piece["revision"].clone();
+                }
+                assert_eq!(value, &json!(assembled));
+                read["revision"] = json!("99");
+                assert!(dispatch(c, &method, &read).is_err());
+            }
+            query["field"] = json!("projectId");
+            assert!(dispatch(c, &method, &query).is_err());
+        }
+        Ok(())
+    }
+
     #[test]
     fn register_saved_view_pins_its_layout_and_revision() {
         let c = &mut init(Connection::open_in_memory().unwrap()).unwrap();
