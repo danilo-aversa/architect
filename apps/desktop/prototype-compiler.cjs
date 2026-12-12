@@ -35,6 +35,8 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
    const pkg=packageName(spec);
    if(!Object.hasOwn(deps,pkg))throw Error(from+": undeclared browser import "+spec);
    const meta=sourcePackages.get(pkg);
+   if(!meta&&Object.hasOwn(vendor.styles??{},spec))return "/.architect/vendor/"+encodeURIComponent(vendor.styles[spec])+"?module";
+   if(!meta&&acquired&&spec==="react/jsx-runtime"&&vendor.acquiredJsx)return "/.architect/vendor/"+encodeURIComponent(vendor.acquiredJsx);
    if(!meta){if(!Object.hasOwn(vendor.modules,spec))throw Error(from+": unavailable browser import "+spec);return "/.architect/vendor/"+encodeURIComponent(vendor.modules[spec]);}
    const part=spec===pkg?".":"."+spec.slice(pkg.length);
    const condition=v=>typeof v==="string"?v:v&&typeof v==="object"?condition(v.browser??v.import??v.default):null;

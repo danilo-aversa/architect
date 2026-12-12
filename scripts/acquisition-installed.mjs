@@ -132,6 +132,33 @@ try {
  console.log("Quality",baseline.viewport);
  const screen=async text=>until(()=>observe("document.body.innerText.includes("+JSON.stringify(text)+")"),text);
  const select=async value=>viewer.getByRole("combobox",{name:"Design scenario"}).selectOption(value);
+ const button=async name=>{const el=viewer.getByRole("button",{name,exact:true});await el.focus();await el.click();};
+ async function pickButton(selector){
+  await button("Fullscreen");await page.waitForFunction(()=>!!document.fullscreenElement);
+  const shield=viewer.getByRole("group",{name:"Select a design element"});
+  await app.evaluate(({webContents},id)=>{
+   const wc=webContents.fromId(id);wc.focus();
+   for(const type of ["keyDown","keyUp"])wc.sendInputEvent({type,keyCode:"F1"});
+  },guestId);
+  await shield.waitFor();const bounds=await shield.boundingBox();
+  // Measure after entering fullscreen. The guest has its own responsive layout.
+  const point=await until(()=>observe(`(()=>{
+   const el=document.querySelector(${JSON.stringify(selector)});
+   if (!el || !el.getClientRects().length) return null;
+   const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+   return document.elementFromPoint(x,y)?.closest("button")===el?{x,y}:null;
+  })()`),selector);
+  await page.mouse.move(bounds.x+point.x,bounds.y+point.y);
+  await viewer.locator(".prototype-pick-outline").waitFor();
+  await page.mouse.click(bounds.x+point.x,bounds.y+point.y);await shield.waitFor({state:"detached"});
+  const reference=await pasted();
+  return client.call("resolve_prototype_element",{reference});
+ }
+ const screenshot=async (capture,suffix)=>{
+  const response=await client.raw("ui_screenshot",{id:capture.id});
+  const png=response.content.find(v=>v.type==="image");
+  await writeFile(join(out,adapter+"-"+suffix+".png"),Buffer.from(png.data,"base64"));
+ };
  if(example){
   const rescan=async()=>{
    await call("repository.scan",{full:true});
@@ -146,36 +173,12 @@ try {
   assert.equal(result.acquisition.missing,0);
   await verifyOverview(preview,baseline);
   await screen("Current work");
-  const button=async name=>{const el=viewer.getByRole("button",{name,exact:true});await el.focus();await el.click();};
-  await button("Fullscreen");await page.waitForFunction(()=>!!document.fullscreenElement);
-  const shield=viewer.getByRole("group",{name:"Select a design element"});
-  await app.evaluate(({webContents},id)=>{
-   const wc=webContents.fromId(id);wc.focus();
-   for(const type of ["keyDown","keyUp"])wc.sendInputEvent({type,keyCode:"F1"});
-  },guestId);
-  await shield.waitFor();const bounds=await shield.boundingBox();
-  // Measure after entering fullscreen. The guest has its own responsive layout.
-  const point=await until(()=>observe(`(()=>{
-   const el=document.querySelector('button[aria-label="Knowledge"]');
-   if (!el || !el.getClientRects().length) return null;
-   const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
-   return document.elementFromPoint(x,y)?.closest("button")===el?{x,y}:null;
-  })()`),"knowledge navigation button");
-  await page.mouse.move(bounds.x+point.x,bounds.y+point.y);
-  await viewer.locator(".prototype-pick-outline").waitFor();
-  await page.mouse.click(bounds.x+point.x,bounds.y+point.y);await shield.waitFor({state:"detached"});
-  const reference=await pasted();
-  const resolved=await client.call("resolve_prototype_element",{reference});
+  const resolved=await pickButton('button[aria-label="Knowledge"]');
   assert.equal(resolved.status,"resolved");assert.match(resolved.path,/ArchitectShell.tsx$/);
   assert.equal(resolved.instance,"Knowledge");
   const target={anchor:resolved.anchor,instance:resolved.instance};
   const inspected=await preview("1",{element:target,steps:[{action:"click",...target}],viewport:"850x580"});
 
-  const screenshot=async (capture,suffix)=>{
-   const response=await client.raw("ui_screenshot",{id:capture.id});
-   const png=response.content.find(v=>v.type==="image");
-   await writeFile(join(out,adapter+"-"+suffix+".png"),Buffer.from(png.data,"base64"));
-  };
   await screenshot(baseline,"baseline");await screenshot(inspected,"inspected");
   assert.equal(inspected.element.status,"found");assert.ok(inspected.interactions.every(v=>v.outcome==="pass"));
   console.log("F1 and inspector",resolved.path,inspected.element.label);
@@ -216,12 +219,38 @@ try {
   console.log("PASS live capture, scenario navigation, revision comparison, patch",compare.changedPixels);
  }else if(adapter==="praxis"){
   await screen("Algorithms and data structures");await select("library");await screen("Installed courses");
-  await screen("Operating systems");await snapshot("library");await select("setup");await screen("Choose your data directory");
-  console.log("PASS populated library, setup");
+  await screen("Operating systems");
+  const row=await pickButton(".px-course-list li:nth-child(2) button");
+  assert.equal(row.status,"resolved");assert.equal(row.instance,"systems");
+  const target={anchor:row.anchor,instance:row.instance};
+  const inspected=await preview("1",{scenario:"library",element:target});
+  assert.equal(inspected.conditions.profile.scenario,"library");
+  assert.equal(inspected.element.status,"found");
+  assert.match(inspected.element.text,/Operating systems/);
+  await screenshot(inspected,"library");
+  const clicked=await preview("1",{parameters:{scenario:"library"},steps:[{action:"click",...target}]});
+  assert.equal(clicked.interactions[0].outcome,"pass");
+  const press=label=>until(()=>observe(`(()=>{
+   const el=[...document.querySelectorAll("button,label")].find(e=>e.textContent.trim()===${JSON.stringify(label)}&&!e.disabled&&e.getClientRects().length);
+   if(!el)return false;el.click();return true;
+  })()`),label);
+  await press("Operating systems");await screen("Virtual memory");
+  await select("course");await screen("Curriculum");await screen("Binary search");
+  await select("lesson");await screen("How it works");await screen("Start task");
+  const lesson=await preview("1",{scenario:"lesson"});
+  assert.equal(lesson.conditions.profile.scenario,"lesson");
+  await screenshot(lesson,"lesson");
+  await press("Start task");await press("A sorted list");await press("Submit answers");
+  await screen("You applied the lesson correctly.");
+  await press("Start Final Assessment");await press("8 and 10");await press("Submit answers");
+  await screen("All required and advanced objectives are satisfied.");
+  await press("Attempt history");await screen("Final Assessment · Passed · 100%");
+  await select("setup");await screen("Choose your data directory");
+  console.log("PASS keyed course F1 and inspection, lesson, assessment, history and setup");
  }else if(adapter==="session-companion"){
   await screen("The glass harbour");await screen("The silent archive");
   await select("settings");
-  await until(()=>observe("location.hash==='#/settings'"),"settings route");await snapshot("settings");
+  await until(()=>observe("location.hash==='#/settings'"),"settings route");await screen("Color theme");await snapshot("settings");
   console.log("PASS isolated library and settings route");
  }
 } finally {
