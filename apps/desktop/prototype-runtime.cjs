@@ -16,6 +16,39 @@ const limits={bytes:(Number(process.env.ARCHITECT_PROTOTYPE_BUILD_MB)||96)*1024*
 const safePrefs={nodeIntegration:false,nodeIntegrationInWorker:false,nodeIntegrationInSubFrames:false,contextIsolation:true,sandbox:true,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false,plugins:false,experimentalFeatures:false,navigateOnDragDrop:false,disableBlinkFeatures:"WebUSB,WebBluetooth,Serial,HID,DirectSockets,WebTransport,WebRTC,PeerConnection,Presentation,PaymentRequest,FileSystemAccessLocal,ClipboardCustomFormats"};
 const csp="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'; sandbox allow-scripts allow-same-origin allow-forms";
 const headers={"Content-Security-Policy":csp,"Permissions-Policy":"clipboard-read=(), clipboard-write=(), camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), serial=(), hid=(), payment=(), publickey-credentials-get=(), screen-wake-lock=(), local-network-access=()","Referrer-Policy":"same-origin","X-Content-Type-Options":"nosniff","Cache-Control":"no-store","Cross-Origin-Resource-Policy":"same-origin"};
+// The only child documents are Architect's own opaque image renderers.
+// A source, pin or URL can never supply HTML or a filesystem path for a frame.
+const renderers=new Set(["mermaid-layout.html","drawing-layout.html"]),loadedLayouts=new Map();
+function packagedLayout(name){
+ if(!renderers.has(name))throw Error("Unknown layout");
+ if(!loadedLayouts.has(name)){
+  const bytes=readFileSync(join(__dirname,"../../build/renderer",name));
+  const hash=bytes.toString("utf8",0,512).match(/script-src '(sha256-[a-zA-Z0-9+/]{43}=)'/)?.[1];
+  if(!hash)throw Error("Invalid packaged layout");
+  const policy="sandbox allow-scripts; default-src 'none'; script-src '"+hash+"'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+  loadedLayouts.set(name,{bytes,policy});
+ }
+ return loadedLayouts.get(name);
+}
+function imageLayouts(manifest,origin,revision,page,files){
+ const layouts=new Map();
+ const directory=page.slice(0,page.lastIndexOf("/")+1);
+ const sources=[...(manifest.libraryPins||[])];
+ if(manifest.provenance?.acquisition==="repository-v1")sources.push(manifest.provenance);
+ for(const source of sources)if(Array.isArray(source?.imageLayouts)){
+  for(const name of source.imageLayouts){
+   if(!renderers.has(name))continue;
+   if(files.has(directory+name))throw Error("Entry conflicts with packaged layout: "+name);
+   const path=(directory+name).split("/").map(encodeURIComponent).join("/");
+   layouts.set(origin+"/.architect/r/"+revision+"/"+path,name);
+  }
+ }
+ return layouts;
+}
+function allowLayoutFrame(record,url,parent){
+ const revision=parent&&/^\/\.architect\/r\/(\d+)\//.exec(parent.pathname)?.[1];
+ return revision&&parent.protocol===url.protocol&&parent.host===url.host&&record?.revisions.get(revision)?.layouts.has(url.href);
+}
 function registerPrototypeScheme(){protocol.registerSchemesAsPrivileged([{scheme:SCHEME,privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true,codeCache:false}}]);}
 function scope(p){
  if(!uuid.test(p?.projectId)||!uuid.test(p?.id))throw Error("Invalid prototype identity");
@@ -133,6 +166,13 @@ class PrototypeRuntime{
     const from=d.webContentsId&&webContents.fromId(d.webContentsId)?.getURL();
     const initiator=from&&from.startsWith(SCHEME+":")?new URL(from):null;
     allowed=!!record&&u.protocol===SCHEME+":"&&(!initiator||initiator.host===u.host)&&!u.username&&!u.password&&!u.port;
+    // Chromium omits Sec-Fetch-Dest on our custom protocol. Enforce the
+    // request type here, for both frame navigations and regular fetches.
+    if(allowed&&d.resourceType==="subFrame")allowed=!!allowLayoutFrame(record,u,initiator);
+    else if(allowed&&u.pathname.endsWith("-layout.html")){
+     const revision=/^\/\.architect\/r\/(\d+)\//.exec(u.pathname)?.[1];
+     if(record.revisions.get(revision)?.layouts.has(u.href))allowed=false;
+    }
     // Inline HTML modules bypass the compiler. Only redirect same-origin
     // script requests, leaving fetches and media with the same URL alone.
     if(allowed&&d.resourceType==="script"&&/^\?(raw|url|inline)$/.test(u.search)&&record.revisions.get(record.current)?.webRoot!==undefined){
@@ -140,14 +180,14 @@ class PrototypeRuntime{
      return callback({redirectURL:u.href});
     }
     if((u.protocol==="data:"||u.protocol==="blob:")&&d.resourceType!=="mainFrame"&&d.resourceType!=="subFrame")allowed=!!initiator&&mounts.has(initiator.protocol+"//"+initiator.host);
-   }catch{}
+   }catch{allowed=false;}
    callback({cancel:!allowed});
   });
   s.protocol.handle(SCHEME,req=>{
    try{
     const u=new URL(req.url),origin=u.protocol+"//"+u.host,scope=mounts.get(origin);
     if(!scope||req.method!=="GET"&&req.method!=="HEAD")return new Response(null,{status:403});
-    let path=decodePath(u.pathname),bytes,mime;
+    let path=decodePath(u.pathname),bytes,mime,policy=csp;
     if(path.startsWith(".architect/vendor/")){
      bytes=this.vendorData().files.get(path.slice(".architect/vendor/".length));mime=mimeFor(path);
      if(bytes&&mime==="text/css"&&u.searchParams.has("module")){
@@ -158,6 +198,11 @@ class PrototypeRuntime{
      const versioned=/^\.architect\/r\/(\d+)\/(.+)$/.exec(path);
      const ref=/^\/\.architect\/r\/(\d+)\//.exec(new URL(req.referrer||origin).pathname);
      const rev=versioned?.[1]||ref?.[1]||scope.current;const built=scope.revisions.get(rev);if(!built)return new Response(null,{status:404});
+     const name=built.layouts.get(u.href);
+     if(name){
+      const layout=packagedLayout(name);
+      return new Response(req.method==="HEAD"?null:layout.bytes,{headers:{...headers,"Content-Type":"text/html","Content-Security-Policy":layout.policy}});
+     }
      if(versioned)path=versioned[2];
      const asset=built.files.get(path)??(!versioned&&built.webRoot!==undefined?
       built.files.get(built.webRoot+path)??built.files.get("public/"+path):undefined);
@@ -176,9 +221,10 @@ class PrototypeRuntime{
      else if((req.headers.get("sec-fetch-dest")==="document"||req.headers.get("accept")?.includes("text/html"))&&!extname(path)){
       const page=built.files.get(built.page);bytes=page?.bytes||built.html;mime="text/html";
      }
+     if(mime==="text/html"&&built.layouts.size)policy=csp.replace("frame-src 'none'","frame-src "+[...built.layouts.keys()].join(" "));
     }
     if(bytes==null)return new Response(null,{status:404,headers});
-    return new Response(req.method==="HEAD"?null:bytes,{headers:{...headers,"Content-Type":mime,"Content-Length":String(Buffer.byteLength(bytes))}});
+    return new Response(req.method==="HEAD"?null:bytes,{headers:{...headers,"Content-Security-Policy":policy,"Content-Type":mime,"Content-Length":String(Buffer.byteLength(bytes))}});
    }catch{return new Response(null,{status:400,headers});}
   });
  }
@@ -290,7 +336,8 @@ class PrototypeRuntime{
     }
    }
    const catalogue=require("./lab-source-interactions.cjs").readCatalogue(raw.get("architect-preview.json")?.bytes);
-   const result={files,raw,manifest,page,html,webRoot,transforms,total,toolchain:built.toolchain,rootHash,catalogue};
+   const layouts=imageLayouts(manifest,origin,p.revision,page,raw);
+   const result={files,raw,manifest,page,html,webRoot,layouts,transforms,total,toolchain:built.toolchain,rootHash,catalogue};
    const current=await this.available(p,valid);
    if(current){
     const observed=current.revision===p.revision?current:await this.core.call("architecture.revision",{projectId:p.projectId,id:p.id,revision:p.revision});valid();result.designKey=observed.model.ui.key;
@@ -312,6 +359,7 @@ class PrototypeRuntime{
  protect(wc,mounts){
   wc.setWindowOpenHandler(()=>({action:"deny"}));wc.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
   wc.on("will-frame-navigate",e=>{const details=e;try{const u=new URL(details.url),origin=u.protocol+"//"+u.host;const existing=wc.getURL();
+    if(!details.isMainFrame&&allowLayoutFrame(mounts.get(origin),u,new URL(existing)))return;
     if(details.isMainFrame&&mounts.has(origin)&&(!existing.startsWith(SCHEME+":")||new URL(existing).host===u.host))return;}catch{}e.preventDefault();});
   wc.on("will-redirect",e=>e.preventDefault());wc.on("will-attach-webview",e=>e.preventDefault());wc.on("context-menu",e=>e.preventDefault());
   wc.on("before-input-event",(e,input)=>{if((input.control||input.meta)&&["v","c","x"].includes(input.key.toLowerCase())||input.shift&&["Insert","Delete"].includes(input.key))e.preventDefault();});

@@ -1,7 +1,7 @@
 // Deliberately isolated, deterministic renderer fixture. It never uses real
 // workspace files, GitHub credentials, MCP grants or the Electron preload.
 // Unknown calls are recorded and rejected instead of returning fake success.
-function installFixture({empty=false,theme="dark",variant="normal"}={}){
+function installFixture({empty=false,theme="dark",variant="normal",examples=[]}={}){
  if(window!==window.top&&window.origin==="null")return;
  const stamp="2026-01-15T12:00:00Z",p="00000000-0000-4000-8000-000000000001";
  const uid=i=>"00000000-0000-4000-8000-"+String(i).padStart(12,"0");
@@ -15,6 +15,9 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
  ].join("\n\n"):standardBody;
  const root="H:\\Architect QA\\Projects\\a-long-project-directory\\source\\application";
  const notes=Array.from({length:variant==="stress"?32:9},(_,i)=>({id:uid(100+i),projectId:p,title:i===0?"Fixture decision — "+long:i===1?"Fixture standing rule":"Fixture record "+String(i).padStart(2,"0")+" — "+long.slice(0,55),kind:i===0?"Decision":i===1?"Rule":"Note",summary:i===0?"Use independently scoped, persistent project data. "+long:"A concise summary of observed and declared project facts.",body,provenance:"Declared",visibility:i%2?"Local":"AI",revision:"2",archived:false,updatedAt:stamp,ruleArea:i===1?"Desktop":null,occurredOn:null}));
+ const visuals=examples.map(({kind,label,source},i)=>({id:uid(150+i),revision:"1",schemaVersion:1,kind,title:label,payload:{source}}));
+ const releasePlan=visuals.length?notes[0]:null;
+ if(releasePlan)Object.assign(releasePlan,{title:"Release plan",kind:"Note",summary:"Review the delivery process and the staged rollout.",body:visuals.map(b=>"```architect-block\n"+b.id+"@"+b.revision+"\n```").join("\n\n")});
  const archived={...notes[0],id:uid(199),title:"Fixture archived decision",archived:true};
  const projects=Array.from({length:variant==="stress"?11:2},(_,i)=>({id:i===0?p:uid(i+1),name:i===0?"Fixture project — long software workspace name":"Fixture secondary project "+i,root,sequence:"23",updatedAt:stamp}));
  const entity={id:uid(300),projectId:p,name:"Fixture data entity — "+long,kind:"Data entity",status:"Implemented",description:body,revision:"2",archived:false,updatedAt:stamp,model:{fields:Array.from({length:variant==="stress"?12:4},(_,i)=>({id:uid(320+i),name:"field_"+i+"_with_descriptive_identifier",type:i===0?"UUID":"Optional<ValidatedText>",required:i===0,description:"A required user-visible value with stable semantics."}))}};
@@ -53,6 +56,10 @@ function installFixture({empty=false,theme="dark",variant="normal"}={}){
    case"note.list":v=page(filter(variant==="empty-project"?[]:a.archived?[archived]:notes,a),a);break;
    case"note.get":v=[...notes,archived].find(n=>n.id===a.id);break;
    case"note.save":{v={...a,revision:"3",updatedAt:stamp};const at=notes.findIndex(n=>n.id===a.id);if(at<0)notes.unshift(v);else notes[at]=v;break;}
+   case"note.blocks.read":{
+    const items=releasePlan&&a.id===releasePlan.id&&a.revision===releasePlan.revision?visuals.filter(b=>(!a.blockId||a.blockId===b.id)&&(!a.blockRevision||a.blockRevision===b.revision)):[];
+    v=page(items,a);break;
+   }
    case"note.history":v=page([{revision:"2",updatedAt:stamp,archived:false},{revision:"1",updatedAt:stamp,archived:false}],a);break;
    case"note.revision":v=notes.find(n=>n.id===a.id)||notes[0];break;
    case"chronology.list":v=page([{...notes[0],date:"2026-01-15",superseded:false}],a);break;

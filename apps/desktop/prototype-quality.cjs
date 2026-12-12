@@ -18,7 +18,9 @@ async function settleAcquisition({freeze=false}={}){
  const deadline=performance.now()+2200;
  const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
  const timeout=ms=>new Promise(resolve=>setTimeout(resolve,Math.max(1,ms)));
- const pending=()=>root.hasAttribute("data-architect-navigating")||root.dataset.architectReady==="false";
+ const pending=()=>root.hasAttribute("data-architect-navigating")||root.dataset.architectReady==="false"||
+  document.querySelector('iframe.ar-mermaid-layout[src="./drawing-layout.html"],iframe.ar-mermaid-layout[src="./mermaid-layout.html"]');
+ await frame();
  while(pending()&&performance.now()<deadline)await frame();
  if(pending())return {status:"unstable",reason:"Fixture readiness timed out"};
  await frame();await frame();

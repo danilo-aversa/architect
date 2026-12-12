@@ -874,7 +874,9 @@ mod selected_project_tests {
         for pin in [
             json!({"id":"a","revision":"1","into":"kit","rootHash":"h"}),
             json!({"id":"a","revision":"2","into":"kit","rootHash":"h",
-                "aliases":{"Panel.tsx":{"@/Text":"Text.ts"}}})
+                "aliases":{"Panel.tsx":{"@/Text":"Text.ts"}}}),
+            json!({"id":"a","revision":"3","into":"kit","rootHash":"h",
+                "imageLayouts":["drawing-layout.html","mermaid-layout.html"]})
         ] {
             let manifest = json!({"kind":"web-module","entry":"main.tsx","libraryPins":[pin]});
             let decoded: source::SourceManifest = serde_json::from_value(manifest.clone())?;

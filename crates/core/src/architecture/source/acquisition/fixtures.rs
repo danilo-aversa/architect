@@ -1,5 +1,28 @@
 use super::*;
 
+// The same two sample inputs exercise the original reader and independently
+// published components. The props remain ordinary editable source.
+fn images() -> [Value; 2] {
+    [
+        json!({"kind":"diagram","label":"Release flow","source":"flowchart LR\n  A[Prototype] --> B[Review] --> C[Release]"}),
+        json!({"kind":"drawing","label":"Rollout by week","source":r##"<svg xmlns="http://www.w3.org/2000/svg" width="432" height="96" viewBox="0 0 432 96"><rect width="432" height="96" rx="8" fill="#eef2f6"/><path d="M32 68H400" stroke="#90a5bb"/><path d="M32 62L124 58L216 40L308 22L400 14" stroke="#21669c" stroke-width="4" fill="none"/><g fill="#223955" font-family="sans-serif" font-size="12"><text x="32" y="85">Week 1</text><text x="199" y="85">Week 3</text><text x="359" y="85">Week 5</text></g></svg>"##}),
+    ]
+}
+
+pub(super) fn component_props(report: &Report, name: &str) -> Value {
+    if report.entry == CONTENT_VISUALS {
+        let [diagram, drawing] = images();
+        let mut props = match name {
+            "MermaidImage" if report.image_layouts.contains("mermaid-layout.html") => diagram,
+            "VectorImage" if report.image_layouts.contains("drawing-layout.html") => drawing,
+            _ => return json!({}),
+        };
+        props.as_object_mut().unwrap().remove("kind");
+        return props;
+    }
+    json!({})
+}
+
 // Only browser fixture code ships in a saved design. In particular, never
 // acquire the target application's Electron preload or evaluate host scripts.
 pub(super) fn generate(report: &mut Report) -> Result<BTreeMap<String, String>> {
@@ -22,7 +45,7 @@ pub(super) fn generate(report: &mut Report) -> Result<BTreeMap<String, String>> 
             .split_once("// In Electron this file")
             .context("Lab fixture boundary missing")?;
         setup.push_str(browser);
-        setup.push_str("\ninstallFixture({empty,theme,variant:scenario});\n");
+
         let routes = [
             ("knowledge", "Knowledge", vec!["Knowledge"]),
             ("documents", "Documents", vec!["Knowledge", "Documents"]),
@@ -45,9 +68,18 @@ pub(super) fn generate(report: &mut Report) -> Result<BTreeMap<String, String>> 
             scenarios.push((id, label));
             steps.insert(id, path);
         }
+        if report.image_layouts.len() == 2 {
+            setup.push_str(&format!("\ninstallFixture({{empty,theme,variant:scenario,examples:scenario==='visuals'?{}:[]}});\n",serde_json::to_string(&images())?));
+            scenarios.push(("visuals", "Drawings and diagrams"));
+            steps.insert("visuals", vec!["Knowledge", "Release plan"]);
+        } else {
+            setup.push_str("\ninstallFixture({empty,theme,variant:scenario});\n");
+        }
         scenarios.push(("stress", "Long lists"));
         setup.push_str(&format!(
-            "openScreen({}[scenario]);\n",
+            "const route={}[scenario];\n\
+             if(scenario==='visuals' && route && matchMedia('(max-width: 979px)').matches)route.splice(1,0,'Record index');\n\
+             openScreen(route, scenario==='visuals' ? ()=> document.querySelectorAll('img.ar-content-visual').length===2 : undefined);\n",
             serde_json::to_string(&steps)?
         ));
     } else if report.files.contains_key("src/renderer/learning/home.tsx")

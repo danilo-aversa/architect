@@ -9,6 +9,14 @@ pub(super) struct Facts {
     pub imports: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub resources: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub frames: BTreeSet<String>,
+    #[serde(
+        default,
+        rename = "inlineFrame",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub inline_frame: bool,
     pub components: BTreeSet<String>,
     #[serde(default)]
     pub exports: BTreeSet<String>,
@@ -22,6 +30,7 @@ pub(super) struct Facts {
 }
 static CSS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)(?:url\(\s*|@import\s+)["']?([^"'\s)]+)"#).unwrap());
+static INLINE_FRAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\ssrcdoc\s*=").unwrap());
 static URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)\s(?:src|href|poster)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))"#).unwrap()
 });
@@ -169,6 +178,44 @@ fn literal<'a>(n: Node, src: &'a str) -> Option<&'a str> {
     let s = &src[n.byte_range()];
     (s.len() >= 2 && (n.kind() == "string" || n.kind() == "template_string" && !s.contains('$')))
         .then(|| &s[1..s.len() - 1])
+}
+
+// Frame URLs are diagnostics, never import edges. Do not retain external
+// addresses, inline content or query parameters in the acquisition report.
+fn frame(url: &str) -> String {
+    if url.contains(':') || url.starts_with("//") {
+        "external document".into()
+    } else if url.contains(['?', '#']) || url.len() > 256 || url.is_empty() {
+        "embedded document".into()
+    } else {
+        url.into()
+    }
+}
+
+// Read only literal branches. Conditions and other expressions are never run.
+fn jsx_urls<'a>(n: Node, src: &'a str, depth: usize, urls: &mut Vec<&'a str>) -> bool {
+    if let Some(value) = literal(n, src) {
+        urls.push(value);
+        return true;
+    }
+    if depth >= 10 {
+        return false;
+    }
+    match n.kind() {
+        "jsx_expression" | "parenthesized_expression" => n
+            .named_child(0)
+            .is_some_and(|v| jsx_urls(v, src, depth + 1, urls)),
+        "ternary_expression" => {
+            let mut complete = true;
+            for field in ["consequence", "alternative"] {
+                complete &= n
+                    .child_by_field_name(field)
+                    .is_some_and(|v| jsx_urls(v, src, depth + 1, urls));
+            }
+            complete
+        }
+        _ => false,
+    }
 }
 
 // A changing query or final record identifier does not change the service
@@ -695,7 +742,7 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                     let tag = &src[name.byte_range()];
                     if matches!(
                         tag,
-                        "img" | "source" | "audio" | "video" | "track" | "image" | "a"
+                        "img" | "source" | "audio" | "video" | "track" | "image" | "a" | "iframe"
                     ) {
                         let mut cursor = n.walk();
                         for attr in n
@@ -705,8 +752,21 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                             if let (Some(key), Some(value)) =
                                 (attr.named_child(0), attr.named_child(1))
                             {
+                                if tag == "iframe" && &src[key.byte_range()] == "srcDoc" {
+                                    facts.inline_frame = true;
+                                }
                                 if matches!(&src[key.byte_range()], "src" | "poster" | "href") {
-                                    if let Some(url) = literal(value, src) {
+                                    let mut urls = Vec::new();
+                                    let known = jsx_urls(value, src, 0, &mut urls);
+                                    if tag == "iframe" {
+                                        facts.frames.extend(urls.into_iter().map(frame));
+                                        if !known {
+                                            facts.dynamic = true;
+                                            facts.frames.insert("dynamic document".into());
+                                        }
+                                        continue;
+                                    }
+                                    for url in urls {
                                         if tag == "a" {
                                             route(facts, url);
                                             if !matches!(
@@ -800,24 +860,35 @@ pub(super) fn inspect_with_seed(path: &str, seed: &str, src: &str) -> Result<(St
                         &mut facts.imports,
                     );
                 }
+                // An inline document is part of the source. It doesn't load a
+                // frame URL, even if a fallback src attribute is also present.
+                let inline_frame = tag == "iframe" && INLINE_FRAME.is_match(raw);
+                facts.inline_frame |= inline_frame;
                 if matches!(tag, "img" | "source") {
                     srcset_imports(raw, &mut facts.imports);
                 }
-                if matches!(
-                    tag,
-                    "link"
-                        | "script"
-                        | "img"
-                        | "source"
-                        | "video"
-                        | "audio"
-                        | "a"
-                        | "image"
-                        | "track"
-                ) {
+                if !inline_frame
+                    && matches!(
+                        tag,
+                        "link"
+                            | "script"
+                            | "img"
+                            | "source"
+                            | "video"
+                            | "audio"
+                            | "a"
+                            | "image"
+                            | "track"
+                            | "iframe"
+                    )
+                {
                     for cap in URL.captures_iter(raw) {
                         if let Some(v) = cap.iter().skip(1).flatten().next() {
                             let url = v.as_str();
+                            if tag == "iframe" {
+                                facts.frames.insert(frame(url));
+                                continue;
+                            }
                             if tag == "a" {
                                 route(&mut facts, url);
                             }
@@ -875,6 +946,44 @@ pub(super) fn inspect_with_seed(path: &str, seed: &str, src: &str) -> Result<(St
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn embedded_documents_are_not_imports() {
+        let (_,facts)=inspect("view.tsx",r#"
+            const view=<><iframe src={ok ? ("./drawing-layout.html") : ready ? './mermaid-layout.html' : remote()}/>
+            <img src={dark ? './dark.svg' : './light.svg'}/></>"#).unwrap();
+        assert_eq!(
+            facts.frames,
+            BTreeSet::from([
+                "./drawing-layout.html".into(),
+                "./mermaid-layout.html".into(),
+                "dynamic document".into()
+            ])
+        );
+        assert!(facts.dynamic);
+        assert!(facts.imports.is_empty());
+        assert_eq!(
+            facts.resources,
+            BTreeSet::from(["./dark.svg".into(), "./light.svg".into()])
+        );
+        let (_,html)=inspect("index.html",r#"<iframe src="inner.html"></iframe><iframe src="https://example.test?token=x"></iframe><iframe src="inner.html?secret"></iframe>"#).unwrap();
+        let (_, embedded) = inspect(
+            "index.html",
+            r#"<iframe src="fallback" srcdoc='<p>Inline</p>'></iframe>"#,
+        )
+        .unwrap();
+        assert!(embedded.inline_frame);
+        assert!(embedded.frames.is_empty());
+        assert!(html.imports.is_empty());
+        assert_eq!(
+            html.frames,
+            BTreeSet::from([
+                "inner.html".into(),
+                "external document".into(),
+                "embedded document".into()
+            ])
+        );
+    }
+
     #[test]
     fn infer_only_literal_collections_and_direct_json_fields() {
         let (_, facts) = inspect("app.ts", r#"
