@@ -16,7 +16,7 @@ For a clipped task summary use `assigned_work` on a worker connection. When the 
 | --- | --- | --- |
 | Find a diagram by title | `search_project` with `domains=["contentBlocks"]` | Use the hit's parent `id`, `revision`, `documentId` when present, `blockId` and `blockRevision` in `read_content_blocks` with `view="source"`. |
 | Find a block within a selected document | `read_content_blocks` with `documentId` and `query` | Here `parentId` and `parentRevision` identify the section. The hit's own `id` and `revision` identify the block. |
-| Find one register result | If column IDs are unknown, use `shared_register_info({})` or `shared_register_info({"columnNames":["Case","Expected result"]})` with the actual headings. | Pass the returned column UUIDs in `query_register` as `columnIds` with the key as `query`. Match the returned key exactly. Read the cell when the value is omitted or truncated. |
+| Find one register result | If column IDs are unknown, use `shared_register_info({})` or `shared_register_info({"columnNames":["Case","Expected result"]})` with the actual headings. | Map the matching `items[].id` into `query_register.columnIds` and pass the key as `query`. Match the returned key exactly. Read the cell when the value is omitted or truncated. |
 | Check whether a direction still applies | `decision_links` on the cited decision | Follow visible successors and read their rationale. Missing visibility is an open question. |
 
 ## Compare approaches
