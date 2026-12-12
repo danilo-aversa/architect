@@ -759,6 +759,22 @@ mod tests{
     }
 
     #[test]
+    fn body_comparisons_require_both_revisions_to_be_shared() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let project_id = project(c,"Private draft");
+        let mut note = add(c,&project_id,"Timetable","Local","Unpublished");
+        note["visibility"] = json!("AI");
+        note["body"] = json!("Published");
+        let shared = save_note(c,&note)?;
+        let args = json!({"projectId":project_id,"id":shared["id"],"sinceRevision":"1"});
+        assert!(get(c,&args).is_err());
+        assert_eq!(get(c,&json!({"sinceRevision":"2","id":shared["id"],"projectId":project_id}))?["bodyDiff"],"");
+        archive_note(c,&json!({"projectId":project_id,"id":shared["id"],"revision":"2"}),true)?;
+        assert!(get(c,&args).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn body_comparisons_signal_changed_metadata_and_only_visible_successors() -> Result<()> {
         let c = &mut init(Connection::open_in_memory()?)?;
         let p = project(c,"Seasonal timetable");
@@ -795,22 +811,6 @@ mod tests{
         assert_eq!(diff["supersededBy"]["id"],next["id"]);
         archive_note(c,&json!({"projectId":p,"id":next["id"],"revision":"2"}),true)?;
         assert_eq!(get(c,&query)?.get("supersededBy"),Some(&Value::Null));
-        Ok(())
-    }
-
-    #[test]
-    fn body_comparisons_require_both_revisions_to_be_shared() -> Result<()> {
-        let c = &mut init(Connection::open_in_memory()?)?;
-        let project_id = project(c,"Private draft");
-        let mut note = add(c,&project_id,"Timetable","Local","Unpublished");
-        note["visibility"] = json!("AI");
-        note["body"] = json!("Published");
-        let shared = save_note(c,&note)?;
-        let args = json!({"projectId":project_id,"id":shared["id"],"sinceRevision":"1"});
-        assert!(get(c,&args).is_err());
-        assert_eq!(get(c,&json!({"sinceRevision":"2","id":shared["id"],"projectId":project_id}))?["bodyDiff"],"");
-        archive_note(c,&json!({"projectId":project_id,"id":shared["id"],"revision":"2"}),true)?;
-        assert!(get(c,&args).is_err());
         Ok(())
     }
 
