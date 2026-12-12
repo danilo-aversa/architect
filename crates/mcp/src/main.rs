@@ -661,7 +661,7 @@ impl Architect {
     async fn search_architecture(&self, Parameters(a):Parameters<ArchitectureSearch>)->CallToolResult {self.call("architecture.shared.search",a).await}
     #[tool(description="Read architecture metadata, a description, a JSON model, or a named operation, data field or state. Continue UTF-8 windows with bodyOffset and revision.")]
     async fn get_architecture_entity(&self, Parameters(a):Parameters<ArchitectureGet>)->CallToolResult {self.call("architecture.shared.get",a).await}
-    #[tool(description="Get compact incoming/outgoing architecture relations and AI-visible Knowledge pointers. For source links request targetKind=source; requires separate repository grant and original generation for continuation. Request targetKind=document or section only with a shared document, or work with collaboration sharing. Source pointers are indexed evidence, not proof of implementation.")]
+    #[tool(description="Read architecture links and visible Knowledge pointers. For indexed anchors use targetKind=source with repository access. Continue at offset=nextSourceOffset from a task or nextOffset from a page with the same id and generation. Document and section links require a shared document. Work links require collaboration.")]
     async fn architecture_relationships(&self, Parameters(a):Parameters<ArchitectureRelations>)->CallToolResult {self.call("architecture.shared.relations",a).await}
     #[tool(description="Architecture write grant: Create an authored entity with client UUID and full validated model; UI pattern includes structured UI/UX. Read back before retrying.")]
     async fn create_architecture_entity(&self, Parameters(a):Parameters<ArchitectureCreate>)->CallToolResult {self.call("architecture.shared.create",a).await}

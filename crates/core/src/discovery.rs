@@ -249,36 +249,71 @@ fn work_references(c: &Connection, project: &str, links: &str, document: Option<
     }
     Ok(shortened)
 }
-// Expand linked components through the same snapshot-validated view used by
-// architecture_relationships. A missing repository index cannot block a task.
-fn component_sources(c: &Connection, project: &str, scope: &Value, result: &mut Value, budget: usize) -> Result<()> {
-    let Some(repository) = scope["repositoryScope"].as_str() else { return Ok(()); };
+// Every preview is a prefix of architecture_relationships(targetKind=source).
+// Leave a usable offset only when the packet also carries the scan generation.
+fn append_source(item: &mut Value, anchor: &Value, more: bool, spare: &mut usize) -> Result<()> {
+    let mut next = item.clone();
+    let fields = next.as_object_mut().unwrap();
+    let sources = fields.entry("sources").or_insert_with(|| json!([])).as_array_mut().unwrap();
+    sources.push(anchor.clone());
+    let count = sources.len();
+    if more {
+        fields.insert("nextSourceOffset".into(), json!(count));
+    } else {
+        fields.remove("sourcesOmitted");
+        fields.remove("nextSourceOffset");
+    }
+    let cost = context::wire_size(&next)?.saturating_sub(context::wire_size(item)?);
+    if cost <= *spare {
+        *item = next;
+        *spare -= cost;
+    }
+    Ok(())
+}
+
+// A missing repository index cannot block a task. Defer the last anchor of
+// short lists so it never displaces a handoff, GitHub link or search hit.
+fn component_sources(c: &Connection, project: &str, scope: &Value, result: &mut Value, budget: usize) -> Result<Vec<(usize,Value)>> {
+    const PREVIEW: usize = 2;
+    let Some(repository) = scope["repositoryScope"].as_str() else { return Ok(Vec::new()); };
     let args=json!({"repositoryScope":repository,"budgetBytes":4096});
     let mut expanded=HashSet::new();
+    let mut pages=Vec::new();
     for index in 0..result["linkedArchitecture"].as_array().unwrap().len() {
         let entity=result["linkedArchitecture"][index]["id"].as_str().unwrap().to_owned();
         if !expanded.insert(entity.clone()) { continue; }
-        let page=match architecture::shared_sources(c,project,&entity,&args,2,0) {
+        let page=match architecture::shared_sources(c,project,&entity,&args,(PREVIEW+1) as i64,0) {
             Ok(page) => page,
             Err(_) => { result["linksOmitted"]=json!(true); break; },
         };
-        let items=page["items"].as_array().unwrap();
-        if items.is_empty() { continue; }
-        let item=&mut result["linkedArchitecture"][index];
-        item["sources"]=json!(items.iter().map(|edge| &edge["source"]).collect::<Vec<_>>());
-        if page["nextOffset"].is_number() { item["sourcesOmitted"]=json!(true); }
+        if page["items"].as_array().unwrap().is_empty() { continue; }
+        result["linkedArchitecture"][index]["sourcesOmitted"]=json!(true);
         if !context::fits(result,budget)? {
-            let item=result["linkedArchitecture"][index].as_object_mut().unwrap();
-            item.remove("sources");
-            item.insert("sourcesOmitted".to_owned(),json!(true));
-            if !context::fits(result,budget)? {
-                result["linkedArchitecture"][index].as_object_mut().unwrap().remove("sourcesOmitted");
-                result["linksOmitted"]=json!(true);
-            }
+            result["linkedArchitecture"][index].as_object_mut().unwrap().remove("sourcesOmitted");
+            result["linksOmitted"]=json!(true);
             break;
         }
+        pages.push((index,page));
     }
-    Ok(())
+    // Give each component a first anchor before spending space on second anchors.
+    let mut spare = budget.saturating_sub(context::wire_size(result)?);
+    for position in 0..PREVIEW {
+        for (index,page) in &pages {
+            let item = &mut result["linkedArchitecture"][*index];
+            if item["sources"].as_array().map_or(0, Vec::len) != position { continue; }
+            let anchors = page["items"].as_array().unwrap();
+            if let Some(edge) = anchors.get(position) {
+                let more = position + 1 < anchors.len() || page["nextOffset"].is_number();
+                append_source(item, &edge["source"], more, &mut spare)?;
+            }
+        }
+    }
+    // Only keep an extra anchor if it would finish the component in one step.
+    Ok(pages.into_iter().filter_map(|(index,mut page)| {
+        (page["nextOffset"].is_null() && page["items"][PREVIEW].is_object()
+            && result["linkedArchitecture"][index]["nextSourceOffset"] == PREVIEW)
+            .then(|| (index, page["items"][PREVIEW]["source"].take()))
+    }).collect())
 }
 fn task_architecture(c:&Connection,p:&str,w:&str,knowledge_ids:&[String],limit:i64,offset:i64)->Result<Vec<Value>> {
     let mut st=c.prepare("SELECT a.id,a.name,a.kind,a.status,a.revision,e.relation,
@@ -414,6 +449,7 @@ pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> 
     let hits = found.as_ref().filter(|_| a["query"].is_string())
         .and_then(|v| v["items"].as_array()).map(Vec::as_slice).unwrap_or_default();
     let shortened=work_references(c,p,work["links"].as_str().unwrap_or(""),scope["documentId"].as_str(),hits,&mut result,b)?;
+    let mut last_sources = Vec::new();
     if scope["architecture"]==true{
         let knowledge_ids = result["linkedKnowledge"].as_array().into_iter().flatten()
             .filter_map(|v| v["id"].as_str().map(str::to_owned)).collect::<Vec<_>>();
@@ -424,7 +460,7 @@ pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> 
             if !context::fits(&result,b)?{result["linkedArchitecture"].as_array_mut().unwrap().pop();break;}
         }
         result["linkedMore"]=json!(result["linkedArchitecture"].as_array().unwrap().len()<rows.len());
-        component_sources(c,p,scope,&mut result,b)?;
+        last_sources = component_sources(c,p,scope,&mut result,b)?;
     }
     let mut optional_budget = b;
     if scope["githubScope"].is_string(){
@@ -536,6 +572,12 @@ pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> 
         let excess = used.saturating_sub(target).min(reclaim);
         if excess > 0 {
             result["work"]["objectiveExcerpt"] = json!(clip("objective",len - excess));
+        }
+    }
+    if !last_sources.is_empty() {
+        let mut spare = b.saturating_sub(context::wire_size(&result)? + 256);
+        for (index,anchor) in last_sources {
+            append_source(&mut result["linkedArchitecture"][index], &anchor, false, &mut spare)?;
         }
     }
     let reply=packet::finish(result,scope,&query,a["knownPacketRevision"].as_str(),b)?;
