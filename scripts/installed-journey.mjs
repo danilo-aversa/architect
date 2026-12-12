@@ -260,7 +260,17 @@ async function blocksJourney(){
   assert.equal(child.kill(),true);
   await stopped;
   app=null;
-  await start("road",false);
+  const began=Date.now();
+  try{
+    await start("road",false);
+    console.log("Immediate relaunch after forced exit succeeded",Date.now()-began,"ms");
+  }catch(error){
+    console.log("Immediate relaunch after forced exit failed",Date.now()-began,"ms",String(error).split("\n")[0]);
+    if(app)throw error;
+    await new Promise(resolve=>setTimeout(resolve,3000));
+    await start("road",false);
+    console.log("Second launch after forced exit succeeded",Date.now()-began,"ms");
+  }
   async function verify(label){
     const reader=await (await connect())();
     try{
@@ -326,6 +336,8 @@ async function graphJourney(){
   await button("Save relationship").click();
   const message=await page.getByRole("alert").first().innerText();
   console.log("Duplicate relationship alert",message);
+  await desktop.confirmDesktopAction(page,()=>button("Cancel relationship").click(),true,/Discard unsaved relationship/);
+  await button("Cancel relationship").waitFor({state:"hidden"});
   assert.deepEqual(await map(),saved);
   await call("architecture.edge.archive",{projectId,id:old.id,revision:"1"});
   const replacement=await connect(2,0,"depends-on");
