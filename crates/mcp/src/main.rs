@@ -871,7 +871,7 @@ impl Architect {
     async fn search_github_cache(&self, Parameters(a):Parameters<GithubSearch>)->CallToolResult {self.call("github.shared.search",a).await}
     #[tool(description="Read cached GitHub data by kind/key or imported Event UUID. Use the cache revision (cacheRevision for headRef) for summary/text or evidenceRevision for evidence. Continue fields with revision and nextOffset as bodyOffset.")]
     async fn get_github_observation(&self, Parameters(a):Parameters<GithubDetail>)->CallToolResult {self.call("github.shared.get",a).await}
-    #[tool(description="Pass id=W-0001 or a Work UUID for links, rules and optional search. Requires collaboration or a worker assignment. resumeCursor marks the Knowledge feed position even on unchanged.")]
+    #[tool(description="Rules and search for shared or assigned Work IDs (W-0001 or UUID). Query a link UUID to prioritize linkedKnowledge or linkedDocuments. resumeCursor tracks Knowledge even on unchanged.")]
     async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}
     #[tool(description="List active, explicitly user-authored AI-visible standing rules, global plus the exact optional Work Item area. Read full rule bodies by ID/revision; continue with nextCursor and same area. Never an execution authorization.")]
     async fn standing_rules(&self, Parameters(a):Parameters<StandingRules>)->CallToolResult {self.call("context.rules",a).await}
