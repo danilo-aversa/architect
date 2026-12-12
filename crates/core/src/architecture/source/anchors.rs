@@ -67,6 +67,10 @@ fn jsx(src: &str, ts: bool) -> Result<Vec<Value>> {
 }
 
 fn html(src: &str) -> Vec<Value> {
+    visit_html(src, |_,_,_| {})
+}
+
+pub(super) fn visit_html(src: &str, mut visit: impl FnMut(&str,usize,usize)) -> Vec<Value> {
     let bytes = src.as_bytes();
     let lower = src.to_ascii_lowercase();
     let mut at = 0;
@@ -145,6 +149,7 @@ fn html(src: &str) -> Vec<Value> {
                 candidates.push(val);
             }
         }
+        visit(tag,start,at);
         for a in candidates {
             found.push(json!([a, start, at]));
         }
@@ -266,7 +271,9 @@ pub(super) fn resolve(c: &Connection, p: &str, a: &Value, b: usize) -> Result<Va
         let (k, v) = param
             .split_once('=')
             .context("Invalid reference parameter")?;
-        let v = decoded(v)?;
+        // The F1 picker serializes the query with URLSearchParams. A literal
+        // plus is %2B and a space is +. Path segments use encodeURIComponent.
+        let v = decoded(&v.replace('+', " "))?;
         match k {
             "r" if requested.is_none() => {
                 ensure!(

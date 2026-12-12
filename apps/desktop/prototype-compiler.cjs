@@ -22,9 +22,15 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
    sourcePackages.set(name,meta);
   }else if(vendor.versions[name]!==version)throw Error("Offline dependency unavailable: "+name+"@"+version);
  }
- const context=createHash("sha256").update(JSON.stringify([ts.version,[...paths].sort(),deps,vendor,descriptors.map(f=>f.hash)])).digest("hex");
+ const acquired=manifest.provenance?.acquisition==="repository-v1";
+ const aliases=acquired?manifest.provenance.aliases:undefined;
+ const environment={MODE:"production",DEV:false,PROD:true,SSR:false,BASE_URL:"/"};
+ if(acquired)for(const [key,value] of Object.entries(manifest.provenance.browserEnv??{}))if(/^VITE_[A-Z0-9_]+$/.test(key)&&typeof value==="string")environment[key]=value;
+ const context=createHash("sha256").update(JSON.stringify([ts.version,acquired,environment,aliases,[...paths].sort(),deps,vendor,descriptors.map(f=>f.hash)])).digest("hex");
  const packageName=s=>s.startsWith("@")?s.split("/").slice(0,2).join("/"):s.split("/")[0];
  function specifier(spec,from){
+  const alias=aliases?.[from]?.[spec];
+  if(typeof alias==="string"&&paths.has(alias))spec="/"+alias;
   if(!spec.startsWith(".")&&!spec.startsWith("/")){
    const pkg=packageName(spec);
    if(!Object.hasOwn(deps,pkg))throw Error(from+": undeclared browser import "+spec);
@@ -39,7 +45,7 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
    spec="/"+posix.join("vendor",pkg,target);
 
   }
-  const normalized=posix.normalize(spec.startsWith("/")?spec.slice(1):posix.join(posix.dirname(from),spec));
+  const normalized=posix.normalize(spec.startsWith("/")?spec.slice(1):posix.join(posix.dirname(from),spec)).replace(/\/$/,"");
   const nodeNext=/\.m?js$/.test(normalized)?[".ts",".tsx",".jsx"].map(ext=>normalized.replace(/\.m?js$/,ext)):[];
   const options=[normalized,...nodeNext,...[".ts",".tsx",".jsx",".js",".mjs",".json","/index.ts","/index.tsx","/index.js","/index.jsx"].map(ext=>normalized+ext)];
   const found=options.find(p=>paths.has(p));
@@ -53,6 +59,17 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
  function rewrite(code,from){
   const tree=ts.createSourceFile(from+".mjs",code,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),replacements=[];
   function walk(n){let lit;
+   if(acquired&&ts.isPropertyAccessExpression(n)&&n.expression.kind===ts.SyntaxKind.MetaProperty&&n.name.text==="env"){
+    replacements.push([n.getStart(tree),n.getEnd(),"("+JSON.stringify(environment)+")"]);
+    return;
+   }
+   if(acquired&&ts.isCallExpression(n)&&ts.isPropertyAccessExpression(n.expression)&&n.expression.expression.kind===ts.SyntaxKind.MetaProperty&&n.expression.name.text==="glob"){
+    const arg=n.arguments[0];
+    if(n.arguments.length!==1||!arg||!ts.isStringLiteralLike(arg)||/[*?{}]/.test(arg.text))throw Error(from+": only literal module paths are supported for import.meta.glob");
+    const id=JSON.stringify(arg.text),resolved=JSON.stringify(specifier(arg.text,from));
+    replacements.push([n.getStart(tree),n.getEnd(),"({["+id+"]:()=>import("+resolved+")})"]);
+    return;
+   }
    if(ts.isImportDeclaration(n)||ts.isExportDeclaration(n))lit=n.moduleSpecifier;
    else if(ts.isCallExpression(n)&&n.expression.kind===ts.SyntaxKind.ImportKeyword)lit=n.arguments[0];
    if(lit&&ts.isStringLiteralLike(lit))replacements.push([lit.getStart(tree),lit.getEnd(),JSON.stringify(specifier(lit.text,from))]);

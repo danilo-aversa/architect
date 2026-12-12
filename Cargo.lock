@@ -57,6 +57,7 @@ dependencies = [
  "jsonc-parser",
  "notify",
  "pulldown-cmark",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

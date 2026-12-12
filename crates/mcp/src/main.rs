@@ -1,6 +1,6 @@
 //! Local MCP transport. The desktop owns the database and authorizes every call.
 mod source;
-use source::{PrototypeSourceRead, SourceEdit, SourceOp, SourcePurge, ResolveElement, SourcePreview};
+use source::{AcquirePrototype, PrototypeSourceRead, SourceEdit, SourceOp, SourcePurge, ResolveElement, SourcePreview};
 use anyhow::{anyhow, ensure, Context, Result};
 use rmcp::{handler::server::wrapper::Parameters, model::{CallToolResult, ContentBlock}, schemars, tool, tool_router, ServiceExt, transport::stdio};
 use serde::{Deserialize, Serialize};
@@ -638,6 +638,8 @@ impl Architect {
     async fn read_prototype(&self, Parameters(a):Parameters<PrototypeRead>)->CallToolResult {self.call("architecture.shared.prototype.read",a).await}
     #[tool(description="Architecture write grant. Edit a prototype at its exact record revision. Native operations: putFrame, renameFrame, removeFrame, putNode, removeNode, setInitial. External: useProjectLibrary {libraryEntityId,libraryEntityRevision} on an empty prototype; addExternalScreen {screenId,name,scenario:{width,height,theme}}; renameExternalScreen {screenId,name}; setExternalScenario {screenId,scenario}; setExternalInitial/removeExternalScreen {screenId}; putExternalNode {screenId,node:{id,componentKey,componentRevision,props,slots}}; setExternalRoot {screenId,nodeId}; setExternalProperty {screenId,nodeId,property,value} (null removes); setExternalSlot {screenId,nodeId,slot,children}; removeExternalNode {screenId,nodeId}. Each includes op. Atomic validated design changes only; source baselines preserved; no code execution or source writes. Read returned revision before next batch.")]
     async fn edit_prototype(&self, Parameters(a):Parameters<PrototypeEdit>)->CallToolResult {self.call("architecture.shared.prototype.edit",a).await}
+    #[tool(description="Acquire editable browser source from this project's shared indexed repository. Pin repository_overview generation. Discover entry points, import an application with a fresh id and requestId, refresh at an exact revision, publish a component module to Design Library, or export a unified diff of approvedPaths without applying it. Requires repository and Architecture write sharing. Inspect architect-acquisition.json, edit_prototype_source and ui_source_preview for follow-up.")]
+    async fn acquire_prototype(&self, Parameters(a):Parameters<AcquirePrototype>)->CallToolResult {self.call("architecture.shared.prototype.source.acquire",a).await}
     #[tool(description="Read a source prototype manifest and paged file tree, or a byte window of one file. Use the same revision and returned nextOffset for continuation. Architecture read grant.")]
     async fn read_prototype_source(&self, Parameters(a):Parameters<PrototypeSourceRead>)->CallToolResult {self.call("architecture.shared.prototype.source.read",a).await}
     #[tool(description="Create or update an executable source prototype. Commit an atomic file/manifest batch with a UUID requestId, caller-generated id and exact revision (omit revision on create). Stage large bytes via upload, then put by uploadId. Architecture write grant.")]
