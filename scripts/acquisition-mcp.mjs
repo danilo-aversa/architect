@@ -29,6 +29,7 @@ try{
  await write("start.js",'import "@/Panel"; fetch("/api/tasks");');
  await write("tsconfig.json",JSON.stringify({compilerOptions:{paths:{"@/*":["./*"]}}}));
  await write("Panel.tsx",'export function Panel(){return <button>Start</button>}');
+ await write("embed.tsx",`export function Embed(){return <><iframe src={ok ? "./drawing-layout.html" : "https://example.test?token=hidden"}/><iframe srcDoc="inline"/></>}`);
  await write("unavailable.ts",'import "@fontsource/jetbrains-mono/600.css";');
  await write(".env","DO_NOT_IMPORT");await write("secret.ts","never imported");
  const git=(...args)=>execFileSync("git",args,{cwd:root,windowsHide:true,encoding:"utf8"}).trim();
@@ -69,6 +70,13 @@ try{
  assert.equal((await author.raw(name,{operation:"discover",generation:randomUUID()})).isError,true);
  const unavailable=await acquire("import",{id:randomUUID(),requestId:randomUUID(),entry:"unavailable.ts"});
  assert.equal(unavailable.acquisition.missing,1,"A weight absent from the bundled family must be reported");
+ const embed=await acquire("import",{id:randomUUID(),requestId:randomUUID(),entry:"embed.tsx"});
+ assert.equal(embed.acquisition.missing,2);
+ const embedded=await author.call("read_prototype_source",{id:embed.id,revision:"1",path:"architect-acquisition.json"});
+ assert.doesNotMatch(embedded.text,/example\.test|hidden|imageLayouts/);
+ const frames=JSON.parse(embedded.text).files["embed.tsx"];
+ assert.equal(frames.inlineFrame,true);
+ assert.deepEqual(frames.frames,["./drawing-layout.html","external document"]);
  const initial=await acquire("import",{id,requestId});
  assert.equal(initial.revision,"1");assert.equal(initial.acquisition.files,4);
  assert.deepEqual(await acquire("import",{id,requestId}),initial);

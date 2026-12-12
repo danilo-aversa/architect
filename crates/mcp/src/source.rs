@@ -53,6 +53,9 @@ struct LibraryPin {
     /// Preserve per-file import mappings returned with the pinned component.
     #[serde(skip_serializing_if = "Option::is_none")]
     aliases: Option<BTreeMap<String, BTreeMap<String, String>>>,
+    /// Packaged image renderers used by this pinned source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_layouts: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]

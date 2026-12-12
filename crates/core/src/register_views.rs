@@ -62,7 +62,7 @@ fn normalize(c: &Connection, register: &str, data: &Value) -> Result<Value> {
         };
         result.push(json!({"id":key,"width":width}));
     }
-    let filters=normalize_filters(&allowed,data.get("filters"))?;
+    let filters=normalize_filters(&allowed,data.get("filters"),None)?;
     let mut settings=json!({"query":query,"direction":direction,"sortColumnId":sort,"columns":result});
     if !filters.is_empty() { settings["filters"]=json!(filters); }
     Ok(settings)

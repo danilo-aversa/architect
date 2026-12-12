@@ -590,6 +590,9 @@ fn apply(
             if let Some(aliases) = published["provenance"]["aliases"].as_object() {
                 pin["aliases"] = json!(aliases);
             }
+            if let Some(pages) = published["provenance"]["imageLayouts"].as_array() {
+                pin["imageLayouts"] = json!(pages);
+            }
             if let Some(needed) = published["dependencies"].as_object() {
                 let deps = m
                     .as_object_mut()

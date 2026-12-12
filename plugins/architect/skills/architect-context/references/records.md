@@ -10,6 +10,8 @@ With an explicit document write grant, use update_document_section with document
 
 Use `query_register` with a known view or column IDs. If the schema offers `columnNames`, pass 1–8 exact headings instead of IDs. The response pairs headings with stable `columnIds` in request order. Use those IDs for further pages, filters and edits. On older bridges or for missing headings, resolve the names together with `shared_register_info`. Include the key column and verify the exact match before updating.
 
+For several keys, when supported, call `query_register({"columnNames":["Case","Observed"],"filters":[{"columnName":"Case","operator":"in","value":["C-12","C-87"]}]})`. Use one set of 1–16 distinct values of the column's type. Each row's `matchIndex` starts at zero in the requested list. Optional `matchCounts` follows that order for a complete result. Zero indicates no match under these filters. Counts above one mean multiple rows. Otherwise follow every `nextOffset` before counting and check for intervening changes.
+
 `shared_register_info` supports `viewQuery` for a view name fragment. A saved view applies its current filters, sorting and visible columns. Continue with the returned viewId and viewRevision. get_register_column gives select options. get_register_cell returns typed value and revision. Use bodyOffset for longer text.
 
 ## Write only the requested change
