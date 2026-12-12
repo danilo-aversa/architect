@@ -5,6 +5,7 @@ use anyhow::{anyhow, ensure, Context, Result};
 use rmcp::{handler::server::wrapper::Parameters, model::{CallToolResult, ContentBlock}, schemars, tool, tool_router, ServiceExt, transport::stdio};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{io::Read, path::{Path,PathBuf}, sync::{Arc,Mutex}, time::Duration};
 use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, net::TcpStream, time::timeout};
 
@@ -48,6 +49,16 @@ fn limit_tool_result(result: CallToolResult, budget: Option<u64>) -> CallToolRes
 }
 
 impl Architect {
+    // Fingerprint the actual schema published by rmcp (including nested step types).
+    fn preview_fingerprint() -> &'static str {
+        static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        HASH.get_or_init(|| {
+            let router = Self::tool_router();
+            let schema = &router.get("ui_source_preview").expect("preview tool").input_schema;
+            format!("{:x}", Sha256::digest(serde_json::to_vec(schema).expect("JSON schema")))
+        })
+    }
+
     async fn request(&self, method:&str, mut params:Value) -> Result<Value> {
         let config=read_config(&self.config_path)?;
         {
@@ -66,7 +77,9 @@ impl Architect {
         let response=timeout(Duration::from_secs(seconds),async {
             let mut stream=TcpStream::connect(("127.0.0.1",config.port)).await?;
             stream.write_all(&frame).await?;
-            let cap=if method=="ui.screenshot"{3*1024*1024}else{65536};
+            // Both paths carry a bounded 2 MiB PNG encoded as base64.
+            let image = method=="ui.screenshot" || method=="ui.compare" && params["includeDiff"]==true;
+            let cap=if image{3*1024*1024}else{65536};
             let mut reader=BufReader::new(stream).take((cap+1) as u64);
             let mut reply=Vec::new(); reader.read_until(b'\n',&mut reply).await?;
             ensure!(!reply.is_empty() && reply.len()<=cap && reply.ends_with(b"\n"),"Invalid desktop reply");
@@ -93,8 +106,21 @@ impl Architect {
             Ok(value) => value,
             Err(error) => return limit_tool_result(tool_error(error), budget),
         };
+        if matches!(method, "context.overview" | "ui.list") {
+            if !value["lab"].is_object() {
+                value["lab"] = json!({"status":"legacy-host","version":null});
+            }
+            value["lab"]["bridgeContract"] = json!(2);
+            value["lab"]["schemaSha256"] = json!(Self::preview_fingerprint());
+        }
         let bounded = |v: &Value| limit_tool_result(CallToolResult::success(vec![ContentBlock::text(v.to_string())]), budget);
         let result = bounded(&value);
+        if method=="context.overview" && result.is_error==Some(true) {
+            // Preserve the original compact overview for small legacy budgets.
+            value.as_object_mut().map(|v| v.remove("lab"));
+            let compact = bounded(&value);
+            if compact.is_error != Some(true) { return compact; }
+        }
         // Desktop adds live capabilities after Core budgets the overview.
         if method == "context.overview" && result.is_error == Some(true)
             && value.as_object_mut().and_then(|v| v.remove("resumeCursor")).is_some() {
@@ -340,9 +366,9 @@ struct RepositoryChanges {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct RepositorySearch {
-    /// Targeted path, syntax name or text term; never enumerate an entire project by default.
+    /// Path fragment, name or term. For coverage, use the index name, e.g. symbols.
     query:String,
-    /// files, symbols, imports, calls, references (observed Rust and TypeScript types, Rust constructions and patterns), or text (lexical terms from files without a syntax grammar)
+    /// files, symbols, imports, calls, references (Rust/TypeScript types), text (files without a syntax grammar), or coverage (incomplete files and reasons).
     kind:Option<String>,
     /// contains (default) or exact (case-sensitive syntax name or text term)
     match_mode:Option<String>,
@@ -619,7 +645,7 @@ impl Architect {
     async fn repository_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("repository.shared.status",a).await}
     #[tool(description="Read bounded file changes between the two latest completed scans of the explicitly shared repository. An incomplete comparison cannot prove that a path was removed.")]
     async fn repository_changes(&self, Parameters(a):Parameters<RepositoryChanges>)->CallToolResult {self.call("repository.shared.changes",a).await}
-    #[tool(description="Search the explicitly shared repository by path, symbol or static import. Returns syntax observations and path candidates, not compiler resolution. Follow a returned snapshot generation and offset only when needed.")]
+    #[tool(description="Search the shared snapshot. Syntax hits are observations. For partial results use kind=coverage, query=the previous kind, same path and generation. Continue at nextOffset.")]
     async fn search_repository(&self, Parameters(a):Parameters<RepositorySearch>)->CallToolResult {self.call("repository.shared.search",a).await}
     #[tool(description="Read a requested UTF-8 byte range from an indexed text file using its exact path, fingerprint and snapshot generation. Bounded response; continue only at nextOffset. Refuses changed or unindexed content. Read-only.")]
     async fn read_source(&self, Parameters(a):Parameters<SourceRead>)->CallToolResult {self.call("repository.shared.read",a).await}

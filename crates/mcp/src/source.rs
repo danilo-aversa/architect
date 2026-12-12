@@ -239,6 +239,7 @@ pub struct SourcePreview {
     pub revision: String,
     pub operation: PreviewOperation,
     pub theme: Option<String>,
+    /// Choose a CSS viewport from ui_list.sourceViewports, including 390x844 portrait.
     pub viewport: Option<String>,
     pub journey: Option<String>,
     /// Optional prototype-defined fixture parameters. Exposed as architect.<key> query parameters in an isolated capture.

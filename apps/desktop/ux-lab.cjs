@@ -36,6 +36,7 @@ const VIEWS={
  archive:["Archive",["Fixture archived decision"]]
 };
 const SIZES=["850x580","1024x640","1320x850","1920x1080"],THEMES=["dark","light"];
+const SOURCE_SIZES=[...SIZES,"390x844"];
 const READY={"ui-ux-catalogue":".arch-list .wb-list-row","ui-ux-data-table":'[data-native-component="component.data-table"]',"ui-ux":'[data-native-component="component.button"]',knowledge:'[aria-label="Record content"]',documents:'[aria-label="Section content"]',architecture:'[aria-label="Architecture graph canvas"]',registers:".ar-editable-grid",repository:".source-code","work-items":'[aria-label="Work title"]',"chat-coordinator":".collab-record","ai-local":'[aria-label="Shared register"]',"ai-remote":'[aria-label="Shared document"]',"ai-inspector":'[aria-label="Context query"]',settings:'[aria-label="Storage root directory"]',archive:'[aria-label="Record title"]'};
 const QUICK=["overview","knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"];
 const CAP=Math.max(16,Object.keys(VIEWS).length); // per grant; retain useful captures, not a second project store
@@ -402,9 +403,9 @@ class VisualLab{
  }
  async call(method,a){
   this.ensure();
-  if(method==="ui.list")return {diagnosticRuntime,...(this.sourcePreview?{sourcePreview:this.sourcePreview}:{}),scenarios:Object.keys(VIEWS),themes:THEMES,viewports:SIZES,journeys:Object.entries(JOURNEYS).map(([name,{scenario}])=>({name,scenario})),captures:[...this.captures.values()].map(meta),job:this.job?(({rules,context,...job})=>job)(this.job):null,note:"Synthetic fixture data only; no access to the user's live project or desktop."};
+  if(method==="ui.list")return {diagnosticRuntime,...(this.sourcePreview?{sourcePreview:this.sourcePreview}:{}),scenarios:Object.keys(VIEWS),themes:THEMES,viewports:SIZES,sourceViewports:SOURCE_SIZES,journeys:Object.entries(JOURNEYS).map(([name,{scenario}])=>({name,scenario})),captures:[...this.captures.values()].map(meta),job:this.job?(({rules,context,...job})=>job)(this.job):null,note:"Synthetic fixture data only; no access to the user's live project or desktop."};
   if(method==="ui.capture"){const {scenario,theme,viewport,quality,journey}=a;return this.capture({scenario,theme,viewport,quality,journey});}
-  if(method==="ui.source_preview")return require("./prototype-quality.cjs").sourcePreview(this,a,{sizes:SIZES,themes:THEMES,meta,capacity:CAP});
+  if(method==="ui.source_preview")return require("./prototype-quality.cjs").sourcePreview(this,a,{sizes:SOURCE_SIZES,themes:THEMES,meta,capacity:CAP});
   if(method==="ui.capture_prototype")return this.capturePrototype(a);
   if(method==="ui.run_tests")return this.start(a);
   if(method==="ui.cancel"){this.stopSource?.();if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();return {cancelled:true};}

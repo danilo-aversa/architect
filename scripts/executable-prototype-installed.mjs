@@ -55,6 +55,12 @@ async function connect(){
  for(const client of [author,reviewer]){
   const tools=await client.start();assert.ok(tools.some(t=>t.name==="resolve_prototype_element"));
   const v=await client.call("project_overview",{});assert.equal(v.projectId,project.id);assert.equal(v.prototypeSource.preview,true);
+  const schema=tools.find(t=>t.name==="ui_source_preview").inputSchema;
+  for(const key of ["parameters","steps","element"])assert.ok(schema.properties[key]);
+  assert.equal(v.lab.schemaSha256,createHash("sha256").update(JSON.stringify(schema)).digest("hex"));
+  assert.equal(v.lab.status,"enabled");assert.equal(v.lab.bridgeContract,v.lab.version);
+  const list=await client.call("ui_list",{});assert.deepEqual(list.lab,v.lab);
+  assert.equal(list.diagnosticRuntime.fingerprint,v.lab.analyzer);
  }
 }
 async function close(){
@@ -211,6 +217,12 @@ try{
  await until(()=>observe('document.querySelector("h1").textContent==="24 records"'),"normal live fixture");
  const isolatedScenario=await preview(scenarioId,scenarioSource.revision,"capture",{parameters:{scenario:"empty"},element:{anchor:"fixture-count"}});
  assert.equal(isolatedScenario.element.text,"0 records");assert.equal(isolatedScenario.revision,scenarioSource.revision);
+ for(const client of [author,reviewer]){
+  const check=await client.call("ui_source_preview",{id:scenarioId,revision:scenarioSource.revision,operation:"inspect",parameters:{scenario:"empty"},steps:[{action:"assertText",anchor:"fixture-count",text:"0 records"}],element:{anchor:"fixture-count"}});
+  assert.equal(check.interactions[0].outcome,"pass");assert.equal(check.element.text,"0 records");assert.ok(check.previewState);
+  const result=await client.raw("ui_screenshot",{id:check.id});
+  assert.ok(result.content.some(x=>x.type==="image"&&x.mimeType==="image/png"&&Buffer.from(x.data,"base64").subarray(1,4).toString()==="PNG"));
+ }
  assert.equal(await observe('document.querySelector("h1").textContent'),"24 records");
  await back();console.log("LAB_SCENARIO_PASS live and isolated profiles, unchanged source revision");
 
@@ -257,6 +269,8 @@ export function ProjectSelector({actions,triggerLabel,disabled}:{label:string,ac
  assert.ok(after.interactions.length);assert.ok(after.interactions.every(v=>v.outcome==="pass"),JSON.stringify(after.interactions));
  const positive=await reviewer.call("ui_inspect",{id:after.id,view:"findings",rule:ruleId});assert.equal(positive.total,0);
  const compare=await reviewer.call("ui_compare",{id:after.id,baselineId:baseline.id});assert.ok(compare.changedPixels>0);
+ const overlay=await reviewer.raw("ui_compare",{id:after.id,baselineId:baseline.id,includeDiff:true});
+ assert.ok(overlay.content.some(x=>x.type==="image"&&x.mimeType==="image/png"));
  // Replay an actual separate guest at the identical source revision. The
  // open user presentation must not be changed by this isolated inspection.
  const recipe=[{action:"click",anchor:"project-selector"},{action:"assertVisible",anchor:"project-menu"},{action:"fill",anchor:"project-search",text:"Field"},{action:"assertVisible",anchor:"project-choice",instance:"field-notes"},{action:"click",anchor:"project-choice",instance:"field-notes"},{action:"assertText",anchor:"project-selector",text:"Field"}];

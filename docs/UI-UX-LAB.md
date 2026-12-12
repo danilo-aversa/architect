@@ -38,7 +38,7 @@ Open **AI context → Local connection** or **Remote connection** and select **E
 
 | Tool | Purpose |
 | --- | --- |
-| ui_list | Discover available scenarios, themes, viewport sizes, capture IDs and current audit progress |
+| ui_list | Discover the loaded Lab contract, available scenarios, themes, viewport sizes, capture IDs and current audit progress |
 | ui_capture | Render one actual native fixture screen at the selected theme and viewport |
 | ui_screenshot | Return the selected PNG as MCP image content, with provenance and fingerprint |
 | ui_inspect | Read observed layout, accessibility and DOM diagnostic findings |

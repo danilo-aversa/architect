@@ -665,15 +665,38 @@ fn snapshot(p:&str,root:&Path)->Result<Arc<Snapshot>>{
     let mut all=lock()?;let s=all.get_mut(p).filter(|s|s.root==root).ok_or_else(||anyhow!("Scan this repository first"))?;s.last_used=Instant::now();
     s.snapshot.clone().ok_or_else(||anyhow!("No completed repository scan"))
 }
-fn list(s:&Snapshot,a:&Value)->Result<Value>{
+// Use the same evidence for partial search results and their file list.
+fn index_issue(entry: &Entry, kind: &str) -> Option<&'static str> {
+    match (kind, &entry.analysis) {
+        ("calls", Some(analysis)) => analysis.calls_partial.then_some(entry.syntax_issue.unwrap_or("call-limit")),
+        ("references", Some(analysis)) => analysis.references_partial.then_some(entry.syntax_issue.unwrap_or("reference-limit")),
+        ("references", None) => entry.syntax_issue.filter(|_| Grammar::for_path(&entry.path).is_some_and(Grammar::supports_type_references)),
+        ("text", _) => match &entry.text_index {
+            Some(index) => index.partial.then_some("text-limit"),
+            None if entry.kind != "binary" && Grammar::for_path(&entry.path).is_none() => Some(entry.kind),
+            None => None,
+        },
+        _ => entry.syntax_issue,
+    }
+}
+fn list(s:&Snapshot,a:&Value,coverage:Option<&str>)->Result<Value>{
     check_generation(a,s)?;
     let query=crate::identifier_search::Query::new(a.get("query").and_then(Value::as_str).unwrap_or(""));
     ensure!(query.len()<=512,"Search too long");
     let incomplete_only=a["incompleteSyntaxOnly"]==true;
     let (l,o)=page(a);
     let entries=s.search_entries(a["path"].as_str())?;
-    let matching=entries.iter().filter(|e|(!incomplete_only||e.syntax_issue.is_some())&&query.matches(&e.path,e.path_words.as_deref()));
-    let mut items:Vec<_>=matching.skip(o as usize).take((l+1) as usize).map(|e|{
+    let matching=entries.iter().filter_map(|e|{
+        if let Some(kind) = coverage { return index_issue(e,kind).map(|issue| (e,Some(issue))); }
+        if incomplete_only && e.syntax_issue.is_none() { return None; }
+        query.matches(&e.path,e.path_words.as_deref()).then_some((e,None))
+    });
+    let mut items:Vec<_>=matching.skip(o as usize).take((l+1) as usize).map(|(e,issue)|{
+        if let Some(reason) = issue {
+            let mut item = json!({"path":e.path,"indexIssue":reason});
+            if let Some(hash) = &e.hash { item["hash"] = json!(hash); }
+            return item;
+        }
         let mut item=json!({"path":e.path,"size":e.size,"kind":e.kind,"hash":e.hash});
         if incomplete_only{item["syntaxIssue"]=json!(e.syntax_issue);}
         item
@@ -888,13 +911,7 @@ fn semantic_search(s:&Snapshot,a:&Value)->Result<Value>{
         }
     }
     let incomplete = if path.is_some() {
-        entries.iter().any(|entry| match (kind, &entry.analysis) {
-            ("calls", Some(analysis)) => analysis.calls_partial,
-            ("references", Some(analysis)) => analysis.references_partial,
-            ("references", None) => entry.syntax_issue.is_some()
-                && Grammar::for_path(&entry.path).is_some_and(Grammar::supports_type_references),
-            _ => entry.syntax_issue.is_some(),
-        })
+        entries.iter().any(|entry| index_issue(entry,kind).is_some())
     } else {
         match kind {
             "calls" => s.call_partial > 0,
@@ -932,8 +949,7 @@ fn text_search(
         }
     }
     let partial=snapshot.partial||path.map_or(snapshot.text_partial>0,|_|{
-        entries.iter().any(|entry| Grammar::for_path(&entry.path).is_none()
-            && entry.kind!="binary" && entry.text_index.as_ref().is_none_or(|index|index.partial))
+        entries.iter().any(|entry| index_issue(entry,"text").is_some())
     });
     let next=more.then_some(offset+items.len() as i64);
     Ok(json!({"items":items,"nextOffset":next,"generation":snapshot.generation,"partial":partial,"evidence":"lexical"}))
@@ -1093,11 +1109,14 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let (limit,offset)=page(a);
     ensure!(offset==0||a.get("generation").and_then(Value::as_str).is_some(),"Continue with the original snapshot generation");
     let kind=a.get("kind").and_then(Value::as_str).unwrap_or("files");
-    ensure!(["files","symbols","imports","calls","references","text"].contains(&kind),"Invalid repository search kind");
+    ensure!(["files","symbols","imports","calls","references","text","coverage"].contains(&kind),"Invalid repository search kind");
     let query=field(a,"query",512,true)?;
-    ensure!(!query.trim().is_empty(),"Use a targeted repository search");
+    let coverage = (kind=="coverage").then_some(query.trim());
+    if let Some(index) = coverage {
+        ensure!(matches!(index,"symbols"|"imports"|"calls"|"references"|"text"),"For coverage, use query symbols, imports, calls, references or text");
+    }
     let mut request=a.clone();request["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20).min(limit));
-    let response=if kind=="files"{list(&snapshot,&request)?}else{semantic_search(&snapshot,&request)?};
+    let response=if kind=="files" || coverage.is_some(){list(&snapshot,&request,coverage)?}else{semantic_search(&snapshot,&request)?};
     let scope_partial=&response["partial"];
     let items=response["items"].as_array().ok_or_else(||anyhow!("Invalid search response"))?;
     let b=context::budget(a);
@@ -1106,7 +1125,8 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
       "nextOffset":if included.len()<items.len()||response["nextOffset"].is_number(){Some(offset+included.len() as i64)}else{None},
       "partialInventory":snapshot.partial,"incompleteSyntaxFiles":snapshot.semantic_partial,"incompleteCallFiles":snapshot.call_partial,
       "incompleteTextFiles":snapshot.text_partial,"parserVersion":semantic::VERSION});
-      if kind=="references"{response["incompleteReferenceFiles"]=json!(snapshot.reference_partial);}
+      if kind=="references" || coverage==Some("references"){response["incompleteReferenceFiles"]=json!(snapshot.reference_partial);}
+      if let Some(index) = coverage { response["index"] = json!(index); }
       if a["path"].is_string(){response["partial"]=scope_partial.clone();}
       response
     };
@@ -1119,7 +1139,31 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
             break;
         }
     }
-    context::bounded(envelope(&out),b)
+    let mut result = envelope(&out);
+    // Only diagnose a file already present in the authorized snapshot.
+    // Never echo a missing path or suggest a lexical index we do not have.
+    if offset == 0 && out.is_empty() && kind != "files" {
+        if let Some(path) = a["path"].as_str().filter(|v| !v.ends_with('/')) {
+            if let Some(entry) = snapshot.search_entries(Some(path))?.first() {
+                let index = coverage.unwrap_or(kind);
+                let grammar = Grammar::for_path(path);
+                let issue = match index {
+                    _ if entry.kind == "binary" => Some("binary"),
+                    "text" if grammar.is_some() => Some("no-text-index"),
+                    "text" => index_issue(entry,index),
+                    _ if grammar.is_none() => Some("no-syntax-grammar"),
+                    "references" if !grammar.is_some_and(Grammar::supports_type_references) => Some("unsupported-references"),
+                    _ => index_issue(entry,index),
+                };
+                if let Some(reason) = issue {
+                    result["indexIssue"] = json!(reason);
+                    if index != "text" && entry.text_index.is_some() { result["tryKind"] = json!("text"); }
+                    if !context::fits(&result,b)? { result = envelope(&out); }
+                }
+            }
+        }
+    }
+    context::bounded(result,b)
 }
 fn shared_read(p:&str,root:&Path,a:&Value)->Result<Value>{
     let snapshot=authorized_snapshot(p,root,a)?;
@@ -1200,7 +1244,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "repository.scan"=>start(p,root,a.get("full").and_then(Value::as_bool).unwrap_or(false)),
         "repository.watch"=>set_watch(p,&root,a.get("enabled").and_then(Value::as_bool).ok_or_else(||anyhow!("Explicit enabled flag required"))?),
         "repository.cancel"=>{let all=lock()?;if let Some(s)=all.get(p).filter(|s|s.root==root){if let Some(j)=&s.job{j.cancel.store(true,Ordering::Relaxed);}}Ok(json!({"cancelRequested":true}))},
-        "repository.list"=>list(snapshot(p,&root)?.as_ref(),a),
+        "repository.list"=>list(snapshot(p,&root)?.as_ref(),a,None),
         "repository.changes"=>snapshot_changes(snapshot(p,&root)?.as_ref(),a),
         "repository.preview"=>preview(p,&root,a),
         "repository.semantic.search"=>semantic_search(snapshot(p,&root)?.as_ref(),a),
@@ -1664,6 +1708,8 @@ fn inspect(_: Here) {}
             fs::write(root.join(file),"function target() {}\ntarget();").unwrap();
         }
         fs::write(root.join("app/zz-broken.ts"),"const = ;").unwrap();
+        fs::write(root.join("app/zz-calls.ts"),"observe();\n".repeat(300)).unwrap();
+        fs::write(root.join("app-legacy/zz-other.ts"),"const = ;").unwrap();
         fs::write(root.join("app/nested/notes.yml"),"needle").unwrap();
         let project = Uuid::new_v4().to_string();
         let scope = Uuid::new_v4().to_string();
@@ -1715,6 +1761,31 @@ fn inspect(_: Here) {}
         }
         assert_eq!(scoped("symbols","target","app/",0)["partial"],true);
         assert_eq!(scoped("symbols","target","app/nested/",0)["partial"],false);
+        let files = scoped("coverage","symbols","app/",0);
+        assert_eq!(files["index"],"symbols");
+        assert_eq!(files["items"][0]["path"],"app/zz-broken.ts");
+        assert_eq!(files["items"][0]["indexIssue"],"syntax-errors");
+        assert!(files["items"][0]["hash"].is_string());
+        assert!(files["nextOffset"].is_null());
+        assert_eq!(scoped("coverage","calls","app/",0)["nextOffset"],1);
+        let calls = scoped("coverage","calls","app/",1);
+        assert_eq!(calls["items"][0]["path"],"app/zz-calls.ts");
+        assert_eq!(calls["items"][0]["indexIssue"],"call-limit");
+        assert!(calls["nextOffset"].is_null());
+        assert_eq!(scoped("calls","missing","app/zz-calls.ts",0)["indexIssue"],"call-limit");
+        assert_eq!(scoped("symbols","missing","app/zz-calls.ts",0)["partial"],false);
+        let lexical = scoped("symbols","needle","app/nested/notes.yml",0);
+        assert_eq!(lexical["indexIssue"],"no-syntax-grammar");
+        assert_eq!(lexical["tryKind"],"text");
+        assert!(scoped("symbols","needle","missing.yml",0).get("tryKind").is_none());
+        let mut coverage = json!({"repositoryScope":scope,"generation":generation,"kind":"coverage","query":"files"});
+        assert!(shared_search(&project,&root,&coverage).is_err());
+        coverage["query"] = json!("symbols");
+        coverage["generation"] = json!(Uuid::new_v4().to_string());
+        assert!(shared_search(&project,&root,&coverage).is_err());
+        coverage["generation"] = json!(generation);
+        coverage["repositoryScope"] = json!(Uuid::new_v4().to_string());
+        assert!(shared_search(&project,&root,&coverage).is_err());
         assert_eq!(scoped("text","needle","app/",0)["items"][0]["path"],"app/nested/notes.yml");
         assert_eq!(scoped("symbols","target","absent/",0)["items"],json!([]));
         invalidate(&project);

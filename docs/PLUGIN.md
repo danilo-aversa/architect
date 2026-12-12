@@ -56,7 +56,15 @@ Cloud setup distribution uses a separate, explicitly requested archive; the bind
 
 ## Authored Architecture write scope
 
-Architecture sharing is read-only unless the user independently enables entity/relationship writes in a local, remote or conversation grant. Eight mutation tools use stable UUIDs and exact revision checks; no automatic deletion, source code execution or access to non-shared targets. Project selection and permission changes do not require a client or tunnel restart; refresh the registered cloud MCP tool catalogue only when the bridge tool definitions change.
+Architecture sharing is read-only unless the user independently enables entity/relationship writes in a local, remote or conversation grant. Eight mutation tools use stable UUIDs and exact revision checks. Project selection and permission changes do not require a client or tunnel restart.
+
+### Rediscover the Lab contract
+
+After updating the installed program, launch that build and reconnect the existing stdio client to its installed bridge. Request `tools/list` again. For a registered remote app refresh its tools on the existing connection and reopen the conversation with the updated tool catalogue. Keep the same tunnel and grants. Updating a plugin skill alone cannot replace a cached tool definition.
+
+Read `project_overview` with its ordinary budget. Compare `lab.version` with `lab.bridgeContract`, and `lab.schemaSha256` with the SHA-256 of compact JSON of the returned `ui_source_preview.inputSchema` in server order. A missing contract on an ordinary response indicates an older build. A new bridge reports `legacy-host` for an earlier desktop. Check `application.version`, `build`, `commit` (null when unavailable) and `analyzer` before comparing installations. An enabled Lab also returns the contract through `ui_list`. Disabled scopes report `lab-disabled` or `architecture-disabled` and denied calls return `ACCESS_DENIED`. Transport errors and a source status of `failed` describe separate connection and compilation failures.
+
+Check that the client itself lists `parameters`, `steps` and `element`. Run a known fixture with all three. Verify the state, step receipts, inspected element and PNG from `ui_screenshot`. A successful capture with omitted receipts does not confirm the requested interaction. If the bridge lists fields that a client drops or rejects, refresh its catalogue before retrying.
 
 ## Managed OpenAI secure tunnel (Windows)
 

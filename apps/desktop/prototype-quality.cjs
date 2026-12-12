@@ -9,6 +9,25 @@ const {targetsFor,reportQuality}=require("./ux-quality.cjs");
 const {runJourney}=require("./ux-quality-journeys.cjs");
 const {previewOptions,inspectTarget,runSteps,recordInGuest}=require("./lab-source-interactions.cjs");
 
+// Let initial layout and short transitions complete before recording evidence.
+// Long-running effects belong to the prototype and must remain interactive.
+async function settleAcquisition(){
+ const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+ const root=document.documentElement;
+ const deadline=performance.now()+1500;
+ while(root.hasAttribute("data-architect-navigating")&&performance.now()<deadline)await frame();
+ if(root.hasAttribute("data-architect-navigating"))throw Error("The generated scenario did not reach its target");
+ await frame();await frame();
+ await document.fonts.ready;
+ const transitions=document.getAnimations().filter(a=>
+  (a.playState==="running"||a.pending)&&a.effect?.getComputedTiming().endTime<=1000);
+ if(transitions.length){
+  await Promise.race([Promise.allSettled(transitions.map(a=>a.finished)),new Promise(r=>setTimeout(r,1000))]);
+  await frame();await frame();
+ }
+ return true;
+}
+
 async function sourcePreview(lab,a,{sizes,themes,meta,capacity}){
  lab.ensure();if(!lab.architectureShared)throw Error("Architecture read sharing is required for executable prototypes");
  const rt=getRuntime(lab.core);
@@ -36,17 +55,27 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity}){
   lab.window=win;const wc=win.webContents;rt.protect(wc,mounts);
   let error="";wc.on("console-message",details=>{if(details.level==="error")error=String(details.message).slice(0,500);});
   const url=new URL(dep.src);for(const [key,value] of options.parameters)url.searchParams.set("architect."+key,value);
-  stage="load guest";await win.loadURL(url.href);check();stage="viewport emulation";
+  const acquired=mounts.get(origin).revisions.get(q.revision).manifest.provenance?.acquisition==="repository-v1";
+  if(acquired&&!url.searchParams.has("architect.theme"))url.searchParams.set("architect.theme",theme);
+  // Match scripts that sample CSS media queries only once during application startup.
+  stage="initialize renderer";await win.loadURL("about:blank");check();
+  stage="viewport emulation";
   const channel=wc.debugger;channel.attach("1.3");
   await channel.sendCommand("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:theme}]});
   await channel.sendCommand("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
-  stage="fonts";await inspectWorld(wc,async()=>{await document.fonts.ready;return true;},null);check();
+  check();stage="load guest";await win.loadURL(url.href);check();
+  stage="initial layout";
+  await inspectWorld(wc,acquired?settleAcquisition:async()=>{await document.fonts.ready;return true;},null);check();
   if(error)throw Error("Prototype execution: "+error);
   const scenario="prototype:"+q.id,context={projectId:q.projectId,scenario,theme,viewport:{width,height},state:options.state||"default",rulesAccessible:true,adapter:"executable-prototype",designKey:mounts.get(origin).revisions.get(q.revision).designKey,revision:q.revision,...(a.journey?{journey:a.journey}:{})};
   stage="rules";const rules=await lab.snapshotRules();check();const {targets,indices}=targetsFor(rules,context);
   // Reuse the existing keyboard-navigation journey; it dispatches genuine
   // Chromium Tab events in the isolated guest, never arbitrary caller scripts.
   stage="interactions";const interactions=a.operation==="journey"?await runJourney("shell-keyboard","overview",win,fn=>inspectWorld(wc,fn,null)):await runSteps(options.steps,(fn,args)=>inspectWorld(wc,fn,args),(method,args)=>channel.sendCommand(method,args),check);
+  if(acquired&&interactions.length){
+   stage="interaction layout";await inspectWorld(wc,settleAcquisition,null);check();
+   if(error)throw Error("Prototype execution: "+error);
+  }
   const element=options.inspect?await inspectWorld(wc,inspectTarget,options.inspect):undefined;
   stage="DOM diagnostics";check();const inspected=await wc.executeJavaScriptInIsolatedWorld(997,[{code:inspectionExpression({deep:true,maxNodes:3500,maxFindings:80,qualityTargets:targets})}]);
   inspected.findings=inspected.findings.map(normalizeFinding);

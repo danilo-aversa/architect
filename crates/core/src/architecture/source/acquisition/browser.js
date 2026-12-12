@@ -10,14 +10,59 @@ const records = [
   {id: 2, title: "Review the prototype", name: "Sam Lee", completed: false, status: "Open"}
 ];
 const responses = new Map(endpoints.map(path => [path, empty ? [] : structuredClone(records)]));
+// Only observed, same-origin paths participate. Changes live for this page
+// only, so switching scenarios or taking a new capture resets the examples.
 if (responses.size) {
   const localFetch = window.fetch.bind(window);
+  for (const [path, rows] of responses) {
+    for (const row of rows) {
+      if (/\/(users|people|members|customers)$/.test(path)) {
+        row.email = row.name.toLowerCase().replaceAll(" ", ".") + "@example.test";
+        row.role = row.id === 1 ? "Editor" : "Viewer";
+      }
+      if (/\/(products|catalog|items)$/.test(path)) {
+        row.name = row.title = row.id === 1 ? "Graphite notebook" : "Linen folder";
+        row.price = row.id === 1 ? 12.50 : 8;
+        row.stock = row.id === 1 ? 24 : 5;
+      }
+    }
+  }
   window.fetch = async (input, options) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
-    if (url.origin !== location.origin || !responses.has(url.pathname)) return localFetch(input, options);
-    const method = options?.method || input.method || "GET";
-    if (method !== "GET") return new Response(null, {status: 405});
-    return Response.json(responses.get(url.pathname));
+    const path = url.pathname.replace(/\/$/, "");
+    const slash = path.lastIndexOf("/");
+    const parent = path.slice(0, slash);
+    const collection = responses.has(parent) && (!responses.has(path) || /^\d+$/.test(path.slice(slash + 1))) ? parent : path;
+    if (url.protocol !== location.protocol || url.host !== location.host || !responses.has(collection)) {
+      return localFetch(input, options);
+    }
+    const fail = (status, error) => Response.json({error}, {status});
+    if (scenario === "unavailable") return fail(503, "Demo service temporarily unavailable");
+    const rows = responses.get(collection);
+    const key = collection === path ? null : path.slice(slash + 1);
+    const index = key === null ? -1 : rows.findIndex(row => String(row.id) === key);
+    const method = (options?.method || input.method || "GET").toUpperCase();
+    if (key !== null && index < 0) return fail(404, "Record not found");
+    if (method === "GET") return Response.json(key === null ? rows : rows[index]);
+    if (key !== null && method === "DELETE") {
+      rows.splice(index, 1);
+      return new Response(null, {status:204});
+    }
+    if (key === null ? method !== "POST" : !["PATCH", "PUT"].includes(method)) {
+      return fail(405, "Unsupported demo operation");
+    }
+    let body;
+    try {
+      body = await new Request(input, options).json();
+    } catch { return fail(400, "Expected a JSON record"); }
+    if (!body || typeof body !== "object" || Array.isArray(body)) return fail(400, "Expected a JSON record");
+    if (method === "POST") {
+      const id = rows.reduce((max, row) => Math.max(max, row.id), 0) + 1;
+      rows.push({...body, id});
+      return Response.json(rows.at(-1), {status:201});
+    }
+    rows[index] = {...(method === "PATCH" ? rows[index] : {}), ...body, id:rows[index].id};
+    return Response.json(rows[index]);
   };
 }
 
@@ -25,6 +70,7 @@ function openScreen(label) {
   if (!label) return;
   const steps = Array.isArray(label) ? [...label] : [label];
   const end = performance.now() + 4500;
+  document.documentElement.setAttribute("data-architect-navigating", "");
   function select() {
     const control = [...document.querySelectorAll("button:not(:disabled)")].find(b =>
       (b.getAttribute("aria-label") || b.textContent.trim()) === steps[0] && b.getClientRects().length);
@@ -32,7 +78,8 @@ function openScreen(label) {
       control.click();
       steps.shift();
     }
-    if (steps.length && performance.now() < end) requestAnimationFrame(select);
+    if (!steps.length) document.documentElement.removeAttribute("data-architect-navigating");
+    else if (performance.now() < end) requestAnimationFrame(select);
   }
   requestAnimationFrame(select);
 }
