@@ -15,6 +15,9 @@ assert.equal(process.env.GITHUB_EVENT_NAME,"workflow_dispatch");
 assert.equal(process.platform,"win32");
 process.env.ARCHITECT_TEST_WINDOW_MODE="background";
 const root = await mkdtemp(join(process.env.RUNNER_TEMP,"journey-"));
+const dest=join(root,"Installed");
+let installed;
+async function install(expected){
 const tag = "v"+expected.version+"-build."+expected.build;
 async function download(asset) {
   const response=await fetch("https://github.com/danilo-aversa/architect/releases/download/"+tag+"/"+asset,
@@ -28,10 +31,12 @@ assert.equal((await download("SHA256SUMS.txt")).toString().trim(),expected.sha25
 const bytes=await download(exe);
 assert.equal(createHash("sha256").update(bytes).digest("hex"),expected.sha256);
 console.log("Verified Windows installer",tag,expected.commit,expected.sha256);
-const setup=join(root,exe);
+const setup=join(root,tag+".exe");
 await writeFile(setup,bytes,{flag:"wx"});
-const dest=join(root,"Installed");
 execFileSync(setup,["/S","/D="+dest],{windowsHide:true,timeout:60000});
+installed=expected;
+}
+await install(expected.previous??expected);
 const executablePath = join(dest, "Architect.exe");
 const file = join(root,"Beacon.sqlite");
 const projectName = "Beacon dispatch service";
@@ -51,7 +56,7 @@ async function start(name, create=true, dataPath) {
     return {path:process.execPath, packaged:app.isPackaged, version:app.getVersion(), ...build};
   });
   console.log("Running",JSON.stringify(identity));
-  assert.deepEqual(identity,{path:executablePath,packaged:true,version:expected.version,build:expected.build,commit:expected.commit});
+  assert.deepEqual(identity,{path:executablePath,packaged:true,version:installed.version,build:installed.build,commit:installed.commit});
   assert.equal(await page.evaluate(()=>window.architect.dataPath()),config.paths.data);
 }
 const call = (method,params={})=>page.evaluate(([m,p])=>window.architect.call(m,p),[method,params]);
@@ -188,6 +193,69 @@ async function checkBackup(projectId){
   assert.equal((await call("note.get",key)).body,revised.body);
   await call("context.changes",{projectId,since:resumeCursor});
   console.log("PASS backup isolation, original and restored revisions diverged safely, stale cursor refused");
+}
+async function registerJourney(){
+  await start("fleet");
+  const {id:projectId}=await call("project.create",{name:"Depot migration",root:null});
+  const key={projectId,id:randomUUID()};
+  const decision={...key,title:"Preserve external IDs",kind:"Decision",visibility:"Local",
+    provenance:"Declared",summary:"Keep ticket IDs as text",body:"Plan 007 → 008 🚚",revision:null};
+  await call("note.save",decision);
+  await app.close();
+  await install(expected);
+  await start("fleet",false);
+  assert.equal((await call("note.get",key)).body,decision.body);
+  console.log("PASS in-place upgrade retained the existing project and Unicode migration plan");
+  const source=join(root,"Fleet-data.xlsx");
+  const data=await readFile("scripts/Fleet-data.xlsx");
+  await writeFile(source,data);
+  await app.evaluate(({dialog},path)=>{
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});
+    dialog.showMessageBox=async(_,options)=>{
+      globalThis.preview=options.detail;
+      return {response:1};
+    };
+  },source);
+  const receipt=await page.evaluate(p=>window.architect.importRegister(p,"xlsx"),projectId);
+  assert.match(await app.evaluate(()=>globalThis.preview),/Dispatch \(hidden\)/);
+  assert.equal(receipt.registers.length,2);
+  const registerId=receipt.register.id;
+  const query=()=>call("register.query",{projectId,registerId});
+  const state=await query();
+  const [ticket,description,batch]=state.register.columns.map(col=>col.id);
+  const edit={projectId,registerId,rowId:state.items[0].id,columnId:ticket,revision:"1",value:"DEP-007"};
+  assert.equal(state.items[0].cells[ticket].value,"007");
+  const changed=await call("register.cell.set",edit);
+  assert.equal(changed.sourceLink,"https://example.test/tickets/007");
+  await assert.rejects(call("register.cell.set",{...edit,value:"obsolete"}),/changed|revision|reload/i);
+  const values=async label=>{
+    const {items}=await query();
+    assert.equal(items.length,3);
+    const cells=items[0].cells;
+    const result=[cells[description].value,cells[batch].value];
+    console.log("Workbook text",label,JSON.stringify(result));
+    assert.equal(cells[ticket].sourceLink,changed.sourceLink);
+    assert.equal(cells[ticket].value,edit.value);
+    assert.equal(items[2].cells[description].value,"Arrivée 🚚");
+    assert.equal(items[2].cells[batch].value,"=1+2");
+    const hidden=await call("register.query",{projectId,registerId:receipt.registers[1].id});
+    assert.deepEqual(hidden.items.map(row=>row.cells[hidden.register.columns[0].id].value),["007","008"]);
+    assert.equal((await call("note.get",key)).body,decision.body);
+    return result;
+  };
+  const initial=await values("after import");
+  await app.close();
+  await start("fleet",false);
+  assert.deepEqual(await values("after restart"),initial);
+  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},file);
+  assert.equal((await page.evaluate(p=>window.architect.exportPortableProject(p),projectId)).exported,true);
+  await app.close();
+  await start("transfer");
+  assert.equal((await importFile()).project.id,projectId);
+  assert.deepEqual(await values("after transfer"),initial);
+  console.log("PASS register history conflict, hidden sheet, formula, link, Unicode and sparse rows");
+  assert.deepEqual(initial,["Stage A\r\nStage B","_x0041_"]);
+  console.log("PASS exact XLSX text preserved through transfer");
 }
 async function githubJourney(){
   await start("triage");
@@ -599,6 +667,7 @@ try {
   else if(expected.scenario==="coordination") await coordinationJourney();
   else if(expected.scenario==="maintenance") await maintenanceJourney();
   else if(expected.scenario==="github") await githubJourney();
+  else if(expected.scenario==="register") await registerJourney();
   else if(expected.scenario==="portable") await portableJourney();
   else throw Error("Unknown installed scenario");
 } finally {
