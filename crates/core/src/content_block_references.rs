@@ -108,7 +108,7 @@ fn register(c:&Connection,p:&str,key:&str,value:&Value,a:&Value,shared:bool)->Re
         ensure!(select_types[1..].iter().all(|kind|*kind=="number"),"Chart series must use numeric register columns");
     }
     let limit=a["rowLimit"].as_u64().unwrap_or(if shared {12}else{60}).clamp(1,if shared {40}else{100});
-    let projection=registers::query(c,p,key,&json!({
+    let projection=registers::query_rows(c,&meta,&json!({
         "includeReferences":false,"columnIds":columns,"limit":limit,"offset":a["rowOffset"],"rowId":a["rowId"]
     }))?;
     let rows=projection["items"].as_array().context("Register rows unavailable")?;
