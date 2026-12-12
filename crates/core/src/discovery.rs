@@ -156,14 +156,19 @@ fn linked_uuids(links: &str) -> impl Iterator<Item=Uuid> + '_ {
         .filter(|s| s.len() == 36).filter_map(|s| Uuid::parse_str(s).ok())
 }
 
-fn work_references(c: &Connection, project: &str, links: &str, document: Option<&str>, hits: &[Value], result: &mut Value, budget: usize) -> Result<Vec<(usize, String, String)>> {
+fn work_references(c: &Connection, project: &str, work: &Value, document: Option<&str>, hits: &[Value], result: &mut Value, budget: usize) -> Result<Vec<(usize, String, String)>> {
     // The authored links field is bounded to 4096 bytes. Resolve the visible
     // subset in authored order without counting unrelated IDs against a page.
     let mut seen = HashSet::new();
+    let links = work["links"].as_str().unwrap_or("");
     let ids = linked_uuids(links).filter(|id| seen.insert(*id)).collect::<Vec<_>>();
     let mut shortened = Vec::new();
     if ids.is_empty() { return Ok(shortened); }
     let references = serde_json::to_string(&ids)?;
+    // The next action can prioritize an existing link, never add one. An
+    // explicit search match still has first choice of the available space.
+    let action = linked_uuids(work["nextAction"].as_str().unwrap_or(""))
+        .filter(|id| seen.contains(id)).collect::<Vec<_>>();
     // Follow the existing explicit search ranking across eligible direct links.
     // Recheck visibility and scope when resolving pointers. No section bodies.
     let focus = hits.iter().find(|v| matches!(v["domain"].as_str(),Some("knowledge" | "documents"))
@@ -180,10 +185,11 @@ fn work_references(c: &Connection, project: &str, links: &str, document: Option<
         SELECT s.id,'section',s.title,s.revision,NULL,NULL,NULL,r.key,1
         FROM refs r CROSS JOIN document_sections s ON s.id=r.value JOIN documents d ON d.id=s.document_id
         WHERE d.project_id=?1 AND d.id=?3 AND d.archived=0 AND s.archived=0
-    ) SELECT * FROM visible
-      ORDER BY CASE WHEN id=?4 AND is_doc=?5 AND kind<>'document' THEN -1 ELSE is_doc END,key")?;
+    ) SELECT *, id IN (SELECT value FROM json_each(?6)) AS mentioned FROM visible
+      ORDER BY CASE WHEN id=?4 AND is_doc=?5 AND kind<>'document' THEN -2
+                    WHEN mentioned THEN -1 ELSE is_doc END,key")?;
     let mut visible = lookup.query(params![project,references,document,focus.and_then(|v| v["id"].as_str()),
-        focus.is_some_and(|v| v["domain"] == "documents")])?;
+        focus.is_some_and(|v| v["domain"] == "documents"),serde_json::to_string(&action)?])?;
     let keys = ["linkedKnowledge","linkedDocuments"];
     let mut selected = [Vec::new(),Vec::new()];
     let mut notes_full = false;
@@ -206,6 +212,7 @@ fn work_references(c: &Connection, project: &str, links: &str, document: Option<
         }
         let requested = focus.filter(|v| v["id"] == item["id"] && v["documentId"] == item["documentId"]
             && item["kind"] != "document");
+        let priority = requested.is_some() || row.get::<_,bool>(9)?;
         if let Some(offset) = requested.filter(|v| v["revision"] == item["revision"]).and_then(|v| v.get("bodyOffset")) {
             item["bodyOffset"] = offset.clone();
         }
@@ -220,7 +227,7 @@ fn work_references(c: &Connection, project: &str, links: &str, document: Option<
             if summary.is_none() {
                 item.as_object_mut().unwrap().remove("title");
                 size = cost(&item)?;
-            } else if requested.is_some() && item["summary"] != "" {
+            } else if priority && item["summary"] != "" {
                 item.as_object_mut().unwrap().remove("summary");
                 item["truncatedFields"] = if item["title"] == title {
                     json!(["summary"])
@@ -233,7 +240,7 @@ fn work_references(c: &Connection, project: &str, links: &str, document: Option<
                 result["linksOmitted"] = json!(true);
                 spare += 1; // JSON true is one byte shorter than false.
             }
-            if requested.is_none() {
+            if !priority {
                 if document.is_none() || group == 1 { break; }
                 notes_full = true;
             }
@@ -454,7 +461,7 @@ pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> 
     };
     let hits = found.as_ref().filter(|_| a["query"].is_string())
         .and_then(|v| v["items"].as_array()).map(Vec::as_slice).unwrap_or_default();
-    let shortened=work_references(c,p,work["links"].as_str().unwrap_or(""),scope["documentId"].as_str(),hits,&mut result,b)?;
+    let shortened=work_references(c,p,&work,scope["documentId"].as_str(),hits,&mut result,b)?;
     let mut last_sources = Vec::new();
     if scope["architecture"]==true{
         let knowledge_ids = result["linkedKnowledge"].as_array().into_iter().flatten()
@@ -680,6 +687,36 @@ mod tests{
             let r = task(c,&args)?;
             assert!(!r["rules"].to_string().contains(denied));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn next_action_prioritizes_only_visible_authored_links_after_a_search_match() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(c,"project.create",&json!({"name":"Dispatch"}))?["id"].clone();
+        let mut ids = Vec::new();
+        for n in 0..7 {
+            let id = Uuid::new_v4().to_string();
+            crate::dispatch(c,"note.save",&json!({"projectId":p,"id":id,"kind":"Note",
+                "title":format!("Transfer {n}"),"summary":"Review the last departure. ".repeat(5),
+                "visibility":if n==0 {"Local"} else {"AI"},"provenance":"Declared","body":""}))?;
+            ids.push(id);
+        }
+        let w = Uuid::new_v4().to_string();
+        crate::dispatch(c,"work.save",&json!({"projectId":p,"id":w,"requestId":Uuid::new_v4().to_string(),
+            "title":"Handover","objective":"Confirm arrivals","owner":"","area":"Station","priority":"Normal",
+            "status":"Open","links":ids[..6].join(" "),
+            "nextAction":format!("Check {}, {}, {}.",ids[0],ids[6],ids[5].to_uppercase())}))?;
+        let mut a = json!({"projectId":p,"id":w,"grant":{"collaboration":true},"budgetBytes":1024});
+        let linked = |c:&mut Connection, a:&Value| -> Result<Vec<Value>> {
+            let packet = task(c,a)?;
+            Ok(packet["linkedKnowledge"].as_array().unwrap().iter().map(|v| v["id"].clone()).collect())
+        };
+        assert_eq!(linked(c,&a)?,[ids[5].clone()]);
+        a["query"] = json!(ids[3]);
+        assert_eq!(linked(c,&a)?,[ids[3].clone()]);
+        a["budgetBytes"] = json!(4096);
+        assert_eq!(linked(c,&a)?,ids[1..6]);
         Ok(())
     }
 
