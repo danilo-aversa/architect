@@ -29,7 +29,7 @@ pub(super) struct Delta {
 fn confirms_removal(root: &Path, previous: &str, files: &[Entry]) -> bool {
     match checked_path(root, previous) {
         Err(err) => err.downcast_ref::<Error>().is_some_and(|err| err.kind() == ErrorKind::NotFound),
-        Ok(path) => {
+        Ok((path,_)) => {
             // A case-insensitive filesystem can still resolve the old spelling.
             // Treat it as removed only when the canonical spelling is indexed.
             let Some(actual) = path.strip_prefix(root).ok().and_then(Path::to_str) else {

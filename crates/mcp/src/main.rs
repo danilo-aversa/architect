@@ -381,13 +381,18 @@ struct RepositorySearch {
     budget_bytes:Option<u32>
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+#[schemars(inline)]
+struct SourceRange { start_byte:u64, end_byte:u64 }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct SourceRead {
     path:String,
     hash:String,
     generation:String,
-    start_byte:u64,
+    start_byte:Option<u64>,
     end_byte:Option<u64>,
+    ranges:Option<Vec<SourceRange>>,
     budget_bytes:Option<u32>
 }
 
@@ -652,9 +657,9 @@ impl Architect {
     async fn repository_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("repository.shared.status",a).await}
     #[tool(description="Read bounded file changes between the two latest completed scans of the explicitly shared repository. An incomplete comparison cannot prove that a path was removed.")]
     async fn repository_changes(&self, Parameters(a):Parameters<RepositoryChanges>)->CallToolResult {self.call("repository.shared.changes",a).await}
-    #[tool(description="Search the shared snapshot. Syntax hits are observations. For partial results use kind=coverage, query=the previous kind, same path and generation. Continue at nextOffset.")]
+    #[tool(description="Search the shared snapshot. Check rescanReason on an exact file. For partial results use kind=coverage, query=previous kind, same path and generation. Continue at nextOffset.")]
     async fn search_repository(&self, Parameters(a):Parameters<RepositorySearch>)->CallToolResult {self.call("repository.shared.search",a).await}
-    #[tool(description="Read a requested UTF-8 byte range from an indexed text file using its exact path, fingerprint and snapshot generation. Bounded response; continue only at nextOffset. Refuses changed or unindexed content. Read-only.")]
+    #[tool(description="Read one indexed UTF-8 file. Use startByte with optional endByte (continue at nextOffset), or ranges for 1–8 exact excerpts in order that fit together. Byte ends are exclusive. Refuses changed files.")]
     async fn read_source(&self, Parameters(a):Parameters<SourceRead>)->CallToolResult {self.call("repository.shared.read",a).await}
 
     #[tool(description="Search explicitly shared authored architecture for components, interfaces or contracts. These are declared records, not automatically verified implementation.")]
@@ -768,6 +773,23 @@ mod selected_project_tests {
         }
         assert!(serde_json::from_value::<TaskContext>(json!({"query":"night"})).is_err());
         assert!(serde_json::from_value::<TaskContext>(json!({"id":"W-0001","workId":"W-0002"})).is_err());
+        Ok(())
+    }
+    #[test]
+    fn source_read_accepts_single_windows_and_typed_ranges() -> Result<()> {
+        let mut args = json!({"path":"entry.ts","hash":"h","generation":"g","startByte":0});
+        let single:SourceRead = serde_json::from_value(args.clone())?;
+        assert_eq!(single.start_byte,Some(0));
+        assert!(single.ranges.is_none());
+        args.as_object_mut().unwrap().remove("startByte");
+        args["ranges"] = json!([{"startByte":18,"endByte":27},{"startByte":0,"endByte":7}]);
+        let group:SourceRead = serde_json::from_value(args.clone())?;
+        assert_eq!(serde_json::to_value(group)?["ranges"],args["ranges"]);
+        for invalid in [json!({"startByte":0}), json!({"startByte":-1,"endByte":2}),
+            json!({"path":"other.ts","startByte":0,"endByte":2})] {
+            args["ranges"][1] = invalid;
+            assert!(serde_json::from_value::<SourceRead>(args.clone()).is_err());
+        }
         Ok(())
     }
     #[test]

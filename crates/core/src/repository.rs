@@ -165,7 +165,7 @@ fn linked(meta:&fs::Metadata)->bool{
     #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return true;}}
     false
 }
-fn checked_path(root:&Path,relative:&str)->Result<PathBuf>{
+fn checked_path(root:&Path,relative:&str)->Result<(PathBuf,fs::Metadata)>{
     let rel=Path::new(relative);ensure!(!relative.is_empty()&&relative.len()<=4096,"Invalid relative path");
     let mut full=root.to_path_buf();
     for comp in rel.components(){
@@ -176,7 +176,7 @@ fn checked_path(root:&Path,relative:&str)->Result<PathBuf>{
         let meta=fs::symlink_metadata(&full)?;ensure!(!linked(&meta),"Symbolic links and junctions are excluded");
     }
     let canonical=full.canonicalize()?;ensure!(canonical.starts_with(root),"Source is outside attached root");
-    let meta=fs::symlink_metadata(&canonical)?;ensure!(meta.is_file()&&!linked(&meta),"Source is not a regular file");Ok(canonical)
+    let meta=fs::symlink_metadata(&canonical)?;ensure!(meta.is_file()&&!linked(&meta),"Source is not a regular file");Ok((canonical,meta))
 }
 fn attached(c:&Connection,p:&str)->Result<Option<PathBuf>>{
     let project=get_project(c,p)?;let Some(root)=project["root"].as_str()else{return Ok(None);};
@@ -349,7 +349,7 @@ fn observe_git_head(location: &GitLocation) -> Value {
 }
 
 fn read_source(root:&Path,relative:&str)->Result<(Vec<u8>,fs::Metadata)>{
-    let path=checked_path(root,relative)?;
+    let (path,_)=checked_path(root,relative)?;
     let mut f=fs::File::open(path)?;let meta=f.metadata()?;
     ensure!(meta.is_file()&&!linked(&meta)&&meta.len()<=MAX_FILE,"File is unavailable, linked or larger than 1 MiB");
     let mut data=Vec::with_capacity(meta.len() as usize);(&mut f).take(MAX_FILE+1).read_to_end(&mut data)?;
@@ -1127,6 +1127,17 @@ fn shared_status(p:&str,root:&Path,a:&Value)->Result<Value>{
       "status":state.map(|s|s.status).unwrap_or("unavailable"),"watchPending":state.and_then(|s|s.watch.as_ref()).is_some_and(|w|w.state().0),"watchFaulted":state.and_then(|s|s.watch.as_ref()).is_some_and(|w|w.state().1),"parserVersion":semantic::VERSION,
       "evidence":"syntax and path heuristics; no compiler resolution","refresh":"Use the Architect desktop to scan."}),context::budget(a))
 }
+// A metadata difference can explain an empty or outdated snapshot result.
+// Matching metadata cannot establish freshness. Only read_source verifies bytes.
+fn rescan_reason(root: &Path, entry: &Entry) -> Option<&'static str> {
+    if entry.kind != "text" { return None; }
+    let Ok((_,meta)) = checked_path(root,&entry.path) else { return Some("indexed file unavailable"); };
+    if meta.len() != entry.size { return Some("file size changed"); }
+    if let (Some(indexed),Ok(current)) = (entry.modified,meta.modified()) {
+        if current != indexed { return Some("file timestamp changed"); }
+    }
+    None
+}
 fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let snapshot=authorized_snapshot(p,root,a)?;
     check_generation(a,&snapshot)?;
@@ -1166,9 +1177,12 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let mut result = envelope(&out);
     // Only diagnose a file already present in the authorized snapshot.
     // Never echo a missing path or suggest a lexical index we do not have.
-    if offset == 0 && out.is_empty() && kind != "files" {
-        if let Some(path) = a["path"].as_str().filter(|v| !v.ends_with('/')) {
-            if let Some(entry) = snapshot.search_entries(Some(path))?.first() {
+    if let Some(path) = a["path"].as_str().filter(|v| !v.ends_with('/')) {
+        if let Some(entry) = snapshot.search_entries(Some(path))?.first() {
+            if let Some(reason) = rescan_reason(root,entry) {
+                result["rescanReason"] = json!(reason);
+                if !context::fits(&result,b)? { result = envelope(&out); }
+            } else if offset == 0 && out.is_empty() && kind != "files" {
                 let index = coverage.unwrap_or(kind);
                 let grammar = Grammar::for_path(path);
                 let issue = match index {
@@ -1204,16 +1218,40 @@ fn shared_read(p:&str,root:&Path,a:&Value)->Result<Value>{
     ensure!(hash(&bytes)==expected,"Indexed source changed; rescan locally before reading");
     ensure!(!bytes.contains(&0),"Binary content is not shared");
     let text=std::str::from_utf8(&bytes).context("Unsupported source encoding")?;
-    let start=a.get("startByte").and_then(Value::as_u64).ok_or_else(||anyhow!("Explicit startByte required"))?;
-    let requested_end=a.get("endByte").and_then(Value::as_u64).unwrap_or(bytes.len() as u64);
-    ensure!(start<=requested_end&&requested_end<=bytes.len() as u64,"Invalid source range");
-    let start=start as usize;let requested_end=requested_end as usize;
-    ensure!(text.is_char_boundary(start)&&text.is_char_boundary(requested_end),"Range must use UTF-8 byte boundaries");
-    let line=1+bytes[..start].iter().filter(|b|**b==b'\n').count();
-    let line_start=bytes[..start].iter().rposition(|b|*b==b'\n').map(|i|i+1).unwrap_or(0);
-    let remain=&text[start..requested_end];let b=context::budget(a);
+    let b = context::budget(a);
+    let window = |range: &Value, default_end: Option<u64>| -> Result<_> {
+        let start = range["startByte"].as_u64().ok_or_else(||anyhow!("Explicit startByte required"))?;
+        let end = range["endByte"].as_u64().or(default_end).ok_or_else(||anyhow!("Each range requires endByte"))?;
+        ensure!(start <= end && end <= bytes.len() as u64, "Invalid source range");
+        let (start,end) = (start as usize,end as usize);
+        ensure!(text.is_char_boundary(start) && text.is_char_boundary(end), "Range must use UTF-8 byte boundaries");
+        let line = 1 + bytes[..start].iter().filter(|b| **b == b'\n').count();
+        let line_start = bytes[..start].iter().rposition(|b| *b == b'\n').map(|i| i+1).unwrap_or(0);
+        Ok((start,end,line,start-line_start+1))
+    };
+    // A batch shares one verified file. Keep its exact ranges in request order
+    // and fail the whole read if any range is invalid or the result cannot fit.
+    if !a["ranges"].is_null() {
+        ensure!(a["startByte"].is_null() && a["endByte"].is_null(), "Use ranges or a single startByte and optional endByte");
+        let ranges = a["ranges"].as_array().filter(|r| (1..=8).contains(&r.len()))
+            .ok_or_else(||anyhow!("Supply 1 to 8 byte ranges for one file"))?;
+        let mut items = Vec::with_capacity(ranges.len());
+        let mut spare = b;
+        let too_large = "Use fewer or shorter ranges, or a single startByte for a paged read";
+        for range in ranges {
+            let (start,end,line,column) = window(range,None)?;
+            ensure!(end-start <= spare, too_large);
+            spare -= end-start;
+            items.push(json!({"startByte":start,"endByte":end,"firstLine":line,"firstByteColumn":column,"text":&text[start..end]}));
+        }
+        let result = json!({"path":path,"hash":expected,"generation":generation,"items":items,"evidence":"indexed source bytes"});
+        ensure!(context::fits(&result,b)?, too_large);
+        return Ok(result);
+    }
+    let (start,requested_end,line,column) = window(a,Some(bytes.len() as u64))?;
+    let remain = &text[start..requested_end];
     let make=|part:&str|json!({"path":path,"hash":expected,"generation":generation,"startByte":start,
-      "endByte":start+part.len(),"requestedEndByte":requested_end,"firstLine":line,"firstByteColumn":start-line_start+1,
+      "endByte":start+part.len(),"requestedEndByte":requested_end,"firstLine":line,"firstByteColumn":column,
       "text":part,"nextOffset":if start+part.len()<requested_end{Some(start+part.len())}else{None},"evidence":"indexed source bytes"});
     context::bounded_text(remain, b, make, "source window")
 }
@@ -1815,6 +1853,49 @@ fn inspect(_: Here) {}
         invalidate(&project);
         fs::remove_dir_all(temp).unwrap();
     }
+    #[test]
+    fn exact_search_warns_only_for_an_indexed_text_file_with_observed_changes() -> Result<()> {
+        let temp = std::env::temp_dir().join(format!("architect-stale-{}",Uuid::new_v4()));
+        fs::create_dir(&temp)?;
+        let root = temp.canonicalize()?;
+        let file = root.join("src/api.rs");
+        fs::create_dir(root.join("src"))?;
+        fs::write(&file,"fn before() {}\n")?;
+        fs::write(root.join(".env"),"excluded")?;
+        fs::write(root.join("binary.dat"),[0,1,2])?;
+        let project = Uuid::new_v4().to_string();
+        let scope = Uuid::new_v4().to_string();
+        let snap = Arc::new(scan(&root,None,&job(),false)?);
+        let generation = &snap.generation;
+        lock()?.insert(project.clone(),State{scope_id:scope.clone(),root:root.clone(),watch:None,
+            snapshot:Some(snap.clone()),job:None,status:"ready",error:None,last_used:Instant::now()});
+        let find = |path:&str,query:&str,budget:usize| shared_search(&project,&root,&json!({
+            "path":path,"query":query,"kind":"symbols","generation":generation,"budgetBytes":budget,"repositoryScope":scope}));
+        let clean = find("src/api.rs","before",1024)?;
+        assert!(clean.get("rescanReason").is_none());
+        let exact = context::wire_size(&clean)?;
+        fs::write(&file,"fn after() {}\n")?;
+        let miss = find("src/api.rs","after",1024)?;
+        assert_eq!(miss["items"],json!([]));
+        assert_eq!(miss["rescanReason"],"file size changed");
+        assert_eq!(miss["partial"],false);
+        let hit = find("src/api.rs","before",1024)?;
+        assert_eq!(hit["items"],clean["items"]);
+        assert_eq!(hit["rescanReason"],miss["rescanReason"]);
+        assert_eq!(find("src/api.rs","before",exact)?,clean);
+        fs::write(&file,"fn second() {}\n")?;
+        fs::OpenOptions::new().write(true).open(&file)?.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(86400))?;
+        assert_eq!(find("src/api.rs","second",1024)?["rescanReason"],"file timestamp changed");
+        fs::remove_file(&file)?;
+        fs::remove_file(root.join("binary.dat"))?;
+        assert_eq!(find("src/api.rs","before",1024)?["rescanReason"],"indexed file unavailable");
+        for path in ["src/",".env","binary.dat","unindexed.rs"] {
+            assert!(find(path,"after",1024)?.get("rescanReason").is_none());
+        }
+        invalidate(&project);
+        fs::remove_dir_all(temp)?;
+        Ok(())
+    }
     #[test]fn shared_source_scope_budget_and_invalidation(){
         let dir=std::env::temp_dir().join(format!("architect-shared-repo-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();
         let body=format!("fn target() {{}}\n// {}", "🌊 \"\\".repeat(800));fs::write(root.join("source.rs"),&body).unwrap();fs::write(root.join(".env"),"privateSearchTerm").unwrap();
@@ -1832,10 +1913,39 @@ fn inspect(_: Here) {}
         let pointer=json!({"repositoryScope":scope,"generation":generation,"path":term["path"],"hash":term["hash"],
             "startByte":term["range"]["startByte"],"endByte":term["range"]["endByte"]});
         assert_eq!(shared_read(&project,&root,&pointer).unwrap()["text"],"ÉnergieCircuit");
+        let mut batch = json!({"repositoryScope":scope,"generation":generation,"path":term["path"],"hash":term["hash"],
+            "budgetBytes":1024,"ranges":[{"startByte":5,"endByte":prose.len()},{"startByte":0,"endByte":4}]});
+        let grouped = shared_read(&project,&root,&batch).unwrap();
+        assert!(context::fits(&grouped,1024).unwrap());
+        assert_eq!(grouped["items"][0]["text"],"ÉnergieCircuit");
+        assert_eq!(grouped["items"][0]["firstByteColumn"],6);
+        assert_eq!(grouped["items"][1]["text"],"🌊");
+        let rejects = |field:&str,value:Value| {
+            let mut invalid = batch.clone();
+            invalid[field] = value;
+            assert!(shared_read(&project,&root,&invalid).is_err());
+        };
+        rejects("startByte",json!(0));
+        rejects("endByte",json!(4));
+        rejects("generation",json!(Uuid::new_v4().to_string()));
+        rejects("repositoryScope",json!(Uuid::new_v4().to_string()));
+        rejects("path",json!(".env"));
+        rejects("hash",json!(h));
+        rejects("ranges",json!([]));
+        rejects("ranges",json!(vec![batch["ranges"][0].clone();9]));
+        for invalid in [json!({"startByte":0,"endByte":2}),json!({"startByte":4,"endByte":3}),
+            json!({"startByte":0,"endByte":99999}),json!({"startByte":4})] {
+            rejects("ranges",json!([batch["ranges"][1],invalid]));
+        }
+        let exact = context::wire_size(&grouped).unwrap();
+        rejects("budgetBytes",json!(exact-1));
+        batch["budgetBytes"] = json!(exact);
+        assert_eq!(shared_read(&project,&root,&batch).unwrap(),grouped);
         let mut excluded=lexical.clone();excluded["query"]=json!("privateSearchTerm");
         assert_eq!(shared_search(&project,&root,&excluded).unwrap()["items"],json!([]));
         fs::write(root.join("settings.yml"),"different text").unwrap();
         assert!(shared_read(&project,&root,&pointer).is_err());
+        assert!(shared_read(&project,&root,&batch).is_err());
         a["path"]=json!("source.rs");a["hash"]=json!(h);a["startByte"]=json!(0);a["endByte"]=json!(body.len());
         let mut all=String::new();loop{let page=shared_read(&project,&root,&a).unwrap();assert!(context::fits(&page,1024).unwrap());all.push_str(page["text"].as_str().unwrap());
             if let Some(next)=page["nextOffset"].as_u64(){assert!(next>a["startByte"].as_u64().unwrap());a["startByte"]=json!(next);}else{break;}}
