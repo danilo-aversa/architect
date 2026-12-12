@@ -315,6 +315,8 @@ struct RegisterQuery {
     view_id:Option<String>,view_revision:Option<String>,
     /// Follow nextColumnOffset for wide views, or request visible columnIds.
     column_offset:Option<u32>,
+    /// Repeat the first page's dataVersion on row and column pages to reject register changes. Restart if expired.
+    data_version:Option<String>,
     /// Select one row by UUID.
     row_id:Option<String>,
     /// Up to eight typed conditions, combined with AND and applied before paging.

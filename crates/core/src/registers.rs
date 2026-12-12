@@ -100,6 +100,27 @@ fn columns(c:&Connection,t:&str)->Result<Vec<Value>>{
 pub(super) fn detail(c:&Connection,p:&str,t:&str)->Result<Value>{
     let mut v=table(c,p,t)?;v["columns"]=json!(columns(c,t)?);Ok(v)
 }
+
+// The workspace lock gives both transports and the desktop one Core connection.
+// Cache only opaque markers for paged registers. touch() updates the parent in
+// the write transaction, so a rollback also preserves any outstanding marker.
+pub(super) fn install_page_versions(c:&Connection)->Result<()> {
+    c.execute_batch("
+        CREATE TEMP TABLE register_page_versions(id TEXT PRIMARY KEY, token TEXT NOT NULL);
+        CREATE TEMP TRIGGER invalidate_register_pages AFTER UPDATE ON main.registers BEGIN
+            DELETE FROM register_page_versions WHERE id=NEW.id;
+        END;
+    ")?;
+    Ok(())
+}
+
+pub(super) fn data_version(c:&Connection,register:&Value)->Result<String>{
+    let t=id(register,"id")?;
+    if let Some(version)=c.query_row("SELECT token FROM temp.register_page_versions WHERE id=?",
+        [t],|row|row.get(0)).optional()? { return Ok(version); }
+    Ok(c.query_row("INSERT INTO temp.register_page_versions VALUES(?,lower(hex(randomblob(12)))) RETURNING token",
+        [t],|row|row.get(0))?)
+}
 fn add_column_source_links(c: &Connection, t: &str, meta: &mut Value) -> Result<()> {
     let mut st=c.prepare("SELECT id,source_link FROM register_columns WHERE register_id=? AND source_link IS NOT NULL")?;
     let links=st.query_map([t],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?.collect::<rusqlite::Result<HashMap<_,_>>>()?;

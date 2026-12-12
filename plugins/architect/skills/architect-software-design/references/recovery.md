@@ -31,6 +31,10 @@ For a report, decide whether all answers must describe one moment. Compare indep
 
 When membership changes, record the old result before applying the new set. Compare cancellation, confirmation and a reconnect during the choice. Deliver a late answer from the previous send. Check both historical and current counts. The new count alone can hide a rewritten history.
 
+For an interrupted list, preserve order and repeated requests. Compare the first position you could no longer verify with the first earlier answer that changed on a fresh read. Count historical records visited as well as duplicate answers. A valid restart may cost less than checking every remaining item. Compare the same set after swapping one member for another without changing the count.
+
+For a change of operator, test a reconnect that leaves the summary unchanged. Ask which live facts the summary omits, whether an old confirmation can still act, and who can cancel the successor's choice. Compare a fresh decision with automatically replaying the old intent.
+
 ## Recover the evidence in a new conversation
 
 Use the live assignment and the linked observation, design and open question. Read the specified case keys with their scope and outcome. Verify the proposed transition and the weaker control in source. Explain which result the control cannot distinguish. End with the smallest unresolved experiment and the invariant it must preserve. Keep an evidence review separate from executing that experiment.
