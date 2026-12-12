@@ -10,6 +10,7 @@ Trace one request through its actual producer, state owner and consumer. Record 
 | --- | --- | --- |
 | The caller missed a reply | Stop the child after the service returns and before the test caller receives the reply. Reopen, vary the clock if relevant and repeat the same arguments. | Compare the stored effect with the second result. Check whether the service accepts a request identity. |
 | A saved value is mistaken for a receipt | For the proposal, interrupt before and after commit. In the control, persist only the visible effect. Perform a later edit before retrying. | The same value can accompany a missing receipt. Compare the original reply and current state separately. Try reusing the identity with different inputs. |
+| The same final state could come from two histories | Have a child exit immediately before or after the real commit, with no reply. Apply the same intervening actions until both histories have identical visible state and version. | Look up the original key **before** retrying. Record the saved response, the repeat result and the final row separately. A retry can create the first receipt. |
 | Another writer can invalidate a choice | Force each writer to obtain the lock first in a separate run. Confirm contention on a second connection. | Check for a rejected stale choice and survival of the later edit. Count observed orders in free races separately. |
 | A replacement endpoint reuses a sequence | Delay a reply, replace one endpoint, reuse the number and try both a different and an identical result. Repeat for the other endpoint. | Compare the pending and confirmed identities even when the visible output matches. Deliver a duplicate and a later valid request to check recovery. |
 
@@ -34,6 +35,12 @@ When membership changes, record the old result before applying the new set. Comp
 For an interrupted list, preserve order and repeated requests. Compare the first position you could no longer verify with the first earlier answer that changed on a fresh read. Count historical records visited as well as duplicate answers. A valid restart may cost less than checking every remaining item. Compare the same set after swapping one member for another without changing the count.
 
 For a change of operator, test a reconnect that leaves the summary unchanged. Ask which live facts the summary omits, whether an old confirmation can still act, and who can cancel the successor's choice. Compare a fresh decision with automatically replaying the old intent.
+
+## Identify the authoritative history
+
+For an uncertain submission, check where the caller retains the key and exact input before the first send. Distinguish an absent record on a successful read from a failed lookup, an inaccessible archive or an identity conflict. Keep a changed precondition separate from a repeat of the old command.
+
+If backups or copies matter, compare an independent store using the same key with a copy made before the operation. The copy may retain the store ID. Let both reach the same visible state, then compare their receipts before another write. Identify the evidence that would select the authoritative history. Leave the choice open if the system cannot establish it.
 
 ## Recover the evidence in a new conversation
 

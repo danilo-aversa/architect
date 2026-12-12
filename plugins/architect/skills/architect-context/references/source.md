@@ -4,6 +4,10 @@ When code matters, `repository_overview` gives the shared generation, timestamp 
 
 For a case label, message or comment in a known file, use `read_source.find` when available. It matches a case-sensitive literal. Reuse `source.path`, `source.hash` and the generation on `no-text-index`. Omit `find` to continue reading at `nextOffset`.
 
+For a short file devoted to the one case you need, consider a single bounded read of the file. Compare the calls and total bytes required to reach the final assertion, including continuation metadata. A literal hit can cost more if its first window stops before the outcome. For repeated reviews, consider linking a compact example through its last assertion. Check any helpers it depends on separately. Count setup and each reader’s route when deciding whether to reuse that range.
+
+When a previously cited source no longer appears in `architecture_relationships`, check the indexed file, its current hash and the relevant declaration. The current projection can omit a relationship to changed bytes. Preserve the old reference in history. If authorized, verify the replacement range and its owning entity before retiring the earlier link. Check the relationship again from the successor’s scope.
+
 On an exact file, `rescanReason` signals changed metadata or an unavailable file. Refresh in the desktop before inferring absence. Always verify evidence with `read_source`. For an empty symbol search, check `partial` and `incompleteSyntaxFiles`. When supported, use `kind=coverage`, `query=symbols` with the same path and generation to list affected files with `indexIssue`. Substitute `imports`, `calls`, `references` or `text` to check that index. Follow `nextOffset`. A missing grammar is separate from incomplete analysis. On an exact file, `tryKind=text` suggests a lexical search. Partial inventories and syntax matches cannot establish absence or compiler resolution.
 
 Use `repository_changes` for the latest scan comparison. Its optional path selects an exact file or directory ending in `/` before paging. Counts cover retained matches and completeness flags apply to the whole comparison. Continue with the same generation.

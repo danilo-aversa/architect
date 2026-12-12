@@ -288,6 +288,14 @@ fn shared_status(c:&Connection,p:&str,a:&Value)->Result<Value>{
     }
     context::bounded(result,budget)
 }
+fn observation_preview(v:&Value)->Result<Value>{
+    let title=s(v,"title")?;
+    let preview=context::clip(title,160);
+    let mut item=json!({"key":v["key"],"kind":v["kind"],"title":preview,
+        "state":v["state"],"updatedAt":v["updatedAt"],"url":v["url"],"provenance":"Observed"});
+    if preview.len()<title.len() { item["titleTruncated"]=json!(true); }
+    Ok(item)
+}
 fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let meta=shared_scope(c,p,a)?;let mut req=a.clone();let(l,o)=page(a);let l=l.min(20);req["limit"]=json!(l);
     let head=if a["headRef"].is_null() { None } else {
@@ -302,7 +310,7 @@ fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let coverage=if head.is_some(){"Cached PR evidence only. Check head repository IDs for forks."}else{"Cached observations only"};
     let mut result=json!({"repositoryId":meta["providerId"],"revision":revision,"coverage":coverage,"items":[],"nextOffset":1000000});
     for v in source{
-        let mut item=json!({"key":v["key"],"kind":v["kind"],"title":context::clip(s(v,"title")?,160),"state":v["state"],"updatedAt":v["updatedAt"],"url":v["url"],"provenance":"Observed"});
+        let mut item=observation_preview(v)?;
         if head.is_some() {
             let e=&v["evidence"];
             let pr=&e["pull"]["data"];
@@ -356,10 +364,15 @@ fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
     } else {
         cached_observation(c,p,valid_kind(a)?,field(a,"key",64,true)?,&meta)?
     };
+    // Text belongs to the cached page. A separate evidence refresh has its own revision.
     if let Some(field)=a["field"].as_str(){
+        if matches!(field,"title"|"excerpt") {
+            shared::check_revision(a,&meta)?;
+            return shared::field_window(a,field,&v[field],json!({"repositoryId":meta["providerId"],
+                "revision":meta["revision"],"key":v["key"],"kind":v["kind"],"updatedAt":v["updatedAt"]}));
+        }
         ensure!(["evidence","pull","actions","jobs","artifacts","release","files"].contains(&field),"Unknown GitHub evidence field");
         ensure!(a["githubEvidence"]==true,"GitHub evidence is not shared on this connection");
-        ensure!(a["bodyOffset"].as_u64().unwrap_or(0)==0 || a["revision"].as_str().is_some(),"Continue with the original cache revision");
         if let Some(revision)=a["revision"].as_str(){ensure!(v["evidenceRevision"]==revision,"Evidence changed; restart the read");}
         let value=v.get("evidence").context("No evidence cached for this observation; use Refresh evidence on the desktop")?;
         let section=if field=="evidence"{value}else{value.get(field).context("Field not observed for this selection")?};
@@ -367,7 +380,12 @@ fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
             "revision":v["evidenceRevision"],"key":v["key"],"checkedAt":v["evidenceCheckedAt"],"encoding":"JSON"}));
     }
     ensure!(a["field"].is_null(),"Unknown GitHub observation field");
-    let mut result=json!({"repositoryId":meta["providerId"],"revision":meta["revision"],"key":v["key"],"kind":v["kind"],"title":context::clip(s(&v,"title")?,160),"state":v["state"],"updatedAt":v["updatedAt"],"url":v["url"],"provenance":"Observed","coverage":"Cached observation; no live fetch"});
+    ensure!(a["bodyOffset"].as_u64().unwrap_or(0)==0,"Choose a field to continue a GitHub observation");
+    shared::check_revision(a,&meta)?;
+    let mut result=observation_preview(&v)?;
+    result["repositoryId"]=meta["providerId"].clone();
+    result["revision"]=meta["revision"].clone();
+    result["coverage"]=json!("Cached observation; no live fetch");
     if let Some(evidence)=(a["githubEvidence"]==true).then(||evidence::summary(&v)).flatten(){
         result["evidenceRevision"]=v["evidenceRevision"].clone();
         result["evidence"]=evidence;
@@ -381,9 +399,25 @@ fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
             }
         }
     }
-    let excerpt=s(&v,"excerpt")?;let b=context::budget(a);let mut n=excerpt.len().min(1024);
-    loop{result["excerpt"]=json!(context::clip(excerpt,n));result["excerptTruncated"]=json!(context::clip(excerpt,n).len()<excerpt.len());if context::fits(&result,b)?{break;}if n==0{bail!("Budget too small");}n/=2;}
-    context::bounded(result,b)
+    let excerpt=s(&v,"excerpt")?;
+    let b=context::budget(a);
+    let mut n=excerpt.len().min(1024);
+    loop {
+        let part=context::clip(excerpt,n);
+        result["excerpt"]=json!(part);
+        result["excerptTruncated"]=json!(part.len()<excerpt.len());
+        if context::fits(&result,b)? { break; }
+        ensure!(n>0,"Budget too small");
+        n/=2;
+    }
+    // Use spare room without displacing evidence or the excerpt.
+    if result["titleTruncated"]==true {
+        let mut full=result.clone();
+        full.as_object_mut().unwrap().remove("titleTruncated");
+        full["title"]=v["title"].clone();
+        if context::fits(&full,b)? { return Ok(full); }
+    }
+    Ok(result)
 }
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
@@ -524,6 +558,49 @@ mod tests{
         assert!(second["nextOffset"].is_null());
         args["kind"]=json!("commits");
         assert!(dispatch(c,"github.list",&args).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn observation_text_uses_the_cache_revision_without_sharing_evidence() -> Result<()> {
+        let c=&mut init(Connection::open_in_memory()?)?;
+        let p=super::super::dispatch(c,"project.create",&json!({"name":"Timetable"}))?["id"].clone();
+        let title=format!("{}🚆 — keep service", "x".repeat(159));
+        let text="Evening service — 22:41\n".repeat(30);
+        let mut page=json!({"projectId":p,"kind":"issues","page":1,"hasMore":false,
+            "repository":{"providerId":"17","fullName":"owner/repo","defaultBranch":"main","private":true},
+            "records":[{"key":"21","externalId":"31","kind":"Issue","state":"open","title":title,
+                "updatedAt":"2026-10-25","excerpt":text,"author":"tester"}]});
+        let source=dispatch(c,"github.apply",&page)?;
+        let mut a=json!({"projectId":p,"githubScope":source["link"]["scopeId"],"kind":"issues","key":"21"});
+        let id=p.as_str().unwrap();
+        let list=shared_search(c,id,&a)?;
+        assert_eq!(list["items"][0]["titleTruncated"],true);
+        a["revision"]=list["revision"].clone();
+        let get=|a:&Value|shared_get(c,id,a);
+        let detail=get(&a)?;
+        assert_eq!(detail["title"],title);
+        assert!(detail.get("titleTruncated").is_none());
+        a["field"]=json!("title");
+        assert_eq!(get(&a)?["value"],title);
+        a["field"]=json!("excerpt");
+        a["budgetBytes"]=json!(390);
+        let first=get(&a)?;
+        assert!(first["nextOffset"].is_number());
+        a["bodyOffset"]=first["nextOffset"].clone();
+        let next=get(&a)?;
+        assert!(text.starts_with(&format!("{}{}",s(&first,"value")?,s(&next,"value")?)));
+        a["field"]=json!("pull");
+        assert!(get(&a).unwrap_err().to_string().contains("not shared"));
+        page["expectedScope"]=a["githubScope"].clone();
+        page["expectedRevision"]=a["revision"].clone();
+        page["records"][0]["excerpt"]=json!("Updated");
+        dispatch(c,"github.apply",&page)?;
+        a["field"]=json!("excerpt");
+        assert!(shared_get(c,id,&a).unwrap_err().to_string().contains("changed"));
+        a["field"]=Value::Null;
+        a["bodyOffset"]=Value::Null;
+        assert!(shared_get(c,id,&a).unwrap_err().to_string().contains("changed"));
         Ok(())
     }
 
