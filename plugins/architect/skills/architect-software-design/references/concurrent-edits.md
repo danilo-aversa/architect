@@ -2,8 +2,8 @@
 
 Use this when an authorized editor needs to reconcile a stale or uncertain write. Keep the parent entity ID, revision, item ID, name, original values and the intended change. A name locates an item. The ID determines whether it is still the same item.
 
-1. To compare several operations or check a dependency within a small contract, read `get_architecture_entity` once with `{"id":"<parent UUID>","field":"model","bodyOffset":0}`. Follow any continuation at the same revision. For one known item, use `field:"operations"` **with** `itemName:"borrow"`. The selectors `operations`, `fields` and `states` require `itemName`. They cannot list a collection. If named reads are unavailable, use `model`.
-2. On conflict, read the current entity revision. If the name disappeared or returned a different ID, locate the original ID in the current complete model. A search hit can suggest the new name. Recheck identity before deciding.
+1. For one known item, use `get_architecture_entity` with `{"id":"<parent UUID>","itemId":"<item UUID>"}` when supported. To discover an ID by name, use `field:"operations"` with `itemName:"borrow"`. Use `fields` or `states` for the other collections. For several items or a dependency, read `field:"model"`. Follow any continuation with the same selector and revision.
+2. On conflict, reread the current item by ID. The old name can now identify a different item. On older clients, if the name disappeared or returns a different ID, locate the original ID in the complete current model. Recheck identity before deciding.
 3. Compare the earlier item, the proposal and current values. Keep a conflicting proposal separate from the current decision. A change to another property can alter the meaning of yours.
 
 | Current evidence | Next action |
