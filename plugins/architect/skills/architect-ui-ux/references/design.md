@@ -16,6 +16,14 @@ Use Design format: goal / context / applicable catalogue IDs + revisions / direc
 
 Pick a specific question for the preview. Exercise the transition in both directions where meaningful, including a loss of confirmation, stale data or an unchanged value. Check the visible consequence and what disappears. Keep private state out of the guest even when a control hides it. Use stable element anchors and the same saved revision for comparable steps. Record viewport, fixture, omitted dependencies and any manual findings. For source previews, choose a viewport advertised by `ui_list.sourceViewports`. Use `viewports` for installed desktop screens. Where available, `390x844` checks portrait CSS layout in Chromium. Touch, device hardware and mobile browser behavior remain untested.
 
+### Review recorded evidence
+
+For a review of saved results, [resume the assignment](../../architect-project-adoption/references/resume.md) and follow its linked Study. Read the model once per ID and revision. An empty choice leaves the decision open.
+
+Use `get_architecture_entity` with the alternative's `entityId` as the prototype ID, its pinned `revision`, `historical:true`, `field:"model"` and `bodyOffset:0`. The alternative's own `id` identifies the option inside the Study. Two options can reference the same prototype at different revisions. Distinct root hashes identify different saved trees.
+
+A worker may have model access even when its grant excludes a listed source or preview tool. Skip those calls if recorded cases and model identity answer the question. Attribute saved measurements to the original study. A model alone cannot confirm pixels or a replay.
+
 ### Interrupt, retry and resume
 
 For an action that can invalidate work or reveal a previous state, try these checks on synthetic inputs.
@@ -24,6 +32,6 @@ For an action that can invalidate work or reveal a previous state, try these che
 2. Interrupt the choice with new input, or deliver two replies in reverse order. Check what remains visible, what disappears and whether an obsolete action can still be applied. When supported, use `element` on the action and check `disabled` separately from its label.
 3. Repeat the same request and compare the affected value as well as the receipt. Try a valid later action to show recovery. A local replay cannot establish durability after restart or what a remote viewer received.
 4. Inspect the caption next to the value and the controls needed for the next action. An interaction can scroll a control into view. If simultaneous visibility matters, compare the whole frame at the shortest supported height for that task. Where available, compare `rect` with `documentRect` to spot a scroll. Vertical scrolling can be intentional.
-5. Give a successor the Work ID, case keys, starting state and one open boundary. From the task packet follow the linked Study, read its model and check each relevant prototype ID and pinned revision. Alternatives can reference different revisions of the same prototype. An empty choice leaves the decision open. For a review limited to recorded evidence, use `get_architecture_entity` on each alternative with its ID, pinned revision, `historical:true`, `field:"model"` and `bodyOffset:0`. Distinct root hashes identify different saved trees. A worker can read these models even when its grant excludes the listed `read_prototype_source` tool. Skip source and preview calls when model identity and recorded cases answer the question. A model cannot confirm pixels or a replay.
+5. Give a successor the Work ID, case keys, starting state and one open boundary. Specify whether the assignment calls for a review of saved evidence or a new replay.
 
 The main-sidebar Lab contains Design Gallery and Design Library. Architecture contains structural models. Follow links between the two pages without duplicating records.

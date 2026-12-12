@@ -14,7 +14,7 @@ Identify the question and what is being shown. Reuse an established project and 
 | Trace an F1 selection | Start with `resolve_prototype_element`. Verify revision, instance, hash and range before reading source. [Anchors and edits](references/source.md) |
 | Reproduce an installed screen | Reuse scenario, viewport and theme from this build’s `ui_list`. Use `ui_capture` for a synthetic screen. Inspect the returned capture ID directly. [Native review](references/native.md) |
 | Import or update a repository interface | Check for `acquire_prototype` and the specific operation before requesting source. [Acquisition and patch export](references/acquisition.md) |
-| Resume an interaction study or test an interruption | Follow the linked Study and its pinned alternatives. Check the effect of stale input, retries and recovery with [design choices and transitions](references/design.md). |
+| Resume an interaction study or test an interruption | For an assigned review, [recover the current task and case keys](../architect-project-adoption/references/resume.md). Follow the linked Study and its [pinned alternatives or interaction checks](references/design.md). |
 | Design a screen or choose a component | Search `search_architecture` in the UI domain for the applicable pattern. Read the exact model and usage directives for relevant matches. [Design choices](references/design.md) |
 | Edit saved frames, nodes or an external library | Check the actual model first. Use [native spatial layouts](references/spatial.md) or [the external UCS library](references/external.md). |
 
