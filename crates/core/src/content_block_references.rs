@@ -21,7 +21,8 @@ pub(super) fn validate(value:&Value)->Result<()> {
             ensure!(ids.insert(column),"Duplicate register column");
         }
         let view=s(value,"view")?;
-        ensure!(["table","bar","line","pie","area","donut","scatter"].contains(&view),"Unsupported register view");
+        ensure!(["table","bar","line","pie","area","donut","scatter"].contains(&view),
+            "Unsupported register view. Choose table, bar, line, pie, area, donut or scatter");
         ensure!(view=="table"||columns.len()>=2,"A chart requires a category column and at least one numeric series");
         ensure!(view!="pie"&&view!="donut"||columns.len()==2,"Pie and donut require just one numeric series");
     }
@@ -149,7 +150,7 @@ fn register(c:&Connection,p:&str,key:&str,value:&Value,a:&Value,shared:bool)->Re
     Ok(resolved)
 }
 
-fn resolve(c:&Connection,p:&str,value:&Value,grants:Option<&Value>,a:&Value)->Result<Value>{
+pub(super) fn resolve(c:&Connection,p:&str,value:&Value,grants:Option<&Value>,a:&Value)->Result<Value>{
     let target=&value["target"];
     ensure!(granted(target,grants),"Project reference unavailable");
     let shared=grants.is_some();

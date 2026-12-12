@@ -6,6 +6,8 @@ use std::{collections::HashSet, ops::Range};
 
 #[path="content_block_references.rs"]
 mod references;
+#[path="content_block_create.rs"]
+pub(super) mod create;
 #[path="content_block_index.rs"]
 pub(super) mod index;
 
@@ -124,7 +126,8 @@ fn valid_cell(value: &Value, column: &Column) -> bool {
 }
 
 fn table(payload: &Value) -> Result<Table> {
-    let data: Table = serde_json::from_value(payload.clone()).context("Invalid table payload")?;
+    let data: Table = serde_json::from_value(payload.clone())
+        .context("Invalid table payload. Use UUIDs for column and row IDs and an array of cells per row")?;
     ensure!((1..=64).contains(&data.columns.len()), "A table needs between 1 and 64 columns");
     let mut columns = HashSet::new();
     for column in &data.columns {
@@ -177,7 +180,8 @@ fn chart(payload: &Value) -> Result<()> {
     ensure!(!circular || series.len() == 1, "Pie and donut charts support one series");
     let mut ids = HashSet::new();
     for series in series {
-        ensure!(ids.insert(Uuid::parse_str(id(series,"id")?)?), "Duplicate chart series ID");
+        let key = Uuid::parse_str(s(series,"id")?).context("Each chart series ID must be a UUID")?;
+        ensure!(ids.insert(key), "Duplicate chart series ID");
         ensure!(chart_label(s(series,"label")?), "Invalid chart series label");
         let values = series["values"].as_array().context("Chart series has no values")?;
         ensure!(values.len()==labels.len(), "Each chart series needs one entry per category");
@@ -658,6 +662,8 @@ fn filter_table(item: &mut Value, a: &Value, budget: usize) -> Result<()> {
         "columns":columns.iter().map(|(_, c)|json!({"id":c.id,"title":c.title,"type":c.kind})).collect::<Vec<_>>(),
         "rows":[],"rowCount":rows.len(),"nextRowOffset":null
     });
+    // Let an editor discover column IDs and types without reading an unrelated row.
+    if a["rowLimit"] == 0 { return Ok(()); }
     let mut stop = offset;
     for row in &rows[offset..end] {
         let cells = columns.iter().map(|(index, _)| &row.cells[*index]).collect::<Vec<_>>();
