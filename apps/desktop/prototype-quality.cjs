@@ -39,6 +39,24 @@ async function settleAcquisition({freeze=false}={}){
   const style=document.createElement("style");
   style.textContent="*,*::before,*::after{transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}";
   document.head.append(style);
+  // Chromium can retain a one-pixel thumb error from a translated entrance
+  // effect. Recompute native scrollbars in the same task, before paint. Reject
+  // any resulting shift instead of silently comparing a different position.
+  const scrollers=[],nodes=document.getElementsByTagName("*");
+  for(let i=0;i<Math.min(nodes.length,4096);i++){
+   const e=nodes[i];
+   if(e===document.scrollingElement||e.scrollLeft||e.scrollTop)scrollers.push([e,e.scrollLeft,e.scrollTop]);
+  }
+  const reset=document.createElement("style");
+  reset.textContent="*{scrollbar-width:none!important}";
+  document.head.append(reset);
+  void root.offsetHeight;
+  reset.remove();
+  void root.offsetHeight;
+  for(const [e,x,y] of scrollers){
+   if(e.scrollLeft!==x||e.scrollTop!==y)e.scrollTo({left:x,top:y,behavior:"instant"});
+   if(e.scrollLeft!==x||e.scrollTop!==y)return {status:"unstable",reason:"Scroll position changed during layout"};
+  }
  }
  let changed=true,previous="",frames=0;
  const observer=new MutationObserver(()=>{changed=true;});
