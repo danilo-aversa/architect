@@ -166,6 +166,7 @@ function App(){
   if(editing)draftVersion.current++;
  },[]);
  const sharedNoteDraftNotice="AI updated this record. Reload before saving; your draft is preserved.";
+ const selectionDraftNotice="Kept changes made while the record was loading.";
  const [links,setLinks]=useState<{noteId:string;items:KnowledgeLink[];nextOffset:number|null}|null>(null),[linksBusy,setLinksBusy]=useState(false);
  const [architectureDomain,setArchitectureDomain]=useState<"model"|"ui">("model");
  const [acquiredSource,setAcquiredSource]=useState<{projectId:string;document:StudioDocument}|null>(null);
@@ -273,7 +274,9 @@ function App(){
   try{
    const n=await api.call<Note>("note.get",{projectId:project.id,id});
    if(token!==detailReq.current)return;
-   if(refresh&&version!==draftVersion.current){setMessage(sharedNoteDraftNotice);return;}
+   // A discard confirmation only applies to the draft at the time of the click.
+   if(version!==draftVersion.current){setMessage(refresh?sharedNoteDraftNotice:selectionDraftNotice);return;}
+   setMessage(current=>current===selectionDraftNotice?"":current);
    if(!n.archived)localStorage.setItem("architect-note:"+n.projectId,n.id);
    resetDecisionDraft();setReadingEdit(false);setNote(n);setDirty(false);setHistory(null);setOld(null);
   }catch(e){if(token===detailReq.current)fail(e);}

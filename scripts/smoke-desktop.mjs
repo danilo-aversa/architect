@@ -349,9 +349,22 @@ try{
   await page.getByText("AI updated this record. Reload before saving; your draft is preserved.",{exact:true}).waitFor();
   assert.equal(await knowledgeEditor.inputValue(),knowledgeDraft);
  }finally{await knowledgeRefresh.release();}
+ const manualRead=await deferCoreReply(app,"note.get",{id},"3");
+ const laterDraft="New text after confirming discard of the previous draft.";
+ const keptDraft=page.getByText("Kept changes made while the record was loading.",{exact:true});
+ try{
+  await desktopTest.confirmRendererAction(page,()=>mcpRecord.click(),true,/Discard unsaved changes/);
+  await manualRead.wait();
+  await knowledgeEditor.fill(laterDraft);
+  await manualRead.release();
+  await keptDraft.waitFor();
+  assert.equal(await knowledgeEditor.inputValue(),laterDraft);
+  await verifyDraftPreventsNativeClose(app);
+ }finally{await manualRead.release();}
  await desktopTest.confirmRendererAction(page,()=>mcpRecord.click(),true,/Discard unsaved changes/);
  await page.getByText(refreshedBody,{exact:true}).waitFor();
- console.log("MCP KNOWLEDGE DRAFT PASS delayed refresh kept new desktop input");
+ await keptDraft.waitFor({state:"detached"});
+ console.log("MCP KNOWLEDGE DRAFT PASS delayed refresh and manual reload kept new desktop input");
  await recordTools(page,"MCP record");
  const updatedWithOpenBlock="MCP updated Knowledge while a table editor was opening.";
  const blockRefresh=await deferCoreReply(app,"note.get",{id},"4");
