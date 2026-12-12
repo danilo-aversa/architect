@@ -698,12 +698,6 @@ pub(crate) fn edit_owned_tree(c:&Connection,p:&str,i:&str,initial:Option<&str>,i
     Ok(source_ref(&m,&root))
 }
 
-pub(crate) fn check_owned_tree(c:&Connection,p:&str,reference:&Value)->Result<()> {
-    let root=s(reference,"rootHash")?;
-    ensure!(ui_assets::valid_hash(root)&&source_ref(&load_manifest(c,p,root)?,root)==*reference,"Invalid project block source reference");
-    Ok(())
-}
-
 fn delete_unused_blobs(c:&Connection,p:&str)->Result<()> {
     c.execute("DELETE FROM source_blobs WHERE project_id=?1 AND NOT EXISTS(SELECT 1 FROM source_files f WHERE f.project_id=?1 AND f.hash=source_blobs.hash)",[p])?;
     Ok(())

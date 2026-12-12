@@ -174,6 +174,19 @@ fn source_owners_include_interactive_history_only_in_the_same_project() -> Resul
     let issue = validate_package(&c, &other).unwrap_err();
     assert_eq!(issue.to_string(), "Unreferenced portable source tree");
     validate_package(&c, &p)?;
+
+    // Sharing a tree keeps it owned even if one of its historical references breaks.
+    let sibling = json!({"projectId":p,"id":uuid(),"kind":"Note","title":"Second visit",
+        "summary":"","body":"Plan","provenance":"Declared","visibility":"AI",
+        "blockEdits":[{"op":"put","id":uuid(),"kind":"interactive","title":"Plan","summary":"","payload":payload}]});
+    crate::dispatch(&mut c, "note.save", &sibling)?;
+    validate_package(&c, &p)?;
+    assert_eq!(c.execute(
+        "UPDATE content_block_versions SET payload=json_set(payload,'$.rootHash',?1)
+         WHERE project_id=?2 AND block_id=?3 AND revision=1",
+        params!["0".repeat(64), p, block],
+    )?, 1);
+    assert!(validate_package(&c, &p).is_err());
     Ok(())
 }
 

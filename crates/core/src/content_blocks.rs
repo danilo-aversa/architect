@@ -751,7 +751,6 @@ pub(super) fn validate_package(c: &Connection, p: &str) -> Result<()> {
             let kind=row.get_ref(2)?.as_str()?;
             let data=serde_json::from_str(&payload)?;
             validate(kind, &data)?;
-            if kind=="interactive" { architecture::source::check_owned_tree(c,p,&data)?; }
         }
     }
     Ok(())
