@@ -22,6 +22,7 @@ pub struct PrototypeSourceRead {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
+#[schemars(inline)]
 pub enum SourceEncoding {
     Utf8,
     Hex,
@@ -29,6 +30,7 @@ pub enum SourceEncoding {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
+#[schemars(inline)]
 pub(super) enum RuntimeKind {
     WebStatic,
     WebModule,
@@ -36,6 +38,7 @@ pub(super) enum RuntimeKind {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
+#[schemars(inline)]
 pub(super) enum Viewport {
     Responsive,
     Fixed,
@@ -43,6 +46,7 @@ pub(super) enum Viewport {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(inline)]
 struct LibraryPin {
     id: String,
     revision: String,
@@ -59,6 +63,7 @@ struct LibraryPin {
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[schemars(inline)]
 pub(super) struct SourceAnchor {
     id: String,
     path: String,
@@ -67,6 +72,7 @@ pub(super) struct SourceAnchor {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(inline)]
 pub struct SourceManifest {
     /// Explicit source mappings for dynamic and logical elements.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,6 +109,7 @@ pub struct SourceManifest {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
+#[schemars(inline)]
 pub enum SourceOp {
     /// Inline UTF-8, hex bytes or a completed staged upload. Supply exactly one.
     Put {
@@ -153,6 +160,7 @@ pub enum SourceOp {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(inline)]
 pub struct SourceUpload {
     upload_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -169,6 +177,7 @@ pub struct SourceUpload {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
+#[schemars(inline)]
 pub enum Template {
     ArchitectShell,
     DiceRoller,
@@ -348,6 +357,7 @@ pub struct Discovery {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
+#[schemars(inline)]
 enum AcquisitionOperation {
     Discover,
     Import,

@@ -153,6 +153,7 @@ struct Search {
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
+#[schemars(inline)]
 enum KnowledgeTextField { Title, Summary, Body }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
@@ -223,6 +224,7 @@ struct NewBlock {
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase", deny_unknown_fields)]
+#[schemars(inline)]
 struct BodyEdit { old_text:String, new_text:String }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -245,6 +247,7 @@ enum BlockEdit {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
+#[schemars(inline)]
 struct TableRowMatch {
     /// Choose a column by stable ID or its exact unique title.
     column_id:Option<String>,
@@ -294,6 +297,7 @@ struct ContentBlockRead {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
+#[schemars(inline)]
 struct Patch {
     /// Atomic block operations. Use pinned block revisions, stable row/column IDs and UTF-8 byte offsets.
     #[serde(skip_serializing_if="Option::is_none")] block_edits:Option<Vec<BlockEdit>>,
@@ -358,6 +362,7 @@ struct RegisterQuery {
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
+#[schemars(inline)]
 struct RegisterFilter {
     /// Choose columnId or columnName.
     column_id:Option<String>,column_name:Option<String>,
@@ -371,6 +376,7 @@ struct RegisterFilter {
 enum RegisterOperand { Single(Scalar), Keys(#[schemars(length(min=1,max=16))] Vec<Scalar>) }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
+#[schemars(inline)]
 enum RegisterOperator { Eq, Ne, Lt, Lte, Gt, Gte, Null, NotNull, In }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
@@ -384,6 +390,7 @@ struct RegisterSet { register_id:String,row_id:String,column_id:String,revision:
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
+#[schemars(inline)]
 struct RegisterEdit { row_id:String,column_id:String,revision:String,value:Scalar }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -524,8 +531,10 @@ fn prototype_operations(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
+#[schemars(inline)]
 struct ArchitectureSource { path:String,hash:String,generation:String,start_byte:Option<u64>,end_byte:Option<u64> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[schemars(inline)]
 struct ArchitectureCardinality { from:String,to:String }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
@@ -606,9 +615,11 @@ struct GithubSearch {
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[schemars(inline)]
 enum GithubRecordKind { Issue, #[serde(rename="Pull request")] PullRequest, Commit }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="lowercase")]
+#[schemars(inline)]
 enum GithubState { Open, Closed }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
@@ -651,6 +662,7 @@ struct UiPrototypeCapture {id:String,revision:String,screen:String,theme:String,
 struct UiId {id:String,group:Option<String>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
+#[schemars(inline)]
 enum QualityView { Summary, Findings, Rules, Interactions }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
@@ -660,10 +672,12 @@ struct UiInspect {id:String,view:Option<QualityView>,offset:Option<u32>,budget_b
 struct UiCompare {id:String,baseline_id:Option<String>,baseline:Option<UiVisualBaseline>,region:Option<UiPixelRegion>,masks:Option<Vec<UiPixelMask>>,include_diff:Option<bool>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
+#[schemars(inline)]
 struct UiVisualBaseline {id:String,revision:String,asset_hash:String,screen:Option<String>,implementation_scenario:Option<String>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct UiPixelRegion {x:u32,y:u32,width:u32,height:u32}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[schemars(inline)]
 struct UiPixelMask {rect:UiPixelRegion,reason:String}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct UiRun {
