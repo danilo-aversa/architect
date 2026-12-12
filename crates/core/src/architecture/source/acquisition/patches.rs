@@ -184,6 +184,8 @@ pub(super) fn export(
         .as_array()
         .context("Select approved source paths")?;
     ensure!((1..=64).contains(&paths.len()), "Select 1–64 paths");
+    const PATCH_LIMIT: usize = 8 * 1024 * 1024;
+    let mut added_bytes = 0;
     let mut seen = BTreeSet::new();
     let mut patch = String::new();
     let mut selected = Vec::new();
@@ -232,7 +234,14 @@ pub(super) fn export(
             None
         };
         if let Some(content) = &design {
-            wanted.extend(analysis::markers(content));
+            let markers = analysis::markers(content);
+            // A new file without picker candidates contributes every byte.
+            // Edits and annotated files can shrink, so check those after cleanup.
+            if source.is_none() && markers.is_empty() {
+                added_bytes += content.len();
+                ensure!(added_bytes <= PATCH_LIMIT, "Select fewer changes");
+            }
+            wanted.extend(markers);
         }
         // Keep the checked repository bytes. The design is already pinned by
         // the immutable tree and can be read one file at a time after the
@@ -262,7 +271,7 @@ pub(super) fn export(
             }
         });
         patch.push_str(&unified(path, source.as_deref(), clean.as_deref())?);
-        ensure!(patch.len() <= 8 * 1024 * 1024, "Select fewer changes");
+        ensure!(patch.len() <= PATCH_LIMIT, "Select fewer changes");
     }
     let offset = a["offset"].as_u64().unwrap_or(0) as usize;
     let hash = digest(patch.as_bytes());
