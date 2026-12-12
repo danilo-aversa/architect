@@ -436,26 +436,35 @@ fn save_import(
     Ok(json!({"document":value,"alreadyImported":false,"sections":position}))
 }
 
-fn export_markdown(c: &Connection, p: &str, d: &str, path: &Path) -> Result<Value> {
-    let document = doc(c, p, d)?;
+fn export_markdown(c: &mut Connection, p: &str, d: &str, path: &Path) -> Result<Value> {
+    // The metadata and streamed section bodies must describe the same snapshot.
+    let snapshot = c.transaction()?;
+    let document = doc(&snapshot, p, d)?;
+    let count: usize = snapshot.query_row(
+        "SELECT count(*) FROM document_sections WHERE document_id=? AND archived=0",
+        [d], |row| row.get(0),
+    )?;
     file_output::publish(path, "export", "Choose a new export filename; existing files are never overwritten", |staged| {
         let mut out = BufWriter::new(fs::File::create(staged)?);
-        out.write_all(document_markdown::document_marker(&document)?.as_bytes())?;
-        let mut st = c.prepare(&format!("{TREE} SELECT s.id,s.parent_id,s.title,s.body,t.depth
+        out.write_all(document_markdown::document_marker(&document, count)?.as_bytes())?;
+        let mut st = snapshot.prepare(&format!("{TREE} SELECT s.id,s.parent_id,s.title,s.body,t.depth
             FROM tree t JOIN document_sections s ON t.id=s.id WHERE s.archived=0 ORDER BY t.sort_key"))?;
         let mut rows = st.query(params![d,Option::<&str>::None,1])?;
+        let mut written = 0;
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let parent: Option<String> = row.get(1)?;
             let title: String = row.get(2)?;
             let body: String = row.get(3)?;
-            let body=content_blocks::markdown_projection(c,&content_blocks::Owner{project:p,kind:"section",id:&id},&body)?;
+            let body=content_blocks::markdown_projection(&snapshot,&content_blocks::Owner{project:p,kind:"section",id:&id},&body)?;
             let level: usize = row.get(4)?;
             out.write_all(document_markdown::section_marker(&id, parent.as_deref(), &title, body.len(), level)?.as_bytes())?;
             out.write_all(document_markdown::heading_line(&title, level).as_bytes())?;
             out.write_all(body.as_bytes())?;
             out.write_all(document_markdown::section_separator(&body).as_bytes())?;
+            written += 1;
         }
+        ensure!(written == count, "Could not export every active section");
         out.flush()?;
         Ok(json!({"exported":true}))
     })
@@ -808,8 +817,8 @@ mod tests{
         let dir=std::env::temp_dir().join(format!("architect-docs-{}",uid()));fs::create_dir(&dir).unwrap();let path=dir.join("Guide.md");fs::write(&path,input).unwrap();
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let first=import_markdown(&mut c,&p,&path).unwrap();assert_eq!(first["sections"],4);
         let again=import_markdown(&mut c,&p,&path).unwrap();assert_eq!(again["document"]["id"],first["document"]["id"]);assert_eq!(again["alreadyImported"],true);
-        let out=dir.join("out.md");export_markdown(&c,&p,first["document"]["id"].as_str().unwrap(),&out).unwrap();
-        let exported=fs::read_to_string(&out).unwrap();assert!(exported.contains("## Child"));assert!(exported.contains("# Not heading"));assert!(export_markdown(&c,&p,first["document"]["id"].as_str().unwrap(),&out).is_err());
+        let out=dir.join("out.md");export_markdown(&mut c,&p,first["document"]["id"].as_str().unwrap(),&out).unwrap();
+        let exported=fs::read_to_string(&out).unwrap();assert!(exported.contains("## Child"));assert!(exported.contains("# Not heading"));assert!(export_markdown(&mut c,&p,first["document"]["id"].as_str().unwrap(),&out).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -871,7 +880,7 @@ mod tests{
         let titles=["Item #","###","Language C#","Plain"];
         for title in titles{create(&mut c,&p,&d,title,None);}
         let path=std::env::temp_dir().join(format!("architect-heading-{}.md",uid()));
-        export_markdown(&c,&p,&d,&path).unwrap();
+        export_markdown(&mut c,&p,&d,&path).unwrap();
         let exported=fs::read_to_string(&path).unwrap();
         fs::remove_file(path).unwrap();
         let (_, mut reader) = document_markdown::Reader::open(std::io::Cursor::new(exported.as_bytes())).unwrap();
@@ -881,6 +890,46 @@ mod tests{
         for title in titles {
             assert_eq!(heading(document_markdown::heading_line(title, 1).trim_end()).unwrap().1, title);
         }
+    }
+
+    #[test]
+    fn markdown_counts_only_active_sections_and_supports_legacy_exports() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("Runbook.md");
+        let mut source = init(Connection::open_in_memory()?)?;
+        let p = project(&mut source);
+        let d = uid();
+        dispatch(&mut source, "document.save", &json!({"projectId":p,"id":d,"title":"Runbook","summary":""}))?;
+        let archived = create(&mut source, &p, &d, "Replaced", None);
+        dispatch(&mut source, "document.section.archive", &json!({
+            "projectId":p,"documentId":d,"id":archived["id"],"revision":"1"
+        }))?;
+        export_markdown(&mut source, &p, &d, &path)?;
+        let mut target = init(Connection::open_in_memory()?)?;
+        let q = project(&mut target);
+        assert_eq!(import_markdown(&mut target, &q, &path)?["sections"], 0);
+
+        let current = create(&mut source, &p, &d, "Current", None);
+        let active = temp.path().join("Current.md");
+        export_markdown(&mut source, &p, &d, &active)?;
+        let export = fs::read_to_string(&active)?;
+        let (_, contents) = export.split_once('\n').unwrap();
+        let copy = temp.path().join("Copy.md");
+        let mut target = init(Connection::open_in_memory()?)?;
+        let q = project(&mut target);
+        let mut header = json!({"id":d,"title":"Runbook","summary":""});
+        for count in [json!(0), json!(2), json!(-1), json!(null), json!("1"), json!(MAX_SECTIONS + 1)] {
+            header["sectionCount"] = count;
+            fs::write(&copy, format!("<!-- architect-document-v1 {header} -->\n{contents}"))?;
+            assert!(import_markdown(&mut target, &q, &copy).is_err());
+        }
+        header.as_object_mut().unwrap().remove("sectionCount");
+        fs::write(&copy, format!("<!-- architect-document-v1 {header} -->\n{contents}"))?;
+        let restored = import_markdown(&mut target, &q, &copy)?;
+        assert_eq!(restored["sections"], 1);
+        assert_eq!(restored["document"]["id"], d);
+        assert_eq!(section(&target, &d, s(&current, "id")?)?["body"], "Body 🌊");
+        Ok(())
     }
 
     #[test]
@@ -906,11 +955,22 @@ mod tests{
         let temp = std::env::temp_dir().join(format!("architect-document-roundtrip-{}", uid()));
         fs::create_dir(&temp).unwrap();
         let path = temp.join("Renamed on disk.md");
-        export_markdown(&source, &p, &document_id, &path).unwrap();
+        export_markdown(&mut source, &p, &document_id, &path).unwrap();
         assert!(fs::read_to_string(&path).unwrap().contains("# Inside fence\n~~~\n\n<!-- architect-section-v1"));
 
         let mut target = init(Connection::open_in_memory().unwrap()).unwrap();
         let q = project(&mut target);
+        let truncated = temp.join("Interrupted export.md");
+        let bytes = fs::read_to_string(&path).unwrap();
+        let boundaries = bytes.match_indices("<!-- architect-section-v1 ").map(|(start, _)| start);
+        for end in boundaries.chain([bytes.len() - 3]) {
+            fs::write(&truncated, &bytes[..end]).unwrap();
+            assert!(import_markdown(&mut target, &q, &truncated).is_err(), "Accepted {end} bytes");
+            for table in ["documents", "document_sections", "document_history"] {
+                let count: i64 = target.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap();
+                assert_eq!(count, 0, "Partial import committed to {table}");
+            }
+        }
         let restored = import_markdown(&mut target, &q, &path).unwrap();
         assert_eq!(restored["document"]["id"], document_id);
         assert_eq!(restored["document"]["title"], "Reference -- Guide");
@@ -926,11 +986,6 @@ mod tests{
         let other_project = project(&mut target);
         assert!(import_markdown(&mut target, &other_project, &path).is_err());
         assert_eq!(target.query_row("SELECT count(*) FROM documents", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
-        let truncated = temp.join("Interrupted export.md");
-        let mut bytes = fs::read(&path).unwrap();
-        bytes.truncate(bytes.len() - 3);
-        fs::write(&truncated, bytes).unwrap();
-        assert!(import_markdown(&mut target, &other_project, &truncated).is_err());
         assert_eq!(target.query_row("SELECT count(*) FROM document_sections", [], |row| row.get::<_, i64>(0)).unwrap(), 2);
         fs::remove_dir_all(temp).unwrap();
     }
