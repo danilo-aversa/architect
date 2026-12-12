@@ -84,8 +84,13 @@ async function close(){
  const owned=app;app=null;
  if(owned)await step("Electron",async()=>{
   const processHandle=owned.process();
-  try{await within("Electron close",()=>owned.close(),10000);}
+  try{
+   console.log("LAB_NATIVE_CLOSE_REQUEST pid="+processHandle.pid);
+   const receipt=await desktop.closeDesktopWindow(processHandle,()=>page.evaluate(()=>window.architect.windowAction("close")),{timeoutMs:10000});
+   console.log("LAB_NATIVE_EXIT_PASS pid="+processHandle.pid+" code="+receipt.code+" signal="+receipt.signal);
+  }
   catch(error){
+   console.error("LAB_NATIVE_EXIT_FAILED pid="+processHandle.pid+" code="+processHandle.exitCode+" signal="+processHandle.signalCode,error);
    // Do not turn an actual app shutdown failure into PASS. Kill only this
    // isolated test application's process tree; the outer watchdog is a fallback.
    if(processHandle.pid&&processHandle.exitCode===null&&processHandle.signalCode===null){

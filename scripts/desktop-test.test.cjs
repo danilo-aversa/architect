@@ -4,7 +4,8 @@ const {mkdtemp,readFile,rm}=require("node:fs/promises");
 const {tmpdir}=require("node:os");
 const {join}=require("node:path");
 const {setTimeout:delay}=require("node:timers/promises");
-const {runBoundedDesktopTest}=require("./desktop-test.cjs");
+const {runBoundedDesktopTest,closeDesktopWindow}=require("./desktop-test.cjs");
+const {spawn}=require("node:child_process");
 
 function isRunning(pid){
  try{process.kill(pid,0);return true;}
@@ -46,3 +47,18 @@ test("desktop watchdog preserves exit codes and stops the entire owned Windows p
    assert.deepEqual(pids.filter(isRunning),[]);
   }finally{await rm(dir,{recursive:true,force:true});}
  });
+
+test("native shutdown succeeds only on clean owned process exit, independently of a stranded driver response",{timeout:12000},async()=>{
+ const childFor=code=>spawn(process.execPath,["-e",'process.stdin.resume();process.stdin.on("end",()=>process.exit('+code+'))'],{stdio:["pipe","ignore","ignore"],windowsHide:true});
+ const ok=childFor(0);
+ try{
+  const receipt=await closeDesktopWindow(ok,()=>{ok.stdin.end();return new Promise(()=>{});},{timeoutMs:3000});
+  assert.deepEqual(receipt,{code:0,signal:null});
+ }finally{if(ok.exitCode===null&&ok.signalCode===null)ok.kill();}
+ const bad=childFor(7);
+ try{await assert.rejects(closeDesktopWindow(bad,()=>bad.stdin.end(),{timeoutMs:3000}),/did not exit successfully/);}
+ finally{if(bad.exitCode===null&&bad.signalCode===null)bad.kill();}
+ const stuck=childFor(0);
+ try{await assert.rejects(closeDesktopWindow(stuck,()=>{}, {timeoutMs:250}),/Native desktop exit exceeded/);assert.equal(stuck.exitCode,null);}
+ finally{if(stuck.exitCode===null&&stuck.signalCode===null)stuck.kill();}
+});
