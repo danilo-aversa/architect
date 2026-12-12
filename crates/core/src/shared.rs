@@ -275,6 +275,9 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             page_view(a,&source,values,json!({"registerId":r["id"],"column":object_fields(c,&["id","name","kind"]),"revision":r["revision"]}),o)
         },
         "shared.register.query"=>{
+            // Read the definition, change marker, row selection and cells together.
+            let tx=c.transaction()?;
+            let c=&*tx;
             for k in ["columnIds","query","sortColumnId","direction","filters","rowId"] {
                 if !a[k].is_null() { args[k]=a[k].clone(); }
             }
@@ -287,6 +290,10 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 json!({})
             };
             let register=super::registers::detail(c,id(a,"projectId")?,id(a,"registerId")?)?;
+            if !a["dataVersion"].is_null() {
+                let version=super::registers::data_version(c,&register)?;
+                ensure!(a["dataVersion"]==version,"Register data changed or continuation expired. Restart from the first row and column.");
+            }
             let schema=register["columns"].as_array().context("Missing register columns")?;
             if named {
                 ensure!(a["columnIds"].is_null(),"Choose columnNames or columnIds");
@@ -347,6 +354,21 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 out["matchCounts"]=r["matchCounts"].clone();
                 if !fits(&out,budget(a))? { out.as_object_mut().unwrap().remove("matchCounts"); }
             }
+            // Only the first page can anchor a selection. Keep the sole row
+            // readable even if a very small budget cannot fit a marker.
+            if a["dataVersion"].is_null() && o==0 && a["columnOffset"].as_u64().unwrap_or(0)==0
+                && (out["nextOffset"].is_number() || out["nextColumnOffset"].is_number()) {
+                out["dataVersion"]=json!(super::registers::data_version(c,&register)?);
+                if !fits(&out,budget(a))? {
+                    if out["items"].as_array().unwrap().len()>1 {
+                        meta["dataVersion"]=out["dataVersion"].clone();
+                        out=page_view(a,&out,out["items"].as_array().unwrap().clone(),meta,o)?;
+                    } else {
+                        out.as_object_mut().unwrap().remove("dataVersion");
+                    }
+                }
+            }
+            tx.commit()?;
             Ok(out)
         },
         "shared.register.cell"=>{
@@ -505,6 +527,52 @@ mod tests{
     }
 
     #[test]
+    fn register_pages_reject_changed_membership_at_the_same_row_count() -> Result<()> {
+        let c=&mut init(Connection::open_in_memory()?)?;
+        let p=crate::dispatch(c,"project.create",&json!({"name":"Dispatch"}))?["id"].clone();
+        let uid=||Uuid::new_v4().to_string();
+        let (t,state)=(uid(),uid());
+        crate::dispatch(c,"register.create",&json!({"projectId":p,"registerId":t,"name":"Trips"}))?;
+        crate::dispatch(c,"register.column.add",&json!({"projectId":p,"registerId":t,
+            "columnId":state,"name":"Open","kind":"Boolean","revision":"1"}))?;
+        let rows=[uid(),uid(),uid(),uid(),uid()];
+        for (i,row) in rows.iter().enumerate() {
+            crate::dispatch(c,"register.row.add",&json!({"projectId":p,"registerId":t,"rowId":row}))?;
+            crate::dispatch(c,"register.cell.set",&json!({"projectId":p,"registerId":t,"rowId":row,
+                "columnId":state,"value":i<4,"revision":"0"}))?;
+        }
+        let mut query=json!({"projectId":p,"registerId":t,"columnIds":[state],"limit":2,
+            "filters":[{"columnId":state,"operator":"eq","value":true}]});
+        let read=|c:&mut Connection,q:&Value|dispatch(c,"shared.register.query",q);
+        let first=read(c,&query)?;
+        assert!(first["dataVersion"].is_string());
+        query["offset"]=first["nextOffset"].clone();
+        query["dataVersion"]=first["dataVersion"].clone();
+        let last=read(c,&query)?;
+        assert_eq!(last["items"][0]["rowId"],rows[2]);
+        assert!(last.get("dataVersion").is_none());
+        let mut swap=json!({"projectId":p,"registerId":t,"edits":[
+            {"columnId":state,"rowId":rows[0],"revision":"1","value":false},
+            {"columnId":state,"rowId":rows[4],"revision":"8","value":true}]});
+        assert!(dispatch(c,"shared.register.set",&swap).is_err());
+        assert_eq!(read(c,&query)?,last);
+        swap["edits"][1]["revision"]=json!("1");
+        dispatch(c,"shared.register.set",&swap)?;
+        assert!(read(c,&query).unwrap_err().to_string().contains("Restart"));
+        query["dataVersion"]=Value::Null;
+        let legacy=read(c,&query)?;
+        assert_eq!(legacy["totalRows"],first["totalRows"]);
+        assert_eq!(legacy["items"][0]["rowId"],rows[3]);
+        query["offset"]=json!(0);
+        let fresh=read(c,&query)?;
+        assert_ne!(fresh["dataVersion"],first["dataVersion"]);
+        assert_eq!(fresh["items"][0]["rowId"],rows[1]);
+        query["limit"]=json!(5);
+        assert!(read(c,&query)?.get("dataVersion").is_none());
+        Ok(())
+    }
+
+    #[test]
     fn register_saved_view_pins_its_layout_and_revision() {
         let c = &mut init(Connection::open_in_memory().unwrap()).unwrap();
         let p = crate::dispatch(c,"project.create",&json!({"name":"Dispatch"})).unwrap()["id"].clone();
@@ -537,9 +605,18 @@ mod tests{
         let mut next=json!({"projectId":p,"registerId":register,"viewId":view,"columnOffset":8});
         assert!(dispatch(c,"shared.register.query",&next).is_err());
         next["viewRevision"]=page["viewRevision"].clone();
+        assert!(page["dataVersion"].is_string());
+        next["dataVersion"]=page["dataVersion"].clone();
         let last=dispatch(c,"shared.register.query",&next).unwrap();
         assert_eq!(last["columnIds"],json!([columns[0]]));
         assert!(last["nextColumnOffset"].is_null());
+        for t in [&other,&register] {
+            crate::dispatch(c,"register.row.add",&json!({"projectId":p,"registerId":t,"rowId":Uuid::new_v4().to_string()})).unwrap();
+            let result=dispatch(c,"shared.register.query",&next);
+            if t==&other { assert_eq!(result.unwrap(),last); }
+            else { assert!(result.unwrap_err().to_string().contains("Restart")); }
+        }
+        next["dataVersion"]=dispatch(c,"shared.register.query",&named).unwrap()["dataVersion"].clone();
         for (key,value) in [("registerId",json!(other)),("columnIds",json!([columns[9]])),("direction",json!("desc"))] {
             let mut denied=named.clone();denied[key]=value;
             assert!(dispatch(c,"shared.register.query",&denied).is_err());
