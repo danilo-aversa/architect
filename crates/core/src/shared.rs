@@ -215,6 +215,13 @@ pub(super) fn collaboration(c:&mut Connection,m:&str,a:&Value,bound:Option<&Valu
         _=>bail!("Unknown shared collaboration operation")
     }
 }
+fn named_column<'a>(all:&'a [Value],name:&str)->Result<Option<&'a Value>>{
+    ensure!(!name.trim().is_empty() && name.len()<=128,"Invalid column name");
+    let mut matches=all.iter().filter(|col|col["name"].as_str().is_some_and(|n|n.eq_ignore_ascii_case(name)));
+    let column=matches.next();
+    ensure!(matches.next().is_none(),"Ambiguous heading. Use columnIds.");
+    Ok(column)
+}
 fn named_columns<'a,'b>(all:&'a [Value],requested:&'b Value)->Result<(Vec<&'a Value>,Vec<&'b str>)>{
     let names=requested.as_array().context("Supply a list of column names")?;
     ensure!((1..=8).contains(&names.len()),"Select 1–8 column names");
@@ -223,14 +230,11 @@ fn named_columns<'a,'b>(all:&'a [Value],requested:&'b Value)->Result<(Vec<&'a Va
     let mut seen=std::collections::HashSet::new();
     for requested in names {
         let name=requested.as_str().context("Invalid column name")?;
-        ensure!(!name.trim().is_empty() && name.len()<=128,"Invalid column name");
         if !seen.insert(name.to_ascii_lowercase()) {continue;}
-        let mut matches=all.iter().filter(|col|col["name"].as_str().is_some_and(|n|n.eq_ignore_ascii_case(name)));
-        match matches.next() {
+        match named_column(all,name)? {
             Some(col)=>columns.push(col),
             None=>missing.push(name),
         }
-        ensure!(matches.next().is_none(),"Ambiguous heading. Use columnIds.");
     }
     Ok((columns,missing))
 }
@@ -290,7 +294,23 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 ensure!(missing.is_empty(),"Unknown heading. Check shared_register_info(columnNames).");
                 args["columnIds"]=Value::Array(columns.iter().map(|col|col["id"].clone()).collect());
             }
-            let (l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);
+            let (mut l,o)=paging(a,20);
+            if let Some(filters)=args.get_mut("filters").and_then(Value::as_array_mut) {
+                for filter in filters {
+                    ensure!(filter["columnName"].is_null()!=filter["columnId"].is_null(),
+                        "Choose columnName or columnId for each filter");
+                    if !filter["columnName"].is_null() {
+                        let column=named_column(schema,s(filter,"columnName")?)?
+                            .context("Unknown filter heading. Check shared_register_info(columnNames).")?;
+                        filter["columnId"]=column["id"].clone();
+                    }
+                    // Give each requested key room for one row, within the usual byte budget.
+                    if a["limit"].is_null() && filter["operator"]=="in" {
+                        if let Some(keys)=filter["value"].as_array() { l=l.max(keys.len() as i64); }
+                    }
+                }
+            }
+            args["limit"]=json!(l);args["offset"]=json!(o);
             let cols=args["columnIds"].as_array().filter(|v| (1..=8).contains(&v.len()))
                 .context("Use 1–8 columnNames or columnIds from shared_register_info, or viewName/viewId")?;
             let r=super::registers::query_rows(c,&register,&args)?;
@@ -313,13 +333,21 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                             "value":short(value,preview_bytes),"revision":revision,"detailOnRequest":truncated
                         }));
                     }
-                    json!({"rowId":row["id"],"position":row["position"],"cells":cells})
+                    let mut item=json!({"rowId":row["id"],"position":row["position"],"cells":cells});
+                    if let Some(index)=row.get("matchIndex") { item["matchIndex"]=index.clone(); }
+                    item
                 }).collect();
                 page_view(a,&r,items,meta.clone(),o)
             };
             // Escaping can make a short text preview too large on the wire.
             // Keep the row and its revisions when more compact previews fit.
-            page(192).or_else(|_| page(32)).or_else(|_| page(0))
+            let mut out=page(192).or_else(|_| page(32)).or_else(|_| page(0))?;
+            // A partial page cannot establish a missing key or a unique match.
+            if out["nextOffset"].is_null() && r["matchCounts"].is_array() {
+                out["matchCounts"]=r["matchCounts"].clone();
+                if !fits(&out,budget(a))? { out.as_object_mut().unwrap().remove("matchCounts"); }
+            }
+            Ok(out)
         },
         "shared.register.cell"=>{
             args["rowId"]=json!(id(a,"rowId")?);args["columnId"]=json!(id(a,"columnId")?);
@@ -420,6 +448,59 @@ mod tests{
                 assert_eq!(fields.contains(&json!(field)), item[key] != full["value"]);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn register_key_sets_report_exact_matches_only_across_complete_results() -> Result<()> {
+        let c=&mut init(Connection::open_in_memory()?)?;
+        let p=crate::dispatch(c,"project.create",&json!({"name":"Handoff"}))?["id"].clone();
+        let (t,code,number)=(Uuid::new_v4().to_string(),Uuid::new_v4().to_string(),Uuid::new_v4().to_string());
+        crate::dispatch(c,"register.create",&json!({"projectId":p,"registerId":t,"name":"Trips"}))?;
+        for (id,name,kind,revision) in [(&code,"Code","Text","1"),(&number,"Number","Number","2")] {
+            crate::dispatch(c,"register.column.add",&json!({"projectId":p,"registerId":t,
+                "columnId":id,"name":name,"kind":kind,"revision":revision}))?;
+        }
+        let prefix="🚂".repeat(60);
+        let (a,b)=(format!("{prefix}A"),format!("{prefix}B"));
+        for (i,key) in [a.as_str(),"007",b.as_str(),a.as_str()].into_iter().enumerate() {
+            let row=Uuid::new_v4().to_string();
+            crate::dispatch(c,"register.row.add",&json!({"projectId":p,"registerId":t,"rowId":row}))?;
+            for (id,value) in [(&code,json!(key)),(&number,json!(i))] {
+                crate::dispatch(c,"register.cell.set",&json!({"projectId":p,"registerId":t,"rowId":row,
+                    "columnId":id,"value":value,"revision":"0"}))?;
+            }
+        }
+        let query=|c:&mut Connection,q:&Value|dispatch(c,"shared.register.query",q);
+        let mut q=json!({"projectId":p,"registerId":t,"columnNames":["Code","Number"],
+            "filters":[{"columnName":"code","operator":"in","value":[b,"missing",a]}]});
+        let full=query(c,&q)?;
+        assert_eq!(full["matchCounts"],json!([1,0,2]));
+        assert_eq!(full["items"][0]["cells"][&code]["value"],full["items"][1]["cells"][&code]["value"]);
+        assert_eq!(full["items"][0]["matchIndex"],2);
+        assert_eq!(full["items"][1]["matchIndex"],0);
+        q["budgetBytes"]=json!(1024);
+        let first=query(c,&q)?;
+        assert!(fits(&first,1024)?);
+        assert!(first["nextOffset"].is_number() && first.get("matchCounts").is_none());
+        q["offset"]=first["nextOffset"].clone();
+        q["budgetBytes"]=json!(6144);
+        let last=query(c,&q)?;
+        assert!(last["nextOffset"].is_null() && last.get("matchCounts").is_none());
+        q["offset"]=json!(0);
+        q["filters"]=json!([{"columnId":number,"operator":"in","value":[0.0,2]},
+            {"columnName":"Code","operator":"ne","value":b}]);
+        assert_eq!(query(c,&q)?["matchCounts"],json!([1,0]));
+        for bad in [json!([0,0.0]),json!([]),json!([0,false]),json!([null]),json!(0),json!((0..17).collect::<Vec<_>>())] {
+            q["filters"][0]["value"]=bad;
+            assert!(query(c,&q).is_err());
+        }
+        q["filters"]=json!([{"columnId":code,"operator":"in","value":["007"]}]);
+        let save=json!({"projectId":p,"registerId":t,"viewId":Uuid::new_v4().to_string(),"name":"Trips",
+            "settings":{"query":"","direction":"asc","sortColumnId":"","columns":[{"id":code}],"filters":q["filters"]}});
+        assert!(crate::dispatch(c,"register.view.save",&save).unwrap_err().to_string().contains("only available in a query"));
+        q["columnNames"]=json!(["Number"]);
+        assert!(query(c,&q).is_err());
         Ok(())
     }
 

@@ -324,14 +324,19 @@ struct RegisterQuery {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct RegisterFilter {
-    column_id:String,
+    /// Choose columnId or columnName.
+    column_id:Option<String>,column_name:Option<String>,
     operator:RegisterOperator,
-    /// Use the column's scalar type. Omit for null and notNull conditions.
-    value:Option<Scalar>,
+    /// Scalar, omitted for null/notNull. One in filter accepts 1–16 distinct typed values on a selected column.
+    value:Option<RegisterOperand>,
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+#[schemars(inline)]
+enum RegisterOperand { Single(Scalar), Keys(#[schemars(length(min=1,max=16))] Vec<Scalar>) }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-enum RegisterOperator { Eq, Ne, Lt, Lte, Gt, Gte, Null, NotNull }
+enum RegisterOperator { Eq, Ne, Lt, Lte, Gt, Gte, Null, NotNull, In }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct RegisterCell { register_id:String,row_id:String,column_id:String,revision:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32> }
@@ -690,7 +695,7 @@ impl Architect {
     async fn shared_register_info(&self, Parameters(a):Parameters<RegisterInfo>)->CallToolResult {self.call("shared.register.info",a).await}
     #[tool(description="Read one shared register column's metadata and paginated select options.")]
     async fn get_register_column(&self, Parameters(a):Parameters<RegisterColumn>)->CallToolResult {self.call("shared.register.column",a).await}
-    #[tool(description="Select 1–8 columnNames (exact headings), columnIds or a saved viewName/viewId. Page at nextOffset with returned IDs. Use get_register_cell for full values.")]
+    #[tool(description="Select 1–8 columnNames (exact headings), columnIds or a saved viewName/viewId. Page at nextOffset with returned IDs. For 'in', matchIndex is zero-based in value. Optional matchCounts covers a complete result only. Read full cells via get_register_cell.")]
     async fn query_register(&self, Parameters(a):Parameters<RegisterQuery>)->CallToolResult {self.call("shared.register.query",a).await}
     #[tool(description="Get one shared register cell and revision. Continue bounded UTF-8 windows with the returned revision. Null, false and zero remain distinct.")]
     async fn get_register_cell(&self, Parameters(a):Parameters<RegisterCell>)->CallToolResult {self.call("shared.register.cell",a).await}
@@ -888,7 +893,8 @@ mod selected_project_tests {
             {"columnId":"code","operator":"eq","value":"007"},
             {"columnId":"amount","operator":"gte","value":0},
             {"columnId":"ready","operator":"eq","value":false},
-            {"columnId":"closed","operator":"notNull"}
+            {"columnId":"closed","operator":"notNull"},
+            {"columnName":"Code","operator":"in","value":["0007","007"]}
         ]}))?;
         let filters=serde_json::to_value(q)?["filters"].clone();
         assert_eq!(filters[0]["value"],"007");
@@ -896,6 +902,8 @@ mod selected_project_tests {
         assert_eq!(filters[2]["value"],false);
         assert_eq!(filters[3]["operator"],"notNull");
         assert!(filters[3]["value"].is_null());
+        assert_eq!(filters[4]["columnName"],"Code");
+        assert_eq!(filters[4]["value"],json!(["0007","007"]));
         Ok(())
     }
 
