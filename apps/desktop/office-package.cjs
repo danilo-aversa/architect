@@ -19,7 +19,8 @@ function xml(bytes,label){
  };
  p.onclosetag=()=>stack.pop();
  p.ontext=p.oncdata=text=>{if(stack.length)stack[stack.length-1].text+=text;};
- p.write(new TextDecoder("utf-8",{fatal:true}).decode(bytes)).close();
+ // Normalize XML line endings before parsing so character references such as &#13; survive.
+ p.write(new TextDecoder("utf-8",{fatal:true}).decode(bytes).replace(/\r\n?/g,"\n")).close();
  check(root&&!stack.length,"Empty or incomplete Office XML");return root;
 }
 const children=(n,local,ns=n.uri)=>n.children.filter(v=>v.local===local&&v.uri===ns);

@@ -5,9 +5,17 @@ const {posix}=require("node:path");
 const {openPackage,readPackage,check,children,child,attr,relationships,resolveRel,webLink,REL}=require("./office-package.cjs");
 const MAX_ROWS=5000,MAX_COLS=32,MAX_SHEETS=16;
 const MAIN=["http://schemas.openxmlformats.org/spreadsheetml/2006/main","http://purl.oclc.org/ooxml/spreadsheetml/main"];
+// Decode each SpreadsheetML text run once. An escaped underscore may introduce
+// a literal sequence such as _x0041_, which must not be interpreted again.
+function decodeText(text){
+ return text.replace(/_x([0-9a-fA-F]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));
+}
 function richText(n){
  if(!n)return "";
- return n.children.filter(v=>v.uri===n.uri).map(v=>v.local==="t"?v.text:v.local==="r"?(child(v,"t")?.text||""):"").join("");
+ return n.children.filter(v=>v.uri===n.uri).map(v=>{
+  const text=v.local==="t"?v:v.local==="r"?child(v,"t"):null;
+  return text?decodeText(text.text):"";
+ }).join("");
 }
 function column(ref,row){
  const m=/^([A-Z]{1,3})([1-9]\d*)$/.exec(ref||"");check(m&&Number(m[2])===row,"Invalid worksheet cell reference");
@@ -38,6 +46,7 @@ function worksheet(root,strings){
    check(i<MAX_COLS,"Workbook exceeds 32 columns");
    check(!seen.has(i),"Duplicate worksheet cell");seen.add(i);
    const v=cellText(c,strings);check(!v.includes("\0")&&Buffer.byteLength(v)<=4096,"Workbook cell exceeds 4096 UTF-8 bytes or contains NUL");
+   check(v.isWellFormed(),"Invalid Unicode in workbook cell");
    values[i]=v;
   }
   if(!values.some(v=>v!==""))continue;
