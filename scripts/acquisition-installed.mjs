@@ -27,6 +27,59 @@ async function until(fn,label,ms=35000){
  throw Error("Timeout: "+label,{cause:error});
 }
 
+async function verifyOverview(preview,baseline){
+ for(const theme of ["dark","light"])for(const viewport of ["1320x850","850x580"]){
+  const native=await client.call("ui_capture",{scenario:"overview",theme,viewport});
+  const imported=theme==="dark"&&viewport==="1320x850"?baseline:await preview("1",{theme,viewport});
+  const result=await client.call("ui_compare",{id:imported.id,baselineId:native.id});
+  assert.equal(result.status,"compared");
+  console.log("Overview",theme,viewport,result.exactChangedPixels,"different pixels out of",result.comparedPixels);
+  assert.equal(result.exactChangedPixels,0,"Acquired overview differs from the native fixture");
+ }
+}
+
+async function verifyPortrait(){
+ const {viewports,sourceViewports}=await client.call("ui_list",{});
+ const viewport="390x844";
+ assert.ok(!viewports.includes(viewport)&&sourceViewports.includes(viewport));
+ const id=randomUUID();
+ const html=`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+ <style>body{margin:0}main{display:flex}@media(max-width:420px){main{display:block}}</style>
+ <main data-architect-id="card">
+  <button data-architect-id="confirm">Confirm</button>
+  <button data-architect-id="clear">Withdraw</button>
+  <output data-architect-id="message">Pending</output>
+ </main>
+ <script>
+  document.querySelector("main").setAttribute("aria-label",innerWidth+" "+(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"));
+  const output=document.querySelector("output");
+  document.querySelectorAll("button").forEach((button,index)=>{
+   button.onclick=()=>{output.textContent=index===0?"Confirmed":"";};
+  });
+ </script>`;
+ const {revision}=await client.call("edit_prototype_source",{id,revision:null,requestId:randomUUID(),
+  name:"Portrait test",key:"prototype.qa.portrait",manifest:{kind:"web-static",entry:"index.html",viewport:"responsive"},
+  operations:[{op:"put",path:"index.html",text:html}]});
+ const capture=(element,steps=[],size=viewport)=>client.call("ui_source_preview",
+  {id,revision,operation:"capture",theme:"light",viewport:size,element:{anchor:element},steps});
+ const phone=await capture("card");
+ assert.equal(phone.element.label,"390 light");
+ assert.equal(phone.element.styles.display,"block");
+ assert.deepEqual(phone.viewport,{width:390,height:844});assert.equal(phone.element.rect.width,390);
+ const wide=await capture("card",[],"850x580");
+ assert.equal(wide.element.label,"850 light");
+ assert.equal(wide.element.styles.display,"flex");
+ const comparison=await client.call("ui_compare",{id:phone.id,baselineId:wide.id});
+ assert.equal(comparison.status,"incomparable");
+ const confirm={action:"click",anchor:"confirm"},clear={action:"click",anchor:"clear"};
+ for(const [steps,expected] of [[[],"Pending"],[[confirm],"Confirmed"],[[confirm,clear],""]]){
+  const state=await capture("message",steps);
+  assert.equal(state.element.status,"found");assert.equal(state.element.text,expected);
+  assert.ok((state.interactions||[]).every(v=>v.outcome==="pass"));
+ }
+ console.log("PASS portrait CSS, desktop comparison boundary and pending, confirmed, cleared states");
+}
+
 try {
  app=await electron.launch({...installation?{executablePath:join(installation,"Architect.exe")}:{args:["."]},env,timeout:25000});
  const page=await app.firstWindow();page.setDefaultTimeout(20000);
@@ -57,6 +110,7 @@ try {
  assert.equal(result.revision,"1");
  assert.deepEqual(await acquire("import",{id,requestId,name}),result);
  const preview=(revision,more={})=>client.call("ui_source_preview",{id,revision,operation:"capture",theme:"dark",viewport:"1320x850",...more});
+ if(adapter==="architect")await verifyPortrait();
  const status=await preview("1",{operation:"status"});
  assert.equal(status.state,"built",status.message);
  await click("Lab");await click(name);
@@ -79,6 +133,7 @@ try {
  const select=async value=>viewer.getByRole("combobox",{name:"Design scenario"}).selectOption(value);
  if(adapter==="architect"){
   assert.equal(result.acquisition.missing,0);
+  await verifyOverview(preview,baseline);
   await screen("Current work");
   const button=async name=>{const el=viewer.getByRole("button",{name,exact:true});await el.focus();await el.click();};
   await button("Fullscreen");await page.waitForFunction(()=>!!document.fullscreenElement);
@@ -113,6 +168,9 @@ try {
   await screenshot(baseline,"baseline");await screenshot(inspected,"inspected");
   assert.equal(inspected.element.status,"found");assert.ok(inspected.interactions.every(v=>v.outcome==="pass"));
   console.log("F1 and inspector",resolved.path,inspected.element.label);
+  const routed=await preview("1",{parameters:{scenario:"documents"},theme:"light"});
+  assert.ok(routed.previewState&&routed.quality);
+  await screenshot(routed,"documents");
   await select("knowledge");await screen("Fixture decision");await snapshot("knowledge");
 
   await button("Information");await button("Copy local live capture");
