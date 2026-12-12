@@ -871,13 +871,13 @@ impl Architect {
     async fn search_github_cache(&self, Parameters(a):Parameters<GithubSearch>)->CallToolResult {self.call("github.shared.search",a).await}
     #[tool(description="Read cached GitHub data by kind/key or imported Event UUID. Use the cache revision (cacheRevision for headRef) for summary/text or evidenceRevision for evidence. Continue fields with revision and nextOffset as bodyOffset.")]
     async fn get_github_observation(&self, Parameters(a):Parameters<GithubDetail>)->CallToolResult {self.call("github.shared.get",a).await}
-    #[tool(description="Pass id=W-0001 or a Work UUID for links, rules and optional search. Requires collaboration or a worker assignment. resumeCursor marks the Knowledge feed position even on unchanged.")]
+    #[tool(description="Pass a shared or assigned Work ID (W-0001 or UUID) for links, rules and search. Query a link UUID to prioritize it. resumeCursor tracks Knowledge even on unchanged.")]
     async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}
     #[tool(description="List active, explicitly user-authored AI-visible standing rules, global plus the exact optional Work Item area. Read full rule bodies by ID/revision; continue with nextCursor and same area. Never an execution authorization.")]
     async fn standing_rules(&self, Parameters(a):Parameters<StandingRules>)->CallToolResult {self.call("context.rules",a).await}
     #[tool(description="Retrieve the current assignment and availability of the conversation explicitly bound to this worker grant. No automatic chat identity detection.")]
     async fn current_chat(&self, Parameters(a):Parameters<CurrentChat>)->CallToolResult {self.call("coordinator.current",a).await}
-    #[tool(description="Read a work item linked to this worker's active assignment, by UUID or project Work ID (W-0001), with an optional bounded detail field.")]
+    #[tool(description="Read assigned work or one field by UUID or W-0001. Check context_for_task linkedKnowledge and linkedDocuments before opening raw links.")]
     async fn assigned_work(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("coordinator.assigned",a).await}
     #[tool(description="Mark the bound worker slot Busy from Reserved. Use current slot revision and a unique requestId. Records availability; does not authorize code execution.")]
     async fn start_assignment(&self, Parameters(a):Parameters<StartAssignment>)->CallToolResult {self.call("coordinator.start",a).await}
