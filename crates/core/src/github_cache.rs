@@ -276,6 +276,24 @@ fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
     result["nextOffset"]=json!(if count<source.len()||r["nextOffset"].is_number(){Some(o+count as i64)}else{None});
     context::bounded(result,b)
 }
+// Keep commit identities, freshness and individual run outcomes together.
+// A changed head needs both revisions even in the shorter view.
+pub(super) fn shorten_evidence(item: &mut Value) {
+    let evidence = &mut item["evidence"];
+    let changed_head = evidence["previousHead"].is_string();
+    if let Some(pr) = evidence.get_mut("pull").and_then(Value::as_object_mut) {
+        pr.remove("base");
+        pr.remove("id");
+        pr.remove("mergedAt");
+        if !changed_head {
+            pr.remove("head");
+        }
+    }
+    if let Some(release) = evidence.get_mut("release").and_then(Value::as_object_mut) {
+        release.remove("url");
+    }
+    item["detailOnRequest"] = json!(true);
+}
 fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let meta=shared_scope(c,p,a)?;
     let v = if !a["eventId"].is_null() {
@@ -310,9 +328,14 @@ fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
     if let Some(evidence)=(a["githubEvidence"]==true).then(||evidence::summary(&v)).flatten(){
         result["evidenceRevision"]=v["evidenceRevision"].clone();
         result["evidence"]=evidence;
-        if !context::fits(&result,context::budget(a).saturating_sub(100))?{
-            result.as_object_mut().unwrap().remove("evidence");
-            result["evidenceOnRequest"]=json!(true);
+        let available = context::budget(a).saturating_sub(100);
+        if !context::fits(&result, available)? {
+            shorten_evidence(&mut result);
+            if !context::fits(&result, available)? {
+                result.as_object_mut().unwrap().remove("detailOnRequest");
+                result.as_object_mut().unwrap().remove("evidence");
+                result["evidenceOnRequest"] = json!(true);
+            }
         }
     }
     let excerpt=s(&v,"excerpt")?;let b=context::budget(a);let mut n=excerpt.len().min(1024);
@@ -444,6 +467,72 @@ mod tests{
         dispatch(&mut c,"github.work.unlink",&json!({"projectId":p,"id":link_id})).unwrap();assert_eq!(dispatch(&mut c,"github.work.links",&json!({"projectId":p,"workId":work})).unwrap()["items"],json!([]));
         assert_eq!(dispatch(&mut c,"github.work.links",&json!({"projectId":p,"workId":work,"includeArchived":true})).unwrap()["items"].as_array().unwrap().len(),1);
         dispatch(&mut c,"github.detach",&json!({"projectId":p,"revision":v["link"]["revision"]})).unwrap();assert!(status(&c,&p).unwrap()["link"].is_null());
+    }
+
+    #[test]
+    fn short_handoff_keeps_direct_delivery_evidence_before_inferred_mentions() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(c,"project.create",&json!({"name":"Depot"}))?["id"].as_str().unwrap().to_owned();
+        let pr = json!({"key":"10","externalId":"52","kind":"Pull request","title":"Update","state":"closed",
+            "author":"owner","updatedAt":"2026-01-03","excerpt":""});
+        let mut example = pr.clone();
+        example["key"] = json!("22");
+        example["externalId"] = json!("72");
+        example["excerpt"] = json!("Example W-0001");
+        let page = apply(c,&p,&json!({"kind":"issues","page":1,"hasMore":false,"records":[pr,example],
+            "repository":{"providerId":"17","fullName":"owner/repo","private":true,"defaultBranch":"main"}}))?;
+        let scope = &page["link"]["scopeId"];
+        let work = Uuid::new_v4().to_string();
+        collaboration::dispatch(c,"work.save",&json!({"projectId":p,"id":work,"requestId":Uuid::new_v4().to_string(),
+            "title":"Delivery","objective":"Trace source","status":"Open","nextAction":"Review PR #10",
+            "owner":"","area":"","priority":"Normal","links":"owner/repo#10"}))?;
+        let sha = "a".repeat(64);
+        let mut save = json!({"kind":"issues","key":"10","externalId":"52","repositoryId":"17",
+            "expectedScope":scope,"expectedRevision":"1","evidenceEtags":{},
+            "evidence":{"observedUpdatedAt":"2026-01-03",
+                "pull":{"data":{"merged":true,"state":"closed","mergeSha":sha,
+                    "head":{"sha":"b".repeat(64),"ref":"x".repeat(240)},"base":{"sha":"c".repeat(64),"ref":"main"}}},
+                "actions":{"identity":sha,"state":"observed","data":{"more":true,"runs":[
+                    {"id":"32","name":"Tests","status":"completed","conclusion":"failure"},
+                    {"id":"34","name":"Lint","status":"completed","conclusion":"skipped"}]}},
+                "release":{"state":"observed","data":{"coverage":"latest published release","match":false}}}});
+        let receipt = evidence::save(c,&p,&save)?;
+        let mut a = json!({"projectId":p,"id":work,"query":"delivery","budgetBytes":2048,
+            "grant":{"collaboration":true,"githubScope":scope,"githubEvidence":true}});
+        let first = discovery::task(c,&a)?;
+        let direct = &first["githubLinks"][0];
+        assert_eq!(direct["key"],"10");
+        assert_eq!(direct["detailOnRequest"],true);
+        assert_eq!(direct["evidence"]["release"],json!({"coverage":"latest published release","match":false,"state":"observed"}));
+        assert_eq!(direct["evidence"]["actions"]["runs"][0]["conclusion"],"failure");
+        assert_eq!(direct["evidence"]["actions"]["runs"][1]["conclusion"],"skipped");
+        assert_eq!(direct["evidence"]["actions"]["more"],true);
+        assert!(first["packetRevision"].is_string());
+        assert_eq!(first["githubLinksMore"],first["githubLinks"].as_array().unwrap().len()<2);
+        assert_eq!(first["work"]["status"],"Open");
+        a["knownPacketRevision"] = first["packetRevision"].clone();
+        assert_eq!(discovery::task(c,&a)?["unchanged"],true);
+        save["expectedEvidenceRevision"] = receipt["revision"].clone();
+        save["evidence"]["release"] = json!({"state":"unavailable","checkedAt":"2026-01-03",
+            "data":{"sourceSha":sha,"tag":"v3","publishedAt":"2026-01-02","url":"https://github.com/owner/repo/releases/tag/v3"}});
+        evidence::save(c,&p,&save)?;
+        let next = discovery::task(c,&a)?;
+        let link = &next.get("changed").unwrap_or(&next)["githubLinks"][0];
+        assert_eq!(link["evidence"]["release"]["state"],"unavailable");
+        assert_eq!(link["evidence"]["release"]["checkedAt"],"2026-01-03");
+        assert_eq!(link["evidence"]["release"]["sourceSha"],sha);
+        assert_eq!(link["evidence"]["pull"]["mergeSha"],sha);
+        let direct = shared_get(c,&p,&json!({"kind":"issues","key":"10","githubScope":scope,
+            "githubEvidence":true,"budgetBytes":1536}))?;
+        assert_eq!(direct["detailOnRequest"],true);
+        assert_eq!(direct["evidence"]["release"],link["evidence"]["release"]);
+        a["budgetBytes"] = json!(6144);
+        let full = discovery::task(c,&a)?;
+        assert_eq!(full["githubLinks"][1]["associationProvenance"],"Inferred");
+        assert!(full["githubLinks"][0]["evidence"]["pull"]["head"].is_object());
+        a["grant"]["githubEvidence"] = json!(false);
+        assert!(!discovery::task(c,&a)?.to_string().contains(&sha));
+        Ok(())
     }
 
     #[test]

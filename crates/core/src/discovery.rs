@@ -341,18 +341,34 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
         result["linkedMore"]=json!(result["linkedArchitecture"].as_array().unwrap().len()<rows.len());
         component_sources(c,p,scope,&mut result,b)?;
     }
+    let mut optional_budget = b;
     if scope["githubScope"].is_string(){
         result["githubLinks"]=json!([]);result["githubLinksMore"]=json!(true);
-        if context::fits(&result,b)?{
+        if context::fits(&result,optional_budget)?{
             if let Ok(links)=github_cache::task_links(c,p,w,scope,result["linkedArchitecture"].as_array().unwrap()){
-                for v in links.iter().take(8){
+                // The cache returns explicit references before inferred mentions.
+                // Keep the last direct link's delivery facts ahead of those mentions.
+                let last_direct = links.iter().rposition(|v| v["associationProvenance"] != "Inferred");
+                for (i, v) in links.iter().take(8).enumerate() {
                     result["githubLinks"].as_array_mut().unwrap().push(v.clone());
-                    if !context::fits(&result,b)?{
-                        let last=result["githubLinks"].as_array_mut().unwrap().last_mut().unwrap();
-                        let fields=last.as_object_mut().unwrap();
-                        fields.remove("evidence");fields.remove("possibleImpact");
-                        fields.insert("detailOnRequest".to_owned(),json!(true));
-                        if !context::fits(&result,b)?{result["githubLinks"].as_array_mut().unwrap().pop();break;}
+                    if context::fits(&result, optional_budget)? { continue; }
+                    let link = &mut result["githubLinks"][i];
+                    link.as_object_mut().unwrap().remove("possibleImpact");
+                    if Some(i) == last_direct && link["evidence"].is_object() {
+                        github_cache::shorten_evidence(link);
+                        // A short packet revision takes 48 wire bytes. The last
+                        // githubLinksMore flag may also grow from true to false.
+                        let with_revision = b.saturating_sub(49);
+                        if context::fits(&result, with_revision)? {
+                            optional_budget = with_revision;
+                            continue;
+                        }
+                    }
+                    result["githubLinks"][i]["detailOnRequest"] = json!(true);
+                    result["githubLinks"][i].as_object_mut().unwrap().remove("evidence");
+                    if !context::fits(&result, optional_budget)? {
+                        result["githubLinks"].as_array_mut().unwrap().pop();
+                        break;
                     }
                 }
                 result["githubLinksMore"]=json!(result["githubLinks"].as_array().unwrap().len()<links.len());
@@ -363,7 +379,7 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
     if !query.trim().is_empty(){
         let found=search(c,&json!({"projectId":p,"query":query,"grant":scope,"perDomain":2,"budgetBytes":32768}))?;
         result["searchDomains"]=found["domains"].clone();
-        if !context::fits(&result,b)?{result["searchDomains"]=json!([]);result["searchOmitted"]=json!(true);}
+        if !context::fits(&result,optional_budget)?{result["searchDomains"]=json!([]);result["searchOmitted"]=json!(true);}
         else{
             for v in found["items"].as_array().unwrap(){
                 if v["domain"]=="work"&&v["id"]==w{continue;}
@@ -387,7 +403,7 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
                 if let Some((key,index)) = existing {
                     if let Some(offset) = v.get("bodyOffset") {
                         result[key][index]["bodyOffset"] = offset.clone();
-                        if !context::fits(&result,b)? {
+                        if !context::fits(&result,optional_budget)? {
                             result[key][index].as_object_mut().unwrap().remove("bodyOffset");
                             result["searchOmitted"] = json!(true);
                         }
@@ -395,7 +411,7 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
                     continue;
                 }
                 result["searchHits"].as_array_mut().unwrap().push(v.clone());
-                if !context::fits(&result,b)?{result["searchHits"].as_array_mut().unwrap().pop();result["searchOmitted"]=json!(true);}
+                if !context::fits(&result,optional_budget)?{result["searchHits"].as_array_mut().unwrap().pop();result["searchOmitted"]=json!(true);}
             }
         }
     }
