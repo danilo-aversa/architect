@@ -938,12 +938,20 @@ fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let current=entity(c,p,id(a,"id")?)?;if current["archived"]==true{ensure!(a["architectureWrite"]==true&&a["archived"]==true,"Record is archived; restore it first");}
     let e=if a["historical"].as_bool().unwrap_or(false){historical_entity(c,p,id(a,"id")?,s(a,"revision")?)?}else{current};
     if let Some(rev)=a.get("revision").and_then(Value::as_str){ensure!(e["revision"]==rev,"Architecture entity changed; reload");}
-    if let Some(name) = a["itemName"].as_str() {
-        let field = a["field"].as_str().unwrap_or("");
-        ensure!(matches!(field, "operations" | "fields" | "states"), "Select operations, fields or states with itemName");
+    if !a["itemId"].is_null() || !a["itemName"].is_null() {
+        ensure!(a["itemId"].is_null() || a["itemName"].is_null(), "Choose itemId or itemName");
+        let field=model_collection(s(&e,"kind")?).context("This entity has no operations, fields or states")?;
+        ensure!(a["field"].is_null() || a["field"]==field, "Use {field} for this entity or omit field");
         let items = e["model"][field].as_array().ok_or_else(|| anyhow!("This entity has no {field}"))?;
-        let item = items.iter().find(|row| row["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name.trim())))
-            .ok_or_else(|| anyhow!("No matching name in {field} at this revision"))?;
+        let item = if !a["itemId"].is_null() {
+            let key=id(a,"itemId")?;
+            items.iter().find(|row|row["id"]==key)
+                .ok_or_else(||anyhow!("No matching item ID in {field} at this revision"))?
+        } else {
+            let name=s(a,"itemName")?.trim();
+            items.iter().find(|row| row["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name)))
+                .ok_or_else(|| anyhow!("No matching name in {field} at this revision"))?
+        };
         let metadata = json!({"id":e["id"], "revision":e["revision"], "itemName":item["name"], "encoding":"JSON"});
         return shared::field_window(a, field, &json!(item.to_string()), metadata);
     }
@@ -951,6 +959,8 @@ fn shared_get(c:&Connection,p:&str,a:&Value)->Result<Value>{
         let encoded=e["model"].to_string();
         return shared::field_window(a,"model",&json!(encoded),json!({"id":e["id"],"revision":e["revision"],"encoding":"JSON"}));
     }
+    ensure!(!matches!(a["field"].as_str(),Some("operations"|"fields"|"states")),
+        "Supply itemId or itemName for one item, or field=model for the full model");
     ensure!(a.get("field").and_then(Value::as_str).is_none_or(|f|f=="description"),"Unknown architecture detail field");
     if a.get("bodyOffset").is_none(){return context::bounded(json!({"record":compact_entity(&e),"descriptionBytes":e["description"].as_str().unwrap_or("").len(),"modelBytes":e["model"].to_string().len()}),context::budget(a));}
     ensure!(a["bodyOffset"].is_u64(), "Invalid bodyOffset");
@@ -1834,8 +1844,29 @@ mod tests{
         }
         assert_eq!(serde_json::from_str::<Value>(&encoded).unwrap(), op);
         entity["revision"] = json!("1");
+        entity["model"]["operations"][0]["name"] = json!("ApplyHandoff");
         entity["model"]["operations"][1]["name"] = json!("AcceptHandoff");
         dispatch(&mut c, "architecture.save", &entity).unwrap();
+        let by_id=json!({"projectId":p,"id":contract,"itemId":op["id"]});
+        let current=dispatch(&mut c,"architecture.shared.get",&by_id).unwrap();
+        assert_eq!(current["itemName"],"AcceptHandoff");
+        assert_eq!(current["field"],"operations");
+        assert_eq!(current["revision"],"2");
+        let selected:Value=serde_json::from_str(current["value"].as_str().unwrap()).unwrap();
+        assert_eq!(selected["id"],op["id"]);
+        let by_name=json!({"projectId":p,"id":contract,"itemName":"applyhandoff"});
+        let replacement=dispatch(&mut c,"architecture.shared.get",&by_name).unwrap();
+        assert_ne!(serde_json::from_str::<Value>(replacement["value"].as_str().unwrap()).unwrap()["id"],op["id"]);
+        for (key,value) in [("itemId",json!(uid())),("itemId",json!("")),("itemName",op["name"].clone()),
+            ("field",json!("fields")),("revision",json!("1")),("bodyOffset",json!(5))] {
+            let mut invalid=by_id.clone();
+            invalid[key]=value;
+            assert!(dispatch(&mut c,"architecture.shared.get",&invalid).is_err());
+        }
+        let mut prior=by_id;
+        prior["historical"]=json!(true);
+        prior["revision"]=json!("1");
+        assert_eq!(dispatch(&mut c,"architecture.shared.get",&prior).unwrap()["itemName"],"ApplyHandoff");
         query["bodyOffset"] = json!(0);
         assert!(dispatch(&mut c, "architecture.shared.get", &query).is_err());
         query["historical"] = json!(true);
