@@ -50,13 +50,21 @@ async function start(name, create=true, dataPath) {
   page = await app.firstWindow();
   page.setDefaultTimeout(15000);
   await page.getByText("Online",{exact:true}).waitFor();
-  const identity = await app.evaluate(({app}) => {
+  const identity = await app.evaluate(({app},legacy) => {
     const fs = process.getBuiltinModule("fs");
+    if(legacy){
+      const source=fs.readFileSync(app.getAppPath()+"/apps/desktop/main.cjs","utf8").replaceAll("\r\n","\n");
+      const mainBlob=process.getBuiltinModule("crypto").createHash("sha256").update("blob "+Buffer.byteLength(source)+"\0").update(source).digest("hex");
+      return {path:process.execPath,packaged:app.isPackaged,version:app.getVersion(),mainBlob};
+    }
     const build = JSON.parse(fs.readFileSync(app.getAppPath()+"/build/lab-build.json","utf8"));
     return {path:process.execPath, packaged:app.isPackaged, version:app.getVersion(), ...build};
-  });
+  },!!installed.mainBlob);
   console.log("Running",JSON.stringify(identity));
-  assert.deepEqual(identity,{path:executablePath,packaged:true,version:installed.version,build:installed.build,commit:installed.commit});
+  if(installed.mainBlob){
+    assert.equal(installed.build,"115");
+    assert.deepEqual(identity,{path:executablePath,packaged:true,version:installed.version,mainBlob:installed.mainBlob});
+  }else assert.deepEqual(identity,{path:executablePath,packaged:true,version:installed.version,build:installed.build,commit:installed.commit});
   assert.equal(await page.evaluate(()=>window.architect.dataPath()),config.paths.data);
 }
 const call = (method,params={})=>page.evaluate(([m,p])=>window.architect.call(m,p),[method,params]);
@@ -295,6 +303,81 @@ async function blocksJourney(){
   await app.close();
   await start("arrivals",false);
   await verify("after transfer and restart");
+}
+async function migrationJourney(){
+  const backup=join(root,"legacy.sqlite");
+  const saveTo=path=>app.evaluate(({dialog},p)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:p});},path);
+  const schema=async path=>(await readFile(path)).readUInt32BE(60);
+  const digest=async path=>createHash("sha256").update(await readFile(path)).digest("hex");
+  await start("legacy");
+  const {id:projectId}=await call("project.create",{name:"Dispatch handover",root:null});
+  const note={projectId,id:randomUUID(),title:"Morning cutoff",kind:"Decision",visibility:"AI",provenance:"Declared",
+    summary:"Train to Milan",body:"Arrivée à 07:10 🚉",revision:null};
+  await call("note.save",note);
+  const revised={...note,revision:"1",body:"Arrivée à 07:45 🚉"};
+  await call("note.save",revised);
+  const work={projectId,id:randomUUID(),requestId:randomUUID(),title:"Migrate the timetable",objective:"Preserve all routes",
+    status:"In progress",nextAction:"Restore the ledger, then verify the station list. Follow the decision "+note.id+" r2",
+    priority:"High",area:"Timetable",links:"",owner:"Dispatch"};
+  const first=await call("work.save",work);
+  assert.equal(first.workId,"W-0001");
+  const old=await call("work.save",{...work,id:randomUUID(),requestId:randomUUID(),title:"Old route",status:"Archived"});
+  assert.equal(old.workId,"W-0002");
+  const entity={projectId,id:randomUUID(),name:"Scheduling API",kind:"Component",status:"Implemented",description:"Routes",model:{}};
+  await call("architecture.save",entity);
+  await call("architecture.map.layout",{projectId,layoutRevision:"0",changes:[{id:entity.id,x:-192,y:450}]});
+  await saveTo(backup);
+  assert.equal((await page.evaluate(()=>window.architect.backup())).schemaVersion,20);
+  await saveTo(file);
+  const portable=await page.evaluate(p=>window.architect.exportPortableProject(p),projectId);
+  assert.equal(portable.counts.work_items,2);
+  assert.equal(portable.counts.note_history,2);
+  const before=await Promise.all([digest(file),digest(backup)]);
+  const db=join(await page.evaluate(()=>window.architect.dataPath()),"architect.sqlite");
+  await app.close();
+  assert.equal(await schema(file),20);
+  assert.equal(await schema(db),20);
+  console.log("Created schema 20 workspace, portable package and backup from verified 115");
+  await install(expected);
+  async function check(mode){
+    const key={projectId,id:note.id};
+    assert.equal((await call("note.get",key)).body,revised.body);
+    assert.equal((await call("note.revision",{...key,revision:"1"})).body,note.body);
+    assert.equal((await call("work.get",{projectId,id:first.id})).nextAction,work.nextAction);
+    assert.equal((await call("work.get",{projectId,id:old.id})).status,"Archived");
+    const graph=await call("architecture.map",{projectId});
+    assert.equal(graph.nodes[0].id,entity.id);
+    assert.deepEqual([graph.nodes[0].x,graph.nodes[0].y],[-192,450]);
+    const created=await call("work.save",{...work,id:randomUUID(),requestId:randomUUID(),title:mode});
+    assert.equal(created.workId,"W-0003");
+    await call("note.save",{...revised,revision:"2",body:mode+" verified 🚉"});
+    console.log("PASS schema migration",mode,"revision history, archived work and next ID, map position");
+  }
+  await start("legacy",false);
+  await check("In-place");
+  await app.close();
+  assert.equal(await schema(db),25);
+  await start("carry");
+  assert.equal((await importFile()).project.id,projectId);
+  await check("Package");
+  const restored=join(root,"restore");
+  await mkdir(restored);
+  await app.evaluate(({dialog},paths)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths.shift()]});},[backup,restored]);
+  assert.ok((await page.evaluate(()=>window.architect.restoreCopy())).restored);
+  await app.close();
+  await start("restored",true,restored);
+  await check("Backup");
+  await app.close();
+  for(const [name,mode] of [["legacy","In-place"],["carry","Package"],["restored","Backup"]]){
+    await start(name,false,name==="restored"?restored:undefined);
+    assert.equal((await call("note.get",{projectId,id:note.id})).body,mode+" verified 🚉");
+    const tasks=await call("work.list",{projectId});
+    assert.equal(tasks.items.length,3);
+    assert.equal(tasks.items.find(w=>w.workId==="W-0003").title,mode);
+    if(name!=="restored")await app.close();
+  }
+  assert.deepEqual(await Promise.all([digest(file),digest(backup)]),before);
+  console.log("PASS three independent schema 25 histories after restart, original package and backup digests unchanged");
 }
 async function routesJourney(){
   const folder=join(root,"regional");
@@ -1214,6 +1297,7 @@ try {
   else if(expected.scenario==="scopes") await scopeJourney();
   else if(expected.scenario==="interruption") await interruptedImportJourney();
   else if(expected.scenario==="routes") await routesJourney();
+  else if(expected.scenario==="migration") await migrationJourney();
   else if(expected.scenario==="graph-library"){
     await graphJourney();
     await app.close();
