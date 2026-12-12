@@ -144,7 +144,7 @@ fn analysis_key() {
     let packages = String::from_utf8(read(Path::new("Cargo.toml"))).unwrap();
     for dep in packages
         .lines()
-        .filter(|line| line.starts_with("tree-sitter"))
+        .filter(|line| line.starts_with("tree-sitter") || line.starts_with("globset "))
     {
         digest.update(dep.as_bytes());
         digest.update([0]);

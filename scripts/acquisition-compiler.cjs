@@ -114,3 +114,36 @@ async function verifyKeys(){
  console.log("PASS React list keys survive reordering while preserving explicit instances, labels and unannotated components");
 }
 verifyKeys().catch(error=>{console.error(error);process.exitCode=1;});
+
+// Import groups are scoped to saved files, including in an ordinary consumer.
+function glob(source,{entry="app/index.html",copy=false,extra=[],priorKeys=[]}={}){
+ const into=copy?"pin/":"",from=into+"app/main.ts";
+ const manifest={entry,dependencies:{},...copy?{
+  libraryPins:[{into:"pin",module:"app/main.ts",acquisition:"repository-v1"}]
+ }:{provenance:{acquisition:"repository-v1"}}};
+ const paths=[entry,"pages/host.tsx","app/pages/host.tsx",...["app/main.ts","app/pages/B.tsx","app/pages/old/First.jsx",
+  "app/pages/old/Ignored.test.tsx","app/pages/.private/Draft.tsx","app/pages/More.ts","app/content/a b.md",
+  "app/content/en.md","shared/legal.md"].map(p=>into+p),...extra];
+ const files=paths.map(path=>({path,hash:path,bytes:Buffer.from(path===from?source:"")}));
+ const built=compile({files,manifest,vendor,compilerPath,priorKeys});
+ return {keys:built.keys.map(v=>v[1]),code:built.output.find(v=>v[0].endsWith("."+from))?.[1].split("//# sourceMappingURL")[0]};
+}
+const routes='export const pages=import.meta.glob(["./pages/**/*.{tsx,jsx}","!**/*.test.tsx"],{import:"View"});';
+const initial=glob(routes,{entry:"index.html",copy:true});
+assert.match(initial.code,/\.\/pages\/B\.tsx/);
+assert.match(initial.code,/\.\/pages\/old\/First\.jsx/);
+assert.match(initial.code,/\.then\(m=>m\["View"\]\)/);
+assert.doesNotMatch(initial.code,/host|Ignored|Draft|More|pin\//);
+assert.equal(glob(routes,{entry:"index.html",copy:true,priorKeys:initial.keys}).code,undefined);
+assert.match(glob(routes,{entry:"index.html",copy:true,priorKeys:initial.keys,extra:["pin/app/pages/New.tsx"]}).code,/New\.tsx/);
+const copy=glob('const __architectGlob_0=1;export const docs=import.meta.glob("/content/*.md",{eager:true,query:"?raw",import:"default"});',{copy:true,entry:"index.html",extra:["app/content/wrong.md"]}).code;
+assert.match(copy,/import \* as __architectGlob_1 from "\.\/content\/a%20b\.md\?module=raw"/);
+assert.match(copy,/\["\/content\/a b.md"\]:__architectGlob_1\["default"\]/);
+assert.doesNotMatch(copy,/wrong/);
+assert.throws(()=>glob('export const host=import.meta.glob("../../pages/host.tsx")',{copy:true,entry:"index.html"}),/leaves the library/);
+assert.match(glob('export const blobs=import.meta.glob("../shared/*.md",{query:"?url"})').code,/\.\.\/shared\/legal\.md\?module=url/);
+assert.match(glob('export const pages=import.meta.glob("./missing/*.tsx")').code,/\(\{\}\)/);
+for(const query of ['"../../*.ts"','"//outside/*"','"/../*.md"','"./********.ts"','["./pages/*.ts",dynamic]','pattern','"./*.ts",{eager:getValue()}','"./*.ts",{query:"?unsupported"}']){
+ assert.throws(()=>glob("export const pages=import.meta.glob("+query+");"),/import\.meta\.glob/,query);
+}
+console.log("PASS lazy, named, eager and raw imports, exclusions, revision file changes and isolated pins");

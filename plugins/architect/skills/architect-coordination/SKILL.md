@@ -19,7 +19,7 @@ Use Assignment, Delivery, Handoff and Status templates in architect-communicatio
 
 ## Resume without the previous conversation
 
-For a bound worker use `current_chat` first. Pass the linked UUID or supported displayed Work ID directly as `context_for_task.id`. Skip lists for known work. If an older client requires a UUID, use the linked UUID or look up the exact displayed ID in the permitted scope. For a linked Knowledge body supply its ID, revision and `bodyOffset: 0` to `get_knowledge`, leaving `field` unset.
+For a bound worker start with `current_chat`. An `assignmentBriefExcerpt` can end mid-instruction. If the full brief matters, request `current_chat` with `field:"assignmentBrief"`, the slot revision and `bodyOffset:0`. Read `value`. A brief citing one exact Requirement can lead straight to its body. Pass its ID, revision and `bodyOffset:0` to `get_knowledge` for `body`, or use the supported `field:"body"` for `value`. Follow `nextOffset` at the same revision. For broader task context pass the linked UUID or supported Work ID to `context_for_task.id`. Skip work lists for known items.
 
 Give a successor the unresolved question, a case that distinguishes the alternatives and the next action. Link the responsible component to the Work Item where supported. Split independent results, such as a domain check and a UI study. Each owner should identify what the other can reuse.
 

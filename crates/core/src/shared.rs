@@ -73,13 +73,27 @@ fn chat_summary(v:&Value)->Value{
     let mut out=object_fields(v,&["id","label","role","area","availability","conversationId","assignmentId","deliveryId","revision","updatedAt"]);
     for key in ["label","role","area"]{out[key]=short(&out[key],128);}out
 }
+// A suffix may start inside a code point. Absolute offsets, including every
+// returned continuation, must already be on a boundary.
+pub(super) fn text_start(text: &str, offset: i64) -> Result<usize> {
+    if offset < 0 {
+        let start = (text.len() as u64).saturating_sub(offset.unsigned_abs());
+        return Ok(text.floor_char_boundary(start as usize));
+    }
+    let start = usize::try_from(offset)?;
+    ensure!(text.is_char_boundary(start), "Invalid UTF-8 byte offset");
+    Ok(start)
+}
+
 pub(super) fn field_window(a:&Value,field:&str,value:&Value,mut meta:Value)->Result<Value>{
     let b=budget(a);meta["field"]=json!(field);
-    let offset=a["bodyOffset"].as_u64().unwrap_or(0);
+    let offset=match &a["bodyOffset"] {
+        Value::Null => 0,
+        v => v.as_i64().ok_or_else(||anyhow!("Invalid field offset"))?,
+    };
     ensure!(offset==0||a["revision"].is_string(),"Supply the record revision for field continuation");
     let Some(text)=value.as_str() else {meta["value"]=value.clone();return bounded(meta,b);};
-    ensure!(offset<=text.len() as u64&&text.is_char_boundary(offset as usize),"Invalid UTF-8 byte offset");
-    let start = offset as usize;
+    let start=text_start(text,offset)?;
     context::bounded_text(&text[start..], b, |part| {
         let end = start + part.len();
         let mut candidate = meta.clone();
