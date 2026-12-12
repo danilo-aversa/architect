@@ -771,7 +771,7 @@ impl Architect {
     async fn create_knowledge(&self, Parameters(a):Parameters<Create>)->CallToolResult {self.call("context.create",a).await}
     #[tool(description="Update an AI-visible record with write access at its exact revision. Use patch.bodyEdit for a unique quotation or patch.blockEdits for native content. Reuse block IDs and revisions for setCell, replaceSource or editSource. Returns a saved receipt or conflict.")]
     async fn update_knowledge(&self, Parameters(a):Parameters<Update>)->CallToolResult {self.call("context.update",a).await}
-    #[tool(description="List shared work items. Combine a text query with status (Open, In progress, Done or Archived) before paging.")]
+    #[tool(description="Search work by ID, title, objective, owner, area, next action or links. Filter by Open, In progress, Done or Archived.")]
     async fn list_work_items(&self, Parameters(a):Parameters<WorkList>)->CallToolResult {self.call("shared.work.list",a).await}
     #[tool(description="Read a work item by UUID or Work ID (W-0001). For truncatedFields request title, objective or nextAction. Also reads links. Pin the revision for UTF-8 windows.")]
     async fn get_work_item(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("shared.work.get",a).await}
