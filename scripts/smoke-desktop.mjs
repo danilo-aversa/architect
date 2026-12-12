@@ -53,6 +53,38 @@ async function openDraftTable(page){
  await cell.fill("0007");
  return {table,cell};
 }
+async function verifyRegisterLineBreaks(page,projectId,registerId){
+ await page.getByRole("button",{name:"Edit column",exact:true}).click();
+ const dialog=page.getByRole("dialog",{name:"Edit register column",exact:true});
+ await dialog.getByRole("combobox",{name:"Column to edit",exact:true}).selectOption({label:"Instructions"});
+ await dialog.getByRole("checkbox",{name:"Use a default for new rows",exact:true}).check();
+ const defaultValue=dialog.getByRole("textbox",{name:"Default value",exact:true});
+ await defaultValue.fill("Depot\nPlatform");
+ await dialog.getByRole("combobox",{name:"New column type",exact:true}).selectOption({label:"Text"});
+ assert.equal(await defaultValue.inputValue(),"Depot\nPlatform");
+ await dialog.getByRole("button",{name:"Preview changes",exact:true}).click();
+ await dialog.getByRole("status").filter({hasText:"0 incompatible"}).waitFor();
+ await dialog.getByRole("button",{name:"Apply column change",exact:true}).click();
+ await dialog.waitFor({state:"detached"});
+ const field=page.getByRole("textbox",{name:"Instructions row 1",exact:true});
+ assert.equal(await field.inputValue(),"First leg\nTransfer");
+ await field.fill("discard");
+ await page.getByRole("button",{name:"Reset Instructions row 1",exact:true}).click();
+ assert.equal(await field.inputValue(),"First leg\nTransfer");
+ await field.click();
+ await field.evaluate(e=>e.setSelectionRange(e.value.length,e.value.length));
+ await field.press("x");
+ const save=page.getByRole("button",{name:"Save Instructions row 1",exact:true});
+ await save.click();await save.waitFor({state:"detached"});
+ const stored=await page.evaluate(async ref=>{
+  const state=await window.architect.call("register.query",ref);
+  const column=state.register.columns.find(c=>c.name==="Instructions");
+  return [column.kind,column.defaultValue,...state.items.map(row=>row.cells[column.id].value)];
+ },{projectId,registerId});
+ assert.deepEqual(stored,["Text","Depot\nPlatform","First leg\r\nTransferx","Direct"]);
+ console.log("Register conversion preserves multiline defaults, reset and edited CRLF cells PASS");
+}
+
 async function verifyDraftPreventsNativeClose(app){
  const vetoed=await app.evaluate(({BrowserWindow})=>new Promise(resolve=>{
   const [window]=BrowserWindow.getAllWindows();
@@ -594,7 +626,7 @@ try{
  assert.equal(await page.getByRole("textbox",{name:"Name row 1",exact:true}).inputValue(),"R&D");
  console.log("Packaged XLSX: multi-sheet transactional import and literal formula and source hyperlink preservation PASS");
  const columnInput=join(data,"Column conversion.csv");
- await writeFile(columnInput,"Cost,Code\n12,007\n0,000\n");
+ await writeFile(columnInput,'Cost,Code,Instructions\r\n12,007,"First leg\r\nTransfer"\r\n0,000,Direct\r\n');
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},columnInput);
  await page.getByRole("button",{name:"Import CSV / TSV",exact:true}).click();
  await page.getByRole("textbox",{name:"Cost row 1",exact:true}).waitFor();
@@ -624,10 +656,11 @@ try{
   const reg=list.items.find(table=>table.name==="Column conversion");
   const state=await window.architect.call("register.query",{projectId,registerId:reg.id});
   const [left,right]=state.register.columns;
-  return {kind:left.kind,costs:state.items.map(row=>row.cells[left.id].value),codes:state.items.map(row=>row.cells[right.id].value)};
+  return {registerId:reg.id,values:{kind:left.kind,costs:state.items.map(row=>row.cells[left.id].value),codes:state.items.map(row=>row.cells[right.id].value)}};
  },registerProject);
- assert.deepEqual(convertedCells,{kind:"Number",costs:[12,0],codes:["007","000"]});
+ assert.deepEqual(convertedCells.values,{kind:"Number",costs:[12,0],codes:["007","000"]});
  console.log("Register column conversion: preview, canonical typed values, zero and preservation of leading-zero identifiers PASS");
+ await verifyRegisterLineBreaks(page,registerProject,convertedCells.registerId);
  await page.getByRole("button",{name:"Filters",exact:true}).click();
  const conditionDialog=page.getByRole("dialog",{name:"Filter register rows",exact:true});
  await conditionDialog.getByRole("button",{name:"Add condition",exact:true}).click();

@@ -11,6 +11,15 @@ const api=window.architect;
 const kinds=["Text","Long text","Number","Date","Boolean","Select","Link","Record reference"];
 const blank:Cell={value:null,revision:"0"};
 const display=(v:Scalar)=>v===null?"":String(v);
+const multilineText=(kind:string,value:string)=>kind==="Long text"||(kind==="Text"&&/[\r\n]/.test(value));
+// Textareas expose LF even when an imported value contains CRLF. Retain the
+// stored separators in order, and use the first one for additional lines.
+function keepLineEndings(original:string,edited:string){
+ if(!original.includes("\r"))return edited;
+ const endings=original.match(/\r\n?|\n/g)??[];
+ let index=0;
+ return edited.replace(/\r\n?|\n/g,()=>endings[index++]??endings[0]??"\n");
+}
 function useRegisterDraftProtection(dirty:boolean){
  useEffect(()=>{
   if(!dirty)return;
@@ -27,16 +36,18 @@ function CellEditor({row,col,cell,onSave}:{row:Row;col:Column;cell:Cell;onSave:(
  const [draft,setDraft]=useState(display(cell.value)),[base,setBase]=useState(cell),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  useEffect(()=>{if(!dirty&&!busy){setDraft(display(cell.value));setBase(cell);setError("");}},[cell.revision,cell.value,dirty,busy]);
  const changed=cell.revision!==base.revision;
+ const multiline=multilineText(col.kind,display(base.value));
  async function save(clear=false){if(busy)return;let v:Scalar=clear?null:draft;
   if(!clear){if(col.kind==="Number"){if(draft.trim()===""){setError("Use Clear for null");return;}v=Number(draft);if(!Number.isFinite(v)){setError("Invalid number");return;}}
    if(col.kind==="Boolean"){if(draft!=="true"&&draft!=="false"){setError("Choose true or false");return;}v=draft==="true";}
+   if(multiline)v=keepLineEndings(display(base.value),draft);
   }
   setBusy(true);setError("");try{await onSave(v,base.revision);setDirty(false);}catch(e){setError(String(e));}finally{setBusy(false);}
  }
  function change(v:string){setDraft(v);setDirty(true);setError("");}
  const label=col.name+" row "+row.position;
  return <Layout className="register-cell" data-dirty={dirty?"true":"false"} data-saving={busy?"true":"false"}>
-  {col.kind==="Boolean"||col.kind==="Select"?<FieldSelect aria-label={label} value={draft} disabled={busy} onChange={e=>change(e.target.value)}><FieldOption value="" disabled>{base.value===null?"— null —":"Choose"}</FieldOption>{(col.kind==="Boolean"?["true","false"]:col.options).map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect>:col.kind==="Long text"?<FieldTextArea aria-label={label} value={draft} disabled={busy} onChange={e=>change(e.target.value)}/>:<FieldInput aria-label={label} type={col.kind==="Date"?"date":"text"} inputMode={col.kind==="Number"?"decimal":undefined} value={draft} disabled={busy} placeholder={base.value===null?"—":""} onChange={e=>change(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&dirty){e.preventDefault();void save();}}}/>}
+  {col.kind==="Boolean"||col.kind==="Select"?<FieldSelect aria-label={label} value={draft} disabled={busy} onChange={e=>change(e.target.value)}><FieldOption value="" disabled>{base.value===null?"— null —":"Choose"}</FieldOption>{(col.kind==="Boolean"?["true","false"]:col.options).map(v=><FieldOption key={v}>{v}</FieldOption>)}</FieldSelect>:multiline?<FieldTextArea aria-label={label} value={draft} disabled={busy} onChange={e=>change(e.target.value)}/>:<FieldInput aria-label={label} type={col.kind==="Date"?"date":"text"} inputMode={col.kind==="Number"?"decimal":undefined} value={draft} disabled={busy} placeholder={base.value===null?"—":""} onChange={e=>change(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&dirty){e.preventDefault();void save();}}}/>}
   <Layout className="cell-actions">{dirty&&<Button presentation="icon" size="small" title="Save cell" disabled={busy||changed} aria-label={"Save "+label} onClick={()=>save()}><Icon name="check"/></Button>}{(base.value!==null||dirty)&&<Button presentation="icon" size="small" title="Clear cell" disabled={busy||changed} aria-label={"Clear "+label} onClick={()=>save(true)}><Icon name="remove"/></Button>}{(dirty||changed)&&<Button presentation="icon" size="small" title="Reset cell" aria-label={"Reset "+label} disabled={busy} onClick={()=>{setDraft(display(cell.value));setBase(cell);setDirty(false);setError("");}}><Icon name="clock"/></Button>}</Layout>
   {changed&&dirty&&<Text as="small" className="cell-error">Changed elsewhere; reset to latest.</Text>}{error&&<Text as="small" className="cell-error" role="alert">{error}</Text>}
  </Layout>
@@ -267,10 +278,14 @@ function configuredValue(kind:string,options:string[],input:string):Scalar{
 function RegisterValueField({label,kind,options,value,onChange}:{
  label:string;kind:string;options:string[];value:string;onChange:(value:string)=>void;
 }){
+ const [editingLines,setEditingLines]=useState(false);
+ const multiline=multilineText(kind,value)||(kind==="Text"&&editingLines);
  return kind==="Boolean"||kind==="Select"?<FieldSelect aria-label={label} value={value} onChange={e=>onChange(e.target.value)}>
   <FieldOption value="" disabled>Choose</FieldOption>
   {(kind==="Boolean"?["true","false"]:options).map(v=><FieldOption key={v}>{v}</FieldOption>)}
- </FieldSelect>:kind==="Long text"?<FieldTextArea aria-label={label} value={value} onChange={e=>onChange(e.target.value)}/>:
+ </FieldSelect>:multiline?<FieldTextArea aria-label={label} value={value.replace(/\r\n?/g,"\n")}
+  onFocus={()=>setEditingLines(true)} onBlur={()=>setEditingLines(false)}
+  onChange={e=>onChange(keepLineEndings(value,e.target.value))}/>:
  <FieldInput aria-label={label} value={value} onChange={e=>onChange(e.target.value)} type={kind==="Date"?"date":"text"} inputMode={kind==="Number"?"decimal":undefined}/>;
 }
 function ColumnDefaultFields({kind,options,enabled,input,onChange}:{
