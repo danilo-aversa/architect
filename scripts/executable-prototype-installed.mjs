@@ -206,8 +206,8 @@ try{
  // Independently authored source, not a hardcoded Architect-specific profile.
  const scenarioId=randomUUID();
  const scenarioSource=await edit(scenarioId,null,{name:"QA Named Scenarios",key:"prototype.qa.scenarios",manifest:{kind:"web-static",entry:"index.html",viewport:"responsive"},operations:[
-  {op:"put",path:"index.html",text:'<!doctype html><html lang="en"><meta charset="utf-8"><title>Scenario test</title><body><h1 data-architect-id="fixture-count"></h1><script src="./fixture.js"></script></body></html>'},
-  {op:"put",path:"fixture.js",text:'const mode=new URLSearchParams(location.search).get("architect.scenario")||"normal";document.querySelector("h1").textContent=mode==="empty"?"0 records":"24 records";'},
+  {op:"put",path:"index.html",text:'<!doctype html><html lang="en"><meta charset="utf-8"><title>Scenario test</title><body><h1 data-architect-id="fixture-count"></h1><button data-architect-id="twice">Select</button><input data-architect-id="redirect"><input data-architect-id="other"><input data-architect-id="locked" disabled><input type="password" data-architect-id="sensitive"><script src="./fixture.js"></script></body></html>'},
+  {op:"put",path:"fixture.js",text:'const mode=new URLSearchParams(location.search).get("architect.scenario")||"normal";document.querySelector("h1").textContent=mode==="empty"?"0 records":"24 records";document.querySelector("button").ondblclick=e=>e.target.textContent="Selected twice";document.querySelector("input").onfocus=e=>e.target.nextElementSibling.focus();'},
   {op:"put",path:"architect-preview.json",text:JSON.stringify({scenarios:[{id:"normal",label:"Normal",parameters:{scenario:"normal"}},{id:"empty",label:"Empty",parameters:{scenario:"empty"}}]})}
  ]});
  await open("QA Named Scenarios");await onRevision(scenarioSource.revision);
@@ -224,6 +224,14 @@ try{
  assert.equal(selected.conditions.readiness.status,"settled");
  assert.equal(selected.element.source.path,"index.html");
  assert.equal((await reviewer.call("ui_compare",{baselineId:isolatedScenario.id,id:selected.id})).exactChangedPixels,0);
+ const doubled=await preview(scenarioId,scenarioSource.revision,"inspect",{steps:[{action:"doubleClick",anchor:"twice"},{action:"waitFor",anchor:"twice",condition:"text",text:"Selected twice"}],element:{anchor:"locked"}});
+ assert.deepEqual(doubled.interactions.map(s=>s.outcome),["pass","pass"]);
+ assert.equal(doubled.element.disabled,true);
+ for(const anchor of ["redirect","sensitive"]){
+  const stopped=await preview(scenarioId,scenarioSource.revision,"inspect",{steps:[{action:"fill",anchor,text:"DO-NOT-INSERT"},{action:"press",key:"Enter"}]});
+  assert.equal(stopped.interactions.length,1);assert.equal(stopped.interactions[0].outcome,"error");
+  assert.ok(!JSON.stringify(stopped).includes("DO-NOT-INSERT"));
+ }
  const missing=await preview(scenarioId,scenarioSource.revision,"capture",{steps:[{action:"waitFor",anchor:"no-target",condition:"visible",timeoutMs:100},{action:"press",key:"Tab"}]});
  assert.equal(missing.interactions.length,1);assert.equal(missing.interactions[0].observed.status,"missing");
  assert.equal(missing.conditions.readiness.status,"unstable");

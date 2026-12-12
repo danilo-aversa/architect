@@ -288,7 +288,7 @@ class VisualLab{
  constructor({core,projectId,temp,architectureShared,architectureWrite,mutated,isActive}){Object.assign(this,{core,projectId,temp,architectureShared,architectureWrite,mutated,isActive});this.captures=new Map();this.window=null;this.job=null;this.closed=false;this.running=false;}
  ensure(){if(this.closed||!this.isActive())throw Error("Visual Lab grant revoked");}
  get(id){this.ensure();if(typeof id!=="string"||!this.captures.has(id))throw Error("Capture not available in this grant");return this.captures.get(id);}
- dispose(){this.closed=true;this.stopSource?.();if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();this.captures.clear();}
+ dispose(){this.closed=true;this.acquiredBuild=undefined;this.stopSource?.();if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();this.captures.clear();}
  async runCapture(work,internal=false){
   this.ensure();if(this.running||!internal&&this.job?.status==="running")throw Error("Visual capture already running");
   // A grant can be cancelled while Core is still preparing the input.
@@ -425,7 +425,7 @@ class VisualLab{
     const reason=incompatibility(v,baseline.conditions);
     if(reason)return {id:v.id,baseline,status:"incomparable",reason};
    }
-   if((!crossSource&&v.scenario!==prior.scenario)||v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height)
+   if((!crossSource&&v.scenario!==prior.scenario&&!(v.source==="electron-executable-prototype"&&prior.source===v.source))||v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height)
     return {id:v.id,baseline,status:"incomparable",reason:"Capture scenario, theme or viewport differs"};
    if(crossSource&&(a.region||a.masks?.length||a.includeDiff))
     return {id:v.id,baseline,status:"incomparable",reason:"Use a pinned saved reference for a cross-renderer comparison with region or diff options"};

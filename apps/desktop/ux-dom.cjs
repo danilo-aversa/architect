@@ -75,8 +75,8 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   for(let n=e;n&&n!==root.parentElement;n=n.parentElement)if(Number(css(n).opacity)===0||n.hidden)return false;
   return true;
  }
- function clipped(e,r=rect(e),includeSelf=false){
-  let b=intersect(r,vp);
+ function clipped(e,r=rect(e),includeViewport=true,includeSelf=false){
+  let b=includeViewport?intersect(r,vp):{...r};
   // Range rectangles can extend beyond the element that clips its own text.
   for(let p=includeSelf?e:e.parentElement;p&&p!==root.parentElement;p=p.parentElement){
    const s=css(p);if(p===e&&s.display==="inline")continue;
@@ -175,9 +175,16 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   const over=intersect(a.r,b.r);
   if(over.width>3&&over.height>3&&area(over)/Math.min(area(a.r),area(b.r))>.14&&!separateLayers(a.e,b.e))finding("control-overlap",b.e,"Hit targets overlap: "+(name(a.e).value||a.e.localName)+" / "+(name(b.e).value||b.e.localName),over,{other:selector(a.e),overlapFraction:area(over)/Math.min(area(a.r),area(b.r))});
  }
+ // querySelectorAll excludes its root. A document, or a clipped app shell,
+ // may overflow even when every descendant has room for its own content.
+ const page=document.scrollingElement||document.documentElement;
+ if(!presentationOnly&&page.scrollWidth>innerWidth+4){
+  finding("horizontal-overflow",root,"Document exceeds viewport width.",rect(root),{client:innerWidth,scroll:page.scrollWidth});
+ }else if(root.matches(".wb-shell")&&root.clientWidth>0&&root.scrollWidth>root.clientWidth+4&&!["auto","scroll"].includes(css(root).overflowX)){
+  finding("horizontal-overflow",root,"Working surface exceeds its allocated width.",rect(root),{client:root.clientWidth,scroll:root.scrollWidth});
+ }
  for(const e of displayed){
   const s=css(e),r=rect(e);
-  if(e===root&&e.scrollWidth>innerWidth+4)finding("horizontal-overflow",e,"Document exceeds viewport width.",r,{client:innerWidth,scroll:e.scrollWidth});
   if(e.matches(".wb-shell,.workspace,.ar-page-body,.knowledge-workspace,.editor,.collection,.settings-grid")&&e.scrollWidth>e.clientWidth+4)finding("horizontal-overflow",e,"Working surface exceeds its allocated width.",r,{client:e.clientWidth,scroll:e.scrollWidth});
   if(deep&&e.matches("pre,.source-code,.context-output,.arch-source")&&(e.scrollHeight>e.clientHeight+4||e.scrollWidth>e.clientWidth+4)&&e.tabIndex<0&&!e.querySelector("button,a[href],input,select,textarea,[tabindex='0']"))finding("scrollable-region-focus",e,"Overflowing read-only region has no keyboard focus target.",r,{scrollHeight:e.scrollHeight,scrollWidth:e.scrollWidth});
   if(s.textOverflow==="ellipsis"&&e.scrollWidth>e.clientWidth+5&&e.closest("[title],[aria-label]"))exclusions.truncation++;
@@ -198,10 +205,14 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   const e=node.parentElement;if(!e||!visible(e)||!clean(node.textContent)||e.closest("textarea,select,option,pre,code,[aria-hidden=true]")||e.closest(":disabled"))continue;
   const s=css(e),font=parseFloat(s.fontSize);if(font<1)continue;
   const range=document.createRange();range.selectNodeContents(node);const boxes=[...range.getClientRects()].filter(r=>r.width>1&&r.height>1).map(r=>({x:r.x,y:r.y,width:r.width,height:r.height}));
-  const visibleBoxes=boxes.filter(b=>area(clipped(e,b))>area(b)*.6);if(!visibleBoxes.length)continue;
+  // DOM Range also returns the unpainted lines beyond a line clamp. Text
+  // starts inside its own overflow box, unlike the control's border box.
+  const visibleBoxes=boxes.map(box=>({box,painted:clipped(e,box,true,true)}))
+   .filter(({box,painted})=>area(painted)>area(box)*.6).map(v=>v.painted);
+  if(!visibleBoxes.length)continue;
   seenText++;const b=visibleBoxes[0];
   // Retain visible line fragments rather than enclosing element boxes.
-  for(const box of visibleBoxes){if(textBoxes.length>=4000){textBoxesTruncated=true;break;}const clippedBox=clipped(e,box,true);if(area(clippedBox)>4)textBoxes.push({e,node,r:clippedBox,font,text:clean(node.textContent)});}
+  for(const box of visibleBoxes){if(textBoxes.length>=4000){textBoxesTruncated=true;break;}if(area(box)>4)textBoxes.push({e,node,r:box,font,text:clean(node.textContent)});}
   fonts[s.fontSize]=(fonts[s.fontSize]||0)+1;colors[s.color]=(colors[s.color]||0)+1;
   const large=font>=24||(font>=18.66&&parseInt(s.fontWeight)>=700),threshold=large?3:4.5;
   const background=bg(e),foreground=color(s.color);

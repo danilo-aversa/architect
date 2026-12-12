@@ -18,7 +18,36 @@ else{
  "vendor/fixture-label/package.json":'{"name":"fixture-label","version":"1.0.0","exports":{".":{"browser":"./format.mjs"}}}',"vendor/fixture-label/format.mjs":"export const format=value=>value.trim();",
  "src/data.json":'{"label":"Roll"}',"src/style.css":"button{height:72px;width:210px;color:rgb(90,20,140)}"};
  revise(files);
+ const acquiredId=randomUUID();
+ let sample="Library",archived=false,reads=0,probes=0;
+ const source={kind:"web-static",entry:"index.html",provenance:{acquisition:"repository-v1"}};
+ function readAcquired(a){
+  const bytes=Buffer.from(`<!doctype html><html data-architect-ready="false"><body>
+   <div aria-hidden="true"><svg width="90" height="90">
+    <g data-architect-id="spinning"><rect x="1" y="1" width="14" height="8"/></g>
+   </svg></div>
+   <h1 data-architect-id="title">Opening…</h1>
+   <script>
+    document.querySelector("g").animate([{transform:"translateX(0px)"},{transform:"translateX(48px)"}],{duration:900,iterations:Infinity});
+    setTimeout(()=>{
+     document.querySelector("h1").textContent=localStorage.ran?"Stale storage":"${sample}";
+     localStorage.ran="1";document.documentElement.dataset.architectReady="true";
+    },240);
+   </script></body></html>`);
+  const hash=createHash("sha256").update(bytes).digest("hex");
+  if(!a.path){
+   probes++;
+   return {id:acquiredId,revision:a.revision,manifest:source,rootHash:hash,items:[{path:"index.html",hash,size:bytes.length}],nextOffset:null};
+  }
+  reads++;return {hash,offset:a.offset,hex:bytes.toString("hex")};
+ }
  const core={async call(method,a){
+  if(method==="architecture.shared.prototype.source.resolve"&&a.reference.includes(acquiredId))return {status:"unresolved"};
+  if(a?.id===acquiredId){
+   if(method==="architecture.get")return {revision:a.revision,archived,model:{ui:{source}}};
+   if(method==="architecture.revision")return {revision:a.revision,model:{ui:{source}}};
+   if(method==="architecture.prototype.source.read")return readAcquired(a);
+  }
   if(method==="prototype.source.cleaned")return {acknowledged:true};
   if(method==="architecture.get")return {revision,model:{ui:{source:manifest}}};
   if(method==="architecture.ui.quality_rules")return {rules:[]};
@@ -79,6 +108,28 @@ else{
   await rt.purge(p,other);await host.webContents.executeJavaScript("document.querySelector('#second-guest')?.remove()");
   console.log("Executable scope isolation PASS separate renderer processes and storage, scope denials, crash containment and recovery");
  }
+ async function exerciseAcquiredBuild(){
+  const capture=(rev="1")=>lab.call("ui.source_preview",{id:acquiredId,revision:rev,operation:"capture",
+   theme:"dark",viewport:"850x580",element:{anchor:"title"}});
+  const first=await capture();
+  assert.equal(first.conditions.readiness.status,"settled",first.conditions.readiness.reason);
+  assert.equal(first.element.text,"Library");assert.equal(reads,1);
+  const compiled=lab.acquiredBuild.source,priorProbes=probes;
+  const second=await capture();
+  assert.equal(second.element.text,"Library");assert.equal(second.conditions.readiness.status,"settled");
+  assert.equal(reads,1);assert.ok(probes>priorProbes);assert.equal(lab.acquiredBuild.source,compiled);
+  assert.equal(rt.qualityMounts.size,0);
+  assert.equal((await capture("2")).element.text,"Library");assert.equal(reads,2);
+  sample="Updated";
+  assert.equal((await capture("2")).element.text,"Updated");assert.equal(reads,3);
+  archived=true;await assert.rejects(capture("2"),/unavailable/);
+  assert.equal(rt.qualityMounts.size,0);assert.equal(lab.acquiredBuild,undefined);
+  archived=false;await capture("2");
+  assert.ok(lab.acquiredBuild);
+  lab.dispose();assert.equal(lab.acquiredBuild,undefined);
+  lab=new VisualLab({core,projectId:p,temp:app.getPath("temp"),architectureShared:true,architectureWrite:false,isActive:()=>true});
+  console.log("Executable acquisition PASS async readiness, decorative SVG, scoped build reuse, fresh storage, revision, root and archive checks");
+ }
  async function exerciseCancellation(){
   const capture=()=>lab.call("ui.source_preview",{id,revision,operation:"capture",theme:"light",viewport:"850x580"});
   for(const revoke of [false,true]){
@@ -138,7 +189,8 @@ else{
   console.log("Executable fixture starting quality journey");const evidence=await lab.call("ui.source_preview",{id,revision,operation:"journey",journey:"keyboard-navigation",theme:"light",viewport:"850x580"});
   assert.equal(evidence.revision,revision);assert.equal(evidence.imageSize.width,850);assert.ok(evidence.interactions.length);assert.equal((await lab.call("ui.inspect",{id:evidence.id,view:"summary"})).context.adapter,"executable-prototype");
   const shot=await lab.call("ui.screenshot",{id:evidence.id});assert.ok(shot.imageBase64.startsWith("iVBOR"));
-  await exerciseCancellation();await exerciseIsolation(guest,read);
+  await exerciseAcquiredBuild();await exerciseCancellation();assert.equal(lab.acquiredBuild,undefined);
+  await exerciseIsolation(guest,read);
   const oldGuestId=guest.id;console.log("Executable fixture purging browser state");await rt.purge(p,id);assert.equal(rt.live.size,0);
   await host.webContents.executeJavaScript("document.querySelector('webview')?.remove()");await load();
   const replacement=await wait(()=>[...rt.guests.values()].find(g=>!g.wc.isDestroyed()&&g.wc.id!==oldGuestId)?.wc,"replacement guest");await wait(()=>replacement.executeJavaScript("document.querySelector('button')?.innerText").catch(()=>null),"fresh guest");assert.equal(await replacement.executeJavaScript("localStorage.getItem('roll')"),null);

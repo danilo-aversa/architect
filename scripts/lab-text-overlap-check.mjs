@@ -45,9 +45,9 @@ export async function verifyTextOverlap({author,reviewer,edit,preview,screenshot
 
 export async function verifySourceQuality({author,reviewer,edit,preview,screenshot}){
  const id=randomUUID(),key="prototype.qa.coverage";
- const html='<!doctype html><html lang="en"><title>Measured controls</title><link rel="stylesheet" href="style.css"><body><main><h1>Review</h1><div class="clip"><button data-architect-id="action" aria-label="Continue">Continue</button></div><button data-architect-id="name"></button><button data-architect-id="zero">Confirm</button><div class="low">Low contrast</div><div class="ellipsis" title="Deliberately abbreviated">Deliberately abbreviated</div><div class="scroll"><button>First</button><button>Second</button></div><div role="menu"><button role="menuitem">Popup</button></div></main></body></html>';
- const css='body{background:white;color:black;font:18px sans-serif}button{height:36px;width:120px;display:block}.clip{width:50px;overflow:clip}.low{color:#efefef}.ellipsis{overflow:hidden;text-overflow:ellipsis;width:90px;white-space:nowrap}.scroll{height:40px;overflow:auto}[data-architect-id=zero]{height:0;padding:0;border:0;overflow:hidden}[role=menu]{position:absolute;left:8px;top:185px;background:white}';
- const cases=["control-name","text-contrast","invalid-geometry","unreachable-content"];
+ const html='<!doctype html><html lang="en"><title>Measured controls</title><link rel="stylesheet" href="style.css"><body><main><h1>Review</h1><div class="clip"><button data-architect-id="action" aria-label="Continue">Continue</button></div><button data-architect-id="name"></button><button data-architect-id="zero">Confirm</button><div class="low">Low contrast</div><div class="ellipsis" title="Deliberately abbreviated">Deliberately abbreviated</div><div class="clamp" title="Full label">An intentionally long title with enough lines to extend below the third row</div><div>Separate row below</div><div class="scroll"><button>First</button><button>Second</button></div><div role="menu"><button role="menuitem">Popup</button></div></main></body></html>';
+ const css='body{background:white;color:black;font:18px sans-serif}h1{width:1250px}button{height:36px;width:120px;display:block}.clip{width:50px;overflow:clip}.low{color:#efefef}.ellipsis{overflow:hidden;text-overflow:ellipsis;width:90px;white-space:nowrap}.clamp{width:125px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.scroll{height:40px;overflow:auto}[data-architect-id=zero]{height:0;padding:0;border:0;overflow:hidden}[role=menu]{position:absolute;left:8px;top:185px;background:white}';
+ const cases=["horizontal-overflow","control-name","text-contrast","invalid-geometry","unreachable-content"];
  let revision;
  try{
   revision=(await edit(id,null,{name:"QA Measured controls",key,manifest:{kind:"web-static",entry:"index.html"},operations:[{op:"put",path:"index.html",text:html},{op:"put",path:"style.css",text:css}]})).revision;
@@ -64,14 +64,14 @@ export async function verifySourceQuality({author,reviewer,edit,preview,screensh
   assert.ok(highlight.content.some(x=>x.type==="image"));
   await screenshot(bad,"lab-objective-before");
   revision=(await edit(id,revision,{operations:[
-   {op:"put",path:"style.css",text:css+' .clip{width:auto}.low{color:#222}[data-architect-id=zero]{height:36px}'},
+   {op:"put",path:"style.css",text:css+' h1,.clip{width:auto}.low{color:#222}[data-architect-id=zero]{height:36px}'},
    {op:"put",path:"index.html",text:html.replace('id="name"','id="name" aria-label="Open"')}
   ]})).revision;
   const good=await preview(id,revision);
   const report=await reviewer.call("ui_inspect",{id:good.id,view:"summary"});
-  assert.equal(report.coverage.authored.eligible,4);
+  assert.equal(report.coverage.authored.eligible,cases.length);
   const corrected=await reviewer.call("ui_inspect",{id:good.id,view:"findings",budgetBytes:16000});
-  assert.ok(!corrected.items.some(x=>[...cases,"control-overlap","covered-control","clipped-label"].includes(x.rule.key)),JSON.stringify(corrected));
+  assert.ok(!corrected.items.some(x=>[...cases,"text-overlap","control-overlap","covered-control","clipped-label"].includes(x.rule.key)),JSON.stringify(corrected));
   await screenshot(good,"lab-objective-after");
   const job=await reviewer.call("ui_run_tests",{profile:"source",theme:"dark",viewport:"850x580",cases:[
    {id,revision:"1",operation:"capture"},{id,revision,operation:"capture",theme:"light",viewport:"1024x640"}]});
@@ -80,7 +80,7 @@ export async function verifySourceQuality({author,reviewer,edit,preview,screensh
   do{await new Promise(r=>setTimeout(r,200));current=(await reviewer.call("ui_list",{})).job;}while(current.status==="running"&&Date.now()<end);
   assert.equal(current?.id,job.id);assert.equal(current.status,"completed",JSON.stringify(current.errors));
   const audit=await reviewer.call("ui_inspect",{id:job.id,view:"summary"});
-  assert.equal(audit.coverage.available,2);assert.equal(audit.coverage.authored.eligible,8);
+  assert.equal(audit.coverage.available,2);assert.equal(audit.coverage.authored.eligible,2*cases.length);
   console.log("LAB_QUALITY_PASS real measured controls, highlighted issue, corrected source and two-case source audit");
  }finally{if(revision)await author.call("purge_prototype_source",{id,revision,confirm:true});}
 }

@@ -997,6 +997,14 @@ pub(crate) fn browser_sources(c:&Connection,p:&str,a:&Value)->Result<BrowserSour
     Ok(BrowserSources{index,root:attached(c,p)?.context("Repository unavailable")?})
 }
 impl BrowserSources {
+    pub fn git_evidence<'a>(&self,c:&Connection,p:&str,paths:impl Iterator<Item=&'a str>)->Result<Value>{
+        let revision:i64=c.query_row("SELECT root_revision FROM projects WHERE id=?",[p],|row|row.get(0))?;
+        let approved=git_grants()?.get(p).filter(|g|g.source==self.root&&g.root_revision==revision).map(|g|g.main_root.clone());
+        let Ok(location)=git_location(&self.root,approved.as_deref()) else{return Ok(Value::Null)};
+        if observe_git_head(&location)["commit"].is_null(){return Ok(Value::Null);}
+        // Unsupported Git formats must not block acquisition of shared source.
+        Ok(git_history::browser_head(&location,paths).unwrap_or(Value::Null))
+    }
     pub fn paths(&self)->impl Iterator<Item=&str> {
         self.index.0.files.iter().filter(|e|e.kind=="text").map(|e|e.path.as_str())
     }
@@ -1037,7 +1045,7 @@ impl BrowserSources {
     }
 }
 
-/// Read-only membership view used by explicitly shared Architecture source links.
+/// Read-only membership view of an indexed checkout.
 pub(super) struct SharedReferenceIndex(Arc<Snapshot>);
 impl SharedReferenceIndex {
     pub(super) fn partial(&self)->bool{self.0.partial}
@@ -1050,6 +1058,13 @@ impl SharedReferenceIndex {
     pub(super) fn contains(&self,path:&str,hash:&str)->bool{
         self.hash(path)==Some(hash)
     }
+}
+// Desktop review uses the attached root. MCP always requires authorized_snapshot below.
+pub(super) fn desktop_reference_index(c:&Connection,p:&str,a:&Value)->Result<SharedReferenceIndex>{
+    let root=attached(c,p)?.context("Attach a repository first")?;
+    let current=snapshot(p,&root)?;
+    ensure!(current.generation==id(a,"generation")?,"Repository scan changed. Review the links again.");
+    Ok(SharedReferenceIndex(current))
 }
 pub(super) fn shared_reference_index(c:&Connection,p:&str,a:&Value)->Result<SharedReferenceIndex>{
     let root=attached(c,p)?.ok_or_else(||anyhow!("Repository scope unavailable"))?;

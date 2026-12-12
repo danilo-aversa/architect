@@ -535,6 +535,7 @@
     "RepositoryPanel",
     "LocalGitChangesDialog",
     "RepositoryScanChangesDialog",
+    "SourceLinkReview",
     "SourceLines",
     "WorkGithubLinks",
     "WorkPanel",

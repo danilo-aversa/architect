@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {mkdtemp,mkdir,readFile,readdir,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
-import {join,resolve} from "node:path";
+import {dirname,join,resolve,relative,sep,isAbsolute} from "node:path";
 import {execFileSync} from "node:child_process";
 
 const script=resolve("plugins/package.mjs"),canonical=resolve("plugins/architect");
@@ -120,4 +120,23 @@ test("worker packages preserve the copied grant scope and coexist with the gener
   }
   assert.equal(identities.size,3);
  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+test("skill guides resolve within the distributed skill library",async()=>{
+ const root=join(canonical,"skills");
+ const files=await contents(root);
+ const linked=new Set();
+ for(const [name,bytes] of Object.entries(files)){
+  if(!name.endsWith(".md"))continue;
+  const text=Buffer.from(bytes,"base64").toString("utf8");
+  for(const [,url] of text.matchAll(/\]\(([^)]+)\)/g)){
+   if(url.startsWith("https://")||url.startsWith("#"))continue;
+   const dest=relative(root,resolve(root,dirname(name),url.split("#")[0])).split(sep).join("/");
+   assert.ok(!isAbsolute(dest)&&Object.hasOwn(files,dest),name+" links to missing "+url);
+   linked.add(dest);
+  }
+ }
+ for(const name of Object.keys(files)){
+  if(name.includes("/references/")&&name.endsWith(".md"))assert.ok(linked.has(name),"Unlinked guide "+name);
+ }
 });

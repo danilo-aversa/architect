@@ -63,6 +63,23 @@ fn commit_id(sha:&str)->Result<gix::ObjectId>{
     ensure!(git_oid(sha),"Invalid commit identifier");
     gix::ObjectId::from_hex(sha.as_bytes()).map_err(|_|anyhow!("Invalid Git object identifier"))
 }
+// Only called with paths already acquired from the shared browser inventory.
+// HEAD is provenance, never a substitute for the working copy's byte hashes.
+pub(super) fn browser_head<'a>(location:&GitLocation,paths:impl Iterator<Item=&'a str>)->Result<Value>{
+    let head=observe_git_head(location);
+    let sha=head["commit"].as_str().context("No Git commit available")?;
+    let repo=open_local(location)?;
+    let commit=repo.find_commit(commit_id(sha)?)?;
+    let tree=commit.tree()?;
+    let mut blobs=serde_json::Map::new();
+    for path in paths {
+        let entry=tree.lookup_entry_by_path(path)?;
+        let oid=entry.filter(|e|e.mode().is_blob()).map(|e|e.object_id().to_string());
+        blobs.insert(path.to_owned(),json!(oid));
+    }
+    ensure!(observe_git_head(location)["commit"]==sha,"Git HEAD changed during acquisition");
+    Ok(json!({"commit":sha,"tree":tree.id.to_string(),"blobs":blobs}))
+}
 // Deterministic breadth-first traversal in recorded parent order. First-parent
 // mode remains the default; neither mode claims timestamp sorting.
 fn all_parents(a:&Value)->Result<bool>{

@@ -535,8 +535,11 @@ async function nativeCatalogueAudit(){
    assert.ok(await specimen.evaluate(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0&&e.childElementCount>0),"Empty native specimen "+key);
    if(contentVisuals[key]){
     const visual=specimen.getByRole("img",{name:contentVisuals[key],exact:true});
-    await visual.waitFor();
-    if(key==="component.mermaid-image")assert.ok(await visual.evaluate(async image=>{await image.decode();return image.naturalWidth>0&&image.naturalHeight>0;}));
+    // The Mermaid sandbox starts its 10 s render deadline after the iframe loads.
+    if(key==="component.mermaid-image"){
+     await visual.waitFor({timeout:15000});
+     assert.ok(await visual.evaluate(async image=>{await image.decode();return image.naturalWidth>0&&image.naturalHeight>0;}),"Mermaid preview did not decode");
+    }else await visual.waitFor();
    }
    assert.equal(await field(p,"Canonical key").count(),0,key+" exposed metadata by default");
    assert.equal(await p.getByRole("button",{name:"Visual",exact:true}).count(),0);

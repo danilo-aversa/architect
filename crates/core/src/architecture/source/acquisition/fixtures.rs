@@ -67,6 +67,7 @@ pub(super) fn generate(report: &mut Report) -> Result<BTreeMap<String, String>> 
         report.adapter = "session-companion".into();
         scenarios = vec![
             ("library", "Library"),
+            ("adventure", "Adventure detail"),
             ("settings", "Settings"),
             ("workspace", "Workspace"),
         ];

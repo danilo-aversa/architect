@@ -248,10 +248,33 @@ try {
   await select("setup");await screen("Choose your data directory");
   console.log("PASS keyed course F1 and inspection, lesson, assessment, history and setup");
  }else if(adapter==="session-companion"){
+  // A static bootstrap message may have a stable layout before a lazy
+  // workspace loads. Check actual controls from each clean offscreen guest.
+  const checkProfile=async(scenario,selector,expected,theme="dark")=>{
+   const anchor=await until(()=>observe("document.querySelector("+JSON.stringify(selector)+")?.dataset.architectId"),selector);
+   const capture=await preview("1",{scenario,theme,element:{anchor}});
+   assert.equal(capture.conditions.profile.scenario,scenario);
+   await screenshot(capture,scenario+"-"+theme);
+   assert.equal(capture.conditions.readiness.status,"settled",capture.conditions.readiness.reason);
+   assert.equal(capture.element.status,"found",scenario+" offscreen");
+   assert.match(capture.element.text,expected);
+   console.log("PASS offscreen",scenario,theme,capture.element.text.slice(0,60));
+   return capture;
+  };
   await screen("The glass harbour");await screen("The silent archive");
-  await select("settings");
-  await until(()=>observe("location.hash==='#/settings'"),"settings route");await screen("Color theme");await snapshot("settings");
-  console.log("PASS isolated library and settings route");
+  await checkProfile("library",".sc-library .sc-count",/2/);
+  await select("settings");await screen("Color theme");
+  await until(()=>observe("location.hash==='#/settings'"),"settings route");
+  const dark=await checkProfile("settings",".sc-preferences-row h3",/Color theme/);
+  const light=await checkProfile("settings",".sc-preferences-row h3",/Color theme/,"light");
+  assert.notEqual(dark.element.styles.color,light.element.styles.color);
+  await select("workspace");await screen("Adventure library");
+  await checkProfile("workspace",".sc-meridian-library h1",/Adventure library/);
+  await select("adventure");await screen("A lighthouse keeper");
+  await checkProfile("adventure",".sc-detail-heading h2",/The glass harbour/);
+  await observe("document.querySelector('.sc-list li:first-child button').click()");
+  await screen("Investigate the missing letters");
+  console.log("PASS isolated library, detail navigation, themes, workspace and scenario readiness");
  }
 } finally {
  if(client)await client.close();
