@@ -24,6 +24,8 @@ Use a saved ID and revision, theme, viewport and scenario. For source layouts ch
 
 Check the requested transition and the resulting state. For a visual claim inspect the actual image. For a requested interaction verify its receipt. A successful response or zero findings alone cannot establish either. Reuse a matching capture and page its findings via `ui_inspect` instead of rerunning the scenario.
 
+For a comparison, hold the user expectation fixed across revisions. Try two states with identical labels, such as different instants on one displayed date or a reused send number after restart. Check the consequence for pending work or current confirmations. Record which step distinguished the revisions. Identify whether the UI consumed live results or replayed observations.
+
 ## Adapt to the client
 
 Check the client's exposed inputs before sending optional fields. If `parameters`, `steps` or `element` is missing, a basic capture can still answer a layout question. For an interaction that needs those fields, identify exactly what could not be exercised. Never silently change the test. For a suspected mismatch, compare the [Lab contract and diagnostics](references/source.md) once. A missing tool does not justify changing projects, installing a second connection or resetting the tunnel.

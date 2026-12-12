@@ -17,6 +17,8 @@ Use Knowledge, Decision, Defect or Delivery format as appropriate. For simple ed
 
 When recording a comparison, identify the observation point and what could invalidate the claim. Distinguish an identical result, identical underlying content and an uninterrupted history. Store the counterexample beside the observation and link the decision to its intended scope. A later check can narrow an earlier claim without erasing its original evidence.
 
+Read the proposed register row with only the columns a successor will request. Put the unit, system or revision and decisive effect together when the result would otherwise be ambiguous. A value such as “14 shapes” or “the baseline dropped the session” can save a second lookup. Keep the procedure and caveats in the linked evidence. Read the row back with the same projection to catch a clipped conclusion.
+
 ## Conflicting references and transfers
 
 Check the top and the applicable amendment of a long decision document. Explicit replacement can apply to one scope while unrelated requirements remain active. Keep the predecessor, successor, affected scope and source revision discoverable. If references only disagree, record the conflict and the unresolved question. Preserve an observed compatibility path separately from a requirement to use it.
