@@ -16,6 +16,8 @@ pub(super) struct Facts {
     pub dynamic: bool,
     pub endpoints: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub envelopes: BTreeSet<(String, String)>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub routes: BTreeSet<String>,
 }
 static CSS: LazyLock<Regex> =
@@ -152,6 +154,83 @@ fn literal<'a>(n: Node, src: &'a str) -> Option<&'a str> {
     let s = &src[n.byte_range()];
     (s.len() >= 2 && (n.kind() == "string" || n.kind() == "template_string" && !s.contains('$')))
         .then(|| &s[1..s.len() - 1])
+}
+
+// A changing query or final record identifier does not change the service
+// collection. Never evaluate expressions or guess the host, path or middle
+// route segments.
+fn fetch_prefix<'a>(n: Node, src: &'a str) -> Option<&'a str> {
+    let (prefix, one_value) = match n.kind() {
+        "template_string" => {
+            let fragment = n.named_child(0)?;
+            if fragment.kind() != "string_fragment"
+                || n.named_child(1)?.kind() != "template_substitution"
+            {
+                return None;
+            }
+            (&src[fragment.byte_range()], n.named_child_count() == 2)
+        }
+        "binary_expression" => {
+            let left = n.child_by_field_name("left")?;
+            let right = n.child_by_field_name("right")?;
+            if src[left.end_byte()..right.start_byte()].trim() != "+" {
+                return None;
+            }
+            (literal(left, src)?, true)
+        }
+        _ => return None,
+    };
+    (prefix.starts_with('/')
+        && !prefix.starts_with("//")
+        && prefix.len() > 1
+        && (prefix.contains('?') || (one_value && prefix.ends_with('/'))))
+    .then_some(prefix)
+}
+
+// Only infer an envelope when a direct JSON consumer selects a known list
+// field. The generated mapping stays editable in the browser fixture.
+fn response_field<'a>(mut n: Node, src: &'a str, endpoint: &str) -> Option<&'a str> {
+    let collection = endpoint.rsplit('/').next()?;
+    let list = |key: &str| {
+        matches!(key, "data" | "items" | "results" | "records" | "rows") || key == collection
+    };
+    let mut decoded = false;
+    for _ in 0..12 {
+        n = n.parent()?;
+        match n.kind() {
+            "parenthesized_expression" | "await_expression" => {}
+            "member_expression" if !decoded => {
+                if &src[n.child_by_field_name("property")?.byte_range()] != "json" {
+                    return None;
+                }
+                n = n.parent()?;
+                if n.kind() != "call_expression" {
+                    return None;
+                }
+                decoded = true;
+            }
+            "member_expression" if decoded => {
+                let key = &src[n.child_by_field_name("property")?.byte_range()];
+                return list(key).then_some(key);
+            }
+            "variable_declarator" if decoded => {
+                let pattern = n.child_by_field_name("name")?;
+                if pattern.kind() != "object_pattern" {
+                    return None;
+                }
+                let mut fields = pattern.walk();
+                let mut matches = pattern.named_children(&mut fields).filter_map(|field| {
+                    let key = field.child_by_field_name("key").unwrap_or(field);
+                    let value = &src[key.byte_range()];
+                    list(value).then_some(value)
+                });
+                let key = matches.next()?;
+                return matches.next().is_none().then_some(key);
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 fn route_segment(segment: &str) -> bool {
@@ -299,10 +378,10 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                     .or_else(|| n.child_by_field_name("constructor"))
                     .map(|v| &src[v.byte_range()])
                     .unwrap_or("");
-                let arg = n
+                let argument = n
                     .child_by_field_name("arguments")
-                    .and_then(|v| v.named_child(0))
-                    .and_then(|v| literal(v, src));
+                    .and_then(|v| v.named_child(0));
+                let arg = argument.and_then(|v| literal(v, src));
                 if matches!(call, "import" | "import.meta.glob")
                     || call == "URL" && src[n.byte_range()].contains("import.meta.url")
                 {
@@ -312,7 +391,7 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                         facts.dynamic = true;
                     }
                 } else if matches!(call, "fetch" | "window.fetch") {
-                    if let Some(url) = arg {
+                    if let Some(url) = arg.or_else(|| argument.and_then(|v| fetch_prefix(v, src))) {
                         let path = url.split(['?', '#']).next().unwrap();
                         if !path.contains(':')
                             && !path.starts_with("//")
@@ -321,7 +400,11 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                             facts.resources.insert(path.into());
                         } else if path.starts_with('/') && !path.starts_with("//") && path.len() > 1
                         {
-                            facts.endpoints.insert(path.trim_end_matches('/').into());
+                            let collection = path.trim_end_matches('/');
+                            facts.endpoints.insert(collection.into());
+                            if let Some(field) = response_field(n, src, collection) {
+                                facts.envelopes.insert((collection.into(), field.into()));
+                            }
                         } else {
                             facts.dynamic = true;
                         }
@@ -536,6 +619,38 @@ pub(super) fn inspect(path: &str, src: &str) -> Result<(String, Facts)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn infer_only_literal_collections_and_direct_json_fields() {
+        let (_, facts) = inspect("app.ts", r#"
+          const {items: page, total}=await (await fetch(`/api/products?sort=id&page=${pageIndex}`)).json();
+          const people=(await (await window.fetch("/api/people?" + query)).json()).people;
+          fetch("/api/users/"+id); fetch(`/api/messages/${index}`);
+          fetch(`/api/${section}/more`);fetch(`//cdn/${file}`);fetch(`/api/${tenant}/members?limit=2`);
+          fetch(`/static/list.json?v=${id}`); fetch(path);
+        "#).unwrap();
+        assert_eq!(
+            facts.endpoints,
+            BTreeSet::from([
+                "/api/products".into(),
+                "/api/people".into(),
+                "/api/users".into(),
+                "/api/messages".into()
+            ])
+        );
+        assert_eq!(
+            facts.envelopes,
+            BTreeSet::from([
+                ("/api/products".into(), "items".into()),
+                ("/api/people".into(), "people".into())
+            ])
+        );
+        assert_eq!(
+            facts.resources,
+            BTreeSet::from(["/static/list.json".into()])
+        );
+        assert!(facts.dynamic);
+    }
+
     #[test]
     fn document_destinations_preserve_safe_views_and_discard_session_queries() {
         let page = "docs/help.html";

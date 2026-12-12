@@ -98,9 +98,18 @@ pub(super) fn generate(report: &mut Report) -> Result<BTreeMap<String, String>> 
     if report.adapter == "browser" && !endpoints.is_empty() {
         scenarios.push(("unavailable", "Service unavailable"));
     }
+    let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
+    for (path, field) in report.files.values().flat_map(|s| &s.facts.envelopes) {
+        groups.entry(path).or_default().insert(field);
+    }
+    let envelopes = groups
+        .into_iter()
+        .filter_map(|(path, fields)| (fields.len() == 1).then(|| (path, *fields.first().unwrap())))
+        .collect::<BTreeMap<_, _>>();
     let setup = format!(
-        "(() => {{\nconst endpoints={};\n{}\n{setup}\n}})();\n",
+        "(() => {{\nconst endpoints={};\nconst envelopes={};\n{}\n{setup}\n}})();\n",
         serde_json::to_string(&endpoints)?,
+        serde_json::to_string(&envelopes)?,
         include_str!("browser.js")
     );
     files.insert(FIXTURE.into(), setup);

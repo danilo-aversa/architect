@@ -27,6 +27,36 @@ if (responses.size) {
       }
     }
   }
+  // Match frequent list requests in a disposable page. Filter a copy so a
+  // sorted or paged view can never reorder the records used by later writes.
+  const listResponse = (rows,collection,query) => {
+    const term = (query.get("q") || query.get("search") || "").trim().toLowerCase();
+    let items = term ? rows.filter(row => Object.values(row).some(value =>
+      typeof value === "string" && value.toLowerCase().includes(term))) : [...rows];
+    for (const key of ["status","role","completed"]) {
+      const match = query.get(key)?.toLowerCase();
+      if (match && match !== "all") items = items.filter(row => String(row[key]).toLowerCase() === match);
+    }
+    const sort = query.get("sort") || query.get("_sort") || "";
+    const key = sort.replace(/^-/, "");
+    const descending = sort.startsWith("-") || (query.get("order") || query.get("_order"))?.toLowerCase() === "desc";
+    if (key && items.some(row => Object.hasOwn(row,key))) {
+      const cmp = new Intl.Collator("en", {numeric:true, sensitivity:"base"});
+      items.sort((a,b) => (descending ? -1 : 1) * cmp.compare(a[key] ?? "", b[key] ?? ""));
+    }
+    const total = items.length;
+    const number = (key, fallback, min) => {
+      const value = query.get(key) ?? query.get("_"+key);
+      return value && /^\d{1,8}$/.test(value) && Number(value)>=min ? Number(value) : fallback;
+    };
+    const limit = number("limit",total,1);
+    const page = number("page",1,1);
+    const start = number("offset",(page-1)*limit,0);
+    items = items.slice(start,start+limit);
+    const field = envelopes[collection];
+    const value = field ? {[field]:items,total,totalCount:total,page,limit,hasMore:start+items.length<total} : items;
+    return Response.json(value,{headers:{"X-Total-Count":String(total)}});
+  };
   window.fetch = async (input, options) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
     const path = url.pathname.replace(/\/$/, "");
@@ -43,7 +73,7 @@ if (responses.size) {
     const index = key === null ? -1 : rows.findIndex(row => String(row.id) === key);
     const method = (options?.method || input.method || "GET").toUpperCase();
     if (key !== null && index < 0) return fail(404, "Record not found");
-    if (method === "GET") return Response.json(key === null ? rows : rows[index]);
+    if (method === "GET") return key === null ? listResponse(rows,collection,url.searchParams) : Response.json(rows[index]);
     if (key !== null && method === "DELETE") {
       rows.splice(index, 1);
       return new Response(null, {status:204});

@@ -24,6 +24,8 @@ export async function makeBrowserExample(data){
 <a href="help.html?topic=review">Help</a>
 <a href="#/completed">Completed</a>
 <p id="route"></p>
+<output id="products"></output>
+<output id="person"></output>
 </main>
 <script type="module">
 import "./start.ts";
@@ -35,7 +37,7 @@ function route(){
 }
 route();addEventListener("hashchange",route);
 async function render(){
- const response=await fetch("/api/tasks?sort=title");
+ const response=await fetch("/api/tasks?sort=id");
  if(!response.ok){summary.textContent="Offline "+response.status;return;}
  const tasks=await response.json();
  summary.textContent=describe(label,tasks);
@@ -51,6 +53,15 @@ async function save(path,method,payload){
  await render();
 }
 await render();
+async function products(page){
+ const {items,total}=await (await fetch(\`/api/products?sort=price&limit=1&page=\${page}\`)).json();
+ document.querySelector("#products").textContent=items?.length?items[0].name+" / "+total:"No products";
+}
+async function person(id){
+ const response=await fetch("/api/users/"+id);
+ if(response.ok)document.querySelector("#person").textContent=(await response.json()).email;
+}
+await products(1);await person(2);
 </script></body></html>`);
  await write("start.ts",'import "@fontsource/space-grotesk/400.css"; const ready:boolean = true;');
  await write("base.css",`@import "@fontsource/ibm-plex-sans/400.css"; main{font:18px 'Space Grotesk';max-width:560px;margin:auto} h1{font:400 30px 'IBM Plex Sans'}`);
@@ -74,6 +85,17 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
   assert.ok(faces>0,"Expected a loaded "+family+" face");
  }
  assert.equal(await observe("document.querySelector('img').naturalWidth>0"),true);
+ await screen("Linen folder / 2");await screen("sam.lee@example.test");
+ const readApi=async path=>observe("fetch("+JSON.stringify(path)+").then(async r=>({code:r.status,total:r.headers.get('x-total-count'),value:await r.json()}))");
+ const second=await readApi("/api/products?sort=price&limit=1&page=2");
+ assert.equal(second.value.items[0].name,"Graphite notebook");assert.equal(second.value.total,2);
+ const query=await readApi("/api/products?q=NOTE&offset=0&limit=10");
+ assert.equal(query.total,"1");assert.equal(query.value.items.length,1);
+ assert.equal((await readApi("/api/users?role=viewer")).value[0].email,"sam.lee@example.test");
+ assert.equal((await readApi("/api/tasks?completed=false")).value[0].id,2);
+ assert.equal((await readApi("/api/users/300")).code,404);
+ assert.equal((await readApi("/api/products?limit=invalid")).value.items.length,2);
+ console.log("PASS dynamic queries, collection envelope, order, pagination, filters, item details and missing record");
  const target=async key=>({anchor:await observe("document.getElementById('"+key+"').dataset.architectId")});
  const status=await preview("1",{operation:"status"});
  const presets=status.scenarios.items;
@@ -108,6 +130,8 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  assert.equal(demo.element.text,"Reviews 2 Review the prototype");
  for(const [scenario,text] of [["empty","Reviews 0"],["unavailable","Offline 503"],["populated","Reviews 2 Review the prototype"]]){
   await select(scenario);await screen(text);
+  if(scenario==="empty")assert.deepEqual((await readApi("/api/products")).value.items,[]);
+  if(scenario==="unavailable")assert.equal((await readApi("/api/users/1")).code,503);
  }
  await snapshot("board");
  const read=async revision=>client.call("read_prototype_source",{id,revision,path:"index.html"});
