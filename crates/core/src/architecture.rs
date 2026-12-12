@@ -610,10 +610,14 @@ pub(super) fn external_target(c:&Connection,p:&str,kind:&str,i:&str)->Result<Val
 }
 pub(super) fn external_candidates(c:&Connection,p:&str,a:&Value)->Result<Value>{
     get_project(c,p)?;let kind=s(a,"targetKind")?;let q=crate::fold_search_text(field(a,"query",512,false)?.trim());let(l,o)=page(a);let l=l.min(30);
+    let work_sql;
     let sql=match kind{
         "document"=>"SELECT id,title,'' FROM documents WHERE project_id=?1 AND archived=0 AND (?2='' OR search_text_contains(title||' '||summary,?2)) ORDER BY title,id LIMIT ?3 OFFSET ?4",
         "section"=>"SELECT s.id,s.title,d.title FROM document_sections s JOIN documents d ON d.id=s.document_id WHERE d.project_id=?1 AND d.archived=0 AND s.archived=0 AND (?2='' OR search_text_contains(s.title||' '||d.title,?2)) ORDER BY d.title,s.title,s.id LIMIT ?3 OFFSET ?4",
-        "work"=>"SELECT id,title,status FROM work_items WHERE project_id=?1 AND status<>'Archived' AND (?2='' OR search_text_contains(title||' '||objective,?2)) ORDER BY number,id LIMIT ?3 OFFSET ?4",
+        "work"=>{
+            work_sql=format!("SELECT id,title,status FROM work_items WHERE project_id=?1 AND status<>'Archived' {} LIMIT ?3 OFFSET ?4",collaboration::work_search(&q));
+            &work_sql
+        },
         _=>bail!("Invalid external target kind")
     };
     let mut st=c.prepare(sql)?;

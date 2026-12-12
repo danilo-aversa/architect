@@ -83,6 +83,26 @@ test("suggestions preserve UTF-8 bytes, unrelated fields and catalogue formattin
  assert.deepEqual(other.items[0].parameters,{...launch,acquiredHash:"#/archive"});
  assert.notEqual(other.items[1].id,page.items[0].id);
 });
+test("route labels distinguish pages and locale queries in the same scenario selector",()=>{
+ const value={scenarios:[]},hash="#/sales";
+ const route=launch=>suggest(value,{launch,observed:{hashes:[hash]}}).page.items[0];
+ const fr=route({acquiredPage:"summary.html",acquiredQuery:"lang=fr"});
+ const it=route({acquiredPage:"summary.html",acquiredQuery:"lang=it"});
+ assert.equal(fr.label,"summary.html?lang=fr#/sales");
+ assert.equal(it.label,"summary.html?lang=it#/sales");
+ assert.equal(route({acquiredPage:"orders.html"}).label,"orders.html#/sales");
+ assert.equal(route({acquiredQuery:"lang=it"}).label,"?lang=it#/sales");
+ assert.equal(route({}).label,hash);
+ assert.notEqual(fr.id,it.id);
+ const long={acquiredPage:"a".repeat(99)+"🚚.html"};
+ const first=route({...long,acquiredQuery:"lang=fr"}),second=route({...long,acquiredQuery:"lang=it"});
+ assert.ok(Buffer.byteLength(first.label)<=120);
+ assert.ok(first.label.isWellFormed());
+ assert.ok(!first.label.includes("\uFFFD"));
+ assert.notEqual(first.label,second.label);
+ assert.equal(first.parameters.acquiredPage,long.acquiredPage);
+ assert.equal(first.parameters.acquiredHash,hash);
+});
 test("scenario discovery respects a full catalogue, custom dimensions and unstable captures",()=>{
  const scenarios=Array.from({length:64},(_,i)=>({id:String(i),label:"Old",parameters:{}}));
  for(const {page} of [suggest({scenarios}),suggest({scenarios:[],dimensions:{}}),
