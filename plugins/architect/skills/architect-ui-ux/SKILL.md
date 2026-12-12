@@ -26,6 +26,8 @@ Check the requested transition and the resulting state. For a visual claim inspe
 
 For a comparison, hold the user expectation fixed across revisions. Try two states with identical labels, such as different instants on one displayed date or a reused send number after restart. Check the consequence for pending work or current confirmations. Record which step distinguished the revisions. Identify whether the UI consumed live results or replayed observations.
 
+Pair a result heading with independent evidence from the same run, such as a retained count or the desk holding a receipt. Check zero, one and several when possible. Inspect wrapping and singular wording on the narrow capture. If the wording changes, preserve the original comparison and add a separate check for the new revision.
+
 For a delayed decision, record the preview, the state just before confirmation and the saved outcome. Check both the message and the displayed values against the data for that same case. For competing senders, compare an empty observation with an explicit zero and identify who supplied the returning scene.
 
 For a resumed action, identify the historical result and the current item separately. Show what an interrupted check could still establish, what needs a new read and what would create a new action. Compare an absent result with an unavailable or conflicting history. Verify that inspection alone leaves state unchanged.

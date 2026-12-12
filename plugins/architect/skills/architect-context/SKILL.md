@@ -36,6 +36,8 @@ For a current read after a stale revision, refresh only that record. For histori
 
 ## When a call fails
 
+On “Operation not enabled for this connection”, stop variants of that operation. A listed tool can be unavailable to the current assignment. Record which evidence remains out of reach, use any visible linked facts and tell the coordinator. Completing a scan does not add a repository to an existing grant.
+
 A missing tool or unsupported argument differs from a denied grant. Check the client schema. A generic `INVALID_ARGUMENT` can hide a stale revision or unavailable scope. Check identifiers and inputs, then use one narrower supported read only if it can resolve the question. Avoid identical retries. Respect denials and leave permissions and transport unchanged. Continue independent work with authorized context and state what remains unverified or unsaved.
 
 Apply scoped standing rules. For updates preserve other edits, use exact revisions and retry an uncertain create only with the same identity and payload. Verify the receipt before claiming persistence. Keep builds and repository edits in the authorized development environment.

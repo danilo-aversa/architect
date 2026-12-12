@@ -50,6 +50,12 @@ If backups or copies matter, compare an independent store using the same key wit
 
 For a deliberate restore, test one ticket from before the copy, one from after it and one unsubmitted command that still fits the item. State which history owns each receipt and what a new action requires. Test the behavior of another writer that kept the previous copy open.
 
+Compare two distinct requests for the same item on both open copies. Check who may accept a return. If the design selects one writer, run a transfer before, during and after a write. Observe contention separately from the inventory comparison after commit. Switch away and back, then try the old choice. An equal visible balance may hide different versions or histories. Record which callers participate and which commits survive a lost reply.
+
+## Check what the reader already received
+
+After one page, inspect the actual data sent to the reader. Count positions displayed, retained on the device and still held by the service. Put a repeated key across two pages and a different key only on the next page. Withdraw access to each in separate trials. Compare earlier disclosures, subsequent deliveries and a fresh lookup. Restore permission after an intervening change to distinguish historical answers from current ones. State when the permission decision was made and whether a change before delivery was tested.
+
 ## Recover the evidence in a new conversation
 
 Use the live assignment and the linked observation, design and open question. Read the specified case keys with their scope and outcome. Verify the proposed transition and the weaker control in source. Explain which result the control cannot distinguish. End with the smallest unresolved experiment and the invariant it must preserve. Keep an evidence review separate from executing that experiment.
