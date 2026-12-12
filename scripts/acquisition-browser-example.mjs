@@ -32,7 +32,16 @@ import "./start.ts";
 import intro from "./intro.md?raw";
 document.body.dataset.intro=intro;
 import {describe} from "./ui.js";
-const {label}=await (await fetch("./labels.json")).json();
+const loadLabels=globalThis.fetch;
+const {label}=await (await loadLabels("./labels.json")).json();
+const get=window.fetch.bind(window);
+const {fetch:send}=globalThis;
+// A local helper sharing a browser API name must never create a fixture.
+function caption(){
+ function fetch(key){return key.split("/").pop();}
+ return fetch("/api/caption");
+}
+document.body.dataset.caption=caption();
 const summary=document.querySelector("#summary");
 function route(){
  document.querySelector("#route").textContent=location.hash==="#/completed"?"Completed reviews":"All reviews";
@@ -56,18 +65,18 @@ async function save(path,method,payload){
 }
 await render();
 async function products(page){
- const response=await fetch(\`/api/products?sort=price&limit=1&page=\${page}\`);
+ const response=await get(\`/api/products?sort=price&limit=1&page=\${page}\`);
  if(!response.ok)return;
  const pageData=await response.json();
  const items=pageData.items, total=pageData.total;
  document.querySelector("#products").textContent=items?.length?items[0].name+" / "+total:"No products";
 }
 async function person(id){
- const response=await fetch("/api/users/"+id);
+ const response=await globalThis.fetch("/api/users/"+id);
  if(response.ok)document.querySelector("#person").textContent=(await response.json()).email;
 }
 await products(1);await person(2);
-await fetch("/api/queue?limit=1").then(response=>response.json()).then(({records,total})=>{
+await send("/api/queue?limit=1").then(response=>response.json()).then(({records,total})=>{
  document.querySelector("#queue").textContent=records?.length?records[0].title+" / "+total:"No requests";
 });
 </script></body></html>`);
@@ -146,6 +155,13 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  assert.equal(report.adapter,"browser");
  assert.equal(report.missing,0);
  assert.equal(report.files,11);
+ const source=await client.call("read_prototype_source",{id,revision:"1",path:report.report,budgetBytes:24000});
+ const page=JSON.parse(source.text).files["index.html"];
+ assert.deepEqual(page.endpoints,["/api/products","/api/queue","/api/tasks","/api/users"]);
+ assert.deepEqual(page.envelopes,[["/api/products","items"],["/api/queue","records"]]);
+ assert.ok(page.resources.includes("./labels.json"));
+ assert.equal(await observe("document.body.dataset.caption"),"caption");
+ console.log("PASS direct, bound and destructured fetch aliases, retained response fields and local shadowing");
  await screen("Reviews 2 Review the prototype");
  const intro=await readFile(join(root,"intro.md"),"utf8");
  assert.equal(await observe("document.body.dataset.intro"),intro);
