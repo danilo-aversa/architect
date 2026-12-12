@@ -93,6 +93,43 @@ async function deferCoreReply(app,method,expectedInput,revision){
   release:()=>app.evaluate(()=>globalThis.__smokeCoreReply?.release())
  };
 }
+async function verifyCollectionDrafts(app,page,projectId){
+ await openReaderIndex(page,"Record index");
+ await ownButton(page,"Knowledge actions").click();
+ await page.getByRole("menuitem",{name:"Manage collections",exact:true}).click();
+ const dialog=page.getByRole("dialog",{name:"Manage collections",exact:true});
+ const collection=dialog.getByRole("combobox",{name:"Collection to edit",exact:true});
+ const name=dialog.getByRole("textbox",{name:"Collection name",exact:true});
+ const done=()=>ownButton(dialog,"Done").click();
+ const discard=/Discard unsaved collection changes/;
+ await name.fill("Dispatch");
+ await verifyDraftPreventsNativeClose(app);
+ assert.equal(await name.inputValue(),"Dispatch");
+ await ownButton(dialog,"Save collection").click();
+ const saved=collection.getByRole("option",{name:"Dispatch",exact:true});
+ await saved.waitFor({state:"attached"});
+ const id=await collection.inputValue();
+ assert.ok(id);
+ await name.fill("Local schedule");
+ const newCollection=()=>collection.selectOption("");
+ await desktopTest.confirmRendererAction(page,newCollection,false,discard);
+ assert.equal(await collection.inputValue(),id);
+ assert.equal(await name.inputValue(),"Local schedule");
+ await page.evaluate(({projectId,id})=>window.architect.call("knowledge.collection.save",{
+  projectId,id,revision:"1",name:"Updated schedule",parentId:null
+ }),{projectId,id});
+ await ownButton(dialog,"Save collection").click();
+ await dialog.getByRole("alert").filter({hasText:/Collection changed/}).waitFor();
+ await collection.getByRole("option",{name:"Updated schedule",exact:true}).waitFor({state:"attached"});
+ await desktopTest.confirmRendererAction(page,done,false,discard);
+ assert.equal(await name.inputValue(),"Local schedule");
+ await desktopTest.confirmRendererAction(page,newCollection,true,discard);
+ await collection.selectOption(id);
+ assert.equal(await name.inputValue(),"Updated schedule");
+ await done();
+ await dialog.waitFor({state:"detached"});
+ console.log("Knowledge collections: native close, discard, revision conflict and explicit reload PASS");
+}
 async function reopenConfiguration(page){
  await desktopAction(page,"Documents");
  const index=page.getByRole("navigation",{name:"Document index",exact:true});
@@ -1609,6 +1646,7 @@ try{
  const ghDiscovery=JSON.parse((await tool("search_project",{query:"smoke issue",domains:["githubIssues"]})).content[0].text);assert.equal(ghDiscovery.items[0].key,"1");
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  console.log("GitHub MCP: explicit cache grant, bounded observations and cross-domain search PASS");
+ await verifyCollectionDrafts(app,page,project.id);
  const portableFile=join(data,"portable-project.sqlite");
  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});dialog.showMessageBox=async()=>({response:1});},portableFile);
  await desktopAction(page,"Project settings");

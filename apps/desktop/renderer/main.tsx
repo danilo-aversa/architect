@@ -8,7 +8,7 @@ import {RegisterPanel,type RegisterTarget} from "./register-panel";
 import {RepositoryPanel} from "./repository-panel";
 import {ArchitecturePanel} from "./architecture-panel";
 import {DocumentsPanel} from "./documents-panel";
-import {KnowledgeCollectionsDialog,knowledgeCollectionOptions,knowledgeCollectionTree,type KnowledgeCollection,type NoteCollectionPosition} from "./knowledge-collections";
+import {KnowledgeCollectionsDialog,knowledgeCollectionOptions,knowledgeCollectionTree,listKnowledgeCollections,type KnowledgeCollection,type NoteCollectionPosition} from "./knowledge-collections";
 import {GithubPanel} from "./github-panel";
 import {JanitorPanel} from "./janitor-panel";
 import type {JanitorStatus,JanitorPolicy} from "./janitor-panel";
@@ -236,7 +236,7 @@ function App(){
  useEffect(()=>{
   if(!project)return;
   let active=true;const projectId=project.id;
-  void api.call<{items:KnowledgeCollection[]}>("knowledge.collections.list",{projectId})
+  void listKnowledgeCollections(projectId)
    .then(result=>{if(active)setCollections({projectId,items:result.items});})
    .catch(reason=>{if(active)fail(reason);});
   return()=>{active=false;};
@@ -478,10 +478,9 @@ function App(){
  {!project?renderComposition({frame:workspaceContent.frames![0],nodes:workspaceContent.nodes,hidden:activePage!=="knowledge"}):<WorkspacePage title={archive?"Archive":"Knowledge"} managed={false} hidden={activePage!=="knowledge"} className="knowledge-page" tabs={!archive?knowledgeTabs("records"):undefined}>
  <DocumentationWorkspace label="Record index" navigation={knowledgeContents}>{knowledgeReader}</DocumentationWorkspace>
  {collectionDialog===project.id&&activeCollections&&<KnowledgeCollectionsDialog projectId={project.id} items={activeCollections}
-  onClose={()=>setCollectionDialog(null)} onSaved={value=>setCollections(current=>{
-   if(current?.projectId!==project.id)return current;
-   return {projectId:project.id,items:[...current.items.filter(item=>item.id!==value.id),value]};
-  })}/>}
+  onClose={()=>setCollectionDialog(null)} onChange={items=>setCollections(current=>
+   current?.projectId===project.id?{projectId:project.id,items}:current
+  )}/>}
  </WorkspacePage>}
  {chronologyPage&&renderComposition({frame:chronologyPage.frames![0],nodes:chronologyPage.nodes,controlled:true,onAction:chronologyAction,pageRuntime:{onClose:()=>setTimelineOpen(false),canLeave:()=>true,closeDisabled:false}})}
  {githubOpen&&project&&<GithubPanel key={project.id} projectId={project.id} initialRecord={githubTarget||undefined} initialWorkId={githubWork||undefined} onOpenWork={openWorkFromGithub} onClose={()=>{setGithubOpen(false);setGithubTarget(null);setGithubWork(null);}}/>}
