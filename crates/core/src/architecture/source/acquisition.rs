@@ -195,12 +195,12 @@ fn inspect_graph(
         total += bytes.len();
         ensure!(total <= MAX_BYTES, "Browser graph exceeds 24 MiB");
         let hash = digest(&bytes);
-        let source = if let Some(source) = old
-            .files
-            .remove(&path)
-            .filter(|s| s.hash == hash && old.analysis_version == ANALYSIS_VERSION)
+        // Move cached facts only for unchanged files. Keep the previous
+        // fingerprint of changed files for source anchor reconciliation.
+        let source = if old.analysis_version == ANALYSIS_VERSION
+            && old.files.get(&path).is_some_and(|s| s.hash == hash)
         {
-            source
+            old.files.remove(&path).unwrap()
         } else {
             let (text, facts) = analysis::inspect(&path, std::str::from_utf8(&bytes)?)?;
             incoming.insert(path.clone(), text);
@@ -484,6 +484,15 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, a: &Value, b: usize) -> Resu
         let key = baseline(path);
         let existing = tree.get(path);
         let old = tree.get(&key);
+        if let (Some(prior), Some(source), Some(fresh)) = (
+            previous.files.get(path),
+            report.files.get(path),
+            incoming.get_mut(path),
+        ) {
+            if prior.facts.anchors > 0 && source.facts.anchors > 0 {
+                analysis::reconcile(&text(c, p, &tree, &key)?, prior, fresh, source);
+            }
+        }
         let next = incoming.get(path);
         if old_paths.contains(path) {
             ensure!(old.is_some(), "Acquisition baseline missing at {path}");
