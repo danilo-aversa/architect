@@ -96,3 +96,40 @@ test("keeps Word nonbreaking hyphens in headings, paragraphs and cells",async()=
  assert.equal(result.sections[1].title,"Runbook\u201148");
  assert.equal(result.sections[2].body,"NW\u2011048 | 007\n\nRoute\u2011A\n\n");
 });
+
+function parseBody(body){
+ const source=fixture();
+ source["word/document.xml"]=source["word/document.xml"].replace(/<w:body>[\s\S]*?<\/w:body>/,"<w:body>"+body+"</w:body>");
+ return parseWordDocument(zip(source));
+}
+
+test("counts repeated Word hyperlinks at the exact UTF-8 section boundary",async()=>{
+ const reference='<w:hyperlink r:id="doc"><w:r><w:t>café</w:t></w:r></w:hyperlink>';
+ const link="[café](https://example.test/guide%28a%29)";
+ const count=5000;
+ const padding="x".repeat(256*1024-2-Buffer.byteLength(link)*count);
+ const paragraph=extra=>"<w:p>"+reference.repeat(count)+"<w:r><w:t>"+padding+extra+"</w:t></w:r></w:p>";
+ const converted=await parseBody(paragraph(""));
+ assert.equal(converted.sections[0].body,link.repeat(count)+padding+"\n\n");
+ await assert.rejects(parseBody(paragraph("x")),/256 KiB/);
+});
+
+test("keeps the exact serialized Word payload limit across escaped sections",async()=>{
+ const run=text=>"<w:r><w:t>"+text+"</w:t></w:r>";
+ const heading=title=>'<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'+run(title)+'</w:p>';
+ const contents='Étage "A" 🧭'.repeat(12000);
+ const chapters=Array.from({length:5},(_,index)=>({title:"Équipe "+index,parent:null,body:contents+"\n\n"}));
+ const remaining=1024*1024-Buffer.byteLength(JSON.stringify(chapters));
+ const body=chapters.map(item=>heading(item.title)+"<w:p>"+run(contents)+"</w:p>").join("");
+ const report=extra=>body.replace(/<\/w:p>$/,run("a".repeat(remaining)+extra)+"</w:p>");
+ const exact=await parseBody(report(""));
+ assert.equal(Buffer.byteLength(JSON.stringify(exact.sections)),1024*1024);
+ await assert.rejects(parseBody(report("x")),/1 MiB/);
+});
+
+test("stops converting repeated Word links when the document fills before a later section",async()=>{
+ const heading=title=>'<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>'+title+'</w:t></w:r></w:p>';
+ const reference='<w:hyperlink r:id="doc"><w:r><w:t>Daily operations reference</w:t></w:r></w:hyperlink>';
+ const chapter=heading("Operations")+"<w:p>"+reference.repeat(3000)+"</w:p>";
+ await assert.rejects(parseBody(chapter.repeat(6)+heading("x".repeat(257))),/1 MiB/);
+});
