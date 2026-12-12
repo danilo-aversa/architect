@@ -6,7 +6,7 @@ const {existsSync,readFileSync,renameSync}=require("node:fs");
 const {createHash,randomUUID}=require("node:crypto");
 const {Worker}=require("node:worker_threads");
 const {presentation,restorePresentation,replaceStyles}=require("./prototype-document.cjs");
-const {mimeFor,assetModule,JS,applicationRoots}=require("./prototype-compiler.cjs");
+const {mimeFor,assetModule,JS,CSS_MODULE,applicationRoots}=require("./prototype-compiler.cjs");
 const SCHEME="architect-prototype",PARTITION="persist:lab",REV=/^[1-9]\d{0,18}$/;
 const LEGACY_PARTITION="persist:architect-executable-prototypes";
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -68,10 +68,10 @@ function decodePath(pathname){
 function timed(p,ms,label,abort){
  let timer;return Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>{reject(Error(label));abort?.();},ms);})]).finally(()=>clearTimeout(timer));
 }
-function compiler(files,manifest,vendor,priorKeys,signal){
+function compiler(files,manifest,vendor,priorKeys,priorStyles,signal){
  const file=app.isPackaged?join(process.resourcesPath,"prototype-runtime","prototype-compiler.cjs"):join(__dirname,"prototype-compiler.cjs");
  const compilerPath=app.isPackaged?join(process.resourcesPath,"ucs-typescript","typescript.js"):require.resolve("typescript");
- const worker=new Worker(file,{workerData:{files,manifest,vendor,priorKeys,compilerPath},resourceLimits:{maxOldGenerationSizeMb:256}});
+ const worker=new Worker(file,{workerData:{files,manifest,vendor,priorKeys,priorStyles,compilerPath},resourceLimits:{maxOldGenerationSizeMb:256}});
  const stop=()=>void worker.terminate();signal?.addEventListener("abort",stop,{once:true});
  return timed(new Promise((resolve,reject)=>{
   worker.once("error",reject);worker.once("exit",()=>reject(Error("Prototype compilation stopped")));
@@ -222,8 +222,8 @@ class PrototypeRuntime{
        // Never serve injected fixture scripts, rewritten fonts or transpiled
        // output as source text. Only read from this exact revision's mount.
        if(mode==="raw")bytes=built.raw.get(asset.path).bytes;
-       bytes=assetModule(asset.path,bytes,mode);mime="text/javascript";
-      }
+       bytes=assetModule(asset.path,bytes,mode,asset.cssExports);mime="text/javascript";
+      }else if(asset.scoped&&u.searchParams.has("scoped"))bytes=asset.scoped;
      }
      else if(path===built.page){bytes=built.html;mime="text/html";}
      // Same-origin history routes resolve to the entry page only on document requests.
@@ -325,14 +325,17 @@ class PrototypeRuntime{
    const {manifest,files:raw,total,rootHash}=await this.snapshot(p,valid,prior);valid();
    const v=this.vendorData().manifest,oldCache=prior?.transforms||new Map();
    const inputs=[...raw.values()].map(({path,hash,bytes,inlineModules})=>{
-    if(JS.test(path)||inlineModules?.length||path.startsWith("vendor/")&&path.endsWith("/package.json")){
+    if(JS.test(path)||CSS_MODULE.test(path)||inlineModules?.length||path.startsWith("vendor/")&&path.endsWith("/package.json")){
      return {path,hash,bytes,inlineModules};
     }
     return {path,hash};
    });
-   const built=await compiler(inputs,manifest,v,[...oldCache.keys()],ticket.signal);valid();
+   const built=await compiler(inputs,manifest,v,[...oldCache.keys()],prior?.styleImports,ticket.signal);valid();
    const files=new Map(raw),compiled=new Map(built.output),transforms=new Map();
    for(const [path,key] of built.keys){const code=compiled.get(key)??oldCache.get(key);transforms.set(key,code);files.set(path,{...raw.get(path),mime:JS.test(path)?"text/javascript":"text/html",bytes:Buffer.from(code)});}
+   for(const {path,css,js} of built.styles){
+    files.set(path,{...raw.get(path),scoped:Buffer.from(css),cssExports:js});
+   }
    const moduleEntry=JS.test(manifest.entry);if(!moduleEntry&&!/\.html?$/i.test(manifest.entry))throw Error("Entry must be HTML or a web module");
    const page=moduleEntry?".architect-entry.html":manifest.entry;
    if(moduleEntry&&raw.has(page))throw Error("Entry path conflicts with generated module document");
@@ -340,9 +343,9 @@ class PrototypeRuntime{
    const {webRoot,pins}=applicationRoots(manifest);
    if(webRoot!==undefined){
     for(const [path,f] of files)if(/\.css$/i.test(path)){
-     const css=f.bytes.toString("utf8").replace(/(["'])(@fontsource\/[a-z0-9-]+\/\d+\.css)\1/g,(match,quote,spec)=>
+     const fonts=bytes=>bytes.toString("utf8").replace(/(["'])(@fontsource\/[a-z0-9-]+\/\d+\.css)\1/g,(match,quote,spec)=>
       Object.hasOwn(v.styles??{},spec)?quote+"/.architect/vendor/"+v.styles[spec]+quote:match);
-     files.set(path,{...f,bytes:Buffer.from(css)});
+     files.set(path,{...f,bytes:Buffer.from(fonts(f.bytes)),scoped:f.scoped&&Buffer.from(fonts(f.scoped))});
     }
     // Load editable, guest-only fixtures before the application's first script.
     // Original HTML and source positions remain identical in the revision store.
@@ -360,7 +363,7 @@ class PrototypeRuntime{
    }
    const catalogue=require("./lab-source-interactions.cjs").readCatalogue(raw.get("architect-preview.json")?.bytes);
    const layouts=imageLayouts(manifest,origin,p.revision,page,raw);
-   const result={files,raw,manifest,page,html,webRoot,pins,layouts,transforms,total,toolchain:built.toolchain,rootHash,catalogue};
+   const result={files,raw,manifest,page,html,webRoot,pins,layouts,transforms,styleImports:built.styleImports,styleAssets:built.styleAssets,total,toolchain:built.toolchain,rootHash,catalogue};
    const current=await this.available(p,valid);
    if(current){
     const observed=current.revision===p.revision?current:await this.core.call("architecture.revision",{projectId:p.projectId,id:p.id,revision:p.revision});valid();result.designKey=observed.model.ui.key;
@@ -423,7 +426,10 @@ class PrototypeRuntime{
    if(previous.raw.size===next.raw.size&&JSON.stringify(previous.manifest)===JSON.stringify(next.manifest)){
     const changed=[];
     for(const [path,file] of next.raw)if(previous.raw.get(path)?.hash!==file.hash)changed.push(path);
-    if(changed.every(path=>previous.raw.has(path)&&/\.css$/i.test(path))&&await inspectWorld(wc,replaceStyles,{paths:changed,revision:p.revision})){
+    // Class additions, removals and changed compositions need fresh JS bindings.
+    const compatible=changed.every(path=>previous.raw.has(path)&&/\.css$/i.test(path)&&
+     !next.styleAssets.has(path)&&previous.files.get(path).cssExports===next.files.get(path).cssExports);
+    if(compatible&&await inspectWorld(wc,replaceStyles,{paths:changed,revision:p.revision})){
      if(this.live.get(originFor(p.projectId,p.id))?.current!==p.revision)throw Error("Prototype revision superseded");
      guest.revision=p.revision;return {applied:true};
     }
