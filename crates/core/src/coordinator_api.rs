@@ -59,8 +59,11 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
                 return shared::field_window(params,"handoffNote",&collaboration::handoff_note(c,&bound)?,meta);
             }
             let mut view = shared::collaboration(c,"shared.chat.get",&args,Some(&bound))?;
-            // Only the host knows the connection's grant. Preserve the entire handoff first.
-            if let Some(shared) = a["repositoryShared"].as_bool().filter(|_| params["field"].is_null()) {
+            // Only the host supplies the grant. It may have expired since connection.
+            if params["field"].is_null() {
+                let shared = a["repositoryScope"].as_str().is_some_and(|scope| {
+                    repository::scope_is_current(p, scope)
+                });
                 view["repositoryShared"] = json!(shared);
                 if !context::fits(&view, context::budget(&args))? {
                     view.as_object_mut().unwrap().remove("repositoryShared");
@@ -144,7 +147,7 @@ mod tests{
         state = collaboration::dispatch(c,"chat.handoff",&json!({"projectId":p,"requestId":uid(),
             "id":slot,"conversationId":state["conversationId"],"revision":state["revision"],
             "note":"Use the east hall.","provider":"","link":""}))?;
-        let read = |c: &mut Connection, b: usize| worker(c,&json!({"projectId":p,"slotId":slot,"repositoryShared":false,
+        let read = |c: &mut Connection, b: usize| worker(c,&json!({"projectId":p,"slotId":slot,"repositoryScope":null,
             "conversationId":state["conversationId"],"method":"coordinator.current",
             "params":{"projectId":p,"budgetBytes":b,"repositoryShared":true}}));
         for b in [1024,1280,1536,1792,2048,2304,2560,3072,6144] {
