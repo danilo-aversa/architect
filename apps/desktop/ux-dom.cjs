@@ -6,6 +6,7 @@ const RULES={
  "covered-control":["error","Remove the overlay or clipping that prevents this visible control from receiving pointer input."],
  "sticky-occlusion":["review","A sticky table header intentionally covers scrolled rows. Verify scrolling and keyboard navigation can reveal the target."],
  "horizontal-clipping":["error","Allow wrapping, shrink the item, or make the horizontal scrolling region explicit."],
+ "text-overlap":["warning","Separate intersecting text lines; review actual painted text and intentional overlay exceptions."],
  "text-clipping":["warning","Make the complete text available; use a purposeful ellipsis only with an accessible full label."],
  "text-contrast":["error","Increase text/background contrast to 4.5:1 (3:1 for large text)."],
  "small-text":["warning","Review text below 11 CSS px; important information must not be reduced to captions."],
@@ -157,14 +158,17 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
  function bg(e){let result=[0,0,0,0];for(let n=e;n;n=n.parentElement){const s=css(n);if(s.backgroundImage!=="none"||Number(s.opacity)<.999||s.mixBlendMode!=="normal")return null;const c=color(s.backgroundColor);if(!c)return null;result=over(result,c);if(result[3]>.999)return result;}return over(result,[255,255,255,1]);}
  const lum=c=>c.slice(0,3).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
  const walker=document.createTreeWalker(activeDialog||root,NodeFilter.SHOW_TEXT);let node,seenText=0,checkedContrast=0;
- const fonts={},colors={},borders={};
+ const fonts={},colors={},borders={},textBoxes=[];let textBoxesTruncated=false;
  for(const e of displayed){const s=css(e);if(s.borderTopWidth!=="0px")borders[s.borderTopColor]=(borders[s.borderTopColor]||0)+1;}
  while((node=walker.nextNode())&&seenText<maxNodes){
   const e=node.parentElement;if(!e||!visible(e)||!clean(node.textContent)||e.closest("textarea,select,option,pre,code,[aria-hidden=true]")||e.closest(":disabled"))continue;
   const s=css(e),font=parseFloat(s.fontSize);if(font<1)continue;
   const range=document.createRange();range.selectNodeContents(node);const boxes=[...range.getClientRects()].filter(r=>r.width>1&&r.height>1).map(r=>({x:r.x,y:r.y,width:r.width,height:r.height}));
   const visibleBoxes=boxes.filter(b=>area(clipped(e,b))>area(b)*.6);if(!visibleBoxes.length)continue;
-  seenText++;const b=visibleBoxes[0];fonts[s.fontSize]=(fonts[s.fontSize]||0)+1;colors[s.color]=(colors[s.color]||0)+1;
+  seenText++;const b=visibleBoxes[0];
+  // Retain visible line fragments rather than enclosing element boxes.
+  for(const box of visibleBoxes){if(textBoxes.length>=4000){textBoxesTruncated=true;break;}const clippedBox=clipped(e,box);if(area(clippedBox)>4)textBoxes.push({e,node,r:clippedBox,font,text:clean(node.textContent)});}
+  fonts[s.fontSize]=(fonts[s.fontSize]||0)+1;colors[s.color]=(colors[s.color]||0)+1;
   const large=font>=24||(font>=18.66&&parseInt(s.fontWeight)>=700),threshold=large?3:4.5;
   const background=bg(e),foreground=color(s.color);
   if(background&&foreground){
@@ -173,6 +177,25 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   }else unknownContrast.count++;
   if(font<11)finding("small-text",e,"Text size "+font+" px.",b,{fontSize:font});
   if(deep&&e.matches("p")&&visibleBoxes.some(r=>r.width>font*65)&&clean(node.textContent).length>85)finding("long-line",e,"Long prose line; review reading measure.",b,{fontSize:font,lineWidth:Math.round(b.width)});
+ }
+ // Range rectangles are font boxes, not exact glyph coverage. Use a
+ // conservative intersection threshold and ignore intentionally obscured runs.
+ // A warning prompts visual review; it is not a glyph-level proof of failure.
+ const runs=textBoxes.sort((a,b)=>a.r.y-b.r.y),pairs=new Set();
+ function exposed(run){const r=run.r;return [[.15,.5],[.5,.5],[.85,.5]].some(([x,y])=>{const hit=document.elementFromPoint(r.x+r.width*x,r.y+r.height*y);return hit&&(hit===run.e||run.e.contains(hit)||hit.contains(run.e));});}
+ let comparisons=0,overlapTruncated=false;
+ for(let i=0;i<runs.length&&!overlapTruncated;i++)for(let j=i+1;j<runs.length&&runs[j].r.y<runs[i].r.y+runs[i].r.height;j++){
+  if(++comparisons>100000){overlapTruncated=true;break;}
+  const a=runs[i],b=runs[j];
+  if(a.node===b.node&&Math.abs(a.r.y-b.r.y)<1)continue;
+  const over=intersect(a.r,b.r),fraction=area(over)/Math.min(area(a.r),area(b.r));
+  if(over.width<Math.max(4,Math.min(a.font,b.font)*.4)||over.height<Math.max(3,Math.min(a.r.height,b.r.height)*.3)||fraction<.20)continue;
+  // Transparent normal-flow siblings can paint over one another even when hit-testing
+  // returns only the later box. Filter occlusion only for separately positioned layers.
+  const layer=e=>{for(let n=e;n&&n!==root.parentElement;n=n.parentElement)if(["absolute","fixed","sticky"].includes(css(n).position))return n;return null;};
+  if(layer(a.e)!==layer(b.e)&&(!exposed(a)||!exposed(b)))continue;
+  const pair=[selector(a.e),selector(b.e)].sort().join("|");if(pairs.has(pair))continue;pairs.add(pair);
+  finding("text-overlap",b.e,"Visible text fragments intersect: "+a.text.slice(0,70)+" / "+b.text.slice(0,70),over,{other:selector(a.e),first:a.text,second:b.text,overlapFraction:Number(fraction.toFixed(3)),firstRect:round(a.r),secondRect:round(b.r)});
  }
  const heading=[...root.querySelectorAll("h1,h2,h3,h4,h5,h6")].filter(e=>visible(e));let previous=0;
  for(const e of heading){const level=+e.localName[1];if(previous&&level>previous+1)finding("heading-order",e,"Heading level jumps from "+previous+" to "+level+".");previous=level;}
@@ -209,7 +232,7 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   if(populated.length>=5&&r.width>400&&r.height>220&&occupancy<.22&&!e.matches(".notes-list,.arch-list,.docs-list,.collab-list,.register-scroll"))finding("unused-surface",e,"Only "+Math.round(occupancy*100)+"% coarse occupancy in a populated working region.",r,{occupancy:Number(occupancy.toFixed(3)),sampled:total});
  }
  const quality=observeQuality?observeQuality({targets:qualityTargets,elements,css,rect,selector,name,view,document,truncated:list.length>maxNodes}):undefined;
- return {...(quality?{quality}:{}),viewport:{width:innerWidth,height:innerHeight},theme:documentRoot.getAttribute("data-wb-theme")||"unknown",activePage:[...documentRoot.querySelectorAll(".ar-workspace-page:not([hidden])")].find(e=>e.getClientRects().length>0)?.getAttribute("aria-label")||"Workspace / startup",coverage:{domNodes:list.length,inspectedNodes:elements.length,nodeLimit:maxNodes,truncated:list.length>maxNodes,controls:controls.length,visibleControls:actionable.length,textRuns:seenText,contrastChecked:checkedContrast,contrastUnknown:unknownContrast.count,findingsTruncated:Object.values(counts).reduce((a,b)=>a+b,0)>findings.length},metrics:{fonts,colors,borders,regions},counts,findings};
+ return {...(quality?{quality}:{}),viewport:{width:innerWidth,height:innerHeight},theme:documentRoot.getAttribute("data-wb-theme")||"unknown",activePage:[...documentRoot.querySelectorAll(".ar-workspace-page:not([hidden])")].find(e=>e.getClientRects().length>0)?.getAttribute("aria-label")||"Workspace / startup",coverage:{domNodes:list.length,inspectedNodes:elements.length,nodeLimit:maxNodes,truncated:list.length>maxNodes,controls:controls.length,visibleControls:actionable.length,textRuns:seenText,textLineBoxes:textBoxes.length,textOverlapTruncated:textBoxesTruncated||overlapTruncated,contrastChecked:checkedContrast,contrastUnknown:unknownContrast.count,findingsTruncated:Object.values(counts).reduce((a,b)=>a+b,0)>findings.length},metrics:{fonts,colors,borders,regions},counts,findings};
 }
 function normalizeFinding(f){const [severity,remediation]=RULES[f.rule]||["warning","Inspect this finding manually."];return{...f,severity:f.severity||severity,remediation:f.remediation||remediation};}
 

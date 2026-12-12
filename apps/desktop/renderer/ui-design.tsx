@@ -180,6 +180,13 @@ type DisplayRaster={image:DesignRaster;revision:string;screen:string;source:stri
 export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}:{projectId:string;id:string;name:string;revision:string;value:UiDesign;onBack?:()=>void;onDeleted?:()=>void}){
  const [chosen,setChosen]=useState(value.initialScreen||""),[theme,setTheme]=useState<"Current"|"Light"|"Dark">("Current");
  const [info,setInfo]=useState(false),[full,setFull]=useState(false),[error,setError]=useState("");
+ const [diagnostics,setDiagnostics]=useState(false),[scenarioId,setScenarioId]=useState("");
+ const [compareOpen,setCompareOpen]=useState(false),[revisionOptions,setRevisionOptions]=useState<string[]>([]),[priorRevision,setPriorRevision]=useState(""),[compareBusy,setCompareBusy]=useState(false),[compareResult,setCompareResult]=useState<Awaited<ReturnType<typeof window.architect.prototypeCompareRevisions>>|null>(null),[compareView,setCompareView]=useState<"split"|"diff">("split");
+ const [compareViewport,setCompareViewport]=useState("1320x850");
+ const compareTicket=useRef(0);
+ const [recording,setRecording]=useState<{guestId:number;revision:string}|null>(null),[recordBusy,setRecordBusy]=useState(false);
+ const recordRef=useRef(recording);recordRef.current=recording;
+ const [shareModes,setShareModes]=useState<Array<"local"|"remote">>([]),[sharing,setSharing]=useState(false),[captureNotice,setCaptureNotice]=useState("");
  const [raster,setRaster]=useState<DisplayRaster|null>(null);
  const [externalFrame,setExternalFrame]=useState<{screen:string;revision:string;theme:string;width:number;height:number}|null>(null);
  const source=value.source?.format==="architect-source-v1"?value.source:undefined;
@@ -221,6 +228,67 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
  },[projectId,asset?.hash,asset?.caption,value.observations,revision,fixture,rasterTheme]);
  useEffect(()=>{const sync=()=>setFull(document.fullscreenElement?.id===viewerId);document.addEventListener("fullscreenchange",sync);return()=>document.removeEventListener("fullscreenchange",sync);},[viewerId]);
  async function toggleFullscreen(){try{if(document.fullscreenElement?.id===viewerId)await document.exitFullscreen();else await document.getElementById(viewerId)?.requestFullscreen();}catch(e){setError(String(e));}}
+ useEffect(()=>{
+  if(!info||!source){setShareModes([]);return;}
+  let active=true;
+  const modes=["local","remote"] as const;
+  void Promise.all(modes.map(async mode=>{try{const status=await window.architect.mcpStatus(mode);return status.active&&status.projectId===projectId&&status.uiLab&&status.architectureShared?mode:null;}catch{return null;}})).then(values=>{if(active)setShareModes(values.filter((v):v is "local"|"remote"=>v!==null));});
+  return()=>{active=false;};
+ },[info,projectId,!!source]);
+ useEffect(()=>{
+  return()=>{const r=recordRef.current;if(r)void window.architect.prototypeRecord({projectId,id,...r,action:"cancel"}).catch(()=>{});};
+ },[projectId,id]);
+ useEffect(()=>{
+  if(recording&&recording.revision!==shown?.revision){void window.architect.prototypeRecord({projectId,id,...recording,action:"cancel"}).catch(()=>{});setRecording(null);}
+ },[shown?.revision,projectId,id,recording]);
+ async function toggleRecording(){
+  if(!source||!shown||recordBusy)return;
+  setRecordBusy(true);setError("");setCaptureNotice("");
+  try{
+   if(recording){
+    const result=await window.architect.prototypeRecord({projectId,id,...recording,action:"stop"});
+    setRecording(null);
+    const recipe=JSON.stringify({id,revision:recording.revision,operation:"capture",theme:actualTheme,parameters:shown.scenarios?.find(s=>s.id===shown.scenarioId)?.parameters,steps:result.steps||[]});
+    if(!await window.architect.copyText(recipe))throw Error("Could not copy interaction recipe");
+    setCaptureNotice("Recipe copied ("+(result.steps?.length||0)+" steps"+(result.unsupported?", "+result.unsupported+" unsupported":"")+(result.truncated?", limited":"")+")");
+    setInfo(true);
+   }else{
+    if(!window.confirm("Record clicks and text typed in this prototype for up to 60 seconds? Use synthetic data only. The recipe is copied locally when you stop."))return;
+    const guest=document.getElementById(viewerId)?.querySelector("webview") as (HTMLElement&{getWebContentsId():number})|null;
+    if(!guest)throw Error("Presentation is not ready");
+    const request={guestId:guest.getWebContentsId(),revision:shown.revision};
+    await window.architect.prototypeRecord({projectId,id,...request,action:"start"});setRecording(request);setInfo(false);
+   }
+  }catch(e){setError(String(e));}finally{setRecordBusy(false);}
+ }
+ async function shareCapture(mode:"local"|"remote"){
+  if(!source||!shown||sharing)return;
+  setSharing(true);setCaptureNotice("");setError("");
+  try{
+   const guest=document.getElementById(viewerId)?.querySelector("webview") as (HTMLElement&{getWebContentsId():number})|null;
+   if(!guest)throw Error("Presentation is not ready");
+   const result=await window.architect.prototypeShareCapture({projectId,id,guestId:guest.getWebContentsId(),revision:shown.revision,mode});
+   if(!await window.architect.copyText(result.id))throw Error("Capture saved; copying failed: "+result.id);
+   setCaptureNotice("Capture ID copied");
+  }catch(e){setError(String(e));}finally{setSharing(false);}
+ }
+ useEffect(()=>{
+  if(!compareOpen||!source)return;
+  let live=true;setRevisionOptions([]);setPriorRevision("");setCompareResult(null);
+  void window.architect.call<{items:PrototypeRecord[];nextOffset:number|null}>("architecture.history",{projectId,id,entityType:"entity",limit:20,offset:0}).then(page=>{
+   if(!live)return;const revisions=page.items.filter(item=>item.revision!==shown?.revision&&item.model?.ui?.source?.format==="architect-source-v1").map(item=>item.revision);
+   setRevisionOptions(revisions);setPriorRevision(revisions[0]||"");
+  }).catch(e=>{if(live)setError(String(e));});
+  return()=>{live=false;++compareTicket.current;setCompareBusy(false);};
+ },[compareOpen,projectId,id,shown?.revision,shown?.scenarioId,actualTheme,compareViewport,!!source]);
+ async function compareRevisions(){
+  if(!shown||!priorRevision||compareBusy)return;
+  const ticket=++compareTicket.current;setCompareBusy(true);setError("");setCompareResult(null);
+  try{
+   const result=await window.architect.prototypeCompareRevisions({projectId,id,revision:shown.revision,baselineRevision:priorRevision,theme:actualTheme,viewport:compareViewport,parameters:shown.scenarios?.find(s=>s.id===shown.scenarioId)?.parameters});
+   if(ticket===compareTicket.current){setCompareResult(result);setCompareView("split");}
+  }catch(e){if(ticket===compareTicket.current)setError(String(e));}finally{if(ticket===compareTicket.current)setCompareBusy(false);}
+ }
  async function removeSource(){
   if(!source||!onDeleted||!window.confirm("Permanently delete this prototype, its source history and simulation data?"))return;
   try{await window.architect.call("architecture.prototype.source.purge",{projectId,id,revision,confirm:true,requestId:crypto.randomUUID()});onDeleted();}catch(e){setError(String(e));}
@@ -229,18 +297,32 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
  const extScreen=external?.screens.find(s=>s.id===selected?.id);
  const shownExternal=externalFrame?.screen===extScreen?.name?externalFrame:null;
  const size=displayed?.image||frame||shownExternal;
- const fields=[["Design",name],["Revision",source?shown?.revision:external?shownExternal?.revision:displayed?.revision||revision],["Screen",displayed?displayed.screen:selected?.label],["Saved revision",source&&shown?.revision!==revision?revision:undefined],["Source",source?"Executable source":displayed?.source||(external?"Project renderer":composition?"Prototype":specimen||fixture?"Current implementation":saved?"Saved reference":undefined)],["Theme",displayed?.theme||shownExternal?.theme||((composition||specimen)?actualTheme:undefined)],["Entry point",source?.entry],["Viewport",source&&shown?shown.width+" × "+shown.height+" CSS px":undefined],["CSS scale",source&&shown?(Math.abs(shown.cssScale-1)<.001?"1:1":Math.round(shown.cssScale*100)+"%"):undefined],["Device pixel ratio",source&&shown?String(shown.scale):undefined],["Toolchain",source&&shown?.toolchain],["Resolution",size&&size.width+" × "+size.height],["Application version",displayed?.version||(!saved&&!fixture?__ARCHITECT_VERSION__:undefined)],["Capture date",displayed?.capturedAt],["Reference hash",displayed?.hash]];
+ const fields=[["Design",name],["Revision",source?shown?.revision:external?shownExternal?.revision:displayed?.revision||revision],["Screen",displayed?displayed.screen:selected?.label],["Saved revision",source&&shown?.revision!==revision?revision:undefined],["Source",source?"Executable source":displayed?.source||(external?"Project renderer":composition?"Prototype":specimen||fixture?"Current implementation":saved?"Saved reference":undefined)],["Theme",displayed?.theme||shownExternal?.theme||((composition||specimen)?actualTheme:undefined)],["Scenario",source?shown?.scenarios?.find(s=>s.id===shown?.scenarioId)?.label:undefined],["Entry point",source?.entry],["Viewport",source&&shown?shown.width+" × "+shown.height+" CSS px":undefined],["CSS scale",source&&shown?(Math.abs(shown.cssScale-1)<.001?"1:1":Math.round(shown.cssScale*100)+"%"):undefined],["Device pixel ratio",source&&shown?String(shown.scale):undefined],["Toolchain",source&&shown?.toolchain],["Resolution",size&&size.width+" × "+size.height],["Application version",displayed?.version||(!saved&&!fixture?__ARCHITECT_VERSION__:undefined)],["Capture date",displayed?.capturedAt],["Reference hash",displayed?.hash]];
  return <Layout id={viewerId} className="design-viewer" aria-label="Design presentation">
-  <PresentationTools canPick={!!source&&!!shown} selecting={selecting} toggle={()=>setSelecting(v=>!v)} stop={()=>setSelecting(false)} sticky={info||!!error} activity={activity}>
+  <PresentationTools canPick={!!source&&!!shown} selecting={selecting} toggle={()=>setSelecting(v=>!v)} stop={()=>setSelecting(false)} sticky={info||!!error||!!recording||compareOpen} activity={activity}>
    {onBack&&!full&&<Button presentation="icon" aria-label="Back to design gallery" onClick={onBack}><Icon name="previous"/></Button>}
    {options.length>1&&<FieldSelect aria-label="Design screen" value={selected.id} onChange={e=>setChosen(e.target.value)}>{options.map(o=><FieldOption key={o.id} value={o.id}>{o.label}</FieldOption>)}</FieldSelect>}
+   {source&&!!shown?.scenarios?.length&&<FieldSelect aria-label="Design scenario" value={shown.scenarios.some(s=>s.id===scenarioId)?scenarioId:""} disabled={!!recording} onChange={e=>{setScenarioId(e.target.value);setDiagnostics(false);setSelecting(false);}}><FieldOption value="">Default</FieldOption>{shown.scenarios.map(s=><FieldOption key={s.id} value={s.id}>{s.label}</FieldOption>)}</FieldSelect>}
    {(composition||specimen||fixture)&&<FieldSelect aria-label="Design theme" value={theme} onChange={e=>setTheme(e.target.value as typeof theme)}>{["Current","Light","Dark"].map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>}
    <Button presentation="icon" aria-label={full?"Exit fullscreen":"Fullscreen"} onClick={()=>void toggleFullscreen()}><Icon name={full?"restore":"maximize"}/></Button>
+   {source&&shown&&<Button presentation="icon" aria-label={recording?"Stop recording and copy recipe":"Record interactions"} aria-pressed={!!recording} disabled={recordBusy} onClick={()=>void toggleRecording()}><Icon name={recording?"stop":"play"}/></Button>}
+   {source&&shown&&<Button presentation="icon" aria-label="Visual diagnostics" aria-pressed={diagnostics} onClick={()=>setDiagnostics(v=>!v)}><Icon name="warning"/></Button>}
+   {source&&shown&&<Button presentation="icon" aria-label="Compare revisions" aria-pressed={compareOpen} onClick={()=>{setCompareOpen(v=>!v);setInfo(false);}}><Icon name="clock"/></Button>}
    <Button presentation="icon" aria-label="Information" aria-expanded={info} onClick={()=>setInfo(v=>!v)}><Icon name="info"/></Button>
   </PresentationTools>
-  {info&&<Layout className="design-viewer-info" aria-label="Design information">{fields.filter(([,v])=>v).map(([k,v])=><Layout key={k}><Text as="strong">{k}</Text><Text>{v}</Text></Layout>)}{source&&onDeleted&&<Button variant="danger" icon="remove" onClick={()=>void removeSource()}>Delete prototype</Button>}</Layout>}
+  {info&&<Layout className="design-viewer-info" aria-label="Design information">{fields.filter(([,v])=>v).map(([k,v])=><Layout key={k}><Text as="strong">{k}</Text><Text>{v}</Text></Layout>)}{source&&shown&&shareModes.map(mode=><Button key={mode} icon="copy" disabled={sharing} onClick={()=>void shareCapture(mode)}>Copy {mode==="local"?"local":"remote"} live capture</Button>)}{captureNotice&&<Text role="status">{captureNotice}</Text>}{source&&onDeleted&&<Button variant="danger" icon="remove" onClick={()=>void removeSource()}>Delete prototype</Button>}</Layout>}
+  {compareOpen&&source&&shown&&<Layout className="design-viewer-comparison" aria-label="Revision comparison">
+   <Layout className="context-tools"><Text as="strong">Revision comparison</Text><FieldSelect aria-label="Earlier source revision" value={priorRevision} onChange={e=>{setPriorRevision(e.target.value);setCompareResult(null);}}>{revisionOptions.length?revisionOptions.map(r=><FieldOption key={r} value={r}>r{r}</FieldOption>):<FieldOption value="">No earlier source revision</FieldOption>}</FieldSelect>
+    <Button icon="view" disabled={!priorRevision||compareBusy} onClick={()=>void compareRevisions()}>Compare with r{shown.revision}</Button>
+    <Button presentation="icon" aria-label="Close revision comparison" onClick={()=>setCompareOpen(false)}><Icon name="close"/></Button>
+   </Layout>
+   <Layout className="context-tools"><FieldSelect aria-label="Comparison viewport" disabled={compareBusy} value={compareViewport} onChange={e=>setCompareViewport(e.target.value)}>{["850x580","1024x640","1320x850","1920x1080"].map(v=><FieldOption key={v} value={v}>{v.replace("x"," × ")}</FieldOption>)}</FieldSelect><Text as="small" className="muted">{actualTheme} · {shown.scenarios?.find(s=>s.id===shown.scenarioId)?.label||"Default"} · isolated</Text></Layout>
+   {compareBusy&&<Text role="status">Rendering both revisions…</Text>}
+   {compareResult&&<><Layout className="context-tools"><Button aria-pressed={compareView==="split"} onClick={()=>setCompareView("split")}>Before / after</Button>{compareResult.diff&&<Button aria-pressed={compareView==="diff"} onClick={()=>setCompareView("diff")}>Differences</Button>}<Text as="small">{compareResult.comparison.status==="compared"?String(Math.round((compareResult.comparison.ratio||0)*10000)/100)+"% changed pixels":compareResult.comparison.reason}</Text></Layout>
+   {compareView==="diff"&&compareResult.diff?<PrototypeImage key="diff" mime="image/png" hex={compareResult.diff} alt="Visual differences"/>:<PrototypeComparison><PrototypeImage key={"before:"+compareResult.before.revision} mime="image/png" hex={compareResult.before.hex} alt={"Revision "+compareResult.before.revision}/><PrototypeImage key={"after:"+compareResult.after.revision} mime="image/png" hex={compareResult.after.hex} alt={"Revision "+compareResult.after.revision}/></PrototypeComparison>}</>}
+  </Layout>}
   {error&&<Text role="alert">{error}</Text>}
-  {source?<ExecutableSurface projectId={projectId} id={id} revision={revision} viewport={source.viewport} width={source.width} height={source.height} selecting={selecting} toggle={()=>setSelecting(v=>!v)} stop={()=>setSelecting(false)} reveal={()=>setActivity(v=>v+1)} onPresented={setShown} onError={setError}/>:external?<ExternalPlayer projectId={projectId} value={external} presentationScreen={selected?.id} onPresented={size=>setExternalFrame(size&&extScreen?{...size,screen:extScreen.name,theme:extScreen.scenario.theme,revision}:null)} passive/>:value.externalLibrary?<ProjectLibraryVisual projectId={projectId} manifest={value.externalLibrary}/>:specimen?<NativeComponentPreview componentKey={specimen} theme={actualTheme}/>:frame?<StudioPlayer value={value} presentationScreen={frame.name} theme={actualTheme==="dark"?"Dark":"Light"}/>:saved||fixture?displayed?<PrototypeImage variant="presentation" mime={displayed.image.mime} hex={displayed.image.hex} alt={name}/>:!error&&<Text role="status">Loading preview…</Text>:value.subtype==="Study"?<StudyAlternatives projectId={projectId} value={value} onChange={()=>{}} readOnly/>:<Text role="status">No visual reference available.</Text>}
+  {source?<ExecutableSurface projectId={projectId} id={id} revision={revision} scenarioId={scenarioId} diagnostics={diagnostics} viewport={source.viewport} width={source.width} height={source.height} selecting={selecting} toggle={()=>setSelecting(v=>!v)} stop={()=>setSelecting(false)} reveal={()=>setActivity(v=>v+1)} onPresented={setShown} onError={setError}/>:external?<ExternalPlayer projectId={projectId} value={external} presentationScreen={selected?.id} onPresented={size=>setExternalFrame(size&&extScreen?{...size,screen:extScreen.name,theme:extScreen.scenario.theme,revision}:null)} passive/>:value.externalLibrary?<ProjectLibraryVisual projectId={projectId} manifest={value.externalLibrary}/>:specimen?<NativeComponentPreview componentKey={specimen} theme={actualTheme}/>:frame?<StudioPlayer value={value} presentationScreen={frame.name} theme={actualTheme==="dark"?"Dark":"Light"}/>:saved||fixture?displayed?<PrototypeImage variant="presentation" mime={displayed.image.mime} hex={displayed.image.hex} alt={name}/>:!error&&<Text role="status">Loading preview…</Text>:value.subtype==="Study"?<StudyAlternatives projectId={projectId} value={value} onChange={()=>{}} readOnly/>:<Text role="status">No visual reference available.</Text>}
  </Layout>;
 }
 

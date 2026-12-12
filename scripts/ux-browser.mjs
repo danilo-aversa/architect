@@ -130,6 +130,13 @@ async function selftest(){
   const good=await inspect(p,{deep:true});assert.ok(!good.findings.some(x=>x.severity==="error"),"Clean fixture must not produce error findings: "+JSON.stringify(good.findings));
   assert.ok(!good.findings.some(x=>x.rule==="target-size"&&x.element.includes("Larger associated target")),"Native checkbox label must count as hit target");
   report.journeys.push({name:"Detector negative and positive browser fixtures",status:"PASS",rules:[...rules]});
+  await p.setContent('<!doctype html><html lang="en"><style>body{font:16px sans-serif;color:#111;background:#fff}.row{height:20px;overflow:visible}.row p{margin:0;line-height:24px} .row span{display:block;line-height:24px}</style><div class="row"><p>First event title</p><span>First event description extending below the next title</span></div><div class="row"><p>Second event title</p><span>Second event description</span></div></html>');
+  const collision=await inspect(p,{deep:true});
+  assert.ok(collision.findings.some(f=>f.rule==="text-overlap"),"Populated chronology-like fixture must detect overlapping static text: "+JSON.stringify(collision.findings));
+  await p.addStyleTag({content:".row{height:auto;margin-bottom:12px}"});
+  const separated=await inspect(p,{deep:true});
+  assert.ok(!separated.findings.some(f=>f.rule==="text-overlap"),"Separated text should not produce text overlap warnings");
+  report.journeys.push({name:"Static text overlap and separation",status:"PASS"});
   const qualityRules=await verifyQualityFixture(p,inspect);
   report.journeys.push({name:"Typed UI rules against positive and negative local web renders",status:"PASS",rules:qualityRules});
  }finally{await p.close();}

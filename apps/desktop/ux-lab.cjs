@@ -256,7 +256,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
  try{return await Promise.race([work(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Visual capture timed out")),16000);})]);}
  finally{clearTimeout(timer);if(!keep)parent?.removeListener("closed",closeWithParent);if(debuggerOwned&&!w.isDestroyed()&&w.webContents.debugger.isAttached())w.webContents.debugger.detach();if(!keep&&!w.isDestroyed())w.destroy();if(activeWindow===w)activeWindow=null;if(owner.window===w)owner.window=null;}
 }
-function meta(v){return {id:v.id,scenario:v.scenario,theme:v.theme,viewport:v.viewport,imageSize:v.imageSize,source:v.source,...(v.prototypeId?{prototypeId:v.prototypeId,revision:v.revision,screen:v.screen}:{}),version:v.version,createdAt:v.createdAt,sha256:v.sha256,findings:v.inspection.findings.length,hasCompositionSource:!!v.compositionSource};}
+function meta(v){return {id:v.id,scenario:v.scenario,theme:v.theme,viewport:v.viewport,imageSize:v.imageSize,source:v.source,...(v.captureMode?{captureMode:v.captureMode}:{}),...(v.prototypeId?{prototypeId:v.prototypeId,revision:v.revision,screen:v.screen}:{}),version:v.version,createdAt:v.createdAt,sha256:v.sha256,findings:v.inspection.findings.length,hasCompositionSource:!!v.compositionSource};}
 class VisualLab{
  constructor({core,projectId,temp,architectureShared,architectureWrite,mutated,isActive}){Object.assign(this,{core,projectId,temp,architectureShared,architectureWrite,mutated,isActive});this.captures=new Map();this.window=null;this.job=null;this.closed=false;this.running=false;}
  ensure(){if(this.closed||!this.isActive())throw Error("Visual Lab grant revoked");}
@@ -280,6 +280,7 @@ class VisualLab{
   }
   finally{this.running=false;}
  }
+ async captureLive(runtime,p){return require("./prototype-quality.cjs").captureLive(this,runtime,p,{meta,capacity:CAP});}
  async snapshotRules(){
   if(!this.architectureShared)return [];
   const {rules}=await this.core.call("architecture.ui.quality_rules",{projectId:this.projectId});
@@ -415,4 +416,17 @@ async function renderInstalledScreen({scenario,theme,viewport},interactive=false
  if(interactive)return v;
  return {...meta(v),mime:"image/png",hex:v.bytes.toString("hex")};
 }
-module.exports={VisualLab,VIEWS,SIZES,THEMES,installedScreen};
+// Local, explicit comparison. The two captures use one isolated fixture Lab;
+// neither is inserted into a remote grant or applied to the live presentation.
+async function compareSourceRevisions({core,projectId,temp,isActive,id,baselineRevision,revision,theme,viewport,parameters}){
+ const lab=new VisualLab({core,projectId,temp,isActive,architectureShared:true,architectureWrite:false,mutated:()=>{}});
+ try{
+  const args={id,operation:"capture",theme,viewport,parameters};
+  const before=await lab.call("ui.source_preview",{...args,revision:baselineRevision});
+  const after=await lab.call("ui.source_preview",{...args,revision});
+  const result=await lab.call("ui.compare",{id:after.id,baselineId:before.id,includeDiff:true});
+  lab.ensure();
+  return {before:{...before,hex:lab.get(before.id).bytes.toString("hex")},after:{...after,hex:lab.get(after.id).bytes.toString("hex")},comparison:{status:result.status,ratio:result.ratio,reason:result.reason,changedPixels:result.changedPixels},diff:result.imageBase64?Buffer.from(result.imageBase64,"base64").toString("hex"):undefined};
+ }finally{lab.dispose();}
+}
+module.exports={VisualLab,VIEWS,SIZES,THEMES,installedScreen,compareSourceRevisions};
