@@ -95,13 +95,14 @@ export function PlottedChart({data,configuration,label}:{data:ChartPayload["data
     const slices=series[0]?.values??[];
     const total=slices.reduce<number>((sum,value)=>sum+(value??0),0);
     if(!(total>0))return <p role="status">No positive chart values</p>;
+    if(!Number.isFinite(total))return <p role="status">Chart total is too large</p>;
     let angle=-Math.PI/2;
     return <figure className="ar-content-chart">
       <svg viewBox="0 0 240 240" className="ar-content-pie" role="img" aria-labelledby={title}>
         <title id={title}>{label}</title>
         {slices.map((value,i)=>{
           if(value===null||value<=0)return null;
-          const start=angle;angle+=TAU*value/total;
+          const start=angle;angle+=TAU*(value/total);
           return <path key={i} d={sector(start,angle,type==="donut")} fill={color(i)}><title>{categories[i]} {value} {unit}</title></path>;
         })}
       </svg>
