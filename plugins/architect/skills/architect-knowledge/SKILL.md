@@ -10,6 +10,8 @@ Choose the form that helps the next reader. Respect explicit format requests. Ke
 
 Use `blockEdits` on create when listed. Each new block uses `op="put"`, a fresh UUID, kind, searchable title, summary and an object payload. Assign UUIDs to table columns, rows and chart series. Reuse IDs for edits. On older clients create the text first, then use `update_knowledge.patch.blockEdits` or `update_document_section.blockEdits` at the returned revision. See [examples and recovery](../architect-context/references/blocks.md) when needed.
 
+Give adjacent blocks distinct titles that identify their question. A reader who knows the parent revision and a unique title can retrieve a keyed row directly on clients supporting exact title reads. When a title repeats or can change, hand off the parent ID and revision together with the block ID and revision. Include the document ID for a section. Preserve the row key and its type.
+
 1. Locate the existing relevant record by stable ID or targeted search. Reuse it instead of creating duplicates. Do not require every optional field.
 2. Record facts, decisions, requirements, features, components, documents or events using their appropriate type. Separate declared design, observed source behavior and inferred claims; include useful source and revision references. Never overwrite an adopted decision with a code-derived inference.
 3. Link existing records and source ranges rather than repeating their contents. Record decision supersession explicitly, preserve old rationale, and update only affected records. Distinguish planned and implemented. Chronicle meaningful changes rather than every commit.
