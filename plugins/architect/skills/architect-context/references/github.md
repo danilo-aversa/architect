@@ -1,0 +1,9 @@
+# Inspect the GitHub cache
+
+Use the cache for observed state. For current merge or release decisions, verify live GitHub separately.
+
+When GitHub cache sharing is enabled, github_cache_status identifies the attachment, freshness and whether this connection shares CI/release evidence (evidenceShared). For each cached collection, lastPage records the page number, whether GitHub advertised a successor (hasMore), and when that page was checked. The desktop can fetch a successor while the number is below pageLimitPerKind. Refreshing an earlier page may advance lastCheckedAt. Searches can include observations retained from earlier refreshes. If lastPage is absent, retry with the default budget. Older runtimes may omit these fields.
+
+Use search_github_cache with kind issues or commits and get_github_observation for one cached key. To list cached open pull requests, pass `{"kind":"issues","recordKind":"Pull request","state":"open"}`. Keep the same filters and revision when following nextOffset. Search_project domains githubIssues/githubCommits return compact observed pointers. Work links can resolve exact URLs, repository/number references and full commit SHAs in the attached cache. The next action can also identify a PR or issue. A reviewHint calls attention to cached closure or merge evidence for an outstanding reference. An external Work ID mention is a suggestion. The desktop’s Refresh cached evidence action captures a selected PR or commit.
+
+With CI and release evidence sharing enabled, read one facet using get_github_observation(field=pull, actions, jobs, artifacts, release or files). Continue a longer window with its returned revision and byte offset. Check each observation’s source SHA, state, time and coverage. A skipped run, a merged PR and a published tag describe separate events.

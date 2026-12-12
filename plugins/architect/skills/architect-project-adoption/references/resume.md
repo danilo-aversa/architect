@@ -8,7 +8,7 @@ Use matching `linkedArchitecture[].sources` directly. If a desired anchor is omi
 
 On a subsequent check within the same grant, reuse `knownPacketRevision` with the same task, query and budget if supported. Retain the prior data on `unchanged`. Replace changed fields and drop removed ones. A full packet supersedes saved fields. Tight budgets may omit the revision. Do not retry for a token unless another check is worthwhile. A successor starts with its own live scope.
 
-For a clipped task summary use `assigned_work` on a worker connection. When the packet identifies the controlling Knowledge record, fetch the body at the given revision and `bodyOffset` directly. Reserve `field` in `get_knowledge` for `title` or `summary`. An omitted body offset requests metadata. If links are clipped, target a distinctive phrase or UUID in the packet query.
+For a clipped task summary use `assigned_work` on a worker connection. When the packet identifies the controlling Knowledge record, fetch the body at the given revision and `bodyOffset` directly. Use `field` for `title` or `summary`. When explicitly supported, `field:"body"` returns just the requested text in `value`. Omitting both field and body offset requests metadata. If links are clipped, target a distinctive phrase or UUID in the packet query.
 
 ## Choose a short route
 

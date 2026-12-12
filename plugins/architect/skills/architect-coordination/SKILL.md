@@ -19,7 +19,7 @@ Use Assignment, Delivery, Handoff and Status templates in architect-communicatio
 
 ## Resume without the previous conversation
 
-Read the assigned packet with `context_for_task({"id":"<linked work UUID>"})`. Use the `id` argument for this call even if the UI shows a Work ID. For a linked Knowledge body supply its ID, revision and `bodyOffset: 0` to `get_knowledge`, leaving `field` unset.
+For a bound worker use `current_chat` first. Pass the linked UUID or supported displayed Work ID directly as `context_for_task.id`. Skip lists for known work. If an older client requires a UUID, use the linked UUID or look up the exact displayed ID in the permitted scope. For a linked Knowledge body supply its ID, revision and `bodyOffset: 0` to `get_knowledge`, leaving `field` unset.
 
 Give a successor the unresolved question, a case that distinguishes the alternatives and the next action. Link the responsible component to the Work Item where supported. Split independent results, such as a domain check and a UI study. Each owner should identify what the other can reuse.
 

@@ -30,6 +30,12 @@ Open the printed `room-booking.sqlite` with **Import project** in a compatible w
 
 Each run uses a fresh directory. The working and reimported SQLite databases remain there for inspection. Only the printed package is intended for import. The example uses synthetic actors and one in-memory owner. A restart loses the receipts. Use that limitation to design recovery.
 
+## Try a lookup on both transports
+
+With Node and an installed or built Core and MCP bridge, run `node scripts/plugin-usage.mjs "<binary-directory>" "<existing-scratch-directory>"`. The exercise creates and discards an isolated project and two independent stdio descriptors. It compares a title search followed by a metadata read with a direct summary read when the ID and revision are known. Both paths must return the same summary. Counts include MCP calls and UTF-8 result text for the lookup only. The exercise also checks Unicode continuation, denied writes, stale revisions and recovery. The remote descriptor runs locally. Check the registered app separately.
+
+On a connected client, use a visible Work ID with `context_for_task`. Reuse the returned packet revision with the same query and budget, then verify the unchanged receipt or apply the returned changes. Check one named field directly. For Lab, compare a synthetic screen at matching dimensions and theme. Use each connection’s own capture ID. Check the returned image and actual tool schema before comparing results. See [context](../plugins/architect/skills/architect-context/SKILL.md) and [Lab](../plugins/architect/skills/architect-ui-ux/SKILL.md) for the routes and their limits.
+
 ## Required distributions
 
 | | Local | Remote |
