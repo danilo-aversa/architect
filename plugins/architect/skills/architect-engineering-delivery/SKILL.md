@@ -4,6 +4,8 @@ description: Guide implementation, debugging, functional verification, integrati
 ---
 # Functional engineering
 
+For a fixture-based claim, identify the exercised boundary, inputs, observable output and relevant side effect. Name the substituted clock, adapter or storage if it changes what the result proves. Keep domain checks, rendered interactions and live deployment evidence separate. For cost comparisons, require the same answer and report the size unit, calls, retries and user interventions.
+
 When the user asks for software implementation, investigate actual existing behavior and relevant design first. Use authorized GitHub, editor, coding and testing tools outside Architect. Architect Lab executes sandboxed design prototypes. Production builds, tests and publication use the project toolchain.
 
 - Build the smallest working vertical increment; wire it to real consumers. Reuse existing functional pieces, keep interfaces small, avoid speculative abstractions. Prefer direct fixes over additional control infrastructure.

@@ -6,6 +6,8 @@ Open **Lab → Design gallery**, select a saved design and interact with it. A r
 
 ### Authoring through MCP
 
+To import a repository, follow [Acquire an executable interface](LAB-SOURCE-ACQUISITION.md) for automatic entry discovery, fixtures, source refresh and reviewed patch export.
+
 Create and update sources with `edit_prototype_source` under the selected project's architecture write grant. Provide a persistent UUID, a fresh request ID for each distinct commit, the expected revision on edits, and a batch of file operations. A template is optional. The installed templates are `architect-shell`, `dice-roller` and `field-notes`. The Shell includes an editable snapshot of the real shell modules, icons and styles plus local project and window-action fixtures. Its project switcher lives in `ui/ProjectSelector.tsx`. Edits affect the prototype's revision tree.
 
 Use `read_prototype_source` to page a tree, read a file range or retrieve historical bytes. Resolve a copied `architect:element/…` reference using `resolve_prototype_element` in the same project. Edit the returned source file and its CSS using the saved hash and revision. The open viewer automatically rebuilds after a committed edit. A compiler error leaves the previous successful revision visible. Changes to linked stylesheets can apply in the running document, retaining React state. Changes that replace the document can reset in-memory JavaScript state. Compatible revisions restore the route, query, fragment and scroll position and retain origin-local persisted data.

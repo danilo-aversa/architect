@@ -7,8 +7,8 @@ import {resolve} from "node:path";
 // Discover the same production exports that Rolldown puts in the browser bundle.
 process.env.NODE_ENV="production";
 const require=createRequire(import.meta.url);
-const {dependencies}=require("../package.json");
-const names=["react","react/jsx-runtime","react-dom","react-dom/client",
+const {dependencies,devDependencies}=require("../package.json");
+const names=["clipper2-ts","@flatten-js/core","react","react/jsx-runtime","react-dom","react-dom/client",
  "@fortawesome/fontawesome-svg-core","@fortawesome/free-solid-svg-icons",
  "@fortawesome/free-regular-svg-icons","@fortawesome/react-fontawesome"];
 const entries=Object.fromEntries(names.map(name=>[name.replaceAll("/","__"),"architect-vendor:"+name]));
@@ -19,7 +19,7 @@ const bundle=await rolldown({
   load(id){if(!id.startsWith("\0architect-vendor:"))return;
    const name=id.slice("\0architect-vendor:".length),entry=require.resolve(name);
    const exports=Object.keys(require(name)).filter(k=>/^[A-Za-z_$][\w$]*$/.test(k)&&k!=="default"&&k!=="__esModule");
-   return "import * as ns from "+JSON.stringify(entry.replaceAll("\\","/"))+";\nexport default (ns.default ?? ns);\n"+exports.map(k=>"export const "+k+" = ns."+k+";").join("\n");
+   return "import * as ns from "+JSON.stringify(entry.replaceAll("\\","/"))+";\nexport default "+(name==="clipper2-ts"?"ns":"(ns.default ?? ns)")+";\n"+exports.map(k=>"export const "+k+" = ns."+k+";").join("\n");
   }}]
 });
 const dir=resolve("build/prototype-vendor");
@@ -32,9 +32,35 @@ try{
  await copyFile(require.resolve("@fortawesome/fontawesome-svg-core/styles.css"),resolve(dir,sheet));
  modules["@fortawesome/fontawesome-svg-core/styles.css"]="fontawesome-style.mjs";
  await writeFile(resolve(dir,"fontawesome-style.mjs"),"const s=document.createElement('link');s.rel='stylesheet';s.href=new URL('./fontawesome.css',import.meta.url).href;document.head.append(s);export default s.href;");
- const versions=Object.fromEntries(names.map(name=>{const pkg=name.startsWith("@")?name.split("/").slice(0,2).join("/"):name.split("/")[0];return [pkg,dependencies[pkg]];}));
- const files=[...new Set([...result.output.map(asset=>asset.fileName),sheet,"fontawesome-style.mjs"])].sort();
- await writeFile(resolve(dir,"manifest.json"),JSON.stringify({modules,versions,files}));
+ const versions=Object.fromEntries(names.map(name=>{const pkg=name.startsWith("@")?name.split("/").slice(0,2).join("/"):name.split("/")[0];return [pkg,dependencies[pkg]??devDependencies[pkg]];}));
+ await copyFile(resolve("node_modules/qrcode-generator/dist/qrcode.mjs"),resolve(dir,"qrcode.mjs"));
+ modules["qrcode-generator"]="qrcode.mjs";
+ versions["qrcode-generator"]=devDependencies["qrcode-generator"];
+ const styles={};
+ const assets=new Set();
+ const families={"space-grotesk":[400,500,600,700],"ibm-plex-sans":[400,500,600,700],"jetbrains-mono":[400],"noto-sans-jp":[400]};
+ for(const [family,weights] of Object.entries(families)){
+  const pkg="@fontsource/"+family;
+  versions[pkg]=devDependencies[pkg];
+  for(const weight of weights){
+   const spec=pkg+"/"+weight+".css",file=family+"-"+weight+".css";
+   const css=await readFile(resolve("node_modules",spec),"utf8");
+   const fonts=new Set();
+   const modern=css.replace(/, url\([^)]*\.woff\) format\('woff'\)/g,"").replace(/url\(\.\/files\/([a-z0-9-]+\.woff2)\)/g,(_,name)=>{
+    fonts.add(name);assets.add(name);
+    return "url(./"+name+")";
+   });
+   for(const name of fonts)
+    await copyFile(resolve("node_modules",pkg,"files",name),resolve(dir,name));
+   await writeFile(resolve(dir,file),modern);
+   styles[spec]=file;
+  }
+ }
+ for(const pkg of ["clipper2-ts","@flatten-js/core","@flatten-js/interval-tree",...Object.keys(families).map(f=>"@fontsource/"+f)]){
+  await copyFile(resolve("node_modules",pkg,"LICENSE"),resolve(dir,pkg.replace("/","-")+"-LICENSE.txt"));
+ }
+ const files=[...new Set([...result.output.map(asset=>asset.fileName),sheet,"fontawesome-style.mjs","qrcode.mjs",...Object.values(styles),...assets])].sort();
+ await writeFile(resolve(dir,"manifest.json"),JSON.stringify({modules,versions,styles,files}));
  const old=new Set([...(previous.files||Object.values(previous.modules||{})),...(await readdir(dir)).filter(n=>/^shared-[a-zA-Z0-9_-]+\.mjs$/.test(n))]);
  for(const name of old)if(typeof name==="string"&&/^[a-zA-Z0-9@_.-]+\.(?:mjs|css)$/.test(name)&&!files.includes(name))await unlink(resolve(dir,name)).catch(e=>{if(e.code!=="ENOENT")throw e;});
 }finally{await bundle.close();}

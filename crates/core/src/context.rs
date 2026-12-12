@@ -308,11 +308,24 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
                 let title = s(item, "title")?;
                 let preview = clip(title, 80);
                 list.push(json!({"id":item["id"],"revision":item["revision"],"title":preview,"kind":item["kind"],"detailOnRequest":true}));
-                if successor == Some(true) {
-                    let target = &detail["supersededBy"];
-                    if target.is_object() {
-                        list[0]["supersededBy"]=json!({"id":target["id"],"revision":target["revision"]});
-                        if !fits(&envelope(&list),b)? { list[0].as_object_mut().unwrap().remove("supersededBy"); }
+                if let Some(target) = detail.get("supersededBy") {
+                    // Even an unfiltered search can lead to an old decision.
+                    // Keep the replacement and matching passage ahead of title length.
+                    list[0]["supersededBy"]=json!({"id":target["id"],"revision":target["revision"]});
+                    if let Some(offset) = item.get("bodyOffset") { list[0]["bodyOffset"] = offset.clone(); }
+                    while !fits(&envelope(&list),b)? {
+                        let page = |part:&str| {
+                            let mut hit = list[0].clone();
+                            hit["title"] = json!(part);
+                            hit["truncatedFields"] = json!(["title"]);
+                            envelope(&[hit])
+                        };
+                        if let Ok(result) = bounded_text(preview,b,page,"decision title") { return Ok(result); }
+                        let pointer = list[0].as_object_mut().unwrap();
+                        if pointer.remove("bodyOffset").is_none() {
+                            pointer.remove("supersededBy");
+                            break;
+                        }
                     }
                 }
                 if let Some(date)=item.get("occurredOn") {

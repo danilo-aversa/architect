@@ -15,6 +15,12 @@ Start from the user problem and actual existing architecture, not a speculative 
 
 Use the Design or Decision template in architect-communication; for a small change, include only relevant fields. For delegation use architect-coordination. Never claim an implementation exists solely because it was specified.
 
+## Check a proposed change against actual state
+
+Trace the action from the consumer to the authoritative transition and back to the displayed result. Compare preconditions, visible values and side effects. An unchanged field can still accompany deletion of pending work. A selected item can differ from a published item. Check one such boundary with the real service or reducer when available and label any substituted dependencies.
+
+For a new product, start with one user-visible outcome and one invariant. Model the owner, consumer, failure result and smallest useful interaction. Keep unimplemented entities Planned. For a full project reconstruction see [project adoption](../architect-project-adoption/SKILL.md).
+
 ## Existing UI libraries
 
 If the project declares a canonical UI library, inspect its public component API and tokens before writing renderer code. Reuse primitives and composed elements; put missing reusable variants in that library, not local CSS or copied controls. For Architect itself, use the recovered Workbench React/Foundation library via `apps/desktop/renderer/ui/index.ts`, follow `docs/UI-LIBRARY.md`, and run `npm run test:ui` for renderer changes; use packaged functional smoke for significant integrated changes. Do not trigger complete builds on minor changes. The tests reject raw DOM in feature JSX, private imports and styling bypasses without a legacy baseline. Do not treat UI compliance as authorization to develop.

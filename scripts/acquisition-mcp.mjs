@@ -1,0 +1,118 @@
+// End-to-end source refresh and export with real stdio MCP grants.
+// Never writes to the selected repository. Git checks the generated patch in
+// the disposable fixture, without applying it.
+import assert from "node:assert/strict";
+import {randomUUID,createHash} from "node:crypto";
+import {execFileSync} from "node:child_process";
+import {mkdtemp,readFile,writeFile,mkdir,rm} from "node:fs/promises";
+import {join,resolve} from "node:path";
+import {tmpdir} from "node:os";
+import {openPrototypeMcp} from "./prototype-mcp-client.mjs";
+import coreApi from "../apps/desktop/core-client.cjs";
+import access from "../apps/desktop/local-access.cjs";
+
+const binaries=resolve(process.argv[2]||"target/release");
+const exe=name=>join(binaries,name+(process.platform==="win32"?".exe":""));
+const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-refresh-"));
+const root=join(data,"source");
+await mkdir(root);
+const core=new coreApi.CoreClient(exe("architect-core"),join(data,"isolated.sqlite"));
+const events=[];
+const local=new access.LocalAccess(core,data,exe("architect-mcp"),()=>{},event=>events.push(event));
+const remote=new access.LocalAccess(core,data,exe("architect-mcp"),()=>{},()=>{},"remote");
+const clients=[];
+try{
+ const html='<!doctype html><link rel="stylesheet" href="style.css"><main><button id="review">Review</button></main><script type="module" src="./start.js"></script>';
+ const css="/* Heading */\nbutton { color: red }\n\nmain { padding: 2rem }\n";
+ const write=(name,body)=>writeFile(join(root,name),body);
+ await write("index.html",html);await write("style.css",css);
+ await write("start.js",'import "@/Panel"; fetch("/api/tasks");');
+ await write("tsconfig.json",JSON.stringify({compilerOptions:{paths:{"@/*":["./*"]}}}));
+ await write("Panel.tsx",'export function Panel(){return <button>Start</button>}');
+ await write(".env","DO_NOT_IMPORT");await write("secret.ts","never imported");
+ const {id:projectId}=await core.call("project.create",{name:"Source",root});
+ const call=(method,params={})=>core.call(method,{projectId,...params});
+ async function scan(){
+  await call("repository.scan",{full:true});
+  for(let i=0;i<200;i++){
+   await new Promise(r=>setTimeout(r,40));
+   const state=await call("repository.status");
+   if(state.status==="ready")return state.generation;
+  }
+  throw Error("Scan did not complete");
+ }
+ let generation=await scan();
+ const {scopeId:repositoryScope}=await call("repository.share.info");
+ const grant={architectureShared:true,architectureWrite:true};
+ await local.enable(projectId,false,{...grant,repositoryScope});
+ await remote.enable(projectId,false,{...grant,remoteAcknowledged:true});
+ async function connect(profile){
+  const c=openPrototypeMcp(exe("architect-mcp"),profile.path);
+  clients.push(c);await c.start();return c;
+ }
+ const author=await connect(local),noRepo=await connect(remote);
+ const name="acquire_prototype",id=randomUUID(),requestId=randomUUID();
+ const acquire=(operation,args={})=>author.call(name,{operation,generation,...args});
+ const read=(revision,path)=>author.call("read_prototype_source",{id,revision,path,budgetBytes:16000});
+ const update=async(revision,path,text)=>author.call("edit_prototype_source",{id,revision,requestId:randomUUID(),operations:[{op:"put",path,text,expectedHash:(await read(revision,path)).hash}]});
+ await noRepo.denied(name,{operation:"discover",generation});
+ await remote.enable(projectId,false,{...grant,repositoryScope,architectureWrite:false,remoteAcknowledged:true});
+ const noWrite=await connect(remote);
+ await noWrite.denied(name,{operation:"import",id,requestId,generation});
+ assert.deepEqual((await acquire("discover")).entries,["index.html"]);
+ assert.equal((await author.raw(name,{operation:"discover",generation:randomUUID()})).isError,true);
+ const initial=await acquire("import",{id,requestId});
+ assert.equal(initial.revision,"1");assert.equal(initial.acquisition.files,4);
+ assert.deepEqual(await acquire("import",{id,requestId}),initial);
+ assert.equal((await author.raw(name,{operation:"import",id,requestId,generation,name:"Different"})).isError,true);
+ const {items,manifest}=await read("1");
+ assert.equal(manifest.provenance.aliases["start.js"]["@/Panel"],"Panel.tsx");
+ assert.ok(!items.some(f=>[".env","secret.ts"].includes(f.path)));
+ assert.match((await read("1","architect-fixture.js")).text,/\/api\/tasks/);
+ const button=(await read("1","index.html")).text.match(/<button data-architect-id="([^"]+)"/)[1];
+ const location=await author.call("resolve_prototype_element",{reference:"architect:element/"+id+"/"+button+"?r=1"});
+ assert.equal(location.path,"index.html");
+ const instance=await author.call("resolve_prototype_element",{reference:"architect:element/"+id+"/"+button+"?r=1&i=Main+list%2B1"});
+ assert.equal(instance.instance,"Main list+1");
+ const library=await acquire("publish",{id:randomUUID(),entry:"Panel.tsx",component:"Panel",requestId:randomUUID()});
+ assert.equal(library.source.component,true);
+ const published=await author.call("read_prototype_source",{id:library.id,revision:"1"});
+ assert.equal(published.manifest.entry,"architect-component.tsx");
+ assert.deepEqual(published.manifest.component.exports,["Panel"]);
+ assert.ok(published.manifest.dependencies["react-dom"]);
+ const unchanged=await acquire("refresh",{id,revision:"1",requestId:randomUUID()});
+ assert.equal(unchanged.unchanged,true);assert.equal(unchanged.acquisition.parsed,0);
+ const edited=await update("1","style.css",css.replace("red","green"));
+ const upstream=css.replace("2rem","4rem");
+ await write("style.css",upstream);
+ const refreshArgs={operation:"refresh",generation,id,revision:edited.revision,requestId:randomUUID()};
+ assert.equal((await author.raw(name,refreshArgs)).isError,true,"unscanned bytes");
+ generation=await scan();
+ const refreshed=await acquire("refresh",{...refreshArgs,generation});
+ assert.equal(refreshed.acquisition.parsed,1);
+ assert.equal((await read("3","style.css")).text,upstream.replace("red","green"));
+ assert.equal((await read("1","style.css")).text,css);
+ const label="Prova 🌊".repeat(220);
+ const design=await update("3","index.html",(await read("3","index.html")).text.replace("Review",label));
+ const approvedPaths=["index.html","style.css"];
+ let offset=0,patch="",pages=0;
+ do{
+  const result=await acquire("diff",{id,revision:design.revision,approvedPaths,offset,budgetBytes:1024});
+  patch+=result.diff;offset=result.nextOffset;pages++;
+  if(!offset)assert.equal(result.hash,createHash("sha256").update(patch).digest("hex"));
+ }while(offset!=null);
+ assert.ok(pages>1&&patch.includes(label)&&patch.includes("green")&&!patch.includes("data-architect-id"));
+ execFileSync("git",["apply","--check","-"],{input:patch,cwd:root,windowsHide:true});
+ assert.equal(await readFile(join(root,"index.html"),"utf8"),html);
+ await write("style.css",upstream.replace("red","blue"));
+ generation=await scan();
+ const conflict=await acquire("refresh",{id,revision:design.revision,requestId:randomUUID()});
+ assert.equal(conflict.saved,false);assert.deepEqual(conflict.conflicts,["style.css"]);
+ assert.equal((await read(design.revision,"style.css")).text,upstream.replace("red","green"));
+ assert.equal((await author.raw(name,{operation:"diff",id,revision:design.revision,approvedPaths,generation})).isError,true);
+ assert.ok(events.every(e=>e.id&&e.revision));
+ console.log("PASS isolated acquisition, exact grants, retry, editable fixtures, library, F1, refresh, conflict preservation, Unicode patch and git apply --check");
+}finally{
+ await Promise.all(clients.map(c=>c.close()));local.disable();remote.disable();core.stop();
+ await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+}

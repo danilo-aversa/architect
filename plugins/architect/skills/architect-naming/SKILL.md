@@ -4,6 +4,8 @@ description: Maintain consistent terminology, identifiers, naming conventions, c
 ---
 # Naming and terminology
 
+When a module name reflects an older architecture, check the selected call path before naming the current responsibility. Record the domain term, actual identifier and the scope in which the old name still applies. Distinguish the state owner from the transport, and a draft from its published revision.
+
 Retrieve the project's current naming/language conventions or glossary entries only for the affected domain. Follow existing canonical terminology rather than inventing synonyms. If no convention exists, use the baseline below and propose a reusable decision when the choice has broad impact.
 
 - Canonical project records and UI/API labels default to English; respond to the user in their language. Explicit project locale/style and user instructions take precedence. Do not translate stable identifiers, file paths, code symbols, enum keys, API names or official product names.

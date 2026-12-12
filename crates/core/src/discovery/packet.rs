@@ -3,6 +3,9 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+// Cost of adding the escaped packetRevision field with a 24-character stamp.
+pub(super) const SHORT_REVISION_BYTES: usize = 48;
+
 // Every optional packet field belongs to exactly one replaceable group.
 // Missing keys in a changed group are explicitly removed from the prior view.
 const GROUPS: &[&[&str]] = &[
@@ -109,6 +112,7 @@ mod tests {
         let first = finish(packet.clone(), &scope, "goal", None, 1024).unwrap();
         let token = first["packetRevision"].as_str().unwrap();
         assert_eq!(token.len(), 24);
+        assert_eq!(context::wire_size(&first).unwrap() - context::wire_size(&packet).unwrap(), SHORT_REVISION_BYTES);
         assert_eq!(first["linkedKnowledge"], packet["linkedKnowledge"]);
         assert_eq!(
             finish(packet.clone(), &scope, "goal", Some(token), 1024).unwrap()["unchanged"],

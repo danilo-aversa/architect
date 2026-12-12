@@ -109,8 +109,14 @@ class PrototypeRuntime{
  }
  vendorData(){
   if(!this.vendor){const dir=join(__dirname,"../../build/prototype-vendor");const manifest=JSON.parse(readFileSync(join(dir,"manifest.json"),"utf8"));
-   const files=new Map(manifest.files.map(n=>[n,readFileSync(join(dir,n))]));
-   this.vendor={manifest,files};}
+   const allowed=new Set(manifest.files),cache=new Map();
+   // Only read the browser dependencies requested by a guest. Large font
+   // families have many Unicode subsets that most previews never request.
+   this.vendor={manifest,files:{get(name){
+    if(!allowed.has(name))return;
+    if(!cache.has(name))cache.set(name,readFileSync(join(dir,name)));
+    return cache.get(name);
+   }}};}
   return this.vendor;
  }
  configureSession(s,mounts){
@@ -142,7 +148,8 @@ class PrototypeRuntime{
      const ref=/^\/\.architect\/r\/(\d+)\//.exec(new URL(req.referrer||origin).pathname);
      const rev=versioned?.[1]||ref?.[1]||scope.current;const built=scope.revisions.get(rev);if(!built)return new Response(null,{status:404});
      if(versioned)path=versioned[2];
-     const asset=built.files.get(path);
+     const asset=built.files.get(path)??(!versioned&&built.webRoot!==undefined?
+      built.files.get(built.webRoot+path)??built.files.get("public/"+path):undefined);
      if(asset){mime=asset.mime;bytes=asset.bytes;if(u.searchParams.has("module")&&!JS.test(path)){bytes=assetModule(path,bytes);mime="text/javascript";}}
      else if(path===built.page){bytes=built.html;mime="text/html";}
      // Same-origin history routes resolve to the entry page only on document requests.
@@ -182,7 +189,9 @@ class PrototypeRuntime{
   let offset=0,manifest;const files=new Map(),hashes=new Map();let total=0;
   do{const page=await read({offset,limit:512});check();manifest??=page.manifest;
    if(String(page.revision)!==p.revision)throw Error("Source revision changed");
-   for(const f of page.items){if(files.has(f.path)||!Number.isSafeInteger(f.size)||f.size<0||(total+=f.size)>limits.bytes)throw Error("Source tree exceeds the configured build size");
+   for(const f of page.items){
+    if(manifest?.provenance?.acquisition==="repository-v1"&&/^\.acquired\/[a-f0-9]{64}\.base$/.test(f.path))continue;
+    if(files.has(f.path)||!Number.isSafeInteger(f.size)||f.size<0||(total+=f.size)>limits.bytes)throw Error("Source tree exceeds the configured build size");
     const previous=prior?.raw.get(f.path);let bytes;
     if(previous?.hash===f.hash)bytes=previous.bytes;else{
      const parts=[];let cursor=0;
@@ -214,8 +223,28 @@ class PrototypeRuntime{
    const moduleEntry=JS.test(manifest.entry);if(!moduleEntry&&!/\.html?$/i.test(manifest.entry))throw Error("Entry must be HTML or a web module");
    const page=moduleEntry?".architect-entry.html":manifest.entry;
    if(moduleEntry&&raw.has(page))throw Error("Entry path conflicts with generated module document");
-   const html=moduleEntry?'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><div id="root"></div><script type="module" src="./'+manifest.entry.split("/").map(encodeURIComponent).join("/")+'"></script></body></html>':undefined;
-   const result={files,raw,manifest,page,html,transforms,total,toolchain:built.toolchain};
+   let html=moduleEntry?'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><div id="root"></div><script type="module" src="./'+manifest.entry.split("/").map(encodeURIComponent).join("/")+'"></script></body></html>':undefined;
+   let webRoot;
+   if(manifest.provenance?.acquisition==="repository-v1"){
+    webRoot=page.slice(0,page.lastIndexOf("/")+1);
+    for(const [path,f] of files)if(/\.css$/i.test(path)){
+     const css=f.bytes.toString("utf8").replace(/(["'])(@fontsource\/[a-z0-9-]+\/\d+\.css)\1/g,(match,quote,spec)=>
+      Object.hasOwn(v.styles??{},spec)?quote+"/.architect/vendor/"+v.styles[spec]+quote:match);
+     files.set(path,{...f,bytes:Buffer.from(css)});
+    }
+    // Load editable, guest-only fixtures before the application's first script.
+    // Original HTML and source positions remain identical in the revision store.
+    if(files.has("architect-fixture.js")){
+     const inject=(source,path)=>{
+      const tag='<script src="'+"../".repeat(path.split("/").length-1)+'architect-fixture.js"></script>';
+      const index=source.search(/<script[\s>]|<\/head\s*>|<body[\s>]/i);
+      return index<0?tag+source:source.slice(0,index)+tag+source.slice(index);
+     };
+     if(moduleEntry)html=inject(html,page);
+     for(const [path,f] of files)if(/\.html?$/i.test(path))files.set(path,{...f,bytes:Buffer.from(inject(f.bytes.toString("utf8"),path))});
+    }
+   }
+   const result={files,raw,manifest,page,html,webRoot,transforms,total,toolchain:built.toolchain};
    const current=await this.available(p,valid);
    if(current){
     const observed=current.revision===p.revision?current:await this.core.call("architecture.revision",{projectId:p.projectId,id:p.id,revision:p.revision});valid();result.designKey=observed.model.ui.key;

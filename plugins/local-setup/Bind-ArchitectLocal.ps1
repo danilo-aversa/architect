@@ -94,7 +94,7 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead($partial)
     try {
         $names = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\','/') })
-        if ($names -notcontains 'plugin.json' -or $names -notcontains 'mcp.json' -or @($names | Where-Object { $_ -match '^skills/[^/]+/SKILL\.md$' }).Count -ne 8) { throw 'Generated ZIP is missing required plugin files.' }
+        if ($names -notcontains 'plugin.json' -or $names -notcontains 'mcp.json' -or @($names | Where-Object { $_ -match '^skills/[^/]+/SKILL\.md$' }).Count -ne 9) { throw 'Generated ZIP is missing required plugin files.' }
         if (@($names | Where-Object { $_ -notmatch '^(plugin\.json|mcp\.json|skills/)' }).Count -gt 0) { throw 'Unexpected archive entry.' }
     } finally { $archive.Dispose() }
     [IO.File]::Move($partial,$target)

@@ -3,6 +3,7 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod acquisition;
 mod anchors;
 #[cfg(test)]
 mod tests;
@@ -391,7 +392,7 @@ fn decode_hex(s: &str) -> Result<Vec<u8>> {
 pub(super) fn dispatch(c: &mut Connection, p: &str, method: &str, a: &Value) -> Result<Value> {
     let shared = method.starts_with("architecture.shared.");
     let op = method.rsplit('.').next().unwrap_or("");
-    if shared && matches!(op, "edit" | "purge") {
+    if shared && matches!(op, "edit" | "purge" | "acquire") {
         ensure!(
             a["architectureWrite"] == true,
             "Architecture write sharing not enabled"
@@ -403,6 +404,7 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, method: &str, a: &Value) -> 
         2 * 1024 * 1024
     };
     match op {
+        "acquire" => acquisition::dispatch(c,p,a,b),
         "edit" => edit(c, p, a, b),
         "read" => read(c, p, a, b),
         "resolve" => anchors::resolve(c, p, a, b),
@@ -688,12 +690,16 @@ fn delete_unused_blobs(c:&Connection,p:&str)->Result<()> {
 }
 
 fn edit(c: &mut Connection, p: &str, a: &Value, b: usize) -> Result<Value> {
+    commit(c,p,a,b,None)
+}
+
+fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value,Value)>) -> Result<Value> {
     let i = id(a, "id")?;
     if a.get("upload").is_some() {
         return uploads::stage(c, p, i, a);
     }
     let request = id(a, "requestId")?;
-    let mut payload = a.clone();
+    let mut payload = acquisition.as_ref().map_or(a,|v| v.0).clone();
     for k in [
         "budgetBytes",
         "architectureWrite",
@@ -892,8 +898,12 @@ fn edit(c: &mut Connection, p: &str, a: &Value, b: usize) -> Result<Value> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .filter(|k| tree.get(*k) != before.get(*k))
+        .filter(|k| acquisition.is_none() || !k.starts_with(".acquired/"))
         .collect::<Vec<_>>();
     let mut receipt = json!({"id":i,"projectId":p,"revision":saved["revision"],"saved":true,"source":src,"changedCount":changes.len(),"changedPaths":changes.iter().take(12).collect::<Vec<_>>()});
+    if let Some((_,summary))=acquisition {
+        receipt["acquisition"]=summary;
+    }
     if !context::fits(&receipt, b)? {
         receipt.as_object_mut().unwrap().remove("changedPaths");
     }

@@ -249,3 +249,34 @@ pub struct SourcePreview {
     pub element: Option<PreviewElement>,
     pub budget_bytes: Option<u32>,
 }
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum AcquisitionOperation {
+    Discover,
+    Import,
+    Refresh,
+    Diff,
+    Publish,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AcquirePrototype {
+    operation: AcquisitionOperation,
+    /// Repository snapshot from repository_overview.
+    generation: String,
+    /// New prototype UUID for import or publish. Existing UUID for refresh or diff.
+    id: Option<String>,
+    request_id: Option<String>,
+    revision: Option<String>,
+    name: Option<String>,
+    /// Optional indexed HTML or application module path. For publish, the exported component module.
+    entry: Option<String>,
+    /// Named export for a reusable Design Library component (publish only).
+    component: Option<String>,
+    /// Explicit selection of acquired source paths to export at this revision.
+    approved_paths: Option<Vec<String>>,
+    offset: Option<u64>,
+    budget_bytes: Option<u32>,
+}

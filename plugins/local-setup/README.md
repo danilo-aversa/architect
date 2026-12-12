@@ -1,6 +1,6 @@
 # Architect Local — configurazione privata Windows
 
-Questo archivio contiene le otto Skill canoniche e un binder PowerShell. Non è ancora un plugin collegato al tuo computer.
+Questo archivio contiene le Skill canoniche e un binder PowerShell. Non è ancora un plugin collegato al tuo computer.
 
 1. In Architect, apri AI context → Local connection, premi **Copy client configuration**. La configurazione è permanente; puoi autorizzare il progetto anche dopo l'installazione. La configurazione contiene i percorsi, non il token.
 2. Estrai questo archivio in una directory scelta da te, apri PowerShell nella cartella estratta ed esegui (sostituisci il percorso):
@@ -8,7 +8,7 @@ Questo archivio contiene le otto Skill canoniche e un binder PowerShell. Non è 
     .\Bind-ArchitectLocal.ps1 -OutputZip "H:\Architect\Plugins\Architect-Local.zip"
 
    Il binder legge il JSON appena copiato negli appunti. In alternativa salva il solo JSON di configurazione copiato in un file e usa il parametro -ClientConfigPath. Non fornire il file mcp-local.json: contiene il grant privato.
-3. Il binder verifica i percorsi e genera uno ZIP privato con plugin.json, mcp.json e le otto Skill. Il grant resta nella sua directory privata. Tieni il pacchetto nel tuo ambiente locale.
+3. Il binder verifica i percorsi e genera uno ZIP privato con plugin.json, mcp.json e le Skill. Il grant resta nella sua directory privata. Tieni il pacchetto nel tuo ambiente locale.
 4. Per installare in Codex, usa invece `-OutputMarketplace` per generare una cartella marketplace privata pronta:
 
     .\Bind-ArchitectLocal.ps1 -OutputMarketplace "H:\Architect\Plugins\Architect-Local-Codex"

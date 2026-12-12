@@ -134,23 +134,40 @@ fn successor_path(c: &Connection, p: &str, start: &str, a: &Value) -> Result<Val
         JOIN decision_links l ON l.project_id=?1 AND l.predecessor_id=path.id AND l.corrected_at IS NULL
         JOIN notes n ON n.project_id=l.project_id AND n.id=l.successor_id
         WHERE path.depth<?3 AND n.kind='Decision' AND n.visibility='AI' AND n.archived=0
-    ) SELECT id,title,revision,(SELECT ai_seq FROM projects WHERE id=?1) FROM path ORDER BY depth")?;
+    ) SELECT path.id,path.title,path.revision,(SELECT ai_seq FROM projects WHERE id=?1),
+        tip.summary,tip.provenance
+      FROM path LEFT JOIN notes tip ON tip.project_id=?1 AND tip.id=path.id
+        AND path.depth=(SELECT max(depth) FROM path) AND path.depth>0 AND path.depth<?3
+        AND length(CAST(tip.summary AS BLOB)) BETWEEN 1 AND 384
+      ORDER BY path.depth")?;
     let mut rows = statement.query(params![p,start,(limit+1) as i64])?;
     let root = rows.next()?.context("Visible decision not found")?;
     let revision = root.get::<_,i64>(2)?.to_string();
     let change_cursor = root.get::<_,i64>(3)?.to_string();
     let mut successors = Vec::new();
+    let mut details = None;
     while let Some(row) = rows.next()? {
         let title: String = row.get(1)?;
         successors.push(json!({"id":row.get::<_,String>(0)?,"revision":row.get::<_,i64>(2)?.to_string(),
             "title":context::clip(&title,120)}));
+        if let Some(summary) = row.get::<_,Option<String>>(4)? {
+            details = Some((summary,row.get::<_,String>(5)?));
+        }
     }
     let budget = context::budget(a);
     for count in (0..=limit.min(successors.len())).rev() {
         let more = count < successors.len();
         if count == 0 && more { break; }
-        let page = json!({"id":start,"revision":revision,"changeCursor":change_cursor,"successors":&successors[..count],
+        let mut page = json!({"id":start,"revision":revision,"changeCursor":change_cursor,"successors":&successors[..count],
             "nextFromId":if more { &successors[count-1]["id"] } else { &Value::Null }});
+        // Add only a complete summary of the last visible successor. Always
+        // retain the same number of pointers and the same continuation.
+        if let Some((summary,provenance)) = details.take().filter(|_| !more && count > 0) {
+            page["successors"][count-1]["summary"] = json!(summary);
+            page["successors"][count-1]["provenance"] = json!(provenance);
+            if context::fits(&page,budget)? { return Ok(page); }
+            page["successors"][count-1] = successors[count-1].clone();
+        }
         if context::fits(&page,budget)? { return Ok(page); }
     }
     bail!("Budget too small for successor path")
@@ -304,7 +321,7 @@ mod tests{
         let mut links = Vec::new();
         for (index,id) in ids.iter().enumerate() {
             save_note(&mut c,&json!({"projectId":p,"id":id,"kind":"Decision","title":format!("Policy {index}"),
-                "visibility":"AI","summary":"","body":"Declared policy","provenance":"Declared"})).unwrap();
+                "visibility":"AI","summary":format!("Transfer policy {index}"),"body":"Declared policy","provenance":"Declared"})).unwrap();
             if index > 0 {
                 let predecessor = &ids[index-1];
                 let prior = get_note(&c,&p,predecessor).unwrap();
@@ -318,6 +335,18 @@ mod tests{
         let initial = shared_links(&c,&query).unwrap();
         assert!(context::fits(&initial,1024).unwrap());
         assert!(!initial["nextFromId"].is_null());
+        assert!(!initial.to_string().contains("Transfer policy"));
+        let last = shared_links(&c,&json!({"projectId":p,"id":ids[22],"followSuccessors":true,"limit":3})).unwrap();
+        assert_eq!(last["nextFromId"],Value::Null);
+        assert!(last["successors"][0].get("summary").is_none());
+        assert_eq!(last["successors"][2]["summary"],"Transfer policy 25");
+        assert_eq!(last["successors"][2]["provenance"],"Declared");
+        let tight = shared_links(&c,&json!({"projectId":p,"id":ids[22],"followSuccessors":true,
+            "budgetBytes":context::wire_size(&last).unwrap()-1})).unwrap();
+        assert_eq!(tight["nextFromId"],Value::Null);
+        assert_eq!(tight["successors"][2]["id"],ids[25]);
+        assert!(tight["successors"][2].get("summary").is_none());
+        assert!(tight["successors"][2].get("provenance").is_none());
         let mut all = Vec::new();
         loop {
             let page = shared_links(&c,&query).unwrap();
@@ -342,6 +371,7 @@ mod tests{
         let stopped=shared_links(&c,&query).unwrap();
         assert_ne!(stopped["changeCursor"],initial["changeCursor"]);
         assert_eq!(stopped["successors"].as_array().unwrap().len(),1);
+        assert_eq!(stopped["successors"][0]["summary"],"Transfer policy 1");
         assert_eq!(stopped["nextFromId"],Value::Null);
         assert!(!stopped.to_string().contains(&ids[2]));
         assert!(!stopped.to_string().contains("Internal editorial text"));
@@ -457,6 +487,47 @@ mod tests{
         assert_eq!(shared_links(&c,&args).unwrap()["items"],json!([]));
         assert!(context::dispatch(&mut c,"context.get",&args).unwrap().get("supersededBy").is_none());
     }
+    #[test]
+    fn compact_decision_hit_keeps_the_replacement_and_original_passage() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c);
+        let prefix = "Change history. Zürich. 南駅 ".repeat(110);
+        let title = "ADR-014 — Preserve invoice references when exporting a ledger to another workspace";
+        let old = save_note(c,&json!({"projectId":p,"id":uid(),"title":title,"kind":"Decision",
+            "visibility":"AI","provenance":"Declared","summary":"Legacy invoice number",
+            "body":format!("{prefix}DEPRECATED784 on an invoice line")}))?;
+        let new = save_note(c,&json!({"projectId":p,"id":uid(),"title":"Stable ID","kind":"Decision",
+            "visibility":"AI","provenance":"Inferred","summary":"Use the stable invoice ID.","body":"Updated"}))?;
+        let link = supersede(c,&p,&json!({"id":old["id"],"revision":old["revision"],"linkId":uid(),
+            "successorId":new["id"],"successorRevision":new["revision"],"rationale":"Internal editorial text"}))?;
+        let args = json!({"projectId":p,"query":"DEPRECATED784","budgetBytes":512,"limit":1});
+        let page = context::dispatch(c,"context.search",&args)?;
+        assert!(context::fits(&page,512)?);
+        let hit = &page["items"][0];
+        assert_eq!(hit["id"],old["id"]);
+        assert_eq!(hit["supersededBy"]["id"],new["id"]);
+        let passage = context::dispatch(c,"context.get",&json!({"projectId":p,"id":hit["id"],
+            "revision":hit["revision"],"bodyOffset":hit["bodyOffset"],"budgetBytes":1024}))?;
+        assert!(hit["bodyOffset"].as_u64().unwrap() > 3000);
+        assert!(passage["body"].as_str().unwrap().contains("DEPRECATED784"));
+        assert_eq!(hit["truncatedFields"],json!(["title"]));
+        assert!(title.starts_with(hit["title"].as_str().unwrap()));
+        let trail = json!({"projectId":p,"id":old["id"],"followSuccessors":true});
+        let path = shared_links(c,&trail)?;
+        assert_eq!(path["successors"][0]["revision"],hit["supersededBy"]["revision"]);
+        assert_eq!(path["successors"][0]["provenance"],"Inferred");
+        assert!(!path.to_string().contains("Internal editorial text"));
+        let mut current = get_note(c,&p,new["id"].as_str().unwrap())?;
+        current["summary"] = json!("東京".repeat(75));
+        save_note(c,&current)?;
+        let changed = shared_links(c,&trail)?;
+        assert_ne!(changed["changeCursor"],path["changeCursor"]);
+        assert!(changed["successors"][0].get("summary").is_none());
+        correct(c,&p,&json!({"linkId":link["id"],"correction":"Wrong link"}))?;
+        assert!(context::dispatch(c,"context.search",&args)?["items"][0].get("supersededBy").is_none());
+        Ok(())
+    }
+
     #[test]
     fn search_filters_by_visible_successor_across_query_paths() -> Result<()> {
         let mut c = init(Connection::open_in_memory()?)?;
