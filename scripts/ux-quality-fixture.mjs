@@ -26,6 +26,7 @@ const examples=[
  ["R06","icon-name",property(role("Icon example"),"hasAccessibleName",{allowed:[true]})],
  ["R07","component-present",exists({componentKey:"component.button"})],
  ["R07","fixture-width",property(role("Synchronize"),"width",{range:{min:140,max:160}})],
+ ["R07","fixture-color",property(role("Synchronize"),"backgroundColor",{allowed:["#fff"]})],
  ["R08","active-fill",match(key("active-tab"),key("tab-content"),"same")],
  ["R08","inactive-fill",match(key("inactive-tab"),key("tab-content"),"different")],
  ["R08","active-seam",geometry(key("active-tab"),key("tab-content"),"seamBelow")],
@@ -51,7 +52,7 @@ export async function verifyQualityFixture(page,inspect){
   .wb-window-controls{position:absolute;top:0;${bad?"left:0":"right:0"}}
   button{height:36px;color:#141414;background:#fff}
   #selection{position:relative;background:#e8e8e8;border:0;${bad?"border-left:3px solid #125ddd;":""}}
-  #synchronize{width:${bad?100:150}px}.wb-browser-tabs{display:flex;height:36px}
+  #synchronize{width:${bad?100:150}px;background:${bad?"#222":"#fff"}}.wb-browser-tabs{display:flex;height:36px}
   .wb-browser-tab[data-active=true]{background:${bad?"rgb(240, 240, 240)":"rgb(250, 250, 250)"}}
   .wb-browser-tab[data-active=false]{background:${bad?"rgb(250, 250, 250)":"rgb(230, 230, 230)"}}
   .wb-browser-tab-content{height:40px;background:rgb(250, 250, 250);margin-top:${bad?8:0}px}
@@ -87,8 +88,45 @@ export async function verifyQualityFixture(page,inspect){
  for(const id of ["R01","R02","R03","R04","R05","R06","R07","R08","R09"]){
   assert.ok([...badOutcomes].some(([rule,v])=>rule.startsWith(id+"/")&&v.includes("fail")),`Fault fixture did not detect ${id}: ${JSON.stringify([...badOutcomes])}`);
  }
+ assert.deepEqual(badOutcomes.get("R07/fixture-color"),["fail"]);
  const unknownRule={id:"unknown/focus",revision:"1",rule:{severity:"error",assertion:{kind:"interaction",journey:"shell-keyboard",step:"tab-focus"}}};
  const unknown=await inspectRules(page,inspect,[unknownRule],"web-fixture");
  assert.equal(outcomes(unknown).get(unknownRule.id)?.[0],"unknown");
+ // Counting many controls must not consume all measurements needed by later comparisons.
+ const countRules=Array.from({length:12},(_,i)=>({id:"count-"+i,revision:"1",rule:{severity:"error",
+  assertion:{kind:"count",target:role("Batch "+i),range:{min:64,max:64}}}}));
+ await page.setContent(Array.from({length:768},(_,i)=>'<button aria-label="Batch '+Math.floor(i/64)+'"></button>').join("")+
+  '<div><button>Save</button><button>Reset</button></div>');
+ const mixed=await inspectRules(page,inspect,[...countRules,
+  {id:"exists",revision:"1",rule:{severity:"error",assertion:exists(role("Save"))}},
+  {id:"geometry",revision:"1",rule:{severity:"error",assertion:geometry(role("Save"),role("Reset"),"alignTop")}},
+ ],"many-controls");
+ assert.equal(mixed.coverage.authored.observed,14);
+ assert.equal(mixed.summary.pass,14);
+ await verifyDiagnosticCoverage(page,inspect);
  return [...new Set(examples.map(([id])=>id))];
+}
+async function verifyDiagnosticCoverage(page,inspect){
+ await page.setContent('<pre tabindex="-1" style="overflow:auto;width:80px;height:40px">Content that scrolls horizontally</pre><button style="position:absolute;top:2000px">Offscreen</button>');
+ const rules=["scrollable-region-focus","target-size","covered-control","control-overlap","control-name"].map(diagnostic=>({
+  id:"coverage/"+diagnostic,revision:"1",rule:{severity:"error",assertion:{kind:"diagnostics",diagnostic}},
+ }));
+ for(const deep of [false,true]){
+  const observed=await inspect(page,{deep,qualityTargets:[]});
+  const result=quality.reportQuality({},observed,rules,new Map());
+  const outcome=code=>result.groups.find(g=>g.rule.id==="coverage/"+code)?.occurrences[0].outcome;
+  assert.equal(outcome("scrollable-region-focus"),deep?"warning":"unknown");
+  for(const code of ["target-size","covered-control","control-overlap"])assert.equal(outcome(code),"notApplicable");
+  assert.equal(result.summary.pass,1);
+ }
+ const controls="<button>Action</button>".repeat(5);
+ const surface=content=>'<div class="ar-page-body" style="width:520px;height:350px"><div class="arch-detail" style="height:100%">'+controls+content+'</div></div>';
+ await page.setContent(surface(""));
+ const sparse=await inspect(page,{deep:true});
+ assert.equal(sparse.findings.filter(f=>f.rule==="unused-surface").length,1);
+ assert.equal(sparse.metrics.regions.filter(r=>r.type==="surface").length,2);
+ await page.setContent(surface('<canvas width="500" height="300"></canvas>'));
+ await page.evaluate(()=>document.querySelector("canvas").getContext("2d").fillRect(0,0,500,300));
+ const filled=await inspect(page,{deep:true});
+ assert.ok(!filled.findings.some(f=>f.rule==="unused-surface"));
 }

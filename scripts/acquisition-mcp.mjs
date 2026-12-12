@@ -30,6 +30,19 @@ try{
  await write("tsconfig.json",JSON.stringify({compilerOptions:{paths:{"@/*":["./*"]}}}));
  await write("Panel.tsx",'export function Panel(){return <button>Start</button>}');
  await write("embed.tsx",`export function Embed(){return <><iframe src={ok ? "./drawing-layout.html" : "https://example.test?token=hidden"}/><iframe srcDoc="inline"/></>}`);
+ await mkdir(join(root,"app","public"),{recursive:true});
+ await mkdir(join(root,"public"));
+ await write("public/catalog.json",'{"name":"wrong project"}');
+ await write("app/public/catalog.json",'{"name":"local"}');
+ await write("public/info.svg",'<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+ await write("app/resources.ts",[
+  'const prefix=import.meta.env.BASE_URL;',
+  'const suffix=active?"?secret="+token:"";',
+  'fetch(prefix+"catalog.json"+suffix);',
+  'fetch(`${prefix}info.svg`);',
+  'fetch(prefix+"bundle.zip"+suffix);',
+  'fetch(import.meta.env.BASE_URL+"api/people");'
+ ].join("\n"));
  await write("unavailable.ts",'import "@fontsource/jetbrains-mono/600.css";');
  await write(".env","DO_NOT_IMPORT");await write("secret.ts","never imported");
  const git=(...args)=>execFileSync("git",args,{cwd:root,windowsHide:true,encoding:"utf8"}).trim();
@@ -77,6 +90,17 @@ try{
  const frames=JSON.parse(embedded.text).files["embed.tsx"];
  assert.equal(frames.inlineFrame,true);
  assert.deepEqual(frames.frames,["./drawing-layout.html","external document"]);
+ const resources=await acquire("import",{id:randomUUID(),requestId:randomUUID(),entry:"app/resources.ts"});
+ assert.equal(resources.acquisition.files,3);
+ assert.equal(resources.acquisition.missing,1);
+ const result=await author.call("read_prototype_source",{id:resources.id,revision:"1",path:"architect-acquisition.json"});
+ assert.doesNotMatch(result.text,/secret|token/);
+ const inventory=JSON.parse(result.text);
+ assert.deepEqual(Object.keys(inventory.files),["app/public/catalog.json","app/resources.ts","public/info.svg"]);
+ assert.equal(inventory.files["app/resources.ts"].dynamic,false);
+ assert.deepEqual(inventory.files["app/resources.ts"].endpoints,["/api/people"]);
+ assert.match(inventory.missing[0],/bundle\.zip$/);
+ console.log("PASS nested public precedence, repository fallback, optional cache query and missing binary");
  const initial=await acquire("import",{id,requestId});
  assert.equal(initial.revision,"1");assert.equal(initial.acquisition.files,4);
  assert.deepEqual(await acquire("import",{id,requestId}),initial);

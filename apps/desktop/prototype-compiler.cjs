@@ -7,6 +7,16 @@ const JS=/\.(?:[cm]?js|jsx|tsx?)$/i;
 const CSS=/\.css$/i;
 const mimeFor=p=>({".html":"text/html",".htm":"text/html",".css":"text/css",".js":"text/javascript",".mjs":"text/javascript",".jsx":"text/javascript",".ts":"text/javascript",".tsx":"text/javascript",".json":"application/json",".svg":"image/svg+xml",".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".gif":"image/gif",".ico":"image/x-icon",".avif":"image/avif",".woff":"font/woff",".woff2":"font/woff2",".ttf":"font/ttf",".otf":"font/otf",".wav":"audio/wav",".mp3":"audio/mpeg",".ogg":"audio/ogg",".mp4":"video/mp4",".webm":"video/webm",".wasm":"application/wasm"}[posix.extname(p).toLowerCase()]||"application/octet-stream");
 
+// The compiler and protocol must prefer the same saved files when the
+// application is nested or a component has been copied into another design.
+function applicationRoots(manifest){
+ const root=entry=>typeof entry==="string"?entry.slice(0,entry.lastIndexOf("/")+1):"";
+ const webRoot=manifest.provenance?.acquisition==="repository-v1"?root(manifest.component?.module??manifest.entry):undefined;
+ const pins=(manifest.libraryPins??[]).filter(p=>p?.acquisition==="repository-v1"&&p.into)
+  .map(p=>({prefix:p.into+"/",root:root(p.module)}));
+ return {webRoot,pins};
+}
+
 function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
  const ts=require(compilerPath);
  const identity="architect-web-v1-ts"+ts.version;if(manifest.toolchain&&manifest.toolchain!==identity)throw Error("Required prototype toolchain unavailable: "+manifest.toolchain);
@@ -37,9 +47,11 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
    aliases[from]=targets;
   }
  }
- const environment={MODE:"production",DEV:false,PROD:true,SSR:false,BASE_URL:"/"};
+ const {webRoot,pins}=applicationRoots(manifest);
+ const defaults={MODE:"production",DEV:false,PROD:true,SSR:false,BASE_URL:"/"};
+ const environment={...defaults};
  if(acquired)for(const [key,value] of Object.entries(manifest.provenance.browserEnv??{}))if(/^VITE_[A-Z0-9_]+$/.test(key)&&typeof value==="string")environment[key]=value;
- const context=createHash("sha256").update(JSON.stringify([ts.version,manifest.entry,acquired,environment,aliases,[...paths].sort(),deps,vendor,descriptors.map(f=>f.hash)])).digest("hex");
+ const context=createHash("sha256").update(JSON.stringify([ts.version,manifest.entry,acquired,webRoot,pins,environment,aliases,[...paths].sort(),deps,vendor,descriptors.map(f=>f.hash)])).digest("hex");
  const packageName=s=>s.startsWith("@")?s.split("/").slice(0,2).join("/"):s.split("/")[0];
  function specifier(spec,from){
   // Keep resource semantics separate from lookup. A published component
@@ -70,10 +82,16 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
   const normalized=posix.normalize(spec.startsWith("/")?spec.slice(1):posix.join(posix.dirname(from),spec)).replace(/\/$/,"");
   const nodeNext=/\.m?js$/.test(normalized)?[".ts",".tsx",".jsx"].map(ext=>normalized.replace(/\.m?js$/,ext)):[];
   const options=[normalized,...nodeNext,...[".ts",".tsx",".jsx",".js",".mjs",".json","/index.ts","/index.tsx","/index.js","/index.jsx"].map(ext=>normalized+ext)];
-  if(acquired&&!mapped&&rooted){
-   const root=posix.dirname(manifest.entry);
-   if(root!==".")options.unshift(...options.map(p=>posix.join(root,p)));
-   options.push(posix.join("public",normalized));
+  if(!mapped&&rooted){
+   const pin=pins.find(p=>from.startsWith(p.prefix));
+   const root=pin?.root??webRoot;
+   if(root!==undefined){
+    const prefix=pin?.prefix??"";
+    const relative=options.splice(0);
+    for(const dir of new Set([root,root+"public/","public/",""])){
+     options.push(...relative.map(path=>prefix+dir+path));
+    }
+   }
   }
   const found=options.find(p=>paths.has(p));
   if(!found)throw Error(from+": source import not found: "+spec);
@@ -87,9 +105,14 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
  // import/export declarations in the emitted program against the saved tree.
  function rewrite(code,from){
   const tree=ts.createSourceFile(from+".mjs",code,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),replacements=[];
+  const pin=pins.find(p=>from.startsWith(p.prefix));
+  // A pin has its own revision-relative base. Do not inherit VITE_ settings
+  // from either the original project or the consuming application.
+  const base=pin&&("../".repeat(from.slice(pin.prefix.length).split("/").length-1)||"./");
+  const env=pin?"({..."+JSON.stringify(defaults)+",BASE_URL:new URL("+JSON.stringify(base)+",import.meta.url).href})":"("+JSON.stringify(environment)+")";
   function walk(n){let lit;
-   if(acquired&&ts.isPropertyAccessExpression(n)&&n.expression.kind===ts.SyntaxKind.MetaProperty&&n.name.text==="env"){
-    replacements.push([n.getStart(tree),n.getEnd(),"("+JSON.stringify(environment)+")"]);
+   if((acquired||pin)&&ts.isPropertyAccessExpression(n)&&n.expression.kind===ts.SyntaxKind.MetaProperty&&n.name.text==="env"){
+    replacements.push([n.getStart(tree),n.getEnd(),env]);
     return;
    }
    if(acquired&&ts.isCallExpression(n)&&ts.isPropertyAccessExpression(n.expression)&&n.expression.expression.kind===ts.SyntaxKind.MetaProperty&&n.expression.name.text==="glob"){
@@ -126,7 +149,7 @@ function assetModule(path,bytes,mode){
  if(/\.json$/i.test(path))return "export default JSON.parse("+JSON.stringify(bytes.toString("utf8"))+");";
  return "export default "+url+".href;";
 }
-module.exports={compile,mimeFor,assetModule,JS};
+module.exports={compile,mimeFor,assetModule,JS,applicationRoots};
 if(parentPort){
  try{parentPort.postMessage({result:compile(workerData)});}
  catch(error){parentPort.postMessage({error:String(error.message||error).slice(0,1500)});}

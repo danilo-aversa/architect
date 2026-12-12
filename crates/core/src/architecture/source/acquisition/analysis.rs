@@ -4,6 +4,7 @@ use regex::Regex;
 use std::sync::LazyLock;
 use tree_sitter::Node;
 mod fetch;
+mod urls;
 
 #[derive(Default, serde::Serialize, serde::Deserialize, Clone)]
 pub(super) struct Facts {
@@ -197,8 +198,14 @@ fn srcset_imports(raw: &str, imports: &mut BTreeSet<String>) {
 
 fn literal<'a>(n: Node, src: &'a str) -> Option<&'a str> {
     let s = &src[n.byte_range()];
-    (s.len() >= 2 && (n.kind() == "string" || n.kind() == "template_string" && !s.contains('$')))
-        .then(|| &s[1..s.len() - 1])
+    if !matches!(n.kind(), "string" | "template_string")
+        || s.len() < 2
+        || n.has_error()
+        || n.kind() == "template_string" && s.contains("${")
+    {
+        return None;
+    }
+    s.get(1..s.len() - 1)
 }
 
 // Frame URLs are diagnostics, never import edges. Do not retain external
@@ -213,61 +220,39 @@ fn frame(url: &str) -> String {
     }
 }
 
-// Read only literal branches. Conditions and other expressions are never run.
-fn jsx_urls<'a>(n: Node, src: &'a str, depth: usize, urls: &mut Vec<&'a str>) -> bool {
-    if let Some(value) = literal(n, src) {
-        urls.push(value);
-        return true;
-    }
+// Read only known branches. Conditions and other expressions are never run.
+fn jsx_urls(
+    n: Node,
+    src: &str,
+    bindings: Option<&fetch::Bindings>,
+    depth: usize,
+    urls: &mut Vec<String>,
+) -> bool {
     if depth >= 10 {
         return false;
     }
     match n.kind() {
         "jsx_expression" | "parenthesized_expression" => n
             .named_child(0)
-            .is_some_and(|v| jsx_urls(v, src, depth + 1, urls)),
+            .is_some_and(|v| jsx_urls(v, src, bindings, depth + 1, urls)),
         "ternary_expression" => {
             let mut complete = true;
             for field in ["consequence", "alternative"] {
                 complete &= n
                     .child_by_field_name(field)
-                    .is_some_and(|v| jsx_urls(v, src, depth + 1, urls));
+                    .is_some_and(|v| jsx_urls(v, src, bindings, depth + 1, urls));
             }
             complete
         }
-        _ => false,
+        _ => {
+            if let Some(value) = urls::path(n, src, bindings, false) {
+                urls.push(value);
+                true
+            } else {
+                false
+            }
+        }
     }
-}
-
-// A changing query or final record identifier does not change the service
-// collection. Never evaluate expressions or guess the host, path or middle
-// route segments.
-fn fetch_prefix<'a>(n: Node, src: &'a str) -> Option<&'a str> {
-    let (prefix, one_value) = match n.kind() {
-        "template_string" => {
-            let fragment = n.named_child(0)?;
-            if fragment.kind() != "string_fragment"
-                || n.named_child(1)?.kind() != "template_substitution"
-            {
-                return None;
-            }
-            (&src[fragment.byte_range()], n.named_child_count() == 2)
-        }
-        "binary_expression" => {
-            let left = n.child_by_field_name("left")?;
-            let right = n.child_by_field_name("right")?;
-            if src[left.end_byte()..right.start_byte()].trim() != "+" {
-                return None;
-            }
-            (literal(left, src)?, true)
-        }
-        _ => return None,
-    };
-    (prefix.starts_with('/')
-        && !prefix.starts_with("//")
-        && prefix.len() > 1
-        && (prefix.contains('?') || (one_value && prefix.ends_with('/'))))
-    .then_some(prefix)
 }
 
 fn value_wrapper(node: Node) -> bool {
@@ -645,7 +630,7 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
     let tree = parser
         .parse(src, None)
         .context("Browser syntax parser unavailable")?;
-    let bindings = fetch::Bindings::collect(tree.root_node(), src);
+    let bindings = fetch::Bindings::collect(tree.root_node(), src, path.ends_with('x'));
     if bindings.is_none() {
         facts.dynamic = true;
     }
@@ -718,15 +703,12 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                         bindings.as_ref().is_some_and(|b| b.is_fetch(callee, src))
                     })
                 {
-                    if let Some(url) = arg.or_else(|| argument.and_then(|v| fetch_prefix(v, src))) {
-                        let path = url.split(['?', '#']).next().unwrap();
-                        if !path.contains(':')
-                            && !path.starts_with("//")
-                            && matches!(extension(path), "json" | "svg" | "txt" | "csv")
-                        {
-                            facts.resources.insert(path.into());
-                        } else if path.starts_with('/') && !path.starts_with("//") && path.len() > 1
-                        {
+                    if let Some(path) =
+                        argument.and_then(|v| urls::path(v, src, bindings.as_ref(), true))
+                    {
+                        if !path.contains(':') && urls::asset(&path) {
+                            facts.resources.insert(path);
+                        } else if path.starts_with('/') && !path.contains(':') && path.len() > 1 {
                             let collection = path.trim_end_matches('/');
                             facts.endpoints.insert(collection.into());
                             if let Some(field) = response_field(n, src, collection) {
@@ -786,9 +768,10 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                                 }
                                 if matches!(&src[key.byte_range()], "src" | "poster" | "href") {
                                     let mut urls = Vec::new();
-                                    let known = jsx_urls(value, src, 0, &mut urls);
+                                    let known =
+                                        jsx_urls(value, src, bindings.as_ref(), 0, &mut urls);
                                     if tag == "iframe" {
-                                        facts.frames.extend(urls.into_iter().map(frame));
+                                        facts.frames.extend(urls.iter().map(|s| frame(s)));
                                         if !known {
                                             facts.dynamic = true;
                                             facts.frames.insert("dynamic document".into());
@@ -797,7 +780,7 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                                     }
                                     for url in urls {
                                         if tag == "a" {
-                                            route(facts, url);
+                                            route(facts, &url);
                                             if !matches!(
                                                 extension(url.split(['?', '#']).next().unwrap()),
                                                 "html" | "htm"
@@ -808,7 +791,7 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                                             }
                                         }
                                         if !url.starts_with("data:") {
-                                            facts.resources.insert(url.to_owned());
+                                            facts.resources.insert(url);
                                         }
                                     }
                                 }
@@ -1131,6 +1114,89 @@ mod tests {
                 "embedded document".into()
             ])
         );
+    }
+
+    #[test]
+    fn recognize_vite_public_files_services_and_optional_queries() {
+        let (_,facts)=inspect("view.tsx",r#"
+            const root = import.meta.env.BASE_URL;
+            const alias = pinned ? "?sha256="+expected : "";
+            fetch(import.meta.env.BASE_URL+"kit.zip"+alias);
+            fetch(root + "catalog.json" + "?secret=" + token);
+            fetch(`${import.meta.env.BASE_URL}info.svg`);
+            fetch((root as string)+"notes.md");
+            const get=globalThis.fetch;
+            get(`${root}api/customers?page=${page}`).then(r=>r.json()).then(data=>show(data.rows));
+            fetch(root + "api/people/" + id);
+            export function Cover(){return <img src={dark ? root+"dark.svg" : `${root}light.svg`}/>;}
+        "#).unwrap();
+        assert_eq!(
+            facts.resources,
+            BTreeSet::from(
+                [
+                    "/kit.zip",
+                    "/catalog.json",
+                    "/info.svg",
+                    "/notes.md",
+                    "/dark.svg",
+                    "/light.svg"
+                ]
+                .map(String::from)
+            )
+        );
+        assert_eq!(
+            facts.endpoints,
+            BTreeSet::from(["/api/customers".into(), "/api/people".into()])
+        );
+        assert_eq!(
+            facts.envelopes,
+            BTreeSet::from([("/api/customers".into(), "rows".into())])
+        );
+        assert!(!facts.dynamic);
+    }
+
+    #[test]
+    fn do_not_guess_vite_hosts_or_unknown_path_segments() {
+        for value in [
+            r#"import.meta.env.VITE_API + "users""#,
+            r#"import.meta.env.BASE_URL + "/example.test/answers""#,
+            r#"`${base}api/${section}/people`"#,
+            r#"base + "thing.zip" + (pinned ? ".part" : "")"#,
+            r#"base + "thing.zip" + (pinned ? "?query" : "") + ".part""#,
+            r#"base + "thing.zip" + unknown"#,
+            r#"base + "thing.zip" + ".tmp" + segment"#,
+            r#"base + readPath()"#,
+            r#"base + "file\\folder.json""#,
+        ] {
+            let code = format!("const base=import.meta.env.BASE_URL;fetch({value})");
+            let (_, facts) = inspect("main.ts", &code).unwrap();
+            assert!(
+                facts.resources.is_empty() && facts.endpoints.is_empty() && facts.dynamic,
+                "{value}"
+            );
+        }
+        let (_, facts) = inspect(
+            "script.js",
+            r#"
+          const root=import.meta.env.BASE_URL;
+          function run(root){ fetch(root+"internal.json"); }
+          { let root="/"; fetch(root+"local.svg"); }
+          fetch(later+"hidden.svg"); const later=root;
+        "#,
+        )
+        .unwrap();
+        assert!(facts.dynamic && facts.resources.is_empty() && facts.endpoints.is_empty());
+    }
+
+    #[test]
+    fn url_budget_bounds_repeated_initializers() {
+        let mut src = String::from("const a0=import.meta.env.BASE_URL;");
+        for i in 0..32 {
+            src.push_str(&format!("const a{}=a{i}+a{i};", i + 1));
+        }
+        src.push_str("fetch(a32+'tasks');");
+        let (_, facts) = inspect("script.js", &src).unwrap();
+        assert!(facts.dynamic && facts.endpoints.is_empty());
     }
 
     #[test]

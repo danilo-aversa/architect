@@ -128,6 +128,7 @@ pub(super) fn generate(report: &mut Report) -> Result<BTreeMap<String, String>> 
         .files
         .values()
         .flat_map(|s| &s.facts.endpoints)
+        .map(String::as_str)
         .collect::<BTreeSet<_>>();
     if report.adapter == "browser" && !endpoints.is_empty() {
         scenarios.push(("unavailable", "Service unavailable"));
@@ -140,10 +141,23 @@ pub(super) fn generate(report: &mut Report) -> Result<BTreeMap<String, String>> 
         .into_iter()
         .filter_map(|(path, fields)| (fields.len() == 1).then(|| (path, *fields.first().unwrap())))
         .collect::<BTreeMap<_, _>>();
+    // A real file can live below a simulated collection, e.g.
+    // /api/products/catalog.json. Never serve a record or a 503 for it.
+    let assets = report
+        .files
+        .values()
+        .flat_map(|f| &f.facts.resources)
+        .filter_map(|s| s.split(['?', '#']).next())
+        .filter(|s| {
+            s.rsplit_once('/')
+                .is_some_and(|(parent, _)| endpoints.contains(parent))
+        })
+        .collect::<BTreeSet<_>>();
     let setup = format!(
-        "(() => {{\nconst endpoints={};\nconst envelopes={};\n{}\n{setup}\n}})();\n",
+        "(() => {{\nconst endpoints={};\nconst envelopes={};\nconst assets={};\n{}\n{setup}\n}})();\n",
         serde_json::to_string(&endpoints)?,
         serde_json::to_string(&envelopes)?,
+        serde_json::to_string(&assets)?,
         include_str!("browser.js")
     );
     files.insert(FIXTURE.into(), setup);
