@@ -1,7 +1,7 @@
 name: Lab design workflow candidate
 on:
   push:
-    branches: [feature/lab-design-workflow]
+    branches: [feature/lab-design-workflow, 'fix/lab-text-overlap']
   workflow_dispatch:
 permissions:
   contents: read
