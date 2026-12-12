@@ -47,8 +47,13 @@ export class AuditReport{
  }
  async capture(page,label,{deep=this.meta.profile==="deep",keyboard=false,extra=[],latencyMs=null,axeSource=null,source=this.meta.source,qualityRecords,screenshot=options=>page.screenshot(options)}={}){
   await mkdir(this.directory,{recursive:true});
-  // Stable layout frame, no injected styles or UI mutation.
+  // Inspect and capture after in-progress CSS transitions have settled.
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  await page.waitForFunction(()=>{
+   const transitioning=document.getAnimations().some(animation=>
+    animation instanceof CSSTransition&&(animation.pending||animation.playState==="running"));
+   return !transitioning;
+  });
   const context={scenario:label,state:"default",theme:"unknown",viewport:page.viewportSize(),adapter:source};
   if(qualityRecords)context.theme=await page.locator("[data-wb-theme]").first().getAttribute("data-wb-theme",{timeout:500}).catch(()=>null)||"unknown";
   const frozen=qualityRecords?quality.targetsFor(qualityRecords,context):null;

@@ -7,14 +7,14 @@ pub(super) const MAX_TERMS_PER_FILE: usize = 512;
 const MAX_BYTES_PER_FILE: usize = 256 * 1024;
 const MAX_TERM_BYTES: usize = 96;
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct Term {
     pub name: String,
     pub name_words: Option<Box<str>>,
     pub range: Range,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct Index {
     pub terms: Vec<Term>,
     pub partial: bool,

@@ -12,7 +12,7 @@ import desktopTest from "./desktop-test.cjs";
 import storage from "../apps/desktop/storage.cjs";
 import coreClient from "../apps/desktop/core-client.cjs";
 
-const temp=await mkdtemp(join(tmpdir(),"architect-content-blocks-"));
+const temp=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-content-blocks-"));
 const locator=join(temp,"Architect.storage.json");
 const config=storage.ensureDirs(storage.defaults(join(temp,"storage")));
 const {paths}=config;
@@ -41,7 +41,8 @@ const start=async()=>{
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(false));
   page.on("pageerror",error=>{rendererErrors.push(error.message);console.error("Renderer error:",error.message);});
   page.on("console",message=>{
-    if(message.type()==="error"&&message.text().includes("Content Security Policy"))rendererErrors.push(message.text());
+    const text=message.text();
+    if((message.type()==="error"||text.includes("Applying inline style"))&&text.includes("Content Security Policy"))rendererErrors.push(text);
   });
   await page.getByText("Online",{exact:true}).waitFor();
   return page;
@@ -152,6 +153,13 @@ try{
   await text(page,"Title").fill("Measures");
   await text(page,"Column 1 title").fill("Sample");
   await text(page,"Sample, row 1").fill("001");
+  await paste('discard this row\r\n"unfinished');
+  await page.getByText("Unclosed quoted spreadsheet cell.",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("table",{name:"Editable table"}).getByRole("row").count(),2);
+  const inspection='North\twing\nCheck "complete"';
+  await paste('"North\twing\nCheck ""complete"""\r\n003\r\n');
+  assert.equal(await text(page,"Sample, row 2").inputValue(),inspection);
+  assert.equal(await text(page,"Sample, row 3").inputValue(),"003");
   await button(page,"Use table").click();
   for(const [kind,title] of [["Diagram","Offline flow"],["Chart","Quantities"],["Drawing","Vector sketch"]]){
     console.log("Authoring "+kind);
@@ -254,6 +262,8 @@ try{
   assert.equal(descriptor.payload,undefined);
   const table=await mcp.call("read_content_blocks",{id:fixture.note,revision:"1",blockId:descriptor.id,view:"data"});
   const data=table.items[0].payload;
+  assert.deepEqual(data.rows.map(row=>row.cells),[["001"],[inspection],["003"]]);
+  console.log("PASS quoted spreadsheet cells and atomic rejection of incomplete pastes");
   const rowId=data.rows[0].id,columnId=data.columns[0].id;
   const cell={op:"setCell",id:descriptor.id,blockRevision:"1",rowId:rowId.toUpperCase(),columnId:columnId.replaceAll("-",""),value:"002"};
   const note=await mcp.call("update_knowledge",{id:fixture.note,revision:"1",patch:{blockEdits:[cell]}});

@@ -340,6 +340,9 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     if(sameIdentity||realpathSync(source)===realpathSync(current))throw Error("Choose a backup, not the current workspace database.");
   }
   let lastRestored=null;
+  // Match the backup staging files used by Core and SQLite. A stopped restore
+  // can leave these in the destination before architect.sqlite is published.
+  const restoreStagingFile=/^\.architect-backup-[A-Za-z0-9]{6}\.partial(?:-journal)?$/;
   ipcMain.handle("architect:restore-copy",async e=>{
     if(!trusted(e))throw Error("Operation not available.");
     const source=await dialog.showOpenDialog(win,{title:"Choose a trusted Architect SQLite backup",properties:["openFile"],filters:[{name:"SQLite database",extensions:["sqlite","db"]}]});
@@ -350,7 +353,8 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     if(dest.canceled||!dest.filePaths[0])return null;
     const directory=storageApi.outside(realpathSync(dest.filePaths[0]),storage.forbidden);
     storageApi.validate({...storage.config,paths:{...paths,data:directory}},storage.forbidden);
-    if(directory===realpathSync(data)||readdirSync(directory).length!==0)throw Error("Choose a different empty directory. Existing data is not overwritten.");
+    const containsOtherEntries=readdirSync(directory,{withFileTypes:true}).some(entry=>!entry.isFile()||!restoreStagingFile.test(entry.name));
+    if(directory===realpathSync(data)||containsOtherEntries)throw Error("Choose a different empty directory. Existing data is not overwritten.");
     validateBackupSource(backup);
     const receipt=await recoveryCall("data.restore",{source:backup,destination:join(directory,"architect.sqlite")});
     lastRestored=directory;return {...receipt,directory};
@@ -359,9 +363,11 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     const target=storageApi.outside(realpathSync(directory),storage.forbidden);if(target===realpathSync(data))return {opened:false};
     storageApi.validate({...storage.config,paths:{...paths,data:target}},storage.forbidden);
     const db=join(target,"architect.sqlite");if(!existsSync(db))throw Error("The selected directory does not contain architect.sqlite.");
-    const info=await recoveryCall("data.inspect",{path:db});
-    const answer=await dialog.showMessageBox(win,{type:"question",buttons:["Cancel","Open workspace"],defaultId:0,cancelId:0,
-      title:"Switch Architect workspace",message:"Open the selected workspace?",detail:target+"\n"+info.projects+" projects. Current workspace stays on disk. AI connections will be disabled; save any unsaved changes before continuing."});
+    const info=await recoveryCall("data.inspect",{path:db,purpose:"openWorkspace"});
+    const warning=(info.imageIssue?"A reference image is damaged. Reimport the original image before backing up this workspace.\n\n":"")+
+      (info.sourceIssue?"Lab source integrity check failed. Some revisions may be unreadable. Keep any earlier backups and open this workspace only to recover readable data.\n\n":"");
+    const answer=await dialog.showMessageBox(win,{type:warning?"warning":"question",buttons:["Cancel","Open workspace"],defaultId:0,cancelId:0,
+      title:"Switch Architect workspace",message:"Open the selected workspace?",detail:warning+target+"\n"+info.projects+" projects. Current workspace stays on disk. AI connections will be disabled; save any unsaved changes before continuing."});
     if(answer.response!==1)return {opened:false};
     return changeStorage({...storage.config,paths:{...paths,data:target}},false,target);
   }

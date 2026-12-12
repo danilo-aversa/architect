@@ -44,7 +44,7 @@ impl Grammar {
         match self { Self::Rust=>"Rust",Self::JavaScript=>"JavaScript",Self::TypeScript=>"TypeScript",Self::Tsx=>"TSX" }
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Range { pub start:usize, pub end:usize, pub line:usize, pub column:usize }
 impl Range {
     fn of(n:Node<'_>) -> Self {
@@ -55,7 +55,7 @@ impl Range {
         json!({"startByte":self.start,"endByte":self.end,"line":self.line,"byteColumn":self.column})
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Fact {
     pub kind: &'static str,
     pub name: String,
@@ -81,13 +81,13 @@ impl Fact {
             "evidence":"syntax","isImport":self.is_import})
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RustScope {
     pub modules: Vec<String>,
     pub module: Option<RustModule>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RustModule {
     pub inline: bool,
     pub path: Option<String>,
@@ -154,7 +154,7 @@ fn rust_scope(n: Node<'_>, source: &[u8]) -> Option<RustScope> {
     Some(RustScope { modules: scope, module })
 }
 
-#[derive(Clone,Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Analysis {
     pub grammar: Grammar,
     pub facts: Vec<Fact>,

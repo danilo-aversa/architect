@@ -16,12 +16,12 @@ function same(a,b){return process.platform==="win32"?a.toLowerCase()===b.toLower
 function canonicalRoot(p){const s=fs.lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink())throw Error("Unsafe maintenance root");return fs.realpathSync.native(p);}
 function realDir(p){const s=fs.lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink()||!same(fs.realpathSync.native(p),path.resolve(p)))throw Error("Unsafe maintenance directory");return p;}
 function safeChild(dir,name){if(name!==path.basename(name)||name==="."||name==="..")throw Error("Invalid maintenance entry");realDir(dir);return path.join(dir,name);}
-async function scan(dir,limit=8000){
+async function scan(dir,limit=8000,stopped=()=>false){
  let bytes=0,files=0,skipped=0,remaining=limit,stack=[dir];
- while(stack.length&&remaining>0){
+ while(stack.length&&remaining>0&&!stopped()){
   const at=stack.pop();let entries;
   try{realDir(at);entries=await fsp.readdir(at,{withFileTypes:true});}catch{skipped++;continue;}
-  for(const entry of entries){if(remaining--<=0){skipped++;break;}try{const p=path.join(at,entry.name),s=await fsp.lstat(p);if(s.isSymbolicLink()||!same(fs.realpathSync.native(p),p)){skipped++;continue;}if(s.isDirectory())stack.push(p);else if(s.isFile()){bytes+=s.size;files++;}else skipped++;}catch{skipped++;}}
+  for(const entry of entries){if(stopped()||remaining--<=0){skipped++;break;}try{const p=path.join(at,entry.name),s=await fsp.lstat(p);if(s.isSymbolicLink()||!same(fs.realpathSync.native(p),p)){skipped++;continue;}if(s.isDirectory())stack.push(p);else if(s.isFile()){bytes+=s.size;files++;}else skipped++;}catch{skipped++;}}
  }
  return {bytes,files,partial:skipped>0||stack.length>0,skipped};
 }
@@ -32,33 +32,33 @@ function createSession(root){
 }
 class Janitor{
  constructor({paths,activeTemp,now=()=>Date.now(),isAlive=alive,cache=null,cleanSources=null}){
-  this.paths=Object.fromEntries(Object.entries(paths).map(([k,p])=>[k,canonicalRoot(p)]));this.activeTemp=canonicalRoot(activeTemp);this.now=now;this.isAlive=isAlive;this.cache=cache;this.busy=null;this.timer=null;this.closed=false;this.last=null;this.policy={...DEFAULTS};this.cleanSources=cleanSources;this.warning="";
+  this.paths=Object.fromEntries(Object.entries(paths).map(([k,p])=>[k,canonicalRoot(p)]));this.activeTemp=canonicalRoot(activeTemp);this.now=now;this.isAlive=isAlive;this.cache=cache;this.busy=null;this.timer=null;this.closed=false;this.last=null;this.policy={...DEFAULTS};this.cleanSources=cleanSources;this.warning="";this.policyWarning="";
   this.policyFile=path.join(this.paths.configuration,"janitor-policy.json");
-  try{const s=fs.lstatSync(this.policyFile);if(!s.isFile()||s.isSymbolicLink()||s.size>4096)throw Error();this.policy=sane(JSON.parse(fs.readFileSync(this.policyFile,"utf8")));}catch(e){if(e.code!=="ENOENT")this.warning=POLICY_WARNING;}
+  try{const s=fs.lstatSync(this.policyFile);if(!s.isFile()||s.isSymbolicLink()||s.size>4096)throw Error();this.policy=sane(JSON.parse(fs.readFileSync(this.policyFile,"utf8")));}catch(e){if(e.code!=="ENOENT")this.policyWarning=POLICY_WARNING;}
  }
  configure(value){const next=sane(value);realDir(this.paths.configuration);const temp=this.policyFile+"."+randomUUID()+".tmp";
   try{fs.writeFileSync(temp,JSON.stringify(next),{flag:"wx",mode:0o600});fs.renameSync(temp,this.policyFile);}finally{fs.rmSync(temp,{force:true});}
-  this.policy=next;
-  if(this.warning===POLICY_WARNING)this.warning="";
-  return this.status();
+  this.policy=next;this.policyWarning="";return this.status();
  }
- status(){return {policy:{...this.policy},last:this.last,activeTemp:this.activeTemp,busy:!!this.busy,warning:this.warning};}
+ status(){return {policy:{...this.policy},last:this.last,activeTemp:this.activeTemp,busy:!!this.busy,warning:this.warning||this.policyWarning};}
  async inventory(){const categories={};for(const key of Object.keys(this.paths)){categories[key]=await scan(this.paths[key]);}return {...this.status(),categories};}
  start(){if(this.closed)return;void this.run("startup");this.timer=setInterval(()=>void this.run("periodic"),30*60*1000);this.timer.unref?.();}
  stop(){this.closed=true;if(this.timer)clearInterval(this.timer);this.timer=null;}
  run(reason="manual"){
   if(this.closed)return Promise.resolve(this.status());
   if(this.busy)return this.busy;
-  this.busy=this.clean(reason).catch(()=>{this.warning="Maintenance was interrupted; remaining files were preserved.";return this.status();}).finally(()=>{this.busy=null;});
+  this.busy=this.clean(reason).catch(()=>{this.warning="Maintenance was interrupted; remaining files were preserved.";return {...this.status(),busy:false};}).finally(()=>{this.busy=null;});
   return this.busy;
  }
  async clean(reason){
   const r={reason,at:new Date(this.now()).toISOString(),removedBytes:0,removedFiles:0,skipped:0,cacheBefore:null,cacheAfter:null};
   const policy={...this.policy},cutoff=this.now();
   const expired=async(dir,match,age)=>{
+   if(this.closed)return;
    let names;try{realDir(dir);names=await fsp.readdir(dir);}catch(e){if(e.code!=="ENOENT")r.skipped++;return;}
    for(const name of names){if(this.closed)break;if(!match.test(name))continue;
-    try{const p=safeChild(dir,name),s=await fsp.lstat(p);if(!s.isFile()||s.isSymbolicLink()||!same(fs.realpathSync.native(p),p)){r.skipped++;continue;}
+    try{const p=safeChild(dir,name),s=await fsp.lstat(p);if(this.closed)break;
+     if(!s.isFile()||s.isSymbolicLink()||!same(fs.realpathSync.native(p),p)){r.skipped++;continue;}
      if(cutoff-s.mtimeMs<age)continue;
      // Recheck identity immediately before deleting; never follow links.
      realDir(dir);const current=fs.lstatSync(p);if(!current.isFile()||current.isSymbolicLink()||current.ino!==s.ino||current.mtimeMs!==s.mtimeMs){r.skipped++;continue;}
@@ -75,7 +75,7 @@ class Janitor{
     const dir=safeChild(this.paths.temp,name);if(same(dir,this.activeTemp))continue;
     try{realDir(dir);const marker=sessionMarker(dir);const pid=Number(match[1]);if(!marker||marker.version!==1||marker.name!==name||marker.pid!==pid||!Number.isSafeInteger(pid)||pid<=0||this.isAlive(pid))continue;
      const st=await fsp.stat(dir);if(cutoff-st.mtimeMs<DAY)continue;
-     const info=await scan(dir,100000);if(info.partial){r.skipped++;continue;}
+     const info=await scan(dir,100000,()=>this.closed);if(this.closed)break;if(info.partial){r.skipped++;continue;}
      // Preserve the ownership marker until all other entries are removed.
      // A locked file, cancellation or partial cleanup must remain recoverable.
      const remove=async(at,root=false)=>{
@@ -89,7 +89,7 @@ class Janitor{
        else if(s.isFile()){fs.unlinkSync(p);r.removedBytes+=s.size;r.removedFiles++;}
        else throw Error("unsafe");
       }
-      if(!root)fs.rmdirSync(at);
+      if(!root&&!this.closed)fs.rmdirSync(at);
      };
      await remove(dir,true);
      if(this.closed)throw Error("stopped");
@@ -120,9 +120,21 @@ class Janitor{
   for(const name of ["completed","reports"]){try{const dir=safeChild(this.paths.crashes,name);await expired(dir,DUMP,policy.crashDays*DAY);}catch{r.skipped++;}}
   await expired(this.paths.mcp,MCP_TMP,DAY);
   await expired(this.paths.cache,/^architect-repository-(?:[0-9a-f]{64}-[0-3]\.json|[0-9a-f-]{36}\.tmp)$/,7*DAY);
-  if(!this.closed&&this.cache){try{r.cacheBefore=await this.cache.getCacheSize();if(r.cacheBefore>policy.cacheMB*MB){await this.cache.clearCache();r.cacheAfter=await this.cache.getCacheSize();r.removedBytes+=Math.max(0,r.cacheBefore-r.cacheAfter);}else r.cacheAfter=r.cacheBefore;}catch{r.skipped++;}}
+  if(!this.closed&&this.cache){
+   try{
+    r.cacheBefore=await this.cache.getCacheSize();
+    if(r.cacheBefore<=policy.cacheMB*MB)r.cacheAfter=r.cacheBefore;
+    else if(!this.closed){
+     await this.cache.clearCache();
+     if(!this.closed){
+      r.cacheAfter=await this.cache.getCacheSize();
+      r.removedBytes+=Math.max(0,r.cacheBefore-r.cacheAfter);
+     }
+    }
+   }catch{r.skipped++;}
+  }
   if(!this.closed&&this.cleanSources){try{await this.cleanSources();}catch{r.skipped++;}}
-  this.last=r;return {...this.status(),busy:false};
+  this.last=r;this.warning="";return {...this.status(),busy:false};
  }
 }
 module.exports={Janitor,createSession,DEFAULTS,sane};

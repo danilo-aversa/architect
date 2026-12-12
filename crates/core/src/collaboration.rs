@@ -270,11 +270,67 @@ fn chat_action(tx:&Transaction<'_>,p:&str,m:&str,a:&Value)->Result<Value>{
       params![new_state,new_conv,assignment,delivery,p,n,expected,conv])?==1,"Chat changed; reload");
     let v=current(tx,p,n)?;log(tx,p,n,m,s(&v,"revision")?)?;Ok(v)
 }
-fn mutation(c:&mut Connection,p:&str,m:&str,a:&Value)->Result<Value>{
+// Work excerpts omit fields, and slot detail also contains live titles from
+// other records. Bind only the complete snapshot owned by this revision.
+fn revision_pin(c: &Connection, record: &Value) -> Result<String> {
+    use sha2::{Digest,Sha256};
+    let project = id(record,"projectId")?;
+    let epoch: String = c.prepare_cached("SELECT hex(ai_epoch) FROM projects WHERE id=?")?
+        .query_row([project], |row| row.get(0))?;
+    let fields = if record["workId"].is_string() {
+        WORK_FIELDS
+    } else {
+        // Assignment and delivery IDs refer to immutable events.
+        ["label","role","area","availability","conversationId","assignmentId","deliveryId","updatedAt"]
+    };
+    let identity = (epoch,project,id(record,"id")?,s(record,"revision")?,&record["workId"],
+        fields.map(|field| &record[field]));
+    let digest = Sha256::digest(serde_json::to_vec(&identity)?);
+    Ok(format!("{digest:x}")[..24].to_owned())
+}
+
+fn check_pin(expected: &Value, actual: &str) -> Result<()> {
+    ensure!(expected == actual, "Work or chat changed in this workspace. Retrieve the current record before continuing");
+    Ok(())
+}
+
+pub(super) fn observe(c: &Connection, a: &Value, record: &Value, out: &mut Value, worker: bool) -> Result<()> {
+    if a["trackRevisions"] != true { return Ok(()); }
+    let pin = revision_pin(c,record)?;
+    if let Some(expected) = a.get("revisionPin") { check_pin(expected,&pin)?; }
+    annotate(out,record,pin,worker);
+    Ok(())
+}
+
+fn annotate(out: &mut Value, record: &Value, pin: String, worker: bool) {
+    out["revisionPin"] = json!(pin);
+    if record["workId"].is_string() {
+        out["revisionAlias"] = record["workId"].clone();
+    } else if worker {
+        out["revisionAlias"] = json!("@current");
+    }
+}
+
+// Keep bridge metadata out of the replay identity and stored receipt.
+pub(super) fn coordinated(c: &mut Connection, m: &str, args: &Value, request: &Value, receipt: impl FnOnce(&Value) -> Value) -> Result<Value> {
+    let record = mutation(c,id(args,"projectId")?,m,args,request.get("revisionPin"))?;
+    let mut out = receipt(&record);
+    if request["trackRevisions"] == true {
+        annotate(&mut out,&record,revision_pin(c,&record)?,matches!(m,"chat.start"|"chat.finish"));
+    }
+    Ok(out)
+}
+
+fn mutation(c:&mut Connection,p:&str,m:&str,a:&Value,expected:Option<&Value>)->Result<Value>{
     let request=id(a,"requestId")?;let arguments=a.to_string();let tx=c.transaction()?;get_project(&tx,p)?;
     let previous:Option<(String,String,String)>=tx.query_row("SELECT method,arguments,response FROM collaboration_requests WHERE project_id=? AND request_id=?",
         params![p,request],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
     if let Some((method,args,response))=previous{ensure!(method==m&&args==arguments,"Request ID already used with different arguments");return Ok(serde_json::from_str(&response)?);}
+    if let Some(pin) = expected {
+        let n = id(a,"id")?;
+        let current = if m=="work.save" { work(&tx,p,n)? } else { slot(&tx,p,n)? };
+        check_pin(pin,&revision_pin(&tx,&current)?)?;
+    }
     let value=match m{"work.save"=>work_save(&tx,p,a)?,"chat.create"=>chat_create(&tx,p,a)?,_=>chat_action(&tx,p,m,a)?};
     tx.execute("INSERT INTO collaboration_requests VALUES(?,?,?,?,?)",params![p,request,m,arguments,value.to_string()])?;
     tx.commit()?;Ok(value)
@@ -301,7 +357,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
       "chat.history"=>{let n=id(a,"id")?;slot(c,p,n)?;let(l,o)=page(a);
         let mut st=c.prepare("SELECT id,conversation_id,kind,payload,at FROM chat_events WHERE project_id=? AND slot_id=? ORDER BY rowid DESC LIMIT ? OFFSET ?")?;
         let rows=st.query_map(params![p,n,l+1,o],event_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(rows,l,o))},
-      "work.save"|"chat.create"|"chat.update"|"chat.reserve"|"chat.start"|"chat.finish"|"chat.interrupt"|"chat.handoff"|"chat.suspend"|"chat.resume"=>mutation(c,p,m,a),
+      "work.save"|"chat.create"|"chat.update"|"chat.reserve"|"chat.start"|"chat.finish"|"chat.interrupt"|"chat.handoff"|"chat.suspend"|"chat.resume"=>mutation(c,p,m,a,None),
       _=>bail!("Unknown collaboration operation")
     }
 }

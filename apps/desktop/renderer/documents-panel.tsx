@@ -1,5 +1,5 @@
 import { type WorkspaceTabOptions, type TreeNode, ActionMenu, DocumentReader, DocumentationWorkspace, TreeView, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody } from "./ui/index.js";
-import {useEffect,useRef,useState,type ReactNode} from "react";
+import {useCallback,useEffect,useRef,useState,type ReactNode} from "react";
 import {ArchitectureBacklinks} from "./architecture-backlinks";
 import {ContentBlockCard,ContentBlockEditor,type ContentBlockEdit} from "./content-blocks.js";
 
@@ -9,6 +9,7 @@ type SectionMeta={id:string;parentId:string|null;title:string;revision:string;ar
 type Page<T>={items:T[];nextOffset:number|null};
 type Historical=Doc|Section;
 const api=window.architect;
+const sharedSectionDraftNotice="AI updated this section. Your draft is preserved; reload before saving.";
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
 const freshDoc=(projectId:string):Doc=>({id:crypto.randomUUID(),projectId,title:"",summary:"",revision:null,archived:false});
 const freshSection=(documentId:string,parentId:string|null):Section=>({id:crypto.randomUUID(),documentId,parentId,title:"",body:"",revision:null,archived:false});
@@ -23,8 +24,13 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  const [history,setHistory]=useState<{kind:"document"|"section";id:string;items:Historical[];nextOffset:number|null}|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
  const action=useRef(false),listTicket=useRef(0),treeTicket=useRef(0),docTicket=useRef(0),sectionTicket=useRef(0);
- function confirmDoc(){return !action.current&&(!(docDirty||sectionDirty)||confirm("Discard unsaved document or section changes?"));}
- function confirmSection(){return !action.current&&(!sectionDirty||confirm("Discard unsaved section changes?"));}
+ const draftVersion=useRef(0),blockEditorOpen=useRef(false);
+ const onBlockEditingChange=useCallback((editing:boolean)=>{
+   blockEditorOpen.current=editing;
+   if(editing)draftVersion.current++;
+ },[]);
+ function confirmDoc(){return !action.current&&(!(docDirty||sectionDirty||blockEditorOpen.current)||confirm("Discard unsaved document or section changes?"));}
+ function confirmSection(){return !action.current&&(!(sectionDirty||blockEditorOpen.current)||confirm("Discard unsaved section changes?"));}
  function clearSection(){sectionTicket.current++;setSection(null);setSectionDirty(false);setParent("");setHistory(null);}
  function clearDoc(){docTicket.current++;treeTicket.current++;clearSection();setDoc(null);setDocDirty(false);setSections([]);setSectionMore(null);setSectionQuery("");setIncludeArchived(false);}
  async function loadDocs(offset=0,archived=archive){
@@ -40,7 +46,7 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  }
  useEffect(()=>{const timer=setTimeout(()=>void loadDocs(),180);return()=>{clearTimeout(timer);listTicket.current++;};},[projectId,query,archive]);
  useEffect(()=>{if(!doc?.revision)return;setSections([]);setSectionMore(null);const timer=setTimeout(()=>void loadTree(doc.id),160);return()=>{clearTimeout(timer);treeTicket.current++;};},[doc?.id,doc?.revision===null,sectionQuery,includeArchived]);
- useEffect(()=>{const handler=(event:BeforeUnloadEvent)=>{if(docDirty||sectionDirty||busy){event.preventDefault();event.returnValue="";}};window.addEventListener("beforeunload",handler);return()=>window.removeEventListener("beforeunload",handler);},[docDirty,sectionDirty,busy]);
+ useEffect(()=>{const handler=(event:BeforeUnloadEvent)=>{if(docDirty||sectionDirty||blockEditorOpen.current||busy){event.preventDefault();event.returnValue="";}};window.addEventListener("beforeunload",handler);return()=>window.removeEventListener("beforeunload",handler);},[docDirty,sectionDirty,busy]);
  async function selectDoc(id:string){
    if(!confirmDoc())return;if(doc?.id===id){clearSection();return;}clearDoc();setError("");setMessage("");const t=++docTicket.current;
    try{const d=await api.call<Doc>("document.get",{projectId,id});if(t===docTicket.current){setDoc(d);}}
@@ -57,20 +63,27 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  },[projectId,initialDocumentId,initialSectionId]);
  function newDoc(){if(!confirmDoc())return;clearDoc();setArchive(false);setDoc(freshDoc(projectId));setError("");setMessage("");}
  async function selectSection(id:string,refresh=false){
-   if(!doc?.revision||!confirmSection())return;if(!refresh)clearSection();setError("");setMessage("");const t=++sectionTicket.current;
-   try{const s=await api.call<Section>("document.section.get",{projectId,documentId:doc.id,id});if(t===sectionTicket.current){setSection(s);setParent(s.parentId||"");}}
-   catch(e){if(t===sectionTicket.current)setError(errorText(e));}
+   if(!doc?.revision||!confirmSection())return;
+   if(!refresh)clearSection();
+   setError("");setMessage("");
+   const t=++sectionTicket.current, version=draftVersion.current;
+   try{
+    const s=await api.call<Section>("document.section.get",{projectId,documentId:doc.id,id});
+    if(t!==sectionTicket.current)return;
+    if(refresh&&version!==draftVersion.current){setMessage(sharedSectionDraftNotice);return;}
+    setSection(s);setParent(s.parentId||"");
+   }catch(e){if(t===sectionTicket.current)setError(errorText(e));}
  }
  useEffect(()=>api.onDocumentChanged(change=>{
    if(change.projectId!==projectId||change.documentId!==doc?.id)return;
    void loadTree(doc.id);
    if(section?.id!==change.id)return;
-   if(sectionDirty||docDirty||action.current){setMessage("AI updated this section. Your draft is preserved; reload before saving.");return;}
+   if(sectionDirty||docDirty||blockEditorOpen.current||action.current){setMessage(sharedSectionDraftNotice);return;}
    void selectSection(change.id,true);
  }),[projectId,doc?.id,docDirty,section?.id,sectionDirty,sectionQuery,includeArchived,busy]);
  function newSection(parentId:string|null){if(!doc?.revision||doc.archived||!confirmSection())return;clearSection();setSection(freshSection(doc.id,parentId));setParent(parentId||"");setError("");setMessage("");}
- function docField<K extends keyof Doc>(k:K,v:Doc[K]){setDoc(d=>d?{...d,[k]:v}:d);setDocDirty(true);setMessage("");}
- function sectionField<K extends keyof Section>(k:K,v:Section[K]){setSection(s=>s?{...s,[k]:v}:s);setSectionDirty(true);setMessage("");}
+ function docField<K extends keyof Doc>(k:K,v:Doc[K]){draftVersion.current++;setDoc(d=>d?{...d,[k]:v}:d);setDocDirty(true);setMessage("");}
+ function sectionField<K extends keyof Section>(k:K,v:Section[K]){draftVersion.current++;setSection(s=>s?{...s,[k]:v}:s);setSectionDirty(true);setMessage("");}
  async function run<T>(operation:()=>Promise<T>,apply:(v:T)=>Promise<void>|void){
    if(action.current)return;action.current=true;setBusy(true);setError("");setMessage("");
    try{await apply(await operation());}catch(e){setError(errorText(e));}finally{action.current=false;setBusy(false);}
@@ -166,7 +179,7 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  {!doc.archived&&!section.archived&&<Button icon="save" variant="primary" disabled={busy||!section.title.trim()||(!sectionDirty&&!!section.revision)} onClick={saveSection}>Save section</Button>}</Layout>
  <FieldGroup disabled={busy||doc.archived||section.archived}><FieldLabel className="edit-label">Section title<FieldInput aria-label="Section title" value={section.title} onChange={e=>sectionField("title",e.target.value)} maxLength={256}/></FieldLabel><FieldLabel className="edit-label">Markdown body<FieldTextArea className="docs-body" aria-label="Section Markdown" value={section.body} onChange={e=>sectionField("body",e.target.value)}
     onSelect={event=>setSectionCaret({id:section.id,offset:event.currentTarget.selectionStart})}/></FieldLabel>
-  <ContentBlockEditor parent={{...section,projectId}} body={section.body} caret={sectionCaret?.id===section.id?sectionCaret.offset:undefined} edits={section.blockEdits}
+  <ContentBlockEditor parent={{...section,projectId}} body={section.body} caret={sectionCaret?.id===section.id?sectionCaret.offset:undefined} edits={section.blockEdits} onEditingChange={onBlockEditingChange}
     onChange={(value,body,offset)=>{if(body!==undefined)sectionField("body",body);if(offset!==undefined)setSectionCaret({id:section.id,offset});sectionField("blockEdits",value.length?value:undefined);}}/>
   </FieldGroup>
  {section.revision&&!section.archived&&!doc.archived&&<Layout className="context-tools"><Button icon="up" disabled={busy||sectionDirty} onClick={()=>move("up")}>Move up</Button><Button icon="down" disabled={busy||sectionDirty} onClick={()=>move("down")}>Move down</Button><FieldLabel className="edit-label docs-parent">Parent<FieldSelect aria-label="Section parent" value={parent} onChange={e=>setParent(e.target.value)}><FieldOption value="">Root</FieldOption>{parent&&!sections.some(s=>s.id===parent)&&<FieldOption value={parent}>Current parent</FieldOption>}{sections.filter(s=>!s.archived&&s.id!==section.id).map(s=><FieldOption key={s.id} value={s.id}>{"—".repeat(s.depth-1)} {s.title}</FieldOption>)}</FieldSelect></FieldLabel><Button icon="up" disabled={busy||sectionDirty||parent===(section.parentId||"")} onClick={()=>move("parent")}>Move to parent</Button></Layout>}
@@ -174,7 +187,9 @@ export function DocumentsPanel({projectId,onClose,tabs,initialDocumentId,initial
  {history&&<Layout className="arch-block"><Layout className="context-tools"><Text as="h2">{history.kind==="section"?"Section":"Document"} history</Text><Button icon="close" onClick={()=>setHistory(null)}>Close history</Button></Layout>{history.items.map(v=><AccordionSection key={v.revision} label={`r${v.revision} · ${v.title}`}>{"body" in v?<><DocumentReader pageId={v.id} title={v.title} source={v.body} label="Historical section content"
    renderContentBlock={pin=><ContentBlockCard key={pin.revision} parent={{...v,projectId}} pin={pin}/>}/>
    {section?.id===v.id&&!section.archived&&!doc.archived&&<Button icon="edit" disabled={busy} onClick={()=>{
-     if(!confirmSection())return;setSection({...section,title:v.title,body:v.body,blockEdits:undefined});setSectionDirty(true);setHistory(null);
+     if(!confirmSection())return;
+     draftVersion.current++;
+     setSection({...section,title:v.title,body:v.body,blockEdits:undefined});setSectionDirty(true);setHistory(null);
    }}>Use as draft</Button>}</>:<Text as="p">{v.summary}</Text>}</AccordionSection>)}{history.nextOffset!==null&&<Button icon="down" onClick={()=>showHistory(history.kind,history.nextOffset!)}>More revisions</Button>}</Layout>}
  {!section&&doc.revision&&<WorkspaceEmpty icon="file" message="Select a section"/>}
  {doc?.revision&&<ArchitectureBacklinks key={doc.id} projectId={projectId} targetKind="document" targetId={doc.id} onOpen={(id,archived)=>{if(confirmDoc())onOpenArchitecture(id,archived);}}/>}

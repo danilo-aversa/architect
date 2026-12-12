@@ -10,7 +10,9 @@ Architecture sharing is opt-in per local/remote grant. Names, lifecycle and desc
 
 Portable imports start without a repository attachment. Attach the intended checkout, scan it, then open **Repository → Index details → Review source links**. The desktop checks active links from earlier attachments in pages of 40. Only the same indexed text path, complete file fingerprint and valid UTF-8 byte range qualify. Unavailable paths can also be excluded or unindexed. Review changed or renamed files separately.
 
-Select the verified links to reconnect. The app checks the scan, revisions and file bytes again and saves the selection together. A failed check leaves the whole selection unchanged. Each reconnected link keeps its ID, rationale and previous revisions. Architect never modifies the checkout. The review stays local. A connection still needs both Architecture and repository access to see reconnected links.
+Select the verified links to reconnect. If several earlier attachments point to the same component, file and byte range, choose which history to reconnect using the attachment number and rationale. **Select all without alternatives** leaves that choice to you, even when another match is on a different page. After you reconnect one, the others show **Already linked**.
+
+The app checks the scan, revisions and file bytes again and saves the selection together. A failed check leaves the whole selection unchanged. Each reconnected link keeps its ID, rationale and previous revisions. Architect never modifies the checkout. The review stays local. A connection still needs both Architecture and repository access to see reconnected links.
 
 ## Reverse Knowledge navigation
 

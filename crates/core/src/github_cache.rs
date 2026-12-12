@@ -220,11 +220,12 @@ fn query_records(c:&Connection,p:&str,a:&Value,meta:&Value,head:Option<&str>)->R
         "Choose a recordKind in the selected GitHub collection");
     ensure!(a["state"].is_null() || (kind=="issues" && matches!(state,Some("open"|"closed"))),
         "Use open or closed with the issues collection");
+    let query=super::fold_search_text(q);
     let(l,o)=page(a);let l=l.min(30);
     let filters="FROM github_records WHERE project_id=?1 AND kind=?2
         AND (?3 IS NULL OR json_extract(record,'$.kind')=?3)
         AND (?4 IS NULL OR json_extract(record,'$.state')=?4)
-        AND (?5='' OR instr(lower(json_extract(record,'$.title')||' '||json_extract(record,'$.excerpt')||' '||key),lower(?5))>0)";
+        AND (?5='' OR search_text_contains(json_extract(record,'$.title')||' '||json_extract(record,'$.excerpt')||' '||key,?5))";
     let order="ORDER BY updated_at DESC,key";
     let mut items=Vec::new();
     let mut revision=meta["revision"].clone();
@@ -238,7 +239,7 @@ fn query_records(c:&Connection,p:&str,a:&Value,meta:&Value,head:Option<&str>)->R
         let mut digest=Sha256::new().chain_update(serde_json::to_vec(&(&meta["scopeId"],&revision,head,state,q))?);
         let mut st=c.prepare(&format!("SELECT record,json_extract(record,'$.evidenceRevision') {filters}
             AND json_extract(record,'$.evidence.pull.data.head.ref')=?6 {order}"))?;
-        let mut rows=st.query(params![p,kind,"Pull request",state,q,head])?;
+        let mut rows=st.query(params![p,kind,"Pull request",state,query,head])?;
         let mut index=0;
         while let Some(row)=rows.next()? {
             digest.update(row.get::<_,String>(1)?);
@@ -251,7 +252,7 @@ fn query_records(c:&Connection,p:&str,a:&Value,meta:&Value,head:Option<&str>)->R
     } else {
         let mut st=c.prepare(&format!("SELECT json_remove(record,'$.evidence','$.evidenceEtags','$.evidenceRevision','$.evidenceCheckedAt')
             {filters} {order} LIMIT ?6 OFFSET ?7"))?;
-        let mut rows=st.query(params![p,kind,record_kind,state,q,l+1,o])?;
+        let mut rows=st.query(params![p,kind,record_kind,state,query,l+1,o])?;
         while let Some(row)=rows.next()? {
             items.push(with_url(serde_json::from_str(&row.get::<_,String>(0)?)?,name)?);
         }
@@ -259,8 +260,15 @@ fn query_records(c:&Connection,p:&str,a:&Value,meta:&Value,head:Option<&str>)->R
     Ok((paged(items,l,o),revision))
 }
 fn shared_scope(c:&Connection,p:&str,a:&Value)->Result<Value>{
-    let expected=s(a,"githubScope")?;let v=link(c,p)?.ok_or_else(||anyhow!("GitHub attachment unavailable"))?;
-    ensure!(v["scopeId"]==expected,"GitHub attachment changed; reconnect with a new grant");Ok(v)
+    use sha2::{Digest,Sha256};
+    let expected=s(a,"githubScope")?;let mut v=link(c,p)?.ok_or_else(||anyhow!("GitHub attachment unavailable"))?;
+    ensure!(v["scopeId"]==expected,"GitHub attachment changed; reconnect with a new grant");
+    // The local page counter restarts on attachment and can repeat in a
+    // restored workspace. Bind shared reads to this copy and attachment.
+    let epoch:String=c.query_row("SELECT hex(ai_epoch) FROM projects WHERE id=?",[p],|r|r.get(0))?;
+    let digest=Sha256::digest(serde_json::to_vec(&(p,epoch,expected,&v["revision"]))?);
+    v["revision"]=json!(&format!("{digest:x}")[..24]);
+    Ok(v)
 }
 fn shared_status(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let v=shared_scope(c,p,a)?;
@@ -526,6 +534,7 @@ mod tests{
         let old=save(c,"2","feature/trips",&Value::Null)?;
         save(c,"3","Feature/trips",&Value::Null)?;
         let mut a=json!({"projectId":p,"githubScope":scope,"kind":"issues","headRef":"feature/trips","limit":1});
+        let page_revision=dispatch(c,"github.shared.status",&a)?["revision"].clone();
         assert!(dispatch(c,"github.shared.search",&a).is_err());
         a["githubEvidence"]=json!(true);
         let first=dispatch(c,"github.shared.search",&a)?;
@@ -544,7 +553,7 @@ mod tests{
         assert!(dispatch(c,"github.shared.get",&detail).unwrap_err().to_string().contains("Evidence changed"));
         assert!(dispatch(c,"github.shared.search",&a).unwrap_err().to_string().contains("restart"));
         let ordinary=dispatch(c,"github.shared.search",&json!({"projectId":p,"kind":"issues","githubScope":scope}))?;
-        assert_eq!(ordinary["revision"],"1");
+        assert_eq!(ordinary["revision"],page_revision);
         assert_eq!(ordinary["items"].as_array().unwrap().len(),4);
         assert!(ordinary["items"][0].get("pull").is_none());
         assert_eq!(second["cacheRevision"],ordinary["revision"]);
@@ -558,15 +567,16 @@ mod tests{
         let p=super::super::dispatch(c,"project.create",&json!({"name":"Integration"}))?["id"].clone();
         let data=[("1","Issue","open"),("2","Pull request","closed"),("3","Pull request","open"),("4","Pull request","open")];
         let records:Vec<_>=data.iter().map(|(key,kind,state)|json!({
-            "key":key,"externalId":key,"kind":kind,"state":state,"title":"Review","updatedAt":"2026-01-01",
+            "key":key,"externalId":key,"kind":kind,"state":state,"title":"Épreuve","updatedAt":"2026-01-01",
             "excerpt":"open pull request","author":"owner"
         })).collect();
         let source=dispatch(c,"github.apply",&json!({"projectId":p,"kind":"issues","page":1,"hasMore":true,
             "repository":{"providerId":"17","fullName":"owner/repo","defaultBranch":"main","private":false},"records":records}))?;
         let mut args=json!({"projectId":p,"githubScope":source["link"]["scopeId"],"kind":"issues",
-            "recordKind":"Pull request","state":"open","query":"Review","limit":1});
+            "recordKind":"Pull request","state":"open","query":"E\u{301}PREUVE","limit":1});
         let first=dispatch(c,"github.shared.search",&args)?;
         assert_eq!(first["items"][0]["key"],"3");
+        assert_eq!(first["items"][0]["title"],"Épreuve");
         assert_eq!(first["nextOffset"],1);
         args["offset"]=first["nextOffset"].clone();
         args["revision"]=first["revision"].clone();
@@ -575,6 +585,46 @@ mod tests{
         assert!(second["nextOffset"].is_null());
         args["kind"]=json!("commits");
         assert!(dispatch(c,"github.list",&args).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn shared_pages_cannot_continue_on_another_attachment_or_workspace_copy() -> Result<()> {
+        let c=&mut init(Connection::open_in_memory()?)?;
+        let p=crate::dispatch(c,"project.create",&json!({"name":"Dispatch"}))?["id"].as_str().unwrap().to_owned();
+        let records:Vec<_>=["1","2"].into_iter().map(|key|json!({
+            "key":key,"externalId":key,"kind":"Issue","title":"Departure","state":"open",
+            "updatedAt":"2026-01-01","excerpt":"First train","author":"owner"
+        })).collect();
+        let page=json!({"kind":"issues","page":1,"hasMore":false,"records":records,
+            "repository":{"providerId":"17","fullName":"owner/repo","private":true,"defaultBranch":"main"}});
+        let attached=apply(c,&p,&page)?;
+        let mut a=json!({"githubScope":attached["link"]["scopeId"],"kind":"issues","limit":1});
+        let first=shared_search(c,&p,&a)?;
+        assert_eq!(first["revision"],shared_status(c,&p,&a)?["revision"]);
+        a["revision"]=first["revision"].clone();
+        a["offset"]=first["nextOffset"].clone();
+        a["key"]=first["items"][0]["key"].clone();
+        a["field"]=json!("excerpt");
+        a["bodyOffset"]=json!(1);
+        assert_eq!(shared_get(c,&p,&a)?["value"],"irst train");
+        assert_eq!(shared_search(c,&p,&a)?["items"][0]["key"],"2");
+
+        let temp=tempfile::tempdir()?;
+        let copy=temp.path().join("copy.sqlite");
+        crate::backup::create(c,&copy)?;
+        let copied=crate::open(&copy)?;
+        dispatch(c,"github.detach",&json!({"projectId":p,"revision":attached["link"]["revision"]}))?;
+        let renewed=apply(c,&p,&page)?;
+        assert_eq!(renewed["link"]["revision"],attached["link"]["revision"]);
+        for (db,scope) in [(&*c,&renewed["link"]["scopeId"]),(&copied,&attached["link"]["scopeId"])] {
+            a["githubScope"]=scope.clone();
+            a["revision"]=first["revision"].clone();
+            assert!(shared_search(db,&p,&a).unwrap_err().to_string().contains("restart"));
+            assert!(shared_get(db,&p,&a).unwrap_err().to_string().contains("changed"));
+            a["revision"]=shared_status(db,&p,&a)?["revision"].clone();
+            assert_eq!(shared_get(db,&p,&a)?["value"],"irst train");
+        }
         Ok(())
     }
 
@@ -610,7 +660,7 @@ mod tests{
         a["field"]=json!("pull");
         assert!(get(&a).unwrap_err().to_string().contains("not shared"));
         page["expectedScope"]=a["githubScope"].clone();
-        page["expectedRevision"]=a["revision"].clone();
+        page["expectedRevision"]=source["link"]["revision"].clone();
         page["records"][0]["excerpt"]=json!("Updated");
         dispatch(c,"github.apply",&page)?;
         a["field"]=json!("excerpt");

@@ -137,6 +137,19 @@ async function selftest(){
   const separated=await inspect(p,{deep:true});
   assert.ok(!separated.findings.some(f=>f.rule==="text-overlap"),"Separated text should not produce text overlap warnings");
   report.journeys.push({name:"Static text overlap and separation",status:"PASS"});
+  await p.setContent(`<!doctype html><html lang="en"><style>
+   body{font:16px/24px sans-serif;color:#111;background:white}
+   #clamp{width:120px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+   .selection{display:flex;gap:12px;margin-top:24px}
+   #caption{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:106px}
+  </style><div id="clamp">North terminal depot approach with a long title</div><div>Adjacent row</div>
+  <div class="selection"><div id="caption">North terminal depot on the outer approach road</div><div>Open entity</div></div></html>`);
+  const clipped=await inspect(p,{deep:true});
+  assert.ok(!clipped.findings.some(f=>f.rule==="text-overlap"),"Hidden fragments of clamped and ellipsized labels must not intersect adjacent text");
+  await p.addStyleTag({content:".selection>div+div{margin-left:-72px}"});
+  const visibleCollision=await inspect(p,{deep:true});
+  assert.ok(visibleCollision.findings.some(f=>f.rule==="text-overlap"&&[f.selector,f.evidence.other].includes("#caption")),"A collision inside a clipped label must remain visible");
+  report.journeys.push({name:"Clipped labels and visible text collisions",status:"PASS"});
   const qualityRules=await verifyQualityFixture(p,inspect);
   report.journeys.push({name:"Typed UI rules against positive and negative local web renders",status:"PASS",rules:qualityRules});
  }finally{await p.close();}
@@ -510,6 +523,7 @@ async function nativeCatalogueAudit(){
  const specimens=rows.filter(([key,name])=>(key.startsWith("component.")||key==="layout.workspace-page")&&!["Disclosure","DisclosureTitle"].includes(name));
  assert.ok(specimens.length>=98,"Expected full native component inventory");
  const records=specimens.map(([key,name,subtype,description])=>({name,uiKey:key,uiSubtype:subtype,description,model:{ui:{key,subtype,provenance:"Declared",nodes:[],scenarios:[]}}}));
+ const contentVisuals={"component.mermaid-image":"Review flow","component.plotted-chart":"Recorded values","component.vector-image":"Vector sample"};
  const {context,p,errors}=await contextFor({width:1320,height:850},"dark");
  try{
   await boot(p);await p.evaluate(records=>window.__uxFixture.setCatalogue(records),records);await click(p,"Lab");
@@ -519,12 +533,13 @@ async function nativeCatalogueAudit(){
    await item.waitFor();await item.click();
    const specimen=p.locator('[data-native-component="'+key+'"]');await specimen.waitFor();
    assert.ok(await specimen.evaluate(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0&&e.childElementCount>0),"Empty native specimen "+key);
-   if(key==="component.mermaid-image"){
-    const diagram=specimen.getByRole("img",{name:"Review flow",exact:true});
-    // The sandbox starts a 10 s render deadline only after the iframe loads.
-    // Allow time for that load and still require a visible, decodable image.
-    await diagram.waitFor({timeout:15000});
-    assert.ok(await diagram.evaluate(async image=>{await image.decode();return image.naturalWidth>0;}),"Mermaid preview did not decode");
+   if(contentVisuals[key]){
+    const visual=specimen.getByRole("img",{name:contentVisuals[key],exact:true});
+    // The Mermaid sandbox starts its 10 s render deadline after the iframe loads.
+    if(key==="component.mermaid-image"){
+     await visual.waitFor({timeout:15000});
+     assert.ok(await visual.evaluate(async image=>{await image.decode();return image.naturalWidth>0&&image.naturalHeight>0;}),"Mermaid preview did not decode");
+    }else await visual.waitFor();
    }
    assert.equal(await field(p,"Canonical key").count(),0,key+" exposed metadata by default");
    assert.equal(await p.getByRole("button",{name:"Visual",exact:true}).count(),0);
@@ -1015,6 +1030,52 @@ async function nativeCatalogueAudit(){
  }catch(e){report.errors.push({state:"native-catalogue",stage:"interaction",message:String(e).slice(0,2000)});}
  finally{await context.close();}
 }
+async function sourceReviewChoices(p){
+ await p.evaluate(()=>{
+  const call=window.architect.call;
+  const source={name:"Ledger",path:"ledger.ts",startByte:13,endByte:20,state:"Verified",revision:"1"};
+  const items=[
+   {...source,id:"first",choiceGroup:"first",attachment:"1",rationale:"Original balance"},
+   {...source,id:"second",choiceGroup:"first",attachment:"2",rationale:"Updated balance"},
+   {...source,id:"total",startByte:39,endByte:44}
+  ];
+  window.__reconnectBatches=[];
+  window.architect.call=async(method,args)=>{
+   if(method==="architecture.source.review")return {items,next:null};
+   if(method==="architecture.source.reconnect"){
+    window.__reconnectBatches.push(args.links);
+    if(window.__reconnectBatches.length===1)throw Error("Error invoking remote method 'architect:call': Error: Source link changed. Review the links again.");
+    return {reconnected:args.links.length};
+   }
+   return call(method,args);
+  };
+ });
+ await p.getByText("Index details",{exact:true}).click();
+ await p.getByRole("button",{name:"Review source links",exact:true}).click();
+ const dialog=p.getByRole("dialog",{name:"Review source links",exact:true});
+ const bulk=dialog.getByRole("checkbox",{name:/^Select all without alternatives/});
+ const first=dialog.getByRole("checkbox",{name:/Original balance/});
+ const second=dialog.getByRole("checkbox",{name:/Updated balance/});
+ const reconnect=dialog.getByRole("button",{name:"Reconnect selected (2)",exact:true});
+ await bulk.check();
+ assert.equal(await first.isChecked()||await second.isChecked(),false);
+ await first.check();await second.check();
+ assert.equal(await first.isChecked(),false);
+ await bulk.uncheck();assert.equal(await second.isChecked(),true);await bulk.check();
+ await reconnect.click();
+ await dialog.getByText("Source link changed. Review the links again.",{exact:true}).waitFor();
+ await dialog.getByRole("button",{name:"Review again",exact:true}).click();
+ await dialog.getByRole("button",{name:"Reconnect selected (0)",exact:true}).waitFor();
+ await first.check();await bulk.check();await reconnect.click();
+ await dialog.getByText("Reconnected 2 source links. History preserved.",{exact:true}).waitFor();
+ assert.equal(await dialog.getByText("Already linked",{exact:true}).count(),1);
+ assert.equal(await dialog.getByRole("checkbox").count(),0);
+ const batches=await p.evaluate(()=>window.__reconnectBatches);
+ assert.deepEqual(batches,[["second","total"],["first","total"]].map(batch=>batch.map(id=>({id,revision:"1"}))));
+ await dialog.getByRole("button",{name:"Close",exact:true}).click();
+ report.journeys.push({name:"Choose source attachment history, recheck after conflict and reconnect the independent range",status:"PASS",source:"renderer-fixture"});
+}
+
 async function journeys(){
  // Separate bounded keyboard/data-interaction scenarios on fixtures.
  const {context,p,errors}=await contextFor({width:1320,height:850},"dark");
@@ -1073,6 +1134,7 @@ async function journeys(){
   await sourceRow.click();
   await p.getByText("Current source",{exact:true}).waitFor();
   report.journeys.push({name:"Discard delayed source preview after repository snapshot changes",status:"PASS",source:"renderer-fixture"});
+  await sourceReviewChoices(p);
   if(deep){
    await boot(p);await click(p,"Knowledge");await click(p,"Search knowledge");await field(p,"Search knowledge").fill("not-a-matching-record");await p.getByText("No matching records",{exact:true}).waitFor();await capture(p,"knowledge-no-results-dark-1320x850",{axe:true});
    await field(p,"Search knowledge").fill("");await pick(p,/Fixture decision/);await click(p,"History");await p.getByText("REVISION HISTORY",{exact:true}).waitFor();await capture(p,"knowledge-history-dark-1320x850",{keyboard:true,axe:true});

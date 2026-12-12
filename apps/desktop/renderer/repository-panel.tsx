@@ -33,8 +33,8 @@ const syntaxIssueLabels:Record<string,string>={
 };
 const api=window.architect;
 const encoder=new TextEncoder();
-const formatError=(e:unknown)=>e instanceof Error?e.message:String(e);
-type SourceLink={id:string;revision:string;name:string;path:string;startByte:number;endByte:number;state:string};
+const formatError=(e:unknown)=>(e instanceof Error?e.message:String(e)).replace(/^(?:Error: )?Error invoking remote method 'architect:call': (?:Error: )?/,"");
+type SourceLink={id:string;revision:string;name:string;path:string;startByte:number;endByte:number;state:string;choiceGroup?:string;attachment?:string;rationale?:string};
 type SourcePage={items:SourceLink[];next:string|null};
 function SourceLinkReview({projectId,generation,stale,onClose}:{
  projectId:string;generation:string;stale:boolean;onClose:()=>void;
@@ -44,6 +44,7 @@ function SourceLinkReview({projectId,generation,stale,onClose}:{
  const [selected,setSelected]=useState<string[]>([]);
  const [saving,setSaving]=useState(false),[error,setError]=useState("");
  const [saved,setSaved]=useState(0);
+ const [retry,setRetry]=useState(0);
  useEffect(()=>{
   let active=true;
   setPage(null);setError("");setSelected([]);
@@ -51,17 +52,36 @@ function SourceLinkReview({projectId,generation,stale,onClose}:{
    .then(result=>{if(active)setPage({...result,items:result.items.sort((a,b)=>a.name.localeCompare(b.name)||a.path.localeCompare(b.path,undefined,{numeric:true})||a.startByte-b.startByte)});})
    .catch(e=>{if(active)setError(formatError(e));});
   return()=>{active=false;};
- },[projectId,generation,after]);
+ },[projectId,generation,after,retry]);
  const verified=page?.items.filter(row=>row.state==="Verified")??[];
+ const independent=verified.filter(row=>!row.choiceGroup);
+ const hasChoices=independent.length<verified.length;
  const locked=stale||saving||!!error;
+ function select(row:SourceLink,checked:boolean){
+  setSelected(ids=>{
+   if(!checked)return ids.filter(id=>id!==row.id);
+   const keep=row.choiceGroup?ids.filter(id=>!verified.some(item=>item.id===id&&item.choiceGroup===row.choiceGroup)):ids;
+   return [...keep,row.id];
+  });
+ }
+ function selectIndependent(checked:boolean){
+  const choices=verified.filter(row=>row.choiceGroup&&selected.includes(row.id));
+  setSelected((checked?[...independent,...choices]:choices).map(row=>row.id));
+ }
  async function reconnect(){
   if(!page||locked||!selected.length)return;
-  const links=verified.filter(row=>selected.includes(row.id)).map(({id,revision})=>({id,revision}));
+  const chosen=verified.filter(row=>selected.includes(row.id));
+  const links=chosen.map(({id,revision})=>({id,revision}));
   setSaving(true);
   try{
    const result=await api.call<{reconnected:number}>("architecture.source.reconnect",{projectId,generation,links});
    setSaved(n=>n+result.reconnected);
-   setPage({...page,items:page.items.map(row=>selected.includes(row.id)?{...row,state:"Reconnected"}:row)});
+   const groups=new Set(chosen.map(row=>row.choiceGroup));
+   setPage({...page,items:page.items.map(row=>{
+    if(selected.includes(row.id))return {...row,state:"Reconnected"};
+    if(row.choiceGroup&&groups.has(row.choiceGroup))return {...row,state:"Already linked"};
+    return row;
+   })});
    setSelected([]);
   }catch(e){setError(formatError(e));}
   finally{setSaving(false);}
@@ -71,15 +91,18 @@ function SourceLinkReview({projectId,generation,stale,onClose}:{
   <Button variant="primary" disabled={locked||!selected.length} onClick={reconnect}>Reconnect selected ({selected.length})</Button>
  </>}>
   {stale&&<Text as="p" role="status">The scan changed. Close and reopen this review.</Text>}
-  {error&&<Text as="p" role="alert">{error}</Text>}
+  {error&&<><Text as="p" role="alert">{error}</Text>
+   {!stale&&<Button disabled={saving} onClick={()=>setRetry(n=>n+1)}>Review again</Button>}</>}
   {!page&&!error&&<Text as="p" role="status">Checking the attached files…</Text>}
   {saved>0&&<Text as="p" role="status">Reconnected {saved} {saved===1?"source link":"source links"}. History preserved.</Text>}
   {page&&(page.items.length?<><Text as="p">Select links to identical files. Architect checks each byte range again before saving and keeps the previous revision.</Text>
-   {verified.length>0&&<FieldLabel className="arch-check"><FieldInput type="checkbox" disabled={locked} checked={selected.length===verified.length} onChange={e=>setSelected(e.target.checked?verified.map(row=>row.id):[])}/>Select all verified on this page ({verified.length})</FieldLabel>}
+   {hasChoices&&<Text as="p">Some attachments point to the same source. Choose one attachment per component and byte range. Alternatives may appear on another page.</Text>}
+   {independent.length>0&&<FieldLabel className="arch-check"><FieldInput type="checkbox" disabled={locked} checked={independent.every(row=>selected.includes(row.id))} onChange={e=>selectIndependent(e.target.checked)}/>{hasChoices?"Select all without alternatives":"Select all verified"} on this page ({independent.length})</FieldLabel>}
    <ScrollableContent label="Source links">{page.items.map(row=>{
-    const label=row.name+" · "+row.path+" · bytes "+row.startByte+"–"+row.endByte;
+    const label=row.name+" · "+row.path+" · bytes "+row.startByte+"–"+row.endByte+
+     (row.choiceGroup?" · Attachment "+row.attachment+(row.rationale?" · "+row.rationale:""):"");
     return row.state==="Verified"
-     ?<FieldLabel key={row.id} className="arch-check"><FieldInput type="checkbox" disabled={locked} checked={selected.includes(row.id)} onChange={e=>setSelected(e.target.checked?[...selected,row.id]:selected.filter(id=>id!==row.id))}/>{label}</FieldLabel>
+     ?<FieldLabel key={row.id} className="arch-check"><FieldInput type="checkbox" disabled={locked} checked={selected.includes(row.id)} onChange={e=>select(row,e.target.checked)}/>{label}</FieldLabel>
      :<Text key={row.id} as="p"><Text as="strong">{row.state}</Text> · {label}</Text>;
    })}</ScrollableContent>
    {page.next&&<Button disabled={locked||selected.length>0} onClick={()=>setAfter(page.next)}>Next links</Button>}

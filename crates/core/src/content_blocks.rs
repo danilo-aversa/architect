@@ -92,6 +92,30 @@ pub(super) struct Owner<'a> {
     pub id: &'a str,
 }
 
+// Two offline edits can leave identical Markdown anchors pointing at different
+// immutable blocks. Hash only the versions anchored in this selected snapshot.
+pub(super) fn hash_body(c: &Connection, owner: &Owner<'_>, body: &str, hash: &mut sha2::Sha256) -> Result<()> {
+    use sha2::Digest;
+    hash.update(sha2::Sha256::digest(body));
+    let pins = anchors(body);
+    if pins.is_empty() { return Ok(()); }
+    let mut statement = c.prepare_cached(
+        "SELECT json_array(schema_version,kind,title,summary),payload FROM content_block_versions
+         WHERE project_id=? AND owner_kind=? AND owner_id=? AND block_id=? AND revision=?"
+    )?;
+    for (pin, _) in pins {
+        let mut rows = statement.query(params![owner.project, owner.kind, owner.id, pin.id.to_string(), pin.revision])?;
+        if let Some(row) = rows.next()? {
+            hash.update([1]);
+            hash.update(row.get_ref(0)?.as_str()?);
+            hash.update(sha2::Sha256::digest(row.get_ref(1)?.as_str()?));
+        } else {
+            hash.update([0]);
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Column {
@@ -757,6 +781,36 @@ fn filter_chart(item:&mut Value,a:&Value,budget:usize)->Result<()> {
     bail!("Chart rows exceed the response budget; select one series")
 }
 
+fn parent_pin(c: &Connection, p: &str, document: Option<&str>, parent: &Value) -> Result<String> {
+    match document {
+        Some(d) => documents::section_pin(c, p, d, parent),
+        None => context::record_pin(c, p, parent),
+    }
+}
+
+// Check the selected parent before slicing a table, source, or comparison.
+// Only the internal reply carries the pin, outside the public response budget.
+pub(super) fn read_parent(
+    c: &Connection, owner: &Owner<'_>, parent: &Value, before: Option<&Value>, a: &Value, shared: bool,
+) -> Result<Value> {
+    let pin = if shared && (a["trackRevisions"] == true || a.get("revisionPin").is_some()) {
+        let document = if owner.kind == "section" { Some(id(parent, "documentId")?) } else { None };
+        let pin = parent_pin(c, owner.project, document, parent)?;
+        if let Some(expected) = a.get("revisionPin") {
+            ensure!(expected == &pin, "Parent changed in this workspace. Retrieve current record or section metadata");
+        }
+        Some(pin)
+    } else { None };
+    let mut result = match before {
+        Some(prior) => delta(c, owner, prior, parent, a, shared)?,
+        None => read(c, owner, parent, a, shared)?,
+    };
+    if let Some(pin) = pin {
+        result["revisionPin"] = json!(pin);
+    }
+    Ok(result)
+}
+
 pub(super) fn note_read(c: &Connection, a: &Value, shared: bool) -> Result<Value> {
     let p = id(a, "projectId")?;
     let n = id(a, "id")?;
@@ -771,12 +825,12 @@ pub(super) fn note_read(c: &Connection, a: &Value, shared: bool) -> Result<Value
         ensure!(parent["visibility"] == "AI" && parent["archived"] == false, "Record revision unavailable");
     }
     let owner=Owner{project:p,kind:"knowledge",id:n};
-    if a["sinceRevision"].is_string(){
+    let before = if a["sinceRevision"].is_string(){
         let before=revision(c,&json!({"revision":a["sinceRevision"]}),parent.clone(),HISTORY,&[&p,&n])?;
         if shared {ensure!(before["visibility"]=="AI"&&before["archived"]==false,"Record revision unavailable");}
-        return delta(c,&owner,&before,&parent,a,shared);
-    }
-    read(c,&owner,&parent,a,shared)
+        Some(before)
+    } else { None };
+    read_parent(c,&owner,&parent,before.as_ref(),a,shared)
 }
 
 pub(super) fn revision(c: &Connection, a: &Value, current: Value, sql: &str, scope: &[&dyn rusqlite::ToSql]) -> Result<Value> {
@@ -807,7 +861,6 @@ pub(super) fn validate_package(c: &Connection, p: &str) -> Result<()> {
             let kind=row.get_ref(2)?.as_str()?;
             let data=serde_json::from_str(&payload)?;
             validate(kind, &data)?;
-            if kind=="interactive" { architecture::source::check_owned_tree(c,p,&data)?; }
         }
     }
     Ok(())
@@ -837,6 +890,76 @@ pub(super) fn export(c: &Connection, p: &str, out: &mut impl Write) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn block_pages_and_edits_follow_the_selected_parent_across_copies() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = dispatch(c, "project.create", &json!({"name":"Timetables"}))?["id"].clone();
+        let d = Uuid::new_v4();
+        dispatch(c, "document.save", &json!({"projectId":p,"id":d,"title":"Trains","summary":""}))?;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("manual.sqlite");
+        c.execute("VACUUM INTO ?1", [path.to_str().unwrap()])?;
+        let mut other = open(&path)?;
+        for (domain, save, get) in [
+            ("document.shared", "document.section.save", "document.shared.get"),
+            ("context", "note.save", "context.get"),
+        ] {
+            let id = Uuid::new_v4();
+            let block = Uuid::new_v4();
+            let row = Uuid::new_v4();
+            let col = Uuid::new_v4();
+            let mut input = json!({"projectId":p,"id":id,"body":"Plan","title":"Shift"});
+            if domain == "context" {
+                input["kind"] = json!("Note");
+                input["summary"] = json!("Trip");
+                input["visibility"] = json!("AI");
+                input["provenance"] = json!("Declared");
+            } else {
+                input["documentId"] = json!(d);
+            }
+            let mut marker = Value::Null;
+            for (db, value) in [(&mut *c, "North"), (&mut other, "South")] {
+                input["blockEdits"] = json!([{"op":"put","id":block,"kind":"table","title":"Platforms",
+                    "summary":"","payload":{"columns":[{"id":col,"title":"Route","type":"text"}],
+                    "rows":[{"id":row,"cells":[value]}]}}]);
+                let saved = dispatch(db, save, &input)?;
+                if !marker.is_null() { assert_eq!(saved["body"], marker); }
+                marker = saved["body"].clone();
+            }
+            let read = format!("{domain}.blocks.read");
+            let mut args = json!({"projectId":p,"trackRevisions":true,"query":"Platforms"});
+            if domain == "document.shared" { args["documentId"] = json!(d); }
+            let hits = dispatch(c, &format!("{domain}.blocks.search"), &args)?;
+            args["id"] = json!(id);
+            args["view"] = json!("data");
+            args["revision"] = json!("1");
+            let first = dispatch(c, &read, &args)?;
+            let pin = first["revisionPin"].clone();
+            assert!(pin.is_string());
+            assert_eq!(hits["items"][0]["revisionPin"], pin);
+            let mut head = json!({"projectId":p,"id":id,"trackRevisions":true});
+            if domain == "document.shared" { head["documentId"] = json!(d); }
+            assert_eq!(dispatch(c, get, &head)?["revisionPin"], pin);
+            assert_ne!(dispatch(&mut other, get, &head)?["revisionPin"], pin);
+            args["revisionPin"] = pin.clone();
+            let mut edit = head;
+            edit["revision"] = json!("1");
+            edit["revisionPin"] = pin;
+            let patch = json!({"blockEdits":[{"op":"setCell","id":block,"blockRevision":"1",
+                "columnId":col,"rowId":row,"value":"Diverted"}]});
+            if domain == "context" { edit["patch"] = patch; } else { edit["blockEdits"] = patch["blockEdits"].clone(); }
+            let update = format!("{domain}.update");
+            for (method, request) in [(&read, &args), (&update, &edit)] {
+                let err = dispatch(&mut other, method, request).unwrap_err();
+                assert!(err.to_string().contains("changed"), "{err}");
+            }
+            assert_eq!(dispatch(c, &update, &edit)?["revision"], "2");
+            // A newer revision in the same store must leave the pinned history available.
+            assert_eq!(dispatch(c, &read, &args)?, first);
+        }
+        Ok(())
+    }
 
     #[test]
     fn shared_edits_only_reuse_revisions_from_visible_parents() -> Result<()> {

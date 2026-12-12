@@ -77,8 +77,10 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
  }
  function clipped(e,r=rect(e),includeViewport=true,includeSelf=false){
   let b=includeViewport?intersect(r,vp):{...r};
+  // Range rectangles can extend beyond the element that clips its own text.
   for(let p=includeSelf?e:e.parentElement;p&&p!==root.parentElement;p=p.parentElement){
-   const s=css(p),q=rect(p);const x=!["visible","unset"].includes(s.overflowX),y=!["visible","unset"].includes(s.overflowY);
+   const s=css(p);if(p===e&&s.display==="inline")continue;
+   const q=rect(p);const x=!["visible","unset"].includes(s.overflowX),y=!["visible","unset"].includes(s.overflowY);
    if(x||y){const cr={x:x?q.x+p.clientLeft:b.x,y:y?q.y+p.clientTop:b.y,width:x?p.clientWidth:b.width,height:y?p.clientHeight:b.height};b=intersect(b,cr);}
    if(!area(b))break;
   }

@@ -18,6 +18,7 @@ pub(super) fn unstaged_patch(location: &GitLocation, args: &Value) -> Result<Val
 }
 
 const MAX_HISTORY_OFFSET:u64=5000;
+const MAX_DIFF_BYTES: usize = 64 * 1024;
 fn open_local(location: &GitLocation)->Result<gix::Repository>{
     location.check_links()?;
     let git=location.common_path();
@@ -241,8 +242,11 @@ fn text_at(repo:&gix::Repository,tree:Option<gix::ObjectId>,path:&str)->Result<O
     Ok(Some((blob_text(repo,id)?,id)))
 }
 fn blob_text(repo:&gix::Repository,id:gix::ObjectId)->Result<String>{
+    // Inspect only the selected object. Large attachments need no decoded buffer.
+    let header = repo.find_header(id).map_err(|_| anyhow!("Git blob unavailable"))?;
+    ensure!(header.size() <= MAX_DIFF_BYTES as u64, "Binary or large blob; text comparison unavailable");
     let blob=repo.find_blob(id).map_err(|_|anyhow!("Git blob unavailable"))?;
-    ensure!(blob.data.len()<=64*1024&&!blob.data.contains(&0),"Binary or large blob; text comparison unavailable");
+    ensure!(blob.data.len()<=MAX_DIFF_BYTES&&!blob.data.contains(&0),"Binary or large blob; text comparison unavailable");
     let value=std::str::from_utf8(&blob.data).context("Non-UTF-8 blob; text comparison unavailable")?;
     Ok(value.to_owned())
 }
@@ -283,6 +287,33 @@ mod tests{
             .args(args).output().unwrap();
         assert!(output.status.success(),"git fixture failed: {}",String::from_utf8_lossy(&output.stderr));
     }
+    #[test]
+    fn text_comparison_checks_size_before_decoding_loose_and_packed_blobs() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        git(root, &["init", "-b", "main", "--object-format=sha256"]);
+        fs::write(root.join("limit.txt"), vec![b'a'; 65536]).unwrap();
+        fs::write(root.join("over.txt"), vec![b'b'; 65537]).unwrap();
+        fs::write(root.join("binary.dat"), b"bin\0ary").unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-m", "Text comparison boundary"]);
+        for packed in [false, true] {
+            if packed { git(root, &["repack", "-a", "-d"]); }
+            // A full read of the larger blob must fail in the object database.
+            // Comparing its header can still report the normal text size limit.
+            let options = gix::open::Options::isolated().open_path_as_is(true)
+                .config_overrides(["core.bare=true", "gitoxide.objects.allocLimit=65536"]);
+            let repo = gix::open_opts(root.join(".git"), options).unwrap();
+            let tree = repo.head_commit().unwrap().tree().unwrap();
+            let id = |path: &str| tree.lookup_entry_by_path(path).unwrap().unwrap().object_id();
+            let over = id("over.txt");
+            assert!(repo.find_blob(over).is_err());
+            assert!(blob_text(&repo, over).unwrap_err().to_string().contains("large blob"));
+            assert_eq!(blob_text(&repo, id("limit.txt")).unwrap().len(), 65536);
+            assert!(blob_text(&repo, id("binary.dat")).is_err());
+        }
+    }
+
     #[test]fn merge_history_and_explicit_parent_comparison(){
         let dir=std::env::temp_dir().join(format!("architect-merge-{}",Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();

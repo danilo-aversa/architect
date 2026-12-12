@@ -44,6 +44,178 @@ async function entityTools(page){
  await action.or(editor).first().waitFor();if(await action.isVisible())await action.click();
 }
 async function documentTools(page){const details=ownButton(page,"Document details");const editor=page.getByRole("textbox",{name:"Section Markdown",exact:true});await details.or(editor).first().waitFor();if(await details.isVisible())await details.click();}
+async function openDraftTable(page){
+ await page.getByRole("button",{name:"Insert content block",exact:true}).click();
+ await page.getByRole("menuitem",{name:"Table",exact:true}).click();
+ const table=page.getByRole("dialog",{name:"Edit table",exact:true});
+ await table.getByRole("textbox",{name:"Title",exact:true}).fill("Uncommitted costs");
+ const cell=table.getByRole("textbox",{name:"Column 1, row 1",exact:true});
+ await cell.fill("0007");
+ return {table,cell};
+}
+async function verifyRegisterLineBreaks(page,projectId,registerId){
+ await page.getByRole("button",{name:"Edit column",exact:true}).click();
+ const dialog=page.getByRole("dialog",{name:"Edit register column",exact:true});
+ await dialog.getByRole("combobox",{name:"Column to edit",exact:true}).selectOption({label:"Instructions"});
+ await dialog.getByRole("checkbox",{name:"Use a default for new rows",exact:true}).check();
+ const defaultValue=dialog.getByRole("textbox",{name:"Default value",exact:true});
+ await defaultValue.fill("Depot\nPlatform");
+ await dialog.getByRole("combobox",{name:"New column type",exact:true}).selectOption({label:"Text"});
+ assert.equal(await defaultValue.inputValue(),"Depot\nPlatform");
+ await dialog.getByRole("button",{name:"Preview changes",exact:true}).click();
+ await dialog.getByRole("status").filter({hasText:"0 incompatible"}).waitFor();
+ await dialog.getByRole("button",{name:"Apply column change",exact:true}).click();
+ await dialog.waitFor({state:"detached"});
+ const field=page.getByRole("textbox",{name:"Instructions row 1",exact:true});
+ assert.equal(await field.inputValue(),"First leg\nTransfer");
+ await field.fill("discard");
+ await page.getByRole("button",{name:"Reset Instructions row 1",exact:true}).click();
+ assert.equal(await field.inputValue(),"First leg\nTransfer");
+ await field.click();
+ await field.evaluate(e=>e.setSelectionRange(e.value.length,e.value.length));
+ await field.press("x");
+ const save=page.getByRole("button",{name:"Save Instructions row 1",exact:true});
+ await save.click();await save.waitFor({state:"detached"});
+ const stored=await page.evaluate(async ref=>{
+  const state=await window.architect.call("register.query",ref);
+  const column=state.register.columns.find(c=>c.name==="Instructions");
+  return [column.kind,column.defaultValue,...state.items.map(row=>row.cells[column.id].value)];
+ },{projectId,registerId});
+ assert.deepEqual(stored,["Text","Depot\nPlatform","First leg\r\nTransferx","Direct"]);
+ console.log("Register conversion preserves multiline defaults, reset and edited CRLF cells PASS");
+}
+
+async function verifyDraftPreventsNativeClose(app){
+ const vetoed=await app.evaluate(({BrowserWindow})=>new Promise(resolve=>{
+  const [window]=BrowserWindow.getAllWindows();
+  const view=window.webContents;
+  const veto=()=>{clearTimeout(timer);resolve(true);};
+  const timer=setTimeout(()=>{view.removeListener("will-prevent-unload",veto);resolve(false);},5000);
+  view.once("will-prevent-unload",veto);
+  window.close();
+ }));
+ assert.equal(vetoed,true,"The unsaved draft must veto native window closure");
+}
+async function deferCoreReply(app,method,expectedInput,revision){
+ await app.evaluate(({ipcMain},{method,expectedInput,revision})=>{
+  const channel="architect:call",handlers=ipcMain._invokeHandlers,original=handlers.get(channel);
+  let deliver;
+  const barrier=new Promise(resolve=>{deliver=resolve;});
+  const probe=globalThis.__smokeCoreReply={waiting:false,release:()=>{
+   handlers.set(channel,original);delete globalThis.__smokeCoreReply;deliver();
+  }};
+  handlers.set(channel,async(event,calledMethod,input)=>{
+   const reply=await original(event,calledMethod,input);
+   if(calledMethod===method&&reply?.revision===revision&&!probe.waiting&&
+    Object.entries(expectedInput).every(([key,value])=>input?.[key]===value)){
+    probe.waiting=true;await barrier;
+   }
+   return reply;
+  });
+ },{method,expectedInput,revision});
+ return {
+  async wait(){
+   const deadline=Date.now()+6000;
+   while(Date.now()<deadline){
+    if(await app.evaluate(()=>globalThis.__smokeCoreReply.waiting))return;
+    await new Promise(resolve=>setTimeout(resolve,35));
+   }
+   assert.fail("The native "+method+" reply did not reach the deferred IPC response");
+  },
+  release:()=>app.evaluate(()=>globalThis.__smokeCoreReply?.release())
+ };
+}
+async function verifyCollectionDrafts(app,page,projectId,tool){
+ await openReaderIndex(page,"Record index");
+ await ownButton(page,"Knowledge actions").click();
+ await page.getByRole("menuitem",{name:"Manage collections",exact:true}).click();
+ const dialog=page.getByRole("dialog",{name:"Manage collections",exact:true});
+ const collection=dialog.getByRole("combobox",{name:"Collection to edit",exact:true});
+ const name=dialog.getByRole("textbox",{name:"Collection name",exact:true});
+ const done=()=>ownButton(dialog,"Done").click();
+ const discard=/Discard unsaved collection changes/;
+ await name.fill("Dispatch");
+ await verifyDraftPreventsNativeClose(app);
+ assert.equal(await name.inputValue(),"Dispatch");
+ await ownButton(dialog,"Save collection").click();
+ const saved=collection.getByRole("option",{name:"Dispatch",exact:true});
+ await saved.waitFor({state:"attached"});
+ const id=await collection.inputValue();
+ assert.ok(id);
+ await name.fill("Local schedule");
+ const newCollection=()=>collection.selectOption("");
+ await desktopTest.confirmRendererAction(page,newCollection,false,discard);
+ assert.equal(await collection.inputValue(),id);
+ assert.equal(await name.inputValue(),"Local schedule");
+ await page.evaluate(({projectId,id})=>window.architect.call("knowledge.collection.save",{
+  projectId,id,revision:"1",name:"Updated schedule",parentId:null
+ }),{projectId,id});
+ await ownButton(dialog,"Save collection").click();
+ await dialog.getByRole("alert").filter({hasText:/Collection changed/}).waitFor();
+ await collection.getByRole("option",{name:"Updated schedule",exact:true}).waitFor({state:"attached"});
+ await desktopTest.confirmRendererAction(page,done,false,discard);
+ assert.equal(await name.inputValue(),"Local schedule");
+ await desktopTest.confirmRendererAction(page,newCollection,true,discard);
+ await collection.selectOption(id);
+ assert.equal(await name.inputValue(),"Updated schedule");
+ await done();
+ await dialog.waitFor({state:"detached"});
+ console.log("Knowledge collections: native close, discard, revision conflict and explicit reload PASS");
+ await verifyCollectionPlacement(app,page,projectId,id,tool);
+}
+async function verifyCollectionPlacement(app,page,projectId,collectionId,tool){
+ await desktopAction(page,"New record");
+ const title=page.getByRole("textbox",{name:"Record title",exact:true});
+ const placement=page.getByRole("combobox",{name:"Record collection",exact:true});
+ await title.fill("Dispatch order");
+ await page.getByRole("combobox",{name:"Visibility",exact:true}).selectOption("AI");
+ await placement.selectOption(collectionId);
+ await ownButton(page,"Save").click();
+ await page.getByText("Saved locally",{exact:true}).waitFor();
+ const id=await page.evaluate(async projectId=>{
+  const {items}=await window.architect.call("note.list",{projectId,query:"Dispatch order"});
+  return items.find(item=>item.title==="Dispatch order").id;
+ },projectId);
+ const position=()=>page.evaluate(args=>window.architect.call("knowledge.position.get",args),{projectId,id});
+ await page.waitForFunction(value=>document.querySelector('[aria-label="Record collection"]')?.value===value,collectionId);
+ const earlier=await deferCoreReply(app,"knowledge.position.get",{projectId,id},"1");
+ try{
+  await title.fill("Revised dispatch order");
+  await ownButton(page,"Save").click();
+  await earlier.wait();
+  await placement.selectOption("");
+  await page.getByText("Collection updated",{exact:true}).waitFor();
+  assert.deepEqual(await position(),{collectionId:null,revision:"2"});
+ }finally{await earlier.release();}
+ await position();
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ assert.equal(await placement.inputValue(),"");
+ await placement.selectOption(collectionId);
+ await page.getByText("Collection updated",{exact:true}).waitFor();
+ assert.deepEqual(await position(),{collectionId,revision:"3"});
+ console.log("Knowledge placement survives a delayed read and a second move");
+ const notice=page.getByText(/AI updated this record\. Reload before saving/);
+ const summary="Dispatch reviewed by a second editor";
+ const moving=await deferCoreReply(app,"knowledge.position.set",{projectId,id},"4");
+ try{
+  await page.evaluate(p=>window.architect.mcpEnable(p,true,{},"local"),projectId);
+  await placement.selectOption("");
+  await moving.wait();
+  assert.ok(await placement.isDisabled());
+  const updated=await tool("update_knowledge",{id,revision:"2",patch:{summary}});
+  assert.equal(updated.isError,false,updated.content[0]?.text);
+  await notice.waitFor();
+ }finally{
+  await moving.release();
+  await page.evaluate(()=>window.architect.mcpDisable("local"));
+ }
+ await page.waitForFunction(()=>document.querySelector('[aria-label="Record collection"]')?.matches(":enabled"));
+ assert.deepEqual(await position(),{collectionId:null,revision:"4"});
+ assert.ok(await notice.isVisible(),"Moving the record must preserve the concurrent edit notice");
+ const current=await page.evaluate(args=>window.architect.call("note.get",args),{projectId,id});
+ assert.equal(current.summary,summary);
+ console.log("Knowledge placement preserves the concurrent record update notice");
+}
 async function reopenConfiguration(page){
  await desktopAction(page,"Documents");
  const index=page.getByRole("navigation",{name:"Document index",exact:true});
@@ -120,7 +292,19 @@ try{
  await desktopAction(page,"Settings");
  await page.getByRole("region",{name:"Settings",exact:true}).getByRole("button",{name:"Open existing workspace",exact:true}).waitFor();
  await desktopAction(page,"Overview");
- await desktopAction(page,"New project");await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Smoke project");await page.getByRole("button",{name:"Create project",exact:true}).click();
+ await desktopAction(page,"New project");
+ const projectNameDraft=page.getByRole("textbox",{name:"Project name",exact:true});
+ await projectNameDraft.fill("Smoke project");
+ await verifyDraftPreventsNativeClose(app);
+ assert.equal(await projectNameDraft.inputValue(),"Smoke project");
+ const creatingProject=await deferCoreReply(app,"project.create",{name:"Smoke project"});
+ try{
+  await page.getByRole("button",{name:"Create project",exact:true}).click();
+  await creatingProject.wait();
+  assert.equal(await projectNameDraft.isEditable(),false);
+  assert.equal(await page.getByRole("button",{name:"Browse",exact:true}).isDisabled(),true);
+ }finally{await creatingProject.release();}
+ await projectNameDraft.waitFor({state:"detached"});
  await desktopAction(page,"Overview");await assertTokenPropagation(page);
  await desktopAction(page,"New record");await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Repository decision");
  await page.getByRole("textbox",{name:"Summary",exact:true}).fill("Use incremental scanning");await page.getByRole("combobox",{name:"Visibility",exact:true}).selectOption("AI");await page.getByRole("textbox",{name:"Content",exact:true}).fill("A persistent delta and UTF-8 🌊");
@@ -233,14 +417,71 @@ try{
  const created=await tool("create_knowledge",create);assert.equal(JSON.parse(created.content[0].text).saved,true);
  const update=await tool("update_knowledge",{id,revision:"1",patch:{summary:"Updated via MCP"}});assert.equal(JSON.parse(update.content[0].text).revision,"2");
  assert.equal((await tool("update_knowledge",{id,revision:"1",patch:{summary:"stale"}})).isError,true);
- await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await assertSharedUi(page,"ai-context",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
+ await desktopAction(page,"Knowledge");
  await knowledgeSearch(page);await page.getByRole("textbox",{name:"Search knowledge",exact:true}).fill("MCP record");
- await page.getByRole("button",{name:/MCP record/}).click();await page.getByText("Updated via MCP",{exact:true}).waitFor();
+ const mcpRecord=page.getByRole("button",{name:"MCP record",exact:true});
+ await mcpRecord.click();await page.getByText("Updated via MCP",{exact:true}).waitFor();
+ await recordTools(page,"MCP record");
+ const knowledgeEditor=page.getByRole("textbox",{name:"Content",exact:true});
+ const peerNotice=page.getByText("AI updated this record. Reload before saving; your draft is preserved.",{exact:true});
+ const knowledgeDraft="Desktop draft started during the Knowledge refresh.";
+ const refreshedBody="MCP updated the Knowledge body during a deferred refresh.";
+ const knowledgeRefresh=await deferCoreReply(app,"note.get",{id},"3");
+ try{
+  const result=await tool("update_knowledge",{id,revision:"2",patch:{body:refreshedBody}});
+  assert.equal(result.isError,false,result.content[0]?.text);
+  await knowledgeRefresh.wait();
+  await knowledgeEditor.fill(knowledgeDraft);
+  await knowledgeRefresh.release();
+  await peerNotice.waitFor();
+  assert.equal(await knowledgeEditor.inputValue(),knowledgeDraft);
+ }finally{await knowledgeRefresh.release();}
+ const manualRead=await deferCoreReply(app,"note.get",{id},"3");
+ const laterDraft="New text after confirming discard of the previous draft.";
+ const keptDraft=page.getByText("Kept changes made while the record was loading.",{exact:true});
+ try{
+  await desktopTest.confirmRendererAction(page,()=>mcpRecord.click(),true,/Discard unsaved changes/);
+  await manualRead.wait();
+  await knowledgeEditor.fill(laterDraft);
+  await manualRead.release();
+  await keptDraft.waitFor();
+  assert.equal(await knowledgeEditor.inputValue(),laterDraft);
+  await verifyDraftPreventsNativeClose(app);
+ }finally{await manualRead.release();}
+ await desktopTest.confirmRendererAction(page,()=>mcpRecord.click(),true,/Discard unsaved changes/);
+ await page.getByText(refreshedBody,{exact:true}).waitFor();
+ await keptDraft.waitFor({state:"detached"});
+ console.log("MCP KNOWLEDGE DRAFT PASS delayed refresh and manual reload kept new desktop input");
+ await recordTools(page,"MCP record");
+ const updatedWithOpenBlock="MCP updated Knowledge while a table editor was opening.";
+ const blockRefresh=await deferCoreReply(app,"note.get",{id},"4");
+ try{
+  const result=await tool("update_knowledge",{id,revision:"3",patch:{body:updatedWithOpenBlock}});
+  assert.equal(result.isError,false,result.content[0]?.text);
+  await blockRefresh.wait();
+  const {table,cell}=await openDraftTable(page);
+  await blockRefresh.release();
+  await peerNotice.waitFor();
+  await verifyDraftPreventsNativeClose(app);
+  assert.equal(await cell.inputValue(),"0007");
+  await table.getByRole("button",{name:"Close table editor",exact:true}).click();
+ }finally{await blockRefresh.release();}
+ await mcpRecord.click();
+ await page.getByText(updatedWithOpenBlock,{exact:true}).waitFor();
+ await peerNotice.waitFor({state:"detached"});
+ console.log("MCP KNOWLEDGE BLOCK DRAFT PASS delayed refresh and native close kept open table input");
+ await desktopAction(page,"AI context");
+ await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
+ await assertSharedUi(page,"ai-context",{snapshot:true,app});
+ await desktopAction(page,"Knowledge");
  console.log("Local MCP real stdio: scope, compact reads, read-only denial, revocation, create/update, conflict, desktop visibility PASS");
  await desktopAction(page,"Work items");
  await page.getByRole("button",{name:"New work item",exact:true}).click();
  await page.getByRole("textbox",{name:"Work title",exact:true}).fill("Smoke implementation");
- await page.getByRole("textbox",{name:"Objective",exact:true}).fill("Implement the UI");
+ const workObjective=page.getByRole("textbox",{name:"Objective",exact:true});
+ await workObjective.fill("Implement the UI");
+ await verifyDraftPreventsNativeClose(app);
+ assert.equal(await workObjective.inputValue(),"Implement the UI");
  await page.getByRole("button",{name:"Save work item",exact:true}).click();await page.getByText("Work item saved",{exact:true}).waitFor();
  await desktopAction(page,"Chat Coordinator");await page.getByRole("button",{name:"New chat slot",exact:true}).click();
  await page.getByRole("textbox",{name:"Slot label",exact:true}).fill("UI development");
@@ -254,7 +495,10 @@ try{
  await page.getByRole("button",{name:"Handoff",exact:true}).click();await page.getByRole("textbox",{name:"Handoff note",exact:true}).fill("Continue existing assignment");
  await page.getByRole("button",{name:"Create successor",exact:true}).click();await page.getByText("Current assignment",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Finish assignment",exact:true}).click();await page.getByRole("combobox",{name:"Outcome",exact:true}).selectOption("Partial");
- await page.getByRole("textbox",{name:"Delivery result",exact:true}).fill("UI implemented");
+ const deliveryResult=page.getByRole("textbox",{name:"Delivery result",exact:true});
+ await deliveryResult.fill("UI implemented");
+ await verifyDraftPreventsNativeClose(app);
+ assert.equal(await deliveryResult.inputValue(),"UI implemented");
  await page.getByRole("button",{name:"Save delivery and release",exact:true}).click();await page.getByText("Latest delivery · Partial",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Chat history",exact:true}).click();await page.getByText(/^Handoff ·/).waitFor();
  console.log("Collaboration: work item, persistent slot, reserve/start, handoff, partial delivery, history PASS");
@@ -264,7 +508,11 @@ try{
  await page.getByRole("textbox",{name:"Register or column name"}).fill("Technology register");
  await page.getByRole("button",{name:"Save register",exact:true}).click();
  await page.getByRole("button",{name:"Add column",exact:true}).click();
- await page.getByRole("textbox",{name:"Register or column name"}).fill("Technology");
+ const columnName=page.getByRole("textbox",{name:"Register or column name"});
+ await columnName.fill("Technology");
+ await verifyDraftPreventsNativeClose(app);
+ await desktopTest.confirmDesktopAction(page,()=>page.getByRole("button",{name:"New register",exact:true}).click(),false,/Discard unsaved register changes/);
+ assert.equal(await columnName.inputValue(),"Technology");
  await page.getByRole("button",{name:"Save register",exact:true}).click();
  await page.getByRole("button",{name:"Add row",exact:true}).click();
  await page.getByRole("textbox",{name:"Technology row 1",exact:true}).fill("Rust");
@@ -299,6 +547,8 @@ try{
  };
  const registerProject=await page.evaluate(async()=>(await window.architect.call("project.list",{})).items[0].id);
  await openPaste();
+ await verifyDraftPreventsNativeClose(app);
+ assert.equal(await pasteDialog.getByRole("button",{name:"Apply paste",exact:true}).isEnabled(),true);
  await page.evaluate(async projectId=>{
   const list=await window.architect.call("register.list",{projectId,limit:40});
   const registerId=list.items.find(table=>table.name==="Imported data").id;
@@ -329,6 +579,7 @@ try{
  await savedViewDialog.getByRole("button",{name:"Move Description up",exact:true}).click();
  await savedViewDialog.getByRole("spinbutton",{name:"Description width",exact:true}).fill("260");
  await savedViewDialog.getByRole("checkbox",{name:"Show Code",exact:true}).uncheck();
+ await verifyDraftPreventsNativeClose(app);
  await savedViewDialog.getByRole("button",{name:"Save view",exact:true}).click();
  await page.getByText("Register view saved",{exact:true}).waitFor();
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
@@ -375,7 +626,7 @@ try{
  assert.equal(await page.getByRole("textbox",{name:"Name row 1",exact:true}).inputValue(),"R&D");
  console.log("Packaged XLSX: multi-sheet transactional import and literal formula and source hyperlink preservation PASS");
  const columnInput=join(data,"Column conversion.csv");
- await writeFile(columnInput,"Cost,Code\n12,007\n0,000\n");
+ await writeFile(columnInput,'Cost,Code,Instructions\r\n12,007,"First leg\r\nTransfer"\r\n0,000,Direct\r\n');
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},columnInput);
  await page.getByRole("button",{name:"Import CSV / TSV",exact:true}).click();
  await page.getByRole("textbox",{name:"Cost row 1",exact:true}).waitFor();
@@ -386,11 +637,16 @@ try{
  await columnDialog.getByRole("button",{name:"Preview changes",exact:true}).click();
  await columnDialog.getByRole("status").filter({hasText:"2 incompatible"}).waitFor();
  assert.equal(await columnDialog.getByRole("button",{name:"Apply column change",exact:true}).isEnabled(),false);
- await columnDialog.getByRole("combobox",{name:"Column to edit",exact:true}).selectOption({label:"Cost"});
+ const selectCost=()=>columnDialog.getByRole("combobox",{name:"Column to edit",exact:true}).selectOption({label:"Cost"});
+ await desktopTest.confirmDesktopAction(page,selectCost,false,/Discard unsaved column changes/);
+ assert.equal(await columnDialog.getByRole("textbox",{name:"Column name",exact:true}).inputValue(),"Code");
+ assert.equal(await columnDialog.getByRole("status").filter({hasText:"2 incompatible"}).isVisible(),true);
+ await desktopTest.confirmDesktopAction(page,selectCost,true,/Discard unsaved column changes/);
  await columnDialog.getByRole("textbox",{name:"Column name",exact:true}).fill("Total");
  await columnDialog.getByRole("combobox",{name:"New column type",exact:true}).selectOption({label:"Number"});
  await columnDialog.getByRole("button",{name:"Preview changes",exact:true}).click();
  await columnDialog.getByRole("status").filter({hasText:"2 cells to convert · 0 incompatible"}).waitFor();
+ await verifyDraftPreventsNativeClose(app);
  await columnDialog.getByRole("button",{name:"Apply column change",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Column updated"}).waitFor();
  await page.getByRole("textbox",{name:"Total row 1",exact:true}).waitFor();
@@ -400,10 +656,11 @@ try{
   const reg=list.items.find(table=>table.name==="Column conversion");
   const state=await window.architect.call("register.query",{projectId,registerId:reg.id});
   const [left,right]=state.register.columns;
-  return {kind:left.kind,costs:state.items.map(row=>row.cells[left.id].value),codes:state.items.map(row=>row.cells[right.id].value)};
+  return {registerId:reg.id,values:{kind:left.kind,costs:state.items.map(row=>row.cells[left.id].value),codes:state.items.map(row=>row.cells[right.id].value)}};
  },registerProject);
- assert.deepEqual(convertedCells,{kind:"Number",costs:[12,0],codes:["007","000"]});
+ assert.deepEqual(convertedCells.values,{kind:"Number",costs:[12,0],codes:["007","000"]});
  console.log("Register column conversion: preview, canonical typed values, zero and preservation of leading-zero identifiers PASS");
+ await verifyRegisterLineBreaks(page,registerProject,convertedCells.registerId);
  await page.getByRole("button",{name:"Filters",exact:true}).click();
  const conditionDialog=page.getByRole("dialog",{name:"Filter register rows",exact:true});
  await conditionDialog.getByRole("button",{name:"Add condition",exact:true}).click();
@@ -652,8 +909,20 @@ try{
  await rm(join(source,"watched.ts"));
  await page.waitForFunction(async({p,before})=>{const s=await window.architect.call("repository.status",{projectId:p});if(s.generation===before||s.status!=="ready")return false;const list=await window.architect.call("repository.list",{projectId:p,query:"watched.ts",generation:s.generation});return list.items.length===0;},{p:project.id,before:beforeDelete},{timeout:30000});
  await page.getByRole("button",{name:"Disable auto refresh",exact:true}).click();
- await page.getByRole("button",{name:"Enable auto refresh",exact:true}).waitFor();
- console.log("Repository notifications: real file creation, syntax refresh, deletion reconciliation and disable PASS");
+ const enableWatch=page.getByRole("button",{name:"Enable auto refresh",exact:true});
+ await enableWatch.waitFor();
+ const watchedChanges=await page.evaluate(p=>window.architect.call("repository.changes",{projectId:p}),project.id);
+ await enableWatch.click();
+ await page.getByRole("button",{name:"Disable auto refresh",exact:true}).waitFor();
+ await page.waitForFunction(async p=>{
+  const status=await window.architect.call("repository.status",{projectId:p});
+  return status.status==="ready"&&status.watchEnabled&&!status.watchPending;
+ },project.id,{timeout:15000});
+ const afterWatch=await page.evaluate(p=>window.architect.call("repository.changes",{projectId:p}),project.id);
+ assert.deepEqual(afterWatch,watchedChanges);
+ await page.getByRole("button",{name:"Disable auto refresh",exact:true}).click();
+ await enableWatch.waitFor();
+ console.log("Repository notifications: real file creation, syntax refresh, deletion and stable unchanged reconciliation PASS");
  await assertSharedUi(page,"repository",{snapshot:true,app});await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  await desktopAction(page,"Architecture");
  await desktopAction(page,"New entity");
@@ -750,6 +1019,8 @@ try{
   });
   assert.deepEqual(state,{visible:testMode==="inactive",focused:false,fullscreen:false});
  };
+ // Pointer movement reveals the auto-hidden presentation toolbar.
+ await image.hover();
  await page.getByRole("button",{name:"Fullscreen",exact:true}).click();
  await page.waitForFunction(()=>!!document.fullscreenElement?.querySelector("img"));
  await assertPassiveGalleryWindow();
@@ -872,7 +1143,11 @@ try{
  await page.getByRole("textbox",{name:"Find successor",exact:true}).fill("Replacement design choice");
  await page.getByRole("button",{name:"Search decisions",exact:true}).click();
  await page.getByRole("button",{name:/Replacement design choice/}).click();
- await page.getByRole("textbox",{name:"Supersession rationale",exact:true}).fill("Simpler persistence");
+ const supersessionDraft=page.getByRole("textbox",{name:"Supersession rationale",exact:true});
+ await supersessionDraft.fill("Simpler persistence");
+ await verifyDraftPreventsNativeClose(app);
+ await desktopTest.confirmRendererAction(page,()=>ownButton(page,"Decision links").click(),false,/Discard unsaved decision link changes/);
+ assert.equal(await supersessionDraft.inputValue(),"Simpler persistence");
  await page.getByRole("button",{name:"Save supersession",exact:true}).click();
  await page.getByText("Decision relationship saved",{exact:true}).waitFor();
  await ownButton(page,"Read").click();
@@ -880,7 +1155,12 @@ try{
  await page.getByRole("button",{name:"Replacement design choice",exact:true}).waitFor();
  await recordTools(page);if(!await ownButton(page,"Correct link").isVisible())await page.getByRole("button",{name:"Decision links",exact:true}).click();
  await page.getByRole("button",{name:"Correct link",exact:true}).click();
- await page.getByRole("textbox",{name:"Correction reason",exact:true}).fill("Correction preserves history");
+ const correctionDraft=page.getByRole("textbox",{name:"Correction reason",exact:true});
+ await correctionDraft.fill("Correction preserves history");
+ await verifyDraftPreventsNativeClose(app);
+ await desktopTest.confirmRendererAction(page,()=>ownButton(page,"Open decision").click(),false,/Discard unsaved changes/);
+ await ownButton(page,"Correct link").click();
+ assert.equal(await correctionDraft.inputValue(),"Correction preserves history");
  await page.getByRole("button",{name:"Save correction",exact:true}).click();
  await recordTools(page);await page.getByRole("button",{name:"Decision links",exact:true}).click();
  await page.getByText("Current decision",{exact:true}).waitFor();
@@ -994,6 +1274,55 @@ try{
  assert.equal((await tool("create_document_section",{...createArgs,id:randomUUID()})).isError,true);
  assert.equal((await tool("create_document_section",{...createArgs,documentId:randomUUID()})).isError,true);
  const createdBody=JSON.parse((await tool("get_document_section",{documentId:outline.documentId,id:newSection.id,revision:"1",bodyOffset:0})).content[0].text);assert.equal(createdBody.value,"New section from MCP.");
+ const authoredChild=page.getByRole("navigation",{name:"Document index"}).getByRole("button",{name:"MCP authored child",exact:true});
+ await authoredChild.click();
+ const childEditor=page.getByRole("textbox",{name:"Section Markdown",exact:true});
+ const childBody="MCP updated child during the deferred refresh.";
+ const newDraft="Desktop draft started during the refresh.";
+ await page.waitForFunction(()=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value==="New section from MCP.");
+ const sectionRefresh=await deferCoreReply(app,"document.section.get",{documentId:outline.documentId,id:newSection.id},"2");
+ try{
+  const replay=await tool("update_document_section",{documentId:outline.documentId,id:newSection.id,revision:"1",body:childBody});
+  assert.equal(replay.isError,false,replay.content[0]?.text);
+  await sectionRefresh.wait();
+  await childEditor.fill(newDraft);
+  await sectionRefresh.release();
+  await page.getByText("AI updated this section. Your draft is preserved; reload before saving.",{exact:true}).waitFor();
+  assert.equal(await childEditor.inputValue(),newDraft);
+ }finally{await sectionRefresh.release();}
+ await desktopTest.confirmRendererAction(page,()=>authoredChild.click(),true,/Discard unsaved section changes/);
+ await page.waitForFunction(expected=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value===expected,childBody);
+ console.log("MCP DOCUMENT DRAFT PASS delayed refresh kept new desktop input");
+ await page.getByRole("button",{name:"Section history",exact:true}).click();
+ const firstChildRevision=page.getByRole("button",{name:"r1 · MCP authored child",exact:true});
+ await firstChildRevision.click();
+ const useHistoricalDraft=page.locator(".wb-accordion-item").filter({has:firstChildRevision}).getByRole("button",{name:"Use as draft",exact:true});
+ await useHistoricalDraft.waitFor();
+ const peerChildBody="MCP updated child while its historical revision was open.";
+ const historyRefresh=await deferCoreReply(app,"document.section.get",{documentId:outline.documentId,id:newSection.id},"3");
+ try{
+  const replay=await tool("update_document_section",{documentId:outline.documentId,id:newSection.id,revision:"2",body:peerChildBody});
+  assert.equal(replay.isError,false,replay.content[0]?.text);
+  await historyRefresh.wait();
+  await useHistoricalDraft.click();
+  await historyRefresh.release();
+  await page.getByText("AI updated this section. Your draft is preserved; reload before saving.",{exact:true}).waitFor();
+  assert.equal(await childEditor.inputValue(),"New section from MCP.");
+ }finally{await historyRefresh.release();}
+ await desktopTest.confirmRendererAction(page,()=>authoredChild.click(),true,/Discard unsaved section changes/);
+ await page.waitForFunction(expected=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value===expected,peerChildBody);
+ console.log("MCP DOCUMENT HISTORY DRAFT PASS delayed refresh kept the historical revision");
+ const {table:documentBlockTable,cell:documentBlockCell}=await openDraftTable(page);
+ const updatedWithBlockOpen="MCP updated child while the table editor was open.";
+ const replay=await tool("update_document_section",{documentId:outline.documentId,id:newSection.id,revision:"3",body:updatedWithBlockOpen});
+ assert.equal(replay.isError,false,replay.content[0]?.text);
+ await page.getByText("AI updated this section. Your draft is preserved; reload before saving.",{exact:true}).waitFor();
+ await verifyDraftPreventsNativeClose(app);
+ assert.equal(await documentBlockCell.inputValue(),"0007");
+ await documentBlockTable.getByRole("button",{name:"Close table editor",exact:true}).click();
+ await authoredChild.click();
+ await page.waitForFunction(expected=>document.querySelector('textarea[aria-label="Section Markdown"]')?.value===expected,updatedWithBlockOpen);
+ console.log("MCP DOCUMENT BLOCK DRAFT PASS live refresh and native close kept open table input");
  console.log("MCP document section creation: native persistence, hierarchy, UI refresh, safe retry, stale and foreign scope denial PASS");
  await desktopAction(page,"AI context");
  console.log("Documents MCP: scoped outline, exact revision body window, authorized section update, stale and foreign-document denial PASS");
@@ -1419,16 +1748,27 @@ try{
  const ghDiscovery=JSON.parse((await tool("search_project",{query:"smoke issue",domains:["githubIssues"]})).content[0].text);assert.equal(ghDiscovery.items[0].key,"1");
  await page.getByRole("button",{name:"Disable MCP",exact:true}).click();await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  console.log("GitHub MCP: explicit cache grant, bounded observations and cross-domain search PASS");
+ await verifyCollectionDrafts(app,page,project.id,tool);
  const portableFile=join(data,"portable-project.sqlite");
  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});dialog.showMessageBox=async()=>({response:1});},portableFile);
  await desktopAction(page,"Project settings");
- await page.getByRole("button",{name:"Export portable project",exact:true}).click();
+ const projectEditor=page.getByRole("dialog",{name:"Project settings",exact:true});
+ const projectNameEdit=projectEditor.getByRole("textbox",{name:"Project name",exact:true});
+ const savedProjectName=await projectNameEdit.inputValue();
+ const portableAction=projectEditor.getByRole("button",{name:"Export portable project",exact:true});
+ await projectNameEdit.fill(savedProjectName+" – draft");
+ assert.equal(await portableAction.isDisabled(),true);
+ await verifyDraftPreventsNativeClose(app);
+ assert.equal(await projectNameEdit.inputValue(),savedProjectName+" – draft");
+ await projectNameEdit.fill(savedProjectName);
+ await portableAction.click();
  await page.getByText(/Portable project exported/).waitFor();
  await access(portableFile);
 
  await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},portableFile);
  await desktopAction(page,"Import portable project");
  await page.getByText(/Project already exists/).waitFor();
+ assert.doesNotMatch(await page.getByText(/Project already exists/).innerText(),/Error invoking remote method|architect:project-package-import/);
  await page.getByRole("button",{name:"Dismiss",exact:true}).click();
  const backupFile=join(data,"smoke-backup.sqlite"),restoreDirectory=join(data,"restored-workspace");await mkdir(restoreDirectory);
  // Stub native file selection only. All SQLite backup/restore operations,
@@ -1436,8 +1776,21 @@ try{
  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},backupFile);
  await page.getByRole("button",{name:"Settings",exact:true}).click();
  const manualLog=join(initialStorage.paths.logs,"architect.log.2");await writeFile(manualLog,"manual cleanup fixture");await utimes(manualLog,oldDate,oldDate);
+ const maintenancePolicy=page.getByRole("button",{name:"Maintenance policy",exact:true});
+ await maintenancePolicy.click();
+ const logDays=page.getByRole("spinbutton",{name:"Log retention (days)",exact:true});
+ const savedDays=await logDays.inputValue(),draftDays=savedDays==="50"?"49":"50";
+ const policyReady=page.getByRole("button",{name:"Save maintenance policy",exact:true,disabled:false});
+ await logDays.fill(draftDays);
+ await page.getByRole("button",{name:"Refresh usage",exact:true}).click();
+ await policyReady.waitFor();
+ assert.equal(await logDays.inputValue(),draftDays);
  await page.getByRole("button",{name:"Clean now",exact:true}).click();
- const janitor=await page.evaluate(()=>window.architect.janitorRun());assert.ok(janitor.last);assert.ok(janitor.activeTemp.startsWith(initialStorage.paths.temp));await assert.rejects(access(staleLog));await assert.rejects(access(manualLog));await access(keepFile);assert.ok(janitor.categories.data.bytes>0);console.log("JANITOR PASS installed executable automatic cleanup, manual cleanup, protected unknown file and storage inventory");
+ await policyReady.waitFor();
+ assert.equal(await logDays.inputValue(),draftDays);
+ await logDays.fill(savedDays);
+ await maintenancePolicy.click();
+ const janitor=await page.evaluate(()=>window.architect.janitorRun());assert.ok(janitor.last);assert.equal(String(janitor.policy.logDays),savedDays);assert.ok(janitor.activeTemp.startsWith(initialStorage.paths.temp));await assert.rejects(access(staleLog));await assert.rejects(access(manualLog));await access(keepFile);assert.ok(janitor.categories.data.bytes>0);console.log("JANITOR PASS installed executable automatic cleanup, manual cleanup, protected unknown file and storage inventory");
  await assertSharedUi(page,"settings",{snapshot:true,app});
  // Bound the multi-process restart journey even if a native dialog blocks Electron.
  const restoreDeadline=setTimeout(()=>{console.error("Restore fixture did not finish within three minutes");process.exit(1);},180000);
@@ -1448,6 +1801,7 @@ try{
  await app.evaluate(({dialog},alias)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[alias]});},liveAlias);
  await page.getByRole("button",{name:"Restore backup to new directory",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Choose a backup, not the current workspace database"}).waitFor();
+ assert.doesNotMatch(await page.getByRole("status").filter({hasText:"Choose a backup, not the current workspace database"}).innerText(),/Error invoking remote method|architect:restore-copy/);
  await page.getByRole("button",{name:"Back up database",exact:true}).click();
  await page.getByRole("status").filter({hasText:"Backup saved"}).waitFor();
  await page.evaluate(async p=>window.architect.call("project.update",{projectId:p,name:"Changed after backup",root:null}),project.id);
@@ -1462,22 +1816,33 @@ try{
  app=await launch();page=await app.firstWindow();page.setDefaultTimeout(20000);
  await page.getByText(/Core disconnected|core stopped/i).first().waitFor();
  console.log("Restore fixture: damaged workspace opened in recovery mode");
+ const staged=join(restoreDirectory,".architect-backup-Abc123.partial"),stagedJournal=staged+"-journal";
+ const unrelated=join(restoreDirectory,"unrelated.txt");
+ await Promise.all([writeFile(staged,"interrupted copy"),writeFile(stagedJournal,"SQLite journal"),writeFile(unrelated,"keep this file")]);
  await page.getByRole("button",{name:"Settings",exact:true}).click();
  await app.evaluate(({app,dialog},paths)=>{
-  let i=0;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths[i++]]});
+  let i=0;dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths[i++%paths.length]]});
   dialog.showMessageBox=async()=>({response:1});app.relaunch=({args})=>{globalThis.__restoreArgs=args;};
   globalThis.__originalArchitectQuit=app.quit.bind(app);app.quit=()=>{};
  },[backupFile,restoreDirectory]);
- await page.getByRole("button",{name:"Restore backup to new directory",exact:true}).click();
+ const restoreCopy=page.getByRole("button",{name:"Restore backup to new directory",exact:true});
+ await restoreCopy.click();
+ await page.getByRole("status").filter({hasText:"Choose a different empty directory"}).waitFor();
+ await assert.rejects(access(join(restoreDirectory,"architect.sqlite")),{code:"ENOENT"});
+ assert.equal(await readFile(unrelated,"utf8"),"keep this file");
+ await rm(unrelated);
+ await restoreCopy.click();
  await page.getByRole("status").filter({hasText:"Restored copy created"}).waitFor();
+ assert.equal(await readFile(staged,"utf8"),"interrupted copy");
+ assert.equal(await readFile(stagedJournal,"utf8"),"SQLite journal");
  assert.equal((await readFile(join(restoreDirectory,"architect.sqlite"))).subarray(0,16).toString(),"SQLite format 3\0");
  assert.deepEqual(await readFile(damagedDb),damaged);
- console.log("Restore fixture: independent copy recovered with the original database preserved");
+ console.log("Restore fixture: interrupted copy retried in place with staged files and original database preserved");
  const openRestored=page.getByRole("button",{name:"Open restored copy",exact:true});
  const owner=new coreClient.CoreClient(join(applicationDir,"resources","core","architect-core.exe"),join(restoreDirectory,"architect.sqlite"));
  async function whileTargetOpen(test){
   try{await owner.call("ping");await test();}
-  finally{if(owner.child){const closed=once(owner.child,"close");owner.stop();await closed;}}
+  finally{if(owner.child){const closed=once(owner.child,"close",{signal:AbortSignal.timeout(6000)});owner.stop();await closed;}}
  }
  await whileTargetOpen(async()=>{
   await openRestored.click();
@@ -1493,7 +1858,10 @@ try{
  await app.close();app=undefined;
  await whileTargetOpen(async()=>{
   console.log("Restore fixture: relaunch with the destination locked");
-  app=await launch(true,[restartArgument]);page=await app.firstWindow();page.setDefaultTimeout(20000);
+  app=await launch(true,[restartArgument]);
+  page=await app.firstWindow({timeout:20000});page.setDefaultTimeout(20000);
+  await page.getByText(/Core disconnected|core stopped/i).first().waitFor();
+  console.log("Restore fixture: fallback recovery screen loaded");
   const fallback=await page.evaluate(()=>window.architect.storageInfo());
   assert.equal(fallback.paths.data,damagedDirectory);
   assert.match(fallback.notice,/kept the previous workspace/);

@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {AccordionSection,ActionMenu,ArchitectureGraph,Button,ExecutableSurface,EditableGrid,FieldGroup,FieldInput,FieldLabel,FieldOption,FieldSelect,FieldTextArea,GridBody,
   GridCell,GridHead,GridHeader,GridRow,Icon,Layout,MermaidImage,ModalWindow,PlottedChart,PrototypeImage,ScrollRegion,StudioPlayer,Text,VectorImage,type ChartPayload,type ContentSourceTarget,type MapEdge,type NavAction,type StudioDocument} from "./ui/index.js";
 import {ContentSourceEditor,createBundleDraft,type BundleDraft,type BundleRef,type SourcePage} from "./content-source-editor.js";
@@ -134,11 +134,17 @@ function ContentTable({title,data}:{title:string;data:Table}){
 
 function draftMarker(id:string){return ["\x60\x60\x60architect-block",id+"@1","\x60\x60\x60"].join("\n");}
 
-export function ContentBlockEditor({parent,body,caret,edits,onChange}:{parent:Parent;body:string;caret?:number;edits?:ContentBlockEdit[];
-  onChange:(edits:ContentBlockEdit[],body?:string,nextCaret?:number)=>void}){
+export function ContentBlockEditor({parent,body,caret,edits,onChange,onEditingChange}:{parent:Parent;body:string;caret?:number;edits?:ContentBlockEdit[];
+  onChange:(edits:ContentBlockEdit[],body?:string,nextCaret?:number)=>void;onEditingChange:(editing:boolean)=>void}){
   const [blocks,setBlocks]=useState<Block[]>([]),[draft,setDraft]=useState<Put|null>(null);
   const [message,setMessage]=useState("");
   const request=useRef(0);
+  const editing=draft!==null;
+  useLayoutEffect(()=>{
+    if(!editing)return;
+    onEditingChange(true);
+    return()=>onEditingChange(false);
+  },[editing,onEditingChange]);
   useEffect(()=>{
     let active=true;
     setBlocks([]);setDraft(null);setMessage("");
@@ -242,6 +248,47 @@ function typedCell(value:string,type:Column["type"],row:number,column:number):Ce
   return value;
 }
 
+// A spreadsheet can quote a whole cell containing tabs, newlines or doubled quotes.
+function spreadsheetRows(source:string){
+  if(bytes(source)>payloadLimit)throw Error("Paste at most 256 KiB at a time.");
+  const rows:string[][]=[];
+  let row:string[]=[],value="",quoted=false,closed=false;
+  function finishCell(){
+    if(row.length>=64)throw Error("Paste at most 64 columns.");
+    row.push(value);
+    value="";
+    closed=false;
+  }
+  function finishRow(){
+    if(rows.length>=Math.floor(payloadLimit/36))throw Error("These rows exceed the 256 KiB table limit.");
+    finishCell();
+    rows.push(row);
+    row=[];
+  }
+  for(let i=0;i<source.length;i++){
+    const ch=source[i];
+    if(quoted){
+      if(ch!=='"')value+=ch;
+      else if(source[i+1]==='"'){value+='"';i++;}
+      else{quoted=false;closed=true;}
+    }else if(ch==="\t"){
+      finishCell();
+    }else if(ch==="\r"||ch==="\n"){
+      if(ch==="\r"&&source[i+1]==="\n")i++;
+      finishRow();
+    }else if(closed){
+      throw Error("Unexpected text after a quoted spreadsheet cell.");
+    }else if(!value&&ch==='"'){
+      quoted=true;
+    }else{
+      value+=ch;
+    }
+  }
+  if(quoted)throw Error("Unclosed quoted spreadsheet cell.");
+  if(row.length||value||closed)finishRow();
+  return rows;
+}
+
 function ContentTableEditor({initial,onSave,onClose}:{initial:Put<"table">;onSave:(value:Put<"table">)=>void;onClose:()=>void}){
   const [draft,setDraft]=useState(initial),[page,setPage]=useState(0),[message,setMessage]=useState("");
   const {columns,rows}=draft.payload;
@@ -260,11 +307,8 @@ function ContentTableEditor({initial,onSave,onClose}:{initial:Put<"table">;onSav
   }
   function paste(source:string){
     if(!source)return;
-    if(bytes(source)>payloadLimit)throw Error("Paste at most 256 KiB at a time.");
-    const lines=source.replace(/\r\n?/g,"\n").replace(/\n$/,"").split("\n").map(line=>line.split("\t"));
-    if(lines.length>Math.floor(payloadLimit/36))throw Error("These rows exceed the 256 KiB table limit.");
+    const lines=spreadsheetRows(source);
     const width=lines.reduce((largest,line)=>Math.max(largest,line.length),0);
-    if(width>64){setMessage("Paste at most 64 columns.");return;}
     const added=Array.from({length:Math.max(0,width-columns.length)},(_,index):Column=>({id:uid(),title:"Column "+(columns.length+index+1),type:"text"}));
     const all=[...columns,...added];
     const blank=!initial.blockRevision&&rows.length===1&&rows[0]!.cells.every(cell=>cell===null);

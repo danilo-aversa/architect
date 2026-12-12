@@ -64,7 +64,7 @@ fn html_boundaries(src: &str) -> Option<BTreeMap<&str, Option<usize>>> {
     }
     let mut positions = BTreeMap::new();
     let mut count = 0;
-    anchors::visit_html(src, |_, start, end| {
+    anchors::visit_html(src, |_, start, end, _| {
         count += 1;
         if count <= 8192 && end - start <= 4096 && src.as_bytes().get(end - 1) == Some(&b'>') {
             positions

@@ -16,15 +16,15 @@ pub(super) fn direction(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
         "coordinator.reserve"=>{
             copy(a,&mut args,&["conversationId","revision","workIds","brief"]);
-            let v=collaboration::dispatch(c,"chat.reserve",&args)?;Ok(receipt(&v))
+            collaboration::coordinated(c,"chat.reserve",&args,a,receipt)
         },
         "coordinator.work.save"=>{
             copy(a,&mut args,&["revision"]);
             for key in collaboration::WORK_FIELDS {
                 if !a[key].is_null() { args[key]=a[key].clone(); }
             }
-            let v=collaboration::dispatch(c,"work.save",&args)?;
-            Ok(json!({"saved":true,"id":v["id"],"workId":v["workId"],"revision":v["revision"],"status":v["status"]}))
+            collaboration::coordinated(c,"work.save",&args,a,|v|
+                json!({"saved":true,"id":v["id"],"workId":v["workId"],"revision":v["revision"],"status":v["status"]}))
         },
         _=>bail!("Unknown direction operation")
     }
@@ -56,7 +56,9 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
             if params["field"] == "handoffNote" {
                 shared::check_revision(params,&bound)?;
                 let meta = json!({"projectId":p,"id":slot,"revision":bound["revision"]});
-                return shared::field_window(params,"handoffNote",&collaboration::handoff_note(c,&bound)?,meta);
+                let mut out = shared::field_window(params,"handoffNote",&collaboration::handoff_note(c,&bound)?,meta)?;
+                collaboration::observe(c,params,&bound,&mut out,true)?;
+                return Ok(out);
             }
             let mut view = shared::collaboration(c,"shared.chat.get",&args,Some(&bound))?;
             // Only the host supplies the grant. It may have expired since connection.
@@ -69,6 +71,7 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
                     view.as_object_mut().unwrap().remove("repositoryShared");
                 }
             }
+            collaboration::observe(c,params,&bound,&mut view,true)?;
             Ok(view)
         },
         "context.task"=>discovery::task_for(c,params,Some(&bound)),
@@ -81,8 +84,7 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
             let mut args=json!({"projectId":p,"id":slot,"conversationId":conv,"requestId":id(params,"requestId")?});
             copy(params,&mut args,&["revision"]);
             if method=="coordinator.deliver"{copy(params,&mut args,&["outcome","result","nextAction","links"]);}
-            let v=collaboration::dispatch(c,if method=="coordinator.start"{"chat.start"}else{"chat.finish"},&args)?;
-            Ok(receipt(&v))
+            collaboration::coordinated(c,if method=="coordinator.start"{"chat.start"}else{"chat.finish"},&args,params,receipt)
         },
         // Existing scopes have already been checked by LocalAccess. This
         // narrow allowlist prevents using the wrapper as a general core proxy.
@@ -100,6 +102,76 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
 mod tests{
     use super::*;
     fn uid()->String{Uuid::new_v4().to_string()}
+    #[test]
+    fn handoff_pins_check_live_work_and_assignments_after_exact_replay() -> Result<()> {
+        let mut north = init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(&mut north,"project.create",&json!({"name":"Dispatch"}))?["id"].clone();
+        let work = uid();
+        let slot = uid();
+        let create = json!({"projectId":p,"id":work,"requestId":uid(),"title":"Line",
+            "priority":"Normal","status":"Open","nextAction":"","owner":"","area":"","objective":"","links":""});
+        let save = |c:&mut Connection,a:&Value| direction(c,"coordinator.work.save",a);
+        save(&mut north,&create)?;
+        let chat = collaboration::dispatch(&mut north,"chat.create",&json!({"projectId":p,"id":slot,
+            "requestId":uid(),"label":"Crew","role":"Travel","area":"","provider":"","link":""}))?;
+        let dir = tempfile::tempdir()?;
+        let copy = dir.path().join("south.db");
+        north.execute("VACUUM INTO ?1",[copy.to_str().unwrap()])?;
+        let mut south = init(Connection::open(copy)?)?;
+        let update = |line:&str| json!({"projectId":p,"id":work,"requestId":uid(),"revision":"1",
+            "trackRevisions":true,"nextAction":format!("{}{line}", "Departure ".repeat(110))});
+        let reserve = |line:&str| json!({"projectId":p,"id":slot,"requestId":uid(),"revision":"1",
+            "trackRevisions":true,"conversationId":chat["conversationId"],"workIds":[work],"brief":line});
+        let first = update("North");
+        let receipt = save(&mut north,&first)?;
+        let reserved = direction(&mut north,"coordinator.reserve",&reserve("North"))?;
+        save(&mut south,&update("South"))?;
+        direction(&mut south,"coordinator.reserve",&reserve("South"))?;
+        let page = shared::dispatch(&mut north,"shared.work.list",&json!({
+            "projectId":p,"trackRevisions":true,"budgetBytes":1024}))?;
+        let pin = &page["items"][0]["revisionPin"];
+        assert_eq!(*pin,receipt["revisionPin"]);
+        let query = json!({"projectId":p,"id":"W-0001","revision":"2","field":"nextAction",
+            "trackRevisions":true,"revisionPin":pin,"bodyOffset":640,"budgetBytes":512});
+        assert!(shared::dispatch(&mut north,"shared.work.get",&query).is_ok());
+        assert!(shared::dispatch(&mut south,"shared.work.get",&query).is_err());
+        let mut change = json!({"projectId":p,"id":work,"requestId":uid(),"revision":"2",
+            "nextAction":"Reviewed","trackRevisions":true,"revisionPin":pin});
+        assert!(save(&mut south,&change).is_err());
+        let fresh = shared::dispatch(&mut south,"shared.work.get",&json!({
+            "projectId":p,"id":work,"trackRevisions":true}))?;
+        change["revisionPin"] = fresh["revisionPin"].clone();
+        let updated = save(&mut south,&change)?;
+        assert_eq!(updated["revision"],"3");
+        change.as_object_mut().unwrap().remove("revisionPin");
+        assert_eq!(save(&mut south,&change)?,updated);
+        assert_eq!(save(&mut north,&first)?,receipt);
+
+        let worker_call = |db:&mut Connection,method:&str,mut params:Value| {
+            params["projectId"] = p.clone();
+            params["trackRevisions"] = json!(true);
+            worker(db,&json!({"projectId":p,"slotId":slot,"conversationId":chat["conversationId"],
+                "method":method,"params":params}))
+        };
+        let old = worker_call(&mut north,"coordinator.current",json!({}))?;
+        assert_eq!(old["revisionPin"],reserved["revisionPin"]);
+        let mut start = json!({"requestId":uid(),"revision":"2","revisionPin":old["revisionPin"]});
+        assert!(worker_call(&mut south,"coordinator.start",start.clone()).is_err());
+        let current = worker_call(&mut south,"coordinator.current",json!({}))?;
+        assert_eq!(current["record"]["availability"],"Reserved");
+        assert_eq!(current["record"]["assignmentBriefExcerpt"],"South");
+        start["revisionPin"] = current["revisionPin"].clone();
+        let started = worker_call(&mut south,"coordinator.start",start.clone())?;
+        assert_eq!(started["availability"],"Busy");
+        assert_eq!(worker_call(&mut south,"coordinator.start",start)?,started);
+        let current = worker_call(&mut south,"coordinator.current",json!({}))?;
+        assert_eq!(current["revisionPin"],started["revisionPin"]);
+        let stored: i64 = south.query_row("SELECT count(*) FROM collaboration_requests
+            WHERE arguments LIKE '%revisionPin%' OR response LIKE '%revisionPin%'",[],|r|r.get(0))?;
+        assert_eq!(stored,0);
+        Ok(())
+    }
+
     #[test]
     fn work_patch_retries_after_another_edit_without_replaying_it() {
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
@@ -208,6 +280,14 @@ mod tests{
         let assigned = change(c,"chat.reserve",&initial,reserve.clone())?;
         let request = json!({"id":"W-0001","grant":{},"budgetBytes":2048});
         let first = read(c,&assigned,"context.task",request.clone())?;
+        let mut tracked = request.clone();
+        tracked["trackRevisions"] = json!(true);
+        let mut observed = read(c,&assigned,"context.task",tracked)?;
+        let pins = observed.as_object_mut().unwrap().remove("revisionPins").context("Missing observations")?;
+        assert_eq!(observed,first);
+        assert_eq!(pins.as_array().unwrap().len(),2);
+        assert_eq!(pins[1]["revisionAlias"],"@current");
+        assert_eq!(pins[1]["revisionPin"],read(c,&assigned,current,json!({"trackRevisions":true}))?["revisionPin"]);
         assert!(first["chat"].get("handoffNote").is_none());
         let next = change(c,"chat.handoff",&assigned,json!({"provider":"","link":"","note":"Use the east hall."}))?;
         assert!(read(c,&assigned,current,json!({"field":"handoffNote"})).is_err());

@@ -41,12 +41,25 @@ pub(super) fn review(c: &Connection, p: &str, a: &Value) -> Result<Value> {
     // A stable cursor keeps the next page reachable even after a user reconnects
     // some of the links on this one.
     let mut statement = c.prepare(
-        "SELECT e.id,e.revision,e.source_json,n.name,e.from_id FROM architecture_edges e
+        "SELECT e.id,e.revision,e.source_json,n.name,e.from_id,e.rationale FROM architecture_edges e
          JOIN architecture_entities n ON n.project_id=e.project_id AND n.id=e.from_id
          WHERE e.project_id=?1 AND e.archived=0 AND n.archived=0 AND e.target_kind='source'
          AND json_extract(e.source_json,'$.rootRevision')<>?2 AND e.id>?3 ORDER BY e.id LIMIT ?4",
     )?;
     let mut rows = statement.query(params![p, root, after, PAGE + 1])?;
+    // Older attachments can resolve to one current link. Match the inputs to
+    // capture_reference, not stale parser labels. Include choices on other
+    // pages so bulk selection never decides which history to keep.
+    let mut alternatives = c.prepare(
+        "SELECT min(id) FROM (
+            SELECT id FROM architecture_edges
+            WHERE project_id=?1 AND from_id=?2 AND archived=0 AND target_kind='source'
+              AND json_extract(source_json,'$.rootRevision')<>?3
+              AND json_extract(source_json,'$.path')=?4 AND json_extract(source_json,'$.hash')=?5
+              AND json_extract(source_json,'$.startByte')=?6 AND json_extract(source_json,'$.endByte')=?7
+            ORDER BY id LIMIT 2
+        ) HAVING count(*)=2",
+    )?;
     let mut items: Vec<Value> = Vec::new();
     let mut next = Value::Null;
     while let Some(row) = rows.next()? {
@@ -55,6 +68,7 @@ pub(super) fn review(c: &Connection, p: &str, a: &Value) -> Result<Value> {
             break;
         }
         let source: Value = serde_json::from_str(&row.get::<_, String>(2)?)?;
+        let mut choice: Option<String> = None;
         let state = match check(c, p, &index, &source) {
             Ok(mut current) => {
                 current["rootRevision"] = json!(root);
@@ -62,16 +76,27 @@ pub(super) fn review(c: &Connection, p: &str, a: &Value) -> Result<Value> {
                 if reference_exists(c, p, &owner, &current.to_string())? {
                     "Already linked"
                 } else {
+                    choice = alternatives.query_row(
+                        params![p, owner, root, current["path"].as_str(), current["hash"].as_str(),
+                            current["startByte"].as_u64(), current["endByte"].as_u64()],
+                        |r| r.get(0),
+                    ).optional()?;
                     "Verified"
                 }
             }
             Err(reason) => reason,
         };
-        items.push(json!({
+        let mut item = json!({
             "id":row.get::<_,String>(0)?, "revision":row.get::<_,i64>(1)?.to_string(),
             "name":row.get::<_,String>(3)?, "path":source["path"], "state":state,
             "startByte":source["startByte"],"endByte":source["endByte"]
-        }));
+        });
+        if let Some(group) = choice {
+            item["choiceGroup"] = json!(group);
+            item["attachment"] = source["rootRevision"].clone();
+            item["rationale"] = json!(row.get::<_, String>(5)?);
+        }
+        items.push(item);
     }
     Ok(json!({"items":items,"next":next}))
 }

@@ -31,9 +31,10 @@ fn encode(marker: &str, data: &Value) -> Result<String> {
     Ok(format!("{marker}{json}{END}\n"))
 }
 
-pub(super) fn document_marker(document: &Value) -> Result<String> {
+pub(super) fn document_marker(document: &Value, section_count: usize) -> Result<String> {
     encode(DOCUMENT, &json!({
-        "id": document["id"], "title": document["title"], "summary": document["summary"]
+        "id": document["id"], "title": document["title"], "summary": document["summary"],
+        "sectionCount": section_count
     }))
 }
 
@@ -72,6 +73,7 @@ fn metadata<R: std::io::BufRead>(input: &mut R, marker: &str) -> Result<Value> {
 pub(super) struct Reader<R> {
     input: R,
     levels: std::collections::HashMap<String, usize>,
+    section_count: Option<usize>,
 }
 
 impl<R: std::io::BufRead> Reader<R> {
@@ -82,11 +84,21 @@ impl<R: std::io::BufRead> Reader<R> {
         ensure!(!title.contains(['\r', '\n']), "Document title must be one line");
         let summary = field(&data, "summary", 4096, false)?.to_owned();
         let document = Document { id: document_id, title, summary };
-        Ok((document, Self { input, levels: std::collections::HashMap::new() }))
+        // Earlier v1 exports end at EOF without declaring the number of sections.
+        let section_count = data.get("sectionCount").map(|value| {
+            value.as_u64().filter(|n| *n <= MAX_SECTIONS as u64)
+                .map(|n| n as usize).context("Invalid Architect Markdown section count")
+        }).transpose()?;
+        Ok((document, Self { input, levels: std::collections::HashMap::new(), section_count }))
     }
 
     pub(super) fn next(&mut self) -> Result<Option<Section>> {
-        if self.input.fill_buf()?.is_empty() { return Ok(None); }
+        let eof = self.input.fill_buf()?.is_empty();
+        if let Some(count) = self.section_count {
+            ensure!(!eof || self.levels.len() == count, "Incomplete Architect Markdown export");
+            ensure!(eof || self.levels.len() < count, "Architect Markdown has more sections than declared");
+        }
+        if eof { return Ok(None); }
         ensure!(self.levels.len() < MAX_SECTIONS as usize, "Too many Markdown sections");
         let data = metadata(&mut self.input, SECTION)?;
         let section_id = id(&data, "id")?.to_owned();
