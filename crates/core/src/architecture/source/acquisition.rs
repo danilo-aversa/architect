@@ -16,7 +16,7 @@ const CACHE: &str = ".acquired/";
 const MAX_BYTES: usize = 24 * 1024 * 1024;
 const MAX_FILES: usize = 768;
 const CONTENT_VISUALS: &str = "apps/desktop/renderer/ui/ContentVisuals.tsx";
-const ANALYSIS_VERSION: u32 = 8;
+const ANALYSIS_VERSION: u32 = 9;
 
 #[derive(Serialize, Deserialize)]
 struct Source {
@@ -165,7 +165,10 @@ fn resolve(repo: &BrowserSources, root: &str, from: &str, spec: &str) -> Option<
         options.push(format!("{path}{suffix}"));
     }
     if spec.starts_with('/') {
-        options.push(format!("public{spec}"))
+        if !root.is_empty() {
+            options.push(format!("{root}/public{spec}"));
+        }
+        options.push(format!("public{spec}"));
     }
     options.into_iter().find(|p| repo.fingerprint(p).is_some())
 }

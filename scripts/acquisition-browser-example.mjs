@@ -91,10 +91,22 @@ const icon: string = badge;
 const copy = await (await fetch(address)).json();
 const source = await import("./labels.json?raw");
 const asset = new URL("./badge.svg",import.meta.url);
+const base = import.meta.env.BASE_URL;
+const version = "19";
+const suffix = version ? "?v="+version : "";
+const catalog = await (await fetch(import.meta.env.BASE_URL+"api/products/catalog.json"+suffix)).json();
+const symbol = await (await fetch(\`\${base}info.svg\`)).text();
+const people = await fetch(\`\${base}api/people?limit=1&page=\${1}\`);
+const email=people.ok?(await people.json())[0]?.email??null:null;
+document.body.dataset.public=JSON.stringify({name:catalog.name,symbol,status:people.status,email});
+document.querySelector<HTMLElement>("#summary")!.title=catalog.name+(email?" / "+email:"");
 document.body.dataset.assets=JSON.stringify({
   icon: icon === await (await fetch(asset)).text(), address, sheet, original,
   label: labels.label, copy: copy.label, source: source.default
 });`);
+ await mkdir(join(dir,"public","api","products"),{recursive:true});
+ await write("public/api/products/catalog.json",JSON.stringify({name:"Workshop",scale:1}));
+ await write("public/info.svg",'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><circle cx="5" cy="5" r="4" fill="teal"/></svg>');
  await write("preview.css","body{--preview-only: 1}");
  await write("intro.md",'# Review\r\n\r\n`State` • "Ready".\r\n');
  await write("base.css",`@import "@fontsource/ibm-plex-sans/400.css"; main{font:18px 'Space Grotesk';max-width:560px;margin:auto} h1{font:400 30px 'IBM Plex Sans'}`);
@@ -107,9 +119,10 @@ document.body.dataset.assets=JSON.stringify({
  // Publish an exported module without creating an alternate implementation.
  await write("Tally.tsx",`import {useState} from "react";
 import labels from "@/labels.json?raw";
+const units=await (await fetch(import.meta.env.BASE_URL+"api/products/catalog.json")).json();
 export function Tally({label=JSON.parse(labels).label}:{label?: string}){
  const [count,setCount]=useState(0);
- return <button onClick={()=>setCount(count+1)}>{label} {count}</button>;
+ return <button onClick={()=>setCount(count+units.scale)}><img src={import.meta.env.BASE_URL+"info.svg"} alt=""/>{label} {count}</button>;
 }`);
  return dir;
 }
@@ -126,6 +139,7 @@ async function verifyPublishedComponent(client,acquire,preview){
   const capture=await preview(revision,{id,steps:[{action:"click",anchor}],element:{anchor}});
   assert.equal(capture.interactions[0].outcome,"pass");
   assert.equal(capture.element.text,expected);
+  assert.equal(capture.conditions.readiness.images,1);
  };
  await click(library,"1","Reviews 1");
  const edit=(id,revision,args)=>client.call("edit_prototype_source",{id,revision,requestId:randomUUID(),...args});
@@ -133,14 +147,17 @@ async function verifyPublishedComponent(client,acquire,preview){
   manifest:{kind:"web-module",entry:"main.tsx"},
   operations:[
    {op:"import",fromId:library,fromRevision:"1",into:"widgets"},
+   {op:"put",path:"public/api/products/catalog.json",text:JSON.stringify({scale:99})},
    {op:"put",path:"main.tsx",text:'import {createRoot} from "react-dom/client";import {Tally} from "./widgets/Tally";createRoot(document.getElementById("root")!).render(<Tally label="Queue"/>);'}
   ]});
  const copied=(await read(consumer,"1")).manifest;
  assert.equal(copied.libraryPins[0].rootHash,tree.rootHash);
+ assert.equal(copied.libraryPins[0].acquisition,"repository-v1");
+ assert.equal(copied.libraryPins[0].module,path);
  assert.equal(copied.libraryPins[0].aliases[path]["@/labels.json"],"labels.json");
  assert.deepEqual(copied.dependencies,tree.manifest.dependencies);
  assert.equal(copied.provenance,undefined);
- await edit(library,"1",{operations:[{op:"put",path,expectedHash:source.hash,text:source.text.replace("count+1","count+4")}]});
+ await edit(library,"1",{operations:[{op:"put",path,expectedHash:source.hash,text:source.text.replace("count+units.scale","count+4*units.scale")}]});
  await click(library,"2","Reviews 4");
  await edit(library,"2",{operations:[{op:"put",path:"labels.json",text:JSON.stringify({label:"Tickets"})}]});
  await click(library,"3","Tickets 4");
@@ -154,9 +171,20 @@ async function verifyPublishedComponent(client,acquire,preview){
 export async function verifyBrowserExample({root,rescan,client,id,preview,select,screen,observe,snapshot,report}){
  assert.equal(report.adapter,"browser");
  assert.equal(report.missing,0);
- assert.equal(report.files,11);
+ assert.equal(report.files,13);
  const source=await client.call("read_prototype_source",{id,revision:"1",path:report.report,budgetBytes:24000});
- const page=JSON.parse(source.text).files["index.html"];
+ const files=JSON.parse(source.text).files;
+ const page=files["index.html"];
+ assert.deepEqual(files["start.ts"].resources,["/api/products/catalog.json","/info.svg"]);
+ assert.deepEqual(files["start.ts"].endpoints,["/api/people"]);
+ assert.ok(files["public/api/products/catalog.json"]&&files["public/info.svg"]);
+ const symbol=await readFile(join(root,"public","info.svg"),"utf8");
+ const publicData=async(status,email)=>{
+  assert.deepEqual(await observe("JSON.parse(document.body.dataset.public)"),{name:"Workshop",symbol,status,email});
+  assert.equal(await observe("document.querySelector('#summary').title"),"Workshop"+(email?" / "+email:""));
+ };
+ await publicData(200,"alex.morgan@example.test");
+ console.log("PASS Vite base, local JSON within a simulated collection, SVG and API query");
  assert.deepEqual(page.endpoints,["/api/products","/api/queue","/api/tasks","/api/users"]);
  assert.deepEqual(page.envelopes,[["/api/products","items"],["/api/queue","records"]]);
  assert.ok(page.resources.includes("./labels.json"));
@@ -234,6 +262,7 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
    assert.deepEqual((await readApi("/api/queue")).value.records,[]);
   }
   if(scenario==="unavailable")assert.equal((await readApi("/api/users/1")).code,503);
+  await publicData(scenario==="unavailable"?503:200,scenario==="populated"?"alex.morgan@example.test":null);
  }
  await snapshot("board");
  const read=async revision=>client.call("read_prototype_source",{id,revision,path:"index.html"});

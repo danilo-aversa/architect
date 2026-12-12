@@ -14,6 +14,7 @@ const responses = new Map(endpoints.map(path => [path, empty ? [] : structuredCl
 // only, so switching scenarios or taking a new capture resets the examples.
 if (responses.size) {
   const localFetch = window.fetch.bind(window);
+  const localFiles = new Set(assets.map(path => new URL(path,location.href).pathname));
   for (const [path, rows] of responses) {
     for (const row of rows) {
       if (/\/(users|people|members|customers)$/.test(path)) {
@@ -63,7 +64,7 @@ if (responses.size) {
     const slash = path.lastIndexOf("/");
     const parent = path.slice(0, slash);
     const collection = responses.has(parent) && (!responses.has(path) || /^\d+$/.test(path.slice(slash + 1))) ? parent : path;
-    if (url.protocol !== location.protocol || url.host !== location.host || !responses.has(collection)) {
+    if (url.protocol !== location.protocol || url.host !== location.host || localFiles.has(path) || !responses.has(collection)) {
       return localFetch(input, options);
     }
     const fail = (status, error) => Response.json({error}, {status});
