@@ -28,6 +28,63 @@ async function until(fn,label,ms=35000){
  throw Error("Timeout: "+label,{cause:error});
 }
 
+async function verifyVisualLibrary(acquire,preview){
+ const entry="apps/desktop/renderer/ui/ContentVisuals.tsx";
+ for(const component of ["VectorImage","MermaidImage"]){
+  const id=randomUUID(),consumer=randomUUID();
+  const published=await acquire("publish",{id,entry,name:component,component,requestId:randomUUID()});
+  assert.equal(published.acquisition.missing,0);
+  const a=await preview("1",{id});
+  assert.equal(a.conditions.readiness.status,"settled");
+  assert.equal(a.conditions.readiness.images,1);
+  await client.call("edit_prototype_source",{id:consumer,name:component+" copy",key:"prototype.test."+consumer,requestId:randomUUID(),
+   manifest:{kind:"web-module",entry:"shared/architect-component.tsx"},
+   operations:[{op:"import",fromId:id,fromRevision:"1",into:"shared"}]});
+  const tree=await client.call("read_prototype_source",{id:consumer,revision:"1"});
+  assert.deepEqual(tree.manifest.libraryPins[0].imageLayouts,["drawing-layout.html","mermaid-layout.html"]);
+  const b=await preview("1",{id:consumer});
+  assert.equal(b.conditions.readiness.status,"settled");assert.equal(b.conditions.readiness.images,1);
+  assert.equal(a.sha256,b.sha256,"A pinned preview should render the same pixels");
+ }
+ console.log("PASS published both visual components and rendered matching pinned copies");
+}
+
+async function checkLayoutIsolation(observe){
+ // Even a manually created frame without a sandbox attribute receives an
+ // opaque response. The page cannot read the engine or load other HTML.
+ const evidence=await observe(`(async()=>{
+  const inline=document.createElement("iframe");
+  inline.sandbox="allow-same-origin";
+  inline.srcdoc="<!doctype html><body>Composition</body>";
+  const ready=new Promise(r=>{inline.onload=r;setTimeout(r,1500)});
+  document.body.append(inline);await ready;
+  const content=inline.contentDocument?.body.textContent;
+  inline.remove();
+  const read=await fetch("./drawing-layout.html").then(r=>r.ok,()=>false);
+  const load=async path=>{
+   const frame=document.createElement("iframe");
+   frame.hidden=true;frame.src=path;
+   const reply=await new Promise(resolve=>{
+    const timer=setTimeout(()=>resolve(false),1300);
+    frame.onload=()=>{
+     const channel=new MessageChannel();
+     channel.port1.onmessage=e=>{clearTimeout(timer);channel.port1.close();resolve(!!e.data.image)};
+     frame.contentWindow.postMessage('<svg xmlns="http://www.w3.org/2000/svg"/>',"*",[channel.port2]);
+    };
+    document.body.append(frame);
+   });
+   const opaque=!frame.contentDocument;
+   const loaded=!!frame.contentDocument?.querySelector("#root");
+   frame.remove();
+   return {reply,opaque,loaded};
+  };
+  return {read,content,layout:await load("./drawing-layout.html"),query:await load("./drawing-layout.html?other"),other:await load("./index.html")};
+ })()`);
+ assert.equal(evidence.content,"Composition");assert.equal(evidence.read,false);
+ assert.equal(evidence.layout.reply,true);assert.equal(evidence.layout.opaque,true);
+ assert.equal(evidence.query.reply,false);assert.equal(evidence.other.loaded,false);
+}
+
 async function verifyOverview(preview,baseline){
  for(const theme of ["dark","light"])for(const viewport of ["1320x850","850x580"]){
   const native=await client.call("ui_capture",{scenario:"overview",theme,viewport});
@@ -133,8 +190,9 @@ try {
  const screen=async text=>until(()=>observe("document.body.innerText.includes("+JSON.stringify(text)+")"),text);
  const select=async value=>viewer.getByRole("combobox",{name:"Design scenario"}).selectOption(value);
  const button=async name=>{const el=viewer.getByRole("button",{name,exact:true});await el.focus();await el.click();};
- async function pickButton(selector){
-  await button("Fullscreen");await page.waitForFunction(()=>!!document.fullscreenElement);
+ async function pickElement(selector){
+  if(!await page.evaluate(()=>!!document.fullscreenElement))await button("Fullscreen");
+ await page.waitForFunction(()=>!!document.fullscreenElement);
   const shield=viewer.getByRole("group",{name:"Select a design element"});
   await app.evaluate(({webContents},id)=>{
    const wc=webContents.fromId(id);wc.focus();
@@ -146,7 +204,7 @@ try {
    const el=document.querySelector(${JSON.stringify(selector)});
    if (!el || !el.getClientRects().length) return null;
    const r=el.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
-   return document.elementFromPoint(x,y)?.closest("button")===el?{x,y}:null;
+   return el.contains(document.elementFromPoint(x,y))?{x,y}:null;
   })()`),selector);
   await page.mouse.move(bounds.x+point.x,bounds.y+point.y);
   await viewer.locator(".prototype-pick-outline").waitFor();
@@ -173,7 +231,7 @@ try {
   assert.equal(result.acquisition.missing,0);
   await verifyOverview(preview,baseline);
   await screen("Current work");
-  const resolved=await pickButton('button[aria-label="Knowledge"]');
+  const resolved=await pickElement('button[aria-label="Knowledge"]');
   assert.equal(resolved.status,"resolved");assert.match(resolved.path,/ArchitectShell.tsx$/);
   assert.equal(resolved.instance,"Knowledge");
   const target={anchor:resolved.anchor,instance:resolved.instance};
@@ -196,6 +254,31 @@ try {
   for(const [scenario,text] of [["documents","Fixture design document"],["registers","Fixture release register"],["work","Fixture work item"],["chat","Fixture development slot"],["github","Fixture observed issue"]]){
    await select(scenario);await screen(text);
   }
+  await select("visuals");await screen("Release flow");
+  await until(()=>observe("document.querySelectorAll('img.ar-content-visual').length===2 && !document.querySelector('iframe.ar-mermaid-layout')"),"completed layouts",14000);
+  const pictures=await observe(`[...document.querySelectorAll("img.ar-content-visual")].map(i=>({
+   label:i.alt,instance:i.dataset.architectInstance,anchor:i.dataset.architectId,
+   decoded:i.complete&&i.naturalWidth>0&&i.naturalHeight>0&&i.src.startsWith("data:image/svg+xml;charset=utf-8,"),
+   content:decodeURIComponent(i.src).includes(i.alt==="Release flow"?"Prototype":"Week 5")
+  }))`);
+  assert.deepEqual(pictures.map(p=>p.instance),["Release flow","Rollout by week"]);
+  assert.ok(pictures.every(p=>p.anchor&&p.decoded&&p.content&&p.label===p.instance));
+  assert.equal(pictures[0].anchor,pictures[1].anchor);
+  const diagram=await pickElement('img[alt="Release flow"]');
+  assert.equal(diagram.status,"resolved");assert.match(diagram.path,/ContentVisuals.tsx$/);
+  assert.equal(diagram.instance,"Release flow");assert.equal(diagram.anchor,pictures[0].anchor);
+  for(const [theme,viewport] of [["dark","1320x850"],["light","850x580"],["light","390x844"]]){
+   const capture=await preview("1",{scenario:"visuals",theme,viewport,element:{anchor:diagram.anchor,instance:diagram.instance}});
+   assert.equal(capture.conditions.readiness.status,"settled",capture.conditions.readiness.reason);
+   assert.equal(capture.element.status,"found");assert.ok(capture.quality);
+   await screenshot(capture,"visuals-"+viewport);
+  }
+  await observe("document.querySelector('[aria-label=\"Expand diagram\"]').click()");
+  await until(()=>observe("document.querySelectorAll('img[alt=\"Release flow\"]').length===2"),"expanded diagram");
+  await observe("document.querySelector('[aria-label=\"Close expanded diagram\"]').click()");
+  await until(()=>observe("document.querySelectorAll('img[alt=\"Release flow\"]').length===1"),"closed diagram");
+  await checkLayoutIsolation(observe);
+  console.log("PASS drawing and Mermaid, responsive reader, F1 instances, inspector, expansion, frame isolation");
   await select("populated");await screen("Current work");
   const path="apps/desktop/renderer/main.tsx";
   let offset=0,source="",hash;
@@ -217,10 +300,11 @@ try {
   assert.equal(diff.nextOffset,null);
   execFileSync("git",["apply","--check","-"],{input:diff.diff,cwd:root,windowsHide:true});
   console.log("PASS live capture, scenario navigation, revision comparison, patch",compare.changedPixels);
+  await verifyVisualLibrary(acquire,preview);
  }else if(adapter==="praxis"){
   await screen("Algorithms and data structures");await select("library");await screen("Installed courses");
   await screen("Operating systems");
-  const row=await pickButton(".px-course-list li:nth-child(2) button");
+  const row=await pickElement(".px-course-list li:nth-child(2) button");
   assert.equal(row.status,"resolved");assert.equal(row.instance,"systems");
   const target={anchor:row.anchor,instance:row.instance};
   const inspected=await preview("1",{scenario:"library",element:target});

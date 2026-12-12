@@ -103,7 +103,8 @@ function openScreen(label, ready) {
   document.documentElement.setAttribute("data-architect-navigating", "");
   function select() {
     const control = steps.length && [...document.querySelectorAll("button:not(:disabled)")].find(b =>
-      (b.getAttribute("aria-label") || b.textContent.trim()) === steps[0] && b.getClientRects().length);
+      ((b.getAttribute("aria-label") || b.textContent.trim()) === steps[0] ||
+       (!b.hasAttribute("aria-label") && b.innerText.trim() === steps[0])) && b.getClientRects().length);
     if (control) {
       control.click();
       steps.shift();
@@ -119,7 +120,7 @@ function openScreen(label, ready) {
 const mark = node => {
   if (node.nodeType !== 1) return;
   if (node.matches('[data-architect-id]') && !node.hasAttribute("data-architect-instance")) {
-    const key = node.id || node.getAttribute("data-key") || node.getAttribute("aria-label") || node.getAttribute("title");
+    const key = node.id || node.getAttribute("data-key") || node.getAttribute("aria-label") || node.getAttribute("title") || node.getAttribute("alt");
     if (key && key.length <= 120) node.setAttribute("data-architect-instance", key);
   }
 };
