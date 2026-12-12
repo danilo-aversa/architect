@@ -212,7 +212,7 @@ fn heading(line:&str)->Option<(usize,String)>{
     let trimmed=rest.trim();
     let no_hash=trimmed.trim_end_matches('#');
     let title=if no_hash.len()<trimmed.len()&&(no_hash.is_empty()||no_hash.ends_with([' ','\t'])){no_hash.trim_end()}else{trimmed};
-    Some((n,if title.is_empty(){"Untitled section".to_owned()}else{title.to_owned()}))
+    Some((n,title.to_owned()))
 }
 fn fence(line:&str)->Option<(u8,usize,&str)>{
     let stripped=line.trim_start_matches(' ');if line.len()-stripped.len()>3{return None;}
@@ -240,7 +240,11 @@ fn update_fence(line: &str, state: &mut Option<(u8, usize)>) {
         }
     }
 }
-fn parse_markdown(text: &str) -> Result<Vec<Imported>> {
+// Use the original byte ranges for both document imports and focused reads.
+fn visit_markdown_headings(
+    text: &str,
+    mut visit: impl FnMut(usize, std::ops::Range<usize>, String) -> Result<()>,
+) -> Result<()> {
     use pulldown_cmark::{Event, Options, Parser, Tag};
 
     ensure!(!text.contains('\0'), "Markdown contains NUL bytes");
@@ -257,10 +261,7 @@ fn parse_markdown(text: &str) -> Result<Vec<Imported>> {
         None => text,
     };
     let options = Options::ENABLE_YAML_STYLE_METADATA_BLOCKS | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
-    let mut items: Vec<Imported> = Vec::new();
-    let mut stack: Vec<usize> = Vec::new();
     let mut nesting = 0;
-    let mut body_start = 0;
     for (event, span) in Parser::new_ext(syntax, options).into_offset_iter() {
         let level = match event {
             Event::Start(tag) => {
@@ -290,16 +291,45 @@ fn parse_markdown(text: &str) -> Result<Vec<Imported>> {
                     .collect::<Vec<_>>().join(" ")
             }
         };
+        visit(level, start..end + ending, title)?;
+    }
+    Ok(())
+}
+
+pub(super) fn heading_range(text: &str, title: &str) -> Result<std::ops::Range<usize>> {
+    let mut matched = None;
+    let mut end = text.len();
+    visit_markdown_headings(text, |level, span, name| {
+        if let Some((depth, _)) = matched {
+            if level <= depth { end = end.min(span.start); }
+        }
+        if name == title {
+            ensure!(matched.is_none(), "Repeated Markdown heading. Use bodyOffset instead");
+            matched = Some((level, span.start));
+        }
+        Ok(())
+    })?;
+    let (_, start) = matched.context("Markdown heading not found")?;
+    Ok(start..end)
+}
+
+fn parse_markdown(text: &str) -> Result<Vec<Imported>> {
+    let mut items: Vec<Imported> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut body_start = 0;
+    visit_markdown_headings(text, |level, span, title| {
+        let title = if title.is_empty() { "Untitled section".to_owned() } else { title };
         ensure!(title.len() <= 256, "Markdown heading too long");
-        finish_markdown_body(&mut items, &text[body_start..start])?;
-        body_start = end + ending;
+        finish_markdown_body(&mut items, &text[body_start..span.start])?;
+        body_start = span.end;
 
         while stack.last().is_some_and(|i| items[*i].level >= level) { stack.pop(); }
         let parent = stack.last().copied();
         stack.push(items.len());
         items.push(Imported { title, level, parent, body: String::new() });
         ensure!(items.len() <= MAX_SECTIONS as usize, "Too many Markdown sections");
-    }
+        Ok(())
+    })?;
     finish_markdown_body(&mut items, &text[body_start..])?;
     if items.is_empty() {
         items.push(Imported { title: "Introduction".into(), level: 1, parent: None, body: String::new() });
@@ -493,9 +523,9 @@ fn shared_document(c:&Connection,p:&str,m:&str,a:&Value)->Result<Value>{
             let i=id(a,"id")?;let v=section(c,d,i)?;active(&v)?;
             if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(v["revision"]==expected,"Section changed; retrieve current metadata");}
             let mut meta=json!({"documentId":d,"id":i,"revision":v["revision"]});
-            if a.get("bodyOffset").is_some(){
+            if a.get("bodyOffset").is_some() || a.get("heading").is_some(){
                 ensure!(a["revision"].as_str().is_some(),"Read section metadata first and supply its revision");
-                ensure!(a["bodyOffset"].is_i64(),"Invalid bodyOffset");
+                ensure!(a.get("bodyOffset").is_none_or(Value::is_i64),"Invalid bodyOffset");
                 return shared::field_window(a,"body",&v["body"],meta);
             }
             meta["title"]=json!(context::clip(s(&v,"title")?,128));meta["parentId"]=v["parentId"].clone();
@@ -883,6 +913,21 @@ mod tests{
         assert_eq!(body(2), "First paragraph\r\n\r\n");
         assert_eq!(body(3), "End");
     }
+    #[test]
+    fn heading_reads_use_the_import_parser_without_import_limits() {
+        let text = "---\rtitle: Plan\r---\r\rChange log\r==========\r## Review\r# End";
+        assert_eq!(&text[heading_range(text,"Change log").unwrap()], "Change log\r==========\r## Review\r");
+        for text in ["# Plan\n## Plan\n", "    # Plan\n", "> # Plan\n", "- # Plan\n",
+            "<!--\n# Plan\n-->\n", "~~~\n# Plan\n~~~", "# Plan B"] {
+            assert!(heading_range(text,"Plan").is_err());
+        }
+        let long = format!("# {}\n# Plan\nBody", "A".repeat(300));
+        assert_eq!(&long[heading_range(&long,"Plan").unwrap()], "# Plan\nBody");
+        assert!(parse_markdown(&long).is_err());
+        assert_eq!(parse_markdown("##\n").unwrap()[0].title, "Untitled section");
+        assert!(heading_range("##\n","Untitled section").is_err());
+    }
+
     #[test]fn markdown_accepts_mixed_line_endings_without_changing_bodies(){
         let input="Intro\r# First\rBody one\r\n~~~\r# Fenced\r~~~\r## Child\nBody two\r# Last\rFinal body";
         let parsed=parse_markdown(input).unwrap();
