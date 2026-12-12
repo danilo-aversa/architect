@@ -200,7 +200,7 @@ class PrototypeRuntime{
   const origin=scope(p);if(!REV.test(p.revision))throw Error("Choose an exact source revision");check();
   const priorScope=mounts.get(origin),prior=priorScope?.revisions.get(priorScope.current);
   const old=priorScope?.revisions.get(p.revision);
-  const info=(b)=>({src:origin+"/.architect/r/"+p.revision+"/"+b.page.split("/").map(encodeURIComponent).join("/"),partition,revision:p.revision,entry:b.manifest.entry,toolchain:b.toolchain});
+  const info=(b)=>({scenarios:require("./lab-source-interactions.cjs").readScenarios(b.raw.get("architect-preview.json")?.bytes),src:origin+"/.architect/r/"+p.revision+"/"+b.page.split("/").map(encodeURIComponent).join("/"),partition,revision:p.revision,entry:b.manifest.entry,toolchain:b.toolchain});
   const ticket=new AbortController();const stop=()=>ticket.abort();
   const key=mounts===this.live?origin:randomUUID();this.jobs.get(key)?.abort();this.jobs.set(key,ticket);signal?.addEventListener("abort",stop,{once:true});
   const valid=()=>{check();if(ticket.signal.aborted||signal?.aborted)throw Error("Superseded prototype build");};

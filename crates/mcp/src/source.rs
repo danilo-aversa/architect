@@ -217,6 +217,23 @@ pub enum PreviewOperation {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewElement {
+    anchor: String,
+    instance: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum PreviewStep {
+    Click { anchor: String, instance: Option<String> },
+    Fill { anchor: String, instance: Option<String>, text: String },
+    Press { key: String },
+    AssertVisible { anchor: String, instance: Option<String> },
+    AssertText { anchor: String, instance: Option<String>, text: String },
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SourcePreview {
     pub id: String,
     pub revision: String,
@@ -224,5 +241,11 @@ pub struct SourcePreview {
     pub theme: Option<String>,
     pub viewport: Option<String>,
     pub journey: Option<String>,
+    /// Optional prototype-defined fixture parameters. Exposed as architect.<key> query parameters in an isolated capture.
+    pub parameters: Option<BTreeMap<String, String>>,
+    /// Bounded anchor-based interactions; no arbitrary script or selector.
+    pub steps: Option<Vec<PreviewStep>>,
+    /// Return actual computed styles and geometry for a selected anchor after the interactions.
+    pub element: Option<PreviewElement>,
     pub budget_bytes: Option<u32>,
 }

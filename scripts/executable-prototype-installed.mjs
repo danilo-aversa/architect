@@ -161,6 +161,24 @@ try{
  await close();await launch();await click(page,"Lab");await connect();await open("QA Dice Roller");await onRevision(dice2.revision);
  assert.deepEqual(await observe('JSON.parse(localStorage.getItem("rolls"))'),rolls);await back();
  console.log("P01_PASS real MCP, HTML/CSS/JS and SVG, random history, revised label and cold restart");
+ // Independently authored source, not a hardcoded Architect-specific profile.
+ const scenarioId=randomUUID();
+ const scenarioSource=await edit(scenarioId,null,{name:"QA Named Scenarios",key:"prototype.qa.scenarios",manifest:{kind:"web-static",entry:"index.html",viewport:"responsive"},operations:[
+  {op:"put",path:"index.html",text:'<!doctype html><html lang="en"><meta charset="utf-8"><title>Scenario test</title><body><h1 data-architect-id="fixture-count"></h1><script src="./fixture.js"></script></body></html>'},
+  {op:"put",path:"fixture.js",text:'const mode=new URLSearchParams(location.search).get("architect.scenario")||"normal";document.querySelector("h1").textContent=mode==="empty"?"0 records":"24 records";'},
+  {op:"put",path:"architect-preview.json",text:JSON.stringify({scenarios:[{id:"normal",label:"Normal",parameters:{scenario:"normal"}},{id:"empty",label:"Empty",parameters:{scenario:"empty"}}]})}
+ ]});
+ await open("QA Named Scenarios");await onRevision(scenarioSource.revision);
+ await viewer.getByRole("combobox",{name:"Design scenario"}).selectOption("empty");
+ await until(()=>observe('document.querySelector("h1").textContent==="0 records"'),"empty live fixture");
+ assert.ok(await observe("location.pathname.startsWith('/.architect/r/"+scenarioSource.revision+"/')"));
+ await viewer.getByRole("combobox",{name:"Design scenario"}).selectOption("normal");
+ await until(()=>observe('document.querySelector("h1").textContent==="24 records"'),"normal live fixture");
+ const isolatedScenario=await preview(scenarioId,scenarioSource.revision,"capture",{parameters:{scenario:"empty"},element:{anchor:"fixture-count"}});
+ assert.equal(isolatedScenario.element.text,"0 records");assert.equal(isolatedScenario.revision,scenarioSource.revision);
+ assert.equal(await observe('document.querySelector("h1").textContent'),"24 records");
+ await back();console.log("LAB_SCENARIO_PASS live and isolated profiles, unchanged source revision");
+
 
  const shell=await edit(ids.shell,null,{template:"architect-shell",key:"prototype.qa.shell",name:"QA Application Shell"});
  await open("QA Application Shell");await onRevision(shell.revision);
@@ -188,7 +206,7 @@ export function ProjectSelector({actions,triggerLabel,disabled}:{label:string,ac
  const [open,setOpen]=useState(false),[query,setQuery]=useState("");
  const recent=JSON.parse(localStorage.getItem("recent-workspaces")||"[]");
  return <div className="qa-switcher"><button className="wb-button" data-architect-id="project-selector" aria-label="Choose workspace" aria-expanded={open} disabled={disabled} onClick={()=>setOpen(!open)}>{triggerLabel} ▾</button>
- {open&&<div role="menu" data-architect-id="project-menu"><input aria-label="Filter workspaces" value={query} onChange={e=>setQuery(e.target.value)}/>
+ {open&&<div role="menu" data-architect-id="project-menu"><input data-architect-id="project-search" aria-label="Filter workspaces" value={query} onChange={e=>setQuery(e.target.value)}/>
  <RecentChoices recent={recent}/>{actions.filter(a=>a.label.toLowerCase().includes(query.toLowerCase())).map(a=><button key={a.id} role="menuitem" data-architect-id="project-choice" data-architect-instance={a.id} onClick={()=>{a.run();localStorage.setItem("recent-workspaces",JSON.stringify([a.label]));setOpen(false);setQuery("");}}>{a.label}</button>)}</div>}</div>
 }`;
  const recent='export function RecentChoices({recent}:{recent:string[]}){return <small data-architect-id="recent-workspaces">{recent.length?"Recent: "+recent.join(", "):"Recent workspaces"}</small>}';
@@ -204,6 +222,48 @@ export function ProjectSelector({actions,triggerLabel,disabled}:{label:string,ac
  assert.ok(after.interactions.length);assert.ok(after.interactions.every(v=>v.outcome==="pass"),JSON.stringify(after.interactions));
  const positive=await reviewer.call("ui_inspect",{id:after.id,view:"findings",rule:ruleId});assert.equal(positive.total,0);
  const compare=await reviewer.call("ui_compare",{id:after.id,baselineId:baseline.id});assert.ok(compare.changedPixels>0);
+ // Replay an actual separate guest at the identical source revision. The
+ // open user presentation must not be changed by this isolated inspection.
+ const recipe=[{action:"click",anchor:"project-selector"},{action:"assertVisible",anchor:"project-menu"},{action:"fill",anchor:"project-search",text:"Field"},{action:"assertVisible",anchor:"project-choice",instance:"field-notes"},{action:"click",anchor:"project-choice",instance:"field-notes"},{action:"assertText",anchor:"project-selector",text:"Field"}];
+ const replay=await preview(ids.shell,changed.revision,"capture",{steps:recipe,element:{anchor:"project-selector"}});
+ assert.equal(replay.revision,changed.revision);assert.equal(replay.interactions.length,recipe.length);
+ assert.ok(replay.interactions.every(v=>v.outcome==="pass"),JSON.stringify(replay.interactions));
+ assert.equal(replay.element.status,"found");assert.equal(replay.element.styles.borderRadius,"11px");
+ assert.equal(replay.element.label,"Choose workspace");assert.ok(replay.element.rect.width>0);
+ const otherState=await preview(ids.shell,changed.revision,"capture",{steps:[{action:"click",anchor:"project-selector"},{action:"assertVisible",anchor:"project-menu"}]});
+ assert.notEqual(otherState.previewState,replay.previewState);
+ assert.equal((await reviewer.call("ui_compare",{id:otherState.id,baselineId:replay.id})).status,"incomparable");
+ const rerun=await preview(ids.shell,changed.revision,"capture",{steps:recipe});
+ assert.equal(rerun.previewState,replay.previewState);
+ assert.equal((await reviewer.call("ui_compare",{id:rerun.id,baselineId:replay.id})).status,"compared");
+ assert.ok(await presentation.evaluate(el=>document.fullscreenElement===el));
+ console.log("LAB_RECIPE_PASS real isolated pointer and keyboard input, anchor styles, deterministic state identity and comparable captures");
+ await guestClick(sel);await until(()=>point('[data-architect-id="project-menu"]'),"open live project menu");
+ await click(viewer,"Information");await click(viewer,"Copy remote live capture");
+ await viewer.getByText("Capture ID copied",{exact:true}).waitFor();
+ const captureId=await pasted();const liveCapture=(await reviewer.call("ui_list",{})).captures.find(c=>c.id===captureId);
+ assert.equal(liveCapture?.captureMode,"live");assert.equal(liveCapture?.revision,changed.revision);
+ await screenshot(liveCapture,"shell-live-menu");
+ assert.equal((await author.raw("ui_screenshot",{id:captureId})).isError,true,"Capture must be grant-local");
+ assert.equal(await observe("!!document.querySelector('[data-architect-id=project-menu]')"),true);
+ await click(viewer,"Information");await guestClick(sel);
+ await click(viewer,"Visual diagnostics");await viewer.locator(".prototype-diagnostics-overlay").waitFor();await click(viewer,"Visual diagnostics");
+ await click(viewer,"Compare revisions");await viewer.getByRole("combobox",{name:"Earlier source revision"}).selectOption("1");
+ await click(viewer,"Compare with r"+changed.revision);await viewer.getByRole("group",{name:"Prototype comparison"}).waitFor();
+ assert.equal(await viewer.getByRole("group",{name:"Prototype comparison"}).locator("img").count(),2);
+ await click(viewer,"Close revision comparison");assert.ok(await presentation.evaluate(el=>document.fullscreenElement===el));
+ // Explicit local recorder opt-in; fixture contains no private data.
+ await page.evaluate(()=>{window.confirm=()=>true;});
+ await click(viewer,"Record interactions");await viewer.getByRole("button",{name:"Stop recording and copy recipe"}).waitFor();
+ await guestClick(sel);await guestClick('[data-architect-id="project-search"]');
+ await input([["Input.insertText",{text:"Field"}]]);await guestClick('[data-architect-id="project-choice"][data-architect-instance="field-notes"]');
+ await click(viewer,"Stop recording and copy recipe");await viewer.getByText(/Recipe copied/).waitFor();
+ const recorded=JSON.parse(await pasted());assert.equal(recorded.id,ids.shell);assert.equal(recorded.revision,changed.revision);
+ assert.ok(recorded.steps.some(v=>v.action==="fill"&&v.anchor==="project-search"&&v.text==="Field"));
+ const recordedReplay=await preview(ids.shell,changed.revision,"capture",{steps:recorded.steps});
+ assert.ok(recordedReplay.interactions.every(v=>v.outcome==="pass"),JSON.stringify(recordedReplay.interactions));
+ await click(viewer,"Information");console.log("LAB_VIEWER_PASS local opt-in capture, grant isolation, diagnostic overlay, revision comparison and recorded replay");
+
  await screenshot(after,"shell-r2");console.log("P02_P03_PASS separate MCP resolved pasted reference, real JSX/CSS revision, fullscreen and functional selector");
  const failed=await edit(ids.shell,changed.revision,{operations:[{op:"put",path:"ui/RecentChoices.tsx",text:"export const Broken = <"}]});
  const failure=await preview(ids.shell,failed.revision,"status");assert.equal(failure.state,"failed");assert.ok(failure.message);

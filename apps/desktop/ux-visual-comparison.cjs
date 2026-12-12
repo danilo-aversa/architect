@@ -42,6 +42,7 @@ function incompatibility(v,prior,selection){
  if(selection?.implementationScenario&&selection.implementationScenario!==v.scenario)return "The selected scenario differs from the implementation capture";
  if(v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height)return "Theme or viewport differs";
  if(v.source===prior.source){
+  if(v.source==="electron-executable-prototype"&&v.scenario!==prior.scenario)return "Executable preview state differs";
   if(v.scenario!==prior.scenario&&(v.screen!==prior.screen||!v.screen))return "Screen or scenario differs";
  }else if(!selection?.screen||selection.screen!==prior.screen||selection.implementationScenario!==v.scenario||v.source!=="electron-renderer-fixture"){
   return "Select the exact reference screen and matching implementation scenario";

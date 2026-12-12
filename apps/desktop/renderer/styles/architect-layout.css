@@ -993,3 +993,6 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 
 .wb-modal-window[data-size="fullscreen"]{inline-size:100vw;block-size:100vh;max-inline-size:none;max-block-size:none;margin:0;border-radius:0}
 .wb-modal-window[data-size="fullscreen"] .ar-content-executable{block-size:calc(100vh - 5.5rem);min-block-size:0}
+
+.design-viewer-comparison{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;gap:12px;padding:64px 20px 20px;overflow:auto;background:var(--wb-surface);color:var(--wb-fg)}
+.design-viewer-comparison .ar-prototype-comparison{flex:1;align-content:start}.design-viewer-comparison .ar-prototype-image{flex:initial;min-height:0}.design-viewer-comparison .ar-prototype-image-stage,.design-viewer-comparison .ar-prototype-image-stage img{width:100%;height:auto;object-fit:contain}
