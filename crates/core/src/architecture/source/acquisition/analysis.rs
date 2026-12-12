@@ -82,7 +82,7 @@ pub(super) fn strip(design: &str, markers: &BTreeSet<String>, original: &str) ->
 // and their immediate text before computing the three-way merge. Never
 // rewrite an authored marker or use the designer's edits as upstream evidence.
 pub(super) fn reconcile(base: &str, old: &Source, next: &mut String, new: &Source) {
-    if old.facts.anchors == 0 || new.facts.anchors == 0 || old.hash == new.hash {
+    if old.facts.anchors == 0 || new.facts.anchors == 0 || base == next.as_str() {
         return;
     }
     fn unique(text: &str) -> BTreeMap<(&str, &str), Option<&str>> {
@@ -109,18 +109,38 @@ pub(super) fn reconcile(base: &str, old: &Source, next: &mut String, new: &Sourc
     if original(base) != old.hash || original(next) != new.hash {
         return;
     }
-    let previous = unique(base);
     let mut matched = BTreeMap::new();
-    let mut reserved = BTreeSet::new();
-    for (signature, candidate) in unique(next) {
-        if let (Some(id), Some(prior)) = (candidate, previous.get(&signature).copied().flatten()) {
-            matched.insert(id, prior);
-            reserved.insert(prior);
+    if old.hash == new.hash {
+        // A new analyzer can remove a spurious annotation and shift every
+        // subsequent ordinal. Identical originals give exact byte positions
+        // even when two controls have the same tag and label.
+        fn positions(text: &str) -> impl Iterator<Item = (usize, &str)> {
+            let mut inserted = 0;
+            GENERATED.captures_iter(text).map(move |cap| {
+                let marker = cap.get(0).unwrap();
+                let at = marker.start() - inserted;
+                inserted += marker.len();
+                (at, cap.get(1).unwrap().as_str())
+            })
+        }
+        let previous = positions(base).collect::<BTreeMap<_, _>>();
+        for (at, id) in positions(next) {
+            if let Some(&prior) = previous.get(&at) {
+                matched.insert(id, prior);
+            }
+        }
+    } else {
+        let previous = unique(base);
+        for (signature, candidate) in unique(next) {
+            if let (Some(id), Some(prior)) = (candidate, previous.get(&signature).copied().flatten()) {
+                matched.insert(id, prior);
+            }
         }
     }
     if matched.iter().all(|(id, prior)| id == prior) {
         return;
     }
+    let reserved = matched.values().copied().collect::<BTreeSet<_>>();
     *next = GENERATED
         .replace_all(next, |cap: &regex::Captures| {
             let id = &cap[1];
@@ -1194,6 +1214,26 @@ mod tests {
             .map(String::from)
             .collect()
         );
+    }
+
+    #[test]
+    fn reanalysis_preserves_real_picker_ids_when_source_bytes_are_unchanged() {
+        let html = r#"<script>const item="</script-card><button>Save</button>"</script><button>Save</button>"#;
+        // The previous analysis treated a button inside a string as the first sibling.
+        let base = concat!(
+            r#"<script>const item="</script-card><button data-architect-id="acq-111111111111111111111111">Save</button>"</script>"#,
+            r#"<button data-architect-id="acq-222222222222222222222222">Save</button>"#
+        );
+        let (mut text, facts) = inspect("index.html", html).unwrap();
+        let current = Source { hash: digest(html.as_bytes()), anchor_seed: None, facts };
+        let previous = Source {
+            hash: current.hash.clone(),
+            anchor_seed: None,
+            facts: Facts { anchors: 2, ..Facts::default() },
+        };
+        reconcile(base, &previous, &mut text, &current);
+        assert_eq!(markers(&text), BTreeSet::from(["acq-222222222222222222222222".into()]));
+        assert_eq!(clean(html, &text, &text), html);
     }
 
     #[test]
