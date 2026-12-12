@@ -48,3 +48,30 @@ test("preserves linked cells and headers separately from displayed text",async()
  assert.equal(result.linkedCells,4);
  assert.equal(result.omittedLinks,1);
 });
+
+test("rejects oversized shared text before loading a later worksheet",async()=>{
+ const parts=fixture();
+ parts["xl/sharedStrings.xml"]=parts["xl/sharedStrings.xml"].replace(/<si>.*?<\/si>/s,"<si><t>"+"é".repeat(2000)+"</t></si>");
+ parts["xl/worksheets/sheet1.xml"]=sheet("<row>"+inline("A1","Notes")+"</row>"+'<row><c t="s"><v>0</v></c></row>'.repeat(300));
+ parts["xl/worksheets/sheet2.xml"]=sheet("");
+ await assert.rejects(parseWorkbook(zip(parts)),/Workbook text exceeds 1 MiB/);
+});
+
+test("counts the exact UTF-8 payload across linked and hidden sheets including escaped text",async()=>{
+ const parts=linkedFixture();
+ const note="é".repeat(2000)+'"\\\n';
+ parts["xl/sharedStrings.xml"]=parts["xl/sharedStrings.xml"].replace("</sst>","<si><t>"+note+"</t></si></sst>");
+ const notes="<row>"+inline("A1","Notes 🧭")+"</row>"+'<row><c t="s"><v>1</v></c></row>'.repeat(261);
+ const load=size=>{
+  parts["xl/worksheets/sheet2.xml"]=sheet(notes+"<row>"+inline("A263","x".repeat(size))+"</row>");
+  return parseWorkbook(zip(parts));
+ };
+ const limit=1024*1024;
+ const initial=await load(1);
+ const tail=limit-Buffer.byteLength(JSON.stringify(initial.sheets))+1;
+ const exact=await load(tail);
+ assert.equal(Buffer.byteLength(JSON.stringify(exact.sheets)),limit);
+ assert.equal(exact.sheets[1].rows[261][0],note);
+ assert.equal(exact.linkedCells,4);
+ await assert.rejects(load(tail+1),/Workbook text exceeds 1 MiB/);
+});
