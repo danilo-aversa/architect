@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "architect-skills",
-  "version": "0.24.2",
+  "version": "0.24.3",
   "description": "Software design, project knowledge, context-on-demand and consistent AI collaboration.",
   "repository": "https://github.com/danilo-aversa/architect",
   "license": "MIT",
@@ -9,7 +9,7 @@
     "com.openai": {
       "interface": {
         "displayName": "Architect Skills",
-        "shortDescription": "Project design and collaboration skills",
+        "shortDescription": "Project design and knowledge",
         "longDescription": "Consistent software design, work delegation, project memory and structured communication."
       }
     }

@@ -50,14 +50,14 @@ jobs:
         shell: powershell
         run: |
           $testZip = Join-Path $env:RUNNER_TEMP 'architect-remote-format-test.zip'
-          & ./artifacts/architect-remote-setup/Bind-ArchitectRemote.ps1 -AppId 'plugin_asdk_app_FORMAT_TEST_ONLY' -OutputZip $testZip
+          & ./artifacts/architect-remote-setup/Bind-ArchitectRemote.ps1 -AppId 'asdk_app_FORMAT_TEST_ONLY' -OutputZip $testZip
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $z = [IO.Compression.ZipFile]::OpenRead($testZip)
           try {
             $entry = $z.GetEntry('.app.json')
             $reader = New-Object IO.StreamReader($entry.Open())
             try { $mapping = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-            if ($mapping.apps.architect.id -ne 'plugin_asdk_app_FORMAT_TEST_ONLY') { throw 'Incorrect mapping' }
+            if ($mapping.apps.architect.id -ne 'asdk_app_FORMAT_TEST_ONLY') { throw 'Incorrect mapping' }
           } finally { $z.Dispose(); Remove-Item -LiteralPath $testZip -Force }
       - name: Verify Local binder without copying the private grant
         shell: powershell
