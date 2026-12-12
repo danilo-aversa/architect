@@ -246,4 +246,37 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  const filtered=(await routes(filter.revision,{viewport:"1320x850"})).discover;
  assert.deepEqual(filtered.items.map(s=>s.label),["#/eligible"]);
  console.log("PASS unique visible local route only");
+
+ // Reuse the same source with a menu computed as query links. Include
+ // localized fragments and make sure no other location fields cross over.
+ const currentSource=await read(filter.revision,"src/main.tsx");
+ const variants=[
+  '<a href="?lang=fr#/archive">French</a>', '<a href="?lang=it#/archive">Italian</a>',
+  '<a href={"?view=ignored&token=private#/archive"}>Unrelated field</a>',
+  '<a href="?view=invalid%20value">Encoded</a>', '<a href="?topic=api-key">Sensitive</a>',
+  '<a href="?lang=de#heading">Section</a>', '<a href="?page=hidden" hidden>Invisible</a>',
+  '<a href="?view=duplicate" target="_blank">External target</a>'
+ ];
+ const text=source.text.replace("location.hash.slice(2)",'(new URLSearchParams(location.search).get("view")||location.hash.slice(2))')
+  .replace('href={"#/"+name.toLowerCase()}','href={"?view="+name.toLowerCase()}')
+  .replace(/<main\b[^>]*>/,tag=>tag+variants.join(" "));
+ const queryMenu=await client.call("edit_prototype_source",{id,revision:filter.revision,requestId:randomUUID(),
+  operations:[{op:"put",path:"src/main.tsx",expectedHash:currentSource.hash,text}]});
+ const found=(await routes(queryMenu.revision)).discover;
+ assert.deepEqual(found.items.map(s=>s.label),["?lang=fr#/archive","?lang=it#/archive","?view=archive","?view=notes","?view=today"]);
+ assert.doesNotMatch(JSON.stringify(found),/private|ignored|architect\.theme/);
+ const applied=await client.call("edit_prototype_source",found.edit);
+ const labels=await catalogue(applied.revision);
+ assert.deepEqual(labels.slice(-5),found.items);
+ for(const profile of found.items.slice(0,3)){
+  const args={viewport:"390x844",element:{anchor:heading.anchor}};
+  const direct=await preview(applied.revision,{...args,parameters:profile.parameters});
+  const named=await preview(applied.revision,{...args,scenario:profile.id});
+  assert.equal(named.element.text,"Selected editions");
+  assert.equal(named.sha256,direct.sha256);
+ }
+ assert.equal((await routes(applied.revision)).discover.total,0);
+ await select(found.items[3].id);await screen("Studio notes");
+ await select(found.items[2].id);await screen("Selected editions");
+ console.log("PASS query menu, filtered fields, localized fragments, selector and identical portrait replay");
 }

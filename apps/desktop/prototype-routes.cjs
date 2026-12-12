@@ -2,27 +2,36 @@
 // targets are suggestions. Never click, follow or persist them during a read.
 const {createHash,randomUUID}=require("node:crypto");
 
-// Serialized into the isolated browser world. Return only simple local
-// fragments. Do not copy URLs, query strings, link text, form data or DOM identifiers.
+// Serialized into the isolated browser world. Return only simple fragments
+// and allowlisted navigation fields on this exact document. A single
+// unrelated or malformed field excludes the entire destination.
 function visibleRoutes({documentURL}){
- if(location.href.split("#")[0]!==documentURL)return {hashes:[],truncated:false,moved:true};
+ if(location.href.split("#")[0]!==documentURL)return {links:[],truncated:false,moved:true};
+ const pageURL=documentURL.split("?")[0];
  const links=document.querySelectorAll("a[href]"),routes=new Set();
  const limit=Math.min(links.length,1024);
  for(let i=0;i<limit;i++){
-  const link=links[i],hash=link.getAttribute("href");
-  if(!hash||hash.length>120||!/^#\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(hash))continue;
+  const link=links[i],href=link.getAttribute("href");
+  if(!href||href.length>241||!href.startsWith("#")&&!href.startsWith("?"))continue;
+  const at=href.indexOf("#"),hash=at<0?"":href.slice(at);
+  if(hash&&(hash.length>120||!/^#\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(hash)))continue;
+  if(href.startsWith("?")){
+   const query=href.slice(1,at<0?undefined:at);
+   if(query.length>120||!query.split("&").every(v=>/^(page|tab|section|view|lang|topic)=[A-Za-z0-9_-]+$/.test(v)))continue;
+   if(link.href!==pageURL+href)continue;
+  }else if(link.href!==documentURL+href)continue;
+  if(/(?:^|[=/_-])(?:token|secret|password|api[-_]?key)(?:$|[#&/_-])/i.test(href))continue;
   if(link.closest("[hidden],[inert],[aria-hidden=true],[aria-disabled=true],[data-architect-sensitive]")||
      link.hasAttribute("download")||link.target&&link.target!=="_self")continue;
-  if(link.href!==documentURL+hash||/(?:^|[/_-])(?:token|secret|password|api[-_]?key)(?:$|[/_-])/i.test(hash))continue;
   if(!link.checkVisibility({opacityProperty:true,visibilityProperty:true}))continue;
   const visible=Array.from(link.getClientRects()).slice(0,8).some(r=>{
    const l=Math.max(0,r.left),t=Math.max(0,r.top),w=Math.min(innerWidth,r.right)-l,h=Math.min(innerHeight,r.bottom)-t;
    return w>0&&h>0&&link.contains(document.elementFromPoint(l+w/2,t+h/2));
   });
   if(!visible)continue;
-  routes.add(hash);
+  routes.add(href);
  }
- return {hashes:[...routes].sort(),truncated:links.length>limit};
+ return {links:[...routes].sort(),truncated:links.length>limit};
 }
 
 // Find the end of the actual top-level array without reformatting authored
@@ -56,20 +65,28 @@ function routeLabel(destination,hash,key){
 // A client with source write access can submit the batch to edit_prototype_source.
 function routeDiscovery(source,q,observed,options,readiness,launch={}){
  const path="architect-preview.json",file=source.raw.get(path);
- const entry=launch.acquiredPage??source.manifest.entry,query=launch.acquiredQuery??"";
- const destination={};
- if(entry!==source.manifest.entry)destination.acquiredPage=entry;
- if(query)destination.acquiredQuery=query;
  const catalogue=source.catalogue;
  const {offset,limit}=options;
+ const entry=launch.acquiredPage??source.manifest.entry;
  const known=new Set(catalogue.scenarios.map(v=>v.id));
- const existing=new Set(catalogue.scenarios.filter(v=>(v.parameters.acquiredPage??source.manifest.entry)===entry&&(v.parameters.acquiredQuery??"")===query).map(v=>v.parameters.acquiredHash));
+ const existing=new Set(catalogue.scenarios.map(({parameters:p})=>
+  JSON.stringify([p.acquiredPage??source.manifest.entry,p.acquiredQuery??"",p.acquiredHash??""])));
  const candidates=[];
- for(const hash of new Set(observed.hashes)){
-  const key=createHash("sha256").update(JSON.stringify([entry,query,hash])).digest("hex").slice(0,16);
+ for(const href of observed.links){
+  // A fragment inherits the current page query. A query reference replaces
+  // it, without carrying forward the runtime's architect.* parameters.
+  const at=href.indexOf("#"),hash=at<0?"":href.slice(at);
+  const query=href.startsWith("?")?href.slice(1,at<0?undefined:at):launch.acquiredQuery??"";
+  const address=JSON.stringify([entry,query,hash]);
+  const key=createHash("sha256").update(address).digest("hex").slice(0,16);
   const id="route-"+key;
-  if(known.has(id)||existing.has(hash))continue;
-  candidates.push({id,label:routeLabel(destination,hash,key),parameters:{...destination,acquiredHash:hash}});
+  if(known.has(id)||existing.has(address))continue;
+  existing.add(address);
+  const parameters={};
+  if(entry!==source.manifest.entry)parameters.acquiredPage=entry;
+  if(query)parameters.acquiredQuery=query;
+  if(hash)parameters.acquiredHash=hash;
+  candidates.push({id,label:routeLabel(parameters,hash,key),parameters});
  }
  const total=candidates.length;
  const remaining=64-catalogue.scenarios.length;
