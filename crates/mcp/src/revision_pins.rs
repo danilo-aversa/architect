@@ -73,15 +73,15 @@ impl RevisionPins {
 
     pub(super) fn observe(&mut self, project: &str, result: &mut Value, refresh: bool) {
         // A selected parent's block page also contains an items array.
-        self.remember(key(project, result), result, refresh);
+        self.observe_item(project, result, refresh);
         if let Some(Value::Array(receipts)) = result.as_object_mut().and_then(|v| v.remove("revisionPins")) {
             for mut receipt in receipts {
                 self.remember(key(project, &receipt), &mut receipt, refresh);
             }
         }
-        if let Some(items) = result.get_mut("items").and_then(Value::as_array_mut) {
-            for item in items {
-                self.remember(key(project, item), item, false);
+        for field in ["items", "successors"] {
+            for item in result.get_mut(field).and_then(Value::as_array_mut).into_iter().flatten() {
+                self.observe_item(project, item, false);
                 if let Some(row) = item["rowId"].as_str().map(str::to_owned) {
                     if let Some(cells) = item.get_mut("cells").and_then(Value::as_object_mut) {
                         for (column, cell) in cells {
@@ -89,6 +89,16 @@ impl RevisionPins {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    fn observe_item(&mut self, project: &str, item: &mut Value, refresh: bool) {
+        self.remember(key(project, item), item, refresh);
+        // Reading a predecessor cannot refresh an edit of its successor.
+        for field in ["other", "supersededBy"] {
+            if let Some(target) = item.get_mut(field) {
+                self.remember(key(project, target), target, false);
             }
         }
     }
@@ -126,6 +136,25 @@ impl RevisionPins {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decision_pins_hide_related_records_and_leave_pending_edits_bound() {
+        let mut pins = RevisionPins::default();
+        let mut links = json!({"items":[{"id":"link","other":{"id":"b","revision":"2","revisionPin":"north"}}]});
+        pins.observe("p",&mut links,false);
+        let mut page = json!({"id":"a","revision":"1","revisionPin":"first",
+            "supersededBy":{"id":"b","revision":"2","revisionPin":"south"}});
+        pins.observe("p",&mut page,true);
+        let mut path = json!({"id":"a","revision":"1","revisionPin":"outer",
+            "successors":[{"id":"c","revision":"3","revisionPin":"last"}]});
+        pins.observe("p",&mut path,false);
+        assert!(!json!([links,page,path]).to_string().contains("revisionPin"));
+        for (id,revision,pin) in [("a","1","first"),("b","2","north"),("c","3","last")] {
+            let mut query = json!({"id":id,"revision":revision});
+            pins.prepare("p",&mut query);
+            assert_eq!(query["revisionPin"],pin);
+        }
+    }
 
     #[test]
     fn handoff_pins_preserve_distinct_stored_spellings() {

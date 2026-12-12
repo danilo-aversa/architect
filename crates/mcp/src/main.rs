@@ -91,7 +91,7 @@ impl Architect {
             | "document.shared.outline" | "document.shared.get"
             | "document.shared.create" | "document.shared.update" => &self.observations.sections,
             "context.blocks.read" | "context.blocks.search"
-            | "context.get" | "context.search" | "context.changes"
+            | "context.get" | "context.search" | "context.changes" | "context.rules" | "context.decision.links"
             | "context.create" | "context.update" => &self.observations.records,
             "shared.register.query" | "shared.register.cell" | "shared.register.set" => &self.observations.cells,
             "shared.work.list" | "shared.work.get" | "coordinator.assigned"

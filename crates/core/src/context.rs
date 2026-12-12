@@ -379,6 +379,7 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
             Some(pin) => pin.clone(),
             None => json!(record_pin(c, p, &result)?),
         };
+        observe_successor(c, p, &mut result)?;
     }
     Ok(result)
 }
@@ -546,6 +547,14 @@ pub(super) fn record_pin(c: &Connection, p: &str, record: &Value) -> Result<Stri
     })
 }
 
+// Attach receipts only to references that survived the public byte budget.
+fn observe_successor(c: &Connection, p: &str, item: &mut Value) -> Result<()> {
+    if let Some(target) = item.get_mut("supersededBy") {
+        target["revisionPin"] = json!(record_pin(c, p, target)?);
+    }
+    Ok(())
+}
+
 fn check_record_pin(c: &Connection, p: &str, a: &Value, record: &Value) -> Result<()> {
     if let Some(pin) = a.get("revisionPin") {
         ensure!(pin == &record_pin(c, p, record)?,
@@ -695,6 +704,7 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
         for (index, (_, _, pin)) in rows.iter().take(out.len()).enumerate() {
             if out[index]["action"] == "upsert" {
                 result["items"][index]["revisionPin"] = json!(pin);
+                observe_successor(c, p, &mut result["items"][index])?;
             }
         }
     }
@@ -715,12 +725,13 @@ fn receipt(v:&Value)->Value{json!({"projectId":v["projectId"],"id":v["id"],"revi
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
         "context.overview"=>overview(c,a),
-        "context.search"=>{
-            let mut result = search(c,a)?;
+        "context.search" | "context.rules"=>{
+            let mut result = if m == "context.rules" { rules(c,a)? } else { search(c,a)? };
             if a["trackRevisions"] == true {
                 let p = id(a,"projectId")?;
                 for item in result["items"].as_array_mut().context("Expected search results")? {
                     item["revisionPin"] = json!(record_pin(c, p, item)?);
+                    observe_successor(c, p, item)?;
                 }
             }
             Ok(result)
@@ -729,8 +740,25 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         "context.blocks.read"=>content_blocks::note_read(c,a,true),
         "context.blocks.search"=>content_blocks::index::search(c,id(a,"projectId")?,None,a),
         "context.changes"=>changes(c,a),
-        "context.decision.links"=>chronology::shared_links(c,a),
-        "context.rules"=>rules(c,a),
+        "context.decision.links"=>{
+            let mut result = chronology::shared_links(c,a)?;
+            if a["trackRevisions"] == true {
+                let p = id(a,"projectId")?;
+                if result["successors"].is_array() {
+                    result["revisionPin"] = json!(record_pin(c,p,&result)?);
+                    for target in result["successors"].as_array_mut().unwrap() {
+                        target["revisionPin"] = json!(record_pin(c,p,target)?);
+                    }
+                } else {
+                    // The row ID identifies the link. Only the other endpoint
+                    // carries a visible Knowledge revision.
+                    for row in result["items"].as_array_mut().context("Expected decision links")? {
+                        row["other"]["revisionPin"] = json!(record_pin(c,p,&row["other"])?);
+                    }
+                }
+            }
+            Ok(result)
+        },
         "context.create" | "context.update" => {
             let tx = c.transaction()?;
             let mut result = write_record(&tx,m,a)?;
@@ -1176,6 +1204,12 @@ mod tests{
         let args=json!({"projectId":p,"ruleArea":"core","budgetBytes":2048});
         let found=rules(&c,&args).unwrap();assert_eq!(found["items"].as_array().unwrap().len(),2);
         assert!(!found.to_string().contains("PRIVATE_RULE"));assert!(!found.to_string().contains("OTHER_RULE"));
+        let mut tracked = args.clone();
+        tracked["trackRevisions"] = json!(true);
+        let page = dispatch(&mut c,"context.rules",&tracked).unwrap();
+        for rule in page["items"].as_array().unwrap() {
+            assert_eq!(rule["revisionPin"],record_pin(&c,&p,rule).unwrap());
+        }
         let mut page=args.clone();page["limit"]=json!(1);let first=rules(&c,&page).unwrap();page["cursor"]=first["nextCursor"].clone();assert_eq!(rules(&c,&page).unwrap()["items"][0]["title"],"Core rule");
         assert!(dispatch(&mut c,"context.update",&json!({"projectId":p,"id":visible[0]["id"],"revision":"1","patch":{"body":"AI change"}})).is_err());
         assert!(dispatch(&mut c,"context.create",&json!({"projectId":p,"id":Uuid::new_v4().to_string(),"kind":"Rule"})).is_err());
