@@ -18,7 +18,7 @@ Use Design format: goal / context / applicable catalogue IDs + revisions / direc
 
 ## Study a state transition
 
-Pick a specific question for the preview. Exercise the transition in both directions where meaningful, including a loss of confirmation, stale data or an unchanged value. Check the visible consequence and what disappears. Keep private state out of the guest even when a control hides it. Use stable element anchors and the same saved revision for comparable steps. Record viewport, fixture, omitted dependencies and any manual findings. A passing desktop capture leaves phone behavior untested.
+Pick a specific question for the preview. Exercise the transition in both directions where meaningful, including a loss of confirmation, stale data or an unchanged value. Check the visible consequence and what disappears. Keep private state out of the guest even when a control hides it. Use stable element anchors and the same saved revision for comparable steps. Record viewport, fixture, omitted dependencies and any manual findings. For source previews, choose a viewport advertised by `ui_list.sourceViewports`. Use `viewports` for installed desktop screens. Where available, `390x844` checks portrait CSS layout in Chromium. Touch, device hardware and mobile browser behavior remain untested.
 
 ## Import an existing application into Lab
 
