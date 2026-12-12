@@ -30,7 +30,9 @@ fn stage_copy(c: &Connection, staged: &Path, rebuilding:bool) -> Result<Value> {
     let checked: String = copy.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
     ensure!(checked == "ok", "Backup integrity check failed");
     // Restore verifies its source before copying and inspects the result.
-    if !rebuilding && version>=14 { ui_assets::validate_snapshot(&copy)?; }
+    if !rebuilding && version>=14 {
+        if let Some(issue)=ui_assets::snapshot_issue(&copy)? { bail!(issue); }
+    }
     let projects: i64 = copy.query_row("SELECT count(*) FROM projects", [], |r| r.get(0))?;
     drop(copy);
 
@@ -46,7 +48,7 @@ fn schema(c:&Connection)->Result<Vec<(String,String,String,String)>>{
     let rows=st.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
-pub(super) fn verified(path:&Path)->Result<(Connection,Value)>{
+fn check_database(path:&Path)->Result<(Connection,Value,Option<String>)>{
     let meta=fs::metadata(path).context("Backup file unavailable")?;
     ensure!(meta.is_file()&&meta.len()>=100,"Choose an Architect SQLite database");
     ensure!(meta.len()<=2*1024*1024*1024,"Restore currently supports database files up to 2 GiB");
@@ -66,9 +68,19 @@ pub(super) fn verified(path:&Path)->Result<(Connection,Value)>{
         let mut st=c.prepare("PRAGMA foreign_key_check")?;let mut rows=st.query([])?;
         ensure!(rows.next()?.is_none(),"Database contains invalid foreign keys");
     }
-    if version>=14 { ui_assets::validate_snapshot(&c)?; }
+    let image_issue=if version>=14 { ui_assets::snapshot_issue(&c)? } else { None };
     let projects:i64=c.query_row("SELECT count(*) FROM projects",[],|r|r.get(0))?;
-    Ok((c,json!({"schemaVersion":version,"projects":projects,"bytes":meta.len(),"verified":true})))
+    Ok((c,json!({"schemaVersion":version,"projects":projects,"bytes":meta.len(),"verified":image_issue.is_none()}),image_issue))
+}
+pub(super) fn verified(path:&Path)->Result<(Connection,Value)>{
+    let (c,info,issue)=check_database(path)?;
+    if let Some(reason)=issue { bail!(reason); }
+    Ok((c,info))
+}
+pub(super) fn inspect_workspace(path:&Path)->Result<Value>{
+    let (_,mut info,issue)=check_database(path)?;
+    if let Some(reason)=issue { info["imageIssue"]=json!(reason); }
+    Ok(info)
 }
 pub(super) fn inspect(path:&Path)->Result<Value>{let (_,receipt)=verified(path)?;Ok(receipt)}
 pub(super) fn restore(source:&Path,destination:&Path)->Result<Value>{
@@ -111,6 +123,13 @@ mod tests{
             fs::write(&damaged, copy)?;
             let check = |error: anyhow::Error| assert!(error.to_string().contains("checksum mismatch"), "{error}");
             check(inspect(&damaged).unwrap_err());
+            if !portable {
+                let info = inspect_workspace(&damaged)?;
+                assert_eq!(info["verified"], false);
+                assert_eq!(info["imageIssue"], "Reference image checksum mismatch");
+                assert_eq!(info["projects"], 1);
+                assert_eq!(inspect_workspace(&clean)?, inspect(&clean)?);
+            }
             let target = if portable {
                 let mut target = init(Connection::open_in_memory()?)?;
                 check(project_package::import(&mut target, &damaged).unwrap_err());
@@ -211,6 +230,7 @@ mod tests{
         assert!(restore(&foreign,&dir.join("bad-copy.sqlite")).is_err());
         let extra=dir.join("extra.sqlite");let unexpected=open(&extra).unwrap();unexpected.execute_batch("CREATE TABLE unexpected(x TEXT);").unwrap();drop(unexpected);
         assert!(inspect(&extra).is_err());
+        assert!(inspect_workspace(&extra).is_err());
         drop(c);fs::remove_dir_all(dir).unwrap();
     }
     #[test]fn restore_older_schema_then_migrate(){

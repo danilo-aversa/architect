@@ -363,9 +363,10 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     const target=storageApi.outside(realpathSync(directory),storage.forbidden);if(target===realpathSync(data))return {opened:false};
     storageApi.validate({...storage.config,paths:{...paths,data:target}},storage.forbidden);
     const db=join(target,"architect.sqlite");if(!existsSync(db))throw Error("The selected directory does not contain architect.sqlite.");
-    const info=await recoveryCall("data.inspect",{path:db});
-    const answer=await dialog.showMessageBox(win,{type:"question",buttons:["Cancel","Open workspace"],defaultId:0,cancelId:0,
-      title:"Switch Architect workspace",message:"Open the selected workspace?",detail:target+"\n"+info.projects+" projects. Current workspace stays on disk. AI connections will be disabled; save any unsaved changes before continuing."});
+    const info=await recoveryCall("data.inspect",{path:db,purpose:"openWorkspace"});
+    const warning=info.imageIssue?"A reference image is damaged. Reimport the original image before backing up this workspace.\n\n":"";
+    const answer=await dialog.showMessageBox(win,{type:warning?"warning":"question",buttons:["Cancel","Open workspace"],defaultId:0,cancelId:0,
+      title:"Switch Architect workspace",message:"Open the selected workspace?",detail:warning+target+"\n"+info.projects+" projects. Current workspace stays on disk. AI connections will be disabled; save any unsaved changes before continuing."});
     if(answer.response!==1)return {opened:false};
     return changeStorage({...storage.config,paths:{...paths,data:target}},false,target);
   }

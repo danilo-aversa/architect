@@ -93,15 +93,19 @@ fn validate_stored(hash:&str,mime:&str,w:u32,h:u32,bytes:&[u8])->Result<()>{
     ensure!(actual==mime&&aw==w&&ah==h,"Reference image metadata mismatch");
     Ok(())
 }
-pub(super) fn validate_snapshot(c:&Connection)->Result<()>{
+pub(super) fn snapshot_issue(c:&Connection)->Result<Option<String>>{
     // Visit only included images. Metadata-only packages retain their references.
     let mut st=c.prepare("SELECT hash,mime,width,height,bytes FROM ui_assets")?;
     let mut rows=st.query([])?;
     while let Some(row)=rows.next()? {
-        validate_stored(row.get_ref(0)?.as_str()?,row.get_ref(1)?.as_str()?,
-                        row.get(2)?,row.get(3)?,row.get_ref(4)?.as_blob()?)?;
+        // A damaged image can be recovered in an existing workspace. SQLite
+        // read and type errors must still abort the entire operation.
+        if let Err(issue)=validate_stored(row.get_ref(0)?.as_str()?,row.get_ref(1)?.as_str()?,
+                        row.get(2)?,row.get(3)?,row.get_ref(4)?.as_blob()?) {
+            return Ok(Some(issue.to_string()));
+        }
     }
-    Ok(())
+    Ok(None)
 }
 pub(super) fn get(c:&Connection,p:&str,hash:&str)->Result<Value>{
     ensure!(valid_hash(hash),"Invalid image hash");
