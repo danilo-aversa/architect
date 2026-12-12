@@ -1074,6 +1074,91 @@ async function workReferenceJourney(){
   assert.deepEqual(faults,[],"Uppercase UUID returned by search should identify the same item on read");
   console.log("PASS UUID and Work ID reads for both grants, unrelated assignments refused");
 }
+async function workerRepositoryJourney(){
+  const original=join(root,"initial"),alternate=join(root,"replacement");
+  for(const [folder,symbol] of [[original,"firstQueue"],[alternate,"newQueue"]]){
+    await mkdir(folder);
+    await writeFile(join(folder,"queue.ts"),"export function "+symbol+"() { return 7 }");
+  }
+  await start("assignment");
+  const name="Transit core";
+  const {id:projectId}=await call("project.create",{name,root:original});
+  const task=await call("work.save",{projectId,requestId:randomUUID(),id:randomUUID(),title:"Maintain queue",
+    objective:"Verify the queue",status:"Open",nextAction:"Find the route function",owner:"Dispatch",area:"Scheduler",priority:"High",links:""});
+  const slot=await call("chat.create",{projectId,requestId:randomUUID(),id:randomUUID(),label:"Train schedules",
+    role:"Maintainer",area:"Scheduler",provider:"ChatGPT",link:""});
+  const brief="Check each line 🚉";
+  const reserved=await call("chat.reserve",{projectId,id:slot.id,requestId:randomUUID(),conversationId:slot.conversationId,
+    revision:slot.revision,workIds:[task.id],brief});
+  const started=await call("chat.start",{projectId,id:slot.id,requestId:randomUUID(),conversationId:slot.conversationId,revision:reserved.revision});
+  const note="Use the east hall. Départ 07:30";
+  const replacement=await call("chat.handoff",{projectId,id:slot.id,conversationId:slot.conversationId,requestId:randomUUID(),
+    revision:started.revision,note,provider:"ChatGPT",link:""});
+  await page.evaluate(id=>window.architect.mcpSelectProject(id),projectId);
+  const clients=[],stale=[];
+  const attach=async folder=>{
+    await call("project.update",{projectId,name,root:folder});
+    await call("repository.scan",{projectId,full:true});
+    for(let i=0;i<200;i++){
+      const state=await call("repository.status",{projectId});
+      if(state.status==="ready")break;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    const info=await call("repository.share.info",{projectId});
+    assert.ok(info.ready&&info.scopeId);
+    return info.scopeId;
+  };
+  const connect=async(mode,repositoryScope)=>{
+    const grant=await page.evaluate(({projectId,mode,scope})=>window.architect.workerEnable(projectId,scope,mode),
+      {projectId,mode,scope:{workerSlotId:slot.id,workerConversationId:replacement.conversationId,remoteAcknowledged:mode==="remote",repositoryScope}});
+    const reader=openPrototypeMcp(join(dest,"resources","core","architect-mcp.exe"),grant.configPath);
+    clients.push(reader);
+    await reader.start();
+    return {reader,grant};
+  };
+  const verify=async({reader},stage,symbol)=>{
+    const chat=await reader.call("current_chat",{budgetBytes:4096});
+    assert.equal(chat.record.handoffNote,note);
+    const assigned=await reader.call("assigned_work",{id:task.workId});
+    assert.equal(assigned.record.id,task.id);
+    const reply=await reader.raw("repository_overview",{});
+    const canRead=!reply.isError;
+    console.log("Worker source",stage,"reported",chat.repositoryShared,"readable",canRead);
+    assert.equal(canRead,!!symbol);
+    if(canRead){
+      const {generation}=JSON.parse(reply.content[0].text);
+      const hits=await reader.call("search_repository",{query:symbol,generation,kind:"symbols",matchMode:"exact"});
+      assert.equal(hits.items.length,1);
+      const hit=hits.items[0];
+      assert.equal((await reader.call("read_source",{path:hit.path,hash:hit.hash,generation,
+        startByte:hit.range.startByte,endByte:hit.range.endByte})).text,symbol);
+    }
+    if(chat.repositoryShared!==canRead)stale.push(stage);
+  };
+  try{
+    const originalScope=await attach(original);
+    const a=await connect("local",originalScope),b=await connect("remote",null);
+    await verify(a,"first grant","firstQueue");
+    await verify(b,"unshared");
+    await call("project.update",{projectId,name:"Renamed service",root:original});
+    await verify(a,"rename","firstQueue");
+    await call("project.update",{projectId,name,root:null});
+    await verify(a,"detached");
+    const altScope=await attach(alternate);
+    assert.notEqual(altScope,originalScope);
+    await verify(a,"replaced");
+    const freshScope=await attach(original);
+    assert.notEqual(freshScope,originalScope);
+    await verify(a,"same path reattached");
+    await page.evaluate(id=>window.architect.workerDisable(id),a.grant.grantId);
+    const c=await connect("local",freshScope);
+    await verify(c,"re-authorized","firstQueue");
+    await verify(b,"remote still unshared");
+    console.log("PASS worker data scope, handoff and independent reauthorization");
+  }finally{for(const reader of clients)await reader.close();}
+  assert.deepEqual(stale,[],"Current chat should report current worker repository access");
+  console.log("PASS worker status follows the active attachment");
+}
 async function githubJourney(){
   await start("triage");
   const {id:projectId}=await call("project.create",{name:"Upstream dispatch triage",root:null});
@@ -1484,6 +1569,7 @@ try {
   else if(expected.scenario==="coordination") await coordinationJourney();
   else if(expected.scenario==="maintenance") await maintenanceJourney();
   else if(expected.scenario==="github") await githubJourney();
+  else if(expected.scenario==="worker-source") await workerRepositoryJourney();
   else if(expected.scenario==="workrefs") await workReferenceJourney();
   else if(expected.scenario==="register") await registerJourney();
   else if(expected.scenario==="blocks") await blocksJourney();
