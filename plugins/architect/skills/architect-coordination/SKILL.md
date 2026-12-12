@@ -29,6 +29,8 @@ On a bound successor, verify the live assignment in `current_chat`. When `delive
 
 For a design handoff, link the observation, proposal and responsible component. Name the shared register, its case keys and exact headings. Label a saved view separately. Give the relevant test path and case marker when known. If a separate document matters, give its title or section ID. Say whether the task needs the recorded Study comparison, the prototype source or a new replay. Match this to the worker's actual access.
 
+Check that a successor can reach the decisive evidence through the assigned scope. If a linked section is optional and outside it, point to an accessible observation and decision. If it is essential, identify the missing source and continue independent checks. Avoid duplicating an entire document in the brief.
+
 For parallel implementation, give each owner the shared contract ID and revision, their files and the exact boundary they consume. Include the provider's exported function, argument order, missing result and error precedence when relevant. Assign the joint scenario to a reader who can derive the expected outcome from the contract independently. Distinguish files delivered, checks actually run and behavior observed together.
 
 ## Current capability boundary
