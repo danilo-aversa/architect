@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import {randomUUID, createHash} from "node:crypto";
 import {execFileSync} from "node:child_process";
-import {writeFile} from "node:fs/promises";
-import {mkdir, mkdtemp, readFile} from "node:fs/promises";
+import {mkdir, mkdtemp, readFile, writeFile} from "node:fs/promises";
+import {openPrototypeMcp} from "./prototype-mcp-client.mjs";
 import {join} from "node:path";
 import {_electron} from "playwright";
 import storage from "../apps/desktop/storage.cjs";
@@ -36,9 +36,10 @@ const executablePath = join(dest, "Architect.exe");
 const file = join(root,"Beacon.sqlite");
 const projectName = "Beacon dispatch service";
 let app, page;
-async function start(name, create=true) {
+async function start(name, create=true, dataPath) {
   const locator = join(root, name + ".json");
   const config = storage.defaults(join(root,name));
+  if(dataPath) config.paths.data=dataPath;
   if (create) storage.saveConfig(locator,storage.ensureDirs(config),{create:true});
   app = await _electron.launch({executablePath,env:desktop.desktopTestEnvironment({locator})});
   page = await app.firstWindow();
@@ -114,6 +115,79 @@ async function repositoryJourney() {
   assert.deepEqual(reverted,initial);
   assert.deepEqual(initial,control,"Valid compact conditionals must preserve all declarations");
   console.log("PASS exact symbol matches, restart, incremental edit, full rescan and UTF-8 byte ranges");
+  await checkMcp(projectId,initial);
+  await checkBackup(projectId);
+}
+async function checkMcp(projectId,paths){
+  const {ready,scopeId}=await call("repository.share.info",{projectId});
+  assert.equal(ready,true);
+  const grant=await page.evaluate(async({projectId,scopeId})=>{
+    await window.architect.mcpSelectProject(projectId);
+    return window.architect.mcpEnable(projectId,false,{repositoryScope:scopeId},"local");
+  },{projectId,scopeId});
+  assert.equal(grant.repositoryShared,true);
+  const executable=join(dest,"resources","core","architect-mcp.exe");
+  for(let session=1;session<=2;session++){
+    const bridge=openPrototypeMcp(executable,grant.configPath);
+    try {
+      await bridge.start();
+      assert.equal((await bridge.call("project_overview",{})).projectId,projectId);
+      const overview=await bridge.call("repository_overview",{});
+      assert.equal(overview.incompleteSyntaxFiles,0);
+      const found=[];
+      let offset=0;
+      do {
+        const reply=await bridge.call("search_repository",{
+          kind:"symbols",query:"opacity",matchMode:"exact",limit:2,offset,
+          generation:overview.generation,budgetBytes:4096
+        });
+        for(const hit of reply.items){
+          const bytes=await bridge.call("read_source",{path:hit.path,hash:hit.hash,generation:overview.generation,
+            startByte:hit.range.startByte,endByte:hit.range.endByte});
+          assert.equal(bytes.text,"opacity");
+          found.push(hit.path);
+        }
+        assert.ok(reply.nextOffset==null || (reply.nextOffset>offset && reply.nextOffset<paths.length));
+        offset=reply.nextOffset;
+      }while(offset!=null);
+      assert.deepEqual(found.sort(),paths);
+      console.log("PASS installed MCP session",session,"matched",found.length,"symbols and original source spans");
+    } finally {await bridge.close();}
+  }
+  await page.evaluate(()=>window.architect.mcpDisable("local"));
+}
+async function checkBackup(projectId){
+  const key={projectId,id:randomUUID()};
+  const note={...key,title:"Map shading",kind:"Decision",visibility:"AI",provenance:"Declared",
+    body:"Show vehicles at 50% brightness during dispatch.",summary:"Fleet mode",revision:null};
+  const first=await call("note.save",note);
+  const {resumeCursor}=await call("context.overview",{projectId});
+  assert.ok(resumeCursor);
+  const backup=join(root,"fleet-backup.sqlite"), restored=join(root,"recovered");
+  await mkdir(restored);
+  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},backup);
+  const receipt=await page.evaluate(()=>window.architect.backup());
+  assert.ok(receipt.saved);
+  const revised=await call("note.save",{...note,revision:first.revision,body:"Dim to 30% after the review."});
+  await assert.rejects(page.evaluate(()=>window.architect.backup()),/new backup filename|never overwritten/i);
+  await app.evaluate(({dialog},paths)=>{
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[paths.shift()]});
+  },[backup,restored,backup,restored]);
+  const result=await page.evaluate(()=>window.architect.restoreCopy());
+  assert.ok(result.restored);
+  await assert.rejects(page.evaluate(()=>window.architect.restoreCopy()),/empty directory|not overwritten/i);
+  assert.equal((await call("note.get",key)).body,revised.body);
+  await app.close();
+  await start("recovery",true,restored);
+  assert.equal((await call("note.get",key)).body,note.body);
+  await assert.rejects(call("context.changes",{projectId,since:resumeCursor}),/cursor belongs|restart with since/i);
+  const independent=await call("note.save",{...note,revision:first.revision,body:"Keep the legacy brightness."});
+  assert.equal(independent.revision,revised.revision);
+  await app.close();
+  await start("index",false);
+  assert.equal((await call("note.get",key)).body,revised.body);
+  await call("context.changes",{projectId,since:resumeCursor});
+  console.log("PASS backup isolation, original and restored revisions diverged safely, stale cursor refused");
 }
 async function portableJourney() {
   await start("source");
