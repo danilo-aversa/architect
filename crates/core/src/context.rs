@@ -306,6 +306,17 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
                     list[0]["title"] = json!(clip(preview, preview.len().saturating_sub(excess)));
                 }
                 ensure!(fits(&envelope(&list),b)?,"Budget too small");
+                // A compact hit can still lead straight to the matching passage.
+                // Keep the selected page, date and successor before optional text.
+                if item.get("bodyOffset").is_some() {
+                    for key in ["bodyOffset", "provenance", "excerpt"] {
+                        list[0][key] = item[key].clone();
+                        if !fits(&envelope(&list),b)? {
+                            list[0].as_object_mut().unwrap().remove(key);
+                            break;
+                        }
+                    }
+                }
             }
             break;
         }
@@ -325,6 +336,11 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
     chronology::include_successor(c,p,&mut base)?;
     if note["kind"]=="Rule"{base["ruleArea"]=note["ruleArea"].clone();}
     if !fits(&base,b.saturating_sub(256))?{base["title"]=json!(clip(s(&note,"title")?,80));base["summary"]=json!(clip(s(&note,"summary")?,100));}
+    // A nonzero body window already pins this record and revision. Avoid
+    // retransmitting the same summary on every page of the source text.
+    if a["bodyOffset"].as_u64().is_some_and(|start| start > 0) {
+        base.as_object_mut().unwrap().remove("summary");
+    }
     if note["kind"]=="Event"{base["occurredOn"]=note["occurredOn"].clone();}
     let compact_identity = || {
         let mut identity=json!({"projectId":p,"id":n,"kind":note["kind"],"revision":note["revision"]});
@@ -854,11 +870,19 @@ mod tests{
         let mut read = json!({"projectId":p,"id":note["id"],"bodyOffset":0,"budgetBytes":1024});
         let first = dispatch(&mut c, "context.get", &read).unwrap();
         assert_eq!(first["revision"], "1");
+        assert_eq!(first["summary"],"Summary");
         assert!(first["nextOffset"].as_u64().is_some_and(|offset| offset > 0));
         read["bodyOffset"] = first["nextOffset"].clone();
         assert!(dispatch(&mut c, "context.get", &read).is_err());
         read["revision"] = first["revision"].clone();
-        assert!(dispatch(&mut c, "context.get", &read).is_ok());
+        let next = dispatch(&mut c, "context.get", &read).unwrap();
+        assert!(next.get("summary").is_none());
+        assert_eq!(next["id"],first["id"]);
+        assert_eq!(next["title"],first["title"]);
+        assert_eq!(next["provenance"],first["provenance"]);
+        assert_eq!(next["bodyOffset"],first["nextOffset"]);
+        let summary=dispatch(&mut c,"context.get",&json!({"projectId":p,"id":note["id"],"revision":"1","field":"summary"})).unwrap();
+        assert_eq!(summary["value"],first["summary"]);
         dispatch(&mut c, "context.update", &json!({
             "projectId":p,"id":note["id"],"revision":"1","patch":{"body":"Revised steps."}
         })).unwrap();
@@ -906,6 +930,47 @@ mod tests{
         a["occurredFrom"]=json!("2024-03-01");assert!(search(&c,&a).is_err());
         a["occurredFrom"]=json!("2023-02-29");assert!(search(&c,&a).is_err());
     }
+    #[test]
+    fn compact_search_keeps_the_source_passage_without_changing_the_page() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c,"Operations");
+        let body = format!("{}\nRoute TRN736514 moved to hall K. Confirm the last transfer.", "Übergang 南駅. ".repeat(600));
+        for title in ["Night log A", "Night log B"] {
+            save_note(c,&json!({"projectId":p,"id":Uuid::new_v4().to_string(),"kind":"Note",
+                "title":title,"summary":"Dispatch notices. ".repeat(32),"body":body,
+                "visibility":"AI","provenance":"Observed"}))?;
+        }
+        add(c,&p,"Private log","Local",&body);
+        let mut args = json!({"projectId":p,"query":"TRN736514","limit":1});
+        let full = search(c,&args)?;
+        let first = &full["items"][0];
+        let offset = first["bodyOffset"].as_u64().unwrap() as usize;
+        assert!(offset > 8000 && body.is_char_boundary(offset));
+        for b in [512,640,768] {
+            args["budgetBytes"] = json!(b);
+            let page = search(c,&args)?;
+            assert!(fits(&page,b)?);
+            assert_eq!(page["nextCursor"], full["nextCursor"]);
+            let hit = &page["items"][0];
+            assert_eq!(hit["id"],first["id"]);
+            assert_eq!(hit["detailOnRequest"],true);
+            assert_eq!(hit["bodyOffset"],offset);
+            if b >= 640 {
+                assert_eq!(hit["provenance"],first["provenance"]);
+                assert_eq!(hit["excerpt"],first["excerpt"]);
+            }
+            let read = get(c,&json!({"projectId":p,"id":hit["id"],"revision":hit["revision"],
+                "bodyOffset":hit["bodyOffset"],"budgetBytes":1024}))?;
+            assert!(s(&read,"body")?.contains("TRN736514 moved to hall K."));
+        }
+        args["cursor"] = full["nextCursor"].clone();
+        let last = search(c,&args)?;
+        assert!(last["nextCursor"].is_null());
+        assert_ne!(last["items"][0]["id"],first["id"]);
+        assert_eq!(last["items"][0]["bodyOffset"],offset);
+        Ok(())
+    }
+
     #[test]
     fn search_excerpt_points_into_the_original_revision_in_utf8_bytes() {
         let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
