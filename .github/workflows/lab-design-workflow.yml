@@ -37,7 +37,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Focused Lab contracts and type checking
-        run: node --test scripts/lab-source-interactions.test.cjs && npm run test:ux:evidence && npm run typecheck
+        run: npm run test:ui && node --test scripts/lab-source-interactions.test.cjs && npm run test:ux:evidence && npm run typecheck
       - run: npm run build
       - name: Actual browser diagnostics
         run: npm run test:ux:quick
