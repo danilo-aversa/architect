@@ -476,6 +476,8 @@ async function routesJourney(){
   assert.equal(await readFile(join(folder,"summary.html"),"utf8"),report);
   console.log("PASS four profiles replayed correct language and page after restart");
   assert.equal(new Set(labels).size,4,"Different locale choices should be distinguishable in the scenario selector");
+  assert.deepEqual(labels,chosen.map(({parameters:p})=>p.acquiredPage+"?"+p.acquiredQuery+p.acquiredHash));
+  console.log("PASS regional selector labels",JSON.stringify(labels));
 }
 async function interruptedImportJourney(){
   const {stat}=await import("node:fs/promises");
@@ -874,6 +876,123 @@ async function registerJourney(){
   console.log("PASS register history conflict, hidden sheet, formula, link, Unicode and sparse rows");
   assert.deepEqual(initial,["Stage A\r\nStage B","_x0041_"]);
   console.log("PASS exact XLSX text preserved through transfer");
+}
+async function decisionsJourney(){
+  await start("policy");
+  const {id:projectId}=await call("project.create",{name:"Dispatch policy service",root:null});
+  const rows=Array.from({length:26},(_,i)=>({id:randomUUID(),projectId,title:"Cutoff "+i+" 🚉",summary:"Milano – départ "+i,
+    body:"Iteration "+i,kind:"Decision",visibility:"AI",provenance:"Declared",revision:null}));
+  const read=i=>call("note.get",{projectId,id:rows[i].id});
+  const links=[];
+  async function connect(i,j){
+    const from=await read(i),to=await read(j);
+    const req={projectId,id:from.id,successorId:to.id,linkId:randomUUID(),rationale:"LOCALREASON-"+i,
+      revision:from.revision,successorRevision:to.revision};
+    const linked=await call("decision.supersede",req);
+    assert.deepEqual(await call("decision.supersede",req),linked);
+    return linked.id;
+  }
+  for(const [i,row] of rows.entries()){
+    await call("note.save",row);
+    if(i>0)links.push(await connect(i-1,i));
+  }
+  await assert.rejects(connect(25,0),/cycle/i);
+  let reader;
+  async function begin(){
+    const path=await page.evaluate(async p=>{
+      await window.architect.mcpSelectProject(p);
+      return (await window.architect.mcpEnable(p,false,{},"local")).configPath;
+    },projectId);
+    reader=openPrototypeMcp(join(dest,"resources","core","architect-mcp.exe"),path);
+    await reader.start();
+    assert.equal((await reader.call("project_overview",{})).projectId,projectId);
+  }
+  async function shared(name,params){
+    const data=await reader.call(name,params);
+    assert.doesNotMatch(JSON.stringify(data),/LOCALREASON|LOCALCORRECTION/);
+    return data;
+  }
+  const pathPage=id=>shared("decision_links",{id,followSuccessors:true,limit:4,budgetBytes:850});
+  async function checkPath(indices){
+    const list=[];
+    let id=rows[0].id,cursor;
+    while(id){
+      const part=await pathPage(id);
+      assert.equal(part.id,id);
+      cursor??=part.changeCursor;
+      assert.equal(part.changeCursor,cursor);
+      list.push(...part.successors.map(x=>x.id));
+      assert.ok(list.length<=rows.length);
+      id=part.nextFromId;
+      if(id)assert.equal(id,part.successors.at(-1).id);
+    }
+    assert.deepEqual(list,indices.map(i=>rows[i].id));
+    console.log("Decision chain",list.length,"cursor",cursor);
+    return cursor;
+  }
+  const range=(end,start=1)=>Array.from({length:end-start+1},(_,i)=>start+i);
+  const oldQuery={query:"Cutoff",hasVisibleSuccessor:true,limit:3,budgetBytes:1200};
+  async function tips(indices){
+    const result=await shared("search_knowledge",{query:"",hasVisibleSuccessor:false});
+    assert.deepEqual(result.items.map(x=>x.id).sort(),indices.map(i=>rows[i].id).sort());
+    assert.ok(!result.nextCursor);
+  }
+  const changeVisibility=async visibility=>call("note.save",{...rows[9],revision:(await read(9)).revision,visibility});
+  const live=[...range(14),...range(25,22)];
+  try{
+    await begin();
+    const cursor=await checkPath(range(25));
+    const first=await shared("search_knowledge",oldQuery);
+    assert.ok(first.nextCursor);
+    await changeVisibility("Local");
+    assert.equal((await reader.raw("search_knowledge",{...oldQuery,cursor:first.nextCursor})).isError,true);
+    assert.notEqual(await checkPath(range(8)),cursor);
+    await tips([8,25]);
+    const immediate=await shared("decision_links",{id:rows[8].id});
+    assert.ok(!JSON.stringify(immediate).includes(rows[9].id));
+    assert.equal((await reader.raw("decision_links",{id:rows[9].id,followSuccessors:true})).isError,true);
+    await changeVisibility("AI");
+    await checkPath(range(25));
+    const at=await read(6);
+    await call("note.archive",{projectId,id:at.id,revision:at.revision});
+    await checkPath(range(5));
+    await tips([5,25]);
+    await call("note.restore",{projectId,id:at.id,revision:(await read(6)).revision});
+    const req={projectId,linkId:links[14],correction:"LOCALCORRECTION"};
+    assert.deepEqual(await call("decision.correct",req),await call("decision.correct",req));
+    await checkPath(range(14));
+    await connect(14,22);
+    await checkPath(live);
+    await tips([25]);
+    console.log("PASS decision visibility, archive, stale cursor, correction and re-link");
+  }finally{await reader?.close();}
+  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},file);
+  const receipt=await page.evaluate(p=>window.architect.exportPortableProject(p),projectId);
+  assert.equal(receipt.counts.decision_links,26);
+  await app.close();
+  await start("policy-copy");
+  assert.equal((await importFile()).project.id,projectId);
+  await app.close();
+  await start("policy-copy",false);
+  try{
+    await begin();
+    await checkPath(live);
+    const audit=await call("decision.links",{projectId,id:rows[14].id});
+    assert.equal(audit.items.find(x=>x.id===links[14]).correction,"LOCALCORRECTION");
+    const agent=await shared("decision_links",{id:rows[14].id});
+    assert.equal(agent.items.length,3);
+    assert.ok(agent.items.find(x=>x.id===links[14]).correctedAt);
+    const ids=[];
+    let next;
+    do{
+      const data=await shared("search_knowledge",{...oldQuery,cursor:next});
+      ids.push(...data.items.map(x=>x.id));
+      assert.ok(ids.length<=25);
+      next=data.nextCursor;
+    }while(next);
+    assert.deepEqual(ids.sort(),rows.slice(0,25).map(r=>r.id).sort());
+    console.log("PASS 26 links, local correction history, visible trail and all predecessor pages on transferred workspace after restart");
+  }finally{await reader?.close();}
 }
 async function githubJourney(){
   await start("triage");
@@ -1297,6 +1416,12 @@ try {
   else if(expected.scenario==="scopes") await scopeJourney();
   else if(expected.scenario==="interruption") await interruptedImportJourney();
   else if(expected.scenario==="routes") await routesJourney();
+  else if(expected.scenario==="decisions") await decisionsJourney();
+  else if(expected.scenario==="routes-decisions"){
+    await routesJourney();
+    await app.close();
+    await decisionsJourney();
+  }
   else if(expected.scenario==="migration") await migrationJourney();
   else if(expected.scenario==="graph-library"){
     await graphJourney();

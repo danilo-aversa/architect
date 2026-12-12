@@ -1,14 +1,7 @@
 {
   "version": "0.24.4",
-  "build": "251",
-  "commit": "d5b93c530d50f487e36f0f257b4280dac2e4b5eb319400a550890d4d86961693",
-  "sha256": "a33865019138b81ad167c26573d3691090dda5f6080429ac48f2412e1c1d8be7",
-  "scenario": "migration",
-  "previous": {
-    "version": "0.24.2",
-    "build": "115",
-    "commit": "0a5215a3f602e479ee196e54f69bdb512e03d1f0d1de9508a549c4fb31ab1b07",
-    "sha256": "5ad02a06b8054c688847fd93e345bf42f25368f36b6a6fd53dc3f3b2f5ea4b66",
-    "mainBlob": "6d82a81b34731d61e436f90f5d383e3a30bba78ae053faf8f3ade837d1e14efc"
-  }
+  "build": "252",
+  "commit": "f623713b1bd1200c004bccee0c855829d5892f0eaaba9033bfbab2f68a97740f",
+  "sha256": "f7e39dc8e16fea27c9ac53e5ea20add73df15bdc2bdbe7c62fcf30bb8a034b2c",
+  "scenario": "routes-decisions"
 }
