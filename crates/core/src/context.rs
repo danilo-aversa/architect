@@ -549,7 +549,8 @@ pub(super) fn record_pin(c: &Connection, p: &str, record: &Value) -> Result<Stri
 
 // Attach receipts only to references that survived the public byte budget.
 fn observe_successor(c: &Connection, p: &str, item: &mut Value) -> Result<()> {
-    if let Some(target) = item.get_mut("supersededBy") {
+    // A comparison uses explicit null to clear a previously visible successor.
+    if let Some(target) = item.get_mut("supersededBy").filter(|v| !v.is_null()) {
         target["revisionPin"] = json!(record_pin(c, p, target)?);
     }
     Ok(())
@@ -1101,12 +1102,15 @@ mod tests{
         super::super::dispatch(c,"decision.supersede",&json!({"projectId":p,"id":prior["id"],
             "linkId":Uuid::new_v4().to_string(),"revision":"1","successorId":next["id"],
             "successorRevision":"1","rationale":"Timetable change"}))?;
-        let query = json!({"projectId":p,"id":prior["id"],"sinceRevision":"1"});
+        let query = json!({"projectId":p,"id":prior["id"],"sinceRevision":"1","trackRevisions":true});
         let diff = get(c,&query)?;
         assert_eq!(diff["bodyDiff"],"");
         assert_eq!(diff["supersededBy"]["id"],next["id"]);
+        assert!(diff["supersededBy"]["revisionPin"].is_string());
         archive_note(c,&json!({"projectId":p,"id":next["id"],"revision":"2"}),true)?;
-        assert_eq!(get(c,&query)?.get("supersededBy"),Some(&Value::Null));
+        let after = get(c,&query)?;
+        assert_eq!(after.get("supersededBy"),Some(&Value::Null));
+        assert_eq!(after["revisionPin"],diff["revisionPin"]);
         Ok(())
     }
 
