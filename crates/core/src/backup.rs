@@ -29,7 +29,8 @@ fn stage_copy(c: &Connection, staged: &Path, rebuilding:bool) -> Result<Value> {
     }
     let checked: String = copy.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
     ensure!(checked == "ok", "Backup integrity check failed");
-    let version: i64 = copy.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    // Restore verifies its source before copying and inspects the result.
+    if !rebuilding && version>=14 { ui_assets::validate_snapshot(&copy)?; }
     let projects: i64 = copy.query_row("SELECT count(*) FROM projects", [], |r| r.get(0))?;
     drop(copy);
 
@@ -65,6 +66,7 @@ pub(super) fn verified(path:&Path)->Result<(Connection,Value)>{
         let mut st=c.prepare("PRAGMA foreign_key_check")?;let mut rows=st.query([])?;
         ensure!(rows.next()?.is_none(),"Database contains invalid foreign keys");
     }
+    if version>=14 { ui_assets::validate_snapshot(&c)?; }
     let projects:i64=c.query_row("SELECT count(*) FROM projects",[],|r|r.get(0))?;
     Ok((c,json!({"schemaVersion":version,"projects":projects,"bytes":meta.len(),"verified":true})))
 }
@@ -84,6 +86,69 @@ pub(super) fn restore(source:&Path,destination:&Path)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn damaged_reference_images_do_not_occupy_transfer_destinations() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut source = init(Connection::open_in_memory()?)?;
+        let project = dispatch(&mut source, "project.create", &json!({"name":"Routes"}))?;
+        let p = project["id"].as_str().unwrap();
+        let png = ui_assets::decode(ui_assets::tests::PNG_HEX)?;
+        let asset = ui_assets::insert(&source, p, &png)?;
+        let hash = asset["hash"].as_str().unwrap();
+        for portable in [true, false] {
+            let clean = directory.path().join(format!("clean-{portable}.sqlite"));
+            let damaged = directory.path().join(format!("damaged-{portable}.sqlite"));
+            if portable {
+                project_package::export(&source, p, &clean, true)?;
+            } else {
+                create(&source, &clean)?;
+            }
+            // Simulate a changed image byte without damaging the SQLite structure.
+            let mut copy = fs::read(&clean)?;
+            let start = copy.windows(png.len()).position(|v| v == png).unwrap();
+            let idat = png.windows(4).position(|v| v == b"IDAT").unwrap();
+            copy[start + idat + 7] ^= 1;
+            fs::write(&damaged, copy)?;
+            let check = |error: anyhow::Error| assert!(error.to_string().contains("checksum mismatch"), "{error}");
+            check(inspect(&damaged).unwrap_err());
+            let target = if portable {
+                let mut target = init(Connection::open_in_memory()?)?;
+                check(project_package::import(&mut target, &damaged).unwrap_err());
+                assert!(get_project(&target, p).is_err());
+                project_package::import(&mut target, &clean)?;
+                target
+            } else {
+                let destination = directory.path().join("restored.sqlite");
+                check(restore(&damaged, &destination).unwrap_err());
+                assert!(!destination.exists());
+                restore(&clean, &destination)?;
+                open(&destination)?
+            };
+            assert_eq!(ui_assets::get(&target, p, hash)?["hex"], ui_assets::tests::PNG_HEX);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_image_metadata_prevents_publication_but_images_can_be_omitted() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut source = init(Connection::open_in_memory()?)?;
+        let project = dispatch(&mut source, "project.create", &json!({"name":"Routes"}))?;
+        let p = project["id"].as_str().unwrap();
+        ui_assets::insert(&source, p, &ui_assets::decode(ui_assets::tests::PNG_HEX)?)?;
+        source.execute("UPDATE ui_assets SET width=width+1", [])?;
+        let path = directory.path().join("transfer.sqlite");
+        assert!(create(&source, &path).unwrap_err().to_string().contains("metadata mismatch"));
+        assert!(!path.exists());
+        assert!(project_package::export(&source, p, &path, true).is_err());
+        assert!(!path.exists());
+        project_package::export(&source, p, &path, false)?;
+        let mut target = init(Connection::open_in_memory()?)?;
+        project_package::import(&mut target, &path)?;
+        assert_eq!(ui_assets::count(&target, p)?, 0);
+        Ok(())
+    }
+
     #[test]
     fn backup_staging_can_be_abandoned_before_publication() -> Result<()> {
         let directory = tempfile::tempdir()?;

@@ -77,13 +77,29 @@ pub(super) fn exists(c:&Connection,p:&str,hash:&str)->Result<bool>{
     ensure!(valid_hash(hash),"Invalid image hash");
     Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM ui_assets WHERE project_id=? AND hash=?)",params![p,hash],|r|r.get(0))?)
 }
+fn validate_stored(hash:&str,mime:&str,w:u32,h:u32,bytes:&[u8])->Result<()>{
+    // Stored images can predate the PNG import check. Their persisted SHA-256
+    // remains the integrity check when reading historical references.
+    ensure!(bytes.len()<=MAX_IMAGE,"Reference image exceeds the size limit");
+    ensure!(hash_value(bytes)==hash,"Reference image checksum mismatch");
+    let (actual,aw,ah)=image_info(bytes,false)?;
+    ensure!(actual==mime&&aw==w&&ah==h,"Reference image metadata mismatch");
+    Ok(())
+}
+pub(super) fn validate_snapshot(c:&Connection)->Result<()>{
+    // Visit only included images. Metadata-only packages retain their references.
+    let mut st=c.prepare("SELECT hash,mime,width,height,bytes FROM ui_assets")?;
+    let mut rows=st.query([])?;
+    while let Some(row)=rows.next()? {
+        validate_stored(row.get_ref(0)?.as_str()?,row.get_ref(1)?.as_str()?,
+                        row.get(2)?,row.get(3)?,row.get_ref(4)?.as_blob()?)?;
+    }
+    Ok(())
+}
 pub(super) fn get(c:&Connection,p:&str,hash:&str)->Result<Value>{
     ensure!(valid_hash(hash),"Invalid image hash");
     let(mime,w,h,bytes):(String,u32,u32,Vec<u8>)=c.query_row("SELECT mime,width,height,bytes FROM ui_assets WHERE project_id=? AND hash=?",params![p,hash],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or_else(||anyhow!("Reference image not found in this project"))?;
-    ensure!(hash_value(&bytes)==hash,"Reference image checksum mismatch");
-    // Stored images can predate the PNG import check. Their persisted SHA-256
-    // remains the integrity check when reading historical references.
-    let (actual,aw,ah)=image_info(&bytes,false)?;ensure!(actual==mime&&aw==w&&ah==h,"Reference image metadata mismatch");
+    validate_stored(hash,&mime,w,h,&bytes)?;
     Ok(json!({"hash":hash,"mime":mime,"width":w,"height":h,"size":bytes.len(),"hex":encode(&bytes)}))
 }
 pub(super) fn count(c:&Connection,p:&str)->Result<i64>{get_project(c,p)?;Ok(c.query_row("SELECT count(*) FROM ui_assets WHERE project_id=?",[p],|r|r.get(0))?)}
@@ -111,6 +127,26 @@ pub(super) mod tests{
         let error=insert(&c,id,&bytes).unwrap_err();
         assert_eq!(error.to_string(),"PNG image data is corrupted");
         assert_eq!(count(&c,id).unwrap(),0);
+    }
+    #[test]
+    fn historical_image_with_its_original_hash_survives_transfer() -> Result<()> {
+        let mut c = init(Connection::open_in_memory()?)?;
+        let project = super::super::dispatch(&mut c, "project.create", &json!({"name":"Historical"}))?;
+        let p = project["id"].as_str().unwrap();
+        let mut bytes = decode(PNG_HEX)?;
+        // The older importer accepted PNGs with a stale chunk CRC.
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        let hash = hash_value(&bytes);
+        c.execute(&format!("INSERT INTO ui_assets(project_id,hash,mime,width,height,bytes,created_at)
+                  VALUES(?,?,'image/png',1,1,?,{NOW})"), params![p,hash,bytes])?;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("legacy.sqlite");
+        project_package::export(&c, p, &path, true)?;
+        let mut target = init(Connection::open_in_memory()?)?;
+        project_package::import(&mut target, &path)?;
+        assert_eq!(get(&target, p, &hash)?["hex"], encode(&bytes));
+        Ok(())
     }
     #[test]fn immutable_asset_scope_and_backup(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
