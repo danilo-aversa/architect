@@ -50,6 +50,9 @@ struct LibraryPin {
     into: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     root_hash: Option<String>,
+    /// Preserve per-file import mappings returned with the pinned component.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aliases: Option<BTreeMap<String, BTreeMap<String, String>>>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
