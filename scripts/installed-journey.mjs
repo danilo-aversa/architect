@@ -189,6 +189,67 @@ async function checkBackup(projectId){
   await call("context.changes",{projectId,since:resumeCursor});
   console.log("PASS backup isolation, original and restored revisions diverged safely, stale cursor refused");
 }
+async function githubJourney(){
+  await start("triage");
+  const {id:projectId}=await call("project.create",{name:"Upstream dispatch triage",root:null});
+  const name="danilo-aversa/architect",kind="issues",key="164";
+  const headRef="fix/knowledge-create-retry";
+  const sync=async number=>page.evaluate(([id,name,page])=>window.architect.githubSync(id,{name,kind:"issues",page}),[projectId,name,number]);
+  const {link}=await sync(1);
+  assert.equal(link.private,false);
+  const items=await call("github.list",{projectId,kind,limit:40});
+  const selected=items.items.find(item=>item.key===key);
+  assert.ok(selected,"PR #164 should be among recent public observations");
+  const {externalId}=selected;
+  const details=await page.evaluate(([p,input])=>window.architect.githubDetail(p,input),
+    [projectId,{kind,key,externalId,repositoryId:link.providerId,view:"evidence",page:1}]);
+  assert.equal(details.evidence.pull.data.head.ref,headRef);
+  assert.equal(details.evidence.pull.data.merged,true);
+  console.log("PASS cached public PR",key,"head",headRef,"repository",name);
+  await app.close();
+  await start("triage",false);
+  async function connect(evidence){
+    const {link}=await call("github.status",{projectId});
+    const config=await page.evaluate(async({projectId,githubScope,githubEvidence})=>{
+      await window.architect.mcpSelectProject(projectId);
+      return (await window.architect.mcpEnable(projectId,false,{githubScope,githubEvidence},"local")).configPath;
+    },{projectId,githubScope:link.scopeId,githubEvidence:evidence});
+    const client=openPrototypeMcp(join(dest,"resources","core","architect-mcp.exe"),config);
+    await client.start();
+    return client;
+  }
+  const lookup={kind,headRef,budgetBytes:8192};
+  let client=await connect(false);
+  try {
+    assert.equal((await client.raw("search_github_cache",lookup)).isError,true);
+    const ordinary=await client.call("search_github_cache",{kind,recordKind:"Pull request",limit:2});
+    assert.ok(ordinary.items.length);
+    assert.ok(ordinary.items.every(item=>!item.pull));
+  } finally {await client.close();}
+  await page.evaluate(()=>window.architect.mcpDisable("local"));
+  client=await connect(true);
+  try{
+    const hits=await client.call("search_github_cache",lookup);
+    const pr=hits.items.find(item=>item.key===key);
+    assert.ok(pr);
+    assert.equal(pr.pull.head.ref,headRef);
+    assert.equal(pr.pull.head.sha,details.evidence.pull.data.head.sha);
+    assert.ok(hits.cacheRevision&&pr.evidenceRevision);
+    const title=await client.call("get_github_observation",{kind,key,field:"title",revision:hits.cacheRevision});
+    assert.equal(title.value,selected.title);
+    const evidence=await client.call("get_github_observation",{kind,key,field:"pull",revision:pr.evidenceRevision,budgetBytes:8192});
+    assert.equal(JSON.parse(evidence.value).data.head.sha,pr.pull.head.sha);
+    assert.equal((await client.raw("get_github_observation",{kind,key,field:"title",revision:hits.revision})).isError,true);
+    console.log("PASS cached branch, restricted sharing and pinned title and evidence after restart");
+    const {link}=await call("github.status",{projectId});
+    await page.evaluate(([id,revision])=>window.architect.githubDetach(id,revision),[projectId,link.revision]);
+    assert.equal((await client.raw("search_github_cache",lookup)).isError,true);
+  }finally{await client.close();}
+  await app.close();
+  await start("triage",false);
+  assert.equal((await call("github.status",{projectId})).link,null);
+  console.log("PASS local detachment persisted and removed shared observation access");
+}
 async function maintenanceJourney(){
   const {utimes,access}=await import("node:fs/promises");
   const config=storage.ensureDirs(storage.defaults(join(root,"maintenance")));
@@ -537,6 +598,7 @@ try {
   else if(expected.scenario==="documents") await documentsJourney();
   else if(expected.scenario==="coordination") await coordinationJourney();
   else if(expected.scenario==="maintenance") await maintenanceJourney();
+  else if(expected.scenario==="github") await githubJourney();
   else if(expected.scenario==="portable") await portableJourney();
   else throw Error("Unknown installed scenario");
 } finally {
