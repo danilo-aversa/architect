@@ -658,6 +658,16 @@ fn cardinality(c:&Connection,p:&str,from:&str,kind:&str,target:Option<&str>,rela
 fn reference_exists(c:&Connection,p:&str,from:&str,src:&str)->Result<bool> {
     Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_edges WHERE project_id=? AND from_id=? AND target_kind='source' AND source_json=? AND archived=0)",params![p,from,src],|r|r.get(0))?)
 }
+// The active relationship indexes apply both to new links and to restored links.
+// Keep primary-key conflicts and other database failures distinct.
+fn relationship_error(error: rusqlite::Error) -> anyhow::Error {
+    match error {
+        rusqlite::Error::SqliteFailure(code, _) if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE => {
+            anyhow!("Relationship already exists")
+        }
+        other => other.into(),
+    }
+}
 fn create_edge(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let i=id(a,"id")?;let from=id(a,"fromId")?;let relation=s(a,"relation")?;
     let kind=s(a,"targetKind")?;let rationale=field(a,"rationale",2048,false)?;
@@ -673,7 +683,7 @@ fn create_edge(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         ensure!(!reference_exists(&tx,p,from,src)?,"This source reference already exists");
     }
     tx.execute(&format!("INSERT INTO architecture_edges(id,project_id,from_id,relation,target_kind,target_id,source_json,rationale,updated_at,cardinality_json) VALUES(?,?,?,?,?,?,?,?,{NOW},?)"),
-        params![i,p,from,relation,kind,target,encoded,rationale,multiplicity])?;
+        params![i,p,from,relation,kind,target,encoded,rationale,multiplicity]).map_err(relationship_error)?;
     let v=snapshot_record(&tx,p,i,"edge","architecture.edge.created")?;tx.commit()?;Ok(v)
 }
 fn archive(c:&mut Connection,p:&str,a:&Value,typ:&str,archived:bool)->Result<Value>{
@@ -686,7 +696,9 @@ fn archive(c:&mut Connection,p:&str,a:&Value,typ:&str,archived:bool)->Result<Val
     // Archive never cascades. Related rows retain IDs and history; callers see
     // inactive endpoints explicitly. A contains edge remains cycle-relevant.
     let table=if typ=="entity"{"architecture_entities"}else{"architecture_edges"};
-    ensure!(tx.execute(&format!("UPDATE {table} SET archived=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived<>?"),params![archived,p,i,expected,archived])?==1,"Record changed or is already in that state; reload");
+    let updated = tx.execute(&format!("UPDATE {table} SET archived=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived<>?"),params![archived,p,i,expected,archived]);
+    let count = if typ == "edge" && !archived { updated.map_err(relationship_error)? } else { updated? };
+    ensure!(count==1,"Record changed or is already in that state; reload");
     let action=format!("architecture.{typ}.{}",if archived{"archived"}else{"restored"});
     let v=snapshot_record(&tx,p,i,typ,&action)?;tx.commit()?;Ok(v)
 }
@@ -2062,6 +2074,10 @@ mod tests{
         for error in [duplicate, conflict] {
             assert_eq!(error.to_string(), "Relationship already exists");
         }
+        let reused_id = json!({"projectId":p,"id":first["id"],"fromId":to["id"],"targetId":from["id"],
+            "targetKind":"entity","relation":"uses","rationale":""});
+        let collision = dispatch(&mut c, "architecture.edge.create", &reused_id).unwrap_err();
+        assert_ne!(collision.to_string(), "Relationship already exists");
         let retiring = json!({"projectId":p,"id":replacement["id"],"revision":"1"});
         dispatch(&mut c, "architecture.edge.archive", &retiring).unwrap();
         assert_eq!(dispatch(&mut c, "architecture.edge.restore", &restore).unwrap()["revision"], "3");
