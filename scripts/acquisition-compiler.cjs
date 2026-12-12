@@ -72,6 +72,28 @@ assert.match(depinned.output[1][1],/"\.\.\/\.\.\/public\/theme\.json\?module"/);
 assert.match(depinned.output[1][1],/consumer-only/);
 console.log("PASS isolated public root and environment in a nested library copy, cache invalidation on a changed pin");
 
+
+function inlineDocument({acquired=true,invalid=false}={}){
+ const before='<!doctype html><title>È già pronto ☕</title><script type="module">';
+ const code='const name=import.meta.env.VITE_TITLE; import data from "./data.json"; import "mapped-by-page";';
+ const after='</script><script type="application/json">{"text":"import.meta.env.VITE_TITLE"}</script>';
+ const bytes=Buffer.from(before+code+after);
+ const html={path:"index.html",hash:"html",bytes,
+  inlineModules:[[Buffer.byteLength(before),invalid?bytes.length+5:Buffer.byteLength(before+code)]]};
+ const manifest={entry:html.path,provenance:acquired?{acquisition:"repository-v1",browserEnv:{VITE_TITLE:"</script><script>unexpected()"}}:undefined};
+ return compile({files:[html,{path:"data.json",hash:"data"}],manifest,vendor,compilerPath});
+}
+const rendered=inlineDocument().output[0][1];
+assert.ok(rendered.startsWith('<!doctype html><title>È già pronto ☕</title>'));
+assert.equal(rendered.match(/<script/g).length,2);
+assert.ok(rendered.includes("\\u003c/script>\\u003cscript>unexpected()"));
+assert.ok(rendered.includes('"./data.json?module"'));
+assert.ok(rendered.includes('import "mapped-by-page"'));
+assert.ok(rendered.endsWith('{"text":"import.meta.env.VITE_TITLE"}</script>'));
+assert.equal(inlineDocument({acquired:false}).output.length,0);
+assert.throws(()=>inlineDocument({invalid:true}),/stale inline module range/);
+console.log("PASS UTF-8 inline module ranges, generated literal escaping, untouched import map names, data scripts and ordinary HTML");
+
 async function verifyKeys(){
  const {jsx,jsxs}=await import("../build/prototype-vendor/"+vendor.acquiredJsx);
  const instance="data-architect-instance";

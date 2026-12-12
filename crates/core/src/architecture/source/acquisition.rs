@@ -5,6 +5,7 @@ use super::*;
 use crate::repository::{browser_sources, BrowserSources};
 use serde::{Deserialize, Serialize};
 mod analysis;
+pub(super) use analysis::script_ranges;
 mod fixtures;
 mod patches;
 mod reconciliation;
@@ -16,7 +17,8 @@ const CACHE: &str = ".acquired/";
 const MAX_BYTES: usize = 24 * 1024 * 1024;
 const MAX_FILES: usize = 768;
 const CONTENT_VISUALS: &str = "apps/desktop/renderer/ui/ContentVisuals.tsx";
-const ANALYSIS_VERSION: u32 = 9;
+const ANALYSIS_VERSION: u32 = 11;
+const ANALYSIS_KEY: &str = env!("ARCHITECT_ANALYSIS_KEY");
 
 #[derive(Serialize, Deserialize)]
 struct Source {
@@ -35,6 +37,8 @@ struct Source {
 struct Report {
     #[serde(default)]
     analysis_version: u32,
+    #[serde(default)]
+    analysis_key: String,
     entry: String,
     generation: String,
     #[serde(default)]
@@ -209,6 +213,7 @@ fn inspect_graph(
 ) -> Result<(Report, BTreeMap<String, String>)> {
     let mut report = Report {
         analysis_version: ANALYSIS_VERSION,
+        analysis_key: ANALYSIS_KEY.into(),
         entry: entry.into(),
         generation: generation.into(),
         partial_inventory: repo.partial(),
@@ -248,6 +253,7 @@ fn inspect_graph(
         // Move cached facts only for unchanged files. Keep the previous
         // fingerprint of changed files for source anchor reconciliation.
         let source = if old.analysis_version == ANALYSIS_VERSION
+            && old.analysis_key == ANALYSIS_KEY
             && old.files.get(&path).is_some_and(|s| s.hash == hash)
         {
             old.files.remove(&path).unwrap()
@@ -323,12 +329,13 @@ fn inspect_graph(
         }
         // fetch and JSX resource URLs resolve against the document, even
         // when the script lives several module directories below it.
-        for (raw, document_url) in source
+        for (raw, document_url, module_specifier) in source
             .facts
             .imports
             .iter()
-            .map(|s| (s, false))
-            .chain(source.facts.resources.iter().map(|s| (s, true)))
+            .map(|s| (s, false, module))
+            .chain(source.facts.inline_imports.iter().map(|s| (s, false, true)))
+            .chain(source.facts.resources.iter().map(|s| (s, true, false)))
         {
             let spec = raw.split(['?', '#']).next().unwrap_or("");
             if spec.is_empty() || spec.starts_with("data:") {
@@ -351,7 +358,7 @@ fn inspect_graph(
                 }
                 continue;
             }
-            if module && !document_url && !spec.starts_with(['.', '/']) {
+            if module_specifier && !spec.starts_with(['.', '/']) {
                 if let Some(target) = repo.alias(&path, raw)? {
                     report
                         .aliases
