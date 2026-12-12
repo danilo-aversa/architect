@@ -35,7 +35,7 @@ function geometry(relation,a,b,t){
 }
 const diagnosticChecks=new Set([
  "control-name","title-only","target-size","control-overlap","covered-control","sticky-occlusion",
- "horizontal-clipping","text-clipping","text-contrast","small-text","horizontal-overflow","unreachable-content",
+ "horizontal-clipping","text-clipping","text-overlap","text-contrast","small-text","horizontal-overflow","unreachable-content",
  "toolbar-density","primary-competition","toolbar-wrap","toolbar-gap","field-alignment","tiny-scroll-region",
  "unused-surface","long-line","heading-order","duplicate-id","scrollable-region-focus","clipped-label",
 ]);
@@ -48,11 +48,13 @@ function diagnostic(a,inspection){
  const code=a.diagnostic;
  if(!diagnosticChecks.has(code))return [unknown("This capture did not execute the diagnostic")];
  const coverage=inspection.coverage;
+ if(code==="text-overlap"&&!Number.isInteger(coverage.textLineBoxes))return [unknown("The active renderer did not execute text-overlap analysis")];
  const issues=inspection.findings.filter(f=>f.rule===code).map(f=>finding(diagnosticOutcome(f.severity),f.evidence??null,"No matching diagnostic finding",{selector:f.selector,name:f.element,rect:f.rect},f.message));
  if(coverage.truncated||(inspection.counts[code]||0)>issues.length)issues.push(unknown("Diagnostic evidence is incomplete"));
+ if(code==="text-overlap"&&(coverage.textOverlapTruncated||coverage.findingsTruncated))issues.push(unknown("Text overlap coverage is incomplete"));
  if(code==="text-contrast"&&(!coverage.contrastChecked||coverage.contrastUnknown))issues.push(unknown("Some text contrast could not be calculated"));
  if(issues.length)return issues;
- if(!coverage.inspectedNodes||controlChecks.has(code)&&!coverage.controls)return [finding("notApplicable",null,null,null,"No eligible targets in the observed scope")];
+ if(!coverage.inspectedNodes||controlChecks.has(code)&&!coverage.controls||code==="text-overlap"&&!coverage.textLineBoxes)return [finding("notApplicable",null,null,null,"No eligible targets in the observed scope")];
  return [finding("pass",0,"No matching diagnostic finding")];
 }
 
