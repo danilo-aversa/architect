@@ -1,0 +1,4 @@
+interface:
+  display_name: "Architect Project Adoption"
+  short_description: "Map a codebase or start a source-backed design"
+  default_prompt: "Use $architect-project-adoption to trace a user action, document its state owner and prepare a focused handoff."

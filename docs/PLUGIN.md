@@ -5,6 +5,7 @@ Issue #13. Skills are a first-class product deliverable, available from the firs
 ## Shared skill library
 
 [Canonical skills](../plugins/architect/skills/) — all distributions use the same files:
+- [architect-project-adoption](../plugins/architect/skills/architect-project-adoption/SKILL.md) helps reconstruct a codebase or start a new design. Follow the [resumption exercise](../plugins/architect/skills/architect-project-adoption/references/resume.md) or [portable project guidance](../plugins/architect/skills/architect-project-adoption/references/portable.md) only for those tasks.
 - architect-context: selective reading, task startup, delta, scoped updates and offline fallback.
 - architect-software-design: requirements, architecture, data models, interfaces, alternatives, decisions and vertical increments.
 - architect-coordination: work division, stable responsibilities, assignment, check-in, delivery, dependencies, succession.
@@ -15,6 +16,19 @@ Issue #13. Skills are a first-class product deliverable, available from the firs
 - architect-ui-ux: context-specific UI component selection, usage scenarios, reusable patterns, studies, prototype revisions and implementation evidence.
 
 The default project-facing language is English (as used in Workbench); direct conversation uses the user's language. A project may specify a different language and naming conventions. Skills activate by task/explicit invocation and load only relevant references. They cannot guarantee perfect model compliance on every response: typed writes use narrow schemas for data integrity; do not enforce prose format by blocking work. No hook that executes or publishes source code.
+
+### A project to try
+
+The [room booking example](../examples/project-adoption/run.mjs) builds an isolated Architect project from a single-process reference implementation. Run it from a checkout with Node and a built or installed Architect Core. Use an explicit output directory outside the repository. No existing workspace, MCP configuration or network service is required.
+
+```sh
+node --test examples/project-adoption/booking.test.mjs
+node examples/project-adoption/run.mjs "<path-to-architect-core>" "<output-directory>"
+```
+
+Open the printed `room-booking.sqlite` with **Import project** in a compatible workspace. Start with the open Work Item. Explain why a successful retry can describe a room that is currently available. Follow the decision, the observation and the section diagram. The example verifies the source link before export and reopens the package without a repository root. The generated `source` directory holds the single file for a separate attachment exercise.
+
+Each run uses a fresh directory. The working and reimported SQLite databases remain there for inspection. Only the printed package is intended for import. The example uses synthetic actors and one in-memory owner. A restart loses the receipts. Use that limitation to design recovery.
 
 ## Required distributions
 
@@ -38,7 +52,7 @@ References: [OpenAI skills](https://developers.openai.com/plugins/build/skills),
 
 Local package generation requires `--config` pointing to the exact configuration file displayed by Architect in AI context. The bridge never searches AppData or guesses a connection file. Store generated packages in the configured Plugins directory (or another explicitly selected output). After changing the MCP directory, regenerate or update the client configuration and re-enable the grant.
 
-Cloud setup distribution uses a separate, explicitly requested archive; the binder validates the actual registered connection ID format and generates the portable `extensions.com.openai.apps` mapping. The eight canonical skills are shared with Local. Account/workspace upload availability and actual MCP authorization must be verified separately. Do not upload a setup archive as though it were a ready connected plugin.
+Cloud setup distribution uses a separate, explicitly requested archive; the binder validates the actual registered connection ID format and generates the portable `extensions.com.openai.apps` mapping. The canonical skills are shared with Local. Account/workspace upload availability and actual MCP authorization must be verified separately. Do not upload a setup archive as though it were a ready connected plugin.
 
 ## Authored Architecture write scope
 

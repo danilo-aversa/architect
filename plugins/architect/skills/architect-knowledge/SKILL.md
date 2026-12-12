@@ -15,6 +15,12 @@ Use Architect as the source of truth for authored project knowledge; the source 
 
 Use Knowledge, Decision, Defect or Delivery format as appropriate. For simple edits return changed fields and stable reference only. No approval queue or certification to create ordinary records.
 
+## Conflicting references and transfers
+
+Check the top and the applicable amendment of a long decision document. Explicit replacement can apply to one scope while unrelated requirements remain active. Keep the predecessor, successor, affected scope and source revision discoverable. If references only disagree, record the conflict and the unresolved question. Preserve an observed compatibility path separately from a requirement to use it.
+
+A portable project can include local history and executable design source. For an isolated import, check a meaningful record, its links and the attachment state before treating source evidence as current. See [portable projects](../architect-project-adoption/references/portable.md).
+
 ## Current write operations
 
 Use search_knowledge to find the record, get_knowledge for its revision and relevant fields, then update_knowledge with only the changed fields. For a local correction in a long body, pass bodyEdit with the exact unique oldText and its newText at the revision you read. The supported record kinds are Note, Requirement, Feature, Decision, Problem, Solution, Glossary and Event (requires occurredOn in YYYY-MM-DD); provenance is Declared, Observed or Inferred. create_knowledge creates an AI-visible record and needs a client-generated UUID; retry an uncertain create only with the same ID and exact fields. A record is not a full document or graph entity yet.

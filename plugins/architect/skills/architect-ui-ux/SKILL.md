@@ -16,6 +16,10 @@ Use when designing, reviewing, prototyping or changing an interface. The project
 
 Use Design format: goal / context / applicable catalogue IDs + revisions / directives and exceptions / proposal or alternatives / reference prototype / evidence and missing information. Use Delivery format after implementation: changed source references / affected catalogue records / actual verification / next action. Continue external development if Architect is offline; state the unsaved catalogue updates.
 
+## Study a state transition
+
+Pick a specific question for the preview. Exercise the transition in both directions where meaningful, including a loss of confirmation, stale data or an unchanged value. Check the visible consequence and what disappears. Keep private state out of the guest even when a control hides it. Use stable element anchors and the same saved revision for comparable steps. Record viewport, fixture, omitted dependencies and any manual findings. A passing desktop capture leaves phone behavior untested.
+
 ## Executable prototypes
 
 Check project_overview and the installed tools. prototypeSource reports the format and the active Architecture read, write and Lab preview grants. On project change, verify the project again. Local and Remote grants are independent.
