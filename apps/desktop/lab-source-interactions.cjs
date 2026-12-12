@@ -60,11 +60,17 @@ function inspectTarget({anchor,instance,scroll=false,page,brief=false,focusCheck
  const clean=(value,n=160)=>String(value??"").replace(/\s+/g," ").trim().slice(0,n);
  const secret=e=>!!e&&!!(e.matches('input[type=password],input[type=file],[data-architect-sensitive]')||e.closest("[data-architect-sensitive]")||
   /password|one-time-code|credit-card|cc-|secret|token|api[-_ ]?key/i.test([e.autocomplete,e.name,e.id,e.getAttribute("aria-label")].join(" ")));
- if(focusCheck)return {safe:!secret(document.activeElement),editable:!!document.activeElement?.matches('textarea,input,[contenteditable=true]'),focused:!!document.activeElement&&document.activeElement!==document.body};
+ if(focusCheck){
+  const active=document.activeElement;
+  return {safe:!secret(active),editable:!!active?.matches('textarea,input,[contenteditable=true]'),
+   focused:!!active&&active!==document.body&&(!anchor||active.getAttribute("data-architect-id")===anchor&&
+    (instance==null||active.closest("[data-architect-instance]")?.getAttribute("data-architect-instance")===instance))};
+ }
  const rect=r=>({x:r.x,y:r.y,width:r.width,height:r.height});
  const id=e=>e.getAttribute("data-architect-id"),key=e=>e.closest("[data-architect-instance]")?.getAttribute("data-architect-instance")??undefined;
  const role=e=>clean(e.getAttribute("role")||({button:"button",a:e.hasAttribute("href")?"link":null,textarea:"textbox",select:"combobox",summary:"button",img:"img",input:({checkbox:"checkbox",radio:"radio",search:"searchbox",button:"button",submit:"button",range:"slider"})[e.type]||"textbox"})[e.localName]||(/^h[1-6]$/.test(e.localName)?"heading":null),48)||null;
- const label=e=>secret(e)?"":clean(e.getAttribute("aria-label")||e.getAttribute("aria-labelledby")?.split(/\s+/).slice(0,6).map(k=>document.getElementById(k)?.textContent).join(" ")||e.labels?.[0]?.innerText||e.getAttribute("alt")||e.getAttribute("title")||(!e.matches("textarea,input,select")&&e.innerText)||"");
+ const safeText=e=>!e||secret(e)||e.matches("textarea,input,select")||e.querySelector("[data-architect-sensitive],textarea,input[type=password]")?"":e.innerText;
+ const label=e=>secret(e)?"":clean(e.getAttribute("aria-label")||e.getAttribute("aria-labelledby")?.split(/\s+/).slice(0,6).map(k=>safeText(document.getElementById(k))).join(" ")||safeText(e.labels?.[0])||e.getAttribute("alt")||e.getAttribute("title")||safeText(e));
  const summary=e=>({tag:e.localName,role:role(e),anchor:clean(id(e))||null,instance:key(e)?clean(key(e)):undefined});
  const candidates=document.querySelectorAll("[data-architect-id]");
  const describe=(e,compact=false)=>{
@@ -89,7 +95,7 @@ function inspectTarget({anchor,instance,scroll=false,page,brief=false,focusCheck
   const common={...summary(e),name:label(e),visible,disabled,actions:sensitive?[]:["assertVisible","assertText","waitFor","scroll",...(!disabled?["click","doubleClick","hover",...(editable?["fill"]:[])]:[])]};
   if(compact)return common;
   const data={...common,status:"found",label:common.name,rendered,sensitive,hit:receives&&!secret(hit),editable,point:{x,y},rect:rect(r),
-   text:sensitive||e.matches("input,textarea,select")||e.querySelector("[data-architect-sensitive],textarea,input[type=password]")?"":clean(e.innerText,512),
+   text:clean(safeText(e),512),
    focused:document.activeElement===e,focusable:e.tabIndex>=0&&!disabled&&rendered,expanded:e.getAttribute("aria-expanded")==="true"||e.open===true,
    selected:e.getAttribute("aria-selected")==="true"||e.selected===true||e.checked===true};
   if(brief)return data;
@@ -131,9 +137,9 @@ async function runSteps(steps,sample,send,check,checkpoint=async()=>{}){
   await send("Input.dispatchKeyEvent",{type:"keyDown",...data});
   await send("Input.dispatchKeyEvent",{type:"keyUp",...data});
  };
- const safeFocus=async(requireEditor=false)=>{
-  const f=await sample(inspectTarget,{focusCheck:true});
-  if(!f.safe||requireEditor&&(!f.editable||!f.focused))throw Error("Text or keyboard input is not allowed on this target");
+ const safeFocus=async(target)=>{
+  const f=await sample(inspectTarget,{focusCheck:true,anchor:target?.anchor,instance:target?.instance});
+  if(!f.safe||target&&(!f.editable||!f.focused))throw Error("Text or keyboard input is not allowed on this target");
  };
  for(const [i,s] of steps.entries()){
   check();
@@ -181,8 +187,8 @@ async function runSteps(steps,sample,send,check,checkpoint=async()=>{}){
        await mouse("mouseReleased",{button:"left",clickCount:count});
       }
       if(s.action==="fill"){
-       await safeFocus(true);await key("a",2);await safeFocus(true);await key("Backspace");
-       if(s.text){await safeFocus(true);await send("Input.insertText",{text:s.text});}
+       await safeFocus(s);await key("a",2);await safeFocus(s);await key("Backspace");
+       if(s.text){await safeFocus(s);await send("Input.insertText",{text:s.text});}
       }
      }
     }
