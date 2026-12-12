@@ -19,6 +19,34 @@ const dest=join(root,"Installed");
 let installed;
 async function install(expected){
 const tag = "v"+expected.version+"-build."+expected.build;
+// This run can queue while the pinned release is building. Only install
+// after its workflow succeeds and the published asset digest is available.
+if(expected.releaseRun){
+  const api=async path=>{
+    const r=await fetch("https://api.github.com/repos/danilo-aversa/architect/"+path,
+      {headers:{"User-Agent":"Architect-installed-journey"},signal:AbortSignal.timeout(20000)});
+    assert.equal(r.status,200,path);
+    return r.json();
+  };
+  for(let i=0;i<20;i++){
+    const run=await api("actions/runs/"+expected.releaseRun);
+    assert.equal(run.head_sha,expected.commit);
+    assert.equal(run.head_branch,"main");
+    assert.equal(String(run.run_number),expected.build);
+    if(run.status==="completed"){
+      assert.equal(run.conclusion,"success");
+      break;
+    }
+    assert.ok(i<19,"Waiting for release exceeded the time limit");
+    await new Promise(resolve=>setTimeout(resolve,30000));
+  }
+  const release=await api("releases/tags/"+tag);
+  assert.equal(release.draft,false);
+  assert.equal(release.target_commitish,expected.commit);
+  const asset=release.assets.find(item=>item.name==="Architect-Windows-x64.exe");
+  assert.match(asset.digest,/^sha256:[a-f0-9]{64}$/);
+  expected.sha256=asset.digest.slice(7);
+}
 async function download(asset) {
   const response=await fetch("https://github.com/danilo-aversa/architect/releases/download/"+tag+"/"+asset,
     {signal:AbortSignal.timeout(60000)});
@@ -1307,6 +1335,20 @@ async function workspaceJourney(){
   await start(local,false,original,original);
   await check(original,"Desk A – lock refused");
   console.log("PASS empty destination untouched, prior selection and both histories preserved");
+  await app.close();
+  const {DatabaseSync}=await import("node:sqlite");
+  const unrelated=new DatabaseSync(path);
+  unrelated.exec("CREATE TABLE deliveries(id INTEGER PRIMARY KEY, destination TEXT); INSERT INTO deliveries VALUES(1,'Torino'); PRAGMA user_version=1;");
+  unrelated.close();
+  const foreign=await readFile(path);
+  await start(local,false,original,target);
+  await check(original,"Desk A – lock refused",true);
+  assert.deepEqual(await readFile(path),foreign);
+  await app.close();
+  await start(local,false,original);
+  await check(original,"Desk A – lock refused");
+  assert.deepEqual(await readFile(path),foreign);
+  console.log("PASS unrelated SQLite file with matching version unchanged, selection survived normal restart");
 }
 async function taskPacketJourney(){
   await start("task");

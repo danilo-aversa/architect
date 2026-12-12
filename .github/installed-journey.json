@@ -1,7 +1,7 @@
 {
   "version": "0.24.4",
-  "build": "265",
-  "commit": "b95ca44007a77a3bfefa7e1d27511b412f99191d8c8f79106fa894ee4cff83c2",
-  "sha256": "d915ac6be1bc5487cfd883f5a0d2372f208f21107362ded6f3bae9f6d5948d58",
-  "scenario": "task-context"
+  "build": "269",
+  "commit": "f6b92f38d1224146a449ac22c7b386e7cd96fefe7e95164b208d3b7e6e05dc7f",
+  "releaseRun": 49005355662,
+  "scenario": "workspace"
 }
