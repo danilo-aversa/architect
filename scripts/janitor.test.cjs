@@ -1,6 +1,19 @@
 const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{randomUUID}=require("node:crypto");
 const {Janitor,createSession}=require("../apps/desktop/janitor.cjs");
 const DAY=86400000,MB=1024*1024;
+test("repairing invalid settings clears the fallback warning only after saving",async t=>{
+ const {paths,activeTemp}=fixture(t);
+ fs.writeFileSync(path.join(paths.configuration,"janitor-policy.json"),'{"logDays":');
+ const janitor=new Janitor({paths,activeTemp});
+ const fallback=janitor.status();
+ assert.match(fallback.warning,/defaults used/);
+ assert.throws(()=>janitor.configure({...fallback.policy,logDays:0}));
+ assert.equal(janitor.status().warning,fallback.warning);
+ const policy={...fallback.policy,logDays:2};
+ assert.equal(janitor.configure(policy).warning,"");
+ assert.equal((await janitor.inventory()).warning,"");
+ assert.deepEqual(new Janitor({paths,activeTemp}).status().policy,policy);
+});
 function fixture(t){const root=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),"janitor-test-")));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));const paths={};for(const k of ["temp","cache","logs","crashes","mcp","configuration","data","backups","exports","plugins"]){paths[k]=path.join(root,k);fs.mkdirSync(paths[k]);}const activeTemp=createSession(paths.temp);const now=Date.now(),old=p=>{const time=new Date(now-40*DAY);fs.utimesSync(p,time,time);};const put=(dir,name,age=true)=>{const p=path.join(dir,name);fs.writeFileSync(p,"fixture");if(age)old(p);return p;};const deadSession=()=>{const pid=12345678,name="architect-session-"+pid+"-"+randomUUID(),p=path.join(paths.temp,name);fs.mkdirSync(p);fs.writeFileSync(path.join(p,".architect-session.json"),JSON.stringify({version:1,name,pid}));put(p,"generated.tmp");old(p);return p;};let cacheSize=800*MB,clears=0;const j=new Janitor({paths,activeTemp,now:()=>now,isAlive:pid=>pid===process.pid,cache:{getCacheSize:async()=>cacheSize,clearCache:async()=>{clears++;cacheSize=0;}}});return {paths,activeTemp,put,old,deadSession,j,clears:()=>clears};}
 test("purges recognized expired residue, not durable or unknown files",async t=>{const x=fixture(t),p=x.paths,dead=x.deadSession(),live=x.put(x.activeTemp,"live.tmp");x.old(x.activeTemp);
  const log=x.put(p.logs,"architect.log.1"),dump=x.put(p.crashes,randomUUID()+".dmp"),mcp=x.put(p.mcp,"mcp-remote.json.0123456789abcdef");

@@ -3,6 +3,7 @@
 const fs=require("node:fs"),fsp=fs.promises,path=require("node:path"),{randomUUID}=require("node:crypto");
 const DAY=86400000,MB=1024*1024;
 const DEFAULTS=Object.freeze({cacheMB:512,logDays:14,crashDays:7});
+const POLICY_WARNING="Invalid saved maintenance policy; defaults used.";
 const SESSION=/^architect-session-([0-9]+)-([0-9a-f-]{36})$/;
 const MCP_TMP=/^(?:mcp-(?:local|remote|chat-[0-9a-f-]{36})\.json\.[0-9a-f]{16}|(?:managed-tunnel\.enc|architect-managed-tunnel\.yaml)\.[0-9a-f-]{36}\.tmp)$/;
 const LOG=/^(?:architect|main|renderer|electron|chrome_debug|debug|tunnel-client|tunnel)(?:[-_.][a-z0-9_-]+)*\.log(?:\.\d+|\.gz)?$/i;
@@ -33,7 +34,7 @@ class Janitor{
  constructor({paths,activeTemp,now=()=>Date.now(),isAlive=alive,cache=null,cleanSources=null}){
   this.paths=Object.fromEntries(Object.entries(paths).map(([k,p])=>[k,canonicalRoot(p)]));this.activeTemp=canonicalRoot(activeTemp);this.now=now;this.isAlive=isAlive;this.cache=cache;this.busy=null;this.timer=null;this.closed=false;this.last=null;this.policy={...DEFAULTS};this.cleanSources=cleanSources;this.warning="";this.policyWarning="";
   this.policyFile=path.join(this.paths.configuration,"janitor-policy.json");
-  try{const s=fs.lstatSync(this.policyFile);if(!s.isFile()||s.isSymbolicLink()||s.size>4096)throw Error();this.policy=sane(JSON.parse(fs.readFileSync(this.policyFile,"utf8")));}catch(e){if(e.code!=="ENOENT")this.policyWarning="Invalid saved maintenance policy; defaults used.";}
+  try{const s=fs.lstatSync(this.policyFile);if(!s.isFile()||s.isSymbolicLink()||s.size>4096)throw Error();this.policy=sane(JSON.parse(fs.readFileSync(this.policyFile,"utf8")));}catch(e){if(e.code!=="ENOENT")this.policyWarning=POLICY_WARNING;}
  }
  configure(value){const next=sane(value);realDir(this.paths.configuration);const temp=this.policyFile+"."+randomUUID()+".tmp";
   try{fs.writeFileSync(temp,JSON.stringify(next),{flag:"wx",mode:0o600});fs.renameSync(temp,this.policyFile);}finally{fs.rmSync(temp,{force:true});}

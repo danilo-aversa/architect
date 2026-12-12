@@ -556,7 +556,7 @@ struct StandingRules {rule_area:Option<String>,limit:Option<u32>,cursor:Option<S
 #[serde(rename_all="camelCase")]
 struct GithubSearch {
     kind:String,query:Option<String>,
-    /// Exact case-sensitive PR branch (up to 252 UTF-8 bytes). Requires kind=issues and shared cached evidence. Check head.repositoryId for forks.
+    /// Exact case-sensitive PR branch (max 252 UTF-8 bytes). Needs kind=issues and shared evidence. Check head.repositoryId for forks.
     head_ref:Option<String>,
     /// Observation type within the collection: Issue, Pull request, or Commit.
     record_kind:Option<GithubRecordKind>,
@@ -781,9 +781,9 @@ impl Architect {
     async fn search_project(&self, Parameters(a):Parameters<UnifiedSearch>)->CallToolResult {self.call("context.unified",a).await}
     #[tool(description="Read the scope, freshness and last observed page of each shared GitHub collection. lastPage.hasMore reports the upstream continuation at lastPage.checkedAt. Small budgets may omit lastPage. Reads the cache only.")]
     async fn github_cache_status(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("github.shared.status",a).await}
-    #[tool(description="Search cached GitHub observations in kind issues (includes PRs) or commits. Cached results may be stale or incomplete. Continue with revision and nextOffset.")]
+    #[tool(description="Search cached GitHub observations by kind, issues (includes PRs) or commits. May be stale or partial. Continue with revision and nextOffset.")]
     async fn search_github_cache(&self, Parameters(a):Parameters<GithubSearch>)->CallToolResult {self.call("github.shared.search",a).await}
-    #[tool(description="Read cached GitHub data by kind and key or imported Event UUID. Summary and text use the cache revision. Evidence uses its own revision. Continue the same field with its returned revision and nextOffset as bodyOffset.")]
+    #[tool(description="Read cached GitHub data by kind/key or imported Event UUID. Use the cache revision (cacheRevision for headRef) for summary/text or evidenceRevision for evidence. Continue fields with revision and nextOffset as bodyOffset.")]
     async fn get_github_observation(&self, Parameters(a):Parameters<GithubDetail>)->CallToolResult {self.call("github.shared.get",a).await}
     #[tool(description="Pass id=W-0001 or a Work UUID for links, rules and optional search. Requires collaboration or a worker assignment. resumeCursor marks the Knowledge feed position even on unchanged.")]
     async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}
