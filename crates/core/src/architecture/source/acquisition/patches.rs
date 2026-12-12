@@ -67,18 +67,27 @@ pub(super) fn conflict_hunks(base: &str, design: &str, next: &str) -> Value {
     json!({"design":hunks(design),"upstream":hunks(next),"excerpt":true})
 }
 
+const NO_NEWLINE: &str = "\n\\ No newline at end of file\n";
+
 fn line(patch: &mut String, prefix: char, text: &str) {
     patch.push(prefix);
     patch.push_str(text);
     if !text.ends_with('\n') {
-        patch.push_str("\n\\ No newline at end of file\n");
+        patch.push_str(NO_NEWLINE);
     }
 }
 
-fn unified(path: &str, before: Option<&str>, after: Option<&str>) -> Result<String> {
-    let mut out = String::new();
+const PATCH_LIMIT: usize = 8 * 1024 * 1024;
+
+// Append just one path. A rejected request never publishes a partial page.
+fn append_unified(
+    out: &mut String,
+    path: &str,
+    before: Option<&str>,
+    after: Option<&str>,
+) -> Result<()> {
     if after == before {
-        return Ok(out);
+        return Ok(());
     }
     writeln!(out, "diff --git a/{path} b/{path}")?;
     if before.is_none() {
@@ -88,7 +97,8 @@ fn unified(path: &str, before: Option<&str>, after: Option<&str>) -> Result<Stri
     }
     // Git uses a mode-only patch for an empty file creation or removal.
     if before.unwrap_or_default().is_empty() && after.unwrap_or_default().is_empty() {
-        return Ok(out);
+        ensure!(out.len() <= PATCH_LIMIT, "Select fewer changes");
+        return Ok(());
     }
     if before.is_some() {
         writeln!(out, "--- a/{path}\t")?;
@@ -101,7 +111,37 @@ fn unified(path: &str, before: Option<&str>, after: Option<&str>) -> Result<Stri
     } else {
         writeln!(out, "+++ /dev/null")?;
     }
-    let edits = changes(before, after.unwrap_or_default());
+    let after = after.unwrap_or_default();
+    // A whole-file addition or deletion has exactly one hunk. There is no
+    // reason to intern lines, compute an edit script or retain another copy.
+    if before.is_empty() || after.is_empty() {
+        let (prefix, text) = if before.is_empty() {
+            ('+', after)
+        } else {
+            ('-', before)
+        };
+        let count = text.split_inclusive('\n').count();
+        if prefix == '+' {
+            writeln!(out, "@@ -0,0 +1,{count} @@")?;
+        } else {
+            writeln!(out, "@@ -1,{count} +0,0 @@")?;
+        }
+        let suffix = if text.ends_with('\n') {
+            0
+        } else {
+            NO_NEWLINE.len()
+        };
+        let end = out.len() + text.len() + count + suffix;
+        ensure!(end <= PATCH_LIMIT, "Select fewer changes");
+        if end > out.capacity() {
+            out.reserve_exact(end.next_power_of_two() - out.len());
+        }
+        for item in text.split_inclusive('\n') {
+            line(out, prefix, item);
+        }
+        return Ok(());
+    }
+    let edits = changes(before, after);
     let lines = before.split_inclusive('\n').collect::<Vec<_>>();
     let (mut i, mut delta) = (0, 0isize);
     while i < edits.len() {
@@ -140,11 +180,15 @@ fn unified(path: &str, before: Option<&str>, after: Option<&str>) -> Result<Stri
             start + usize::from(old > 0),
             start as isize + delta + isize::from(count > 0)
         )?;
+        ensure!(
+            out.len() + body.len() <= PATCH_LIMIT,
+            "Select fewer changes"
+        );
         out.push_str(&body);
         delta += count as isize - old as isize;
         i = last;
     }
-    Ok(out)
+    Ok(())
 }
 
 // A button can move to another module while retaining its picker ID. Only
@@ -187,9 +231,8 @@ pub(super) fn export(
     let mut seen = BTreeSet::new();
     let mut patch = String::new();
     let mut selected = Vec::new();
-    let mut changes = Vec::new();
+    // Keep verified picker IDs between files, never all decoded designs.
     let mut verified = BTreeSet::new();
-    let mut wanted = BTreeSet::new();
     for path in paths {
         let path = path.as_str().context("Expected source path")?;
         valid_path(path)?;
@@ -201,7 +244,7 @@ pub(super) fn export(
                 && !path.split('/').any(|p| p.eq_ignore_ascii_case(".git")),
             "Generated and internal files cannot be exported"
         );
-        let design = tree
+        let mut design = tree
             .contains_key(path)
             .then(|| text(c, p, tree, path))
             .transpose()?;
@@ -229,31 +272,30 @@ pub(super) fn export(
             );
             None
         };
-        if let Some(content) = &design {
-            wanted.extend(analysis::markers(content));
+        if let Some(content) = &mut design {
+            let mut wanted = analysis::markers(content);
+            if !wanted.is_empty() {
+                wanted.retain(|id| !verified.contains(id));
+                // Foreign markers may be owned by an unselected module or
+                // by a module later in the same approval list.
+                for (other, file) in &report.files {
+                    if wanted.is_empty() {
+                        break;
+                    }
+                    if seen.contains(other.as_str()) || file.facts.anchors == 0 {
+                        continue;
+                    }
+                    let base = text(c, p, tree, &baseline(other))?;
+                    if !analysis::markers(&base).is_disjoint(&wanted) {
+                        verify_markers(repo, other, file, &base, &mut verified)?;
+                        wanted.retain(|id| !verified.contains(id));
+                    }
+                }
+                *content =
+                    analysis::strip(content, &verified, source.as_deref().unwrap_or_default());
+            }
         }
-        changes.push((path, source, design));
-    }
-    wanted.retain(|id| !verified.contains(id));
-    for (path, file) in &report.files {
-        if wanted.is_empty() {
-            break;
-        }
-        if seen.contains(path.as_str()) || file.facts.anchors == 0 {
-            continue;
-        }
-        let base = text(c, p, tree, &baseline(path))?;
-        if !analysis::markers(&base).is_disjoint(&wanted) {
-            verify_markers(repo, path, file, &base, &mut verified)?;
-            wanted.retain(|id| !verified.contains(id));
-        }
-    }
-    for (path, source, design) in changes {
-        let clean = design
-            .as_deref()
-            .map(|s| analysis::strip(s, &verified, source.as_deref().unwrap_or_default()));
-        patch.push_str(&unified(path, source.as_deref(), clean.as_deref())?);
-        ensure!(patch.len() <= 8 * 1024 * 1024, "Select fewer changes");
+        append_unified(&mut patch, path, source.as_deref(), design.as_deref())?;
     }
     let offset = a["offset"].as_u64().unwrap_or(0) as usize;
     let hash = digest(patch.as_bytes());
@@ -278,6 +320,31 @@ pub(super) fn export(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn whole_files_preserve_bytes_and_obey_the_combined_patch_limit() {
+        let mut create = String::new();
+        let data = "uno\r\ndue 🌊";
+        append_unified(&mut create, "text.js", None, Some(data)).unwrap();
+        assert_eq!(
+            create,
+            concat!(
+                "diff --git a/text.js b/text.js\nnew file mode 100644\n",
+                "--- /dev/null\n+++ b/text.js\t\n@@ -0,0 +1,2 @@\n",
+                "+uno\r\n+due 🌊\n\\ No newline at end of file\n"
+            )
+        );
+        let mut delete = String::new();
+        append_unified(&mut delete, "text.js", Some(data), None).unwrap();
+        assert!(
+            delete.ends_with("@@ -1,2 +0,0 @@\n-uno\r\n-due 🌊\n\\ No newline at end of file\n")
+        );
+        let mut combined = "x".repeat(PATCH_LIMIT - create.len());
+        append_unified(&mut combined, "text.js", None, Some(data)).unwrap();
+        assert_eq!(combined.len(), PATCH_LIMIT);
+        combined.truncate(PATCH_LIMIT - create.len() + 1);
+        assert!(append_unified(&mut combined, "text.js", None, Some(data)).is_err());
+    }
+
     #[test]
     fn disjoint_and_overlapping_edits() {
         assert_eq!(merge("a\nb\nc", "D\nb\nc", "a\nb\nT").unwrap(), "D\nb\nT");

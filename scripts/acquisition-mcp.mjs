@@ -338,6 +338,26 @@ try{
  assert.ok(!(await readAt(nextRef,panel)).text.includes(anchor));
  assert.equal((await author.call("resolve_prototype_element",{reference:"architect:element/"+nextRef.id+"/"+anchor+"?r="+nextRef.revision})).path,renamed);
  console.log("PASS exact upstream rename, retained edit, F1, preview, patch and safe conflict handling");
+ // Many large files can share one source blob. A failed patch request
+ // must leave the edited tree readable and allow smaller approved subsets.
+ const seed="translations.js",locales=randomUUID();
+ const template='export default "'+"Paper ".repeat(141047)+'";\n';
+ await write(seed,template);
+ generation=await scan();
+ await acquire("import",{id:locales,entry:seed,requestId:randomUUID()});
+ const copies=Array.from({length:64},(_,i)=>"regional/feed-"+i+".js");
+ const batch=await author.call("edit_prototype_source",{id:locales,revision:"1",requestId:randomUUID(),
+  operations:copies.map(path=>({op:"copy",fromId:locales,fromRevision:"1",fromPath:seed,path}))});
+ const subset={id:locales,revision:batch.revision,generation,budgetBytes:1600};
+ const small=await acquire("diff",{...subset,approvedPaths:copies.slice(0,9)});
+ assert.ok(small.totalBytes>9*template.length && small.totalBytes<=8388608);
+ for(const count of [10,64]){
+  const rejected=await author.raw(name,{...subset,operation:"diff",approvedPaths:copies.slice(0,count)});
+  assert.equal(rejected.isError,true);
+  assert.match(rejected.content[0].text,/Select fewer changes/);
+ }
+ assert.deepEqual(await acquire("diff",{...subset,approvedPaths:copies.slice(0,9)}),small);
+ console.log("PASS bounded multi-file export, large rejection and unchanged small retry");
  assert.ok(events.every(e=>e.id&&e.revision));
  console.log("PASS isolated acquisition, exact grants, retry, editable fixtures, library, F1, refresh, conflict preservation, Unicode patch, file creation, deletion, collision handling and git apply --check");
 }finally{
