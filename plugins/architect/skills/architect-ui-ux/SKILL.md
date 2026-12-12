@@ -1,6 +1,6 @@
 ---
 name: architect-ui-ux
-description: Design and inspect software interfaces and executable prototypes in Architect Lab; find applicable components, patterns, layouts, usage scenarios, prototype references and implementation evidence.
+description: Design and inspect software interfaces, import an existing application into Architect Lab or refresh an executable prototype; find applicable components, patterns, layouts, usage scenarios, prototype references and implementation evidence.
 ---
 # Lab design and prototypes
 
@@ -18,7 +18,16 @@ Use Design format: goal / context / applicable catalogue IDs + revisions / direc
 
 ## Study a state transition
 
-Pick a specific question for the preview. Exercise the transition in both directions where meaningful, including a loss of confirmation, stale data or an unchanged value. Check the visible consequence and what disappears. Keep private state out of the guest even when a control hides it. Use stable element anchors and the same saved revision for comparable steps. Record viewport, fixture, omitted dependencies and any manual findings. Choose a source preview size from `ui_list.sourceViewports` when available. The separate `viewports` list covers desktop screens. On a host advertising `390x844`, verify the portrait state with the same interaction and inspect the capture. Record device and touch behavior separately. If the preset is unavailable, state which sizes were actually tested.
+Pick a specific question for the preview. Exercise the transition in both directions where meaningful, including a loss of confirmation, stale data or an unchanged value. Check the visible consequence and what disappears. Keep private state out of the guest even when a control hides it. Use stable element anchors and the same saved revision for comparable steps. Record viewport, fixture, omitted dependencies and any manual findings. For source previews, choose a viewport advertised by `ui_list.sourceViewports`. Use `viewports` for installed desktop screens. Where available, `390x844` checks portrait CSS layout in Chromium. Touch, device hardware and mobile browser behavior remain untested.
+
+## Import an existing application into Lab
+
+Check for `acquire_prototype` on the active connection, repository sharing and Architecture read/write access. If the tool is absent, use available source reads for analysis and report that import is unavailable. Import persists reachable browser source in project history, even after repository access ends. Only copy source intended for that project.
+
+1. Pin the `generation` from `repository_overview`. Use `operation: "discover"` with that generation and check the suggested entry. Use `import` for an application or `publish` for a reusable module with an explicit `entry` and optional exported `component`. Supply a new design UUID in `id` and a separate UUID in `requestId`. Retry an identical request with the same IDs.
+2. Read `architect-acquisition.json` with `read_prototype_source` at the returned revision. Check missing resources and simulated data. With Lab access use `ui_source_preview` to verify build status and exercise the intended flow. A fixture cannot establish live backend behavior.
+3. After a rescan, use `refresh` with the new generation, existing ID, exact revision and fresh request ID. Preserve the report and `.acquired/*.base`. Reconcile reported conflicts in the design before retrying.
+4. For a reviewed patch, use `diff` with generation, ID, revision and explicit `approvedPaths`. Continue from `nextOffset` as `offset` with the same inputs and verify the assembled UTF-8 diff against its SHA-256. Review new design-only files and binary changes separately. Export leaves the repository untouched.
 
 ## Executable prototypes
 

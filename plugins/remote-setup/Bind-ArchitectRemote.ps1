@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$true)][ValidatePattern('^plugin_asdk_app_[A-Za-z0-9_-]+$')][string]$AppId,
+    [Parameter(Mandatory=$true)][ValidatePattern('(?-i)^asdk_app_[A-Za-z0-9][A-Za-z0-9_-]*\z')][string]$AppId,
     [Parameter(Mandatory=$true)][string]$OutputZip
 )
 $ErrorActionPreference = 'Stop'
