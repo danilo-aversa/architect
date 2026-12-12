@@ -31,11 +31,14 @@ fn key(project: &str, item: &Value) -> Option<Key> {
     } else {
         (&item["id"], &item["revision"])
     };
-    Some((
-        project.to_owned(),
-        id.as_str()?.to_owned(),
-        revision.as_str()?.parse().ok()?,
-    ))
+    let revision = revision.as_str()?.parse().ok()?;
+    // Worker tools omit the slot ID. Its private alias stays in this bridge.
+    // Work reads accept leading zeroes and either case of the W- prefix.
+    let id = id.as_str().unwrap_or("@current");
+    let number = id.strip_prefix("W-").or_else(|| id.strip_prefix("w-"))
+        .and_then(|digits| digits.parse::<i64>().ok());
+    let id = number.map_or_else(|| id.to_owned(), |n| format!("W-{n:04}"));
+    Some((project.to_owned(), id, revision))
 }
 
 impl RevisionPins {
@@ -47,6 +50,18 @@ impl RevisionPins {
             }
         } else {
             self.attach(project, params);
+        }
+    }
+
+    // Work reads prefer an exact stored ID, then a unique spelling that
+    // differs only by ASCII case. Keep distinct exact IDs separate.
+    pub(super) fn match_work_case(&self, project: &str, params: &mut Value) {
+        if params.get("revisionPin").is_some() { return; }
+        let Some((_, id, revision)) = key(project, params) else { return };
+        let mut candidates = self.pins.iter().filter(|((p, item, rev), _)|
+            p == project && *rev == revision && item.eq_ignore_ascii_case(&id));
+        if let (Some((_, pin)), None) = (candidates.next(), candidates.next()) {
+            params["revisionPin"] = json!(pin);
         }
     }
 
@@ -79,11 +94,17 @@ impl RevisionPins {
     }
 
     fn remember(&mut self, key: Option<Key>, item: &mut Value, refresh: bool) {
-        let Some(Value::String(pin)) = item.as_object_mut().and_then(|v| v.remove("revisionPin"))
-        else {
-            return;
-        };
+        let Some(fields) = item.as_object_mut() else { return };
+        let alias = fields.remove("revisionAlias");
+        let Some(Value::String(pin)) = fields.remove("revisionPin") else { return };
         let Some(k) = key else { return };
+        if let Some(Value::String(name)) = alias {
+            self.insert((k.0.clone(), name, k.2), pin.clone(), refresh);
+        }
+        self.insert(k, pin, refresh);
+    }
+
+    fn insert(&mut self, k: Key, pin: String, refresh: bool) {
         // Browsing a list must not silently rebase a pending edit.
         // A fresh read or a confirmed cell write may replace a same-numbered pin.
         if let Some(previous) = self.pins.get_mut(&k) {
@@ -105,6 +126,48 @@ impl RevisionPins {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handoff_pins_preserve_distinct_stored_spellings() {
+        let mut pins = RevisionPins::default();
+        let query = |pins: &RevisionPins, id: &str| {
+            let mut input = json!({"id":id,"revision":"1"});
+            pins.prepare("p",&mut input);
+            pins.match_work_case("p",&mut input);
+            input["revisionPin"].clone()
+        };
+        let lower = "5aeb0d8c-c39d-4228-9d57-d461d58bf301";
+        let upper = lower.to_ascii_uppercase();
+        let mixed = lower.replacen('a',"A",1);
+        pins.observe("p",&mut json!({"id":lower,"revision":"1","revisionPin":"a"}),true);
+        assert_eq!(query(&pins,&upper),"a");
+        pins.observe("p",&mut json!({"id":upper,"revision":"1","revisionPin":"b"}),true);
+        assert_eq!(query(&pins,lower),"a");
+        assert_eq!(query(&pins,&upper),"b");
+        assert_eq!(query(&pins,&mixed),Value::Null);
+    }
+
+    #[test]
+    fn handoff_pins_cover_work_aliases_and_the_current_worker_without_exposing_them() {
+        let mut pins = RevisionPins::default();
+        let mut response = json!({"id":"work","revision":"2","revisionAlias":"W-0001","revisionPin":"north"});
+        pins.observe("p",&mut response,true);
+        assert_eq!(response,json!({"id":"work","revision":"2"}));
+        for id in ["work","W-0001","w-00001"] {
+            let mut query = json!({"id":id,"revision":"2"});
+            pins.prepare("p",&mut query);
+            assert_eq!(query["revisionPin"],"north");
+        }
+        let mut slot = json!({"id":"slot","revision":"2","revisionPin":"current","revisionAlias":"@current"});
+        pins.observe("p",&mut slot,true);
+        assert_eq!(slot,json!({"id":"slot","revision":"2"}));
+        let mut request = json!({"revision":"2","requestId":"delivery"});
+        pins.prepare("p",&mut request);
+        assert_eq!(request["revisionPin"],"current");
+        let mut other = json!({"revision":"2"});
+        pins.prepare("other",&mut other);
+        assert!(other.get("revisionPin").is_none());
+    }
 
     #[test]
     fn register_pins_follow_cells_and_receipts_without_rebasing_on_query() {

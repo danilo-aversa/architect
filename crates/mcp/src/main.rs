@@ -20,9 +20,16 @@ struct Config { port:u16, token:String, project_id:String }
 struct Architect {
     config_path: PathBuf,
     project: Arc<Mutex<Option<String>>>,
-    sections: Arc<Mutex<RevisionPins>>,
-    records: Arc<Mutex<RevisionPins>>,
-    cells: Arc<Mutex<RevisionPins>>,
+    observations: Arc<Observations>,
+}
+
+#[derive(Default)]
+struct Observations {
+    sections: Mutex<RevisionPins>,
+    records: Mutex<RevisionPins>,
+    cells: Mutex<RevisionPins>,
+    work: Mutex<RevisionPins>,
+    slots: Mutex<RevisionPins>,
 }
 fn read_config(path:&Path)->Result<Config>{
     let file=std::fs::File::open(path).context("No grant for the selected project; enable project access in Architect")?;
@@ -62,11 +69,15 @@ impl Architect {
         let pins = match method {
             "document.shared.blocks.read" | "document.shared.blocks.search"
             | "document.shared.outline" | "document.shared.get"
-            | "document.shared.create" | "document.shared.update" => &self.sections,
+            | "document.shared.create" | "document.shared.update" => &self.observations.sections,
             "context.blocks.read" | "context.blocks.search"
             | "context.get" | "context.search" | "context.changes"
-            | "context.create" | "context.update" => &self.records,
-            "shared.register.query" | "shared.register.cell" | "shared.register.set" => &self.cells,
+            | "context.create" | "context.update" => &self.observations.records,
+            "shared.register.query" | "shared.register.cell" | "shared.register.set" => &self.observations.cells,
+            "shared.work.list" | "shared.work.get" | "coordinator.assigned"
+            | "coordinator.work.save" => &self.observations.work,
+            "shared.chat.list" | "shared.chat.get" | "coordinator.current"
+            | "coordinator.reserve" | "coordinator.start" | "coordinator.deliver" => &self.observations.slots,
             _ => return Ok(None),
         };
         Ok(Some(pins.lock().map_err(|_| anyhow!("Revision context unavailable"))?))
@@ -95,6 +106,9 @@ impl Architect {
         params["projectId"]=json!(config.project_id);
         if let Some(pins) = self.pins(method)? {
             pins.prepare(&config.project_id, &mut params);
+            if matches!(method, "shared.work.get" | "coordinator.assigned") {
+                pins.match_work_case(&config.project_id, &mut params);
+            }
         }
         let mut frame=serde_json::to_vec(&json!({"token":config.token,"method":method,"params":params}))?;
         ensure!(frame.len()<=1024*1024,"Request too large"); frame.push(b'\n');
@@ -119,7 +133,8 @@ impl Architect {
         }).await.context("Architect request timed out; retrieve the record before retrying a write")??;
         if let Some(mut pins) = self.pins(method)? {
             let refresh = method == "shared.register.set"
-                || matches!(method, "document.shared.get" | "context.get" | "shared.register.cell")
+                || matches!(method, "document.shared.get" | "context.get" | "shared.register.cell"
+                    | "shared.work.get" | "shared.chat.get" | "coordinator.current" | "coordinator.assigned")
                 && params["revision"].is_null();
             pins.observe(&config.project_id, &mut response, refresh);
         }
@@ -930,7 +945,7 @@ async fn main()->Result<()>{
     ensure!(args.next().is_none(),"Unexpected argument");
     ensure!(config.is_absolute(),"Use the explicit absolute Architect connection path");
     let project=read_config(&config).ok().map(|c|c.project_id);
-    let service=Architect{config_path:config,project:Arc::new(Mutex::new(project)),sections:Default::default(),records:Default::default(),cells:Default::default()}.serve(stdio()).await?;
+    let service=Architect{config_path:config,project:Arc::new(Mutex::new(project)),observations:Default::default()}.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
 }
@@ -1104,7 +1119,7 @@ mod selected_project_tests {
                 reader.get_mut().write_all(reply.as_bytes()).await.unwrap();
             }
         });
-        let bridge=Architect{config_path:path.clone(),project:Arc::new(Mutex::new(None)),sections:Default::default(),records:Default::default(),cells:Default::default()};
+        let bridge=Architect{config_path:path.clone(),project:Arc::new(Mutex::new(None)),observations:Default::default()};
         let set=|project:&str,token:&str|std::fs::write(&path,json!({"port":port,"token":token.repeat(64),"projectId":project}).to_string());
         assert!(bridge.request("context.overview",json!({})).await.is_err());
         set("one","a")?;

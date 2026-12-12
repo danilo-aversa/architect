@@ -5,6 +5,12 @@ Issues #10 and #11. Both views use the same local core and scoped record API. No
 ## Minimal WorkItems (issue #12, C2)
 A WorkItem is a record, not an execution job: stable internal ID and human Work ID, title, compact objective, status (open/in progress/done/archived), next action, optional current owner, area, priority and links to external issue/branch/commit/knowledge. Assignment links one or more work items without copying their content. Availability and work status remain separate. Use the same records for Work Queue, Chat Coordinator and later roadmap views; no gate fields or required proof. C2 creates/edits and queries one work item, C4 adds planning views/relations. GitHub connection is optional.
 
+### Reading across workspace copies
+
+Two independently edited copies can have the same Work Item or chat revision. Each MCP bridge remembers recent revisions from lists, detail reads and successful writes. A continuation or update against a different copy can report a conflict even when the revision number matches. Read the current item with `get_work_item` or `get_chat_slot` without a revision or offset, then review the change before retrying. Workers can use `assigned_work` and `current_chat` for their current assignment.
+
+The bridge keeps bounded, in-memory observations. Start with a fresh read when switching copies or reconnecting. Use the same request ID to recover the receipt for an identical operation. Use a new request ID when changing the request.
+
 ## Chat Coordinator (issue #11)
 Separate stable `slotId` (like the old Docs tabId) from immutable `conversationId` (one specific chat), and from stable `workId` (one or more linked work items). Slot owns role/area, display label/order, active conversation pointer, availability, current assignment and latest delivery pointers. Conversation owns provider/link, historical identity and predecessor/successor. Assignment and Delivery have stable IDs, creator, timestamps, short text, optional outcome, work/issue/branch/commit links; a new assignment replaces current pointer, never erases history. Keep one current assignment per slot. Default availability Free/Reserved/Busy/Suspended; colors are derived, not stored separately. Timestamp recorded by core (UTC, display local zone); late correction records corrected-at separately. Availability is not success; stale check-in warns, never silently frees a slot.
 

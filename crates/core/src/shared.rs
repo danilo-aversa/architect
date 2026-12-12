@@ -209,6 +209,9 @@ pub(super) fn collaboration(c:&mut Connection,m:&str,a:&Value,bound:Option<&Valu
                     spare = fit_work_fields(item, record, clipped, spare)?;
                 }
             }
+            for (item, record) in view["items"].as_array_mut().unwrap().iter_mut().zip(records) {
+                collaboration::observe(c,a,record,item,false)?;
+            }
             Ok(view)
         },
         "shared.work.get"|"shared.chat.get"=>{
@@ -226,7 +229,9 @@ pub(super) fn collaboration(c:&mut Connection,m:&str,a:&Value,bound:Option<&Valu
                     "deliveryNextAction"=>&delivery["nextAction"],"deliveryLinks"=>&delivery["links"],
                     "conversationLink"=>&r["conversation"]["link"],_=>bail!("Unknown chat detail field")}};
                 if prior && field.starts_with("delivery") { meta["deliveryForPreviousAssignment"] = json!(true); }
-                return field_window(a,field,value,meta);
+                let mut out = field_window(a,field,value,meta)?;
+                collaboration::observe(c,a,&r,&mut out,false)?;
+                return Ok(out);
             }
             if work {
                 meta["record"] = work_summary(&r);
@@ -278,7 +283,9 @@ pub(super) fn collaboration(c:&mut Connection,m:&str,a:&Value,bound:Option<&Valu
                     meta["record"].as_object_mut().unwrap().remove(field);
                 }
             }
-            bounded(meta,budget(a))
+            let mut out = bounded(meta,budget(a))?;
+            collaboration::observe(c,a,&r,&mut out,false)?;
+            Ok(out)
         },
         _=>bail!("Unknown shared collaboration operation")
     }
