@@ -521,7 +521,9 @@ async function nativeCatalogueAudit(){
    assert.ok(await specimen.evaluate(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0&&e.childElementCount>0),"Empty native specimen "+key);
    if(key==="component.mermaid-image"){
     const diagram=specimen.getByRole("img",{name:"Review flow",exact:true});
-    await diagram.waitFor();
+    // The sandbox starts a 10 s render deadline only after the iframe loads.
+    // Allow time for that load and still require a visible, decodable image.
+    await diagram.waitFor({timeout:15000});
     assert.ok(await diagram.evaluate(async image=>{await image.decode();return image.naturalWidth>0;}),"Mermaid preview did not decode");
    }
    assert.equal(await field(p,"Canonical key").count(),0,key+" exposed metadata by default");
