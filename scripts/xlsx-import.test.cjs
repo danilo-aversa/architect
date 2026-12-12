@@ -8,6 +8,27 @@ const {tmpdir}=require("node:os");
 test("multi-sheet workbook preserves strings, sparse cells, hidden sheet and inert formulas",async()=>{
  const p=await parseWorkbook(zip(fixture()));assert.equal(p.rows,4);assert.deepEqual(p.sheets[0].rows,[["ID","Expression"],["007","=1+2"],["",""],["","TRUE"]]);assert.equal(p.sheets[1].hidden,true);assert.equal(p.sheets[1].rows[1][0],"R&D");
 });
+test("decodes Excel text escapes once in shared, inline and rich strings without changing formulas",async()=>{
+ const parts=fixture();
+ parts["xl/sharedStrings.xml"]=parts["xl/sharedStrings.xml"].replace(/<si>.*?<\/si>/s,
+  "<si><r><t>Stage A_x000D_\r\n</t></r><r><t>Stage B</t></r></si>");
+ parts["xl/worksheets/sheet2.xml"]=sheet(
+  "<row>"+inline("A1","Label")+inline("B1","Code")+"</row>"+
+  "<row>"+inline("A2","_x005F_x0041_")+inline("B2","Part_x000d_2")+"</row>"+
+  '<row><c t="inlineStr"><is><r><t>_x00</t></r><r><t>0D_</t></r></is></c><c><f>"_x000D_"</f></c></row>'+
+  "<row>"+inline("A4","A&#13;B")+inline("B4","plain\rtext")+"</row>"
+ );
+ const {sheets}=await parseWorkbook(zip(parts));
+ assert.equal(sheets[0].rows[1][0],"Stage A\r\nStage B");
+ assert.deepEqual(sheets[1].rows.slice(1),[["_x0041_","Part\r2"],["_x000D_", '="_x000D_"'],["A\rB","plain\ntext"]]);
+});
+test("rejects invalid decoded cell text and multiline headers before import",async()=>{
+ const parts=fixture();
+ for(const [header,value,error] of [["Name","_x0000_",/NUL/],["Name","_xD800_",/Unicode/],["A_x000D_B","ok",/Headers/]]){
+  parts["xl/worksheets/sheet2.xml"]=sheet("<row>"+inline("A1",header)+"</row><row>"+inline("A2",value)+"</row>");
+  await assert.rejects(parseWorkbook(zip(parts)),error);
+ }
+});
 test("rejects external relationships, DTD, invalid headers and out of range values",async()=>{
  const a=fixture();a["xl/_rels/workbook.xml.rels"]=a["xl/_rels/workbook.xml.rels"].replace('Target="worksheets/sheet2.xml"','Target="https://example.invalid/s.xml" TargetMode="External"');await assert.rejects(parseWorkbook(zip(a)),/external/i);
  const b=fixture();b["xl/worksheets/sheet2.xml"]='<!DOCTYPE x [<!ENTITY x "x">]>'+b["xl/worksheets/sheet2.xml"];await assert.rejects(parseWorkbook(zip(b)),/DTD/);
