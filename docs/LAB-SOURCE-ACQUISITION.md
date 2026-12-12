@@ -23,6 +23,12 @@ Example request with illustrative identifiers follows.
 }
 ```
 
+## Responsive verification
+
+Read `ui_list.sourceViewports` before using `ui_source_preview`. The 390x844 preset measures a portrait CSS layout in Chromium at scale 1. It does not emulate phone hardware, touch or a mobile user agent. The existing `viewports` list applies to the installed desktop screens. Use the same dimensions, recipe and theme when comparing two revisions.
+
+Acquired captures pass the selected theme to the generated fixture unless a preview parameter overrides it. They wait for generated navigation, fonts and short finite transitions before diagnostics. This wait is bounded and confined to isolated evidence. Live playback and live capture retain the user's current frame. When studying Architect itself, compare a matching native `ui_capture` with `ui_source_preview` using `ui_compare`. Check the exact pixel count and review any difference against the actual screens.
+
 ## Source, fixtures and the library
 
 The importer follows local HTML resources, CSS URLs, static and literal dynamic imports, re-exports, indexed path aliases with one candidate and literal Vite module glob calls. The browser compiler uses pinned offline dependencies. React projects currently use Architect's React and ReactDOM versions. A project may need a compatible dependency supplied as source. Arbitrary computed imports, framework plugins and packages absent from the offline runtime can require adaptation. Review `missing`, dynamic references and build status.
