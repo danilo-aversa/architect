@@ -1,0 +1,105 @@
+// A disposable public browser application. No special adapter, host API,
+// designer annotations, component registrations or build commands.
+import assert from "node:assert/strict";
+import {readFile,writeFile,mkdir} from "node:fs/promises";
+import {join} from "node:path";
+import {execFileSync} from "node:child_process";
+import {randomUUID} from "node:crypto";
+
+export async function makeBrowserExample(data){
+ const dir=join(data,"tickets");
+ await mkdir(dir);
+ const write=(path,text)=>writeFile(join(dir,path),text);
+ await write("index.html",`<!doctype html>
+<html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<style>@import "./base.css"; main { background-image:url(./paper.svg); }</style>
+<title>Review board</title></head>
+<body><main>
+<img width="28" height="28" srcset="badge.svg 1x, large.svg 2x" alt="">
+<h1>Review board</h1>
+<p id="summary">Loading</p>
+<button id="create">Add</button>
+<button id="finish">Finish last</button>
+<button id="remove">Remove last</button>
+<a href="help.html?topic=review">Help</a>
+</main>
+<script type="module">
+import {describe} from "./ui.js";
+const {label}=await (await fetch("./labels.json")).json();
+const summary=document.querySelector("#summary");
+async function render(){
+ const response=await fetch("/api/tasks?sort=title");
+ if(!response.ok){summary.textContent="Offline "+response.status;return;}
+ const tasks=await response.json();
+ summary.textContent=describe(label,tasks);
+ const last=tasks.at(-1);
+ document.querySelector("#create").onclick=()=>save("/api/tasks","POST",{title:"Review schedule"});
+ document.querySelector("#finish").onclick=()=>save("/api/tasks/"+last.id,"PATCH",{completed:true});
+ document.querySelector("#remove").onclick=()=>save("/api/tasks/"+last.id,"DELETE");
+ for (const id of ["finish","remove"])document.getElementById(id).disabled=!last;
+}
+async function save(path,method,payload){
+ const result=await fetch(path,{method,body:JSON.stringify(payload)});
+ if(!result.ok)throw Error("Demo operation failed");
+ await render();
+}
+await render();
+</script></body></html>`);
+ await write("base.css","main{font:18px sans-serif;max-width:560px;margin:auto} h1{font-size:30px}");
+ await write("labels.json",JSON.stringify({label:"Reviews"}));
+ await write("ui.js",'export function describe(label,tasks){ const last=tasks.at(-1); return label+" "+tasks.length+(last?" "+last.title+(last.completed?" done":""):""); }');
+ await write("help.html",'<h1>Review help</h1><a href="index.html">Return to board</a>');
+ for(const [name,size] of [["badge",28],["large",56],["paper",2]]){
+  await write(name+".svg",'<svg xmlns="http://www.w3.org/2000/svg" width="'+size+'" height="'+size+'"><circle cx="12" cy="12" r="11" fill="teal"/></svg>');
+ }
+ return dir;
+}
+
+export async function verifyBrowserExample({root,rescan,client,id,preview,select,screen,observe,snapshot,report}){
+ assert.equal(report.adapter,"browser");
+ assert.equal(report.missing,0);
+ assert.equal(report.files,8);
+ await screen("Reviews 2 Review the prototype");
+ assert.equal(await observe("getComputedStyle(document.querySelector('h1')).fontSize"),"30px");
+ assert.equal(await observe("document.querySelector('img').naturalWidth>0"),true);
+ const target=async key=>({anchor:await observe("document.getElementById('"+key+"').dataset.architectId")});
+ const summary=await target("summary");
+ const reference="architect:element/"+id+"/"+summary.anchor+"?r=1";
+ const resolved=await client.call("resolve_prototype_element",{reference});
+ assert.equal(resolved.path,"index.html");
+ const steps=[];
+ for(const [key,text] of [["create","Reviews 3 Review schedule"],["finish","Reviews 3 Review schedule done"],["remove","Reviews 2 Review the prototype"]]){
+  steps.push({action:"click",...await target(key)},{action:"assertText",...summary,text});
+ }
+ const demo=await preview("1",{viewport:"390x844",element:summary,steps});
+ assert.ok(demo.interactions.every(v=>v.outcome==="pass"),JSON.stringify(demo.interactions));
+ assert.equal(demo.element.text,"Reviews 2 Review the prototype");
+ for(const [scenario,text] of [["empty","Reviews 0"],["unavailable","Offline 503"],["populated","Reviews 2 Review the prototype"]]){
+  await select(scenario);await screen(text);
+ }
+ await snapshot("board");
+ const read=async revision=>client.call("read_prototype_source",{id,revision,path:"index.html"});
+ const before=await read("1");
+ const edit=await client.call("edit_prototype_source",{id,revision:"1",requestId:randomUUID(),
+  operations:[{op:"put",path:"index.html",expectedHash:before.hash,text:before.text.replace("Review board</h1>","Team queue</h1>")}]});
+ await screen("Team queue");
+ assert.equal((await read(edit.revision)).text.includes(summary.anchor),true);
+ await observe("document.querySelector('a').click()");await screen("Review help");
+ await observe("document.querySelector('a').click()");await screen("Team queue");
+ // This test owns the generated directory. Exercise an upstream change to
+ // a different line in the same file while the edited viewer is still open.
+ const path=join(root,"index.html");
+ const upstream=(await readFile(path,"utf8")).replace(">Add</button>",">Add task</button>");
+ await writeFile(path,upstream);
+ const generation=await rescan();
+ const acquire=(operation,params)=>client.call("acquire_prototype",{id,generation,operation,...params});
+ const refreshed=await acquire("refresh",{revision:edit.revision,requestId:randomUUID()});
+ assert.equal(refreshed.acquisition.parsed,1);
+ await screen("Team queue");await screen("Add task");
+ assert.equal((await target("summary")).anchor,summary.anchor);
+ const diff=await acquire("diff",{revision:refreshed.revision,approvedPaths:["index.html"]});
+ assert.match(diff.diff,/Team queue/);assert.doesNotMatch(diff.diff,/data-architect-id/);
+ execFileSync("git",["apply","--check","-"],{input:diff.diff,cwd:root,windowsHide:true});
+ assert.equal(await readFile(path,"utf8"),upstream);
+ console.log("PASS inline modules, CSS, SVG, JSON, scenarios, CRUD replay, navigation, live refresh, stable F1 and diff");
+}

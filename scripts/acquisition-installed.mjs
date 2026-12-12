@@ -12,8 +12,9 @@ import storage from "../apps/desktop/storage.cjs";
 import desktop from "./desktop-test.cjs";
 
 const installation=process.env.ARCHITECT_SMOKE_APP_DIR;
-const root=resolve(process.argv[2]||".");
 const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-import-"));
+const example=process.argv[2]==="--browser-example"?await import("./acquisition-browser-example.mjs"):null;
+const root=example?await example.makeBrowserExample(data):resolve(process.argv[2]||".");
 const locator=join(data,"storage.json");
 storage.saveConfig(locator,storage.ensureDirs(storage.defaults(join(data,"Storage"))),{create:true});
 const env={...desktop.desktopTestEnvironment({locator}),ARCHITECT_TEST_WINDOW_MODE:"background"};
@@ -131,7 +132,17 @@ try {
  console.log("Quality",baseline.viewport);
  const screen=async text=>until(()=>observe("document.body.innerText.includes("+JSON.stringify(text)+")"),text);
  const select=async value=>viewer.getByRole("combobox",{name:"Design scenario"}).selectOption(value);
- if(adapter==="architect"){
+ if(example){
+  const rescan=async()=>{
+   await call("repository.scan",{full:true});
+   const state=await until(async()=>{
+    const result=await call("repository.status");
+    return result.status==="ready"&&result.generation!==generation?result:null;
+   },"fixture change");
+   return state.generation;
+  };
+  await example.verifyBrowserExample({root,rescan,client,id,preview,select,screen,observe,snapshot,report:result.acquisition});
+ }else if(adapter==="architect"){
   assert.equal(result.acquisition.missing,0);
   await verifyOverview(preview,baseline);
   await screen("Current work");

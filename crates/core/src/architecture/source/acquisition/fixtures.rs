@@ -89,6 +89,9 @@ pub(super) fn generate(report: &mut Report) -> Result<BTreeMap<String, String>> 
         .values()
         .flat_map(|s| &s.facts.endpoints)
         .collect::<BTreeSet<_>>();
+    if report.adapter == "browser" && !endpoints.is_empty() {
+        scenarios.push(("unavailable", "Service unavailable"));
+    }
     let setup = format!(
         "(() => {{\nconst endpoints={};\n{}\n{setup}\n}})();\n",
         serde_json::to_string(&endpoints)?,
