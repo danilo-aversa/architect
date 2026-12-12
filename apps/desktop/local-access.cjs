@@ -121,7 +121,7 @@ class LocalAccess {
      }
     }
     const supplied=["context.unified","context.task"].includes(r.method)?{id:r.params.id,query:r.params.query,domains:r.params.domains,perDomain:r.params.perDomain,knownPacketRevision:r.params.knownPacketRevision,architectureOffset:r.params.architectureOffset,budgetBytes:r.params.budgetBytes,grant:{architecture:s.architectureShared,documentId:s.documentId,collaboration:s.collaboration,repositoryScope:s.repositoryScope,registerId:s.registerId,githubScope:s.githubScope,githubEvidence:s.githubEvidence}}:r.params;
-    const blockRequest=["context.blocks.read","document.shared.blocks.read","context.update","document.shared.update"].includes(r.method);
+    const blockRequest=writes.has(r.method)||documentWrites.has(r.method)||["context.blocks.read","document.shared.blocks.read"].includes(r.method);
     const blockAccess={architecture:s.architectureShared,collaboration:s.collaboration,registerId:s.registerId};
     const params={...supplied,projectId:s.projectId,...(blockRequest?{blockAccess}:{}),...(isRegister?{registerId:s.registerId}:{}),...(r.method===registerWrite?{referenceGrant:{architecture:s.architectureShared,collaboration:s.collaboration,documentId:s.documentId}}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{}),...(isArchitecture?{sharedDocumentId:s.documentId,collaborationShared:s.collaboration,architectureWrite:s.architectureWrite}:{}),...(isGithub?{githubScope:s.githubScope,githubEvidence:s.githubEvidence}:{})};
     const result=s.workerSlotId?await this.core.call("coordinator.worker",{projectId:s.projectId,slotId:s.workerSlotId,conversationId:s.workerConversationId,method:r.method,params}):await this.core.call(r.method,params);

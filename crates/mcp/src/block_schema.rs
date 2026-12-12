@@ -43,7 +43,8 @@ enum Payload {
     Reference {
         mode: Mode,
         target: Target,
-        view: Option<String>,
+        /// Required for a register. Select a table or a specific chart type.
+        view: Option<RegisterView>,
     },
     Interactive(Interactive),
 }
@@ -51,6 +52,7 @@ enum Payload {
 #[derive(JsonSchema)]
 #[schemars(inline, deny_unknown_fields)]
 struct Column {
+    #[schemars(extend("format" = "uuid"))]
     id: String,
     title: String,
     r#type: ColumnType,
@@ -68,6 +70,7 @@ enum ColumnType {
 #[derive(JsonSchema)]
 #[schemars(inline, deny_unknown_fields)]
 struct Row {
+    #[schemars(extend("format" = "uuid"))]
     id: String,
     cells: Vec<Scalar>,
 }
@@ -91,6 +94,18 @@ enum ChartType {
 }
 
 #[derive(JsonSchema)]
+#[schemars(inline, rename_all = "lowercase")]
+enum RegisterView {
+    Table,
+    Pie,
+    Donut,
+    Bar,
+    Line,
+    Area,
+    Scatter,
+}
+
+#[derive(JsonSchema)]
 #[schemars(inline)]
 struct Data {
     categories: Vec<String>,
@@ -100,6 +115,7 @@ struct Data {
 #[derive(JsonSchema)]
 #[schemars(inline)]
 struct Series {
+    #[schemars(extend("format" = "uuid"))]
     id: String,
     label: String,
     values: Vec<Option<f64>>,
@@ -196,6 +212,38 @@ pub(super) enum FileEdit {
 mod tests {
     use crate::{schemars, BlockEdit, DocumentSectionUpdate, Update};
     use serde_json::{json, Value};
+
+    #[test]
+    fn create_advertises_only_new_typed_puts() {
+        for schema in [schemars::schema_for!(crate::Create), schemars::schema_for!(crate::DocumentSectionCreate)] {
+            let schema = serde_json::to_value(schema).unwrap();
+            assert!(schema["properties"]["blockEdits"].is_object());
+            let fields = &schema["$defs"]["NewBlock"]["properties"];
+            assert_eq!(fields["id"]["format"], "uuid");
+            assert_eq!(fields["op"]["enum"], json!(["put"]));
+            assert!(fields["afterText"].is_object());
+            let payloads = fields["payload"]["anyOf"].as_array().unwrap();
+            assert!(payloads.iter().all(|v| v["type"] == "object"));
+            let chart = payloads.iter().find(|v| v["properties"]["data"].is_object()).unwrap();
+            assert_eq!(chart["properties"]["data"]["properties"]["series"]["items"]["properties"]["id"]["format"], "uuid");
+            let reference = payloads.iter().find(|v| v["properties"]["target"].is_object()).unwrap();
+            let views = reference["properties"]["view"].to_string();
+            assert!(views.contains("\"line\"") && views.contains("\"table\""));
+            assert!(!views.contains("\"chart\""));
+            assert!(fields.get("blockRevision").is_none());
+            assert!(fields.get("bodyOffset").is_none());
+        }
+        let schema = serde_json::to_value(schemars::schema_for!(crate::Create)).unwrap();
+        let kinds = schema["properties"]["kind"]["enum"].as_array().unwrap();
+        assert!(kinds.contains(&json!("Note")));
+        assert!(!kinds.contains(&json!("table")));
+        let put = json!({"op":"put","id":"a","kind":"diagram","title":"Flow","summary":"","payload":{"source":"graph TD"}});
+        let edit: crate::NewBlock = serde_json::from_value(put.clone()).unwrap();
+        assert_eq!(serde_json::to_value(edit).unwrap(), put);
+        let mut invalid = put;
+        invalid["blockRevision"] = json!("1");
+        assert!(serde_json::from_value::<crate::NewBlock>(invalid).is_err());
+    }
 
     #[test]
     fn both_writers_describe_block_objects_and_typed_cells() {
