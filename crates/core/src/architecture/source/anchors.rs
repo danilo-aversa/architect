@@ -67,10 +67,12 @@ fn jsx(src: &str, ts: bool) -> Result<Vec<Value>> {
 }
 
 fn html(src: &str) -> Vec<Value> {
-    visit_html(src, |_,_,_| {})
+    visit_html(src, |_, _, _, _| {})
 }
 
-pub(super) fn visit_html(src: &str, mut visit: impl FnMut(&str,usize,usize)) -> Vec<Value> {
+// Supply the body of text-only elements so dependency discovery and picker
+// annotations agree on the end of inline code.
+pub(super) fn visit_html(src: &str, mut visit: impl FnMut(&str, usize, usize, &str)) -> Vec<Value> {
     let bytes = src.as_bytes();
     let lower = src.to_ascii_lowercase();
     let mut at = 0;
@@ -149,13 +151,22 @@ pub(super) fn visit_html(src: &str, mut visit: impl FnMut(&str,usize,usize)) -> 
                 candidates.push(val);
             }
         }
-        visit(tag,start,at);
-        for a in candidates {
-            found.push(json!([a, start, at]));
-        }
+        let end = at;
         if ["script", "style", "textarea", "title"].contains(&tag) {
+            // A longer tag name such as </script-card> is still body text.
             let closer = format!("</{tag}");
-            at = lower[at..].find(&closer).map_or(bytes.len(), |n| at + n);
+            at = lower[end..]
+                .match_indices(closer.as_str())
+                .find(|(pos, _)| {
+                    bytes.get(end + pos + closer.len()).is_some_and(|b| {
+                        b.is_ascii_whitespace() || matches!(*b, b'/' | b'>')
+                    })
+                })
+                .map_or(bytes.len(), |(pos, _)| end + pos);
+        }
+        visit(tag, start, end, &src[end..at]);
+        for a in candidates {
+            found.push(json!([a, start, end]));
         }
     }
     found

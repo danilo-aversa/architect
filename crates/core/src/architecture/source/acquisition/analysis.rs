@@ -830,21 +830,13 @@ pub(super) fn inspect_with_seed(path: &str, seed: &str, src: &str) -> Result<(St
     };
     match extension(path) {
         "html" | "htm" => {
-            let lower = src.to_ascii_lowercase();
             let mut scripts = String::new();
-            anchors::visit_html(src, |tag, start, end| {
+            anchors::visit_html(src, |tag, start, end, body| {
                 let raw = &src[start..end];
                 if matches!(tag, "script" | "style") {
-                    let close = if tag == "style" {
-                        "</style"
-                    } else {
-                        "</script"
-                    };
-                    let len = lower[end..].find(close).unwrap_or(src.len() - end);
-                    let body = &src[end..end + len];
                     if tag == "style" {
                         css_imports(body, &mut facts.imports);
-                    } else if SCRIPT_TYPE.captures(&lower[start..end]).is_none_or(|cap| {
+                    } else if SCRIPT_TYPE.captures(&raw.to_ascii_lowercase()).is_none_or(|cap| {
                         matches!(
                             &cap[1],
                             "module" | "text/javascript" | "application/javascript"
@@ -1148,6 +1140,27 @@ mod tests {
         .unwrap();
         assert_eq!(jsx.routes, BTreeSet::from(["#/people".into()]));
         assert_eq!(jsx.resources, BTreeSet::from(["info.html".into()]));
+    }
+
+    #[test]
+    fn longer_closing_names_do_not_end_html_text_or_inline_dependencies() {
+        let html = r#"<title>Guide to </title-bar> and <nav></TITLE>
+        <style>.legend::before{content:"</style-guide><em>Theme</em>"}
+        body{background:url(./paper.svg)}</STYLE >
+        <script type="module">const item="<script-card>Invoice</script-card><button>Open</button>";
+        import {label} from "./summary.js";</ScRiPt>
+        <textarea><textarea-field>Notes</textarea-field><strong>Draft</strong></textarea>
+        <button>Copy sample</button>"#;
+        let (text, facts) = inspect("index.html", html).unwrap();
+        assert_eq!(facts.anchors, 2);
+        assert_eq!(facts.imports, BTreeSet::from(["./paper.svg".into(), "./summary.js".into()]));
+        assert!(text.contains(r#"</script-card><button>Open</button>""#));
+        assert!(text.contains(r#"</style-guide><em>Theme</em>""#));
+        assert!(text.contains("</title-bar> and <nav></TITLE>"));
+        assert!(text.contains("</textarea-field><strong>Draft</strong>"));
+        assert!(text.contains("<textarea data-architect-id="));
+        assert!(text.contains("<button data-architect-id="));
+        assert_eq!(clean(html, &text, &text), html);
     }
 
     #[test]
