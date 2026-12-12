@@ -42,6 +42,20 @@ fn slot_row(r:&Row<'_>)->rusqlite::Result<Value>{
     "conversationId":r.get::<_,String>(6)?,"assignmentId":r.get::<_,Option<String>>(7)?,
     "deliveryId":r.get::<_,Option<String>>(8)?,"revision":r.get::<_,i64>(9)?.to_string(),"updatedAt":r.get::<_,String>(10)?}))
 }
+// Both the work register and the architecture picker bind the folded query at ?2.
+// Keep the indexed number order for browsing. An explicit ID precedes mentions of it.
+pub(super) fn work_search(query: &str) -> String {
+    let first = if query.starts_with("w-") || Uuid::parse_str(query).is_ok() {
+        "(id=?2 COLLATE NOCASE OR printf('w-%04d',number)=?2) DESC,"
+    } else {
+        ""
+    };
+    format!("AND (?2='' OR id=?2 COLLATE NOCASE
+        OR search_text_contains(title||' '||objective||' '||area||' '||printf('W-%04d',number),?2)
+        OR search_text_contains(owner||char(10)||next_action||char(10)||links,?2))
+        ORDER BY {first}number")
+}
+
 /// Resolve a displayed Work ID within this project; worker lookups reveal only assigned items.
 pub(super) fn work_read_id(c: &Connection, project: &str, a: &Value, worker: Option<&str>) -> Result<String> {
     let reference = s(a, "id")?;
@@ -261,8 +275,9 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
       "work.summary"=>{get_project(c,p)?;let mut counts=json!({"Open":0,"In progress":0,"Done":0,"Archived":0});let mut st=c.prepare("SELECT status,count(*) FROM work_items WHERE project_id=? GROUP BY status")?;let rows=st.query_map([p],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;for (status,n) in rows{counts[&status]=json!(n);}Ok(json!({"counts":counts}))},
       "work.list"=>{get_project(c,p)?;let(l,o)=page(a);let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");let status=a.get("status").and_then(Value::as_str).unwrap_or("");ensure!(["","Open","In progress","Done","Archived"].contains(&status),"Invalid work status filter");
-        let mut st=c.prepare(&format!("SELECT {WORK} FROM work_items WHERE project_id=?1 AND (?2='' OR status=?2) AND (?3='' OR search_text_contains(title||' '||objective||' '||area||' '||printf('W-%04d',number),?3)) ORDER BY number LIMIT ?4 OFFSET ?5"))?;
-        let rows=st.query_map(params![p,status,super::fold_search_text(q),l+1,o],work_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(rows,l,o))},
+        let q=super::fold_search_text(q);
+        let mut st=c.prepare(&format!("SELECT {WORK} FROM work_items WHERE project_id=?1 AND (?3='' OR status=?3) {} LIMIT ?4 OFFSET ?5",work_search(&q)))?;
+        let rows=st.query_map(params![p,q,status,l+1,o],work_row)?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(paged(rows,l,o))},
       "work.get"=>work(c,p,id(a,"id")?),
       "chat.list"=>{get_project(c,p)?;let(l,o)=page(a);let filter=a.get("availability").and_then(Value::as_str).unwrap_or("");
         ensure!(["","Free","Reserved","Busy","Suspended"].contains(&filter),"Invalid availability");
@@ -301,6 +316,40 @@ mod tests{
     fn add_work(c:&mut Connection,p:&str)->Value{dispatch(c,"work.save",&json!({"projectId":p,"requestId":uid(),"id":uid(),"title":"Build renderer","objective":"Wire UI","status":"Open","nextAction":"Implement","owner":"","area":"UI","priority":"Normal","links":""})).unwrap()}
     fn add_chat(c:&mut Connection,p:&str,label:&str)->Value{dispatch(c,"chat.create",&json!({"projectId":p,"requestId":uid(),"id":uid(),"label":label,"role":"Development","area":"UI","provider":"ChatGPT","link":""})).unwrap()}
     fn args(p:&str,v:&Value)->Value{json!({"projectId":p,"requestId":uid(),"id":v["id"],"conversationId":v["conversationId"],"revision":v["revision"]})}
+    #[test]
+    fn handoff_search_keeps_direct_ids_ahead_of_mentions_and_filters_before_paging() {
+        let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
+        let p = project(&mut c, "Dispatch");
+        let target = uid();
+        let reference = uid();
+        let mut save = |id: &str, status, action: &str| dispatch(&mut c, "work.save", &json!({
+            "projectId":p,"requestId":uid(),"id":id,"title":"Platform access","objective":"",
+            "nextAction":action,"owner":"Élodie Martin","area":"","status":status,
+            "priority":"Normal","links":format!("Checkpoint {reference}")
+        })).unwrap();
+        let first = save(&uid(), "Archived", &format!("Review W-0002 and {target}"));
+        save(&target, "Open", "Confirm the dépôt");
+
+        for query in ["W-0002", &target.to_ascii_uppercase()] {
+            let mut input = json!({"projectId":p,"query":query,"limit":1});
+            let page = dispatch(&mut c, "work.list", &input).unwrap();
+            assert_eq!(page["items"][0]["id"], target);
+            assert_eq!(page["nextOffset"], 1);
+            input["offset"] = page["nextOffset"].clone();
+            let next = dispatch(&mut c, "work.list", &input).unwrap();
+            assert_eq!(next["items"][0]["id"], first["id"]);
+            assert!(next["nextOffset"].is_null());
+        }
+        for query in ["Elodie Martin", "DEPOT", &reference, "w-0002", &target] {
+            let input = json!({"projectId":p,"query":query,"status":"Open","targetKind":"work","limit":1});
+            for method in ["shared.work.list", "architecture.target.search"] {
+                let page = crate::dispatch(&mut c, method, &input).unwrap();
+                assert_eq!(page["items"][0]["id"], target);
+                assert!(page["nextOffset"].is_null());
+            }
+        }
+    }
+
     #[test]
     fn work_list_folds_accents_before_status_filters_and_paging() {
         let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
