@@ -67,7 +67,12 @@ async function settleAcquisition({freeze=false}={}){
    const layout=[root.scrollWidth,root.scrollHeight,scrollX,scrollY];
    const nodes=document.querySelectorAll("[data-architect-id],button,input,img");
    for(let i=0;i<Math.min(nodes.length,512);i++){
-    const r=nodes[i].getBoundingClientRect();layout.push(r.x,r.y,r.width,r.height);
+    // Before input, measure the SVG viewport. A rotating decorative path
+    // inside it can move forever without changing a single control. Still
+    // measure every sampled node after freezing and compare both PNGs.
+    const node=nodes[i];
+    if(!freeze&&node instanceof SVGElement&&node.ownerSVGElement&&node.closest('[aria-hidden="true"]'))continue;
+    const r=node.getBoundingClientRect();layout.push(r.x,r.y,r.width,r.height);
    }
    const next=layout.join(",");
    frames=!changed&&next===previous&&!pending()&&document.fonts.status==="loaded"?frames+1:0;
@@ -136,8 +141,22 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
  rt.qualityBusy=true;lab.running=true;lab.stopSource=stop;lab.sourcePreview={id:q.id,revision:q.revision,operation:a.operation};
  let stage="build";
  const work=async()=>{
+  // Keep at most one acquired build per grant. Revalidate the exact source
+  // through Core before mounting it. Every capture still gets its own window
+  // and a clean browser store. Never share the live viewer's session.
+  const prior=lab.acquiredBuild;
+  lab.acquiredBuild=undefined;
+  if(prior?.origin===origin&&prior.revision===q.revision){
+   const current=await rt.sourceReader(q)({offset:0,limit:1});check();
+   if(current.revision===q.revision&&current.rootHash===prior.source.rootHash){
+    mounts.set(origin,{projectId:q.projectId,id:q.id,current:q.revision,revisions:new Map([[q.revision,prior.source]])});
+   }
+  }
   const dep=await rt.build(q,{mounts,partition:"architect-source-quality",check,signal:abort.signal});check();
   const source=mounts.get(origin).revisions.get(q.revision),catalogue=source.catalogue;
+  if(source.manifest.provenance?.acquisition==="repository-v1"&&source.rootHash){
+   lab.acquiredBuild={origin,revision:q.revision,source};
+  }
   if(a.operation==="status"){
    stage="catalogue";
    const {offset=0,limit=12}=options.discover??{},items=dep.scenarios.slice(offset,offset+limit);
