@@ -1,7 +1,7 @@
 {
   "version": "0.24.4",
-  "build": "252",
-  "commit": "f623713b1bd1200c004bccee0c855829d5892f0eaaba9033bfbab2f68a97740f",
-  "sha256": "f7e39dc8e16fea27c9ac53e5ea20add73df15bdc2bdbe7c62fcf30bb8a034b2c",
-  "scenario": "routes-decisions"
+  "build": "255",
+  "commit": "f8435240185d1e61ba87f8df78733897e38dd2d42e88941e0e095553b8852df2",
+  "sha256": "bfb07391cf6efde1ed8a01a5a698ca32ca27db4a262ed1598f67690179adcc57",
+  "scenario": "workrefs"
 }

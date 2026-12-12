@@ -994,6 +994,86 @@ async function decisionsJourney(){
     console.log("PASS 26 links, local correction history, visible trail and all predecessor pages on transferred workspace after restart");
   }finally{await reader?.close();}
 }
+async function workReferenceJourney(){
+  await start("handover");
+  const {id:projectId}=await call("project.create",{name:"Depot overflow",root:null});
+  const target=randomUUID(),other=randomUUID(),upper=target.toUpperCase();
+  const work={projectId,title:"Review quay contracts",objective:"Reconcile manifests",area:"Logistics",status:"Open",
+    nextAction:"Read W-0044 and "+upper,owner:"Dispatch",priority:"Normal",links:""};
+  for(let i=1;i<=43;i++)await call("work.save",{...work,id:i===1?other:randomUUID(),requestId:randomUUID(),
+    status:i%2?"Open":"Archived",title:work.title+" "+i});
+  const chosen=await call("work.save",{...work,id:target,requestId:randomUUID(),nextAction:"Contrôler le quai 🚚",
+    owner:"Élodie Martin",links:"Dépôt-026"});
+  assert.equal(chosen.workId,"W-0044");
+  const draft=await call("chat.create",{projectId,requestId:randomUUID(),id:randomUUID(),label:"Dock planner",
+    role:"Maintainer",area:"Logistics",provider:"ChatGPT",link:""});
+  await call("chat.reserve",{projectId,id:draft.id,revision:draft.revision,requestId:randomUUID(),
+    conversationId:draft.conversationId,brief:"Update bay assignment",workIds:[target]});
+  const access=async()=>{
+    const [normal,worker]=await page.evaluate(async({projectId,workerSlotId,workerConversationId})=>{
+      await window.architect.mcpSelectProject(projectId);
+      const a=await window.architect.mcpEnable(projectId,false,{collaboration:true},"local");
+      const b=await window.architect.workerEnable(projectId,{workerSlotId,workerConversationId},"local");
+      return [a.configPath,b.configPath];
+    },{projectId,workerSlotId:draft.id,workerConversationId:draft.conversationId});
+    const clients=[normal,worker].map(path=>openPrototypeMcp(join(dest,"resources","core","architect-mcp.exe"),path));
+    for(const client of clients)await client.start();
+    assert.equal((await clients[0].call("project_overview",{})).projectId,projectId);
+    return clients;
+  };
+  const faults=[];
+  async function check(stage){
+    const [agent,worker]=await access();
+    try{
+      for(const query of [upper,"w-0044","Elodie Martin","controler","depot-026"]){
+        const filter={query,limit:1,status:"Open"};
+        const local=await call("work.list",{projectId,...filter});
+        const picker=await call("architecture.target.search",{projectId,query,limit:1,targetKind:"work"});
+        const list=await agent.call("list_work_items",filter);
+        for(const view of [local,picker,list])assert.equal(view.items[0].id,target,query);
+      }
+      const paged=async fn=>{
+        let offset=0;
+        const ids=[];
+        do{
+          const data=await fn({query:upper,limit:6,offset});
+          ids.push(...data.items.map(x=>x.id));
+          assert.ok(ids.length<=44);
+          offset=data.nextOffset;
+        }while(offset!=null);
+        return ids;
+      };
+      const api=await paged(args=>agent.call("list_work_items",{...args,status:"Open",budgetBytes:1300}));
+      const picker=await paged(args=>call("architecture.target.search",{projectId,...args,targetKind:"work"}));
+      assert.equal(new Set(api).size,23);
+      assert.deepEqual(picker,api);
+      assert.equal(api[0],target);
+      console.log("PASS work search",stage,"direct ID before 22 active mentions, full paging, owner, links and next action");
+      for(const [client,method,scope] of [[agent,"get_work_item","project"],[agent,"context_for_task","project"],
+        [worker,"assigned_work","worker"],[worker,"context_for_task","worker"]]){
+        const get=async id=>client.raw(method,{id,budgetBytes:4096});
+        if(scope==="worker")for(const id of [other,other.toUpperCase(),"W-0001"])assert.equal((await get(id)).isError,true);
+        for(const id of [target,"W-0044",upper]){
+          const response=await get(id);
+          if(response.isError&&id===upper){
+            faults.push([stage,method,scope]);
+            console.log("Unresolved Work UUID",stage,method,scope,response.content[0].text);
+            continue;
+          }
+          assert.ok(!response.isError,JSON.stringify(response.content));
+          const data=JSON.parse(response.content[0].text);
+          assert.equal((data.record??data.work).id,target);
+        }
+      }
+    }finally{await agent.close();await worker.close();}
+  }
+  await check("original");
+  await app.close();
+  await start("handover",false);
+  await check("restart");
+  assert.deepEqual(faults,[],"Uppercase UUID returned by search should identify the same item on read");
+  console.log("PASS UUID and Work ID reads for both grants, unrelated assignments refused");
+}
 async function githubJourney(){
   await start("triage");
   const {id:projectId}=await call("project.create",{name:"Upstream dispatch triage",root:null});
@@ -1404,6 +1484,7 @@ try {
   else if(expected.scenario==="coordination") await coordinationJourney();
   else if(expected.scenario==="maintenance") await maintenanceJourney();
   else if(expected.scenario==="github") await githubJourney();
+  else if(expected.scenario==="workrefs") await workReferenceJourney();
   else if(expected.scenario==="register") await registerJourney();
   else if(expected.scenario==="blocks") await blocksJourney();
   else if(expected.scenario==="register-graph"){
