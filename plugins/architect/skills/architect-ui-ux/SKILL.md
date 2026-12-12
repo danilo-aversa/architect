@@ -18,7 +18,7 @@ Use Design format: goal / context / applicable catalogue IDs + revisions / direc
 
 ## Study a state transition
 
-Pick a specific question for the preview. Exercise the transition in both directions where meaningful, including a loss of confirmation, stale data or an unchanged value. Check the visible consequence and what disappears. Keep private state out of the guest even when a control hides it. Use stable element anchors and the same saved revision for comparable steps. Record viewport, fixture, omitted dependencies and any manual findings. A passing desktop capture leaves phone behavior untested.
+Pick a specific question for the preview. Exercise the transition in both directions where meaningful, including a loss of confirmation, stale data or an unchanged value. Check the visible consequence and what disappears. Keep private state out of the guest even when a control hides it. Use stable element anchors and the same saved revision for comparable steps. Record viewport, fixture, omitted dependencies and any manual findings. Choose a source preview size from `ui_list.sourceViewports` when available. The separate `viewports` list covers desktop screens. On a host advertising `390x844`, verify the portrait state with the same interaction and inspect the capture. Record device and touch behavior separately. If the preset is unavailable, state which sizes were actually tested.
 
 ## Executable prototypes
 
