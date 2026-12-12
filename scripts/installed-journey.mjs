@@ -58,7 +58,64 @@ const importFile = async () => {
   await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},file);
   return page.evaluate(()=>window.architect.importPortableProject());
 };
-try {
+async function repositoryJourney() {
+  const {default:ts}=await import("typescript");
+  const source=join(root,"web");
+  await mkdir(source);
+  const files=new Map();
+  for(const extension of ["ts","tsx"]) {
+    for(const [name,condition] of [["dense","dim?.5:1"],["spaced","dim ? .5 : 1"],["zero","dim?0.5:1"]]) {
+      const file=name+"."+extension;
+      const expr=extension==="ts"?condition:"<div style={{opacity:"+condition+"}} />";
+      const code="export function opacity(dim:boolean){return "+expr+"}";
+      assert.equal(ts.createSourceFile(file,code,ts.ScriptTarget.Latest).parseDiagnostics.length,0);
+      files.set(file,code);
+      await writeFile(join(source,file),code);
+    }
+  }
+  console.log("TypeScript",ts.version,"parsed all six fixture files");
+  await start("index");
+  const {id:projectId}=await call("project.create",{name:"Fleet map UI",root:source});
+  async function inspect(label,full) {
+    await call("repository.scan",{projectId,full});
+    let status;
+    for(let i=0;i<150;i++){
+      status=await call("repository.status",{projectId});
+      if(status.status!=="scanning")break;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    assert.equal(status.status,"ready");
+    assert.equal(status.files,files.size);
+    const {items}=await call("repository.semantic.search",{
+      projectId,query:"opacity",kind:"symbols",matchMode:"exact",limit:8,generation:status.generation
+    });
+    const matches=items.map(item=>item.path).sort();
+    console.log("Search",label,JSON.stringify({generation:status.generation,parser:status.parserVersion,
+      incomplete:status.semanticPartialFiles,matches}));
+    for(const {path,range} of items) {
+      assert.equal(Buffer.from(files.get(path)).subarray(range.startByte,range.endByte).toString(),"opacity");
+    }
+    return matches;
+  }
+  const initial=await inspect("compact",true);
+  await app.close();
+  await start("index",false);
+  const warm=await inspect("after restart",false);
+  assert.deepEqual(warm,initial);
+  for(const [path,code] of files) {
+    if(!path.startsWith("dense."))continue;
+    const updated=code.replace("dim?.5:1","dim ? .5 : 1");
+    await writeFile(join(source,path),updated);
+  }
+  const control=await inspect("whitespace change",false);
+  assert.deepEqual(control,[...files.keys()].sort());
+  for(const [path,code] of files)if(path.startsWith("dense."))await writeFile(join(source,path),code);
+  const reverted=await inspect("compact restored",true);
+  assert.deepEqual(reverted,initial);
+  assert.deepEqual(initial,control,"Valid compact conditionals must preserve all declarations");
+  console.log("PASS exact symbol matches, restart, incremental edit, full rescan and UTF-8 byte ranges");
+}
+async function portableJourney() {
   await start("source");
   const button = name=>page.getByRole("button",{name,exact:true}).first();
   await button("Select project").click();
@@ -110,6 +167,11 @@ try {
   assert.deepEqual((await call("note.list",{projectId,query:"retrywindow"})).items.map(n=>n.id),[key.id]);
   assert.equal((await call("note.list",{projectId:keep.id,query:"retrywindow"})).items.length,0);
   console.log("PASS restart, retained destination, project scope, root removal, Unicode, history and search");
+}
+try {
+  if(expected.scenario==="repository") await repositoryJourney();
+  else if(expected.scenario==="portable") await portableJourney();
+  else throw Error("Unknown installed scenario");
 } finally {
   await app?.close();
 }
