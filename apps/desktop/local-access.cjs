@@ -1,6 +1,6 @@
 // Explicit, revocable local MCP connection to the existing single-writer core.
 const {createServer}=require("node:net");
-const {randomBytes,timingSafeEqual}=require("node:crypto");
+const {createHash,randomBytes,timingSafeEqual}=require("node:crypto");
 const {writeFileSync,renameSync,rmSync,existsSync,statSync,readFileSync}=require("node:fs");
 const {join}=require("node:path");
 const {previewContract}=require("./lab-source-interactions.cjs");
@@ -89,6 +89,20 @@ class LocalAccess {
     if(!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&(architectureReads.has(r.method)||s.architectureWrite&&architectureWrites.has(r.method)))&&!(s.documentId&&(documentReads.has(r.method)||(s.documentWrite&&documentWrites.has(r.method))))&&!(s.githubScope&&isGithub)&&!(s.workerSlotId&&workerMethods.has(r.method))&&!(s.direction&&directionMethods.has(r.method)))return deny("Operation not enabled for this connection");
     if(isRegister&&r.params.registerId!=null&&r.params.registerId!==s.registerId)return deny("Register scope mismatch");
     if(isDocument&&r.params.documentId!=null&&r.params.documentId!==s.documentId)return deny("Document scope mismatch");
+    if(r.method===acquire){
+     delete r.params.evidence;
+     if(r.params.captureIds!=null){
+      if(!s.lab)return deny("Enable Lab for capture references");
+      if(r.params.operation!=="diff"||!r.params.handoff||!Array.isArray(r.params.captureIds)||r.params.captureIds.length>6)throw Error("Select at most six captures for a diff handoff");
+      r.params.evidence=r.params.captureIds.map(id=>{
+       const v=s.lab.get(id);
+       if(v.prototypeId!==r.params.id||v.revision!==r.params.revision||v.conditions?.readiness.status!=="settled")throw Error("Choose settled evidence for this exact design revision");
+       return {id:v.id,sha256:v.sha256,screen:v.screen,theme:v.theme,viewport:v.viewport,recipeHash:v.conditions.recipeHash,
+        profile:v.conditions.profile.resolved,ruleSnapshot:createHash("sha256").update(JSON.stringify(v.quality.rules)).digest("hex"),
+        rules:v.quality.rules.slice(0,8),element:v.elementEvidence};
+      });
+     }
+    }
     const supplied=["context.unified","context.task"].includes(r.method)?{id:r.params.id,query:r.params.query,domains:r.params.domains,perDomain:r.params.perDomain,knownPacketRevision:r.params.knownPacketRevision,architectureOffset:r.params.architectureOffset,budgetBytes:r.params.budgetBytes,grant:{architecture:s.architectureShared,documentId:s.documentId,collaboration:s.collaboration,repositoryScope:s.repositoryScope,registerId:s.registerId,githubScope:s.githubScope,githubEvidence:s.githubEvidence}}:r.params;
     const blockRequest=["context.blocks.read","document.shared.blocks.read","context.update","document.shared.update"].includes(r.method);
     const blockAccess={architecture:s.architectureShared,collaboration:s.collaboration,registerId:s.registerId};

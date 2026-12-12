@@ -282,6 +282,8 @@ pub struct Discovery {
 enum AcquisitionOperation {
     Discover,
     Import,
+    Plan,
+    Preview,
     Refresh,
     Diff,
     Publish,
@@ -304,6 +306,14 @@ pub struct AcquirePrototype {
     component: Option<String>,
     /// Explicitly approve repository-relative text paths to edit, delete or create from this revision.
     approved_paths: Option<Vec<String>>,
+    /// Pin the exact read-only plan on preview or refresh and on paged continuation.
+    plan_hash: Option<String>,
+    /// Fresh prototype UUID for an isolated combined preview. Never overwrites the design.
+    candidate_id: Option<String>,
+    /// Optional accepted settled screenshot IDs from this same Lab grant and design revision.
+    capture_ids: Option<Vec<String>>,
+    /// Include pinned handoff metadata with the first selected diff page.
+    handoff: Option<bool>,
     offset: Option<u64>,
     budget_bytes: Option<u32>,
 }
