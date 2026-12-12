@@ -58,7 +58,15 @@ pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
                 let meta = json!({"projectId":p,"id":slot,"revision":bound["revision"]});
                 return shared::field_window(params,"handoffNote",&collaboration::handoff_note(c,&bound)?,meta);
             }
-            shared::collaboration(c,"shared.chat.get",&args,Some(&bound))
+            let mut view = shared::collaboration(c,"shared.chat.get",&args,Some(&bound))?;
+            // Only the host knows the connection's grant. Preserve the entire handoff first.
+            if let Some(shared) = a["repositoryShared"].as_bool().filter(|_| params["field"].is_null()) {
+                view["repositoryShared"] = json!(shared);
+                if !context::fits(&view, context::budget(&args))? {
+                    view.as_object_mut().unwrap().remove("repositoryShared");
+                }
+            }
+            Ok(view)
         },
         "context.task"=>discovery::task_for(c,params,Some(&bound)),
         "coordinator.assigned"=>{
@@ -136,12 +144,15 @@ mod tests{
         state = collaboration::dispatch(c,"chat.handoff",&json!({"projectId":p,"requestId":uid(),
             "id":slot,"conversationId":state["conversationId"],"revision":state["revision"],
             "note":"Use the east hall.","provider":"","link":""}))?;
-        let read = |c: &mut Connection, b: usize| worker(c,&json!({"projectId":p,"slotId":slot,
+        let read = |c: &mut Connection, b: usize| worker(c,&json!({"projectId":p,"slotId":slot,"repositoryShared":false,
             "conversationId":state["conversationId"],"method":"coordinator.current",
-            "params":{"projectId":p,"budgetBytes":b}}));
+            "params":{"projectId":p,"budgetBytes":b,"repositoryShared":true}}));
         for b in [1024,1280,1536,1792,2048,2304,2560,3072,6144] {
             let r = read(c,b)?;
             assert!(context::fits(&r,b)?);
+            if b == 6144 || r.get("repositoryShared").is_some() {
+                assert_eq!(r["repositoryShared"], false);
+            }
             assert_eq!(r["record"]["handoffNote"],"Use the east hall.", "budget {b}");
             if let Some(items) = r["record"]["linkedWorkIds"].as_array() {
                 assert_eq!(items.len(),16);
