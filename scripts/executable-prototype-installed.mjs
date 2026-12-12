@@ -15,7 +15,13 @@ const installation=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpack
 const artifactDir=resolve("artifacts/ui/executable-prototypes");
 await mkdir(artifactDir,{recursive:true});
 const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-source-installed-"));
-const config=storage.ensureDirs(storage.defaults(join(data,"Storage")));
+const configured=storage.defaults(join(data,"Storage"));
+if(process.platform==="win32"){
+ // Exercise IndexedDB at the cache path length that reproduced the Windows failure.
+ const padding=Math.max(0,103-configured.paths.cache.length);
+ configured.paths.cache+="x".repeat(padding);
+}
+const config=storage.ensureDirs(configured);
 const locator=join(data,"Architect.storage.json");
 storage.saveConfig(locator,config,{create:true});
 const systemPaste=process.env.GITHUB_ACTIONS==="true"&&process.env.ARCHITECT_QA_SYSTEM_PASTE==="1";
