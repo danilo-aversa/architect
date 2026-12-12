@@ -100,14 +100,23 @@ pub(super) fn field_window(a:&Value,field:&str,value:&Value,mut meta:Value)->Res
     };
     ensure!(offset==0||a["revision"].is_string(),"Supply the record revision for field continuation");
     let Some(text)=value.as_str() else {meta["value"]=value.clone();return bounded(meta,b);};
-    let start=text_start(text,offset)?;
-    context::bounded_text(&text[start..], b, |part| {
+    let (start, limit) = if field == "body" && a.get("heading").is_some() {
+        ensure!(offset >= 0, "Use an absolute bodyOffset with heading");
+        let range = documents::heading_range(text, crate::field(a,"heading",256,true)?.trim())?;
+        let start = if offset == 0 { range.start } else { text_start(text,offset)? };
+        ensure!(range.contains(&start), "Offset outside the requested Markdown section");
+        meta["sectionEndByte"] = json!(range.end);
+        (start, range.end)
+    } else {
+        (text_start(text,offset)?, text.len())
+    };
+    context::bounded_text(&text[start..limit], b, |part| {
         let end = start + part.len();
         let mut candidate = meta.clone();
         candidate["value"] = json!(part);
         candidate["bodyOffset"] = json!(start);
         candidate["totalBytes"] = json!(text.len());
-        candidate["nextOffset"] = json!((end < text.len()).then_some(end));
+        candidate["nextOffset"] = json!((end < limit).then_some(end));
         candidate
     }, "field window")
 }

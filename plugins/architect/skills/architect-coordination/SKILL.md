@@ -31,7 +31,9 @@ For a design handoff, link the observation, proposal and responsible component. 
 
 Check that a successor can reach the decisive evidence through the assigned scope. If a linked section is optional and outside it, point to an accessible observation and decision. If it is essential, identify the missing source and continue independent checks. Avoid duplicating an entire document in the brief.
 
-For a source-dependent assignment give one verified path and marker. Use the first required lookup as the check of the recipient’s access. A tool list alone establishes no access. In an isolated rehearsal, finish indexing the authorized copy before issuing a test connection that shares it. Record any source details supplied by the coordinator separately from the worker’s own reads.
+For a source-dependent assignment give one verified path and marker. On a worker connection inspect the top-level `current_chat.repositoryShared` when present. False means this connection lacks repository sharing. Use other visible evidence and identify the gap. True still requires a matching file and revision. If omitted, use the first needed lookup to check access. A small budget can omit the flag even when the handoff fits. Stop after a sharing denial. In an isolated rehearsal, finish indexing before issuing the test connection. Record any source details supplied by the coordinator separately from the worker’s own reads.
+
+Keep revision values in their returned JSON type when quoting a brief. A numeric-looking string such as `"1"` must stay quoted on a client that expects a string. Identify whose revision it is. The slot, Work Item and linked Requirement can all have different revisions.
 
 For parallel implementation, give each owner the shared contract ID and revision, their files and the exact boundary they consume. Include the provider's exported function, argument order, missing result and error precedence when relevant. Assign the joint scenario to a reader who can derive the expected outcome from the contract independently. Distinguish files delivered, checks actually run and behavior observed together.
 

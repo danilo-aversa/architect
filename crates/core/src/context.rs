@@ -346,7 +346,7 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let n=id(a,"id")?;let note=visible_note(c,p,n)?;
     if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(note["revision"]==expected,"Record changed; retrieve current summary");}
     if a.get("sinceRevision").is_some() {
-        ensure!(a.get("field").is_none(),"Read a field or compare body revisions");
+        ensure!(a.get("field").is_none() && a.get("heading").is_none(),"Read a field or compare body revisions");
         return body_diff::read(c,a,&note);
     }
     ensure!(a.get("diffOffset").is_none(),"diffOffset requires sinceRevision");
@@ -368,6 +368,10 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
         }
         identity
     };
+    if a.get("heading").is_some() {
+        ensure!(a["field"].is_null() || a["field"]=="body", "A Markdown heading selects the body");
+        return shared::field_window(a,"body",&note["body"],compact_identity());
+    }
     if let Some(selected) = a.get("field") {
         let field = selected.as_str().context("Invalid Knowledge field")?;
         ensure!(matches!(field,"title"|"summary"|"body"),"Choose title, summary or body");
@@ -975,6 +979,38 @@ mod tests{
         let full = get(&c, &args)?;
         assert!(full["title"].is_string() && full["summary"].is_string());
         assert_eq!(full["body"], body);
+        Ok(())
+    }
+
+    #[test]
+    fn heading_windows_pin_absolute_offsets_and_stop_at_the_next_peer() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c,"Review");
+        let before = "# Report\r\n~~~md\r\n## Limits\r\n~~~\r\n> ## Limits\r\n\r\n";
+        let section = format!("  ## Limits ##\r\n{}\r\n### Notes\r\nRetain this.\r\n", "Δ 🚉 \"\\\n".repeat(90));
+        let body = format!("{before}{section}## Next\r\nOther evidence.");
+        let note = add(c,&p,"Night shift","AI",&body);
+        let mut args = json!({"projectId":p,"id":note["id"],"heading":"Limits","budgetBytes":496});
+        let mut text = String::new();
+        loop {
+            let page = get(c,&args)?;
+            assert!(fits(&page,496)?);
+            assert_eq!(page["bodyOffset"], before.len()+text.len());
+            assert_eq!(page["totalBytes"], body.len());
+            assert_eq!(page["sectionEndByte"], before.len()+section.len());
+            let chunk = s(&page,"value")?;
+            assert!(!chunk.is_empty());
+            text.push_str(chunk);
+            if page["nextOffset"].is_null() { break; }
+            args["bodyOffset"] = page["nextOffset"].clone();
+            if args["revision"].is_null() { assert!(get(c,&args).is_err()); }
+            args["revision"] = page["revision"].clone();
+        }
+        assert_eq!(text, section);
+        for offset in [-1, 1, body.find('🚉').unwrap() as i64+1, (before.len()+section.len()) as i64] {
+            args["bodyOffset"] = json!(offset);
+            assert!(get(c,&args).is_err());
+        }
         Ok(())
     }
 
