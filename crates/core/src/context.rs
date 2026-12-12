@@ -48,17 +48,25 @@ pub(super) fn rules_with_position(c:&Connection,a:&Value)->Result<(Value,String)
     let mut st=c.prepare("SELECT id,title,revision,COALESCE(rule_area,''),body FROM notes WHERE project_id=? AND kind='Rule' AND visibility='AI' AND archived=0 AND (COALESCE(rule_area,'')='' OR lower(rule_area)=lower(?)) ORDER BY CASE WHEN COALESCE(rule_area,'')='' THEN 0 ELSE 1 END,title,id LIMIT ? OFFSET ?")?;
     let rows=st.query_map(params![p,area,limit+1,offset],|r|{
         let title:String=r.get(1)?;let area:String=r.get(3)?;let body:String=r.get(4)?;
-        let excerpt=clip(&body,256);
-        Ok(json!({"id":r.get::<_,String>(0)?,"title":clip(&title,120),"revision":r.get::<_,i64>(2)?.to_string(),"ruleArea":area,"excerpt":excerpt,"detailOnRequest":excerpt.len()<body.len()}))
+        let preview = clip(&title, 120);
+        let excerpt = clip(&body, 256);
+        let clipped = preview.len() < title.len() || excerpt.len() < body.len();
+        Ok(json!({"id":r.get::<_,String>(0)?,"title":preview,"revision":r.get::<_,i64>(2)?.to_string(),
+            "ruleArea":area,"excerpt":excerpt,"detailOnRequest":clipped}))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let envelope=|items:&Vec<Value>|json!({"projectId":p,"ruleArea":area,"changeCursor":seq.to_string(),"items":items,"nextCursor":if items.len()<rows.len(){Some(cursor(p,&key,&position,offset+items.len() as i64))}else{None}});
+    let envelope=|items:&[Value]|json!({"projectId":p,"ruleArea":area,"changeCursor":seq.to_string(),"items":items,"nextCursor":if items.len()<rows.len(){Some(cursor(p,&key,&position,offset+items.len() as i64))}else{None}});
     let mut list=Vec::new();
     for row in rows.iter().take(limit as usize){
         list.push(row.clone());if !fits(&envelope(&list),b)?{
-            list.pop();if list.is_empty(){
-                list.push(json!({"id":row["id"],"revision":row["revision"],"title":clip(row["title"].as_str().unwrap_or(""),64),"detailOnRequest":true}));
-                ensure!(fits(&envelope(&list),b)?,"Budget too small for rule pointer");
-            }break;
+            list.pop();
+            if list.is_empty() {
+                let title = clip(s(row, "title")?, 64);
+                let page = bounded_text(title, b, |part| envelope(&[json!({
+                    "id":row["id"],"revision":row["revision"],"title":part,"detailOnRequest":true
+                })]), "rule pointer")?;
+                return Ok((page, position));
+            }
+            break;
         }
     }
     Ok((bounded(envelope(&list),b)?,position))
@@ -152,24 +160,36 @@ fn clipped_fields(preview: &Value, title: &str, summary: &str) -> Vec<&'static s
 // Complete a metadata preview when it fits. Otherwise identify exactly which
 // fields were shortened, making room for the markers in the same footprint.
 pub(super) fn fit_metadata(preview: &mut Value, title: &str, summary: &str, budget: usize) -> Result<()> {
-    let truncated = clipped_fields(preview, title, summary);
-    if truncated.is_empty() { return Ok(()); }
-    let mut full = preview.clone();
-    full["title"] = json!(title);
-    full["summary"] = json!(summary);
+    let candidate = |short_title: &str, short_summary: &str| {
+        let mut item = preview.clone();
+        item["title"] = json!(short_title);
+        item["summary"] = json!(short_summary);
+        let truncated = clipped_fields(&item, title, summary);
+        if !truncated.is_empty() {
+            item["truncatedFields"] = json!(truncated);
+        }
+        item
+    };
+    let full = candidate(title, summary);
     if fits(&full, budget)? {
         *preview = full;
         return Ok(());
     }
-    preview["truncatedFields"] = json!(truncated);
-    let mut excess = wire_size(preview)?.saturating_sub(budget);
-    for key in truncated.into_iter().rev() {
-        if excess == 0 { break; }
-        let text = s(preview, key)?;
-        let shorter = clip(text, text.len().saturating_sub(excess));
-        excess = excess.saturating_sub(text.len() - shorter.len());
-        preview[key] = json!(shorter);
+
+    // Size the actual serialized preview, including its field list and JSON escapes.
+    let short_title = s(preview, "title")?;
+    let short_summary = s(preview, "summary")?;
+    // When only a long title was clipped, keep the already complete summary if possible.
+    if short_title != title && short_summary == summary {
+        if let Ok(item) = bounded_text(short_title, budget, |part| candidate(part, summary), "metadata title") {
+            *preview = item;
+            return Ok(());
+        }
     }
+    *preview = bounded_text(short_summary, budget, |part| candidate(short_title, part), "metadata summary")
+        .or_else(|_| bounded(candidate(short_title, ""), budget))
+        .or_else(|_| bounded_text(short_title, budget, |part| candidate(part, ""), "metadata title"))
+        .or_else(|_| bounded(candidate("", ""), budget))?;
     Ok(())
 }
 
@@ -318,11 +338,18 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
                     list[0]["occurredOn"]=date.clone();
                     if !fits(&envelope(&list),b)? { list[0].as_object_mut().unwrap().remove("occurredOn"); }
                 }
-                if preview.len() < title.len() {
+                if preview.len() < title.len() || !fits(&envelope(&list), b)? {
                     list[0]["truncatedFields"] = json!(["title"]);
-                    // Make room for the marker without dropping an existing date or successor.
-                    let excess = wire_size(&envelope(&list))?.saturating_sub(b);
-                    list[0]["title"] = json!(clip(preview, preview.len().saturating_sub(excess)));
+                    // Escaping can expand even a short title. Fit the complete page with its cursor.
+                    let page = |part: &str| {
+                        let mut hit = list[0].clone();
+                        hit["title"] = json!(part);
+                        envelope(&[hit])
+                    };
+                    if let Ok(result) = bounded_text(preview, b, page, "search title") {
+                        return Ok(result);
+                    }
+                    list[0]["title"] = json!("");
                 }
                 ensure!(fits(&envelope(&list),b)?,"Budget too small");
                 // A compact hit can still lead straight to the matching passage.
@@ -345,6 +372,18 @@ fn search(c:&Connection,a:&Value)->Result<Value>{
 fn get(c:&Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let n=id(a,"id")?;let note=visible_note(c,p,n)?;
     if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(note["revision"]==expected,"Record changed; retrieve current summary");}
+    check_record_pin(c, p, a, &note)?;
+    let mut result = record_view(c, a, p, n, note)?;
+    if a["trackRevisions"] == true {
+        result["revisionPin"] = match a.get("revisionPin") {
+            Some(pin) => pin.clone(),
+            None => json!(record_pin(c, p, &result)?),
+        };
+    }
+    Ok(result)
+}
+
+fn record_view(c:&Connection,a:&Value,p:&str,n:&str,note:Value)->Result<Value>{
     if a.get("sinceRevision").is_some() {
         ensure!(a.get("field").is_none(),"Read a field or compare body revisions");
         return body_diff::read(c,a,&note);
@@ -401,8 +440,20 @@ fn get(c:&Connection,a:&Value)->Result<Value>{
     }else{
         let mut preview=base.clone();
         preview["bodyAvailable"]=json!(!body.is_empty());
-        fit_metadata(&mut preview,s(&note,"title")?,s(&note,"summary")?,b)?;
-        if fits(&preview,b)? { return Ok(preview); }
+        let title = s(&note, "title")?;
+        let summary = s(&note, "summary")?;
+        if fit_metadata(&mut preview, title, summary, b).is_ok() {
+            return Ok(preview);
+        }
+        let mut compact = compact_identity();
+        for key in ["title", "summary", "bodyAvailable", "occurredOn", "ruleArea"] {
+            if let Some(value) = preview.get(key) {
+                compact[key] = value.clone();
+            }
+        }
+        if fit_metadata(&mut compact, title, summary, b).is_ok() {
+            return Ok(compact);
+        }
         if base.get("supersededBy").is_some() {
             let mut identity=compact_identity();
             identity["bodyAvailable"]=json!(!body.is_empty());
@@ -443,6 +494,60 @@ fn feed_key(epoch: &str, witness: Option<&[u8]>) -> String {
     let Some(witness) = witness else { return epoch.to_owned(); };
     let digest = Sha256::new().chain_update(epoch.as_bytes()).chain_update(witness).finalize();
     format!("{digest:x}")[..24].to_owned()
+}
+
+// Avoid rescanning the change feed or rehashing a section's blocks on every
+// page. Keep only the last observed version per parent on this connection.
+pub(super) fn install_revision_cache(c: &Connection) -> Result<()> {
+    c.execute_batch("CREATE TEMP TABLE record_pins(
+        project_id TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL,
+        pin TEXT NOT NULL, PRIMARY KEY(project_id,kind,id)
+    ) WITHOUT ROWID")?;
+    Ok(())
+}
+
+pub(super) fn cached_pin(
+    c: &Connection, p: &str, kind: &str, n: &str, revision: &str,
+    compute: impl FnOnce() -> Result<String>,
+) -> Result<String> {
+    let cached = c.prepare_cached(
+        "SELECT pin FROM temp.record_pins WHERE project_id=? AND kind=? AND id=? AND revision=?"
+    )?.query_row(params![p, kind, n, revision], |r| r.get(0)).optional()?;
+    if let Some(pin) = cached {
+        return Ok(pin);
+    }
+    let pin = compute()?;
+    c.prepare_cached("INSERT OR REPLACE INTO temp.record_pins VALUES(?,?,?,?,?)")?
+        .execute(params![p, kind, n, revision, pin])?;
+    Ok(pin)
+}
+
+// Each shared record revision already has a distinct change witness.
+// The project epoch also distinguishes portable imports and older histories
+// that predate witnesses. Edits to unrelated records leave this key intact.
+pub(super) fn record_pin(c: &Connection, p: &str, record: &Value) -> Result<String> {
+    let n = id(record, "id")?;
+    let revision = s(record, "revision")?;
+    cached_pin(c, p, "knowledge", n, revision, || {
+        let mut statement = c.prepare_cached(
+            "SELECT hex(ai_epoch), (SELECT witness FROM ai_changes
+                WHERE project_id=?1 AND entity_id=?2 AND revision=?3
+                ORDER BY seq DESC LIMIT 1) FROM projects WHERE id=?1"
+        )?;
+        let (epoch, witness): (String, Option<Vec<u8>>) = statement.query_row(
+            params![p, n, revision],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok(feed_key(&epoch, witness.as_deref()))
+    })
+}
+
+fn check_record_pin(c: &Connection, p: &str, a: &Value, record: &Value) -> Result<()> {
+    if let Some(pin) = a.get("revisionPin") {
+        ensure!(pin == &record_pin(c, p, record)?,
+            "Record changed in this workspace. Retrieve current record before continuing");
+    }
+    Ok(())
 }
 
 fn key_at(c: &Connection, project: &str, seq: i64, epoch: &str) -> Result<String> {
@@ -537,10 +642,11 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
         let seq: i64 = r.get(0)?;
         let mut item = json!({"sequence":seq.to_string(),"id":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?,
             "revision":r.get::<_,String>(3)?,"at":r.get::<_,String>(4)?});
-        let position = if scoped {
+        let pin = if scoped || a["trackRevisions"] == true {
             let witness: Option<Vec<u8>> = r.get(5)?;
-            format!("{}.{seq}", feed_key(&epoch, witness.as_deref()))
-        } else { seq.to_string() };
+            feed_key(&epoch, witness.as_deref())
+        } else { String::new() };
+        let position = if scoped { format!("{pin}.{seq}") } else { seq.to_string() };
         if summaries && item["action"] == "upsert" {
             if let Some(kind) = r.get::<_,Option<String>>(6)? {
                 item["kind"] = json!(kind);
@@ -553,7 +659,7 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
                 item["summaryUnavailable"] = json!("notCurrent");
             }
         }
-        Ok((item, position))
+        Ok((item, position, pin))
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
     let upper_position = if scoped { format!("{}.{until}", key_at(c, p, until, &epoch)?) } else { until.to_string() };
     let upper_token = if scoped { format!("{upper_position}.{mode}") } else { upper_position.clone() };
@@ -565,7 +671,7 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
         result
     };
     let mut out = Vec::new();
-    for (event, _) in rows.iter().take(limit as usize) {
+    for (event, _, _) in rows.iter().take(limit as usize) {
         let mut item = event.clone();
         if summaries { chronology::include_successor(c, p, &mut item)?; }
         out.push(item);
@@ -580,7 +686,15 @@ fn changes(c:&Connection,a:&Value)->Result<Value>{
             break;
         }
     }
-    bounded(envelope(&out),b)
+    let mut result = bounded(envelope(&out),b)?;
+    if a["trackRevisions"] == true {
+        for (index, (_, _, pin)) in rows.iter().take(out.len()).enumerate() {
+            if out[index]["action"] == "upsert" {
+                result["items"][index]["revisionPin"] = json!(pin);
+            }
+        }
+    }
+    Ok(result)
 }
 pub(super) fn edit_body(value:&mut Value,edit:&Value)->Result<()> {
     let Value::String(body)=value else { bail!("Invalid record body"); };
@@ -597,25 +711,47 @@ fn receipt(v:&Value)->Value{json!({"projectId":v["projectId"],"id":v["id"],"revi
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m{
         "context.overview"=>overview(c,a),
-        "context.search"=>search(c,a),
+        "context.search"=>{
+            let mut result = search(c,a)?;
+            if a["trackRevisions"] == true {
+                let p = id(a,"projectId")?;
+                for item in result["items"].as_array_mut().context("Expected search results")? {
+                    item["revisionPin"] = json!(record_pin(c, p, item)?);
+                }
+            }
+            Ok(result)
+        },
         "context.get"=>get(c,a),
         "context.blocks.read"=>content_blocks::note_read(c,a,true),
         "context.blocks.search"=>content_blocks::index::search(c,id(a,"projectId")?,None,a),
         "context.changes"=>changes(c,a),
         "context.decision.links"=>chronology::shared_links(c,a),
         "context.rules"=>rules(c,a),
+        "context.create" | "context.update" => {
+            let tx = c.transaction()?;
+            let mut result = write_record(&tx,m,a)?;
+            if a["trackRevisions"] == true {
+                result["revisionPin"] = json!(record_pin(&tx, id(a,"projectId")?, &result)?);
+            }
+            tx.commit()?;
+            Ok(result)
+        }
+        _=>bail!("Unknown context operation")
+    }
+}
+
+fn write_record(c:&Transaction<'_>,m:&str,a:&Value)->Result<Value>{
+    match m{
         "context.create"=>{
             let p=id(a,"projectId")?;let n=id(a,"id")?;
             ensure!(a["kind"]!="Rule","Standing rules are authored in the desktop app");
             let mut v=a.clone();v["visibility"]=json!("AI");v["revision"]=Value::Null;
+            v.as_object_mut().context("Expected object")?.remove("trackRevisions");
             let owner=content_blocks::Owner{project:p,kind:"knowledge",id:n};
             if content_blocks::create::has_edits(a) {
-                let tx=c.transaction()?;
-                let previous=visible_note_if_present(&tx,p,n)?;
-                let result=content_blocks::create::save(&tx,&owner,&v,previous.as_ref(),
-                    |request| Ok(receipt(&save_note_in(&tx,request)?)))?;
-                tx.commit()?;
-                return Ok(result);
+                let previous=visible_note_if_present(c,p,n)?;
+                return content_blocks::create::save(c,&owner,&v,previous.as_ref(),
+                    |request| Ok(receipt(&save_note_in(c,request)?)));
             }
             if let Some(existing)=visible_note_if_present(c,p,n)?{
                 // Compare the values that the original save actually persisted.
@@ -628,12 +764,13 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 return Ok(receipt(&existing));
             }
             v["blockEdits"]=Value::Null;
-            Ok(receipt(&save_note(c,&v)?))
+            Ok(receipt(&save_note_in(c,&v)?))
         },
         "context.update"=>{
             let p=id(a,"projectId")?;let n=id(a,"id")?;let mut v=visible_note(c,p,n)?;
             ensure!(v["kind"]!="Rule","Standing rules are authored in the desktop app");
             ensure!(v["revision"]==a["revision"],"Revision conflict; retrieve current record");
+            check_record_pin(c,p,a,&v)?;
             let patch=a.get("patch").and_then(Value::as_object).ok_or_else(||anyhow!("Patch required"))?;
             ensure!(!patch.is_empty()&&patch.keys().all(|k|["title","kind","summary","body","bodyEdit","provenance","occurredOn","blockEdits"].contains(&k.as_str())),"Invalid patch field");
             ensure!(patch.get("kind").is_none_or(|k|k!="Rule"),"Standing rules are authored in the desktop app");
@@ -644,7 +781,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 if k=="bodyEdit" { edit_body(&mut v["body"],value)?; }
                 else { v[k.as_str()]=value.clone(); }
             }
-            Ok(receipt(&save_note(c,&v)?))
+            Ok(receipt(&save_note_in(c,&v)?))
         },
         _=>bail!("Unknown context operation")
     }
@@ -656,6 +793,62 @@ mod tests{
     fn add(c:&mut Connection,p:&str,name:&str,visibility:&str,body:&str)->Value{
         let n=Uuid::new_v4().to_string();save_note(c,&json!({"id":n,"projectId":p,"title":name,"kind":"Note","summary":"Summary","body":body,"visibility":visibility,"provenance":"Declared","revision":null})).unwrap()
     }
+    #[test]
+    fn knowledge_reads_and_writes_reject_independent_copies_at_the_same_revision() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c, "Dispatch");
+        let mut note = add(c, &p, "Departure", "AI", "Draft");
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("manual.sqlite");
+        c.execute("VACUUM INTO ?1", [path.to_str().unwrap()])?;
+        let mut other = open(&path)?;
+        for (db, text) in [(&mut *c, "North"), (&mut other, "South")] {
+            note["body"] = json!(text);
+            assert_eq!(save_note(db, &note)?["revision"], "2");
+        }
+        let head = json!({"projectId":p,"id":note["id"],"trackRevisions":true});
+        let pin = dispatch(c, "context.get", &head)?["revisionPin"].clone();
+        let hits = dispatch(c, "context.search", &json!({
+            "projectId":p,"query":"Departure","trackRevisions":true
+        }))?;
+        let feed = dispatch(c, "context.changes", &json!({
+            "projectId":p,"since":"1","trackRevisions":true
+        }))?;
+        let mut pending = json!({"projectId":p,"id":note["id"],"revision":"2",
+            "trackRevisions":true,"revisionPin":pin,"patch":{"body":"North revised"}});
+        for arg in [json!({"bodyOffset":1}),json!({"field":"body","bodyOffset":1}),
+                    json!({"sinceRevision":"1","diffOffset":1})] {
+            let mut read = pending.clone();
+            read.as_object_mut().unwrap().extend(arg.as_object().unwrap().clone());
+            assert!(dispatch(&mut other, "context.get", &read).is_err());
+            dispatch(c, "context.get", &read)?;
+        }
+        assert!(dispatch(&mut other, "context.update", &pending).is_err());
+        assert_eq!(get_note(&other, &p, s(&note,"id")?)?["body"], "South");
+        assert!(pin.is_string());
+        assert_eq!(hits["items"][0]["revisionPin"], pin);
+        assert_eq!(feed["items"][0]["revisionPin"], pin);
+        drop(other);
+        let mut other = open(&path)?;
+        let here = dispatch(&mut other, "context.get", &head)?;
+        assert_ne!(here["revisionPin"], pin);
+        pending["revisionPin"] = here["revisionPin"].clone();
+        pending["patch"]["body"] = json!("South revised");
+        add(&mut other, &p, "Unrelated", "AI", "Independent");
+        let saved = dispatch(&mut other, "context.update", &pending)?;
+        assert_eq!(saved["revision"], "3");
+        assert_ne!(saved["revisionPin"], pending["revisionPin"]);
+        assert_eq!(dispatch(&mut other, "context.get", &head)?["revisionPin"], saved["revisionPin"]);
+        let cached: Vec<String> = other.prepare("SELECT revision FROM temp.record_pins")?
+            .query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+        assert_eq!(cached, ["3"]);
+        drop(other);
+        let mut reopened = open(&path)?;
+        assert_eq!(reopened.query_row("SELECT count(*) FROM temp.record_pins", [], |r| r.get::<_, i64>(0))?, 0);
+        assert_eq!(dispatch(&mut reopened, "context.get", &head)?["revisionPin"], saved["revisionPin"]);
+        Ok(())
+    }
+
     #[test]
     fn latest_change_per_record_keeps_removals_and_the_page_boundary() -> Result<()> {
         let c = &mut init(Connection::open_in_memory()?)?;
@@ -772,6 +965,33 @@ mod tests{
         assert!(get(c,&args).is_err());
         args.as_object_mut().unwrap().remove("revision");
         assert!(get(c,&args).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn short_escaped_metadata_can_use_a_small_preview_budget() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c, "Dispatch");
+        let mut note = add(c, &p, &"Nord 🧭 ".repeat(5), "AI", "Dispatch note.");
+        note["summary"] = json!("\\\"🌊\"\r\n".repeat(9));
+        let current = save_note(c, &note)?;
+        let mut args = json!({"projectId":p,"id":current["id"],"revision":current["revision"]});
+        let full = get(c, &args)?;
+        assert_eq!(full["title"], current["title"]);
+        assert_eq!(full["summary"], current["summary"]);
+        let exact = wire_size(&full)?;
+        assert!(exact > 384);
+        args["budgetBytes"] = json!(exact - 1);
+        let preview = get(c, &args)?;
+        assert_eq!(preview["title"], full["title"]);
+        assert_eq!(preview["truncatedFields"], json!(["summary"]));
+        assert!(wire_size(&preview)? < exact);
+        args["budgetBytes"] = json!(384);
+        let smallest = get(c, &args)?;
+        assert!(wire_size(&smallest)? <= 384);
+        assert!(s(&full, "title")?.starts_with(s(&smallest, "title")?));
+        assert!(s(&full, "summary")?.starts_with(s(&smallest, "summary")?));
+        assert!(smallest["truncatedFields"].as_array().unwrap().iter().any(|field| field == "summary"));
         Ok(())
     }
 
@@ -907,6 +1127,38 @@ mod tests{
 
         let empty = |part: &str| json!({"body": part, "nextOffset": null});
         assert_eq!(bounded_text("", wire_size(&empty(""))?, empty, "body window")?, empty(""));
+        Ok(())
+    }
+
+    #[test]
+    fn rule_title_clipping_and_compact_pages_retain_the_cursor() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c, "Dispatch");
+        let title = r#"A. "CLI" C:\équipe\2026 "Current" vs "Proposé" 🧭 "#.repeat(4);
+        for name in [title.as_str(), "B. Release notes"] {
+            save_note(c, &json!({
+                "projectId":p,"id":Uuid::new_v4().to_string(),"kind":"Rule","title":name,
+                "body":"Short guidance","summary":"","provenance":"Declared","visibility":"AI"
+            }))?;
+        }
+        let mut args = json!({"projectId":p,"ruleArea":"Deployment","limit":1});
+        let first = rules(c, &args)?;
+        assert_eq!(first["items"][0]["detailOnRequest"], true);
+        args["budgetBytes"] = json!(384);
+        let compact = rules(c, &args)?;
+        assert!(fits(&compact, 384)?);
+        assert_eq!(compact["nextCursor"], first["nextCursor"]);
+        let hit = &compact["items"][0];
+        assert_eq!(hit["id"], first["items"][0]["id"]);
+        assert_eq!(hit["revision"], first["items"][0]["revision"]);
+        let prefix = s(hit, "title")?;
+        assert!(!prefix.is_empty() && title.starts_with(prefix));
+        args["cursor"] = compact["nextCursor"].clone();
+        args["budgetBytes"] = json!(1024);
+        let next = rules(c, &args)?;
+        assert_eq!(next["items"][0]["title"], "B. Release notes");
+        assert_eq!(next["items"][0]["detailOnRequest"], false);
+        assert!(next["nextCursor"].is_null());
         Ok(())
     }
 
@@ -1265,6 +1517,35 @@ mod tests{
             next["cursor"] = dispatch(&mut copy, method, &query)?["nextCursor"].clone();
             assert!(dispatch(&mut copy, method, &next)?["items"][0]["id"].is_string());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn compact_search_fits_escaped_titles_to_the_serialized_page() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c, "Dispatch");
+        let label = r#"Suivi "CLI" de "Nord" 🧭 dans C:\équipes\pluie\2026 et "Été""#;
+        for title in [label.to_owned(), label.repeat(5)] {
+            let note = add(c, &p, &title, "AI", "Dispatch record");
+            let args = json!({"projectId":p,"query":note["id"],"budgetBytes":384});
+            let mut page = search(c, &args)?;
+            assert!(fits(&page, 384)?);
+            let hit = &page["items"][0];
+            assert_eq!(hit["id"], note["id"]);
+            assert_eq!(hit["truncatedFields"], json!(["title"]));
+            let prefix = s(hit, "title")?;
+            assert!(!prefix.is_empty() && title.starts_with(prefix));
+            let next = title[prefix.len()..].chars().next().unwrap();
+            page["items"][0]["title"] = json!(format!("{prefix}{next}"));
+            assert!(!fits(&page, 384)?);
+        }
+        let mut args = json!({"projectId":p,"query":"suivi","budgetBytes":384,"limit":1});
+        let first = search(c, &args)?;
+        assert!(fits(&first, 384)? && first["nextCursor"].is_string());
+        args["cursor"] = first["nextCursor"].clone();
+        let second = search(c, &args)?;
+        assert!(fits(&second, 384)? && second["nextCursor"].is_null());
+        assert_ne!(first["items"][0]["id"], second["items"][0]["id"]);
         Ok(())
     }
 

@@ -67,3 +67,69 @@ test("preserves visible content controls and tracked moves in document order",as
   body:"Controlled paragraph\n\nTagged paragraph\n\nMoved here\n\n001 | Second cell\n\n"
  });
 });
+
+test("omits deleted rows and cells but keeps current values and tracked insertions",async()=>{
+ const source=fixture();
+ const revision=(kind,id)=>'<w:'+kind+' w:id="'+id+'" w:author="Editor"/>';
+ const cell=(value,props="")=>"<w:tc><w:tcPr>"+props+"</w:tcPr><w:p><w:r><w:t>"+value+"</w:t></w:r></w:p></w:tc>";
+ const row=(cells,props="")=>"<w:tr><w:trPr>"+props+"</w:trPr>"+cells+"</w:tr>";
+ const control=content=>"<w:sdt><w:sdtContent>"+content+"</w:sdtContent></w:sdt>";
+ const replaced=control(row(cell("Former 047")+cell("Retired depot"),revision("del",1)));
+ const inserted=row(cell("NW-048")+cell("North quay"),revision("ins",2));
+ const corrected=row(control(cell("Superseded route",revision("cellDel",3)))+cell("Current route",revision("cellIns",4)));
+ const removed=row(cell("Withdrawn",revision("cellDel",5)));
+ const table="<w:tbl>"+replaced+inserted+corrected+removed+"</w:tbl>";
+ source["word/document.xml"]=source["word/document.xml"].replace(/<w:tbl>.*?<\/w:tbl>/s,
+  table+"<w:tbl>"+row(cell("Obsolete"),revision("del",6))+"</w:tbl>");
+ const result=await parseWordDocument(zip(source));
+ assert.equal(result.sections.at(-1).body,"NW-048 | North quay\nCurrent route\n\nVisible field result\n\n");
+});
+
+test("keeps Word nonbreaking hyphens in headings, paragraphs and cells",async()=>{
+ const source=fixture();
+ const hyphen="</w:t><w:noBreakHyphen/><w:t>";
+ source["word/document.xml"]=source["word/document.xml"]
+  .replace("Overview","Runbook"+hyphen+"48")
+  .replace("First cell","NW"+hyphen+"048")
+  .replace("Visible field result","Route"+hyphen+"A");
+ const result=await parseWordDocument(zip(source));
+ assert.equal(result.sections[1].title,"Runbook\u201148");
+ assert.equal(result.sections[2].body,"NW\u2011048 | 007\n\nRoute\u2011A\n\n");
+});
+
+function parseBody(body){
+ const source=fixture();
+ source["word/document.xml"]=source["word/document.xml"].replace(/<w:body>[\s\S]*?<\/w:body>/,"<w:body>"+body+"</w:body>");
+ return parseWordDocument(zip(source));
+}
+
+test("counts repeated Word hyperlinks at the exact UTF-8 section boundary",async()=>{
+ const reference='<w:hyperlink r:id="doc"><w:r><w:t>café</w:t></w:r></w:hyperlink>';
+ const link="[café](https://example.test/guide%28a%29)";
+ const count=5000;
+ const padding="x".repeat(256*1024-2-Buffer.byteLength(link)*count);
+ const paragraph=extra=>"<w:p>"+reference.repeat(count)+"<w:r><w:t>"+padding+extra+"</w:t></w:r></w:p>";
+ const converted=await parseBody(paragraph(""));
+ assert.equal(converted.sections[0].body,link.repeat(count)+padding+"\n\n");
+ await assert.rejects(parseBody(paragraph("x")),/256 KiB/);
+});
+
+test("keeps the exact serialized Word payload limit across escaped sections",async()=>{
+ const run=text=>"<w:r><w:t>"+text+"</w:t></w:r>";
+ const heading=title=>'<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'+run(title)+'</w:p>';
+ const contents='Étage "A" 🧭'.repeat(12000);
+ const chapters=Array.from({length:5},(_,index)=>({title:"Équipe "+index,parent:null,body:contents+"\n\n"}));
+ const remaining=1024*1024-Buffer.byteLength(JSON.stringify(chapters));
+ const body=chapters.map(item=>heading(item.title)+"<w:p>"+run(contents)+"</w:p>").join("");
+ const report=extra=>body.replace(/<\/w:p>$/,run("a".repeat(remaining)+extra)+"</w:p>");
+ const exact=await parseBody(report(""));
+ assert.equal(Buffer.byteLength(JSON.stringify(exact.sections)),1024*1024);
+ await assert.rejects(parseBody(report("x")),/1 MiB/);
+});
+
+test("stops converting repeated Word links when the document fills before a later section",async()=>{
+ const heading=title=>'<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>'+title+'</w:t></w:r></w:p>';
+ const reference='<w:hyperlink r:id="doc"><w:r><w:t>Daily operations reference</w:t></w:r></w:hyperlink>';
+ const chapter=heading("Operations")+"<w:p>"+reference.repeat(3000)+"</w:p>";
+ await assert.rejects(parseBody(chapter.repeat(6)+heading("x".repeat(257))),/1 MiB/);
+});

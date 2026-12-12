@@ -97,5 +97,12 @@ pub(crate) fn search(c:&Connection,p:&str,document:Option<&str>,a:&Value)->Resul
     })))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let metadata=json!({"documentId":document});
     let source=json!({"nextOffset":(rows.len()>limit as usize).then_some(offset+limit)});
-    shared::page_view(a,&source,rows.into_iter().take(limit as usize).collect(),metadata,offset)
+    let mut page = shared::page_view(a,&source,rows.into_iter().take(limit as usize).collect(),metadata,offset)?;
+    if a["trackRevisions"] == true {
+        for item in page["items"].as_array_mut().context("Expected block search results")? {
+            let parent = json!({"id":item["parentId"],"revision":item["parentRevision"]});
+            item["revisionPin"] = json!(parent_pin(c, p, document, &parent)?);
+        }
+    }
+    Ok(page)
 }

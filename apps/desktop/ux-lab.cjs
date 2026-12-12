@@ -289,46 +289,60 @@ class VisualLab{
  ensure(){if(this.closed||!this.isActive())throw Error("Visual Lab grant revoked");}
  get(id){this.ensure();if(typeof id!=="string"||!this.captures.has(id))throw Error("Capture not available in this grant");return this.captures.get(id);}
  dispose(){this.closed=true;this.acquiredBuild=undefined;this.stopSource?.();if(this.job?.status==="running")this.job.status="cancelled";if(this.window&&!this.window.isDestroyed())this.window.destroy();this.captures.clear();}
- async capture(a,internal=false,snapshot){
+ async runCapture(work,internal=false){
   this.ensure();if(this.running||!internal&&this.job?.status==="running")throw Error("Visual capture already running");
+  // A grant can be cancelled while Core is still preparing the input.
+  // Keep the flag local so a retry cannot re-enable an earlier response.
+  const cancelled=Promise.withResolvers();
+  let stopped=false;
+  const check=()=>{this.ensure();if(stopped)throw Error("Visual capture cancelled");};
   this.running=true;
-  try{
-   const quality=a.quality===true||!!a.journey;
-   if(a.journey&&(!Object.hasOwn(JOURNEYS,a.journey)||JOURNEYS[a.journey].scenario!==a.scenario))throw Error("Choose a named journey for this fixture scenario");
-   if(!SIZES.includes(a.viewport))throw Error("Unknown fixture viewport");
-   const [width,height]=a.viewport.split("x").map(Number);
-   const records=quality?(snapshot??await this.snapshotRules()):[];this.ensure();
-   const context={projectId:this.projectId,scenario:a.scenario,theme:a.theme,viewport:{width,height},state:"default",...(a.screen?{screen:a.screen,designKey:a.prototype.model.ui.key}:{}),rulesAccessible:this.architectureShared,adapter:a.prototype?"declarative-prototype":"architect-fixture",...(a.journey?{journey:a.journey}:{})};
-   const {targets,indices}=targetsFor(records,context);
-   const v=await render(this,{...a,qualityTargets:quality?targets:undefined});this.ensure();
-   if(quality)v.quality=reportQuality({...context,version:v.version},v.inspection,records,indices,v.interactions);
-   this.captures.set(v.id,v);while(this.captures.size>CAP)this.captures.delete(this.captures.keys().next().value);
-   return {...meta(v),...(quality?{quality:true}: {})};
-  }
-  finally{this.running=false;}
+  this.stopSource=()=>{stopped=true;cancelled.reject(Error("Visual capture cancelled"));};
+  try{return await Promise.race([work(check),cancelled.promise]);}
+  finally{stopped=true;this.stopSource=null;this.running=false;}
  }
- async captureLive(runtime,p){return require("./prototype-quality.cjs").captureLive(this,runtime,p,{meta,capacity:CAP});}
+ capture(a,internal=false,snapshot){
+  return this.runCapture(check=>this.renderCapture(a,check,snapshot),internal);
+ }
+ async renderCapture(a,check,snapshot){
+  const quality=a.quality===true||!!a.journey;
+  if(a.journey&&(!Object.hasOwn(JOURNEYS,a.journey)||JOURNEYS[a.journey].scenario!==a.scenario))throw Error("Choose a named journey for this fixture scenario");
+  if(!SIZES.includes(a.viewport))throw Error("Unknown fixture viewport");
+  const [width,height]=a.viewport.split("x").map(Number);
+  const records=quality?(snapshot??await this.snapshotRules()):[];check();
+  const context={projectId:this.projectId,scenario:a.scenario,theme:a.theme,viewport:{width,height},state:"default",...(a.screen?{screen:a.screen,designKey:a.prototype.model.ui.key}:{}),rulesAccessible:this.architectureShared,adapter:a.prototype?"declarative-prototype":"architect-fixture",...(a.journey?{journey:a.journey}:{})};
+  const {targets,indices}=targetsFor(records,context);
+  const v=await render(this,{...a,qualityTargets:quality?targets:undefined});check();
+  if(quality)v.quality=reportQuality({...context,version:v.version},v.inspection,records,indices,v.interactions);
+  this.captures.set(v.id,v);while(this.captures.size>CAP)this.captures.delete(this.captures.keys().next().value);
+  return {...meta(v),...(quality?{quality:true}: {})};
+ }
+ captureLive(runtime,p){
+  return this.runCapture(check=>require("./prototype-quality.cjs").captureLive(this,runtime,p,{meta,capacity:CAP,check}));
+ }
  async snapshotRules(){
   if(!this.architectureShared)return [];
   const {rules}=await this.core.call("architecture.ui.quality_rules",{projectId:this.projectId});
   this.ensure();return rules;
  }
- async capturePrototype(a){
-  this.ensure();if(!this.architectureShared)throw Error("Architecture read sharing is required for saved prototypes");
-  if(typeof a.id!=="string"||typeof a.revision!=="string"||typeof a.screen!=="string"||!THEMES.includes(a.theme)||!SIZES.includes(a.viewport))throw Error("Choose an exact prototype revision, screen, theme and viewport");
-  const current=await this.core.call("architecture.get",{projectId:this.projectId,id:a.id});this.ensure();
-  if(current.archived)throw Error("Restore archived prototype before rendering");
-  const record=current.revision===a.revision?current:await this.core.call("architecture.revision",{projectId:this.projectId,id:a.id,revision:a.revision});this.ensure();
-  const ui=record.model?.ui;if(record.archived||ui?.subtype!=="Prototype"||record.revision!==a.revision)throw Error("Invalid prototype revision");
-  if(a.quality&&ui.externalComposition)return {status:"unsupported",reason:"The external renderer does not provide an approved DOM capture to the Lab"};
-  if(a.quality&&ui.assets?.length&&!ui.frames?.length&&!ui.nodes?.length)return {status:"unsupported",reason:"This design is an image reference; use its pinned asset for visual comparison"};
-  const names=ui.frames?.length?ui.frames.map(f=>f.name):[...new Set((ui.nodes||[]).map(n=>n.screen||"Main"))];
-  if(!names.length)names.push("Main");
-  if(!names.includes(a.screen))throw Error("Unknown prototype screen");
-  // Only the chosen validated declarative model goes into the isolated renderer.
-  // Never send source files, images, other records, credentials or application code.
-  const prototype={revision:record.revision,model:{ui:{key:ui.key,subtype:"Prototype",provenance:"Declared",scenarios:[],nodes:ui.nodes||[],frames:ui.frames,initialScreen:a.screen,theme:"Current"}}};
-  return this.capture({scenario:"prototype:"+a.id+":"+a.screen,prototype,prototypeId:a.id,revision:a.revision,screen:a.screen,theme:a.theme,viewport:a.viewport,quality:a.quality});
+ capturePrototype(a){
+  return this.runCapture(async check=>{
+   if(!this.architectureShared)throw Error("Architecture read sharing is required for saved prototypes");
+   if(typeof a.id!=="string"||typeof a.revision!=="string"||typeof a.screen!=="string"||!THEMES.includes(a.theme)||!SIZES.includes(a.viewport))throw Error("Choose an exact prototype revision, screen, theme and viewport");
+   const current=await this.core.call("architecture.get",{projectId:this.projectId,id:a.id});check();
+   if(current.archived)throw Error("Restore archived prototype before rendering");
+   const record=current.revision===a.revision?current:await this.core.call("architecture.revision",{projectId:this.projectId,id:a.id,revision:a.revision});check();
+   const ui=record.model?.ui;if(record.archived||ui?.subtype!=="Prototype"||record.revision!==a.revision)throw Error("Invalid prototype revision");
+   if(a.quality&&ui.externalComposition)return {status:"unsupported",reason:"The external renderer does not provide an approved DOM capture to the Lab"};
+   if(a.quality&&ui.assets?.length&&!ui.frames?.length&&!ui.nodes?.length)return {status:"unsupported",reason:"This design is an image reference; use its pinned asset for visual comparison"};
+   const names=ui.frames?.length?ui.frames.map(f=>f.name):[...new Set((ui.nodes||[]).map(n=>n.screen||"Main"))];
+   if(!names.length)names.push("Main");
+   if(!names.includes(a.screen))throw Error("Unknown prototype screen");
+   // Only the chosen validated declarative model goes into the isolated renderer.
+   // Never send source files, images, other records, credentials or application code.
+   const prototype={revision:record.revision,model:{ui:{key:ui.key,subtype:"Prototype",provenance:"Declared",scenarios:[],nodes:ui.nodes||[],frames:ui.frames,initialScreen:a.screen,theme:"Current"}}};
+   return this.renderCapture({scenario:"prototype:"+a.id+":"+a.screen,prototype,prototypeId:a.id,revision:a.revision,screen:a.screen,theme:a.theme,viewport:a.viewport,quality:a.quality},check);
+  });
  }
  start(a){
   this.ensure();if(this.running||this.job?.status==="running")throw Error("Visual audit already running");

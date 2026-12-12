@@ -15,6 +15,9 @@ const wordChild=(node,local)=>node?.children.find(n=>n.local===local&&isWord(n))
 const escapeText=text=>text.replace(/[\\[\]<>*_~|`]/g,"\\$&").replace(/^([#>+-]|\d+[.)])(?=\s)/gm,"\\$1");
 const inlineContainers=new Set(["r","ins","moveTo","customXml","smartTag","sdt","sdtContent","fldSimple"]);
 const blockContainers=new Set(["customXml","ins","moveTo"]);
+const SECTION_BYTES=256*1024;
+const DOCUMENT_BYTES=1024*1024;
+const documentLimit="Word document has no supported content or exceeds 1 MiB of converted text";
 
 function* wordContent(node,kinds){
  for(const item of node.children){
@@ -29,18 +32,18 @@ function* wordContent(node,kinds){
  }
 }
 
-function inline(node,rels,markdown){
+function inline(node,link){
  if(!isWord(node))return "";
- if(node.local==="t")return markdown?escapeText(node.text):node.text;
+ if(node.local==="t")return link?escapeText(node.text):node.text;
  if(node.local==="tab")return "\t";
+ if(node.local==="noBreakHyphen")return "\u2011";
  if(node.local==="br"||node.local==="cr")return "\n";
- if(inlineContainers.has(node.local))return node.children.map(n=>inline(n,rels,markdown)).join("");
+ if(inlineContainers.has(node.local))return node.children.map(n=>inline(n,link)).join("");
  if(node.local!=="hyperlink")return "";
- const label=node.children.map(n=>inline(n,rels,markdown)).join("");
- if(!markdown||!label)return label;
+ const label=node.children.map(n=>inline(n,link)).join("");
+ if(!link||!label)return label;
  const id=REL.map(ns=>attr(node,"id",ns)).find(Boolean);
- const rel=rels.get(id);
- const href=rel?.type.endsWith("/hyperlink")&&rel.external?webLink(rel.target)?.href.replace(/[()]/g,ch=>ch==="("?"%28":"%29"):null;
+ const href=link(id);
  if(href)return "["+label.replace(/\n/g," ")+"]("+href+")";
  const anchor=value(node,"anchor");
  return anchor?label+" (#"+escapeText(anchor)+")":label;
@@ -76,14 +79,23 @@ function headingLevel(node,inheritedHeading){
  return level===undefined?inheritedHeading(value(wordChild(properties,"pStyle"))):level;
 }
 
-function paragraph(node,rels,markdown=true){
- return node.children.map(n=>inline(n,rels,markdown)).join("");
+function paragraph(node,link){
+ return node.children.map(n=>inline(n,link)).join("");
 }
 
-function table(node,rels){
- return [...wordContent(node,["tr"])].map(row=>[...wordContent(row,["tc"])].map(cell=>
-  [...wordContent(cell,["p"])].map(p=>paragraph(p,rels).trim().replace(/\s*\n\s*/g," ")).join(" / ")
- ).join(" | ")).join("\n");
+function table(node,link){
+ const lines=[];
+ for(const row of wordContent(node,["tr"])){
+  // Tracked deletions can mark the row or cell while leaving its runs intact.
+  if(wordChild(wordChild(row,"trPr"),"del"))continue;
+  const cells=[];
+  for(const cell of wordContent(row,["tc"])){
+   if(wordChild(wordChild(cell,"tcPr"),"cellDel"))continue;
+   cells.push([...wordContent(cell,["p"])].map(p=>paragraph(p,link).trim().replace(/\s*\n\s*/g," ")).join(" / "));
+  }
+  if(cells.length)lines.push(cells.join(" | "));
+ }
+ return lines.length?lines.join("\n"):null;
 }
 
 async function parseWordDocument(bytes){
@@ -113,10 +125,29 @@ async function parseWordDocument(bytes){
  }
  const inheritedHeading=headingFromStyle(styles);
  const sections=[],headings=[];
- let current=null,currentBytes=0;
+ const links=new Map();
+ let current=null,currentBytes=0,blockLinkBytes=0;
+ let documentBytes=2; // JSON array brackets
+ function link(id){
+  if(!links.has(id)){
+   const rel=rels.get(id);
+   const url=rel?.type.endsWith("/hyperlink")&&rel.external?webLink(rel.target):null;
+   links.set(id,url?.href.replace(/[()]/g,ch=>ch==="("?"%28":"%29"));
+  }
+  const href=links.get(id);
+  if(href){
+   // A single relationship can be repeated throughout a table or paragraph.
+   // Its URL survives whitespace normalization, so check before joining the block.
+   blockLinkBytes+=Buffer.byteLength(href);
+   check(currentBytes+blockLinkBytes<=SECTION_BYTES,"Word section exceeds 256 KiB");
+  }
+  return href;
+ }
  function section(title,parent){
   check(sections.length<1000&&title.length>0&&Buffer.byteLength(title)<=256,"Word document has too many sections or an overlong title");
   const item={title,parent,body:""};
+  documentBytes+=Buffer.byteLength(JSON.stringify(item))+(sections.length?1:0);
+  check(documentBytes<=DOCUMENT_BYTES,documentLimit);
   sections.push(item);
   currentBytes=0;
   return item;
@@ -124,7 +155,7 @@ async function parseWordDocument(bytes){
  for(const block of wordContent(body,["p","tbl"])){
   const level=block.local==="p"?headingLevel(block,inheritedHeading):null;
   if(level!==null){
-   const title=paragraph(block,rels,false).replace(/\s+/g," ").trim();
+   const title=paragraph(block).replace(/\s+/g," ").trim();
    if(title){
     while(headings.length&&headings.at(-1).level>=level)headings.pop();
     current=section(title,headings.at(-1)?.index??null);
@@ -132,14 +163,19 @@ async function parseWordDocument(bytes){
     continue;
    }
   }
-  const text=block.local==="tbl"?table(block,rels):paragraph(block,rels);
-  if(!current&&!text.trim())continue;
+  blockLinkBytes=0;
+  const text=block.local==="tbl"?table(block,link):paragraph(block,link);
+  if(text===null||(!current&&!text.trim()))continue;
   current??=section("Introduction",null);
-  currentBytes+=Buffer.byteLength(text)+2;
-  check(currentBytes<=256*1024,"Word section exceeds 256 KiB");
-  current.body+=text+"\n\n";
+  const content=text+"\n\n";
+  currentBytes+=Buffer.byteLength(content);
+  check(currentBytes<=SECTION_BYTES,"Word section exceeds 256 KiB");
+  // The empty body already contributed its quotes in the section header.
+  documentBytes+=Buffer.byteLength(JSON.stringify(content))-2;
+  check(documentBytes<=DOCUMENT_BYTES,documentLimit);
+  current.body+=content;
  }
- check(sections.length&&Buffer.byteLength(JSON.stringify(sections))<=1024*1024,"Word document has no supported content or exceeds 1 MiB of converted text");
+ check(sections.length,documentLimit);
  return {digest:createHash("sha256").update(bytes).digest("hex"),sections};
 }
 

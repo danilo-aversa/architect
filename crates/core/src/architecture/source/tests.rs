@@ -109,6 +109,53 @@ fn edits_are_atomic_scoped_idempotent_and_replayable() {
 }
 
 #[test]
+fn legacy_html_offsets_are_rebuilt_for_existing_and_historical_designs() -> Result<()> {
+    let mut c = init(Connection::open_in_memory()?)?;
+    let p = project(&mut c);
+    let i = uuid();
+    let page = r#"<script>const sample='</script-card><button data-architect-id="copy">Demo</button><textarea>';</script><button data-architect-id="copy">Copy</button><button data-architect-id="save">Record</button>"#;
+    let second = format!("<h1>Invoice 📇</h1>{page}");
+    for (revision, text) in [(Value::Null, page), (json!("1"), second.as_str())] {
+        let hash = digest(text.as_bytes());
+        let mut edit = json!({"projectId":p,"id":i,"requestId":uuid(),"revision":revision,
+            "operations":[{"op":"put","path":"index.html","text":text}]});
+        if revision.is_null() {
+            edit["manifest"] = json!({"kind":"web-static","entry":"index.html"});
+        } else {
+            edit["operations"][0]["expectedHash"] = json!(digest(page.as_bytes()));
+        }
+        call(&mut c, "edit", edit)?;
+        // Old scanners indexed the example button and missed both live controls.
+        let start = text.find("<button").unwrap();
+        let end = start + text[start..].find('>').unwrap() + 1;
+        assert_eq!(c.execute(
+            "UPDATE source_anchor_cache SET dialect='html',anchors=? WHERE project_id=? AND hash=?",
+            params![json!([["copy",start,end]]).to_string(),p,hash],
+        )?, 1);
+    }
+    let resolve = |c: &mut Connection, anchor: &str, rev: &str| {
+        call(c, "resolve", json!({"projectId":p,"reference":format!("architect:element/{i}/{anchor}?r={rev}")}))
+    };
+    let old = resolve(&mut c, "save", "1")?;
+    assert_eq!(old["status"], "historical");
+    assert_eq!(old["currentStatus"], "present");
+    assert_eq!(old["startByte"], page.rfind("<button").unwrap());
+    let now = resolve(&mut c, "copy", "2")?;
+    assert_eq!(now["status"], "resolved");
+    assert_eq!(
+        now["startByte"],
+        second.find("</script>").unwrap() + "</script>".len()
+    );
+    assert_eq!(now["hash"], digest(second.as_bytes()));
+    let changes = c.total_changes();
+    assert_eq!(resolve(&mut c, "copy", "2")?, now);
+    assert_eq!(resolve(&mut c, "save", "1")?, old);
+    assert_eq!(c.total_changes(), changes);
+    assert_eq!(count(&c, "source_roots"), 2);
+    Ok(())
+}
+
+#[test]
 fn pages_validate_boundaries_and_disambiguate_only_real_anchors() {
     let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
     let p = project(&mut c);
@@ -144,6 +191,95 @@ fn pages_validate_boundaries_and_disambiguate_only_real_anchors() {
         }
     }
     assert_eq!(result, text);
+}
+
+#[test]
+fn source_owners_include_interactive_history_only_in_the_same_project() -> Result<()> {
+    // The first source schema has no content_block_versions table.
+    let legacy = crate::init_to_version(Connection::open_in_memory()?, 21)?;
+    validate_package(&legacy, &uuid())?;
+    let mut c = init(Connection::open_in_memory()?)?;
+    let p = project(&mut c);
+    let other = project(&mut c);
+    let block = uuid();
+    let payload = json!({"manifest":{"kind":"web-static","entry":"index.html"},
+        "operations":[{"op":"put","path":"index.html","text":"<p>First</p>"}]});
+    let mut note = json!({"projectId":p,"id":uuid(),"kind":"Note","title":"Inspection",
+        "summary":"","body":"Plan","provenance":"Declared","visibility":"AI",
+        "blockEdits":[{"op":"put","id":block,"kind":"interactive","title":"Plan","summary":"","payload":payload}]});
+    let saved = crate::dispatch(&mut c, "note.save", &note)?;
+    note["revision"] = saved["revision"].clone();
+    note["body"] = saved["body"].clone();
+    note["blockEdits"] = json!([{"op":"editSource","id":block,"blockRevision":"1",
+        "operations":[{"op":"put","path":"index.html","text":"<p>Second</p>"}]}]);
+    crate::dispatch(&mut c, "note.save", &note)?;
+    assert_eq!(count(&c, "source_roots"), 2);
+    validate_package(&c, &p)?;
+
+    // Identical content belonging to another project cannot justify an orphan.
+    edit_owned_tree(&c, &other, &uuid(), None, &payload)?;
+    let issue = validate_package(&c, &other).unwrap_err();
+    assert_eq!(issue.to_string(), "Unreferenced portable source tree");
+    validate_package(&c, &p)?;
+
+    // Sharing a tree keeps it owned even if one of its historical references breaks.
+    let sibling = json!({"projectId":p,"id":uuid(),"kind":"Note","title":"Second visit",
+        "summary":"","body":"Plan","provenance":"Declared","visibility":"AI",
+        "blockEdits":[{"op":"put","id":uuid(),"kind":"interactive","title":"Plan","summary":"","payload":payload}]});
+    crate::dispatch(&mut c, "note.save", &sibling)?;
+    validate_package(&c, &p)?;
+    assert_eq!(c.execute(
+        "UPDATE content_block_versions SET payload=json_set(payload,'$.rootHash',?1)
+         WHERE project_id=?2 AND block_id=?3 AND revision=1",
+        params!["0".repeat(64), p, block],
+    )?, 1);
+    assert!(validate_package(&c, &p).is_err());
+    Ok(())
+}
+
+#[test]
+fn backups_reject_damaged_lab_history_before_publication() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut c = init(Connection::open_in_memory()?)?;
+    let unrelated = project(&mut c);
+    let p = project(&mut c);
+    let id = uuid();
+    let old = "export const title = 'Coast';";
+    let new = "export const title = 'Forest';";
+    call(&mut c, "edit", create(&p, &id, old))?;
+    call(&mut c, "edit", json!({"projectId":p,"id":id,"revision":"1","requestId":uuid(),
+        "operations":[{"op":"put","path":"src/app.tsx","text":new}]}))?;
+    let clean = dir.path().join("clean.sqlite");
+    let broken = dir.path().join("broken.sqlite");
+    let target = dir.path().join("retry.sqlite");
+    backup::create(&c, &clean)?;
+    assert_eq!(backup::inspect_workspace(&clean)?, backup::inspect(&clean)?);
+    let hash = digest(old.as_bytes());
+    let damage = |db: &Connection| -> Result<()> {
+        assert_eq!(db.execute("UPDATE source_blobs SET bytes=? WHERE project_id=? AND hash=?",
+            params![old.replace("Coast","Toast").as_bytes(),p,hash])?, 1);
+        Ok(())
+    };
+    fs::copy(&clean, &broken)?;
+    damage(&Connection::open(&broken)?)?;
+    damage(&c)?;
+    let read = |revision: &str| json!({"projectId":p,"id":id,"revision":revision,"path":"src/app.tsx"});
+    assert_eq!(call(&mut c, "read", read("2"))?["text"], new);
+    project_package::export(&c, &unrelated, &dir.path().join("other.sqlite"), false)?;
+    assert!(backup::create(&c, &target).is_err());
+    assert!(!target.exists());
+    assert!(backup::inspect(&broken).is_err());
+    let info = backup::inspect_workspace(&broken)?;
+    assert_eq!(info["verified"], false);
+    assert!(info["sourceIssue"].is_string());
+    assert!(info.get("imageIssue").is_none());
+    assert!(backup::restore(&broken, &target).is_err());
+    assert!(!target.exists());
+    backup::restore(&clean, &target)?;
+    let mut reopened = open(&target)?;
+    assert_eq!(call(&mut reopened, "read", read("1"))?["text"], old);
+    assert_eq!(call(&mut reopened, "read", read("2"))?["text"], new);
+    Ok(())
 }
 
 #[test]

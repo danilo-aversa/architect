@@ -283,17 +283,16 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
 
 // A local user gesture may share exactly one active prototype surface with
 // one already-authorized Lab connection. No remote call can invoke this path.
-async function captureLive(lab,rt,p,{meta,capacity}){
- lab.ensure();
+async function captureLive(lab,rt,p,{meta,capacity,check:checkCapture}){
  if(!lab.architectureShared||lab.projectId!==p.projectId)throw Error("Choose an authorized Lab connection for this project");
- if(lab.running||lab.job?.status==="running")throw Error("Visual capture already running");
  const {wc}=rt.guest(p),scope=rt.purpose(wc),revision=scope.revision,url=wc.getURL();
  if(revision!==p.revision||scope.content)throw Error("Choose the currently displayed design revision");
- let expired=false;
- const check=()=>{lab.ensure();if(expired)throw Error("Live capture expired");const current=rt.guest(p);if(current.wc!==wc||rt.purpose(wc).revision!==revision||wc.getURL()!==url)throw Error("Presentation changed during capture");};
- lab.running=true;
- try{
-  return await timed((async()=>{
+ const check=()=>{
+  checkCapture();
+  const current=rt.guest(p);
+  if(current.wc!==wc||rt.purpose(wc).revision!==revision||wc.getURL()!==url)throw Error("Presentation changed during capture");
+ };
+ const capture=async()=>{
    check();const state=await inspectWorld(wc,()=>({width:innerWidth,height:innerHeight,scale:devicePixelRatio,theme:document.querySelector(".wb-shell")?.getAttribute("data-wb-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}),null);
    check();const {width,height,scale}=state;
    if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width*height>16000000)throw Error("Presentation exceeds the capture viewport budget");
@@ -308,8 +307,8 @@ async function captureLive(lab,rt,p,{meta,capacity}){
    v.quality=reportQuality({...context,version:v.version},inspection,rules,indices,[]);
    check();lab.captures.set(id,v);while(lab.captures.size>capacity)lab.captures.delete(lab.captures.keys().next().value);
    return {...meta(v),captureMode:"live"};
-  })(),12000,"Live presentation capture timed out",()=>{expired=true;});
- }finally{lab.running=false;}
+ };
+ return timed(capture(),12000,"Live presentation capture timed out");
 }
 
 // Local diagnostics for the visible guest, without transferring any image or

@@ -59,6 +59,8 @@ fn open(path: &Path) -> Result<Connection> { init(open_sqlite(path, rusqlite::Op
 fn init(c: Connection) -> Result<Connection> {
     let c=init_to_version(c,SCHEMA_VERSION)?;
     registers::install_page_versions(&c)?;
+    documents::install_outline_cache(&c)?;
+    context::install_revision_cache(&c)?;
     Ok(c)
 }
 fn init_to_version(mut c:Connection,target:i64)->Result<Connection>{
@@ -355,7 +357,10 @@ fn export_project(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<V
 fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m {
       "data.backup"=>backup::create(c,Path::new(field(a,"path",16384,true)?)),
-      "data.inspect"=>backup::inspect(Path::new(field(a,"path",16384,true)?)),
+      "data.inspect"=>{
+        let path=Path::new(field(a,"path",16384,true)?);
+        if a["purpose"]=="openWorkspace" { backup::inspect_workspace(path) } else { backup::inspect(path) }
+      },
       "data.workspace.available"=>{
         let path=Path::new(field(a,"path",16384,true)?);
         ensure!(path.is_file(),"The selected workspace database is unavailable");

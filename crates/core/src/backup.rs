@@ -9,6 +9,22 @@ pub(super) fn create(c: &Connection, path: &Path) -> Result<Value> {
 
 fn stage(c: &Connection, staged: &Path) -> Result<Value> { stage_copy(c,staged,false) }
 
+const LAB_SOURCE_ISSUE: &str = "Lab source integrity check failed";
+
+fn check_sources(c: &Connection, rebuild: bool) -> Result<()> {
+    let mut projects = c.prepare("SELECT id FROM projects")?;
+    let ids = projects.query_map([], |row| row.get::<_, String>(0))?;
+    for id in ids {
+        let project = id?;
+        // Historical revisions can reference bytes the current preview never reads.
+        architecture::source::validate_package(c, &project).context(LAB_SOURCE_ISSUE)?;
+        if rebuild {
+            architecture::source::rebuild_anchors(c, &project)?;
+        }
+    }
+    Ok(())
+}
+
 fn stage_copy(c: &Connection, staged: &Path, rebuilding:bool) -> Result<Value> {
     let sqlite_path = sqlite_file_path(staged)?;
     let target = sqlite_path.to_str().ok_or_else(|| anyhow!("Unsupported backup filename encoding"))?;
@@ -20,16 +36,18 @@ fn stage_copy(c: &Connection, staged: &Path, rebuilding:bool) -> Result<Value> {
     if version>=24 { copy.execute("UPDATE projects SET ai_epoch=randomblob(12)",[])?; }
     // Interrupted uploads are disposable and must not be restored as authored data.
     if version>=21 && copy.execute("DELETE FROM source_uploads",[])? > 0 { copy.execute_batch("VACUUM")?; }
-    if rebuilding && version>=21 {
+    if version>=21 {
         let tx=copy.transaction()?;
-        tx.execute("DELETE FROM source_anchor_cache",[])?;
-        let projects={let mut st=tx.prepare("SELECT id FROM projects")?;let rows=st.query_map([],|r|r.get::<_,String>(0))?;rows.collect::<rusqlite::Result<Vec<_>>>()?};
-        for p in projects {architecture::source::validate_package(&tx,&p)?;architecture::source::rebuild_anchors(&tx,&p)?;}
+        if rebuilding { tx.execute("DELETE FROM source_anchor_cache",[])?; }
+        check_sources(&tx, rebuilding)?;
         tx.commit()?;
     }
     let checked: String = copy.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
     ensure!(checked == "ok", "Backup integrity check failed");
-    let version: i64 = copy.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    // Restore verifies its source before copying and inspects the result.
+    if !rebuilding && version>=14 {
+        if let Some(issue)=ui_assets::snapshot_issue(&copy)? { bail!(issue); }
+    }
     let projects: i64 = copy.query_row("SELECT count(*) FROM projects", [], |r| r.get(0))?;
     drop(copy);
 
@@ -45,7 +63,7 @@ fn schema(c:&Connection)->Result<Vec<(String,String,String,String)>>{
     let rows=st.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
-pub(super) fn verified(path:&Path)->Result<(Connection,Value)>{
+fn check_database(path:&Path)->Result<(Connection,Value,Option<String>)>{
     let meta=fs::metadata(path).context("Backup file unavailable")?;
     ensure!(meta.is_file()&&meta.len()>=100,"Choose an Architect SQLite database");
     ensure!(meta.len()<=2*1024*1024*1024,"Restore currently supports database files up to 2 GiB");
@@ -65,18 +83,48 @@ pub(super) fn verified(path:&Path)->Result<(Connection,Value)>{
         let mut st=c.prepare("PRAGMA foreign_key_check")?;let mut rows=st.query([])?;
         ensure!(rows.next()?.is_none(),"Database contains invalid foreign keys");
     }
+    let image_issue=if version>=14 { ui_assets::snapshot_issue(&c)? } else { None };
     let projects:i64=c.query_row("SELECT count(*) FROM projects",[],|r|r.get(0))?;
-    Ok((c,json!({"schemaVersion":version,"projects":projects,"bytes":meta.len(),"verified":true})))
+    Ok((c,json!({"schemaVersion":version,"projects":projects,"bytes":meta.len()}),image_issue))
+}
+// Restore checks Lab sources on the staged copy. Project import checks them
+// in validate_scope. Neither caller needs to hash the same blobs twice here.
+pub(super) fn open_for_copy(path:&Path)->Result<(Connection,Value)>{
+    let (c,info,issue)=check_database(path)?;
+    if let Some(reason)=issue { bail!(reason); }
+    Ok((c,info))
+}
+pub(super) fn verified(path:&Path)->Result<(Connection,Value)>{
+    let (c,mut info)=open_for_copy(path)?;
+    if info["schemaVersion"].as_i64().is_some_and(|v| v >= 21) {
+        check_sources(&c, false)?;
+    }
+    info["verified"]=json!(true);
+    Ok((c,info))
+}
+pub(super) fn inspect_workspace(path:&Path)->Result<Value>{
+    let (c,mut info,issue)=check_database(path)?;
+    info["verified"]=json!(issue.is_none());
+    if let Some(reason)=issue { info["imageIssue"]=json!(reason); }
+    if info["schemaVersion"].as_i64().is_some_and(|v| v >= 21) {
+        if let Err(error) = check_sources(&c, false) {
+            // Only a workspace with readable structure can be opened for recovery.
+            if error.is::<rusqlite::Error>() { return Err(error); }
+            info["sourceIssue"] = json!(LAB_SOURCE_ISSUE);
+            info["verified"] = json!(false);
+        }
+    }
+    Ok(info)
 }
 pub(super) fn inspect(path:&Path)->Result<Value>{let (_,receipt)=verified(path)?;Ok(receipt)}
 pub(super) fn restore(source:&Path,destination:&Path)->Result<Value>{
     // The destination is exclusively created by create(); no replacement of the
     // current workspace or an existing file is permitted.
-    let (c,_)=verified(source)?;
+    let (c,_)=open_for_copy(source)?;
     let result=file_output::publish(destination,"backup",BACKUP_EXISTS,|staged|stage_copy(&c,staged,true))?;
     drop(c);
-    match inspect(destination){
-        Ok(verified)=>Ok(json!({"restored":true,"bytes":result["bytes"],"schemaVersion":verified["schemaVersion"],"projects":verified["projects"]})),
+    match open_for_copy(destination){
+        Ok((_,info))=>Ok(json!({"restored":true,"bytes":result["bytes"],"schemaVersion":info["schemaVersion"],"projects":info["projects"]})),
         Err(e)=>{let _=fs::remove_file(destination);Err(e.context("Restored copy could not be verified"))}
     }
 }
@@ -84,6 +132,76 @@ pub(super) fn restore(source:&Path,destination:&Path)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn damaged_reference_images_do_not_occupy_transfer_destinations() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut source = init(Connection::open_in_memory()?)?;
+        let project = dispatch(&mut source, "project.create", &json!({"name":"Routes"}))?;
+        let p = project["id"].as_str().unwrap();
+        let png = ui_assets::decode(ui_assets::tests::PNG_HEX)?;
+        let asset = ui_assets::insert(&source, p, &png)?;
+        let hash = asset["hash"].as_str().unwrap();
+        for portable in [true, false] {
+            let clean = directory.path().join(format!("clean-{portable}.sqlite"));
+            let damaged = directory.path().join(format!("damaged-{portable}.sqlite"));
+            if portable {
+                project_package::export(&source, p, &clean, true)?;
+            } else {
+                create(&source, &clean)?;
+            }
+            // Simulate a changed image byte without damaging the SQLite structure.
+            let mut copy = fs::read(&clean)?;
+            let start = copy.windows(png.len()).position(|v| v == png).unwrap();
+            let idat = png.windows(4).position(|v| v == b"IDAT").unwrap();
+            copy[start + idat + 7] ^= 1;
+            fs::write(&damaged, copy)?;
+            let check = |error: anyhow::Error| assert!(error.to_string().contains("checksum mismatch"), "{error}");
+            check(inspect(&damaged).unwrap_err());
+            if !portable {
+                let info = inspect_workspace(&damaged)?;
+                assert_eq!(info["verified"], false);
+                assert_eq!(info["imageIssue"], "Reference image checksum mismatch");
+                assert_eq!(info["projects"], 1);
+                assert_eq!(inspect_workspace(&clean)?, inspect(&clean)?);
+            }
+            let target = if portable {
+                let mut target = init(Connection::open_in_memory()?)?;
+                check(project_package::import(&mut target, &damaged).unwrap_err());
+                assert!(get_project(&target, p).is_err());
+                project_package::import(&mut target, &clean)?;
+                target
+            } else {
+                let destination = directory.path().join("restored.sqlite");
+                check(restore(&damaged, &destination).unwrap_err());
+                assert!(!destination.exists());
+                restore(&clean, &destination)?;
+                open(&destination)?
+            };
+            assert_eq!(ui_assets::get(&target, p, hash)?["hex"], ui_assets::tests::PNG_HEX);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_image_metadata_prevents_publication_but_images_can_be_omitted() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut source = init(Connection::open_in_memory()?)?;
+        let project = dispatch(&mut source, "project.create", &json!({"name":"Routes"}))?;
+        let p = project["id"].as_str().unwrap();
+        ui_assets::insert(&source, p, &ui_assets::decode(ui_assets::tests::PNG_HEX)?)?;
+        source.execute("UPDATE ui_assets SET width=width+1", [])?;
+        let path = directory.path().join("transfer.sqlite");
+        assert!(create(&source, &path).unwrap_err().to_string().contains("metadata mismatch"));
+        assert!(!path.exists());
+        assert!(project_package::export(&source, p, &path, true).is_err());
+        assert!(!path.exists());
+        project_package::export(&source, p, &path, false)?;
+        let mut target = init(Connection::open_in_memory()?)?;
+        project_package::import(&mut target, &path)?;
+        assert_eq!(ui_assets::count(&target, p)?, 0);
+        Ok(())
+    }
+
     #[test]
     fn backup_staging_can_be_abandoned_before_publication() -> Result<()> {
         let directory = tempfile::tempdir()?;
@@ -146,6 +264,7 @@ mod tests{
         assert!(restore(&foreign,&dir.join("bad-copy.sqlite")).is_err());
         let extra=dir.join("extra.sqlite");let unexpected=open(&extra).unwrap();unexpected.execute_batch("CREATE TABLE unexpected(x TEXT);").unwrap();drop(unexpected);
         assert!(inspect(&extra).is_err());
+        assert!(inspect_workspace(&extra).is_err());
         drop(c);fs::remove_dir_all(dir).unwrap();
     }
     #[test]fn restore_older_schema_then_migrate(){

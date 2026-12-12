@@ -442,26 +442,35 @@ fn save_import(
     Ok(json!({"document":value,"alreadyImported":false,"sections":position}))
 }
 
-fn export_markdown(c: &Connection, p: &str, d: &str, path: &Path) -> Result<Value> {
-    let document = doc(c, p, d)?;
+fn export_markdown(c: &mut Connection, p: &str, d: &str, path: &Path) -> Result<Value> {
+    // The metadata and streamed section bodies must describe the same snapshot.
+    let snapshot = c.transaction()?;
+    let document = doc(&snapshot, p, d)?;
+    let count: usize = snapshot.query_row(
+        "SELECT count(*) FROM document_sections WHERE document_id=? AND archived=0",
+        [d], |row| row.get(0),
+    )?;
     file_output::publish(path, "export", "Choose a new export filename; existing files are never overwritten", |staged| {
         let mut out = BufWriter::new(fs::File::create(staged)?);
-        out.write_all(document_markdown::document_marker(&document)?.as_bytes())?;
-        let mut st = c.prepare(&format!("{TREE} SELECT s.id,s.parent_id,s.title,s.body,t.depth
+        out.write_all(document_markdown::document_marker(&document, count)?.as_bytes())?;
+        let mut st = snapshot.prepare(&format!("{TREE} SELECT s.id,s.parent_id,s.title,s.body,t.depth
             FROM tree t JOIN document_sections s ON t.id=s.id WHERE s.archived=0 ORDER BY t.sort_key"))?;
         let mut rows = st.query(params![d,Option::<&str>::None,1])?;
+        let mut written = 0;
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let parent: Option<String> = row.get(1)?;
             let title: String = row.get(2)?;
             let body: String = row.get(3)?;
-            let body=content_blocks::markdown_projection(c,&content_blocks::Owner{project:p,kind:"section",id:&id},&body)?;
+            let body=content_blocks::markdown_projection(&snapshot,&content_blocks::Owner{project:p,kind:"section",id:&id},&body)?;
             let level: usize = row.get(4)?;
             out.write_all(document_markdown::section_marker(&id, parent.as_deref(), &title, body.len(), level)?.as_bytes())?;
             out.write_all(document_markdown::heading_line(&title, level).as_bytes())?;
             out.write_all(body.as_bytes())?;
             out.write_all(document_markdown::section_separator(&body).as_bytes())?;
+            written += 1;
         }
+        ensure!(written == count, "Could not export every active section");
         out.flush()?;
         Ok(json!({"exported":true}))
     })
@@ -476,8 +485,6 @@ fn shared_document(c:&Connection,p:&str,m:&str,a:&Value)->Result<Value>{
         "document.shared.outline"=>{
             let mut req=a.clone();req["includeArchived"]=json!(false);
             req["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20));
-            // The structure is mutable independently of document metadata.
-            // Use the project event sequence to detect intervening edits while paging.
             let stamp=outline_stamp(c,d)?;
             let (_,offset)=page(&req);
             if offset>0{ensure!(a["outlineRevision"]==stamp,"Document outline changed or missing revision; restart search");}
@@ -492,6 +499,7 @@ fn shared_document(c:&Connection,p:&str,m:&str,a:&Value)->Result<Value>{
         "document.shared.get"=>{
             let i=id(a,"id")?;let v=section(c,d,i)?;active(&v)?;
             if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(v["revision"]==expected,"Section changed; retrieve current metadata");}
+            check_section_pin(c,p,d,&v,a)?;
             let mut meta=json!({"documentId":d,"id":i,"revision":v["revision"]});
             if a.get("bodyOffset").is_some(){
                 ensure!(a["revision"].as_str().is_some(),"Read section metadata first and supply its revision");
@@ -505,11 +513,12 @@ fn shared_document(c:&Connection,p:&str,m:&str,a:&Value)->Result<Value>{
     }
 }
 // Update an existing active section only; the bridge binds documentId and independently authorizes writes.
-fn shared_section_update(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+fn shared_section_update(c:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     let d=id(a,"documentId")?;let i=id(a,"id")?;let expected=rev(a)?;
     active(&doc(c,p,d)?)?;
     let mut section=section(c,d,i)?;active(&section)?;
     ensure!(rev(&section)?==expected,"Section changed or archived; reload");
+    check_section_pin(c,p,d,&section,a)?;
     ensure!(["title","body","bodyEdit","blockEdits"].iter().any(|key| a.get(*key).is_some()),"Provide title, body, bodyEdit or blockEdits");
     ensure!(a.get("body").is_none() || a.get("bodyEdit").is_none(),"Supply either body or bodyEdit");
     if let Some(title)=a.get("title"){section["title"]=title.clone();}
@@ -519,46 +528,144 @@ fn shared_section_update(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         section["blockEdits"]=edits.clone();
         section["blockAccess"]=if a["blockAccess"].is_object(){a["blockAccess"].clone()}else{json!({})};
     }
-    let saved=save_section(c,p,&section)?;
+    let saved=save_section_in(c,p,&section)?;
     Ok(json!({"saved":true,"documentId":d,"id":i,"revision":saved["revision"]}))
 }
 // Create only within the selected active document; a stable ID makes an exact retry safe.
-fn shared_section_create(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+fn shared_section_create(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     let d=id(a,"documentId")?;let i=id(a,"id")?;let expected=field(a,"outlineRevision",80,true)?;
     let title=field(a,"title",256,true)?.trim();let body=field(a,"body",MAX_BODY,false)?;let parent=optional_id(a,"parentId")?;
-    let tx=c.transaction()?;
-    active(&doc(&tx,p,d)?)?;
+    active(&doc(tx,p,d)?)?;
     let receipt=|v:&Value,c:&Connection|->Result<Value>{Ok(json!({"saved":true,"documentId":d,"id":i,"revision":v["revision"],"outlineRevision":outline_stamp(c,d)?}))};
     // Do not mistake unrelated IDs, changed payloads or archived sections for a retry.
     let existing:Option<Value>=tx.query_row(&format!("SELECT {SECTION} FROM document_sections WHERE document_id=? AND id=?"),params![d,i],section_row).optional()?;
     let owner=content_blocks::Owner{project:p,kind:"section",id:i};
     if content_blocks::create::has_edits(a) {
         let mut input=a.clone();
+        // The retry ledger must remain independent of bridge capabilities.
+        input.as_object_mut().context("Expected object")?.remove("trackRevisions");
         input["revision"]=Value::Null;
-        depth(&tx,d,parent)?;
-        let result=content_blocks::create::save(&tx,&owner,&input,existing.as_ref(),|request|{
-            ensure!(outline_stamp(&tx,d)?==expected,"Document outline changed; retrieve current outline");
-            receipt(&save_section_in(&tx,p,request)?,&tx)
-        })?;
-        tx.commit()?;
-        return Ok(result);
+        depth(tx,d,parent)?;
+        return content_blocks::create::save(tx,&owner,&input,existing.as_ref(),|request|{
+            ensure!(outline_stamp(tx,d)?==expected,"Document outline changed; retrieve current outline");
+            receipt(&save_section_in(tx,p,request)?,tx)
+        });
     }
     if let Some(v)=existing{
         ensure!(v["revision"]=="1"&&v["archived"]==false&&v["title"]==title&&v["body"]==body&&v["parentId"].as_str()==parent,"Section ID already exists with different content or revision");
-        content_blocks::create::check_text_retry(&tx,&owner,body)?;
-        return receipt(&v,&tx);
+        content_blocks::create::check_text_retry(tx,&owner,body)?;
+        return receipt(&v,tx);
     }
-    ensure!(outline_stamp(&tx,d)?==expected,"Document outline changed; retrieve current outline");
+    ensure!(outline_stamp(tx,d)?==expected,"Document outline changed; retrieve current outline");
     let req=json!({"documentId":d,"id":i,"title":title,"body":body,"parentId":parent});
-    let result=receipt(&save_section_in(&tx,p,&req)?,&tx)?;
+    receipt(&save_section_in(tx,p,&req)?,tx)
+}
+// Revisions are unique within a section on this connection, but two copies
+// of the workspace can independently reach the same revision. Cache only the
+// current body digest locally so later pages need not reread large bodies.
+pub(super) fn install_outline_cache(c: &Connection) -> Result<()> {
+    c.execute_batch("CREATE TEMP TABLE outline_bodies(
+        id TEXT PRIMARY KEY, revision INTEGER NOT NULL, digest BLOB NOT NULL
+    ) WITHOUT ROWID")?;
+    Ok(())
+}
+
+fn check_section_pin(c: &Connection, p: &str, d: &str, v: &Value, a: &Value) -> Result<()> {
+    if let Some(pin) = a.get("revisionPin") {
+        ensure!(pin == &section_pin(c, p, d, v)?,
+            "Section changed in this workspace. Retrieve current section metadata before continuing");
+    }
+    Ok(())
+}
+
+// Block reads can select a historical snapshot. A search result or receipt
+// only has metadata, in which case it must describe the active section.
+pub(super) fn section_pin(c: &Connection, p: &str, d: &str, v: &Value) -> Result<String> {
+    let i = id(v, "id")?;
+    let revision = s(v, "revision")?;
+    context::cached_pin(c, p, "section", i, revision, || {
+        let current;
+        let snapshot = if v.get("body").is_some() {
+            v
+        } else {
+            current = section(c, d, i)?;
+            ensure!(current["revision"] == revision, "Section changed. Retrieve current section metadata");
+            &current
+        };
+        let epoch: String = c.prepare_cached("SELECT hex(ai_epoch) FROM projects WHERE id=?")?
+            .query_row([p], |row| row.get(0))?;
+        let identity = json!([epoch,p,d,i,revision,snapshot["parentId"],snapshot["position"],snapshot["title"]]);
+        let owner = content_blocks::Owner { project: p, kind: "section", id: i };
+        let mut stamp = Sha256::new().chain_update(identity.to_string());
+        content_blocks::hash_body(c, &owner, s(snapshot, "body")?, &mut stamp)?;
+        Ok(format!("{:x}", stamp.finalize())[..24].to_owned())
+    })
+}
+
+fn outline_stamp(c: &Connection, d: &str) -> Result<String> {
+    let identity: String = c.query_row(
+        "SELECT json_array(hex(p.ai_epoch),d.project_id,d.id,d.revision,d.title)
+         FROM documents d JOIN projects p ON p.id=d.project_id WHERE d.id=?1",
+        [d], |r| r.get(0),
+    )?;
+    let mut stamp = Sha256::new().chain_update(identity);
+    // Position order and parent IDs determine traversal. Body matches can
+    // change filtered pages even when the titles and byte lengths agree.
+    let mut st = c.prepare_cached(
+        "SELECT json_array(s.id,s.parent_id,s.position,s.revision,s.title),
+                b.digest, s.id, s.revision, CASE WHEN b.id IS NULL THEN s.body END
+         FROM document_sections s LEFT JOIN temp.outline_bodies b
+           ON b.id=s.id AND b.revision=s.revision
+         WHERE s.document_id=?1 AND s.archived=0 ORDER BY s.position"
+    )?;
+    let mut rows = st.query([d])?;
+    let mut missing = Vec::new();
+    while let Some(row) = rows.next()? {
+        stamp.update(row.get_ref(0)?.as_str()?);
+        if let Some(digest) = row.get_ref(1)?.as_blob_or_null()? {
+            stamp.update(digest);
+        } else {
+            let digest = Sha256::digest(row.get_ref(4)?.as_str()?);
+            stamp.update(digest);
+            missing.push((row.get::<_, String>(2)?, row.get::<_, i64>(3)?, digest));
+        }
+    }
+    if !missing.is_empty() {
+        let mut save = c.prepare("INSERT OR REPLACE INTO temp.outline_bodies VALUES(?,?,?)")?;
+        for (id, revision, digest) in missing {
+            save.execute(params![id, revision, &digest[..]])?;
+        }
+    }
+    Ok(format!("{:x}", stamp.finalize())[..24].to_owned())
+}
+
+// Only the desktop-to-bridge response carries these stamps. Size the public
+// response first and fingerprint only the sections actually returned.
+fn shared_sections(c: &mut Connection, p: &str, m: &str, a: &Value) -> Result<Value> {
+    // Validate the observed version, perform any write and derive its receipt
+    // in the same snapshot. A failed stamp must not leave a committed edit.
+    let tx = c.transaction()?;
+    let mut result = match m {
+        "document.shared.update" => shared_section_update(&tx, p, a)?,
+        "document.shared.create" => shared_section_create(&tx, p, a)?,
+        _ => shared_document(&tx, p, m, a)?,
+    };
+    if a["trackRevisions"] == true {
+        let d = id(a, "documentId")?;
+        let attach = |v: &mut Value| -> Result<()> {
+            v["revisionPin"] = json!(section_pin(&tx, p, d, v)?);
+            Ok(())
+        };
+        if let Some(items) = result.get_mut("items").and_then(Value::as_array_mut) {
+            for item in items { attach(item)?; }
+        } else if m == "document.shared.get" && a["revisionPin"].is_string() {
+            result["revisionPin"] = a["revisionPin"].clone();
+        } else {
+            attach(&mut result)?;
+        }
+    }
     tx.commit()?;
     Ok(result)
-}
-fn outline_stamp(c:&Connection,d:&str)->Result<String>{
-    // Stable across restarts and changes to other documents. Sum of monotonic
-    // revisions plus count changes on every supported section mutation.
-    let (n,r):(i64,i64)=c.query_row("SELECT count(*),COALESCE(sum(revision),0) FROM document_sections WHERE document_id=?",[d],|r|Ok((r.get(0)?,r.get(1)?)))?;
-    Ok(format!("{n}:{r}"))
 }
 
 fn read_blocks(c:&Connection,p:&str,a:&Value,shared:bool)->Result<Value>{
@@ -572,23 +679,21 @@ fn read_blocks(c:&Connection,p:&str,a:&Value,shared:bool)->Result<Value>{
     let parent=content_blocks::revision(c,a,current,HISTORY,&[&p,&d,&i])?;
     if shared { active(&parent)?; }
     let owner=content_blocks::Owner{project:p,kind:"section",id:i};
-    if a["sinceRevision"].is_string(){
+    let before = if a["sinceRevision"].is_string(){
         let before=content_blocks::revision(c,&json!({"revision":a["sinceRevision"]}),parent.clone(),HISTORY,&[&p,&d,&i])?;
         if shared { active(&before)?; }
-        return content_blocks::delta(c,&owner,&before,&parent,a,shared);
-    }
-    content_blocks::read(c,&owner,&parent,a,shared)
+        Some(before)
+    } else { None };
+    content_blocks::read_parent(c,&owner,&parent,before.as_ref(),a,shared)
 }
 
 pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;
     match m{
-        "document.shared.outline"|"document.shared.get"=>shared_document(c,p,m,a),
+        "document.shared.outline"|"document.shared.get"|"document.shared.update"|"document.shared.create"=>shared_sections(c,p,m,a),
         "document.shared.blocks.read"=>read_blocks(c,p,a,true),
         "document.shared.blocks.search"=>{let d=id(a,"documentId")?;active(&doc(c,p,d)?)?;content_blocks::index::search(c,p,Some(d),a)},
         "document.section.blocks.read"=>read_blocks(c,p,a,false),
-        "document.shared.update"=>shared_section_update(c,p,a),
-        "document.shared.create"=>shared_section_create(c,p,a),
         "document.list"=>{
             get_project(c,p)?;let(l,o)=page(a);let q=a.get("query").and_then(Value::as_str).unwrap_or("");ensure!(q.len()<=512,"Search too long");
             let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);
@@ -763,6 +868,121 @@ mod tests{
         dispatch(&mut c,"document.section.archive",&json!({"projectId":p,"documentId":d,"id":first["id"],"revision":"1"})).unwrap();
         assert!(dispatch(&mut c,"document.shared.outline",&args).is_err());
     }
+    #[test]
+    fn outline_pages_and_creates_reject_diverging_copies_with_equal_revision_totals() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c);
+        let d = uid();
+        dispatch(c, "document.save", &json!({"projectId":p,"id":d,"title":"Manual","summary":""}))?;
+        let first = create(c, &p, &d, "North", None);
+        let parent = create(c, &p, &d, "Transfers", None);
+        let edit = |c: &mut Connection, title: &str| dispatch(c, "document.section.save", &json!({
+            "projectId":p,"documentId":d,"id":parent["id"],"revision":"1","title":title,"body":"Plan"
+        }));
+
+        // Two independent edits starting from the same closed workspace.
+        let dir = tempfile::tempdir()?;
+        let temp = dir.path().join("manual.sqlite");
+        c.execute("VACUUM INTO ?1", [temp.to_str().unwrap()])?;
+        let mut other = open(&temp)?;
+        assert_eq!(outline_stamp(c, &d)?, outline_stamp(&other, &d)?);
+        edit(c, "Route 17")?;
+        let page = json!({"projectId":p,"documentId":d,"limit":1});
+        let before = dispatch(c, "document.shared.outline", &page)?;
+        assert_eq!(before["items"][0]["id"], first["id"]);
+        edit(&mut other, "Route 42")?;
+        let mut next = page.clone();
+        next["offset"] = before["nextOffset"].clone();
+        next["outlineRevision"] = before["outlineRevision"].clone();
+        let pending = json!({"projectId":p,"documentId":d,"parentId":parent["id"],"id":uid(),
+            "outlineRevision":before["outlineRevision"],"title":"Train 17","body":"Transfer notes"});
+        for (method, args) in [("document.shared.outline", &next), ("document.shared.create", &pending)] {
+            let err = dispatch(&mut other, method, args).unwrap_err();
+            assert!(err.to_string().contains("Document outline changed"), "{err}");
+        }
+        assert!(section(&other, &d, s(&pending, "id")?).is_err());
+        next["outlineRevision"] = dispatch(&mut other, "document.shared.outline", &page)?["outlineRevision"].clone();
+        assert_eq!(dispatch(&mut other, "document.shared.outline", &next)?["items"][0]["title"], "Route 42");
+
+        // Same titles, IDs, revisions and byte counts, different search results.
+        for (db, body) in [(&mut *c, "West"), (&mut other, "East")] {
+            dispatch(db, "document.section.save", &json!({
+                "projectId":p,"documentId":d,"id":parent["id"],"revision":"2","title":"Transfer","body":body
+            }))?;
+        }
+        let west = outline_stamp(c, &d)?;
+        let east = outline_stamp(&other, &d)?;
+        assert_ne!(west, east);
+        drop(other);
+        let mut other = open(&temp)?;
+        assert_eq!(outline_stamp(&other, &d)?, east);
+
+        // A section can be read with or without a preceding outline. The
+        // bridge keeps the same private stamp in either case.
+        let head = json!({"projectId":p,"documentId":d,"id":parent["id"],"trackRevisions":true});
+        let meta = dispatch(c, "document.shared.get", &head)?;
+        assert!(meta["revisionPin"].is_string());
+        let outline = dispatch(c, "document.shared.outline", &json!({
+            "projectId":p,"documentId":d,"trackRevisions":true
+        }))?;
+        assert_eq!(outline["items"][1]["revisionPin"], meta["revisionPin"]);
+        let mut window = head.clone();
+        window["revision"] = meta["revision"].clone();
+        window["bodyOffset"] = json!(1);
+        window["revisionPin"] = meta["revisionPin"].clone();
+        let mut edit = head.clone();
+        edit["revision"] = meta["revision"].clone();
+        edit["revisionPin"] = meta["revisionPin"].clone();
+        edit["body"] = json!("Changed");
+        for (method, args) in [("document.shared.get", &window), ("document.shared.update", &edit)] {
+            let err = dispatch(&mut other, method, args).unwrap_err();
+            assert!(err.to_string().contains("Section changed"), "{err}");
+        }
+        assert_eq!(outline_stamp(&other, &d)?, east);
+        let here = dispatch(&mut other, "document.shared.get", &head)?;
+        assert_ne!(here["revisionPin"], meta["revisionPin"]);
+        window["revisionPin"] = here["revisionPin"].clone();
+        assert_eq!(dispatch(&mut other, "document.shared.get", &window)?["value"], "ast");
+        create(c, &p, &d, "Unrelated", None);
+        window["revisionPin"] = meta["revisionPin"].clone();
+        assert_eq!(dispatch(c, "document.shared.get", &window)?["value"], "est");
+        let receipt = dispatch(c, "document.shared.update", &edit)?;
+        assert_eq!(receipt["revision"], "4");
+        assert_ne!(receipt["revisionPin"], meta["revisionPin"]);
+        assert_eq!(receipt["revisionPin"], dispatch(c, "document.shared.get", &head)?["revisionPin"]);
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_section_retry_survives_bridge_change() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c);
+        let d = uid();
+        dispatch(c, "document.save", &json!({"projectId":p,"id":d,"title":"Manual","summary":""}))?;
+        for tracked in [true, false] {
+            let input = json!({
+                "projectId":p,"documentId":d,"id":uid(),"title":"Route","body":"Plan",
+                "outlineRevision":outline_stamp(c, &d)?,
+                "blockEdits":[{"op":"put","id":uid(),"kind":"diagram","title":"Flow",
+                    "summary":"","payload":{"source":"flowchart LR\nA-->B"}}]
+            });
+            let mut tracked_input = input.clone();
+            tracked_input["trackRevisions"] = json!(true);
+            let create = "document.shared.create";
+            let request = |track: bool| if track { &tracked_input } else { &input };
+            let mut first = dispatch(c, create, request(tracked))?;
+            let mut retry = dispatch(c, create, request(!tracked))?;
+            assert_eq!(first["revisionPin"].is_string(), tracked);
+            assert_eq!(retry["revisionPin"].is_string(), !tracked);
+            for receipt in [&mut first, &mut retry] {
+                receipt.as_object_mut().unwrap().remove("revisionPin");
+            }
+            assert_eq!(first, retry);
+            assert_eq!(first["blocks"][0]["revision"], "1");
+        }
+        Ok(())
+    }
+
     #[test]fn shared_section_create_is_scoped_revisioned_and_retry_safe(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let q=project(&mut c);let d=uid();let private=uid();
         for (project,doc) in [(&p,&d),(&q,&private)]{dispatch(&mut c,"document.save",&json!({"projectId":project,"id":doc,"title":"Manual","summary":""})).unwrap();}
@@ -838,8 +1058,8 @@ mod tests{
         let dir=std::env::temp_dir().join(format!("architect-docs-{}",uid()));fs::create_dir(&dir).unwrap();let path=dir.join("Guide.md");fs::write(&path,input).unwrap();
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();let p=project(&mut c);let first=import_markdown(&mut c,&p,&path).unwrap();assert_eq!(first["sections"],4);
         let again=import_markdown(&mut c,&p,&path).unwrap();assert_eq!(again["document"]["id"],first["document"]["id"]);assert_eq!(again["alreadyImported"],true);
-        let out=dir.join("out.md");export_markdown(&c,&p,first["document"]["id"].as_str().unwrap(),&out).unwrap();
-        let exported=fs::read_to_string(&out).unwrap();assert!(exported.contains("## Child"));assert!(exported.contains("# Not heading"));assert!(export_markdown(&c,&p,first["document"]["id"].as_str().unwrap(),&out).is_err());
+        let out=dir.join("out.md");export_markdown(&mut c,&p,first["document"]["id"].as_str().unwrap(),&out).unwrap();
+        let exported=fs::read_to_string(&out).unwrap();assert!(exported.contains("## Child"));assert!(exported.contains("# Not heading"));assert!(export_markdown(&mut c,&p,first["document"]["id"].as_str().unwrap(),&out).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -901,7 +1121,7 @@ mod tests{
         let titles=["Item #","###","Language C#","Plain"];
         for title in titles{create(&mut c,&p,&d,title,None);}
         let path=std::env::temp_dir().join(format!("architect-heading-{}.md",uid()));
-        export_markdown(&c,&p,&d,&path).unwrap();
+        export_markdown(&mut c,&p,&d,&path).unwrap();
         let exported=fs::read_to_string(&path).unwrap();
         fs::remove_file(path).unwrap();
         let (_, mut reader) = document_markdown::Reader::open(std::io::Cursor::new(exported.as_bytes())).unwrap();
@@ -911,6 +1131,46 @@ mod tests{
         for title in titles {
             assert_eq!(heading(document_markdown::heading_line(title, 1).trim_end()).unwrap().1, title);
         }
+    }
+
+    #[test]
+    fn markdown_counts_only_active_sections_and_supports_legacy_exports() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("Runbook.md");
+        let mut source = init(Connection::open_in_memory()?)?;
+        let p = project(&mut source);
+        let d = uid();
+        dispatch(&mut source, "document.save", &json!({"projectId":p,"id":d,"title":"Runbook","summary":""}))?;
+        let archived = create(&mut source, &p, &d, "Replaced", None);
+        dispatch(&mut source, "document.section.archive", &json!({
+            "projectId":p,"documentId":d,"id":archived["id"],"revision":"1"
+        }))?;
+        export_markdown(&mut source, &p, &d, &path)?;
+        let mut target = init(Connection::open_in_memory()?)?;
+        let q = project(&mut target);
+        assert_eq!(import_markdown(&mut target, &q, &path)?["sections"], 0);
+
+        let current = create(&mut source, &p, &d, "Current", None);
+        let active = temp.path().join("Current.md");
+        export_markdown(&mut source, &p, &d, &active)?;
+        let export = fs::read_to_string(&active)?;
+        let (_, contents) = export.split_once('\n').unwrap();
+        let copy = temp.path().join("Copy.md");
+        let mut target = init(Connection::open_in_memory()?)?;
+        let q = project(&mut target);
+        let mut header = json!({"id":d,"title":"Runbook","summary":""});
+        for count in [json!(0), json!(2), json!(-1), json!(null), json!("1"), json!(MAX_SECTIONS + 1)] {
+            header["sectionCount"] = count;
+            fs::write(&copy, format!("<!-- architect-document-v1 {header} -->\n{contents}"))?;
+            assert!(import_markdown(&mut target, &q, &copy).is_err());
+        }
+        header.as_object_mut().unwrap().remove("sectionCount");
+        fs::write(&copy, format!("<!-- architect-document-v1 {header} -->\n{contents}"))?;
+        let restored = import_markdown(&mut target, &q, &copy)?;
+        assert_eq!(restored["sections"], 1);
+        assert_eq!(restored["document"]["id"], d);
+        assert_eq!(section(&target, &d, s(&current, "id")?)?["body"], "Body 🌊");
+        Ok(())
     }
 
     #[test]
@@ -936,11 +1196,22 @@ mod tests{
         let temp = std::env::temp_dir().join(format!("architect-document-roundtrip-{}", uid()));
         fs::create_dir(&temp).unwrap();
         let path = temp.join("Renamed on disk.md");
-        export_markdown(&source, &p, &document_id, &path).unwrap();
+        export_markdown(&mut source, &p, &document_id, &path).unwrap();
         assert!(fs::read_to_string(&path).unwrap().contains("# Inside fence\n~~~\n\n<!-- architect-section-v1"));
 
         let mut target = init(Connection::open_in_memory().unwrap()).unwrap();
         let q = project(&mut target);
+        let truncated = temp.join("Interrupted export.md");
+        let bytes = fs::read_to_string(&path).unwrap();
+        let boundaries = bytes.match_indices("<!-- architect-section-v1 ").map(|(start, _)| start);
+        for end in boundaries.chain([bytes.len() - 3]) {
+            fs::write(&truncated, &bytes[..end]).unwrap();
+            assert!(import_markdown(&mut target, &q, &truncated).is_err(), "Accepted {end} bytes");
+            for table in ["documents", "document_sections", "document_history"] {
+                let count: i64 = target.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap();
+                assert_eq!(count, 0, "Partial import committed to {table}");
+            }
+        }
         let restored = import_markdown(&mut target, &q, &path).unwrap();
         assert_eq!(restored["document"]["id"], document_id);
         assert_eq!(restored["document"]["title"], "Reference -- Guide");
@@ -956,11 +1227,6 @@ mod tests{
         let other_project = project(&mut target);
         assert!(import_markdown(&mut target, &other_project, &path).is_err());
         assert_eq!(target.query_row("SELECT count(*) FROM documents", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
-        let truncated = temp.join("Interrupted export.md");
-        let mut bytes = fs::read(&path).unwrap();
-        bytes.truncate(bytes.len() - 3);
-        fs::write(&truncated, bytes).unwrap();
-        assert!(import_markdown(&mut target, &other_project, &truncated).is_err());
         assert_eq!(target.query_row("SELECT count(*) FROM document_sections", [], |row| row.get::<_, i64>(0)).unwrap(), 2);
         fs::remove_dir_all(temp).unwrap();
     }

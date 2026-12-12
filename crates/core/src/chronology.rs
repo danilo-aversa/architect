@@ -216,9 +216,13 @@ pub(super) fn include_successor(c: &Connection, project: &str, item: &mut Value)
     Ok(())
 }
 fn candidates(c:&Connection,p:&str,a:&Value)->Result<Value>{
-    let n=id(a,"id")?;decision(c,p,n)?;let q=field(a,"query",1024,false)?;let(l,o)=page(a);let l=l.min(30);
-    let mut st=c.prepare("SELECT id,title,revision FROM notes WHERE project_id=? AND id<>? AND kind='Decision' AND archived=0 AND (?='' OR instr(lower(title||' '||summary),lower(?))>0) ORDER BY title,id LIMIT ? OFFSET ?")?;
-    let items=st.query_map(params![p,n,q,q,l+1,o],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"revision":r.get::<_,i64>(2)?.to_string()})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let n=id(a,"id")?;decision(c,p,n)?;let(l,o)=page(a);let l=l.min(30);
+    let query = fold_search_text(field(a,"query",1024,false)?.trim());
+    let mut st=c.prepare("SELECT id,title,revision FROM notes
+        WHERE project_id=?1 AND id<>?2 AND kind='Decision' AND archived=0
+        AND (?3='' OR search_text_contains(title||' '||summary,?3))
+        ORDER BY title,id LIMIT ?4 OFFSET ?5")?;
+    let items=st.query_map(params![p,n,query,l+1,o],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"revision":r.get::<_,i64>(2)?.to_string()})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(paged(items,l,o))
 }
 fn touch(tx:&Transaction<'_>,p:&str,n:&str,action:&str)->Result<()>{
@@ -259,7 +263,7 @@ fn timeline(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);
     let kind=a.get("recordKind").map(|_|field(a,"recordKind",32,false)).transpose()?.unwrap_or("");
     ensure!(["","Decision","Event"].contains(&kind),"Invalid chronology record kind");
-    let query=a.get("query").map(|_|field(a,"query",512,false)).transpose()?.unwrap_or("").trim();
+    let query=fold_search_text(a.get("query").map(|_|field(a,"query",512,false)).transpose()?.unwrap_or("").trim());
     // Event dates are authored; decisions are ordered by their first saved revision.
     // These are not inferred milestones or raw repository events.
     let mut st=c.prepare("SELECT n.id,n.title,n.kind,n.summary,n.provenance,n.archived,
@@ -270,7 +274,7 @@ fn timeline(c:&Connection,p:&str,a:&Value)->Result<Value>{
         LEFT JOIN github_event_sources source ON source.note_id=n.id AND source.project_id=n.project_id
         WHERE n.project_id=?1 AND n.kind IN ('Decision','Event') AND n.archived=?2
         AND (?3='' OR n.kind=?3)
-        AND (?4='' OR instr(lower(n.title||' '||n.summary),lower(?4))>0)
+        AND (?4='' OR search_text_contains(n.title||' '||n.summary,?4))
         ORDER BY event_day DESC,n.id LIMIT ?5 OFFSET ?6")?;
     let items=st.query_map(params![p,archived,kind,query,l+1,o],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"summary":r.get::<_,String>(3)?,"provenance":r.get::<_,String>(4)?,"archived":r.get::<_,bool>(5)?,"date":r.get::<_,Option<String>>(6)?,"superseded":r.get::<_,bool>(7)?,"sourceUrl":r.get::<_,Option<String>>(8)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(paged(items,l,o))
@@ -570,6 +574,38 @@ mod tests{
         assert!(search(&mut c,json!({"occurredFrom":"2026-01-01","hasVisibleSuccessor":true})).is_err());
         correct(&mut c,&p,&json!({"linkId":first["id"],"correction":"No replacement"}))?;
         assert_eq!(search(&mut c,json!({"query":"","hasVisibleSuccessor":true}))?["items"],json!([]));
+        Ok(())
+    }
+
+    #[test]
+    fn chronology_and_successor_search_match_accents_before_paging() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c);
+        let current = record(c, &p, "Decision", Value::Null);
+        let mut create = |title: &str, summary: &str| save_note(c, &json!({
+            "id":uid(),"projectId":p,"title":title,"kind":"Decision","summary":summary,
+            "body":"Épreuve","provenance":"Declared","visibility":"Local"
+        }));
+        let first = create("Ligne Nord", "E\u{301}preuve du soir")?;
+        let second = create("Épreuve tramway", "")?;
+        create("Autre ligne", "")?;
+
+        for query in ["epreuve", " ÉPREUVE ", "e\u{301}preuve"] {
+            let mut input = json!({"projectId":p,"id":current["id"],"query":query,"limit":1});
+            let page = candidates(c, &p, &input)?;
+            assert_eq!(page["items"][0]["id"], first["id"]);
+            assert_eq!(page["nextOffset"], 1);
+            input["offset"] = page["nextOffset"].clone();
+            let last = candidates(c, &p, &input)?;
+            assert_eq!(last["items"][0]["id"], second["id"]);
+            assert!(last["nextOffset"].is_null());
+
+            let timeline = timeline(c, &p, &json!({"query":query}))?;
+            let items = timeline["items"].as_array().unwrap();
+            assert_eq!(items.len(), 2);
+            assert!(items.iter().any(|r| r["title"] == second["title"]));
+            assert!(items.iter().any(|r| r["summary"] == first["summary"]));
+        }
         Ok(())
     }
 

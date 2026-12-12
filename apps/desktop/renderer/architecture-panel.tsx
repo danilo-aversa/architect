@@ -279,19 +279,20 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  function clean(){setEntityEditing(false);setVisualMode("preview");setGraph(false);detailTicket.current++;edgeTicket.current++;inspectTicket.current++;setDraft(null);setDirty(false);setEdges([]);setEdgeMore(null);setAdding(false);setHistory(null);setInspection(null);setNote(null);}
 
  useEffect(()=>{
-  if(!gallery||draft)return;
+  if(!gallery)return;
   let live=true;
   galleryLoad.current++;
-  setGalleryPaging(false);
+  setGalleryPaging(true);
   const timer=setTimeout(()=>void (async()=>{
    try{
     const read=(subtype:"Study"|"Prototype")=>api.call<Page<Entity>>("architecture.list",{projectId,domain:"ui",subtype,query:galleryQuery,limit:16,offset:0});
     const [Study,Prototype]=await Promise.all([read("Study"),read("Prototype")]);
     if(live){setGalleryPages({Study,Prototype});setGalleryError("");}
    }catch(e){if(live)setGalleryError(err(e));}
+   finally{if(live)setGalleryPaging(false);}
   })(),galleryQuery?150:0);
   return()=>{live=false;clearTimeout(timer);};
- },[projectId,gallery,galleryQuery,galleryEpoch,!!draft]);
+ },[projectId,gallery,galleryQuery,galleryEpoch]);
 
  const visibleGalleryRecords=useMemo(()=>[...(galleryPages.Study?.items??[]),...(galleryPages.Prototype?.items??[])]
   .sort((a,b)=>(b.updatedAt??"").localeCompare(a.updatedAt??"")||a.name.localeCompare(b.name)),[galleryPages]);
@@ -339,7 +340,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
   finally{if(serial===galleryLoad.current)setGalleryPaging(false);}
  }
  useEffect(()=>{
-  if(!gallery||draft)return;
+  if(!gallery)return;
   let timer:ReturnType<typeof setTimeout>;
   const off=api.onArchitectureChanged(change=>{
    if(change.projectId!==projectId)return;
@@ -347,7 +348,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    timer=setTimeout(()=>setGalleryEpoch(v=>v+1),100);
   });
   return()=>{clearTimeout(timer);off();};
- },[projectId,gallery,!!draft]);
+ },[projectId,gallery]);
  async function load(offset=0){
    const t=++listTicket.current;try{const p=await api.call<Page<Entity>>("architecture.list",{projectId,query,archived,domain,subtype:domain==="ui"?subtype:"",surface:domain==="ui"?surface:"",task:domain==="ui"?task:"",state:domain==="ui"?scenarioState:"",viewport:domain==="ui"?viewport:"",modality:domain==="ui"?modality:"",limit:30,offset});if(t===listTicket.current){setItems(v=>offset?[...v,...p.items]:p.items);setMore(p.nextOffset);}}catch(e){if(t===listTicket.current)setError(err(e));}
  }

@@ -6,6 +6,9 @@ on:
       - "apps/desktop/*.cjs"
       - "apps/desktop/*.js"
       - "scripts/core-client.test.cjs"
+      - "scripts/desktop-test.cjs"
+      - "scripts/desktop-test.test.cjs"
+      - "scripts/ux-desktop.mjs"
       - "scripts/github-client.test.cjs"
       - "scripts/xlsx-import.test.cjs"
       - "scripts/xlsx-fixture.cjs"
@@ -64,8 +67,8 @@ jobs:
             node --check $_.FullName
             if ($LASTEXITCODE -ne 0) { throw "Invalid JavaScript: $($_.Name)" }
           }
-      - name: Core bridge recovery test
-        run: node --test scripts/core-client.test.cjs
+      - name: Core bridge recovery and desktop test supervision
+        run: node --test scripts/core-client.test.cjs scripts/desktop-test.test.cjs
 
       - name: Deterministic GitHub transport tests
         run: npm run test:github

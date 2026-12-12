@@ -158,7 +158,7 @@ fn studio_slots(node:&Value)->&'static [&'static str]{
         "component.architect-shell"=>&["body","status"],
         "component.application-frame"=>&["body","header","inspector","bottom","status"],
         "component.split-pane"=>&["first","second"],
-        "component.tooltip"|"component.rich-tooltip"|"component.interactive-popover"|"component.split-button"|"component.overflow-toolbar"|"component.breadcrumb"|"component.secondary-navigation"|"component.context-menu"|"component.form"|"component.field-group"|"component.scrollable-content"|"component.setting-row"|"component.selectable-card"|"component.field-label"|"component.field-select"|"component.accordion"|"component.list-row"|"component.action-menu"|"component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.field-group"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
+        "component.tooltip"|"component.rich-tooltip"|"component.interactive-popover"|"component.split-button"|"component.overflow-toolbar"|"component.breadcrumb"|"component.secondary-navigation"|"component.context-menu"|"component.form"|"component.field-group"|"component.scrollable-content"|"component.setting-row"|"component.selectable-card"|"component.field-label"|"component.field-select"|"component.accordion"|"component.list-row"|"component.action-menu"|"component.layout"|"component.button-group"|"component.scroll-region"|"component.record-body"|"component.record-toolbar"|"component.collection-header"|"component.navigation-frame"|"component.prototype-canvas"|"component.workspace-navigation"=>&["body"],
         "" if node["kind"]=="Frame"&&node.get("layout").is_some()=>&["body"],
         _=>&[]
     }
@@ -275,7 +275,7 @@ fn validate_ui_at(model:&Value,ancestors:&[String])->Result<Value>{
             let mut origins=Vec::new();let mut original=std::collections::HashSet::new();let mut local=std::collections::HashSet::new();
             for entry in model_list(link,"origins",4000)?{
                 let from=id(entry,"source")?;let to=id(entry,"local")?;
-                ensure!(original.insert(from.clone())&&local.insert(to.clone()),"Duplicate source identity");
+                ensure!(original.insert(from)&&local.insert(to),"Duplicate source identity");
                 origins.push(json!({"source":from,"local":to}));
             }
             ensure!(checked["ui"]["nodes"].as_array().is_some_and(|nodes|nodes.iter().all(|n|n["id"].as_str().is_some_and(|id|local.contains(id)))),"Source baseline identity missing");
@@ -380,7 +380,7 @@ fn validate_ui_at(model:&Value,ancestors:&[String])->Result<Value>{
                 ensure!(node["componentKey"]=="component.architect-shell"&&chrome.is_object(),"Invalid shell data");
                 let mut normalized=json!({});let mut project_ids=std::collections::HashSet::new();let mut projects=Vec::new();
                 for project in model_list(chrome,"projects",1000)?{
-                    let project_id=field(project,"id",128,true)?;ensure!(project_ids.insert(project_id.clone()),"Duplicate shell project");
+                    let project_id=field(project,"id",128,true)?;ensure!(project_ids.insert(project_id),"Duplicate shell project");
                     projects.push(json!({"id":project_id,"name":field(project,"name",512,true)?}));
                 }
                 normalized["projects"]=json!(projects);let selected=chrome.get("selectedProjectId").ok_or_else(||anyhow!("Missing selected project"))?;
@@ -773,7 +773,14 @@ fn list_entities(c:&Connection,p:&str,a:&Value,include_model_matches:bool)->Resu
     let facet=|key:&str|a.get(key).and_then(Value::as_str).unwrap_or("");
     let (surface,task,state,viewport,modality)=(facet("surface"),facet("task"),facet("state"),facet("viewport"),facet("modality"));
     ensure!([surface,task,state,viewport,modality].iter().all(|s|s.len()<=512),"Facet too long");
-    let mut st=c.prepare(&format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=?1 AND archived=?2 AND (?3='' OR id=?3 COLLATE NOCASE OR instr(lower(name||' '||description||' '||model_json),lower(?3))>0
+    // Match the model's JSON encoding first. Only escaped queries need a
+    // decoded check, since a trailing backslash plus a JSON delimiter can
+    // otherwise look like a literal quote. Filter before LIMIT and OFFSET.
+    let encoded = serde_json::to_string(query)?;
+    let model_query = &encoded[1..encoded.len()-1];
+    let mut st=c.prepare(&format!("SELECT {ENTITY} FROM architecture_entities WHERE project_id=?1 AND archived=?2 AND (?3='' OR id=?3 COLLATE NOCASE OR instr(lower(name||' '||description),lower(?3))>0
+          OR (instr(lower(model_json),lower(?16))>0 AND (?3=?16 OR EXISTS (
+              SELECT 1 FROM json_tree(model_json) v WHERE v.type='text' AND instr(lower(v.atom),lower(?3))>0)))
           OR (?15<>'[]' AND EXISTS (SELECT 1 FROM json_each(?15) f WHERE instr(lower(name||' '||description),f.value)>0)))
       AND (?4='all' OR (?4='ui' AND kind='UI pattern') OR (?4='model' AND kind<>'UI pattern'))
       AND (?5='' OR (kind='UI pattern' AND COALESCE(json_extract(model_json,'$.ui.subtype'),'Pattern')=?5))
@@ -786,7 +793,7 @@ fn list_entities(c:&Connection,p:&str,a:&Value,include_model_matches:bool)->Resu
       AND (?11='' OR kind=?11)
       AND (NOT ?12 OR (kind='UI pattern' AND (COALESCE(json_extract(model_json,'$.ui.subtype'),'Pattern') NOT IN ('Study','Prototype') OR json_extract(model_json,'$.ui.source.component')=1)))
       ORDER BY CASE WHEN ?3<>'' AND json_extract(model_json,'$.ui.key')=?3 THEN 0 WHEN id=?3 COLLATE NOCASE OR name=?3 COLLATE NOCASE THEN 0 ELSE 1 END,CASE WHEN status='Retired' THEN 1 ELSE 0 END,name COLLATE NOCASE,id LIMIT ?13 OFFSET ?14"))?;
-    let mut rows=st.query_map(params![p,archived,query,domain,subtype,surface,task,state,viewport,modality,kind,ui_references_only,l+1,o,serde_json::to_string(&context::query::concept_forms(query))?],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut rows=st.query_map(params![p,archived,query,domain,subtype,surface,task,state,viewport,modality,kind,ui_references_only,l+1,o,serde_json::to_string(&context::query::concept_forms(query))?,model_query],entity_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     for v in &mut rows{
         let description=v["description"].as_str().unwrap_or("");let short=context::clip(description,320).to_owned();v["description"]=json!(short);
         if v["kind"]=="UI pattern"{
@@ -1092,7 +1099,6 @@ fn shared_record_relations(c: &Connection, p: &str, a: &Value, kind: &str) -> Re
     let (limit,offset)=page(a);
     let limit=a["limit"].as_i64().unwrap_or(limit.min(5)).clamp(1,20);
     if a["targetKind"] == "source" {
-        ensure!(a["repositoryScope"].is_string(),"Repository sharing not enabled");
         return shared_sources(c,p,record,a,limit,offset);
     }
     ensure!(matches!(a["targetKind"].as_str(), None | Some("all" | "entity")),
@@ -1227,7 +1233,8 @@ fn shared_external_relations(c:&Connection,p:&str,i:&str,a:&Value,kind:&str,limi
     shared_page(a,items,more,offset,json!({"entityId":i,"targetKind":kind}))
 }
 pub(super) fn shared_sources(c:&Connection,p:&str,i:&str,a:&Value,limit:i64,offset:i64)->Result<Value>{
-    // Snapshot scope is injected by the bridge, never accepted from an AI tool schema.
+    // Snapshot scope is injected by the bridge.
+    ensure!(a["repositoryScope"].is_string(),"Repository sharing not enabled");
     let allowed=repository::shared_reference_index(c,p,a)?;
     let attachment=root_revision(c,p)?;
     // Query only matching attachment. A reference to a file removed from the
@@ -2178,6 +2185,77 @@ mod tests{
         fs::remove_dir_all(dir)?;
         Ok(())
     }
+    #[test]
+    fn source_review_keeps_attachment_choices_explicit_across_pages() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("architect-reconnect-{}", uid()));
+        fs::create_dir(&dir)?;
+        let mut c = init(Connection::open_in_memory()?)?;
+        let p = project(&mut c);
+        let owner = create(&mut c, &p, "Ledger");
+        let other = create(&mut c, &p, "Audit");
+        let attach = |c: &mut Connection, name: &str| -> Result<Value> {
+            let path = dir.join(name);
+            fs::create_dir(&path)?;
+            fs::write(path.join("ledger.rs"), format!("fn balance() {{}}\n// {}\n", "x".repeat(40)))?;
+            crate::dispatch(c, "project.update", &json!({"projectId":p,"name":"Ledger","root":path}))?;
+            let generation = scan_fixture(c, &p);
+            let symbols = crate::dispatch(c, "repository.semantic.search",
+                &json!({"projectId":p,"query":"balance","kind":"symbols","generation":generation}))?;
+            Ok(json!({"path":"ledger.rs","hash":symbols["items"][0]["hash"],"generation":generation}))
+        };
+        let add = |c: &mut Connection, mut source: Value, entity: &Value, n: usize, start: usize, rationale: &str| {
+            source["startByte"] = json!(start);
+            source["endByte"] = json!(start + 1);
+            dispatch(c, "architecture.edge.create", &json!({"projectId":p,
+                "id":format!("00000000-0000-4000-8000-{n:012}"),"fromId":entity["id"],
+                "relation":"evidence","targetKind":"source","source":source,"rationale":rationale}))
+        };
+        let first = attach(&mut c, "first")?;
+        let original = add(&mut c, first.clone(), &owner, 1, 3, "Original")?;
+        let independent = add(&mut c, first.clone(), &other, 2, 3, "Other owner")?;
+        for n in 3..=40 {
+            add(&mut c, first.clone(), &owner, n, 16 + n, "Other range")?;
+        }
+        let second = attach(&mut c, "second")?;
+        let replacement = add(&mut c, second, &owner, 41, 3, "Updated rationale")?;
+        let current = attach(&mut c, "current")?;
+        let mut request = json!({"projectId":p,"generation":current["generation"]});
+        let page = dispatch(&mut c, "architecture.source.review", &request)?;
+        assert_eq!(page["items"].as_array().unwrap().len(), 40);
+        let choice = &page["items"][0];
+        assert_eq!(choice["id"], original["id"]);
+        assert!(choice["choiceGroup"].is_string());
+        assert_eq!(choice["rationale"], "Original");
+        assert!(page["items"].as_array().unwrap()[1..].iter().all(|i|
+            i["state"] == "Verified" && i.get("choiceGroup").is_none()));
+        request["after"] = page["next"].clone();
+        let last = dispatch(&mut c, "architecture.source.review", &request)?;
+        let updated = &last["items"][0];
+        assert_eq!(updated["id"], replacement["id"]);
+        assert_eq!(updated["choiceGroup"], choice["choiceGroup"]);
+        assert_eq!(updated["rationale"], "Updated rationale");
+        assert_ne!(updated["attachment"], choice["attachment"]);
+        assert!(last["next"].is_null());
+
+        let mut batch = json!({"projectId":p,"generation":current["generation"],
+            "links":[independent,original,replacement]});
+        assert!(dispatch(&mut c, "architecture.source.reconnect", &batch).is_err());
+        assert_eq!(dispatch(&mut c, "architecture.source.review", &request)?, last);
+        batch["links"] = json!([independent,replacement]);
+        assert_eq!(dispatch(&mut c, "architecture.source.reconnect", &batch)?["reconnected"], 2);
+        request["after"] = Value::Null;
+        let remaining = dispatch(&mut c, "architecture.source.review", &request)?;
+        assert_eq!(remaining["items"][0]["state"], "Already linked");
+        assert_eq!(remaining["items"][0]["revision"], "1");
+        assert!(remaining["items"][0].get("choiceGroup").is_none());
+        let history = dispatch(&mut c, "architecture.history", &json!({"projectId":p,
+            "id":replacement["id"],"entityType":"edge"}))?;
+        assert_eq!(history["items"][1], replacement);
+        assert_eq!(history["items"][0]["rationale"], "Updated rationale");
+        repository::invalidate(&p);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
     #[test]fn source_reference_persists_without_source_bytes_and_detects_changes(){
         let dir=std::env::temp_dir().join(format!("architect-arch-src-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();
         fs::create_dir(dir.join("routes[%]")).unwrap();
@@ -2299,7 +2377,8 @@ mod tests{
         assert!(!incoming.to_string().contains("PRIVATE_"));
         back["id"]=json!(private);
         assert!(dispatch(&mut c,"architecture.shared.relations",&back).is_err());
-        let mut hidden=a.clone();hidden["targetKind"]=json!("source");assert!(dispatch(&mut c,"architecture.shared.relations",&hidden).is_err());
+        let mut hidden=a.clone();hidden["targetKind"]=json!("source");
+        assert_eq!(dispatch(&mut c,"architecture.shared.relations",&hidden).unwrap_err().to_string(),"Repository sharing not enabled");
         let mut e=e;e["description"]=json!("🌊 \"\\\n".repeat(900));let expected=e["description"].as_str().unwrap().to_owned();dispatch(&mut c,"architecture.save",&e).unwrap();
         let mut req=json!({"projectId":p,"id":e["id"],"revision":"2","bodyOffset":0,"budgetBytes":1024});let mut all=String::new();
         loop{let r=dispatch(&mut c,"architecture.shared.get",&req).unwrap();assert!(context::fits(&r,1024).unwrap());all.push_str(r["value"].as_str().unwrap());if let Some(next)=r["nextOffset"].as_u64(){req["bodyOffset"]=json!(next);}else{break;}}

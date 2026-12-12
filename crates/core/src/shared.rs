@@ -19,9 +19,31 @@ pub(super) fn page_view(a:&Value,source:&Value,items:Vec<Value>,meta:Value,offse
     let mut out=Vec::new();for item in items{out.push(item);if !fits(&envelope(&out),b)?{out.pop();ensure!(!out.is_empty(),"Result cannot fit budget; reduce columns or increase budget");break;}}
     bounded(envelope(&out),b)
 }
+const WORK_METADATA: &[(&str, usize)] = &[("title",160), ("owner",160), ("area",160)];
+const CHAT_METADATA: &[(&str, usize)] = &[("label",128), ("role",128), ("area",128), ("provider",80)];
+
+fn compact_metadata(record: &mut Value, fields: &[(&str, usize)]) -> Result<()> {
+    let mut clipped = Vec::new();
+    for &(key, limit) in fields {
+        if record[key].as_str().is_some_and(|text| text.len() > limit) {
+            record[key] = short(&record[key], limit);
+            clipped.push(key);
+        }
+    }
+    if let Some(&key) = clipped.iter().max_by_key(|&&key| record[key].as_str().map_or(0, str::len)) {
+        // Keep the marker inside the previous preview footprint, including
+        // JSON string escaping, so a page that fit before still fits.
+        let previous = context::wire_size(record)?;
+        record["truncatedFields"] = json!(clipped);
+        let overhead = context::wire_size(record)? - previous;
+        let text = s(record, key)?;
+        record[key] = json!(clip(text, text.len().saturating_sub(overhead)));
+    }
+    Ok(())
+}
+
 fn work_summary(v:&Value)->Value{
     let mut out=object_fields(v,&["id","workId","title","status","priority","owner","area","revision"]);
-    for key in ["title","owner","area"]{out[key]=short(&out[key],160);}
     out["objectiveExcerpt"]=short(&v["objective"],320);
     out["nextActionExcerpt"]=short(&v["nextAction"],160);
     out
@@ -29,7 +51,8 @@ fn work_summary(v:&Value)->Value{
 // Use the original field names as read selectors, including for excerpts.
 // Never put an excerpt back if it was omitted to fit the task identity.
 pub(super) fn clipped_work_fields(summary: &Value, work: &Value) -> Vec<(&'static str, &'static str)> {
-    [("nextActionExcerpt", "nextAction"), ("objectiveExcerpt", "objective"), ("title", "title")]
+    [("nextActionExcerpt", "nextAction"), ("objectiveExcerpt", "objective"),
+     ("title", "title"), ("owner", "owner"), ("area", "area")]
         .into_iter()
         .filter(|&(key, field)| summary.get(key).is_some_and(|value| value != &work[field]))
         .collect()
@@ -72,13 +95,16 @@ pub(super) fn fit_work_fields(
             }, "work preview")?;
         }
         spare = limit.saturating_sub(context::wire_size(summary)?).min(spare);
+    } else {
+        // All shortened fields fit after page selection, including any
+        // metadata that had a marker in the compact preview.
+        summary.as_object_mut().unwrap().remove("truncatedFields");
     }
     Ok(spare)
 }
 
 fn chat_summary(v:&Value)->Value{
-    let mut out=object_fields(v,&["id","label","role","area","availability","conversationId","assignmentId","deliveryId","revision","updatedAt"]);
-    for key in ["label","role","area"]{out[key]=short(&out[key],128);}out
+    object_fields(v,&["id","label","role","area","availability","conversationId","assignmentId","deliveryId","revision","updatedAt"])
 }
 // A suffix may start inside a code point. Absolute offsets, including every
 // returned continuation, must already be on a boundary.
@@ -150,15 +176,21 @@ fn fit_assignment(view: &mut Value, chat: &Value, limit: usize) -> Result<()> {
 
 pub(super) fn collaboration(c:&mut Connection,m:&str,a:&Value,bound:Option<&Value>)->Result<Value>{
     let mut args=project_args(a)?;
+    let work = matches!(m, "shared.work.list" | "shared.work.get");
+    let metadata = if work { WORK_METADATA } else { CHAT_METADATA };
     match m{
         "shared.work.list"|"shared.chat.list"=>{
-            let work=m=="shared.work.list";let(l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);
+            let(l,o)=paging(a,20);args["limit"]=json!(l);args["offset"]=json!(o);
             args["query"]=a["query"].clone();
             let filter=if work{"status"}else{"availability"};
             args[filter]=a[filter].clone();
             let r=super::collaboration::dispatch(c,if work{"work.list"}else{"chat.list"},&args)?;
             let records = r["items"].as_array().unwrap();
-            let items = records.iter().map(|v| if work { work_summary(v) } else { chat_summary(v) }).collect();
+            let items = records.iter().map(|v| {
+                let mut summary = if work { work_summary(v) } else { chat_summary(v) };
+                compact_metadata(&mut summary, metadata)?;
+                Ok(summary)
+            }).collect::<Result<Vec<_>>>()?;
             let mut view = page_view(a,&r,items,json!({"projectId":args["projectId"],"scope":if work{"work items"}else{"current chat slots"}}),o)?;
             // Select the page before spending spare space on individual records.
             if work {
@@ -171,7 +203,6 @@ pub(super) fn collaboration(c:&mut Connection,m:&str,a:&Value,bound:Option<&Valu
             Ok(view)
         },
         "shared.work.get"|"shared.chat.get"=>{
-            let work=m=="shared.work.get";
             args["id"]=if work { json!(super::collaboration::work_read_id(c,id(a,"projectId")?,a,None)?) } else { json!(id(a,"id")?) };
             let r=super::collaboration::dispatch(c,if work{"work.get"}else{"chat.get"},&args)?;check_revision(a,&r)?;
             let mut meta=json!({"projectId":args["projectId"],"id":r["id"],"revision":r["revision"]});
@@ -179,7 +210,9 @@ pub(super) fn collaboration(c:&mut Connection,m:&str,a:&Value,bound:Option<&Valu
             let prior = r["assignmentId"].is_string() && delivery["assignmentId"].is_string()
                 && r["assignmentId"] != delivery["assignmentId"];
             if let Some(field)=a.get("field").and_then(Value::as_str){
-                let value=if work{match field{"title"|"objective"|"nextAction"|"links"=>&r[field],_=>bail!("Unknown work detail field")}}
+                let value = if metadata.iter().any(|&(key, _)| key == field) {
+                    if field == "provider" { &r["conversation"]["provider"] } else { &r[field] }
+                } else if work{match field{"objective"|"nextAction"|"links"=>&r[field],_=>bail!("Unknown work detail field")}}
                   else{match field{"assignmentBrief"=>&r["currentAssignment"]["payload"]["brief"],"deliveryResult"=>&delivery["result"],
                     "deliveryNextAction"=>&delivery["nextAction"],"deliveryLinks"=>&delivery["links"],
                     "conversationLink"=>&r["conversation"]["link"],_=>bail!("Unknown chat detail field")}};
@@ -200,8 +233,13 @@ pub(super) fn collaboration(c:&mut Connection,m:&str,a:&Value,bound:Option<&Valu
                     out["deliveryOutcome"]=delivery["outcome"].clone();
                     out["deliveryResultExcerpt"]=short(&delivery["result"],192);
                 }
-                out["provider"]=short(&r["conversation"]["provider"],80);
+                out["provider"]=r["conversation"]["provider"].clone();
                 meta["record"]=out;meta["detailFields"]=json!(["assignmentBrief","deliveryResult","deliveryNextAction","deliveryLinks","conversationLink"]);
+            }
+            // Prefer exact names on individual reads, keeping the compact list
+            // representation and revision-pinned field reads for tighter budgets.
+            if !fits(&meta, budget(a))? {
+                compact_metadata(&mut meta["record"], metadata)?;
             }
             if !fits(&meta,budget(a))?{
                 if let Some(obj)=meta["record"].as_object_mut(){obj.remove("linkedWorkIds");obj.remove("objectiveExcerpt");obj.remove("nextActionExcerpt");obj.remove("assignmentBriefExcerpt");obj.remove("deliveryResultExcerpt");}
@@ -262,6 +300,7 @@ fn named_columns<'a,'b>(all:&'a [Value],requested:&'b Value)->Result<(Vec<&'a Va
 fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     let mut args=project_args(a)?;args["registerId"]=json!(id(a,"registerId")?);
     args["includeReferences"]=json!(false);
+    if a["trackRevisions"] == true { args["trackRevisions"] = json!(true); }
     match m{
         "shared.register.info"=>{
             let(l,o)=paging(a,20);
@@ -389,13 +428,31 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                     }
                 }
             }
+            // Only pin the returned rows, after fitting the public page. Use
+            // the complete typed values from the very same read transaction.
+            if let Some(pins) = super::registers::CellPins::tracked(c,a)? {
+                let rows = r["items"].as_array().unwrap();
+                for (preview, row) in out["items"].as_array_mut().unwrap().iter_mut().zip(rows) {
+                    for column in schema {
+                        let k = s(column,"id")?;
+                        if let Some(cell) = preview["cells"].get_mut(k) {
+                            cell["revisionPin"] = json!(pins.pin(s(row,"id")?,column,&row["cells"][k]["value"])?);
+                        }
+                    }
+                }
+            }
             tx.commit()?;
             Ok(out)
         },
         "shared.register.cell"=>{
             args["rowId"]=json!(id(a,"rowId")?);args["columnId"]=json!(id(a,"columnId")?);
             let r=super::registers::dispatch(c,"register.cell.get",&args)?;check_revision(a,&r)?;
-            field_window(a,"value",&r["value"],json!({"registerId":args["registerId"],"rowId":args["rowId"],"columnId":args["columnId"],"revision":r["revision"]}))
+            if let Some(pin) = a.get("revisionPin") {
+                ensure!(pin == &r["revisionPin"], "Cell changed in this workspace. Retrieve current cell before continuing");
+            }
+            let mut out = field_window(a,"value",&r["value"],json!({"registerId":args["registerId"],"rowId":args["rowId"],"columnId":args["columnId"],"revision":r["revision"]}))?;
+            if let Some(pin) = r.get("revisionPin") { out["revisionPin"] = pin.clone(); }
+            Ok(out)
         },
         "shared.register.set"=>{
             if let Some(edits) = a.get("edits") {
@@ -404,20 +461,29 @@ fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 let edits = edits.as_array().context("Edits must be an array")?;
                 ensure!((1..=100).contains(&edits.len()), "Batch requires 1–100 edits");
                 args["edits"] = Value::Array(edits.iter().map(|edit| {
-                    let mut cell = object_fields(edit,&["rowId","columnId","revision","value"]);
+                    let mut cell = object_fields(edit,&["rowId","columnId","revision","value","revisionPin"]);
                     cell["referenceGrant"] = a["referenceGrant"].clone();
                     cell["includeReferences"] = json!(false);
                     cell
                 }).collect());
                 let saved = super::registers::dispatch(c,"register.cells.set",&args)?;
-                let revisions: Vec<_> = saved["items"].as_array().unwrap().iter().map(|item| &item["revision"]).collect();
-                return Ok(json!({"registerId":args["registerId"],"atomic":true,"revisions":revisions}));
+                let items = saved["items"].as_array().unwrap();
+                let revisions: Vec<_> = items.iter().map(|item| &item["revision"]).collect();
+                let mut out = json!({"registerId":args["registerId"],"atomic":true,"revisions":revisions});
+                if a["trackRevisions"] == true {
+                    out["revisionPins"] = Value::Array(items.iter().map(|item|
+                        object_fields(item,&["rowId","columnId","revision","revisionPin"])).collect());
+                }
+                return Ok(out);
             }
             args["rowId"]=json!(id(a,"rowId")?);args["columnId"]=json!(id(a,"columnId")?);args["revision"]=json!(s(a,"revision")?);
             args["value"]=a.get("value").ok_or_else(||anyhow!("Cell value required"))?.clone();
             args["referenceGrant"]=a["referenceGrant"].clone();
+            if let Some(pin) = a.get("revisionPin") { args["revisionPin"] = pin.clone(); }
             let r=super::registers::dispatch(c,"register.cell.set",&args)?;
-            Ok(json!({"registerId":args["registerId"],"rowId":r["rowId"],"columnId":r["columnId"],"revision":r["revision"],"saved":true}))
+            let mut out = json!({"registerId":args["registerId"],"rowId":r["rowId"],"columnId":r["columnId"],"revision":r["revision"],"saved":true});
+            if let Some(pin) = r.get("revisionPin") { out["revisionPin"] = pin.clone(); }
+            Ok(out)
         },
         _=>bail!("Unknown shared register operation")
     }
@@ -428,6 +494,80 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn collaboration_metadata_can_be_recovered_exactly_from_a_compact_preview() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(c, "project.create", &json!({"name":"Dispatch"}))?["id"].clone();
+        let uid = || Uuid::new_v4().to_string();
+        let name = "Départ 🧭 \"Nord\" ".repeat(11);
+        let work = crate::dispatch(c, "work.save", &json!({
+            "projectId":p,"requestId":uid(),"id":uid(),"title":format!("{name}{name}A"),
+            "owner":format!("{name}B"),"area":format!("{name}C"),"status":"Open","priority":"Normal",
+            "objective":"Check manifests","nextAction":"","links":""
+        }))?;
+        let chat = crate::dispatch(c, "chat.create", &json!({
+            "projectId":p,"requestId":uid(),"id":uid(),"label":format!("{name}D"),
+            "role":format!("{name}E"),"area":format!("{name}F"),"provider":"Équipe ".repeat(14),"link":""
+        }))?;
+        for (domain, row, keys) in [
+            ("work", &work, vec!["title", "owner", "area"]),
+            ("chat", &chat, vec!["label", "role", "area", "provider"]),
+        ] {
+            let method = format!("shared.{domain}.get");
+            let args = json!({"projectId":p,"id":row["id"],"budgetBytes":32768});
+            let full = dispatch(c, &method, &args)?;
+            assert!(full["record"].get("truncatedFields").is_none());
+            let list_method = format!("shared.{domain}.list");
+            let mut page = dispatch(c, &list_method, &json!({"projectId":p}))?;
+            if domain == "work" {
+                assert_eq!(page["items"][0]["title"], row["title"]);
+            }
+            // With no spare bytes, the original preview still fits and names
+            // every field that requires a revision-pinned read.
+            let legacy = &mut page["items"][0];
+            legacy.as_object_mut().unwrap().remove("truncatedFields");
+            let limits = if domain == "work" { WORK_METADATA } else { CHAT_METADATA };
+            for &(key, cap) in limits {
+                if key != "provider" { legacy[key] = short(&row[key], cap); }
+            }
+            let limit = context::wire_size(&page)?;
+            let compact = dispatch(c, &list_method, &json!({"projectId":p,"budgetBytes":limit}))?;
+            assert!(fits(&compact, limit)?);
+            let item = &compact["items"][0];
+            assert_eq!(item["truncatedFields"], json!(&keys[..3]));
+            assert!(item.get("provider").is_none());
+            let mut query = args.clone();
+            query["budgetBytes"] = json!(context::wire_size(&full)? - 1);
+            let preview = dispatch(c, &method, &query)?;
+            assert!(fits(&preview, budget(&query))?);
+            let shortened: Vec<_> = keys.iter().copied()
+                .filter(|&key| preview["record"][key] != full["record"][key]).collect();
+            assert!(!shortened.is_empty());
+            assert_eq!(preview["record"]["truncatedFields"], json!(shortened));
+            for field in keys {
+                let value = if field == "provider" { &row["conversation"][field] } else { &row[field] };
+                assert_eq!(&full["record"][field], value);
+                let mut read = json!({"projectId":p,"id":row["id"],"field":field,"budgetBytes":385});
+                let mut assembled = String::new();
+                loop {
+                    let piece = dispatch(c, &method, &read)?;
+                    assert!(fits(&piece, 385)?);
+                    assert_eq!(piece["bodyOffset"], assembled.len());
+                    assembled.push_str(s(&piece, "value")?);
+                    if piece["nextOffset"].is_null() { break; }
+                    read["bodyOffset"] = piece["nextOffset"].clone();
+                    read["revision"] = piece["revision"].clone();
+                }
+                assert_eq!(value, &json!(assembled));
+                read["revision"] = json!("99");
+                assert!(dispatch(c, &method, &read).is_err());
+            }
+            query["field"] = json!("projectId");
+            assert!(dispatch(c, &method, &query).is_err());
+        }
+        Ok(())
+    }
+
     #[test]
     fn work_handoff_keeps_late_constraints_and_marks_exact_field_reads() -> Result<()> {
         let c = &mut init(Connection::open_in_memory()?)?;
@@ -459,6 +599,31 @@ mod tests{
         assert!(dispatch(c, "shared.work.get", &read).is_err());
         read["revision"] = json!("2");
         assert_eq!(dispatch(c, "shared.work.get", &read)?["value"], work["nextAction"]);
+        Ok(())
+    }
+
+    #[test]
+    fn work_details_mark_both_metadata_and_excerpts_after_fitting() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(c, "project.create", &json!({"name":"Dispatch"}))?["id"].clone();
+        let work = crate::dispatch(c, "work.save", &json!({
+            "projectId":p,"requestId":Uuid::new_v4().to_string(),"id":Uuid::new_v4().to_string(),
+            "title":"Route ".repeat(70),"owner":"A".repeat(220),"area":"B".repeat(220),
+            "status":"Open","priority":"Normal","objective":"é".repeat(600),
+            "nextAction":"Review ".repeat(26),"links":""
+        }))?;
+        let mut compact = work_summary(&work);
+        compact_metadata(&mut compact, WORK_METADATA)?;
+        let limit = context::wire_size(&compact)? + 32;
+        let clipped = clipped_work_fields(&compact, &work);
+        fit_work_fields(&mut compact, &work, clipped, 32)?;
+        assert!(fits(&compact, limit)?);
+        assert_eq!(compact["nextActionExcerpt"], work["nextAction"]);
+        assert_eq!(compact["truncatedFields"], json!(["objective","title","owner","area"]));
+
+        let detail = dispatch(c, "shared.work.get", &json!({"projectId":p,"id":work["id"]}))?;
+        assert_eq!(detail["record"]["truncatedFields"], json!(["objective"]));
+        assert_eq!(detail["record"]["nextActionExcerpt"], work["nextAction"]);
         Ok(())
     }
 
@@ -756,6 +921,72 @@ mod tests{
         assert_eq!(dispatch(c,"shared.register.query",&input).unwrap()["items"],json!([]));
         input["rowId"]=json!("invalid");
         assert!(dispatch(c,"shared.register.query",&input).is_err());
+    }
+
+    #[test]
+    fn register_pins_reject_divergent_cells_and_roll_back_the_whole_batch() -> Result<()> {
+        let mut north = init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(&mut north,"project.create",&json!({"name":"Dispatch"}))?["id"].clone();
+        let uid = || Uuid::new_v4().to_string();
+        let (t,row,route,seats) = (uid(),uid(),uid(),uid());
+        crate::dispatch(&mut north,"register.create",&json!({"projectId":p,"registerId":t,"name":"Trips"}))?;
+        for (i,col) in [&route,&seats].into_iter().enumerate() {
+            crate::dispatch(&mut north,"register.column.add",&json!({"projectId":p,"registerId":t,
+                "columnId":col,"name":col,"kind":"Text","revision":(i+1).to_string()}))?;
+        }
+        crate::dispatch(&mut north,"register.row.add",&json!({"projectId":p,"registerId":t,"rowId":row}))?;
+        let dir = tempfile::tempdir()?;
+        let copy = dir.path().join("south.db");
+        north.execute("VACUUM INTO ?1",[copy.to_str().unwrap()])?;
+        let mut south = init(Connection::open(copy)?)?;
+        let mut cell = json!({"projectId":p,"registerId":t,"rowId":row,"columnId":route,
+            "trackRevisions":true,"budgetBytes":1024});
+        let mut edit = cell.clone();
+        edit["revision"] = json!("0");
+        let prefix = "same preview ".repeat(120);
+        for (db,end) in [(&mut north,"North"),(&mut south,"South")] {
+            edit["value"] = json!(format!("{prefix}{end}"));
+            dispatch(db,"shared.register.set",&edit)?;
+        }
+        let query = json!({"projectId":p,"registerId":t,"trackRevisions":true,
+            "columnIds":[route,seats],"budgetBytes":1024});
+        let page = dispatch(&mut north,"shared.register.query",&query)?;
+        let cells = &page["items"][0]["cells"];
+        assert_eq!(cells[&route]["detailOnRequest"],true);
+        let first = dispatch(&mut north,"shared.register.cell",&cell)?;
+        assert!(first["nextOffset"].is_number());
+        let pin = &cells[&route]["revisionPin"];
+        assert_eq!(first["revisionPin"],*pin);
+        let mut next = cell.clone();
+        next["bodyOffset"] = first["nextOffset"].clone();
+        next["revision"] = json!("1");
+        next["revisionPin"] = pin.clone();
+        assert!(dispatch(&mut north,"shared.register.cell",&next).is_ok());
+        assert!(dispatch(&mut south,"shared.register.cell",&next).is_err());
+        edit["revision"] = json!("1");
+        edit["revisionPin"] = pin.clone();
+        edit["value"] = json!("stale");
+        assert!(dispatch(&mut south,"shared.register.set",&edit).is_err());
+        let mut batch = json!({"projectId":p,"registerId":t,"trackRevisions":true,"edits":[
+            {"rowId":row,"columnId":seats,"revision":"0","revisionPin":cells[&seats]["revisionPin"],"value":"26"},
+            edit]});
+        let error = dispatch(&mut south,"shared.register.set",&batch).unwrap_err();
+        assert!(error.to_string().contains("Edit 2"),"{error}");
+        let restored = dispatch(&mut south,"shared.register.query",&query)?;
+        let untouched = &restored["items"][0]["cells"];
+        assert_eq!(untouched[&seats]["revision"],"0");
+        assert_eq!(untouched[&route]["value"],cells[&route]["value"]);
+        assert_ne!(untouched[&route]["revisionPin"],*pin);
+        let fresh = dispatch(&mut south,"shared.register.cell",&cell)?;
+        batch["edits"][1]["revisionPin"] = fresh["revisionPin"].clone();
+        batch["edits"][1]["value"] = json!("South revised");
+        let receipt = dispatch(&mut south,"shared.register.set",&batch)?;
+        assert_eq!(receipt["revisions"],json!(["1","2"]));
+        cell["revision"] = json!("2");
+        cell["revisionPin"] = receipt["revisionPins"][1]["revisionPin"].clone();
+        assert!(cell["revisionPin"].is_string());
+        assert_eq!(dispatch(&mut south,"shared.register.cell",&cell)?["value"],"South revised");
+        Ok(())
     }
 
     #[test]fn bounded_register_projection_and_revision(){

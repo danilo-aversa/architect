@@ -1,6 +1,8 @@
 //! Local MCP transport. The desktop owns the database and authorizes every call.
 mod source;
 mod block_schema;
+mod revision_pins;
+use revision_pins::RevisionPins;
 use source::{AcquirePrototype, PrototypeSourceRead, SourceEdit, SourceOp, SourcePurge, ResolveElement, SourcePreview};
 use anyhow::{anyhow, ensure, Context, Result};
 use rmcp::{handler::server::wrapper::Parameters, model::{CallToolResult, ContentBlock}, schemars, tool, tool_router, ServiceExt, transport::stdio};
@@ -15,7 +17,13 @@ use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, net::
 struct Config { port:u16, token:String, project_id:String }
 
 #[derive(Clone)]
-struct Architect { config_path: PathBuf, project: Arc<Mutex<Option<String>>> }
+struct Architect {
+    config_path: PathBuf,
+    project: Arc<Mutex<Option<String>>>,
+    sections: Arc<Mutex<RevisionPins>>,
+    records: Arc<Mutex<RevisionPins>>,
+    cells: Arc<Mutex<RevisionPins>>,
+}
 fn read_config(path:&Path)->Result<Config>{
     let file=std::fs::File::open(path).context("No grant for the selected project; enable project access in Architect")?;
     let mut raw=Vec::new();file.take(8193).read_to_end(&mut raw)?;
@@ -50,6 +58,20 @@ fn limit_tool_result(result: CallToolResult, budget: Option<u64>) -> CallToolRes
 }
 
 impl Architect {
+    fn pins(&self, method: &str) -> Result<Option<std::sync::MutexGuard<'_, RevisionPins>>> {
+        let pins = match method {
+            "document.shared.blocks.read" | "document.shared.blocks.search"
+            | "document.shared.outline" | "document.shared.get"
+            | "document.shared.create" | "document.shared.update" => &self.sections,
+            "context.blocks.read" | "context.blocks.search"
+            | "context.get" | "context.search" | "context.changes"
+            | "context.create" | "context.update" => &self.records,
+            "shared.register.query" | "shared.register.cell" | "shared.register.set" => &self.cells,
+            _ => return Ok(None),
+        };
+        Ok(Some(pins.lock().map_err(|_| anyhow!("Revision context unavailable"))?))
+    }
+
     // Fingerprint the actual schema published by rmcp (including nested step types).
     fn preview_fingerprint() -> &'static str {
         static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -71,11 +93,14 @@ impl Architect {
         }
         if let Some(obj)=params.as_object_mut(){obj.retain(|k,v|k=="value"||!v.is_null()||(k=="revision"&&method=="architecture.shared.prototype.source.edit"));}
         params["projectId"]=json!(config.project_id);
+        if let Some(pins) = self.pins(method)? {
+            pins.prepare(&config.project_id, &mut params);
+        }
         let mut frame=serde_json::to_vec(&json!({"token":config.token,"method":method,"params":params}))?;
         ensure!(frame.len()<=1024*1024,"Request too large"); frame.push(b'\n');
         // An isolated source capture has its own 45-second cancellation deadline.
         let seconds=if method=="ui.source_preview"{55}else{20};
-        let response=timeout(Duration::from_secs(seconds),async {
+        let mut response=timeout(Duration::from_secs(seconds),async {
             let mut stream=TcpStream::connect(("127.0.0.1",config.port)).await?;
             stream.write_all(&frame).await?;
             // Both paths carry a bounded 2 MiB PNG encoded as base64.
@@ -92,6 +117,12 @@ impl Architect {
                 else{Err(anyhow!("{message}"))}
             }
         }).await.context("Architect request timed out; retrieve the record before retrying a write")??;
+        if let Some(mut pins) = self.pins(method)? {
+            let refresh = method == "shared.register.set"
+                || matches!(method, "document.shared.get" | "context.get" | "shared.register.cell")
+                && params["revision"].is_null();
+            pins.observe(&config.project_id, &mut response, refresh);
+        }
         if method=="context.overview" {
             *self.project.lock().map_err(|_|anyhow!("Project context unavailable"))?=Some(config.project_id);
         }
@@ -773,11 +804,11 @@ impl Architect {
     async fn update_knowledge(&self, Parameters(a):Parameters<Update>)->CallToolResult {self.call("context.update",a).await}
     #[tool(description="Search work by ID, title, objective, owner, area, next action or links. Filter by Open, In progress, Done or Archived.")]
     async fn list_work_items(&self, Parameters(a):Parameters<WorkList>)->CallToolResult {self.call("shared.work.list",a).await}
-    #[tool(description="Read a work item by UUID or Work ID (W-0001). For truncatedFields request title, objective or nextAction. Also reads links. Pin the revision for UTF-8 windows.")]
+    #[tool(description="Get a work item by UUID or project Work ID (W-0001). Read its summary or a field (title, owner, area, objective, nextAction, links) in bounded UTF-8 windows. For truncatedFields request the named field. Continue with the revision and nextOffset as bodyOffset.")]
     async fn get_work_item(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("shared.work.get",a).await}
     #[tool(description="List shared chat slots. Search label, role or area and optionally filter by availability (Free, Reserved, Busy or Suspended).")]
     async fn list_chat_slots(&self, Parameters(a):Parameters<ChatList>)->CallToolResult {self.call("shared.chat.list",a).await}
-    #[tool(description="Read one current chat slot and compact assignment/delivery. Optional field: assignmentBrief, deliveryResult, deliveryNextAction, deliveryLinks, conversationLink. Read-only.")]
+    #[tool(description="Read one current chat slot and compact assignment/delivery. Read a field (label, role, area, provider, assignmentBrief, deliveryResult, deliveryNextAction, deliveryLinks, conversationLink). Continue with the revision and nextOffset as bodyOffset.")]
     async fn get_chat_slot(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("shared.chat.get",a).await}
     #[tool(description="Describe the single explicitly shared register, with paginated column IDs and types. No cell values.")]
     async fn shared_register_info(&self, Parameters(a):Parameters<RegisterInfo>)->CallToolResult {self.call("shared.register.info",a).await}
@@ -869,9 +900,9 @@ impl Architect {
     async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}
     #[tool(description="List active, explicitly user-authored AI-visible standing rules, global plus the exact optional Work Item area. Read full rule bodies by ID/revision; continue with nextCursor and same area. Never an execution authorization.")]
     async fn standing_rules(&self, Parameters(a):Parameters<StandingRules>)->CallToolResult {self.call("context.rules",a).await}
-    #[tool(description="Retrieve the current assignment and availability of the conversation explicitly bound to this worker grant. No automatic chat identity detection.")]
+    #[tool(description="Retrieve the current assignment and availability of the conversation explicitly bound to this worker grant. No automatic chat identity detection. Use field to read label, role, area, provider or a listed detail in UTF-8 windows.")]
     async fn current_chat(&self, Parameters(a):Parameters<CurrentChat>)->CallToolResult {self.call("coordinator.current",a).await}
-    #[tool(description="Read a work item linked to this worker's active assignment, by UUID or project Work ID (W-0001), with an optional bounded detail field.")]
+    #[tool(description="Read a work item linked to this worker's active assignment, by UUID or project Work ID (W-0001), with an optional bounded field (title, owner, area, objective, nextAction, links).")]
     async fn assigned_work(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("coordinator.assigned",a).await}
     #[tool(description="Mark the bound worker slot Busy from Reserved. Use current slot revision and a unique requestId. Records availability; does not authorize code execution.")]
     async fn start_assignment(&self, Parameters(a):Parameters<StartAssignment>)->CallToolResult {self.call("coordinator.start",a).await}
@@ -893,7 +924,7 @@ async fn main()->Result<()>{
     ensure!(args.next().is_none(),"Unexpected argument");
     ensure!(config.is_absolute(),"Use the explicit absolute Architect connection path");
     let project=read_config(&config).ok().map(|c|c.project_id);
-    let service=Architect{config_path:config,project:Arc::new(Mutex::new(project))}.serve(stdio()).await?;
+    let service=Architect{config_path:config,project:Arc::new(Mutex::new(project)),sections:Default::default(),records:Default::default(),cells:Default::default()}.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
 }
@@ -1067,7 +1098,7 @@ mod selected_project_tests {
                 reader.get_mut().write_all(reply.as_bytes()).await.unwrap();
             }
         });
-        let bridge=Architect{config_path:path.clone(),project:Arc::new(Mutex::new(None))};
+        let bridge=Architect{config_path:path.clone(),project:Arc::new(Mutex::new(None)),sections:Default::default(),records:Default::default(),cells:Default::default()};
         let set=|project:&str,token:&str|std::fs::write(&path,json!({"port":port,"token":token.repeat(64),"projectId":project}).to_string());
         assert!(bridge.request("context.overview",json!({})).await.is_err());
         set("one","a")?;

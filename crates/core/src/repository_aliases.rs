@@ -7,14 +7,14 @@ pub(super) const MAX_CONFIG_BYTES: usize = 64 * 1024;
 const MAX_MAPPINGS: usize = 128;
 const MAX_TARGETS: usize = 8;
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct Config {
     pub parents: Vec<String>,
     pub base: Option<String>,
     rules: Option<Vec<Rule>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 struct Rule {
     pattern: String,
     targets: Vec<String>,

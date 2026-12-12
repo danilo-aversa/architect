@@ -5,8 +5,26 @@ use super::*;
 pub(crate) fn validate_package(c: &Connection, p: &str) -> Result<()> {
     ensure!(!c.query_row("SELECT EXISTS(SELECT 1 FROM source_blobs b WHERE b.project_id=?1 AND NOT EXISTS(SELECT 1 FROM source_files f WHERE f.project_id=?1 AND f.hash=b.hash))",[p],|r|r.get::<_,bool>(0))?,"Unreferenced portable source content");
     let schema:i64=c.query_row("PRAGMA user_version",[],|row|row.get(0))?;
-    let blocks=if schema>=22{" AND NOT EXISTS(SELECT 1 FROM content_block_versions b WHERE b.project_id=?1 AND b.kind='interactive' AND b.schema_version=1 AND json_extract(b.payload,'$.rootHash')=r.root)"}else{""};
-    ensure!(!c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM source_roots r WHERE r.project_id=?1 AND NOT EXISTS(SELECT 1 FROM architecture_history h WHERE h.project_id=?1 AND h.entity_type='entity' AND json_extract(h.snapshot,'$.model.ui.source.rootHash')=r.root){blocks})"),[p],|r|r.get::<_,bool>(0))?,"Unreferenced portable source tree");
+    // Subtract each set of owners once. A correlated lookup would parse the
+    // same revision history again for every root in the project.
+    let blocks = if schema >= 22 {
+        "EXCEPT SELECT json_extract(payload,'$.rootHash') FROM content_block_versions
+         WHERE project_id=?1 AND kind='interactive' AND schema_version=1"
+    } else {
+        ""
+    };
+    let unreferenced = format!(
+        "SELECT EXISTS(
+            SELECT root FROM source_roots WHERE project_id=?1
+            EXCEPT SELECT json_extract(snapshot,'$.model.ui.source.rootHash')
+                   FROM architecture_history WHERE project_id=?1 AND entity_type='entity'
+            {blocks}
+        )"
+    );
+    ensure!(
+        !c.query_row(&unreferenced, [p], |r| r.get::<_, bool>(0))?,
+        "Unreferenced portable source tree"
+    );
     let mut blobs = c.prepare("SELECT hash,bytes FROM source_blobs WHERE project_id=?")?;
     let mut rs = blobs.query([p])?;
     while let Some(r) = rs.next()? {
@@ -30,14 +48,26 @@ pub(crate) fn validate_package(c: &Connection, p: &str) -> Result<()> {
         );
     }
     ensure!(!c.query_row("SELECT EXISTS(SELECT 1 FROM source_files f LEFT JOIN source_blobs b ON f.project_id=b.project_id AND f.hash=b.hash WHERE f.project_id=? AND (b.hash IS NULL OR length(b.bytes)<>f.size))",[p],|r|r.get::<_,bool>(0))?,"Incomplete portable source file");
-    for sql in [
+    // A shared tree can still have an owner when another reference is broken.
+    // Check each pointer against the verified trees in this project.
+    let mut references = vec![
         "SELECT json_extract(model_json,'$.ui.source') FROM architecture_entities WHERE project_id=? AND json_type(model_json,'$.ui.source') IS NOT NULL",
         "SELECT json_extract(snapshot,'$.model.ui.source') FROM architecture_history WHERE project_id=? AND json_type(snapshot,'$.model.ui.source') IS NOT NULL"
-    ]{
-        let mut st=c.prepare(sql)?;let mut rows=st.query([p])?;
-        while let Some(row)=rows.next()?{
-            let pointer:Value=serde_json::from_str(&row.get::<_,String>(0)?)?;let root=s(&pointer,"rootHash")?;
-            ensure!(source_ref(&load_manifest(c,p,root)?,root)==pointer,"Invalid portable source reference");
+    ];
+    if schema >= 22 {
+        references.push("SELECT payload FROM content_block_versions
+            WHERE project_id=? AND kind='interactive' AND schema_version=1");
+    }
+    for sql in references {
+        let mut st = c.prepare(sql)?;
+        let mut rows = st.query([p])?;
+        while let Some(row) = rows.next()? {
+            let pointer: Value = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
+            let root = s(&pointer, "rootHash")?;
+            ensure!(
+                source_ref(&load_manifest(c, p, root)?, root) == pointer,
+                "Invalid portable source reference"
+            );
         }
     }
     Ok(())

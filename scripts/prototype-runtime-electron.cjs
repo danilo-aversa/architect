@@ -8,12 +8,12 @@ else{
  const {VisualLab}=require("../apps/desktop/ux-lab.cjs");
  registerPrototypeScheme();app.on("window-all-closed",()=>{});
  const p=randomUUID(),id=randomUUID(),other=randomUUID(),notices=[],tree=new Map();let revision="1",selected=p;
- const manifest={kind:"web-module",entry:"src/main.tsx",dependencies:{react:"19.1.1","react-dom":"19.1.1","fixture-label":"1.0.0"}};
+ const manifest={kind:"web-module",entry:"src/main.tsx",dependencies:{react:"19.1.1","react-dom":"19.1.1","fixture-label":"1.0.0","@fontsource/space-grotesk":require("../package.json").devDependencies["@fontsource/space-grotesk"]}};
  function revise(files){
   const entries=new Map();for(const [path,value] of Object.entries(files)){const bytes=Buffer.from(value);entries.set(path,{path,hash:createHash("sha256").update(bytes).digest("hex"),size:bytes.length,bytes});}
   tree.set(revision,entries);
  }
- const files={"src/main.tsx":`import React from "react";import {createRoot} from "react-dom/client";import {Dice} from "./Dice";import "./style.css";createRoot(document.querySelector("#root")!).render(<Dice/>);`,
+ const files={"src/main.tsx":`import React from "react";import {createRoot} from "react-dom/client";import {Dice} from "./Dice";import "@fontsource/space-grotesk/400.css";import "./style.css";createRoot(document.querySelector("#root")!).render(<Dice/>);`,
  "src/Dice.tsx":`import React,{useState} from "react";import {createPortal} from "react-dom";import fixture from './data.json';import {format} from 'fixture-label';export function Dice(){const [count,setCount]=useState(0);return <><button data-architect-id="roll" onClick={()=>{localStorage.setItem("roll","yes");setCount(count+1)}}><span>{format(fixture.label)} {count}</span></button>{createPortal(<dialog><button data-architect-id="portal-action"><svg width="20" height="20"><circle cx="10" cy="10" r="9"/></svg></button></dialog>,document.body)}</>;}`,
  "vendor/fixture-label/package.json":'{"name":"fixture-label","version":"1.0.0","exports":{".":{"browser":"./format.mjs"}}}',"vendor/fixture-label/format.mjs":"export const format=value=>value.trim();",
  "src/data.json":'{"label":"Roll"}',"src/style.css":"button{height:72px;width:210px;color:rgb(90,20,140)}"};
@@ -155,6 +155,7 @@ else{
   await wait(()=>read("document.querySelector('button')?.innerText").catch(()=>null),"React button");
   console.log("Executable fixture rendered React");assert.equal(await read("document.querySelector('button').innerText"),"Roll 0");
   assert.equal(await read("getComputedStyle(document.querySelector('button')).color"),"rgb(90, 20, 140)");
+  await wait(()=>read(`document.fonts.load('400 24px "Space Grotesk"', 'Roll').then(faces=>faces.some(face=>face.status==="loaded"))`),"bundled font imported from TSX");
   assert.equal(await read("typeof require+','+typeof process+','+typeof window.architect"),"undefined,undefined,undefined");
   assert.equal(await read("fetch('https://unavailable.invalid/').then(()=>true,()=>false)"),false);
   assert.equal(await read("fetch('http://127.0.0.1:9/').then(()=>true,()=>false)"),false);

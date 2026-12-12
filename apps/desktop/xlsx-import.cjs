@@ -99,6 +99,19 @@ async function worksheetLinks(root,path,archive,rows,start){
  }
  return {links:[...links.values()],omittedLinks};
 }
+// Count the JSON envelope once. Shared strings and link ranges can expand to
+// many copies, so only serialize one row or link at a time.
+function sheetBytes(sheet,remaining){
+ let bytes=Buffer.byteLength(JSON.stringify({...sheet,rows:[],links:[]}));
+ for(const items of [sheet.rows,sheet.links]){
+  bytes+=Math.max(0,items.length-1); // commas inside the array
+  for(const item of items){
+   bytes+=Buffer.byteLength(JSON.stringify(item));
+   check(bytes<=remaining,"Workbook text exceeds 1 MiB import payload");
+  }
+ }
+ return bytes;
+}
 async function parseWorkbook(buffer){
  const archive=await openPackage(buffer,"XLSX");
  const {part}=archive;
@@ -115,6 +128,8 @@ async function parseWorkbook(buffer){
  const sheetList=child(book,"sheets");check(sheetList,"Workbook has no sheets");
  const descriptors=children(sheetList,"sheet");check(descriptors.length>0&&descriptors.length<=MAX_SHEETS,"Workbook must contain 1–16 worksheets");
  const sheets=[],names=new Set(),used=new Set();let dataRows=0,linkedCells=0,omittedLinks=0;
+ // Account for the outer array and separators between sheets.
+ let remaining=1024*1024-2-(descriptors.length-1);
  for(const n of descriptors){
   const name=attr(n,"name")?.trim();check(name&&Buffer.byteLength(name)<=128&&!/[\r\n\0]/.test(name)&&!names.has(name.toLowerCase()),"Invalid or duplicate worksheet name");names.add(name.toLowerCase());
   const id=REL.map(ns=>attr(n,"id",ns)).find(Boolean);
@@ -124,9 +139,10 @@ async function parseWorkbook(buffer){
   const importedLinks=await worksheetLinks(root,path,archive,rows,start);
   dataRows+=rows.length-1;check(dataRows<=MAX_ROWS,"Workbook exceeds 5000 total data rows");
   linkedCells+=importedLinks.links.length;omittedLinks+=importedLinks.omittedLinks;
-  sheets.push({name,hidden:attr(n,"state")==="hidden"||attr(n,"state")==="veryHidden",rows,links:importedLinks.links});
+  const sheet={name,hidden:attr(n,"state")==="hidden"||attr(n,"state")==="veryHidden",rows,links:importedLinks.links};
+  remaining-=sheetBytes(sheet,remaining);
+  sheets.push(sheet);
  }
- check(Buffer.byteLength(JSON.stringify(sheets))<=1024*1024,"Workbook text exceeds 1 MiB import payload");
  return {digest:createHash("sha256").update(buffer).digest("hex"),sheets,rows:dataRows,linkedCells,omittedLinks};
 }
 async function readWorkbook(path){return parseWorkbook(await readPackage(path,"XLSX"));}

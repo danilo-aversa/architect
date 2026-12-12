@@ -818,6 +818,50 @@ mod tests{
         a["budgetBytes"]=json!(1024);assert!(context::fits(&task(&mut c,&a).unwrap(),1024).unwrap());
     }
     #[test]
+    fn model_search_matches_authored_text_before_paging() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = super::super::dispatch(c,"project.create",&json!({"name":"Dispatch"}))?["id"].clone();
+        let uuid = || Uuid::new_v4().to_string();
+        let (contract,other) = (uuid(),uuid());
+        let operation = r#"Set "priority""#;
+        for (id,name,output) in [(&contract,"Dispatch","Report\nReady"),(&other,"Archive",r"Report\nReady")] {
+            architecture::dispatch(c,"architecture.save",&json!({"projectId":p,"id":id,"name":name,
+                "kind":"Contract","status":"Planned","description":r#"Team "North""#,
+                "model":{"operations":[{"id":uuid(),"name":operation,"input":r"C:\Cases\Review",
+                    "output":output,"errors":"Queue\tblocked"}]}}))?;
+        }
+        architecture::dispatch(c,"architecture.save",&json!({"projectId":p,"id":uuid(),"name":"A directory",
+            "kind":"Contract","status":"Planned","description":"",
+            "model":{"operations":[{"id":uuid(),"name":"Store","input":r"C:\Depot\"}]}}))?;
+        let quotes = architecture::dispatch(c,"architecture.shared.search",&json!({"projectId":p,
+            "query":"\"","limit":1}))?;
+        assert_eq!(quotes["items"][0]["id"],other);
+        assert_eq!(quotes["nextOffset"],1);
+        let mut args = json!({"projectId":p,"grant":{"architecture":true},"domains":["architecture"]});
+        for (query,property) in [(operation,"name"),(r"c:\cases","input"),("Queue\tblocked","errors")] {
+            args["query"] = json!(query);
+            let result = search(c,&args)?;
+            let items = result["items"].as_array().unwrap();
+            assert_eq!(items.len(),2,"{query:?}");
+            for hit in items {
+                assert_eq!(hit["modelMatch"],json!({"field":"operations","itemName":operation,"property":property}));
+            }
+        }
+        for (query,expected) in [("Report\nReady",&contract),(r"Report\nReady",&other)] {
+            let page = architecture::dispatch(c,"architecture.shared.search",&json!({"projectId":p,
+                "query":query,"limit":1}))?;
+            assert_eq!(page["items"][0]["id"],*expected);
+            assert_eq!(page["items"][0]["modelMatch"]["property"],"output");
+            assert!(page["nextOffset"].is_null());
+        }
+        args["query"] = json!(r#"Team "North""#);
+        let metadata = search(c,&args)?;
+        assert_eq!(metadata["items"].as_array().unwrap().len(),2);
+        assert!(metadata["items"][0].get("modelMatch").is_none());
+        Ok(())
+    }
+
+    #[test]
     fn model_matches_address_one_item_without_displacing_a_hit() -> Result<()> {
         let c = &mut init(Connection::open_in_memory()?)?;
         let p = super::super::dispatch(c,"project.create",&json!({"name":"Dispatch"}))?["id"].clone();
