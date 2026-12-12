@@ -2,7 +2,7 @@
 // This IndexedDB belongs to the prototype's isolated origin.
 const url = new URL(location.href);
 if (!url.hash || parameters.has("architect.scenario")) {
-  url.hash = ({workspace:"#/adventures", settings:"#/settings", adventure:"#/library/harbour"})[scenario] || "#/library";
+  url.hash = ({characters:"#/characters", workspace:"#/adventures", settings:"#/settings", adventure:"#/library/harbour"})[scenario] || "#/library";
 }
 history.replaceState(null, "", url);
 if (parameters.has("architect.theme")) localStorage.setItem("session-companion:theme:v1", theme);
@@ -10,6 +10,7 @@ if (parameters.has("architect.theme")) localStorage.setItem("session-companion:t
 // The split application can display a static loading message while modules
 // and stores open. The actual destination must be ready for inspection.
 const destination = {
+  "#/characters": '.sc-c-shell[aria-busy="false"] .sc-c-heading h1',
   "#/library": ".sc-library .sc-count",
   "#/library/harbour": ".sc-detail-heading h2",
   "#/settings": ".sc-preferences-theme",
