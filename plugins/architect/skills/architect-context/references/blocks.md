@@ -14,4 +14,6 @@ For a `search_project` hit, `id` and `revision` identify the parent, while `bloc
 
 - Write through `update_knowledge.patch.blockEdits` or `update_document_section.blockEdits`. Use `setCell` for stable row and column IDs, `replaceSource` for one exact and unique diagram or SVG passage, and `editSource` for hash-checked interactive file edits. A `put` to create an interactive block carries an executable runtime manifest and source operations such as a file `put`. Keep source code as authored data and use the explicit Run control in Architect to open its preview.
 
-- Supply the expected parent and block revisions. A conflict calls for a fresh descriptor or source window. A native project package preserves editable payloads and history. Markdown export projects the content into a readable document.
+- Supply the expected parent and block revisions. Read the returned revision after each write. An unchanged payload and description can leave both revisions unchanged. A conflict calls for a fresh descriptor or source window. When restoring a Knowledge anchor, use an exact block revision from an accessible parent revision. Local-only history stays private.
+
+- A native project package preserves editable payloads and history. Markdown export projects the content into a readable document.
