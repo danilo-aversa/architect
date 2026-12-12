@@ -1218,6 +1218,9 @@ fn shared_read(p:&str,root:&Path,a:&Value)->Result<Value>{
     let text=std::str::from_utf8(&bytes).context("Unsupported source encoding")?;
     let b = context::budget(a);
     let find = (!a["find"].is_null()).then(||field(a,"find",512,true)).transpose()?;
+    let after = a["afterBytes"].as_u64();
+    ensure!(a["afterBytes"].is_null() || (find.is_some() && after.is_some()),
+        "Use a nonnegative afterBytes only with find");
     let window = |range: &Value, single: bool| -> Result<_> {
         let start = if single && find.is_some() && range["startByte"].is_null() { 0 }
             else { range["startByte"].as_u64().ok_or_else(||anyhow!("Supply startByte, find or ranges"))? };
@@ -1268,7 +1271,12 @@ fn shared_read(p:&str,root:&Path,a:&Value)->Result<Value>{
     } else { None };
     let (line,column) = position(start);
     let remain = &text[start..requested_end];
-    let remain = if matched.is_some() { context::clip(remain,1024) } else { remain };
+    let remain = if let Some((_,to)) = matched {
+        // The default covers the whole preview. An explicit allowance starts
+        // at the end of the literal, regardless of preceding indentation.
+        let limit = after.map_or(1024, |n| to-start + n.min(b as u64) as usize);
+        context::clip(remain,limit)
+    } else { remain };
     let make = |part:&str| {
         let end = start+part.len();
         let mut reply = json!({"path":path,"hash":expected,"generation":generation,"startByte":start,
@@ -1976,6 +1984,25 @@ fn inspect(_: Here) {}
         assert_eq!(first["match"]["endByte"],code.find(label).unwrap()+label.len());
         assert_eq!(first["nextOffset"],first["endByte"]);
         assert!(s(&first,"text")?.contains(label));
+        let mut longer = args.clone();
+        longer["budgetBytes"] = json!(4096);
+        let preview = shared_read(&project,&root,&longer)?;
+        assert!(s(&preview,"text")?.len()<=1024);
+        let at = first["match"]["endByte"].as_u64().unwrap() as usize;
+        longer["afterBytes"] = json!(0);
+        assert_eq!(shared_read(&project,&root,&longer)?["endByte"],at);
+        longer["afterBytes"] = json!(1500);
+        let expanded = shared_read(&project,&root,&longer)?;
+        assert_eq!(expanded["match"],first["match"]);
+        let end = context::clip(&code,at+1500).len();
+        assert_eq!(expanded["endByte"],end);
+        assert_eq!(expanded["nextOffset"],end);
+        longer["endByte"] = json!(at+1);
+        assert_eq!(shared_read(&project,&root,&longer)?["nextOffset"],Value::Null);
+        longer["startByte"] = json!(at);
+        assert_eq!(shared_read(&project,&root,&longer)?["match"],Value::Null);
+        longer["find"] = Value::Null;
+        assert!(shared_read(&project,&root,&longer).is_err());
         args["startByte"] = first["match"]["endByte"].clone();
         let last = shared_read(&project,&root,&args)?;
         assert_eq!(last["firstLine"],4);

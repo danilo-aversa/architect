@@ -404,8 +404,10 @@ struct SourceRead {
     generation:String,
     start_byte:Option<u64>,
     end_byte:Option<u64>,
-    /// First case-sensitive literal within the byte bounds. For another match use match.endByte as startByte.
+    /// Case-sensitive literal. Repeat at startByte=match.endByte.
     find:Option<String>,
+    /// Bytes after a find match. Default preview is 1 KiB total.
+    after_bytes:Option<u32>,
     ranges:Option<Vec<SourceRange>>,
     budget_bytes:Option<u32>
 }
@@ -716,7 +718,7 @@ impl Architect {
     async fn repository_changes(&self, Parameters(a):Parameters<RepositoryChanges>)->CallToolResult {self.call("repository.shared.changes",a).await}
     #[tool(description="Search the shared snapshot. Check rescanReason on an exact file. For partial results use kind=coverage, query=previous kind, same path and generation. Continue at nextOffset.")]
     async fn search_repository(&self, Parameters(a):Parameters<RepositorySearch>)->CallToolResult {self.call("repository.shared.search",a).await}
-    #[tool(description="Read verified UTF-8 by startByte and optional exclusive endByte, or find a literal. For more text pass nextOffset as startByte without find. Use ranges alone for 1–8 exact excerpts that fit together.")]
+    #[tool(description="Read verified UTF-8 by startByte and optional exclusive endByte, find a literal, or give 1–8 exact ranges alone. Continue at startByte=nextOffset without find or afterBytes.")]
     async fn read_source(&self, Parameters(a):Parameters<SourceRead>)->CallToolResult {self.call("repository.shared.read",a).await}
 
     #[tool(description="Search explicitly shared authored architecture for components, interfaces or contracts. These are declared records, not automatically verified implementation.")]
