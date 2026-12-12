@@ -222,10 +222,11 @@ try {
  };
  if(example){
   const rescan=async()=>{
+   const previous=(await call("repository.status")).generation;
    await call("repository.scan",{full:true});
    const state=await until(async()=>{
     const result=await call("repository.status");
-    return result.status==="ready"&&result.generation!==generation?result:null;
+    return result.status==="ready"&&result.generation!==previous?result:null;
    },"fixture change");
    return state.generation;
   };

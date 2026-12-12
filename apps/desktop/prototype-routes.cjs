@@ -39,6 +39,19 @@ function insertion(text){
  return text.slice(0,end).trimEnd().length;
 }
 
+// Match the static acquisition catalogue so the selector distinguishes the
+// same fragment on different pages and in different language variants.
+function routeLabel(destination,hash,key){
+ const page=destination.acquiredPage??"";
+ const query=destination.acquiredQuery?"?"+destination.acquiredQuery:"";
+ const label=page+query+hash;
+ if(Buffer.byteLength(label)<=120)return label;
+ const bytes=Buffer.from(label);
+ let end=100;
+ while((bytes[end]&0xc0)===0x80)end--;
+ return bytes.toString("utf8",0,end)+"… "+key.slice(0,8);
+}
+
 // Build a single normal, hash-checked source patch for the returned page.
 // A client with source write access can submit the batch to edit_prototype_source.
 function routeDiscovery(source,q,observed,options,readiness,launch={}){
@@ -56,7 +69,7 @@ function routeDiscovery(source,q,observed,options,readiness,launch={}){
   const key=createHash("sha256").update(JSON.stringify([entry,query,hash])).digest("hex").slice(0,16);
   const id="route-"+key;
   if(known.has(id)||existing.has(hash))continue;
-  candidates.push({id,label:hash,parameters:{...destination,acquiredHash:hash}});
+  candidates.push({id,label:routeLabel(destination,hash,key),parameters:{...destination,acquiredHash:hash}});
  }
  const total=candidates.length;
  const remaining=64-catalogue.scenarios.length;
