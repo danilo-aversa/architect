@@ -37,6 +37,8 @@ try{
  const previous=await readFile(resolve(dir,"manifest.json"),"utf8").then(JSON.parse).catch(()=>({}));
  const result=await bundle.write({dir,format:"es",minify:true,entryFileNames:"[name].mjs",chunkFileNames:"shared-[hash].mjs"});
  const modules=Object.fromEntries(names.map(name=>[name,name.replaceAll("/","__")+".mjs"]));
+ const acquiredJsx="acquired-jsx-runtime.mjs";
+ await copyFile(resolve("scripts/acquired-jsx-runtime.mjs"),resolve(dir,acquiredJsx));
  const sheet="fontawesome.css";
  await copyFile(require.resolve("@fortawesome/fontawesome-svg-core/styles.css"),resolve(dir,sheet));
  const versions=Object.fromEntries(names.map(name=>{const pkg=name.startsWith("@")?name.split("/").slice(0,2).join("/"):name.split("/")[0];return [pkg,dependencies[pkg]??devDependencies[pkg]];}));
@@ -45,7 +47,7 @@ try{
  versions["qrcode-generator"]=devDependencies["qrcode-generator"];
  const styles={};
  const assets=new Set();
- const families={"space-grotesk":[400,500,600,700],"ibm-plex-sans":[400,500,600,700],"jetbrains-mono":[400],"noto-sans-jp":[400]};
+ const families=require("./prototype-fonts.json");
  for(const [family,weights] of Object.entries(families)){
   const pkg="@fontsource/"+family;
   versions[pkg]=devDependencies[pkg];
@@ -72,8 +74,8 @@ try{
   modules[spec]=entry;
   await writeFile(resolve(dir,entry),"const s=document.createElement('link');s.rel='stylesheet';s.href=new URL("+JSON.stringify("./"+file)+",import.meta.url).href;document.head.append(s);export default s.href;");
  }
- const files=[...new Set([...result.output.map(asset=>asset.fileName),sheet,...Object.values(modules),...Object.values(styles),...assets])].sort();
- await writeFile(resolve(dir,"manifest.json"),JSON.stringify({modules,versions,styles,files}));
+ const files=[...new Set([...result.output.map(asset=>asset.fileName),acquiredJsx,sheet,...Object.values(modules),...Object.values(styles),...assets])].sort();
+ await writeFile(resolve(dir,"manifest.json"),JSON.stringify({modules,versions,styles,files,acquiredJsx}));
  const old=new Set([...(previous.files||Object.values(previous.modules||{})),...(await readdir(dir)).filter(n=>/^shared-[a-zA-Z0-9_-]+\.mjs$/.test(n))]);
  for(const name of old)if(typeof name==="string"&&/^[a-zA-Z0-9@_.-]+\.(?:mjs|css)$/.test(name)&&!files.includes(name))await unlink(resolve(dir,name)).catch(e=>{if(e.code!=="ENOENT")throw e;});
 }finally{await bundle.close();}

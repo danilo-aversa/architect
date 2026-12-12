@@ -152,19 +152,19 @@ struct Search {
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-enum KnowledgeTextField { Title, Summary }
+enum KnowledgeTextField { Title, Summary, Body }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct Detail {
     id:String,
-    /// Read one authored field in UTF-8 windows. Continue with bodyOffset and the returned revision.
+    /// Read one field in value. Continue at nextOffset with the same field and revision.
     #[serde(skip_serializing_if="Option::is_none")] field:Option<KnowledgeTextField>,
     #[serde(skip_serializing_if="Option::is_none")] revision:Option<String>,
     /// Compare body lines with this AI-visible baseline revision. The response is a zero-context unified diff.
     #[serde(skip_serializing_if="Option::is_none")] since_revision:Option<String>,
     /// UTF-8 byte offset within the diff. Continue with the same baseline and returned revision.
     #[serde(skip_serializing_if="Option::is_none")] diff_offset:Option<u64>,
-    /// Omit for metadata only. Use zero to start a bounded body read; continue at nextOffset.
+    /// UTF-8 byte offset. Without field, use 0 to start reading body.
     #[serde(skip_serializing_if="Option::is_none")] body_offset:Option<u64>,
     #[serde(skip_serializing_if="Option::is_none")] budget_bytes:Option<u32>
 }
@@ -478,7 +478,9 @@ struct UnifiedSearch {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct TaskContext {
-    id:String,query:Option<String>,budget_bytes:Option<u32>,
+    #[serde(alias="workId")]
+    id:String,
+    query:Option<String>,budget_bytes:Option<u32>,
     /// Return only authored architecture links, including via visible Knowledge. Start at 0, or at linkedArchitecture.length after a packet with linkedMore and no linksOmitted. Follow nextOffset.
     architecture_offset:Option<u32>,
     /// Reuse a prior packet. Apply changed fields and remove listed keys, or retain it on unchanged.
@@ -541,7 +543,7 @@ struct UiCapture {scenario:String,theme:String,viewport:String,quality:Option<bo
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct UiPrototypeCapture {id:String,revision:String,screen:String,theme:String,viewport:String,quality:Option<bool>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-struct UiId {id:String}
+struct UiId {id:String,group:Option<String>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 enum QualityView { Summary, Findings, Rules, Interactions }
@@ -559,7 +561,11 @@ struct UiPixelRegion {x:u32,y:u32,width:u32,height:u32}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct UiPixelMask {rect:UiPixelRegion,reason:String}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-struct UiRun {profile:String,theme:String,viewport:String,quality:Option<bool>}
+struct UiRun {
+    profile:String,theme:String,viewport:String,quality:Option<bool>,
+    /// With profile "source", audit up to eight exact source capture or inspect cases.
+    cases:Option<Vec<SourcePreview>>
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct UiAttach {id:String,revision:String,capture_id:String}
@@ -591,16 +597,16 @@ impl Architect {
     async fn ui_capture_prototype(&self, Parameters(a):Parameters<UiPrototypeCapture>)->CallToolResult {self.call("ui.capture_prototype",a).await}
     #[tool(description="Inspect ordinary Lab diagnostics, or choose summary, findings, rules or interactions for paged quality evidence. Filter findings by rule or expand one finding group.")]
     async fn ui_inspect(&self, Parameters(a):Parameters<UiInspect>)->CallToolResult {self.call("ui.inspect",a).await}
-    #[tool(description="Return the actual captured screenshot as MCP PNG image content, with capture metadata. Does not read the user's desktop.")]
+    #[tool(description="Return the isolated capture as PNG and metadata. An optional finding group from ui_inspect highlights observed rectangles on a copy.")]
     async fn ui_screenshot(&self, Parameters(a):Parameters<UiId>)->CallToolResult {
-        self.ui_image_result("ui.screenshot",json!({"id":a.id})).await
+        self.ui_image_result("ui.screenshot",json!({"id":a.id,"group":a.group})).await
     }
     #[tool(description="Compare matching captures or a pinned Prototype image at an exact revision. Optionally select a pixel region, documented masks and an on-demand diff image.")]
     async fn ui_compare(&self, Parameters(a):Parameters<UiCompare>)->CallToolResult {
         let include_image=a.include_diff==Some(true);
         if include_image { self.ui_image_result("ui.compare",json!(a)).await } else { self.call("ui.compare",a).await }
     }
-    #[tool(description="Start a quick or deep isolated Electron fixture audit at the selected theme and viewport. Poll ui_list for progress and capture IDs.")]
+    #[tool(description="Start a quick or deep fixture audit, or use profile source with 1–8 source cases at exact revisions and optional scenarios and recipes. Poll ui_list, then page ui_inspect on the job or capture ID.")]
     async fn ui_run_tests(&self, Parameters(a):Parameters<UiRun>)->CallToolResult {self.call("ui.run_tests",a).await}
     #[tool(description="Cancel an active Lab audit or capture.")]
     async fn ui_cancel(&self)->CallToolResult {self.call("ui.cancel",json!({})).await}
@@ -610,7 +616,7 @@ impl Architect {
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
     #[tool(description="Find relevant AI-visible knowledge in the connected project. A hit’s truncatedFields lists shortened title or summary text. Use bodyOffset and revision for its source passage.")]
     async fn search_knowledge(&self, Parameters(a):Parameters<Search>)->CallToolResult {self.call("context.search",a).await}
-    #[tool(description="Read an AI-visible record. Request metadata, a title or summary field, a bodyOffset window, or a bodyDiff against sinceRevision. Pin the current revision on continuation.")]
+    #[tool(description="Read AI-visible metadata by id. Use field=title, summary or body for text, bodyOffset alone for body with metadata, or sinceRevision for a bodyDiff.")]
     async fn get_knowledge(&self, Parameters(a):Parameters<Detail>)->CallToolResult {self.call("context.get",a).await}
     #[tool(description="Read AI-visible Knowledge changes. Use resumeCursor as since, or start to replay. Continue with nextSince and unchanged until and mode.")]
     async fn knowledge_changes(&self, Parameters(a):Parameters<Changes>)->CallToolResult {self.call("context.changes",a).await}
@@ -632,7 +638,7 @@ impl Architect {
     async fn shared_register_info(&self, Parameters(a):Parameters<RegisterInfo>)->CallToolResult {self.call("shared.register.info",a).await}
     #[tool(description="Read one shared register column's metadata and paginated select options.")]
     async fn get_register_column(&self, Parameters(a):Parameters<RegisterColumn>)->CallToolResult {self.call("shared.register.column",a).await}
-    #[tool(description="Query the selected register with 1–8 columnIds or a saved view. Use rowId for one row. Follow nextOffset for rows and get a cell for a truncated value.")]
+    #[tool(description="Pass 1–8 columnIds from shared_register_info or a saved viewName/viewId. Use rowId for one row, nextOffset for more, get_register_cell for full values.")]
     async fn query_register(&self, Parameters(a):Parameters<RegisterQuery>)->CallToolResult {self.call("shared.register.query",a).await}
     #[tool(description="Get one shared register cell and revision. Continue bounded UTF-8 windows with the returned revision. Null, false and zero remain distinct.")]
     async fn get_register_cell(&self, Parameters(a):Parameters<RegisterCell>)->CallToolResult {self.call("shared.register.cell",a).await}
@@ -674,7 +680,7 @@ impl Architect {
     async fn resolve_prototype_element(&self, Parameters(a):Parameters<ResolveElement>)->CallToolResult {self.call("architecture.shared.prototype.source.resolve",a).await}
     #[tool(description="Permanently remove an executable source prototype and its unreferenced bytes. Requires its exact revision, Architecture write sharing, and either a prior archive or explicit confirm=true for an active prototype.")]
     async fn purge_prototype_source(&self, Parameters(a):Parameters<SourcePurge>)->CallToolResult {self.call("architecture.shared.prototype.source.purge",a).await}
-    #[tool(description="Build or inspect an exact saved source revision in the isolated executable Lab. Status reports compilation errors; capture and named journeys return evidence for ui_inspect, ui_screenshot and ui_compare. Requires Lab and Architecture read sharing.")]
+    #[tool(description="Build a saved source revision in the isolated Lab. Status returns profiles and compilation errors. Capture or inspect with scenario, parameters, optional bounded steps and checkpoints. Page discover for anchors and instances, then replay with element for computed styles and exact source evidence. Each call starts fresh. Use ui_screenshot, ui_inspect and ui_compare on returned IDs. Requires Lab and Architecture read sharing.")]
     async fn ui_source_preview(&self, Parameters(a):Parameters<SourcePreview>)->CallToolResult {self.call("ui.source_preview",a).await}
 
     #[tool(description="Architecture write grant: Archive entity using exact revision; retain history and relationships.")]
@@ -714,7 +720,7 @@ impl Architect {
     async fn search_github_cache(&self, Parameters(a):Parameters<GithubSearch>)->CallToolResult {self.call("github.shared.search",a).await}
     #[tool(description="Read a cached GitHub observation by kind and key, or by the UUID of its imported Event. With an explicit evidence grant, select a field for JSON windows. Continue with the same field, its returned revision, and nextOffset as bodyOffset.")]
     async fn get_github_observation(&self, Parameters(a):Parameters<GithubDetail>)->CallToolResult {self.call("github.shared.get",a).await}
-    #[tool(description="Read a task by UUID or Work ID (W-0001) with links, rules and optional search. Requires collaboration or an active worker assignment. A returned resumeCursor marks the Knowledge feed position even on unchanged.")]
+    #[tool(description="Pass id=W-0001 or a Work UUID for links, rules and optional search. Requires collaboration or a worker assignment. resumeCursor marks the Knowledge feed position even on unchanged.")]
     async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}
     #[tool(description="List active, explicitly user-authored AI-visible standing rules, global plus the exact optional Work Item area. Read full rule bodies by ID/revision; continue with nextCursor and same area. Never an execution authorization.")]
     async fn standing_rules(&self, Parameters(a):Parameters<StandingRules>)->CallToolResult {self.call("context.rules",a).await}
@@ -751,6 +757,18 @@ async fn main()->Result<()>{
 mod selected_project_tests {
     use super::*;
     use tokio::net::TcpListener;
+    #[test]
+    fn task_context_requires_one_work_reference_and_forwards_id() -> Result<()> {
+        let schema=serde_json::to_value(schemars::schema_for!(TaskContext))?;
+        assert_eq!(schema["required"],json!(["id"]));
+        for key in ["id","workId"] {
+            let args:TaskContext=serde_json::from_value(json!({(key):"W-0001"}))?;
+            assert_eq!(serde_json::to_value(args)?["id"],"W-0001");
+        }
+        assert!(serde_json::from_value::<TaskContext>(json!({"query":"night"})).is_err());
+        assert!(serde_json::from_value::<TaskContext>(json!({"id":"W-0001","workId":"W-0002"})).is_err());
+        Ok(())
+    }
     #[test]
     fn register_query_preserves_filter_scalar_types() -> Result<()> {
         let q:RegisterQuery=serde_json::from_value(json!({"registerId":"register","columnIds":["code"],"filters":[

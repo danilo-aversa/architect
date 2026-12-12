@@ -142,7 +142,12 @@ class PrototypeRuntime{
     const u=new URL(req.url),origin=u.protocol+"//"+u.host,scope=mounts.get(origin);
     if(!scope||req.method!=="GET"&&req.method!=="HEAD")return new Response(null,{status:403});
     let path=decodePath(u.pathname),bytes,mime;
-    if(path.startsWith(".architect/vendor/")){bytes=this.vendorData().files.get(path.slice(".architect/vendor/".length));mime=mimeFor(path);}
+    if(path.startsWith(".architect/vendor/")){
+     bytes=this.vendorData().files.get(path.slice(".architect/vendor/".length));mime=mimeFor(path);
+     if(bytes&&mime==="text/css"&&u.searchParams.has("module")){
+      bytes=assetModule(path,bytes);mime="text/javascript";
+     }
+    }
     else{
      const versioned=/^\.architect\/r\/(\d+)\/(.+)$/.exec(path);
      const ref=/^\/\.architect\/r\/(\d+)\//.exec(new URL(req.referrer||origin).pathname);
@@ -186,8 +191,9 @@ class PrototypeRuntime{
  async snapshot(p,check,prior){
   const read=this.sourceReader(p);
   await this.available(p,check);
-  let offset=0,manifest;const files=new Map(),hashes=new Map();let total=0;
-  do{const page=await read({offset,limit:512});check();manifest??=page.manifest;
+  let offset=0,manifest,rootHash;const files=new Map(),hashes=new Map();let total=0;
+  do{const page=await read({offset,limit:512});check();manifest??=page.manifest;rootHash??=page.rootHash;
+   if(page.rootHash!==rootHash)throw Error("Source tree changed");
    if(String(page.revision)!==p.revision)throw Error("Source revision changed");
    for(const f of page.items){
     if(manifest?.provenance?.acquisition==="repository-v1"&&/^\.acquired\/[a-f0-9]{64}\.base$/.test(f.path))continue;
@@ -203,19 +209,22 @@ class PrototypeRuntime{
     hashes.set(f.path,f.hash);files.set(f.path,{path:f.path,bytes,hash:f.hash,mime:mimeFor(f.path)});
    }if(page.nextOffset!=null&&page.nextOffset<=offset)throw Error("Invalid tree cursor");offset=page.nextOffset;
   }while(offset!=null);
-  if(!manifest?.entry||!files.has(manifest.entry))throw Error("Missing source entry");return {manifest,files,total};
+  if(!manifest?.entry||!files.has(manifest.entry))throw Error("Missing source entry");return {manifest,files,total,rootHash};
  }
  async build(p,{check=()=>this.guard(p),mounts=this.live,partition=this.partitionName,signal}={}){
   const origin=scope(p);if(!REV.test(p.revision))throw Error("Choose an exact source revision");check();
   const priorScope=mounts.get(origin),prior=priorScope?.revisions.get(priorScope.current);
   const old=priorScope?.revisions.get(p.revision);
-  const info=(b)=>({scenarios:require("./lab-source-interactions.cjs").readScenarios(b.raw.get("architect-preview.json")?.bytes),src:origin+"/.architect/r/"+p.revision+"/"+b.page.split("/").map(encodeURIComponent).join("/"),partition,revision:p.revision,entry:b.manifest.entry,toolchain:b.toolchain});
+  const info=b=>{
+   const url=new URL(origin+"/.architect/r/"+p.revision+"/"+b.page.split("/").map(encodeURIComponent).join("/"));
+   for(const [k,value] of Object.entries(b.catalogue.defaults))url.searchParams.set("architect."+k,value);
+   return {scenarios:b.catalogue.scenarios,rootHash:b.rootHash,src:url.href,partition,revision:p.revision,entry:b.manifest.entry,toolchain:b.toolchain};};
   const ticket=new AbortController();const stop=()=>ticket.abort();
   const key=mounts===this.live?origin:randomUUID();this.jobs.get(key)?.abort();this.jobs.set(key,ticket);signal?.addEventListener("abort",stop,{once:true});
   const valid=()=>{check();if(ticket.signal.aborted||signal?.aborted)throw Error("Superseded prototype build");};
   try{
    if(old){await this.available(p,valid);priorScope.current=p.revision;return info(old);}
-   const {manifest,files:raw,total}=await this.snapshot(p,valid,prior);valid();
+   const {manifest,files:raw,total,rootHash}=await this.snapshot(p,valid,prior);valid();
    const v=this.vendorData().manifest,oldCache=prior?.transforms||new Map();
    const built=await compiler([...raw.values()].filter(f=>JS.test(f.path)).map(f=>({...f})).concat([...raw.values()].filter(f=>!JS.test(f.path)).map(({path,hash,bytes})=>({path,hash,...(path.startsWith("vendor/")&&path.endsWith("/package.json")?{bytes}:{})}))),manifest,v,[...oldCache.keys()],ticket.signal);valid();
    const files=new Map(raw),compiled=new Map(built.output),transforms=new Map();
@@ -244,7 +253,8 @@ class PrototypeRuntime{
      for(const [path,f] of files)if(/\.html?$/i.test(path))files.set(path,{...f,bytes:Buffer.from(inject(f.bytes.toString("utf8"),path))});
     }
    }
-   const result={files,raw,manifest,page,html,webRoot,transforms,total,toolchain:built.toolchain};
+   const catalogue=require("./lab-source-interactions.cjs").readCatalogue(raw.get("architect-preview.json")?.bytes);
+   const result={files,raw,manifest,page,html,webRoot,transforms,total,toolchain:built.toolchain,rootHash,catalogue};
    const current=await this.available(p,valid);
    if(current){
     const observed=current.revision===p.revision?current:await this.core.call("architecture.revision",{projectId:p.projectId,id:p.id,revision:p.revision});valid();result.designKey=observed.model.ui.key;

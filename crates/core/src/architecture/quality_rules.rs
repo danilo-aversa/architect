@@ -183,7 +183,15 @@ pub(super) fn active(c: &Connection, project: &str) -> Result<Value> {
 }
 
 pub(super) fn capture_conditions(value: &Value) -> Result<Value> {
-    let keys = object(value, &["scenario", "theme", "viewport", "source", "version", "screen", "runtime", "deviceScaleFactor", "prototypeId", "sourceRevision"])?;
+    let keys = object(value, &["scenario", "theme", "viewport", "source", "version", "screen", "runtime", "deviceScaleFactor", "prototypeId", "sourceRevision", "comparisonKey", "rootHash", "readiness"])?;
+    if ["comparisonKey","rootHash","readiness"].iter().any(|key|keys.contains_key(*key)){
+        ensure!(keys.contains_key("prototypeId"),"Missing executable source identity");
+        for key in ["comparisonKey","rootHash"]{
+            let hash=s(value,key)?;
+            ensure!(hash.len()==64&&hash.bytes().all(|b|b.is_ascii_hexdigit()),"Invalid captured source fingerprint");
+        }
+        choice(value,"readiness",&["settled","unstable","animated"])?;
+    }
     choice(value, "theme", &["dark", "light"])?;
     choice(value, "source", &["electron-renderer-fixture", "electron-declarative-prototype", "electron-executable-prototype"])?;
     if keys.contains_key("prototypeId") || keys.contains_key("sourceRevision") {

@@ -66,19 +66,19 @@ if (responses.size) {
   };
 }
 
-function openScreen(label) {
+function openScreen(label, ready) {
   if (!label) return;
   const steps = Array.isArray(label) ? [...label] : [label];
   const end = performance.now() + 4500;
   document.documentElement.setAttribute("data-architect-navigating", "");
   function select() {
-    const control = [...document.querySelectorAll("button:not(:disabled)")].find(b =>
+    const control = steps.length && [...document.querySelectorAll("button:not(:disabled)")].find(b =>
       (b.getAttribute("aria-label") || b.textContent.trim()) === steps[0] && b.getClientRects().length);
     if (control) {
       control.click();
       steps.shift();
     }
-    if (!steps.length) document.documentElement.removeAttribute("data-architect-navigating");
+    if (!steps.length && (!ready || ready())) document.documentElement.removeAttribute("data-architect-navigating");
     else if (performance.now() < end) requestAnimationFrame(select);
   }
   requestAnimationFrame(select);

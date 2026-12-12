@@ -1,4 +1,6 @@
 const RULES={
+ "invalid-geometry":["error","Give interactive controls finite positive layout geometry."],
+ "keyboard-reachability":["warning","Provide a keyboard path or an explicit composite keyboard interaction."],
  "control-name":["error","Give the control an accessible name; a tooltip alone is insufficient."],
  "title-only":["warning","Provide an explicit accessible name, not only a title."],
  "target-size":["warning","Use a usable target of at least 24 × 24 CSS px, or document a justified compact exception."],
@@ -55,6 +57,14 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
  const vp=presentationOnly?intersect(windowBounds,rect(root)):windowBounds;
  const inView=r=>area(intersect(r,vp))>1;
  const round=r=>({x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)});
+ const exclusions={overlay:0,scroll:0,truncation:0};
+ // An open, positioned semantic popup intentionally covers the background.
+ // Still check the controls within that same popup against each other.
+ const overlay=e=>{
+  const layer=e?.closest('[role=menu],[role=listbox],[role=tooltip],dialog[open],[popover]:popover-open');
+  return layer&&(["fixed","absolute"].includes(css(layer).position)||layer.matches(":popover-open,:modal"))?layer:null;
+ };
+ const separateLayers=(a,b)=>{if(overlay(a)===overlay(b))return false;exclusions.overlay++;return true;};
  const activeDialog=[...root.querySelectorAll("dialog[open]")].at(-1);
  const ignored=e=>!!e.closest("[hidden],[inert],script,style,svg")||!!e.closest("[aria-hidden=true]")&&!e.matches("button,input,select,textarea");
  function visible(e){
@@ -100,9 +110,17 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   const where=selector(e),key=id+"|"+where;if(keys.has(key))return;keys.add(key);
   counts[id]=(counts[id]||0)+1;
   if(findings.length>=maxFindings)return;
-  findings.push({rule:id,selector:where,element:clean(name(e).value||e.innerText||e.textContent||e.localName),message,rect:round(box),evidence,...(severity?{severity}:{})});
+  const source=e.closest("[data-architect-id]"),instance=e.closest("[data-architect-instance]")?.getAttribute("data-architect-instance");
+  const target=source?{anchor:clean(source.getAttribute("data-architect-id")),instance:instance?clean(instance):undefined,relation:source===e?"self":"ancestor"}:undefined;
+  findings.push({rule:id,target,selector:where,element:clean(name(e).value||e.innerText||e.textContent||e.localName),message,rect:round(box),evidence,...(severity?{severity}:{})});
  }
  const list=[...root.querySelectorAll("*")],elements=list.slice(0,maxNodes).filter(e=>e instanceof HTMLElement&&visible(e)),controls=elements.filter(e=>e.matches("button,input:not([type=hidden]),select,textarea,a[href],summary,[role=button],[role=tab],[role=checkbox],[role=switch]")&&!e.disabled&&e.getAttribute("aria-disabled")!=="true");
+ let geometryChecked=0;
+ for(const e of list.slice(0,maxNodes)){
+  if(!e.matches("button,input:not([type=hidden]),select,textarea,a[href],[role=button]")||ignored(e)||!e.checkVisibility({opacityProperty:true,visibilityProperty:true})||e.disabled||e.closest("details:not([open])")||activeDialog&&!activeDialog.contains(e))continue;
+  const r=rect(e);geometryChecked++;
+  if(!Object.values(r).every(Number.isFinite)||r.width<=0||r.height<=0)finding("invalid-geometry",e,"Control has an empty or non-finite layout box.",r,{width:r.width,height:r.height});
+ }
  const actionable=controls.filter(e=>area(clipped(e))>4);
  const displayed=elements.filter(e=>area(clipped(e))>4);
  const ids=new Map();
@@ -111,7 +129,18 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   const n=name(e),r=rect(e),s=css(e),v=clipped(e);
   if(!n.value)finding("control-name",e,"Interactive element has no accessible name.",r,{placeholder:e.getAttribute("placeholder")||null});
   else if(n.source==="title")finding("title-only",e,"Control is named only by a title tooltip.");
-  if(!inView(v))continue;
+  if(e.tabIndex<0&&!e.closest('[role=menu],[role=listbox],[role=tablist],[role=grid],[role=tree],[role=toolbar],[role=radiogroup]')&&!e.matches('[role=menuitem],[role=tab],[role=option]'))finding("keyboard-reachability",e,"Control is outside the sequential Tab order. Check for an alternative keyboard path.",r,{tabIndex:e.tabIndex});
+  if(!inView(v)){
+   if(inView(r)&&!area(clipped(e,r,false))){
+    for(let n=e.parentElement;n&&n!==root.parentElement;n=n.parentElement){
+     if(["auto","scroll"].includes(css(n).overflowY)||["auto","scroll"].includes(css(n).overflowX)){exclusions.scroll++;break;}
+     if(["hidden","clip"].includes(css(n).overflowY)||["hidden","clip"].includes(css(n).overflowX)){
+      if(!area(intersect(r,rect(n)))){finding("unreachable-content",e,"Control is wholly clipped by a non-scrollable ancestor.",r,{ancestor:selector(n)});break;}
+     }
+    }
+   }
+   continue;
+  }
   // A native checkbox/radio label is itself a pointer target, unlike a bare icon.
   const labels=e.matches("input[type=checkbox],input[type=radio]")?[...(e.labels||[])].filter(l=>visible(l)&&l.control===e&&l.querySelectorAll("input,button,select,textarea,a[href]").length<=1):[];
   const target=labels.map(l=>l.getBoundingClientRect()).find(b=>b.width>=24&&b.height>=24)||r;
@@ -130,6 +159,7 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
    const points=[[.5,.5],[.2,.25],[.8,.75]];
    const hits=points.map(([x,y])=>document.elementFromPoint(v.x+v.width*x,v.y+v.height*y));
    if(hits.every(hit=>hit&&!e.contains(hit)&&!hit.contains(e)&&!hit.closest("label")?.contains(e))){
+    if(hits.every(hit=>overlay(hit)&&separateLayers(e,hit)))continue;
     const table=e.closest("table"),scroll=e.closest(".register-scroll");
     const sameStickyHeader=table&&scroll&&scroll.scrollTop>0&&hits.every(hit=>{const th=hit?.closest("thead th");return th&&th.closest("table")===table&&css(th).position==="sticky";});
     finding(sameStickyHeader?"sticky-occlusion":"covered-control",e,sameStickyHeader?"A sticky header occupies all sampled points at this intentional scroll position. Keyboard reachability is checked separately.":"None of three visible hit-test points reaches the control.",v,{top:hits.map(h=>h?selector(h):null)});
@@ -143,12 +173,14 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
  for(let i=0;i<sorted.length;i++)for(let j=i+1;j<sorted.length&&sorted[j].r.x<sorted[i].r.x+sorted[i].r.width-2;j++){
   const a=sorted[i],b=sorted[j];if(a.e.contains(b.e)||b.e.contains(a.e))continue;
   const over=intersect(a.r,b.r);
-  if(over.width>3&&over.height>3&&area(over)/Math.min(area(a.r),area(b.r))>.14)finding("control-overlap",b.e,"Hit targets overlap: "+(name(a.e).value||a.e.localName)+" / "+(name(b.e).value||b.e.localName),over,{other:selector(a.e),overlapFraction:area(over)/Math.min(area(a.r),area(b.r))});
+  if(over.width>3&&over.height>3&&area(over)/Math.min(area(a.r),area(b.r))>.14&&!separateLayers(a.e,b.e))finding("control-overlap",b.e,"Hit targets overlap: "+(name(a.e).value||a.e.localName)+" / "+(name(b.e).value||b.e.localName),over,{other:selector(a.e),overlapFraction:area(over)/Math.min(area(a.r),area(b.r))});
  }
  for(const e of displayed){
   const s=css(e),r=rect(e);
+  if(e===root&&e.scrollWidth>innerWidth+4)finding("horizontal-overflow",e,"Document exceeds viewport width.",r,{client:innerWidth,scroll:e.scrollWidth});
   if(e.matches(".wb-shell,.workspace,.ar-page-body,.knowledge-workspace,.editor,.collection,.settings-grid")&&e.scrollWidth>e.clientWidth+4)finding("horizontal-overflow",e,"Working surface exceeds its allocated width.",r,{client:e.clientWidth,scroll:e.scrollWidth});
   if(deep&&e.matches("pre,.source-code,.context-output,.arch-source")&&(e.scrollHeight>e.clientHeight+4||e.scrollWidth>e.clientWidth+4)&&e.tabIndex<0&&!e.querySelector("button,a[href],input,select,textarea,[tabindex='0']"))finding("scrollable-region-focus",e,"Overflowing read-only region has no keyboard focus target.",r,{scrollHeight:e.scrollHeight,scrollWidth:e.scrollWidth});
+  if(s.textOverflow==="ellipsis"&&e.scrollWidth>e.clientWidth+5&&e.closest("[title],[aria-label]"))exclusions.truncation++;
   if(deep&&s.textOverflow==="ellipsis"&&e.scrollWidth>e.clientWidth+5&&!e.title&&!e.closest("[title],[aria-label]"))finding("clipped-label",e,"Truncated label has no explicit full-text title or accessible name.",r,{scrollWidth:e.scrollWidth,clientWidth:e.clientWidth});
   if(e.matches("input,textarea,select,button")||e.children.length>0||!clean(e.textContent))continue;
   if(e.scrollWidth>e.clientWidth+4&&["hidden","clip"].includes(s.overflowX)&&s.textOverflow!=="ellipsis"&&s.webkitLineClamp==="none")finding("text-clipping",e,"Text exceeds a clipped horizontal box.",r,{client:e.clientWidth,scroll:e.scrollWidth});
@@ -195,6 +227,7 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   // Transparent normal-flow siblings can paint over one another even when hit-testing
   // returns only the later box. Filter occlusion only for separately positioned layers.
   const layer=e=>{for(let n=e;n&&n!==root.parentElement;n=n.parentElement)if(["absolute","fixed","sticky"].includes(css(n).position))return n;return null;};
+  if(separateLayers(a.e,b.e))continue;
   if(layer(a.e)!==layer(b.e)&&(!exposed(a)||!exposed(b)))continue;
   const pair=[selector(a.e),selector(b.e)].sort().join("|");if(pairs.has(pair))continue;pairs.add(pair);
   finding("text-overlap",b.e,"Visible text fragments intersect: "+a.text.slice(0,70)+" / "+b.text.slice(0,70),over,{other:selector(a.e),first:a.text,second:b.text,overlapFraction:Number(fraction.toFixed(3)),firstRect:round(a.r),secondRect:round(b.r)});
@@ -234,7 +267,7 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   if(populated.length>=5&&r.width>400&&r.height>220&&occupancy<.22&&!e.matches(".notes-list,.arch-list,.docs-list,.collab-list,.register-scroll"))finding("unused-surface",e,"Only "+Math.round(occupancy*100)+"% coarse occupancy in a populated working region.",r,{occupancy:Number(occupancy.toFixed(3)),sampled:total});
  }
  const quality=observeQuality?observeQuality({targets:qualityTargets,elements,css,rect,selector,name,view,document,truncated:list.length>maxNodes}):undefined;
- return {...(quality?{quality}:{}),viewport:{width:innerWidth,height:innerHeight},theme:documentRoot.getAttribute("data-wb-theme")||"unknown",activePage:[...documentRoot.querySelectorAll(".ar-workspace-page:not([hidden])")].find(e=>e.getClientRects().length>0)?.getAttribute("aria-label")||"Workspace / startup",coverage:{domNodes:list.length,inspectedNodes:elements.length,nodeLimit:maxNodes,truncated:list.length>maxNodes,controls:controls.length,visibleControls:actionable.length,textRuns:seenText,textLineBoxes:textBoxes.length,textOverlapTruncated:textBoxesTruncated||overlapTruncated,contrastChecked:checkedContrast,contrastUnknown:unknownContrast.count,findingsTruncated:Object.values(counts).reduce((a,b)=>a+b,0)>findings.length},metrics:{fonts,colors,borders,regions},counts,findings};
+ return {...(quality?{quality}:{}),viewport:{width:innerWidth,height:innerHeight},theme:documentRoot.getAttribute("data-wb-theme")||"unknown",activePage:[...documentRoot.querySelectorAll(".ar-workspace-page:not([hidden])")].find(e=>e.getClientRects().length>0)?.getAttribute("aria-label")||"Workspace / startup",coverage:{geometryChecked,exclusions,domNodes:list.length,inspectedNodes:elements.length,nodeLimit:maxNodes,truncated:list.length>maxNodes,controls:controls.length,visibleControls:actionable.length,textRuns:seenText,textLineBoxes:textBoxes.length,textOverlapTruncated:textBoxesTruncated||overlapTruncated,contrastChecked:checkedContrast,contrastUnknown:unknownContrast.count,findingsTruncated:Object.values(counts).reduce((a,b)=>a+b,0)>findings.length},metrics:{fonts,colors,borders,regions},counts,findings};
 }
 function normalizeFinding(f){const [severity,remediation]=RULES[f.rule]||["warning","Inspect this finding manually."];return{...f,severity:f.severity||severity,remediation:f.remediation||remediation};}
 

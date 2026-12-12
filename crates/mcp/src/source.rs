@@ -226,10 +226,21 @@ pub struct PreviewElement {
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum PreviewStep {
     Click { anchor: String, instance: Option<String> },
+    DoubleClick { anchor: String, instance: Option<String> },
+    Hover { anchor: String, instance: Option<String> },
+    /// Omit deltaY to reveal the target. Otherwise send a wheel event over the target.
+    Scroll { anchor: String, instance: Option<String>, #[serde(rename="deltaY")] delta_y: Option<i32> },
+    WaitFor { anchor: String, instance: Option<String>, condition: WaitCondition, text: Option<String>, #[serde(rename="timeoutMs")] timeout_ms: Option<u32> },
     Fill { anchor: String, instance: Option<String>, text: String },
     Press { key: String },
     AssertVisible { anchor: String, instance: Option<String> },
     AssertText { anchor: String, instance: Option<String>, text: String },
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum WaitCondition {
+    Visible, Hidden, Enabled, Expanded, Selected, Focused, Text,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -242,13 +253,28 @@ pub struct SourcePreview {
     /// Choose a CSS viewport from ui_list.sourceViewports, including 390x844 portrait.
     pub viewport: Option<String>,
     pub journey: Option<String>,
+    /// Optional named profile from the source catalogue returned by status.
+    pub scenario: Option<String>,
     /// Optional prototype-defined fixture parameters. Exposed as architect.<key> query parameters in an isolated capture.
     pub parameters: Option<BTreeMap<String, String>>,
     /// Bounded anchor-based interactions; no arbitrary script or selector.
     pub steps: Option<Vec<PreviewStep>>,
     /// Return actual computed styles and geometry for a selected anchor after the interactions.
     pub element: Option<PreviewElement>,
+    /// Inspect a page of rendered anchors and instances after replay (zero-based offset).
+    pub discover: Option<Discovery>,
+    /// Capture after up to three specified one-based steps in the recipe.
+    pub checkpoints: Option<Vec<u32>>,
+    /// Study an animated frame instead of settling the final state. Ineligible for comparison.
+    pub animated: Option<bool>,
     pub budget_bytes: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Discovery {
+    offset: Option<u32>,
+    limit: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -276,7 +302,7 @@ pub struct AcquirePrototype {
     entry: Option<String>,
     /// Named export for a reusable Design Library component (publish only).
     component: Option<String>,
-    /// Explicit selection of acquired source paths to export at this revision.
+    /// Explicitly approve repository-relative text paths to edit, delete or create from this revision.
     approved_paths: Option<Vec<String>>,
     offset: Option<u64>,
     budget_bytes: Option<u32>,

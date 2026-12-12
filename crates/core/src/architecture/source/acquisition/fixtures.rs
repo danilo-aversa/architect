@@ -54,7 +54,12 @@ pub(super) fn generate(report: &mut Report) -> Result<BTreeMap<String, String>> 
         && report.files.contains_key("src/shared/desktop.ts")
     {
         report.adapter = "praxis".into();
-        scenarios.extend([("library", "Library"), ("setup", "Initial storage setup")]);
+        scenarios.extend([
+            ("library", "Library"),
+            ("course", "Course overview"),
+            ("lesson", "Study a lesson"),
+            ("setup", "Initial storage setup"),
+        ]);
         setup.push_str(include_str!("praxis.js"));
     } else if report.files.contains_key("src/app/host-launch.tsx")
         && report.files.contains_key("src/app/modern-main.tsx")

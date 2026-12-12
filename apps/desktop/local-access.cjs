@@ -75,6 +75,7 @@ class LocalAccess {
     if(r.method===acquire&&!s.repositoryScope)return deny("Enable repository sharing for acquisition");
     if(uiLabMethods.has(r.method)){
      if(!s.lab)return deny("Enable Lab on this connection");
+     if(r.method==="ui.run_tests"&&r.params.profile==="source"&&!s.architectureShared)return deny("Enable Architecture sharing on this connection");
      if(r.method==="ui.source_preview"){
       if(!s.architectureShared)return deny("Enable Architecture sharing on this connection");
       socket.setTimeout(52000);

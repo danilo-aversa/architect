@@ -29,6 +29,7 @@ try{
  await write("start.js",'import "@/Panel"; fetch("/api/tasks");');
  await write("tsconfig.json",JSON.stringify({compilerOptions:{paths:{"@/*":["./*"]}}}));
  await write("Panel.tsx",'export function Panel(){return <button>Start</button>}');
+ await write("unavailable.ts",'import "@fontsource/jetbrains-mono/600.css";');
  await write(".env","DO_NOT_IMPORT");await write("secret.ts","never imported");
  const {id:projectId}=await core.call("project.create",{name:"Source",root});
  const call=(method,params={})=>core.call(method,{projectId,...params});
@@ -61,6 +62,8 @@ try{
  await noWrite.denied(name,{operation:"import",id,requestId,generation});
  assert.deepEqual((await acquire("discover")).entries,["index.html"]);
  assert.equal((await author.raw(name,{operation:"discover",generation:randomUUID()})).isError,true);
+ const unavailable=await acquire("import",{id:randomUUID(),requestId:randomUUID(),entry:"unavailable.ts"});
+ assert.equal(unavailable.acquisition.missing,1,"A weight absent from the bundled family must be reported");
  const initial=await acquire("import",{id,requestId});
  assert.equal(initial.revision,"1");assert.equal(initial.acquisition.files,4);
  assert.deepEqual(await acquire("import",{id,requestId}),initial);
@@ -93,7 +96,8 @@ try{
  assert.equal((await read("3","style.css")).text,upstream.replace("red","green"));
  assert.equal((await read("1","style.css")).text,css);
  const label="Prova 🌊".repeat(220);
- const design=await update("3","index.html",(await read("3","index.html")).text.replace("Review",label));
+ let design=await update("3","index.html",(await read("3","index.html")).text
+  .replace("Review",label).replaceAll('data-architect-id="','data-architect-id = "'));
  const approvedPaths=["index.html","style.css"];
  let offset=0,patch="",pages=0;
  do{
@@ -104,6 +108,28 @@ try{
  assert.ok(pages>1&&patch.includes(label)&&patch.includes("green")&&!patch.includes("data-architect-id"));
  execFileSync("git",["apply","--check","-"],{input:patch,cwd:root,windowsHide:true});
  assert.equal(await readFile(join(root,"index.html"),"utf8"),html);
+ const extra="ui/Review card.tsx",empty="ui/empty.css";
+ const legacy=await read(design.revision,"Panel.tsx");
+ design=await author.call("edit_prototype_source",{id,revision:design.revision,requestId:randomUUID(),operations:[
+  {op:"put",path:extra,text:'export function Review(){return <button data-architect-id="authored">Confirm 🌱</button>}'},
+  {op:"put",path:empty,text:""},
+  {op:"put",path:"Secret.ts",text:"A new design file must not replace an indexed file"},
+  {op:"put",path:"private-study.css",text:"/* local experiment */"},
+  {op:"remove",path:"Panel.tsx",expectedHash:legacy.hash}
+ ]});
+ const selection=[extra,empty,"Panel.tsx","style.css"];
+ const additions=await acquire("diff",{id,revision:design.revision,approvedPaths:selection,budgetBytes:16000});
+ assert.equal(additions.nextOffset,null);
+ assert.match(additions.diff,/new file mode 100644/);
+ assert.match(additions.diff,/deleted file mode 100644/);
+ assert.match(additions.diff,/data-architect-id="authored"/);
+ assert.doesNotMatch(additions.diff,/private-study|Secret.ts|local experiment|index.html/);
+ execFileSync("git",["apply","--check","-"],{input:additions.diff,cwd:root,windowsHide:true});
+ for(const path of ["Secret.ts","architect-fixture.js","architect-acquisition.json","architect-preview.json","missing.ts"]){
+  const refused=await author.raw(name,{operation:"diff",id,revision:design.revision,approvedPaths:[path],generation});
+  assert.equal(refused.isError,true,path);
+ }
+ assert.equal(await readFile(join(root,"Panel.tsx"),"utf8"),'export function Panel(){return <button>Start</button>}');
  await write("style.css",upstream.replace("red","blue"));
  generation=await scan();
  const conflict=await acquire("refresh",{id,revision:design.revision,requestId:randomUUID()});
@@ -111,7 +137,7 @@ try{
  assert.equal((await read(design.revision,"style.css")).text,upstream.replace("red","green"));
  assert.equal((await author.raw(name,{operation:"diff",id,revision:design.revision,approvedPaths,generation})).isError,true);
  assert.ok(events.every(e=>e.id&&e.revision));
- console.log("PASS isolated acquisition, exact grants, retry, editable fixtures, library, F1, refresh, conflict preservation, Unicode patch and git apply --check");
+ console.log("PASS isolated acquisition, exact grants, retry, editable fixtures, library, F1, refresh, conflict preservation, Unicode patch, file creation, deletion, collision handling and git apply --check");
 }finally{
  await Promise.all(clients.map(c=>c.close()));local.disable();remote.disable();core.stop();
  await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:200});

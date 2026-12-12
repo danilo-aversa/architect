@@ -8,3 +8,9 @@ Use an isolated demonstration project from the beginning. A portable project can
 4. On an intentional code change, inspect `repository_changes` where available. Track a moved or renamed responsibility using its callers, interface and current source. Never copy old byte offsets into a changed file or rewrite a decision just because code changed. Keep ambiguous matches unresolved, and label remaining historical links.
 
 For a small independent check, start in the imported project without a source attachment. Recover the user-visible consequence from a targeted case and the documented decision. Then verify the mechanism from newly attached evidence. Record which answer required live source access.
+
+## Compare a saved line with an indexed declaration
+
+A positive match can still have `partial=true`. If coverage matters and the connected service supports it, request `search_repository` with `kind="coverage"`, `query="symbols"`, the same path and generation. A syntax error may leave some usable declarations. A missing grammar may allow `tryKind="text"`. With neither a symbol nor a text index, a verified prior range can still provide evidence. Leave absence unproven.
+
+For an unchanged file, read both ranges against the same path, hash and generation. A saved line can include a prefix such as `export ` before the indexed declaration. Identify the declared name in context in each passage. Add its UTF-8 byte offset within that passage to the passage start. Check that the absolute positions agree. A matching name alone could be a call, import or another declaration. If the file changed, locate the responsibility again before linking it.

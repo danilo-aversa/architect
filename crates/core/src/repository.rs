@@ -1013,6 +1013,15 @@ impl BrowserSources {
         }
         Ok(resolved["candidates"][0].as_str().filter(|path|self.fingerprint(path).is_some()).map(str::to_owned))
     }
+    // Test the shared inventory only. A binary or unparsed entry still
+    // occupies its own path, including file/directory collisions on Windows.
+    pub fn occupied(&self,path:&str)->bool{
+        fn prefix(file:&str,other:&str)->bool{
+            other.get(..file.len()).is_some_and(|s|s.eq_ignore_ascii_case(file))
+                && matches!(other.as_bytes().get(file.len()),None|Some(b'/'))
+        }
+        self.index.0.files.iter().any(|entry|prefix(path,&entry.path)||prefix(&entry.path,path))
+    }
     pub fn matches_asset(&self,path:&str,bytes:&[u8])->bool{
         let files=&self.index.0.files;
         files.binary_search_by(|e|e.path.as_str().cmp(path)).ok().is_some_and(|i|files[i].hash.as_deref()==Some(&hash(bytes)))
