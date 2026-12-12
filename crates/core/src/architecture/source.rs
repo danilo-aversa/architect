@@ -583,6 +583,26 @@ fn apply(
         for (path, item) in read_tree(c, p, root)? {
             tree.insert(format!("{prefix}{path}"), item);
         }
+        let mut pin = json!({"id":from,"revision":r,"into":dest,"rootHash":root});
+        if published["provenance"]["acquisition"] == "repository-v1" {
+            // Keep path mappings local to the copied tree. Do not opt the
+            // consumer into the original application's fixture or environment.
+            if let Some(aliases) = published["provenance"]["aliases"].as_object() {
+                pin["aliases"] = json!(aliases);
+            }
+            if let Some(needed) = published["dependencies"].as_object() {
+                let deps = m
+                    .as_object_mut()
+                    .context("Expected manifest")?
+                    .entry("dependencies")
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .context("Expected dependency map")?;
+                for (name, version) in needed {
+                    deps.entry(name).or_insert_with(|| version.clone());
+                }
+            }
+        }
         let pins = m
             .as_object_mut()
             .context("Expected manifest")?
@@ -590,7 +610,7 @@ fn apply(
             .or_insert_with(|| json!([]))
             .as_array_mut()
             .context("Expected library pin array")?;
-        pins.push(json!({"id":from,"revision":r,"into":dest,"rootHash":root}));
+        pins.push(pin);
         return Ok(());
     }
     let path = s(op, "path")?;

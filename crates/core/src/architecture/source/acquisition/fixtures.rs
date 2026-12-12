@@ -72,23 +72,25 @@ pub(super) fn generate(report: &mut Report) -> Result<BTreeMap<String, String>> 
             ("workspace", "Workspace"),
         ];
         setup.push_str(include_str!("session-companion.js"));
-        let qr = "src/domain/live/vendor/qrcode.mjs";
-        if report
-            .missing
-            .remove("src/domain/live/qr.ts → ./vendor/qrcode.mjs")
-        {
-            let pkg: Value = serde_json::from_str(include_str!("../../../../../../package.json"))?;
-            report.dependencies.insert(
-                "qrcode-generator".into(),
-                s(&pkg["devDependencies"], "qrcode-generator")?.into(),
-            );
-            files.insert(
-                qr.into(),
-                "export {qrcode} from 'qrcode-generator';\n".into(),
-            );
-        }
     } else {
         report.adapter = "browser".into();
+    }
+    // A standalone published component can reach the same QR module through
+    // shared UI imports without depending on the application's startup code.
+    let qr = "src/domain/live/vendor/qrcode.mjs";
+    if report
+        .missing
+        .remove("src/domain/live/qr.ts → ./vendor/qrcode.mjs")
+    {
+        let pkg: Value = serde_json::from_str(include_str!("../../../../../../package.json"))?;
+        report.dependencies.insert(
+            "qrcode-generator".into(),
+            s(&pkg["devDependencies"], "qrcode-generator")?.into(),
+        );
+        files.insert(
+            qr.into(),
+            "export {qrcode} from 'qrcode-generator';\n".into(),
+        );
     }
     let endpoints = report
         .files
@@ -159,4 +161,27 @@ pub(super) fn generate(report: &mut Report) -> Result<BTreeMap<String, String>> 
         serde_json::to_string_pretty(&json!({"scenarios":list}))?,
     );
     Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn published_components_can_resolve_the_known_qr_dependency_without_the_app_shell() {
+        let mut report = Report::default();
+        let other = "src/unrelated.ts → ./vendor/qrcode.mjs";
+        let target = "src/domain/live/vendor/qrcode.mjs";
+        report.missing.insert(other.into());
+        assert!(!generate(&mut report).unwrap().contains_key(target));
+        report
+            .missing
+            .insert("src/domain/live/qr.ts → ./vendor/qrcode.mjs".into());
+        let files = generate(&mut report).unwrap();
+        assert_eq!(report.adapter, "browser");
+        assert!(report.dependencies.contains_key("qrcode-generator"));
+        assert!(files[target].contains("qrcode-generator"));
+        assert_eq!(report.missing, BTreeSet::from([other.to_owned()]));
+        assert!(!files[PREVIEW].contains("workspace"));
+    }
 }
