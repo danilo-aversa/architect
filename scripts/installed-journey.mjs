@@ -248,8 +248,16 @@ async function blocksJourney(){
     winning=8+attempts.findIndex(x=>!x.isError);
     console.log("PASS mixed creation and replay, atomic failure, two competing clients. Accepted",winning);
   }finally{await Promise.all(clients.map(c=>c.close()));}
-  const stopped=app.waitForEvent("close",{timeout:15000});
-  assert.equal(app.process().kill(),true);
+  const child=app.process();
+  const stopped=new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error("Timed out waiting for the installed process to exit")),15000);
+    child.once("exit",(code,signal)=>{
+      clearTimeout(timer);
+      console.log("Installed process exited",child.pid,code,signal);
+      resolve();
+    });
+  });
+  assert.equal(child.kill(),true);
   await stopped;
   app=null;
   await start("road",false);
