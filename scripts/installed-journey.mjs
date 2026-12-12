@@ -248,17 +248,20 @@ async function blocksJourney(){
     winning=8+attempts.findIndex(x=>!x.isError);
     console.log("PASS mixed creation and replay, atomic failure, two competing clients. Accepted",winning);
   }finally{await Promise.all(clients.map(c=>c.close()));}
-  const child=app.process();
-  const stopped=new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>reject(Error("Timed out waiting for the installed process to exit")),15000);
-    child.once("exit",(code,signal)=>{
-      clearTimeout(timer);
-      console.log("Installed process exited",child.pid,code,signal);
-      resolve();
-    });
-  });
-  assert.equal(child.kill(),true);
-  await stopped;
+  const launcher=app.process();
+  const info=await app.evaluate(({app},exe)=>{
+    if(!app.isPackaged||process.execPath!==exe||process.env.RUNNER_ENVIRONMENT!=="github-hosted"||
+       process.env.ARCHITECT_TEST_WINDOW_MODE!=="background")throw Error("Expected isolated installed test app");
+    const metrics=app.getAppMetrics().map(({type,pid})=>({type,pid}));
+    setTimeout(()=>process.kill(process.pid,"SIGKILL"),150);
+    return {pid:process.pid,metrics};
+  },executablePath);
+  console.log("Launch handle",launcher.pid,"installed main",info.pid,"app processes",JSON.stringify(info.metrics));
+  const alive=pid=>{try{process.kill(pid,0);return true;}catch(error){if(error.code==="ESRCH")return false;throw error;}};
+  for(let i=0;i<150&&alive(info.pid);i++)await new Promise(resolve=>setTimeout(resolve,100));
+  assert.equal(alive(info.pid),false);
+  const remaining=()=>info.metrics.filter(proc=>alive(proc.pid));
+  console.log("Verified installed main process exit. Remaining",JSON.stringify(remaining()));
   app=null;
   const began=Date.now();
   try{
@@ -269,7 +272,7 @@ async function blocksJourney(){
     if(app)throw error;
     await new Promise(resolve=>setTimeout(resolve,3000));
     await start("road",false);
-    console.log("Second launch after forced exit succeeded",Date.now()-began,"ms");
+    console.log("Second launch after forced exit succeeded",Date.now()-began,"ms",JSON.stringify(remaining()));
   }
   async function verify(label){
     const reader=await (await connect())();
@@ -292,6 +295,90 @@ async function blocksJourney(){
   await app.close();
   await start("arrivals",false);
   await verify("after transfer and restart");
+}
+async function libraryJourney(){
+  const folder=join(root,"allocation");
+  await mkdir(join(folder,"zones"),{recursive:true});
+  const path="Allocation.tsx";
+  const text='import {useState} from "react";\n'+
+    'const routes=import.meta.glob("./zones/*.ts",{eager:true,import:"default"});\n'+
+    'export function Allocation(){const [count,setCount]=useState(0);'+
+    'return <button onClick={()=>setCount(count+Object.keys(routes).length)}>Vans {count}</button>}';
+  await writeFile(join(folder,path),text);
+  for(const name of ["Lyon","Nice"])await writeFile(join(folder,"zones",name+".ts"),"export default "+JSON.stringify(name));
+  await start("library");
+  const {id:projectId}=await call("project.create",{name:"Depot control",root:folder});
+  await call("repository.scan",{projectId,full:true});
+  for(let i=0;i<200;i++){
+    const status=await call("repository.status",{projectId});
+    if(status.status==="ready")break;
+    await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  assert.equal((await call("repository.status",{projectId})).status,"ready");
+  const {scopeId}=await call("repository.share.info",{projectId});
+  const library=randomUUID(),consumer=randomUUID();
+  let anchor,hash;
+  async function connect(repositoryScope){
+    const config=await page.evaluate(async({projectId,repositoryScope})=>{
+      await window.architect.mcpSelectProject(projectId);
+      return (await window.architect.mcpEnable(projectId,false,{architectureShared:true,architectureWrite:true,repositoryScope,uiLab:true},"local")).configPath;
+    },{projectId,repositoryScope});
+    const client=openPrototypeMcp(join(dest,"resources","core","architect-mcp.exe"),config);
+    await client.start();
+    assert.equal((await client.call("project_overview",{})).projectId,projectId);
+    return client;
+  }
+  let client=await connect(scopeId);
+  const read=(id,revision,path)=>client.call("read_prototype_source",{id,revision,path});
+  async function exercise(id,revision,n,viewport){
+    const shot=await client.call("ui_source_preview",{id,revision,operation:"capture",theme:"light",viewport,
+      steps:[{action:"click",anchor}],element:{anchor}});
+    assert.equal(shot.interactions[0].outcome,"pass");
+    assert.equal(shot.element.text,"Vans "+n);
+    console.log("Lab interaction",id===library?"library":"consumer",revision,viewport,shot.element.text);
+  }
+  try{
+    const {generation}=await client.call("repository_overview",{});
+    const result=await client.call("acquire_prototype",{operation:"publish",generation,id:library,entry:path,
+      name:"Allocation",component:"Allocation",requestId:randomUUID()});
+    assert.equal(result.source.component,true);
+    const module=await read(library,"1",path);
+    anchor=module.text.match(/<button data-architect-id="([^"]+)"/)[1];
+    hash=(await read(library,"1")).rootHash;
+    await exercise(library,"1",2,"850x580");
+    await client.call("edit_prototype_source",{id:consumer,name:"Dispatch desk",key:"prototype.test."+consumer,requestId:randomUUID(),
+      manifest:{kind:"web-module",entry:"main.tsx"},operations:[
+        {op:"import",fromId:library,fromRevision:"1",into:"widgets"},
+        {op:"put",path:"main.tsx",text:'import {createRoot} from "react-dom/client";import {Allocation} from "./widgets/Allocation";createRoot(document.getElementById("root")!).render(<Allocation/>);'}]});
+    assert.equal((await read(consumer,"1")).manifest.libraryPins[0].rootHash,hash);
+    const edit={id:library,revision:"1",requestId:randomUUID(),operations:[
+      {op:"put",path,expectedHash:module.hash,text:module.text.replace("count+Object","count+3*Object")}]};
+    const updated=await client.call("edit_prototype_source",edit);
+    assert.equal(updated.revision,"2");
+    assert.deepEqual(await client.call("edit_prototype_source",edit),updated);
+    await exercise(library,"2",6,"390x844");
+    await exercise(consumer,"1",2,"390x844");
+    assert.equal(await readFile(join(folder,path),"utf8"),text);
+  }finally{await client.close();}
+  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},file);
+  assert.equal((await page.evaluate(p=>window.architect.exportPortableProject(p),projectId)).exported,true);
+  await app.close();
+  await start("depot");
+  const transfer=await importFile();
+  assert.equal(transfer.project.root,null);
+  await app.close();
+  await start("depot",false);
+  client=await connect();
+  try{
+    assert.equal((await read(consumer,"1")).manifest.libraryPins[0].rootHash,hash);
+    assert.equal((await read(library,"1")).rootHash,hash);
+    await exercise(library,"1",2,"390x844");
+    await exercise(library,"2",6,"850x580");
+    await exercise(consumer,"1",2,"850x580");
+    const ref=await client.call("resolve_prototype_element",{reference:"architect:element/"+consumer+"/"+anchor+"?r=1"});
+    assert.equal(ref.path,"widgets/"+path);
+    console.log("PASS acquired library, interactive versions, pinned consumer and source navigation after detached transfer");
+  }finally{await client.close();}
 }
 async function graphJourney(){
   await start("graph");
@@ -355,6 +442,9 @@ async function graphJourney(){
   assert.ok(restored.edges.every(e=>e.id!==old.id));
   console.log("PASS relationship replacement, coordinates and collapse state after restart");
   assert.doesNotMatch(message+" "+restoreError,/UNIQUE constraint|architecture_edges|SQLITE/i);
+  assert.equal(message,"Relationship already exists");
+  assert.match(restoreError,/Relationship already exists/);
+  console.log("PASS explicit relationship duplicate feedback in Records and restore");
 }
 async function registerJourney(){
   await start("fleet");
@@ -837,6 +927,12 @@ try {
     await graphJourney();
   }
   else if(expected.scenario==="graph") await graphJourney();
+  else if(expected.scenario==="library") await libraryJourney();
+  else if(expected.scenario==="graph-library"){
+    await graphJourney();
+    await app.close();
+    await libraryJourney();
+  }
   else if(expected.scenario==="portable") await portableJourney();
   else throw Error("Unknown installed scenario");
 } finally {
