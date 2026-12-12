@@ -4,6 +4,7 @@ use regex::Regex;
 use std::sync::LazyLock;
 use tree_sitter::Node;
 mod fetch;
+mod routes;
 mod urls;
 
 #[derive(Default, serde::Serialize, serde::Deserialize, Clone)]
@@ -739,16 +740,8 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                     n.child_by_field_name("left"),
                     n.child_by_field_name("right"),
                 ) {
-                    if matches!(
-                        &src[left.byte_range()],
-                        "location.hash" | "window.location.hash"
-                    ) && matches!(
-                        src[left.end_byte()..right.start_byte()].trim(),
-                        "=" | "===" | "=="
-                    ) {
-                        if let Some(value) = literal(right, src) {
-                            route(facts, value);
-                        }
+                    if let Some(bindings) = bindings.as_ref() {
+                        routes::collect(facts, src, bindings, left, right);
                     }
                 }
             }

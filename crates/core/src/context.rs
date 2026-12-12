@@ -145,9 +145,11 @@ fn cursor(p:&str,q:&str,position:&str,offset:i64)->String{
     let mut h=DefaultHasher::new();p.hash(&mut h);q.hash(&mut h);position.hash(&mut h);offset.hash(&mut h);
     format!("{offset}:{:016x}",h.finish())
 }
+fn visible_note_if_present(c:&Connection,p:&str,n:&str)->Result<Option<Value>>{
+    Ok(c.query_row(&format!("SELECT {NOTE} FROM notes WHERE project_id=? AND id=? AND visibility='AI' AND archived=0"),params![p,n],note_row).optional()?)
+}
 fn visible_note(c:&Connection,p:&str,n:&str)->Result<Value>{
-    c.query_row(&format!("SELECT {NOTE} FROM notes WHERE project_id=? AND id=? AND visibility='AI' AND archived=0"),params![p,n],note_row)
-        .optional()?.ok_or_else(||anyhow!("Visible record not found"))
+    visible_note_if_present(c,p,n)?.context("Visible record not found")
 }
 fn clipped_fields(preview: &Value, title: &str, summary: &str) -> Vec<&'static str> {
     [("title", title), ("summary", summary)].into_iter()
@@ -641,15 +643,26 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             let p=id(a,"projectId")?;let n=id(a,"id")?;
             ensure!(a["kind"]!="Rule","Standing rules are authored in the desktop app");
             let mut v=a.clone();v["visibility"]=json!("AI");v["revision"]=Value::Null;
-            if let Ok(existing)=visible_note(c,p,n){
+            let owner=content_blocks::Owner{project:p,kind:"knowledge",id:n};
+            if content_blocks::create::has_edits(a) {
+                let tx=c.transaction()?;
+                let previous=visible_note_if_present(&tx,p,n)?;
+                let result=content_blocks::create::save(&tx,&owner,&v,previous.as_ref(),
+                    |request| Ok(receipt(&save_note_in(&tx,request)?)))?;
+                tx.commit()?;
+                return Ok(result);
+            }
+            if let Some(existing)=visible_note_if_present(c,p,n)?{
                 // Compare the values that the original save actually persisted.
                 let title = note_title(a)?;
                 let occurred = chronology::event_date(a, s(a, "kind")?)?;
                 ensure!(existing["title"] == title && existing["occurredOn"].as_str() == occurred
                     && ["kind","summary","body","provenance"].iter().all(|k| existing[*k] == a[*k]),
                     "Record ID already used; retrieve current record");
+                content_blocks::create::check_text_retry(c,&owner,s(&existing,"body")?)?;
                 return Ok(receipt(&existing));
             }
+            v["blockEdits"]=Value::Null;
             Ok(receipt(&save_note(c,&v)?))
         },
         "context.update"=>{

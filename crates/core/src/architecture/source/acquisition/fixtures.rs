@@ -103,6 +103,13 @@ pub(super) fn generate(report: &mut Report) -> Result<BTreeMap<String, String>> 
             ("settings", "Settings"),
             ("workspace", "Workspace"),
         ];
+        if report
+            .destinations
+            .iter()
+            .any(|(page, _, hash)| page == &report.entry && hash == "#/characters")
+        {
+            scenarios.push(("characters", "Characters"));
+        }
         setup.push_str(include_str!("session-companion.js"));
     } else {
         report.adapter = "browser".into();

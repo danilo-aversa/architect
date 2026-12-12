@@ -22,7 +22,7 @@ export async function makeBrowserExample(data){
 <button id="create">Add</button><button id="finish">Finish last</button>
 <button id="remove">Remove last</button>
 <a href="help.html?topic=review">Help</a>
-<a href="#/completed">Completed</a>
+<a id="complete" href="#">Completed</a>
 <p id="route"></p>
 <output id="products"></output>
 <output id="person"></output>
@@ -51,8 +51,15 @@ function caption(){
 }
 document.body.dataset.caption=caption();
 const summary=document.querySelector("#summary");
+function reviewHash(page){
+ return page==="done"?"#/completed":"#/review/"+page;
+}
+document.querySelector("#complete").onclick=event=>{
+ event.preventDefault();
+ location.hash=reviewHash("done");
+};
 function route(){
- document.querySelector("#route").textContent=location.hash==="#/completed"?"Completed reviews":"All reviews";
+ document.querySelector("#route").textContent=location.hash.slice(2)==="completed"?"Completed reviews":"All reviews";
 }
 route();addEventListener("hashchange",route);
 async function render(){

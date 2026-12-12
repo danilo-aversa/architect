@@ -197,12 +197,44 @@ struct Changes {
     #[serde(skip_serializing_if="Option::is_none")] budget_bytes:Option<u32>
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[schemars(inline)]
+enum RecordKind { Note, Requirement, Feature, Decision, Problem, Solution, Glossary, Event }
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct Create {
     /// Client-generated UUID; use the same ID and fields when retrying.
-    id:String, title:String, kind:String, summary:String, body:String, provenance:String,
+    #[schemars(extend("format" = "uuid"))]
+    id:String, title:String,
+    /// The enclosing record, usually Note. Table, chart and diagram belong in blockEdits[].kind.
+    kind:RecordKind,
+    summary:String, body:String, provenance:String,
     /// Required for Event records: YYYY-MM-DD.
-    #[serde(skip_serializing_if="Option::is_none")] occurred_on:Option<String>
+    #[serde(skip_serializing_if="Option::is_none")] occurred_on:Option<String>,
+    /// Up to 32 new blocks. Omit for plain Markdown. Every put needs id, kind, title, summary and payload.
+    #[schemars(length(max = 32))]
+    #[serde(skip_serializing_if="Option::is_none")] block_edits:Option<Vec<NewBlock>>
+}
+
+// Keep the create schema small and exclude operations that need a prior revision.
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="lowercase")]
+#[schemars(inline)]
+enum CreateOp { Put }
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+struct NewBlock {
+    op:CreateOp,
+    /// A fresh UUID. Keep it and the entire request unchanged on retry.
+    #[schemars(extend("format" = "uuid"))]
+    id:String,
+    #[schemars(with = "block_schema::Kind")] kind:String,
+    title:String, summary:String,
+    /// JSON object. For diagrams, put Mermaid in source. Use UUIDs for table rows and columns.
+    #[schemars(schema_with = "block_schema::payload")] payload:Value,
+    /// Exact unique top-level Markdown paragraph. Omit to append. Ties use list order.
+    #[serde(skip_serializing_if="Option::is_none")] after_text:Option<String>,
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase", deny_unknown_fields)]
@@ -264,6 +296,7 @@ struct ContentBlockRead {
     row_id:Option<String>,
     column_id:Option<String>,
     row_offset:Option<u64>,
+    /// For table data, use 0 for column IDs, types and row count without cells.
     row_limit:Option<u32>,
     path:Option<String>,
     prefix:Option<String>,
@@ -540,7 +573,14 @@ struct DocumentSectionUpdate {
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct DocumentSectionCreate {document_id:String,id:String,outline_revision:String,parent_id:Option<String>,title:String,body:String}
+struct DocumentSectionCreate {
+    document_id:String,
+    #[schemars(extend("format" = "uuid"))]
+    id:String,outline_revision:String,parent_id:Option<String>,title:String,body:String,
+    /// Up to 32 new blocks. Omit for plain Markdown. Every put needs id, kind, title, summary and payload.
+    #[schemars(length(max = 32))]
+    #[serde(skip_serializing_if="Option::is_none")] block_edits:Option<Vec<NewBlock>>,
+}
 
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -702,9 +742,9 @@ impl Architect {
     async fn knowledge_changes(&self, Parameters(a):Parameters<Changes>)->CallToolResult {self.call("context.changes",a).await}
     #[tool(description="Read immediate decision links and corrections, or follow the visible successor path from an old decision. The path ends at the last shared decision reachable through active links.")]
     async fn decision_links(&self, Parameters(a):Parameters<DecisionLinks>)->CallToolResult {self.call("context.decision.links",a).await}
-    #[tool(description="Create an AI-visible record when the user has enabled writes. Kinds: Note, Requirement, Feature, Decision, Problem, Solution, Glossary, Event. Event requires occurredOn YYYY-MM-DD. Provenance: Declared, Observed, Inferred.")]
+    #[tool(description="Create an AI-visible record with write access. Use kind=Note for documentation. Keep prose in body. Add blockEdits in this call for editable tables, branching diagrams, trend charts or references to shared data. Each put takes a UUID and an object payload. Event requires occurredOn YYYY-MM-DD. Provenance: Declared, Observed, Inferred.")]
     async fn create_knowledge(&self, Parameters(a):Parameters<Create>)->CallToolResult {self.call("context.create",a).await}
-    #[tool(description="Patch named fields of an existing AI-visible record at its exact revision, only when writes are enabled. Returns a saved receipt or conflict.")]
+    #[tool(description="Update an AI-visible record with write access at its exact revision. Use patch.bodyEdit for a unique quotation or patch.blockEdits for native content. Reuse block IDs and revisions for setCell, replaceSource or editSource. Returns a saved receipt or conflict.")]
     async fn update_knowledge(&self, Parameters(a):Parameters<Update>)->CallToolResult {self.call("context.update",a).await}
     #[tool(description="List shared work items. Combine a text query with status (Open, In progress, Done or Archived) before paging.")]
     async fn list_work_items(&self, Parameters(a):Parameters<WorkList>)->CallToolResult {self.call("shared.work.list",a).await}
@@ -780,7 +820,7 @@ impl Architect {
     async fn document_outline(&self, Parameters(a):Parameters<DocumentOutline>)->CallToolResult {self.call("document.shared.outline",a).await}
     #[tool(description="Read one active section of the explicitly shared document. Metadata by default. Supply its revision and bodyOffset=0 to read a UTF-8 window in value. Continue at nextOffset with the same revision until nextOffset is null.")]
     async fn get_document_section(&self, Parameters(a):Parameters<DocumentSection>)->CallToolResult {self.call("document.shared.get",a).await}
-    #[tool(description="Discover anchored blocks in one Knowledge record or shared Documents section. Descriptors omit payloads. Request one block's data by exact block ID and revision; table rows and columns can be read independently.")]
+    #[tool(description="Find existing Knowledge or Documents blocks by title or parent before duplicating content. Reuse parent and block IDs and revisions for updates. Descriptors omit payloads. Select one block for data or source, a table cell or chart series.")]
     async fn read_content_blocks(&self, Parameters(a):Parameters<ContentBlockRead>)->CallToolResult {
         let method=match (a.document_id.is_some(),a.id.is_some()) {
             (true,true)=>"document.shared.blocks.read", (true,false)=>"document.shared.blocks.search",
@@ -788,9 +828,9 @@ impl Architect {
         };
         self.call(method,a).await
     }
-    #[tool(description="Update a shared section at its exact revision. Supply title, body or a unique bodyEdit quotation. Requires document write access.")]
+    #[tool(description="Update a shared section at its exact revision with document write access. Supply title, body, a unique bodyEdit quotation or blockEdits. Reuse existing block IDs and revisions for targeted cell and source edits.")]
     async fn update_document_section(&self, Parameters(a):Parameters<DocumentSectionUpdate>)->CallToolResult {self.call("document.shared.update",a).await}
-    #[tool(description="Document write grant: create a root or child section in the selected active document, using a fresh client UUID, exact current outlineRevision, optional active parentId, title and Markdown body. Exact unchanged creation retries return the same record; reread outline after conflicts.")]
+    #[tool(description="Create a shared section with document write access, fresh UUID, current outlineRevision, optional parentId, title and Markdown body. Use blockEdits in this call for branching diagrams, editable tables, charts or references to shared data. Each put takes a UUID and an object payload. Retry unchanged or reread after conflict.")]
     async fn create_document_section(&self, Parameters(a):Parameters<DocumentSectionCreate>)->CallToolResult {self.call("document.shared.create",a).await}
     #[tool(description="Discover relevant pointers across the explicitly shared project domains using one total response budget. Returns compact results, not full bodies. If a domain has more results, use its dedicated search tool; unavailable or partial domains are not proof of absence.")]
     async fn search_project(&self, Parameters(a):Parameters<UnifiedSearch>)->CallToolResult {self.call("context.unified",a).await}

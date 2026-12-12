@@ -335,6 +335,16 @@ try{
   assert.equal((await readReference(chartId)).reference.projection.data.series[0].values[0],8);
   assert.equal((await readReference(snapshotId)).reference.projection.data.series[0].values[0],4);
 
+  const firstDiagram=uid(),firstSection=uid(),intro="Invitations 🌊";
+  const firstDraft={documentId:fixture.doc,id:firstSection,parentId:fixture.top,title:"Invitations",
+    outlineRevision:(await mcp.call("document_outline",{documentId:fixture.doc})).outlineRevision,
+    body:intro+"\n\nExpired invitations can be renewed.",
+    blockEdits:[{op:"put",id:firstDiagram,kind:"diagram",title:"Invitation flow",summary:"Validity check",
+      afterText:intro,payload:{source:"flowchart LR\nA{Valid?} -->|Yes| B[Accept]\nA -->|No| C[Renew]"}}]};
+  const firstReceipt=await mcp.call("create_document_section",firstDraft);
+  assert.equal(firstReceipt.revision,"1");
+  assert.deepEqual(firstReceipt.blocks,[{id:firstDiagram,revision:"1"}]);
+  assert.deepEqual(await mcp.call("create_document_section",firstDraft),firstReceipt);
   await openWorkspace(page,"Documents");
   await openReaderIndex(page,"Document index");
   const index=page.getByRole("navigation",{name:"Document index"});
@@ -343,6 +353,10 @@ try{
   const expandedBranch=index.getByRole("button",{name:"Collapse Top",exact:true});
   await topBranch.or(expandedBranch).first().waitFor();
   if(await topBranch.isVisible())await topBranch.click();
+  await index.getByRole("button",{name:"Invitations",exact:true}).click();
+  await page.getByRole("img",{name:"Invitation flow",exact:true}).evaluate(el=>el.decode());
+  await page.getByText("Expired invitations can be renewed.",{exact:true}).waitFor();
+  await capture(page,"section-first-revision");
   await index.getByRole("button",{name:"Nested results",exact:true}).click();
   for(const slot of await page.locator("[data-content-pin]:visible").all())await slot.scrollIntoViewIfNeeded();
   await page.getByRole("img",{name:"Live forecast",exact:true}).waitFor();
@@ -542,6 +556,13 @@ try{
   console.log("PASS Remote MCP preserves private history and avoids duplicate revisions");
   assert.equal(remoteBlocks.items[0].id,chartId);
   await mcp.denied("update_document_section",{documentId:fixture.doc,id:section,revision:"6",blockEdits:[block]});
+  const newNote={id:uid(),kind:"Note",title:"Shipping",summary:"",body:"Zone rates",provenance:"Declared",
+    blockEdits:[{op:"put",id:uid(),kind:"table",title:"Shipping rates",summary:"Rates by zone",payload:{
+      columns:[{id:uid(),title:"Zone",type:"text"},{id:uid(),title:"Price",type:"number"}],
+      rows:[{id:uid(),cells:["001",8]},{id:uid(),cells:["002",12]}]}}]};
+  const savedNote=await mcp.call("create_knowledge",newNote);
+  assert.equal(savedNote.revision,"1");
+  assert.deepEqual(savedNote.blocks,[{id:newNote.blockEdits[0].id,revision:"1"}]);
   await mcp.close();mcp=null;
   await page.evaluate(()=>window.architect.mcpDisable("remote"));
   console.log("PASS separately scoped Remote broker routes block reads and enforces document read-only sharing");
@@ -550,6 +571,9 @@ try{
   page=await start();
   await openWorkspace(page,"Knowledge");
   await openReaderIndex(page,"Record index");
+  await page.getByRole("navigation",{name:"Record index"}).getByRole("button",{name:"Shipping",exact:true}).click();
+  await page.getByRole("table",{name:"Shipping rates",exact:true}).getByText("001",{exact:true}).waitFor();
+  console.log("PASS mixed first revisions visible in Documents and Knowledge after MCP creation");
   await page.getByRole("navigation",{name:"Record index"}).getByRole("button",{name:"Mixed record",exact:true}).click();
   await page.getByRole("table",{name:"Measures",exact:true}).getByText("002",{exact:true}).waitFor();
   console.log("PASS compiled Electron table, offline Mermaid, pie chart, SVG and managed raster; restart and real stdio MCP grants, edits and history");
@@ -592,6 +616,8 @@ try{
     await imported.call("project.package.import",{path:bundle});
     for(const instance of [imported,restoredClient]){
       const old=await instance.call("note.blocks.read",{projectId:fixture.project,id:fixture.note,revision:"1",blockId:descriptor.id,view:"data"});
+      const first=await instance.call("document.section.blocks.read",{projectId:fixture.project,documentId:fixture.doc,id:firstSection,revision:"1",blockId:firstDiagram,view:"data"});
+      assert.equal(first.items[0].payload.source,firstDraft.blockEdits[0].payload.source);
       assert.deepEqual(old.items[0].payload.rows[0].cells,["001"]);
       const historicalSection=await instance.call("document.section.blocks.read",{projectId:fixture.project,documentId:fixture.doc,id:section,revision:"2",blockId:secondBlock,view:"data"});
       assert.deepEqual(historicalSection.items[0].payload.rows[0].cells,[0]);
