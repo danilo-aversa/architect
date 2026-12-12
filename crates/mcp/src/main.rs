@@ -554,6 +554,8 @@ struct StandingRules {rule_area:Option<String>,limit:Option<u32>,cursor:Option<S
 #[serde(rename_all="camelCase")]
 struct GithubSearch {
     kind:String,query:Option<String>,
+    /// Exact case-sensitive PR branch (up to 252 UTF-8 bytes). Requires kind=issues and shared cached evidence. Check head.repositoryId for forks.
+    head_ref:Option<String>,
     /// Observation type within the collection: Issue, Pull request, or Commit.
     record_kind:Option<GithubRecordKind>,
     /// Applies to the issues collection, including pull requests.
