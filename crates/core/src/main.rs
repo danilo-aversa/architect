@@ -404,6 +404,14 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
       _=>bail!("Unknown operation"),
     }
 }
+fn open_existing(path: &Path) -> Result<Connection> {
+    // The Settings inspection ran before restart. Recheck the opened file
+    // under the workspace lock before init can enable WAL or run migrations.
+    let c = open_sqlite(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    backup::validate_schema(&c)?;
+    init(c)
+}
+
 fn lock_workspace(path: &Path) -> Result<fs::File> {
     // Independently configured Electron profiles still share the database lock.
     let mut lock_path = path.as_os_str().to_os_string();
@@ -432,7 +440,7 @@ fn main()->Result<()>{
     }
     let _workspace_lock = lock_workspace(path)?;
     let mut c = if existing {
-        init(open_sqlite(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?)?
+        open_existing(path)?
     } else {
         open(path)?
     };
@@ -456,6 +464,36 @@ fn main()->Result<()>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn opening_existing_workspaces_rechecks_the_file_before_initialization() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("architect.sqlite");
+        assert!(open_existing(&path).is_err());
+        assert!(!path.exists());
+
+        // A synchronized file can change after the Settings confirmation.
+        fs::write(&path, [])?;
+        assert!(open_existing(&path).is_err());
+        assert_eq!(fs::metadata(&path)?.len(), 0);
+
+        let other = open_sqlite(&path, rusqlite::OpenFlags::default())?;
+        other.execute_batch("CREATE TABLE deliveries(id INTEGER PRIMARY KEY); PRAGMA user_version=1;")?;
+        drop(other);
+        let before = fs::read(&path)?;
+        assert!(open_existing(&path).is_err());
+        assert_eq!(fs::read(&path)?, before);
+
+        let old = temp.path().join("legacy.sqlite");
+        let c = init_to_version(open_sqlite(&old, rusqlite::OpenFlags::default())?, 1)?;
+        let id = Uuid::new_v4().to_string();
+        c.execute(&format!("INSERT INTO projects(id,name,updated_at) VALUES(?,?,{NOW})"), params![id,"Schedules"])?;
+        drop(c);
+        let migrated = open_existing(&old)?;
+        assert_eq!(get_project(&migrated, &id)?["name"], "Schedules");
+        drop(migrated);
+        assert_eq!(get_project(&open_existing(&old)?, &id)?["name"], "Schedules");
+        Ok(())
+    }
     fn project(c:&mut Connection,name:&str)->String{dispatch(c,"project.create",&json!({"name":name})).unwrap()["id"].as_str().unwrap().to_string()}
     fn input(p:&str,n:&str)->Value{json!({"projectId":p,"id":n,"title":"Map renderer","kind":"Note","summary":"Architecture","body":"A searchable river 🌊","provenance":"Declared","visibility":"Local","revision":null})}
     #[test]
