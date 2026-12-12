@@ -20,9 +20,10 @@ async function stop(){
   if(core?.child){const exit=once(core.child,"close");core.stop();await exit;}
 }
 const put=(kind,title,payload,afterText)=>({op:"put",id:uid(),kind,title,summary:"",payload,afterText});
-const rejected=async(name,args)=>{
-  const raw=await client.raw(name,args).catch(e=>({isError:true,message:e.message}));
+const rejected=async(name,args,reason)=>{
+  const raw=await client.raw(name,args);
   assert.equal(raw.isError,true,JSON.stringify(raw));
+  if(reason)assert.match(raw.content[0].text,reason);
 };
 
 async function journey(mode){
@@ -61,8 +62,11 @@ async function journey(mode){
     blockEdits:[snapshot(),put("chart","Delays",{configuration:{type:"line",unit:"h"},
       data:{categories:["Week one","Week two"],series:[{id:uid(),label:"Median",values:[3,4]}]}})]};
 
-  await rejected("create_document_section",{...section,outlineRevision:"stale"});
+  await rejected("create_document_section",{...section,outlineRevision:"stale"},/outline changed/i);
+  await rejected("create_document_section",{...section,parentId:uid()});
   await rejected("create_document_section",{...section,blockEdits:[app,{...table,payload:{}}]});
+  await rejected("create_knowledge",{...note,body:"~~~\nexample"},/anchor|fence/i);
+  await rejected("create_knowledge",{...note,blockEdits:Array.from({length:33},()=>snapshot())},/32/);
   assert.equal((await client.call("document_outline",{documentId})).outlineRevision,outlineRevision);
   const docReceipt=await client.call("create_document_section",section);
   assert.equal(docReceipt.revision,"1");
@@ -73,7 +77,10 @@ async function journey(mode){
   const {value}=await client.call("get_document_section",{id:section.id,documentId,revision:"1",bodyOffset:0});
   assert.match(value,/architect-block/);
   const {blockEdits,...textOnly}=section;
-  await rejected("create_document_section",{...textOnly,body:value});
+  await rejected("create_document_section",{...textOnly,body:value},/already used/i);
+  const reordered=JSON.parse(JSON.stringify(note,(_,v)=>v && typeof v==="object" && !Array.isArray(v)
+    ?Object.fromEntries(Object.entries(v).reverse()):v));
+  assert.deepEqual(await client.call("create_knowledge",reordered),receipt);
   await rejected("create_knowledge",{...note,blockEdits:note.blockEdits.slice(0,1)});
   await rejected("create_document_section",{...section,blockEdits:[...section.blockEdits].reverse()});
   const captured=async()=> (await client.call("read_content_blocks",{id:note.id,blockId:note.blockEdits[0].id,view:"data"})).items[0].reference;
@@ -84,13 +91,13 @@ async function journey(mode){
 
   core=new coreApi.CoreClient(exe("core"),database);
   await connect(false);
-  await rejected("create_knowledge",note);
-  await rejected("create_document_section",section);
+  await rejected("create_knowledge",note,/reference unavailable/i);
+  await rejected("create_document_section",section,/reference unavailable/i);
   for(const mode of ["live","snapshot","pinned"]){
     const target={kind:"component",id:component,...(mode==="pinned"?{revision:"1"}:{})};
     const block=put("reference","Restricted",{mode,target});
-    await rejected("create_knowledge",{...note,id:uid(),blockEdits:[block],blockAccess:{architecture:true}});
-    await rejected("create_document_section",{...section,id:uid(),outlineRevision:docReceipt.outlineRevision,blockEdits:[block]});
+    await rejected("create_knowledge",{...note,id:uid(),blockEdits:[block],blockAccess:{architecture:true}},/reference unavailable/i);
+    await rejected("create_document_section",{...section,id:uid(),outlineRevision:docReceipt.outlineRevision,blockEdits:[block]},/reference unavailable/i);
   }
   await client.close();grant.disable();
   await connect(true,false);
@@ -119,6 +126,18 @@ async function journey(mode){
   await rejected("create_document_section",section);
   assert.equal(await cell("1"),0);
   assert.equal(await cell("2"),8);
+  // An older writer can still create text, lose the second write, then recover.
+  const plain={id:uid(),kind:"Note",title:"Procedure",summary:"",body:"Start by checking the request.",provenance:"Declared"};
+  const saved=await client.call("create_knowledge",plain);
+  assert.deepEqual(await client.call("create_knowledge",plain),saved);
+  const patch=block=>({id:saved.id,revision:saved.revision,patch:{blockEdits:[block]}});
+  const flow=put("diagram","Procedure",{source:"flowchart TD\nA-->B"});
+  await rejected("update_knowledge",patch({...flow,payload:{}}));
+  const current=await client.call("get_knowledge",{id:saved.id,revision:"1",bodyOffset:0});
+  assert.equal(current.body,plain.body);
+  assert.equal((await client.call("read_content_blocks",{id:saved.id})).items.length,0);
+  assert.equal((await client.call("update_knowledge",patch(flow))).revision,"2");
+  assert.equal((await client.call("read_content_blocks",{id:saved.id})).items[0].id,flow.id);
   console.log("PASS",mode,"mixed first revision, source recovery, atomic rollback, retries across restart, scope changes, snapshots and typed follow-up");
   await stop();
 }
