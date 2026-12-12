@@ -259,6 +259,31 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
  finally{clearTimeout(timer);if(!keep)parent?.removeListener("closed",closeWithParent);if(debuggerOwned&&!w.isDestroyed()&&w.webContents.debugger.isAttached())w.webContents.debugger.detach();if(!keep&&!w.isDestroyed())w.destroy();if(activeWindow===w)activeWindow=null;if(owner.window===w)owner.window=null;}
 }
 function meta(v){return {id:v.id,scenario:v.scenario,theme:v.theme,viewport:v.viewport,imageSize:v.imageSize,source:v.source,...(v.captureMode?{captureMode:v.captureMode}:{}),...(v.prototypeId?{prototypeId:v.prototypeId,revision:v.revision,screen:v.screen}:{}),version:v.version,createdAt:v.createdAt,sha256:v.sha256,findings:v.inspection.findings.length,hasCompositionSource:!!v.compositionSource};}
+// Mark a bounded copy in image pixels. Capture bytes and hashes remain immutable.
+function highlighted(v,key){
+ const group=v.quality?.groups.find(g=>g.key===key);
+ if(!group)throw Error("Finding group not available in this capture");
+ const {width,height}=v.imageSize,scaleX=width/v.viewport.width,scaleY=height/v.viewport.height;
+ const pixels=nativeImage.createFromBuffer(v.bytes).toBitmap();
+ const boxes=[];
+ for(const item of group.occurrences.slice(0,12)){
+  for(const r of [item.target?.rect,item.observed?.firstRect,item.observed?.secondRect]){
+   if(!r)continue;
+   const left=Math.max(0,Math.floor(r.x*scaleX)-2),right=Math.min(width,Math.ceil((r.x+r.width)*scaleX)+2);
+   const top=Math.max(0,Math.floor(r.y*scaleY)-2),bottom=Math.min(height,Math.ceil((r.y+r.height)*scaleY)+2);
+   if(!(right>left&&bottom>top))continue;
+   boxes.push({x:left,y:top,width:right-left,height:bottom-top});
+   const mark=(x,y)=>pixels.writeUInt32LE(0xffed2457,(y*width+x)*4);
+   for(let x=left;x<right;x++){mark(x,top);mark(x,bottom-1);}
+   for(let y=top;y<bottom;y++){mark(left,y);mark(right-1,y);}
+  }
+ }
+ if(!boxes.length)throw Error("No visible rectangles in this finding group");
+ const bytes=nativeImage.createFromBitmap(pixels,{width,height}).toPNG();
+ if(bytes.length>2*1024*1024)throw Error("Highlighted image exceeds the capture budget");
+ return {...meta(v),derived:"finding-highlight",group:key,boxes,baselineSha256:v.sha256,
+  sha256:createHash("sha256").update(bytes).digest("hex"),imageBase64:bytes.toString("base64")};
+}
 class VisualLab{
  constructor({core,projectId,temp,architectureShared,architectureWrite,mutated,isActive}){Object.assign(this,{core,projectId,temp,architectureShared,architectureWrite,mutated,isActive});this.captures=new Map();this.window=null;this.job=null;this.closed=false;this.running=false;}
  ensure(){if(this.closed||!this.isActive())throw Error("Visual Lab grant revoked");}
@@ -307,8 +332,14 @@ class VisualLab{
  }
  start(a){
   this.ensure();if(this.running||this.job?.status==="running")throw Error("Visual audit already running");
-  if(!["quick","deep"].includes(a.profile)||!THEMES.includes(a.theme)||!SIZES.includes(a.viewport))throw Error("Invalid audit configuration");
-  const scenarios=a.profile==="quick"?QUICK:Object.keys(VIEWS);
+  const source=a.profile==="source";
+  if(!["quick","deep","source"].includes(a.profile)||!THEMES.includes(a.theme)||!(source?SOURCE_SIZES:SIZES).includes(a.viewport))throw Error("Invalid audit configuration");
+  if(source){
+   if(!this.architectureShared)throw Error("Enable Architecture sharing on this connection");
+   if(!Array.isArray(a.cases)||!a.cases.length||a.cases.length>8||a.cases.some(v=>!v||!["capture","inspect"].includes(v.operation)||v.checkpoints?.length||v.animated||v.element||v.discover))throw Error("Choose 1–8 settled source captures without checkpoints or element inspection");
+   a.quality=true;
+  }
+  const scenarios=source?a.cases:a.profile==="quick"?QUICK:Object.keys(VIEWS);
   const job=this.job={id:randomUUID(),status:"running",total:scenarios.length,completed:0,errors:[],captures:[],
    ...(a.quality?{quality:true,context:{projectId:this.projectId,profile:a.profile,theme:a.theme,viewport:a.viewport,rulesAccessible:this.architectureShared}}:{})};
   // This is a cancellable ordinary in-app development job, not an AI approval workflow.
@@ -318,8 +349,16 @@ class VisualLab{
    catch(e){if(job.status==="running"){job.errors.push({message:String(e.message||e).slice(0,200)});job.status="completed-with-errors";}return;}
    for(const scenario of scenarios){
    if(this.closed||job.status!=="running")break;
-   try{const v=await this.capture({scenario,theme:a.theme,viewport:a.viewport,quality:a.quality},true,snapshot);job.captures.push(v.id);}
-   catch(e){if(job.status==="running")job.errors.push({scenario,message:String(e.message||e).slice(0,200)});}
+   try{
+    const v=source?await require("./prototype-quality.cjs").sourcePreview(this,
+     {...scenario,theme:scenario.theme??a.theme,viewport:scenario.viewport??a.viewport,budgetBytes:32768},
+     {sizes:SOURCE_SIZES,themes:THEMES,meta,capacity:CAP,job,snapshot}):await this.capture({scenario,theme:a.theme,viewport:a.viewport,quality:a.quality},true,snapshot);
+    if(job.status==="running"){
+     job.captures.push(v.id);
+     if(source&&v.conditions.readiness.status!=="settled")job.errors.push({scenario:v.screen,message:v.conditions.readiness.reason});
+    }
+   }
+   catch(e){if(job.status==="running")job.errors.push({scenario:source?"case "+(job.completed+1):scenario,message:String(e.message||e).slice(0,200)});}
    if(job.status==="running")job.completed++;
   }if(job.status==="running")job.status=job.errors.length?"completed-with-errors":"completed";})();
   return {...job,note:"Poll ui_list; each capture is actual fixture-rendered Electron content."};
@@ -404,7 +443,10 @@ class VisualLab{
   const v=this.get(a.id);
   if(method==="ui.inspect"&&a.view)return inspectQuality(v,a);
   if(method==="ui.inspect")return {...meta(v),...(v.compositionSource?{compositionSource:JSON.parse(v.compositionSource)}:{}),coverage:v.inspection.coverage,activePage:v.inspection.activePage,regions:v.inspection.metrics.regions.slice(0,12),findings:v.inspection.findings.slice(0,30),truncated:v.inspection.findings.length>30};
-  if(method==="ui.screenshot")return {...meta(v),imageBase64:v.bytes.toString("base64")};
+  if(method==="ui.screenshot"){
+   if(a.group)return highlighted(v,a.group);
+   return {...meta(v),imageBase64:v.bytes.toString("base64")};
+  }
   if(method==="ui.compare")return this.compare(v,a);
   throw Error("Unknown Visual Lab operation");
  }
