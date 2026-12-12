@@ -26,7 +26,8 @@ fn same_route(local: &Value, incoming: &Value) -> bool {
     if !local["id"]
         .as_str()
         .is_some_and(|id| id.starts_with("route-"))
-        || !incoming["parameters"]["acquiredHash"].is_string()
+        || (!incoming["parameters"]["acquiredHash"].is_string()
+            && !incoming["parameters"]["acquiredQuery"].is_string())
     {
         return false;
     }
@@ -172,6 +173,23 @@ mod tests {
         assert_eq!(merge(&base, &local, &incoming), Some(local.clone()));
         link["parameters"]["acquiredHash"] = json!("#/elsewhere");
         assert!(merge(&base, &local, &catalogue(&[a, link])).is_none());
+    }
+    #[test]
+    fn query_only_profiles_keep_their_label_and_require_the_same_query() {
+        let local = catalogue(&[
+            json!({"id":"route-abc","parameters":{"acquiredQuery":"view=home"},"label":"Start"}),
+        ]);
+        let build = |query: &str| {
+            catalogue(&[
+                json!({"id":"route-abc","parameters":{"scenario":"populated","acquiredQuery":query},"label":"Home"}),
+            ])
+        };
+        let empty = catalogue(&[]);
+        assert_eq!(
+            merge(&empty, &local, &build("view=home")),
+            Some(local.clone())
+        );
+        assert!(merge(&empty, &local, &build("view=settings")).is_none());
     }
     #[test]
     fn upstream_removals_and_renames_respect_user_changes() {
