@@ -1,0 +1,7 @@
+{
+  "version": "0.24.4",
+  "build": "202",
+  "commit": "e6715be244c77626d8d10566cb2f4baa3e1c1b767c7d085135fd11a6ad589aa8",
+  "sha256": "179f3bc6a77cbd2dccb847a07db953f9943a8b3dc7ae769317d0a57767e9b74b",
+  "scenario": "portable"
+}
