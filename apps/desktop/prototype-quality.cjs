@@ -72,11 +72,15 @@ async function captureLive(lab,rt,p,{meta,capacity}){
  if(lab.running||lab.job?.status==="running")throw Error("Visual capture already running");
  const {wc}=rt.guest(p),scope=rt.purpose(wc),revision=scope.revision,url=wc.getURL();
  if(revision!==p.revision||scope.content)throw Error("Choose the currently displayed design revision");
- let expired=false;
- const check=()=>{lab.ensure();if(expired)throw Error("Live capture expired");const current=rt.guest(p);if(current.wc!==wc||rt.purpose(wc).revision!==revision||wc.getURL()!==url)throw Error("Presentation changed during capture");};
- lab.running=true;
- try{
-  return await timed((async()=>{
+ const cancelled=Promise.withResolvers();
+ let stopped=false;
+ const check=()=>{
+  lab.ensure();
+  if(stopped)throw Error("Live capture cancelled");
+  const current=rt.guest(p);
+  if(current.wc!==wc||rt.purpose(wc).revision!==revision||wc.getURL()!==url)throw Error("Presentation changed during capture");
+ };
+ const capture=async()=>{
    check();const state=await inspectWorld(wc,()=>({width:innerWidth,height:innerHeight,scale:devicePixelRatio,theme:document.querySelector(".wb-shell")?.getAttribute("data-wb-theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}),null);
    check();const {width,height,scale}=state;
    if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width*height>16000000)throw Error("Presentation exceeds the capture viewport budget");
@@ -91,8 +95,14 @@ async function captureLive(lab,rt,p,{meta,capacity}){
    v.quality=reportQuality({...context,version:v.version},inspection,rules,indices,[]);
    check();lab.captures.set(id,v);while(lab.captures.size>capacity)lab.captures.delete(lab.captures.keys().next().value);
    return {...meta(v),captureMode:"live"};
-  })(),12000,"Live presentation capture timed out",()=>{expired=true;});
- }finally{lab.running=false;}
+ };
+ // The live guest belongs to the user. Reject the caller immediately and
+ // discard any frame Electron finishes after cancellation or timeout.
+ lab.running=true;
+ lab.stopSource=()=>{stopped=true;cancelled.reject(Error("Live capture cancelled"));};
+ try{
+  return await timed(Promise.race([capture(),cancelled.promise]),12000,"Live presentation capture timed out",lab.stopSource);
+ }finally{lab.stopSource=null;lab.running=false;}
 }
 
 // Local diagnostics for the visible guest, without transferring any image or

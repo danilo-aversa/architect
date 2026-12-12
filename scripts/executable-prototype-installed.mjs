@@ -132,6 +132,39 @@ async function pick(selector,key="F1"){
  await page.mouse.click(bounds.x+p.x,bounds.y+p.y);await shield.waitFor({state:"detached"});
  return pasted();
 }
+async function verifyLiveCaptureCancellation(id,revision){
+ const input={projectId:project.id,id,revision,mode:"remote",guestId:await guestId()};
+ const captures=async()=>(await reviewer.call("ui_list",{})).captures.map(c=>c.id);
+ const before=await captures();
+ // Hold a real frame between Electron capture and publication to the grant.
+ const gate=await app.evaluateHandle(({webContents},guestId)=>{
+  const wc=webContents.fromId(guestId),original=wc.capturePage;
+  let release;
+  const wait=new Promise(resolve=>{release=resolve;});
+  const probe={ready:false,restore(){wc.capturePage=original;release();}};
+  wc.capturePage=async(...args)=>{
+   const image=await original.apply(wc,args);
+   probe.ready=!image.isEmpty();
+   await wait;
+   return image;
+  };
+  return probe;
+ },input.guestId);
+ try{
+  const pending=page.evaluate(input=>window.architect.prototypeShareCapture(input)
+   .then(result=>({id:result.id}),error=>({error:String(error)})),input);
+  await until(()=>gate.evaluate(probe=>probe.ready),"Pending live frame",8000);
+  assert.equal((await reviewer.call("ui_cancel",{})).cancelled,true);
+  const result=await Promise.race([pending,pause(3500).then(()=>null)]);
+  assert.match(result?.error||"",/cancelled/i,"Cancellation must reach the caller while the frame is pending");
+ }finally{
+  await gate.evaluate(probe=>probe.restore());
+  await gate.dispose();
+ }
+ assert.deepEqual(await captures(),before,"A cancelled live frame must not enter this grant");
+ assert.equal(await guestId(),input.guestId);
+ console.log("LAB_LIVE_CANCEL_PASS pending frame discarded and presentation retained");
+}
 async function screenshot(capture,name){
  const r=await reviewer.raw("ui_screenshot",{id:capture.id});assert.notEqual(r.isError,true,JSON.stringify(r.content[0]));
  const block=r.content.find(b=>b.type==="image");assert.equal(block?.mimeType,"image/png");
@@ -244,6 +277,7 @@ export function ProjectSelector({actions,triggerLabel,disabled}:{label:string,ac
  const captureId=await pasted();const liveCapture=(await reviewer.call("ui_list",{})).captures.find(c=>c.id===captureId);
  assert.equal(liveCapture?.captureMode,"live");assert.equal(liveCapture?.revision,changed.revision);
  await screenshot(liveCapture,"shell-live-menu");
+ await verifyLiveCaptureCancellation(ids.shell,changed.revision);
  assert.equal((await author.raw("ui_screenshot",{id:captureId})).isError,true,"Capture must be grant-local");
  assert.equal(await observe("!!document.querySelector('[data-architect-id=project-menu]')"),true);
  await click(viewer,"Information");await guestClick(sel);
