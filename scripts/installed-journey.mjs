@@ -296,6 +296,100 @@ async function blocksJourney(){
   await start("arrivals",false);
   await verify("after transfer and restart");
 }
+async function interruptedImportJourney(){
+  const {stat}=await import("node:fs/promises");
+  await start("origin");
+  const {id:projectId}=await call("project.create",{name:"Fleet ledger 2026",root:null});
+  const total=480;
+  const repeated="Paris → Rouen 🚚 08:15\n".repeat(900);
+  const started=Date.now();
+  const ids=await page.evaluate(async({projectId,total,repeated})=>{
+    const ids=[];
+    for(let i=0;i<total;i++){
+      const id=crypto.randomUUID();
+      const saved=await window.architect.call("note.save",{projectId,id,revision:null,title:"Ledger docket "+i,
+        summary:"Shift "+(i%6),body:i+"\n"+repeated+"Fin "+i,kind:"Note",provenance:"Observed",visibility:"Local"});
+      if(saved.id!==id)throw Error("Docket not saved");
+      ids.push(id);
+    }
+    return ids;
+  },{projectId,total,repeated});
+  console.log("Created",ids.length,"dockets in ms",Date.now()-started);
+  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},file);
+  const exported=await page.evaluate(p=>window.architect.exportPortableProject(p),projectId);
+  assert.equal(exported.counts.notes,total);
+  assert.equal(exported.counts.note_history,total);
+  assert.ok(exported.bytes>10000000);
+  const digest=async()=>createHash("sha256").update(await readFile(file)).digest("hex");
+  const before=await digest();
+  console.log("Published package bytes",exported.bytes,"digest",before);
+  await app.close();
+  await start("destination");
+  const keep=await call("project.create",{name:"Existing fleet billing",root:null});
+  const note={projectId:keep.id,id:randomUUID(),title:"Invoice total",summary:"Trip 7",body:"€ 1780.00",
+    revision:null,kind:"Note",visibility:"Local",provenance:"Observed"};
+  await call("note.save",note);
+  const checkOther=async()=>{
+    assert.equal((await call("note.get",{projectId:keep.id,id:note.id})).body,note.body);
+    assert.deepEqual((await call("note.list",{projectId:keep.id})).items.map(item=>item.id),[note.id]);
+  };
+  const db=join(await page.evaluate(()=>window.architect.dataPath()),"architect.sqlite");
+  const wal=db+"-wal";
+  const {pid,parent}=await app.evaluate(()=>({pid:process.pid,parent:process.execPath}));
+  assert.equal(parent,executablePath);
+  assert.ok(Number.isInteger(pid)&&pid>0);
+  const query="Get-CimInstance Win32_Process -Filter \"ParentProcessId="+pid+" AND Name='architect-core.exe'\" | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress";
+  const child=JSON.parse(execFileSync("pwsh.exe",["-NoLogo","-NoProfile","-NonInteractive","-Command",query],{windowsHide:true,encoding:"utf8"}));
+  assert.equal(child.ParentProcessId,pid);
+  assert.equal(child.ExecutablePath.toLowerCase(),join(dest,"resources","core","architect-core.exe").toLowerCase());
+  assert.ok(child.CommandLine.toLowerCase().includes(db.toLowerCase()));
+  assert.ok(Number.isInteger(child.ProcessId)&&child.ProcessId>0);
+  const size=(await stat(wal)).size;
+  let received=false;
+  const pending=importFile().then(result=>({result}),error=>({error:error.message})).finally(()=>{received=true;});
+  let killed=false;
+  const begin=Date.now();
+  while(!received&&Date.now()-begin<45000){
+    const current=(await stat(wal)).size;
+    if(current>size+256*1024){
+      assert.equal(process.kill(child.ProcessId,"SIGKILL"),true);
+      killed=true;
+      console.log("Interrupted import after WAL growth",current-size,"bytes, elapsed ms",Date.now()-begin);
+      break;
+    }
+    await new Promise(resolve=>setTimeout(resolve,2));
+  }
+  const outcome=await pending;
+  assert.ok(killed,"No observed interruption during WAL growth");
+  assert.match(outcome.error,/stopped|closed|unavailable/i);
+  await app.close();
+  await start("destination",false);
+  await checkOther();
+  assert.deepEqual((await call("project.list")).items.map(p=>p.id),[keep.id]);
+  assert.equal(await digest(),before);
+  console.log("PASS no partial project after interruption, prior project intact, package unchanged");
+  const recovered=await importFile();
+  assert.equal(recovered.project.id,projectId);
+  assert.equal(recovered.counts.notes,total);
+  await app.close();
+  await start("destination",false);
+  await checkOther();
+  const found=[];
+  for(let offset=0;offset!==null;){
+    const reply=await call("note.list",{projectId,query:"Ledger docket",limit:100,offset});
+    found.push(...reply.items.map(item=>item.id));
+    offset=reply.nextOffset;
+  }
+  assert.deepEqual(found.sort(),[...ids].sort());
+  await page.evaluate(async({projectId,ids,repeated})=>{
+    for(const [i,id] of ids.entries()){
+      const record=await window.architect.call("note.get",{projectId,id});
+      if(record.body!==i+"\n"+repeated+"Fin "+i||record.revision!=="1")throw Error("Changed ledger entry "+i);
+    }
+  },{projectId,ids,repeated});
+  await assert.rejects(importFile(),/already exists/i);
+  console.log("PASS retry import and restart, all",total,"IDs and full texts preserved, duplicate refused");
+}
 async function scopeJourney(){
   await start("scopes");
   const title="Shift change for the south depot";
@@ -1020,6 +1114,7 @@ try {
   else if(expected.scenario==="graph") await graphJourney();
   else if(expected.scenario==="library") await libraryJourney();
   else if(expected.scenario==="scopes") await scopeJourney();
+  else if(expected.scenario==="interruption") await interruptedImportJourney();
   else if(expected.scenario==="graph-library"){
     await graphJourney();
     await app.close();

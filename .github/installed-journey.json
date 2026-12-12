@@ -3,5 +3,5 @@
   "build": "243",
   "commit": "8862362611fcbc96754a0626663dec2bb98d5474fd750680636808de609f7541",
   "sha256": "44b50c1f8fe460b0f9c03bf09f7b1a3b8db183bda2b361aa2f0c94338a6190a9",
-  "scenario": "scopes"
+  "scenario": "interruption"
 }
