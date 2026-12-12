@@ -1187,16 +1187,40 @@ fn shared_read(p:&str,root:&Path,a:&Value)->Result<Value>{
     ensure!(hash(&bytes)==expected,"Indexed source changed; rescan locally before reading");
     ensure!(!bytes.contains(&0),"Binary content is not shared");
     let text=std::str::from_utf8(&bytes).context("Unsupported source encoding")?;
-    let start=a.get("startByte").and_then(Value::as_u64).ok_or_else(||anyhow!("Explicit startByte required"))?;
-    let requested_end=a.get("endByte").and_then(Value::as_u64).unwrap_or(bytes.len() as u64);
-    ensure!(start<=requested_end&&requested_end<=bytes.len() as u64,"Invalid source range");
-    let start=start as usize;let requested_end=requested_end as usize;
-    ensure!(text.is_char_boundary(start)&&text.is_char_boundary(requested_end),"Range must use UTF-8 byte boundaries");
-    let line=1+bytes[..start].iter().filter(|b|**b==b'\n').count();
-    let line_start=bytes[..start].iter().rposition(|b|*b==b'\n').map(|i|i+1).unwrap_or(0);
-    let remain=&text[start..requested_end];let b=context::budget(a);
+    let b = context::budget(a);
+    let window = |range: &Value, default_end: Option<u64>| -> Result<_> {
+        let start = range["startByte"].as_u64().ok_or_else(||anyhow!("Explicit startByte required"))?;
+        let end = range["endByte"].as_u64().or(default_end).ok_or_else(||anyhow!("Each range requires endByte"))?;
+        ensure!(start <= end && end <= bytes.len() as u64, "Invalid source range");
+        let (start,end) = (start as usize,end as usize);
+        ensure!(text.is_char_boundary(start) && text.is_char_boundary(end), "Range must use UTF-8 byte boundaries");
+        let line = 1 + bytes[..start].iter().filter(|b| **b == b'\n').count();
+        let line_start = bytes[..start].iter().rposition(|b| *b == b'\n').map(|i| i+1).unwrap_or(0);
+        Ok((start,end,line,start-line_start+1))
+    };
+    // A batch shares one verified file. Keep its exact ranges in request order
+    // and fail the whole read if any range is invalid or the result cannot fit.
+    if !a["ranges"].is_null() {
+        ensure!(a["startByte"].is_null() && a["endByte"].is_null(), "Use ranges or a single startByte and optional endByte");
+        let ranges = a["ranges"].as_array().filter(|r| (1..=8).contains(&r.len()))
+            .ok_or_else(||anyhow!("Supply 1 to 8 byte ranges for one file"))?;
+        let mut items = Vec::with_capacity(ranges.len());
+        let mut spare = b;
+        let too_large = "Use fewer or shorter ranges, or a single startByte for a paged read";
+        for range in ranges {
+            let (start,end,line,column) = window(range,None)?;
+            ensure!(end-start <= spare, too_large);
+            spare -= end-start;
+            items.push(json!({"startByte":start,"endByte":end,"firstLine":line,"firstByteColumn":column,"text":&text[start..end]}));
+        }
+        let result = json!({"path":path,"hash":expected,"generation":generation,"items":items,"evidence":"indexed source bytes"});
+        ensure!(context::fits(&result,b)?, too_large);
+        return Ok(result);
+    }
+    let (start,requested_end,line,column) = window(a,Some(bytes.len() as u64))?;
+    let remain = &text[start..requested_end];
     let make=|part:&str|json!({"path":path,"hash":expected,"generation":generation,"startByte":start,
-      "endByte":start+part.len(),"requestedEndByte":requested_end,"firstLine":line,"firstByteColumn":start-line_start+1,
+      "endByte":start+part.len(),"requestedEndByte":requested_end,"firstLine":line,"firstByteColumn":column,
       "text":part,"nextOffset":if start+part.len()<requested_end{Some(start+part.len())}else{None},"evidence":"indexed source bytes"});
     context::bounded_text(remain, b, make, "source window")
 }
@@ -1815,10 +1839,39 @@ fn inspect(_: Here) {}
         let pointer=json!({"repositoryScope":scope,"generation":generation,"path":term["path"],"hash":term["hash"],
             "startByte":term["range"]["startByte"],"endByte":term["range"]["endByte"]});
         assert_eq!(shared_read(&project,&root,&pointer).unwrap()["text"],"ÉnergieCircuit");
+        let mut batch = json!({"repositoryScope":scope,"generation":generation,"path":term["path"],"hash":term["hash"],
+            "budgetBytes":1024,"ranges":[{"startByte":5,"endByte":prose.len()},{"startByte":0,"endByte":4}]});
+        let grouped = shared_read(&project,&root,&batch).unwrap();
+        assert!(context::fits(&grouped,1024).unwrap());
+        assert_eq!(grouped["items"][0]["text"],"ÉnergieCircuit");
+        assert_eq!(grouped["items"][0]["firstByteColumn"],6);
+        assert_eq!(grouped["items"][1]["text"],"🌊");
+        let rejects = |field:&str,value:Value| {
+            let mut invalid = batch.clone();
+            invalid[field] = value;
+            assert!(shared_read(&project,&root,&invalid).is_err());
+        };
+        rejects("startByte",json!(0));
+        rejects("endByte",json!(4));
+        rejects("generation",json!(Uuid::new_v4().to_string()));
+        rejects("repositoryScope",json!(Uuid::new_v4().to_string()));
+        rejects("path",json!(".env"));
+        rejects("hash",json!(h));
+        rejects("ranges",json!([]));
+        rejects("ranges",json!(vec![batch["ranges"][0].clone();9]));
+        for invalid in [json!({"startByte":0,"endByte":2}),json!({"startByte":4,"endByte":3}),
+            json!({"startByte":0,"endByte":99999}),json!({"startByte":4})] {
+            rejects("ranges",json!([batch["ranges"][1],invalid]));
+        }
+        let exact = context::wire_size(&grouped).unwrap();
+        rejects("budgetBytes",json!(exact-1));
+        batch["budgetBytes"] = json!(exact);
+        assert_eq!(shared_read(&project,&root,&batch).unwrap(),grouped);
         let mut excluded=lexical.clone();excluded["query"]=json!("privateSearchTerm");
         assert_eq!(shared_search(&project,&root,&excluded).unwrap()["items"],json!([]));
         fs::write(root.join("settings.yml"),"different text").unwrap();
         assert!(shared_read(&project,&root,&pointer).is_err());
+        assert!(shared_read(&project,&root,&batch).is_err());
         a["path"]=json!("source.rs");a["hash"]=json!(h);a["startByte"]=json!(0);a["endByte"]=json!(body.len());
         let mut all=String::new();loop{let page=shared_read(&project,&root,&a).unwrap();assert!(context::fits(&page,1024).unwrap());all.push_str(page["text"].as_str().unwrap());
             if let Some(next)=page["nextOffset"].as_u64(){assert!(next>a["startByte"].as_u64().unwrap());a["startByte"]=json!(next);}else{break;}}
