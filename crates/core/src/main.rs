@@ -56,7 +56,11 @@ fn open_sqlite(path: &Path, flags: rusqlite::OpenFlags) -> Result<Connection> {
     { Ok(Connection::open_with_flags(path, flags)?) }
 }
 fn open(path: &Path) -> Result<Connection> { init(open_sqlite(path, rusqlite::OpenFlags::default())?) }
-fn init(c: Connection) -> Result<Connection> { init_to_version(c,SCHEMA_VERSION) }
+fn init(c: Connection) -> Result<Connection> {
+    let c=init_to_version(c,SCHEMA_VERSION)?;
+    registers::install_page_versions(&c)?;
+    Ok(c)
+}
 fn init_to_version(mut c:Connection,target:i64)->Result<Connection>{
     ensure!((1..=SCHEMA_VERSION).contains(&target),"Unsupported schema version");
     c.busy_timeout(Duration::from_secs(3))?;

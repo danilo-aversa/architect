@@ -55,6 +55,59 @@ pub(super) fn merge(base: &str, design: &str, incoming: &str) -> Option<String> 
     Some(output)
 }
 
+// A one-line HTML page can become many lines after an upstream rebuild.
+// Retry a line conflict only at exact, unique opening tags shared by all
+// three sources. Never pair similar labels, repeated tags or moved regions.
+fn html_boundaries(src: &str) -> Option<BTreeMap<&str, Option<usize>>> {
+    if src.len() > 1024 * 1024 {
+        return None;
+    }
+    let mut positions = BTreeMap::new();
+    let mut count = 0;
+    anchors::visit_html(src, |_, start, end| {
+        count += 1;
+        if count <= 8192 && end - start <= 4096 && src.as_bytes().get(end - 1) == Some(&b'>') {
+            positions
+                .entry(&src[start..end])
+                .and_modify(|v| *v = None)
+                .or_insert(Some(start));
+        }
+    });
+    (count <= 8192).then_some(positions)
+}
+
+pub(super) fn merge_html(base: &str, design: &str, incoming: &str) -> Option<String> {
+    let before = html_boundaries(base)?;
+    let local = html_boundaries(design)?;
+    let next = html_boundaries(incoming)?;
+    let mut boundaries = before
+        .into_iter()
+        .filter_map(|(tag, at)| {
+            Some((
+                at?,
+                local.get(tag).copied().flatten()?,
+                next.get(tag).copied().flatten()?,
+            ))
+        })
+        .collect::<Vec<_>>();
+    boundaries.sort_unstable();
+    if boundaries.last().is_none_or(|b| b.0 == 0) {
+        return None;
+    }
+    let mut output = String::new();
+    let (mut i, mut j, mut k) = (0, 0, 0);
+    boundaries.push((base.len(), design.len(), incoming.len()));
+    for (a, b, c) in boundaries {
+        // A reversed pair has no safe correspondence. Keep the conflict.
+        if b < j || c < k {
+            return None;
+        }
+        output.push_str(&merge(&base[i..a], &design[j..b], &incoming[k..c])?);
+        (i, j, k) = (a, b, c);
+    }
+    Some(output)
+}
+
 // The same line boundaries as merge(), with bounded excerpts for manual review.
 pub(super) fn conflict_hunks(base: &str, design: &str, next: &str) -> Value {
     let slice = |s: &str| s.chars().take(180).collect::<String>();
@@ -343,6 +396,47 @@ mod tests {
         assert_eq!(combined.len(), PATCH_LIMIT);
         combined.truncate(PATCH_LIMIT - create.len() + 1);
         assert!(append_unified(&mut combined, "text.js", None, Some(data)).is_err());
+    }
+
+    #[test]
+    fn compact_html_uses_unchanged_tag_boundaries() {
+        let base="<head><meta charset='utf-8'><title>Studio</title></head><body><button data-architect-id='next'>Next</button></body>";
+        let design = base.replace("Studio", "Caffè 🌊");
+        let next = base
+            .replace("<title>", "\r\n<!-- New layout -->\r\n<title>")
+            .replace("Next", "Continue")
+            + "\r\n";
+        assert!(merge(base, &design, &next).is_none());
+        let expected = next.replace("Studio", "Caffè 🌊");
+        for (one, two) in [(&design, &next), (&next, &design)] {
+            assert_eq!(merge_html(base, one, two), Some(expected.clone()));
+        }
+        let other = next.replace("Studio", "Live");
+        assert!(merge_html(base, &design, &other).is_none());
+        assert!(merge_html(base, &design, &next.replace("<title>Studio</title>", "")).is_none());
+    }
+
+    #[test]
+    fn ambiguous_markup_and_script_contents_still_conflict() {
+        for base in [
+            "<p>First</p><p>Second</p>",
+            "<script>let a='First', b='<b>Second'</script>",
+            "<p>First<!-- <b> -->Second</p>",
+        ] {
+            assert!(merge_html(
+                base,
+                &base.replace("First", "Left"),
+                &base.replace("Second", "Right")
+            )
+            .is_none());
+        }
+        assert!(merge_html(
+            "<h1>A</h1><p>B</p>",
+            "<h1>New</h1><p>B</p>",
+            "<p>B</p><h1>A</h1>"
+        )
+        .is_none());
+        assert!(html_boundaries(&"<p>".repeat(8193)).is_none());
     }
 
     #[test]

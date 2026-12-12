@@ -12,7 +12,7 @@ Use `query_register` with a known view or column IDs. If the schema offers `colu
 
 For several keys, when supported, call `query_register({"columnNames":["Case","Observed"],"filters":[{"columnName":"Case","operator":"in","value":["C-12","C-87"]}]})`. Use one set of 1–16 distinct values of the column's type. Each row's `matchIndex` starts at zero in the requested list. Optional `matchCounts` follows that order for a complete result. Zero indicates no match under these filters. Counts above one mean multiple rows. Otherwise follow every `nextOffset` before counting and check for intervening changes.
 
-`shared_register_info` supports `viewQuery` for a view name fragment. A saved view applies its current filters, sorting and visible columns. Continue with the returned viewId and viewRevision. get_register_column gives select options. get_register_cell returns typed value and revision. Use bodyOffset for longer text.
+`shared_register_info` supports `viewQuery` for a view name fragment. A saved view applies its filters, sorting and visible columns. Continue with its `viewId` and `viewRevision`. If available, repeat the first page's `dataVersion` on every row and column page with the same selection. A register write or restart can expire it. Discard old pages and restart on expiry. Use get_register_column for select options and get_register_cell for typed values and revisions. Use bodyOffset for longer text.
 
 ## Write only the requested change
 
