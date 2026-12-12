@@ -513,7 +513,7 @@ fn shared_document(c:&Connection,p:&str,m:&str,a:&Value)->Result<Value>{
     }
 }
 // Update an existing active section only; the bridge binds documentId and independently authorizes writes.
-fn shared_section_update(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+fn shared_section_update(c:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     let d=id(a,"documentId")?;let i=id(a,"id")?;let expected=rev(a)?;
     active(&doc(c,p,d)?)?;
     let mut section=section(c,d,i)?;active(&section)?;
@@ -528,40 +528,37 @@ fn shared_section_update(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         section["blockEdits"]=edits.clone();
         section["blockAccess"]=if a["blockAccess"].is_object(){a["blockAccess"].clone()}else{json!({})};
     }
-    let saved=save_section(c,p,&section)?;
+    let saved=save_section_in(c,p,&section)?;
     Ok(json!({"saved":true,"documentId":d,"id":i,"revision":saved["revision"]}))
 }
 // Create only within the selected active document; a stable ID makes an exact retry safe.
-fn shared_section_create(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+fn shared_section_create(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     let d=id(a,"documentId")?;let i=id(a,"id")?;let expected=field(a,"outlineRevision",80,true)?;
     let title=field(a,"title",256,true)?.trim();let body=field(a,"body",MAX_BODY,false)?;let parent=optional_id(a,"parentId")?;
-    let tx=c.transaction()?;
-    active(&doc(&tx,p,d)?)?;
+    active(&doc(tx,p,d)?)?;
     let receipt=|v:&Value,c:&Connection|->Result<Value>{Ok(json!({"saved":true,"documentId":d,"id":i,"revision":v["revision"],"outlineRevision":outline_stamp(c,d)?}))};
     // Do not mistake unrelated IDs, changed payloads or archived sections for a retry.
     let existing:Option<Value>=tx.query_row(&format!("SELECT {SECTION} FROM document_sections WHERE document_id=? AND id=?"),params![d,i],section_row).optional()?;
     let owner=content_blocks::Owner{project:p,kind:"section",id:i};
     if content_blocks::create::has_edits(a) {
         let mut input=a.clone();
+        // The retry ledger must remain independent of bridge capabilities.
+        input.as_object_mut().context("Expected object")?.remove("trackSections");
         input["revision"]=Value::Null;
-        depth(&tx,d,parent)?;
-        let result=content_blocks::create::save(&tx,&owner,&input,existing.as_ref(),|request|{
-            ensure!(outline_stamp(&tx,d)?==expected,"Document outline changed; retrieve current outline");
-            receipt(&save_section_in(&tx,p,request)?,&tx)
-        })?;
-        tx.commit()?;
-        return Ok(result);
+        depth(tx,d,parent)?;
+        return content_blocks::create::save(tx,&owner,&input,existing.as_ref(),|request|{
+            ensure!(outline_stamp(tx,d)?==expected,"Document outline changed; retrieve current outline");
+            receipt(&save_section_in(tx,p,request)?,tx)
+        });
     }
     if let Some(v)=existing{
         ensure!(v["revision"]=="1"&&v["archived"]==false&&v["title"]==title&&v["body"]==body&&v["parentId"].as_str()==parent,"Section ID already exists with different content or revision");
-        content_blocks::create::check_text_retry(&tx,&owner,body)?;
-        return receipt(&v,&tx);
+        content_blocks::create::check_text_retry(tx,&owner,body)?;
+        return receipt(&v,tx);
     }
-    ensure!(outline_stamp(&tx,d)?==expected,"Document outline changed; retrieve current outline");
+    ensure!(outline_stamp(tx,d)?==expected,"Document outline changed; retrieve current outline");
     let req=json!({"documentId":d,"id":i,"title":title,"body":body,"parentId":parent});
-    let result=receipt(&save_section_in(&tx,p,&req)?,&tx)?;
-    tx.commit()?;
-    Ok(result)
+    receipt(&save_section_in(tx,p,&req)?,tx)
 }
 // Revisions are unique within a section on this connection, but two copies
 // of the workspace can independently reach the same revision. Cache only the
@@ -631,15 +628,18 @@ fn document_stamp(c: &Connection, d: &str, section: Option<&str>) -> Result<Stri
 // Only the desktop-to-bridge response carries these stamps. Size the public
 // response first and fingerprint only the sections actually returned.
 fn shared_sections(c: &mut Connection, p: &str, m: &str, a: &Value) -> Result<Value> {
+    // Validate the observed version, perform any write and derive its receipt
+    // in the same snapshot. A failed stamp must not leave a committed edit.
+    let tx = c.transaction()?;
     let mut result = match m {
-        "document.shared.update" => shared_section_update(c, p, a)?,
-        "document.shared.create" => shared_section_create(c, p, a)?,
-        _ => shared_document(c, p, m, a)?,
+        "document.shared.update" => shared_section_update(&tx, p, a)?,
+        "document.shared.create" => shared_section_create(&tx, p, a)?,
+        _ => shared_document(&tx, p, m, a)?,
     };
     if a["trackSections"] == true {
         let d = id(a, "documentId")?;
         let attach = |v: &mut Value| -> Result<()> {
-            v["sectionPin"] = json!(document_stamp(c, d, Some(id(v, "id")?))?);
+            v["sectionPin"] = json!(document_stamp(&tx, d, Some(id(v, "id")?))?);
             Ok(())
         };
         if let Some(items) = result.get_mut("items").and_then(Value::as_array_mut) {
@@ -650,6 +650,7 @@ fn shared_sections(c: &mut Connection, p: &str, m: &str, a: &Value) -> Result<Va
             attach(&mut result)?;
         }
     }
+    tx.commit()?;
     Ok(result)
 }
 
@@ -930,6 +931,36 @@ mod tests{
         assert_eq!(receipt["revision"], "4");
         assert_ne!(receipt["sectionPin"], meta["sectionPin"]);
         assert_eq!(receipt["sectionPin"], dispatch(c, "document.shared.get", &head)?["sectionPin"]);
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_section_retry_survives_bridge_change() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c);
+        let d = uid();
+        dispatch(c, "document.save", &json!({"projectId":p,"id":d,"title":"Manual","summary":""}))?;
+        for tracked in [true, false] {
+            let input = json!({
+                "projectId":p,"documentId":d,"id":uid(),"title":"Route","body":"Plan",
+                "outlineRevision":outline_stamp(c, &d)?,
+                "blockEdits":[{"op":"put","id":uid(),"kind":"diagram","title":"Flow",
+                    "summary":"","payload":{"source":"flowchart LR\nA-->B"}}]
+            });
+            let mut tracked_input = input.clone();
+            tracked_input["trackSections"] = json!(true);
+            let create = "document.shared.create";
+            let request = |track: bool| if track { &tracked_input } else { &input };
+            let mut first = dispatch(c, create, request(tracked))?;
+            let mut retry = dispatch(c, create, request(!tracked))?;
+            assert_eq!(first["sectionPin"].is_string(), tracked);
+            assert_eq!(retry["sectionPin"].is_string(), !tracked);
+            for receipt in [&mut first, &mut retry] {
+                receipt.as_object_mut().unwrap().remove("sectionPin");
+            }
+            assert_eq!(first, retry);
+            assert_eq!(first["blocks"][0]["revision"], "1");
+        }
         Ok(())
     }
 
