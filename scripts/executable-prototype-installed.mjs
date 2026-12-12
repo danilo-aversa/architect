@@ -10,7 +10,7 @@ import storage from "../apps/desktop/storage.cjs";
 import desktop from "./desktop-test.cjs";
 import {openPrototypeMcp} from "./prototype-mcp-client.mjs";
 import {verifyPresentation} from "./prototype-presentation-checks.mjs";
-import {verifyTextOverlap} from "./lab-text-overlap-check.mjs";
+import {verifyTextOverlap,verifySourceQuality} from "./lab-text-overlap-check.mjs";
 
 const installation=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpacked");
 const artifactDir=resolve("artifacts/ui/executable-prototypes");
@@ -155,6 +155,7 @@ try{
  project=await page.evaluate(async()=>(await window.architect.call("project.list",{})).items.find(p=>p.name==="Architect"));assert.ok(project.id);
  await click(page,"Lab");await connect();
  await verifyTextOverlap({author,reviewer,edit,preview,screenshot});
+ await verifySourceQuality({author,reviewer,edit,preview,screenshot});
  const dice=await edit(ids.dice,null,{template:"dice-roller",key:"prototype.qa.dice",name:"QA Dice Roller"});
  await open("QA Dice Roller");await onRevision(dice.revision);
  await until(()=>observe('document.querySelector("img")?.naturalWidth>0'),"dice SVG asset");

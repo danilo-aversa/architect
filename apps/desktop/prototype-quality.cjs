@@ -98,11 +98,11 @@ function boundedPreview(result,budget=16384){
  return result;
 }
 
-async function sourcePreview(lab,a,{sizes,themes,meta,capacity}){
+async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
  lab.ensure();if(!lab.architectureShared)throw Error("Architecture read sharing is required for executable prototypes");
  const rt=getRuntime(lab.core);
  if(!rt)throw Error("Prototype runtime is unavailable");
- if(lab.running||lab.job?.status==="running"||rt.qualityBusy)throw Error("Visual capture already running");
+ if(lab.running||lab.job?.status==="running"&&job!==lab.job||rt.qualityBusy)throw Error("Visual capture already running");
  const q={id:a.id,projectId:lab.projectId,revision:a.revision},origin=originFor(q.projectId,q.id);
  if(!["status","capture","inspect","journey"].includes(a.operation))throw Error("Unknown prototype preview operation");
  const theme=a.theme??"light",viewport=a.viewport??"1320x850",options=previewOptions(a);
@@ -113,7 +113,7 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity}){
  const [width,height]=viewport.split("x").map(Number),mounts=rt.qualityMounts??=new Map();
  if(!rt.qualitySession){rt.qualitySession=session.fromPartition("architect-source-quality",{cache:false});rt.configureSession(rt.qualitySession,mounts);}
  const ses=rt.qualitySession,abort=new AbortController();let win;
- const check=()=>{lab.ensure();if(abort.signal.aborted)throw Error("Prototype capture cancelled");};
+ const check=()=>{lab.ensure();if(abort.signal.aborted||job&&job.status!=="running")throw Error("Prototype capture cancelled");};
  const stop=()=>{abort.abort();if(win&&!win.isDestroyed())win.destroy();};
  rt.qualityBusy=true;lab.running=true;lab.stopSource=stop;lab.sourcePreview={id:q.id,revision:q.revision,operation:a.operation};
  let stage="build";
@@ -153,7 +153,7 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity}){
   const initial=await inspectWorld(wc,settleAcquisition,{});check();
   if(error&&a.operation==="journey")throw Error("Prototype execution failed before journey");
   const scenario="prototype:"+q.id,context={projectId:q.projectId,scenario,theme,viewport:{width,height},state:profile.resolved.state||effective.state||"default",screen,rulesAccessible:true,adapter:"executable-prototype",designKey:source.designKey,revision:q.revision,...(a.journey?{journey:a.journey}:{})};
-  stage="rules";const rules=await lab.snapshotRules();check();const {targets,indices}=targetsFor(rules,context);
+  stage="rules";const rules=snapshot??await lab.snapshotRules();check();const {targets,indices}=targetsFor(rules,context);
   // Reuse the existing keyboard-navigation journey; it dispatches genuine
   // Chromium Tab events in the isolated guest, never arbitrary caller scripts.
   const checkpoints=[];
@@ -176,7 +176,15 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity}){
    stage="DOM diagnostics";check();
    const inspected=await wc.executeJavaScriptInIsolatedWorld(997,[{code:inspectionExpression({deep:true,maxNodes:3500,maxFindings:80,qualityTargets:targets})}]);
    inspected.findings=inspected.findings.map(normalizeFinding);
-   if(error)inspected.findings.push({rule:"runtime-error",severity:"error",message:"Guest reported a runtime error",element:"document",evidence:{consoleError:true}});
+   inspected.coverage.runtimeObserved=true;
+   if(error){
+    inspected.counts["runtime-error"]=1;
+    inspected.findings.push({rule:"runtime-error",severity:"error",message:"Guest reported a runtime error",element:"document",evidence:{consoleError:true}});
+   }
+   for(const issue of inspected.findings){
+    const t=issue.target;
+    if(t?.anchor)t.reference="architect:element/"+q.id+"/"+encodeURIComponent(t.anchor)+"?r="+q.revision+(t.instance?"&i="+encodeURIComponent(t.instance):"");
+   }
    stage="screenshot";const bytes=await shoot();
    if(readiness.status==="settled"){
     const second=await shoot();
