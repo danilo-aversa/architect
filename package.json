@@ -111,6 +111,10 @@
         "to": "prototype-runtime/prototype-compiler.cjs"
       },
       {
+        "from": "apps/desktop/prototype-globs.cjs",
+        "to": "prototype-runtime/prototype-globs.cjs"
+      },
+      {
         "from": "node_modules/typescript/lib",
         "to": "ucs-typescript",
         "filter": [

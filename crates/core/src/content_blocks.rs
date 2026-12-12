@@ -463,10 +463,28 @@ pub(super) fn prepare_body(tx: &Transaction<'_>, owner: &Owner<'_>, old: &str, d
 
 pub(super) fn read(c: &Connection, owner: &Owner<'_>, parent: &Value, a: &Value, shared: bool) -> Result<Value> {
     let body = s(parent, "body")?;
-    let requested = a.get("blockId").filter(|v| !v.is_null())
+    let mut requested = a.get("blockId").filter(|v| !v.is_null())
         .map(|_| Uuid::parse_str(id(a, "blockId")?).map_err(anyhow::Error::from)).transpose()?;
     let view=a["view"].as_str().unwrap_or("outline");
     ensure!(["outline","data","source"].contains(&view),"Unknown content block view");
+    let pins = anchors(body);
+    if shared && view == "data" && requested.is_none() {
+        let title = a["query"].as_str().filter(|v| !v.trim().is_empty())
+            .context("Supply blockId or an exact block title in query")?;
+        ensure!(a["offset"].as_u64().unwrap_or(0) == 0, "Use offset for the block outline");
+        ensure!(a["rowOffset"].as_u64().unwrap_or(0) == 0 || a["revision"].is_string(),
+            "Continue with the original parent revision");
+        // Check the whole selected revision before loading any payload. A
+        // partial outline or an older version could hide a second match.
+        for (pin, _) in &pins {
+            let item = block(c, owner, pin, false)?.context("Incomplete block list. Supply blockId")?;
+            if item["title"] == title {
+                ensure!(requested.is_none(), "Multiple blocks have this title. Supply blockId");
+                requested = Some(pin.id);
+            }
+        }
+        ensure!(requested.is_some(), "No block with this exact title. Search the outline or supply blockId");
+    }
     let cell_offset = a.get("cellOffset").filter(|v| !v.is_null())
         .map(|v| v.as_i64().context("cellOffset must be a signed byte offset")).transpose()?;
     let table_selection = cell_offset.is_some() || !a["rowMatch"].is_null() || !a["columnTitles"].is_null();
@@ -484,7 +502,7 @@ pub(super) fn read(c: &Connection, owner: &Owner<'_>, parent: &Value, a: &Value,
     let (limit, offset) = page(a);
     let mut result = json!({"id":owner.id,"revision":parent["revision"],"items":[],"nextOffset":null});
     let mut matched = 0;
-    for (pin, range) in anchors(body) {
+    for (pin, range) in pins {
         if requested.is_some_and(|id| id != pin.id) { continue; }
         if let Some(revision) = a["blockRevision"].as_str() {
             ensure!(revision == pin.revision.to_string(), "Block revision is not anchored in this parent revision");
@@ -639,15 +657,9 @@ fn read_table_cell(item: &Value, a: &Value, mut meta: Value, offset: i64) -> Res
     let [row] = rows.as_slice() else { bail!("The cell window requires exactly one matching row"); };
     let value = &row.cells[*index];
     ensure!(offset==0 || value.is_string(),"A byte offset requires a text value");
-    let start = if offset<0 {
-        let text=value.as_str().unwrap();
-        let mut byte=(text.len() as u64).saturating_sub(offset.unsigned_abs()) as usize;
-        while !text.is_char_boundary(byte) { byte-=1; }
-        byte as u64
-    } else { offset as u64 };
     meta["rowId"]=json!(row.id);
     meta["columnId"]=json!(column.id);
-    let window=json!({"bodyOffset":start,"revision":meta["revision"],"budgetBytes":a["budgetBytes"]});
+    let window=json!({"bodyOffset":offset,"revision":meta["revision"],"budgetBytes":a["budgetBytes"]});
     shared::field_window(&window,"value",value,meta)
 }
 
@@ -880,6 +892,30 @@ mod tests {
             draft["blockEdits"] = json!([{"op":"move","id":put["id"],"blockRevision":"1","bodyOffset":offset}]);
             assert_eq!(save_note(&mut c,&draft)?,note);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn block_title_selects_one_exact_match_in_the_requested_revision() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = dispatch(c, "project.create", &json!({"name":"Dispatch"}))?["id"].clone();
+        let put = |title: &str| json!({"op":"put","id":Uuid::new_v4(),"kind":"diagram",
+            "title":title,"summary":"Übergang","payload":{"source":"flowchart LR\nA-->B"}});
+        let first = put("Übergang");
+        let mut note = save_note(c, &json!({"projectId":p,"id":Uuid::new_v4(),"title":"Routes","body":"",
+            "kind":"Note","summary":"","visibility":"AI","provenance":"Declared",
+            "blockEdits":[first,put("Übergang Nord")]}))?;
+        let mut read = json!({"projectId":p,"id":note["id"],"view":"data","limit":1,"query":"Übergang"});
+        let original = dispatch(c,"context.blocks.read",&read)?;
+        assert_eq!(original["items"][0]["id"],first["id"]);
+        read["query"] = json!("übergang");
+        assert!(dispatch(c,"context.blocks.read",&read).is_err());
+        read["query"] = first["title"].clone();
+        note["blockEdits"] = json!([put("Übergang")]);
+        save_note(c,&note)?;
+        assert!(dispatch(c,"context.blocks.read",&read).unwrap_err().to_string().contains("Multiple"));
+        read["revision"] = json!("1");
+        assert_eq!(dispatch(c,"context.blocks.read",&read)?,original);
         Ok(())
     }
 

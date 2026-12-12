@@ -4,12 +4,15 @@ use regex::Regex;
 use std::sync::LazyLock;
 use tree_sitter::Node;
 mod fetch;
+pub(super) mod globs;
 mod routes;
 mod urls;
 
 #[derive(Default, serde::Serialize, serde::Deserialize, Clone)]
 pub(super) struct Facts {
     pub imports: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub globs: BTreeSet<Vec<String>>,
     #[serde(
         default,
         rename = "inlineImports",
@@ -755,7 +758,17 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                     .child_by_field_name("arguments")
                     .and_then(|v| v.named_child(0));
                 let arg = argument.and_then(|v| literal(v, src));
-                if matches!(call, "import" | "import.meta.glob")
+                if call == "import.meta.glob" {
+                    // Preserve individual calls. An exclusion in one group must
+                    // never subtract a screen selected by another.
+                    if let Some(name) = arg.filter(|s| !s.contains(['*', '{', '!', '?', '['])) {
+                        module_import(facts, path, name);
+                    } else if let Some(patterns) = globs::patterns(n, src) {
+                        facts.globs.insert(patterns);
+                    } else {
+                        facts.dynamic = true;
+                    }
+                } else if call == "import"
                     || call == "URL" && src[n.byte_range()].contains("import.meta.url")
                 {
                     if let Some(name) = arg.filter(|s| !s.contains('*')) {

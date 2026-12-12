@@ -53,6 +53,7 @@ dependencies = [
  "crc32fast",
  "filetime",
  "gix",
+ "globset",
  "ignore",
  "imara-diff",
  "jsonc-parser",

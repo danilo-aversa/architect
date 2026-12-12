@@ -20,7 +20,11 @@ type Inspection={state:string;source:Source;text?:string;firstLine?:number;nextO
 const api=window.architect;
 const types=["Component","Interface","Contract","Data entity","State machine","Event","Technology","UI pattern"],states=["Planned","Implemented","Retired"];
 const relations={entity:["contains","depends-on","implements","exposes","uses","relates-to","produces","consumes","applies-to","alternative-to","derived-from","illustrates","supersedes","conforms-to"],note:["documents","justified-by","requires","relates-to"],source:["evidence"],document:["documents","specifies","relates-to"],section:["documents","specifies","relates-to"],work:["implements","requires","relates-to"]};
-const err=(e:unknown)=>e instanceof Error?e.message:String(e);
+const err=(e:unknown)=>{
+ const message=e instanceof Error?e.message:String(e);
+ const prefix="Error invoking remote method 'architect:call': Error: ";
+ return message.startsWith(prefix)?message.slice(prefix.length):message;
+};
 const fresh=(p:string):Entity=>({id:crypto.randomUUID(),projectId:p,name:"",kind:"Component",status:"Planned",description:"",revision:null,archived:false});
 
 function ArchitectureModel({projectId,kind,model,onChange,disabled=false}:{projectId:string;kind:string;model:Model;onChange:(m:Model)=>void;disabled?:boolean}){
