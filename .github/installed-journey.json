@@ -1,7 +1,7 @@
 {
   "version": "0.24.4",
-  "build": "255",
-  "commit": "f8435240185d1e61ba87f8df78733897e38dd2d42e88941e0e095553b8852df2",
-  "sha256": "bfb07391cf6efde1ed8a01a5a698ca32ca27db4a262ed1598f67690179adcc57",
-  "scenario": "workrefs"
+  "build": "258",
+  "commit": "39d20d9b98720f72e159b5504afe8e0dc6191ac175f4ff60335e393526a73e81",
+  "sha256": "0173a6e13d381663c5a4f69690b3ad511bb3423652cf8acc3fec4108ae316b2f",
+  "scenario": "worker-source"
 }
