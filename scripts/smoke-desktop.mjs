@@ -992,7 +992,11 @@ try{
  await page.getByRole("textbox",{name:"Find successor",exact:true}).fill("Replacement design choice");
  await page.getByRole("button",{name:"Search decisions",exact:true}).click();
  await page.getByRole("button",{name:/Replacement design choice/}).click();
- await page.getByRole("textbox",{name:"Supersession rationale",exact:true}).fill("Simpler persistence");
+ const supersessionDraft=page.getByRole("textbox",{name:"Supersession rationale",exact:true});
+ await supersessionDraft.fill("Simpler persistence");
+ await verifyDraftPreventsNativeClose(app);
+ await desktopTest.confirmRendererAction(page,()=>ownButton(page,"Decision links").click(),false,/Discard unsaved decision link changes/);
+ assert.equal(await supersessionDraft.inputValue(),"Simpler persistence");
  await page.getByRole("button",{name:"Save supersession",exact:true}).click();
  await page.getByText("Decision relationship saved",{exact:true}).waitFor();
  await ownButton(page,"Read").click();
@@ -1000,7 +1004,12 @@ try{
  await page.getByRole("button",{name:"Replacement design choice",exact:true}).waitFor();
  await recordTools(page);if(!await ownButton(page,"Correct link").isVisible())await page.getByRole("button",{name:"Decision links",exact:true}).click();
  await page.getByRole("button",{name:"Correct link",exact:true}).click();
- await page.getByRole("textbox",{name:"Correction reason",exact:true}).fill("Correction preserves history");
+ const correctionDraft=page.getByRole("textbox",{name:"Correction reason",exact:true});
+ await correctionDraft.fill("Correction preserves history");
+ await verifyDraftPreventsNativeClose(app);
+ await desktopTest.confirmRendererAction(page,()=>ownButton(page,"Open decision").click(),false,/Discard unsaved changes/);
+ await ownButton(page,"Correct link").click();
+ assert.equal(await correctionDraft.inputValue(),"Correction preserves history");
  await page.getByRole("button",{name:"Save correction",exact:true}).click();
  await recordTools(page);await page.getByRole("button",{name:"Decision links",exact:true}).click();
  await page.getByText("Current decision",{exact:true}).waitFor();
