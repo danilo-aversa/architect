@@ -134,6 +134,13 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
   const stateFor=steps=>fingerprint({parameters:profile.resolved,steps,journey:a.operation==="journey"?a.journey:null});
   const state=stateFor(options.steps);
   const screen=profile.resolved.screen||dep.entry;
+  const link=source.manifest.provenance?.reconciliation;
+  let base=null;
+  if(link&&source.manifest.provenance.acquisition==="repository-v1"&&typeof link.id==="string"&&typeof link.revision==="string"){
+   const original=await lab.core.call("architecture.revision",{projectId:q.projectId,id:link.id,revision:link.revision}).catch(()=>null);
+   if(original?.model?.ui?.source?.rootHash===link.rootHash)base={id:link.id,rootHash:link.rootHash,revision:link.revision};
+   check();
+  }
   const identity={projectId:q.projectId,rootHash:dep.rootHash,fixtureHash,profile,recipeHash:state,application:contract.application,analyzer:contract.analyzer,deviceScaleFactor:1,clock:profile.resolved.clock??"fixture-defined",seed:profile.resolved.seed??null};
   stage="clear storage";await ses.clearStorageData();check();
   win=new BrowserWindow({width,height,useContentSize:true,frame:false,show:false,skipTaskbar:true,focusable:false,paintWhenInitiallyHidden:true,webPreferences:{...safePrefs,session:ses,backgroundThrottling:false,spellcheck:false,offscreen:{deviceScaleFactor:1}}});
@@ -192,12 +199,13 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
    }
    if(interactions.some(r=>r.outcome!=="pass"))Object.assign(readiness,{status:"unstable",reason:"Recipe did not complete"});
    if(initial.status!=="settled"&&readiness.status==="settled")Object.assign(readiness,initial);
-   const comparisonKey=fingerprint([q.projectId,q.id,screen,fixtureHash,recipeHash,contract.application,contract.analyzer]);
+   const comparisonKey=fingerprint([q.projectId,screen,fixtureHash,recipeHash,contract.application,contract.analyzer]);
    check();
    const v={id,prototypeId:q.id,scenario:effective.state||a.operation==="journey"?scenario+":state:"+recipeHash.slice(0,20):scenario,
     theme,viewport:{width,height},screen,revision:q.revision,source:"electron-executable-prototype",version:app.getVersion(),runtime:process.versions.chrome+"/"+process.platform+"/"+process.arch,deviceScaleFactor:1,createdAt:new Date().toISOString(),
     imageSize:{width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)},sha256:createHash("sha256").update(bytes).digest("hex"),bytes,inspection:inspected,interactions,
-    conditions:{...identity,recipeHash,readiness,comparisonKey}};
+    conditions:{...identity,recipeHash,readiness,comparisonKey,...(base?{base}:{})}};
+   if(element?.source?.hash)v.elementEvidence={reference:element.reference,path:element.source.path,hash:element.source.hash,startByte:element.source.startByte,endByte:element.source.endByte,tokens:element.tokens};
    v.quality=reportQuality({...context,version:v.version},inspected,rules,indices,interactions);
    check();lab.captures.set(v.id,v);while(lab.captures.size>capacity)lab.captures.delete(lab.captures.keys().next().value);
    return {...meta(v),conditions:v.conditions,quality:true,...(a.operation==="inspect"?{coverage:inspected.coverage}:{}),...(interactions.length?{interactions}:{}),...(options.state||a.scenario?{previewState:recipeHash.slice(0,20)}:{}),...(element?{element}:{}),...(discover?{discover}:{}),...(checkpoints.length?{checkpoints}:{})};

@@ -41,13 +41,17 @@ function incompatibility(v,prior,selection){
  if(v.source==="electron-executable-prototype"&&prior.source===v.source){
   if(v.conditions?.readiness.status!=="settled"||prior.readiness!=="settled")return "Executable capture is live, animated, unstable or lacks readiness evidence";
   if(v.conditions.comparisonKey!==prior.comparisonKey)return "Executable screen, fixture, recipe, analyzer or build differs";
+  if(v.prototypeId!==prior.prototypeId){
+   const base=v.conditions.base;
+   if(base?.id!==prior.prototypeId||base?.revision!==prior.sourceRevision||base?.rootHash!==prior.rootHash)return "Choose the pinned original as the candidate baseline";
+  }
  }
  if(v.runtime!==prior.runtime||v.deviceScaleFactor!==prior.deviceScaleFactor)return "Renderer runtime or device scale differs";
  if(selection?.screen&&selection.screen!==prior.screen)return "The selected screen differs from the saved reference screen";
  if(selection?.implementationScenario&&selection.implementationScenario!==v.scenario)return "The selected scenario differs from the implementation capture";
  if(v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height)return "Theme or viewport differs";
  if(v.source===prior.source){
-  if(v.source==="electron-executable-prototype"&&v.scenario!==prior.scenario)return "Executable preview state differs";
+  if(v.source==="electron-executable-prototype"&&v.prototypeId===prior.prototypeId&&v.scenario!==prior.scenario)return "Executable preview state differs";
   if(v.scenario!==prior.scenario&&(v.screen!==prior.screen||!v.screen))return "Screen or scenario differs";
  }else if(!selection?.screen||selection.screen!==prior.screen||selection.implementationScenario!==v.scenario||v.source!=="electron-renderer-fixture"){
   return "Select the exact reference screen and matching implementation scenario";

@@ -980,6 +980,14 @@ pub(crate) fn browser_sources(c:&Connection,p:&str,a:&Value)->Result<BrowserSour
     Ok(BrowserSources{index,root:attached(c,p)?.context("Repository unavailable")?})
 }
 impl BrowserSources {
+    pub fn git_evidence<'a>(&self,c:&Connection,p:&str,paths:impl Iterator<Item=&'a str>)->Result<Value>{
+        let revision:i64=c.query_row("SELECT root_revision FROM projects WHERE id=?",[p],|row|row.get(0))?;
+        let approved=git_grants()?.get(p).filter(|g|g.source==self.root&&g.root_revision==revision).map(|g|g.main_root.clone());
+        let Ok(location)=git_location(&self.root,approved.as_deref()) else{return Ok(Value::Null)};
+        if observe_git_head(&location)["commit"].is_null(){return Ok(Value::Null);}
+        // Unsupported Git formats must not block acquisition of shared source.
+        Ok(git_history::browser_head(&location,paths).unwrap_or(Value::Null))
+    }
     pub fn paths(&self)->impl Iterator<Item=&str> {
         self.index.0.files.iter().filter(|e|e.kind=="text").map(|e|e.path.as_str())
     }
