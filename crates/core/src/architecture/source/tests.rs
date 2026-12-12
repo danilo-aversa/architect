@@ -147,6 +147,51 @@ fn pages_validate_boundaries_and_disambiguate_only_real_anchors() {
 }
 
 #[test]
+fn backups_reject_damaged_lab_history_before_publication() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut c = init(Connection::open_in_memory()?)?;
+    let unrelated = project(&mut c);
+    let p = project(&mut c);
+    let id = uuid();
+    let old = "export const title = 'Coast';";
+    let new = "export const title = 'Forest';";
+    call(&mut c, "edit", create(&p, &id, old))?;
+    call(&mut c, "edit", json!({"projectId":p,"id":id,"revision":"1","requestId":uuid(),
+        "operations":[{"op":"put","path":"src/app.tsx","text":new}]}))?;
+    let clean = dir.path().join("clean.sqlite");
+    let broken = dir.path().join("broken.sqlite");
+    let target = dir.path().join("retry.sqlite");
+    backup::create(&c, &clean)?;
+    assert_eq!(backup::inspect_workspace(&clean)?, backup::inspect(&clean)?);
+    let hash = digest(old.as_bytes());
+    let damage = |db: &Connection| -> Result<()> {
+        assert_eq!(db.execute("UPDATE source_blobs SET bytes=? WHERE project_id=? AND hash=?",
+            params![old.replace("Coast","Toast").as_bytes(),p,hash])?, 1);
+        Ok(())
+    };
+    fs::copy(&clean, &broken)?;
+    damage(&Connection::open(&broken)?)?;
+    damage(&c)?;
+    let read = |revision: &str| json!({"projectId":p,"id":id,"revision":revision,"path":"src/app.tsx"});
+    assert_eq!(call(&mut c, "read", read("2"))?["text"], new);
+    project_package::export(&c, &unrelated, &dir.path().join("other.sqlite"), false)?;
+    assert!(backup::create(&c, &target).is_err());
+    assert!(!target.exists());
+    assert!(backup::inspect(&broken).is_err());
+    let info = backup::inspect_workspace(&broken)?;
+    assert_eq!(info["verified"], false);
+    assert!(info["sourceIssue"].is_string());
+    assert!(info.get("imageIssue").is_none());
+    assert!(backup::restore(&broken, &target).is_err());
+    assert!(!target.exists());
+    backup::restore(&clean, &target)?;
+    let mut reopened = open(&target)?;
+    assert_eq!(call(&mut reopened, "read", read("1"))?["text"], old);
+    assert_eq!(call(&mut reopened, "read", read("2"))?["text"], new);
+    Ok(())
+}
+
+#[test]
 fn chunks_pins_backups_transport_and_purge_leave_no_orphans() {
     let mut c = init(Connection::open_in_memory().unwrap()).unwrap();
     let p = project(&mut c);

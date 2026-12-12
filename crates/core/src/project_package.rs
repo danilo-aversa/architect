@@ -100,7 +100,7 @@ pub(super) fn export(c:&Connection,p:&str,path:&Path,include_assets:bool)->Resul
  Ok(receipt)
 }
 pub(super) fn import(c:&mut Connection,path:&Path)->Result<Value>{
- let (source,info)=backup::verified(path)?;
+ let (source,info)=backup::open_for_copy(path)?;
  ensure!(info["schemaVersion"].as_i64().is_some_and(|version|(15..=SCHEMA_VERSION).contains(&version)),"Unsupported portable project schema version");
  ensure!(source.query_row("PRAGMA application_id",[],|r|r.get::<_,i64>(0))?==MAGIC,"Choose an Architect portable project package, not a workspace backup");
  ensure!(info["projects"]==1,"A portable package must contain exactly one project");

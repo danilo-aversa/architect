@@ -9,6 +9,22 @@ pub(super) fn create(c: &Connection, path: &Path) -> Result<Value> {
 
 fn stage(c: &Connection, staged: &Path) -> Result<Value> { stage_copy(c,staged,false) }
 
+const LAB_SOURCE_ISSUE: &str = "Lab source integrity check failed";
+
+fn check_sources(c: &Connection, rebuild: bool) -> Result<()> {
+    let mut projects = c.prepare("SELECT id FROM projects")?;
+    let ids = projects.query_map([], |row| row.get::<_, String>(0))?;
+    for id in ids {
+        let project = id?;
+        // Historical revisions can reference bytes the current preview never reads.
+        architecture::source::validate_package(c, &project).context(LAB_SOURCE_ISSUE)?;
+        if rebuild {
+            architecture::source::rebuild_anchors(c, &project)?;
+        }
+    }
+    Ok(())
+}
+
 fn stage_copy(c: &Connection, staged: &Path, rebuilding:bool) -> Result<Value> {
     let sqlite_path = sqlite_file_path(staged)?;
     let target = sqlite_path.to_str().ok_or_else(|| anyhow!("Unsupported backup filename encoding"))?;
@@ -20,11 +36,10 @@ fn stage_copy(c: &Connection, staged: &Path, rebuilding:bool) -> Result<Value> {
     if version>=24 { copy.execute("UPDATE projects SET ai_epoch=randomblob(12)",[])?; }
     // Interrupted uploads are disposable and must not be restored as authored data.
     if version>=21 && copy.execute("DELETE FROM source_uploads",[])? > 0 { copy.execute_batch("VACUUM")?; }
-    if rebuilding && version>=21 {
+    if version>=21 {
         let tx=copy.transaction()?;
-        tx.execute("DELETE FROM source_anchor_cache",[])?;
-        let projects={let mut st=tx.prepare("SELECT id FROM projects")?;let rows=st.query_map([],|r|r.get::<_,String>(0))?;rows.collect::<rusqlite::Result<Vec<_>>>()?};
-        for p in projects {architecture::source::validate_package(&tx,&p)?;architecture::source::rebuild_anchors(&tx,&p)?;}
+        if rebuilding { tx.execute("DELETE FROM source_anchor_cache",[])?; }
+        check_sources(&tx, rebuilding)?;
         tx.commit()?;
     }
     let checked: String = copy.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
@@ -70,27 +85,46 @@ fn check_database(path:&Path)->Result<(Connection,Value,Option<String>)>{
     }
     let image_issue=if version>=14 { ui_assets::snapshot_issue(&c)? } else { None };
     let projects:i64=c.query_row("SELECT count(*) FROM projects",[],|r|r.get(0))?;
-    Ok((c,json!({"schemaVersion":version,"projects":projects,"bytes":meta.len(),"verified":image_issue.is_none()}),image_issue))
+    Ok((c,json!({"schemaVersion":version,"projects":projects,"bytes":meta.len()}),image_issue))
 }
-pub(super) fn verified(path:&Path)->Result<(Connection,Value)>{
+// Restore checks Lab sources on the staged copy. Project import checks them
+// in validate_scope. Neither caller needs to hash the same blobs twice here.
+pub(super) fn open_for_copy(path:&Path)->Result<(Connection,Value)>{
     let (c,info,issue)=check_database(path)?;
     if let Some(reason)=issue { bail!(reason); }
     Ok((c,info))
 }
+pub(super) fn verified(path:&Path)->Result<(Connection,Value)>{
+    let (c,mut info)=open_for_copy(path)?;
+    if info["schemaVersion"].as_i64().is_some_and(|v| v >= 21) {
+        check_sources(&c, false)?;
+    }
+    info["verified"]=json!(true);
+    Ok((c,info))
+}
 pub(super) fn inspect_workspace(path:&Path)->Result<Value>{
-    let (_,mut info,issue)=check_database(path)?;
+    let (c,mut info,issue)=check_database(path)?;
+    info["verified"]=json!(issue.is_none());
     if let Some(reason)=issue { info["imageIssue"]=json!(reason); }
+    if info["schemaVersion"].as_i64().is_some_and(|v| v >= 21) {
+        if let Err(error) = check_sources(&c, false) {
+            // Only a workspace with readable structure can be opened for recovery.
+            if error.is::<rusqlite::Error>() { return Err(error); }
+            info["sourceIssue"] = json!(LAB_SOURCE_ISSUE);
+            info["verified"] = json!(false);
+        }
+    }
     Ok(info)
 }
 pub(super) fn inspect(path:&Path)->Result<Value>{let (_,receipt)=verified(path)?;Ok(receipt)}
 pub(super) fn restore(source:&Path,destination:&Path)->Result<Value>{
     // The destination is exclusively created by create(); no replacement of the
     // current workspace or an existing file is permitted.
-    let (c,_)=verified(source)?;
+    let (c,_)=open_for_copy(source)?;
     let result=file_output::publish(destination,"backup",BACKUP_EXISTS,|staged|stage_copy(&c,staged,true))?;
     drop(c);
-    match inspect(destination){
-        Ok(verified)=>Ok(json!({"restored":true,"bytes":result["bytes"],"schemaVersion":verified["schemaVersion"],"projects":verified["projects"]})),
+    match open_for_copy(destination){
+        Ok((_,info))=>Ok(json!({"restored":true,"bytes":result["bytes"],"schemaVersion":info["schemaVersion"],"projects":info["projects"]})),
         Err(e)=>{let _=fs::remove_file(destination);Err(e.context("Restored copy could not be verified"))}
     }
 }

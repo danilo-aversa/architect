@@ -104,6 +104,10 @@ function Overview({projectId,ready,error,connections,lastRequest,tabs,onConnecti
 function transferError(error:unknown,operation:"import"|"export"|"restore"|"backup"|"open"){
  const text=error instanceof Error?error.message:String(error);
  const reason=text.replace(/^(?:Error: )?Error invoking remote method 'architect:[^']+': (?:Error: )?/,"");
+ if(reason.startsWith("Lab source integrity check failed")){
+  if(operation==="backup")return "Backup not saved. Lab source integrity check failed. Keep your earlier backups.";
+  if(operation==="restore")return "Lab source integrity check failed. Choose an intact backup.";
+ }
  if(!/^Reference image (?:checksum|metadata) mismatch$/.test(reason))return reason;
  if(operation==="backup"||operation==="export")return reason+". Reimport the original image, then try again.";
  if(operation==="restore")return reason+". Choose an intact backup.";
