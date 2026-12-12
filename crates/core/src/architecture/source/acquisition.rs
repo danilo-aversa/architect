@@ -175,6 +175,8 @@ fn inspect_graph(
     let mut queue = vec![entry.to_owned()];
     let mut total = 0usize;
     let packages: Value = serde_json::from_str(include_str!("../../../../../package.json"))?;
+    let fonts: BTreeMap<String, Vec<u16>> =
+        serde_json::from_str(include_str!("../../../../../scripts/prototype-fonts.json"))?;
     let mut deps = BTreeSet::new();
     while let Some(path) = queue.pop() {
         if report.files.contains_key(&path) {
@@ -241,13 +243,17 @@ fn inspect_graph(
                 report.missing.insert(format!("{path} → external resource"));
                 continue;
             }
-            if spec.starts_with("@fontsource/")
-                && matches!(
-                    spec.rsplit('/').next(),
-                    Some("400.css" | "500.css" | "600.css" | "700.css")
-                )
-            {
-                deps.insert(package(spec).into());
+            if let Some(style) = spec.strip_prefix("@fontsource/") {
+                let allowed = style.split_once('/').is_some_and(|(family, file)| {
+                    fonts
+                        .get(family)
+                        .is_some_and(|weights| weights.iter().any(|w| file == format!("{w}.css")))
+                });
+                if !allowed {
+                    report.missing.insert(format!("{path} → {spec}"));
+                } else {
+                    deps.insert(package(spec).into());
+                }
                 continue;
             }
             if module && !document_url && !spec.starts_with(['.', '/']) {

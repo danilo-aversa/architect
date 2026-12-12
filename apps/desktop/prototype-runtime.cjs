@@ -142,7 +142,12 @@ class PrototypeRuntime{
     const u=new URL(req.url),origin=u.protocol+"//"+u.host,scope=mounts.get(origin);
     if(!scope||req.method!=="GET"&&req.method!=="HEAD")return new Response(null,{status:403});
     let path=decodePath(u.pathname),bytes,mime;
-    if(path.startsWith(".architect/vendor/")){bytes=this.vendorData().files.get(path.slice(".architect/vendor/".length));mime=mimeFor(path);}
+    if(path.startsWith(".architect/vendor/")){
+     bytes=this.vendorData().files.get(path.slice(".architect/vendor/".length));mime=mimeFor(path);
+     if(bytes&&mime==="text/css"&&u.searchParams.has("module")){
+      bytes=assetModule(path,bytes);mime="text/javascript";
+     }
+    }
     else{
      const versioned=/^\.architect\/r\/(\d+)\/(.+)$/.exec(path);
      const ref=/^\/\.architect\/r\/(\d+)\//.exec(new URL(req.referrer||origin).pathname);

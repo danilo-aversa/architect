@@ -29,6 +29,7 @@ try{
  await write("start.js",'import "@/Panel"; fetch("/api/tasks");');
  await write("tsconfig.json",JSON.stringify({compilerOptions:{paths:{"@/*":["./*"]}}}));
  await write("Panel.tsx",'export function Panel(){return <button>Start</button>}');
+ await write("unavailable.ts",'import "@fontsource/jetbrains-mono/600.css";');
  await write(".env","DO_NOT_IMPORT");await write("secret.ts","never imported");
  const {id:projectId}=await core.call("project.create",{name:"Source",root});
  const call=(method,params={})=>core.call(method,{projectId,...params});
@@ -61,6 +62,8 @@ try{
  await noWrite.denied(name,{operation:"import",id,requestId,generation});
  assert.deepEqual((await acquire("discover")).entries,["index.html"]);
  assert.equal((await author.raw(name,{operation:"discover",generation:randomUUID()})).isError,true);
+ const unavailable=await acquire("import",{id:randomUUID(),requestId:randomUUID(),entry:"unavailable.ts"});
+ assert.equal(unavailable.acquisition.missing,1,"A weight absent from the bundled family must be reported");
  const initial=await acquire("import",{id,requestId});
  assert.equal(initial.revision,"1");assert.equal(initial.acquisition.files,4);
  assert.deepEqual(await acquire("import",{id,requestId}),initial);

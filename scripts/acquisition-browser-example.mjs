@@ -24,6 +24,7 @@ export async function makeBrowserExample(data){
 <a href="help.html?topic=review">Help</a>
 </main>
 <script type="module">
+import "./start.ts";
 import {describe} from "./ui.js";
 const {label}=await (await fetch("./labels.json")).json();
 const summary=document.querySelector("#summary");
@@ -45,7 +46,8 @@ async function save(path,method,payload){
 }
 await render();
 </script></body></html>`);
- await write("base.css","main{font:18px sans-serif;max-width:560px;margin:auto} h1{font-size:30px}");
+ await write("start.ts",'import "@fontsource/space-grotesk/400.css"; const ready:boolean = true;');
+ await write("base.css",`@import "@fontsource/ibm-plex-sans/400.css"; main{font:18px 'Space Grotesk';max-width:560px;margin:auto} h1{font:400 30px 'IBM Plex Sans'}`);
  await write("labels.json",JSON.stringify({label:"Reviews"}));
  await write("ui.js",'export function describe(label,tasks){ const last=tasks.at(-1); return label+" "+tasks.length+(last?" "+last.title+(last.completed?" done":""):""); }');
  await write("help.html",'<h1>Review help</h1><a href="index.html">Return to board</a>');
@@ -58,9 +60,13 @@ await render();
 export async function verifyBrowserExample({root,rescan,client,id,preview,select,screen,observe,snapshot,report}){
  assert.equal(report.adapter,"browser");
  assert.equal(report.missing,0);
- assert.equal(report.files,8);
+ assert.equal(report.files,9);
  await screen("Reviews 2 Review the prototype");
  assert.equal(await observe("getComputedStyle(document.querySelector('h1')).fontSize"),"30px");
+ for(const family of ["Space Grotesk","IBM Plex Sans"]){
+  const faces=await observe("document.fonts.load("+JSON.stringify('400 18px "' + family + '"')+").then(f=>f.length)");
+  assert.ok(faces>0,"Expected a loaded "+family+" face");
+ }
  assert.equal(await observe("document.querySelector('img').naturalWidth>0"),true);
  const target=async key=>({anchor:await observe("document.getElementById('"+key+"').dataset.architectId")});
  const summary=await target("summary");
