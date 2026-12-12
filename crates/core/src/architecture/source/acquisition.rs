@@ -6,6 +6,7 @@ use crate::repository::{browser_sources, BrowserSources};
 use serde::{Deserialize, Serialize};
 mod analysis;
 pub(super) use analysis::script_ranges;
+mod catalogue;
 mod fixtures;
 mod patches;
 mod reconciliation;
@@ -628,7 +629,7 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, a: &Value, b: usize) -> Resu
         }
     }
     let mut conflicts = vec![];
-    let mut html_merges = BTreeMap::new();
+    let mut merges = BTreeMap::new();
     let new_paths = report
         .files
         .keys()
@@ -705,12 +706,17 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, a: &Value, b: usize) -> Resu
                     .ok()
                     .filter(|v| !v.contains('\0') && v.len() <= 4 * 1024 * 1024)
                     .and_then(|v| {
+                        if path == PREVIEW {
+                            let result = catalogue::merge(&base, &v, next)?;
+                            merges.insert(path.clone(), digest(result.as_bytes()));
+                            return Some(result);
+                        }
                         patches::merge(&base, &v, next).or_else(|| {
                             if !matches!(extension(path), "html" | "htm") {
                                 return None;
                             }
                             let result = patches::merge_html(&base, &v, next)?;
-                            html_merges.insert(path.clone(), digest(result.as_bytes()));
+                            merges.insert(path.clone(), digest(result.as_bytes()));
                             Some(result)
                         })
                     })
@@ -751,7 +757,7 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, a: &Value, b: usize) -> Resu
             incoming: &incoming,
             renames: &renames,
             conflicts: &conflicts,
-            html_merges: &html_merges,
+            merges: &merges,
         };
         let fingerprint = plan.fingerprint(p, a)?;
         if candidate || a.get("planHash").is_some() || a["offset"].as_u64().unwrap_or(0) > 0 {

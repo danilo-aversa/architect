@@ -69,7 +69,7 @@ pub(super) struct Plan<'a> {
     pub incoming: &'a BTreeMap<String, String>,
     pub renames: &'a BTreeMap<String, String>,
     pub conflicts: &'a [String],
-    pub html_merges: &'a BTreeMap<String, String>,
+    pub merges: &'a BTreeMap<String, String>,
 }
 
 pub(super) fn origin(report: &Report) -> Value {
@@ -92,7 +92,7 @@ impl Plan<'_> {
             generated,
             self.renames,
             self.conflicts,
-            self.html_merges,
+            self.merges,
         ))?))
     }
 
@@ -130,8 +130,12 @@ impl Plan<'_> {
         };
         let mut out = json!({"path":path,"classification":state,"baseHash":base,"annotatedBaseHash":previous,
           "designHash":current,"upstreamHash":upstream,"fixtureOnly":generated});
-        if let Some(hash) = self.html_merges.get(path) {
-            out["mergeMethod"] = json!("html-tags");
+        if let Some(hash) = self.merges.get(path) {
+            out["mergeMethod"] = json!(if path == PREVIEW {
+                "scenario-ids"
+            } else {
+                "html-tags"
+            });
             out["mergedHash"] = json!(hash);
         }
         if let Some(next) = moved_to {
@@ -185,7 +189,7 @@ impl Plan<'_> {
         paths.sort_by_key(|path| {
             if self.conflicts.contains(path) {
                 0
-            } else if self.html_merges.contains_key(*path)
+            } else if self.merges.contains_key(*path)
                 || path.ends_with(".css")
                 || path.contains("/ui/")
                 || path.contains("/components/")

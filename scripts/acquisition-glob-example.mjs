@@ -183,17 +183,53 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  assert.equal((await acquire("diff",{revision:saved.revision,approvedPaths:[path],budgetBytes:20000})).diff,patch.diff);
  console.log("PASS dynamic menu, read-only proposal, guarded batch, scenario selector, portrait replay, refresh and export");
 
+ // A later static link to the same page must not replace the authored
+ // profile. The help document, new to both the menu and the scan, joins it.
+ const catalogPath="architect-preview.json";
+ const original=await read(saved.revision,catalogPath);
+ const renamed=JSON.parse(original.text);
+ renamed.scenarios.find(s=>s.id===archiveProfile.id).label="Personal archive";
+ const named=await client.call("edit_prototype_source",{id,revision:saved.revision,requestId:randomUUID(),
+  operations:[{op:"put",path:catalogPath,expectedHash:original.hash,text:JSON.stringify(renamed,null,2)}]});
+ const main=join(root,"src/main.tsx");
+ await writeFile(join(root,"help.html"),'<!doctype html><html><body><h1>Studio help</h1></body></html>');
+ await writeFile(main,(await readFile(main,"utf8")).replace("</nav>",
+  '<a href="#/archive">All editions</a><a href="./help.html">Help</a></nav>'));
+ const updated=await rescan();
+ const catalogPlan=await acquire("plan",{generation:updated,revision:named.revision,budgetBytes:24000});
+ assert.equal(catalogPlan.conflictCount,0);
+ const change=catalogPlan.items.find(v=>v.path==="architect-preview.json");
+ assert.equal(change.mergeMethod,"scenario-ids");assert.ok(change.fixtureOnly);
+ const params={revision:named.revision,generation:updated,planHash:catalogPlan.planHash};
+ const candidateId=randomUUID();
+ const trial=await acquire("preview",{...params,candidateId,requestId:randomUUID()});
+ const staged=await client.call("read_prototype_source",{id:candidateId,revision:trial.revision,path:change.path});
+ assert.equal(staged.hash,change.mergedHash);
+ assert.deepEqual(await catalogue(named.revision),renamed.scenarios);
+ const synced=await acquire("refresh",{...params,requestId:randomUUID()});
+ assert.equal((await read(synced.revision,change.path)).hash,staged.hash);
+ const profiles=await catalogue(synced.revision);
+ assert.deepEqual(profiles.slice(0,5),renamed.scenarios);
+ assert.equal(profiles.length,6);assert.equal(profiles[5].label,"help.html");
+ assert.equal((await routes(synced.revision)).discover.total,0);
+ const reopened=await preview(synced.revision,{scenario:archiveProfile.id,element:{anchor:heading.anchor}});
+ assert.equal(reopened.element.text,"Selected editions");
+ const again=await acquire("refresh",{generation:updated,revision:synced.revision,requestId:randomUUID()});
+ assert.equal(again.unchanged,true);assert.equal(again.acquisition.parsed,0);
+ assert.equal((await acquire("diff",{generation:updated,revision:synced.revision,approvedPaths:[path],budgetBytes:20000})).diff,patch.diff);
+ console.log("PASS static adoption of a rendered route, separate document, candidate hash, replay and unchanged patch");
+
  // Removal must also be detected without reparsing or discarding a local edit.
  await rm(join(root,path));
  const removed=await rescan();
- const conflict=await acquire("refresh",{generation:removed,revision:saved.revision,requestId:randomUUID()});
+ const conflict=await acquire("refresh",{generation:removed,revision:synced.revision,requestId:randomUUID()});
  assert.equal(conflict.saved,false);
- assert.equal((await read(saved.revision,path)).text,changed);
- assert.equal(await captured(saved.revision,heading.anchor),"Selected editions");
+ assert.equal((await read(synced.revision,path)).text,changed);
+ assert.equal(await captured(synced.revision,heading.anchor),"Selected editions");
  console.log("PASS removal conflict kept the edited screen");
 
  // Exercise the visibility and destination filters in a real guest.
- const source=await read(saved.revision,"src/main.tsx");
+ const source=await read(synced.revision,"src/main.tsx");
  const links=[
   '<a href="#/eligible">One</a>', '<a href="#/eligible">Two</a>',
   '<a href="#/hidden" hidden>Three</a>', '<div data-architect-sensitive=""><a href="#/restricted">Private</a></div>',
@@ -205,7 +241,7 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  ];
  const injected=source.text.replace(/<main\b[^>]*>/,tag=>tag+links.join(" "));
  assert.ok(injected.includes("#/eligible"));
- const filter=await client.call("edit_prototype_source",{id,revision:saved.revision,requestId:randomUUID(),
+ const filter=await client.call("edit_prototype_source",{id,revision:synced.revision,requestId:randomUUID(),
   operations:[{op:"put",path:"src/main.tsx",expectedHash:source.hash,text:injected}]});
  const filtered=(await routes(filter.revision,{viewport:"1320x850"})).discover;
  assert.deepEqual(filtered.items.map(s=>s.label),["#/eligible"]);
