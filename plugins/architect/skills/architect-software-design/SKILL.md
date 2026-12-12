@@ -23,7 +23,7 @@ For a new product, start with one user-visible outcome and one invariant. Model 
 
 When a change affects persisted requests, compare historical responses as well as current state. Test an earlier reader and writer separately, before and after the first changed response. See [compatibility during a migration](references/compatibility.md) for a focused experiment.
 
-For a lost reply, duplicate message or restart, trace the real command and compare it with the proposed guarantee. Use [recovery after interruption](references/recovery.md) to choose a counterexample and define the evidence a successor needs.
+For an expired receipt, a reused verification, a missing recipient, a lost reply or a restart, trace the real command and compare it with the proposed guarantee. Use [recovery after interruption](references/recovery.md) to choose a counterexample and define the evidence a successor needs.
 
 ## Existing UI libraries
 
