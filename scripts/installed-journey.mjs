@@ -189,6 +189,88 @@ async function checkBackup(projectId){
   await call("context.changes",{projectId,since:resumeCursor});
   console.log("PASS backup isolation, original and restored revisions diverged safely, stale cursor refused");
 }
+async function knowledgeJourney() {
+  await start("dispatch");
+  const {id:projectId}=await call("project.create",{name:"Dispatch planning",root:null});
+  const exe=join(dest,"resources","core","architect-mcp.exe");
+  const config=await page.evaluate(async p=>{
+    await window.architect.mcpSelectProject(p);
+    return (await window.architect.mcpEnable(p,true,{},"local")).configPath;
+  },projectId);
+  const clients=[];
+  async function connect(){
+    const peer=openPrototypeMcp(exe,config);
+    clients.push(peer);
+    await peer.start();
+    assert.equal((await peer.call("project_overview",{})).projectId,projectId);
+    return peer;
+  }
+  const base={id:randomUUID(),title:"Dispatch priorities",kind:"Decision",summary:"Initial queue policy",
+    provenance:"Declared",body:"Serve the oldest request first."};
+  const requests=[base,{...base,id:randomUUID(),title:"  Route schedule 🚚  "},
+    {...base,id:randomUUID(),title:"Fallback policy",occurredOn:"2026-12-01"}];
+  const receipts=[],failures=[];
+  let winner;
+  try {
+    const first=await connect();
+    for(const request of requests)receipts.push(await first.call("create_knowledge",request));
+    await clients.pop().close();
+    const peer=await connect();
+    for(const [i,request] of requests.entries()){
+      const retry=await peer.raw("create_knowledge",request);
+      const note=await call("note.get",{projectId,id:request.id});
+      assert.equal(note.title,request.title.trim());
+      assert.equal(note.revision,"1");
+      if(retry.isError)failures.push(i);
+      else assert.deepEqual(JSON.parse(retry.content[0].text),receipts[i]);
+      console.log("Retry",i,"title",JSON.stringify(note.title),"revision",note.revision,
+        "error",retry.isError?retry.content[0].text:"none");
+      const conflict=await peer.raw("create_knowledge",{...request,body:"Different policy"});
+      assert.equal(conflict.isError,true);
+    }
+    for(let i=1;i<6;i++)await connect();
+    const attempts=await Promise.all(clients.map((client,i)=>client.raw("update_knowledge",{
+      id:base.id,revision:"1",patch:{body:"Assign scheduler "+i}
+    })));
+    assert.equal(attempts.filter(result=>!result.isError).length,1);
+    winner="Assign scheduler "+attempts.findIndex(result=>!result.isError);
+    const saved=await call("note.get",{projectId,id:base.id});
+    assert.equal(saved.body,winner);
+    assert.equal(saved.revision,"2");
+    console.log("PASS six installed MCP clients, one commit, five stale revisions");
+  } finally {await Promise.all(clients.map(peer=>peer.close()));}
+  const began=Date.now();
+  const ids=await page.evaluate(async projectId=>{
+    const ids=[];
+    for(let i=0;i<1000;i++){
+      const id=crypto.randomUUID();
+      const saved=await window.architect.call("note.save",{projectId,id,revision:null,title:"Dispatch manifest "+i,
+        summary:"Dispatch lane "+(i%8),body:"Dispatch batch "+i+" contains "+(i%13+1)+" consignments.",
+        kind:"Note",provenance:"Observed",visibility:"Local"});
+      if(saved.id!==id)throw Error("Manifest write failed");
+      ids.push(id);
+    }
+    return ids;
+  },projectId);
+  console.log("Committed manifests",ids.length,"elapsed ms",Date.now()-began);
+  await app.close();
+  await start("dispatch",false);
+  assert.equal((await call("note.get",{projectId,id:base.id})).body,winner);
+  const found=[];
+  for(let offset=0;offset!==null;){
+    const slice=await call("note.list",{projectId,query:"Dispatch manifest",limit:100,offset});
+    found.push(...slice.items.map(item=>item.id));
+    assert.ok(slice.nextOffset===null||slice.nextOffset>offset);
+    offset=slice.nextOffset;
+  }
+  assert.deepEqual(found.sort(),ids.sort());
+  for(const request of requests){
+    const history=await call("note.history",{projectId,id:request.id});
+    assert.equal(history.items.length,request.id===base.id?2:1);
+  }
+  console.log("PASS restart recovered all manifests and exact per-record history");
+  assert.deepEqual(failures,[],"Identical request replay after reconnect must recover the saved receipt");
+}
 async function portableJourney() {
   await start("source");
   const button = name=>page.getByRole("button",{name,exact:true}).first();
@@ -244,6 +326,7 @@ async function portableJourney() {
 }
 try {
   if(expected.scenario==="repository") await repositoryJourney();
+  else if(expected.scenario==="knowledge") await knowledgeJourney();
   else if(expected.scenario==="portable") await portableJourney();
   else throw Error("Unknown installed scenario");
 } finally {
