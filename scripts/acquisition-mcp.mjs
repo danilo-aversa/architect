@@ -170,6 +170,43 @@ try{
  assert.equal(conflict.saved,false);assert.deepEqual(conflict.conflicts,["style.css"]);
  assert.equal((await read(design.revision,"style.css")).text,upstream.replace("red","green"));
  assert.equal((await author.raw(name,{operation:"diff",id,revision:design.revision,approvedPaths,generation})).isError,true);
+ // A title edited in the design can live on the same line as the entire
+ // document. Reflowing that page upstream must not drop either change.
+ {
+  const block=randomUUID(),entry="compact.html";
+  const before='<!doctype html><head><meta charset="utf-8"><title>Release</title></head><body><button>Next</button></body>';
+  await write(entry,before);generation=await scan();
+  await acquire("import",{id:block,entry,requestId:randomUUID()});
+  const file=(revision,target=block)=>author.call("read_prototype_source",{id:target,revision,path:entry});
+  const first=await file("1");
+  const button=first.text.match(/<button data-architect-id="([^"]+)"/)[1];
+  const title="Caffè 🌊";
+  const edit=await author.call("edit_prototype_source",{id:block,revision:"1",requestId:randomUUID(),operations:[
+   {op:"put",path:entry,expectedHash:first.hash,text:first.text.replace("Release",title)}
+  ]});
+  const upstream=before.replace("<title>",'\r\n<meta name="lang" content="it">\r\n<title>').replace("Next","Continue")+"\r\n";
+  await write(entry,upstream);generation=await scan();
+  const args={id:block,revision:edit.revision};
+  const proposed=await acquire("plan",args);
+  assert.equal(proposed.conflictCount,0);
+  const item=proposed.items.find(i=>i.path===entry);
+  assert.equal(item.classification,"both-edited");assert.equal(item.mergeMethod,"html-tags");
+  const candidate=await acquire("preview",{...args,planHash:proposed.planHash,candidateId:randomUUID(),requestId:randomUUID()});
+  assert.equal((await file("1",candidate.id)).hash,item.mergedHash);
+  assert.doesNotMatch((await file(edit.revision)).text,/Continue/);
+  const saved=await acquire("refresh",{...args,planHash:proposed.planHash,requestId:randomUUID()});
+  const merged=await file(saved.revision);
+  assert.equal(merged.hash,item.mergedHash);
+  assert.ok(merged.text.includes('data-architect-id="'+button+'"'));
+  const patch=await acquire("diff",{id:block,revision:saved.revision,approvedPaths:[entry]});
+  assert.match(patch.diff,/Caffè 🌊/);assert.doesNotMatch(patch.diff,/data-architect-id/);
+  execFileSync("git",["apply","--check","-"],{input:patch.diff,cwd:root,windowsHide:true});
+  await write(entry,upstream.replace("Release","Published"));generation=await scan();
+  const clash=await acquire("refresh",{id:block,revision:saved.revision,requestId:randomUUID()});
+  assert.equal(clash.saved,false);assert.deepEqual(clash.conflicts,[entry]);
+  assert.equal((await file(saved.revision)).hash,item.mergedHash);
+  console.log("PASS compact HTML title, upstream reflow, stable picker, exact plan and candidate, patch and same-title conflict");
+ }
  // A new button above an edited one must not steal its F1 reference.
  const shelf=randomUUID();
  const rowFile="actions.html";

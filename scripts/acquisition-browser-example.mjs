@@ -18,8 +18,7 @@ export async function makeBrowserExample(data){
 <img width="28" height="28" srcset="badge.svg 1x, large.svg 2x" alt="">
 <h1>Review board</h1>
 <p id="summary">Loading</p>
-<button id="create">Add</button>
-<button id="finish">Finish last</button>
+<button id="create">Add</button><button id="finish">Finish last</button>
 <button id="remove">Remove last</button>
 <a href="help.html?topic=review">Help</a>
 <a href="#/completed">Completed</a>
@@ -225,7 +224,7 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  const before=await read("1");
  const edit=await client.call("edit_prototype_source",{id,revision:"1",requestId:randomUUID(),
   operations:[
-   {op:"put",path:"index.html",expectedHash:before.hash,text:before.text.replace('import {describe}', 'import {title} from "./board-title.js";\ndocument.querySelector("h1").textContent=title;\nimport {describe}')},
+   {op:"put",path:"index.html",expectedHash:before.hash,text:before.text.replace(">Finish last<",">Finish review<").replace('import {describe}', 'import {title} from "./board-title.js";\ndocument.querySelector("h1").textContent=title;\nimport {describe}')},
    {op:"put",path:"board-title.js",text:'export const title="Team queue";\n'}
   ]});
  await screen("Team queue");
@@ -241,6 +240,8 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  const acquire=(operation,params)=>client.call("acquire_prototype",{id,generation,operation,...params});
  const plan=await acquire("plan",{revision:edit.revision,budgetBytes:16000});
  assert.equal(plan.conflictCount,0);
+ const pageChange=plan.items.find(v=>v.path==="index.html");
+ assert.equal(pageChange.mergeMethod,"html-tags");
  const candidateId=randomUUID();
  const candidate=await acquire("preview",{candidateId,revision:edit.revision,requestId:randomUUID(),planHash:plan.planHash});
  const original=await preview(edit.revision,{element:summary});
@@ -248,12 +249,14 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  const comparison=await client.call("ui_compare",{baselineId:original.id,id:combined.id});
  assert.equal(comparison.status,"compared",JSON.stringify(comparison));assert.ok(comparison.changedPixels>0);
  const trial=await client.call("read_prototype_source",{id:candidateId,revision:candidate.revision,path:"index.html"});
+ assert.equal(trial.hash,pageChange.mergedHash);
+ assert.match(trial.text,/Finish review/);
  assert.match(trial.text,/Add task/);assert.doesNotMatch((await read(edit.revision)).text,/Add task/);
  const refreshed=await acquire("refresh",{revision:edit.revision,requestId:randomUUID(),planHash:plan.planHash});
  assert.equal(refreshed.acquisition.parsed,1);
  const latest=await preview(refreshed.revision,{operation:"status"});
  assert.deepEqual(latest.scenarios.items,presets);
- await screen("Team queue");await screen("Add task");
+ await screen("Team queue");await screen("Add task");await screen("Finish review");
  assert.equal((await target("summary")).anchor,summary.anchor);
  const accepted=await preview(refreshed.revision,{element:summary});
  assert.equal(accepted.sha256,combined.sha256);
@@ -266,6 +269,7 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  assert.equal(diff.handoff.captures[0].element.path,"index.html");
  assert.equal(diff.handoff.rootHash,accepted.conditions.rootHash);
  assert.match(diff.diff,/new file mode 100644/);
+ assert.match(diff.diff,/Finish review/);
  assert.match(diff.diff,/Team queue/);assert.doesNotMatch(diff.diff,/data-architect-id/);
  execFileSync("git",["apply","--check","-"],{input:diff.diff,cwd:root,windowsHide:true});
  assert.equal(await readFile(path,"utf8"),upstream);
