@@ -60,6 +60,7 @@ fn init(c: Connection) -> Result<Connection> {
     let c=init_to_version(c,SCHEMA_VERSION)?;
     registers::install_page_versions(&c)?;
     documents::install_outline_cache(&c)?;
+    context::install_revision_cache(&c)?;
     Ok(c)
 }
 fn init_to_version(mut c:Connection,target:i64)->Result<Connection>{

@@ -492,20 +492,42 @@ fn feed_key(epoch: &str, witness: Option<&[u8]>) -> String {
     format!("{digest:x}")[..24].to_owned()
 }
 
+// The feed is indexed by project and sequence. Avoid rescanning it for every
+// text window or repeated search. Keep only the last observed version per
+// record on this connection, outside the stored workspace and its backups.
+pub(super) fn install_revision_cache(c: &Connection) -> Result<()> {
+    c.execute_batch("CREATE TEMP TABLE record_pins(
+        project_id TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL,
+        pin TEXT NOT NULL, PRIMARY KEY(project_id,id)
+    ) WITHOUT ROWID")?;
+    Ok(())
+}
+
 // Each shared record revision already has a distinct change witness.
 // The project epoch also distinguishes portable imports and older histories
 // that predate witnesses. Edits to unrelated records leave this key intact.
 fn record_pin(c: &Connection, p: &str, record: &Value) -> Result<String> {
+    let n = id(record, "id")?;
+    let revision = s(record, "revision")?;
+    let cached = c.prepare_cached(
+        "SELECT pin FROM temp.record_pins WHERE project_id=? AND id=? AND revision=?"
+    )?.query_row(params![p, n, revision], |r| r.get(0)).optional()?;
+    if let Some(pin) = cached {
+        return Ok(pin);
+    }
     let mut statement = c.prepare_cached(
         "SELECT hex(ai_epoch), (SELECT witness FROM ai_changes
             WHERE project_id=?1 AND entity_id=?2 AND revision=?3
             ORDER BY seq DESC LIMIT 1) FROM projects WHERE id=?1"
     )?;
     let (epoch, witness): (String, Option<Vec<u8>>) = statement.query_row(
-        params![p, id(record, "id")?, s(record, "revision")?],
+        params![p, n, revision],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    Ok(feed_key(&epoch, witness.as_deref()))
+    let pin = feed_key(&epoch, witness.as_deref());
+    c.prepare_cached("INSERT OR REPLACE INTO temp.record_pins VALUES(?,?,?,?)")?
+        .execute(params![p, n, revision, pin])?;
+    Ok(pin)
 }
 
 fn check_record_pin(c: &Connection, p: &str, a: &Value, record: &Value) -> Result<()> {
@@ -805,6 +827,13 @@ mod tests{
         assert_eq!(saved["revision"], "3");
         assert_ne!(saved["revisionPin"], pending["revisionPin"]);
         assert_eq!(dispatch(&mut other, "context.get", &head)?["revisionPin"], saved["revisionPin"]);
+        let cached: Vec<String> = other.prepare("SELECT revision FROM temp.record_pins")?
+            .query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+        assert_eq!(cached, ["3"]);
+        drop(other);
+        let mut reopened = open(&path)?;
+        assert_eq!(reopened.query_row("SELECT count(*) FROM temp.record_pins", [], |r| r.get::<_, i64>(0))?, 0);
+        assert_eq!(dispatch(&mut reopened, "context.get", &head)?["revisionPin"], saved["revisionPin"]);
         Ok(())
     }
 
