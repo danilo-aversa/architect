@@ -103,6 +103,30 @@ fn current(c:&Connection,p:&str,n:&str)->Result<Value>{
     }
     v["conversation"]=data;v["currentAssignment"]=assignment;v["latestDelivery"]=delivery;v["linkedWorkItems"]=json!(linked);Ok(v)
 }
+// A replacement creates one Handoff on the new conversation. The note travels
+// with that snapshot, including a handoff while free, never with a later job.
+pub(super) fn handoff_note(c: &Connection, slot: &Value) -> Result<Value> {
+    let source = c.query_row(
+        "SELECT e.id,e.conversation_id,e.kind,e.payload,e.at,v.predecessor_id
+         FROM chat_conversations v JOIN chat_events e
+           ON e.project_id=v.project_id AND e.slot_id=v.slot_id AND e.conversation_id=v.id
+         WHERE v.project_id=? AND v.slot_id=? AND v.id=? AND v.archived_at IS NULL
+           AND v.predecessor_id IS NOT NULL AND e.kind='Handoff'",
+        params![id(slot,"projectId")?,id(slot,"id")?,id(slot,"conversationId")?],
+        |r| Ok((event_row(r)?, r.get::<_,String>(5)?)),
+    ).optional()?;
+    if let Some((event, predecessor)) = source {
+        let data = &event["payload"];
+        if data["predecessorId"] == predecessor
+            && data.get("assignmentId") == slot.get("assignmentId")
+            && data.get("deliveryId") == slot.get("deliveryId")
+        {
+            if let Some(text) = data["note"].as_str() { return Ok(json!(text)); }
+        }
+    }
+    Ok(Value::Null)
+}
+
 pub(super) fn bound_slot(c:&Connection,p:&str,n:&str,conv:&str)->Result<Value>{
     let v=slot(c,p,n)?;
     ensure!(v["conversationId"]==conv,"Worker conversation replaced; revoke this grant and create one for the successor");

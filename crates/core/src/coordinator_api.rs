@@ -29,19 +29,42 @@ pub(super) fn direction(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
         _=>bail!("Unknown direction operation")
     }
 }
+// A partial instruction can reverse its meaning. Supply the entire note or
+// point to a revision-pinned field read on the bound worker's current_chat.
+pub(super) fn show_handoff(note: Value, out: &mut Value, key: &str, budget: usize) -> Result<()> {
+    let Some(text) = note.as_str() else { return Ok(()); };
+    if text.len() <= 512 {
+        out[key]["handoffNote"] = note;
+        if context::fits(out,budget)? { return Ok(()); }
+        out[key].as_object_mut().unwrap().remove("handoffNote");
+    }
+    out[key]["handoffNoteOnRequest"] = json!(true);
+    if !context::fits(out,budget)? {
+        out[key].as_object_mut().unwrap().remove("handoffNoteOnRequest");
+    }
+    Ok(())
+}
+
 pub(super) fn worker(c:&mut Connection,a:&Value)->Result<Value>{
     let p=id(a,"projectId")?;let slot=id(a,"slotId")?;let conv=id(a,"conversationId")?;
-    collaboration::bound_slot(c,p,slot,conv)?;
+    let bound = collaboration::bound_slot(c,p,slot,conv)?;
     let method=s(a,"method")?;let params=a.get("params").ok_or_else(||anyhow!("Missing call parameters"))?;
     ensure!(params["projectId"]==p,"Project scope mismatch");
     match method{
         "coordinator.current"=>{
             let mut args=json!({"projectId":p,"id":slot});copy(params,&mut args,&["revision","field","bodyOffset","budgetBytes"]);
-            shared::dispatch(c,"shared.chat.get",&args)
+            if params["field"] == "handoffNote" {
+                shared::check_revision(params,&bound)?;
+                let meta = json!({"projectId":p,"id":slot,"revision":bound["revision"]});
+                return shared::field_window(params,"handoffNote",&collaboration::handoff_note(c,&bound)?,meta);
+            }
+            let mut view = shared::dispatch(c,"shared.chat.get",&args)?;
+            if params["field"].is_null() {
+                show_handoff(collaboration::handoff_note(c,&bound)?,&mut view,"record",context::budget(params))?;
+            }
+            Ok(view)
         },
-        "context.task"=>{
-            let mut args=params.clone();args["boundSlotId"]=json!(slot);discovery::task(c,&args)
-        },
+        "context.task"=>discovery::task_for(c,params,Some(&bound)),
         "coordinator.assigned"=>{
             let mut args=params.clone();
             args["id"]=json!(collaboration::work_read_id(c,p,params,Some(slot))?);
@@ -93,6 +116,79 @@ mod tests{
         create["id"]=json!(uid());create["requestId"]=json!(uid());create.as_object_mut().unwrap().remove("title");
         assert!(save(&mut c,&create).is_err());
     }
+    #[test]
+    fn successor_reads_only_the_note_for_its_current_assignment() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(c, "project.create", &json!({"name":"Dispatch"}))?["id"].clone();
+        let id = uid();
+        let work = uid();
+        direction(c, "coordinator.work.save", &json!({"projectId":p,"requestId":uid(),"id":work,
+            "title":"Train 204","objective":"Boarding","status":"Open","nextAction":"","owner":"",
+            "area":"","priority":"Normal","links":""}))?;
+        let change = |c: &mut Connection, method: &str, prior: &Value, mut args: Value| {
+            args["projectId"] = p.clone();
+            args["id"] = json!(id);
+            args["requestId"] = json!(uid());
+            copy(prior, &mut args, &["conversationId","revision"]);
+            collaboration::dispatch(c,method,&args)
+        };
+        let read = |c: &mut Connection, slot: &Value, method: &str, mut args: Value| {
+            args["projectId"] = p.clone();
+            worker(c, &json!({"projectId":p,"slotId":id,"conversationId":slot["conversationId"],
+                "method":method,"params":args}))
+        };
+        let current = "coordinator.current";
+        let initial = change(c,"chat.create",&Value::Null,json!({"label":"Night","role":"Travel","area":"","provider":"","link":""}))?;
+        let reserve = json!({"workIds":[work],"brief":"Prepare the platform."});
+        let assigned = change(c,"chat.reserve",&initial,reserve.clone())?;
+        let request = json!({"id":"W-0001","grant":{},"budgetBytes":2048});
+        let first = read(c,&assigned,"context.task",request.clone())?;
+        assert!(first["chat"].get("handoffNote").is_none());
+        let next = change(c,"chat.handoff",&assigned,json!({"provider":"","link":"","note":"Use the east hall."}))?;
+        assert!(read(c,&assigned,current,json!({"field":"handoffNote"})).is_err());
+        assert_eq!(read(c,&next,current,json!({}))?["record"]["handoffNote"], "Use the east hall.");
+        let mut delta = request.clone();
+        delta["knownPacketRevision"] = first["packetRevision"].clone();
+        let changed = read(c,&next,"context.task",delta.clone())?;
+        assert_eq!(changed["changed"]["chat"]["handoffNote"], "Use the east hall.");
+        delta["knownPacketRevision"] = changed["packetRevision"].clone();
+        assert_eq!(read(c,&next,"context.task",delta)?["unchanged"],true);
+        let unbound = json!({"projectId":p,"id":work,"grant":{"collaboration":true},"boundSlotId":id});
+        assert!(discovery::task(c,&unbound)?.get("chat").is_none());
+        let general = json!({"projectId":p,"id":id});
+        assert!(!shared::dispatch(c,"shared.chat.get",&general)?.to_string().contains("east hall"));
+        assert!(shared::dispatch(c,"shared.chat.get",&json!({"projectId":p,"id":id,"field":"handoffNote"})).is_err());
+
+        let note = "夜 🚆 \"depart\"\n".repeat(90) + "Check the last train.";
+        let last = change(c,"chat.handoff",&next,json!({"provider":"","link":"","note":note}))?;
+        assert!(read(c,&next,current,json!({})).is_err());
+        let task = read(c,&last,"context.task",request.clone())?;
+        assert_eq!(task["chat"]["handoffNoteOnRequest"],true);
+        assert!(context::fits(&task,2048)?);
+        assert!(!task.to_string().contains("east hall"));
+        let mut args = json!({"field":"handoffNote","budgetBytes":430,"revision":last["revision"]});
+        let mut full = String::new();
+        loop {
+            let page = read(c,&last,current,args.clone())?;
+            assert!(context::fits(&page,430)?);
+            assert_eq!(page["bodyOffset"],full.len());
+            full.push_str(s(&page,"value")?);
+            if page["nextOffset"].is_null() { break; }
+            args["bodyOffset"] = page["nextOffset"].clone();
+        }
+        assert_eq!(full,note);
+        let busy = change(c,"chat.start",&last,json!({}))?;
+        assert!(read(c,&busy,current,args).is_err());
+        let detail = json!({"field":"handoffNote"});
+        assert_eq!(read(c,&busy,current,detail.clone())?["value"],note);
+        let free = change(c,"chat.interrupt",&busy,json!({"result":"Paused","nextAction":"","links":""}))?;
+        assert!(read(c,&free,current,detail.clone())?["value"].is_null());
+        let other = change(c,"chat.reserve",&free,reserve)?;
+        assert!(read(c,&other,current,detail)?["value"].is_null());
+        assert!(read(c,&other,"context.task",request)?["chat"].get("handoffNoteOnRequest").is_none());
+        Ok(())
+    }
+
     #[test]fn direction_reserve_worker_delivery_idempotency_and_handoff_revocation(){
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=super::super::dispatch(&mut c,"project.create",&json!({"name":"One"})).unwrap()["id"].as_str().unwrap().to_owned();
@@ -125,8 +221,15 @@ mod tests{
         let finish=wrap("coordinator.deliver",json!({"requestId":uid(),"revision":"3","outcome":"Partial","result":"One part complete","nextAction":"Finish later","links":""}));
         let finished=worker(&mut c,&finish).unwrap();assert_eq!(finished["availability"],"Free");assert_eq!(worker(&mut c,&finish).unwrap(),finished);
         assert!(worker(&mut c,&wrap("coordinator.reserve",json!({}))).is_err());
-        collaboration::dispatch(&mut c,"chat.handoff",&json!({"projectId":p,"id":slot,"conversationId":conv,"revision":"4","requestId":uid(),"provider":"","link":"","note":"Successor"})).unwrap();
+        let successor = collaboration::dispatch(&mut c,"chat.handoff",&json!({"projectId":p,"id":slot,"conversationId":conv,"revision":"4","requestId":uid(),"provider":"","link":"","note":"Successor"})).unwrap();
         assert!(worker(&mut c,&wrap("context.overview",json!({}))).is_err());
         assert!(worker(&mut c,&finish).is_err());
+        let mut current = wrap("coordinator.current",json!({}));
+        current["conversationId"] = successor["conversationId"].clone();
+        assert_eq!(worker(&mut c,&current).unwrap()["record"]["handoffNote"],"Successor");
+        let later = json!({"projectId":p,"id":slot,"conversationId":successor["conversationId"],
+            "requestId":uid(),"revision":successor["revision"],"workIds":[work],"brief":"New shift"});
+        direction(&mut c,"coordinator.reserve",&later).unwrap();
+        assert!(worker(&mut c,&current).unwrap()["record"].get("handoffNote").is_none());
     }
 }
