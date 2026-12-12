@@ -158,7 +158,7 @@ fn linked_uuids(links: &str) -> impl Iterator<Item=Uuid> + '_ {
         .filter(|s| s.len() == 36).filter_map(|s| Uuid::parse_str(s).ok())
 }
 
-fn work_references(c: &Connection, project: &str, work: &Value, document: Option<&str>, hits: &[Value], result: &mut Value, budget: usize) -> Result<Vec<(usize, String, String)>> {
+fn work_references(c: &Connection, project: &str, work: &Value, document: Option<&str>, search: Option<&Value>, result: &mut Value, budget: usize) -> Result<Vec<(usize, String, String)>> {
     // The authored links field is bounded to 4096 bytes. Resolve the visible
     // subset in authored order without counting unrelated IDs against a page.
     let mut seen = HashSet::new();
@@ -173,8 +173,11 @@ fn work_references(c: &Connection, project: &str, work: &Value, document: Option
         .filter(|id| seen.contains(id)).collect::<Vec<_>>();
     // Follow the existing explicit search ranking across eligible direct links.
     // Recheck visibility and scope when resolving pointers. No section bodies.
+    let hits = search.and_then(|v| v["items"].as_array()).map(Vec::as_slice).unwrap_or_default();
     let focus = hits.iter().find(|v| matches!(v["domain"].as_str(),Some("knowledge" | "documents"))
         && v["id"].as_str().and_then(|s| Uuid::parse_str(s).ok()).is_some_and(|id| seen.contains(&id)));
+    let exact = focus.and_then(|v| v["id"].as_str()).zip(search.and_then(|v| v["query"].as_str()))
+        .is_some_and(|(id, query)| id.eq_ignore_ascii_case(query));
     let mut lookup = c.prepare("WITH refs AS (SELECT key,value FROM json_each(?2)), visible AS (
         SELECT n.id,n.kind,n.title,n.revision,n.summary,n.provenance,n.occurred_on,r.key,0 AS is_doc
         FROM refs r CROSS JOIN notes n ON n.id=r.value
@@ -235,6 +238,20 @@ fn work_references(c: &Connection, project: &str, work: &Value, document: Option
                     json!(["summary"])
                 } else { json!(["title","summary"]) };
                 size = cost(&item)?;
+            }
+        }
+        // A visible link selected by the caller can use part of an already
+        // clipped objective. Keep complete fields and the next action intact.
+        if size > spare && exact && requested.is_some() {
+            if let Some(prefix) = result["work"]["objectiveExcerpt"].as_str()
+                .filter(|&v| v != work["objective"] && size <= spare + v.len()) {
+                let left = (spare + prefix.len()).saturating_sub(size + packet::SHORT_REVISION_BYTES);
+                if left >= 80 {
+                    result["work"]["objectiveExcerpt"] = json!(context::clip(prefix,left));
+                } else {
+                    result["work"].as_object_mut().unwrap().remove("objectiveExcerpt");
+                }
+                spare = budget.saturating_sub(context::wire_size(result)?);
             }
         }
         if size > spare {
@@ -461,9 +478,8 @@ pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> 
     let found = if query.trim().is_empty() { None } else {
         Some(search(c,&json!({"projectId":p,"query":query,"grant":scope,"perDomain":2,"budgetBytes":32768}))?)
     };
-    let hits = found.as_ref().filter(|_| a["query"].is_string())
-        .and_then(|v| v["items"].as_array()).map(Vec::as_slice).unwrap_or_default();
-    let shortened=work_references(c,p,&work,scope["documentId"].as_str(),hits,&mut result,b)?;
+    let explicit = found.as_ref().filter(|_| a["query"].is_string());
+    let shortened=work_references(c,p,&work,scope["documentId"].as_str(),explicit,&mut result,b)?;
     let mut last_sources = Vec::new();
     if scope["architecture"]==true{
         let knowledge_ids = result["linkedKnowledge"].as_array().into_iter().flatten()
@@ -1027,6 +1043,38 @@ mod tests{
         assert_eq!(narrowed["linkedArchitecture"],json!([]));
         assert!(narrowed["work"].is_object());
     }
+    #[test]
+    fn exact_link_uses_a_clipped_objective_only_for_visible_authored_pointers() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(c,"project.create",&json!({"name":"Dispatch"}))?["id"].clone();
+        let doc = Uuid::new_v4().to_string();
+        let section = Uuid::new_v4().to_string();
+        documents::dispatch(c,"document.save",&json!({"projectId":p,"id":doc,"title":"Field guide","summary":""}))?;
+        documents::dispatch(c,"document.section.save",&json!({"projectId":p,"documentId":doc,"id":section,
+            "title":"Accessible transfer steps","body":"The lift is reserved."}))?;
+        let w = Uuid::new_v4().to_string();
+        let action = "Find the final transfer time in the attached evidence before authorizing passenger service for the current period.";
+        let objective = "Confirm access in Zürich. ".repeat(12);
+        crate::dispatch(c,"work.save",&json!({"projectId":p,"id":w,"requestId":Uuid::new_v4().to_string(),
+            "title":"Confirm the transfer and arrange passenger assistance","objective":objective,
+            "nextAction":action,"status":"In progress","area":"Dispatch","owner":"Night","priority":"Normal","links":section}))?;
+        let mut a = json!({"projectId":p,"id":w,"grant":{"collaboration":true,"documentId":doc},"budgetBytes":1024});
+        let plain = task(c,&a)?;
+        a["query"] = json!(section.to_ascii_uppercase());
+        let focused = task(c,&a)?;
+        assert!(context::fits(&focused,1024)?);
+        assert_eq!(focused["work"]["nextActionExcerpt"],action);
+        assert_eq!(focused["linkedDocuments"][0]["id"],section);
+        assert_eq!(focused["linkedDocuments"][0]["documentId"],doc);
+        assert_eq!(focused["linkedDocuments"][0]["revision"],"1");
+        assert!(focused["work"]["objectiveExcerpt"] != plain["work"]["objectiveExcerpt"]);
+        a["grant"].as_object_mut().unwrap().remove("documentId");
+        let denied = task(c,&a)?;
+        assert!(denied.get("linkedDocuments").is_none());
+        assert_eq!(denied["work"]["objectiveExcerpt"],plain["work"]["objectiveExcerpt"]);
+        Ok(())
+    }
+
     #[test]
     fn focused_section_shares_the_link_budget_and_respects_the_document_grant() -> Result<()> {
         let c = &mut init(Connection::open_in_memory()?)?;
