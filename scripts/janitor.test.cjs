@@ -13,3 +13,63 @@ test("rejects links, unmarked sessions and invalid policy; persistence works",as
 test("concurrent maintenance coalesces and shutdown stops future work",async t=>{const x=fixture(t);const first=x.j.run(),second=x.j.run();assert.equal(first,second);await first;x.j.stop();assert.equal((await x.j.run()).last.reason,"manual");});
 
 test("interrupted session cleanup retains ownership marker and retries safely",async t=>{const x=fixture(t),dir=x.deadSession(),file=path.join(dir,"generated.tmp"),marker=path.join(dir,".architect-session.json");const unlink=fs.unlinkSync;let simulated=false;try{fs.unlinkSync=function(p,...args){if(p===file&&!simulated){simulated=true;const e=Error("locked fixture");e.code="EBUSY";throw e;}return unlink.call(this,p,...args);};const first=await x.j.run();assert.ok(simulated);assert.ok(first.last.skipped>0);assert.ok(fs.existsSync(file));assert.ok(fs.existsSync(marker));}finally{fs.unlinkSync=unlink;}x.old(dir);await x.j.run();assert.equal(fs.existsSync(dir),false);});
+
+test("repairing invalid limits clears the saved-policy warning only after a successful write",async t=>{
+ const x=fixture(t),file=path.join(x.paths.configuration,"janitor-policy.json");
+ fs.writeFileSync(file,'{"cacheMB":');
+ const j=new Janitor({paths:x.paths,activeTemp:x.activeTemp});
+ assert.match(j.status().warning,/Invalid saved maintenance policy/);
+ assert.throws(()=>j.configure({cacheMB:63,logDays:50,crashDays:3}));
+ assert.match((await j.run()).warning,/Invalid saved maintenance policy/);
+ const saved={cacheMB:128,logDays:50,crashDays:3};
+ assert.equal(j.configure(saved).warning,"");
+ assert.deepEqual((await j.inventory()).policy,saved);
+ assert.deepEqual(JSON.parse(fs.readFileSync(file,"utf8")),saved);
+});
+
+test("shutdown while measuring cache prevents a late purge",async t=>{
+ const x=fixture(t),started=Promise.withResolvers(),size=Promise.withResolvers();
+ let reads=0,clears=0;
+ const j=new Janitor({paths:x.paths,activeTemp:x.activeTemp,cache:{
+  async getCacheSize(){reads++;started.resolve();return size.promise;},
+  async clearCache(){clears++;}
+ }});
+ const pending=j.run();
+ await started.promise;j.stop();size.resolve(800*MB);
+ const result=await pending;
+ assert.equal(clears,0);
+ assert.equal(reads,1);
+ assert.equal(result.last.removedBytes,0);
+ assert.equal(result.busy,false);
+});
+
+test("shutdown while reading an expired log preserves the pending file",async t=>{
+ const x=fixture(t),log=x.put(x.paths.logs,"architect.log.1");
+ const original=fs.promises.lstat;
+ let stopped=false;
+ try{
+  fs.promises.lstat=async function(p,...args){
+   const value=await original.call(this,p,...args);
+   if(p===log){stopped=true;x.j.stop();}
+   return value;
+  };
+  await x.j.run();
+ }finally{fs.promises.lstat=original;}
+ assert.ok(stopped);
+ assert.equal(fs.readFileSync(log,"utf8"),"fixture");
+});
+
+test("interrupted cleanup reports idle and a valid policy write preserves the interruption warning",async t=>{
+ const x=fixture(t);
+ let interrupted=true;
+ const j=new Janitor({paths:x.paths,activeTemp:x.activeTemp,now:()=>{
+  if(interrupted)throw Error("Unavailable clock");
+  return Date.now();
+ }});
+ const failed=await j.run();
+ assert.equal(failed.busy,false);
+ assert.match(failed.warning,/interrupted/);
+ assert.equal(j.configure(failed.policy).warning,failed.warning);
+ interrupted=false;
+ assert.equal((await j.run()).warning,"");
+});

@@ -1614,8 +1614,21 @@ try{
  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});},backupFile);
  await page.getByRole("button",{name:"Settings",exact:true}).click();
  const manualLog=join(initialStorage.paths.logs,"architect.log.2");await writeFile(manualLog,"manual cleanup fixture");await utimes(manualLog,oldDate,oldDate);
+ const maintenancePolicy=page.getByRole("button",{name:"Maintenance policy",exact:true});
+ await maintenancePolicy.click();
+ const logDays=page.getByRole("spinbutton",{name:"Log retention (days)",exact:true});
+ const savedDays=await logDays.inputValue(),draftDays=savedDays==="50"?"49":"50";
+ const policyReady=page.getByRole("button",{name:"Save maintenance policy",exact:true,disabled:false});
+ await logDays.fill(draftDays);
+ await page.getByRole("button",{name:"Refresh usage",exact:true}).click();
+ await policyReady.waitFor();
+ assert.equal(await logDays.inputValue(),draftDays);
  await page.getByRole("button",{name:"Clean now",exact:true}).click();
- const janitor=await page.evaluate(()=>window.architect.janitorRun());assert.ok(janitor.last);assert.ok(janitor.activeTemp.startsWith(initialStorage.paths.temp));await assert.rejects(access(staleLog));await assert.rejects(access(manualLog));await access(keepFile);assert.ok(janitor.categories.data.bytes>0);console.log("JANITOR PASS installed executable automatic cleanup, manual cleanup, protected unknown file and storage inventory");
+ await policyReady.waitFor();
+ assert.equal(await logDays.inputValue(),draftDays);
+ await logDays.fill(savedDays);
+ await maintenancePolicy.click();
+ const janitor=await page.evaluate(()=>window.architect.janitorRun());assert.ok(janitor.last);assert.equal(String(janitor.policy.logDays),savedDays);assert.ok(janitor.activeTemp.startsWith(initialStorage.paths.temp));await assert.rejects(access(staleLog));await assert.rejects(access(manualLog));await access(keepFile);assert.ok(janitor.categories.data.bytes>0);console.log("JANITOR PASS installed executable automatic cleanup, manual cleanup, protected unknown file and storage inventory");
  await assertSharedUi(page,"settings",{snapshot:true,app});
  // Bound the multi-process restart journey even if a native dialog blocks Electron.
  const restoreDeadline=setTimeout(()=>{console.error("Restore fixture did not finish within three minutes");process.exit(1);},180000);
