@@ -1,4 +1,4 @@
-//! Resolve the browser fetch function without treating every local named
+//! Resolve immutable URL inputs and the browser fetch function without treating every local named
 //! "fetch" as HTTP. A declaration anywhere in the same scope shadows the
 //! global, even when it follows the call. Only follow direct const aliases.
 use std::collections::{HashMap, HashSet};
@@ -7,6 +7,7 @@ use tree_sitter::Node;
 #[derive(Copy, Clone)]
 enum Binding<'t> {
     Local,
+    Constant(Node<'t>),
     Fetch(&'static str, Node<'t>),
 }
 
@@ -111,18 +112,16 @@ impl<'s, 't> Bindings<'s, 't> {
         src: &'s str,
         owner: Node,
         name: Node,
-        alias: Option<(&'static str, Node<'t>)>,
+        binding: Option<Binding<'t>>,
     ) -> Option<()> {
         if self.entries.len() >= 8192 {
             return None;
         }
         let key = &src[name.byte_range()];
-        let binding = if let Some((name, init)) = alias {
+        let binding = binding.unwrap_or(Binding::Local);
+        if matches!(binding, Binding::Fetch(..)) {
             self.aliases.insert(key);
-            Binding::Fetch(name, init)
-        } else {
-            Binding::Local
-        };
+        }
         self.entries
             .entry((owner.id(), key))
             .and_modify(|v| *v = Binding::Local)
@@ -144,8 +143,11 @@ impl<'s, 't> Bindings<'s, 't> {
         let bind = |this: &mut Self, child| this.pattern(src, owner, child, None, depth + 1);
         match pattern.kind() {
             "identifier" | "shorthand_property_identifier_pattern" => {
-                let alias = init.and_then(|n| Some((alias(n, src)?, n)));
-                self.bind(src, owner, pattern, alias)?;
+                let binding = init.map(|n| match alias(n, src) {
+                    Some(global) => Binding::Fetch(global, n),
+                    None => Binding::Constant(n),
+                });
+                self.bind(src, owner, pattern, binding)?;
             }
             "object_pattern" | "array_pattern" | "formal_parameters" => {
                 let origin = init
@@ -154,7 +156,7 @@ impl<'s, 't> Bindings<'s, 't> {
                 let mut c = pattern.walk();
                 for child in pattern.named_children(&mut c) {
                     if let Some((origin, name)) = origin.zip(fetch_property(child, src)) {
-                        self.bind(src, owner, name, Some(origin))?;
+                        self.bind(src, owner, name, Some(Binding::Fetch(origin.0, origin.1)))?;
                     } else {
                         bind(self, child)?;
                     }
@@ -247,9 +249,9 @@ impl<'s, 't> Bindings<'s, 't> {
         Some(())
     }
 
-    pub(super) fn collect(root: Node<'t>, src: &'s str) -> Option<Self> {
+    pub(super) fn collect(root: Node<'t>, src: &'s str, jsx: bool) -> Option<Self> {
         let mut bindings = Self::default();
-        if !src.contains("fetch") {
+        if !jsx && !src.contains("fetch") {
             return Some(bindings);
         }
         let mut cursor = root.walk();
@@ -280,6 +282,13 @@ impl<'s, 't> Bindings<'s, 't> {
         Some(Binding::Local)
     }
 
+    pub(super) fn initializer(&self, n: Node, src: &str) -> Option<Node<'t>> {
+        match self.lookup(n, &src[n.byte_range()])? {
+            Binding::Constant(init) if init.end_byte() <= n.start_byte() => Some(init),
+            _ => None,
+        }
+    }
+
     pub(super) fn is_fetch(&self, callee: Node, src: &str) -> bool {
         if callee.kind() == "identifier" {
             let key = &src[callee.byte_range()];
@@ -288,7 +297,7 @@ impl<'s, 't> Bindings<'s, 't> {
             }
             match self.lookup(callee, key) {
                 None => key == "fetch",
-                Some(Binding::Local) => false,
+                Some(Binding::Local | Binding::Constant(_)) => false,
                 Some(Binding::Fetch(name, init)) => {
                     init.end_byte() <= callee.start_byte() && self.lookup(init, name).is_none()
                 }

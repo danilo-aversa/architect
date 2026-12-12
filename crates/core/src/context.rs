@@ -603,7 +603,12 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             ensure!(a["kind"]!="Rule","Standing rules are authored in the desktop app");
             let mut v=a.clone();v["visibility"]=json!("AI");v["revision"]=Value::Null;
             if let Ok(existing)=visible_note(c,p,n){
-                ensure!(["title","kind","summary","body","provenance","occurredOn"].iter().all(|k|existing[*k]==v[*k]),"Record ID already used; retrieve current record");
+                // Compare the values that the original save actually persisted.
+                let title = note_title(a)?;
+                let occurred = chronology::event_date(a, s(a, "kind")?)?;
+                ensure!(existing["title"] == title && existing["occurredOn"].as_str() == occurred
+                    && ["kind","summary","body","provenance"].iter().all(|k| existing[*k] == a[*k]),
+                    "Record ID already used; retrieve current record");
                 return Ok(receipt(&existing));
             }
             Ok(receipt(&save_note(c,&v)?))
@@ -1252,6 +1257,35 @@ mod tests{
         assert_eq!(legacy["nextSince"], "2");
         let replay = changes(&c, &json!({"projectId":p,"since":"start"})).unwrap();
         assert_eq!(replay["items"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn create_retries_compare_the_persisted_title_and_event_date() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c, "Dispatch");
+        let mut failed = Vec::new();
+        for (title, kind, date) in [
+            ("  Route schedule 🚚  ", "Decision", Value::Null),
+            ("Fallback policy", "Decision", json!("2026-12-01")),
+            ("\tFirst dispatch\n", "Event", json!("2026-12-01")),
+        ] {
+            let id = Uuid::new_v4().to_string();
+            let mut request = json!({"projectId":p,"id":id,"kind":kind,"title":title,
+                "body":"A scheduled run","summary":"Dispatch","provenance":"Declared","occurredOn":date});
+            let first = dispatch(c, "context.create", &request)?;
+            if dispatch(c, "context.create", &request).ok() != Some(first) { failed.push(title); }
+            let note = get_note(c, &p, &id)?;
+            assert_eq!(note["revision"], "1");
+            assert_eq!(note["title"], title.trim());
+            assert_eq!(note["occurredOn"].is_string(), kind == "Event");
+            request["title"] = json!(format!("{}{}", " ".repeat(512), title));
+            assert!(dispatch(c, "context.create", &request).is_err());
+            request["title"] = json!(title.trim());
+            request["body"] = json!("A scheduled run ");
+            assert!(dispatch(c, "context.create", &request).is_err());
+        }
+        assert!(failed.is_empty(), "identical retries failed for {failed:?}");
+        Ok(())
     }
 
     #[test]fn search_cursor_and_idempotent_create(){
