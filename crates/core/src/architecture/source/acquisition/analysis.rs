@@ -202,22 +202,78 @@ fn fetch_prefix<'a>(n: Node, src: &'a str) -> Option<&'a str> {
     .then_some(prefix)
 }
 
+fn value_wrapper(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "parenthesized_expression"
+            | "await_expression"
+            | "as_expression"
+            | "satisfies_expression"
+            | "non_null_expression"
+    )
+}
+
 fn outer_value(mut node: Node) -> Node {
     for _ in 0..12 {
-        let Some(parent) = node.parent() else { break };
-        if !matches!(
-            parent.kind(),
-            "parenthesized_expression"
-                | "await_expression"
-                | "as_expression"
-                | "satisfies_expression"
-                | "non_null_expression"
-        ) {
+        let Some(parent) = node.parent().filter(|n| value_wrapper(*n)) else {
             break;
-        }
+        };
         node = parent;
     }
     node
+}
+
+// Collect uses of one local, sharing the same budget across fetch, response
+// and JSON. Do not mix in shadowed names from nested scopes.
+fn local_refs<'t>(
+    statement: Node<'t>,
+    name: Node,
+    src: &str,
+    budget: &mut usize,
+    found: &mut Vec<Node<'t>>,
+) -> Option<()> {
+    let mut cursor = statement.walk();
+    'visit: loop {
+        *budget = budget.checked_sub(1)?;
+        let n = cursor.node();
+        if n.kind() == "identifier" && src[n.byte_range()] == src[name.byte_range()] {
+            let usage = outer_value(n);
+            if let Some(parent) = usage.parent() {
+                let written = matches!(
+                    parent.kind(),
+                    "assignment_expression" | "augmented_assignment_expression"
+                ) && parent.child_by_field_name("left") == Some(usage);
+                if written || parent.kind() == "update_expression" {
+                    return None;
+                }
+            }
+            found.push(usage);
+        }
+        let nested = matches!(
+            n.kind(),
+            "function_expression"
+                | "function_declaration"
+                | "generator_function_declaration"
+                | "class_declaration"
+                | "catch_clause"
+                | "for_statement"
+                | "for_in_statement"
+                | "generator_function"
+                | "arrow_function"
+                | "method_definition"
+                | "class"
+                | "type_annotation"
+        ) || (n.kind() == "statement_block" && n != statement);
+        if !nested && cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                break 'visit;
+            }
+        }
+    }
+    Some(())
 }
 
 // Follow just one immutable binding in the same statement list. The response
@@ -253,32 +309,7 @@ fn uses<'t>(value: Node<'t>, src: &str, budget: &mut usize) -> Option<Vec<Node<'
         ) {
             continue;
         }
-        let mut cursor = statement.walk();
-        'visit: loop {
-            *budget = budget.checked_sub(1)?;
-            let n = cursor.node();
-            if n.kind() == "identifier" && src[n.byte_range()] == src[name.byte_range()] {
-                found.push(outer_value(n));
-            }
-            if !matches!(
-                n.kind(),
-                "statement_block"
-                    | "function_expression"
-                    | "generator_function"
-                    | "arrow_function"
-                    | "method_definition"
-                    | "class"
-                    | "type_annotation"
-            ) && cursor.goto_first_child()
-            {
-                continue;
-            }
-            while !cursor.goto_next_sibling() {
-                if !cursor.goto_parent() {
-                    break 'visit;
-                }
-            }
-        }
+        local_refs(statement, name, src, budget, &mut found)?;
         if statement.kind() == "return_statement" {
             break;
         }
@@ -295,6 +326,115 @@ fn property<'a>(object: Node, src: &'a str) -> Option<&'a str> {
     Some(&src[member.child_by_field_name("property")?.byte_range()])
 }
 
+fn method<'t>(object: Node<'t>, src: &str, name: &str) -> Option<Node<'t>> {
+    if property(object, src) != Some(name) {
+        return None;
+    }
+    let member = object.parent()?;
+    let call = member.parent()?;
+    (call.kind() == "call_expression" && call.child_by_field_name("function") == Some(member))
+        .then_some(call)
+}
+
+// Recognize the success handler without interpreting its body or guessing
+// at external helpers. Skip defaults, rest parameters and recovery branches.
+fn then_handler<'t>(object: Node<'t>, src: &str) -> Option<(Node<'t>, Node<'t>, Node<'t>)> {
+    let call = method(object, src, "then")?;
+    let args = call.child_by_field_name("arguments")?;
+    if args.named_child_count() != 1 {
+        return None;
+    }
+    let handler = args.named_child(0)?;
+    if !matches!(handler.kind(), "arrow_function" | "function_expression") {
+        return None;
+    }
+    let param = if let Some(parameter) = handler.child_by_field_name("parameter") {
+        parameter
+    } else {
+        let parameters = handler.child_by_field_name("parameters")?;
+        if parameters.named_child_count() != 1 {
+            return None;
+        }
+        let p = parameters.named_child(0)?;
+        if p.kind() == "required_parameter" && p.child_by_field_name("value").is_none() {
+            p.child_by_field_name("pattern")?
+        } else {
+            p
+        }
+    };
+    if !matches!(param.kind(), "identifier" | "object_pattern") {
+        return None;
+    }
+    Some((call, param, handler.child_by_field_name("body")?))
+}
+
+// A common HTTP status guard throws before the JSON return. Accept only the
+// direct check on this response, with no alternate return value or mutation.
+fn status_guard(guard: Node, param: Node, src: &str) -> Option<()> {
+    if guard.kind() != "if_statement" || guard.child_by_field_name("alternative").is_some() {
+        return None;
+    }
+    let condition = guard.child_by_field_name("condition")?.named_child(0)?;
+    if condition.kind() != "unary_expression"
+        || condition.child_by_field_name("operator")?.kind() != "!"
+    {
+        return None;
+    }
+    let ok = condition.child_by_field_name("argument")?;
+    let object = ok.child_by_field_name("object")?;
+    if object.kind() != "identifier"
+        || src[object.byte_range()] != src[param.byte_range()]
+        || property(object, src) != Some("ok")
+    {
+        return None;
+    }
+    let mut fail = guard.child_by_field_name("consequence")?;
+    if fail.kind() == "statement_block" && fail.named_child_count() == 1 {
+        fail = fail.named_child(0)?;
+    }
+    (fail.kind() == "throw_statement").then_some(())
+}
+
+// Only pass through a decoder returning exactly its parameter's JSON. A
+// transformed result is a different object, even if it has similar fields.
+fn json_value<'t>(response: Node<'t>, src: &str) -> Option<Node<'t>> {
+    if let Some(decoded) = method(response, src, "json") {
+        return Some(decoded);
+    }
+    let (call, param, mut body) = then_handler(response, src)?;
+    if param.kind() != "identifier" {
+        return None;
+    }
+    if body.kind() == "statement_block" {
+        let ret = match body.named_child_count() {
+            1 => body.named_child(0)?,
+            2 => {
+                status_guard(body.named_child(0)?, param, src)?;
+                body.named_child(1)?
+            }
+            _ => return None,
+        };
+        if ret.kind() != "return_statement" {
+            return None;
+        }
+        body = ret.named_child(0)?;
+    }
+    for _ in 0..12 {
+        if !value_wrapper(body) {
+            break;
+        }
+        body = body.named_child(0)?;
+    }
+    let receiver = body
+        .child_by_field_name("function")?
+        .child_by_field_name("object")?;
+    (receiver.kind() == "identifier"
+        && src[receiver.byte_range()] == src[param.byte_range()]
+        && method(receiver, src, "json") == Some(body)
+        && body.child_by_field_name("arguments")?.named_child_count() == 0)
+        .then_some(call)
+}
+
 // Only infer an envelope when a JSON consumer selects one known list field.
 fn response_field<'a>(n: Node, src: &'a str, endpoint: &str) -> Option<&'a str> {
     let collection = endpoint.rsplit('/').next()?;
@@ -306,29 +446,37 @@ fn response_field<'a>(n: Node, src: &'a str, endpoint: &str) -> Option<&'a str> 
     };
     let mut budget = 768;
     for response in uses(n, src, &mut budget)? {
-        if property(response, src) != Some("json") {
+        let Some(decoded) = json_value(response, src) else {
             continue;
-        }
-        let member = response.parent()?;
-        let call = member.parent()?;
-        if call.kind() != "call_expression" || call.child_by_field_name("function") != Some(member)
-        {
-            continue;
-        }
-        for decoded in uses(call, src, &mut budget)? {
-            if let Some(key) = property(decoded, src) {
-                observe(key);
-            } else if let Some(binding) = decoded
-                .parent()
-                .filter(|n| n.kind() == "variable_declarator")
-            {
-                let pattern = binding.child_by_field_name("name")?;
-                if pattern.kind() == "object_pattern" {
-                    let mut cursor = pattern.walk();
-                    for field in pattern.named_children(&mut cursor) {
-                        let key = field.child_by_field_name("key").unwrap_or(field);
-                        observe(&src[key.byte_range()]);
+        };
+        for value in uses(decoded, src, &mut budget)? {
+            let pattern = if let Some((_, parameter, body)) = then_handler(value, src) {
+                if parameter.kind() == "identifier" {
+                    let mut refs = vec![];
+                    local_refs(body, parameter, src, &mut budget, &mut refs)?;
+                    for usage in refs {
+                        if let Some(key) = property(usage, src) {
+                            observe(key);
+                        }
                     }
+                    continue;
+                }
+                Some(parameter)
+            } else if let Some(key) = property(value, src) {
+                observe(key);
+                continue;
+            } else {
+                value
+                    .parent()
+                    .filter(|n| n.kind() == "variable_declarator")
+                    .and_then(|n| n.child_by_field_name("name"))
+            };
+            if let Some(pattern) = pattern.filter(|n| n.kind() == "object_pattern") {
+                let mut cursor = pattern.walk();
+                for field in pattern.named_children(&mut cursor) {
+                    budget = budget.checked_sub(1)?;
+                    let key = field.child_by_field_name("key").unwrap_or(field);
+                    observe(&src[key.byte_range()]);
                 }
             }
         }
@@ -757,6 +905,54 @@ mod tests {
             BTreeSet::from(["/static/list.json".into()])
         );
         assert!(facts.dynamic);
+    }
+
+    #[test]
+    fn promise_decoders_follow_local_success_callbacks_without_guessing() {
+        let (_, facts) = inspect(
+            "app.ts",
+            r#"
+            fetch("/api/tasks").then(r=>r.json()).then(data=>render(data.items));
+            const response = window.fetch("/api/customers?page=2");
+            response.then(async (r:Response) => {return await r.json();})
+                .then(({customers: people, total})=>render(people,total));
+            const payload = await fetch("/api/jobs").then(function(raw){return raw.json()});
+            show(payload.records);
+            fetch("/api/events").then(r=>r.json()).then(function(result) {
+                const title=result.rows.map(row=>row.title);
+                const nested=(result:any)=>result.items;
+                render(title);
+            });
+            const catalog = await fetch("/api/catalog");
+            catalog.json().then(({results})=>render(results));
+            fetch("/api/feed").then(r=>{if(!r.ok){throw Error("offline")} return r.json()}).then(p=>show(p.data));
+            fetch("/api/fake").then(r=>{if(!r.ok)return external; return r.json()}).then(p=>show(p.data));
+            fetch("/api/ignored").then(r=>other.json()).then(x=>x.rows);
+            fetch("/api/nojson").then(r=>r.text()).then(x=>x.data);
+            fetch("/api/primitive").then(r=>r.json()).then(xs=>xs.map(x=>x.records));
+            fetch("/api/shadow").then(r=>r.json()).then(p=>items.map(p=>p.data));
+            fetch("/api/conflict").then(r=>r.json()).then(p=>render(p.results,p.rows));
+            fetch("/api/changed").then(r=>r.json()).then(p=>{p=mock; render(p.rows)});
+            fetch("/api/rejected").then(r=>r.json(),fail).then(x=>x.data);
+            fetch("/api/wrapped").then(r=>wrap(r.json())).then(data=>render(data.rows));
+            fetch("/api/unrelated").then(r=>{r.json();return external}).then(p=>p.rows);
+            fetch("/api/outer").then(r=>r.json()).then(p=>() => p.items);
+        "#,
+        )
+        .unwrap();
+        assert_eq!(
+            facts.envelopes,
+            BTreeSet::from([
+                ("/api/tasks".into(), "items".into()),
+                ("/api/customers".into(), "customers".into()),
+                ("/api/jobs".into(), "records".into()),
+                ("/api/events".into(), "rows".into()),
+                ("/api/feed".into(), "data".into()),
+                ("/api/catalog".into(), "results".into()),
+            ])
+        );
+        let long=format!("fetch('/api/huge').then(r=>r.json()).then(data=>{{render(data.items);{}render(data.rows);}});","work();".repeat(900));
+        assert!(inspect("app.js", &long).unwrap().1.envelopes.is_empty());
     }
 
     #[test]
