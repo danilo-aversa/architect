@@ -90,7 +90,7 @@ pub(super) fn field_window(a:&Value,field:&str,value:&Value,mut meta:Value)->Res
         candidate
     }, "field window")
 }
-fn check_revision(a:&Value,v:&Value)->Result<()>{
+pub(super) fn check_revision(a:&Value,v:&Value)->Result<()>{
     if let Some(expected)=a.get("revision").and_then(Value::as_str){ensure!(v["revision"]==expected,"Record changed; retrieve current revision");}Ok(())
 }
 fn collaboration(c:&mut Connection,m:&str,a:&Value)->Result<Value>{

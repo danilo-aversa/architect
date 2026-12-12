@@ -487,7 +487,13 @@ struct GithubDetail {
     field:Option<String>,revision:Option<String>,body_offset:Option<u64>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct CurrentChat {revision:Option<String>,field:Option<String>,body_offset:Option<u64>,budget_bytes:Option<u32>}
+struct CurrentChat {
+    revision: Option<String>,
+    /// Use handoffNote for handoffNoteOnRequest, or a name in detailFields. Continue at nextOffset with the slot revision.
+    field: Option<String>,
+    body_offset: Option<u64>,
+    budget_bytes: Option<u32>,
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct StartAssignment {request_id:String,revision:String}

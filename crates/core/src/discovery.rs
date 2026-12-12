@@ -313,9 +313,13 @@ fn reserve_rules(result: &mut Value, page: &mut Value, query: Option<&str>, budg
 // Explicit task context: authoritative Work Item plus direct authored links,
 // then optional lexical discovery. One response budget, no execution gate.
 pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
+    task_for(c,a,None)
+}
+
+pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> Result<Value> {
     let p=id(a,"projectId")?;let b=context::budget(a);
     let scope=a.get("grant").ok_or_else(||anyhow!("Task context requires a connection grant"))?;
-    let worker=a.get("boundSlotId").and_then(Value::as_str);
+    let worker = bound.map(|slot| id(slot,"id")).transpose()?;
     ensure!(scope["collaboration"]==true||worker.is_some(),"Work sharing not enabled");
     let work_id=collaboration::work_read_id(c,p,a,worker)?;
     let w=work_id.as_str();
@@ -468,6 +472,22 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
             spare = spare.saturating_sub(context::wire_size(item)?.saturating_sub(before));
         }
         shared::fit_work_fields(&mut result["work"], &work, clipped, spare)?;
+    }
+    if let Some(slot) = bound.filter(|_| result["chat"].is_object()) {
+        let note = collaboration::handoff_note(c,slot)?;
+        if !note.is_null() {
+            // Preserve selected references and the cursor margin. Only an
+            // already clipped objective can give up part of its preview.
+            let used = context::wire_size(&result)?;
+            let target = used.max(b.saturating_sub(256));
+            let len = result["work"]["objectiveExcerpt"].as_str().map_or(0,str::len);
+            let reclaim = if len < s(&work,"objective")?.len() { len / 2 } else { 0 };
+            coordinator_api::show_handoff(note,&mut result,"chat",b.max(used + reclaim))?;
+            let excess = context::wire_size(&result)?.saturating_sub(target);
+            if excess > 0 && reclaim > 0 {
+                result["work"]["objectiveExcerpt"] = json!(clip("objective",len - excess.min(reclaim)));
+            }
+        }
     }
     let reply=packet::finish(result,scope,&query,a["knownPacketRevision"].as_str(),b)?;
     context::with_resume_cursor(reply,position,b)
