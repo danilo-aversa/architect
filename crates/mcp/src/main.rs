@@ -161,7 +161,7 @@ struct Detail {
     /// Read one field in value. Continue at nextOffset with the same field and revision.
     #[serde(skip_serializing_if="Option::is_none")] field:Option<KnowledgeTextField>,
     #[serde(skip_serializing_if="Option::is_none")] revision:Option<String>,
-    /// Compare body lines with this AI-visible baseline revision. The response is a zero-context unified diff.
+    /// Shared baseline for bodyDiff. First page adds metadataChanges and a visible supersededBy when space allows.
     #[serde(skip_serializing_if="Option::is_none")] since_revision:Option<String>,
     /// UTF-8 byte offset within the diff. Continue with the same baseline and returned revision.
     #[serde(skip_serializing_if="Option::is_none")] diff_offset:Option<u64>,
@@ -715,7 +715,7 @@ impl Architect {
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
     #[tool(description="Find relevant AI-visible knowledge in the connected project. A hit’s truncatedFields lists shortened title or summary text. Use bodyOffset and revision for its source passage.")]
     async fn search_knowledge(&self, Parameters(a):Parameters<Search>)->CallToolResult {self.call("context.search",a).await}
-    #[tool(description="Read AI-visible metadata by id. Use field=title, summary or body for text, bodyOffset alone for body with metadata, or sinceRevision for a bodyDiff.")]
+    #[tool(description="Read shared metadata by id. Choose field=title, summary or body, bodyOffset for text with metadata, or sinceRevision for changes.")]
     async fn get_knowledge(&self, Parameters(a):Parameters<Detail>)->CallToolResult {self.call("context.get",a).await}
     #[tool(description="Read AI-visible Knowledge changes. Use resumeCursor as since, or start to replay. Continue with nextSince and unchanged until and mode.")]
     async fn knowledge_changes(&self, Parameters(a):Parameters<Changes>)->CallToolResult {self.call("context.changes",a).await}

@@ -787,6 +787,46 @@ mod tests{
     }
 
     #[test]
+    fn body_comparisons_signal_changed_metadata_and_only_visible_successors() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let p = project(c,"Seasonal timetable");
+        let mut note = add(c,&p,"Timetable","AI","Published");
+        let mut args = json!({"projectId":p,"id":note["id"],"sinceRevision":"1","budgetBytes":600});
+        note["kind"] = json!("Event");
+        note["occurredOn"] = json!("2026-10-25");
+        let mut event = save_note(c,&note)?;
+        let page = get(c,&args)?;
+        assert_eq!(page["bodyDiff"],"");
+        assert_eq!(page["metadataChanges"],json!({"kind":"Event","occurredOn":"2026-10-25"}));
+        event["summary"] = json!("🚉".repeat(300));
+        event["body"] = json!("Next service\n".repeat(100));
+        let edited = save_note(c,&event)?;
+        let small = get(c,&args)?;
+        assert_eq!(small["detailOnRequest"],true);
+        assert!(small["nextOffset"].is_number());
+        args["diffOffset"] = small["nextOffset"].clone();
+        args["revision"] = edited["revision"].clone();
+        let continuation = get(c,&args)?;
+        assert!(continuation.get("metadataChanges").is_none());
+        assert!(continuation.get("detailOnRequest").is_none());
+
+        let decision = |title:&str| json!({"projectId":p,"id":Uuid::new_v4().to_string(),
+            "title":title,"kind":"Decision","provenance":"Declared","summary":"","body":"Stay open","visibility":"AI"});
+        let prior = save_note(c,&decision("November"))?;
+        let next = save_note(c,&decision("December"))?;
+        super::super::dispatch(c,"decision.supersede",&json!({"projectId":p,"id":prior["id"],
+            "linkId":Uuid::new_v4().to_string(),"revision":"1","successorId":next["id"],
+            "successorRevision":"1","rationale":"Timetable change"}))?;
+        let query = json!({"projectId":p,"id":prior["id"],"sinceRevision":"1"});
+        let diff = get(c,&query)?;
+        assert_eq!(diff["bodyDiff"],"");
+        assert_eq!(diff["supersededBy"]["id"],next["id"]);
+        archive_note(c,&json!({"projectId":p,"id":next["id"],"revision":"2"}),true)?;
+        assert_eq!(get(c,&query)?.get("supersededBy"),Some(&Value::Null));
+        Ok(())
+    }
+
+    #[test]
     fn exact_body_edits_preserve_unquoted_text_and_reject_ambiguous_or_stale_writes() {
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c,"Authoring");

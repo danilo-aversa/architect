@@ -6,7 +6,10 @@ use std::path::PathBuf;
 const MAGIC:i64=0x4152504b;
 const TABLES:&[(&str,&str)]=&[
  ("knowledge_collections","project_id=?1"),("notes","project_id=?1"),("note_collection_positions","project_id=?1"),("note_history","project_id=?1"),("github_event_sources","project_id=?1"),("changes","project_id=?1"),("ai_changes","project_id=?1"),
- ("work_items","project_id=?1"),("chat_slots","project_id=?1"),("chat_conversations","project_id=?1"),("chat_events","project_id=?1"),
+ ("work_items","project_id=?1"),("chat_slots","project_id=?1"),("chat_conversations","project_id=?1"),
+ // Chat history uses insertion order, including events with identical timestamps.
+ // Keep that order when both staging the package and importing it into a workspace.
+ ("chat_events","project_id=?1 ORDER BY rowid"),
  ("registers","project_id=?1"),("register_views","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),("register_columns","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),
  ("register_rows","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),("register_cells","register_id IN (SELECT id FROM registers WHERE project_id=?1)"),
  ("architecture_entities","project_id=?1"),("architecture_edges","project_id=?1"),("architecture_history","project_id=?1"),
@@ -137,6 +140,37 @@ mod tests{
   assert_eq!(get_note(&target,&p,&id).unwrap()["body"],"Unicode 🌊");
   let backup=d.0.join("backup.sqlite");backup::create(&source,&backup).unwrap();assert!(import(&mut target,&backup).is_err());
  }
+ #[test]
+ fn chat_history_keeps_event_order_through_portable_transfer() -> Result<()> {
+    let dir = Scratch::create()?;
+    let path = dir.0.join("chat.sqlite");
+    let mut source = init(Connection::open_in_memory()?)?;
+    let project = dispatch(&mut source, "project.create", &json!({"name":"Dispatch"}))?;
+    let p = project["id"].as_str().unwrap();
+    let id = Uuid::new_v4().to_string();
+    let mut chat = dispatch(&mut source, "chat.create", &json!({
+        "projectId":p,"id":id,"requestId":Uuid::new_v4().to_string(),
+        "label":"Queue","role":"Maintainer","area":"Scheduler","provider":"ChatGPT","link":""
+    }))?;
+    for action in ["chat.suspend", "chat.resume"] {
+        chat = dispatch(&mut source, action, &json!({
+            "projectId":p,"id":id,"requestId":Uuid::new_v4().to_string(),
+            "conversationId":chat["conversationId"],"revision":chat["revision"]
+        }))?;
+    }
+    // Two actions share a clock tick. The later one still comes first in history.
+    source.execute("UPDATE chat_events SET at=CASE WHEN kind='Created' THEN '2026-01-01T10:00:00Z' ELSE '2026-01-01T10:00:01Z' END WHERE project_id=?", [p])?;
+    let history = json!({"projectId":p,"id":id});
+    let before = dispatch(&mut source, "chat.history", &history)?;
+    export(&source, p, &path, false)?;
+    let mut target = init(Connection::open_in_memory()?)?;
+    import(&mut target, &path)?;
+    let after = dispatch(&mut target, "chat.history", &history)?;
+    assert_eq!(after["items"][0]["kind"], "Resumed");
+    assert_eq!(after, before);
+    Ok(())
+ }
+
  #[test]fn reject_cross_project_reference_and_rollback(){
   let d=Scratch::create().unwrap();let file=d.0.join("invalid.sqlite");
   let mut c=init(Connection::open_in_memory().unwrap()).unwrap();

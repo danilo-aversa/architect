@@ -480,6 +480,22 @@ pub(crate) fn read_owned_tree(c: &Connection, p: &str, i: &str, revision: &str, 
             params![offset as i64 + 1, n, p, hash],
             |r| r.get(0),
         )?;
+        // The acquired browser compiler asks for inline script ranges only
+        // on the first read of a changed document. Use bytes from the same
+        // content hash even when the file needs several transport windows.
+        if offset == 0 && a["includeScriptRanges"] == true
+            && matches!(path.rsplit('.').next(), Some("html" | "htm")) {
+            let whole;
+            let source = if bytes.len() == size { &bytes } else {
+                whole = blob(c,p,&hash)?;
+                &whole
+            };
+            if let Ok(html) = std::str::from_utf8(source) {
+                let (at, modules) = acquisition::script_ranges(html);
+                meta["fixtureAt"] = json!(at);
+                meta["inlineModules"] = json!(modules);
+            }
+        }
         meta["path"] = json!(path);
         meta["hash"] = json!(hash);
         meta["size"] = json!(size);

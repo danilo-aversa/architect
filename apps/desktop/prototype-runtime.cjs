@@ -173,8 +173,8 @@ class PrototypeRuntime{
      const revision=/^\/\.architect\/r\/(\d+)\//.exec(u.pathname)?.[1];
      if(record.revisions.get(revision)?.layouts.has(u.href))allowed=false;
     }
-    // Inline HTML modules bypass the compiler. Only redirect same-origin
-    // script requests, leaving fetches and media with the same URL alone.
+    // Computed imports and classic scripts can bypass the compiler. Only
+    // redirect same-origin scripts, leaving fetches and media alone.
     if(allowed&&d.resourceType==="script"&&/^\?(raw|url|inline)$/.test(u.search)&&record.revisions.get(record.current)?.webRoot!==undefined){
      u.search="?module="+u.search.slice(1);
      return callback({redirectURL:u.href});
@@ -269,15 +269,22 @@ class PrototypeRuntime{
     // Imported library modules may carry nested acquisition baselines.
     if(/(?:^|\/)\.acquired\/[a-f0-9]{64}\.base$/.test(f.path))continue;
     if(files.has(f.path)||!Number.isSafeInteger(f.size)||f.size<0||(total+=f.size)>limits.bytes)throw Error("Source tree exceeds the configured build size");
-    const previous=prior?.raw.get(f.path);let bytes;
-    if(previous?.hash===f.hash)bytes=previous.bytes;else{
+    const previous=prior?.raw.get(f.path);
+    const html=manifest?.provenance?.acquisition==="repository-v1"&&/\.html?$/i.test(f.path);
+    let bytes,inlineModules,fixtureAt;
+    if(previous?.hash===f.hash&&(!html||previous.inlineModules)){
+     bytes=previous.bytes;
+     if(html){inlineModules=previous.inlineModules;fixtureAt=previous.fixtureAt;}
+    }else{
      const parts=[];let cursor=0;
-     while(cursor<f.size){const block=await read({path:f.path,offset:cursor,limit:262144,encoding:"hex"});check();
+     while(cursor<f.size){
+      const block=await read({path:f.path,offset:cursor,limit:262144,encoding:"hex",...(html&&!cursor?{includeScriptRanges:true}:{})});check();
+      if(html&&!cursor){inlineModules=block.inlineModules??[];fixtureAt=block.fixtureAt;}
       if(block.hash!==f.hash||block.offset!==cursor||typeof block.hex!=="string"||!block.hex.length||block.hex.length%2)throw Error("Incomplete source read: "+f.path);
       const part=Buffer.from(block.hex,"hex");if(!part.length||cursor+part.length>f.size)throw Error("Invalid source bytes");parts.push(part);cursor+=part.length;}
      bytes=Buffer.concat(parts,f.size);if(digest(bytes)!==f.hash)throw Error("Source hash mismatch: "+f.path);
     }
-    hashes.set(f.path,f.hash);files.set(f.path,{path:f.path,bytes,hash:f.hash,mime:mimeFor(f.path)});
+    hashes.set(f.path,f.hash);files.set(f.path,{path:f.path,bytes,hash:f.hash,mime:mimeFor(f.path),inlineModules,fixtureAt});
    }if(page.nextOffset!=null&&page.nextOffset<=offset)throw Error("Invalid tree cursor");offset=page.nextOffset;
   }while(offset!=null);
   if(!manifest?.entry||!files.has(manifest.entry))throw Error("Missing source entry");return {manifest,files,total,rootHash};
@@ -317,9 +324,15 @@ class PrototypeRuntime{
    if(old){await this.available(p,valid);priorScope.current=p.revision;return info(old);}
    const {manifest,files:raw,total,rootHash}=await this.snapshot(p,valid,prior);valid();
    const v=this.vendorData().manifest,oldCache=prior?.transforms||new Map();
-   const built=await compiler([...raw.values()].filter(f=>JS.test(f.path)).map(f=>({...f})).concat([...raw.values()].filter(f=>!JS.test(f.path)).map(({path,hash,bytes})=>({path,hash,...(path.startsWith("vendor/")&&path.endsWith("/package.json")?{bytes}:{})}))),manifest,v,[...oldCache.keys()],ticket.signal);valid();
+   const inputs=[...raw.values()].map(({path,hash,bytes,inlineModules})=>{
+    if(JS.test(path)||inlineModules?.length||path.startsWith("vendor/")&&path.endsWith("/package.json")){
+     return {path,hash,bytes,inlineModules};
+    }
+    return {path,hash};
+   });
+   const built=await compiler(inputs,manifest,v,[...oldCache.keys()],ticket.signal);valid();
    const files=new Map(raw),compiled=new Map(built.output),transforms=new Map();
-   for(const [path,key] of built.keys){const code=compiled.get(key)??oldCache.get(key);transforms.set(key,code);files.set(path,{...raw.get(path),mime:"text/javascript",bytes:Buffer.from(code)});}
+   for(const [path,key] of built.keys){const code=compiled.get(key)??oldCache.get(key);transforms.set(key,code);files.set(path,{...raw.get(path),mime:JS.test(path)?"text/javascript":"text/html",bytes:Buffer.from(code)});}
    const moduleEntry=JS.test(manifest.entry);if(!moduleEntry&&!/\.html?$/i.test(manifest.entry))throw Error("Entry must be HTML or a web module");
    const page=moduleEntry?".architect-entry.html":manifest.entry;
    if(moduleEntry&&raw.has(page))throw Error("Entry path conflicts with generated module document");
@@ -334,13 +347,15 @@ class PrototypeRuntime{
     // Load editable, guest-only fixtures before the application's first script.
     // Original HTML and source positions remain identical in the revision store.
     if(files.has("architect-fixture.js")){
-     const inject=(source,path)=>{
-      const tag='<script src="'+"../".repeat(path.split("/").length-1)+'architect-fixture.js"></script>';
-      const index=source.search(/<script[\s>]|<\/head\s*>|<body[\s>]/i);
-      return index<0?tag+source:source.slice(0,index)+tag+source.slice(index);
+     const inject=(source,path,at)=>{
+      const tag=Buffer.from('<script src="'+"../".repeat(path.split("/").length-1)+'architect-fixture.js"></script>');
+      // The first real head, body or script precedes every rewritten module.
+      // Byte offsets remain valid after compilation even with non-ASCII text.
+      const index=Number.isSafeInteger(at)?at:0;
+      return Buffer.concat([source.subarray(0,index),tag,source.subarray(index)]);
      };
-     if(moduleEntry)html=inject(html,page);
-     for(const [path,f] of files)if(/\.html?$/i.test(path))files.set(path,{...f,bytes:Buffer.from(inject(f.bytes.toString("utf8"),path))});
+     if(moduleEntry)html=inject(Buffer.from(html),page,html.indexOf("</head>")).toString("utf8");
+     for(const [path,f] of files)if(/\.html?$/i.test(path))files.set(path,{...f,bytes:inject(f.bytes,path,f.fixtureAt)});
     }
    }
    const catalogue=require("./lab-source-interactions.cjs").readCatalogue(raw.get("architect-preview.json")?.bytes);

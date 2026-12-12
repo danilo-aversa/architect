@@ -60,25 +60,66 @@ pub(super) fn read(c: &Connection, a: &Value, current: &Value) -> Result<Value> 
         "Supply the record revision for diff continuation"
     );
 
-    let baseline: String = c.query_row(
-        "SELECT json_extract(snapshot,'$.body') FROM note_history
-         WHERE project_id=? AND note_id=? AND revision=?
+    let (body, metadata): (String, Option<String>) = c.query_row(
+        "SELECT json_extract(snapshot,'$.body'),
+                CASE WHEN ?4 THEN json_remove(snapshot,'$.body') END
+         FROM note_history WHERE project_id=?1 AND note_id=?2 AND revision=?3
            AND json_extract(snapshot,'$.visibility')='AI' AND json_extract(snapshot,'$.archived')=0",
-        params![s(current, "projectId")?, s(current, "id")?, since], |row| row.get(0)
+        params![s(current, "projectId")?, s(current, "id")?, since, offset == 0],
+        |row| Ok((row.get(0)?, row.get(1)?))
     ).optional()?.context("Record revision unavailable")?;
-    let patch = unified(&baseline, s(current, "body")?)?;
+    let patch = unified(&body, s(current, "body")?)?;
     let remaining = patch.get(offset..).context("Invalid UTF-8 diff offset")?;
-    bounded_text(
-        remaining,
-        budget(a),
-        |text| {
-            let end = offset + text.len();
-            json!({"projectId":current["projectId"], "id":current["id"], "revision":current["revision"], "sinceRevision":since.to_string(),
-               "bodyDiff":text, "diffOffset":offset, "nextOffset":(end < patch.len()).then_some(end),
-               "totalBytes":patch.len()})
-        },
-        "body diff",
-    )
+    let identity = json!({"projectId":current["projectId"], "id":current["id"],
+        "revision":current["revision"], "sinceRevision":since.to_string(),
+        "diffOffset":offset, "totalBytes":patch.len()});
+    let window = |header: &Value| {
+        bounded_text(
+            remaining,
+            budget(a),
+            |text| {
+                let end = offset + text.len();
+                let mut page = header.clone();
+                page["bodyDiff"] = json!(text);
+                page["nextOffset"] = json!((end < patch.len()).then_some(end));
+                page
+            },
+            "body diff",
+        )
+    };
+    let Some(metadata) = metadata else {
+        return window(&identity);
+    };
+
+    // A changed date or a supersession can leave the entire body untouched.
+    // Return only current shared values, once, on the first page.
+    let baseline: Value = serde_json::from_str(&metadata)?;
+    let mut header = identity.clone();
+    for key in [
+        "kind",
+        "title",
+        "summary",
+        "provenance",
+        "occurredOn",
+        "ruleArea",
+    ] {
+        if baseline[key] != current[key] {
+            header["metadataChanges"][key] = current[key].clone();
+        }
+    }
+    if current["kind"] == "Decision" {
+        let mut decision = json!({"kind":"Decision", "id":current["id"]});
+        chronology::include_successor(c, s(current, "projectId")?, &mut decision)?;
+        header["supersededBy"] = decision["supersededBy"].clone();
+    }
+    if header == identity {
+        return window(&identity);
+    }
+    window(&header).or_else(|_| {
+        let mut compact = identity.clone();
+        compact["detailOnRequest"] = json!(true);
+        window(&compact).or_else(|_| window(&identity))
+    })
 }
 
 #[cfg(test)]

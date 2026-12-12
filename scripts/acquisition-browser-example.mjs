@@ -11,6 +11,7 @@ export async function makeBrowserExample(data){
  await mkdir(dir);
  const write=(path,text)=>writeFile(join(dir,path),text);
  await write("index.html",`<!doctype html>
+<!-- <script type="module">import "skipped";</script> -->
 <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>@import "./base.css"; main { background-image:url(./paper.svg); }</style>
 <title>Review board</title></head>
@@ -27,6 +28,13 @@ export async function makeBrowserExample(data){
 <output id="person"></output>
 <output id="queue"></output>
 </main>
+<script type="application/json" id="sample">{"version":"import.meta.env.BASE_URL"}</script>
+<script type="module">
+import {version} from "react";
+document.body.dataset.version=version;
+const response=await fetch(import.meta.env.BASE_URL+"info.svg");
+document.body.dataset.inline=await response.text();
+</script>
 <script type="module">
 import "./start.ts";
 import intro from "./intro.md?raw";
@@ -173,12 +181,22 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  assert.equal(report.missing,0);
  assert.equal(report.files,13);
  const source=await client.call("read_prototype_source",{id,revision:"1",path:report.report,budgetBytes:24000});
- const files=JSON.parse(source.text).files;
+ const inventory=JSON.parse(source.text);
+ const files=inventory.files;
+ assert.match(inventory.dependencies.react,/^19\./);
+ assert.deepEqual(files["index.html"].inlineImports,["react"]);
+ assert.equal(await observe("document.body.dataset.version"),inventory.dependencies.react);
+ assert.equal(await observe("document.querySelector('#sample').textContent"),'{"version":"import.meta.env.BASE_URL"}');
  const page=files["index.html"];
  assert.deepEqual(files["start.ts"].resources,["/api/products/catalog.json","/info.svg"]);
  assert.deepEqual(files["start.ts"].endpoints,["/api/people"]);
  assert.ok(files["public/api/products/catalog.json"]&&files["public/info.svg"]);
  const symbol=await readFile(join(root,"public","info.svg"),"utf8");
+ const checkInline=async()=>{
+  assert.equal(await observe("document.body.dataset.inline"),symbol);
+  assert.equal(await observe("document.body.dataset.version"),inventory.dependencies.react);
+ };
+ await checkInline();
  const publicData=async(status,email)=>{
   assert.deepEqual(await observe("JSON.parse(document.body.dataset.public)"),{name:"Workshop",symbol,status,email});
   assert.equal(await observe("document.querySelector('#summary').title"),"Workshop"+(email?" / "+email:""));
@@ -273,7 +291,12 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
    {op:"put",path:"board-title.js",text:'export const title="Team queue";\n'}
   ]});
  await screen("Team queue");
- assert.equal((await read(edit.revision)).text.includes(summary.anchor),true);
+ await checkInline();
+ const editedHtml=(await read(edit.revision)).text;
+ assert.ok(editedHtml.includes(summary.anchor));
+ assert.match(editedHtml,/import \{version\} from "react"/);
+ assert.match(editedHtml,/fetch\(import\.meta\.env\.BASE_URL/);
+ console.log("PASS multiple inline modules, built-in React, inert script example, shifted offsets and unchanged source expressions");
  await observe("document.querySelector('a').click()");await screen("Review help");
  await observe("document.querySelector('a').click()");await screen("Team queue");
  // This test owns the generated directory. Exercise an upstream change to
@@ -302,6 +325,7 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  const latest=await preview(refreshed.revision,{operation:"status"});
  assert.deepEqual(latest.scenarios.items,presets);
  await screen("Team queue");await screen("Add task");await screen("Finish review");
+ await checkInline();
  assert.equal((await target("summary")).anchor,summary.anchor);
  const accepted=await preview(refreshed.revision,{element:summary});
  assert.equal(accepted.sha256,combined.sha256);
