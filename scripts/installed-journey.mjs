@@ -275,6 +275,67 @@ async function blocksJourney(){
   await start("arrivals",false);
   await verify("after transfer and restart");
 }
+async function graphJourney(){
+  await start("graph");
+  const button = name=>page.getByRole("button",{name,exact:true}).first();
+  await button("Select project").click();
+  await page.getByRole("menuitem",{name:"New project",exact:true}).click();
+  await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Routes refactoring");
+  await button("Create project").click();
+  await button("Select project").filter({hasText:"Routes refactoring"}).waitFor();
+  const projectId=(await call("project.list")).items[0].id;
+  const ids=[randomUUID(),randomUUID(),randomUUID()];
+  for(const [i,name] of ["Router","Planner","Rail freight"].entries()){
+    await call("architecture.save",{projectId,id:ids[i],name,kind:"Component",status:"Implemented",description:"Routes",model:{}});
+  }
+  const connect=(from,to,relation)=>call("architecture.edge.create",{projectId,id:randomUUID(),
+    fromId:ids[from],targetKind:"entity",targetId:ids[to],relation,rationale:"Dispatch dependency"});
+  await connect(0,1,"contains");
+  await connect(1,2,"contains");
+  await assert.rejects(connect(2,0,"contains"),/cycle/i);
+  const old=await connect(2,0,"depends-on");
+  const map=()=>call("architecture.map",{projectId});
+  const first=await call("architecture.map",{projectId,limit:2});
+  const gesture={projectId,layoutRevision:first.layoutRevision,changes:[{id:ids[1],x:310,y:160,collapsed:true}]};
+  await call("architecture.map.layout",gesture);
+  await assert.rejects(call("architecture.map.layout",{...gesture,resetPositions:true}),/changed/i);
+  await assert.rejects(call("architecture.map",{projectId,limit:2,offset:first.nextOffset,revision:first.revision}),/changed/i);
+  const saved=await map();
+  await assert.rejects(call("architecture.map.layout",{...gesture,layoutRevision:saved.layoutRevision,
+    resetPositions:true,changes:[{id:ids[0],x:100}]}),/coordinates/i);
+  assert.deepEqual(await map(),saved);
+  console.log("PASS containment cycle rejection, dependency, stale layout, invalid gesture rollback and paged map invalidation");
+  await button("Architecture").click();
+  await page.getByRole("tablist",{name:"Architecture views"}).getByRole("tab",{name:"Records",exact:true}).click();
+  await page.locator(".arch-list").getByRole("button",{name:/^Rail freight Component/}).click();
+  const edit=button("Edit entity");
+  await edit.or(page.getByRole("textbox",{name:"Architecture name",exact:true})).first().waitFor();
+  if(await edit.isVisible())await edit.click();
+  await button("Add relationship").click();
+  await page.getByRole("combobox",{name:"Relationship type",exact:true}).selectOption("depends-on");
+  await page.getByRole("textbox",{name:"Find relationship target"}).fill("Router");
+  await page.locator(".arch-picker").getByRole("button",{name:/^Router Component/}).click();
+  await button("Save relationship").click();
+  const message=await page.getByRole("alert").first().innerText();
+  console.log("Duplicate relationship alert",message);
+  assert.deepEqual(await map(),saved);
+  await call("architecture.edge.archive",{projectId,id:old.id,revision:"1"});
+  const replacement=await connect(2,0,"depends-on");
+  let restoreError="";
+  try{await call("architecture.edge.restore",{projectId,id:old.id,revision:"2"});}
+  catch(e){restoreError=e.message;}
+  assert.ok(restoreError);
+  console.log("Duplicate relationship restore",restoreError);
+  await app.close();
+  await start("graph",false);
+  const restored=await map();
+  assert.equal(restored.edgeCount,3);
+  assert.deepEqual(restored.nodes,saved.nodes);
+  assert.ok(restored.edges.some(e=>e.id===replacement.id));
+  assert.ok(restored.edges.every(e=>e.id!==old.id));
+  console.log("PASS relationship replacement, coordinates and collapse state after restart");
+  assert.doesNotMatch(message+" "+restoreError,/UNIQUE constraint|architecture_edges|SQLITE/i);
+}
 async function registerJourney(){
   await start("fleet");
   const {id:projectId}=await call("project.create",{name:"Depot migration",root:null});
@@ -750,6 +811,12 @@ try {
   else if(expected.scenario==="github") await githubJourney();
   else if(expected.scenario==="register") await registerJourney();
   else if(expected.scenario==="blocks") await blocksJourney();
+  else if(expected.scenario==="register-graph"){
+    await registerJourney();
+    await app.close();
+    await graphJourney();
+  }
+  else if(expected.scenario==="graph") await graphJourney();
   else if(expected.scenario==="portable") await portableJourney();
   else throw Error("Unknown installed scenario");
 } finally {
