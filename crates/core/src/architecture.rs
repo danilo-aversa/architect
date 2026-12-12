@@ -699,7 +699,53 @@ fn edit_edge(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     ensure!(tx.execute(&format!("UPDATE architecture_edges SET rationale=?,cardinality_json=?,revision=revision+1,updated_at={NOW} WHERE id=? AND project_id=? AND revision=? AND archived=0"),params![rationale,multiplicity,i,p,expected])?==1,"Relationship changed or archived; reload");
     let v=snapshot_record(&tx,p,i,"edge","architecture.edge.updated")?;tx.commit()?;Ok(v)
 }
+fn model_collection(kind: &str) -> Option<&'static str> {
+    match kind {
+        "Data entity" | "Event" => Some("fields"),
+        "Interface" | "Contract" => Some("operations"),
+        "State machine" => Some("states"),
+        _ => None,
+    }
+}
+
+// The search predicate sees the whole serialized model. Point to one addressable
+// item, never to a JSON key or a match in an unrelated part of the record.
+fn model_match(entity: &Value, query: &str) -> Option<Value> {
+    let field = model_collection(entity["kind"].as_str()?)?;
+    if query.is_empty() || entity["name"].as_str()?.eq_ignore_ascii_case(query) { return None; }
+    let query = query.to_ascii_lowercase();
+    let contains = |s: &str| s.to_ascii_lowercase().contains(&query);
+    let mut best = None;
+    let mut count = 0;
+    for row in entity["model"][field].as_array()? {
+        let name = row["name"].as_str()?;
+        let (rank, property) = if row["id"].as_str()?.eq_ignore_ascii_case(&query) {
+            (0, "id")
+        } else if name.eq_ignore_ascii_case(&query) {
+            (0, "name")
+        } else if contains(name) {
+            (1, "name")
+        } else if let Some((key, _)) = row.as_object()?.iter().find(|(k, v)|
+            k.as_str() != "id" && k.as_str() != "name" && v.as_str().is_some_and(contains)) {
+            (2, key.as_str())
+        } else {
+            continue;
+        };
+        count += 1;
+        if best.is_none_or(|(priority, _, _)| rank < priority) {
+            best = Some((rank, name, property));
+        }
+    }
+    let (_, name, property) = best?;
+    let mut hint = json!({"field":field,"itemName":name,"property":property});
+    if count > 1 { hint["more"] = json!(true); }
+    Some(hint)
+}
+
 fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
+    list_entities(c,p,a,false)
+}
+fn list_entities(c:&Connection,p:&str,a:&Value,include_model_matches:bool)->Result<Value>{
     get_project(c,p)?;let(l,o)=page(a);let l=l.min(30);
     let query=a.get("query").and_then(Value::as_str).unwrap_or("").trim();ensure!(query.len()<=512,"Search too long");
     let archived=a.get("archived").and_then(Value::as_bool).unwrap_or(false);
@@ -733,6 +779,9 @@ fn list(c:&Connection,p:&str,a:&Value)->Result<Value>{
             let supplied=[("surface",surface),("task",task),("state",state),("viewport",viewport),("modality",modality)];
             let matching=model_list(&v["model"]["ui"],"scenarios",24)?.iter().filter(|r|supplied.iter().all(|(k,f)|{let r=r[*k].as_str().unwrap_or("");f.is_empty()||r.is_empty()||r.eq_ignore_ascii_case(f)})).map(|r|json!({"directive":r["directive"],"context":context::clip(r["context"].as_str().unwrap_or(""),128)})).take(4).collect::<Vec<_>>();
             v["usageMatches"]=json!(matching);
+        }
+        if include_model_matches {
+            if let Some(hint) = model_match(v,query) { v["modelMatch"] = hint; }
         }
         v.as_object_mut().unwrap().remove("model");
     }
@@ -770,12 +819,43 @@ fn compact_entity(v:&Value)->Value{
     json!({"id":v["id"],"name":v["name"],"kind":v["kind"],"status":v["status"],"revision":v["revision"],
       "descriptionExcerpt":context::clip(v["description"].as_str().unwrap_or(""),240),"uiSubtype":v.get("uiSubtype").or_else(||v.pointer("/model/ui/subtype")),"uiKey":v.get("uiKey").or_else(||v.pointer("/model/ui/key")),"usageMatches":v.get("usageMatches"),"provenance":"Declared"})
 }
+// Choose the page before adding hints so a tight budget cannot displace a hit
+// or change its continuation. Used by both dedicated and project search.
+pub(super) fn with_model_matches<'a>(mut page: Value, budget: usize,
+    hints: impl IntoIterator<Item=(&'a str, usize, Value)>) -> Result<Value> {
+    let mut hints = hints.into_iter().peekable();
+    if hints.peek().is_none() { return Ok(page); }
+    // Measure the full envelope once. Only the escaped bytes of this item change.
+    let mut spare = budget.saturating_sub(context::wire_size(&page)?);
+    for (section, i, hint) in hints {
+        if spare == 0 { break; }
+        let Some(item) = page[section].get_mut(i) else { continue; };
+        let before = context::wire_size(item)?;
+        item["modelMatch"] = hint;
+        let cost = context::wire_size(item)?.saturating_sub(before);
+        if cost <= spare {
+            spare -= cost;
+        } else {
+            item.as_object_mut().unwrap().remove("modelMatch");
+        }
+    }
+    Ok(page)
+}
 fn shared_search(c:&Connection,p:&str,a:&Value)->Result<Value>{
     let q=field(a,"query",512,false)?;ensure!(!q.trim().is_empty()||["subtype","surface","task","state","viewport","modality"].iter().any(|k|a.get(*k).and_then(Value::as_str).is_some_and(|v|!v.is_empty())),"Use a targeted architecture query or UI/UX facet");
     let mut req=a.clone();let archived=a["archived"].as_bool().unwrap_or(false);ensure!(!archived||a["architectureWrite"]==true,"Archived records require architecture write sharing");req["archived"]=json!(archived);req["limit"]=json!(a.get("limit").and_then(Value::as_i64).unwrap_or(5).clamp(1,20));
-    let r=list(c,p,&req)?;let(_,offset)=page(&req);
-    let items=r["items"].as_array().unwrap().iter().map(compact_entity).collect::<Vec<_>>();
-    shared_page(a,items,r["nextOffset"].is_number(),offset,json!({"projectId":p,"provenance":"Declared"}))
+    let r=list_entities(c,p,&req,true)?;let(_,offset)=page(&req);
+    let rows = r["items"].as_array().unwrap();
+    let items = rows.iter().map(|row| {
+        let mut item = compact_entity(row);
+        if item["kind"] != "UI pattern" {
+            item.as_object_mut().unwrap().retain(|_, value| !value.is_null());
+        }
+        item
+    }).collect();
+    let result=shared_page(a,items,r["nextOffset"].is_number(),offset,json!({"projectId":p,"provenance":"Declared"}))?;
+    let hints=rows.iter().enumerate().filter_map(|(i,row)| Some(("items",i,row.get("modelMatch")?.clone())));
+    with_model_matches(result,context::budget(a),hints)
 }
 // Page through screens or elements without sending the entire prototype.
 fn prototype_read(c:&Connection,p:&str,a:&Value)->Result<Value>{
@@ -915,12 +995,8 @@ fn shared_edge_scope(c:&Connection,p:&str,a:&Value,e:&Value)->Result<()>{
 // Select by the stable ID returned from a named read. The usual save path still
 // validates the entire model, including unique names and state transitions.
 fn edit_model_item(entity: &mut Value, changes: &Value) -> Result<()> {
-    let collection = match s(entity, "kind")? {
-        "Data entity" | "Event" => "fields",
-        "Interface" | "Contract" => "operations",
-        "State machine" => "states",
-        _ => bail!("This entity has no editable fields, operations or states"),
-    };
+    let collection = model_collection(s(entity, "kind")?)
+        .context("This entity has no editable fields, operations or states")?;
     let key = id(changes, "id")?;
     let patch = changes.as_object().context("Expected a model item object")?;
     ensure!(patch.len() > 1, "Supply the item ID and at least one changed property");
