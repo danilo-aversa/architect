@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 mod analysis;
 mod fixtures;
 mod patches;
+mod reconciliation;
 
 const REPORT: &str = "architect-acquisition.json";
 const PREVIEW: &str = "architect-preview.json";
@@ -29,6 +30,8 @@ struct Report {
     analysis_version: u32,
     entry: String,
     generation: String,
+    #[serde(default)]
+    git: Value,
     files: BTreeMap<String, Source>,
     screens: BTreeSet<String>,
     dependencies: BTreeMap<String, String>,
@@ -328,20 +331,25 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, a: &Value, b: usize) -> Resu
         }
     }
     let i = id(a, "id")?;
-    if operation != "diff" {
+    let candidate = operation == "preview";
+    let target = if candidate { id(a,"candidateId")? } else { i };
+    ensure!(!candidate || target != i,"Choose a new candidate identity");
+    if !matches!(operation,"diff"|"plan") {
         let request = id(a, "requestId")?;
-        if c.query_row("SELECT EXISTS(SELECT 1 FROM source_requests WHERE project_id=? AND entity_id=? AND request_id=?)",params![p,i,request],|r|r.get::<_,bool>(0))?{
-            return commit(c,p,&json!({"id":i,"requestId":request}),b,Some((a,Value::Null)));
+        if c.query_row("SELECT EXISTS(SELECT 1 FROM source_requests WHERE project_id=? AND entity_id=? AND request_id=?)",params![p,target,request],|r|r.get::<_,bool>(0))?{
+            return commit(c,p,&json!({"id":target,"requestId":request}),b,Some((a,Value::Null)));
         }
     }
+    let mut design_root=String::new();
     let (tree, mut manifest, mut previous) = match operation {
-        "refresh" | "diff" => {
+        "refresh" | "diff" | "plan" | "preview" => {
             let current = selected(c, p, i, None)?;
             ensure!(
                 current["revision"] == s(a, "revision")?,
                 "Prototype changed, reload before acquisition"
             );
             let root = root_of(&current)?;
+            design_root=root.to_owned();
             let tree = read_tree(c, p, root)?;
             let manifest = load_manifest(c, p, root)?;
             ensure!(
@@ -354,7 +362,11 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, a: &Value, b: usize) -> Resu
                 "Invalid acquisition inventory"
             );
             if operation == "diff" {
-                return patches::export(c, p, a, b, &repo, &tree, &report);
+                let mut request=a.clone();
+                request["designRootHash"]=json!(design_root);
+                let git=repo.git_evidence(c,p,report.files.keys().filter(|path|repo.fingerprint(path).is_some()).map(String::as_str))?;
+                request["upstream"]=json!({"generation":generation,"commit":git["commit"],"tree":git["tree"]});
+                return patches::export(c, p, &request, b, &repo, &tree, &report);
             }
             (tree, manifest, report)
         }
@@ -371,7 +383,7 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, a: &Value, b: usize) -> Resu
         }
         _ => bail!("Unknown acquisition operation"),
     };
-    let refresh = operation == "refresh";
+    let refresh = matches!(operation,"refresh"|"plan"|"preview");
     let entry = if refresh {
         previous.entry.clone()
     } else {
@@ -394,7 +406,9 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, a: &Value, b: usize) -> Resu
         .chain(&previous.generated)
         .cloned()
         .collect::<BTreeSet<_>>();
+    let base_hashes=previous.files.iter().map(|(k,f)|(k.clone(),f.hash.clone())).collect::<BTreeMap<_,_>>();
     let (mut report, mut incoming) = inspect_graph(&repo, &entry, generation, &mut previous)?;
+    report.git=repo.git_evidence(c,p,report.files.keys().map(String::as_str))?;
     let parsed = incoming.len();
     let mut generated = fixtures::generate(&mut report)?;
     if operation == "publish" || manifest.get("component").is_some() {
@@ -504,7 +518,8 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, a: &Value, b: usize) -> Resu
                 continue;
             }
             let merged = if existing.is_some() {
-                patches::merge(&base, &text(c, p, &tree, path)?, next)
+                text(c,p,&tree,path).ok().filter(|v|!v.contains('\0')&&v.len()<=4*1024*1024)
+                    .and_then(|v|patches::merge(&base,&v,next))
             } else {
                 None
             };
@@ -532,6 +547,20 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, a: &Value, b: usize) -> Resu
             }
         }
     }
+    if refresh {
+        let plan=reconciliation::Plan{base:&previous,base_hashes:&base_hashes,upstream:&report,tree:&tree,root:&design_root,incoming:&incoming,conflicts:&conflicts};
+        let fingerprint=plan.fingerprint(p,a)?;
+        if candidate||a.get("planHash").is_some()||a["offset"].as_u64().unwrap_or(0)>0 {
+            ensure!(a["planHash"]==fingerprint,"Stale reconciliation plan. Request a fresh plan for this revision and generation");
+        }
+        if operation=="plan"{return plan.page(c,p,a,b,&fingerprint);}
+        if candidate {
+            manifest["provenance"]["reconciliation"]=json!({"id":i,"revision":a["revision"],"rootHash":design_root,"planHash":fingerprint});
+        }
+        if a["planHash"].is_string() {
+            ensure!(repo.git_evidence(c,p,report.files.keys().map(String::as_str))?==report.git,"Upstream commit changed");
+        }
+    }
     if !conflicts.is_empty() {
         let mut result = json!({"id":i,"revision":a["revision"],"saved":false,"conflictCount":conflicts.len(),"conflicts":[]});
         for path in conflicts.into_iter().take(20) {
@@ -547,7 +576,8 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, a: &Value, b: usize) -> Resu
         return context::bounded(result, b);
     }
     let summary = json!({"files":report.files.len(),"parsed":parsed,"screens":report.screens.len(),"components":report.files.values().map(|f|f.facts.components.len()).sum::<usize>(),"anchors":report.files.values().map(|f|f.facts.anchors).sum::<usize>(),"missing":report.missing.len(),"adapter":report.adapter,"report":REPORT});
-    if refresh
+    if refresh && !candidate
+        && previous.git==report.git
         && previous.missing == report.missing
         && previous.dependencies == report.dependencies
         && previous.partial_inventory == report.partial_inventory
@@ -568,6 +598,11 @@ pub(super) fn dispatch(c: &mut Connection, p: &str, a: &Value, b: usize) -> Resu
         .as_str()
         .or_else(|| a["component"].as_str())
         .or_else(|| (!refresh).then_some("Acquired interface"));
-    let edit = json!({"id":i,"requestId":a["requestId"],"revision":a["revision"],"manifest":manifest,"name":name,"operations":ops});
+    if candidate {
+        let mut copy=tree.keys().map(|path|json!({"op":"copy","path":path,"fromId":i,"fromRevision":a["revision"],"fromPath":path})).collect::<Vec<_>>();
+        copy.append(&mut ops);
+        ops=copy;
+    }
+    let edit = json!({"id":target,"requestId":a["requestId"],"revision":if candidate{Value::Null}else{a["revision"].clone()},"manifest":manifest,"name":name.or(candidate.then_some("Reconciliation preview")),"operations":ops});
     commit(c, p, &edit, b, Some((a, summary)))
 }

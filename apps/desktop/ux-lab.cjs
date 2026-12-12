@@ -411,7 +411,7 @@ class VisualLab{
     const reason=incompatibility(v,baseline.conditions);
     if(reason)return {id:v.id,baseline,status:"incomparable",reason};
    }
-   if((!crossSource&&v.scenario!==prior.scenario)||v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height)
+   if((!crossSource&&v.scenario!==prior.scenario&&!(v.source==="electron-executable-prototype"&&prior.source===v.source))||v.theme!==prior.theme||v.viewport.width!==prior.viewport.width||v.viewport.height!==prior.viewport.height)
     return {id:v.id,baseline,status:"incomparable",reason:"Capture scenario, theme or viewport differs"};
    if(crossSource&&(a.region||a.masks?.length||a.includeDiff))
     return {id:v.id,baseline,status:"incomparable",reason:"Use a pinned saved reference for a cross-renderer comparison with region or diff options"};

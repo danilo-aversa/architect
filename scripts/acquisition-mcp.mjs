@@ -31,6 +31,11 @@ try{
  await write("Panel.tsx",'export function Panel(){return <button>Start</button>}');
  await write("unavailable.ts",'import "@fontsource/jetbrains-mono/600.css";');
  await write(".env","DO_NOT_IMPORT");await write("secret.ts","never imported");
+ const git=(...args)=>execFileSync("git",args,{cwd:root,windowsHide:true,encoding:"utf8"}).trim();
+ git("init","-q");git("add","index.html","style.css","start.js","Panel.tsx");
+ const commit=message=>git("-c","user.name=Lab","-c","user.email=lab@example.invalid","-c","commit.gpgsign=false","commit","-qm",message);
+ commit("Base");
+ const baseCommit=git("rev-parse","HEAD");
  const {id:projectId}=await core.call("project.create",{name:"Source",root});
  const call=(method,params={})=>core.call(method,{projectId,...params});
  async function scan(){
@@ -88,10 +93,22 @@ try{
  const edited=await update("1","style.css",css.replace("red","green"));
  const upstream=css.replace("2rem","4rem");
  await write("style.css",upstream);
+ git("add","style.css");commit("Independent upstream spacing");
  const refreshArgs={operation:"refresh",generation,id,revision:edited.revision,requestId:randomUUID()};
  assert.equal((await author.raw(name,refreshArgs)).isError,true,"unscanned bytes");
  generation=await scan();
- const refreshed=await acquire("refresh",{...refreshArgs,generation});
+ const plan=await acquire("plan",{id,revision:edited.revision,budgetBytes:16000});
+ assert.equal(plan.base.commit,baseCommit);assert.equal(plan.upstream.commit,git("rev-parse","HEAD"));
+ assert.equal(plan.upstream.tree,git("rev-parse","HEAD^{tree}"));assert.equal(plan.saved,false);
+ assert.equal(plan.items.find(v=>v.path==="style.css").classification,"both-edited");
+ const candidateId=randomUUID(),previewArgs={id,revision:edited.revision,candidateId,planHash:plan.planHash,requestId:randomUUID()};
+ const candidate=await acquire("preview",previewArgs);
+ assert.equal(candidate.id,candidateId);assert.deepEqual(await acquire("preview",previewArgs),candidate);
+ const combined=await author.call("read_prototype_source",{id:candidateId,revision:"1",path:"style.css"});
+ assert.equal(combined.text,upstream.replace("red","green"));assert.equal((await read("2","style.css")).text,css.replace("red","green"));
+ assert.equal((await author.raw(name,{...refreshArgs,generation,planHash:"stale"})).isError,true);
+ const refreshed=await acquire("refresh",{...refreshArgs,generation,planHash:plan.planHash});
+ assert.equal((await author.raw(name,{...previewArgs,operation:"preview",generation,candidateId:randomUUID(),requestId:randomUUID()})).isError,true);
  assert.equal(refreshed.acquisition.parsed,1);
  assert.equal((await read("3","style.css")).text,upstream.replace("red","green"));
  assert.equal((await read("1","style.css")).text,css);
@@ -132,6 +149,10 @@ try{
  assert.equal(await readFile(join(root,"Panel.tsx"),"utf8"),'export function Panel(){return <button>Start</button>}');
  await write("style.css",upstream.replace("red","blue"));
  generation=await scan();
+ const unresolved=await acquire("plan",{id,revision:design.revision,budgetBytes:16000});
+ assert.equal(unresolved.conflictCount,1);assert.equal(unresolved.items[0].classification,"conflict");
+ assert.match(JSON.stringify(unresolved.items[0].hunks),/blue/);
+ assert.equal((await acquire("preview",{id,revision:design.revision,requestId:randomUUID(),candidateId:randomUUID(),planHash:unresolved.planHash})).saved,false);
  const conflict=await acquire("refresh",{id,revision:design.revision,requestId:randomUUID()});
  assert.equal(conflict.saved,false);assert.deepEqual(conflict.conflicts,["style.css"]);
  assert.equal((await read(design.revision,"style.css")).text,upstream.replace("red","green"));

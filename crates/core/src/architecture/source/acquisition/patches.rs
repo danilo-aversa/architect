@@ -53,6 +53,16 @@ pub(super) fn merge(base: &str, design: &str, incoming: &str) -> Option<String> 
     Some(output)
 }
 
+// The same line boundaries as merge(), with bounded excerpts for manual review.
+pub(super) fn conflict_hunks(base:&str,design:&str,next:&str)->Value{
+    let slice=|s:&str|s.chars().take(180).collect::<String>();
+    let hunks=|after:&str|changes(base,after).into_iter().take(3).map(|change|{
+        let before=base.split_inclusive('\n').skip(change.lines.start).take(change.lines.len()).collect::<String>();
+        json!({"startLine":change.lines.start+1,"removedLines":change.lines.len(),"before":slice(&before),"replacement":slice(&change.insert)})
+    }).collect::<Vec<_>>();
+    json!({"design":hunks(design),"upstream":hunks(next),"excerpt":true})
+}
+
 fn line(patch: &mut String, prefix: char, text: &str) {
     patch.push(prefix);
     patch.push_str(text);
@@ -205,7 +215,13 @@ pub(super) fn export(
         b,
         |part| {
             let end = offset + part.len();
-            json!({"revision":a["revision"],"diff":part,"hash":hash,"totalBytes":patch.len(),"nextOffset":(end<patch.len()).then_some(end)})
+            let mut page=json!({"revision":a["revision"],"diff":part,"hash":hash,"totalBytes":patch.len(),"nextOffset":(end<patch.len()).then_some(end)});
+            if offset==0 && a["handoff"]==true {
+                page["handoff"]=json!({"id":a["id"],"rootHash":a["designRootHash"],"base":reconciliation::origin(report),
+                    "upstream":a["upstream"],"paths":paths,"captures":a["evidence"],"excluded":"Generated fixtures, bootstrap, annotations and unselected files",
+                    "verification":"Check the assembled SHA-256 and git apply --check in a disposable checkout. Replay accepted profiles and review unselected conflicts in plan."});
+            }
+            page
         },
         "approved file patch",
     )
