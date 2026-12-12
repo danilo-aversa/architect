@@ -1014,7 +1014,16 @@ impl BrowserSources {
         let index=snapshot.files.binary_search_by(|e|e.path.as_str().cmp(from)).map_err(|_|anyhow!("Source missing from snapshot"))?;
         let fact=snapshot.files[index].analysis.as_ref().and_then(|analysis|analysis.facts.iter().find(|f|f.is_import&&f.name==spec));
         let Some(fact)=fact else{return Ok(None)};
-        let resolved=resolution(snapshot,from,fact);
+        // Require an exact indexed import first. Only the acquisition resolver
+        // strips the browser mode, leaving the shared semantic facts intact.
+        let resolved=match spec.split_once('?') {
+            Some((path,"raw"|"inline"|"url")) if !path.contains('#') => {
+                let mut asset=fact.clone();
+                asset.name=path.to_owned();
+                resolution(snapshot,from,&asset)
+            }
+            _=>resolution(snapshot,from,fact),
+        };
         if resolved["status"]!="candidate"{return Ok(None)}
         for config in ["scopeConfig","config"]{
             if let Some(path)=resolved[config].as_str(){self.read(path)?;}

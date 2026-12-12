@@ -29,14 +29,14 @@ pub enum SourceEncoding {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
-enum RuntimeKind {
+pub(super) enum RuntimeKind {
     WebStatic,
     WebModule,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
-enum Viewport {
+pub(super) enum Viewport {
     Responsive,
     Fixed,
 }
@@ -50,10 +50,13 @@ struct LibraryPin {
     into: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     root_hash: Option<String>,
+    /// Preserve per-file import mappings returned with the pinned component.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aliases: Option<BTreeMap<String, BTreeMap<String, String>>>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-struct SourceAnchor {
+pub(super) struct SourceAnchor {
     id: String,
     path: String,
     r#match: String,

@@ -133,6 +133,12 @@ class PrototypeRuntime{
     const from=d.webContentsId&&webContents.fromId(d.webContentsId)?.getURL();
     const initiator=from&&from.startsWith(SCHEME+":")?new URL(from):null;
     allowed=!!record&&u.protocol===SCHEME+":"&&(!initiator||initiator.host===u.host)&&!u.username&&!u.password&&!u.port;
+    // Inline HTML modules bypass the compiler. Only redirect same-origin
+    // script requests, leaving fetches and media with the same URL alone.
+    if(allowed&&d.resourceType==="script"&&/^\?(raw|url|inline)$/.test(u.search)&&record.revisions.get(record.current)?.webRoot!==undefined){
+     u.search="?module="+u.search.slice(1);
+     return callback({redirectURL:u.href});
+    }
     if((u.protocol==="data:"||u.protocol==="blob:")&&d.resourceType!=="mainFrame"&&d.resourceType!=="subFrame")allowed=!!initiator&&mounts.has(initiator.protocol+"//"+initiator.host);
    }catch{}
    callback({cancel:!allowed});
@@ -155,7 +161,16 @@ class PrototypeRuntime{
      if(versioned)path=versioned[2];
      const asset=built.files.get(path)??(!versioned&&built.webRoot!==undefined?
       built.files.get(built.webRoot+path)??built.files.get("public/"+path):undefined);
-     if(asset){mime=asset.mime;bytes=asset.bytes;if(u.searchParams.has("module")&&!JS.test(path)){bytes=assetModule(path,bytes);mime="text/javascript";}}
+     if(asset){
+      mime=asset.mime;bytes=asset.bytes;
+      const mode=u.searchParams.get("module");
+      if(mode==="raw"||mode==="url"||(mode==="inline"&&mime==="text/css")||(mode===""&&!JS.test(path))){
+       // Never serve injected fixture scripts, rewritten fonts or transpiled
+       // output as source text. Only read from this exact revision's mount.
+       if(mode==="raw")bytes=built.raw.get(asset.path).bytes;
+       bytes=assetModule(asset.path,bytes,mode);mime="text/javascript";
+      }
+     }
      else if(path===built.page){bytes=built.html;mime="text/html";}
      // Same-origin history routes resolve to the entry page only on document requests.
      else if((req.headers.get("sec-fetch-dest")==="document"||req.headers.get("accept")?.includes("text/html"))&&!extname(path)){
@@ -196,7 +211,8 @@ class PrototypeRuntime{
    if(page.rootHash!==rootHash)throw Error("Source tree changed");
    if(String(page.revision)!==p.revision)throw Error("Source revision changed");
    for(const f of page.items){
-    if(manifest?.provenance?.acquisition==="repository-v1"&&/^\.acquired\/[a-f0-9]{64}\.base$/.test(f.path))continue;
+    // Imported library modules may carry nested acquisition baselines.
+    if(/(?:^|\/)\.acquired\/[a-f0-9]{64}\.base$/.test(f.path))continue;
     if(files.has(f.path)||!Number.isSafeInteger(f.size)||f.size<0||(total+=f.size)>limits.bytes)throw Error("Source tree exceeds the configured build size");
     const previous=prior?.raw.get(f.path);let bytes;
     if(previous?.hash===f.hash)bytes=previous.bytes;else{

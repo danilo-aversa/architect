@@ -29,6 +29,8 @@ export async function makeBrowserExample(data){
 </main>
 <script type="module">
 import "./start.ts";
+import intro from "./intro.md?raw";
+document.body.dataset.intro=intro;
 import {describe} from "./ui.js";
 const {label}=await (await fetch("./labels.json")).json();
 const summary=document.querySelector("#summary");
@@ -66,7 +68,23 @@ async function person(id){
 }
 await products(1);await person(2);
 </script></body></html>`);
- await write("start.ts",'import "@fontsource/space-grotesk/400.css"; const ready:boolean = true;');
+ await write("tsconfig.json",JSON.stringify({compilerOptions:{paths:{"@/*":["./*"]}}}));
+ await write("start.ts",`import "@fontsource/space-grotesk/400.css";
+import badge from "@/badge.svg?raw";
+import address from "./labels.json?url";
+import labels from "./labels.json";
+import sheet from "./preview.css?inline";
+import original from "./base.css?raw";
+const icon: string = badge;
+const copy = await (await fetch(address)).json();
+const source = await import("./labels.json?raw");
+const asset = new URL("./badge.svg",import.meta.url);
+document.body.dataset.assets=JSON.stringify({
+  icon: icon === await (await fetch(asset)).text(), address, sheet, original,
+  label: labels.label, copy: copy.label, source: source.default
+});`);
+ await write("preview.css","body{--preview-only: 1}");
+ await write("intro.md",'# Review\r\n\r\n`State` • "Ready".\r\n');
  await write("base.css",`@import "@fontsource/ibm-plex-sans/400.css"; main{font:18px 'Space Grotesk';max-width:560px;margin:auto} h1{font:400 30px 'IBM Plex Sans'}`);
  await write("labels.json",JSON.stringify({label:"Reviews"}));
  await write("ui.js",'export function describe(label,tasks){ const last=tasks.at(-1); return label+" "+tasks.length+(last?" "+last.title+(last.completed?" done":""):""); }');
@@ -76,7 +94,8 @@ await products(1);await person(2);
  }
  // Publish an exported module without creating an alternate implementation.
  await write("Tally.tsx",`import {useState} from "react";
-export function Tally({label="Reviews"}:{label?: string}){
+import labels from "@/labels.json?raw";
+export function Tally({label=JSON.parse(labels).label}:{label?: string}){
  const [count,setCount]=useState(0);
  return <button onClick={()=>setCount(count+1)}>{label} {count}</button>;
 }`);
@@ -99,14 +118,21 @@ async function verifyPublishedComponent(client,acquire,preview){
  await click(library,"1","Reviews 1");
  const edit=(id,revision,args)=>client.call("edit_prototype_source",{id,revision,requestId:randomUUID(),...args});
  await edit(consumer,null,{name:"Review toolbar",key:"prototype.test."+consumer,
-  manifest:{kind:"web-module",entry:"main.tsx",dependencies:tree.manifest.dependencies},
+  manifest:{kind:"web-module",entry:"main.tsx"},
   operations:[
    {op:"import",fromId:library,fromRevision:"1",into:"widgets"},
    {op:"put",path:"main.tsx",text:'import {createRoot} from "react-dom/client";import {Tally} from "./widgets/Tally";createRoot(document.getElementById("root")!).render(<Tally label="Queue"/>);'}
   ]});
- assert.equal((await read(consumer,"1")).manifest.libraryPins[0].rootHash,tree.rootHash);
+ const copied=(await read(consumer,"1")).manifest;
+ assert.equal(copied.libraryPins[0].rootHash,tree.rootHash);
+ assert.equal(copied.libraryPins[0].aliases[path]["@/labels.json"],"labels.json");
+ assert.deepEqual(copied.dependencies,tree.manifest.dependencies);
+ assert.equal(copied.provenance,undefined);
  await edit(library,"1",{operations:[{op:"put",path,expectedHash:source.hash,text:source.text.replace("count+1","count+4")}]});
  await click(library,"2","Reviews 4");
+ await edit(library,"2",{operations:[{op:"put",path:"labels.json",text:JSON.stringify({label:"Tickets"})}]});
+ await click(library,"3","Tickets 4");
+ await click(library,"1","Reviews 1");
  await click(consumer,"1","Queue 1");
  const ref=await client.call("resolve_prototype_element",{reference:"architect:element/"+consumer+"/"+anchor+"?r=1"});
  assert.equal(ref.path,"widgets/Tally.tsx");
@@ -116,8 +142,20 @@ async function verifyPublishedComponent(client,acquire,preview){
 export async function verifyBrowserExample({root,rescan,client,id,preview,select,screen,observe,snapshot,report}){
  assert.equal(report.adapter,"browser");
  assert.equal(report.missing,0);
- assert.equal(report.files,9);
+ assert.equal(report.files,11);
  await screen("Reviews 2 Review the prototype");
+ const intro=await readFile(join(root,"intro.md"),"utf8");
+ assert.equal(await observe("document.body.dataset.intro"),intro);
+ assert.equal(await observe("fetch('./intro.md?raw').then(r=>r.text())"),intro);
+ const assets=await observe("JSON.parse(document.body.dataset.assets)");
+ assert.match(assets.address,/\/\.architect\/r\/1\/labels\.json$/);
+ assert.equal(assets.icon,true);
+ assert.equal(assets.original,await readFile(join(root,"base.css"),"utf8"));
+ assert.equal(assets.sheet,await readFile(join(root,"preview.css"),"utf8"));
+ assert.equal(await observe("getComputedStyle(document.body).getPropertyValue('--preview-only')"),"");
+ assert.equal(assets.label,"Reviews");assert.equal(assets.copy,assets.label);
+ assert.equal(assets.source,await readFile(join(root,"labels.json"),"utf8"));
+ console.log("PASS raw SVG, CSS, lazy JSON text, inline CSS without injection, JSON data and revision-local URL");
  assert.equal(await observe("getComputedStyle(document.querySelector('h1')).fontSize"),"30px");
  for(const family of ["Space Grotesk","IBM Plex Sans"]){
   const faces=await observe("document.fonts.load("+JSON.stringify('400 18px "' + family + '"')+").then(f=>f.length)");

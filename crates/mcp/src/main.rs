@@ -1,5 +1,6 @@
 //! Local MCP transport. The desktop owns the database and authorizes every call.
 mod source;
+mod block_schema;
 use source::{AcquirePrototype, PrototypeSourceRead, SourceEdit, SourceOp, SourcePurge, ResolveElement, SourcePreview};
 use anyhow::{anyhow, ensure, Context, Result};
 use rmcp::{handler::server::wrapper::Parameters, model::{CallToolResult, ContentBlock}, schemars, tool, tool_router, ServiceExt, transport::stdio};
@@ -196,12 +197,16 @@ struct BodyEdit { old_text:String, new_text:String }
 #[serde(tag="op", rename_all="camelCase", rename_all_fields="camelCase")]
 enum BlockEdit {
     Put { id:String, block_revision:Option<String>, body_offset:Option<u64>,
-        kind:String, title:String, summary:String, payload:Value },
-    SetCell { id:String, block_revision:String, row_id:String, column_id:String, value:Value },
+        #[schemars(with = "block_schema::Kind")] kind:String, title:String, summary:String,
+        /// Object for this kind. Use UUIDs for table columns and rows, cells in column order.
+        #[schemars(schema_with = "block_schema::payload")] payload:Value },
+    SetCell { id:String, block_revision:String, row_id:String, column_id:String,
+        #[schemars(with = "Scalar")] value:Value },
     /// Replace one exact unique passage in a diagram or SVG source.
     ReplaceSource { id:String, block_revision:String, old_text:String, new_text:String },
-    /// Modify files through the same revisioned source operations as executable prototypes.
-    EditSource { id:String, block_revision:String, manifest:Option<Value>, operations:Vec<SourceOp> },
+    EditSource { id:String, block_revision:String,
+        #[schemars(with = "Option<block_schema::Manifest>")] manifest:Option<Value>,
+        #[schemars(with = "Vec<block_schema::FileEdit>")] operations:Vec<SourceOp> },
     Move { id:String, block_revision:String, body_offset:u64 },
     Remove { id:String, block_revision:String },
 }
@@ -421,10 +426,26 @@ struct ArchitectureRelations {
     subject_kind:Option<String>,target_kind:Option<String>,generation:Option<String>,limit:Option<u32>,offset:Option<u32>,budget_bytes:Option<u32>,archived:Option<bool> }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct ArchitectureCreate { id:String,name:String,kind:String,status:String,description:String,model:Value }
+struct ArchitectureCreate {
+    id:String, name:String,
+    #[schemars(extend("enum" = ["Component","Interface","Contract","Data entity","State machine","Event","Technology","UI pattern"]))]
+    kind:String,
+    #[schemars(extend("enum" = ["Planned","Implemented","Retired"]))]
+    status:String, description:String,
+    #[schemars(with="serde_json::Map<String,Value>")]
+    model:Value,
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
-struct ArchitecturePatch { #[serde(skip_serializing_if="Option::is_none")] name:Option<String>,#[serde(skip_serializing_if="Option::is_none")] kind:Option<String>,#[serde(skip_serializing_if="Option::is_none")] status:Option<String>,#[serde(skip_serializing_if="Option::is_none")] description:Option<String>,#[serde(skip_serializing_if="Option::is_none")] model:Option<Value> }
+struct ArchitecturePatch {
+    #[serde(skip_serializing_if="Option::is_none")] name:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")] kind:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")] status:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")] description:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    #[schemars(with="Option<serde_json::Map<String,Value>>")]
+    model:Option<Value>,
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 struct ArchitectureUpdate { id:String,revision:String,patch:ArchitecturePatch }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -433,7 +454,17 @@ struct ArchitectureRevision { id:String,revision:String }
 #[serde(rename_all="camelCase")]
 struct PrototypeRead {id:String,revision:Option<String>,historical:Option<bool>,section:String,screen:Option<String>,offset:Option<u32>,limit:Option<u32>,budget_bytes:Option<u32>}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-struct PrototypeEdit {id:String,revision:String,operations:Vec<Value>}
+struct PrototypeEdit {
+    id:String,revision:String,
+    #[schemars(schema_with="prototype_operations")]
+    operations:Vec<Value>,
+}
+// The operation-specific fields include arbitrary native nodes and library props.
+fn prototype_operations(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type":"array","minItems":1,"items":{
+        "type":"object","required":["op"],"properties":{"op":{"type":"string"}},"additionalProperties":true
+    }})
+}
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct ArchitectureSource { path:String,hash:String,generation:String,start_byte:Option<u64>,end_byte:Option<u64> }
@@ -670,13 +701,13 @@ impl Architect {
     async fn get_architecture_entity(&self, Parameters(a):Parameters<ArchitectureGet>)->CallToolResult {self.call("architecture.shared.get",a).await}
     #[tool(description="Read architecture links and visible Knowledge pointers. For indexed anchors use targetKind=source with repository access. Continue at offset=nextSourceOffset from a task or nextOffset from a page with the same id and generation. Document and section links require a shared document. Work links require collaboration.")]
     async fn architecture_relationships(&self, Parameters(a):Parameters<ArchitectureRelations>)->CallToolResult {self.call("architecture.shared.relations",a).await}
-    #[tool(description="Architecture write grant: Create an authored entity with client UUID and full validated model; UI pattern includes structured UI/UX. Read back before retrying.")]
+    #[tool(description="Architecture write grant. Create with a fresh UUID and a model object. Use fields for data/events, operations for interfaces/contracts, states/initialState/transitions for machines, version/role for technology, ui for UI patterns and {} for components. Read back before retrying.")]
     async fn create_architecture_entity(&self, Parameters(a):Parameters<ArchitectureCreate>)->CallToolResult {self.call("architecture.shared.create",a).await}
-    #[tool(description="Architecture write grant: Patch selected fields using exact revision. A supplied model replaces the complete model; retrieve it first.")]
+    #[tool(description="Patch named fields at the exact revision with Architecture write access. A model replaces the entire object. Read field=model first and parse its complete JSON.")]
     async fn update_architecture_entity(&self, Parameters(a):Parameters<ArchitectureUpdate>)->CallToolResult {self.call("architecture.shared.update",a).await}
     #[tool(description="Page native frames/nodes or external project library component contracts (section library), externalScreens, externalNodes (screen ID or name). Accepts the registered library Design system record or a Prototype. Supply exact record revision on continuation. The external response identifies libraryId and libraryRevision.")]
     async fn read_prototype(&self, Parameters(a):Parameters<PrototypeRead>)->CallToolResult {self.call("architecture.shared.prototype.read",a).await}
-    #[tool(description="Architecture write grant. Edit a prototype at its exact record revision. Native operations: putFrame, renameFrame, removeFrame, putNode, removeNode, setInitial. External: useProjectLibrary {libraryEntityId,libraryEntityRevision} on an empty prototype; addExternalScreen {screenId,name,scenario:{width,height,theme}}; renameExternalScreen {screenId,name}; setExternalScenario {screenId,scenario}; setExternalInitial/removeExternalScreen {screenId}; putExternalNode {screenId,node:{id,componentKey,componentRevision,props,slots}}; setExternalRoot {screenId,nodeId}; setExternalProperty {screenId,nodeId,property,value} (null removes); setExternalSlot {screenId,nodeId,slot,children}; removeExternalNode {screenId,nodeId}. Each includes op. Atomic validated design changes only; source baselines preserved; no code execution or source writes. Read returned revision before next batch.")]
+    #[tool(description="Edit a prototype atomically at its exact revision with Architecture write access. Use the returned revision next. Each object has op and its fields. Native putFrame(frame), renameFrame(name,newName), removeFrame/setInitial(name), putNode(node), removeNode(nodeId). For an empty prototype useProjectLibrary(libraryEntityId,libraryEntityRevision). External ops take screenId plus addExternalScreen(name,scenario{width,height,theme}), renameExternalScreen(name), setExternalScenario(scenario), setExternalInitial(), removeExternalScreen(), putExternalNode(node{id,componentKey,componentRevision,props,slots}), setExternalRoot(nodeId), setExternalProperty(nodeId,property,value) where null removes, setExternalSlot(nodeId,slot,children), removeExternalNode(nodeId). No source edits or execution.")]
     async fn edit_prototype(&self, Parameters(a):Parameters<PrototypeEdit>)->CallToolResult {self.call("architecture.shared.prototype.edit",a).await}
     #[tool(description="Acquire editable browser source from this project's shared indexed repository. Pin repository_overview generation. Discover entry points, import an application with a fresh id and requestId, plan at the exact design revision, preview with planHash and fresh candidateId, refresh with the reviewed planHash, publish a component to Design Library, or export a unified diff of approvedPaths with optional handoff and accepted Lab captureIds. Plan and diff never save. Other operations need a requestId. No production writes. Requires repository and Architecture write sharing. Inspect architect-acquisition.json, edit_prototype_source and ui_source_preview for follow-up.")]
     async fn acquire_prototype(&self, Parameters(a):Parameters<AcquirePrototype>)->CallToolResult {self.call("architecture.shared.prototype.source.acquire",a).await}
@@ -791,6 +822,44 @@ mod selected_project_tests {
             json!({"path":"other.ts","startByte":0,"endByte":2})] {
             args["ranges"][1] = invalid;
             assert!(serde_json::from_value::<SourceRead>(args.clone()).is_err());
+        }
+        Ok(())
+    }
+    #[test]
+    fn architecture_writes_describe_objects_and_allow_metadata_only_patches() -> Result<()> {
+        let create = serde_json::to_value(schemars::schema_for!(ArchitectureCreate))?;
+        let update = serde_json::to_value(schemars::schema_for!(ArchitectureUpdate))?;
+        let edit = serde_json::to_value(schemars::schema_for!(PrototypeEdit))?;
+        assert_eq!(create["properties"]["model"]["type"], "object");
+        assert_eq!(create["properties"]["kind"]["enum"].as_array().unwrap().len(), 8);
+        let patch = &update["$defs"]["ArchitecturePatch"];
+        assert!(patch.get("required").is_none());
+        assert_eq!(patch["properties"]["model"]["type"], json!(["object","null"]));
+        let operations = &edit["properties"]["operations"];
+        assert_eq!(operations["minItems"], 1);
+        assert_eq!(operations["items"]["type"], "object");
+        assert_eq!(operations["items"]["required"], json!(["op"]));
+        let args = json!({"id":"a","revision":"1","patch":{"description":"Renamed"}});
+        let metadata: ArchitectureUpdate = serde_json::from_value(args.clone())?;
+        assert_eq!(serde_json::to_value(metadata)?,args);
+        let request = json!({"id":"b","revision":"2","operations":[
+            {"op":"setExternalProperty","property":"visible","value":false},
+            {"op":"setExternalProperty","property":"label","value":null}
+        ]});
+        let edits: PrototypeEdit = serde_json::from_value(request.clone())?;
+        assert_eq!(serde_json::to_value(edits)?,request);
+        Ok(())
+    }
+    #[test]
+    fn pinned_library_mappings_round_trip_without_changing_old_manifests() -> Result<()> {
+        for pin in [
+            json!({"id":"a","revision":"1","into":"kit","rootHash":"h"}),
+            json!({"id":"a","revision":"2","into":"kit","rootHash":"h",
+                "aliases":{"Panel.tsx":{"@/Text":"Text.ts"}}})
+        ] {
+            let manifest = json!({"kind":"web-module","entry":"main.tsx","libraryPins":[pin]});
+            let decoded: source::SourceManifest = serde_json::from_value(manifest.clone())?;
+            assert_eq!(serde_json::to_value(decoded)?,manifest);
         }
         Ok(())
     }
