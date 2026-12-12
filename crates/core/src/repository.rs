@@ -960,6 +960,14 @@ fn share_info(c:&Connection,p:&str)->Result<Value>{
     let state=all.get(p).filter(|s|Some(&s.root)==root.as_ref()&&s.snapshot.is_some());
     Ok(json!({"root":project["root"],"scopeId":state.map(|s|&s.scope_id),"ready":state.is_some()}))
 }
+// A worker grant can outlive an attachment or an evicted index. Report
+// its state without extending the snapshot lifetime or rescanning files.
+pub(super) fn scope_is_current(project: &str, scope: &str) -> bool {
+    lock().is_ok_and(|all| all.get(project).is_some_and(|state| {
+        state.scope_id == scope && state.snapshot.is_some()
+    }))
+}
+
 fn authorized_snapshot(p:&str,root:&Path,a:&Value)->Result<Arc<Snapshot>>{
     let granted=id(a,"repositoryScope")?;
     let mut all=lock()?;
@@ -1361,6 +1369,36 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
 mod tests{
     use super::*;
     fn job()->Job{Job{cancel:Arc::new(AtomicBool::new(false)),visited:Arc::new(AtomicU64::new(0)),found:Arc::new(AtomicU64::new(0))}}
+    #[test]
+    fn current_chat_reports_only_the_live_repository_grant() -> Result<()> {
+        let c = &mut crate::init(Connection::open_in_memory()?)?;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let project = crate::dispatch(c, "project.create", &json!({"name":"Trains","root":root}))?;
+        let p = project["id"].as_str().unwrap();
+        let slot = crate::dispatch(c, "chat.create", &json!({
+            "projectId":p,"requestId":Uuid::new_v4().to_string(),"id":Uuid::new_v4().to_string(),
+            "label":"Dispatch","role":"Planner","area":"","provider":"","link":""
+        }))?;
+        let scope = Uuid::new_v4().to_string();
+        let snapshot = Arc::new(scan(&root, None, &job(), false)?);
+        lock()?.insert(p.to_owned(), State {
+            scope_id:scope.clone(), root:root.clone(), watch:None, snapshot:Some(snapshot),
+            job:None, status:"ready", error:None, last_used:Instant::now(),
+        });
+        let read = |c: &mut Connection, granted: &str| crate::dispatch(c, "coordinator.worker", &json!({
+            "projectId":p,"slotId":slot["id"],"conversationId":slot["conversationId"],
+            "repositoryScope":granted,"repositoryShared":true,"method":"coordinator.current",
+            "params":{"projectId":p,"repositoryScope":scope,"repositoryShared":true,"budgetBytes":4096}
+        }));
+        assert_eq!(read(c, &scope)?["repositoryShared"], true);
+        let wrong = read(c, &Uuid::new_v4().to_string())?;
+        crate::dispatch(c, "project.update", &json!({"projectId":p,"name":"Trains","root":null}))?;
+        assert_eq!(read(c, &scope)?["repositoryShared"], false);
+        assert_eq!(wrong["repositoryShared"], false);
+        Ok(())
+    }
+
     #[test]fn git_head_is_bounded_read_only_and_resolves_loose_packed_and_detached(){
         let temp=std::env::temp_dir().join(format!("architect-git-{}",Uuid::new_v4()));
         fs::create_dir_all(temp.join(".git/refs/heads/feature")).unwrap();let root=temp.canonicalize().unwrap();
