@@ -42,6 +42,11 @@ pub(super) struct Facts {
 }
 static CSS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)(?:url\(\s*|@import\s+)["']?([^"'\s)]+)"#).unwrap());
+// Consume strings and comments before looking for a declaration. A label
+// containing an example must not pull a second file into the shared graph.
+static COMPOSES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?s)/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[;{](?:\s|/\*.*?\*/)*composes\s*:\s*(?:[\w-]+\s+)+from\s+["']([^"'\\\r\n]+)["']"#).unwrap()
+});
 static INLINE_FRAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\ssrcdoc\s*=").unwrap());
 static URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)\s(?:src|href|poster)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))"#).unwrap()
@@ -1016,7 +1021,16 @@ pub(super) fn inspect_with_seed(path: &str, seed: &str, src: &str) -> Result<(St
                 visit_js(path, script, &mut facts, &mut ignored)?;
             }
         }
-        "css" => css_imports(src, &mut facts.imports),
+        "css" => {
+            css_imports(src, &mut facts.imports);
+            if path.to_ascii_lowercase().ends_with(".module.css") {
+                facts.imports.extend(
+                    COMPOSES
+                        .captures_iter(src)
+                        .filter_map(|cap| cap.get(1).map(|name| name.as_str().to_owned())),
+                );
+            }
+        }
         "ts" | "tsx" | "js" | "mjs" | "jsx" => visit_js(path, src, &mut facts, &mut tags)?,
         _ => {}
     }
@@ -1035,6 +1049,31 @@ pub(super) fn inspect_with_seed(path: &str, seed: &str, src: &str) -> Result<(St
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn css_module_composition_follows_local_files_and_ignores_example_text() {
+        let css = r#"
+          /* .hidden{composes: hidden from "./hidden.module.css"} */
+          .base {color:red} .badge {
+            composes: base;
+            /* Shared rules */ composes: large rounded from './common.module.css';
+            background: url(../art.svg);
+            composes: other from "../more.module.css";
+            composes: imported from global;
+            content: "{composes: label from './example.module.css'}";
+          }"#;
+        let (source, facts) = inspect("ui/title.module.css", css).unwrap();
+        assert_eq!(source, css);
+        assert_eq!(
+            facts.imports,
+            BTreeSet::from([
+                "./common.module.css".into(),
+                "../more.module.css".into(),
+                "../art.svg".into()
+            ])
+        );
+        let (_, plain) = inspect("ui/title.css", css).unwrap();
+        assert_eq!(plain.imports, BTreeSet::from(["../art.svg".into()]));
+    }
     #[test]
     fn only_global_fetch_is_an_http_dependency() {
         let (_,facts)=inspect("view.tsx",r#"

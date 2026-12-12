@@ -15,6 +15,7 @@ import desktop from "./desktop-test.cjs";
 const installation=process.env.ARCHITECT_SMOKE_APP_DIR;
 const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-import-"));
 const example=process.argv[2]==="--browser-example"?await import("./acquisition-browser-example.mjs"):
+ process.argv[2]==="--css-example"?await import("./acquisition-css-example.mjs"):
  process.argv[2]==="--glob-example"?await import("./acquisition-glob-example.mjs"):null;
 const root=example?await example.makeBrowserExample(data):resolve(process.argv[2]||".");
 const locator=join(data,"storage.json");
@@ -230,7 +231,7 @@ try {
    },"fixture change");
    return state.generation;
   };
-  await example.verifyBrowserExample({root,rescan,client,id,preview,select,screen,observe,snapshot,pickElement,report:result.acquisition});
+  await example.verifyBrowserExample({root,rescan,client,id,preview,select,screen,observe,snapshot,pickElement,until,report:result.acquisition});
  }else if(adapter==="architect"){
   assert.equal(result.acquisition.missing,0);
   await verifyOverview(preview,baseline);

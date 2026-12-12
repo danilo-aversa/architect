@@ -5,6 +5,7 @@ const {posix}=require("node:path");
 const {createHash}=require("node:crypto");
 const JS=/\.(?:[cm]?js|jsx|tsx?)$/i;
 const CSS=/\.css$/i;
+const CSS_MODULE=/\.module\.css$/i;
 const mimeFor=p=>({".html":"text/html",".htm":"text/html",".css":"text/css",".js":"text/javascript",".mjs":"text/javascript",".jsx":"text/javascript",".ts":"text/javascript",".tsx":"text/javascript",".json":"application/json",".svg":"image/svg+xml",".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".gif":"image/gif",".ico":"image/x-icon",".avif":"image/avif",".woff":"font/woff",".woff2":"font/woff2",".ttf":"font/ttf",".otf":"font/otf",".wav":"audio/wav",".mp3":"audio/mpeg",".ogg":"audio/ogg",".mp4":"video/mp4",".webm":"video/webm",".wasm":"application/wasm"}[posix.extname(p).toLowerCase()]||"application/octet-stream");
 
 // The compiler and protocol must prefer the same saved files when the
@@ -17,7 +18,7 @@ function applicationRoots(manifest){
  return {webRoot,pins};
 }
 
-function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
+function compile({files,manifest,vendor,compilerPath,priorKeys=[],priorStyles=new Map()}){
  const ts=require(compilerPath);
  const identity="architect-web-v1-ts"+ts.version;if(manifest.toolchain&&manifest.toolchain!==identity)throw Error("Required prototype toolchain unavailable: "+manifest.toolchain);
  const paths=new Set(files.map(x=>x.path)),prior=new Set(priorKeys),output=[],keys=[];
@@ -56,6 +57,10 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
  if(acquired)for(const [key,value] of Object.entries(manifest.provenance.browserEnv??{}))if(/^VITE_[A-Z0-9_]+$/.test(key)&&typeof value==="string")environment[key]=value;
  const context=createHash("sha256").update(JSON.stringify([ts.version,manifest.entry,acquired,webRoot,pins,environment,aliases,sortedPaths,deps,vendor,descriptors.map(f=>f.hash)])).digest("hex");
  const packageName=s=>s.startsWith("@")?s.split("/").slice(0,2).join("/"):s.split("/")[0];
+ // Preserve the actual import edges of cached JS. A raw-only sheet is data,
+ // even if its name happens to end with .module.css.
+ const styleImports=new Map();
+ let sheets;
  function specifier(spec,from){
   // Keep resource semantics separate from lookup. A published component
   // can also be imported into a hand-authored web module.
@@ -101,7 +106,11 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
   let rel=posix.relative(posix.dirname(from),found).split("/").map(encodeURIComponent).join("/");
   if(!rel.startsWith("../")&&!rel.startsWith("./"))rel="./"+rel;
   if(mode==="inline"&&!CSS.test(found))throw Error(from+": ?inline requires a CSS file: "+spec);
-  if(mode)return rel+"?module="+mode;
+  if(mode){
+   if(CSS.test(found))sheets.assets.add(found);
+   return rel+"?module="+mode;
+  }
+  if(CSS_MODULE.test(found))sheets.modules.add(found);
   return rel+(JS.test(found)?"":"?module");
  }
  // Transpile first (including automatic JSX-runtime imports), then resolve
@@ -159,7 +168,13 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
  for(const file of files){
   const inline=acquired&&/\.html?$/i.test(file.path)&&file.inlineModules?.length;
   if(!inline&&!JS.test(file.path))continue;
-  const key=context+"."+file.hash+"."+file.path;keys.push([file.path,key]);if(prior.has(key))continue;
+  const key=context+"."+file.hash+"."+file.path;keys.push([file.path,key]);
+  if(prior.has(key)){
+   if(priorStyles.has(key))styleImports.set(key,priorStyles.get(key));
+   continue;
+  }
+  sheets={modules:new Set(),assets:new Set()};
+  styleImports.set(key,sheets);
   if(inline){
    // Core indexes UTF-8 bytes. Slice bytes before decoding so edited or
    // international text before a module cannot move its replacements.
@@ -180,17 +195,27 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
    throw Error(file.path+(pos?":"+String(pos.line+1)+":"+String(pos.character+1):"")+": "+ts.flattenDiagnosticMessageText(error.messageText," "));}
   output.push([key,rewrite(result.outputText,file.path)]);
  }
- return {keys,output,toolchain:"TypeScript "+ts.version};
+ const roots=new Set(),styleAssets=new Set();
+ for(const [key,{modules,assets}] of styleImports){
+  if(!modules.size&&!assets.size)styleImports.delete(key);
+  for(const path of modules)roots.add(path);
+  for(const path of assets)styleAssets.add(path);
+ }
+ const styles=roots.size?require("./prototype-css.cjs").compileStyles(files,roots,pins):[];
+ return {keys,output,styleImports,styleAssets,styles,toolchain:"TypeScript "+ts.version};
 }
-function assetModule(path,bytes,mode){
+function assetModule(path,bytes,mode,cssExports){
  const url="new URL(import.meta.url.split('?')[0])";
  if(mode==="url")return "export default "+url+".href;";
  if(mode==="raw"||mode==="inline"&&CSS.test(path))return "export default "+JSON.stringify(bytes.toString("utf8"))+";";
- if(CSS.test(path))return "const link=document.createElement('link');link.rel='stylesheet';link.href="+url+".href;document.head.append(link);export default link.href;";
+ if(CSS.test(path)){
+  const href=url+".href"+(cssExports?"+'?scoped'":"");
+  return "const link=document.createElement('link');link.rel='stylesheet';link.href="+href+";document.head.append(link);\n"+(cssExports??"export default link.href;");
+ }
  if(/\.json$/i.test(path))return "export default JSON.parse("+JSON.stringify(bytes.toString("utf8"))+");";
  return "export default "+url+".href;";
 }
-module.exports={compile,mimeFor,assetModule,JS,applicationRoots};
+module.exports={compile,mimeFor,assetModule,JS,CSS_MODULE,applicationRoots};
 if(parentPort){
  try{parentPort.postMessage({result:compile(workerData)});}
  catch(error){parentPort.postMessage({error:String(error.message||error).slice(0,1500)});}
