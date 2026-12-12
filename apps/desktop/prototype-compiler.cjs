@@ -23,14 +23,34 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
   }else if(vendor.versions[name]!==version)throw Error("Offline dependency unavailable: "+name+"@"+version);
  }
  const acquired=manifest.provenance?.acquisition==="repository-v1";
- const aliases=acquired?manifest.provenance.aliases:undefined;
+ const aliases=Object.assign(Object.create(null),acquired?manifest.provenance.aliases:null);
+ for(const pin of manifest.libraryPins??[]){
+  if(!pin.into||!pin.aliases)continue;
+  const prefix=pin.into+"/";
+  for(const [path,map] of Object.entries(pin.aliases)){
+   const from=prefix+path;
+   if(!paths.has(from))continue;
+   const targets=Object.create(null);
+   for(const [name,target] of Object.entries(map??{})){
+    if(typeof target==="string"&&paths.has(prefix+target))targets[name]=prefix+target;
+   }
+   aliases[from]=targets;
+  }
+ }
  const environment={MODE:"production",DEV:false,PROD:true,SSR:false,BASE_URL:"/"};
  if(acquired)for(const [key,value] of Object.entries(manifest.provenance.browserEnv??{}))if(/^VITE_[A-Z0-9_]+$/.test(key)&&typeof value==="string")environment[key]=value;
- const context=createHash("sha256").update(JSON.stringify([ts.version,acquired,environment,aliases,[...paths].sort(),deps,vendor,descriptors.map(f=>f.hash)])).digest("hex");
+ const context=createHash("sha256").update(JSON.stringify([ts.version,manifest.entry,acquired,environment,aliases,[...paths].sort(),deps,vendor,descriptors.map(f=>f.hash)])).digest("hex");
  const packageName=s=>s.startsWith("@")?s.split("/").slice(0,2).join("/"):s.split("/")[0];
  function specifier(spec,from){
+  // Keep resource semantics separate from lookup. A published component
+  // can also be imported into a hand-authored web module.
+  const mode=/\?(raw|url|inline)$/.exec(spec)?.[1];
+  if(mode)spec=spec.slice(0,-mode.length-1);
+  const rooted=spec.startsWith("/");
   const alias=aliases?.[from]?.[spec];
-  if(typeof alias==="string"&&paths.has(alias))spec="/"+alias;
+  const mapped=typeof alias==="string"&&paths.has(alias);
+  if(mapped)spec="/"+alias;
+  if(mode&&!spec.startsWith(".")&&!spec.startsWith("/"))throw Error(from+": expected local asset for ?"+mode);
   if(!spec.startsWith(".")&&!spec.startsWith("/")){
    const pkg=packageName(spec);
    if(!Object.hasOwn(deps,pkg))throw Error(from+": undeclared browser import "+spec);
@@ -50,10 +70,17 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
   const normalized=posix.normalize(spec.startsWith("/")?spec.slice(1):posix.join(posix.dirname(from),spec)).replace(/\/$/,"");
   const nodeNext=/\.m?js$/.test(normalized)?[".ts",".tsx",".jsx"].map(ext=>normalized.replace(/\.m?js$/,ext)):[];
   const options=[normalized,...nodeNext,...[".ts",".tsx",".jsx",".js",".mjs",".json","/index.ts","/index.tsx","/index.js","/index.jsx"].map(ext=>normalized+ext)];
+  if(acquired&&!mapped&&rooted){
+   const root=posix.dirname(manifest.entry);
+   if(root!==".")options.unshift(...options.map(p=>posix.join(root,p)));
+   options.push(posix.join("public",normalized));
+  }
   const found=options.find(p=>paths.has(p));
   if(!found)throw Error(from+": source import not found: "+spec);
   let rel=posix.relative(posix.dirname(from),found).split("/").map(encodeURIComponent).join("/");
-  if(!rel.startsWith("."))rel="./"+rel;
+  if(!rel.startsWith("../")&&!rel.startsWith("./"))rel="./"+rel;
+  if(mode==="inline"&&!CSS.test(found))throw Error(from+": ?inline requires a CSS file: "+spec);
+  if(mode)return rel+"?module="+mode;
   return rel+(JS.test(found)?"":"?module");
  }
  // Transpile first (including automatic JSX-runtime imports), then resolve
@@ -91,8 +118,10 @@ function compile({files,manifest,vendor,compilerPath,priorKeys=[]}){
  }
  return {keys,output,toolchain:"TypeScript "+ts.version};
 }
-function assetModule(path,bytes){
+function assetModule(path,bytes,mode){
  const url="new URL(import.meta.url.split('?')[0])";
+ if(mode==="url")return "export default "+url+".href;";
+ if(mode==="raw"||mode==="inline"&&CSS.test(path))return "export default "+JSON.stringify(bytes.toString("utf8"))+";";
  if(CSS.test(path))return "const link=document.createElement('link');link.rel='stylesheet';link.href="+url+".href;document.head.append(link);export default link.href;";
  if(/\.json$/i.test(path))return "export default JSON.parse("+JSON.stringify(bytes.toString("utf8"))+");";
  return "export default "+url+".href;";
