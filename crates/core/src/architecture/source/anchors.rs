@@ -9,9 +9,13 @@ pub(super) fn valid_id(s: &str) -> bool {
             .chars()
             .any(|c| c.is_control() || c.is_whitespace() || "/?#&".contains(c))
 }
+// The original "html" cache could include tags inside inline script strings
+// and omit real controls following them, even for an unchanged source hash.
+const HTML: &str = "html-v2";
+
 fn dialect(path: &str) -> Option<&'static str> {
     match path.rsplit('.').next()?.to_ascii_lowercase().as_str() {
-        "html" | "htm" | "svg" => Some("html"),
+        "html" | "htm" | "svg" => Some(HTML),
         "tsx" | "jsx" => Some("tsx"),
         "js" | "mjs" | "cjs" => Some("jsx"),
         _ => None,
@@ -183,7 +187,7 @@ pub(super) fn index(c: &Connection, p: &str, path: &str, hash: &str) -> Result<(
     let bytes = blob(c, p, hash)?;
     let tags = match std::str::from_utf8(&bytes) {
         Ok(src) if src.contains("data-architect-id") => {
-            if mode == "html" {
+            if mode == HTML {
                 html(src)
             } else {
                 jsx(src, mode == "tsx")?
@@ -222,6 +226,34 @@ fn decoded(raw: &str) -> Result<String> {
     Ok(text)
 }
 
+// Repair only the requested revision. A stale cache can have zero hits for
+// the requested ID, so do this before searching the cached anchor arrays.
+fn refresh_legacy_html(c: &Connection, p: &str, root: &str) -> Result<()> {
+    let mut st = c.prepare_cached(
+        "SELECT f.path,f.hash FROM source_files f
+         JOIN source_anchor_cache old USING(project_id,hash)
+         WHERE f.project_id=?1 AND f.root=?2 AND old.dialect='html'
+         AND NOT EXISTS (SELECT 1 FROM source_anchor_cache a
+             WHERE a.project_id=?1 AND a.hash=f.hash AND a.dialect=?3)",
+    )?;
+    let mut rows = st.query(params![p, root, HTML])?;
+    let mut pending = Vec::new();
+    while let Some(row) = rows.next()? {
+        let path = row.get_ref(0)?.as_str()?;
+        if dialect(path) == Some(HTML) {
+            pending.push((path.to_owned(), row.get::<_, String>(1)?));
+        }
+    }
+    if !pending.is_empty() {
+        let tx = c.unchecked_transaction()?;
+        for (path, hash) in pending {
+            index(&tx, p, &path, &hash)?;
+        }
+        tx.commit()?;
+    }
+    Ok(())
+}
+
 fn records(
     c: &Connection,
     p: &str,
@@ -255,9 +287,11 @@ fn records(
             return Ok(hits);
         }
     }
+    refresh_legacy_html(c, p, root)?;
     let mut st=c.prepare("SELECT f.path,f.hash,c.dialect,json_extract(a.value,'$[1]'),json_extract(a.value,'$[2]')
         FROM source_files f JOIN source_anchor_cache c ON c.project_id=f.project_id AND c.hash=f.hash,
-        json_each(c.anchors) a WHERE f.project_id=?1 AND f.root=?2 AND json_extract(a.value,'$[0]')=?3 ORDER BY f.path")?;
+        json_each(c.anchors) a WHERE f.project_id=?1 AND f.root=?2 AND c.dialect<>'html'
+        AND json_extract(a.value,'$[0]')=?3 ORDER BY f.path")?;
     let mut rows = st.query(params![p, root, anchor])?;
     while let Some(r) = rows.next()? {
         let path: String = r.get(0)?;
