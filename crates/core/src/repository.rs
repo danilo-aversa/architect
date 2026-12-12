@@ -158,7 +158,7 @@ fn linked(meta:&fs::Metadata)->bool{
     #[cfg(windows)] {use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return true;}}
     false
 }
-fn checked_path(root:&Path,relative:&str)->Result<PathBuf>{
+fn checked_path(root:&Path,relative:&str)->Result<(PathBuf,fs::Metadata)>{
     let rel=Path::new(relative);ensure!(!relative.is_empty()&&relative.len()<=4096,"Invalid relative path");
     let mut full=root.to_path_buf();
     for comp in rel.components(){
@@ -169,7 +169,7 @@ fn checked_path(root:&Path,relative:&str)->Result<PathBuf>{
         let meta=fs::symlink_metadata(&full)?;ensure!(!linked(&meta),"Symbolic links and junctions are excluded");
     }
     let canonical=full.canonicalize()?;ensure!(canonical.starts_with(root),"Source is outside attached root");
-    let meta=fs::symlink_metadata(&canonical)?;ensure!(meta.is_file()&&!linked(&meta),"Source is not a regular file");Ok(canonical)
+    let meta=fs::symlink_metadata(&canonical)?;ensure!(meta.is_file()&&!linked(&meta),"Source is not a regular file");Ok((canonical,meta))
 }
 fn attached(c:&Connection,p:&str)->Result<Option<PathBuf>>{
     let project=get_project(c,p)?;let Some(root)=project["root"].as_str()else{return Ok(None);};
@@ -342,7 +342,7 @@ fn observe_git_head(location: &GitLocation) -> Value {
 }
 
 fn read_source(root:&Path,relative:&str)->Result<(Vec<u8>,fs::Metadata)>{
-    let path=checked_path(root,relative)?;
+    let (path,_)=checked_path(root,relative)?;
     let mut f=fs::File::open(path)?;let meta=f.metadata()?;
     ensure!(meta.is_file()&&!linked(&meta)&&meta.len()<=MAX_FILE,"File is unavailable, linked or larger than 1 MiB");
     let mut data=Vec::with_capacity(meta.len() as usize);(&mut f).take(MAX_FILE+1).read_to_end(&mut data)?;
@@ -1110,6 +1110,17 @@ fn shared_status(p:&str,root:&Path,a:&Value)->Result<Value>{
       "status":state.map(|s|s.status).unwrap_or("unavailable"),"watchPending":state.and_then(|s|s.watch.as_ref()).is_some_and(|w|w.state().0),"watchFaulted":state.and_then(|s|s.watch.as_ref()).is_some_and(|w|w.state().1),"parserVersion":semantic::VERSION,
       "evidence":"syntax and path heuristics; no compiler resolution","refresh":"Use the Architect desktop to scan."}),context::budget(a))
 }
+// A metadata difference can explain an empty or outdated snapshot result.
+// Matching metadata cannot establish freshness. Only read_source verifies bytes.
+fn rescan_reason(root: &Path, entry: &Entry) -> Option<&'static str> {
+    if entry.kind != "text" { return None; }
+    let Ok((_,meta)) = checked_path(root,&entry.path) else { return Some("indexed file unavailable"); };
+    if meta.len() != entry.size { return Some("file size changed"); }
+    if let (Some(indexed),Ok(current)) = (entry.modified,meta.modified()) {
+        if current != indexed { return Some("file timestamp changed"); }
+    }
+    None
+}
 fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let snapshot=authorized_snapshot(p,root,a)?;
     check_generation(a,&snapshot)?;
@@ -1149,9 +1160,12 @@ fn shared_search(p:&str,root:&Path,a:&Value)->Result<Value>{
     let mut result = envelope(&out);
     // Only diagnose a file already present in the authorized snapshot.
     // Never echo a missing path or suggest a lexical index we do not have.
-    if offset == 0 && out.is_empty() && kind != "files" {
-        if let Some(path) = a["path"].as_str().filter(|v| !v.ends_with('/')) {
-            if let Some(entry) = snapshot.search_entries(Some(path))?.first() {
+    if let Some(path) = a["path"].as_str().filter(|v| !v.ends_with('/')) {
+        if let Some(entry) = snapshot.search_entries(Some(path))?.first() {
+            if let Some(reason) = rescan_reason(root,entry) {
+                result["rescanReason"] = json!(reason);
+                if !context::fits(&result,b)? { result = envelope(&out); }
+            } else if offset == 0 && out.is_empty() && kind != "files" {
                 let index = coverage.unwrap_or(kind);
                 let grammar = Grammar::for_path(path);
                 let issue = match index {
@@ -1821,6 +1835,49 @@ fn inspect(_: Here) {}
         assert_eq!(scoped("symbols","target","absent/",0)["items"],json!([]));
         invalidate(&project);
         fs::remove_dir_all(temp).unwrap();
+    }
+    #[test]
+    fn exact_search_warns_only_for_an_indexed_text_file_with_observed_changes() -> Result<()> {
+        let temp = std::env::temp_dir().join(format!("architect-stale-{}",Uuid::new_v4()));
+        fs::create_dir(&temp)?;
+        let root = temp.canonicalize()?;
+        let file = root.join("src/api.rs");
+        fs::create_dir(root.join("src"))?;
+        fs::write(&file,"fn before() {}\n")?;
+        fs::write(root.join(".env"),"excluded")?;
+        fs::write(root.join("binary.dat"),[0,1,2])?;
+        let project = Uuid::new_v4().to_string();
+        let scope = Uuid::new_v4().to_string();
+        let snap = Arc::new(scan(&root,None,&job(),false)?);
+        let generation = &snap.generation;
+        lock()?.insert(project.clone(),State{scope_id:scope.clone(),root:root.clone(),watch:None,
+            snapshot:Some(snap.clone()),job:None,status:"ready",error:None,last_used:Instant::now()});
+        let find = |path:&str,query:&str,budget:usize| shared_search(&project,&root,&json!({
+            "path":path,"query":query,"kind":"symbols","generation":generation,"budgetBytes":budget,"repositoryScope":scope}));
+        let clean = find("src/api.rs","before",1024)?;
+        assert!(clean.get("rescanReason").is_none());
+        let exact = context::wire_size(&clean)?;
+        fs::write(&file,"fn after() {}\n")?;
+        let miss = find("src/api.rs","after",1024)?;
+        assert_eq!(miss["items"],json!([]));
+        assert_eq!(miss["rescanReason"],"file size changed");
+        assert_eq!(miss["partial"],false);
+        let hit = find("src/api.rs","before",1024)?;
+        assert_eq!(hit["items"],clean["items"]);
+        assert_eq!(hit["rescanReason"],miss["rescanReason"]);
+        assert_eq!(find("src/api.rs","before",exact)?,clean);
+        fs::write(&file,"fn second() {}\n")?;
+        fs::OpenOptions::new().write(true).open(&file)?.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(86400))?;
+        assert_eq!(find("src/api.rs","second",1024)?["rescanReason"],"file timestamp changed");
+        fs::remove_file(&file)?;
+        fs::remove_file(root.join("binary.dat"))?;
+        assert_eq!(find("src/api.rs","before",1024)?["rescanReason"],"indexed file unavailable");
+        for path in ["src/",".env","binary.dat","unindexed.rs"] {
+            assert!(find(path,"after",1024)?.get("rescanReason").is_none());
+        }
+        invalidate(&project);
+        fs::remove_dir_all(temp)?;
+        Ok(())
     }
     #[test]fn shared_source_scope_budget_and_invalidation(){
         let dir=std::env::temp_dir().join(format!("architect-shared-repo-{}",Uuid::new_v4()));fs::create_dir(&dir).unwrap();let root=dir.canonicalize().unwrap();
