@@ -152,8 +152,9 @@ fn save_note(c:&mut Connection,a:&Value)->Result<Value>{
     tx.commit()?;
     Ok(value)
 }
+fn note_title(a:&Value)->Result<&str>{Ok(field(a,"title",512,true)?.trim())}
 fn save_note_in(tx:&Transaction<'_>,a:&Value)->Result<Value>{
-    let p=id(a,"projectId")?;let n=id(a,"id")?;let title=field(a,"title",512,true)?.trim();
+    let p=id(a,"projectId")?;let n=id(a,"id")?;let title=note_title(a)?;
     let kind=field(a,"kind",64,true)?;let summary=field(a,"summary",4096,false)?;let body=field(a,"body",256*1024,false)?;
     let provenance=s(a,"provenance")?;let visibility=s(a,"visibility")?;
     ensure!(NOTE_KINDS.contains(&kind),"Invalid kind");
