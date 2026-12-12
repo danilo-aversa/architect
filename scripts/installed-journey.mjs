@@ -296,6 +296,97 @@ async function blocksJourney(){
   await start("arrivals",false);
   await verify("after transfer and restart");
 }
+async function scopeJourney(){
+  await start("scopes");
+  const title="Shift change for the south depot";
+  const first=(await call("project.create",{name:"Dispatch",root:null})).id;
+  const second=(await call("project.create",{name:"Receiving",root:null})).id;
+  const draft={title,id:randomUUID(),kind:"Note",provenance:"Declared",summary:"Outgoing shift",
+    body:"Current schedule\n"+"Łódź 南駅. ".repeat(450)+"\n"+title+" retained history. CLOSED731 🚚"};
+  const privateItem={...draft,id:randomUUID(),projectId:first,visibility:"Local",summary:"Private draft",body:"UNSHARED421",revision:null};
+  await call("note.save",privateItem);
+  const partner={...privateItem,id:randomUUID(),projectId:second,visibility:"AI",summary:"Incoming shift",body:"INCOMING987"};
+  await call("note.save",partner);
+  const select=id=>page.evaluate(id=>window.architect.mcpSelectProject(id),id);
+  const grant=(id,mode,write)=>page.evaluate(async({id,mode,write})=>
+    (await window.architect.mcpEnable(id,write,{remoteAcknowledged:mode==="remote"},mode)).configPath,{id,mode,write});
+  const clients=[];
+  async function connect(path){
+    const peer=openPrototypeMcp(join(dest,"resources","core","architect-mcp.exe"),path);
+    clients.push(peer);
+    await peer.start();
+    return peer;
+  }
+  const overview=async(peer,id)=>assert.equal((await peer.call("project_overview",{})).projectId,id);
+  const failed=async(peer,name,args)=>assert.equal((await peer.raw(name,args)).isError,true,name);
+  const exact=async(peer,id)=>{
+    const matches=await peer.call("search_knowledge",{query:title});
+    assert.deepEqual(matches.items.map(item=>item.id),[id]);
+    const hit=matches.items[0];
+    assert.equal(hit.bodyOffset,undefined);
+    assert.ok(!hit.excerpt);
+  };
+  await select(first);
+  const localPath=await grant(first,"local",true),remotePath=await grant(first,"remote",false);
+  assert.notEqual(localPath,remotePath);
+  try{
+    const writer=await connect(localPath),reader=await connect(remotePath);
+    await overview(writer,first);await overview(reader,first);
+    const {id,revision}=await writer.call("create_knowledge",draft);
+    for(const peer of [writer,reader]){
+      await exact(peer,id);
+      const passage=(await peer.call("search_knowledge",{query:"CLOSED731"})).items[0];
+      assert.equal(passage.id,id);
+      assert.ok(passage.bodyOffset>4000);
+      assert.ok(Buffer.from(draft.body).subarray(passage.bodyOffset).toString().includes("CLOSED731"));
+      await failed(peer,"get_knowledge",{id,bodyOffset:-1});
+      const tail=await peer.call("get_knowledge",{id,revision,bodyOffset:-1,field:"body",budgetBytes:650});
+      assert.equal(tail.value,"🚚");assert.equal(tail.bodyOffset,Buffer.byteLength(draft.body)-4);
+      assert.equal(tail.nextOffset,null);
+      await failed(peer,"get_knowledge",{id:privateItem.id,bodyOffset:0});
+      await failed(peer,"get_knowledge",{id:partner.id,bodyOffset:0});
+    }
+    const change={id,revision,patch:{summary:"Accepted handoff"}};
+    await reader.denied("update_knowledge",change);
+    console.log("PASS Local and Remote broker exact title, matching passage, UTF-8 tail, read-only and project scope");
+    await select(second);
+    for(const peer of clients)await failed(peer,"search_knowledge",{query:title});
+    assert.equal(await grant(second,"local",false),localPath);
+    await failed(writer,"search_knowledge",{query:title});
+    await overview(writer,second);
+    await exact(writer,partner.id);
+    await writer.denied("update_knowledge",{...change,id:partner.id});
+    await failed(reader,"project_overview",{});
+    await select(first);
+    await failed(writer,"update_knowledge",change);
+    await overview(writer,first);
+    assert.equal((await writer.call("update_knowledge",change)).revision,"2");
+    await overview(reader,first);
+    assert.equal((await reader.call("get_knowledge",{id,field:"summary"})).value,"Accepted handoff");
+    await page.evaluate(()=>window.architect.mcpDisable("remote"));
+    await failed(reader,"get_knowledge",{id,field:"summary"});
+    await exact(writer,id);
+    console.log("PASS same connected clients blocked on switch, overview refresh and independent remote revocation");
+  }finally{await Promise.all(clients.map(client=>client.close()));}
+  await app.close();
+  await start("scopes",false);
+  await select(first);
+  const status=mode=>page.evaluate(mode=>window.architect.mcpStatus(mode),mode);
+  assert.equal((await status("remote")).active,false);
+  assert.equal((await status("local")).allowWrite,true);
+  const one=await connect(localPath);
+  try{
+    await overview(one,first);
+    await exact(one,draft.id);
+    await select(second);
+    assert.equal((await status("local")).allowWrite,false);
+    await overview(one,second);
+    await exact(one,partner.id);
+    assert.equal((await call("note.get",{projectId:second,id:partner.id})).revision,"1");
+    assert.equal((await call("note.get",{projectId:first,id:privateItem.id})).body,"UNSHARED421");
+    console.log("PASS independent project permissions and private data after restart");
+  }finally{await one.close();}
+}
 async function libraryJourney(){
   const folder=join(root,"allocation");
   await mkdir(join(folder,"zones"),{recursive:true});
@@ -928,6 +1019,7 @@ try {
   }
   else if(expected.scenario==="graph") await graphJourney();
   else if(expected.scenario==="library") await libraryJourney();
+  else if(expected.scenario==="scopes") await scopeJourney();
   else if(expected.scenario==="graph-library"){
     await graphJourney();
     await app.close();
