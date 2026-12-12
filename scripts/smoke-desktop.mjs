@@ -129,6 +129,38 @@ async function verifyCollectionDrafts(app,page,projectId){
  await done();
  await dialog.waitFor({state:"detached"});
  console.log("Knowledge collections: native close, discard, revision conflict and explicit reload PASS");
+ await verifyCollectionPlacement(app,page,projectId,id);
+}
+async function verifyCollectionPlacement(app,page,projectId,collectionId){
+ await desktopAction(page,"New record");
+ const title=page.getByRole("textbox",{name:"Record title",exact:true});
+ const placement=page.getByRole("combobox",{name:"Record collection",exact:true});
+ await title.fill("Dispatch order");
+ await placement.selectOption(collectionId);
+ await ownButton(page,"Save").click();
+ await page.getByText("Saved locally",{exact:true}).waitFor();
+ const id=await page.evaluate(async projectId=>{
+  const {items}=await window.architect.call("note.list",{projectId,query:"Dispatch order"});
+  return items.find(item=>item.title==="Dispatch order").id;
+ },projectId);
+ const position=()=>page.evaluate(args=>window.architect.call("knowledge.position.get",args),{projectId,id});
+ await page.waitForFunction(value=>document.querySelector('[aria-label="Record collection"]')?.value===value,collectionId);
+ const earlier=await deferCoreReply(app,"knowledge.position.get",{projectId,id},"1");
+ try{
+  await title.fill("Revised dispatch order");
+  await ownButton(page,"Save").click();
+  await earlier.wait();
+  await placement.selectOption("");
+  await page.getByText("Collection updated",{exact:true}).waitFor();
+  assert.deepEqual(await position(),{collectionId:null,revision:"2"});
+ }finally{await earlier.release();}
+ await position();
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ assert.equal(await placement.inputValue(),"");
+ await placement.selectOption(collectionId);
+ await page.getByText("Collection updated",{exact:true}).waitFor();
+ assert.deepEqual(await position(),{collectionId,revision:"3"});
+ console.log("Knowledge placement survives a delayed read and a second move");
 }
 async function reopenConfiguration(page){
  await desktopAction(page,"Documents");

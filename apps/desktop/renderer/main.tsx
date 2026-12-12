@@ -128,6 +128,7 @@ function App(){
  const [collectionDialog,setCollectionDialog]=useState<string|null>(null);
  const [notePosition,setNotePosition]=useState<{noteId:string;value:NoteCollectionPosition}|null>(null);
  const [positionReload,setPositionReload]=useState(0);
+ const positionRequest=useRef(0);
  const collectionFilter=collectionSelection?.projectId===project?.id?collectionSelection?.value??"":"";
  const activeCollections=collections?.projectId===project?.id?collections?.items:undefined;
  const collectionChoices=useMemo(()=>knowledgeCollectionOptions(activeCollections??[]),[activeCollections]);
@@ -258,11 +259,11 @@ function App(){
  },[project?.id]);
  useEffect(()=>{
   if(!note?.revision)return;
-  let active=true;const noteId=note.id;
+  const request=++positionRequest.current,noteId=note.id;
   void api.call<NoteCollectionPosition>("knowledge.position.get",{projectId:note.projectId,id:noteId})
-   .then(value=>{if(active)setNotePosition({noteId,value});})
-   .catch(reason=>{if(active)fail(reason);});
-  return()=>{active=false;};
+   .then(value=>{if(request===positionRequest.current)setNotePosition({noteId,value});})
+   .catch(reason=>{if(request===positionRequest.current)fail(reason);});
+  return()=>{positionRequest.current++;};
  },[note?.id,note?.projectId,note?.revision,positionReload]);
  useEffect(()=>{const t=setTimeout(()=>void loadNotes(project,query,archive,0),180);return()=>{clearTimeout(t);listReq.current++;}},[project?.id,query,archive,collectionFilter]);
  useEffect(()=>api.onKnowledgeChanged(change=>{
@@ -302,6 +303,9 @@ function App(){
   if(!note||busy||note.archived)return;
   if(!note.revision){field("collectionId",value||null);return;}
   if(notePosition?.noteId!==note.id)return;
+  // A move changes the placement revision independently of the record.
+  // Retire any lookup started by an earlier record save.
+  positionRequest.current++;
   setBusy(true);setError("");
   try{
    const position=await api.call<NoteCollectionPosition>("knowledge.position.set",{
