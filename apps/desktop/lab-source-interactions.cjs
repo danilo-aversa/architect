@@ -13,7 +13,7 @@ function previewContract(scope){
   application:{version:require("../../package.json").version,...build},
   analyzer:createHash("sha256").update(analyzeDom.toString()).digest("hex"),
   operations:["status","capture","inspect","journey"],steps:[...actions],keys:[...keys],limits,
-  features:["parameters","steps","element","scenarios","scenario","discover","checkpoints","animated","recorder","userSharedCapture"]};
+  features:["parameters","steps","element","scenarios","scenario","discover","routeDiscovery","checkpoints","animated","recorder","userSharedCapture"]};
 }
 const bounded=(v,max)=>typeof v==="string"&&v.length>0&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
 function target(value){
@@ -52,6 +52,8 @@ function previewOptions(a){
  const checkpoints=a.checkpoints??[];
  if(!Array.isArray(checkpoints)||checkpoints.length>3||checkpoints.some(n=>!Number.isInteger(n)||n<1||n>steps.length))throw Error("Choose up to three valid step checkpoints");
  const discover=a.discover==null?null:{offset:a.discover.offset??0,limit:a.discover.limit??12};
+ if(a.discover?.routes!=null&&typeof a.discover.routes!=="boolean")throw Error("Invalid route discovery flag");
+ if(a.discover?.routes)discover.routes=true;
  if(discover&&(!Number.isInteger(discover.offset)||discover.offset<0||!Number.isInteger(discover.limit)||discover.limit<1||discover.limit>40))throw Error("Invalid element page");
  return {parameters:entries,steps,inspect,state,discover,checkpoints};
 }

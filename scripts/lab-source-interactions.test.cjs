@@ -49,3 +49,50 @@ test("a sensitive control stops the recipe and returns bounded state without the
  assert.equal(results.length,1);assert.equal(results[0].index,1);assert.equal(results[0].outcome,"error");
  assert.equal(results[0].observed.visible,true);assert.ok(!JSON.stringify(results).includes("private"));
 });
+
+const {routeDiscovery}=require("../apps/desktop/prototype-routes.cjs");
+function suggest(value,extra={}){
+ const bytes=Buffer.from(JSON.stringify(value,null,2).replaceAll("\n","\r\n"));
+ const file={bytes,hash:"observed"};
+ const source={raw:new Map([["architect-preview.json",file]]),manifest:{entry:"index.html"},
+  catalogue:require("../apps/desktop/lab-source-interactions.cjs").readCatalogue(bytes)};
+ const observed={hashes:["#/archive","#/notes","#/today"],truncated:false,...extra.observed};
+ const result=routeDiscovery(source,{id:"design",revision:"7"},observed,{offset:0,limit:10,...extra.page},
+  {status:extra.status??"settled"},extra.launch);
+ return {...result,bytes};
+}
+test("suggestions preserve UTF-8 bytes, unrelated fields and catalogue formatting across page reductions",()=>{
+ const value={header:{scenarios:["nested"]},scenarios:[{id:"old",label:'Été ["] 🐚',parameters:{acquiredHash:"#/archive"}}],extra:[33]};
+ const {page,update,bytes}=suggest(value);
+ assert.deepEqual(page.items.map(v=>v.label),["#/notes","#/today"]);
+ assert.equal(page.edit.id,"design");assert.equal(page.edit.revision,"7");
+ const insert=()=>{
+  const [op]=page.edit.operations;
+  assert.equal(op.op,"patch");assert.equal(op.path,"architect-preview.json");
+  assert.equal(op.expectedHash,"observed");assert.equal(op.startByte,op.endByte);
+  assert.ok(op.text.startsWith(",\r\n"));
+  return JSON.parse(Buffer.concat([bytes.subarray(0,op.startByte),Buffer.from(op.text),bytes.subarray(op.endByte)]));
+ };
+ assert.deepEqual(insert(),{...value,scenarios:value.scenarios.concat(page.items)});
+ page.items.pop();update();
+ assert.deepEqual(insert(),{...value,scenarios:value.scenarios.concat(page.items)});
+ assert.equal(page.nextOffset,1);
+ assert.equal(suggest(value,{page:{offset:1}}).page.items[0].label,"#/today");
+ const launch={acquiredPage:"other.html",acquiredQuery:"lang=en"};
+ const other=suggest(value,{launch}).page;
+ assert.deepEqual(other.items[0].parameters,{...launch,acquiredHash:"#/archive"});
+ assert.notEqual(other.items[1].id,page.items[0].id);
+});
+test("scenario discovery respects a full catalogue, custom dimensions and unstable captures",()=>{
+ const scenarios=Array.from({length:64},(_,i)=>({id:String(i),label:"Old",parameters:{}}));
+ for(const {page} of [suggest({scenarios}),suggest({scenarios:[],dimensions:{}}),
+  suggest({scenarios:[]},{status:"unstable"}),suggest({scenarios:[]},{observed:{error:true}}),
+  suggest({scenarios:[],extra:"x".repeat(65460)})]){
+  assert.equal(page.edit,undefined);assert.ok(page.reason);
+ }
+ const {page}=suggest({scenarios:scenarios.slice(1)});
+ assert.equal(page.items.length,1);assert.equal(page.nextOffset,1);
+ assert.equal(page.total,3);assert.ok(page.edit);
+ assert.deepEqual(previewOptions({discover:{routes:true}}).discover,{routes:true,offset:0,limit:12});
+ assert.throws(()=>previewOptions({discover:{routes:"all"}}));
+});

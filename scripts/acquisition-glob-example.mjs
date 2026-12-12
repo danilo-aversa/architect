@@ -94,7 +94,7 @@ async function verifyLibrary(client,acquire,preview){
  console.log("PASS published Markdown collection, live membership, independent pin and mapped heading");
 }
 
-export async function verifyBrowserExample({root,rescan,client,id,preview,screen,observe,snapshot,report,pickElement}){
+export async function verifyBrowserExample({root,rescan,client,id,preview,select,screen,observe,snapshot,report,pickElement}){
  const read=(revision,path)=>client.call("read_prototype_source",{id,revision,path,budgetBytes:24000});
  const captured=async(revision,anchor,hash="#/archive",more={})=>{
   const result=await preview(revision,{parameters:{acquiredHash:hash},viewport:"390x844",element:{anchor},...more});
@@ -149,12 +149,65 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,screen
 
  await verifyLibrary(client,acquire,preview);
 
+ // A menu generated from the filenames does not expose literal destinations.
+ const routes=(revision,more={})=>preview(revision,{viewport:"390x844",discover:{routes:true},...more});
+ const catalogue=revision=>preview(revision,{operation:"status"}).then(v=>v.scenarios.items);
+ const current=await catalogue(next.revision);
+ assert.deepEqual(current.map(s=>s.id),["populated","empty"]);
+ const first=(await routes("1",{discover:{routes:true,limit:1}})).discover;
+ assert.equal(first.total,2);assert.equal(first.nextOffset,1);
+ assert.deepEqual(first.items.map(s=>s.label),["#/archive"]);
+ assert.doesNotMatch(first.edit.operations[0].text,/today/);
+ const proposal=(await routes(next.revision,{operation:"inspect"})).discover;
+ assert.equal(proposal.kind,"routes");
+ assert.deepEqual(proposal.items.map(s=>s.label),["#/archive","#/notes","#/today"]);
+ assert.equal(proposal.items[0].id,first.items[0].id);
+ assert.deepEqual(await catalogue(next.revision),current);
+ const file=await read(next.revision,"architect-preview.json");
+ assert.equal(proposal.edit.operations[0].expectedHash,file.hash);
+ const saved=await client.call("edit_prototype_source",proposal.edit);
+ assert.deepEqual(await client.call("edit_prototype_source",proposal.edit),saved);
+ const stale=await client.raw("edit_prototype_source",{...proposal.edit,requestId:randomUUID()});
+ assert.ok(stale.isError||JSON.parse(stale.content[0].text).saved===false);
+ assert.deepEqual(await catalogue(saved.revision),current.concat(proposal.items));
+ const after=(await routes(saved.revision)).discover;
+ assert.equal(after.total,0);assert.equal(after.edit,undefined);
+ const [archiveProfile,notesProfile]=proposal.items;
+ for(const [scenario,anchor,text] of [[archiveProfile.id,heading.anchor,"Selected editions"],[notesProfile.id,notes,"Studio notes"]]){
+  const shot=await preview(saved.revision,{scenario,viewport:"390x844",element:{anchor}});
+  assert.equal(shot.conditions.readiness.status,"settled");assert.equal(shot.element.text,text);
+  await select(scenario);await screen(text);
+ }
+ const unchanged=await acquire("refresh",{revision:saved.revision,requestId:randomUUID()});
+ assert.equal(unchanged.unchanged,true);assert.equal(unchanged.acquisition.parsed,0);
+ assert.equal((await acquire("diff",{revision:saved.revision,approvedPaths:[path],budgetBytes:20000})).diff,patch.diff);
+ console.log("PASS dynamic menu, read-only proposal, guarded batch, scenario selector, portrait replay, refresh and export");
+
  // Removal must also be detected without reparsing or discarding a local edit.
  await rm(join(root,path));
  const removed=await rescan();
- const conflict=await acquire("refresh",{generation:removed,revision:next.revision,requestId:randomUUID()});
+ const conflict=await acquire("refresh",{generation:removed,revision:saved.revision,requestId:randomUUID()});
  assert.equal(conflict.saved,false);
- assert.equal((await read(next.revision,path)).text,changed);
- assert.equal(await captured(next.revision,heading.anchor),"Selected editions");
+ assert.equal((await read(saved.revision,path)).text,changed);
+ assert.equal(await captured(saved.revision,heading.anchor),"Selected editions");
  console.log("PASS removal conflict kept the edited screen");
+
+ // Exercise the visibility and destination filters in a real guest.
+ const source=await read(saved.revision,"src/main.tsx");
+ const links=[
+  '<a href="#/eligible">One</a>', '<a href="#/eligible">Two</a>',
+  '<a href="#/hidden" hidden>Three</a>', '<div data-architect-sensitive=""><a href="#/restricted">Private</a></div>',
+  '<a href="#/download" download>File</a>', '<a href="#/disabled" aria-disabled="true">Disabled</a>',
+  '<a href="#/transparent" style={{opacity:0}}>Transparent</a>', '<a href="#/new" target="_blank">New</a>',
+  '<a href="#/query?mode=1">Query</a>', '<a href="https://invalid.example/#/external">External</a>',
+  '<a href="#label">Section</a>', '<a href="#/password/reset">Reset</a>',
+  '<a href="#/offscreen" style={{position:"fixed",top:"200vh"}}>Far</a>'
+ ];
+ const injected=source.text.replace(/<main\b[^>]*>/,tag=>tag+links.join(" "));
+ assert.ok(injected.includes("#/eligible"));
+ const filter=await client.call("edit_prototype_source",{id,revision:saved.revision,requestId:randomUUID(),
+  operations:[{op:"put",path:"src/main.tsx",expectedHash:source.hash,text:injected}]});
+ const filtered=(await routes(filter.revision,{viewport:"1320x850"})).discover;
+ assert.deepEqual(filtered.items.map(s=>s.label),["#/eligible"]);
+ console.log("PASS unique visible local route only");
 }
