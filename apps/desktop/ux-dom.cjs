@@ -65,10 +65,12 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   for(let n=e;n&&n!==root.parentElement;n=n.parentElement)if(Number(css(n).opacity)===0||n.hidden)return false;
   return true;
  }
- function clipped(e,r=rect(e),includeViewport=true){
-  let b=includeViewport?intersect(r,vp):{...r};
-  for(let p=e.parentElement;p&&p!==root.parentElement;p=p.parentElement){
-   const s=css(p),q=rect(p);const x=!["visible","unset"].includes(s.overflowX),y=!["visible","unset"].includes(s.overflowY);
+ function clipped(e,r=rect(e),includeSelf=false){
+  let b=intersect(r,vp);
+  // Range rectangles can extend beyond the element that clips its own text.
+  for(let p=includeSelf?e:e.parentElement;p&&p!==root.parentElement;p=p.parentElement){
+   const s=css(p);if(p===e&&s.display==="inline")continue;
+   const q=rect(p);const x=!["visible","unset"].includes(s.overflowX),y=!["visible","unset"].includes(s.overflowY);
    if(x||y){const cr={x:x?q.x+p.clientLeft:b.x,y:y?q.y+p.clientTop:b.y,width:x?p.clientWidth:b.width,height:y?p.clientHeight:b.height};b=intersect(b,cr);}
    if(!area(b))break;
   }
@@ -167,7 +169,7 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   const visibleBoxes=boxes.filter(b=>area(clipped(e,b))>area(b)*.6);if(!visibleBoxes.length)continue;
   seenText++;const b=visibleBoxes[0];
   // Retain visible line fragments rather than enclosing element boxes.
-  for(const box of visibleBoxes){if(textBoxes.length>=4000){textBoxesTruncated=true;break;}const clippedBox=clipped(e,box);if(area(clippedBox)>4)textBoxes.push({e,node,r:clippedBox,font,text:clean(node.textContent)});}
+  for(const box of visibleBoxes){if(textBoxes.length>=4000){textBoxesTruncated=true;break;}const clippedBox=clipped(e,box,true);if(area(clippedBox)>4)textBoxes.push({e,node,r:clippedBox,font,text:clean(node.textContent)});}
   fonts[s.fontSize]=(fonts[s.fontSize]||0)+1;colors[s.color]=(colors[s.color]||0)+1;
   const large=font>=24||(font>=18.66&&parseInt(s.fontWeight)>=700),threshold=large?3:4.5;
   const background=bg(e),foreground=color(s.color);

@@ -137,6 +137,19 @@ async function selftest(){
   const separated=await inspect(p,{deep:true});
   assert.ok(!separated.findings.some(f=>f.rule==="text-overlap"),"Separated text should not produce text overlap warnings");
   report.journeys.push({name:"Static text overlap and separation",status:"PASS"});
+  await p.setContent(`<!doctype html><html lang="en"><style>
+   body{font:16px/24px sans-serif;color:#111;background:white}
+   #clamp{width:120px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+   .selection{display:flex;gap:12px;margin-top:24px}
+   #caption{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:106px}
+  </style><div id="clamp">North terminal depot approach with a long title</div><div>Adjacent row</div>
+  <div class="selection"><div id="caption">North terminal depot on the outer approach road</div><div>Open entity</div></div></html>`);
+  const clipped=await inspect(p,{deep:true});
+  assert.ok(!clipped.findings.some(f=>f.rule==="text-overlap"),"Hidden fragments of clamped and ellipsized labels must not intersect adjacent text");
+  await p.addStyleTag({content:".selection>div+div{margin-left:-72px}"});
+  const visibleCollision=await inspect(p,{deep:true});
+  assert.ok(visibleCollision.findings.some(f=>f.rule==="text-overlap"&&[f.selector,f.evidence.other].includes("#caption")),"A collision inside a clipped label must remain visible");
+  report.journeys.push({name:"Clipped labels and visible text collisions",status:"PASS"});
   const qualityRules=await verifyQualityFixture(p,inspect);
   report.journeys.push({name:"Typed UI rules against positive and negative local web renders",status:"PASS",rules:qualityRules});
  }finally{await p.close();}
