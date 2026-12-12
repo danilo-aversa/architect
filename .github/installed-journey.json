@@ -1,7 +1,7 @@
 {
   "version": "0.24.4",
-  "build": "263",
-  "commit": "3f9242b76578f693c4f62c57fefa966ffe18825c51a8137784ad6d654796958f",
-  "sha256": "9482de5e8f5364b0193c5a2d2f058761047121ad1901a01015c0fa09480a0847",
-  "scenario": "worker-workspace"
+  "build": "265",
+  "commit": "b95ca44007a77a3bfefa7e1d27511b412f99191d8c8f79106fa894ee4cff83c2",
+  "sha256": "d915ac6be1bc5487cfd883f5a0d2372f208f21107362ded6f3bae9f6d5948d58",
+  "scenario": "task-context"
 }
