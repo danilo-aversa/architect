@@ -15,6 +15,8 @@ pub(super) struct Facts {
     pub anchors: usize,
     pub dynamic: bool,
     pub endpoints: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub routes: BTreeSet<String>,
 }
 static CSS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)(?:url\(\s*|@import\s+)["']?([^"'\s)]+)"#).unwrap());
@@ -152,6 +154,45 @@ fn literal<'a>(n: Node, src: &'a str) -> Option<&'a str> {
         .then(|| &s[1..s.len() - 1])
 }
 
+fn route_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+fn hash_route(value: &str) -> bool {
+    value.len() <= 120
+        && value
+            .strip_prefix("#/")
+            .is_some_and(|path| path.split('/').all(route_segment))
+}
+
+fn route(facts: &mut Facts, value: &str) {
+    // Ordinary fragments scroll the document. Templates are not destinations.
+    if facts.routes.len() < 64 && hash_route(value) {
+        facts.routes.insert(value.to_owned());
+    }
+}
+
+pub(super) fn destination(page: &str, link: &str) -> (String, String, String) {
+    let (path, hash) = link.split_at(link.find('#').unwrap_or(link.len()));
+    let hash = if hash_route(hash) { hash } else { "" };
+    // Omit the entire query if it contains session-specific fields.
+    let safe = |field: &str| {
+        field.split_once('=').is_some_and(|(key, value)| {
+            matches!(key, "page" | "tab" | "section" | "view" | "lang" | "topic")
+                && route_segment(value)
+        })
+    };
+    let query = path
+        .split_once('?')
+        .map(|(_, q)| q)
+        .filter(|q| q.len() <= 120 && q.split('&').all(safe))
+        .unwrap_or("");
+    (page.to_owned(), query.to_owned(), hash.to_owned())
+}
+
 fn owner<'a>(mut n: Node, src: &'a str) -> &'a str {
     while let Some(p) = n.parent() {
         if matches!(
@@ -234,6 +275,24 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                     }
                 }
             }
+            "binary_expression" | "assignment_expression" => {
+                if let (Some(left), Some(right)) = (
+                    n.child_by_field_name("left"),
+                    n.child_by_field_name("right"),
+                ) {
+                    if matches!(
+                        &src[left.byte_range()],
+                        "location.hash" | "window.location.hash"
+                    ) && matches!(
+                        src[left.end_byte()..right.start_byte()].trim(),
+                        "=" | "===" | "=="
+                    ) {
+                        if let Some(value) = literal(right, src) {
+                            route(facts, value);
+                        }
+                    }
+                }
+            }
             "call_expression" | "new_expression" => {
                 let call = n
                     .child_by_field_name("function")
@@ -302,7 +361,7 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                     let tag = &src[name.byte_range()];
                     if matches!(
                         tag,
-                        "img" | "source" | "audio" | "video" | "track" | "image"
+                        "img" | "source" | "audio" | "video" | "track" | "image" | "a"
                     ) {
                         let mut cursor = n.walk();
                         for attr in n
@@ -314,6 +373,17 @@ fn visit_js(path: &str, src: &str, facts: &mut Facts, tags: &mut Tags) -> Result
                             {
                                 if matches!(&src[key.byte_range()], "src" | "poster" | "href") {
                                     if let Some(url) = literal(value, src) {
+                                        if tag == "a" {
+                                            route(facts, url);
+                                            if !matches!(
+                                                extension(url.split(['?', '#']).next().unwrap()),
+                                                "html" | "htm"
+                                            ) || url.contains(':')
+                                                || url.starts_with("//")
+                                            {
+                                                continue;
+                                            }
+                                        }
                                         if !url.starts_with("data:") {
                                             facts.resources.insert(url.to_owned());
                                         }
@@ -409,6 +479,9 @@ pub(super) fn inspect(path: &str, src: &str) -> Result<(String, Facts)> {
                     for cap in URL.captures_iter(raw) {
                         if let Some(v) = cap.iter().skip(1).flatten().next() {
                             let url = v.as_str();
+                            if tag == "a" {
+                                route(&mut facts, url);
+                            }
                             if tag != "a"
                                 || matches!(
                                     extension(url.split(['?', '#']).next().unwrap()),
@@ -463,6 +536,48 @@ pub(super) fn inspect(path: &str, src: &str) -> Result<(String, Facts)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn document_destinations_preserve_safe_views_and_discard_session_queries() {
+        let page = "docs/help.html";
+        assert_eq!(
+            destination(page, "help.html?topic=review&lang=en#/setup"),
+            (page.into(), "topic=review&lang=en".into(), "#/setup".into())
+        );
+        for url in [
+            "help.html?topic=review&token=private#top",
+            "help.html?topic=a/b",
+            "help.html#//other",
+        ] {
+            assert_eq!(
+                destination(page, url),
+                (page.into(), String::new(), String::new())
+            );
+        }
+    }
+
+    #[test]
+    fn only_concrete_routes_and_local_jsx_pages_become_destinations() {
+        let (_, html) = inspect(
+            "index.html",
+            r##"<a href="#/orders/open">Orders</a>
+        <a href="#top">Top</a><a href="#/:id">Dynamic</a><a href="#//other">External</a>
+        <script>if (location.hash === "#/recent") window.location.hash="#/orders/open";</script>"##,
+        )
+        .unwrap();
+        assert_eq!(
+            html.routes,
+            BTreeSet::from(["#/orders/open".into(), "#/recent".into()])
+        );
+        let (_, jsx) = inspect(
+            "app.tsx",
+            r##"const view=<><a href="info.html">Page</a>
+        <a href="#/people">List</a><a href="https://example.test/a.html">Skip</a></>"##,
+        )
+        .unwrap();
+        assert_eq!(jsx.routes, BTreeSet::from(["#/people".into()]));
+        assert_eq!(jsx.resources, BTreeSet::from(["info.html".into()]));
+    }
+
     #[test]
     fn inline_code_respects_raw_text_and_collects_document_assets() {
         let html = r#"<style>@import "./base.css"; body{background:url(./paper.svg)}</style>

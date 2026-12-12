@@ -15,7 +15,7 @@ const FIXTURE: &str = "architect-fixture.js";
 const CACHE: &str = ".acquired/";
 const MAX_BYTES: usize = 24 * 1024 * 1024;
 const MAX_FILES: usize = 768;
-const ANALYSIS_VERSION: u32 = 2;
+const ANALYSIS_VERSION: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 struct Source {
@@ -36,6 +36,9 @@ struct Report {
     reconciled_from: Value,
     files: BTreeMap<String, Source>,
     screens: BTreeSet<String>,
+    // Rebuilt from syntax facts on every scan, including cached files.
+    #[serde(skip)]
+    destinations: BTreeSet<(String, String, String)>,
     dependencies: BTreeMap<String, String>,
     #[serde(default)]
     aliases: BTreeMap<String, BTreeMap<String, String>>,
@@ -231,6 +234,14 @@ fn inspect_graph(
             report.screens.insert(path.clone());
         }
         let module = matches!(ext, "ts" | "tsx" | "js" | "jsx" | "mjs");
+        for route in &source.facts.routes {
+            let page = if module { entry } else { &path };
+            if report.destinations.len() < 64 {
+                report
+                    .destinations
+                    .insert((page.to_owned(), String::new(), route.clone()));
+            }
+        }
         // fetch and JSX resource URLs resolve against the document, even
         // when the script lives several module directories below it.
         for (raw, document_url) in source
@@ -280,6 +291,14 @@ fn inspect_graph(
                 if document_url { entry } else { &path },
                 spec,
             ) {
+                if report.destinations.len() < 64
+                    && found != entry
+                    && matches!(extension(&found), "html" | "htm")
+                {
+                    report
+                        .destinations
+                        .insert(analysis::destination(&found, raw));
+                }
                 queue.push(found);
             } else {
                 report.missing.insert(format!("{path} → {spec}"));

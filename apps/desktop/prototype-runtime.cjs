@@ -211,12 +211,32 @@ class PrototypeRuntime{
   }while(offset!=null);
   if(!manifest?.entry||!files.has(manifest.entry))throw Error("Missing source entry");return {manifest,files,total,rootHash};
  }
- async build(p,{check=()=>this.guard(p),mounts=this.live,partition=this.partitionName,signal}={}){
+ async build(p,{check=()=>this.guard(p),mounts=this.live,partition=this.partitionName,signal,startParameters}={}){
   const origin=scope(p);if(!REV.test(p.revision))throw Error("Choose an exact source revision");check();
   const priorScope=mounts.get(origin),prior=priorScope?.revisions.get(priorScope.current);
   const old=priorScope?.revisions.get(p.revision);
   const info=b=>{
-   const url=new URL(origin+"/.architect/r/"+p.revision+"/"+b.page.split("/").map(encodeURIComponent).join("/"));
+   let page=b.page,query="",hash="";
+   if(b.manifest.provenance?.acquisition==="repository-v1"){
+    // Select a document from this exact revision, never an arbitrary URL.
+    // The viewer, recorder replay and offscreen captures share this path.
+    const selected=b.catalogue.scenarios.find(s=>s.id===p.scenarioId);
+    const launch={...b.catalogue.defaults,...selected?.parameters,...startParameters};
+    if(launch.acquiredPage!=null){
+     page=launch.acquiredPage;
+     if(!/\.html?$/i.test(page)||b.files.get(page)?.mime!=="text/html")throw Error("Choose a local acquired HTML page");
+    }
+    if(launch.acquiredQuery!=null){
+     query=launch.acquiredQuery;
+     if(!query.split("&").every(v=>/^(page|tab|section|view|lang|topic)=[A-Za-z0-9_-]+$/.test(v)))throw Error("Invalid acquired page query");
+    }
+    if(launch.acquiredHash!=null){
+     hash=launch.acquiredHash;
+     if(!/^#\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(hash))throw Error("Invalid acquired hash route");
+    }
+   }
+   const url=new URL(origin+"/.architect/r/"+p.revision+"/"+page.split("/").map(encodeURIComponent).join("/"));
+   url.search=query;url.hash=hash;
    for(const [k,value] of Object.entries(b.catalogue.defaults))url.searchParams.set("architect."+k,value);
    return {scenarios:b.catalogue.scenarios,rootHash:b.rootHash,src:url.href,partition,revision:p.revision,entry:b.manifest.entry,toolchain:b.toolchain};};
   const ticket=new AbortController();const stop=()=>ticket.abort();

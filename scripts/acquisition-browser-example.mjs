@@ -22,12 +22,18 @@ export async function makeBrowserExample(data){
 <button id="finish">Finish last</button>
 <button id="remove">Remove last</button>
 <a href="help.html?topic=review">Help</a>
+<a href="#/completed">Completed</a>
+<p id="route"></p>
 </main>
 <script type="module">
 import "./start.ts";
 import {describe} from "./ui.js";
 const {label}=await (await fetch("./labels.json")).json();
 const summary=document.querySelector("#summary");
+function route(){
+ document.querySelector("#route").textContent=location.hash==="#/completed"?"Completed reviews":"All reviews";
+}
+route();addEventListener("hashchange",route);
 async function render(){
  const response=await fetch("/api/tasks?sort=title");
  if(!response.ok){summary.textContent="Offline "+response.status;return;}
@@ -50,7 +56,7 @@ await render();
  await write("base.css",`@import "@fontsource/ibm-plex-sans/400.css"; main{font:18px 'Space Grotesk';max-width:560px;margin:auto} h1{font:400 30px 'IBM Plex Sans'}`);
  await write("labels.json",JSON.stringify({label:"Reviews"}));
  await write("ui.js",'export function describe(label,tasks){ const last=tasks.at(-1); return label+" "+tasks.length+(last?" "+last.title+(last.completed?" done":""):""); }');
- await write("help.html",'<h1>Review help</h1><a href="index.html">Return to board</a>');
+ await write("help.html",'<h1 id="topic">Review help</h1><a href="index.html">Return to board</a><script>document.getElementById("topic").textContent+=" "+new URLSearchParams(location.search).get("topic");</script>');
  for(const [name,size] of [["badge",28],["large",56],["paper",2]]){
   await write(name+".svg",'<svg xmlns="http://www.w3.org/2000/svg" width="'+size+'" height="'+size+'"><circle cx="12" cy="12" r="11" fill="teal"/></svg>');
  }
@@ -69,6 +75,26 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  }
  assert.equal(await observe("document.querySelector('img').naturalWidth>0"),true);
  const target=async key=>({anchor:await observe("document.getElementById('"+key+"').dataset.architectId")});
+ const status=await preview("1",{operation:"status"});
+ const presets=status.scenarios.items;
+ assert.equal(presets.length,5);
+ for(const [label,key,expected] of [["help.html?topic=review","topic","Review help review"],["#/completed","route","Completed reviews"]]){
+  const preset=presets.find(s=>s.label===label);
+  assert.ok(preset,"Missing discovered scenario "+label);
+  await select(preset.id);await screen(expected);
+  const element=await target(key);
+  for(const start of [{scenario:preset.id},{parameters:preset.parameters}]){
+   const shot=await preview("1",{...start,element});
+   assert.equal(shot.conditions.readiness.status,"settled",shot.conditions.readiness.reason);
+   assert.equal(shot.element.text,expected);
+  }
+  console.log("PASS discovered launch, capture and replay",label);
+ }
+ for(const parameters of [{acquiredPage:"../other.html"},{acquiredPage:"ui.js"},{acquiredQuery:"architect.scenario=empty"},{acquiredHash:"#//invalid"}]){
+  const result=await client.raw("ui_source_preview",{id,revision:"1",operation:"capture",parameters});
+  assert.equal(result.isError,true,JSON.stringify(parameters));
+ }
+ await select("populated");await screen("All reviews");
  const summary=await target("summary");
  const reference="architect:element/"+id+"/"+summary.anchor+"?r=1";
  const resolved=await client.call("resolve_prototype_element",{reference});
@@ -114,6 +140,8 @@ export async function verifyBrowserExample({root,rescan,client,id,preview,select
  assert.match(trial.text,/Add task/);assert.doesNotMatch((await read(edit.revision)).text,/Add task/);
  const refreshed=await acquire("refresh",{revision:edit.revision,requestId:randomUUID(),planHash:plan.planHash});
  assert.equal(refreshed.acquisition.parsed,1);
+ const latest=await preview(refreshed.revision,{operation:"status"});
+ assert.deepEqual(latest.scenarios.items,presets);
  await screen("Team queue");await screen("Add task");
  assert.equal((await target("summary")).anchor,summary.anchor);
  const accepted=await preview(refreshed.revision,{element:summary});

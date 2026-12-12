@@ -17,7 +17,7 @@ export type PrototypeHost={
  prototypeRecord:(request:Scope&{guestId:number;revision:string;action:"start"|"stop"|"cancel"})=>Promise<{recording?:boolean;steps?:unknown[];unsupported?:number;truncated?:boolean}>;
  prototypeDiagnostics:(request:Scope&{guestId:number;revision:string})=>Promise<{revision:string;viewport:{width:number;height:number};findings:DiagnosticFinding[]}>;
  prototypeShareCapture:(request:Scope&{guestId:number;revision:string;mode:"local"|"remote"})=>Promise<{id:string;revision:string;captureMode:string}>;
- prototypeBuild:(request:Scope&{revision:string;contentTarget?:ContentSourceTarget})=>Promise<Build>;
+ prototypeBuild:(request:Scope&{revision:string;scenarioId?:string;contentTarget?:ContentSourceTarget})=>Promise<Build>;
  prototypeInspect:(request:Scope&{guestId:number;x:number;y:number})=>Promise<Hit|null>;
  prototypeSurface:(request:Scope&{guestId:number;action:"metadata"|"advance"|"restore";revision?:string;state?:SurfaceState})=>Promise<SurfaceState>;
  prototypeShortcut:(request:{guestId:number;shortcut:string})=>Promise<unknown>;
@@ -86,7 +86,7 @@ function MountedPrototype(props:SourceProps){
  useEffect(()=>{
   const ticket=++generation.current;let valid=true;
   async function load(){
-   const build=await host.prototypeBuild({projectId,id,revision,contentTarget:callbacks.current.contentTarget});if(!valid||ticket!==generation.current||!mount.current)return;
+   const build=await host.prototypeBuild({projectId,id,revision,scenarioId,contentTarget:callbacks.current.contentTarget});if(!valid||ticket!==generation.current||!mount.current)return;
    const selectedScenario=build.scenarios?.find(s=>s.id===scenarioId);
    const targetUrl=new URL(build.src);for(const [key,value] of Object.entries(selectedScenario?.parameters||{}))targetUrl.searchParams.set("architect."+key,value);
    build.src=targetUrl.href;
