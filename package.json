@@ -56,6 +56,7 @@
     "clipper2-ts": "2.0.1-19",
     "electron": "45.6.2",
     "electron-builder": "26.18.0",
+    "lightningcss": "1.33.0",
     "playwright": "1.65.2",
     "qrcode-generator": "2.0.4",
     "typescript": "5.9.3",
@@ -113,6 +114,20 @@
       {
         "from": "apps/desktop/prototype-globs.cjs",
         "to": "prototype-runtime/prototype-globs.cjs"
+      },
+      {
+        "from": "apps/desktop/prototype-css.cjs",
+        "to": "prototype-runtime/prototype-css.cjs"
+      },
+      {
+        "from": "node_modules/lightningcss",
+        "to": "prototype-runtime/node_modules/lightningcss",
+        "filter": ["node/*.js", "package.json", "LICENSE"]
+      },
+      {
+        "from": "node_modules/lightningcss-win32-x64-msvc",
+        "to": "prototype-runtime/node_modules/lightningcss-win32-x64-msvc",
+        "filter": ["*.node", "package.json", "LICENSE"]
       },
       {
         "from": "node_modules/typescript/lib",

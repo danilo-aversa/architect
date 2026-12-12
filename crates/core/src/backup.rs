@@ -37,6 +37,14 @@ fn stage_copy(c: &Connection, staged: &Path, rebuilding:bool) -> Result<Value> {
     Ok(json!({"saved":true,"bytes":bytes,"schemaVersion":version,"projects":projects}))
 }
 
+pub(super) fn validate_schema(c: &Connection) -> Result<i64> {
+    let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    ensure!((1..=SCHEMA_VERSION).contains(&version), "Not a supported Architect database version");
+    let expected = init_to_version(Connection::open_in_memory()?, version)?;
+    ensure!(schema(c)? == schema(&expected)?, "Unknown Architect database schema; restore refused");
+    Ok(version)
+}
+
 /// A backup is only accepted if its stored schema matches an actual Architect
 /// schema version. Unknown tables/triggers/views are rejected before migration.
 /// This is a format check, not a sandbox for hostile SQLite database files.
@@ -55,10 +63,7 @@ pub(super) fn verified(path:&Path)->Result<(Connection,Value)>{
     let c=open_sqlite(path,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     c.busy_timeout(Duration::from_secs(3))?;
     c.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;")?;
-    let version:i64=c.query_row("PRAGMA user_version",[],|r|r.get(0))?;
-    ensure!((1..=SCHEMA_VERSION).contains(&version),"Not a supported Architect database version");
-    let expected=init_to_version(Connection::open_in_memory()?,version)?;
-    ensure!(schema(&c)?==schema(&expected)?,"Unknown Architect database schema; restore refused");
+    let version=validate_schema(&c)?;
     let integrity:String=c.query_row("PRAGMA quick_check",[],|r|r.get(0))?;
     ensure!(integrity=="ok","Database integrity check failed");
     {

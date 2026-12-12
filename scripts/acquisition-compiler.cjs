@@ -147,3 +147,49 @@ for(const query of ['"../../*.ts"','"//outside/*"','"/../*.md"','"./********.ts"
  assert.throws(()=>glob("export const pages=import.meta.glob("+query+");"),/import\.meta\.glob/,query);
 }
 console.log("PASS lazy, named, eager and raw imports, exclusions, revision file changes and isolated pins");
+
+// Module lookup is based on JS import edges, including cached importers.
+// Only local files in the same revision and library copy are eligible.
+function cssModules(source,{base=".base{color:red}",prior,query="",extra="",copy="pin/"}={}){
+ const path=copy+"Title.module.css";
+ const manifest={entry:copy+"index.ts",libraryPins:[{into:"pin",module:"index.ts",acquisition:"repository-v1"}]};
+ const files=[
+  [manifest.entry,'import "./Title.module.css'+query+'";'+extra],
+  [path,source],[copy+"common.module.css",base],["host.module.css",".outside{color:green}"]
+ ].map(([path,text])=>({path,hash:text,bytes:Buffer.from(text)}));
+ return compile({files,manifest,vendor,compilerPath,priorKeys:prior?.keys.map(v=>v[1]),priorStyles:prior?.styleImports});
+}
+{
+ const css='.title{composes: base from "./common.module.css";color:blue}.other{composes: title}.final{composes: other;composes: active from global}:global(.shell) .title{animation:pulse 1s}@keyframes pulse{from{opacity:0}to{opacity:1}}';
+ const built=cssModules(css);
+ const [base,title]=built.styles;
+ assert.match(title.css,/\.shell \.m[a-f0-9]+_title/);
+ assert.match(title.css,/@keyframes m[a-f0-9]+_pulse/);
+ assert.match(title.js,/import "\.\/common\.module\.css\?module";/);
+ assert.match(title.js,/_final m[a-f0-9]+_other m[a-f0-9]+_title m[a-f0-9]+_base active/);
+ assert.match(title.js,/ as title\}/);
+ const next=cssModules(css.replace("blue","black"),{prior:built});
+ assert.equal(next.output.length,0);
+ assert.equal(next.styles[1].js,title.js);
+ assert.notEqual(next.styles[1].css,title.css);
+ assert.equal(next.styles[0].css,base.css);
+ assert.notEqual(cssModules(css,{copy:"second/"}).styles[1].css,title.css);
+ for(const query of ["?url","?raw","?inline"]){
+  const data=cssModules("broken} css",{query});
+  assert.deepEqual(data.styles,[]);
+  assert.deepEqual([...data.styleAssets],["pin/Title.module.css"]);
+  const mixed=cssModules(css,{query,extra:'import "./Title.module.css";'});
+  assert.equal(mixed.styles.length,2);
+  assert.deepEqual([...mixed.styleAssets],["pin/Title.module.css"]);
+ }
+ assert.equal(cssModules(css,{query:"?raw",extra:'export const all=import.meta.glob("./Title.module.css")'}).styles.length,2);
+ for(const [text,reason] of [
+  ['.title{composes: other}.other{composes: title}',/Circular CSS class/],
+  ['.title{composes: title from "./Title.module.css"}',/Circular CSS module/],
+  ['.title{composes: missing from "./common.module.css"}',/Unknown CSS class/],
+  ['.title{composes: outside from "../host.module.css"}',/Unavailable CSS module/],
+  ['.title{composes: outside from "https://example.test/other.module.css"}',/Expected a relative/],
+  ['.title{composes: outside from "./lost.module.css"}',/Unavailable CSS module/]
+ ])assert.throws(()=>cssModules(text),reason);
+ console.log("PASS CSS module isolation, composition, cached importer, glob, raw-only data, missing classes, cycles and pin boundaries");
+}
