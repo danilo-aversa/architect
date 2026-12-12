@@ -47,6 +47,12 @@ const start=async()=>{
   return page;
 };
 const button=(page,name)=>page.getByRole("button",{name,exact:true}).first();
+async function assertActionVisible(page,name){
+  assert(await button(page,name).evaluate(el=>{
+    const {x,width,top,bottom}=el.getBoundingClientRect();
+    return [top+2,bottom-2].every(y=>el.contains(document.elementFromPoint(x+width/2,y)));
+  }),name+" must be fully visible without scrolling");
+}
 const text=(page,name)=>page.getByRole("textbox",{name,exact:true});
 try{
   const picture=join(temp,"pixel.png");
@@ -114,6 +120,7 @@ try{
   await page.getByText("26–26 of 26",{exact:true}).waitFor();
   assert(await page.getByRole("region",{name:"Table editor",exact:true}).evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await updateFixtureAppearance(page,"light");
+  await assertActionVisible(page,"Use table");
   await capture(page,"table-compact");
   await updateFixtureAppearance(page,"dark");
   await button(page,"Previous rows").click();
@@ -544,6 +551,7 @@ try{
   await dataset.fill("Category\tEstimate\tValue\nA\t3\t2\nB\t5\t4");
   await button(page,"Preview").click();
   await page.getByRole("dialog",{name:"Edit chart"}).getByRole("img",{name:"Quantities"}).waitFor();
+  await assertActionVisible(page,"Use block");
   await capture(page,"chart-editor");
   await button(page,"Use block").click();
   await button(page,"Save").click();

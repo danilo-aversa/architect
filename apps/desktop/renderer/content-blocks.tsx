@@ -276,7 +276,15 @@ function ContentTableEditor({initial,onSave,onClose}:{initial:Put<"table">;onSav
     if(bytes(JSON.stringify(next))>payloadLimit)throw Error("These rows exceed the 256 KiB table limit.");
     update(next);setPage(Math.floor(kept.length/25));
   }
-  return <ModalWindow open title="Edit table" closeLabel="Close table editor" size="large" onClose={onClose}>
+  const actions=<Layout className="context-tools">
+      {rows.length>25&&<><Button icon="previous" size="small" disabled={!start} onClick={()=>setPage(start/25-1)}>Previous rows</Button>
+        <Text as="small" role="status">{start+1}–{Math.min(start+25,rows.length)} of {rows.length}</Text>
+        <Button icon="next" size="small" disabled={start+25>=rows.length} onClick={()=>setPage(start/25+1)}>Next rows</Button></>}
+      <Button icon="add" size="small" onClick={()=>{update({columns,rows:[...rows,{id:uid(),cells:columns.map(()=>null)}]});setPage(Math.floor(rows.length/25));}}>Add row</Button>
+      <Button icon="add" size="small" disabled={columns.length>=64} onClick={()=>update({columns:[...columns,{id:uid(),title:"Column "+(columns.length+1),type:"text"}],rows:rows.map(row=>({...row,cells:[...row.cells,null]}))})}>Add column</Button>
+      <Button icon="save" variant="primary" disabled={!!error||!draft.title.trim()||columns.some(column=>!column.title.trim())} onClick={()=>onSave(draft)}>Use table</Button>
+    </Layout>;
+  return <ModalWindow open title="Edit table" closeLabel="Close table editor" size="large" onClose={onClose} footer={actions}>
     <FieldGroup className="record-editor">
       <Layout className="metadata record-properties">
       <FieldLabel>Title<FieldInput value={draft.title} maxLength={256} onChange={e=>setDraft({...draft,title:e.target.value})}/></FieldLabel>
@@ -311,14 +319,6 @@ function ContentTableEditor({initial,onSave,onClose}:{initial:Put<"table">;onSav
         </GridRow>)}</GridBody>
       </EditableGrid>
     </ScrollRegion>
-    <Layout className="context-tools">
-      {rows.length>25&&<><Button icon="previous" size="small" disabled={!start} onClick={()=>setPage(start/25-1)}>Previous rows</Button>
-        <Text as="small" role="status">{start+1}–{Math.min(start+25,rows.length)} of {rows.length}</Text>
-        <Button icon="next" size="small" disabled={start+25>=rows.length} onClick={()=>setPage(start/25+1)}>Next rows</Button></>}
-      <Button icon="add" size="small" onClick={()=>{update({columns,rows:[...rows,{id:uid(),cells:columns.map(()=>null)}]});setPage(Math.floor(rows.length/25));}}>Add row</Button>
-      <Button icon="add" size="small" disabled={columns.length>=64} onClick={()=>update({columns:[...columns,{id:uid(),title:"Column "+(columns.length+1),type:"text"}],rows:rows.map(row=>({...row,cells:[...row.cells,null]}))})}>Add column</Button>
-      <Button icon="save" variant="primary" disabled={!!error||!draft.title.trim()||columns.some(column=>!column.title.trim())} onClick={()=>onSave(draft)}>Use table</Button>
-    </Layout>
   </ModalWindow>;
 }
 
@@ -440,7 +440,11 @@ function NativeBlockEditor({initial,projectId,readSource,onSave,onClose}:{initia
       &&(draft.payload.mode!=="pinned"||!!draft.payload.target.revision)
       &&(draft.payload.target.kind!=="register"||!!draft.payload.target.columnIds?.length)
     :draft.payload.source.trim());
-  return <ModalWindow open title={"Edit "+labels[draft.kind].toLowerCase()} closeLabel="Close block editor" size="large" onClose={onClose}>
+  const actions=<Layout className="context-tools">
+      {draft.kind!=="reference"&&draft.kind!=="interactive"&&<Button icon="view" size="small" disabled={!canSave||busy} onClick={()=>setPreview(value=>!value)}>{preview?"Hide preview":"Preview"}</Button>}
+      <Button icon="save" variant="primary" disabled={!canSave||busy} onClick={()=>onSave(resolved)}>Use block</Button>
+    </Layout>;
+  return <ModalWindow open title={"Edit "+labels[draft.kind].toLowerCase()} closeLabel="Close block editor" size="large" onClose={onClose} footer={actions}>
     <FieldGroup disabled={busy} className="record-editor">
       <Layout className="arch-fields">
       <FieldLabel>Title<FieldInput value={draft.title} maxLength={256} onChange={event=>setDraft({...draft,title:event.target.value})}/></FieldLabel>
@@ -458,6 +462,7 @@ function NativeBlockEditor({initial,projectId,readSource,onSave,onClose}:{initia
       {draft.kind==="reference"&&<ReferenceEditor projectId={projectId} value={draft.payload} onError={setReferenceError}
         changed={payload=>setDraft({...draft,payload})}/>}
       {draft.kind==="chart"&&<>
+        <Layout className="arch-fields">
         <FieldLabel>Chart type<FieldSelect value={draft.payload.configuration.type} onChange={event=>setDraft({...draft,payload:{
           ...draft.payload,configuration:{...draft.payload.configuration,type:event.target.value as ChartPayload["configuration"]["type"]}
         }})}>
@@ -466,15 +471,12 @@ function NativeBlockEditor({initial,projectId,readSource,onSave,onClose}:{initia
         <FieldLabel>Unit<FieldInput value={draft.payload.configuration.unit} maxLength={64} onChange={event=>setDraft({...draft,payload:{
           ...draft.payload,configuration:{...draft.payload.configuration,unit:event.target.value}
         }})}/></FieldLabel>
+        </Layout>
         <FieldLabel>Chart data (tab separated)<FieldTextArea className="body-input" value={dataset} onChange={event=>setDataset(event.target.value)}/></FieldLabel>
       </>}
     </FieldGroup>
     {(message||error)&&<Text as="p" role="status">{message||error}</Text>}
     {preview&&canSave&&<NativeBlockView projectId={projectId} title={draft.title} visual={resolved}/>}
-    <Layout className="context-tools">
-      {draft.kind!=="reference"&&draft.kind!=="interactive"&&<Button icon="view" size="small" disabled={!canSave||busy} onClick={()=>setPreview(value=>!value)}>{preview?"Hide preview":"Preview"}</Button>}
-      <Button icon="save" variant="primary" disabled={!canSave||busy} onClick={()=>onSave(resolved)}>Use block</Button>
-    </Layout>
   </ModalWindow>;
 }
 
