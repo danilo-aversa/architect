@@ -605,7 +605,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
             ensure!(a["kind"]!="Rule","Standing rules are authored in the desktop app");
             let mut v=a.clone();v["visibility"]=json!("AI");v["revision"]=Value::Null;
             let owner=content_blocks::Owner{project:p,kind:"knowledge",id:n};
-            if !a["blockEdits"].is_null() {
+            if content_blocks::create::has_edits(a) {
                 let tx=c.transaction()?;
                 let previous=visible_note_if_present(&tx,p,n)?;
                 let result=content_blocks::create::save(&tx,&owner,&v,previous.as_ref(),
@@ -623,6 +623,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
                 content_blocks::create::check_text_retry(c,&owner,s(&existing,"body")?)?;
                 return Ok(receipt(&existing));
             }
+            v["blockEdits"]=Value::Null;
             Ok(receipt(&save_note(c,&v)?))
         },
         "context.update"=>{

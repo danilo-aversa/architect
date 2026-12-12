@@ -189,13 +189,15 @@ enum RecordKind { Note, Requirement, Feature, Decision, Problem, Solution, Gloss
 #[serde(rename_all="camelCase")]
 struct Create {
     /// Client-generated UUID; use the same ID and fields when retrying.
+    #[schemars(extend("format" = "uuid"))]
     id:String, title:String,
     /// The enclosing record, usually Note. Table, chart and diagram belong in blockEdits[].kind.
     kind:RecordKind,
     summary:String, body:String, provenance:String,
     /// Required for Event records: YYYY-MM-DD.
     #[serde(skip_serializing_if="Option::is_none")] occurred_on:Option<String>,
-    /// Optional new blocks in the first revision. Omit for plain Markdown.
+    /// Up to 32 new blocks. Omit for plain Markdown. Every put needs id, kind, title, summary and payload.
+    #[schemars(length(max = 32))]
     #[serde(skip_serializing_if="Option::is_none")] block_edits:Option<Vec<NewBlock>>
 }
 
@@ -210,6 +212,7 @@ enum CreateOp { Put }
 struct NewBlock {
     op:CreateOp,
     /// A fresh UUID. Keep it and the entire request unchanged on retry.
+    #[schemars(extend("format" = "uuid"))]
     id:String,
     #[schemars(with = "block_schema::Kind")] kind:String,
     title:String, summary:String,
@@ -556,8 +559,11 @@ struct DocumentSectionUpdate {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct DocumentSectionCreate {
-    document_id:String,id:String,outline_revision:String,parent_id:Option<String>,title:String,body:String,
-    /// Optional new blocks in the first revision. Omit for plain Markdown.
+    document_id:String,
+    #[schemars(extend("format" = "uuid"))]
+    id:String,outline_revision:String,parent_id:Option<String>,title:String,body:String,
+    /// Up to 32 new blocks. Omit for plain Markdown. Every put needs id, kind, title, summary and payload.
+    #[schemars(length(max = 32))]
     #[serde(skip_serializing_if="Option::is_none")] block_edits:Option<Vec<NewBlock>>,
 }
 

@@ -2,6 +2,13 @@
 use super::*;
 use std::collections::{BTreeMap, HashMap};
 
+// Some clients materialize an omitted optional list as []. Only that shape
+// and null are text-only. Route malformed values to the usual validator.
+pub(crate) fn has_edits(request: &Value) -> bool {
+    let edits = &request["blockEdits"];
+    !edits.is_null() && !edits.as_array().is_some_and(Vec::is_empty)
+}
+
 // Only complete top-level paragraphs are placement targets. Offsets refer to
 // the submitted text, even when several blocks follow the same paragraph.
 fn paragraphs(body: &str) -> HashMap<&str, Option<usize>> {
@@ -32,11 +39,12 @@ fn prepare(request: &mut Value) -> Result<()> {
     let paragraphs = edits.iter().any(|e| !e["afterText"].is_null()).then(|| paragraphs(body));
     let mut ids = HashSet::new();
     let mut groups = BTreeMap::<usize, Vec<String>>::new();
-    for edit in edits {
+    for (index, edit) in edits.iter().enumerate() {
         ensure!(edit["op"] == "put" && edit.as_object().is_some_and(|obj|
             obj.keys().all(|k| matches!(k.as_str(), "op"|"id"|"kind"|"title"|"summary"|"payload"|"afterText"))),
             "Create accepts only new put operations with optional afterText");
-        let key = Uuid::parse_str(id(edit, "id")?)?;
+        let key = Uuid::parse_str(s(edit, "id")?)
+            .with_context(|| format!("blockEdits[{index}].id must be a fresh UUID"))?;
         ensure!(ids.insert(key), "Duplicate block ID");
         let at = if edit["afterText"].is_null() {
             body.len()
@@ -119,6 +127,15 @@ pub(crate) fn save(
         }
         return Ok(serde_json::from_str(&receipt)?);
     }
+    // The scoped lookup above deliberately hides private records and other
+    // documents. Detect a collision before looking at any block history.
+    let lookup = match owner.kind {
+        "knowledge" => "SELECT EXISTS(SELECT 1 FROM notes WHERE id=?)",
+        "section" => "SELECT EXISTS(SELECT 1 FROM document_sections WHERE id=?)",
+        _ => bail!("Unknown block parent"),
+    };
+    let taken: bool = tx.query_row(lookup, [owner.id], |r| r.get(0))?;
+    ensure!(!taken, "Parent ID already used. Retrieve the current revision");
     prepare(&mut request)?;
     for edit in request["blockEdits"].as_array().context("Expected block edits")? {
         if edit["kind"] == "reference" && edit["payload"]["mode"] != "snapshot" {
@@ -210,6 +227,24 @@ mod tests {
         let mut req = note(&p["id"], "");
         req["blockEdits"] = json!([req["blockEdits"][0],req["blockEdits"][0]]);
         assert!(dispatch(&mut c, "context.create", &req).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_parent_rejects_reuse_before_resolving_blocks() -> Result<()> {
+        let mut c = init(Connection::open_in_memory()?)?;
+        let p = dispatch(&mut c, "project.create", &json!({"name":"Hidden"}))?;
+        let req = note(&p["id"], "Private");
+        let mut private = req.clone();
+        private["visibility"] = json!("Local");
+        dispatch(&mut c, "note.save", &private)?;
+        let mut other = req.clone();
+        other["blockEdits"] = json!([diagram()]);
+        for request in [&req, &other] {
+            let err = dispatch(&mut c, "context.create", request).unwrap_err();
+            assert_eq!(err.to_string(), "Parent ID already used. Retrieve the current revision");
+        }
+        assert!(dispatch(&mut c, "context.get", &req).is_err());
         Ok(())
     }
 

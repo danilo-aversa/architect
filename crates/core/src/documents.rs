@@ -532,7 +532,7 @@ fn shared_section_create(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     // Do not mistake unrelated IDs, changed payloads or archived sections for a retry.
     let existing:Option<Value>=tx.query_row(&format!("SELECT {SECTION} FROM document_sections WHERE document_id=? AND id=?"),params![d,i],section_row).optional()?;
     let owner=content_blocks::Owner{project:p,kind:"section",id:i};
-    if !a["blockEdits"].is_null() {
+    if content_blocks::create::has_edits(a) {
         let mut input=a.clone();
         input["revision"]=Value::Null;
         depth(&tx,d,parent)?;

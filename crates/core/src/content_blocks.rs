@@ -126,7 +126,8 @@ fn valid_cell(value: &Value, column: &Column) -> bool {
 }
 
 fn table(payload: &Value) -> Result<Table> {
-    let data: Table = serde_json::from_value(payload.clone()).context("Invalid table payload")?;
+    let data: Table = serde_json::from_value(payload.clone())
+        .context("Invalid table payload. Use UUIDs for column and row IDs and an array of cells per row")?;
     ensure!((1..=64).contains(&data.columns.len()), "A table needs between 1 and 64 columns");
     let mut columns = HashSet::new();
     for column in &data.columns {
@@ -179,7 +180,8 @@ fn chart(payload: &Value) -> Result<()> {
     ensure!(!circular || series.len() == 1, "Pie and donut charts support one series");
     let mut ids = HashSet::new();
     for series in series {
-        ensure!(ids.insert(Uuid::parse_str(id(series,"id")?)?), "Duplicate chart series ID");
+        let key = Uuid::parse_str(s(series,"id")?).context("Each chart series ID must be a UUID")?;
+        ensure!(ids.insert(key), "Duplicate chart series ID");
         ensure!(chart_label(s(series,"label")?), "Invalid chart series label");
         let values = series["values"].as_array().context("Chart series has no values")?;
         ensure!(values.len()==labels.len(), "Each chart series needs one entry per category");

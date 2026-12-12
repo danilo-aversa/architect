@@ -52,7 +52,7 @@ enum Payload {
 #[derive(JsonSchema)]
 #[schemars(inline, deny_unknown_fields)]
 struct Column {
-    /// Stable UUID.
+    #[schemars(extend("format" = "uuid"))]
     id: String,
     title: String,
     r#type: ColumnType,
@@ -70,7 +70,7 @@ enum ColumnType {
 #[derive(JsonSchema)]
 #[schemars(inline, deny_unknown_fields)]
 struct Row {
-    /// Stable UUID.
+    #[schemars(extend("format" = "uuid"))]
     id: String,
     cells: Vec<Scalar>,
 }
@@ -115,7 +115,7 @@ struct Data {
 #[derive(JsonSchema)]
 #[schemars(inline)]
 struct Series {
-    /// Stable UUID.
+    #[schemars(extend("format" = "uuid"))]
     id: String,
     label: String,
     values: Vec<Option<f64>>,
@@ -219,10 +219,13 @@ mod tests {
             let schema = serde_json::to_value(schema).unwrap();
             assert!(schema["properties"]["blockEdits"].is_object());
             let fields = &schema["$defs"]["NewBlock"]["properties"];
+            assert_eq!(fields["id"]["format"], "uuid");
             assert_eq!(fields["op"]["enum"], json!(["put"]));
             assert!(fields["afterText"].is_object());
             let payloads = fields["payload"]["anyOf"].as_array().unwrap();
             assert!(payloads.iter().all(|v| v["type"] == "object"));
+            let chart = payloads.iter().find(|v| v["properties"]["data"].is_object()).unwrap();
+            assert_eq!(chart["properties"]["data"]["properties"]["series"]["items"]["properties"]["id"]["format"], "uuid");
             let reference = payloads.iter().find(|v| v["properties"]["target"].is_object()).unwrap();
             let views = reference["properties"]["view"].to_string();
             assert!(views.contains("\"line\"") && views.contains("\"table\""));

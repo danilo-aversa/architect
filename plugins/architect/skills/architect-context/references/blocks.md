@@ -19,7 +19,7 @@ When only the update tool accepts blocks, create readable text first. Use the re
 ## Selection and payloads
 
 - For values that will change independently, use a `table` with `columns` containing a UUID, title and type, and `rows` with a UUID and cells in column order. Both UUID fields are `id`. Preserve text codes like “001”, typed numbers, booleans, calendar dates and null. Use `setCell` for a single price.
-- For a trend, use a `chart` with `configuration` containing type and unit and `data` containing categories and series. Give each series an id, label and values. Preserve IDs on a later replacement.
+- For a trend, use a `chart` with `configuration` containing type and unit and `data` containing categories and series. Give each series a UUID in `id`, a label and values. Preserve IDs on a later replacement.
 - When a shared register already owns the values, prefer a `reference` with `mode="live"`, `target` containing `kind="register"`, its id and ordered columnIds, and a view such as `line`. For historical evidence use a permitted snapshot of a register, graph or component, or pin a component, prototype or event revision. Never copy unavailable data.
 - For a spatial relationship use a `drawing` with SVG source or an `image` with a managed assetHash and alt text. For an exploratory calculator prefer an existing prototype reference or an `interactive` source bundle. Keep a single result in prose. Execution always needs explicit activation.
 

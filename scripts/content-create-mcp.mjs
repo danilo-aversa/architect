@@ -66,6 +66,7 @@ async function journey(mode){
   await rejected("create_document_section",{...section,parentId:uid()});
   await rejected("create_document_section",{...section,blockEdits:[app,{...table,payload:{}}]});
   await rejected("create_knowledge",{...note,body:"~~~\nexample"},/anchor|fence/i);
+  await rejected("create_knowledge",{...note,blockEdits:[{...diagram,id:"flow"}]},/blockEdits\[0\].id.*UUID/);
   await rejected("create_knowledge",{...note,blockEdits:Array.from({length:33},()=>snapshot())},/32/);
   assert.equal((await client.call("document_outline",{documentId})).outlineRevision,outlineRevision);
   const docReceipt=await client.call("create_document_section",section);
@@ -128,7 +129,7 @@ async function journey(mode){
   assert.equal(await cell("2"),8);
   // An older writer can still create text, lose the second write, then recover.
   const plain={id:uid(),kind:"Note",title:"Procedure",summary:"",body:"Start by checking the request.",provenance:"Declared"};
-  const saved=await client.call("create_knowledge",plain);
+  const saved=await client.call("create_knowledge",{...plain,blockEdits:[]});
   assert.deepEqual(await client.call("create_knowledge",plain),saved);
   const patch=block=>({id:saved.id,revision:saved.revision,patch:{blockEdits:[block]}});
   const flow=put("diagram","Procedure",{source:"flowchart TD\nA-->B"});
@@ -138,6 +139,11 @@ async function journey(mode){
   assert.equal((await client.call("read_content_blocks",{id:saved.id})).items.length,0);
   assert.equal((await client.call("update_knowledge",patch(flow))).revision,"2");
   assert.equal((await client.call("read_content_blocks",{id:saved.id})).items[0].id,flow.id);
+  const textSection={documentId,id:uid(),title:"Plain",body:"Print the order.",
+    outlineRevision:(await client.call("document_outline",{documentId})).outlineRevision};
+  const textReceipt=await client.call("create_document_section",{...textSection,blockEdits:[]});
+  assert.deepEqual(await client.call("create_document_section",textSection),textReceipt);
+  assert.equal(textReceipt.blocks,undefined);
   console.log("PASS",mode,"mixed first revision, source recovery, atomic rollback, retries across restart, scope changes, snapshots and typed follow-up");
   await stop();
 }
