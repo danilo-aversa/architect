@@ -27,6 +27,10 @@ Separate the identity of the operation, the evidence that remains and the state 
 
 When comparing history, name the rules and inputs covered by the baseline. Verify the baseline independently. A digest over every row still reads every row. Count that work before proposing a performance improvement. Keep any write path's validation explicit.
 
+For a report, decide whether all answers must describe one moment. Compare independent reads, a bounded group in one read transaction and a check against an earlier reference. Hold the ordered requests constant. First verify identical results on unchanged data. Then commit a change after the first check and ask for the same key again. Distinguish an earlier snapshot, mixed observations and a stopped comparison. Measure setup separately from per-request work.
+
+When membership changes, record the old result before applying the new set. Compare cancellation, confirmation and a reconnect during the choice. Deliver a late answer from the previous send. Check both historical and current counts. The new count alone can hide a rewritten history.
+
 ## Recover the evidence in a new conversation
 
 Use the live assignment and the linked observation, design and open question. Read the specified case keys with their scope and outcome. Verify the proposed transition and the weaker control in source. Explain which result the control cannot distinguish. End with the smallest unresolved experiment and the invariant it must preserve. Keep an evidence review separate from executing that experiment.
