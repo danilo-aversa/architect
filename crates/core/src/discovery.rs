@@ -417,7 +417,8 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
     }
     // Spend at most one search excerpt on richer previews, after all links,
     // rules and search hits. Reserve space for both revision and feed cursors.
-    if !shortened.is_empty() {
+    let clipped = shared::clipped_work_fields(&result["work"], &work);
+    if !shortened.is_empty() || !clipped.is_empty() {
         let mut spare = b.saturating_sub(context::wire_size(&result)? + 256).min(512);
         for (index,title,summary) in shortened {
             let item = &mut result["linkedKnowledge"][index];
@@ -425,6 +426,7 @@ pub(super) fn task(c:&mut Connection,a:&Value)->Result<Value>{
             context::fit_metadata(item, &title, &summary, before + spare)?;
             spare = spare.saturating_sub(context::wire_size(item)?.saturating_sub(before));
         }
+        shared::fit_work_fields(&mut result["work"], &work, clipped, spare)?;
     }
     let reply=packet::finish(result,scope,&query,a["knownPacketRevision"].as_str(),b)?;
     context::with_resume_cursor(reply,position,b)

@@ -590,7 +590,7 @@ impl Architect {
     async fn update_knowledge(&self, Parameters(a):Parameters<Update>)->CallToolResult {self.call("context.update",a).await}
     #[tool(description="List shared work items. Combine a text query with status (Open, In progress, Done or Archived) before paging.")]
     async fn list_work_items(&self, Parameters(a):Parameters<WorkList>)->CallToolResult {self.call("shared.work.list",a).await}
-    #[tool(description="Get a work item by UUID or project Work ID (W-0001). Read its summary or one field (objective, nextAction, links) in bounded UTF-8 windows. Use returned revision for continuation.")]
+    #[tool(description="Read a work item by UUID or Work ID (W-0001). For truncatedFields request title, objective or nextAction. Also reads links. Pin the revision for UTF-8 windows.")]
     async fn get_work_item(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("shared.work.get",a).await}
     #[tool(description="List shared chat slots. Search label, role or area and optionally filter by availability (Free, Reserved, Busy or Suspended).")]
     async fn list_chat_slots(&self, Parameters(a):Parameters<ChatList>)->CallToolResult {self.call("shared.chat.list",a).await}
