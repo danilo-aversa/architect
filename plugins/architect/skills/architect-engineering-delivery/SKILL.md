@@ -6,6 +6,8 @@ description: Guide implementation, debugging, functional verification, integrati
 
 For a fixture-based claim, identify the exercised boundary, inputs, observable output and relevant side effect. Name the substituted clock, adapter or storage if it changes what the result proves. Keep domain checks, rendered interactions and live deployment evidence separate. For cost comparisons, require the same answer and report the size unit, calls, retries and user interventions.
 
+For a process interruption test, distinguish the exit point from the effect observed after reopening. Keep the fault injection in the test child. Verify which real operation ran, that no response reached the caller and that the next process read the intended store. A clean process exit cannot establish behavior under power loss. For a migration, exercise an earlier writer on the upgraded data as well as a fresh writer on older data.
+
 For a renamed or moved operation, check direct callers and existing tests outside the changed directory before concluding that clients still work. Compare unchanged assertions on both revisions. If a method is retained as a forwarding entry, exercise both the old and new entry on the same boundary case. Report signature compatibility separately from any change in behavior. See [consumer checks](../architect-project-adoption/references/portable.md) when the call index is partial.
 
 When the user asks for software implementation, investigate actual existing behavior and relevant design first. Use authorized GitHub, editor, coding and testing tools outside Architect. Architect Lab executes sandboxed design prototypes. Production builds, tests and publication use the project toolchain.
