@@ -277,6 +277,14 @@ mod tests{
         let assigned = change(c,"chat.reserve",&initial,reserve.clone())?;
         let request = json!({"id":"W-0001","grant":{},"budgetBytes":2048});
         let first = read(c,&assigned,"context.task",request.clone())?;
+        let mut tracked = request.clone();
+        tracked["trackRevisions"] = json!(true);
+        let mut observed = read(c,&assigned,"context.task",tracked)?;
+        let pins = observed.as_object_mut().unwrap().remove("revisionPins").context("Missing observations")?;
+        assert_eq!(observed,first);
+        assert_eq!(pins.as_array().unwrap().len(),2);
+        assert_eq!(pins[1]["revisionAlias"],"@current");
+        assert_eq!(pins[1]["revisionPin"],read(c,&assigned,current,json!({"trackRevisions":true}))?["revisionPin"]);
         assert!(first["chat"].get("handoffNote").is_none());
         let next = change(c,"chat.handoff",&assigned,json!({"provider":"","link":"","note":"Use the east hall."}))?;
         assert!(read(c,&assigned,current,json!({"field":"handoffNote"})).is_err());

@@ -31,6 +31,26 @@ struct Observations {
     work: Mutex<RevisionPins>,
     slots: Mutex<RevisionPins>,
 }
+
+impl Observations {
+    fn discovery(&self, project: &str, reply: &mut Value) -> Result<()> {
+        let Some(Value::Array(receipts)) = reply.as_object_mut().and_then(|v| v.remove("revisionPins")) else {
+            return Ok(());
+        };
+        for mut item in receipts {
+            let pins = match item["domain"].as_str() {
+                Some("knowledge") => &self.records,
+                Some("documents") => &self.sections,
+                Some("work") => &self.work,
+                Some("chat") => &self.slots,
+                _ => continue,
+            };
+            pins.lock().map_err(|_| anyhow!("Revision context unavailable"))?
+                .observe(project, &mut item, false);
+        }
+        Ok(())
+    }
+}
 fn read_config(path:&Path)->Result<Config>{
     let file=std::fs::File::open(path).context("No grant for the selected project; enable project access in Architect")?;
     let mut raw=Vec::new();file.take(8193).read_to_end(&mut raw)?;
@@ -104,6 +124,10 @@ impl Architect {
         }
         if let Some(obj)=params.as_object_mut(){obj.retain(|k,v|k=="value"||!v.is_null()||(k=="revision"&&method=="architecture.shared.prototype.source.edit"));}
         params["projectId"]=json!(config.project_id);
+        let discovery = matches!(method, "context.unified" | "context.task");
+        if discovery {
+            params["trackRevisions"] = json!(true);
+        }
         if let Some(pins) = self.pins(method)? {
             pins.prepare(&config.project_id, &mut params);
             if matches!(method, "shared.work.get" | "coordinator.assigned") {
@@ -131,6 +155,9 @@ impl Architect {
                 else{Err(anyhow!("{message}"))}
             }
         }).await.context("Architect request timed out; retrieve the record before retrying a write")??;
+        if discovery {
+            self.observations.discovery(&config.project_id, &mut response)?;
+        }
         if let Some(mut pins) = self.pins(method)? {
             let refresh = method == "shared.register.set"
                 || matches!(method, "document.shared.get" | "context.get" | "shared.register.cell"
@@ -1095,6 +1122,31 @@ mod selected_project_tests {
         assert_eq!(read(min)?,project);
         assert_eq!(compact(min-1).is_error,Some(true));
         assert_eq!(read(min+40)?["detailOnRequest"],true);
+        Ok(())
+    }
+
+    #[test]
+    fn discovery_pins_remain_private_and_do_not_rebase_existing_observations() -> Result<()> {
+        let state = Observations::default();
+        let mut reply = json!({"changed":{"work":{"id":"a","revision":"2"}},"revisionPins":[
+            {"domain":"work","id":"a","revision":"2","revisionAlias":"W-0002","revisionPin":"north"},
+            {"domain":"knowledge","id":"a","revision":"2","revisionPin":"note"},
+            {"domain":"documents","id":"a","revision":"2","revisionPin":"section"},
+            {"domain":"chat","id":"a","revision":"2","revisionAlias":"@current","revisionPin":"slot"}
+        ]});
+        state.discovery("p",&mut reply)?;
+        assert_eq!(reply,json!({"changed":{"work":{"id":"a","revision":"2"}}}));
+        state.discovery("p",&mut json!({"revisionPins":[
+            {"domain":"work","id":"a","revision":"2","revisionAlias":"W-0002","revisionPin":"south"}
+        ]}))?;
+        for (domain,id,expected) in [(&state.work,"w-02","north"),(&state.records,"a","note"),
+            (&state.sections,"a","section"),(&state.slots,"@current","slot")] {
+            let mut input = json!({"id":id,"revision":"2"});
+            domain.lock().unwrap().prepare("other",&mut input);
+            assert!(input.get("revisionPin").is_none());
+            domain.lock().unwrap().prepare("p",&mut input);
+            assert_eq!(input["revisionPin"],expected);
+        }
         Ok(())
     }
 

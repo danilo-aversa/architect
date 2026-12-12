@@ -1,6 +1,7 @@
 //! Bounded cross-domain discovery. Scope is injected by the trusted desktop
 //! bridge, never inferred from query text or provided by the MCP caller.
 use super::*;
+mod observations;
 mod packet;
 use std::collections::HashSet;
 #[derive(Debug)]
@@ -147,7 +148,8 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
             consumed[i]+=1;
         }
     }
-    architecture::with_model_matches(context::bounded(result,b)?,b,hints)
+    let reply = architecture::with_model_matches(context::bounded(result,b)?,b,hints)?;
+    observations::attach(c,a,reply,None,None)
 }
 // Resolve canonical UUIDs in the existing authored links field. Keep the
 // original text authoritative and never guess a missing or shortened ID.
@@ -443,12 +445,12 @@ pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> 
             }
         }
     }
-    if let Some(chat)=bound_chat.filter(|_| result["chat"].is_object()) {
+    if let Some(chat)=bound_chat.as_ref().filter(|_| result["chat"].is_object()) {
         let detail=&mut result["chat"];
         if let Some(brief)=chat["currentAssignment"]["payload"]["brief"].as_str() {
             detail["assignmentExcerpt"]=json!(context::clip(brief,180));
         }
-        if let Some(delivery)=collaboration::last_work_delivery(c,p,&chat,w)? { detail["lastWorkDelivery"]=delivery; }
+        if let Some(delivery)=collaboration::last_work_delivery(c,p,chat,w)? { detail["lastWorkDelivery"]=delivery; }
         if !context::fits(&result,b)? {
             let item=result["chat"].as_object_mut().unwrap();
             item.remove("assignmentExcerpt");
@@ -603,12 +605,61 @@ pub(super) fn task_for(c: &mut Connection, a: &Value, bound: Option<&Value>) -> 
     }
     let result=architecture::with_model_matches(result,b.saturating_sub(256),hints)?;
     let reply=packet::finish(result,scope,&query,a["knownPacketRevision"].as_str(),b)?;
-    context::with_resume_cursor(reply,position,b)
+    let reply = context::with_resume_cursor(reply,position,b)?;
+    observations::attach(c,a,reply,Some(&work),bound_chat.as_ref())
 }
 
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn discovery_pins_only_the_pointers_left_in_the_final_reply() -> Result<()> {
+        let c = &mut init(Connection::open_in_memory()?)?;
+        let project = super::super::dispatch(c,"project.create",&json!({"name":"Dispatch"}))?["id"].clone();
+        let key = Uuid::new_v4().to_string();
+        let doc = Uuid::new_v4().to_string();
+        context::dispatch(c,"context.create",&json!({"projectId":project,"id":key,"title":"Terminal",
+            "kind":"Note","provenance":"Observed","summary":"Transfer","body":"Depart North"}))?;
+        documents::dispatch(c,"document.save",&json!({"projectId":project,"id":doc,"title":"Guide","summary":""}))?;
+        documents::dispatch(c,"document.section.save",&json!({"projectId":project,"documentId":doc,
+            "id":key,"title":"Terminal","body":"Departure"}))?;
+        let work = Uuid::new_v4().to_string();
+        let mut row = json!({"projectId":project,"id":work,"requestId":Uuid::new_v4().to_string(),
+            "title":"Terminal","objective":"Inspect","status":"Open","nextAction":"Check North",
+            "area":"","owner":"","priority":"Normal","links":format!("{doc}, {key}")});
+        super::super::dispatch(c,"work.save",&row)?;
+        let mut args = json!({"projectId":project,"query":"Terminal","budgetBytes":4096,
+            "domains":["knowledge","documents","work"],"grant":{"documentId":doc,"collaboration":true}});
+        let plain = search(c,&args)?;
+        args["trackRevisions"] = json!(true);
+        let mut tracked = search(c,&args)?;
+        let pins = tracked.as_object_mut().unwrap().remove("revisionPins").context("Missing observations")?;
+        assert_eq!(plain,tracked);
+        let find = |domain:&str| pins.as_array().unwrap().iter().find(|r| r["domain"] == domain).unwrap();
+        assert_eq!(find("knowledge")["id"],key);
+        assert_eq!(find("documents")["id"],key);
+        assert_ne!(find("knowledge")["revisionPin"],find("documents")["revisionPin"]);
+        assert_eq!(find("work")["revisionAlias"],"W-0001");
+
+        args["id"] = json!(work);
+        let packet = task(c,&args)?;
+        assert_eq!(packet["revisionPins"].as_array().unwrap().len(),3);
+        assert!(packet["revisionPins"].as_array().unwrap().iter().all(|v|pins.as_array().unwrap().contains(v)));
+        args["knownPacketRevision"] = packet["packetRevision"].clone();
+        let same = task(c,&args)?;
+        assert_eq!(same["unchanged"],true);
+        assert!(same.get("revisionPins").is_none());
+        row["revision"] = json!("1");
+        row["requestId"] = json!(Uuid::new_v4().to_string());
+        row["nextAction"] = json!("Reviewed");
+        super::super::dispatch(c,"work.save",&row)?;
+        let delta = task(c,&args)?;
+        assert_eq!(delta["changed"]["work"]["revision"],"2");
+        assert_eq!(delta["revisionPins"].as_array().unwrap().len(),1);
+        assert_ne!(delta["revisionPins"][0]["revisionPin"],find("work")["revisionPin"]);
+        Ok(())
+    }
+
     #[test]
     fn packet_position_tracks_visible_changes_independently_of_task_revision() -> Result<()> {
         let c = &mut init(Connection::open_in_memory()?)?;

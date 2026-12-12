@@ -7,7 +7,7 @@ A WorkItem is a record, not an execution job: stable internal ID and human Work 
 
 ### Reading across workspace copies
 
-Two independently edited copies can have the same Work Item or chat revision. Each MCP bridge remembers recent revisions from lists, detail reads and successful writes. A continuation or update against a different copy can report a conflict even when the revision number matches. Read the current item with `get_work_item` or `get_chat_slot` without a revision or offset, then review the change before retrying. Workers can use `assigned_work` and `current_chat` for their current assignment.
+Two independently edited copies can have the same Work Item or chat revision. Each MCP bridge remembers recent revisions from lists, detail reads and successful writes. It also tracks Work Items, chat slots, Knowledge records and document sections visible in `search_project` and `context_for_task`, including changed groups in a partial reply. A continuation or update against a different copy can report a conflict even when the revision number matches. Read the current item with `get_work_item` or `get_chat_slot` without a revision or offset, then review the change before retrying. Workers can use `assigned_work` and `current_chat` for their current assignment. After reconnecting with a new MCP process, read current records again before editing.
 
 The bridge keeps bounded, in-memory observations. Start with a fresh read when switching copies or reconnecting. Use the same request ID to recover the receipt for an identical operation. Use a new request ID when changing the request.
 
