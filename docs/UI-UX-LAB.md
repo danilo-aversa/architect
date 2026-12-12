@@ -149,3 +149,47 @@ The local visual overlay is a snapshot of ordinary DOM diagnostics. The existing
 ### Text overlap coverage and connected runtime
 
 Use `ui_list.diagnosticRuntime` to identify the loaded DOM analyzer: its fingerprint hashes the actual analyzer function, and its rule list includes supported diagnostic identifiers. This is not a build number or proof that a particular page is clean. For the `text-overlap` diagnostic, inspect `coverage.textLineBoxes` and `coverage.textOverlapTruncated`. Missing coverage is unknown, not a pass. A scoped project guideline may use `{"kind":"diagnostics","diagnostic":"text-overlap"}`. The installed regression creates colliding static chronology-like text, checks actual MCP diagnostic evidence, fixes the CSS and reruns the same capture. It also checks the packaged analyzer fingerprint against the tested source. The check measures line geometry, not exact glyph coverage; intentional layers require visual review.
+
+## Reproducible source preview
+
+Check `project_overview.lab` and the registered tool signature as described in [Plugin setup](PLUGIN.md#rediscover-the-lab-contract). Build `ui_source_preview` with the exact source id, revision and operation `status`. Its optional `scenarios` page lists named presets, defaults, catalogue hash and nextOffset. Use `discover: {offset, limit}` to page the catalogue during status or the rendered anchors during inspection. Read the indicated file for full dimensions and constraints.
+
+A versioned source catalogue can restrict values independently of the presets.
+
+```json
+{
+  "version": 1,
+  "dimensions": {
+    "screen": {"default":"overview","values":["overview","work"]},
+    "data": {"default":"normal","values":["normal","dense"]}
+  },
+  "combinations": [{"screen":["overview"],"data":["normal"]},{"screen":["work"]}],
+  "scenarios": [{"id":"tasks","label":"Work","description":"Dense work queue","parameters":{"screen":"work","data":"dense"}}]
+}
+```
+
+Resolve defaults, then the named `scenario`, then explicit `parameters`. Each combination is an allowed set. Omitted axes are unrestricted within their declared values. Without dimensions legacy free-form parameters remain available. The isolated fixture reads `architect.<key>` from the URL. It owns routing, synthetic records, clock and random seeds. Set `data-architect-ready="false"` on the document root while initializing and remove it when ready. A profile selection changes no source. The viewer remembers the last selection per project and prototype.
+
+Start with a discovery page and target a unique returned anchor, adding its instance for repeated rows. Each call creates a fresh isolated guest. Replay the same prefix before inspecting a later state. For example, on a design that actually exposes these anchors, pass the following fields with the id and revision.
+
+```json
+{
+  "operation": "inspect",
+  "scenario": "tasks",
+  "steps": [
+    {"action":"click","anchor":"menu"},
+    {"action":"waitFor","anchor":"search","condition":"enabled","timeoutMs":1500},
+    {"action":"fill","anchor":"search","text":"Filter"},
+    {"action":"assertVisible","anchor":"result","instance":"a"}
+  ],
+  "checkpoints": [1],
+  "element": {"anchor":"search"},
+  "discover": {"offset":0,"limit":8}
+}
+```
+
+Other actions are hover, doubleClick, scroll (optional signed deltaY up to 4000), press and assertText. Use listed keys only. Conditions include visible, hidden, focused, enabled, expanded, selected and text. Waits are 50–5000 ms, within a 45-second preview limit. Select at most three one-based checkpoints and 24 steps. A failed step ends replay with an observed state and terminal capture. Inspect the receipt before interpreting any screenshot. Use ui_cancel to tear down a running guest.
+
+The element receipt includes viewport and document geometry, state, computed styles, token values, the capture ID and a revision-bound source reference. Check the returned byte range and hash with read_prototype_source. An ancestor source is explicitly labelled. Computed values alone cannot identify the winning declaration or React props. F1 still works in the presentation. No remote action targets that surface.
+
+Only settled terminal captures support comparisons. The runtime samples layout, waits for fonts, decoded images and short animations, freezes residual animation and checks two frames. Use `animated:true` for motion study. Checkpoint images also retain motion. Inspect `conditions` for the source root, resolved fixture, recipe and renderer identity. A changed fixture, recipe, screen, renderer or device scale, or a failed recipe, precludes a comparable result. Reference images retain the comparison key. Use named masks with a reason only for known dynamic regions.

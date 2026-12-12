@@ -33,10 +33,15 @@ function comparePixels(before,after,width,height,{region,masks,includeDiff=false
 function conditions(v){
  return {scenario:v.scenario,theme:v.theme,viewport:v.viewport,source:v.source,version:v.version,
   ...(v.source==="electron-executable-prototype"?{prototypeId:v.prototypeId,sourceRevision:v.revision}:{}),
+  ...(v.conditions?{comparisonKey:v.conditions.comparisonKey,rootHash:v.conditions.rootHash,readiness:v.conditions.readiness.status}:{}),
   ...(v.screen?{screen:v.screen}:{}),runtime:v.runtime,deviceScaleFactor:v.deviceScaleFactor};
 }
 function incompatibility(v,prior,selection){
  if(!prior?.runtime)return "The selected reference has no recorded renderer conditions";
+ if(v.source==="electron-executable-prototype"&&prior.source===v.source){
+  if(v.conditions?.readiness.status!=="settled"||prior.readiness!=="settled")return "Executable capture is live, animated, unstable or lacks readiness evidence";
+  if(v.conditions.comparisonKey!==prior.comparisonKey)return "Executable screen, fixture, recipe, analyzer or build differs";
+ }
  if(v.runtime!==prior.runtime||v.deviceScaleFactor!==prior.deviceScaleFactor)return "Renderer runtime or device scale differs";
  if(selection?.screen&&selection.screen!==prior.screen)return "The selected screen differs from the saved reference screen";
  if(selection?.implementationScenario&&selection.implementationScenario!==v.scenario)return "The selected scenario differs from the implementation capture";

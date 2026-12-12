@@ -674,7 +674,7 @@ impl Architect {
     async fn resolve_prototype_element(&self, Parameters(a):Parameters<ResolveElement>)->CallToolResult {self.call("architecture.shared.prototype.source.resolve",a).await}
     #[tool(description="Permanently remove an executable source prototype and its unreferenced bytes. Requires its exact revision, Architecture write sharing, and either a prior archive or explicit confirm=true for an active prototype.")]
     async fn purge_prototype_source(&self, Parameters(a):Parameters<SourcePurge>)->CallToolResult {self.call("architecture.shared.prototype.source.purge",a).await}
-    #[tool(description="Build or inspect an exact saved source revision in the isolated executable Lab. Status reports compilation errors; capture and named journeys return evidence for ui_inspect, ui_screenshot and ui_compare. Requires Lab and Architecture read sharing.")]
+    #[tool(description="Build a saved source revision in the isolated Lab. Status returns profiles and compilation errors. Capture or inspect with scenario, parameters, optional bounded steps and checkpoints. Page discover for anchors and instances, then replay with element for computed styles and exact source evidence. Each call starts fresh. Use ui_screenshot, ui_inspect and ui_compare on returned IDs. Requires Lab and Architecture read sharing.")]
     async fn ui_source_preview(&self, Parameters(a):Parameters<SourcePreview>)->CallToolResult {self.call("ui.source_preview",a).await}
 
     #[tool(description="Architecture write grant: Archive entity using exact revision; retain history and relationships.")]
