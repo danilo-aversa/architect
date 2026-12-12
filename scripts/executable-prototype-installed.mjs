@@ -248,7 +248,7 @@ try{
  // Regression: the mounted screen and target identity must follow actual input.
  const navId=randomUUID();
  const nav=await edit(navId,null,{name:"QA Capture Navigation",key:"prototype.qa.capture-navigation",manifest:{kind:"web-static",entry:"index.html",viewport:"responsive"},operations:[
-  {op:"put",path:"index.html",text:'<!doctype html><html lang="en"><meta charset="utf-8"><title>Navigation regression</title><body><main data-architect-screen="overview"><h1>Overview</h1><button data-architect-id="go">Go to tasks</button><button data-architect-id="shared" data-architect-instance="primary">Overview action</button><button data-architect-id="obsolete">Overview only</button></main><main hidden data-architect-screen="tasks"><h1>Tasks</h1><button data-architect-id="shared" data-architect-instance="primary">Tasks action</button><button data-architect-id="task-only">Task only</button></main><script src="./nav.js"></script></body></html>'},
+  {op:"put",path:"index.html",text:'<!doctype html><html lang="en"><meta charset="utf-8"><title>Navigation regression</title><body><main data-architect-screen="overview"><h1>Overview</h1><button data-architect-id="go">Go to tasks</button><button data-architect-id="shared" data-architect-instance="primary">Overview action</button><button data-architect-id="obsolete">Overview only</button></main><main hidden data-architect-screen="tasks"><h1>Tasks</h1><button data-architect-id="shared" data-architect-instance="primary">Tasks action</button><button data-architect-id="task-only">Task only</button><button style="display:block;margin-top:1200px" data-architect-id="far-away">Offscreen task</button></main><script src="./nav.js"></script></body></html>'},
   {op:"put",path:"nav.js",text:'document.querySelector("[data-architect-id=go]").onclick=()=>{document.querySelector("[data-architect-screen=overview]").hidden=true;document.querySelector("[data-architect-id=obsolete]").remove();document.querySelector("[data-architect-screen=tasks]").hidden=false;location.hash="/tasks";};'}
  ]});
  const beforeNav=await preview(navId,nav.revision);
@@ -268,6 +268,7 @@ try{
  assert.deepEqual(stale.interactions.map(s=>s.outcome),["pass","error"]);
  assert.equal(stale.screen,"tasks");assert.equal(stale.interactions[1].observed.status,"missing");
  assert.ok(stale.interactions[1].observed.alternatives.some(x=>x.anchor==="task-only"));
+ assert.ok(!stale.interactions[1].observed.alternatives.some(x=>x.anchor==="far-away"),"Rediscovery must not scroll an offscreen control into the viewport");
  // Purge through one grant and verify every capture of that prototype disappears
  // from both independent grants, including checkpoints, without deleting others.
  const localNav=await author.call("ui_source_preview",{id:navId,revision:nav.revision,operation:"capture",theme:"dark",viewport:"850x580"});

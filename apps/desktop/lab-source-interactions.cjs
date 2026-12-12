@@ -108,7 +108,7 @@ function inspectTarget({anchor,instance,scroll=false,page,brief=false,focusCheck
  const candidates=document.querySelectorAll("[data-architect-id]");
  const describe=(e,compact=false)=>{
   const sensitive=secret(e);
-  if(scroll&&!sensitive)e.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
+  if(scroll&&!compact&&!sensitive)e.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
   const r=e.getBoundingClientRect(),s=getComputedStyle(e);
   let left=Math.max(0,r.left),right=Math.min(innerWidth,r.right),top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);
   let rendered=e.checkVisibility({opacityProperty:true,visibilityProperty:true})&&r.width>0&&r.height>0;
