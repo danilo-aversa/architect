@@ -169,7 +169,19 @@ try{
  await desktopAction(page,"Settings");
  await page.getByRole("region",{name:"Settings",exact:true}).getByRole("button",{name:"Open existing workspace",exact:true}).waitFor();
  await desktopAction(page,"Overview");
- await desktopAction(page,"New project");await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Smoke project");await page.getByRole("button",{name:"Create project",exact:true}).click();
+ await desktopAction(page,"New project");
+ const projectNameDraft=page.getByRole("textbox",{name:"Project name",exact:true});
+ await projectNameDraft.fill("Smoke project");
+ await verifyDraftPreventsNativeClose(app);
+ assert.equal(await projectNameDraft.inputValue(),"Smoke project");
+ const creatingProject=await deferCoreReply(app,"project.create",{name:"Smoke project"});
+ try{
+  await page.getByRole("button",{name:"Create project",exact:true}).click();
+  await creatingProject.wait();
+  assert.equal(await projectNameDraft.isEditable(),false);
+  assert.equal(await page.getByRole("button",{name:"Browse",exact:true}).isDisabled(),true);
+ }finally{await creatingProject.release();}
+ await projectNameDraft.waitFor({state:"detached"});
  await desktopAction(page,"Overview");await assertTokenPropagation(page);
  await desktopAction(page,"New record");await page.getByRole("textbox",{name:"Record title",exact:true}).fill("Repository decision");
  await page.getByRole("textbox",{name:"Summary",exact:true}).fill("Use incremental scanning");await page.getByRole("combobox",{name:"Visibility",exact:true}).selectOption("AI");await page.getByRole("textbox",{name:"Content",exact:true}).fill("A persistent delta and UTF-8 🌊");
@@ -1600,7 +1612,16 @@ try{
  const portableFile=join(data,"portable-project.sqlite");
  await app.evaluate(({dialog},path)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath:path});dialog.showMessageBox=async()=>({response:1});},portableFile);
  await desktopAction(page,"Project settings");
- await page.getByRole("button",{name:"Export portable project",exact:true}).click();
+ const projectEditor=page.getByRole("dialog",{name:"Project settings",exact:true});
+ const projectNameEdit=projectEditor.getByRole("textbox",{name:"Project name",exact:true});
+ const savedProjectName=await projectNameEdit.inputValue();
+ const portableAction=projectEditor.getByRole("button",{name:"Export portable project",exact:true});
+ await projectNameEdit.fill(savedProjectName+" – draft");
+ assert.equal(await portableAction.isDisabled(),true);
+ await verifyDraftPreventsNativeClose(app);
+ assert.equal(await projectNameEdit.inputValue(),savedProjectName+" – draft");
+ await projectNameEdit.fill(savedProjectName);
+ await portableAction.click();
  await page.getByText(/Portable project exported/).waitFor();
  await access(portableFile);
 
