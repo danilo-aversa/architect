@@ -33,3 +33,9 @@ Reuse shared source by explicitly publishing a source component, then importing 
 ## Diagnose a client mismatch
 
 Compare `project_overview.lab` and `ui_list.lab` with this client's actual tool inputs. Check grants, application commit, build, contract version, schema SHA-256 and analyzer. If the bridge exposes fields the client omits, refresh the existing app's tools in ChatGPT web app settings after launching the matching build. In Codex reload the existing connection. Keep grants and tunnel intact. Recheck a combined request with `parameters`, `steps` and `element`. A missing receipt is an unverified action. Distinguish client filtering, older host, permission denial, transport failure and build diagnostics.
+
+### Coordinated executable library updates
+
+When the installed `edit_prototype_source` schema offers `syncConsumers`, a published library component may be saved with `syncConsumers: true` to update all its active project consumers atomically, including transitive consumers. Supply the exact current revision and a fresh requestId. To synchronize without editing, omit operations. A component can persist `manifest.component.autoUpdateConsumers: true`; use `syncConsumers: false` for an exceptional isolated save. This policy is opt-in. The desktop Information panel exposes the manual update and automatic-update toggle. Read the returned consumer receipts and capture their relevant scenarios. A conflict aborts the transaction; reconcile rather than overwriting a locally edited import directory. Never confuse the update with approval or a production repository write.
+
+Executable source snapshots are retained for 20 recent revisions plus the initial baseline and explicitly referenced historical revisions. Janitor removes only unreferenced excess history and unused source bytes; preserve important alternatives using a saved Study or a pinned project reference. An externally copied element link alone is not a permanent retention pin.

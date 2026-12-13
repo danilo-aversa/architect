@@ -34,3 +34,5 @@ Build request: UCS 68 native components, real Lab source acquisition and Chronol
 2026-12-12 — User-requested installer: Lab text-overlap rule coverage and packaged analyzer verification, PR #107 merged ff0cecd76142c5dd3efdb9c3dc77b2fcbe946a4544d012763c867fc875e8dd9c; candidate installed MCP acceptance passed, build and publish Windows x64 through the official release workflow.
 
 2026-12-12 — Lab capture/navigation and cross-grant purge fixes (PR #197, source 730a5e47d85cc5e5b4192a4e671a52a31850efd21524c2df96555573c13c06b6). Functional Windows journey P01–P06 and targeted navigation regression passed; cancelled original run was blocked after final PASS in teardown. Include bounded test harness, build and publish official Windows x64 after installed release smoke.
+
+2026-12-13 — Build and publish Windows x64 after PR #199: coordinated Lab library updates, bounded source history and Janitor reporting. Source 20129d1f09076194dbe4b07427093cf916ce01161678fdf43970a6ff3288c293. Gate publication on the installed shared-library lifecycle smoke, existing startup and UCS authoring checks.
