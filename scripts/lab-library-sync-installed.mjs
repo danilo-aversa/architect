@@ -54,7 +54,12 @@ try{
  await page.getByRole("tab",{name:"Design library",exact:true}).click();
  await page.locator(".arch-list").getByRole("button",{name:libraryName,exact:true}).click();
  const viewer=page.getByLabel("Design presentation",{exact:true});
- await viewer.getByRole("button",{name:"Information",exact:true}).click();
+ // The auto-hiding toolbar reveals on keyboard focus, even in a passive
+ // hidden runner. Exercise its real accessible action rather than clicking
+ // through the sleeping toolbar's pointer-events:none layer.
+ const info=viewer.getByRole("button",{name:"Information",exact:true});
+ await info.focus();await info.press("Enter");
+ await viewer.getByLabel("Design information",{exact:true}).waitFor();
  const update=viewer.getByRole("button",{name:"Update dependent designs",exact:true});
  await desktop.confirmRendererAction(page,()=>update.click(),true,/Update all dependent designs/);
  await viewer.getByText("2 dependent designs updated",{exact:true}).waitFor();
