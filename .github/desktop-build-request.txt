@@ -38,3 +38,4 @@ Build request: UCS 68 native components, real Lab source acquisition and Chronol
 2026-12-13 — Build and publish Windows x64 after PR #199: coordinated Lab library updates, bounded source history and Janitor reporting. Source 20129d1f09076194dbe4b07427093cf916ce01161678fdf43970a6ff3288c293. Gate publication on the installed shared-library lifecycle smoke, existing startup and UCS authoring checks.
 
 2026-12-13 — Retry installed lifecycle qualification: automatic updates already rendered both consumers; reveal the auto-hiding presentation toolbar through its real keyboard focus/Enter action before testing manual sync. No production code change; publish after full targeted smoke.
+Lab library: notify selected design after non-propagating saves; verify persistent toggle and retention in installed acceptance.
