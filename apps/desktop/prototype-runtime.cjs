@@ -445,13 +445,15 @@ class PrototypeRuntime{
   if(content)void this.partition.clearStorageData({origin:o}).catch(()=>{});
  }
  async maintain(){
-  let failed=0,more;
+  let failed=0,more,prunedSourceRevisions=0;
   do{
    const batch=await this.core.call("prototype.source.clean",{offset:failed});more=batch.more;
+   prunedSourceRevisions+=batch.prunedSourceRevisions||0;
    for(const item of batch.pending||[]){try{await this.purge(item.projectId,item.id);}catch{failed++;}}
    if(!batch.pending?.length)break;
   }while(more);
   if(failed)throw Error(failed+" prototype storage cleanup(s) pending");
+  return {prunedSourceRevisions};
  }
  async purge(projectId,id){
   // Invalidate every grant immediately after Core commits the purge, before asynchronous storage cleanup.

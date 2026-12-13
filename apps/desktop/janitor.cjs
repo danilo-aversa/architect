@@ -133,7 +133,7 @@ class Janitor{
     }
    }catch{r.skipped++;}
   }
-  if(!this.closed&&this.cleanSources){try{await this.cleanSources();}catch{r.skipped++;}}
+  if(!this.closed&&this.cleanSources){try{const result=await this.cleanSources();r.prunedSourceRevisions=result?.prunedSourceRevisions||0;}catch{r.skipped++;}}
   this.last=r;this.warning="";return {...this.status(),busy:false};
  }
 }

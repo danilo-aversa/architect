@@ -133,6 +133,7 @@ class LocalAccess {
     if(r.method==="context.overview"&&result?.prototypeSource)result.lab=previewContract(s);
     if(r.method==="context.overview"&&result?.prototypeSource&&s.repositoryScope&&s.architectureWrite)result.prototypeSource.acquisition="acquire_prototype";
     if(architectureWrites.has(r.method)&&(r.method!==acquire||result.saved)&&!(r.method==="architecture.shared.prototype.source.edit"&&result.uploadId))this.mutated({type:"architecture",projectId:s.projectId,id:result.id,revision:result.revision,fromId:result.fromId??null,...(r.method==="architecture.shared.prototype.source.purge"?{kind:"prototype-source-purged"}:r.method==="architecture.shared.archive"?{kind:"architecture-archived"}:{})});
+    if(r.method==="architecture.shared.prototype.source.edit"&&Array.isArray(result.updatedConsumers))for(const item of result.updatedConsumers)this.mutated({type:"architecture",projectId:s.projectId,id:item.id,revision:item.revision});
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});
     if(["coordinator.reserve","coordinator.work.save","coordinator.start","coordinator.deliver"].includes(r.method))this.mutated({type:"collaboration",kind:r.method==="coordinator.work.save"?"work":"chat",projectId:s.projectId,id:result.id,revision:result.revision});
     if(documentWrites.has(r.method))this.mutated({type:"document",projectId:s.projectId,documentId:s.documentId,id:result.id,revision:result.revision});
