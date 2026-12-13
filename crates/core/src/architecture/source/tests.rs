@@ -558,3 +558,101 @@ fn fixed_artboards_require_two_explicit_valid_dimensions() {
     assert_eq!(saved["source"]["width"], 850);
     assert_eq!(saved["source"]["height"], 580);
 }
+
+#[test]
+fn coordinated_library_updates_are_atomic_transitive_scoped_and_versioned() -> Result<()> {
+    let mut c=init(Connection::open_in_memory()?)?;
+    let p=project(&mut c);
+    let other=project(&mut c);
+    let lib=uuid();
+    let direct=uuid();
+    let nested=uuid();
+    let leaf=uuid();
+    let isolated=uuid();
+    let mut publish=create(&p,&lib,"export const App=()=> 'first';");
+    publish["manifest"]["component"]=json!({"module":"src/app.tsx","autoUpdateConsumers":true});
+    call(&mut c,"edit",publish)?;
+    let mut first=create(&p,&direct,"export const App=()=> 'local';");
+    first["operations"].as_array_mut().unwrap().push(json!({"op":"import","fromId":lib,"fromRevision":"1","into":"shared/lib"}));
+    call(&mut c,"edit",first)?;
+    let mut middle=create(&p,&nested,"export const App=()=>null;");
+    middle["manifest"]["component"]=json!({"module":"src/app.tsx"});
+    middle["operations"].as_array_mut().unwrap().push(json!({"op":"import","fromId":lib,"fromRevision":"1","into":"kit/lib"}));
+    call(&mut c,"edit",middle)?;
+    let mut last=create(&p,&leaf,"export const App=()=>null;");
+    last["operations"].as_array_mut().unwrap().push(json!({"op":"import","fromId":nested,"fromRevision":"1","into":"shared/middle"}));
+    call(&mut c,"edit",last)?;
+    call(&mut c,"edit",create(&other,&isolated,"export const App=()=>null;"))?;
+    let update=json!({"projectId":p,"id":lib,"revision":"1","requestId":uuid(),"operations":[
+        {"op":"put","path":"src/app.tsx","text":"export const App=()=> 'second';"},
+        {"op":"remove","path":"logo.bin"},
+        {"op":"put","path":"new.txt","text":"new"}]});
+    let receipt=call(&mut c,"edit",update.clone())?;
+    assert_eq!(receipt["updatedConsumerCount"],3);
+    assert_eq!(call(&mut c,"edit",update)?,receipt);
+    for id in [&direct,&nested,&leaf]{assert_eq!(entity(&c,&p,id)?["revision"],"2");}
+    assert_eq!(entity(&c,&other,&isolated)?["revision"],"1");
+    assert_eq!(call(&mut c,"read",json!({"projectId":p,"id":direct,"path":"src/app.tsx"}))?["text"],"export const App=()=> 'local';");
+    assert_eq!(call(&mut c,"read",json!({"projectId":p,"id":leaf,"path":"shared/middle/kit/lib/src/app.tsx"}))?["text"],"export const App=()=> 'second';");
+    assert!(call(&mut c,"read",json!({"projectId":p,"id":direct,"path":"shared/lib/logo.bin"})).is_err());
+    assert_eq!(call(&mut c,"read",json!({"projectId":p,"id":direct,"revision":"1","path":"shared/lib/src/app.tsx"}))?["text"],"export const App=()=> 'first';");
+    // Disabling propagation leaves exact pins; an explicit synchronization
+    // catches up without creating another library revision.
+    let third=call(&mut c,"edit",json!({"projectId":p,"id":lib,"revision":"2","requestId":uuid(),"syncConsumers":false,"operations":[{"op":"put","path":"src/app.tsx","text":"export const App=()=> 'third';"}]}))?;
+    assert_eq!(third["revision"],"3");
+    assert_eq!(entity(&c,&p,&direct)?["revision"],"2");
+    let manual=call(&mut c,"edit",json!({"projectId":p,"id":lib,"revision":"3","requestId":uuid(),"syncConsumers":true}))?;
+    assert_eq!(manual["revision"],"3");
+    assert_eq!(manual["updatedConsumerCount"],3);
+    let repeat=call(&mut c,"edit",json!({"projectId":p,"id":lib,"revision":"3","requestId":uuid(),"syncConsumers":true}))?;
+    assert_eq!(repeat["updatedConsumerCount"],0);
+    // A consumer-local override in the imported namespace must not be lost.
+    call(&mut c,"edit",json!({"projectId":p,"id":direct,"revision":"3","requestId":uuid(),"operations":[{"op":"put","path":"shared/lib/new.txt","text":"local override"}]}))?;
+    let bad=call(&mut c,"edit",json!({"projectId":p,"id":lib,"revision":"3","requestId":uuid(),"operations":[{"op":"put","path":"new.txt","text":"fourth"}]}));
+    assert!(bad.unwrap_err().to_string().contains("locally modified"));
+    assert_eq!(entity(&c,&p,&lib)?["revision"],"3");
+    assert_eq!(entity(&c,&p,&nested)?["revision"],"3");
+    assert_eq!(entity(&c,&p,&leaf)?["revision"],"3");
+    assert_eq!(call(&mut c,"read",json!({"projectId":p,"id":direct,"path":"shared/lib/new.txt"}))?["text"],"local override");
+    Ok(())
+}
+
+#[test]
+fn source_retention_reclaims_unreferenced_revisions_and_preserves_baseline_pins_and_studies() -> Result<()> {
+    let mut c=init(Connection::open_in_memory()?)?;
+    let p=project(&mut c);
+    let lib=uuid();
+    let consumer=uuid();
+    let study=uuid();
+    let alternative=uuid();
+    let mut first=create(&p,&lib,"export const App=()=> 'r1';");
+    first["manifest"]["component"]=json!({"module":"src/app.tsx"});
+    call(&mut c,"edit",first)?;
+    call(&mut c,"edit",json!({"projectId":p,"id":lib,"revision":"1","requestId":uuid(),"operations":[{"op":"put","path":"src/app.tsx","text":"export const App=()=> 'r2';"}]}))?;
+    let mut child=create(&p,&consumer,"export const App=()=>null;");
+    child["operations"].as_array_mut().unwrap().push(json!({"op":"import","fromId":lib,"fromRevision":"2","into":"kit"}));
+    call(&mut c,"edit",child)?;
+    let r3=call(&mut c,"edit",json!({"projectId":p,"id":lib,"revision":"2","requestId":uuid(),"operations":[{"op":"put","path":"src/app.tsx","text":"export const App=()=> 'r3';"}]}))?;
+    crate::dispatch(&mut c,"architecture.save",&json!({"projectId":p,"id":study,"name":"Pinned study","kind":"UI pattern","status":"Planned","description":"","revision":null,"model":{"ui":{"subtype":"Study","key":"study.retention","provenance":"Declared","alternatives":[{"id":alternative,"entityId":lib,"revision":"3","evaluation":"Keep this approved comparison"}],"chosenAlternative":alternative}}}))?;
+    for rev in 3..26 {
+        call(&mut c,"edit",json!({"projectId":p,"id":lib,"revision":rev.to_string(),"requestId":uuid(),"operations":[{"op":"put","path":"src/app.tsx","text":format!("export const App=()=> 'r{}';",rev+1)}]}))?;
+    }
+    for rev in ["1","2","3","7","26"] {
+        assert!(call(&mut c,"read",json!({"projectId":p,"id":lib,"revision":rev,"path":"src/app.tsx"})).is_ok(),"{rev}");
+    }
+    assert!(call(&mut c,"read",json!({"projectId":p,"id":lib,"revision":"4","path":"src/app.tsx"})).is_err());
+    let retained:i64=c.query_row("SELECT count(*) FROM architecture_history WHERE project_id=? AND id=? AND entity_type='entity'",params![p,lib],|r|r.get(0))?;
+    assert_eq!(retained,23);
+    assert_eq!(count(&c,"source_roots"),24); // 23 library snapshots plus the consumer
+    assert_eq!(r3["source"]["rootHash"],historical_entity(&c,&p,&lib,"3")?["model"]["ui"]["source"]["rootHash"]);
+    // Reproduce an old workspace with an excess unreferenced snapshot; the
+    // existing Janitor operation must clean it independently of editing.
+    let mut legacy=historical_entity(&c,&p,&lib,"1")?;
+    legacy["revision"]=json!("4");
+    c.execute("INSERT INTO architecture_history VALUES(?,'entity',?,4,?)",params![p,lib,legacy.to_string()])?;
+    let result=crate::dispatch(&mut c,"prototype.source.clean",&json!({"projectId":p}))?;
+    assert_eq!(result["prunedSourceRevisions"],1);
+    assert_eq!(crate::dispatch(&mut c,"prototype.source.clean",&json!({"projectId":p}))?["prunedSourceRevisions"],0);
+    transfer::validate_package(&c,&p)?;
+    Ok(())
+}

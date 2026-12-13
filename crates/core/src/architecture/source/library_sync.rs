@@ -23,7 +23,8 @@ pub(super) fn propagate(tx:&Transaction<'_>,p:&str,library:&Value)->Result<Vec<V
         affected.extend(next);
         ensure!(affected.len()<=65,"At most 64 dependent designs per coordinated update");
     }
-    ensure!(!references(&manifests[&library_id]).iter().any(|d|affected.contains(d)),"Cyclic library dependency");
+    let library_manifest=manifests.get(&library_id).context("Library source unavailable")?;
+    ensure!(!references(library_manifest).iter().any(|d|affected.contains(d)),"Cyclic library dependency");
     let mut remaining=affected.clone();remaining.remove(&library_id);
     let mut updated=BTreeMap::from([(library_id,library.clone())]);
     let mut receipts=Vec::new();
@@ -66,9 +67,9 @@ pub(super) fn propagate(tx:&Transaction<'_>,p:&str,library:&Value)->Result<Vec<V
             apply(tx,p,&next,revision,&mut m,&mut tree,&json!({"op":"import","fromId":from,"fromRevision":new_rev,"into":dest}))?;
             changed=true;
         }
-        if !changed{continue;}
+        if !changed{updated.insert(next,old);continue;}
         let new_root=save_tree(tx,p,&m,&tree)?;
-        if new_root==root {continue;}
+        if new_root==root {updated.insert(next,old);continue;}
         let mut model=old["model"].clone();
         model["ui"]["source"]=source_ref(&m,&new_root);
         ensure!(tx.execute(&format!("UPDATE architecture_entities SET model_json=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived=0"),params![model.to_string(),p,next,revision.parse::<i64>()?])?==1,"Dependent design changed during update");

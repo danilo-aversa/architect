@@ -14,7 +14,7 @@ type Alternative={id:string;entityId:string;revision:string;evaluation:string};
 type PrototypeRecord={id:string;name:string;revision:string;model?:{ui?:UiDesign}};
 type Marker={id:string;x:number;y:number;label:string;componentKey:string};
 type Asset={hash:string;caption:string;markers:Marker[]};
-export type UiDesign=StudioDocument&{source?:{format:"architect-source-v1";entry:string;kind:"web-static"|"web-module";rootHash:string;component?:boolean;viewport?:"responsive"|"fixed";width?:number;height?:number};externalLibrary?:NonNullable<StudioDocument["externalComposition"]>["manifest"];subtype:string;key:string;provenance:string;framework?:string;libraryVersion?:string;tags?:string;intent?:string;contract?:string;accessibility?:string;responsive?:string;sourceReference?:string;observations?:string;question?:string;criteria?:string;decision?:string;reference?:string;theme?:string;viewport?:string;scenarios:Scenario[];nodes:Node[];assets?:Asset[];initialScreen?:string;alternatives?:Alternative[];chosenAlternative?:string;contractFields?:ContractField[];token?:FoundationToken;origin?:{projectId:string;id:string;revision:string;status:string}};
+export type UiDesign=StudioDocument&{source?:{format:"architect-source-v1";entry:string;kind:"web-static"|"web-module";rootHash:string;component?:boolean;autoUpdateConsumers?:boolean;viewport?:"responsive"|"fixed";width?:number;height?:number};externalLibrary?:NonNullable<StudioDocument["externalComposition"]>["manifest"];subtype:string;key:string;provenance:string;framework?:string;libraryVersion?:string;tags?:string;intent?:string;contract?:string;accessibility?:string;responsive?:string;sourceReference?:string;observations?:string;question?:string;criteria?:string;decision?:string;reference?:string;theme?:string;viewport?:string;scenarios:Scenario[];nodes:Node[];assets?:Asset[];initialScreen?:string;alternatives?:Alternative[];chosenAlternative?:string;contractFields?:ContractField[];token?:FoundationToken;origin?:{projectId:string;id:string;revision:string;status:string}};
 export function newUiDesign(subtype="Component"):UiDesign{return {subtype,key:"",provenance:"Declared",scenarios:[],nodes:[]};}
 const scenario=():Scenario=>({id:crypto.randomUUID(),directive:"Preferred",context:"",surface:"",task:"",state:"",viewport:"",modality:"",rationale:"",exception:""});
 const node=():Node=>({id:crypto.randomUUID(),kind:"Button",label:"Action",value:"",variant:"primary",state:"Default",screen:"Main",targetScreen:""});
@@ -282,10 +282,15 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
  useEffect(()=>{
   if(!compareOpen||!source)return;
   let live=true;setRevisionOptions([]);setPriorRevision("");setCompareResult(null);
-  void window.architect.call<{items:PrototypeRecord[];nextOffset:number|null}>("architecture.history",{projectId,id,entityType:"entity",limit:20,offset:0}).then(page=>{
-   if(!live)return;const revisions=page.items.filter(item=>item.revision!==shown?.revision&&item.model?.ui?.source?.format==="architect-source-v1").map(item=>item.revision);
-   setRevisionOptions(revisions);setPriorRevision(revisions[0]||"");
-  }).catch(e=>{if(live)setError(String(e));});
+  void (async()=>{
+   let offset:number|null=0;const revisions:string[]=[];
+   while(live&&offset!==null){
+    const page:{items:PrototypeRecord[];nextOffset:number|null}=await window.architect.call("architecture.history",{projectId,id,entityType:"entity",limit:10,offset});
+    revisions.push(...page.items.filter(item=>item.revision!==shown?.revision&&item.model?.ui?.source?.format==="architect-source-v1").map(item=>item.revision));
+    offset=page.nextOffset;
+   }
+   if(live){setRevisionOptions(revisions);setPriorRevision(revisions[0]||"");}
+  })().catch(e=>{if(live)setError(String(e));});
   return()=>{live=false;++compareTicket.current;setCompareBusy(false);};
  },[compareOpen,projectId,id,shown?.revision,shown?.scenarioId,actualTheme,compareViewport,!!source]);
  async function compareRevisions(){
@@ -302,6 +307,19 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
   try{
    const result=await window.architect.call<{updatedConsumerCount:number}>("architecture.prototype.source.edit",{projectId,id,revision,requestId:crypto.randomUUID(),syncConsumers:true});
    setSyncNotice(result.updatedConsumerCount+" dependent designs updated");
+  }catch(e){setError(String(e));}finally{setSyncBusy(false);}
+ }
+ async function toggleAutoUpdate(){
+  if(!source?.component||syncBusy)return;
+  const enabled=!source.autoUpdateConsumers;
+  if(enabled&&!window.confirm("Automatically update dependent designs whenever this library is saved? Conflicts will cancel the complete save."))return;
+  setSyncBusy(true);setError("");setSyncNotice("");
+  try{
+   const current=await window.architect.call<{manifest:Record<string,unknown>&{component?:Record<string,unknown>}}>("architecture.prototype.source.read",{projectId,id,revision,limit:1});
+   if(!current.manifest?.component)throw Error("Library manifest unavailable");
+   const manifest={...current.manifest,component:{...current.manifest.component,autoUpdateConsumers:enabled}};
+   await window.architect.call("architecture.prototype.source.edit",{projectId,id,revision,requestId:crypto.randomUUID(),manifest,syncConsumers:false});
+   setSyncNotice(enabled?"Automatic updates enabled":"Automatic updates disabled");
   }catch(e){setError(String(e));}finally{setSyncBusy(false);}
  }
  async function removeSource(){
@@ -325,7 +343,7 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
    {source&&shown&&<Button presentation="icon" aria-label="Compare revisions" aria-pressed={compareOpen} onClick={()=>{setCompareOpen(v=>!v);setInfo(false);}}><Icon name="clock"/></Button>}
    <Button presentation="icon" aria-label="Information" aria-expanded={info} onClick={()=>setInfo(v=>!v)}><Icon name="info"/></Button>
   </PresentationTools>
-  {info&&<Layout className="design-viewer-info" aria-label="Design information">{fields.filter(([,v])=>v).map(([k,v])=><Layout key={k}><Text as="strong">{k}</Text><Text>{v}</Text></Layout>)}{source&&shown&&shareModes.map(mode=><Button key={mode} icon="copy" disabled={sharing} onClick={()=>void shareCapture(mode)}>Copy {mode==="local"?"local":"remote"} live capture</Button>)}{captureNotice&&<Text role="status">{captureNotice}</Text>}{source?.component&&<Button icon="refresh" disabled={syncBusy} onClick={()=>void syncDependents()}>Update dependent designs</Button>}{syncNotice&&<Text role="status">{syncNotice}</Text>}{source&&onDeleted&&<Button variant="danger" icon="remove" onClick={()=>void removeSource()}>Delete prototype</Button>}</Layout>}
+  {info&&<Layout className="design-viewer-info" aria-label="Design information">{fields.filter(([,v])=>v).map(([k,v])=><Layout key={k}><Text as="strong">{k}</Text><Text>{v}</Text></Layout>)}{source&&shown&&shareModes.map(mode=><Button key={mode} icon="copy" disabled={sharing} onClick={()=>void shareCapture(mode)}>Copy {mode==="local"?"local":"remote"} live capture</Button>)}{captureNotice&&<Text role="status">{captureNotice}</Text>}{source?.component&&<><Button icon="refresh" disabled={syncBusy} onClick={()=>void syncDependents()}>Update dependent designs</Button><Button aria-pressed={!!source.autoUpdateConsumers} disabled={syncBusy} onClick={()=>void toggleAutoUpdate()}>Automatic updates: {source.autoUpdateConsumers?"On":"Off"}</Button></>}{syncNotice&&<Text role="status">{syncNotice}</Text>}{source&&onDeleted&&<Button variant="danger" icon="remove" onClick={()=>void removeSource()}>Delete prototype</Button>}</Layout>}
   {compareOpen&&source&&shown&&<Layout className="design-viewer-comparison" aria-label="Revision comparison">
    <Layout className="context-tools"><Text as="strong">Revision comparison</Text><FieldSelect aria-label="Earlier source revision" value={priorRevision} onChange={e=>{setPriorRevision(e.target.value);setCompareResult(null);}}>{revisionOptions.length?revisionOptions.map(r=><FieldOption key={r} value={r}>r{r}</FieldOption>):<FieldOption value="">No earlier source revision</FieldOption>}</FieldSelect>
     <Button icon="view" disabled={!priorRevision||compareBusy} onClick={()=>void compareRevisions()}>Compare with r{shown.revision}</Button>

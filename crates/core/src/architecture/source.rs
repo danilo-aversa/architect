@@ -208,6 +208,7 @@ fn validate_manifest(m: &Value) -> Result<()> {
     }
     if let Some(v) = m.get("component") {
         ensure!(v.is_object(), "Invalid reusable component contract");
+        if let Some(auto)=v.get("autoUpdateConsumers"){ensure!(auto.is_boolean(),"Invalid automatic library update policy");}
     }
     if let Some(v) = m.get("libraryPins") {
         for pin in v.as_array().context("Expected library pins array")? {
@@ -325,6 +326,7 @@ pub(super) fn source_ref(m: &Value, root: &str) -> Value {
     }
     if m.get("component").is_some() {
         v["component"] = json!(true);
+        if m["component"]["autoUpdateConsumers"]==true {v["autoUpdateConsumers"]=json!(true);}
     }
     v
 }
@@ -946,6 +948,8 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
     if let Some((_,summary))=acquisition {
         receipt["acquisition"]=summary;
     }
+    let pruned=retention::prune(&tx,p)?;
+    if pruned>0 {receipt["prunedSourceRevisions"]=json!(pruned);}
     if !context::fits(&receipt, b)? {
         receipt.as_object_mut().unwrap().remove("changedPaths");
     }
@@ -954,9 +958,7 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
         "INSERT INTO source_requests VALUES(?,?,?,?,?)",
         params![p, i, request, fingerprint, receipt.to_string()],
     )?;
-    // Retention is applied transactionally after saving every affected design.
-    // Janitor also applies it to pre-existing workspaces on startup/maintenance.
-    retention::prune(&tx,p)?;
+    // Janitor also applies source retention to pre-existing workspaces.
     delete_unused_blobs(&tx,p)?;
     tx.commit()?;
     Ok(receipt)

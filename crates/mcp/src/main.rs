@@ -1076,7 +1076,7 @@ mod selected_project_tests {
             json!({"id":"a","revision":"2","into":"kit","rootHash":"h",
                 "aliases":{"Panel.tsx":{"@/Text":"Text.ts"}}}),
             json!({"id":"a","revision":"3","into":"kit","rootHash":"h",
-                "imageLayouts":["drawing-layout.html","mermaid-layout.html"]})
+                "acquisition":"repository-v1","module":"Panel.tsx","imageLayouts":["drawing-layout.html","mermaid-layout.html"]})
         ] {
             let manifest = json!({"kind":"web-module","entry":"main.tsx","libraryPins":[pin]});
             let decoded: source::SourceManifest = serde_json::from_value(manifest.clone())?;

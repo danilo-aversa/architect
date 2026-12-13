@@ -54,3 +54,12 @@ jobs:
             ${{ runner.os }}-cargo-1.100.1-
       - name: Core tests
         run: cargo +1.100.1 test --locked --workspace -- --show-output
+      - name: Actual scoped MCP library update
+        if: github.ref == 'refs/heads/qa/lab-library-lifecycle'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          cargo +1.100.1 build --locked --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/prototype-source-mcp.mjs
+          exit $LASTEXITCODE
