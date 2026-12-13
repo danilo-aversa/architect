@@ -149,6 +149,10 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     const instance=core;
     const value=await instance.call(m,p);
     if(m==="architecture.prototype.source.purge")await prototypeRuntime.purge(p.projectId,p.id);
+    if(m==="architecture.prototype.source.edit"&&Array.isArray(value.updatedConsumers)&&core===instance&&!storageChanging){
+      mutate({type:"architecture",projectId:value.projectId,id:value.id,revision:value.revision});
+      for(const item of value.updatedConsumers)mutate({type:"architecture",projectId:value.projectId,id:item.id,revision:item.revision});
+    }
     if(m==="architecture.archive")prototypeRuntime.close(p.projectId,p.id);
     if(m==="chat.handoff"&&core===instance&&!storageChanging){
       // A replay can return a historical successor. Retire only the request's predecessor.

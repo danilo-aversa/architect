@@ -54,6 +54,10 @@ struct LibraryPin {
     into: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     root_hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    acquisition: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    module: Option<String>,
     /// Preserve per-file import mappings returned with the pinned component.
     #[serde(skip_serializing_if = "Option::is_none")]
     aliases: Option<BTreeMap<String, BTreeMap<String, String>>>,
@@ -200,6 +204,9 @@ pub struct SourceEdit {
     pub operations: Option<Vec<SourceOp>>,
     /// Make a new revision from an exact historical source revision.
     pub restore_revision: Option<String>,
+    /// Atomically synchronize dependent designs to this component revision. Overrides the component auto-update policy for this save.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_consumers: Option<bool>,
     /// Stage a chunk using offset, SHA-256, totalBytes and hex. Cancel by uploadId.
     pub upload: Option<SourceUpload>,
     pub budget_bytes: Option<u32>,

@@ -8,9 +8,22 @@ fn expire(c: &Connection) -> Result<usize> {
         [],
     )?)
 }
-pub(crate) fn clean(c: &Connection, a: &Value) -> Result<Value> {
+pub(crate) fn clean(c: &mut Connection, a: &Value) -> Result<Value> {
     let n = expire(c)?;
     let offset = a["offset"].as_i64().unwrap_or(0).max(0);
+    let mut pruned = 0usize;
+    if offset == 0 {
+        let projects = {
+            let mut st=c.prepare("SELECT DISTINCT project_id FROM source_roots WHERE ?1 IS NULL OR project_id=?1")?;
+            let rows=st.query_map([a["projectId"].as_str()], |r| r.get::<_,String>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for p in projects {
+            let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            pruned += retention::prune(&tx,&p)?;
+            tx.commit()?;
+        }
+    }
     let mut st=c.prepare("SELECT project_id,entity_id FROM source_runtime_cleanup WHERE ?1 IS NULL OR project_id=?1 ORDER BY project_id,entity_id LIMIT 65 OFFSET ?2")?;
     let rows = st.query_map(params![a["projectId"].as_str(), offset], |r| {
         Ok(json!({"projectId":r.get::<_,String>(0)?,"id":r.get::<_,String>(1)?}))
@@ -18,7 +31,7 @@ pub(crate) fn clean(c: &Connection, a: &Value) -> Result<Value> {
     let mut pending = rows.collect::<rusqlite::Result<Vec<_>>>()?;
     let more = pending.len() > 64;
     pending.truncate(64);
-    Ok(json!({"expiredChunks":n,"pending":pending,"more":more}))
+    Ok(json!({"expiredChunks":n,"prunedSourceRevisions":pruned,"pending":pending,"more":more}))
 }
 pub(crate) fn cleaned(c: &Connection, a: &Value) -> Result<Value> {
     let n = c.execute(

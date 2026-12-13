@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod acquisition;
 mod anchors;
+mod library_sync;
+mod retention;
 #[cfg(test)]
 mod tests;
 mod transfer;
@@ -206,6 +208,7 @@ fn validate_manifest(m: &Value) -> Result<()> {
     }
     if let Some(v) = m.get("component") {
         ensure!(v.is_object(), "Invalid reusable component contract");
+        if let Some(auto)=v.get("autoUpdateConsumers"){ensure!(auto.is_boolean(),"Invalid automatic library update policy");}
     }
     if let Some(v) = m.get("libraryPins") {
         for pin in v.as_array().context("Expected library pins array")? {
@@ -323,6 +326,7 @@ pub(super) fn source_ref(m: &Value, root: &str) -> Value {
     }
     if m.get("component").is_some() {
         v["component"] = json!(true);
+        if m["component"]["autoUpdateConsumers"]==true {v["autoUpdateConsumers"]=json!(true);}
     }
     v
 }
@@ -911,22 +915,23 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
     };
     model["ui"]["key"] = json!(key);
     model["ui"]["source"] = src.clone();
-    if original.is_some() {
+    let sync = a["syncConsumers"].as_bool().unwrap_or(m["component"]["autoUpdateConsumers"] == true);
+    ensure!(!sync || m["component"].is_object(), "Only a published library component can update dependent designs");
+    // A synchronization-only request must not manufacture a new library revision.
+    let sync_only = sync && original.as_ref().is_some_and(|old| {
+        old["model"] == model && old["name"] == name
+    });
+    if original.is_some() && !sync_only {
         ensure!(tx.execute(&format!("UPDATE architecture_entities SET name=?,model_json=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived=0"),params![name,model.to_string(),p,i,rev(a)?])?==1,"Prototype changed during save");
-    } else {
+    } else if original.is_none() {
         tx.execute(&format!("INSERT INTO architecture_entities(id,project_id,name,kind,status,description,updated_at,model_json) VALUES(?,?,?,'UI pattern','Planned','',{NOW},?)"),params![i,p,name,model.to_string()])?;
     }
-    let saved = snapshot_record(
-        &tx,
-        p,
-        i,
-        "entity",
-        if original.is_some() {
-            "architecture.entity.updated"
-        } else {
-            "architecture.entity.created"
-        },
-    )?;
+    let saved = if sync_only {
+        original.clone().context("Missing library revision")?
+    } else {
+        snapshot_record(&tx,p,i,"entity",if original.is_some() {"architecture.entity.updated"} else {"architecture.entity.created"})?
+    };
+    let updated_consumers = if sync { library_sync::propagate(&tx,p,&saved)? } else { Vec::new() };
     let changes = before
         .keys()
         .chain(tree.keys())
@@ -936,9 +941,15 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
         .filter(|k| acquisition.is_none() || !k.starts_with(".acquired/"))
         .collect::<Vec<_>>();
     let mut receipt = json!({"id":i,"projectId":p,"revision":saved["revision"],"saved":true,"source":src,"changedCount":changes.len(),"changedPaths":changes.iter().take(12).collect::<Vec<_>>()});
+    if sync {
+        receipt["updatedConsumers"] = json!(updated_consumers);
+        receipt["updatedConsumerCount"] = json!(updated_consumers.len());
+    }
     if let Some((_,summary))=acquisition {
         receipt["acquisition"]=summary;
     }
+    let pruned=retention::prune(&tx,p)?;
+    if pruned>0 {receipt["prunedSourceRevisions"]=json!(pruned);}
     if !context::fits(&receipt, b)? {
         receipt.as_object_mut().unwrap().remove("changedPaths");
     }
@@ -947,7 +958,7 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
         "INSERT INTO source_requests VALUES(?,?,?,?,?)",
         params![p, i, request, fingerprint, receipt.to_string()],
     )?;
-    // Multiple writes in one batch may supersede an intermediate content blob.
+    // Janitor also applies source retention to pre-existing workspaces.
     delete_unused_blobs(&tx,p)?;
     tx.commit()?;
     Ok(receipt)

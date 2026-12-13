@@ -84,6 +84,25 @@ try{
  assert.equal(changes.length,changeCount);
  assert.equal((await a.call("edit_prototype_source",{id,revision:"2",requestId:randomUUID(),operations:[{op:"put",path:"data.bin",uploadId,mime:"application/octet-stream"}]})).revision,"3");
  const binary=await b.call("read_prototype_source",{id,revision:"3",path:"data.bin",encoding:"hex",offset:1099994,limit:6});assert.equal(binary.hex,bytes.subarray(-6).toString("hex"));
+ // Real stdio and Core transaction: one saved library update reaches two
+ // independent consumer sources and emits both architecture change notices.
+ const lib=randomUUID(),consumerIds=[randomUUID(),randomUUID()];
+ const libDoc={id:lib,name:"Shared controls test",key:"component.contract.shared",requestId:randomUUID(),manifest:{kind:"web-static",entry:"index.html",component:{autoUpdateConsumers:true}},operations:[{op:"put",path:"index.html",text:"<button>Old</button>"}]};
+ await a.call("edit_prototype_source",libDoc);
+ for(const [index,consumer] of consumerIds.entries()){
+  await a.call("edit_prototype_source",{id:consumer,name:"Design "+index,key:"prototype.contract.consumer-"+index,requestId:randomUUID(),manifest:{kind:"web-static",entry:"index.html"},operations:[{op:"put",path:"index.html",text:"<main>Local content</main>"},{op:"import",fromId:lib,fromRevision:"1",into:"shared"}]});
+ }
+ const syncRequest={id:lib,revision:"1",requestId:randomUUID(),operations:[{op:"put",path:"index.html",text:"<button>New</button>"}]};
+ await b.denied("edit_prototype_source",syncRequest);
+ const synced=await a.call("edit_prototype_source",syncRequest);assert.equal(synced.updatedConsumerCount,2);
+ for(const consumer of consumerIds){
+  assert.ok(changes.some(c=>c.id===consumer&&c.revision==="2"));
+  assert.equal((await b.call("read_prototype_source",{id:consumer,path:"shared/index.html"})).text,"<button>New</button>");
+  assert.equal((await b.call("read_prototype_source",{id:consumer,revision:"1",path:"shared/index.html"})).text,"<button>Old</button>");
+  assert.equal((await b.call("read_prototype_source",{id:consumer,path:"index.html"})).text,"<main>Local content</main>");
+ }
+ assert.deepEqual(await a.call("edit_prototype_source",syncRequest),synced);
+ console.log("LIBRARY_SYNC_MCP_PASS two scoped consumers, preserved historical source and change notifications");
  // The same running Remote stdio client follows a changed desktop grant.
  await remote.enable(projectId,false,grant);
  assert.equal((await overview(b)).write,true);
