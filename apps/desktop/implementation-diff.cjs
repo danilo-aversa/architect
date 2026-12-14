@@ -55,7 +55,7 @@ function compareObservations(product,target,{fixtureMatch=false,mappings=[],owne
   const owner=n&&Object.hasOwn(owners,n.anchor)?owners[n.anchor]:null;
   const anchor=n?.anchor??b?.anchor,instance=n?.instance??b?.instance??null;
   const identity=owner?.locked&&owner.id&&owner.path?[owner.id,owner.path,anchor,instance]:[after.designId,anchor,instance];
-  const id=hash([identity,category]).slice(0,24);
+  const id=hash([identity,category,match==="unmatched"?(n?"target-only":"product-only"):null]).slice(0,24);
   const reference=n?"architect:element/"+after.designId+"/"+encodeURIComponent(anchor)+"?r="+after.revision+(instance?"&i="+encodeURIComponent(instance):""):null;
   const action=category==="geometry"?"Align the measured element or its owning layout":category==="appearance"?"Apply the target visual properties at the owning component":category==="structure"?"Reconcile the mapped element or verify fixture/state correspondence":category==="behavior"?"Reconcile the observed state or tested interaction":"Review the unmatched observation";
   groups.push({id,category,anchor,instance,owner,reference,confidence:match==="unique"&&confirmed&&(!(n?.keyKind==="semantic"||b?.keyKind==="semantic")||explicit.has(keyOf(n)))?"mapped":"review",status:match==="unique"&&confirmed&&intent==="implementation"&&(!(n?.keyKind==="semantic"||b?.keyKind==="semantic")||explicit.has(keyOf(n)))?"detected":"needs-review",match,changes,beforeRect:b?.visible?b.rect:null,afterRect:n?.visible?n.rect:null,action});
@@ -141,7 +141,7 @@ function verification(previous,next){
  const a=previous.target,b=next.target;
  if(!a||!b||a.designId!==b.designId||a.revision!==b.revision||a.rootHash!==b.rootHash||a.theme!==b.theme||!equal(a.viewport,b.viewport)||a.recipeHash!==b.recipeHash||a.fixtureHash!==b.fixtureHash||previous.fixtureMatch!==next.fixtureMatch||previous.product.scenario!==next.product.scenario||previous.product.journey!==next.product.journey||
   !equal(previous.request?.mappings??[],next.request?.mappings??[]))return {status:"incomparable",reason:"Target, mapping, fixture or capture conditions changed"};
- if(next.status!=="compared")return {status:"incomparable",reason:next.reason||"No comparable candidate evidence"};
+ if(next.status!=="compared"&&!next.coverage?.behaviorOnly)return {status:"incomparable",reason:next.reason||"No comparable candidate evidence"};
  const map=new Map(next.checks.map(c=>[JSON.stringify([c.key,c.category,c.property]),c]));
  return {status:"compared",baselineReportId:previous.id,items:previous.groups.map(g=>{
   if(!["unique","explicit-absence"].includes(g.match)||g.confidence!=="mapped"||g.status!=="detected")return {id:g.id,status:"unverified"};
@@ -161,4 +161,37 @@ function mergeReports(reports){
  }
  return [...by.values()];
 }
-module.exports={hash,identity,compareObservations,verification,mergeReports,styleProperties};
+
+function compareJourneyEvidence(product,target,request){
+ const source=target.interactions||[],installed=product.interactions||[],result=[];
+ const shared=request.sourceJourney==="keyboard-navigation"&&request.journey==="shell-keyboard";
+ const mappings=shared?[{productStep:"tab-focus",sourceStep:"tab-focus"},{productStep:"tab-advance",sourceStep:"tab-advance"}]:request.behaviorMappings||[];
+ for(const m of mappings){
+  const before=installed.find(x=>x.step===m.productStep);
+  const after=shared?source.find(x=>x.step===m.sourceStep):source.find(x=>x.index===m.sourceIndex);
+  const assertion=shared||["assertVisible","assertText","waitFor"].includes(request.steps?.[m.sourceIndex-1]?.action);
+  const comparable=!!before&&!!after&&assertion&&["pass","fail"].includes(before.outcome)&&["pass","fail"].includes(after.outcome);
+  result.push({key:m.productStep,product:before?.outcome??"unobserved",prototype:after?.outcome??"unobserved",
+   comparable,observed:comparable?before.outcome:null,expected:comparable?after.outcome:null});
+ }
+ return result;
+}
+function withJourneyEvidence(report,product,target,request){
+ const evidence=compareJourneyEvidence(product,target,request);
+ if(!evidence.length)return report;
+ report.coverage.journeys={comparable:evidence.some(e=>e.comparable),items:evidence,note:"Only paired, executed assertions are compared"};
+ for(const e of evidence){
+  if(!e.comparable)continue;
+  const anchor="journey:"+request.journey+":"+e.key,property="assertion outcome",same=e.observed===e.expected;
+  report.checks.push({key:keyOf({anchor}),category:"behavior",property,same,expectedHash:hash(e.expected)});
+  if(!same)report.groups.unshift({id:hash([report.target.designId,anchor,"behavior"]).slice(0,24),category:"behavior",anchor,instance:null,owner:null,reference:null,
+   confidence:request.fixtureMatch?"mapped":"review",status:request.fixtureMatch&&request.intent==="implementation"&&e.expected==="pass"?"detected":"needs-review",match:"unique",changes:[{property,observed:e.observed,expected:e.expected}],beforeRect:null,afterRect:null,action:"Reproduce the paired assertion in the installed renderer and target recipe"});
+ }
+ report.coverage.totalGroups=report.groups.length;
+ // Preserve explicit geometric incomparability; recorded behavior is
+ // independent evidence. Never compare pixels of failed terminal recipes.
+ if(report.status==="incomparable"&&evidence.some(e=>e.comparable))report.coverage.behaviorOnly=true;
+ return report;
+}
+
+module.exports={hash,identity,compareObservations,verification,mergeReports,styleProperties,withJourneyEvidence};

@@ -57,3 +57,14 @@ test("a candidate cannot resolve a difference when expected target geometry chan
  const candidate={...compareObservations(b2,n2,opts),request:{mappings:[]}};
  assert.equal(verification(prior,candidate).items[0].status,"unverified");
 });
+
+test("paired assertions compare outcomes, input dispatches are never behavioral success evidence",()=>{
+ const {withJourneyEvidence}=require("../apps/desktop/implementation-diff.cjs");
+ const [b,n]=pair([node("topbar")],[node("topbar")]);
+ b.interactions=[{step:"close",outcome:"fail"}];n.interactions=[{index:2,outcome:"pass"}];
+ const request={journey:"settings-disclosure",fixtureMatch:true,intent:"implementation",steps:[{action:"click"},{action:"waitFor"}],behaviorMappings:[{productStep:"close",sourceIndex:2}]};
+ const r=withJourneyEvidence(compareObservations(b,n),b,n,request);
+ assert.equal(r.groups[0].category,"behavior");assert.equal(r.groups[0].status,"detected");assert.equal(r.groups[0].changes[0].expected,"pass");
+ const no=withJourneyEvidence(compareObservations(b,n),b,n,{...request,steps:[{action:"click"},{action:"click"}]});
+ assert.equal(no.groups.length,0);
+});

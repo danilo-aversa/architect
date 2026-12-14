@@ -830,12 +830,17 @@ struct UiImplementationMapping {
 }
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase", deny_unknown_fields)]
+struct UiBehaviorMapping { product_step:String, source_index:u32 }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
 struct UiImplementationDiff {
     /// run: render installed fixture and exact executable design; list/read: retrieve saved reports; merge: group same source-resolved owner deltas; image: evidence.
     action:String,
     id:Option<String>,revision:Option<String>,product_scenario:Option<String>,theme:Option<String>,viewport:Option<String>,
     scenario:Option<String>,parameters:Option<std::collections::BTreeMap<String,String>>,
     steps:Option<Vec<source::PreviewStep>>,journey:Option<String>,
+    /// Pair the built-in installed shell-keyboard journey with keyboard-navigation in the source guest.
+    source_journey:Option<String>,behavior_mappings:Option<Vec<UiBehaviorMapping>>,
     /// Declares equivalent synthetic state; unmatched elements remain review observations.
     fixture_match:Option<bool>,
     /// review or implementation (an explicit target, not an automatic approval).

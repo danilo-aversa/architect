@@ -2,7 +2,7 @@
 // connections and the trusted local renderer. Never runs arbitrary URLs,
 // executables, commands or scripts; captures use the existing isolated Lab.
 const fs=require("node:fs/promises"),{join,resolve}=require("node:path"),{randomUUID,createHash}=require("node:crypto");
-const {compareObservations,verification,mergeReports,hash,identity}=require("./implementation-diff.cjs");
+const {compareObservations,verification,mergeReports,hash,identity,withJourneyEvidence}=require("./implementation-diff.cjs");
 const {comparePixels}=require("./ux-visual-comparison.cjs");
 const {previewContract}=require("./lab-source-interactions.cjs");
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i,REV=/^[1-9]\d{0,18}$/;
@@ -116,8 +116,11 @@ async function run(lab,store,a){
  try{
  const baseline=a.baselineReportId?await store.read(lab.projectId,a.baselineReportId):null;
  if(baseline)await accessible(lab,baseline);
- const request={id,revision,productScenario:a.productScenario,theme:a.theme,viewport:a.viewport,scenario:a.scenario??null,parameters:a.parameters??null,steps:a.steps??[],journey:a.journey??null,mappings:a.mappings??[],fixtureMatch:a.fixtureMatch===true,intent:a.intent??"review"};
- if(baseline&&JSON.stringify(request)!==JSON.stringify(baseline.request))throw Error("Candidate must reuse the exact reference report request");
+ const request={id,revision,productScenario:a.productScenario,theme:a.theme,viewport:a.viewport,scenario:a.scenario??null,parameters:a.parameters??null,steps:a.steps??[],journey:a.journey??null,mappings:a.mappings??[],fixtureMatch:a.fixtureMatch===true,intent:a.intent??"review",sourceJourney:a.sourceJourney??null,behaviorMappings:a.behaviorMappings??[]};
+ if(request.sourceJourney!==null&&(request.sourceJourney!=="keyboard-navigation"||request.journey!=="shell-keyboard"||request.steps.length))throw Error("Choose the matching built-in keyboard journey without source steps");
+ if(!Array.isArray(request.behaviorMappings)||request.behaviorMappings.length>24||request.behaviorMappings.some(m=>!m||typeof m.productStep!=="string"||!Number.isInteger(m.sourceIndex)||m.sourceIndex<1||m.sourceIndex>request.steps.length||!["assertVisible","assertText","waitFor"].includes(request.steps[m.sourceIndex-1]?.action)))throw Error("Map installed assertions to explicit prototype assertion steps");
+ if(request.behaviorMappings.length&&(!request.journey||request.sourceJourney))throw Error("Explicit behavior mappings need an installed journey and source assertion recipe");
+ if(baseline&&JSON.stringify(request)!==JSON.stringify({...baseline.request,sourceJourney:baseline.request.sourceJourney??null,behaviorMappings:baseline.request.behaviorMappings??[]}))throw Error("Candidate must reuse the exact reference report request");
   const current=await lab.core.call("architecture.get",{projectId:lab.projectId,id});scope(lab);
   if(current.archived||current.model?.ui?.source?.format!=="architect-source-v1")throw Error("Choose an executable design");
   const exact=current.revision===revision?current:await lab.core.call("architecture.revision",{projectId:lab.projectId,id,revision});scope(lab);
@@ -131,7 +134,7 @@ async function run(lab,store,a){
    }
   }
   const before=await lab.capture({scenario:request.productScenario,theme:request.theme,viewport:request.viewport,journey:request.journey??undefined});scope(lab);
-  const target=await lab.call("ui.source_preview",{id,revision,operation:"capture",theme:request.theme,viewport:request.viewport,scenario:request.scenario??undefined,parameters:request.parameters??undefined,steps:request.steps,budgetBytes:16000});scope(lab);
+  const target=await lab.call("ui.source_preview",{id,revision,operation:request.sourceJourney?"journey":"capture",journey:request.sourceJourney??undefined,theme:request.theme,viewport:request.viewport,scenario:request.scenario??undefined,parameters:request.parameters??undefined,steps:request.steps,budgetBytes:16000});scope(lab);
   const product=lab.get(before.id),prototype=lab.get(target.id);
   if(prototype.conditions?.rootHash!==exact.model.ui.source.rootHash)throw Error("Design source changed during capture");
   const opts={fixtureMatch:request.fixtureMatch,mappings:request.mappings,intent:request.intent};
@@ -141,6 +144,7 @@ async function run(lab,store,a){
    const p=pixelEvidence(product,prototype);diff=p.diff;
    report=compareObservations(product,prototype,{...opts,owners,pixel:p.pixel});
   }
+  report=withJourneyEvidence(report,product,prototype,request);
   report={...report,id:randomUUID(),projectId:validId(lab.projectId),createdAt:new Date().toISOString(),request,
    productRole:baseline?"candidate":"installed-reference",baselineReportId:baseline?.id??null,
    images:{product:product.bytes.toString("base64"),prototype:prototype.bytes.toString("base64"),difference:diff}};
