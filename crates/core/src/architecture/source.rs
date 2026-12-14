@@ -825,6 +825,8 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
                 }
                 "shared-shell" => include_str!(concat!(env!("OUT_DIR"), "/shared-shell.json")),
                 "shared-screen" => include_str!(concat!(env!("OUT_DIR"), "/shared-screen.json")),
+                "layout-master-detail" => include_str!(concat!(env!("OUT_DIR"), "/layout-master-detail.json")),
+                "layout-screen" => include_str!(concat!(env!("OUT_DIR"), "/layout-screen.json")),
                 "dice-roller" => include_str!(concat!(env!("OUT_DIR"), "/dice-roller.json")),
                 "field-notes" => include_str!(concat!(env!("OUT_DIR"), "/field-notes.json")),
                 _ => bail!("Unknown executable prototype template"),
@@ -905,6 +907,21 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
             "op":"import","fromId":shell_id,"fromRevision":s(&shell,"revision")?,
             "into":"shared/shell","locked":true,"updatePolicy":"follow"}))?;
     }
+    if a["template"]=="layout-screen" {
+        let layout_id:String=tx.query_row(
+            "SELECT id FROM architecture_entities WHERE project_id=? AND archived=0 AND json_extract(model_json,'$.ui.key')='layout.master-detail'",
+            [p],|row|row.get(0)).optional()?.context("Create the project's layout-master-detail prototype before creating a layout-screen")?;
+        let layout=selected(&tx,p,&layout_id,None)?;
+        let contract=load_manifest(&tx,p,root_of(&layout)?)?;
+        ensure!(contract["component"]["role"]=="spatial-layout" &&
+            contract["component"]["module"]=="ui/MasterDetail.tsx" &&
+            contract["component"]["lockImports"]==true &&
+            contract["component"]["contractPath"]=="spatial-layout.json",
+            "The canonical layout does not expose the Master-detail contract");
+        apply(&tx,p,i,"",&mut m,&mut tree,&json!({
+            "op":"import","fromId":layout_id,"fromRevision":s(&layout,"revision")?,
+            "into":"shared/layout","locked":true,"updatePolicy":"follow"}))?;
+    }
     if let Some(ops) = a.get("operations") {
         for op in ops.as_array().context("Expected source edit array")? {
             apply(
@@ -931,6 +948,8 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
     );
     let default_key = if a["template"]=="shared-shell" {
         "component.architect.shell".to_owned()
+    } else if a["template"]=="layout-master-detail" {
+        "layout.master-detail".to_owned()
     } else {
         format!("{}.{}",if m.get("component").is_some() {"component"} else {"prototype"},i)
     };

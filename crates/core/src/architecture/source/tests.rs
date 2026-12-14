@@ -770,3 +770,44 @@ fn shared_shell_template_imports_automatically_and_updates_two_sections() -> Res
     transfer::validate_package(&c,&p)?;
     Ok(())
 }
+
+
+#[test]
+fn master_detail_layout_template_is_managed_and_propagates_contract() -> Result<()> {
+    let mut c=init(Connection::open_in_memory()?)?;
+    let p=project(&mut c);
+    let owner=uuid();
+    let a=uuid();
+    let b=uuid();
+    let make=|id:&str,template:&str|json!({"projectId":p,"id":id,"requestId":uuid(),"template":template});
+    assert!(call(&mut c,"edit",make(&a,"layout-screen")).is_err());
+    call(&mut c,"edit",make(&owner,"layout-master-detail"))?;
+    assert_eq!(entity(&c,&p,&owner)?["model"]["ui"]["key"],"layout.master-detail");
+    for id in [&a,&b] {
+        call(&mut c,"edit",make(id,"layout-screen"))?;
+        let read=call(&mut c,"read",json!({"projectId":p,"id":id,"limit":1}))?;
+        let pin=&read["manifest"]["libraryPins"][0];
+        assert_eq!(pin["id"],owner);
+        assert_eq!(pin["into"],"shared/layout");
+        assert_eq!(pin["locked"],true);
+        assert_eq!(pin["updatePolicy"],"follow");
+    }
+    let before=call(&mut c,"read",json!({"projectId":p,"id":owner,"path":"spatial-layout.json"}))?;
+    let mut contract:Value=serde_json::from_str(s(&before,"text")?)?;
+    contract["rail"]["default"]=json!(300);
+    let changed=serde_json::to_string(&contract)?;
+    let local=call(&mut c,"read",json!({"projectId":p,"id":a,"path":"main.tsx"}))?;
+    let update=call(&mut c,"edit",json!({"projectId":p,"id":owner,"revision":"1","requestId":uuid(),"operations":[
+        {"op":"put","path":"spatial-layout.json","text":changed}]}))?;
+    assert_eq!(update["updatedConsumerCount"],2);
+    for id in [&a,&b] {
+        let read=call(&mut c,"read",json!({"projectId":p,"id":id,"revision":"2","path":"shared/layout/spatial-layout.json"}))?;
+        assert_eq!(read["text"],changed);
+        assert_eq!(read["sourceOwner"]["id"],owner);
+        assert_eq!(read["sourceOwner"]["locked"],true);
+    }
+    assert_eq!(call(&mut c,"read",json!({"projectId":p,"id":a,"path":"main.tsx"}))?["hash"],local["hash"]);
+    assert_eq!(call(&mut c,"read",json!({"projectId":p,"id":a,"revision":"1","path":"shared/layout/spatial-layout.json"}))?["text"],before["text"]);
+    transfer::validate_package(&c,&p)?;
+    Ok(())
+}

@@ -1,0 +1,12 @@
+{
+  "name": "Master-detail study",
+  "manifest": {
+    "kind": "web-module",
+    "entry": "index.html",
+    "viewport": "responsive",
+    "dependencies": {
+      "react": "19.1.1",
+      "react-dom": "19.1.1"
+    }
+  }
+}

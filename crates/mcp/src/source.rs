@@ -208,6 +208,10 @@ pub enum Template {
     SharedShell,
     /// Create a study with the project's canonical shell already imported.
     SharedScreen,
+    /// Publish an executable Master-detail spatial layout and its contract.
+    LayoutMasterDetail,
+    /// Create a study with the current project Master-detail layout imported and locked.
+    LayoutScreen,
     DiceRoller,
     FieldNotes,
 }

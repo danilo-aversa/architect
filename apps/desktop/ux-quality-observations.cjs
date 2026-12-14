@@ -122,7 +122,8 @@ function observeQuality({targets, elements, css, rect, selector, name, view, doc
  });
 }
 const {analyzeDom}=require("./ux-dom.cjs");
+const {observeSpatial}=require("./spatial-layout.cjs");
 function inspectionExpression(options){
- return "("+analyzeDom.toString()+")("+JSON.stringify(options)+",("+observeQuality.toString()+"))";
+ return "("+analyzeDom.toString()+")("+JSON.stringify(options)+",("+observeQuality.toString()+"),("+observeSpatial.toString()+"))";
 }
 module.exports={inspectionExpression};

@@ -1,4 +1,6 @@
 const RULES={
+ "spatial-contract":["error","Align the rendered slots with the pinned layout contract."],
+ "spatial-contract-unavailable":["review","Resolve the layout contract or its ownership before claiming conformance."],
  "invalid-geometry":["error","Give interactive controls finite positive layout geometry."],
  "keyboard-reachability":["warning","Provide a keyboard path or an explicit composite keyboard interaction."],
  "control-name":["error","Give the control an accessible name; a tooltip alone is insufficient."],
@@ -36,7 +38,7 @@ const RULES={
  "axe":["warning","Review the specific accessibility rule and its failing nodes."],
  "visual-change":["review","Inspect the visual diff against the explicitly selected approved reference; differences are not inherently defects."]
 };
-function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype=false,presentationOnly=false,qualityTargets=[]}={},observeQuality){
+function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype=false,presentationOnly=false,qualityTargets=[],spatial=null}={},observeQuality,observeSpatial){
  const outerDocument=globalThis.document;
  const viewportFrame=canonicalPrototype?outerDocument.querySelector('.design-viewer iframe[title="Composition viewport"]'):null;
  if(canonicalPrototype&&(!viewportFrame?.contentDocument?.querySelector(".composition-preview-root")||!viewportFrame.contentWindow))throw Error("Canonical prototype is not mounted");
@@ -289,8 +291,9 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   }
  }
  for(const [e,{r,occupancy,total}] of sparse)finding("unused-surface",e,"Only "+Math.round(occupancy*100)+"% coarse occupancy in a populated working region.",r,{occupancy:Number(occupancy.toFixed(3)),sampled:total});
+ const spatialCoverage=observeSpatial?observeSpatial({root,css,rect,visible,finding,view,spatial}):undefined;
  const quality=observeQuality?observeQuality({targets:qualityTargets,elements,css,rect,selector,name,view,document,truncated:list.length>maxNodes}):undefined;
- return {...(quality?{quality}:{}),viewport:{width:innerWidth,height:innerHeight},theme:documentRoot.getAttribute("data-wb-theme")||"unknown",activePage:[...documentRoot.querySelectorAll(".ar-workspace-page:not([hidden])")].find(e=>e.getClientRects().length>0)?.getAttribute("aria-label")||"Workspace / startup",coverage:{deep,geometryChecked,targetSizeChecked,hitTested,exclusions,domNodes:list.length,inspectedNodes:elements.length,nodeLimit:maxNodes,truncated:list.length>maxNodes,controls:controls.length,visibleControls:actionable.length,textRuns:seenText,textLineBoxes:textBoxes.length,textOverlapTruncated:textBoxesTruncated||overlapTruncated,contrastChecked:checkedContrast,contrastUnknown:unknownContrast.count,findingsTruncated:Object.values(counts).reduce((a,b)=>a+b,0)>findings.length},metrics:{fonts,colors,borders,regions},counts,findings};
+ return {...(quality?{quality}:{}),viewport:{width:innerWidth,height:innerHeight},theme:documentRoot.getAttribute("data-wb-theme")||"unknown",activePage:[...documentRoot.querySelectorAll(".ar-workspace-page:not([hidden])")].find(e=>e.getClientRects().length>0)?.getAttribute("aria-label")||"Workspace / startup",coverage:{...(spatialCoverage?{spatialLayouts:spatialCoverage}:{}),deep,geometryChecked,targetSizeChecked,hitTested,exclusions,domNodes:list.length,inspectedNodes:elements.length,nodeLimit:maxNodes,truncated:list.length>maxNodes,controls:controls.length,visibleControls:actionable.length,textRuns:seenText,textLineBoxes:textBoxes.length,textOverlapTruncated:textBoxesTruncated||overlapTruncated,contrastChecked:checkedContrast,contrastUnknown:unknownContrast.count,findingsTruncated:Object.values(counts).reduce((a,b)=>a+b,0)>findings.length},metrics:{fonts,colors,borders,regions},counts,findings};
 }
 function normalizeFinding(f){const [severity,remediation]=RULES[f.rule]||["warning","Inspect this finding manually."];return{...f,severity:f.severity||severity,remediation:f.remediation||remediation};}
 

@@ -158,7 +158,7 @@ fn analysis_key() {
 fn main() {
     analysis_key();
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    for name in ["architect-shell", "shared-shell", "shared-screen", "dice-roller", "field-notes"] {
+    for name in ["architect-shell", "shared-shell", "shared-screen", "layout-master-detail", "layout-screen", "dice-roller", "field-notes"] {
         let root = Path::new("templates").join(name);
         let mut template: Value =
             serde_json::from_slice(&read(&root.join("template.json"))).unwrap();

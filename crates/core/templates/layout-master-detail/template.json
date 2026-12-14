@@ -1,0 +1,26 @@
+{
+  "name": "L02 — Master-detail",
+  "manifest": {
+    "kind": "web-module",
+    "entry": "index.html",
+    "viewport": "responsive",
+    "dependencies": {
+      "react": "19.1.1",
+      "react-dom": "19.1.1"
+    },
+    "component": {
+      "role": "spatial-layout",
+      "module": "ui/MasterDetail.tsx",
+      "export": "MasterDetail",
+      "contractPath": "spatial-layout.json",
+      "lockImports": true,
+      "autoUpdateConsumers": true,
+      "slots": [
+        "indexHeader",
+        "index",
+        "detailHeader",
+        "article"
+      ]
+    }
+  }
+}

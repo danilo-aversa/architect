@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "key": "layout.master-detail",
+  "kind": "master-detail",
+  "rail": {
+    "default": 320,
+    "min": 260,
+    "max": 420,
+    "step": 20
+  },
+  "header": {
+    "height": 55,
+    "bottomBorder": 1
+  },
+  "splitter": 10,
+  "compactAt": 810,
+  "article": {
+    "maxWidth": 1080,
+    "padding": [
+      26,
+      28,
+      40
+    ],
+    "gap": 22,
+    "medium": {
+      "at": 750,
+      "padding": [
+        22,
+        18,
+        32
+      ],
+      "gap": 18
+    },
+    "narrow": {
+      "at": 420,
+      "padding": [
+        16,
+        12,
+        28
+      ],
+      "gap": 14
+    },
+    "short": {
+      "at": 900,
+      "top": 20,
+      "bottom": 24,
+      "gap": 16
+    }
+  },
+  "tolerance": 1
+}

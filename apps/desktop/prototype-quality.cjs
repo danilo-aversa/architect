@@ -7,6 +7,7 @@ const {inspectionExpression}=require("./ux-quality-observations.cjs");
 const {visibleRoutes,routeDiscovery}=require("./prototype-routes.cjs");
 const {normalizeFinding}=require("./ux-dom.cjs");
 const {targetsFor,reportQuality}=require("./ux-quality.cjs");
+const {spatialContracts}=require("./spatial-layout.cjs");
 const {runJourney}=require("./ux-quality-journeys.cjs");
 const {previewContract,limits,resolveScenario,previewOptions,inspectTarget,observeScreen,runSteps,recordInGuest}=require("./lab-source-interactions.cjs");
 
@@ -163,6 +164,7 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
   const dep=await rt.build({...q,scenarioId:a.scenario},{mounts,partition:"architect-source-quality",check,signal:abort.signal,
    startParameters:Object.fromEntries(options.parameters)});check();
   const source=mounts.get(origin).revisions.get(q.revision),catalogue=source.catalogue;
+  const spatial=spatialContracts(source,{id:q.id,revision:q.revision,rootHash:source.rootHash});
   if(source.manifest.provenance?.acquisition==="repository-v1"&&source.rootHash){
    lab.acquiredBuild={origin,prototypeId:q.id,revision:q.revision,source};
   }
@@ -233,7 +235,7 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
    let discover;
    if(final&&options.discover&&!routes)discover=await inspectWorld(wc,inspectTarget,{page:options.discover});
    stage="DOM diagnostics";check();
-   const inspected=await wc.executeJavaScriptInIsolatedWorld(997,[{code:inspectionExpression({deep:true,maxNodes:3500,maxFindings:80,qualityTargets:targets})}]);
+   const inspected=await wc.executeJavaScriptInIsolatedWorld(997,[{code:inspectionExpression({deep:true,maxNodes:3500,maxFindings:80,qualityTargets:targets,spatial})}]);
    inspected.findings=inspected.findings.map(normalizeFinding);
    inspected.coverage.runtimeObserved=true;
    if(error){
