@@ -165,12 +165,12 @@ impl Architect {
         let mut frame=serde_json::to_vec(&json!({"token":config.token,"method":method,"params":params}))?;
         ensure!(frame.len()<=1024*1024,"Request too large"); frame.push(b'\n');
         // An isolated source capture has its own 45-second cancellation deadline.
-        let seconds=if method=="ui.source_preview"{55}else{20};
+        let seconds=if method=="ui.implementation_diff"{85}else if method=="ui.source_preview"{55}else{20};
         let mut response=timeout(Duration::from_secs(seconds),async {
             let mut stream=TcpStream::connect(("127.0.0.1",config.port)).await?;
             stream.write_all(&frame).await?;
             // Both paths carry a bounded 2 MiB PNG encoded as base64.
-            let image = method=="ui.screenshot" || method=="ui.compare" && params["includeDiff"]==true;
+            let image = method=="ui.screenshot" || method=="ui.compare" && params["includeDiff"]==true || method=="ui.implementation_diff" && params["action"]=="image";
             let cap=if image{3*1024*1024}else{65536};
             let mut reader=BufReader::new(stream).take((cap+1) as u64);
             let mut reply=Vec::new(); reader.read_until(b'\n',&mut reply).await?;
@@ -821,6 +821,33 @@ struct UiRun {
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct UiAttach {id:String,revision:String,capture_id:String}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+struct UiImplementationMapping {
+    product_anchor:String, product_instance:Option<String>,
+    prototype_anchor:String, prototype_instance:Option<String>
+}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+struct UiImplementationDiff {
+    /// run: render installed fixture and exact executable design; list/read: retrieve saved reports; merge: group same source-resolved owner deltas; image: evidence.
+    action:String,
+    id:Option<String>,revision:Option<String>,product_scenario:Option<String>,theme:Option<String>,viewport:Option<String>,
+    scenario:Option<String>,parameters:Option<std::collections::BTreeMap<String,String>>,
+    steps:Option<Vec<source::PreviewStep>>,journey:Option<String>,
+    /// Declares equivalent synthetic state; unmatched elements remain review observations.
+    fixture_match:Option<bool>,
+    /// review or implementation (an explicit target, not an automatic approval).
+    intent:Option<String>,
+    mappings:Option<Vec<UiImplementationMapping>>,
+    /// Candidate re-check must reuse the exact reference request after installing the candidate.
+    baseline_report_id:Option<String>,
+    report_id:Option<String>,report_ids:Option<Vec<String>>,group_id:Option<String>,
+    category:Option<String>,image:Option<String>,verification_only:Option<bool>,
+    offset:Option<u32>,limit:Option<u32>,budget_bytes:Option<u32>
+}
+
 impl Architect {
     async fn ui_image_result(&self, method: &str, params: Value)->CallToolResult{
         match self.request(method,params).await {
@@ -857,6 +884,10 @@ impl Architect {
     async fn ui_compare(&self, Parameters(a):Parameters<UiCompare>)->CallToolResult {
         let include_image=a.include_diff==Some(true);
         if include_image { self.ui_image_result("ui.compare",json!(a)).await } else { self.call("ui.compare",a).await }
+    }
+    #[tool(description="Compare the actual installed Architect synthetic renderer against an exact executable prototype. Run with productScenario, id, revision, theme and viewport; optionally map anchors and declare equivalent fixture state. Reports are local derived evidence; list/read paged groups, merge owner-resolved reports, image product/prototype/difference, or re-run the identical request with baselineReportId after installing a candidate. Requires Architecture read and Lab sharing. No production writes or automatic approval.")]
+    async fn ui_implementation_diff(&self, Parameters(a):Parameters<UiImplementationDiff>)->CallToolResult {
+        if a.action=="image" {self.ui_image_result("ui.implementation_diff",json!(a)).await} else {self.call("ui.implementation_diff",a).await}
     }
     #[tool(description="Start a quick or deep fixture audit, or use profile source with 1–8 source cases at exact revisions and optional scenarios and recipes. Poll ui_list, then page ui_inspect on the job or capture ID.")]
     async fn ui_run_tests(&self, Parameters(a):Parameters<UiRun>)->CallToolResult {self.call("ui.run_tests",a).await}

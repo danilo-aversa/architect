@@ -18,7 +18,7 @@ const architectureReads=new Set(["architecture.shared.search","architecture.shar
 const acquire="architecture.shared.prototype.source.acquire";
 const architectureWrites=new Set([acquire,"architecture.shared.create","architecture.shared.update","architecture.shared.prototype.edit","architecture.shared.prototype.source.edit","architecture.shared.prototype.source.purge","architecture.shared.archive","architecture.shared.restore","architecture.shared.edge.create","architecture.shared.edge.update","architecture.shared.edge.archive","architecture.shared.edge.restore"]);
 const repositoryReads=new Set(["repository.shared.status","repository.shared.changes","repository.shared.search","repository.shared.read"]);
-const uiLabMethods=new Set(["ui.list","ui.capture","ui.capture_prototype","ui.source_preview","ui.inspect","ui.screenshot","ui.compare","ui.run_tests","ui.cancel","ui.attach"]);
+const uiLabMethods=new Set(["ui.list","ui.capture","ui.capture_prototype","ui.source_preview","ui.implementation_diff","ui.inspect","ui.screenshot","ui.compare","ui.run_tests","ui.cancel","ui.attach"]);
 const MAX=1024*1024;
 // An index scope belongs to one Core process. Only an explicit desktop opt-in
 // can bind a later scan to the same filesystem object. Never trust a client ID.
@@ -96,6 +96,10 @@ class LocalAccess {
      if(r.method==="ui.source_preview"){
       if(!s.architectureShared)return deny("Enable Architecture sharing on this connection");
       socket.setTimeout(52000);
+     }
+     if(r.method==="ui.implementation_diff"){
+      if(!s.architectureShared)return deny("Enable Architecture sharing on this connection");
+      socket.setTimeout(80000);
      }
      const result=await s.lab.call(r.method,r.params);
      if(r.method==="ui.list")result.lab=previewContract(s);

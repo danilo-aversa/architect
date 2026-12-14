@@ -51,7 +51,7 @@ function compareObservations(product,target,{fixtureMatch=false,mappings=[],owne
   behavior:"Only recorded journey outcomes; ordinary captures do not establish behavioral equivalence"};
  const confirmed=fixtureMatch===true;
  function group(n,b,category,changes,match){
-  const owner=owners[n?.anchor]??null;
+  const owner=n&&Object.hasOwn(owners,n.anchor)?owners[n.anchor]:null;
   const anchor=n?.anchor??b?.anchor,instance=n?.instance??b?.instance??null;
   const identity=owner?.locked&&owner.id&&owner.path?[owner.id,owner.path,anchor,instance]:[after.designId,anchor,instance];
   const id=hash([identity,category]).slice(0,24);
@@ -100,7 +100,8 @@ function compareObservations(product,target,{fixtureMatch=false,mappings=[],owne
   for(const [category,changes] of Object.entries(categories))if(changes.length)group(n,b,category,changes,"unique");
  }
  for(const [ak,ns] of right)if(!matched.has(ak)){
-  if(mapped.has(ak)||ns.length!==1){coverage.ambiguous++;continue;}
+  if(mapped.has(ak))continue;
+  if(ns.length!==1){coverage.ambiguous++;continue;}
   coverage.unmatched++;
   if(ns[0].visible)group(ns[0],null,"structure",[{property:"element correspondence",observed:null,expected:"Target element present"}],"unmatched");
  }

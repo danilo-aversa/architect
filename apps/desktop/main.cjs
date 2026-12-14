@@ -75,6 +75,13 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   const {PrototypeThumbnails}=require("./prototype-thumbnails.cjs");
   const {previewContract}=require("./lab-source-interactions.cjs");
   prototypeThumbnails=new PrototypeThumbnails({runtime:prototypeRuntime,cache:realpathSync(paths.cache),rendererKey:JSON.stringify([1,previewContract({}).application,process.versions.chrome]),isActive:p=>!storageChanging&&projectAccess.selected===p&&!!win&&!win.isDestroyed()});
+  const {configureImplementationDiff,implementationDiff}=require("./implementation-diff-service.cjs");
+  configureImplementationDiff(core,realpathSync(paths.cache));
+  ipcMain.handle("architect:implementation-diff",async(e,p)=>{
+   if(!trusted(e)||!p||projectAccess.selected!==p.projectId)throw Error("Operation not available.");
+   const {VisualLab}=require("./ux-lab.cjs"),lab=new VisualLab({core,projectId:p.projectId,temp:activeTemp,architectureShared:true,architectureWrite:false,mutated:()=>{},isActive:()=>!storageChanging&&projectAccess.selected===p.projectId&&!!win&&!win.isDestroyed()});
+   try{const result=await implementationDiff(lab,p);if(result.imageBase64){const hex=Buffer.from(result.imageBase64,"base64").toString("hex");return {...result,imageBase64:undefined,hex};}return result;}finally{lab.dispose();}
+  });
   ipcMain.handle("architect:prototype-thumbnail",(e,p)=>{if(!trusted(e))throw Error("Operation not available.");return prototypeThumbnails.get(p);});
   for(const [name,handler] of Object.entries({build:p=>prototypeRuntime.build(p),inspect:p=>prototypeRuntime.inspect(p),surface:p=>prototypeRuntime.surface(p),shortcut:p=>{const g=prototypeRuntime.guests.get(p.guestId);if(!g||typeof p.shortcut!=="string"||p.shortcut.length>60)throw Error("Invalid picker shortcut");prototypeRuntime.purpose(g.wc);g.shortcut=p.shortcut;return true;},release:p=>{prototypeRuntime.guard(p);prototypeRuntime.close(p.projectId,p.id);return true;}})){ipcMain.handle("architect:prototype-"+name,(e,p)=>{if(!trusted(e))throw Error("Operation not available.");return handler(p);});}
   ipcMain.handle("architect:prototype-compare-revisions",(e,p)=>{

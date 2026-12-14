@@ -13,7 +13,7 @@ function previewContract(scope){
   application:{version:require("../../package.json").version,...build},
   analyzer:createHash("sha256").update(analyzeDom.toString()).digest("hex"),
   operations:["status","capture","inspect","journey"],steps:[...actions],keys:[...keys],limits,
-  features:["parameters","steps","element","scenarios","scenario","discover","routeDiscovery","checkpoints","animated","recorder","userSharedCapture"]};
+  features:["parameters","steps","element","scenarios","scenario","discover","routeDiscovery","checkpoints","animated","recorder","userSharedCapture","implementationDiff"]};
 }
 const bounded=(v,max)=>typeof v==="string"&&v.length>0&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
 function target(value){

@@ -289,6 +289,7 @@ function highlighted(v,key){
 const activeLabs=new Set();
 const sameId=(a,b)=>typeof a==="string"&&typeof b==="string"&&a.toLowerCase()===b.toLowerCase();
 function invalidatePrototype(core,projectId,id){
+ void require("./implementation-diff-service.cjs").forgetImplementationDiff(core,projectId,id);
  for(const lab of activeLabs){
   if(lab.core!==core||!sameId(lab.projectId,projectId))continue;
   const removed=new Set();
@@ -469,6 +470,7 @@ class VisualLab{
  async call(method,a){
   this.ensure();
   if(method==="ui.list")return {diagnosticRuntime,...(this.sourcePreview?{sourcePreview:this.sourcePreview}:{}),scenarios:Object.keys(VIEWS),themes:THEMES,viewports:SIZES,sourceViewports:SOURCE_SIZES,journeys:Object.entries(JOURNEYS).map(([name,{scenario}])=>({name,scenario})),captures:[...this.captures.values()].map(meta),job:this.job?(({rules,context,...job})=>job)(this.job):null,note:"Synthetic fixture data only; no access to the user's live project or desktop."};
+  if(method==="ui.implementation_diff")return require("./implementation-diff-service.cjs").implementationDiff(this,a);
   if(method==="ui.capture"){const {scenario,theme,viewport,quality,journey}=a;return this.capture({scenario,theme,viewport,quality,journey});}
   if(method==="ui.source_preview")return require("./prototype-quality.cjs").sourcePreview(this,a,{sizes:SOURCE_SIZES,themes:THEMES,meta,capacity:CAP});
   if(method==="ui.capture_prototype")return this.capturePrototype(a);
