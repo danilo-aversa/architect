@@ -161,6 +161,10 @@ async function openStudioFixture(page,{withAction=false,extraNodes=[]}={}){
  const nodes=withAction?[{id:"00000000-0000-4000-8000-000000000910",kind:"Button",label:"Action",value:"",screen:"Main",targetScreen:"",variant:"primary",state:"Default",rect:{x:16,y:24,width:128,height:44}}]:[];
  await page.evaluate(nodes=>window.__uxFixture.setPrototype({revision:"1",model:{ui:{key:"prototype.fixture.editor",subtype:"Prototype",provenance:"Declared",initialScreen:"Main",nodes,scenarios:[]}}}),[...nodes,...extraNodes]);
  await click(page,"Chronology");
+ const rowInTimeline=page.locator('[data-architect-id="chronology.row"]:visible').first();
+ const design=page.getByRole("button",{name:"Design chronology from source",exact:true});
+ await design.or(rowInTimeline).first().waitFor();
+ if(!await design.isVisible())await rowInTimeline.click();
  await click(page,"Design chronology from source");
  const row=page.locator(".arch-list").getByRole("button",{name:"Prototype capture",exact:true});
  page.once("dialog",dialog=>dialog.accept());
@@ -182,7 +186,7 @@ const scenarios=[
  {id:"design-gallery",nav:"Overview",prepare:async p=>{await openFixtureGallery(p);await p.getByRole("button",{name:/^Prototype capture/}).waitFor();}},
  {id:"design-viewer",nav:"Overview",prepare:async p=>{
    await openFixtureGallery(p);await pick(p,/^Prototype capture/);
-   const viewer=p.getByLabel("Design presentation");
+   const viewer=p.getByLabel("Design presentation",{exact:true});
    await viewer.getByRole("heading",{name:"Saved concept preview"}).waitFor();
    await viewer.getByRole("button",{name:"Information",exact:true}).click();
    const inspector=viewer.getByLabel("Design information");

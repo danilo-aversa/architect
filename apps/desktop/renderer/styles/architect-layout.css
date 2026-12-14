@@ -982,7 +982,7 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 @media(prefers-reduced-motion:reduce){.design-viewer-tools{transition:none}}
 .design-viewer-tools select{width:auto}
 .design-viewer:has(>.lab-live-inspector){padding-inline-end:var(--lab-drawer-width,0px);box-sizing:border-box}
-.lab-live-inspector{position:absolute;inset:0 0 0 auto;z-index:4;width:var(--lab-drawer-width);display:flex;min-width:0}
+.lab-live-inspector{position:absolute;inset:0 0 0 auto;z-index:7;width:var(--lab-drawer-width);display:flex;min-width:0}
 .lab-live-inspector[data-full=true]{width:100%;background:var(--wb-canvas)}
 .lab-live-inspector>.lab-drawer{flex:1}
 .lab-live-inspector .lab-drawer-header h2{flex:1;font-size:16px;margin:0}
