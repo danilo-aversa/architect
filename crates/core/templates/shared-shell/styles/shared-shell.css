@@ -1,0 +1,51 @@
+/* Shared shell geometry; all consumers use this exact stylesheet.
+   Local overrides only supply documented custom properties through props. */
+.shared-shell-workspace{
+ --shell-tab-height:38px;
+ --shell-tab-radius:12px;
+ --shell-tab-gap:4px;
+ --shell-tab-track:var(--wb-surface);
+ --shell-tab-idle:color-mix(in srgb,var(--wb-canvas) 72%,var(--wb-raised));
+ --shell-tab-active:var(--wb-canvas);
+ min-width:0;min-height:0;
+}
+.shared-shell-sr-title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0;padding:0;border:0}
+.shared-shell-tabs{display:flex;align-items:stretch;min-height:48px;flex:none;min-width:0;background:var(--shell-tab-track);box-shadow:inset 0 -1px var(--wb-border-subtle);gap:10px;padding-inline-end:12px}
+.shared-shell-tabs>.wb-browser-tabstrip[data-fixed=true]{
+ --wb-tab-height:var(--shell-local-tab-height,var(--shell-tab-height));
+ --wb-browser-tab-radius:var(--shell-tab-radius);
+ --wb-tab-active-surface:var(--shell-tab-active);
+ flex:1;min-width:0;align-self:stretch;background:transparent;
+}
+.shared-shell-tabs .wb-browser-tabs{
+ --shell-tab-shoulder:calc(var(--shell-tab-radius) + var(--shell-tab-gap));
+ align-self:flex-end;gap:var(--shell-tab-gap);padding-inline:var(--shell-tab-shoulder);
+ margin-inline-start:calc(-1 * var(--shell-tab-shoulder));
+}
+.shared-shell-tabs .wb-browser-tab:not([data-active=true]){--wb-tab-bottom-gap:var(--shell-tab-gap);background:var(--shell-tab-idle);box-shadow:inset 0 0 0 1px var(--wb-border-subtle)}
+.shared-shell-tabs .wb-browser-tab:not([data-active=true]):hover{background:var(--wb-hover)}
+.shared-shell-tabs .wb-browser-tab[data-active=true]{background:var(--shell-tab-active);border:1px solid var(--wb-border-subtle);border-bottom:0;box-shadow:none}
+.shared-shell-tabs .wb-browser-tab[data-active=true]::before,.shared-shell-tabs .wb-browser-tab[data-active=true]::after{
+ inline-size:calc(var(--shell-tab-shoulder) + 1px);block-size:var(--shell-tab-shoulder);
+ background:radial-gradient(circle at var(--shell-corner) 0,transparent calc(var(--shell-tab-shoulder) - .5px),var(--wb-border-subtle) var(--shell-tab-shoulder),var(--wb-border-subtle) calc(var(--shell-tab-shoulder) + .5px),var(--shell-tab-active) calc(var(--shell-tab-shoulder) + 1px))
+}
+.shared-shell-tabs .wb-browser-tab[data-active=true]::before{--shell-corner:0%;inset-inline-start:calc(-1 * (var(--shell-tab-shoulder) + 1px))}
+.shared-shell-tabs .wb-browser-tab[data-active=true]::after{--shell-corner:100%;inset-inline-end:calc(-1 * (var(--shell-tab-shoulder) + 1px))}
+.shared-shell-tabs .wb-browser-tabstrip[data-fixed=true] .wb-tab[aria-selected=true]{color:var(--wb-fg);font-weight:690}
+.shared-shell-tabs .wb-tab[aria-selected=true]>.wb-icon{color:var(--wb-accent)}
+.shared-shell-tabs .wb-tab-separator{opacity:0}
+.shared-shell-tab-actions{display:flex;align-items:center;gap:6px;flex:none}
+.shared-shell-content[role=tabpanel]{background:var(--shell-tab-active);min-height:0}
+.shared-shell-notice-count{font-size:11px;font-variant-numeric:tabular-nums}
+.shared-shell-notifications:not([open]){display:none}
+.shared-shell-notifications[open]{position:fixed;inset:56px 10px 40px auto;margin:0;width:min(410px,calc(100vw - 20px));max-width:none;max-height:none;min-height:0;display:flex;flex-direction:column;padding:0;color:var(--wb-fg);background:var(--wb-raised);border:1px solid var(--wb-border-subtle);border-radius:12px;overflow:hidden;box-shadow:0 12px 40px rgb(0 0 0 / 24%)}
+.shared-shell-notifications::backdrop{background:rgb(0 0 0 / 58%);backdrop-filter:blur(2px)}
+.wb-shell[data-wb-theme=light] .shared-shell-notifications::backdrop{background:rgb(12 18 30 / 48%)}
+.shared-shell-notifications header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;background:var(--wb-surface);border-bottom:1px solid var(--wb-border-subtle)}
+.shared-shell-notifications h2{margin:0;font-size:16px}
+.shared-shell-notice-body{overflow:auto;min-height:0;padding:12px 16px}
+.shared-shell-notice-body article{padding:10px 0;border-bottom:1px solid var(--wb-border-subtle)}
+.shared-shell-notice-body p{margin:6px 0;line-height:1.45;color:var(--wb-secondary)}
+@media(max-width:760px){.shared-shell-tabs{padding-inline-end:6px;gap:4px}.shared-shell-notifications[open]{inset:42px 0 34px auto;width:min(410px,100vw);border-radius:0}}
+@media(prefers-reduced-motion:reduce){.shared-shell-notifications::backdrop{backdrop-filter:none}}
+@media(forced-colors:active){.shared-shell-tabs .wb-browser-tab[data-active=true]{outline:1px solid Highlight}}

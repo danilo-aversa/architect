@@ -823,6 +823,8 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
                 "architect-shell" => {
                     include_str!(concat!(env!("OUT_DIR"), "/architect-shell.json"))
                 }
+                "shared-shell" => include_str!(concat!(env!("OUT_DIR"), "/shared-shell.json")),
+                "shared-screen" => include_str!(concat!(env!("OUT_DIR"), "/shared-screen.json")),
                 "dice-roller" => include_str!(concat!(env!("OUT_DIR"), "/dice-roller.json")),
                 "field-notes" => include_str!(concat!(env!("OUT_DIR"), "/field-notes.json")),
                 _ => bail!("Unknown executable prototype template"),
@@ -887,6 +889,22 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
             apply(&tx, p, i, "", &mut m, &mut tree, &op)?;
         }
     }
+    // New section studies consume the canonical project shell. Its exact
+    // current revision and complete imported tree become part of this snapshot.
+    if a["template"]=="shared-screen" {
+        let shell_id:String=tx.query_row(
+            "SELECT id FROM architecture_entities WHERE project_id=? AND archived=0 AND json_extract(model_json,'$.ui.key')='component.architect.shell'",
+            [p],|row|row.get(0)).optional()?.context("Create the project's shared-shell prototype before creating a shared-screen")?;
+        let shell=selected(&tx,p,&shell_id,None)?;
+        let contract=load_manifest(&tx,p,root_of(&shell)?)?;
+        ensure!(contract["component"]["module"]=="ui/SharedShell.tsx" &&
+            contract["component"]["export"]=="SharedShell" &&
+            contract["component"]["lockImports"]==true,
+            "The canonical shell does not expose the shared-screen contract");
+        apply(&tx,p,i,"",&mut m,&mut tree,&json!({
+            "op":"import","fromId":shell_id,"fromRevision":s(&shell,"revision")?,
+            "into":"shared/shell","locked":true,"updatePolicy":"follow"}))?;
+    }
     if let Some(ops) = a.get("operations") {
         for op in ops.as_array().context("Expected source edit array")? {
             apply(
@@ -911,15 +929,11 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
         !name.trim().is_empty() && name.len() <= 256,
         "Invalid prototype name"
     );
-    let default_key = format!(
-        "{}.{}",
-        if m.get("component").is_some() {
-            "component"
-        } else {
-            "prototype"
-        },
-        i
-    );
+    let default_key = if a["template"]=="shared-shell" {
+        "component.architect.shell".to_owned()
+    } else {
+        format!("{}.{}",if m.get("component").is_some() {"component"} else {"prototype"},i)
+    };
     let key = a["key"]
         .as_str()
         .or_else(|| {

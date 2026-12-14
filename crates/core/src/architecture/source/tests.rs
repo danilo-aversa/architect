@@ -718,3 +718,55 @@ fn managed_composition_protects_owner_and_keeps_pinned_and_local_content() -> Re
     transfer::validate_package(&c,&p)?;
     Ok(())
 }
+
+
+#[test]
+fn shared_shell_template_imports_automatically_and_updates_two_sections() -> Result<()> {
+    let mut c=init(Connection::open_in_memory()?)?;
+    let p=project(&mut c);
+    let other=project(&mut c);
+    let shell=uuid();
+    let a=uuid();
+    let b=uuid();
+    let create_screen=|id:&str,project:&str|json!({"projectId":project,"id":id,"revision":null,
+        "requestId":uuid(),"template":"shared-screen"});
+    assert!(call(&mut c,"edit",create_screen(&a,&p)).is_err());
+    call(&mut c,"edit",json!({"projectId":p,"id":shell,"revision":null,
+        "requestId":uuid(),"template":"shared-shell"}))?;
+    assert_eq!(entity(&c,&p,&shell)?["model"]["ui"]["key"],"component.architect.shell");
+    assert!(call(&mut c,"edit",create_screen(&uuid(),&other)).is_err());
+    for id in [&a,&b] {
+        call(&mut c,"edit",create_screen(id,&p))?;
+        let record=call(&mut c,"read",json!({"projectId":p,"id":id,"limit":1}))?;
+        let pin=&record["manifest"]["libraryPins"][0];
+        assert_eq!(pin["id"],shell);
+        assert_eq!(pin["locked"],true);
+        assert_eq!(pin["updatePolicy"],"follow");
+        assert_eq!(record["manifest"]["dependencies"]["@fortawesome/react-fontawesome"],"3.5.0");
+    }
+    let source=call(&mut c,"read",json!({"projectId":p,"id":b,"path":"src/screen.tsx"}))?;
+    let override_source=s(&source,"text")?.replace("ShellOverrides={}", "ShellOverrides={tabHeight:48}");
+    assert_ne!(override_source,s(&source,"text")?);
+    call(&mut c,"edit",json!({"projectId":p,"id":b,"revision":"1","requestId":uuid(),"operations":[
+        {"op":"put","path":"src/screen.tsx","text":override_source}]}))?;
+    let before=call(&mut c,"read",json!({"projectId":p,"id":shell,"path":"styles/shared-shell.css"}))?;
+    let updated=s(&before,"text")?.replace("--shell-tab-height:38px","--shell-tab-height:44px");
+    assert_ne!(updated,s(&before,"text")?);
+    let saved=call(&mut c,"edit",json!({"projectId":p,"id":shell,"revision":"1","requestId":uuid(),"operations":[
+        {"op":"put","path":"styles/shared-shell.css","text":updated}]}))?;
+    assert_eq!(saved["updatedConsumerCount"],2);
+    for (id,revision) in [(&a,"2"),(&b,"3")] {
+        assert_eq!(call(&mut c,"read",json!({"projectId":p,"id":id,"revision":revision,
+            "path":"shared/shell/styles/shared-shell.css"}))?["text"],updated);
+    }
+    assert_eq!(call(&mut c,"read",json!({"projectId":p,"id":a,"revision":"1",
+        "path":"shared/shell/styles/shared-shell.css"}))?["text"],before["text"]);
+    assert_eq!(call(&mut c,"read",json!({"projectId":p,"id":b,"path":"src/screen.tsx"}))?["text"],override_source);
+    let ref_text=format!("architect:element/{a}/shell-tabs?r=2");
+    let resolved=call(&mut c,"resolve",json!({"projectId":p,"reference":ref_text}))?;
+    assert_eq!(resolved["sourceOwner"]["id"],shell);
+    assert_eq!(resolved["sourceOwner"]["revision"],"2");
+    assert_eq!(resolved["sourceOwner"]["locked"],true);
+    transfer::validate_package(&c,&p)?;
+    Ok(())
+}

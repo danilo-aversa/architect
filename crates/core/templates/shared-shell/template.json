@@ -1,0 +1,41 @@
+{
+  "name": "Architect — Shell",
+  "manifest": {
+    "kind": "web-module",
+    "entry": "index.html",
+    "viewport": "responsive",
+    "stateVersion": "1",
+    "dependencies": {
+      "react": "19.1.1",
+      "react-dom": "19.1.1",
+      "@fortawesome/fontawesome-svg-core": "7.3.1",
+      "@fortawesome/react-fontawesome": "3.5.0",
+      "@fortawesome/free-regular-svg-icons": "7.3.1",
+      "@fortawesome/free-solid-svg-icons": "7.3.1"
+    },
+    "component": {
+      "role": "application-shell",
+      "module": "ui/SharedShell.tsx",
+      "export": "SharedShell",
+      "lockImports": true,
+      "autoUpdateConsumers": true,
+      "properties": [
+        "title",
+        "appearance",
+        "tabs",
+        "overrides",
+        "notices"
+      ],
+      "slots": [
+        "children",
+        "tabActions",
+        "statusActions"
+      ],
+      "events": [
+        "navigate",
+        "selectTab",
+        "chromeAction"
+      ]
+    }
+  }
+}

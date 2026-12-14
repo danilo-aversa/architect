@@ -204,6 +204,10 @@ pub struct SourceUpload {
 #[schemars(inline)]
 pub enum Template {
     ArchitectShell,
+    /// Publish a reusable project shell, with automatic managed imports.
+    SharedShell,
+    /// Create a study with the project's canonical shell already imported.
+    SharedScreen,
     DiceRoller,
     FieldNotes,
 }

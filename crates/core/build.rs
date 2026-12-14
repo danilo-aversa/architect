@@ -158,13 +158,13 @@ fn analysis_key() {
 fn main() {
     analysis_key();
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    for name in ["architect-shell", "dice-roller", "field-notes"] {
+    for name in ["architect-shell", "shared-shell", "shared-screen", "dice-roller", "field-notes"] {
         let root = Path::new("templates").join(name);
         let mut template: Value =
             serde_json::from_slice(&read(&root.join("template.json"))).unwrap();
         let mut files = Vec::new();
         collect(&root, &root, &mut files);
-        if name == "architect-shell" {
+        if matches!(name, "architect-shell" | "shared-shell") {
             acquire_shell(&mut files);
         }
         template["files"] = Value::Array(files);

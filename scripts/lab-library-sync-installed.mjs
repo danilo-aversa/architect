@@ -69,6 +69,36 @@ try{
  await viewer.getByRole("button",{name:"Automatic updates: On",exact:true}).waitFor();
  assert.equal((await client.call("read_prototype_source",{id:library,limit:1})).manifest.component.autoUpdateConsumers,true);
  console.log("LIBRARY_INSTALLED_MANUAL_PASS actual Design Library controls, both rendered consumers, persistent opt-in");
+ // Real shared-shell and screen templates, with different local chrome props.
+ const shell=randomUUID(),sectionA=randomUUID(),sectionB=randomUUID();
+ await edit(shell,null,{template:"shared-shell"});
+ await edit(sectionA,null,{template:"shared-screen"});
+ await edit(sectionB,null,{template:"shared-screen"});
+ const localSource=await client.call("read_prototype_source",{id:sectionB,path:"src/screen.tsx"});
+ const override=localSource.text.replace("ShellOverrides={}","ShellOverrides={tabHeight:48}");
+ assert.notEqual(override,localSource.text);
+ await edit(sectionB,"1",{operations:[{op:"put",path:"src/screen.tsx",text:override}]});
+ const measure=async(id,revision)=>{
+  const result=await client.call("ui_source_preview",{id,revision,operation:"inspect",theme:"dark",viewport:"1320x850",element:{anchor:"shell-tabs"}});
+  assert.equal(result.conditions.readiness.status,"settled");assert.equal(result.element.status,"found");
+  return result.element.rect.height;
+ };
+ const beforeA=await measure(sectionA,"1"),beforeB=await measure(sectionB,"2");
+ assert.ok(beforeB>beforeA,"Local tab height should affect only the second screen");
+ const css=await client.call("read_prototype_source",{id:shell,path:"styles/shared-shell.css"});
+ const nextCss=css.text.replace("--shell-tab-height:38px","--shell-tab-height:44px");
+ assert.notEqual(css.text,nextCss);
+ const shellUpdate=await edit(shell,"1",{operations:[{op:"put",path:"styles/shared-shell.css",text:nextCss}]});
+ assert.equal(shellUpdate.updatedConsumerCount,2);
+ assert.ok(await measure(sectionA,"2")>beforeA);
+ assert.equal(await measure(sectionB,"3"),beforeB);
+ assert.equal(await measure(sectionA,"1"),beforeA);
+ const ownership=await client.call("resolve_prototype_element",{reference:"architect:element/"+sectionA+"/shell-tabs?r=2"});
+ assert.equal(ownership.sourceOwner.id,shell);assert.equal(ownership.sourceOwner.locked,true);
+ assert.equal((await client.raw("edit_prototype_source",{id:sectionA,revision:"2",requestId:randomUUID(),
+  operations:[{op:"put",path:"shared/shell/styles/shared-shell.css",text:"invalid"}]})).isError,true);
+ assert.equal((await client.call("read_prototype_source",{id:sectionB,path:"src/screen.tsx"})).text,override);
+ console.log("SHARED_SHELL_INSTALLED_PASS real two-screen composition, local override, owner reference, locked edit rejection and historical rendering");
  const history=randomUUID();
  await edit(history,null,{name:"Retention fixture",key:"prototype.qa.retention",manifest:{kind:"web-static",entry:"index.html"},operations:[{op:"put",path:"index.html",text:"Revision 1"}]});
  for(let r=1;r<24;r++)await edit(history,String(r),{operations:[{op:"put",path:"index.html",text:"Revision "+(r+1)}]});
