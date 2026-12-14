@@ -45,3 +45,5 @@ Lab library: notify selected design after non-propagating saves; verify persiste
 2026-12-14 — User-requested installer: automatic Lab gallery thumbnails rendered from exact current executable source and theme, persistent bounded cache, inherited update invalidation and stale fallback. Source 08c38ed24c96361663e6691d55c942edeaea31e06cdcc8a6810665425371a0fb. Include installed gallery and cache lifecycle smoke; publish via official Windows x64 workflow.
 
 2026-12-14 — Studio A and Studio B Windows x64 release acceptance: five shared spatial layouts, semantic implementation diff, exact installed/prototype evidence, grouped MCP handoff, candidate verification and persisted Viewer reports. Source 543936d5204a535c8b69784bed537fd5b47fc2bbec2f26b5149f88a21c0537fd. Include packaged implementation-diff MCP and Viewer smoke.
+
+2026-12-14 — Repair build 281: package all top-level desktop runtime CJS modules, including implementation-diff service and comparison engine, and check the exact installed ASAR before startup. Rebuild and publish only after existing installed release acceptance passes.

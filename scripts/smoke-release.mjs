@@ -4,7 +4,8 @@
 import {_electron as electron} from "playwright";
 import desktopTest from "./desktop-test.cjs";
 const {desktopTestEnvironment}=desktopTest;
-import {mkdtemp,rm} from "node:fs/promises";
+import {mkdtemp,rm,readdir} from "node:fs/promises";
+import asar from "@electron/asar";
 import {tmpdir} from "node:os";
 import {resolve,join} from "node:path";
 import {spawnSync} from "node:child_process";
@@ -25,6 +26,15 @@ const deadline=setTimeout(()=>{
 let data;
 try{
  const applicationDir=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpacked");
+ // Verify the exact installed archive before launch; source-mode checks alone
+ // cannot detect an omitted main-process module in the distribution.
+ const packaged=new Set(asar.listPackage(join(applicationDir,"resources","app.asar")).map(path=>path.replaceAll("\\","/").replace(/^\/+/, "")));
+ const runtime=(await readdir(new URL("../apps/desktop/",import.meta.url),{withFileTypes:true}))
+  .filter(entry=>entry.isFile()&&entry.name.endsWith(".cjs"))
+  .map(entry=>"apps/desktop/"+entry.name);
+ const missing=runtime.filter(path=>!packaged.has(path));
+ assert.deepEqual(missing,[],"Installed ASAR missing desktop runtime modules");
+ console.log("RELEASE SMOKE: installed ASAR contains all "+runtime.length+" desktop modules");
  data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-release-smoke-"));
  const locator=join(data,"Architect.storage.json");
  const cfg=storageApi.ensureDirs(storageApi.defaults(join(data,"Storage")));
