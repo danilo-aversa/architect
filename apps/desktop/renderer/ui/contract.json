@@ -778,6 +778,7 @@
     "ReadMarkdown",
     "SlotDetails",
     "State",
+    "PlanPanel",
     "TaskPanel",
     "TaskRelations",
     "Tool",

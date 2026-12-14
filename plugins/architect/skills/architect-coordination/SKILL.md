@@ -17,6 +17,14 @@ When the user uses the Chat Coordinator (including via Architect Remote):
 
 Use Assignment, Delivery, Handoff and Status templates in architect-communication. User-facing replies may be in the user's language; persisted project-facing artifacts follow project language. Keep history accessible by reference, not pasted into every handoff.
 
+## When Project Plan is shared
+
+Use `project_status` for one orientation or reuse the current project's `projectRef` from `project_overview`. A missing Plan leaves existing Work available. Direction can batch up to 32 related operations in `plan_update` with client UUIDs, exact revisions and a fresh `requestId`. Give the reason and current `expectedScopeRevision` for scope changes. Adopt only authorized scope. Plan the nearest usable increment, link its Work to the included criteria and record only real prerequisites.
+
+Use `next_work` in `peek` mode for a preview. Use `take` with `projectRef` and a fresh `requestId` to claim ready Work or start assigned Work. Follow a returned Action directly. For a Work packet, implement the objective and submit `work_result` as described in architect-engineering-delivery. Skip duplicate assignment starts, deliveries and routine check-ins. Retry an uncertain write with the identical payload and request ID.
+
+After interruption use `resume` with the Work UUID and keep the original claim ID private. Direction needs that ID to resume. A bound successor uses the live assignment and a new grant. Recover an abandoned claim explicitly with a reason and the current Work revision.
+
 ## Resume without the previous conversation
 
 For a bound worker start with `current_chat`. An `assignmentBriefExcerpt` can end mid-instruction. If the full brief matters, request `current_chat` with `field:"assignmentBrief"`, the slot revision and `bodyOffset:0`. Read `value`. A brief citing one exact Requirement can lead straight to its body. Pass its ID, revision and `bodyOffset:0` to `get_knowledge` for `body`, or use the supported `field:"body"` for `value`. Follow `nextOffset` at the same revision. For broader task context pass the linked UUID or supported Work ID to `context_for_task.id`. Skip work lists for known items.
@@ -37,6 +45,6 @@ Keep revision values in their returned JSON type when quoting a brief. A numeric
 
 For parallel implementation, give each owner the shared contract ID and revision, their files and the exact boundary they consume. Include the provider's exported function, argument order, missing result and error precedence when relevant. Assign the joint scenario to a reader who can derive the expected outcome from the contract independently. Distinguish files delivered, checks actually run and behavior observed together.
 
-## Current capability boundary
+## Coordination without a Plan or for unlinked Work
 
 Direction and workers use distinct grants. The user explicitly configures the corresponding conversation; do not infer identity from a chat label or tool availability. Direction uses list_chat_slots, get_chat_slot, save_work_item and reserve_chat, with exact current slot/conversation/revision and client UUID requestId. When editing a Work Item, send its UUID, revision, requestId and only the fields to change. Creation requires all eight authored fields. Reserve Free slots only. A worker starts with current_chat. Pick a linkedWorkIds entry by title and use its workId directly in context_for_task. Read a missing title with assigned_work and field=title. If the assignment list is omitted, increase the budget. Use start_assignment only while Reserved and deliver_assignment to record the outcome. Delivery and release are atomic; partial/failed/interrupted work is still released. Use stable IDs and exact revision; retry only the same request ID and payload after uncertain delivery, then read the current slot for live state. Handoff is a deliberate desktop operation; it revokes subsequent predecessor calls. A successor needs its own grant. Check handoffNote in current_chat or the assigned task’s chat. For handoffNoteOnRequest, read current_chat with field=handoffNote at the slot revision. Do not use a general project grant to impersonate a worker. If a capability is unavailable, provide the concise record for the user to enter. Availability is informational and never authorization to modify code.

@@ -9,6 +9,7 @@ use unicode_normalization::{char::{canonical_combining_class, decompose_canonica
 use uuid::Uuid;
 mod context;
 mod collaboration;
+mod execution;
 mod registers;
 mod repository;
 mod identifier_search;
@@ -29,7 +30,7 @@ mod github_cache;
 mod chronology;
 mod knowledge_collections;
 
-const SCHEMA_VERSION:i64=25;
+const SCHEMA_VERSION:i64=26;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const PROJECT: &str = "id,name,root,updated_at,seq";
@@ -120,6 +121,7 @@ PRAGMA user_version=1;
     if version < 23 && target >= 23 { content_blocks::index::migrate(&mut c)?; }
     if version < 24 && target >= 24 { context::migrate_change_cursors(&mut c)?; }
     if version < 25 && target >= 25 { context::migrate_change_witnesses(&mut c)?; }
+    if version < 26 && target >= 26 { execution::migrate(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
@@ -351,7 +353,7 @@ fn export_project(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<V
         write!(out,"],\"history\":[")?;let mut st=c.prepare("SELECT snapshot FROM note_history WHERE project_id=? ORDER BY note_id,revision")?;
         let mut rows=st.query([p])?;let mut first=true;
         while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;let value:Value=serde_json::from_str(&r.get::<_,String>(0)?)?;serde_json::to_writer(&mut out,&value)?;}
-        write!(out,"]")?;content_blocks::export(c,p,&mut out)?;collaboration::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;architecture::source::export_json(c,p,&mut out)?;ui_assets::export(c,p,&mut out,include_assets)?;documents::export(c,p,&mut out)?;chronology::export(c,p,&mut out)?;knowledge_collections::export(c,p,&mut out)?;github_cache::export_work_links(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;Ok(json!({"exported":true}))
+        write!(out,"]")?;content_blocks::export(c,p,&mut out)?;collaboration::export(c,p,&mut out)?;execution::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;architecture::source::export_json(c,p,&mut out)?;ui_assets::export(c,p,&mut out,include_assets)?;documents::export(c,p,&mut out)?;chronology::export(c,p,&mut out)?;knowledge_collections::export(c,p,&mut out)?;github_cache::export_work_links(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;Ok(json!({"exported":true}))
     })
 }
 fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
@@ -376,6 +378,7 @@ fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
       "context.task"=>discovery::task(c,a),
       m if m.starts_with("context.") => context::dispatch(c,m,a),
       m if m.starts_with("work.") || m.starts_with("chat.") => collaboration::dispatch(c,m,a),
+      m if m.starts_with("execution.") => execution::dispatch(c,m,a),
       m if m.starts_with("register.") => registers::dispatch(c,m,a),
       m if m.starts_with("repository.") => repository::dispatch(c,m,a),
       m if m.starts_with("shared.") => shared::dispatch(c,m,a),

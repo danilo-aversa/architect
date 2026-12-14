@@ -29,7 +29,7 @@ PRAGMA user_version=3;
 }
 const WORK:&str="id,project_id,number,title,objective,status,next_action,owner,area,priority,links,revision,updated_at";
 const SLOT:&str="id,project_id,label,role,area,availability,conversation_id,assignment_id,delivery_id,revision,updated_at";
-fn work_row(r:&Row<'_>)->rusqlite::Result<Value>{
+pub(super) fn work_row(r:&Row<'_>)->rusqlite::Result<Value>{
     let number:i64=r.get(2)?;
     Ok(json!({"id":r.get::<_,String>(0)?,"projectId":r.get::<_,String>(1)?,"workId":format!("W-{number:04}"),
     "title":r.get::<_,String>(3)?,"objective":r.get::<_,String>(4)?,"status":r.get::<_,String>(5)?,
@@ -167,7 +167,7 @@ fn add_conversation(tx:&Transaction<'_>,p:&str,n:&str,conv:&str,provider:&str,li
 }
 pub(super) const WORK_FIELDS: [&str; 8] = ["title","objective","status","nextAction","owner","area","priority","links"];
 
-fn work_save(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
+pub(super) fn work_save(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     let n=id(a,"id")?;
     // Fill omitted update fields after the retry receipt check, in the same transaction.
     let mut merged;
@@ -215,7 +215,7 @@ fn chat_create(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     add_event(tx,p,n,&conv,"Created",json!({"label":label,"role":role,"area":area}))?;
     log(tx,p,n,"chat.created","1")?;current(tx,p,n)
 }
-fn chat_action(tx:&Transaction<'_>,p:&str,m:&str,a:&Value)->Result<Value>{
+pub(super) fn chat_action(tx:&Transaction<'_>,p:&str,m:&str,a:&Value)->Result<Value>{
     let n=id(a,"id")?;let conv=id(a,"conversationId")?;let expected=rev(a)?;
     let v=slot(tx,p,n)?;
     ensure!(v["conversationId"]==conv&&s(&v,"revision")?.parse::<i64>()?==expected,"Chat changed or conversation replaced; reload");
@@ -332,6 +332,7 @@ fn mutation(c:&mut Connection,p:&str,m:&str,a:&Value,expected:Option<&Value>)->R
         check_pin(pin,&revision_pin(&tx,&current)?)?;
     }
     let value=match m{"work.save"=>work_save(&tx,p,a)?,"chat.create"=>chat_create(&tx,p,a)?,_=>chat_action(&tx,p,m,a)?};
+    execution::legacy(&tx,p,m,a,&value)?;
     tx.execute("INSERT INTO collaboration_requests VALUES(?,?,?,?,?)",params![p,request,m,arguments,value.to_string()])?;
     tx.commit()?;Ok(value)
 }

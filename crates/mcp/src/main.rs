@@ -2,6 +2,7 @@
 mod source;
 mod block_schema;
 mod revision_pins;
+mod execution;
 use revision_pins::RevisionPins;
 use source::{AcquirePrototype, PrototypeSourceRead, SourceEdit, SourceOp, SourcePurge, ResolveElement, SourcePreview};
 use anyhow::{anyhow, ensure, Context, Result};
@@ -1012,6 +1013,14 @@ impl Architect {
     async fn context_for_task(&self, Parameters(a):Parameters<TaskContext>)->CallToolResult {self.call("context.task",a).await}
     #[tool(description="List active, explicitly user-authored AI-visible standing rules, global plus the exact optional Work Item area. Read full rule bodies by ID/revision; continue with nextCursor and same area. Never an execution authorization.")]
     async fn standing_rules(&self, Parameters(a):Parameters<StandingRules>)->CallToolResult {self.call("context.rules",a).await}
+    #[tool(description="Read shared Plan, scope, evidence gaps or Work details. Use projectRef for mutations and knownRevision for unchanged reads.")]
+    async fn project_status(&self, Parameters(a):Parameters<execution::Status>)->CallToolResult {self.call("execution.status",a).await}
+    #[tool(description="Direction: edit Plan atomically with UUIDs, revisions and a fresh requestId. For scope changes include expectedScopeRevision and reason.")]
+    async fn plan_update(&self, Parameters(a):Parameters<execution::Update>)->CallToolResult {self.call("execution.update",a).await}
+    #[tool(description="Peek, take one ready Work with projectRef and requestId, or resume a claim. Returns Work, a targeted action or completion on recorded evidence.")]
+    async fn next_work(&self, Parameters(a):Parameters<execution::Next>)->CallToolResult {self.call("execution.next",a).await}
+    #[tool(description="Submit claimed Work with its revision and bases, or verify a criterion directly. Completed alone is not a Pass. Retry only identical intent with the same requestId.")]
+    async fn work_result(&self, Parameters(a):Parameters<execution::WorkResult>)->CallToolResult {self.call("execution.result",a).await}
     #[tool(description="Retrieve the current assignment and availability of the conversation explicitly bound to this worker grant. No automatic chat identity detection. Use field to read label, role, area, provider or a listed detail in UTF-8 windows.")]
     async fn current_chat(&self, Parameters(a):Parameters<CurrentChat>)->CallToolResult {self.call("coordinator.current",a).await}
     #[tool(description="Read a work item linked to this worker's active assignment, by UUID or project Work ID (W-0001), with an optional bounded field (title, owner, area, objective, nextAction, links).")]

@@ -51,3 +51,13 @@ After a handoff, the successor's `current_chat` can include `record.handoffNote`
 ## Derived Work Item view
 
 Work Items display counts per actual stored status and filter by Open, In progress, Done or Archived, with stable W-number lookup. This is a derived planning view, not a second roadmap database or fabricated progress percentage. Links to GitHub observations are durable, separate authored references; issue state does not update internal work status automatically.
+
+## Project execution
+
+Plan is optional. Existing tasks stay independent until linked. In Desktop, open Plan to define the product, included outcomes, acceptance criteria and increments. Link tasks and add prerequisites. Enable Plan sharing explicitly for each MCP connection. A bound worker sees only the live assignment.
+
+Use project_status for coverage and gaps. Direction can batch changes with plan_update and adopt an agreed scope. Use next_work with peek for a preview or take to reserve work atomically. Keep the claim private. Submit work_result with the returned revision and dependency basis. Reuse the exact request ID and payload after a lost response. Resume interrupted work explicitly. After a restore, review and recover outstanding claims.
+
+A completed task records its output. A changed input can require reconciliation downstream. Completion requires applicable evidence for the included criteria on the selected candidate. Recheck the target after a candidate change. Carry increment evidence only when its applicability can be established.
+
+See scripts/execution-mcp.mjs for runnable Local and Remote calls against a temporary project.

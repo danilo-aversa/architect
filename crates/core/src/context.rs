@@ -590,7 +590,12 @@ fn overview(c: &Connection, a: &Value) -> Result<Value> {
     let (seq, position) = resume_position(c, p)?;
     let result = json!({"projectId":p,"name":clip(s(&project,"name")?,256),
         "changeCursor":seq.to_string(),"scope":"AI-visible active knowledge only"});
-    with_resume_cursor(result, position, budget(a))
+    let mut reply=with_resume_cursor(result, position, budget(a))?;
+    if a["_access"].is_object() {
+        reply["projectRef"]=json!(execution::project_ref(c,p)?);
+        if !fits(&reply,budget(a))? {reply.as_object_mut().unwrap().remove("projectRef");}
+    }
+    Ok(reply)
 }
 
 // Give the existing payload and its continuation fields priority under a tight budget.

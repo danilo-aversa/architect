@@ -10,6 +10,7 @@ const collaborationReads=new Set(["shared.work.list","shared.work.get","shared.c
 const registerReads=new Set(["shared.register.info","shared.register.column","shared.register.query","shared.register.cell"]);
 const registerWrite="shared.register.set";
 const workerMethods=new Set(["coordinator.current","coordinator.assigned","coordinator.start","coordinator.deliver","context.task"]);
+const planMethods=new Set(["execution.status","execution.update","execution.next","execution.result"]);
 const directionMethods=new Set(["coordinator.reserve","coordinator.work.save"]);
 const documentReads=new Set(["document.shared.outline","document.shared.get","document.shared.blocks.read","document.shared.blocks.search"]);
 const documentWrites=new Set(["document.shared.update","document.shared.create"]);
@@ -33,7 +34,7 @@ function repositoryIdentity(root){
 }
 class LocalAccess {
  constructor(core,data,bridge,changed,mutated=()=>{},mode="local",grantId=null,labTemp=null){this.labTemp=labTemp;this.mode=mode;this.grantId=grantId;this.mutated=mutated;this.core=core;this.path=join(data,grantId?"mcp-chat-"+grantId+".json":mode==="remote"?"mcp-remote.json":"mcp-local.json");this.bridge=bridge;this.changed=changed;this.session=null;this.starting=false;this.generation=0;rmSync(this.path,{force:true});}
- status(){const s=this.session;return {mode:this.mode,grantId:this.grantId,direction:s?.direction??false,workerSlotId:s?.workerSlotId??null,workerConversationId:s?.workerConversationId??null,workerLabel:s?.workerLabel??null,active:!!s,lastSuccess:s?.lastSuccess??null,projectId:s?.projectId??null,allowWrite:s?.allowWrite??false,collaboration:s?.collaboration??false,registerId:s?.registerId??null,registerName:s?.registerName??null,registerWrite:s?.registerWrite??false,documentId:s?.documentId??null,documentTitle:s?.documentTitle??null,documentWrite:s?.documentWrite??false,architectureShared:s?.architectureShared??false,architectureWrite:s?.architectureWrite??false,uiLab:!!s?.lab,repositoryShared:!!s?.repositoryScope,repositoryRestore:s?.repositoryRestore??null,repositoryRoot:s?.repositoryRoot??null,githubShared:!!s?.githubScope,githubName:s?.githubName??null,configPath:this.path,bridge:this.bridge};}
+ status(){const s=this.session;return {mode:this.mode,grantId:this.grantId,planShared:s?.planShared??false,direction:s?.direction??false,workerSlotId:s?.workerSlotId??null,workerConversationId:s?.workerConversationId??null,workerLabel:s?.workerLabel??null,active:!!s,lastSuccess:s?.lastSuccess??null,projectId:s?.projectId??null,allowWrite:s?.allowWrite??false,collaboration:s?.collaboration??false,registerId:s?.registerId??null,registerName:s?.registerName??null,registerWrite:s?.registerWrite??false,documentId:s?.documentId??null,documentTitle:s?.documentTitle??null,documentWrite:s?.documentWrite??false,architectureShared:s?.architectureShared??false,architectureWrite:s?.architectureWrite??false,uiLab:!!s?.lab,repositoryShared:!!s?.repositoryScope,repositoryRestore:s?.repositoryRestore??null,repositoryRoot:s?.repositoryRoot??null,githubShared:!!s?.githubScope,githubName:s?.githubName??null,configPath:this.path,bridge:this.bridge};}
  async enable(projectId,allowWrite,scope={}){
   if(this.starting)throw Error("Connection is starting");
   if(typeof projectId!=="string"||typeof allowWrite!=="boolean")throw Error("Invalid connection settings");
@@ -53,7 +54,8 @@ class LocalAccess {
    const direction=!this.grantId&&collaboration&&scope.direction===true;let workerSlotId=null,workerConversationId=null,workerLabel=null;
    if(this.grantId){const slot=await this.core.call("chat.get",{projectId,id:scope.workerSlotId});if(slot.conversationId!==scope.workerConversationId)throw Error("Conversation changed; refresh the chat list");workerSlotId=slot.id;workerConversationId=slot.conversationId;workerLabel=slot.label;}
    if(generation!==this.generation)throw Error("Connection setup cancelled");this.disable();generation=this.generation;
-   const s={projectId,allowWrite,lab:null,direction,workerSlotId,workerConversationId,workerLabel,documentId,documentTitle,documentWrite:canWriteDocument,architectureShared,architectureWrite,repositoryScope,repositoryRoot,identity,repositoryRestore:identity?"verified":null,githubScope,githubName,githubEvidence:!!githubScope&&scope.githubEvidence===true,collaboration,registerId,registerName,registerWrite,lastSuccess:null,token:randomBytes(32).toString("hex"),server:null,sockets:new Set()};
+   const planShared=scope.planShared===true&&(collaboration||!!workerSlotId);
+   const s={projectId,allowWrite,lab:null,planShared,direction,workerSlotId,workerConversationId,workerLabel,documentId,documentTitle,documentWrite:canWriteDocument,architectureShared,architectureWrite,repositoryScope,repositoryRoot,identity,repositoryRestore:identity?"verified":null,githubScope,githubName,githubEvidence:!!githubScope&&scope.githubEvidence===true,collaboration,registerId,registerName,registerWrite,lastSuccess:null,token:randomBytes(32).toString("hex"),server:null,sockets:new Set()};
    if(!this.grantId&&scope.uiLab===true&&this.labTemp){const {VisualLab}=require("./ux-lab.cjs");s.lab=new VisualLab({core:this.core,projectId,temp:this.labTemp,architectureShared,architectureWrite,mutated:this.mutated,isActive:()=>this.session===s});}
    s.server=createServer(socket=>this.accept(s,socket));
    try{
@@ -107,7 +109,10 @@ class LocalAccess {
      s.lastSuccess=new Date().toISOString();this.changed(this.status());return reply({ok:true,result});
     }
     const isRegister=registerReads.has(r.method)||r.method===registerWrite,isRepository=repositoryReads.has(r.method),isArchitecture=architectureReads.has(r.method)||architectureWrites.has(r.method),isDocument=documentReads.has(r.method)||documentWrites.has(r.method),isGithub=githubReads.has(r.method);
-    if(!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&(architectureReads.has(r.method)||s.architectureWrite&&architectureWrites.has(r.method)))&&!(s.documentId&&(documentReads.has(r.method)||(s.documentWrite&&documentWrites.has(r.method))))&&!(s.githubScope&&isGithub)&&!(s.workerSlotId&&workerMethods.has(r.method))&&!(s.direction&&directionMethods.has(r.method)))return deny(isRepository?"Repository not shared with this connection":"Operation not enabled for this connection");
+    const plan=planMethods.has(r.method);
+    const planRead=r.method==="execution.status"||r.method==="execution.next"&&r.params.mode==="peek";
+    if(plan&&(!s.planShared||!planRead&&!s.direction&&(!s.workerSlotId||r.method==="execution.update"||r.params.candidate!=null)))return deny("Plan access not enabled for this operation");
+    if(!plan&&!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&(architectureReads.has(r.method)||s.architectureWrite&&architectureWrites.has(r.method)))&&!(s.documentId&&(documentReads.has(r.method)||(s.documentWrite&&documentWrites.has(r.method))))&&!(s.githubScope&&isGithub)&&!(s.workerSlotId&&workerMethods.has(r.method))&&!(s.direction&&directionMethods.has(r.method)))return deny(isRepository?"Repository not shared with this connection":"Operation not enabled for this connection");
     if(isRegister&&r.params.registerId!=null&&r.params.registerId!==s.registerId)return deny("Register scope mismatch");
     if(isDocument&&r.params.documentId!=null&&r.params.documentId!==s.documentId)return deny("Document scope mismatch");
     if(r.method===acquire){
@@ -130,7 +135,13 @@ class LocalAccess {
     const blockRequest=writes.has(r.method)||documentWrites.has(r.method)||["context.blocks.read","document.shared.blocks.read"].includes(r.method);
     const blockAccess={architecture:s.architectureShared,collaboration:s.collaboration,registerId:s.registerId};
     const params={...supplied,projectId:s.projectId,...(blockRequest?{blockAccess}:{}),...(isRegister?{registerId:s.registerId}:{}),...(r.method===registerWrite?{referenceGrant:{architecture:s.architectureShared,collaboration:s.collaboration,documentId:s.documentId}}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{}),...(isArchitecture?{sharedDocumentId:s.documentId,collaborationShared:s.collaboration,architectureWrite:s.architectureWrite}:{}),...(isGithub?{githubScope:s.githubScope,githubEvidence:s.githubEvidence}:{})};
-    const result=s.workerSlotId?await this.core.call("coordinator.worker",{projectId:s.projectId,slotId:s.workerSlotId,conversationId:s.workerConversationId,repositoryScope:s.repositoryScope,method:r.method,params}):await this.core.call(r.method,params);
+    // Only the live connection may supply a Plan role or worker binding.
+    delete params._access;
+    if(plan||s.planShared&&r.method==="context.overview"){
+     params._access={transport:this.mode,role:s.workerSlotId?"worker":s.direction?"direction":"reader",
+      ...(s.workerSlotId?{slotId:s.workerSlotId,conversationId:s.workerConversationId}:{})};
+    }
+    const result=s.workerSlotId&&!plan?await this.core.call("coordinator.worker",{projectId:s.projectId,slotId:s.workerSlotId,conversationId:s.workerConversationId,repositoryScope:s.repositoryScope,method:r.method,params}):await this.core.call(r.method,params);
     // Live server capabilities are authoritative even when a client caches tool descriptions.
     if(r.method==="context.overview"&&result&&typeof result==="object"&&!Array.isArray(result))result.uiUcs={protocol:"external-ucs-v1",architectureRead:s.architectureShared,architectureWrite:s.architectureWrite,visualLab:!!s.lab,readSections:s.architectureShared?["frames","nodes","library","externalScreens","externalNodes"]:[],libraryKey:"library.external"};
     if(r.method==="context.overview"&&result?.uiUcs)result.prototypeSource={format:"architect-source-v1",read:s.architectureShared,write:s.architectureWrite,preview:s.architectureShared&&!!s.lab};
@@ -139,6 +150,7 @@ class LocalAccess {
     if(architectureWrites.has(r.method)&&(r.method!==acquire||result.saved)&&!(r.method==="architecture.shared.prototype.source.edit"&&result.uploadId))this.mutated({type:"architecture",projectId:s.projectId,id:result.id,revision:result.revision,fromId:result.fromId??null,...(r.method==="architecture.shared.prototype.source.purge"?{kind:"prototype-source-purged"}:r.method==="architecture.shared.archive"?{kind:"architecture-archived"}:{})});
     if(r.method==="architecture.shared.prototype.source.edit"&&Array.isArray(result.updatedConsumers))for(const item of result.updatedConsumers)this.mutated({type:"architecture",projectId:s.projectId,id:item.id,revision:item.revision});
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});
+    if(plan&&!planRead&&(r.method!=="execution.next"||r.params.mode==="take"&&result.claimId)&&!result.replayed)this.mutated({type:"collaboration",kind:"work",projectId:s.projectId,id:result.workId??"",revision:result.revision??""});
     if(["coordinator.reserve","coordinator.work.save","coordinator.start","coordinator.deliver"].includes(r.method))this.mutated({type:"collaboration",kind:r.method==="coordinator.work.save"?"work":"chat",projectId:s.projectId,id:result.id,revision:result.revision});
     if(documentWrites.has(r.method))this.mutated({type:"document",projectId:s.projectId,documentId:s.documentId,id:result.id,revision:result.revision});
     if(r.method===registerWrite){
@@ -279,7 +291,7 @@ class ProjectAccess {
    const status=await c.enable(projectId,allowWrite,scope);
    if(epoch!==this.epoch||version!==this.versions[mode]){c.disable();throw Error("Project authorization changed");}
    const s=c.session;
-   this.grants[mode].set(projectId,{projectId,allowWrite:s.allowWrite,repositoryIdentity:s.identity,scope:{remoteAcknowledged:mode==="remote",collaboration:s.collaboration,direction:s.direction,architectureShared:s.architectureShared,architectureWrite:s.architectureWrite,uiLab:!!s.lab,registerId:s.registerId,registerWrite:s.registerWrite,documentId:s.documentId,documentWrite:s.documentWrite,repositoryScope:s.identity?null:s.repositoryScope,githubScope:s.githubScope,githubEvidence:s.githubEvidence}});
+   this.grants[mode].set(projectId,{projectId,allowWrite:s.allowWrite,repositoryIdentity:s.identity,scope:{remoteAcknowledged:mode==="remote",collaboration:s.collaboration,planShared:s.planShared,direction:s.direction,architectureShared:s.architectureShared,architectureWrite:s.architectureWrite,uiLab:!!s.lab,registerId:s.registerId,registerWrite:s.registerWrite,documentId:s.documentId,documentWrite:s.documentWrite,repositoryScope:s.identity?null:s.repositoryScope,githubScope:s.githubScope,githubEvidence:s.githubEvidence}});
    this.save();return status;
   });
  }

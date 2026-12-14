@@ -1,0 +1,106 @@
+// Exercise the built renderer through the real Rust plan and Work APIs.
+// The shell fixture substitutes only unrelated services and the Electron IPC transport.
+import assert from "node:assert/strict";
+import {randomUUID} from "node:crypto";
+import {mkdir,mkdtemp,rm} from "node:fs/promises";
+import {join,resolve,sep} from "node:path";
+import {tmpdir} from "node:os";
+import {chromium} from "playwright";
+import client from "../apps/desktop/core-client.cjs";
+import {installFixture} from "./ux-fixture.mjs";
+
+const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-plan-"));
+const core=new client.CoreClient(resolve(process.argv[2]||"target/debug/architect-core"),join(data,"project.db"));
+const root=resolve("build/renderer");
+let browser,page;
+try{
+ const {id:projectId}=await core.call("project.create",{name:"Timetable"});
+ const task=await core.call("work.save",{projectId,requestId:randomUUID(),id:randomUUID(),title:"Persist departures",objective:"Save departures locally",owner:"",status:"Open",priority:"Normal",links:"",nextAction:"",area:""});
+ browser=await chromium.launch({headless:true,...(process.env.UX_BROWSER_EXECUTABLE?{executablePath:process.env.UX_BROWSER_EXECUTABLE}:{})});
+ page=await browser.newPage({viewport:{width:1180,height:790}});
+ page.setDefaultTimeout(7500);
+ const errors=[];
+ page.on("pageerror",err=>errors.push(err.message));
+ await page.route("**/*",route=>{
+  const url=new URL(route.request().url());
+  const file=resolve(root,"."+url.pathname);
+  return url.origin==="http://localhost"&&file.startsWith(root+sep)?route.fulfill({path:file}):route.abort();
+ });
+ await page.exposeFunction("planCall",(method,params)=>{
+  assert.match(method,/^(execution\.(status|update|result|next)|work\.(list|get|save))$/);
+  return core.call(method,{...params,projectId});
+ });
+ await page.addInitScript(installFixture,{theme:"light"});
+ await page.addInitScript(()=>{
+  window.addEventListener("DOMContentLoaded",()=>{
+   const fallback=window.architect.call;
+   window.architect.call=(method,args)=>/^(execution\.|work\.(list|get|save)$)/.test(method)?window.planCall(method,args):fallback(method,args);
+  },{once:true});
+ });
+ await page.goto("http://localhost/index.html");
+ const button=name=>page.getByRole("button",{name,exact:true});
+ const click=name=>button(name).click();
+ const field=name=>page.getByLabel(name,{exact:true});
+ const save=async()=>{
+  await page.locator('[data-architect-id="plan.save"]').click();
+  await page.locator('[data-architect-id="plan.save"]').waitFor({state:"detached"});
+  await button("Refresh plan").waitFor();
+ };
+ const summary=()=>core.call("execution.status",{view:"summary",projectId});
+ const plan=async()=>{
+  const tab=page.getByRole("tab",{name:"Plan",exact:true});
+  if(!await tab.isVisible())await click("Overview");
+  await tab.click();
+ };
+ await plan();await click("Create plan");
+ await field("Product goal").fill("Offline timetable");
+ await field("Delivery target").fill("Windows release");
+ await save();
+ await click("Scope outcome");
+ await field("Title").fill("Daily timetable");
+ await field("Intent").fill("Keep departure times");
+ await save();
+ await click("Add criterion");
+ await field("Observable criterion").fill("Departure survives restart");
+ await save();
+ await click("Increment");
+ await field("Title").fill("Storage");
+ await field("Usable outcome").fill("Saved data");
+ await save();
+ await page.locator(".collab-detail").getByRole("button",{name:"Link task",exact:true}).click();
+ await field("Existing task").selectOption(task.id);
+ await field("Task acceptance").fill("Departures are restored");
+ await field("Departure survives restart").check();
+ await save();
+ const overview=async()=>page.locator(".collab-list").getByRole("button",{name:/Offline timetable/}).click();
+ await overview();await click("Adopt scope");await field("Reason").fill("Agreed target");await save();
+ assert.equal((await summary()).plan.scopeState,"Active");
+ await click("Take next task");await field("Claim ID for resuming").waitFor();
+ await click("Report result");await field("Result summary").fill("Saved and reopened the file");await save();
+ assert.equal((await core.call("work.get",{id:task.id,projectId})).status,"Done");
+ assert.equal((await summary()).completion.complete,false);
+ await overview();await click("Select candidate");
+ await field("Immutable identity (commit or digest)").fill("build-123");
+ await field("Artifact reference").fill("release archive");await save();
+ await page.locator(".collab-detail").getByRole("button",{name:/Departure survives restart/}).click();
+ await click("Record evidence");await field("Observed behavior").fill("Reopened build 123 and read the same time");
+ await field("Reproducible reference").fill("Replay a save, quit and relaunch");await save();
+ await overview();await page.getByText("Scope satisfied on recorded evidence",{exact:true}).waitFor();
+ assert.equal((await summary()).completion.complete,true);
+ for(const width of [1180,720]){
+  await page.setViewportSize({width,height:790});
+  const pane=page.getByRole("region",{name:"Plan",exact:true});
+  await pane.waitFor();
+  assert.ok(await pane.evaluate(el=>[el,...el.querySelectorAll(".collab-detail,.collab-list")].every(node=>node.scrollWidth<=node.clientWidth+2)),"Plan overflows at "+width);
+  if(process.argv[3]){await mkdir(process.argv[3],{recursive:true});await page.screenshot({path:join(process.argv[3],"plan-"+width+".png")});}
+ }
+ assert.deepEqual(errors,[]);
+ console.log("PASS Plan renderer and real Core: scope, task attachment, take, delivery, candidate, proof and completion");
+}catch(error){
+ if(page)console.error((await page.locator(".collab-detail").innerText({timeout:1500}).catch(()=>"")).slice(0,800));
+ throw error;
+}finally{
+ await browser?.close();
+ core.stop();
+ await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+}

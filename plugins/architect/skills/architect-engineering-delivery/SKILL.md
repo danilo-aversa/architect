@@ -21,6 +21,12 @@ When the user asks for software implementation, investigate actual existing beha
 
 Use Delivery for work performed, Defect for a discovered issue, Status for a recap. Never claim a build, release, test or update that did not occur. If Architect is offline, continue permissible work and clearly identify the knowledge update that remains unsaved.
 
+## Reporting planned Work
+
+For a packet from `next_work`, send one `work_result` with its `projectRef`, `subject.workId`, `claimId`, `workBasisRevision`, `dependencyBasis` and `workRevision` as `expectedWorkRevision`. Add a fresh request UUID, actual result kind, summary and stable output reference. Record the next action for unfinished Work. For a block, explain the cause and when work can resume. Check the receipt for stale inputs.
+
+Report each observation with a UUID, criterion ID and revision, result, evidence kind, observation and reference. For working evidence identify the tested subject and impact generation. Use `afterChange` for evidence gathered against the changed output. A completed Work Item alone cannot prove its criteria. For a separate verification, use `subject.criterionId` with `resultKind` set to `verification`. Identify the immutable candidate by `candidateId`. Carry an Increment pass forward only with `carryFrom`, a reason and evidence of unchanged behavior. Test Target criteria on the candidate itself. Report product completion only when the current candidate covers all included criteria.
+
 ## Proportionate verification and mandatory requirements
 
 Use path-scoped checks for ordinary commits; integrated desktop smoke after meaningful cross-layer changes; installers for releases; benchmarks/network diagnostics only when useful. Continue independent work rather than waiting on unrelated jobs. Preserve explicit project requirements, especially user-configured storage and data ownership. A requirement is not satisfied by documenting it or exposing a setting that does not actually persist. Verify the actual behavior and identify remaining limitations.

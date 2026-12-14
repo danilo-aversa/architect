@@ -13,6 +13,48 @@ async function request(cfg,method,params={}){
  return new Promise((ok,fail)=>{const s=net.createConnection({host:"127.0.0.1",port:cfg.port},()=>s.write(JSON.stringify({token:cfg.token,method,params:{projectId:cfg.projectId,...params}})+"\n"));let raw="";s.setTimeout(1000,()=>s.destroy(Error("timeout")));s.on("data",c=>raw+=c);s.on("error",fail);s.on("end",()=>{try{ok(JSON.parse(raw));}catch(e){fail(e);}});});
 }
 const config=c=>JSON.parse(fs.readFileSync(c.path,"utf8"));
+test("Plan is opt-in per project, transport and role, including after restart",async t=>{
+ const {access,local,remote,calls,options}=setup(t);
+ await access.select("one");
+ await access.enable("one",true,{collaboration:true,direction:true},"local");
+ await access.enable("one",true,{collaboration:true,remoteAcknowledged:true,planShared:true},"remote");
+ const spoof={_access:{role:"direction",transport:"local",slotId:"spoofed"}};
+ for(const op of ["status","next","update","result"]){
+  assert.equal((await request(config(local),"execution."+op,spoof)).errorCode,"ACCESS_DENIED");
+ }
+ await request(config(local),"context.overview",spoof);
+ assert.equal(calls.at(-1).params._access,undefined);
+ assert.ok((await request(config(remote),"execution.next",{...spoof,mode:"peek"})).ok);
+ assert.deepEqual(calls.at(-1).params._access,{role:"reader",transport:"remote"});
+ for(const op of ["next","update","result"]){
+  assert.equal((await request(config(remote),"execution."+op,{...spoof,mode:"take"})).errorCode,"ACCESS_DENIED");
+ }
+ await access.enable("one",false,{collaboration:true,direction:true,planShared:true},"local");
+ local.disable();remote.disable();
+ const restored=new ProjectAccess(options);
+ await restored.select("one");
+ assert.ok(local.status().planShared&&remote.status().planShared);
+ assert.ok((await request(config(local),"execution.update",spoof)).ok);
+ assert.deepEqual(calls.at(-1).params._access,{role:"direction",transport:"local"});
+ assert.equal((await request(config(remote),"execution.update",spoof)).errorCode,"ACCESS_DENIED");
+ await restored.enable("one",false,{direction:true,planShared:true},"local");
+ assert.equal(local.status().planShared,false);
+});
+test("worker Plan calls use the live binding and cannot select a candidate or change the roadmap",async t=>{
+ const {directory}=setup(t),calls=[];
+ const core={async call(method,params){
+  calls.push({method,params});
+  return {id:"slot",conversationId:"live",revision:"1"};
+ }};
+ const worker=new LocalAccess(core,directory,"fixture.exe",()=>{},()=>{},"remote","test-grant");
+ t.after(()=>worker.disable());
+ await worker.enable("one",false,{workerSlotId:"slot",workerConversationId:"live",planShared:true,direction:true});
+ const spoof={_access:{role:"direction",transport:"local",slotId:"other"}};
+ assert.ok((await request(config(worker),"execution.result",spoof)).ok);
+ assert.deepEqual(calls.at(-1).params._access,{role:"worker",transport:"remote",slotId:"slot",conversationId:"live"});
+ assert.equal((await request(config(worker),"execution.result",{candidate:{}})).errorCode,"ACCESS_DENIED");
+ assert.equal((await request(config(worker),"execution.update",spoof)).errorCode,"ACCESS_DENIED");
+});
 test("one descriptor, independent persisted project permissions, no old scope or cross-project calls",async t=>{
  const {access,local,remote,options,calls}=setup(t);
  await access.select("one");await access.enable("one",true,{},"local");await access.enable("one",false,{remoteAcknowledged:true},"remote");

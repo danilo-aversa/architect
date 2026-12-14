@@ -7,6 +7,7 @@ const MAGIC:i64=0x4152504b;
 const TABLES:&[(&str,&str)]=&[
  ("knowledge_collections","project_id=?1"),("notes","project_id=?1"),("note_collection_positions","project_id=?1"),("note_history","project_id=?1"),("github_event_sources","project_id=?1"),("changes","project_id=?1"),("ai_changes","project_id=?1"),
  ("work_items","project_id=?1"),("chat_slots","project_id=?1"),("chat_conversations","project_id=?1"),
+ ("execution_records","project_id=?1"),
  // Chat history uses insertion order, including events with identical timestamps.
  // Keep that order when both staging the package and importing it into a workspace.
  ("chat_events","project_id=?1 ORDER BY rowid"),
@@ -48,6 +49,7 @@ fn copy_project(source:&Connection,destination:&mut Connection,p:&str,include_as
  let source_version:i64=source.query_row("PRAGMA user_version",[],|row|row.get(0))?;
  let mut counts=serde_json::Map::new();
  for (table,selection) in TABLES{
+  if source_version<26 && *table=="execution_records" {continue;}
   if source_version<21&&table.starts_with("source_"){continue;}
   if source_version<22&&*table=="content_block_versions"{continue;}
   if *table=="ui_assets"&&!include_assets{continue;}
@@ -91,6 +93,7 @@ fn validate_scope(c:&Connection,p:&str)->Result<()>{
  if version>=20{knowledge_collections::validate_tree(c,p)?;}
  if version>=21{architecture::source::validate_package(c,p)?;}
  if version>=22{content_blocks::validate_package(c,p)?;}
+ if version>=26{execution::validate(c,p)?;}
  Ok(())
 }
 pub(super) fn export(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<Value>{
