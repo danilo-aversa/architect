@@ -39,3 +39,5 @@ Build request: UCS 68 native components, real Lab source acquisition and Chronol
 
 2026-12-13 — Retry installed lifecycle qualification: automatic updates already rendered both consumers; reveal the auto-hiding presentation toolbar through its real keyboard focus/Enter action before testing manual sync. No production code change; publish after full targeted smoke.
 Lab library: notify selected design after non-propagating saves; verify persistent toggle and retention in installed acceptance.
+
+2026-12-14 — User-requested Windows x64 installer for managed hybrid Lab composition: shared-shell/shared-screen templates, source ownership locks, automatic inheritance, local overrides and Pin/Follow controls. Source bd47d82968e90a26c46c4c7c895173d85d9a3399372996b856fa48f48c968574. Run existing installed lifecycle smoke including two-screen shared-shell verification and publish official installer.
