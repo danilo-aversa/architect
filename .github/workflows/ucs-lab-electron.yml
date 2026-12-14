@@ -5,6 +5,10 @@ on:
     paths:
       - "apps/desktop/ux-lab.cjs"
       - "apps/desktop/ux-dom.cjs"
+      - "apps/desktop/spatial-layout.cjs"
+      - "apps/desktop/prototype-quality.cjs"
+      - "crates/core/templates/layout-*/**"
+      - "scripts/spatial-layout-electron.cjs"
       - "scripts/ucs-lab-electron.cjs"
       - ".github/workflows/ucs-lab-electron.yml"
   workflow_dispatch:
@@ -37,6 +41,9 @@ jobs:
       - run: npm run build
       - name: Real isolated Electron capture and comparison
         run: npx --no-install electron scripts/ucs-lab-electron.cjs
+      - name: Real spatial layout rendering and negative geometry check
+        timeout-minutes: 3
+        run: npx --no-install electron scripts/spatial-layout-electron.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -407,7 +407,8 @@ class PrototypeRuntime{
     const chord=[i.control?"Ctrl":"",i.alt?"Alt":"",i.shift?"Shift":"",i.meta?"Meta":"",i.key.length===1?i.key.toUpperCase():i.key].filter(Boolean).join("+");
     if(chord.toLowerCase()===g.shortcut.toLowerCase()){e.preventDefault();this.notify("key",{guestId:wc.id,key:i.key,code:i.code,ctrlKey:i.control,altKey:i.alt,shiftKey:i.shift,metaKey:i.meta});}
    });
-   wc.on("before-mouse-event",(_e,i)=>{if(i.type==="mouseMove"&&Date.now()-g.lastMove>120){g.lastMove=Date.now();this.notify("activity",{guestId:wc.id});}});
+   wc.on("before-mouse-event",(_e,i)=>{if(i.type==="mouseMove"&&Date.now()-g.lastMove>120){g.lastMove=Date.now();this.notify("activity",{guestId:wc.id});}else if(i.type==="mouseUp")this.notify("activity",{guestId:wc.id,geometry:true});});
+   wc.on("before-input-event",(_e,i)=>{if(i.type==="keyUp")this.notify("activity",{guestId:wc.id,geometry:true});});
    wc.on("unresponsive",()=>{const id=wc.id;wc.forcefullyCrashRenderer();this.notify("error",{guestId:id,message:"Prototype renderer stopped responding"});});
    wc.on("render-process-gone",(_e,d)=>this.notify("error",{guestId:wc.id,message:"Prototype renderer stopped: "+d.reason}));
   });

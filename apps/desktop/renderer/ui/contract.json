@@ -477,7 +477,8 @@
     "architecture-map-toolbar",
     "architecture-map-selection",
     "arch-map-wide",
-    "architecture-map-search"
+    "architecture-map-search",
+    "arch-library-group"
   ],
   "classNameComponents": [
     "ConnectionDot",

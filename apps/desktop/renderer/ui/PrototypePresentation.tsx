@@ -28,7 +28,7 @@ export type PrototypeHost={
  onPrototypeKey:(fn:(input:KeyInput&{guestId:number})=>void)=>()=>void;
  prototypeRelease:(input:Scope)=>Promise<unknown>;
  onPrototypeError:(fn:(input:{guestId:number;message:string})=>void)=>()=>void;
- onPrototypeActivity:(fn:(input:{guestId:number})=>void)=>()=>void;
+ onPrototypeActivity:(fn:(input:{guestId:number;geometry?:boolean})=>void)=>()=>void;
 };
 type Guest=HTMLElement&{getWebContentsId():number;getURL():string};
 export type PresentedSource={revision:string;width:number;height:number;scale:number;cssScale:number;toolchain:string;scenarios?:PreviewScenario[];scenarioId?:string};
@@ -71,9 +71,10 @@ function MountedPrototype(props:SourceProps){
   let timer:ReturnType<typeof setTimeout>|undefined;
   const invalidate=()=>{++diagnosticEpoch.current;setDiagnosticReport(null);callbacks.current.onSpatialLayouts?.([]);clearTimeout(timer);timer=setTimeout(()=>setDiagnosticRefresh(v=>v+1),180);};
   window.addEventListener("resize",invalidate);
+  const offActivity=host.onPrototypeActivity(input=>{if(input.guestId===idGuest&&input.geometry)invalidate();});
   let initial=true;const observer=new ResizeObserver(()=>{if(initial){initial=false;return;}invalidate();});if(stage.current)observer.observe(stage.current);
   // ResizeObserver's initial notification is not a permanent render loop.
-  return()=>{++diagnosticEpoch.current;clearTimeout(timer);observer.disconnect();window.removeEventListener("resize",invalidate);};
+  return()=>{++diagnosticEpoch.current;clearTimeout(timer);offActivity();observer.disconnect();window.removeEventListener("resize",invalidate);};
  },[props.diagnostics,props.guides,selecting,projectId,id,revision,scenarioId,host,diagnosticRefresh]);
  useEffect(()=>{if(!status||selecting)return;const t=setTimeout(()=>setStatus(""),2000);return()=>clearTimeout(t);},[status,selecting]);
  useLayoutEffect(()=>{const el=outer.current;if(!el||!board){setFit(1);return;}const measure=()=>setFit(Math.min(el.clientWidth/board.width,el.clientHeight/board.height));measure();const ro=new ResizeObserver(measure);ro.observe(el);return()=>ro.disconnect();},[board]);

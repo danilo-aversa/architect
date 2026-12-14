@@ -1019,3 +1019,5 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .wb-gallery-preview-state{position:absolute;inset-block-start:8px;inset-inline-end:8px;display:grid;place-items:center;inline-size:26px;block-size:26px;border:1px solid var(--wb-border-subtle);border-radius:6px;background:var(--wb-raised);color:var(--wb-warning)}
 .wb-gallery-preview-state>.wb-icon{inline-size:13px;block-size:13px}
 .wb-gallery-preview-description{position:absolute!important;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0;padding:0;border:0}
+
+.wb-shell .arch-list>.arch-library-group{display:block;color:var(--wb-secondary);font-size:12px;padding:8px 8px 4px;margin:0}
