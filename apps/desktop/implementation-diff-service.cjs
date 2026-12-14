@@ -112,16 +112,24 @@ async function run(lab,store,a){
  if(typeof a.productScenario!=="string"||typeof a.theme!=="string"||typeof a.viewport!=="string")throw Error("Choose the installed scenario, theme and viewport");
  if(a.intent!=null&&!["review","implementation"].includes(a.intent))throw Error("Invalid comparison intent");
  if(a.fixtureMatch!=null&&typeof a.fixtureMatch!=="boolean")throw Error("Invalid fixture match declaration");
+ store.busy=true;
+ try{
  const baseline=a.baselineReportId?await store.read(lab.projectId,a.baselineReportId):null;
  if(baseline)await accessible(lab,baseline);
  const request={id,revision,productScenario:a.productScenario,theme:a.theme,viewport:a.viewport,scenario:a.scenario??null,parameters:a.parameters??null,steps:a.steps??[],journey:a.journey??null,mappings:a.mappings??[],fixtureMatch:a.fixtureMatch===true,intent:a.intent??"review"};
  if(baseline&&JSON.stringify(request)!==JSON.stringify(baseline.request))throw Error("Candidate must reuse the exact reference report request");
- store.busy=true;
- try{
   const current=await lab.core.call("architecture.get",{projectId:lab.projectId,id});scope(lab);
   if(current.archived||current.model?.ui?.source?.format!=="architect-source-v1")throw Error("Choose an executable design");
   const exact=current.revision===revision?current:await lab.core.call("architecture.revision",{projectId:lab.projectId,id,revision});scope(lab);
   if(exact.revision!==revision||!exact.model?.ui?.source?.rootHash)throw Error("Design revision unavailable");
+  // Reuse derived evidence only for an identified packaged build and exact input.
+  const build=currentBuild();
+  if(!baseline&&!a.refresh&&build.commit&&build.build){
+   for(const {r} of await store.entries(lab.projectId,id)){
+    if(r.productRole!=="installed-reference"||!r.product.packaged||r.status==="incomparable"||r.target.rootHash!==exact.model.ui.source.rootHash||JSON.stringify(r.request)!==JSON.stringify(request)||JSON.stringify(r.product.application)!==JSON.stringify(build))continue;
+    const freshness=await accessible(lab,r);scope(lab);return {...summary(r),...freshness,cached:true,...page(r.groups,a)};
+   }
+  }
   const before=await lab.capture({scenario:request.productScenario,theme:request.theme,viewport:request.viewport,journey:request.journey??undefined});scope(lab);
   const target=await lab.call("ui.source_preview",{id,revision,operation:"capture",theme:request.theme,viewport:request.viewport,scenario:request.scenario??undefined,parameters:request.parameters??undefined,steps:request.steps,budgetBytes:16000});scope(lab);
   const product=lab.get(before.id),prototype=lab.get(target.id);

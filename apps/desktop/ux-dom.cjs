@@ -310,7 +310,7 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   const entries=new Map(),fixed=e=>landmarks.find(([selector])=>e.matches(selector))?.[1];
   for(const e of list.slice(0,maxNodes)){
    if(!(e instanceof HTMLElement))continue;
-   const explicit=e.getAttribute("data-architect-id"),landmark=fixed(e),component=e.getAttribute("data-native-component");
+   const explicit=e.getAttribute("data-architect-id"),landmark=visible(e)?fixed(e):null,component=e.getAttribute("data-native-component");
    const label=e.getAttribute("aria-label"),fallbackRole=e.getAttribute("role")||(e.matches("button")?"button":e.matches("select")?"combobox":e.matches("textarea,input:not([type=hidden])")?"input":null);
    const usableLabel=visible(e)&&fallbackRole&&label&&label.length<=100&&/^[\p{L}\p{N} _.,/()&+-]+$/u.test(label);
    const anchor=explicit||landmark||(usableLabel?"semantic:"+fallbackRole+":"+label:null);

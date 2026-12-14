@@ -844,7 +844,7 @@ struct UiImplementationDiff {
     /// Candidate re-check must reuse the exact reference request after installing the candidate.
     baseline_report_id:Option<String>,
     report_id:Option<String>,report_ids:Option<Vec<String>>,group_id:Option<String>,
-    category:Option<String>,image:Option<String>,verification_only:Option<bool>,
+    category:Option<String>,image:Option<String>,verification_only:Option<bool>,refresh:Option<bool>,
     offset:Option<u32>,limit:Option<u32>,budget_bytes:Option<u32>
 }
 

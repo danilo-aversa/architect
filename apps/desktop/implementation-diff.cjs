@@ -63,16 +63,31 @@ function compareObservations(product,target,{fixtureMatch=false,mappings=[],owne
  const matched=new Map();
  for(const [ak,bk] of mapped){
   const b=left.get(bk),n=right.get(ak);
-  if(b?.length!==1||n?.length!==1){ambiguous.push({product:bk,prototype:ak});continue;}
+  if(b?.length!==1||n?.length!==1){
+   if(explicit.has(ak)&&!coverage.limited&&(!b||b.length===1)&&(!n||n.length===1)){
+    const [anchor,instance]=JSON.parse(ak),bn=b?.[0],nn=n?.[0],observed=!!bn,expected=!!nn;
+    checks.push({key:ak,category:"structure",property:"element present",same:observed===expected,expectedHash:hash(expected)});
+    if(observed!==expected){
+     const placeholder=nn||{anchor,instance,visible:false};
+     group(placeholder,bn,"structure",[{property:"element present",observed,expected}],"explicit-absence");
+     const item=groups.at(-1);if(!nn)item.reference=null;
+     if(confirmed){item.confidence="mapped";item.status=intent==="implementation"?"detected":"needs-review";}
+     coverage.unmatched++;
+    }
+    continue;
+   }
+   ambiguous.push({product:bk,prototype:ak});continue;
+  }
   matched.set(ak,{b:b[0],n:n[0]});
  }
  const equalProperty=(category,property,b,n)=>category==="geometry"?Number.isFinite(b)&&Number.isFinite(n)&&Math.abs(b-n)<=1:equal(b,n);
  for(const [ak,{b,n}] of matched){
   coverage.matched++;
+  checks.push({key:ak,category:"structure",property:"element present",same:true,expectedHash:hash(true)});
   const categories={geometry:[],appearance:[],structure:[],behavior:[]};
   const record=(category,property,observed,expected)=>{
    const same=equalProperty(category,property,observed,expected);
-   checks.push({key:ak,category,property,same});
+   checks.push({key:ak,category,property,same,expectedHash:hash(expected??null)});
    if(!same)categories[category].push({property,observed:observed??null,expected:expected??null});
   };
   if(b.visible&&n.visible){
@@ -120,17 +135,17 @@ function compareObservations(product,target,{fixtureMatch=false,mappings=[],owne
  coverage.limited=coverage.limited||coverage.ambiguous>0;
  groups.sort((a,b)=>Number(b.match==="unique")-Number(a.match==="unique")||a.anchor.localeCompare(b.anchor)||a.category.localeCompare(b.category));
  const totalGroups=groups.length;
- return {...common,status:coverage.matched?"compared":"unmapped",groups:groups.slice(0,1200),coverage:{...coverage,limited:coverage.limited||totalGroups>1200,totalGroups},checks:checks.slice(0,25000)};
+ return {...common,status:coverage.matched||checks.length?"compared":"unmapped",groups:groups.slice(0,1200),coverage:{...coverage,limited:coverage.limited||totalGroups>1200,totalGroups},checks:checks.slice(0,25000)};
 }
 function verification(previous,next){
  const a=previous.target,b=next.target;
  if(!a||!b||a.designId!==b.designId||a.revision!==b.revision||a.rootHash!==b.rootHash||a.theme!==b.theme||!equal(a.viewport,b.viewport)||a.recipeHash!==b.recipeHash||a.fixtureHash!==b.fixtureHash||previous.fixtureMatch!==next.fixtureMatch||previous.product.scenario!==next.product.scenario||previous.product.journey!==next.product.journey||
   !equal(previous.request?.mappings??[],next.request?.mappings??[]))return {status:"incomparable",reason:"Target, mapping, fixture or capture conditions changed"};
  if(next.status!=="compared")return {status:"incomparable",reason:next.reason||"No comparable candidate evidence"};
- const map=new Map(next.checks.map(c=>[JSON.stringify([c.key,c.category,c.property]),c.same]));
+ const map=new Map(next.checks.map(c=>[JSON.stringify([c.key,c.category,c.property]),c]));
  return {status:"compared",baselineReportId:previous.id,items:previous.groups.map(g=>{
-  if(g.match!=="unique"||g.confidence!=="mapped"||g.status!=="detected")return {id:g.id,status:"unverified"};
-  const results=g.changes.map(c=>map.get(JSON.stringify([JSON.stringify([g.anchor,g.instance||""]),g.category,c.property])));
+  if(!["unique","explicit-absence"].includes(g.match)||g.confidence!=="mapped"||g.status!=="detected")return {id:g.id,status:"unverified"};
+  const results=g.changes.map(c=>{const check=map.get(JSON.stringify([JSON.stringify([g.anchor,g.instance||""]),g.category,c.property]));return check&&check.expectedHash===hash(c.expected??null)?check.same:undefined;});
   return {id:g.id,status:results.every(v=>v===true)?"candidate-matches":results.some(v=>v===false)?"still-different":"unverified"};
  })};
 }

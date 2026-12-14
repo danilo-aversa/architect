@@ -6,6 +6,8 @@ on:
       - "apps/desktop/ux-lab.cjs"
       - "apps/desktop/ux-dom.cjs"
       - "apps/desktop/spatial-layout.cjs"
+      - "apps/desktop/implementation-diff*.cjs"
+      - "scripts/implementation-diff-electron.cjs"
       - "apps/desktop/prototype-quality.cjs"
       - "crates/core/templates/layout-*/**"
       - "scripts/spatial-layout-electron.cjs"
@@ -44,6 +46,9 @@ jobs:
       - name: Real spatial layout rendering and negative geometry check
         timeout-minutes: 3
         run: npx --no-install electron scripts/spatial-layout-electron.cjs
+      - name: Real implementation diff and candidate report lifecycle
+        timeout-minutes: 3
+        run: npx --no-install electron scripts/implementation-diff-electron.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

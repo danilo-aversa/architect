@@ -40,3 +40,20 @@ test("shared-owner grouping only combines verified same deltas",()=>{
  const z={...compareObservations(b,{...n,prototypeId:"design2"},{owners:{rail:owner}}),id:"r2"};
  assert.equal(mergeReports([a,z]).length,1);assert.equal(mergeReports([a,z])[0].occurrences.length,2);
 });
+
+test("explicitly mapped absent element can be verified without inventing a correspondence",()=>{
+ const [b,n]=pair([],[node("new")]);
+ const opts={fixtureMatch:true,intent:"implementation",mappings:[{productAnchor:"old",prototypeAnchor:"new"}]};
+ const prior={...compareObservations(b,n,opts),id:"r",request:{mappings:opts.mappings}};
+ assert.equal(prior.groups[0].status,"detected");assert.equal(prior.groups[0].changes[0].property,"element present");
+ const candidate={...compareObservations({...b,inspection:{semantic:{nodes:[node("old")]}}},n,opts),request:{mappings:opts.mappings}};
+ assert.equal(verification(prior,candidate).items[0].status,"candidate-matches");
+});
+test("a candidate cannot resolve a difference when expected target geometry changed",()=>{
+ const [b,n]=pair([node("rail",242)],[node("rail",320)]);
+ const opts={fixtureMatch:true,intent:"implementation"};
+ const prior={...compareObservations(b,n,opts),id:"r",request:{mappings:[]}};
+ const [b2,n2]=pair([node("rail",340)],[node("rail",340)]);
+ const candidate={...compareObservations(b2,n2,opts),request:{mappings:[]}};
+ assert.equal(verification(prior,candidate).items[0].status,"unverified");
+});

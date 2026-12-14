@@ -311,7 +311,8 @@
     "WorkspacePage",
     "ExecutableSurface",
     "PresentationTools",
-    "PickerShortcutSetting"
+    "PickerShortcutSetting",
+    "ImplementationDiffPanel"
   ],
   "layoutClasses": [
     "ar-content-graph",
