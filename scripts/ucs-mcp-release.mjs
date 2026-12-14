@@ -159,7 +159,7 @@ try{
  await page.getByText("AI authored screen · r3",{exact:true}).waitFor();
  console.log("UCS_PINNED_COMPARISON_PASS two independently rendered saved revisions");
  await click(page,"Back to design gallery");
- await click(page,"Search designs");await page.getByRole("textbox",{name:"Search designs",exact:true}).fill("prototype.ai.installed");
+ await page.getByRole("textbox",{name:"Search designs",exact:true}).fill("prototype.ai.installed");
  await page.getByRole("button",{name:/AI authored screen/}).click();
  const output=page.getByRole("img",{name:"Actual project renderer output"});
  await output.waitFor();
