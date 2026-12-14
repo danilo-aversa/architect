@@ -1,0 +1,28 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const fs=require("node:fs/promises");
+const {tmpdir}=require("node:os");
+const {join}=require("node:path");
+const {randomUUID}=require("node:crypto");
+const {PrototypeThumbnails}=require("../apps/desktop/prototype-thumbnails.cjs");
+const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV9sAAAAASUVORK5CYII=","base64");
+test("derived thumbnails use exact source, scope, theme, persistent cache and stale fallback",async t=>{
+ const dir=await fs.mkdtemp(join(tmpdir(),"architect-thumb-"));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const projectId=randomUUID(),id=randomUUID();let selected=projectId,revision="1",rootHash="a".repeat(64),archived=false,renders=0,broken=false;
+ const runtime={guard:p=>{if(selected!==p.projectId)throw Error("wrong project");},core:{call:async()=>({revision,archived,model:{ui:{source:{format:"architect-source-v1",rootHash}}}})}};
+ const options={runtime,cache:await fs.realpath(dir),isActive:p=>p===selected,rendererKey:"test",render:async()=>{renders++;if(broken)throw Error("render failed");return png;}};
+ let service=new PrototypeThumbnails(options);
+ const req={projectId,id,revision,theme:"dark"};
+ const [a,b]=await Promise.all([service.get(req),service.get(req)]);assert.deepEqual(a,b);assert.equal(renders,1);assert.equal(a.status,"ready");assert.equal(a.cached,false);
+ assert.equal((await service.get(req)).cached,true);
+ service=new PrototypeThumbnails(options);assert.equal((await service.get(req)).cached,true);assert.equal(renders,1);
+ assert.equal((await service.get({...req,theme:"light"})).cached,false);assert.equal(renders,2);
+ revision="2";rootHash="b".repeat(64);broken=true;
+ const stale=await service.get({...req,revision});assert.equal(stale.status,"stale");assert.equal(stale.renderedRevision,"1");assert.equal(stale.rootHash,rootHash);assert.equal(stale.imageRootHash,"a".repeat(64));
+ assert.equal((await service.get({...req,id:randomUUID(),revision})).status,"unavailable");
+ broken=false;const fresh=await service.get({...req,revision});assert.equal(fresh.status,"ready");assert.equal(fresh.renderedRevision,"2");assert.equal(fresh.imageRootHash,rootHash);
+ await assert.rejects(service.get(req),/source changed/);
+ await service.forget(projectId,id);broken=true;assert.equal((await service.get({...req,revision})).status,"unavailable");
+ archived=true;await assert.rejects(service.get({...req,revision}),/source changed/);
+ assert.throws(()=>service.get({...req,projectId:randomUUID(),revision}),/wrong project/);
+});

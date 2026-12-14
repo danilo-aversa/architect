@@ -1,0 +1,72 @@
+// Real packaged Windows app: executable source with no attached evidence
+// receives a thumbnail, theme-aware cache, inherited update and stale fallback.
+import assert from "node:assert/strict";
+import {randomUUID} from "node:crypto";
+import {mkdtemp,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join,resolve} from "node:path";
+import {once} from "node:events";
+import {_electron as electron} from "playwright";
+import storage from "../apps/desktop/storage.cjs";
+import desktop from "./desktop-test.cjs";
+import {openPrototypeMcp} from "./prototype-mcp-client.mjs";
+
+const installation=resolve(process.env.ARCHITECT_SMOKE_APP_DIR||"dist/win-unpacked");
+const temp=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-thumbnails-installed-"));
+const config=storage.ensureDirs(storage.defaults(join(temp,"Storage")));
+const locator=join(temp,"Architect.storage.json");
+storage.saveConfig(locator,config,{create:true});
+let app,page,client;
+try{
+ app=await electron.launch({executablePath:join(installation,"Architect.exe"),env:desktop.desktopTestEnvironment({locator}),timeout:20000});
+ page=await app.firstWindow();page.setDefaultTimeout(15000);
+ await page.getByText("Online",{exact:true}).waitFor();
+ const click=name=>page.getByRole("button",{name,exact:true}).click();
+ await click("Select project");await page.getByRole("menuitem",{name:"New project",exact:true}).click();
+ await page.getByRole("textbox",{name:"Project name",exact:true}).fill("Thumbnail lifecycle fixture");await click("Create project");
+ const project=await page.evaluate(async()=>(await window.architect.call("project.list",{})).items.find(p=>p.name==="Thumbnail lifecycle fixture"));
+ assert.ok(project?.id);
+ const grant=await page.evaluate(p=>window.architect.mcpEnable(p,false,{architectureShared:true,architectureWrite:true,uiLab:true},"local"),project.id);
+ client=openPrototypeMcp(join(installation,"resources/core/architect-mcp.exe"),grant.configPath);
+ await client.start();
+ const owner=randomUUID(),id=randomUUID(),title="Automatic gallery image";
+ const edit=(id,revision,more)=>client.call("edit_prototype_source",{id,...(revision?{revision}:{}),requestId:randomUUID(),...more});
+ const manifest={kind:"web-static",entry:"index.html",viewport:"responsive"};
+ const markup='<!doctype html><html lang="en"><meta charset="utf-8"><title>Thumbnail</title><style>body{margin:0;color:#17191e;background:#f3f4f6;font:24px sans-serif;padding:32px}@media(prefers-color-scheme:dark){body{color:#f0f1f4;background:#17191e}}</style><body><h1 data-architect-id="label">Loading</h1><script src="./shared/label.js"></script></body></html>';
+ const label=value=>'document.querySelector("h1").textContent='+JSON.stringify(value)+';';
+ await edit(owner,null,{name:"Thumbnail shared source",key:"component.qa.thumbnail",manifest:{...manifest,component:{autoUpdateConsumers:true,lockImports:true}},operations:[{op:"put",path:"index.html",text:"<html><body>Source owner</body></html>"},{op:"put",path:"label.js",text:label("Original")}]});
+ await edit(id,null,{name:title,manifest,operations:[{op:"put",path:"index.html",text:markup},{op:"import",fromId:owner,fromRevision:"1",into:"shared"}]});
+ const get=(revision,theme)=>page.evaluate(p=>window.architect.prototypeThumbnail(p),{projectId:project.id,id,revision,theme});
+ const dark=await get("1","dark"),light=await get("1","light");
+ assert.equal(dark.status,"ready");assert.equal(light.status,"ready");assert.equal(dark.cached,false);
+ assert.notEqual(dark.hex,light.hex,"Theme should change actual rendered pixels");
+ assert.equal((await get("1","dark")).cached,true);
+ console.log("THUMBNAIL_INSTALLED_THEME_PASS exact current source rendered in both themes and cached");
+ const update=await edit(owner,"1",{operations:[{op:"put",path:"label.js",text:label("Inherited update")}]});
+ assert.equal(update.updatedConsumerCount,1);
+ const inherited=await get("2","dark");
+ assert.equal(inherited.status,"ready");assert.equal(inherited.cached,false);
+ assert.notEqual(inherited.rootHash,dark.rootHash);assert.notEqual(inherited.hex,dark.hex);
+ console.log("THUMBNAIL_INSTALLED_INHERITANCE_PASS changed owner invalidated consumer preview");
+ await edit(owner,"2",{operations:[{op:"put",path:"label.js",text:'throw new Error("Intentional fixture failure");'}]});
+ const stale=await get("3","dark");
+ assert.equal(stale.status,"stale");assert.equal(stale.hex,inherited.hex);assert.equal(stale.imageRootHash,inherited.rootHash);
+ await edit(owner,"3",{operations:[{op:"put",path:"label.js",text:label("Recovered preview")}]});
+ const recovered=await get("4","dark");assert.equal(recovered.status,"ready");assert.notEqual(recovered.hex,inherited.hex);
+ console.log("THUMBNAIL_INSTALLED_FALLBACK_PASS last good image retained and recovered");
+ await click("Lab");
+ const card=page.getByRole("button",{name:title,exact:true});
+ await card.waitFor();await card.scrollIntoViewIfNeeded();
+ const picture=card.locator("..").locator("img.ar-prototype-thumbnail");
+ await picture.waitFor({state:"visible",timeout:35000});
+ assert.ok(await picture.evaluate(img=>img.complete&&img.naturalWidth>0));
+ const record=await page.evaluate(p=>window.architect.call("architecture.get",p),{projectId:project.id,id});
+ assert.equal(record.revision,"4");assert.equal(record.model.ui.assets?.length??0,0);
+ console.log("THUMBNAIL_INSTALLED_GALLERY_PASS actual gallery image without attached evidence or added revisions");
+ await client.close();client=null;
+ const child=app.process(),exited=once(child,"exit",{signal:AbortSignal.timeout(10000)});
+ const close=page.evaluate(()=>window.architect.windowAction("close")).catch(e=>{if(!/closed|destroyed/i.test(String(e)))throw e;});
+ const [[code,signal]]=await Promise.all([exited,close]);assert.equal(code,0);assert.equal(signal,null);app=null;
+ console.log("THUMBNAIL_INSTALLED_PASS");
+}catch(error){console.error("THUMBNAIL_INSTALLED_FAILED",error);process.exitCode=1;}
+finally{try{if(client)await client.close();if(app)await app.close();}finally{await rm(temp,{recursive:true,force:true,maxRetries:3,retryDelay:200});}}

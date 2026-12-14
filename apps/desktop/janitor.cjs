@@ -120,6 +120,7 @@ class Janitor{
   for(const name of ["completed","reports"]){try{const dir=safeChild(this.paths.crashes,name);await expired(dir,DUMP,policy.crashDays*DAY);}catch{r.skipped++;}}
   await expired(this.paths.mcp,MCP_TMP,DAY);
   await expired(this.paths.cache,/^architect-repository-(?:[0-9a-f]{64}-[0-3]\.json|[0-9a-f-]{36}\.tmp)$/,7*DAY);
+  await expired(this.paths.cache,/^architect-thumbnail-(?:[0-9a-f]{64}\.json|[0-9a-f-]{36}\.tmp)$/,7*DAY);
   if(!this.closed&&this.cache){
    try{
     r.cacheBefore=await this.cache.getCacheSize();

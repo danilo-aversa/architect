@@ -36,9 +36,10 @@ export function Panel({ title, children, collapsible = false, defaultOpen = true
   </section>;
 }
 
-export function SelectableCard({selected,onSelect,title,children,instanceId,onVisible,variant="standard",icon="lab",metadata,preview,disabled=false}: {instanceId?:string; selected?:boolean; onSelect:()=>void; title:string; children?:ReactNode; onVisible?:()=>void; variant?:"standard"|"gallery"; icon?:IconName; metadata?:string; preview?:ReactNode; disabled?:boolean}) {
+export function SelectableCard({selected,onSelect,title,children,instanceId,onVisible,variant="standard",icon="lab",metadata,preview,previewState,disabled=false}: {instanceId?:string; selected?:boolean; onSelect:()=>void; title:string; children?:ReactNode; onVisible?:()=>void; variant?:"standard"|"gallery"; icon?:IconName; metadata?:string; preview?:ReactNode; previewState?:"loading"|"stale"|"unavailable"; disabled?:boolean}) {
   const button=useRef<HTMLButtonElement>(null),notify=useRef(onVisible);
-  const descriptionId=useId();
+  const descriptionId=useId(),statusId=useId();
+  const statusLabel=previewState==="stale"?"Previous preview; current revision not rendered":previewState==="unavailable"?"Preview unavailable":previewState==="loading"?"Rendering preview":undefined;
   notify.current=onVisible;
   const observe=!!onVisible;
   useEffect(()=>{
@@ -55,9 +56,10 @@ export function SelectableCard({selected,onSelect,title,children,instanceId,onVi
     <span className="wb-h3" style={{display:"block"}}>{title}</span>
     {children&&<span className="wb-detail">{children}</span>}
   </button>;
-  return <div data-composition-id={instanceId} className="wb-card wb-card-selectable" data-variant="gallery">
-    <button ref={button} type="button" className="wb-gallery-select" aria-label={title} aria-describedby={children?descriptionId:undefined} disabled={disabled} onClick={onSelect}/>
-    <div className="wb-card-media" inert aria-hidden="true">{preview??<span className="wb-card-media-icon"><Icon name={icon}/></span>}</div>
+  return <div data-composition-id={instanceId} className="wb-card wb-card-selectable" data-variant="gallery" data-preview-state={previewState}>
+    <button ref={button} type="button" className="wb-gallery-select" aria-label={title} aria-describedby={[children?descriptionId:"",statusLabel?statusId:""].filter(Boolean).join(" ")||undefined} title={statusLabel} disabled={disabled} onClick={onSelect}/>
+    <div className="wb-card-media" inert aria-hidden="true">{preview??<span className="wb-card-media-icon"><Icon name={previewState==="loading"?"busy":previewState==="unavailable"?"warning":icon} busy={previewState==="loading"}/></span>}{preview&&previewState==="stale"&&<span className="wb-gallery-preview-state"><Icon name="clock"/></span>}</div>
+    {statusLabel&&<span id={statusId} className="wb-gallery-preview-description">{statusLabel}</span>}
     <span className="wb-card-copy">
       {metadata&&<span className="wb-caption">{metadata}</span>}
       <span className="wb-h3">{title}</span>

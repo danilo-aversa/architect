@@ -261,8 +261,12 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  const [galleryPages,setGalleryPages]=useState<{Study:Page<Entity>|null;Prototype:Page<Entity>|null}>({Study:null,Prototype:null});
  const [galleryEpoch,setGalleryEpoch]=useState(0),[galleryError,setGalleryError]=useState("");
  const [galleryPaging,setGalleryPaging]=useState(false),galleryLoad=useRef(0);
- const [galleryQueue,setGalleryQueue]=useState<Array<{id:string;revision:string}>>([]);
- const [galleryReferences,setGalleryReferences]=useState<Record<string,{revision:string|null;design?:StudioDocument;image?:{mime:string;hex:string;alt:string}}>>({});
+ type GalleryTheme="dark"|"light";
+ type GalleryRequest={projectId:string;id:string;revision:string;theme:GalleryTheme};
+ type GalleryReference=GalleryRequest&{design?:StudioDocument;image?:{mime:string;hex:string;alt:string};status?:"ready"|"stale"|"unavailable";generated?:boolean};
+ const galleryTheme:GalleryTheme=chrome.darkTheme?"dark":"light";
+ const [galleryQueue,setGalleryQueue]=useState<GalleryRequest[]>([]);
+ const [galleryReferences,setGalleryReferences]=useState<Record<string,GalleryReference>>({});
  const [subtype,setSubtype]=useState(""),[surface,setSurface]=useState(""),[task,setTask]=useState(""),[scenarioState,setScenarioState]=useState(""),[viewport,setViewport]=useState(""),[modality,setModality]=useState("");
  const [items,setItems]=useState<Entity[]>([]),[query,setQuery]=useState(""),[archived,setArchived]=useState(initialArchived),[more,setMore]=useState<number|null>(null);
  const [draft,setDraft]=useState<Entity|null>(()=>{if(domain!=="ui"||!initialSource)return null;const next=fresh(projectId);return {...next,name:("Design — "+(initialSource.initialScreen||"Screen")).slice(0,256),kind:"UI pattern",description:"Editable source composition acquired from the native screen.",model:{ui:{...newUiDesign("Prototype"),...initialSource,key:"prototype.ucs."+next.id}}};}),[dirty,setDirty]=useState(domain==="ui"&&!!initialSource),[busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState("");
@@ -297,33 +301,48 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  const visibleGalleryRecords=useMemo(()=>[...(galleryPages.Study?.items??[]),...(galleryPages.Prototype?.items??[])]
   .sort((a,b)=>(b.updatedAt??"").localeCompare(a.updatedAt??"")||a.name.localeCompare(b.name)),[galleryPages]);
 
- const nextReference=galleryQueue[0];
+ const matchesGallery=(entry:GalleryRequest)=>entry.projectId===projectId&&entry.theme===galleryTheme&&visibleGalleryRecords.some(item=>item.id===entry.id&&item.revision===entry.revision);
+ const nextReference=galleryQueue.find(matchesGallery);
+ useEffect(()=>{setGalleryQueue(queue=>queue.filter(matchesGallery));},[projectId,galleryTheme,visibleGalleryRecords]);
  function queueGalleryReference(item:Entity){
-  const revision=item.revision;
-  if(!revision||galleryReferences[item.id]?.revision===revision)return;
-  setGalleryQueue(queue=>queue.some(entry=>entry.id===item.id&&entry.revision===revision)?queue:[...queue,{id:item.id,revision}]);
+  const revision=item.revision,old=galleryReferences[item.id];
+  if(!revision||old?.revision===revision&&old.projectId===projectId&&old.theme===galleryTheme)return;
+  setGalleryQueue(queue=>queue.some(entry=>entry.projectId===projectId&&entry.id===item.id&&entry.revision===revision&&entry.theme===galleryTheme)?queue:[...queue,{projectId,id:item.id,revision,theme:galleryTheme}]);
  }
  useEffect(()=>{
   if(!gallery||draft||!nextReference)return;
   let live=true;
-  const {id,revision}=nextReference;
+  const {id,revision,theme}=nextReference;
   void (async()=>{
-   let reference:{revision:string;design?:StudioDocument;image?:{mime:string;hex:string;alt:string}}={revision};
+   let reference:GalleryReference={...nextReference};
    try{
     const record=await api.call<Entity>("architecture.revision",{projectId,id,revision});
-    if(live&&record.revision===revision){
-     const design=record.model?.ui;
+    if(!live||record.revision!==revision)return;
+    const design=record.model?.ui;
+    if(design?.source?.format==="architect-source-v1"&&api.prototypeThumbnail){
+     reference.generated=true;
+     const raster=await api.prototypeThumbnail({projectId,id,revision,theme});
+     if(raster.revision!==revision||raster.theme!==theme||raster.rootHash!==design.source.rootHash)throw Error("Thumbnail revision changed");
+     reference.status=raster.status;
+     if(raster.hex&&raster.mime)reference.image={hex:raster.hex,mime:raster.mime,alt:record.name};
+    }else{
      if(design?.nodes?.length&&!design.externalComposition)reference.design=design;
-     const asset=design?.assets?.[0];
+     const assets=design?.assets??[],asset=assets[assets.length-1];
      if(asset){
       const raster=await api.call<{mime:string;hex:string}>("architecture.ui.asset.get",{projectId,hash:asset.hash});
       if(raster.hex.length<=2_000_000)reference.image={...raster,alt:asset.caption||record.name};
      }
     }
-   }catch{ /* The saved design remains openable when a thumbnail is unavailable. */ }
-   if(live){
-    setGalleryReferences(previous=>({...previous,[id]:reference}));
-    setGalleryQueue(queue=>queue.slice(1));
+   }catch{reference.status="unavailable";}
+   finally{
+    if(live){
+     setGalleryReferences(previous=>{
+      const old=previous[id];
+      if(reference.status==="unavailable"&&old?.generated&&old.image&&old.projectId===projectId&&old.theme===theme){reference={...reference,generated:true,image:old.image,status:"stale"};}
+      return {...previous,[id]:reference};
+     });
+     setGalleryQueue(queue=>queue.filter(entry=>entry!==nextReference));
+    }
    }
   })();
   return()=>{live=false;};
@@ -500,10 +519,13 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
     {galleryError&&<Layout className="context-tools"><Text role="alert">{galleryError}</Text><Button icon="refresh" onClick={()=>setGalleryEpoch(v=>v+1)}>Retry</Button></Layout>}
     {draft?.model?.ui&&draft.revision?<DesignViewer key={projectId+":"+draft.id} id={draft.id} projectId={projectId} name={draft.name} revision={draft.revision} value={draft.model.ui} onDeleted={()=>{clean();setGalleryEpoch(v=>v+1);}} onOpenSource={id=>void select(id)} onBack={()=>{if(canLeave())clean();}}/>:cards.length?<Layout className="gallery-grid">{cards.map(item=>{
      const reference=galleryReferences[item.id];
-     const current=reference?.revision===item.revision?reference:undefined;
-     const preview=current?.image,design=current?.design;
-     return <SelectableCard key={item.id+":"+item.revision} variant="gallery" title={item.name} icon="view"
-      preview={preview?<PrototypeImage variant="thumbnail" mime={preview.mime} hex={preview.hex} alt=""/>:design?<StudioPlayer value={design} theme="Current" presentationScreen={design.initialScreen||studioFrames(design)[0].name}/>:undefined}
+     const sameScope=reference?.projectId===projectId&&reference.theme===galleryTheme?reference:undefined;
+     const current=sameScope?.revision===item.revision?sameScope:undefined;
+     const pending=galleryQueue.some(entry=>entry.projectId===projectId&&entry.id===item.id&&entry.revision===item.revision&&entry.theme===galleryTheme);
+     const preview=current?.image||(!current&&sameScope?.generated?sameScope.image:undefined),design=current?.design;
+     const previewState=current?.status==="stale"||current?.status==="unavailable"?current.status:!current&&preview?"stale":pending?"loading":undefined;
+     return <SelectableCard key={projectId+":"+item.id+":"+item.revision+":"+galleryTheme} variant="gallery" title={item.name} icon="view" previewState={previewState}
+      preview={preview?<PrototypeImage key={item.revision+":"+galleryTheme+":"+preview.hex.slice(-32)} variant="thumbnail" mime={preview.mime} hex={preview.hex} alt=""/>:design?<StudioPlayer value={design} theme="Current" presentationScreen={design.initialScreen||studioFrames(design)[0].name}/>:undefined}
       disabled={busy} onVisible={()=>queueGalleryReference(item)} onSelect={()=>void select(item.id)}>
 
      </SelectableCard>;

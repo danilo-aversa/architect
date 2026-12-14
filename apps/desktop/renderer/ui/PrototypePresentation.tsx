@@ -13,6 +13,7 @@ type SurfaceState={applied?:boolean;incompatible?:boolean;pathname?:string;searc
 type DiagnosticFinding={rule:string;severity:string;message:string;rect:{x:number;y:number;width:number;height:number}};
 export type RevisionComparisonResult={before:{revision:string;hex:string};after:{revision:string;hex:string};comparison:{status:string;ratio?:number;reason?:string;changedPixels?:number};diff?:string};
 export type PrototypeHost={
+ prototypeThumbnail?:(request:Scope&{revision:string;theme:"dark"|"light"})=>Promise<{status:"ready"|"stale"|"unavailable";revision:string;theme:"dark"|"light";rootHash:string;cached:boolean;mime?:string;hex?:string;renderedRevision?:string;imageRootHash?:string}>;
  prototypeCompareRevisions:(request:Scope&{revision:string;baselineRevision:string;theme:"dark"|"light";viewport:string;parameters?:Record<string,string>})=>Promise<RevisionComparisonResult>;
  prototypeRecord:(request:Scope&{guestId:number;revision:string;action:"start"|"stop"|"cancel"})=>Promise<{recording?:boolean;steps?:unknown[];unsupported?:number;truncated?:boolean}>;
  prototypeDiagnostics:(request:Scope&{guestId:number;revision:string})=>Promise<{revision:string;viewport:{width:number;height:number};findings:DiagnosticFinding[]}>;

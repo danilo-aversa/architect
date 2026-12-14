@@ -131,6 +131,12 @@ jobs:
         env:
           ARCHITECT_TEST_WINDOW_MODE: background
         run: node -e "require('./scripts/desktop-test.cjs').runBoundedDesktopTest(['scripts/lab-library-sync-installed.mjs'],{timeoutMs:100000,idleTimeoutMs:30000}).then(code=>process.exitCode=code)"
+      - name: Installed automatic gallery thumbnails
+        if: github.event_name == 'push' || inputs.profile == 'release'
+        timeout-minutes: 3
+        env:
+          ARCHITECT_TEST_WINDOW_MODE: background
+        run: node -e "require('./scripts/desktop-test.cjs').runBoundedDesktopTest(['scripts/lab-thumbnails-installed.mjs'],{timeoutMs:150000,idleTimeoutMs:55000}).then(code=>process.exitCode=code)"
       - name: Installed executable prototype journeys
         if: github.event_name == 'workflow_dispatch' && inputs.profile == 'release' && inputs.verify_prototypes
         timeout-minutes: 8

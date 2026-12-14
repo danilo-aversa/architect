@@ -341,4 +341,4 @@ async function recordLive(rt,p){
  if(result.steps)return {...result,steps:previewOptions({steps:result.steps}).steps};
  return result;
 }
-module.exports={sourcePreview,captureLive,inspectLive,recordLive};
+module.exports={sourcePreview,captureLive,inspectLive,recordLive,settleAcquisition};
