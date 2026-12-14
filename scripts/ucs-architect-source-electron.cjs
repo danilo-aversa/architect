@@ -29,8 +29,8 @@ if(!process.versions.electron){
    const form={format:"architect-project-composition-v1",projectId,libraryId:m.libraryId,libraryRevision:m.revision,rootId:panel.id,nodes:[panel,heading,field,group,save,cancel,badge]};
    // The current full-layout palette is declared in architect-layout.css.
    const palette={
-    light:{background:"rgb(243, 245, 249)",panel:"rgb(249, 250, 253)",buttonBg:"rgb(63, 84, 184)"},
-    dark:{background:"rgb(23, 27, 36)",panel:"rgb(28, 34, 48)",buttonBg:"rgb(165, 181, 255)"}
+    light:{background:"rgb(243, 244, 246)",panel:"rgb(236, 238, 242)",buttonBg:"rgb(63, 84, 184)"},
+    dark:{background:"rgb(23, 25, 30)",panel:"rgb(29, 32, 38)",buttonBg:"rgb(165, 181, 255)"}
    };
    const evidence={};
    for(const theme of ["light","dark"]){
