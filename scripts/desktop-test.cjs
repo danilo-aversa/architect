@@ -1,5 +1,6 @@
 const assert=require("node:assert/strict");
 const {spawn,spawnSync}=require("node:child_process");
+const {once}=require("node:events");
 const {createWriteStream,mkdtempSync,rmSync}=require("node:fs");
 const {finished}=require("node:stream/promises");
 const {writeFile}=require("node:fs/promises");
@@ -88,6 +89,29 @@ function runBoundedDesktopTest(args,{timeoutMs,idleTimeoutMs,env=process.env,log
   }
  });
 }
+// ElectronApplication.close() waits for Playwright's target/session bookkeeping.
+// A crashed/replaced guest can leave that bookkeeping pending. The native close
+// request plus the owned OS child's exit is the actual shutdown contract.
+async function closeDesktopWindow(child,requestClose,{timeoutMs=10000}={}){
+ assert.ok(child?.pid&&child.exitCode===null&&child.signalCode===null,"Desktop process must be running before shutdown");
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),timeoutMs);
+ const exited=once(child,"exit",{signal:controller.signal});
+ // Subscribe before dispatch. A successful OS exit must not depend on a
+ // renderer/CDP promise that can be stranded by destruction of its target.
+ const request=Promise.resolve().then(requestClose).catch(error=>{
+  if(!/target.*closed|context.*destroyed|browser.*closed|connection.*closed|page.*closed/i.test(String(error)))throw error;
+ });
+ try{
+  const [code,signal]=await Promise.race([exited,request.then(()=>exited)]);
+  assert.equal(signal,null,"Desktop was terminated instead of exiting normally");
+  assert.equal(code,0,"Desktop did not exit successfully");
+  return {code,signal};
+ }catch(error){
+  if(controller.signal.aborted)throw Error("Native desktop exit exceeded "+timeoutMs+" ms",{cause:error});
+  throw error;
+ }finally{clearTimeout(timer);controller.abort();}
+}
 function headlessBrowserOptions(){
  const executablePath=process.env.UX_BROWSER_EXECUTABLE;
  return {headless:true,...(executablePath?{executablePath}:process.platform==="win32"?{channel:"msedge"}:{})};
@@ -152,4 +176,4 @@ async function confirmRendererAction(page,action,accept,expected){
   try{await probe.evaluate(probe=>probe.restore());}finally{await probe.dispose();}
  }
 }
-module.exports={desktopTestEnvironment,runElectronFixture,runBoundedDesktopTest,headlessBrowserOptions,openAuthoringFixture,openDesignLibrary,captureDesktopPage,confirmDesktopAction,confirmRendererAction};
+module.exports={desktopTestEnvironment,runElectronFixture,runBoundedDesktopTest,closeDesktopWindow,headlessBrowserOptions,openAuthoringFixture,openDesignLibrary,captureDesktopPage,confirmDesktopAction,confirmRendererAction};
