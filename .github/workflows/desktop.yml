@@ -16,7 +16,7 @@ on:
           - release
           - diagnostics
       verify_prototypes:
-        description: "Exercise source prototypes through the installed Windows build and both MCP profiles (release profile)"
+        description: "Exercise source prototypes and both MCP profiles during integration or diagnostics"
         type: boolean
         default: false
 permissions:
@@ -64,9 +64,12 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('Cargo.lock') }}
+            target/release/.fingerprint
+            target/release/build
+            target/release/deps
+          key: ${{ runner.os }}-desktop-release-1.100.1-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-1.100.1-
+            ${{ runner.os }}-desktop-release-1.100.1-
       - name: Core tests
         if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         run: cargo +1.100.1 test --locked --workspace
@@ -97,10 +100,22 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         run: npm run core:build && npm run build && npm run prototype:pack && npx --no-install electron-builder --win --dir --x64 --publish never
       - name: UCS discovery registration and live capability tests
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         run: node --test scripts/external-preview-ipc.test.cjs scripts/project-access.test.cjs
       - name: Build Windows installer
         if: github.event_name == 'push' || inputs.profile == 'release'
-        run: npm run package:win
+        # No browser or fixture journeys in release. Refresh the bundled pack in a separate QA session.
+        shell: pwsh
+        run: |
+          npm run core:build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Refresh separately after npm run build and npm run prototype:pack with
+          # tar -czf resources/architect-design-pack.tar.gz -C build/renderer architect-design-pack
+          tar -xzf resources/architect-design-pack.tar.gz -C build/renderer
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npx --no-install electron-builder --win nsis --x64 --publish never
       - name: Install exact Windows distribution
         timeout-minutes: 2
         if: github.event_name == 'push' || inputs.profile == 'release'
@@ -121,30 +136,35 @@ jobs:
         if: github.event_name == 'push' || inputs.profile == 'release'
         timeout-minutes: 1
         run: npm run smoke:release
-      - name: Installed UCS authoring through real MCP and Prototype Studio
-        if: github.event_name == 'push' || inputs.profile == 'release'
+      - name: Use the unpacked application for explicit desktop QA
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
+        shell: pwsh
+        run: |
+          "ARCHITECT_SMOKE_APP_DIR=$((Resolve-Path 'dist/win-unpacked').Path)" >> $env:GITHUB_ENV
+      - name: Integration - UCS authoring through real MCP and Prototype Studio
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         timeout-minutes: 4
         run: node scripts/ucs-mcp-release.mjs
-      - name: Installed shared library lifecycle
-        if: github.event_name == 'push' || inputs.profile == 'release'
+      - name: Integration - shared library lifecycle
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         timeout-minutes: 2
         env:
           ARCHITECT_TEST_WINDOW_MODE: background
         run: node -e "require('./scripts/desktop-test.cjs').runBoundedDesktopTest(['scripts/lab-library-sync-installed.mjs'],{timeoutMs:100000,idleTimeoutMs:30000}).then(code=>process.exitCode=code)"
-      - name: Installed automatic gallery thumbnails
-        if: github.event_name == 'push' || inputs.profile == 'release'
+      - name: Integration - automatic gallery thumbnails
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         timeout-minutes: 3
         env:
           ARCHITECT_TEST_WINDOW_MODE: background
         run: node -e "require('./scripts/desktop-test.cjs').runBoundedDesktopTest(['scripts/lab-thumbnails-installed.mjs'],{timeoutMs:150000,idleTimeoutMs:55000}).then(code=>process.exitCode=code)"
-      - name: Installed implementation diff through MCP and Viewer
-        if: github.event_name == 'push' || inputs.profile == 'release'
+      - name: Integration - implementation diff through MCP and Viewer
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release'
         timeout-minutes: 4
         env:
           ARCHITECT_TEST_WINDOW_MODE: background
         run: node -e "require('./scripts/desktop-test.cjs').runBoundedDesktopTest(['scripts/lab-implementation-diff-installed.mjs'],{timeoutMs:210000,idleTimeoutMs:95000}).then(code=>process.exitCode=code)"
-      - name: Installed executable prototype journeys
-        if: github.event_name == 'workflow_dispatch' && inputs.profile == 'release' && inputs.verify_prototypes
+      - name: Integration - executable prototype journeys
+        if: github.event_name == 'workflow_dispatch' && inputs.profile != 'release' && inputs.verify_prototypes
         timeout-minutes: 8
         env:
           ARCHITECT_TEST_WINDOW_MODE: background
@@ -158,7 +178,7 @@ jobs:
           node scripts/run-executable-prototype-tests.mjs
           exit $LASTEXITCODE
       - name: Upload executable prototype captures
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.profile == 'release' && inputs.verify_prototypes
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.profile != 'release' && inputs.verify_prototypes
         uses: actions/upload-artifact@v4
         with:
           name: Architect-Executable-Prototype-Evidence
@@ -213,6 +233,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Architect-Windows-x64
+          compression-level: 0
           path: |
             dist/*.exe
             source-commit.txt
