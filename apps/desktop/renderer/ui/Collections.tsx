@@ -1,18 +1,19 @@
 import { useId, useState, type ReactNode, type ComponentPropsWithoutRef } from "react";
+import {Icon as OutlineIcon} from "./OutlineIcon.js";
 import { Button } from "./Buttons.js";
 import { Icon, IconButton, type IconName } from "./Icon.js";
 
 /** Record row. label and extra must be non-interactive; put independent actions beside the row. */
 export function ListRow({label,detail,icon,selected,onClick,extra,className="",children,depth=0,disabled=false,...props}:{
   label?:ReactNode;detail?:string;icon?:IconName;selected?:boolean;onClick?:()=>void;extra?:ReactNode;className?:string;
-  children?:ReactNode;depth?:number;disabled?:boolean;
+  "data-architect-id"?:string;"data-architect-instance"?:string;children?:ReactNode;depth?:number;disabled?:boolean;
 } & Omit<ComponentPropsWithoutRef<"button">,"children"|"onClick"|"disabled"|"style">){
   const level=Math.max(0,Math.min(5,Math.floor(depth)));
   const contents=<>{icon&&<Icon name={icon}/>}<span className="wb-list-row-text">{children??<><strong title={typeof label==="string"?label:undefined}>{label}</strong>{detail&&<span className="wb-caption">{detail}</span>}</>}</span>{extra}</>;
-  return onClick?<Button {...props} className={"wb-list-row ar-record-row "+className} data-depth={level} aria-pressed={selected} disabled={disabled} onClick={onClick}>{contents}</Button>:<div className={"wb-list-row ar-record-row "+className} data-depth={level} data-selected={!!selected}>{contents}</div>;
+  return onClick?<Button {...props} className={"wb-list-row ar-record-row "+className} data-depth={level} aria-pressed={selected} disabled={disabled} onClick={onClick}>{contents}</Button>:<div data-architect-id={props["data-architect-id"]} data-architect-instance={props["data-architect-instance"]} className={"wb-list-row ar-record-row "+className} data-depth={level} data-selected={!!selected}>{contents}</div>;
 }
 
-export type AccordionItem={id:string;label:string;content:ReactNode;disabled?:boolean;leading?:ReactNode;icon?:IconName;iconOnly?:boolean};
+export type AccordionItem={anchor?:string;outline?:boolean;id:string;label:string;content:ReactNode;disabled?:boolean;leading?:ReactNode;icon?:IconName;iconOnly?:boolean};
 /** The consumer owns open IDs; no owner data is mutated by expanding a group. */
 export function Accordion({label,items,opened,onChange,multiple=false,instanceId,variant="standard"}:{instanceId?:string;
   label:string;items:readonly AccordionItem[];opened:readonly string[];onChange:(ids:string[])=>void;multiple?:boolean;variant?:"standard"|"tree";
@@ -25,9 +26,9 @@ export function Accordion({label,items,opened,onChange,multiple=false,instanceId
     const active=expanded.includes(item.id),id=prefix+"-"+index;
     return <div className="wb-accordion-item" key={item.id}>
       <div className="wb-accordion-header">
-       <Button id={id+"-trigger"} className="wb-accordion-trigger" presentation={item.iconOnly?"icon":"standard"}
+       <Button data-architect-id={item.anchor} id={id+"-trigger"} className="wb-accordion-trigger" presentation={item.iconOnly?"icon":"standard"}
         aria-label={item.iconOnly?(active?"Collapse ":"Expand ")+item.label:undefined} title={item.iconOnly?(active?"Collapse ":"Expand ")+item.label:undefined}
-        aria-expanded={active} aria-controls={id} icon="next" disabled={item.disabled} onClick={()=>toggle(item.id)}>{!item.iconOnly&&<>{item.icon&&<Icon name={item.icon}/>}<span>{item.label}</span></>}</Button>
+        aria-expanded={active} aria-controls={id} icon="next" disabled={item.disabled} onClick={()=>toggle(item.id)}>{!item.iconOnly&&<>{item.icon&&(item.outline?<OutlineIcon name={item.icon}/>:<Icon name={item.icon}/>)}<span>{item.label}</span></>}</Button>
        {item.leading}
       </div>
       <div id={id} className="wb-accordion-content" role="region" aria-labelledby={id+"-trigger"} data-expanded={active} aria-hidden={!active} inert={!active}><div className="wb-accordion-inner">{item.content}</div></div>

@@ -8,7 +8,7 @@
 .spatial-master-detail[data-spatial-mode=detail]>.spatial-detail{grid-column:1}
 .spatial-master-detail[data-spatial-mode=index]>.spatial-index{border:0}
 .spatial-master-detail .spatial-header{box-sizing:border-box;display:flex;align-items:center;gap:8px;flex:none;min-width:0;min-height:var(--sp-header);padding:10px 14px;background:var(--wb-surface,#1d2026);border:0;border-bottom:var(--sp-divider) solid var(--ax-section-outline,var(--wb-border-subtle,#3b3f48))}
-.spatial-master-detail .spatial-detail-header{padding-inline:20px;gap:10px}
+.spatial-master-detail .spatial-detail-header{padding-inline:var(--sp-header-inline);gap:10px}
 .spatial-master-detail .spatial-index-scroll,.spatial-master-detail .spatial-detail-scroll{flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .spatial-master-detail .spatial-detail-scroll{scroll-padding:18px 0}
 .spatial-master-detail .spatial-article{box-sizing:border-box;width:min(100%,var(--sp-article-max));margin-inline:auto;display:grid;align-content:start;min-width:0;gap:var(--sp-article-gap);padding:var(--sp-article-padding)}

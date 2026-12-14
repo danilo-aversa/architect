@@ -1,0 +1,171 @@
+.workspace-experience{color:var(--wb-fg);background:var(--wb-canvas)}
+
+.workspace-experience{--wx-motion:200ms;--wx-radius:12px;--ar-motion:160ms}
+.wx-outline-icon{width:1em;height:1em;flex:none;vertical-align:-.125em;display:inline-block}
+.wb-shell .workspace-experience>.top{background:var(--wb-surface);border-bottom-color:color-mix(in srgb,var(--wb-border-subtle) 70%,transparent)}
+.wb-shell .workspace-experience .sidebar{background:var(--wb-surface);border-inline-end-color:color-mix(in srgb,var(--wb-border-subtle) 70%,transparent)}
+.wb-shell .workspace-experience .sidebar .ar-nav-button{border-radius:8px}
+.wb-shell .workspace-experience .sidebar .ar-nav-button[aria-current=page]{background:var(--wb-selection)}
+.wb-shell .workspace-experience .ar-tab-chrome{background:var(--wb-surface);min-height:48px}
+.wb-shell .workspace-experience .ar-tab-chrome .wb-browser-tab[data-active=true]{background:var(--wx-tab-active)}
+.wb-shell .workspace-experience .ar-tab-chrome .wb-browser-tab[data-active=true]::before,.wb-shell .workspace-experience .ar-tab-chrome .wb-browser-tab[data-active=true]::after{color:var(--wx-tab-active)}
+.wb-shell .workspace-experience .wx-tool.wb-button{width:34px;min-width:34px;min-height:34px;height:34px;padding:0;background:transparent;border:1px solid transparent;border-radius:7px;color:var(--wb-secondary)}
+.wb-shell .workspace-experience .wx-tool.wb-button:not(:disabled):hover{background:var(--wb-hover);color:var(--wb-fg)}
+.wb-shell .workspace-experience .wx-tool.wb-button[aria-pressed=true]{background:var(--wb-selection);color:var(--wb-accent);border-color:transparent}
+.workspace-experience .wx-tool>.wb-icon{width:17px;height:17px}
+.wb-shell .workspace-experience :is(.wx-tool,.wx-status-control,.wx-bell,.wx-notice-open):focus-visible{outline:2px solid var(--wb-focus);outline-offset:-2px}
+.wb-shell .workspace-experience>.status{background:var(--wb-surface);height:36px;min-height:36px;font-size:12px}
+.wb-shell .workspace-experience :is(.wx-status-control,.wx-bell).wb-button{height:30px;min-height:30px;font-size:12px}
+.workspace-experience .wx-status-core{font-size:12px}
+.workspace-experience .wx-unread-count{font-size:12px;min-width:19px;height:19px}
+.workspace-experience .wx-drawer{background:var(--wb-raised);border-radius:12px;border:1px solid var(--wb-border-subtle);box-shadow:0 20px 64px rgb(0 0 0 / 23%),0 4px 12px rgb(0 0 0 / 10%)}
+.workspace-experience .wx-drawer[data-docked=true]{box-shadow:none}
+.workspace-experience dialog.wx-drawer[open]{inset:56px 10px 46px auto}
+.workspace-experience dialog.wx-drawer::backdrop{background:var(--ax-modal-scrim);backdrop-filter:blur(2px);transition:opacity var(--wx-motion) ease}
+.workspace-experience .wx-drawer-header{background:var(--ax-section-header);border-bottom:1px solid var(--ax-section-separator);padding:13px 16px;min-height:60px}
+.workspace-experience .wx-drawer-header h2{font-size:16px!important;font-weight:600!important}
+.workspace-experience .wx-drawer-heading-icon{width:28px;height:28px;border-radius:7px;background:transparent;color:var(--wb-secondary)}
+.workspace-experience .wx-drawer-heading-icon>.wb-icon{width:20px;height:20px}
+.workspace-experience .wx-drawer-footer{background:var(--ax-section-footer);border-top:1px solid var(--ax-section-separator)}
+.workspace-experience .wx-detail{gap:20px;padding:24px}
+.workspace-experience .wx-detail h2{font-size:22px!important;font-weight:600!important}
+.workspace-experience .wx-detail-grid{background:var(--wb-surface);border:0;padding:16px;border-radius:8px}
+.workspace-experience .wx-detail-field strong{font-size:14px;font-weight:500}
+.workspace-experience .wx-detail-section{border-top:1px solid color-mix(in srgb,var(--wb-border-subtle) 70%,transparent)}
+.workspace-experience .wx-detail-section h3{font-size:14px!important;font-weight:600!important}
+.workspace-experience .wx-detail p,.workspace-experience .wx-detail .wb-markdown li{font-size:14px;line-height:1.55}
+.workspace-experience .wx-inbox{padding:16px;gap:16px}
+.workspace-experience .wx-notice-list{gap:4px}
+.workspace-experience .wx-notice{grid-template-columns:minmax(0,1fr) 44px;align-items:stretch;gap:0;padding:0;border:1px solid transparent;border-radius:9px;background:transparent;transition:background-color 140ms ease;min-width:0}
+.workspace-experience .wx-notice[data-unread=true]{background:color-mix(in srgb,var(--wb-accent) 6%,var(--wb-raised))}
+.workspace-experience .wx-notice:is(:hover,:focus-within){background:var(--wb-hover)}
+.workspace-experience .wx-notice[data-unread=true]:is(:hover,:focus-within){background:color-mix(in srgb,var(--wb-accent) 8%,var(--wb-hover))}
+.wb-shell .workspace-experience .wx-notice-open.wb-button{grid-template-columns:26px minmax(0,1fr) 8px;align-items:start;gap:10px;width:100%;height:100%;min-height:76px;padding:12px 0 12px 12px;margin:0;border:0;border-radius:8px 0 0 8px;background:transparent;box-shadow:none;text-decoration:none}
+.wb-shell .workspace-experience .wx-notice-open.wb-button:is(:hover,:active,:focus-visible){background:transparent!important;box-shadow:none}
+.workspace-experience .wx-notice-action{display:grid;place-items:start center;padding:8px 4px 0 0;min-width:0}
+.workspace-experience .wx-notice-action>.wb-tooltip-anchor{display:flex;align-items:center;justify-content:center;min-height:34px}
+.workspace-experience .wx-notice-copy strong{font-size:14px;font-weight:550}
+.workspace-experience .wx-notice-copy>span{font-size:13px;font-weight:400}
+.workspace-experience .wx-notice-copy small{font-size:12px}
+.workspace-experience .wx-notice-icon{width:26px;height:26px;border-radius:6px;background:transparent}
+.workspace-experience .wx-notice-icon>.wb-icon{width:18px;height:18px}
+.workspace-experience .wx-notice-dot{margin-top:7px}
+.workspace-experience .wx-segmented{background:var(--wb-surface);border-color:transparent}
+.wb-shell .workspace-experience .wx-segmented>.wb-button{min-height:30px;font-size:13px}
+@media(max-width:760px){.workspace-experience dialog.wx-drawer[open]{inset:48px 0 36px auto;border-radius:0}.workspace-experience .wx-detail{padding:18px}}
+@media(prefers-reduced-motion:reduce){.workspace-experience *{animation-duration:0ms!important;transition-duration:0ms!important}}
+
+/* AX-09.1: every pixel inside the notification belongs to its primary action
+   or to the independent secondary action. The containing surface alone paints hover. */
+.workspace-experience .wx-notice[data-unread=false]{grid-template-columns:minmax(0,1fr)}
+.wb-shell .workspace-experience .wx-notice[data-unread=false] .wx-notice-open.wb-button{padding-inline-end:12px;border-radius:8px}
+.workspace-experience .wx-notice-action{padding:0;display:flex;align-items:stretch;justify-content:stretch;min-height:100%}
+.workspace-experience .wx-notice-action>.wb-tooltip-anchor{display:flex;width:100%;height:100%;align-items:stretch}
+.wb-shell .workspace-experience .wx-notice-action .wx-tool.wb-button{width:100%;height:100%;min-height:44px;min-width:44px;border:0;border-radius:0 8px 8px 0;background:transparent;align-content:start;padding-top:14px}
+.wb-shell .workspace-experience .wx-notice-action .wx-tool.wb-button:is(:hover,:active){background:transparent;box-shadow:none;color:var(--wb-accent)}
+
+/* Use the same visual affordance for native icon-only shell actions. */
+.wb-shell .workspace-experience .nav-toggle>.wb-button{border-color:transparent;background:transparent}
+.wb-shell .workspace-experience .nav-toggle>.wb-button:not(:disabled):hover{background:var(--wb-hover)}
+.workspace-experience .wx-notice{border:0}
+.wb-shell .workspace-experience .wx-notice-open.wb-button{min-height:80px}
+.wb-shell .workspace-experience .wx-notice-open.wb-button:focus-visible{outline:2px solid var(--wb-focus);outline-offset:-2px}
+.wb-shell .workspace-experience .wx-notice-action .wx-tool.wb-button:focus-visible{outline:2px solid var(--wb-focus);outline-offset:-2px}
+
+/* Drawer overlays are modal; a pinned contextual rail deliberately has no scrim.
+   Keep the dimmed backdrop out of the hit-testing surface of the drawer. */
+.wb-shell .workspace-experience .wx-drawer-header .wx-tool.wb-button:not(:disabled):hover{background:var(--ax-header-hover)}
+.workspace-experience dialog.wx-drawer[data-open=false]::backdrop{opacity:0}
+@media(prefers-reduced-motion:reduce){.workspace-experience dialog.wx-drawer::backdrop{backdrop-filter:none;transition:none}}
+
+/* Operational drawer actions: shared surface, no duplicate modal or editor. */
+.wx-operations{display:grid;gap:10px;min-width:0}
+.wx-operation-actions{display:flex;flex-wrap:wrap;gap:7px}
+.wb-shell .workspace-experience .wx-operation-button.wb-button{min-height:34px;height:auto;padding:6px 10px;gap:7px;background:var(--wb-surface);border:1px solid var(--wb-border-subtle);font-size:13px;font-weight:500;justify-content:center}
+.wb-shell .workspace-experience .wx-operation-button.wb-button:hover{background:var(--wb-hover)}
+.wx-next-action{display:grid;gap:7px;padding:14px 16px;background:color-mix(in srgb,var(--wb-accent) 7%,var(--wb-surface));border-radius:8px}
+.workspace-experience .wx-next-action h3{font-size:13px!important;font-weight:600!important;color:var(--wb-accent)!important}
+.wx-operation-form{display:grid;gap:12px;padding:14px;background:var(--wb-surface);border:1px solid var(--wb-border-subtle);border-radius:10px;min-width:0}
+.workspace-experience .wx-operation-form h3{font-size:15px!important;font-weight:600!important}
+.wx-operation-form textarea{height:auto;min-width:0;width:100%;resize:vertical;max-height:360px;line-height:1.45;padding:9px;font:inherit;font-size:13px}
+.wx-form-label{display:grid;gap:6px;font-size:12px;color:var(--wb-secondary)}
+.wx-form-label .wb-input{width:100%;min-width:0}
+.wx-choice-group{display:flex;flex-wrap:wrap;gap:6px}
+.wb-shell .workspace-experience :is(.wx-choice-group,.wx-operation-footer)>.wb-button{font-size:13px;min-height:34px;height:auto}
+.wb-shell .workspace-experience .wx-choice-group>.wb-button[aria-pressed=true]{background:var(--wb-selection);border-color:var(--wb-border);color:var(--wb-fg)}
+.wx-operation-footer{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap}
+.wx-operation-note,.workspace-experience .wx-operation-note{font-size:12px;line-height:1.5;color:var(--wb-muted);margin:0}
+.wx-operation-feedback{font-size:13px;color:var(--wb-success);overflow-wrap:anywhere}
+.wx-operation-feedback.error{color:var(--wb-danger)}
+.wx-assignment-choices{display:grid;gap:3px;max-height:220px;overflow:auto;overscroll-behavior:contain}
+.wb-shell .workspace-experience :is(.wx-choice-row,.wx-review-row).wb-button{width:100%;height:auto;display:flex;align-items:center;justify-content:space-between;text-align:left;gap:8px;padding:10px;border:0;border-radius:8px;background:transparent;color:var(--wb-fg);text-decoration:none;min-height:44px}
+.wb-shell .workspace-experience :is(.wx-choice-row,.wx-review-row).wb-button:hover{background:var(--wb-hover)}
+.wb-shell .workspace-experience .wx-choice-row[aria-pressed=true]{background:var(--wb-selection);color:var(--wb-fg)}
+.wx-choice-row>span,.wx-review-row>span:first-child{display:grid;gap:4px;min-width:0;flex:1}
+.wx-choice-row strong,.wx-review-row strong{font-size:13px;font-weight:500;overflow-wrap:anywhere}
+.wx-choice-row small,.wx-review-row small{font-size:12px;color:var(--wb-muted);white-space:normal}
+.wx-review-list{gap:9px}
+.wx-review-list>.wx-segmented{justify-self:start}
+.wx-review-status{font-size:12px;color:var(--wb-muted);text-align:right;max-width:90px;white-space:normal}
+.wx-review-status[data-state=Accepted]{color:var(--wb-success)}
+.wx-review-status[data-state="Changes requested"]{color:var(--wb-warning)}
+.wx-review-status[data-state=Pending]{color:var(--wb-info)}
+.wb-shell .workspace-experience .wx-command-trigger.wb-button{height:34px;min-height:34px;min-width:34px;width:34px;background:transparent;border:0;color:var(--wb-secondary);border-radius:7px;margin-inline:8px}
+.wb-shell .workspace-experience .wx-command-trigger.wb-button:hover{background:var(--wb-hover);color:var(--wb-fg)}
+.workspace-experience .wb-command-trigger{margin-inline-start:auto}
+.wb-shell .workspace-experience .wx-command-palette{width:min(600px,calc(100vw - 32px));max-height:calc(100vh - 60px);padding:16px;background:var(--wb-raised);color:var(--wb-fg);border:1px solid var(--wb-border-subtle);border-radius:12px;box-shadow:0 20px 60px rgb(0 0 0 / 22%)}
+.workspace-experience .wx-command-palette::backdrop{background:var(--ax-modal-scrim);backdrop-filter:blur(2px)}
+.workspace-experience .wx-command-palette .wb-command-results{max-height:min(350px,50vh);overflow:auto}
+.wb-shell .workspace-experience .wx-command-palette .wb-command-item{min-height:42px;background:transparent;border-color:transparent;text-align:start}
+.wb-shell .workspace-experience .wx-command-palette .wb-command-item[data-highlighted=true]{background:var(--wb-selection)}
+@media(prefers-reduced-motion:reduce){.workspace-experience .wx-command-palette::backdrop{backdrop-filter:none}}
+
+/* An active quick form occupies the existing drawer, rather than nesting an editor in it. */
+.workspace-experience .wx-detail:has(>.wx-operations[data-mode]:not([data-mode=idle])){gap:16px}
+.workspace-experience .wx-detail:has(>.wx-operations[data-mode]:not([data-mode=idle]))>:not(h2):not(.wx-operations):not(.wx-inline-warning){display:none}
+.workspace-experience .wx-drawer:has(.wx-operations[data-mode]:not([data-mode=idle]))>.wx-drawer-footer{display:none}
+.workspace-experience .wx-operations[data-mode]:not([data-mode=idle]) .wx-operation-form{padding:14px;gap:10px}
+.workspace-experience .wx-operation-form .wx-operation-footer{position:sticky;bottom:0;z-index:2;background:var(--wb-surface);padding:8px 0 2px;border-top:1px solid var(--wb-border-subtle)}
+.workspace-experience .wx-assignment-choices{max-height:160px}
+.workspace-experience .wx-review-receipt{font-size:12px;color:var(--wb-secondary);line-height:1.4}
+.workspace-experience .wx-drawer-body{scroll-padding-bottom:60px}
+.workspace-experience .wx-operation-note{font-size:12px!important}
+.workspace-experience .wx-operation-feedback{font-size:13px!important}
+.workspace-experience .wb-command-trigger{-webkit-app-region:no-drag;margin-inline-start:auto}
+.workspace-experience .wb-command-trigger~.window-controls{margin-inline-start:0;margin-left:0}
+.workspace-experience .wx-command-palette .wx-search-note{font-size:12px;color:var(--wb-secondary);padding:6px 0}
+
+.wb-shell .workspace-experience .ar-tab-actions .ov-resume.wb-button{min-height:34px;padding:4px 8px;gap:6px;background:transparent;color:var(--wb-secondary);border:0;border-radius:7px;text-decoration:none;font-size:13px}
+.wb-shell .workspace-experience .ar-tab-actions .ov-resume.wb-button:hover{background:var(--wb-hover);color:var(--wb-fg)}
+
+/* AI-first: manual intervention is secondary and explicitly revealed. */
+.workspace-experience .wx-operations .wx-advanced-actions{padding:10px;border-radius:8px;background:var(--wb-surface);gap:7px}
+.wb-shell .workspace-experience .wx-operation-actions>.wx-operation-button.wb-button{background:transparent;border-color:transparent;color:var(--wb-secondary)}
+.wb-shell .workspace-experience .wx-operation-actions>.wx-operation-button.wb-button:hover{background:var(--wb-hover);color:var(--wb-fg)}
+.wb-shell .workspace-experience .wx-supervision-row.wb-button{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:42px;height:auto;padding:9px 10px;text-align:start;border:0;border-radius:7px;background:transparent;color:var(--wb-fg);text-decoration:none}
+.wb-shell .workspace-experience .wx-supervision-row.wb-button:hover{background:var(--wb-hover)}
+.wx-supervision-row>span{min-width:0;display:grid;gap:4px;flex:1}
+.wx-supervision-row strong{font-weight:500;font-size:14px;white-space:normal;overflow-wrap:anywhere}
+.wx-supervision-row small{font-size:12px;color:var(--wb-secondary)}
+.wx-supervision-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 12px;padding:14px;background:var(--wb-surface);border-radius:8px}
+.wx-supervision-summary strong{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums}
+.wx-supervision-summary span{font-size:13px;color:var(--wb-secondary);align-self:center}
+
+.wx-supervision-summary{gap:16px}
+.wx-supervision-summary>div{display:grid;align-content:start;gap:4px;min-width:0}
+.wx-supervision-summary strong{font-size:30px;font-weight:600;line-height:1.15;letter-spacing:-.03em}
+.wx-supervision-summary span{font-size:12px;line-height:1.4}
+.wx-session-empty{padding-block:28px;gap:8px}
+.wx-session-empty small{font-size:12px;color:var(--wb-secondary)}
+
+/* Session checkpoint metadata remains readable at the same scale as other operational metadata. */
+.workspace-experience [data-architect-id="session.brief"] .wx-detail-kicker>small{font-size:12px;line-height:1.4;color:var(--wb-secondary)}
+
+/* Animated Advanced disclosure. Keep collapsed controls inert immediately,
+   and preserve the original gap only inside the expanding surface. */
+.wx-operations-idle{display:grid;min-width:0}
+.wx-advanced-disclosure{display:grid;grid-template-rows:0fr;min-width:0;opacity:0;visibility:hidden;transition:grid-template-rows 190ms cubic-bezier(.2,.8,.2,1),opacity 150ms ease,visibility 0s linear 190ms}
+.wx-advanced-disclosure[data-expanded=true]{grid-template-rows:1fr;opacity:1;visibility:visible;transition-delay:0s}
+.wx-advanced-disclosure-inner{overflow:hidden;min-block-size:0;min-inline-size:0}
+.wx-advanced-disclosure-inner>.wx-advanced-actions{margin-top:10px}
+@media(prefers-reduced-motion:reduce){.wx-advanced-disclosure{transition:none!important}}

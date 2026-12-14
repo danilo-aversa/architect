@@ -17,6 +17,7 @@ export async function openWorkspace(page,name){
   if(!await tab(name).isVisible())await button("Knowledge").click();
   await tab(name).click();
  }else if(overviewViews.has(name)){
+  name=name==="Work items"?"Tasks":name==="Chat Coordinator"?"Coordinator":name;
   if(!await tab(name).isVisible())await button("Overview").click();
   await tab(name).click();
  }else if(name==="Repository"||name==="GitHub"){

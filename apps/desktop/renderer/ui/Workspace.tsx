@@ -3,6 +3,7 @@ import {Icon,type IconName} from "./Icon.js";
 import {Button} from "./Buttons.js";
 import {EmptyState} from "./Surfaces.js";
 import {BrowserTabs,type WorkspaceTabOptions} from "./Navigation.js";
+import {requestOperationalLeave} from "./OperationalModel.js";
 type Leave=()=>boolean;
 type Navigation={register:(leave:Leave)=>()=>void;request:()=>boolean};
 const WorkspaceContext=createContext<Navigation|null>(null);
@@ -12,24 +13,27 @@ export function WorkspaceNavigation({children}:{children:ReactNode}){
  const current=useRef<Leave|null>(null);
  const value=useMemo<Navigation>(()=>({
   register(leave){current.current=leave;return()=>{if(current.current===leave)current.current=null;}},
-  request(){return current.current?.()??true;}
+  request(){return requestOperationalLeave()&&(current.current?.()??true);}
  }),[]);
  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
 export function useWorkspaceNavigation(){const value=useContext(WorkspaceContext);if(!value)throw Error("Missing workspace navigation");return value.request;}
-export function WorkspacePage({title,onClose,canLeave,closeDisabled=false,children,headerActions,tabs,subtitle,className="",hidden=false,managed=true,instanceId}:{title:string;instanceId?:string;headerActions?:ReactNode;tabs?:WorkspaceTabOptions;subtitle?:string;onClose?:()=>void;canLeave?:()=>boolean;closeDisabled?:boolean;children:ReactNode;className?:string;hidden?:boolean;managed?:boolean}){
+export function WorkspacePage({title,onClose,canLeave,closeDisabled=false,children,headerActions,tabs,subtitle,className="",hidden=false,managed=true,instanceId,"data-architect-id":anchorId}:{"data-architect-id"?:string;title:string;instanceId?:string;headerActions?:ReactNode;tabs?:WorkspaceTabOptions;subtitle?:string;onClose?:()=>void;canLeave?:()=>boolean;closeDisabled?:boolean;children:ReactNode;className?:string;hidden?:boolean;managed?:boolean}){
  const navigation=useContext(WorkspaceContext);
  const leave=useRef<Leave>(()=>true);
  leave.current=()=>{if(closeDisabled||canLeave&&!canLeave())return false;onClose?.();return true;};
  const heading=useRef<HTMLHeadingElement>(null);
  const panelId=useId();
  useLayoutEffect(()=>{if(!managed||hidden)return;const release=navigation?.register(()=>leave.current());heading.current?.focus({preventScroll:true});return release;},[navigation,managed,hidden]);
- return <section data-composition-id={instanceId} className={"ar-workspace-page "+className} aria-label={title} hidden={hidden}>
-  <header className="ar-page-header" data-tabbed={!!tabs}>
+ return <section data-architect-id={anchorId} data-composition-id={instanceId} className={"ar-workspace-page "+className} aria-label={title} hidden={hidden}>
+  {tabs?<div className="ar-tab-chrome">
+   <h1 className="ar-accessible-page-title" ref={heading} tabIndex={-1}>{title}</h1>
+   <BrowserTabs {...tabs} panelId={panelId}/>
+   {headerActions&&<div className="ar-tab-actions">{headerActions}</div>}
+  </div>:<header className="ar-page-header" data-tabbed={false}>
    {subtitle?<div className="ar-page-heading"><h1 ref={heading} tabIndex={-1}>{title}</h1><p>{subtitle}</p></div>:<h1 ref={heading} tabIndex={-1}>{title}</h1>}
    {headerActions&&<div className="ar-page-actions">{headerActions}</div>}
-  </header>
-  {tabs&&<BrowserTabs {...tabs} panelId={panelId}/>}
+  </header>}
   <div className="ar-page-body" id={tabs?panelId:undefined} role={tabs?"tabpanel":undefined} aria-labelledby={tabs?panelId+"-tab-"+tabs.active:undefined} tabIndex={tabs?0:undefined}>{children}</div>
  </section>;
 }

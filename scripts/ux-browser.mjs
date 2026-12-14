@@ -182,7 +182,22 @@ const scenarios=[
  {id:"design-gallery",nav:"Overview",prepare:async p=>{await openFixtureGallery(p);await p.getByRole("button",{name:/^Prototype capture/}).waitFor();}},
  {id:"design-viewer",nav:"Overview",prepare:async p=>{
    await openFixtureGallery(p);await pick(p,/^Prototype capture/);
-   await p.getByLabel("Design presentation").getByRole("heading",{name:"Saved concept preview"}).waitFor();
+   const viewer=p.getByLabel("Design presentation");
+   await viewer.getByRole("heading",{name:"Saved concept preview"}).waitFor();
+   await viewer.getByRole("button",{name:"Information",exact:true}).click();
+   const inspector=viewer.getByLabel("Design information");
+   await inspector.waitFor();
+   if((await viewer.boundingBox()).width>=1080){
+    const resize=inspector.getByRole("separator",{name:"Resize workspace inspector"});
+    await resize.waitFor();
+    const previous=Number(await resize.getAttribute("aria-valuenow"));
+    await resize.press("ArrowRight");
+    assert.equal(Number(await resize.getAttribute("aria-valuenow")),previous-20);
+    await inspector.getByRole("button",{name:"Expand inspector"}).click();
+    await inspector.getByRole("button",{name:"Dock inspector"}).click();
+   }else assert.equal(await inspector.getAttribute("data-full"),"true");
+   await inspector.getByRole("button",{name:"Close inspector"}).click();
+   await inspector.waitFor({state:"detached"});
    assert.equal(await p.getByRole("button",{name:"Save entity",exact:true}).count(),0);
    assert.equal(await p.getByRole("button",{name:"Open Prototype Studio",exact:true}).count(),0);
  }},
@@ -203,13 +218,13 @@ const scenarios=[
    await graph.getByRole("button",{name:"Fixture related component · Component",exact:true}).waitFor();
    await click(p,"Fit to view");
  }},
- {id:"ui-ux",nav:"Lab",prepare:async p=>{await pick(p,/Native Button/);await p.locator("[data-native-component=\"component.button\"]").waitFor();}},
+ {id:"ui-ux",nav:"Lab",prepare:async p=>{const show=p.getByRole("button",{name:"Show library index"});if(await show.isVisible())await show.click();await pick(p,/Native Button/);await p.getByRole("heading",{name:"Variants and states"}).waitFor();}},
  {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor({timeout:3000});}},
  {id:"repository",nav:"Repository",prepare:async p=>{await pick(p,/VeryLongComponentNameWithoutWordBreaks/);await p.locator(".source-code").waitFor();const git=p.getByRole("group",{name:"Local Git HEAD"});await git.getByText("aaaaaaaaaaaa",{exact:true}).waitFor();await click(p,"Refresh Git HEAD");await git.getByText("main",{exact:true}).waitFor();await click(p,"Git history");const history=p.getByRole("dialog",{name:"Local Git history"});await history.getByRole("button",{name:"All parents",exact:true}).click();await history.getByRole("button",{name:/^Fixture Git history/}).click();await history.getByLabel("Commit message",{exact:true}).waitFor();await history.getByRole("button",{name:"Changed files",exact:true}).click();await history.getByRole("button",{name:/^src\/fixture.ts/}).click();await history.getByLabel("Local commit diff",{exact:true}).waitFor();await p.keyboard.press("Escape");await history.waitFor({state:"detached"});}},
- {id:"work-items",nav:"Work items",prepare:async p=>{await pick(p,/Fixture work item/);await field(p,"Work title").waitFor();}},
- {id:"chat-coordinator",nav:"Chat Coordinator",prepare:async p=>{await pick(p,/Fixture development slot/);await click(p,"Chat history");await p.locator(".collab-record").first().waitFor();}},
+ {id:"work-items",nav:"Work items",prepare:async p=>{await pick(p,/Fixture work item/);await p.locator('[data-architect-id="tasks.edit"]').click();await field(p,"Task title").waitFor();}},
+ {id:"chat-coordinator",nav:"Chat Coordinator",prepare:async p=>{await pick(p,/Fixture development slot/);await click(p,"History");await p.locator('[data-architect-id="coordinator.history.event"]').first().waitFor();}},
  {id:"github",nav:"GitHub",prepare:async p=>{await pick(p,/Fixture observed issue/);await p.getByRole("button",{name:"Copy GitHub link",exact:true}).waitFor();await click(p,"Read full description");await p.getByText("Fixture live issue description",{exact:true}).waitFor();await click(p,"Read comments");await p.getByText("Fixture live comment page 1",{exact:true}).waitFor();await click(p,"Next detail page");await p.getByText("Fixture live comment page 2",{exact:true}).waitFor();await click(p,"Previous detail page");await p.getByText("Fixture live comment page 1",{exact:true}).waitFor();await pick(p,/Fixture evidence PR/);await click(p,"Refresh cached evidence");await p.getByText("Editor tests · skipped",{exact:true}).waitFor();}},
- {id:"chronology",nav:"Chronology",prepare:async p=>{await pick(p,/Fixture decision/);await editRecord(p);await field(p,"Record title").waitFor();await click(p,"Chronology");await p.getByRole("button",{name:/Fixture decision/}).waitFor();}},
+ {id:"chronology",nav:"Chronology",prepare:async p=>{await pick(p,/Fixture decision/);await click(p,"Open in Knowledge");await editRecord(p);await field(p,"Record title").waitFor();await click(p,"Chronology");await p.getByRole("button",{name:/Fixture decision/}).waitFor();}},
  {id:"ai-local",nav:"AI context",prepare:async p=>{await click(p,"Local connection");await p.getByRole("combobox",{name:"Shared register"}).waitFor();}},
  {id:"ai-remote",nav:"AI context",prepare:async p=>{await click(p,"Remote connection");await p.getByRole("combobox",{name:"Shared document"}).waitFor();}},
  {id:"ai-inspector",nav:"AI context",prepare:async p=>{await click(p,"Context inspector");await field(p,"Context query").fill("fixture");await click(p,"Search");await p.getByRole("button",{name:"Details",exact:true}).first().waitFor();}},
@@ -340,8 +355,8 @@ async function themeAndMenus(){
   const focus=await p.evaluate(()=>{const e=document.activeElement,r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,hit=document.elementFromPoint(x,y);return{label:e.getAttribute("aria-label"),insideGrid:!!e.closest(".register-scroll"),visible:!!hit&&(hit===e||e.contains(hit)||hit.contains(e))};});
   assert.ok(focus.insideGrid&&focus.visible,"Register keyboard target must be visible past the sticky header: "+JSON.stringify(focus));
   await click(p,"Work items");await click(p,"Chat Coordinator");await pick(p,/Fixture development slot/);
-  await click(p,"Slot actions");await p.getByRole("menuitem",{name:"Suspend",exact:true}).waitFor();await p.getByRole("menuitem",{name:"Edit slot",exact:true}).waitFor();
-  await p.getByRole("menuitem",{name:"Edit slot",exact:true}).click();await field(p,"Slot label").waitFor();
+  await click(p,"Chat actions");await p.getByRole("menuitem",{name:"Suspend",exact:true}).waitFor();await p.getByRole("menuitem",{name:"Edit chat",exact:true}).waitFor();
+  await p.getByRole("menuitem",{name:"Edit chat",exact:true}).click();await field(p,"Name").waitFor();
   report.journeys.push({name:"Actual theme transitions, register export menu keyboard dismissal, slot action menu",status:"PASS",source:"renderer-fixture"});
   for(const error of [...new Set(errors)])report.errors.push({state:"theme-and-menus",stage:"renderer",message:error.slice(0,1000)});
  }catch(e){report.errors.push({state:"theme-and-menus",stage:"interaction",message:String(e).slice(0,2000)});}
@@ -504,7 +519,7 @@ async function compositionAudit(){
  try{
   await boot(p);
   const pages=["Knowledge","Documents","Architecture","Lab","Registers","Work items","Chat Coordinator","Repository","GitHub"];
-  let canonical;
+  const geometryByLayout=new Map();
   for(const name of pages){
    await click(p,name);
    const knowledgeView=name==="Documents"||name==="Registers";
@@ -512,16 +527,20 @@ async function compositionAudit(){
     assert.equal(await p.locator(".sidebar").getByRole("button",{name,exact:true}).count(),0);
     assert.equal(await p.getByRole("tablist",{name:"Knowledge views"}).getByRole("tab",{name,exact:true}).getAttribute("aria-selected"),"true");
    }
-   const pane=p.locator(".ar-workspace-page:visible");await pane.getByRole("heading",{level:1,name:knowledgeView?"Knowledge":name,exact:true}).waitFor();await settle(p);
+   const pane=p.locator(".ar-workspace-page:visible");await pane.getByRole("heading",{level:1,name:knowledgeView?"Knowledge":name==="Work items"?"Tasks":name==="Chat Coordinator"?"Coordinator":name,exact:true}).waitFor();await settle(p);
    const result=await p.evaluate(()=>{
-    const page=document.querySelector(".ar-workspace-page:not([hidden])"),header=page.querySelector(".ar-page-header"),h=header.querySelector("h1"),rail=page.querySelector(".collection,.docs-list,.arch-list,.register-list,.collab-list,.repository-list"),collection=rail?.querySelector(".ar-collection-header"),empty=page.querySelector(".ar-workspace-empty"),sidebar=document.querySelector(".sidebar"),bottom=document.querySelector(".status");
+    const page=document.querySelector(".ar-workspace-page:not([hidden])"),header=page.querySelector(".ar-page-header,.ar-tab-chrome"),h=header.querySelector("h1"),rail=page.querySelector(".collection,.docs-list,.arch-list,.register-list,.collab-list,.repository-list"),collection=rail?.querySelector(".ar-collection-header"),empty=page.querySelector(".ar-workspace-empty"),sidebar=document.querySelector(".sidebar"),bottom=document.querySelector(".status");
     const box=e=>{const b=e.getBoundingClientRect();return{x:Math.round(b.x),y:Math.round(b.y),w:Math.round(b.width),h:Math.round(b.height)};};
     const style=e=>{const s=getComputedStyle(e);return[s.fontSize,s.fontWeight,s.lineHeight];};
-    return{header:box(header),heading:box(h),headingStyle:style(h),rail:rail?box(rail):null,collection:collection?box(collection):null,collectionStyle:collection?style(collection.querySelector(".ar-collection-label")):null,add:!!collection?.querySelector('button[aria-label^="New"] svg[data-icon-name="add"]'),addText:collection?.querySelector('button[aria-label^="New"]')?.textContent?.trim()||"",closeButtons:header.querySelectorAll('button[aria-label^="Close"],button[title^="Close"]').length,empty:!!empty,emptyStyle:empty?style(empty.querySelector("strong")):null,sidebarWidth:box(sidebar).w,compact:sidebar.classList.contains("sidebar-compact"),windowControls:["Minimize window","Maximize or restore window","Close application"].every(label=>!!document.querySelector('.top [aria-label="'+label+'"]'))&&!bottom.querySelector('button[aria-label$="window"],button[aria-label="Close application"],[role=switch]'),legacyDisclosure:page.querySelectorAll("details.ar-disclosure").length};
+    return{header:box(header),heading:box(h),headingStyle:style(h),rail:rail?box(rail):null,collection:collection?box(collection):null,collectionStyle:collection?style(collection.querySelector(".ar-collection-label")):null,add:!!collection?.querySelector('button[aria-label^="New"] svg[data-icon-name="add"]'),addText:collection?.querySelector('button[aria-label^="New"]')?.textContent?.trim()||"",closeButtons:header.querySelectorAll('button[aria-label^="Close"],button[title^="Close"]').length,empty:!!empty||!!page.querySelector(".task-detail-empty,.lab-library-shared .lab-showcase"),emptyStyle:empty?style(empty.querySelector("strong")||empty):null,tabbed:header.classList.contains("ar-tab-chrome"),sidebarWidth:box(sidebar).w,compact:sidebar.classList.contains("sidebar-compact"),windowControls:["Minimize window","Maximize or restore window","Close application"].every(label=>!!document.querySelector('.top [aria-label="'+label+'"]'))&&!bottom.querySelector('button[aria-label$="window"],button[aria-label="Close application"],[role=switch]'),legacyDisclosure:page.querySelectorAll("details.ar-disclosure").length};
    });
    assert.equal(result.closeButtons,0,name+": page close action");if(result.add)assert.equal(result.addText,"",name+": immediate creation must be icon-only");assert.ok(result.empty,name+": common empty state missing");assert.ok(result.compact&&result.sidebarWidth<=64,name+": default compact navigation");assert.ok(result.windowControls,name+": topbar window controls and status-only footer");assert.equal(result.legacyDisclosure,0,name+": legacy disclosure");
    const invariant={header:result.header,heading:[result.heading.x,result.heading.y,result.heading.h],headingStyle:result.headingStyle,emptyStyle:result.emptyStyle};
-   if(!canonical)canonical=invariant;else assert.deepEqual(invariant,canonical,name+": shared page composition diverges from Knowledge");
+   const family=result.tabbed?"tabs":"header";
+   if(!result.emptyStyle)delete invariant.emptyStyle;
+   const reference=geometryByLayout.get(family);
+   if(!reference)geometryByLayout.set(family,invariant);
+   else {const expected={...reference};if(!result.emptyStyle)delete expected.emptyStyle;assert.deepEqual(invariant,expected,name+": shared page geometry");}
    if(deep||["Documents","Architecture"].includes(name))await capture(p,"composition-empty-"+name.toLowerCase().replaceAll(" ","-"));
   }
   await openStudioFixture(p,{withAction:true});const studio=p.getByRole("dialog",{name:"Prototype Studio",exact:true});await studio.waitFor();
@@ -554,6 +573,11 @@ async function compositionAudit(){
  finally{await context.close();}
 }
 
+async function openSourceCatalogue(page){
+ await page.getByRole("button",{name:"Library actions",exact:true}).click();
+ await page.getByRole("menuitem",{name:"Source catalogue",exact:true}).click();
+ await page.locator(".arch-list").waitFor();
+}
 async function nativeCatalogueAudit(){
  const signature=locator=>locator.evaluate(el=>{const css=getComputedStyle(el);return {width:el.offsetWidth,height:el.offsetHeight,...Object.fromEntries(["fontFamily","fontSize","fontWeight","lineHeight","backgroundColor","color","borderTopWidth","borderTopStyle","borderTopColor","borderTopLeftRadius","paddingTop","paddingRight","paddingBottom","paddingLeft","boxShadow","gap"].map(k=>[k,css[k]])),icons:el.querySelectorAll("svg").length};});
  let parityDark,parityLight;
@@ -569,7 +593,7 @@ async function nativeCatalogueAudit(){
   await boot(p);await p.evaluate(records=>window.__uxFixture.setCatalogue(records),records);await click(p,"Lab");
   for(const [key,name] of specimens){
    await field(p,"Search Lab").fill(key);
-   const item=p.locator(".arch-list").getByRole("button").filter({hasText:name}).first();
+   const item=p.locator(".lab-library-groups").getByRole("button",{name,exact:true}).first();
    await item.waitFor();await item.click();
    const specimen=p.locator('[data-native-component="'+key+'"]');await specimen.waitFor();
    assert.ok(await specimen.evaluate(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0&&e.childElementCount>0),"Empty native specimen "+key);
@@ -590,8 +614,8 @@ async function nativeCatalogueAudit(){
     assert.ok(await specimen.locator('button[data-variant=primary][aria-busy=true]').count()>=1);
     await capture(p,"native-button-dark");
     const save=specimen.locator("button[data-variant=primary][data-size=medium]").filter({hasText:/^Save$/}).first();parityDark=await signature(save);
-    await changeAppearance(p,"light");await click(p,"Lab");await field(p,"Search Lab").fill(key);await p.locator(".arch-list").getByRole("button",{name,exact:true}).click();
-    await p.locator('.native-specimen-canvas').waitFor();await capture(p,"native-button-light");parityLight=await signature(save);
+    await changeAppearance(p,"light");await click(p,"Lab");await field(p,"Search Lab").fill(key);await p.locator(".lab-library-groups").getByRole("button",{name,exact:true}).click();
+    await specimen.waitFor();await capture(p,"native-button-light");parityLight=await signature(save);
     assert.equal(await p.getByRole("button",{name:"Details",exact:true}).count(),0);await changeAppearance(p,"dark");await click(p,"Lab");
    }
    if(key==="component.architecture-graph"){
@@ -802,7 +826,7 @@ async function nativeCatalogueAudit(){
   assert.ok(catalogueSource.nodes.every(n=>n.componentKey&&!n.appearance&&!n.visual));
   const baselineCatalogue=await contextFor({width:1320,height:850},"dark");
   try{
-   await boot(baselineCatalogue.p);await baselineCatalogue.p.evaluate(records=>{window.__uxFixture.setCatalogue(records);window.__uxFixture.setPrototype({revision:"1",model:{ui:{key:"prototype.fixture.editor",subtype:"Prototype",provenance:"Declared",nodes:[],scenarios:[]}}});},records);await click(baselineCatalogue.p,"Lab");
+   await boot(baselineCatalogue.p);await baselineCatalogue.p.evaluate(records=>{window.__uxFixture.setCatalogue(records);window.__uxFixture.setPrototype({revision:"1",model:{ui:{key:"prototype.fixture.editor",subtype:"Prototype",provenance:"Declared",nodes:[],scenarios:[]}}});},records);await click(baselineCatalogue.p,"Lab");await openSourceCatalogue(baselineCatalogue.p);
    const q=catalogueSource.nodes.find(n=>n.actionLabel==="query").value;
    await field(baselineCatalogue.p,"Search Lab").fill(q);
    await settle(baselineCatalogue.p);
@@ -1031,9 +1055,10 @@ async function nativeCatalogueAudit(){
   for(const scenario of [{key:"component.button",name:"Button",theme:"dark",width:1320,height:850},{key:"component.data-table",name:"DataTable",theme:"light",width:850,height:580}]){
    const isolated=await contextFor({width:scenario.width,height:scenario.height},scenario.theme);
    try{
-    const page=isolated.p;await boot(page);await page.evaluate(records=>{window.__uxFixture.setCatalogue(records);window.__uxLabFixture={catalogueSource:source=>{window.__uxFixture.catalogueSource=source;}};},records);await click(page,"Lab");
+    const page=isolated.p;await boot(page);await page.evaluate(records=>{window.__uxFixture.setCatalogue(records);window.__uxLabFixture={catalogueSource:source=>{window.__uxFixture.catalogueSource=source;}};},records);await click(page,"Lab");await openSourceCatalogue(page);
     await field(page,"Search Lab").fill(scenario.key);
-    await page.locator(".arch-list").getByRole("button").filter({hasText:scenario.name}).first().click();
+    await page.waitForFunction(name=>document.querySelector(".arch-list .wb-list-row strong")?.textContent===name,scenario.name);
+    await page.locator(".arch-list").getByRole("button",{name:scenario.name,exact:true}).first().click();
     await page.locator('[data-native-component="'+scenario.key+'"]').waitFor();assert.equal(await page.getByRole("button",{name:"Design from source",exact:true}).count(),0);
     await page.evaluate(()=>document.activeElement?.blur());await page.mouse.move(0,0);await settle(page);
     const production=page.locator(".app");

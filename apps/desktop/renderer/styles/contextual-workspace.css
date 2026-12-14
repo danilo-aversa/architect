@@ -1,0 +1,130 @@
+/* CW-02: opt-in split host; actual workspace width, not physical display size. */
+.wb-shell .ar-page-body:has(>.wx-split){overflow:hidden;padding:0;background:var(--wb-canvas);gap:0}
+.wb-shell .ar-page-body>.wx-split{margin:0;min-width:0;min-height:0;flex:1}
+.wx-split{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:100%;width:100%;min-width:0;min-height:0;overflow:hidden}
+.wx-split:is([data-layout=wide],[data-layout=split]){grid-template-columns:minmax(0,1fr) 24px minmax(0,var(--wx-inspector-width));padding:16px var(--wx-split-gutter);gap:0;align-items:stretch}
+.wx-split[data-layout=wide]{padding-block:20px}
+.wx-split[data-dragging=true]{user-select:none;cursor:ew-resize}
+.wb-shell .wx-split>.wx-management{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;background:var(--wb-canvas);padding:0;margin:0;display:block;grid-column:1;grid-row:1;scrollbar-gutter:stable}
+.wx-split>[hidden]{display:none!important}
+.wb-shell .wx-split:is([data-layout=wide],[data-layout=split]) .wx-management>.overview-dashboard{max-inline-size:none;padding:0 2px 8px;gap:14px;width:100%;min-width:0}
+.wx-split[data-layout=wide] .overview-dashboard .ov-integrated-grid{grid-template-columns:minmax(620px,1.65fr) minmax(360px,1fr);gap:20px}
+.wx-split[data-layout=split] .overview-dashboard .ov-integrated-grid{grid-template-columns:minmax(0,1fr);gap:14px}
+.wx-split[data-layout=split] .overview-dashboard .ov-secondary{grid-template-columns:minmax(0,1fr);gap:14px}
+.wx-split[data-layout=split][data-recaps=paired] .ov-integrated-grid{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px}
+.wb-shell .wx-split[data-layout=split][data-recaps=paired] .overview-dashboard .ov-integrated-grid .ov-recap{background:var(--wb-raised);border:1px solid var(--ax-section-outline);border-radius:10px}
+.wb-shell .wx-split[data-layout=split][data-recaps=paired] .overview-dashboard .ov-integrated-grid :is(.ov-work-unit,.ov-chat-unit)>.wb-panel-framed[data-variant=workspace]{background:var(--wb-raised);border:1px solid var(--ax-section-outline);border-radius:10px;overflow:hidden}
+.wx-split[data-layout=split][data-recaps=paired] .ov-recap-heading{padding-inline:10px;gap:3px;min-height:44px}
+.wx-split[data-layout=split][data-recaps=paired] .ov-recap-body{padding-inline:10px}
+.wx-split[data-layout=split][data-recaps=paired] .ov-metric-group{gap:2px}
+.wb-shell .wx-split[data-layout=split][data-recaps=paired] .overview-dashboard .ov-metric.wb-button{padding-inline:6px;min-height:64px}
+.wx-split[data-layout=split][data-recaps=paired] .ov-metric-caption{font-size:12px;gap:4px}
+.wx-split[data-layout=split][data-recaps=paired] .ov-metric-number{font-size:30px}
+.wx-split[data-layout=split][data-recaps=paired] .ov-metric-affordance{display:none}
+.wx-inspector-splitter{position:relative;grid-column:2;grid-row:1;cursor:ew-resize;touch-action:none;outline:none;min-height:0;display:grid;place-items:center}
+.wx-inspector-splitter:before{content:"";position:absolute;inset:4px auto;width:1px;background:var(--wb-border-subtle);border-radius:1px}
+.wx-inspector-splitter:after{content:"";width:4px;height:34px;border-radius:4px;background:var(--wb-muted);opacity:.5;transition:opacity 140ms,background-color 140ms}
+.wx-inspector-splitter:is(:hover,:focus-visible):after,.wx-split[data-dragging=true] .wx-inspector-splitter:after{opacity:1;background:var(--wb-fg)}
+.wx-inspector-splitter:focus-visible{outline:2px solid var(--wb-focus);outline-offset:-3px;border-radius:6px}
+.wx-inspector{grid-column:3;grid-row:1;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--wb-raised);border:1px solid var(--ax-section-outline);border-radius:12px;isolation:isolate;animation:wx-inspector-enter 170ms ease-out}
+@keyframes wx-inspector-enter{from{opacity:.5;transform:translateX(6px)}to{opacity:1;transform:none}}
+.wx-split:is([data-layout=compact],[data-layout=expanded]){padding:0}
+.wx-split:is([data-layout=compact],[data-layout=expanded]) .wx-inspector{grid-column:1;grid-row:1;border-radius:0;border:0}
+.wx-inspector-header{display:flex;align-items:center;gap:6px;min-height:50px;padding:8px 14px;background:var(--ax-section-header);border-bottom:1px solid var(--ax-section-separator);flex:none}
+.wb-shell .workspace-experience .wx-inspector-header h2{font-size:16px;font-weight:600;line-height:1.35;flex:1;min-width:0;overflow-wrap:anywhere;letter-spacing:-.012em}
+.wx-inspector-header h2:focus-visible{outline:2px solid var(--wb-focus);outline-offset:3px;border-radius:3px}
+.wb-shell .workspace-experience .wx-inspector-header .wx-tool.wb-button:not(:disabled):hover{background:var(--ax-header-hover)}
+.wx-inspector-body{flex:1;overflow:auto;overscroll-behavior:contain;min-height:0;min-width:0;scroll-padding-bottom:50px}
+.wx-inspector-content{min-width:0;max-width:100%;display:flow-root}
+.workspace-experience .wx-inspector .wx-detail{padding:24px;gap:18px}
+.workspace-experience .wx-inspector .wx-detail>h2{font-size:24px!important;font-weight:600!important;line-height:1.28!important}
+.workspace-experience .wx-inspector .wx-detail-kicker>small{font-size:12px;line-height:1.4}
+.workspace-experience .wx-inspector .wx-detail-grid{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+.workspace-experience .wx-inspector .wx-detail .wb-markdown{overflow-wrap:anywhere}
+.workspace-experience .wx-inspector .wx-detail .wb-markdown :is(pre,table){max-width:100%;overflow:auto}
+.wx-split:is([data-layout=compact],[data-layout=expanded]) .wx-inspector-content{max-width:980px;margin:auto}
+.wx-inspector-footer{flex:none;padding:8px 16px;display:flex;justify-content:flex-end;align-items:center;background:var(--ax-section-footer);border-top:1px solid var(--ax-section-separator)}
+.wb-shell .workspace-experience .wx-inspector-footer .wb-button{min-height:34px;color:var(--wb-secondary);text-decoration:none}
+.wb-shell .workspace-experience .wx-inspector-footer .wb-button:hover{color:var(--wb-fg);background:var(--wb-hover)}
+.wx-inspector:has(.wx-operations[data-mode]:not([data-mode=idle]))>.wx-inspector-footer{display:none}
+.wx-action-queue .wx-action-tabs{justify-self:start;flex-wrap:wrap}
+.wx-action-group{display:grid;gap:4px}
+.wb-shell .workspace-experience .wx-action-group h4{font-size:12px;font-weight:500;color:var(--wb-secondary);padding:6px 8px 2px}
+.wx-action-queue .wx-supervision-row>.wb-icon:first-child{color:var(--wb-warning)}
+.wb-shell .overview-dashboard .ov-action-title.wb-button{font-size:13px;font-weight:600;padding:5px 8px;min-height:32px;color:var(--wb-fg);border:0;border-radius:6px;background:transparent;text-decoration:none}
+.wb-shell .overview-dashboard .ov-action-title.wb-button:hover{background:var(--wb-hover)}
+.wb-shell .overview-dashboard .ov-action-center .wb-button[aria-pressed=true]{background:var(--wb-selection);color:var(--wb-fg)}
+.wx-transient .wx-drawer-header h2{margin-inline:0}
+@media(max-width:850px){.workspace-experience .wx-inspector .wx-detail{padding:16px}.workspace-experience .wx-inspector .wx-detail>h2{font-size:22px!important}}
+@media(prefers-reduced-motion:reduce){.wx-inspector,.wx-inspector *,.wx-inspector-splitter:after{animation:none!important;transition:none!important}}
+
+.wb-shell .wx-split[data-layout=split] .ov-action-center{flex-wrap:wrap}
+.wb-shell .wx-split[data-layout=split] .ov-action-center .ov-attention-items{flex-basis:auto;flex:1}
+.wb-shell .wx-split[data-layout=split] .ov-action-center .ov-action-title{flex:none}
+.wx-inspector-content .wb-markdown h2{font-size:17px!important;font-weight:600!important}
+.wx-inspector-content .wb-markdown h3{font-size:15px!important;font-weight:600!important}
+.wx-inspector-content .wx-detail-section>h3{font-size:15px!important}
+.wx-inspector-content .wx-detail-grid>div{min-width:0}
+.wx-inspector-content .wx-detail-grid>div>small{font-size:12px}
+
+/* The recap and list slots now follow the visual reading order in the DOM.
+   Related cards stay visually joined when there is room; no display:contents
+   ancestor or positive tabindex is needed for the paired layout. */
+.wb-shell .wx-split .overview-dashboard .ov-semantic-grid{grid-template-areas:"work-recap chat-recap" "work-list companion";grid-template-rows:auto auto;gap:0 24px;align-items:start}
+.wx-split .ov-semantic-grid>.ov-recap-work{grid-area:work-recap}
+.wx-split .ov-semantic-grid>.ov-recap-capacity{grid-area:chat-recap}
+.wx-split .ov-semantic-grid>.ov-primary-column{grid-area:work-list}
+.wx-split .ov-semantic-grid>.ov-companion-column{grid-area:companion;display:flex;flex-direction:column;min-width:0;gap:18px}
+.wx-split .ov-semantic-grid .ov-secondary{margin-top:0}
+.wb-shell .wx-split .overview-dashboard .ov-semantic-grid>.ov-recap{align-self:stretch;background:var(--wb-raised);border:1px solid var(--ax-section-outline);border-bottom:0;border-radius:12px 12px 0 0;overflow:hidden;padding:0;gap:0}
+.wb-shell .wx-split .overview-dashboard .ov-semantic-grid>.ov-recap-capacity{background:var(--ax-companion-surface)}
+.wb-shell .wx-split .overview-dashboard .ov-semantic-grid :is(.ov-work-unit,.ov-chat-unit){display:block;background:var(--wb-raised);border:1px solid var(--ax-section-outline);border-top:0;border-radius:0 0 12px 12px;overflow:hidden}
+.wb-shell .wx-split .overview-dashboard .ov-semantic-grid .ov-chat-unit{background:var(--ax-companion-surface)}
+.wb-shell .wx-split[data-layout=wide] .overview-dashboard .ov-semantic-grid{grid-template-columns:minmax(620px,1.65fr) minmax(360px,1fr);column-gap:20px}
+.wb-shell .wx-split[data-layout=split] .overview-dashboard .ov-semantic-grid{grid-template-areas:"work-recap" "chat-recap" "work-list" "companion";grid-template-columns:minmax(0,1fr);grid-template-rows:auto;gap:14px}
+.wb-shell .wx-split[data-layout=split][data-recaps=paired] .overview-dashboard .ov-semantic-grid{grid-template-areas:"work-recap chat-recap" "work-list work-list" "companion companion";grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px}
+.wb-shell .wx-split[data-layout=split] .overview-dashboard .ov-semantic-grid>:is(.ov-primary-column,.ov-secondary,.ov-chat-unit){display:block;margin:0}
+.wb-shell .wx-split[data-layout=split] .overview-dashboard .ov-semantic-grid :is(.ov-work-unit,.ov-chat-unit,.ov-recap){border:1px solid var(--ax-section-outline);border-radius:10px;overflow:hidden}
+.wb-shell .wx-split[data-layout=split][data-recaps=paired] .overview-dashboard .ov-semantic-grid :is(.ov-work-unit,.ov-chat-unit)>.wb-panel-framed[data-variant=workspace]{border:0;border-radius:0;background:transparent}
+.wb-shell .wx-split[data-layout=split] .overview-dashboard .ov-semantic-grid>.ov-primary-column{overflow:visible!important;border:0;background:transparent}
+.wb-shell .wx-split[data-layout=split] .overview-dashboard .ov-semantic-grid .ov-secondary{overflow:visible!important;border:0;background:transparent}
+.wx-inspector-body:focus-visible{outline:2px solid var(--wb-focus);outline-offset:-2px}
+@container overview (max-width:800px){
+ .wb-shell .wx-split[data-layout=closed] .overview-dashboard .ov-semantic-grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"work-recap" "chat-recap" "work-list" "companion";grid-template-rows:auto;gap:14px}
+ .wb-shell .wx-split[data-layout=closed] .overview-dashboard .ov-semantic-grid :is(.ov-recap,.ov-work-unit,.ov-chat-unit){border:1px solid var(--ax-section-outline);border-radius:10px}
+ .wx-split[data-layout=closed] .ov-semantic-grid .ov-secondary{margin-top:0}
+}
+@container overview (min-width:650px){
+ .wb-shell .wx-split[data-layout=split] .overview-dashboard .ov-semantic-grid .ov-work-row.wb-button{grid-template-columns:minmax(0,1fr) 18px minmax(80px,.27fr) 92px 14px;min-height:49px;gap:8px}
+ .wx-split[data-layout=split] .ov-work-row :is(.ov-work-title,.ov-owner,.ov-priority,.ov-priority-placeholder,.ov-state){grid-row:auto;grid-column:auto}
+ .wx-split[data-layout=split] .ov-work-row .ov-owner{font-size:13px}
+ .wx-split[data-layout=split] .ov-work-row .ov-row-arrow{display:grid}
+}
+
+/* At intermediate widths the recap and list surfaces are independent; their
+   headers clip to the same neutral rounded panel boundary. */
+.wb-shell .wx-split[data-layout=split] .overview-dashboard .ov-semantic-grid :is(.ov-work-unit,.ov-chat-unit)>.wb-panel-framed[data-variant=workspace]{overflow:hidden;border:0;border-radius:inherit}
+.wx-split[data-layout=split] .overview-dashboard .ov-semantic-grid :is(.ov-work-unit,.ov-chat-unit){overflow:hidden}
+.wx-inspector-content [data-architect-id="inspector.references"] p{overflow-wrap:anywhere;white-space:pre-wrap}
+.wx-inspector-content .wx-action-queue .wx-supervision-row{min-height:44px}
+.wx-inspector-content .wx-action-queue .wx-action-tabs>.wb-button{min-height:32px}
+
+.wb-shell .wx-split .overview-dashboard .ov-semantic-grid{column-gap:24px}
+.wx-split .ov-semantic-grid .ov-secondary{margin-top:0}
+.wb-shell .wx-split:is([data-layout=wide],[data-layout=split]) .wx-management>.overview-dashboard{gap:20px}
+.wb-shell .wx-split[data-layout=split] .overview-dashboard .ov-semantic-grid{gap:18px}
+.wb-shell .wx-split[data-layout=split] .ov-semantic-grid .ov-secondary{margin-top:0}
+
+/* Same track count in closed and docked modes lets the management surface
+   reflow smoothly on inspector open/close; direct drag remains immediate. */
+.wx-split[data-layout=closed]{grid-template-columns:minmax(0,1fr) 0px minmax(0,0px)}
+.wx-split:is([data-layout=closed],[data-layout=wide],[data-layout=split]):not([data-dragging=true]){transition:grid-template-columns 190ms cubic-bezier(.2,.8,.2,1),padding 190ms cubic-bezier(.2,.8,.2,1)}
+@media(prefers-reduced-motion:reduce){.wx-split{transition:none!important}}
+@media(max-height:900px) and (min-width:900px){
+ .wb-shell .wx-split .overview-dashboard .ov-companion-column{gap:12px}
+ .wb-shell .wx-split:is([data-layout=wide],[data-layout=split]) .wx-management>.overview-dashboard{gap:14px}
+}
+
+/* Keep the inspector content at its destination width during dock motion.
+   The host clips the sliding edge instead of squeezing its text. */
+.wx-split:is([data-layout=wide],[data-layout=split])>.wx-inspector{inline-size:var(--wx-inspector-width);justify-self:start}

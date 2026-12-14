@@ -1307,6 +1307,18 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("component.list-row","ListRow","Component","Select a record from a collection; preserve selection semantics.","collection","select","apps/desktop/renderer/ui/Collections.tsx"),
       ("layout.workspace-page","WorkspacePage","Layout","Permanent full-height workspace, one title, contextual header actions; no page close.","workspace","navigate","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.documentation-workspace","DocumentationWorkspace","Layout","Pair a hierarchical index with a reader and keep the compact index within the window.","collection","navigate","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("component.collection-scroll-region","CollectionScrollRegion","Component","Scrollable index with accessible collection semantics.","workspace","view","apps/desktop/renderer/ui/CollectionRegions.tsx"),
+      ("component.collection-heading","CollectionHeading","Component","Heading for a collection group.","workspace","view","apps/desktop/renderer/ui/CollectionRegions.tsx"),
+      ("component.collection-article","CollectionArticle","Component","Article inside a collection detail.","workspace","view","apps/desktop/renderer/ui/CollectionRegions.tsx"),
+      ("component.date-label","DateLabel","Component","Date and time with a machine readable timestamp.","workspace","view","apps/desktop/renderer/ui/CollectionRegions.tsx"),
+      ("component.chrome-button","ChromeButton","Component","Compact workspace action with an accessible label.","workspace","view","apps/desktop/renderer/ui/WorkspaceExperience.tsx"),
+      ("component.master-detail","MasterDetail","Component","Resizable shared index and article with compact navigation.","workspace","view","apps/desktop/renderer/ui/MasterDetail.tsx"),
+      ("pattern.spatial-contract-provider","SpatialContractProvider","Component","Project layout preferences and revisioned geometry.","workspace","view","apps/desktop/renderer/ui/MasterDetail.tsx"),
+      ("pattern.workspace-experience-provider","WorkspaceExperienceProvider","Component","Workspace notices and operational navigation.","workspace","view","apps/desktop/renderer/ui/WorkspaceExperience.tsx"),
+      ("pattern.overview-dashboard","OverviewDashboard","Component","Current work, availability, deliveries and recent activity.","workspace","view","apps/desktop/renderer/ui/OverviewDashboard.tsx"),
+      ("component.outline-icon","OutlineIcon","Component","Outline rendering for workspace icons.","workspace","view","apps/desktop/renderer/ui/OutlineIcon.tsx"),
+      ("pattern.lab-inspector","LabInspector","Component","Docked and compact design information with dependency and layout tools.","workspace","inspect","apps/desktop/renderer/ui/LabLibrary.tsx"),
+      ("pattern.lab-library","LabLibrary","Component","Project components and interactive specimens.","workspace","view","apps/desktop/renderer/ui/LabLibrary.tsx"),
       ("component.collection-header","CollectionHeader","Component","Collection label and icon-only creation action.","collection","create","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.record-toolbar","RecordToolbar","Component","Revision/status and record actions outside scrolling body.","editor","edit","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.workspace-empty","WorkspaceEmpty","Component","Consistent empty collection or unselected editor.","workspace","empty","apps/desktop/renderer/ui/Workspace.tsx"),
@@ -1670,7 +1682,7 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
         let seed=json!({"projectId":p});
-        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],130);
+        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],142);
         let contract:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/contract.json")).unwrap();
         for name in contract["components"].as_array().unwrap(){let found:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND kind='UI pattern' AND name=?2)",params![p,name.as_str().unwrap()],|r|r.get(0)).unwrap();assert!(found,"Missing UI catalogue component {}",name);}
         assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);

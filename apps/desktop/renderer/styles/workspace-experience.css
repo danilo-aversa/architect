@@ -1,0 +1,152 @@
+/* Local prototype of shared chrome + contextual layer. Uses the existing
+   foundation's palette, buttons, focus treatment and typography. */
+.workspace-experience{--wx-motion:180ms;--wx-radius:11px}
+.wb-shell .ar-tab-chrome{display:flex;align-items:stretch;min-height:49px;flex:none;min-width:0;background:var(--wb-sunken);position:relative;padding-inline:0 12px;gap:10px}
+.ar-accessible-page-title{position:absolute!important;width:1px!important;height:1px!important;clip-path:inset(50%);white-space:nowrap;overflow:hidden;margin:0!important;padding:0!important;border:0!important}
+.wb-shell .ar-tab-chrome>.wb-browser-tabstrip{flex:1;min-width:0;align-self:stretch}
+.wb-shell .ar-tab-chrome .wb-browser-tabs{align-self:flex-end}
+.ar-tab-actions{display:flex;align-items:center;gap:6px;flex:none}
+.workspace-experience .ar-page-body{animation:wx-page-enter 170ms ease-out}
+@keyframes wx-page-enter{from{opacity:.65;transform:translateY(2px)}to{opacity:1;transform:none}}
+.wb-shell .wx-tool.wb-button{width:30px;min-width:30px;min-height:30px;height:30px;padding:0;display:grid;place-items:center;color:var(--wb-secondary);background:var(--wb-button-neutral);border:1px solid var(--wb-border-subtle);border-radius:7px;transition:background-color 150ms,color 150ms,transform 120ms}
+.wb-shell .wx-tool.wb-button:not(:disabled):hover{background:var(--wb-button-neutral-hover);color:var(--wb-fg)}
+.wb-shell .wx-tool.wb-button:not(:disabled):active{transform:scale(.94)}
+.wb-shell .wx-tool.wb-button[aria-pressed=true]{background:var(--wb-selection);color:var(--wb-accent);border-color:var(--wb-border)}
+.wx-tool>.wb-icon{width:13px;height:13px}
+.wx-tool-group{display:flex;align-items:center;gap:6px}
+.wb-shell .workspace-experience>.status{height:34px;min-height:34px;gap:8px;background:var(--wb-surface);position:relative;z-index:8}
+.workspace-experience .footer-controls{gap:4px}
+.wb-shell .wx-status-control.wb-button,.wb-shell .wx-bell.wb-button{height:28px;min-height:28px;display:flex;align-items:center;gap:6px;padding:4px 8px;color:var(--wb-secondary);background:transparent;border:0;border-radius:6px;font-size:11px;text-decoration:none}
+.wb-shell .wx-status-control.wb-button:hover,.wb-shell .wx-bell.wb-button:hover,.wb-shell .wx-status-control[aria-expanded=true],.wb-shell .wx-bell[aria-expanded=true]{background:var(--wb-hover);color:var(--wb-fg)}
+.wx-status-dot{width:7px;height:7px;border-radius:50%;background:var(--wb-muted);display:inline-block;flex:none}
+.wx-status-dot[data-state=Enabled]{background:var(--wb-success)}
+.wx-status-dot[data-state="Other project"]{background:var(--wb-warning)}
+.wx-status-dot[data-state=Error]{background:var(--wb-danger)}
+.wx-status-core{display:flex;align-items:center;gap:6px;padding-inline:6px;font-size:11px;white-space:nowrap}
+.wx-status-divider{height:17px;width:1px;background:var(--wb-border-subtle);margin:0 4px}
+.wb-shell .wx-bell.wb-button{position:relative;width:auto;min-width:32px;gap:4px;padding-inline:7px}
+.wx-bell>.wb-icon{width:16px;height:16px}
+.wx-unread-count{display:grid;place-items:center;min-width:17px;height:17px;padding-inline:4px;border-radius:6px;background:var(--wb-accent);color:var(--wb-inverse);font-size:11px;font-weight:700;animation:wx-badge 180ms ease-out}
+@keyframes wx-badge{from{transform:scale(.8);opacity:.5}to{transform:none;opacity:1}}
+.wx-drawer-backdrop{position:absolute;inset:0;background:rgb(0 0 0 / 28%);z-index:25;animation:wx-page-enter 150ms ease-out}
+.wx-drawer{position:absolute;right:8px;top:8px;bottom:8px;width:min(var(--wx-drawer-width,410px),calc(100% - 16px));display:flex;flex-direction:column;min-height:0;min-width:0;border-radius:12px;border:1px solid var(--wb-border-subtle);background:var(--wb-raised);box-shadow:0 12px 40px rgb(0 0 0 / 24%),0 2px 8px rgb(0 0 0 / 12%);z-index:30;transform:translateX(0);opacity:1;animation:wx-drawer-in var(--wx-motion) cubic-bezier(.2,.8,.2,1);transition:transform var(--wx-motion) cubic-bezier(.2,.8,.2,1),opacity var(--wx-motion) ease}
+.wx-drawer[data-open=false]{transform:translateX(calc(100% + 10px));opacity:0;pointer-events:none}
+.wx-drawer[data-docked=true]{position:relative;top:auto;bottom:auto;right:auto;flex:0 0 var(--wx-drawer-width,410px);margin:8px 8px 8px 0;box-shadow:var(--ar-sheet-shadow);z-index:4}
+.wx-drawer[data-dragging=true]{user-select:none;transition:none}
+@keyframes wx-drawer-in{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}
+.wx-resize{position:absolute;inset:13px auto 13px -5px;width:10px;cursor:ew-resize;touch-action:none;z-index:3;outline:none}
+.wx-resize:focus-visible,.wx-resize:hover{background:color-mix(in srgb,var(--wb-fg) 8%,transparent);border-radius:5px}
+.wx-drawer-header{display:flex;align-items:center;gap:9px;min-height:58px;padding:12px 14px;background:var(--wb-surface);border-bottom:1px solid var(--wb-border-subtle);border-radius:11px 11px 0 0;flex:none}
+.wx-drawer-header h2{font-size:16px!important;font-weight:650!important;flex:1;min-width:0}
+.wx-drawer-heading-icon{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;background:var(--wb-selection);color:var(--wb-accent);flex:none}
+.wx-drawer-heading-icon>.wb-icon{width:16px;height:16px}
+.wx-drawer-body{flex:1;overflow:auto;min-height:0;min-width:0;overscroll-behavior:contain}
+.wx-drawer-footer{background:var(--wb-surface);border-top:1px solid var(--wb-border-subtle);border-radius:0 0 11px 11px;display:flex;flex-wrap:wrap;gap:8px;padding:12px 14px;justify-content:flex-end;flex:none}
+.wx-detail{display:grid;gap:18px;padding:20px;min-width:0;align-content:start}
+.wx-detail h2{font-size:22px!important;font-weight:650!important;line-height:1.25!important;letter-spacing:-.025em;overflow-wrap:anywhere}
+.wx-detail-kicker{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:12px;color:var(--wb-muted);flex-wrap:wrap}
+.wx-detail-hero{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.wx-hero-icon{width:44px;height:44px;display:grid;place-items:center;background:var(--wb-selection);color:var(--wb-accent);border-radius:12px}
+.wx-detail-hero h2{flex:1}
+.wx-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;background:var(--wb-surface);border:1px solid var(--wb-border-subtle);border-radius:9px;padding:14px}
+.wx-detail-field{display:grid;gap:5px;min-width:0}
+.wx-detail-field small,.wx-muted{font-size:12px;color:var(--wb-muted)}
+.wx-detail-field strong{font-weight:550;font-size:13px;overflow-wrap:anywhere}
+.wx-detail-section{display:grid;gap:8px;border-top:1px solid var(--wb-border-subtle);padding-top:14px;min-width:0}
+.wx-detail-section h3{font-size:13px!important;font-weight:650!important;color:var(--wb-secondary)!important}
+.wx-detail p{font-size:13px;line-height:1.6;margin:0;overflow-wrap:anywhere}
+.wx-detail .wb-markdown{padding:0;margin:0;font-size:13px;line-height:1.55;min-width:0}
+.wx-detail .wb-markdown :is(h1,h2,h3,h4){margin:10px 0 5px;font-size:14px!important;color:var(--wb-fg)!important}
+.wx-detail .wb-markdown :is(ul,ol){padding-inline-start:18px;margin-block:6px}
+.wx-detail .wb-markdown li{font-size:13px;margin-block:3px}
+.wx-detail .wb-markdown blockquote{border:1px solid var(--wb-border-subtle)}
+.wx-state{display:inline-flex;align-items:center;gap:6px;color:var(--wb-secondary);font-size:12px;font-weight:550;white-space:nowrap}
+.wx-state-dot{height:7px;width:7px;border-radius:50%;background:currentColor}
+.wx-state[data-tone=success]{color:var(--wb-success)}.wx-state[data-tone=info]{color:var(--wb-info)}.wx-state[data-tone=warning]{color:var(--wb-warning)}.wx-state[data-tone=danger]{color:var(--wb-danger)}
+.wb-shell .wx-assignment.wb-button{justify-content:space-between;text-align:start;padding:10px;height:auto;min-height:46px}
+.wx-assignment>span{display:grid;gap:3px;min-width:0}
+.wx-assignment small{font-size:11px;color:var(--wb-muted)}
+.wx-assignment strong{font-size:13px;overflow-wrap:anywhere}
+.wx-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:56px 18px;gap:12px;color:var(--wb-muted);font-size:13px}
+.wx-empty-icon{display:grid;place-items:center;width:48px;height:48px;background:var(--wb-surface);border-radius:12px;color:var(--wb-accent)}
+.wx-empty-icon>.wb-icon{width:22px;height:22px}
+.wx-inline-warning{font-size:12px;color:var(--wb-warning);padding:10px;background:var(--wb-surface);border-radius:8px}
+.wx-inbox{display:grid;gap:12px;padding:14px;align-content:start;min-height:0}
+.wx-inbox-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.wx-segmented{display:flex;padding:3px;gap:3px;border:1px solid var(--wb-border-subtle);border-radius:8px;background:var(--wb-surface)}
+.wb-shell .wx-segmented>.wb-button{border:0;text-decoration:none;font-size:12px;padding-inline:10px;color:var(--wb-secondary);min-height:27px}
+.wb-shell .wx-segmented>.wb-button[aria-pressed=true]{background:var(--wb-raised);color:var(--wb-fg);box-shadow:var(--ar-sheet-shadow)}
+.wx-notice-list{display:grid;gap:8px}
+.wx-notice{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:4px;padding:10px;border:1px solid var(--wb-border-subtle);border-radius:10px;background:var(--wb-surface);min-width:0}
+.wx-notice[data-unread=true]{background:color-mix(in srgb,var(--wb-accent) 5%,var(--wb-raised))}
+.wb-shell .wx-notice-open.wb-button{display:grid;grid-template-columns:32px minmax(0,1fr) 8px;align-items:start;justify-content:start;gap:9px;text-align:start;padding:0;border:0;background:transparent;color:var(--wb-fg);text-decoration:none;min-width:0;width:100%;height:auto}
+.wx-notice-copy{display:grid;gap:4px;min-width:0}
+.wx-notice-copy strong{font-size:13px;line-height:1.4}
+.wx-notice-copy>span{font-size:12px;color:var(--wb-secondary);font-weight:400;line-height:1.4;overflow-wrap:anywhere}
+.wx-notice-copy small{font-size:11px;color:var(--wb-muted);font-weight:400;line-height:1.4}
+.wx-notice-icon{display:grid;place-items:center;width:32px;height:32px;border-radius:8px;color:var(--wb-accent);background:var(--wb-raised)}
+.wx-notice[data-tone=warning] .wx-notice-icon{color:var(--wb-warning)}
+.wx-notice[data-tone=success] .wx-notice-icon{color:var(--wb-success)}
+.wx-notice[data-tone=danger] .wx-notice-icon{color:var(--wb-danger)}
+.wx-notice-dot{width:7px;height:7px;border-radius:50%;background:var(--wb-accent);margin-top:5px}
+.wx-notice>.wb-tooltip-wrap{align-self:start}
+@media(max-width:760px){.wx-drawer{inset:0 0 0 auto;width:min(100%,420px);border-radius:0}.wx-drawer-header,.wx-drawer-footer{border-radius:0}.wx-status-label{display:none}.wx-status-core{padding-inline:3px}.wb-shell .wx-status-control.wb-button{padding-inline:7px}.wb-shell .ar-tab-chrome{padding-inline-end:6px;gap:4px}}
+@media(prefers-reduced-motion:reduce){.workspace-experience *,.wx-drawer,.wx-drawer *{animation-duration:0ms!important;transition-duration:0ms!important}}
+
+/* Native modal overlay: background is inert while the drawer is not docked. */
+dialog.wx-drawer:not([open]){display:none}
+dialog.wx-drawer[open]{position:fixed;inset:56px 8px 42px auto;margin:0;max-width:calc(100vw - 16px);max-height:none;height:auto}
+dialog.wx-drawer::backdrop{background:rgb(8 14 26 / 14%);backdrop-filter:blur(1px);transition:opacity 160ms ease}
+dialog.wx-drawer[data-open=false]::backdrop{opacity:0}
+@media(max-width:760px){dialog.wx-drawer[open]{inset:48px 0 34px auto;max-width:100%;border-radius:0}}
+
+.wx-status-mini{display:none}
+dialog.wx-drawer[open]{padding:0;overflow:visible}
+.wx-resize{left:0;width:8px}
+.wx-drawer-header{padding:12px 16px}
+.wx-drawer-footer{padding:12px 16px}
+.wx-drawer-footer>.wb-button{min-height:34px}
+@media(max-width:760px){.wx-status-mini{display:grid;place-items:center}.wx-status-mini>.wb-icon{width:12px;height:12px}.wx-drawer-header,.wx-drawer-footer{padding-inline:12px}}
+
+/* Chrome tabs: tonal separation, selected tab continuous with the page. */
+.wb-shell .ar-tab-chrome{--wx-tab-track:var(--wb-raised);--wx-tab-idle:color-mix(in srgb,var(--wb-canvas) 72%,var(--wb-raised));--wx-tab-active:var(--wx-tab-join-surface,var(--wb-raised));background:var(--wx-tab-track);box-shadow:inset 0 -1px var(--wb-border-subtle)}
+.wb-shell .ar-tab-chrome>.wb-browser-tabstrip{background:transparent;--wb-tab-active-surface:var(--wx-tab-active)}
+.wb-shell .ar-tab-chrome .wb-browser-tabs{--wx-tab-gap:4px;--wx-tab-shoulder:calc(var(--wb-browser-tab-radius) + var(--wx-tab-gap));gap:var(--wx-tab-gap);padding-inline:var(--wx-tab-shoulder)}
+.wb-shell .ar-tab-chrome .wb-browser-tabstrip[data-fixed=true] .wb-browser-tabs{margin-inline-start:calc(-1 * var(--wx-tab-shoulder))}
+.wb-shell .ar-tab-chrome .wb-browser-tab:not([data-active=true]){--wb-tab-bottom-gap:var(--wx-tab-gap)}
+.wb-shell .ar-tab-chrome .wb-browser-tab:not([data-active=true]){background:var(--wx-tab-idle);box-shadow:inset 0 0 0 1px var(--wb-border-subtle)}
+.wb-shell .ar-tab-chrome .wb-browser-tab:not([data-active=true]):hover{background:var(--wb-hover)}
+.wb-shell .ar-tab-chrome .wb-browser-tab[data-active=true]{background:var(--wx-tab-active);border:1px solid var(--wb-border-subtle);border-bottom:0;box-shadow:none;transition-property:opacity}
+/* Concentric corners: the concave active shoulder has the inactive
+   corner radius plus the shared gutter, keeping the clearance constant.
+   One extra pixel overlaps the active tab border for a seamless join. */
+.wb-shell .ar-tab-chrome .wb-browser-tab[data-active=true]::before,
+.wb-shell .ar-tab-chrome .wb-browser-tab[data-active=true]::after{inline-size:calc(var(--wx-tab-shoulder) + 1px);block-size:var(--wx-tab-shoulder);background:radial-gradient(circle at var(--wx-corner-center) 0,transparent calc(var(--wx-tab-shoulder) - .5px),var(--wb-border-subtle) var(--wx-tab-shoulder),var(--wb-border-subtle) calc(var(--wx-tab-shoulder) + .5px),var(--wx-tab-active) calc(var(--wx-tab-shoulder) + 1px))}
+.wb-shell .ar-tab-chrome .wb-browser-tab[data-active=true]::before{--wx-corner-center:0%;inset-inline-start:calc(-1 * (var(--wx-tab-shoulder) + 1px))}
+.wb-shell .ar-tab-chrome .wb-browser-tab[data-active=true]::after{--wx-corner-center:100%;inset-inline-end:calc(-1 * (var(--wx-tab-shoulder) + 1px))}
+.wb-shell .ar-tab-chrome .wb-browser-tab>.wb-tab{color:var(--wb-fg)}
+.wb-shell .ar-tab-chrome .wb-browser-tab>.wb-tab[aria-selected=true]{color:var(--wb-fg);font-weight:690}
+.wb-shell .ar-tab-chrome .wb-browser-tab>.wb-tab[aria-selected=true]>.wb-icon{color:var(--wb-accent)}
+.wb-shell .ar-tab-chrome .wb-tab-separator{opacity:0}
+.wb-shell .ar-tab-chrome .wb-browser-tab[data-disabled=true]{opacity:.55}
+@media(forced-colors:active){.wb-shell .ar-tab-chrome .wb-browser-tab[data-active=true]{outline:1px solid Highlight}}
+
+.wx-state[data-tone=muted]{color:var(--wb-secondary)}
+.wx-state[data-tone=muted]>.wx-state-dot{background:var(--ax-suspended-segment)}
+
+/* A split-pane boundary cannot be joined to a single-colour tab without a
+   continuous seam. Use the same resolved solid colour for the four-pixel edge;
+   leave already uniform surfaces and their geometry unchanged. */
+.ar-page-body[data-wx-tab-join=mixed],.wb-nav-body[data-wx-tab-join=mixed]{border-block-start:4px solid var(--wx-tab-join-surface,var(--wb-raised))}
+.wb-browser-tabstrip[data-fixed=false] .wb-browser-tab[data-active=true]{transition-property:opacity}
+@media(forced-colors:active){
+ .wb-shell .ar-tab-chrome{--wx-tab-active:Canvas}
+ .ar-page-body[data-wx-tab-join=mixed],.wb-nav-body[data-wx-tab-join=mixed]{border-block-start-color:Canvas}
+}
+
+@media(max-width:650px){
+ .wb-shell .ar-tab-chrome .wb-browser-tabstrip[data-fixed=true]{padding-inline:10px;--wb-browser-tab-radius:9px}
+ .wb-shell .ar-tab-chrome .wb-browser-tabs{flex-wrap:wrap}
+ .wb-shell .ar-tab-chrome .wb-browser-tab>.wb-tab{padding-inline:clamp(4px,calc(6vw - 15px),12px)}
+ .wb-shell .ar-tab-chrome .wb-browser-tab>.wb-tab>.wb-icon{display:none}
+}

@@ -161,7 +161,9 @@ fn spatial_templates(out: &Path) {
     let main=String::from_utf8(read(&dir.join("main.tsx"))).unwrap();
     let html=read(&dir.join("index.html"));
     let styles=read(&dir.join("styles/specimen.css"));
-    let component=read(&dir.join("ui/SpatialLayout.tsx"));
+    // A published layout has a single contract at the manifest path.
+    let component=String::from_utf8(read(&dir.join("ui/SpatialLayout.tsx"))).unwrap()
+        .replace("../dashboard.json","../spatial-layout.json").into_bytes();
     let css=read(&dir.join("styles/spatial-pattern.css"));
     let manifest=json!({"kind":"web-module","entry":"index.html","viewport":"responsive",
         "dependencies":{"react":"19.1.1","react-dom":"19.1.1"}});

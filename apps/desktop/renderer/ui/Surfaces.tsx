@@ -1,15 +1,15 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent } from "react";
 import { Icon, type IconName } from "./Icon.js";
 
-type PanelProps = { instanceId?:string; title:string; children:ReactNode; collapsible?:boolean; defaultOpen?:boolean; actions?:ReactNode; moreActions?:ReactNode; variant?:"standard"|"workspace"; icon?:IconName; footer?:ReactNode };
-export function Panel({ title, children, collapsible = false, defaultOpen = true, actions, moreActions, instanceId, variant="standard", icon, footer }: PanelProps) {
+type PanelProps = { "data-architect-id"?:string;"data-architect-instance"?:string;instanceId?:string; title:string; children:ReactNode; collapsible?:boolean; defaultOpen?:boolean; actions?:ReactNode; moreActions?:ReactNode; variant?:"standard"|"workspace"; icon?:IconName; footer?:ReactNode };
+export function Panel({ title, children, collapsible = false, defaultOpen = true, actions, moreActions, instanceId, variant="standard", icon, footer,"data-architect-id":anchorId,"data-architect-instance":anchorInstance }: PanelProps) {
   const [open, setOpen] = useState(defaultOpen),[menuOpen,setMenuOpen]=useState(false);
   const menuRef=useRef<HTMLDetailsElement>(null);
   useEffect(()=>{if(!menuOpen)return;const outside=(e:globalThis.PointerEvent)=>{const menu=menuRef.current;if(menu&&e.target instanceof Node&&!menu.contains(e.target))menu.open=false;};document.addEventListener("pointerdown",outside);return()=>document.removeEventListener("pointerdown",outside);},[menuOpen]);
   const id = useId();
   const expanded = !collapsible || open;
   const Heading=variant==="workspace"?"h2":"h3";
-  return <section data-composition-id={instanceId} data-variant={variant} className="wb-panel wb-panel-framed" aria-labelledby={id + "-title"}>
+  return <section data-architect-id={anchorId} data-architect-instance={anchorInstance} data-composition-id={instanceId} data-variant={variant} className="wb-panel wb-panel-framed" aria-labelledby={id + "-title"}>
     <header className="wb-panel-header">
       <Heading className="wb-panel-title wb-section-heading" id={id + "-title"}>
         {collapsible ? <button type="button" className="wb-panel-toggle" aria-expanded={expanded} aria-controls={id + "-body"} onClick={() => setOpen(v => !v)}>

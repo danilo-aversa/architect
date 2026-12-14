@@ -1,0 +1,392 @@
+/* Studio 01C: calm professional workspace. AX-02,03,04,06,07,11. */
+.wb-shell .ar-page-body>.overview-dashboard{
+ --ov-gap:24px;--ov-inset:20px;--ov-radius:12px;
+ padding-block:28px;gap:var(--ov-gap);container-type:inline-size;container-name:overview;align-content:start;
+}
+.workspace-experience .ar-workspace-page:has(>.ar-page-body>.overview-dashboard)>.ar-page-body{background:var(--wb-canvas)}
+.overview-dashboard>*{min-inline-size:0}
+.overview-dashboard .ov-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:24px;align-items:start;min-width:0}
+.overview-dashboard .ov-secondary{display:grid;gap:22px;align-content:start;min-width:0}
+.overview-dashboard .ov-metric-strip{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:24px}
+.overview-dashboard .ov-recap{display:grid;align-content:start;min-width:0;gap:14px;padding:17px 20px 19px;border-radius:var(--ov-radius);background:var(--wb-raised);border:1px solid var(--wb-border-subtle)}
+.overview-dashboard .ov-recap-capacity{background:var(--wb-surface)}
+.overview-dashboard .ov-recap-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.wb-shell .overview-dashboard .ov-recap-heading h2{display:flex;align-items:center;gap:9px;font-size:15px;line-height:1.35;font-weight:600;letter-spacing:-.012em}
+.ov-recap-heading h2>.wb-icon{width:18px;height:18px;color:var(--wb-secondary)}
+.overview-dashboard .ov-metric-group{display:grid;min-width:0;gap:8px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.overview-dashboard .ov-metric-chats{grid-template-columns:repeat(2,minmax(0,1fr))}
+.wb-shell .overview-dashboard .ov-metric.wb-button{position:relative;min-width:0;width:100%;height:auto;min-height:77px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:7px;padding:9px 10px;border:0;border-radius:8px;background:transparent;color:var(--wb-fg);text-align:left;box-shadow:none;transition:background-color 140ms ease,transform 120ms ease}
+.wb-shell .overview-dashboard .ov-metric:not(:disabled):hover{background:var(--wb-hover)}
+.wb-shell .overview-dashboard .ov-metric:not(:disabled):active{transform:scale(.985)}
+.overview-dashboard .ov-metric-caption{font-size:13px;font-weight:450;line-height:1.3;color:var(--wb-secondary);display:flex;align-items:center;gap:6px;min-width:0}
+.ov-metric-caption>.wb-icon{width:16px;height:16px;color:var(--ov-tone,var(--wb-secondary))}
+.overview-dashboard .ov-metric-number{display:block;font-size:36px;font-weight:600;line-height:1.05;letter-spacing:-.045em;font-variant-numeric:tabular-nums;animation:ov-value-in 180ms ease-out}
+.overview-dashboard .ov-metric>small{font-size:12px;color:var(--wb-muted);line-height:1.35}
+.overview-dashboard .ov-recap-capacity .ov-metric-number{color:var(--ov-tone,var(--wb-fg))}
+.overview-dashboard .ov-distribution{display:flex;height:8px;gap:3px;overflow:hidden;border-radius:6px;background:var(--wb-field-bg);min-width:0}
+.overview-dashboard .ov-distribution>span{display:block;flex-basis:0;min-width:0;border-radius:3px;background:var(--wb-border-strong);opacity:.9}
+.overview-dashboard .ov-distribution>[data-part=info]{background:var(--wb-info)}
+.overview-dashboard .ov-distribution>[data-part=success]{background:var(--wb-success)}
+.overview-dashboard .ov-distribution>[data-part=warning]{background:var(--wb-warning)}
+.overview-dashboard .ov-distribution>[data-part=muted]{background:var(--wb-muted);opacity:.45}
+.overview-dashboard .ov-distribution.ov-slot-distribution{height:8px;background:transparent;gap:5px;border-radius:0}
+.overview-dashboard .ov-slot-distribution>span{flex:1}
+.overview-dashboard .ov-distribution>.ov-distribution-empty{flex:1;background:var(--wb-border-subtle)}
+.overview-dashboard .ov-distribution-unknown{background:var(--wb-border-subtle);opacity:.55}
+@keyframes ov-value-in{from{opacity:.55;transform:translateY(3px)}to{opacity:1;transform:none}}
+.overview-dashboard [data-tone=neutral]{--ov-tone:var(--wb-secondary)}
+.overview-dashboard [data-tone=info]{--ov-tone:var(--wb-info)}
+.overview-dashboard [data-tone=success]{--ov-tone:var(--wb-success)}
+.overview-dashboard [data-tone=warning]{--ov-tone:var(--wb-warning)}
+.overview-dashboard [data-tone=danger]{--ov-tone:var(--wb-danger)}
+.overview-dashboard .ov-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ov-tone,var(--wb-muted));flex:none}
+.overview-dashboard .ov-state{display:flex;align-items:center;gap:7px;min-width:0;white-space:nowrap;font-size:12px;line-height:1.35;color:var(--ov-tone,var(--wb-muted));font-weight:500}
+.overview-dashboard .ov-attention{display:flex;align-items:center;gap:12px;padding:7px 12px;border:1px solid var(--wb-border-subtle);border-radius:8px;background:color-mix(in srgb,var(--wb-warning) 6%,var(--wb-surface));min-height:44px;animation:ov-appear 180ms ease-out}
+@keyframes ov-appear{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
+.overview-dashboard .ov-attention-title{display:flex;align-items:center;gap:7px;flex:none;color:var(--wb-warning);font-size:13px}
+.overview-dashboard .ov-attention-title strong{font-weight:550}
+.overview-dashboard .ov-alert-icon{display:grid;place-items:center;width:22px;height:22px}
+.ov-alert-icon>.wb-icon{width:17px;height:17px}
+.overview-dashboard .ov-attention-count{background:var(--wb-pill-warning-bg);color:var(--wb-pill-warning-fg);min-width:22px;padding:2px 6px;text-align:center;border-radius:5px;font-size:12px;font-variant-numeric:tabular-nums}
+.overview-dashboard .ov-attention-items{display:flex;align-items:center;gap:5px;flex:1;min-width:0;flex-wrap:wrap}
+.wb-shell .overview-dashboard .ov-attention-action.wb-button{justify-content:flex-start;gap:8px;min-width:0;max-width:100%;font-size:13px;padding:5px 9px;text-align:start;color:var(--wb-fg);height:auto;min-height:32px;background:transparent;border:0;border-radius:6px}
+.wb-shell .overview-dashboard .ov-attention-action:hover{background:var(--wb-hover)}
+.overview-dashboard .ov-attention-action>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:350px}
+.overview-dashboard .ov-attention-action>.wb-icon{color:var(--wb-muted);margin-left:auto}
+.wb-shell .overview-dashboard .wb-panel-framed[data-variant=workspace]{border-radius:var(--ov-radius);box-shadow:none;overflow:hidden;background:var(--wb-raised);border:1px solid var(--wb-border-subtle)}
+.wb-shell .overview-dashboard .wb-panel-framed[data-variant=workspace]>.wb-panel-header{min-block-size:56px;padding:10px var(--ov-inset);gap:10px;background:var(--wb-surface);border-block-end:0}
+.wb-shell .overview-dashboard .wb-panel-framed[data-variant=workspace] :is(.wb-panel-title,.wb-panel-title-static,.wb-panel-title-text){font-size:16px;line-height:1.35;letter-spacing:-.02em;font-weight:600;min-width:0}
+.wb-shell .overview-dashboard .wb-panel-framed[data-variant=workspace] .wb-panel-title-static{gap:9px;padding:0;min-block-size:0}
+.wb-shell .overview-dashboard .wb-panel-actions{gap:4px;flex-shrink:0;display:flex;align-items:center}
+.wb-shell .overview-dashboard .wb-panel-framed[data-variant=workspace]>.wb-panel-body{padding:8px 10px;gap:0;display:block;min-block-size:0;overflow:visible}
+.wb-shell .overview-dashboard .wb-panel-framed[data-variant=workspace]>.wb-panel-footer{min-height:36px;padding:9px var(--ov-inset);display:flex;align-items:center;gap:8px;background:var(--wb-surface);border-top:0;font-size:12px;color:var(--wb-muted)}
+.wb-shell .overview-dashboard .ov-secondary .wb-panel-framed[data-variant=workspace]{background:transparent;border-color:transparent;border-radius:8px}
+.wb-shell .overview-dashboard .ov-secondary .wb-panel-framed[data-variant=workspace]>.wb-panel-header{background:transparent;padding-inline:8px;min-height:44px}
+.wb-shell .overview-dashboard .ov-secondary .wb-panel-framed[data-variant=workspace]>.wb-panel-body{padding:2px 0}
+.wb-shell .overview-dashboard .ov-secondary .wb-panel-framed[data-variant=workspace]>.wb-panel-footer{background:transparent;padding:7px 8px;min-height:29px}
+.overview-dashboard .ov-footer-right{margin-inline-start:auto}
+.wb-shell .overview-dashboard .wb-button[data-variant=link]{text-decoration:none}
+.overview-dashboard .ov-work-list,.overview-dashboard .ov-chat-list,.overview-dashboard .ov-activity{display:grid;width:100%;min-width:0;gap:3px}
+.wb-shell .overview-dashboard :is(.ov-work-row,.ov-chat-row,.ov-event-row).wb-button{width:100%;min-width:0;text-align:start;color:var(--wb-fg);border:0;border-radius:8px;box-shadow:none;background:transparent;display:grid;align-items:center;justify-content:start;white-space:normal;height:auto;gap:10px;padding:10px 12px;transition:background-color 140ms ease,box-shadow 140ms ease}
+.wb-shell .overview-dashboard .ov-work-row.wb-button{grid-template-columns:minmax(0,1fr) 18px minmax(72px,.27fr) 92px 14px;min-height:57px}
+.wb-shell .overview-dashboard .ov-chat-row.wb-button{grid-template-columns:30px minmax(0,1fr) 78px 12px;min-height:43px;padding:6px 8px}
+.wb-shell .overview-dashboard .ov-event-row.wb-button{grid-template-columns:24px minmax(0,1fr) 43px 12px;min-height:44px;padding:6px 8px}
+.wb-shell .overview-dashboard :is(.ov-work-row,.ov-chat-row,.ov-event-row):hover{background:var(--wb-hover)}
+.wb-shell .overview-dashboard :is(.ov-work-row,.ov-chat-row,.ov-event-row)[aria-pressed=true]{background:var(--wb-selection);box-shadow:none}
+.overview-dashboard .ov-avatar,.overview-dashboard .ov-event-marker{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;background:var(--wb-surface);color:var(--wb-secondary);flex:none}
+.overview-dashboard .ov-event-marker{width:24px;height:24px;background:transparent;color:var(--wb-muted)}
+.overview-dashboard :is(.ov-avatar,.ov-event-marker)>.wb-icon{width:16px;height:16px}
+.overview-dashboard .ov-work-title,.overview-dashboard .ov-chat-row>strong,.overview-dashboard .ov-event-title{font-size:14px;line-height:1.45;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.overview-dashboard .ov-work-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
+.overview-dashboard .ov-chat-row>strong,.overview-dashboard .ov-event-title{white-space:nowrap}
+.overview-dashboard .ov-event-title{font-size:13px;font-weight:450}
+.overview-dashboard .ov-priority{display:grid;place-items:center;color:var(--ov-tone,var(--wb-warning));font-size:13px}
+.overview-dashboard .ov-priority-placeholder{width:18px}
+.overview-dashboard .ov-owner{font-size:13px;color:var(--wb-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.overview-dashboard .ov-owner[data-unassigned=true]{color:var(--wb-muted)}
+.overview-dashboard .ov-row-arrow{display:grid;place-items:center;opacity:0;color:var(--wb-muted);transition:opacity 140ms,transform 140ms}
+.overview-dashboard :is(.ov-work-row,.ov-chat-row,.ov-event-row):is(:hover,:focus-visible,[aria-pressed=true]) .ov-row-arrow{opacity:1;transform:translateX(1px)}
+.overview-dashboard .ov-event-row small{color:var(--wb-muted);font-size:12px;text-align:right;white-space:nowrap}
+.overview-dashboard .ov-empty{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:12px;padding:20px 10px;min-height:85px;font-size:14px;color:var(--wb-secondary)}
+.overview-dashboard .ov-empty>.wb-icon{color:var(--wb-muted);width:18px;height:18px}
+.overview-dashboard .ov-empty>.wb-button{margin-inline-start:auto}
+.overview-dashboard .ov-skeleton{display:grid;gap:3px;padding:0;min-width:0}
+.overview-dashboard .ov-skeleton>span{position:relative;display:block;height:43px;border-radius:8px;background:var(--wb-surface)}
+.overview-dashboard .ov-skeleton>span:before{content:"";position:absolute;left:12px;border-radius:4px;background:var(--wb-border-subtle);height:9px;width:56%;top:calc(50% - 5px)}
+.overview-dashboard .ov-skeleton>span:nth-child(even):before{width:43%}
+.overview-dashboard .ov-skeleton-work>span{height:57px}
+.overview-dashboard .ov-source-notice{display:flex;gap:7px;align-items:center;color:var(--wb-warning);font-size:12px;padding:8px;flex-wrap:wrap}
+.overview-dashboard .ov-source-notice>.wb-button{margin-inline-start:auto}
+.wb-shell .overview-dashboard .wb-button:focus-visible{outline:2px solid var(--wb-focus);outline-offset:-2px;z-index:2;position:relative}
+@container overview (max-width:1020px){
+ .overview-dashboard .ov-grid{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px}
+ .overview-dashboard .ov-metric-strip{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px}
+ .overview-dashboard .ov-recap{padding-inline:14px}
+ .wb-shell .overview-dashboard .ov-work-row.wb-button{grid-template-columns:minmax(0,1fr) 18px 78px;gap:4px 8px;min-height:61px}
+ .overview-dashboard .ov-work-title{grid-column:1;grid-row:1}
+ .overview-dashboard .ov-work-row .ov-priority,.overview-dashboard .ov-work-row .ov-priority-placeholder{grid-column:2;grid-row:1}
+ .overview-dashboard .ov-work-row .ov-state{grid-column:3;grid-row:1}
+ .overview-dashboard .ov-work-row .ov-owner{grid-column:1 / 3;grid-row:2;font-size:12px}
+ .overview-dashboard .ov-work-row .ov-row-arrow{display:none}
+}
+@container overview (max-width:800px){
+ .overview-dashboard .ov-grid{grid-template-columns:minmax(0,1fr)}
+ .overview-dashboard .ov-secondary{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+ .overview-dashboard .ov-recap{gap:9px;padding:12px}
+ .overview-dashboard .ov-metric-number{font-size:30px}
+ .overview-dashboard .ov-metric-caption{font-size:12px}
+ .wb-shell .overview-dashboard .ov-metric.wb-button{min-height:70px;padding:8px}
+ .overview-dashboard .ov-attention{align-items:flex-start;flex-wrap:wrap}
+ .overview-dashboard .ov-attention-items{flex-basis:100%}
+}
+@container overview (max-width:600px){
+ .overview-dashboard .ov-metric-strip{grid-template-columns:minmax(0,1fr);gap:12px}
+ .overview-dashboard .ov-secondary{grid-template-columns:minmax(0,1fr)}
+ .overview-dashboard .ov-metric-caption{flex-wrap:wrap}
+ .overview-dashboard .ov-metric-number{font-size:30px}
+ .overview-dashboard .ov-attention-action>span{max-width:230px}
+}
+@media(max-width:900px){.wb-shell .ar-page-body>.overview-dashboard{padding-block:16px;gap:16px}}
+@media(prefers-reduced-motion:reduce){.overview-dashboard *{animation:none!important;transition:none!important}}
+
+/* Alternative B: one integrated workload workspace, one complementary capacity
+   workspace, and a lighter event rail. Recaps do not compete with their lists. */
+.wb-shell .ar-page-body>.overview-dashboard{padding-block:24px;gap:16px}
+.overview-dashboard .ov-integrated-grid{grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:24px}
+.overview-dashboard .ov-work-unit,.overview-dashboard .ov-chat-unit{border:1px solid var(--wb-border-subtle);border-radius:12px;min-width:0;overflow:hidden;background:var(--wb-raised)}
+.overview-dashboard .ov-chat-unit{background:var(--wb-surface);border-color:transparent}
+.overview-dashboard .ov-integrated-grid .ov-recap{border:0;border-radius:0;background:transparent;padding:16px 20px;gap:8px}
+.overview-dashboard .ov-integrated-grid .ov-recap-heading{min-height:24px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-metric.wb-button{min-height:72px;padding:8px 10px}
+.overview-dashboard .ov-integrated-grid .ov-distribution{margin-inline:2px;height:7px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-work-unit>.wb-panel-framed[data-variant=workspace],.wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-unit>.wb-panel-framed[data-variant=workspace]{border:0;border-radius:0;background:transparent;overflow:visible}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-work-unit>.wb-panel-framed>.wb-panel-header{background:var(--wb-field-bg);min-height:48px;padding-block:7px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-work-unit>.wb-panel-framed>.wb-panel-footer{background:var(--wb-field-bg);min-height:32px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-work-unit>.wb-panel-framed>.wb-panel-body{padding-block:6px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-work-row.wb-button{min-height:49px;padding-block:8px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-unit>.wb-panel-framed>.wb-panel-header{padding:6px 20px;min-height:42px;background:var(--wb-field-bg)}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-unit>.wb-panel-framed>.wb-panel-body{padding:4px 10px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-unit>.wb-panel-framed>.wb-panel-footer{padding:6px 20px;background:var(--wb-field-bg)}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-row.wb-button{min-height:40px;padding-block:4px}
+.overview-dashboard .ov-other-slots{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.overview-dashboard .ov-other-slot{font:inherit;font-size:12px;font-weight:450;color:var(--wb-secondary);background:transparent;border:0;border-radius:6px;padding:4px 5px;min-height:24px;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.overview-dashboard .ov-other-slot:not(:disabled):hover{background:var(--wb-hover)}
+.overview-dashboard .ov-other-slot:focus-visible{outline:2px solid var(--wb-focus);outline-offset:-2px}
+.overview-dashboard .ov-other-slot:disabled{opacity:.55;cursor:default}
+.overview-dashboard .ov-other-slot .ov-dot{width:6px;height:6px}
+.overview-dashboard .ov-other-slot[data-tone=neutral] .ov-dot{background:var(--wb-muted);opacity:.65}
+.overview-dashboard .ov-integrated-grid .ov-secondary{gap:16px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-secondary>.wb-panel-framed{margin-inline:2px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-secondary>.wb-panel-framed>.wb-panel-header{min-height:36px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-event-row.wb-button{min-height:38px}
+.overview-dashboard .ov-integrated-grid .ov-skeleton-work>span{height:49px}
+@container overview (max-width:1020px){
+ .overview-dashboard .ov-integrated-grid{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px}
+ .overview-dashboard .ov-integrated-grid .ov-recap{padding-inline:14px}
+ .wb-shell .overview-dashboard .ov-integrated-grid .ov-work-row.wb-button{min-height:60px}
+}
+@container overview (max-width:800px){
+ .overview-dashboard .ov-integrated-grid{grid-template-columns:minmax(0,1fr)}
+ .overview-dashboard .ov-integrated-grid .ov-secondary{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+ .overview-dashboard .ov-integrated-grid .ov-recap{padding:12px 14px}
+}
+@container overview (max-width:600px){
+ .overview-dashboard .ov-integrated-grid .ov-secondary{grid-template-columns:minmax(0,1fr)}
+ .overview-dashboard .ov-integrated-grid .ov-metric-caption{font-size:12px}
+ .overview-dashboard .ov-integrated-grid .ov-metric-group{gap:3px}
+ .wb-shell .overview-dashboard .ov-integrated-grid .ov-metric.wb-button{padding:8px 6px}
+}
+
+/* Final visual pass: align both recap baselines, make room for the event
+   timeline at the normal desktop viewport, without shrinking the text. */
+.wb-shell .ar-page-body>.overview-dashboard{padding-block:20px;gap:16px}
+.overview-dashboard .ov-attention{min-height:40px;padding-block:4px}
+.overview-dashboard .ov-integrated-grid .ov-recap{padding:0;gap:0}
+.overview-dashboard .ov-integrated-grid .ov-recap-heading{min-height:44px;flex-wrap:wrap}
+.overview-dashboard .ov-capacity-heading h2{flex:none}
+.overview-dashboard .ov-other-slots{gap:4px;justify-content:flex-end;margin-inline-start:auto}
+.wb-shell .overview-dashboard .ov-other-slot.wb-button{font-size:12px;font-weight:450;color:var(--wb-secondary);background:transparent;border:0;border-radius:6px;padding:4px 5px;min-height:28px;height:auto;display:inline-flex;align-items:center;gap:5px;text-decoration:none}
+.wb-shell .overview-dashboard .ov-other-slot.wb-button:not(:disabled):hover{background:var(--wb-hover)}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-metric.wb-button{min-height:68px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-unit>.wb-panel-framed>.wb-panel-header{min-height:42px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-unit>.wb-panel-framed>.wb-panel-body{padding-block:4px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-row.wb-button{min-height:38px}
+.overview-dashboard .ov-integrated-grid .ov-secondary{gap:12px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-secondary>.wb-panel-framed>.wb-panel-header{min-height:36px;padding-block:4px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-event-row.wb-button{min-height:36px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-work-title{font-weight:450}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-row>strong{font-weight:450}
+.overview-dashboard .ov-integrated-grid .ov-skeleton-chat>span{height:38px}
+@container overview (max-width:1020px){.overview-dashboard .ov-other-slots{justify-content:flex-start;margin-inline-start:0}}
+@container overview (max-width:800px){.wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-row.wb-button{min-height:44px}.wb-shell .overview-dashboard .ov-integrated-grid .ov-event-row.wb-button{min-height:44px}}
+
+/* Studio 01D — full-width section anatomy (AX-04.5).
+   Recap headings and list headings share the same surface role.
+   A content surface never relies on bold text alone to establish its start. */
+.overview-dashboard .ov-integrated-grid .ov-recap{padding:0;gap:0;overflow:hidden}
+.overview-dashboard .ov-integrated-grid .ov-recap-heading{
+ background:var(--ax-section-header);min-height:44px;padding:8px 20px;gap:6px 12px;
+ border:0;border-bottom:1px solid var(--ax-section-separator);border-radius:0;
+}
+.wb-shell .overview-dashboard .ov-recap-heading h2{font-size:16px;font-weight:600;letter-spacing:-.02em;color:var(--wb-fg)}
+.overview-dashboard .ov-recap-body{display:grid;align-content:start;min-width:0;gap:8px;padding:8px 20px 14px}
+.overview-dashboard .ov-work-unit{background:var(--wb-raised);border-color:var(--ax-section-outline)}
+.overview-dashboard .ov-chat-unit{background:var(--ax-companion-surface);border-color:var(--ax-section-outline)}
+.wb-shell .overview-dashboard .ov-integrated-grid :is(.ov-work-unit,.ov-chat-unit)>.wb-panel-framed>.wb-panel-header{
+ min-height:44px;padding:5px 20px;background:var(--ax-section-header);border-radius:0;border-block-end:1px solid var(--ax-section-separator);
+}
+.wb-shell .overview-dashboard .ov-integrated-grid :is(.ov-work-unit,.ov-chat-unit)>.wb-panel-framed>.wb-panel-footer{
+ min-height:32px;padding:7px 20px;background:var(--ax-section-footer);border-radius:0;border-block-start:1px solid var(--ax-section-separator);
+}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-secondary>.wb-panel-framed[data-variant=workspace]{
+ margin-inline:0;border:1px solid transparent;border-radius:10px;background:transparent;
+}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-secondary>.wb-panel-framed>.wb-panel-header{
+ min-height:44px;padding:5px 12px;background:var(--ax-section-header);border-radius:8px;border-block-end:0;
+}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-secondary>.wb-panel-framed>.wb-panel-body{padding-top:4px;padding-inline:4px}
+.wb-shell .overview-dashboard :is(.ov-recap-heading,.wb-panel-header) .wx-tool.wb-button:not(:disabled):hover,
+.wb-shell .overview-dashboard .ov-other-slot.wb-button:not(:disabled):hover{
+ background:var(--ax-header-hover);color:var(--wb-fg);
+}
+.overview-dashboard .ov-recap-heading .ov-other-slots{margin-inline-start:auto;gap:4px;justify-content:flex-end}
+.overview-dashboard .ov-metric-affordance{position:absolute;inset:10px 9px auto auto;opacity:0;color:var(--wb-secondary);transition:opacity 140ms ease,transform 140ms ease}
+.overview-dashboard .ov-metric-affordance>.wb-icon{width:15px;height:15px}
+.overview-dashboard .ov-metric:is(:hover,:focus-visible):not(:disabled) .ov-metric-affordance{opacity:1;transform:translateX(2px)}
+/* All slot segments remain distinguishable on the companion surface. */
+.overview-dashboard .ov-distribution>[data-part=muted]{background:var(--ax-suspended-segment);opacity:1}
+.overview-dashboard .ov-other-slot[data-tone=neutral] .ov-dot{background:var(--ax-suspended-segment);opacity:1}
+.overview-dashboard .ov-distribution>span{opacity:1}
+.overview-dashboard .ov-distribution>.ov-distribution-empty{background:var(--wb-border-subtle)}
+@container overview (max-width:1020px){
+ .overview-dashboard .ov-integrated-grid .ov-recap{padding:0}
+ .overview-dashboard .ov-integrated-grid .ov-recap-heading{padding-inline:14px}
+ .overview-dashboard .ov-recap-body{padding-inline:14px}
+ .wb-shell .overview-dashboard .ov-integrated-grid :is(.ov-work-unit,.ov-chat-unit)>.wb-panel-framed>.wb-panel-header,
+ .wb-shell .overview-dashboard .ov-integrated-grid :is(.ov-work-unit,.ov-chat-unit)>.wb-panel-framed>.wb-panel-footer{padding-inline:14px}
+}
+@container overview (max-width:800px){
+ .overview-dashboard .ov-integrated-grid .ov-recap{padding:0}
+ .overview-dashboard .ov-recap-heading .ov-other-slots{margin-inline-start:0;justify-content:flex-start}
+}
+
+/* Studio 01E — local filters, correlated surfaces, expandable lists.
+   AX-04.5 headers stay unchanged, no colored edge accent or nested hover. */
+.wb-shell .overview-dashboard .ov-metric.wb-button[aria-pressed=true]{background:var(--wb-selection);box-shadow:none}
+.wb-shell .overview-dashboard .ov-metric.wb-button[data-highlighted=true]:not([aria-pressed=true]){background:var(--wb-hover)}
+.overview-dashboard .ov-metric[aria-pressed=true] .ov-metric-affordance{opacity:1;color:var(--wb-accent)}
+.overview-dashboard .ov-distribution,.overview-dashboard .ov-integrated-grid .ov-distribution,.overview-dashboard .ov-distribution.ov-slot-distribution{height:24px;min-height:24px;gap:4px;overflow:visible;background:transparent;align-items:stretch}
+.overview-dashboard .ov-chart-segment{display:flex;position:relative;align-items:center;min-width:0;flex-basis:0;padding:0;border:0;background:transparent;cursor:pointer;border-radius:4px;color:var(--wb-border-strong);transition:opacity 140ms ease}
+.overview-dashboard .ov-chart-segment[data-part=info]{color:var(--wb-info)}
+.overview-dashboard .ov-chart-segment[data-part=success]{color:var(--wb-success)}
+.overview-dashboard .ov-chart-segment[data-part=warning]{color:var(--wb-warning)}
+.overview-dashboard .ov-chart-segment[data-part=muted]{color:var(--ax-suspended-segment)}
+.overview-dashboard .ov-slot-distribution .ov-chart-segment{flex:1}
+.overview-dashboard .ov-chart-segment>span{display:block;width:100%;height:7px;background:currentColor;border-radius:3px;transition:height 140ms,opacity 140ms}
+.overview-dashboard .ov-chart-segment:is(:hover,:focus-visible,[data-highlighted=true],[data-selected=true])>span{height:11px}
+.overview-dashboard .ov-chart-segment:focus-visible{outline:2px solid var(--wb-focus);outline-offset:0}
+.overview-dashboard .ov-distribution:has(.ov-chart-segment[data-selected=true]) .ov-chart-segment:not([data-selected=true])>span{opacity:.42}
+.overview-dashboard .ov-distribution>.ov-distribution-empty{height:7px;align-self:center}
+.overview-dashboard .ov-distribution-unknown{height:7px!important;min-height:7px!important;background:var(--wb-border-subtle)!important}
+.overview-dashboard .ov-recap-body{gap:0;padding-bottom:8px}
+.wb-shell .overview-dashboard :is(.ov-work-row,.ov-chat-row)[data-related=true]{background:color-mix(in srgb,var(--wb-accent) 14%,var(--wb-raised))}
+.wb-shell .overview-dashboard :is(.ov-work-row,.ov-chat-row)[data-related=true]:hover{background:var(--wb-selection)}
+.wb-shell .overview-dashboard :is(.ov-expand,.ov-review,.ov-resume).wb-button{font-size:12px;min-height:28px;height:auto;padding:3px 6px;gap:5px;color:var(--wb-secondary);border:0;background:transparent}
+.wb-shell .overview-dashboard :is(.ov-expand,.ov-review,.ov-resume).wb-button:hover{background:var(--wb-hover);color:var(--wb-fg)}
+.overview-dashboard .ov-expand{margin-inline-start:auto}
+.overview-dashboard .ov-review{margin-inline-start:auto}
+.wb-shell .overview-dashboard .ov-other-slot.wb-button[aria-pressed=true]{background:var(--wb-selection);color:var(--wb-fg)}
+.overview-dashboard .ov-event-filter{font:inherit;font-size:12px;min-height:32px;max-width:90px;padding:4px 5px;color:var(--wb-fg);background:var(--ax-section-header);border:1px solid transparent;border-radius:6px;cursor:pointer}
+.overview-dashboard .ov-event-filter:hover{background:var(--ax-header-hover)}
+.overview-dashboard .ov-event-filter:focus-visible{outline:2px solid var(--wb-focus)}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-secondary>.wb-panel-framed>.wb-panel-footer{padding:4px 12px;background:transparent}
+@container overview (max-width:600px){.overview-dashboard .ov-recap-heading{flex-wrap:wrap}.overview-dashboard .ov-metric-caption{font-size:12px}.overview-dashboard .ov-metric-affordance{inset:5px 5px auto auto}}
+@media(prefers-reduced-motion:reduce){.overview-dashboard *{transition:none!important;animation:none!important}}
+
+/* Keep the data strip thin; the actual accessible target is 24px high. */
+.overview-dashboard .ov-distribution>.ov-chart-segment[data-part]{background:transparent!important;opacity:1}
+.overview-dashboard .ov-chart-segment>span{pointer-events:none}
+.overview-dashboard .ov-distribution:has(.ov-chart-segment[data-highlighted=true]) .ov-chart-segment:not([data-highlighted=true])>span{opacity:.55}
+.overview-dashboard .ov-avatar{font-size:11px;font-weight:600;letter-spacing:-.02em;color:var(--wb-secondary);font-variant-numeric:tabular-nums}
+.overview-dashboard .ov-event-row .ov-event-marker{border-radius:6px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-secondary>.wb-panel-framed>.wb-panel-footer{min-height:32px}
+@container overview (max-width:1020px){.wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-unit>.wb-panel-framed>.wb-panel-footer{flex-wrap:wrap;gap:4px 8px}}
+
+.overview-dashboard .ov-integrated-grid .ov-recap-heading{min-height:44px;padding-block:4px}
+.overview-dashboard .ov-recap-heading .ov-other-slot.wb-button{min-height:30px}
+.overview-dashboard .ov-recap-heading .wx-tool.wb-button{flex:none}
+.overview-dashboard .ov-integrated-grid .ov-secondary>.wb-panel-framed>.wb-panel-header{gap:4px}
+.overview-dashboard .ov-day-heading{display:flex;align-items:center;gap:8px;padding:5px 8px 2px;color:var(--wb-secondary);font-size:12px;line-height:1.4}
+.overview-dashboard .ov-day-heading:after{content:"";height:1px;flex:1;background:var(--wb-border-subtle);opacity:.65}
+.wb-shell .overview-dashboard .ov-event-row.wb-button{grid-template-columns:24px minmax(0,1fr) 12px;min-height:36px}
+
+/* Final compact rhythm: no font-size reduction; recover the height consumed
+   by the new footer controls and date grouping at standard desktop size. */
+.wb-shell .ar-page-body>.overview-dashboard{padding-block:16px;gap:14px}
+.overview-dashboard .ov-recap-body{padding-bottom:6px}
+.wb-shell .overview-dashboard .ov-integrated-grid :is(.ov-work-unit,.ov-chat-unit)>.wb-panel-framed>.wb-panel-footer{min-height:34px;padding-block:2px}
+.overview-dashboard .ov-integrated-grid .ov-secondary{gap:10px}
+.overview-dashboard .ov-day-heading{padding-block:2px 0}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-secondary>.wb-panel-framed>.wb-panel-body{padding-top:2px}
+
+/* AI-first supervision: combine optional review and observed exceptions, not
+   an approval gate or another CRUD toolbar. */
+.overview-dashboard .ov-action-center{background:var(--wb-raised);border-color:var(--ax-section-outline);padding:5px 12px;gap:12px;min-height:44px}
+.overview-dashboard .ov-action-center .ov-attention-title{color:var(--wb-fg)}
+.overview-dashboard .ov-action-center .ov-attention-title strong{font-weight:600}
+.wb-shell .overview-dashboard .ov-action-center :is(.ov-attention-action,.ov-action-review).wb-button{display:flex;align-items:center;gap:8px;min-height:32px;height:auto;padding:5px 9px;border:0;border-radius:6px;color:var(--wb-fg);background:transparent;text-decoration:none}
+.wb-shell .overview-dashboard .ov-action-center :is(.ov-attention-action,.ov-action-review).wb-button:hover{background:var(--wb-hover)}
+.overview-dashboard .ov-action-center .ov-attention-action>.wb-icon:first-child{color:var(--wb-warning);margin:0}
+.overview-dashboard .ov-action-center .ov-action-review>.wb-icon:first-child{color:var(--wb-accent)}
+.overview-dashboard .ov-action-center :is(.ov-attention-action,.ov-action-review)>.wb-icon:last-child{color:var(--wb-muted)}
+.overview-dashboard .ov-action-center .ov-action-review>span{white-space:nowrap}
+@container overview (max-width:800px){.overview-dashboard .ov-action-center{gap:4px 8px}}
+
+/* Overview final polish: keep the approved semantic layout. */
+.wb-shell .overview-dashboard .ov-action-center{padding-block:8px;gap:12px}
+.wb-shell .overview-dashboard .ov-recap-body{gap:5px;padding-block:12px 15px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-recap-heading{min-height:48px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-work-row.wb-button{min-height:55px;padding-block:9px}
+.wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-row.wb-button{min-height:46px;padding-block:7px}
+.wb-shell .overview-dashboard .ov-event-row.wb-button{min-height:42px}
+.wb-shell .overview-dashboard .ov-day-heading{padding-block:7px 3px}
+.wb-shell .overview-dashboard .ov-integrated-grid :is(.ov-work-unit,.ov-chat-unit)>.wb-panel-framed>.wb-panel-footer{min-height:39px;padding-block:4px}
+.wb-shell .overview-dashboard .ov-expand>.wb-icon{transition:transform 180ms ease}
+.wb-shell .overview-dashboard .ov-expand:hover>.wb-icon{transform:translateY(2px)}
+@keyframes ov-polish-enter{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:translateY(0)}}
+.wb-shell .overview-dashboard :is(.ov-work-row,.ov-chat-row,.ov-event-row,.ov-day-heading){animation:ov-polish-enter 180ms cubic-bezier(.2,.8,.2,1) both}
+@media(prefers-reduced-motion:reduce){.wb-shell .overview-dashboard :is(.ov-work-row,.ov-chat-row,.ov-event-row,.ov-day-heading){animation:none}.wb-shell .overview-dashboard .ov-expand>.wb-icon{transition:none}}
+
+/* Final responsive density and semantic state polish. */
+.overview-dashboard [data-tone=muted]{--ov-tone:var(--wb-secondary)}
+.overview-dashboard [data-tone=muted] .ov-dot{background:var(--ax-suspended-segment);opacity:1}
+.overview-dashboard .ov-state[data-tone=neutral] .ov-dot{background:var(--wb-border-strong)}
+.wb-shell .overview-dashboard .ov-action-center .ov-attention-action.wb-button{background:color-mix(in srgb,var(--wb-warning) 9%,transparent);color:var(--wb-warning);font-weight:550}
+.wb-shell .overview-dashboard .ov-action-center .ov-attention-action.wb-button:hover{background:color-mix(in srgb,var(--wb-warning) 16%,var(--wb-raised))}
+.wb-shell .overview-dashboard .ov-action-center .ov-attention-action.wb-button[aria-pressed=true]{background:color-mix(in srgb,var(--wb-warning) 18%,var(--wb-raised));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wb-warning) 30%,transparent)}
+.wb-shell .overview-dashboard .ov-action-center .ov-action-review.wb-button{color:var(--wb-secondary)}
+.wb-shell .overview-dashboard .ov-action-center .ov-action-review.wb-button:hover{color:var(--wb-fg)}
+.wb-shell .overview-dashboard .ov-metric.wb-button:not(:disabled){cursor:pointer;transition:background-color 160ms ease,box-shadow 160ms ease,transform 120ms ease}
+.wb-shell .overview-dashboard .ov-metric.wb-button:not(:disabled):is(:hover,:focus-visible):not([aria-pressed=true]){background:var(--wb-hover);box-shadow:inset 0 0 0 1px var(--wb-border-subtle)}
+.wb-shell .overview-dashboard .ov-metric.wb-button:not(:disabled):focus-visible{outline:2px solid var(--wb-focus);outline-offset:-2px}
+.wb-shell .overview-dashboard .ov-expand[aria-expanded=true]:hover>.wb-icon{transform:translateY(-2px)}
+@media(max-height:900px) and (min-width:900px){
+ .wb-shell .overview-dashboard .ov-action-center{padding-block:5px}
+ .wb-shell .overview-dashboard .ov-integrated-grid .ov-recap-heading{min-height:44px;padding-block:4px}
+ .wb-shell .overview-dashboard .ov-recap-body{gap:0;padding-block:5px 6px}
+ .wb-shell .overview-dashboard .ov-integrated-grid .ov-metric.wb-button{min-height:64px;gap:5px;padding-block:5px}
+ .wb-shell .overview-dashboard .ov-integrated-grid .ov-work-row.wb-button{min-height:51px;padding-block:8px}
+ .wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-row.wb-button{min-height:41px;padding-block:4px}
+ .wb-shell .overview-dashboard .ov-integrated-grid :is(.ov-work-unit,.ov-chat-unit)>.wb-panel-framed>.wb-panel-footer{min-height:34px;padding-block:2px}
+ .wb-shell .overview-dashboard .ov-event-row.wb-button{min-height:37px;padding-block:5px}
+ .wb-shell .overview-dashboard .ov-day-heading{padding-block:4px 2px}
+}
+@container overview (max-width:800px){
+ .wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-row.wb-button,.wb-shell .overview-dashboard .ov-event-row.wb-button{min-height:44px}
+}
+@media(prefers-reduced-motion:reduce){.wb-shell .overview-dashboard .ov-metric.wb-button{transition:none!important}}
+
+/* Short desktop windows: leave the third timeline entry completely visible.
+   Preserve normal density on tall displays and larger touch targets in narrow panes. */
+@media(max-height:900px) and (min-width:900px){
+ .wb-shell .overview-dashboard .ov-recap-body{padding-block:3px 4px}
+ .wb-shell .overview-dashboard .ov-chat-list{gap:2px}
+ .wb-shell .overview-dashboard .ov-integrated-grid .ov-chat-unit>.wb-panel-framed>.wb-panel-footer{min-height:32px}
+ .wb-shell .overview-dashboard .ov-activity{gap:2px}
+}
+@container overview (min-width:520px) and (max-width:800px){
+ .wb-shell .overview-dashboard .ov-action-center{align-items:center;gap:8px}
+ .wb-shell .overview-dashboard .ov-action-center .ov-attention-items{flex:1 1 270px}
+}
+
+/* An animated explicit body height must drive the column's intrinsic height,
+   rather than being overridden by the shared flexible panel-body basis. */
+.wb-shell .overview-dashboard .ov-integrated-grid .wb-panel-framed[data-variant=workspace]>.wb-panel-body{flex:0 0 auto}
+
+/* In very narrow previews, all metric icons and labels occupy equal tracks.
+   Numbers remain aligned even where "In progress" cannot fit beside its icon. */
+@container overview (max-width:380px){
+ .wb-shell .overview-dashboard .ov-integrated-grid .ov-metric-caption{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:4px;min-height:34px;line-height:1.2;white-space:nowrap}
+ .wb-shell .overview-dashboard .ov-integrated-grid .ov-metric.wb-button{min-height:82px;padding-inline:5px}
+ .wb-shell .overview-dashboard .ov-recap-body{padding-inline:12px}
+}

@@ -2,9 +2,9 @@ import { Layout, Text, ScrollableContent, Form, FieldLabel, FieldInput, FieldSel
 import {useEffect,useRef,useState} from "react";
 import {LocalMcp} from "./local-mcp";
 type Result={projectId:string;items?:Array<{id:string;title:string;kind:string;revision:string;summary?:string;excerpt?:string}>;nextCursor?:string|null;nextOffset?:number|null;changeCursor?:string;nextSince?:string;until?:string;hasMore?:boolean;id?:string;revision?:string;bodyAvailable?:boolean};
-export function ContextPanel({projectId,onClose,initialView="local"}:{projectId:string;onClose:()=>void;initialView?:"local"|"inspector"}){
+export function ContextPanel({projectId,onClose,initialView="local"}:{projectId:string;onClose:()=>void;initialView?:"local"|"remote"|"inspector"}){
  const [query,setQuery]=useState(""),[budget,setBudget]=useState(6144),[result,setResult]=useState<Result|null>(null),[mode,setMode]=useState("Search"),[status,setStatus]=useState(""),[since,setSince]=useState("0"),[active,setActive]=useState<{id:string;revision:string}|null>(null),[lastQuery,setLastQuery]=useState("");
- const [connectionMode,setConnectionMode]=useState<"local"|"remote">("local"),[section,setSection]=useState<"connection"|"inspector">(initialView==="inspector"?"inspector":"connection");
+ const [connectionMode,setConnectionMode]=useState<"local"|"remote">(initialView==="remote"?"remote":"local"),[section,setSection]=useState<"connection"|"inspector">(initialView==="inspector"?"inspector":"connection");
  const ticket=useRef(0);const api=window.architect;
  async function call(m:string,p:Record<string,unknown>,newMode:string){
   const n=++ticket.current;setStatus("Working…");try{const r=await api.call<Result>(m,{projectId,budgetBytes:budget,...p});if(n===ticket.current){setResult(r);setMode(newMode);setStatus("Ready");}}catch(e){if(n===ticket.current)setStatus(e instanceof Error?e.message:String(e));}

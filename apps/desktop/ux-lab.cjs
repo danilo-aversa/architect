@@ -26,7 +26,7 @@ const VIEWS={
  registers:["Registers",["Fixture release register"]],
  repository:["Repository",["VeryLongComponentNameWithoutWordBreaks"]],
  "work-items":["Work items",["Fixture work item"]],
- "chat-coordinator":["Chat Coordinator",["Fixture development slot","Chat history"]],
+ "chat-coordinator":["Chat Coordinator",["Fixture development slot","History"]],
  github:["GitHub",["Fixture observed issue"]],
  chronology:["Chronology",[]],
  "ai-local":["AI context",["Local connection"]],
@@ -37,7 +37,7 @@ const VIEWS={
 };
 const SIZES=["850x580","1024x640","1320x850","1920x1080"],THEMES=["dark","light"];
 const SOURCE_SIZES=[...SIZES,"390x844"];
-const READY={"ui-ux-catalogue":".arch-list .wb-list-row","ui-ux-data-table":'[data-native-component="component.data-table"]',"ui-ux":'[data-native-component="component.button"]',knowledge:'[aria-label="Record content"]',documents:'[aria-label="Section content"]',architecture:'[aria-label="Architecture graph canvas"]',registers:".ar-editable-grid",repository:".source-code","work-items":'[aria-label="Work title"]',"chat-coordinator":".collab-record","ai-local":'[aria-label="Shared register"]',"ai-remote":'[aria-label="Shared document"]',"ai-inspector":'[aria-label="Context query"]',settings:'[aria-label="Storage root directory"]',archive:'[aria-label="Record title"]'};
+const READY={"ui-ux-catalogue":".lab-library-row","ui-ux-data-table":'[data-native-component="component.data-table"]',"ui-ux":'.lab-library-shared .lab-sample-table',knowledge:'[aria-label="Record content"]',documents:'[aria-label="Section content"]',architecture:'[aria-label="Architecture graph canvas"]',registers:".ar-editable-grid",repository:".source-code","work-items":'[data-architect-id="tasks.title"]',"chat-coordinator":'[data-architect-id="coordinator.history.event"]',"ai-local":'[aria-label="Shared register"]',"ai-remote":'[aria-label="Shared document"]',"ai-inspector":'[aria-label="Context query"]',settings:'[aria-label="Storage root directory"]',archive:'[aria-label="Record title"]'};
 const QUICK=["overview","knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"];
 const CAP=Math.max(16,Object.keys(VIEWS).length); // per grant; retain useful captures, not a second project store
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -103,7 +103,7 @@ async function openView(w,nav,deadline,gallery=false){
   await press(w,"Permissions and transport",false,deadline);
  }else if(OVERVIEW_VIEWS.has(nav)){
   await press(w,"Overview",false,deadline);
-  await press(w,nav,false,deadline);
+  await press(w,nav==="Work items"?"Tasks":nav==="Chat Coordinator"?"Coordinator":nav,false,deadline);
  }else if(nav==="Repository"||nav==="GitHub"){
   await press(w,"Architecture",false,deadline);
   await press(w,nav,false,deadline);
@@ -172,10 +172,21 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   },null);
   if(scenario==="ui-ux-data-table")await evaluate(w,()=>{window.__uxLabFixture.setCatalogue([{name:"Native DataTable",uiKey:"component.data-table",uiSubtype:"Component",model:{ui:{subtype:"Component",key:"component.data-table",provenance:"Declared",nodes:[],scenarios:[]}}}]);return true;},null);
   await openView(w,nav,deadline,gallery);
+  if(nav==="Lab"&&!gallery){
+   await wait(w,()=>!!document.querySelector(".lab-library-shared"),null,"Design library",deadline);
+   await evaluate(w,selector=>{
+    document.querySelector('[aria-label="Show library index"]')?.click();
+    if(selector==="ui-ux-data-table"){
+     const row=document.querySelector('[data-architect-instance="data-table"]');
+     if(!row)for(const trigger of document.querySelectorAll('.lab-library-category-toggle[aria-expanded="false"]'))trigger.click();
+    }
+    return true;
+   },scenario);
+  }
   for(const name of steps){
    if(nav==="Documents")await openIndex(w,"Document index");
    if(nav==="Knowledge"||nav==="Archive")await openIndex(w,"Record index");
-   await press(w,name,!["Lab","Chat history","Local connection","Remote connection","Context inspector"].includes(name),deadline);
+   await press(w,name,!["Lab","History","Local connection","Remote connection","Context inspector"].includes(name),deadline);
   }
   if(mode==="prototype"){
    await wait(w,()=>{const el=document.querySelector('[aria-label="Lab subtype filter"]');if(!el)return false;el.value="Prototype";el.dispatchEvent(new Event("change",{bubbles:true}));return true;},null,"prototype filter",deadline);
@@ -218,7 +229,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   if(inspection.theme!==theme)throw Error("Fixture theme did not match requested theme");
   if(!interactive&&(inspection.viewport.width!==width||inspection.viewport.height!==height))throw Error("Renderer did not reach requested viewport "+viewport);
   // Verify the visible workspace rather than the mounted hidden Knowledge page.
-  const expectedPage=prototype?"Lab":({"documents":"Knowledge","registers":"Knowledge","work-items":"Work items","chat-coordinator":"Chat Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"Lab","ui-ux-catalogue":"Lab","ui-ux-data-table":"Lab","archive":"Archive"})[scenario]||VIEWS[scenario][0];
+  const expectedPage=prototype?"Lab":({"documents":"Knowledge","registers":"Knowledge","work-items":"Tasks","chat-coordinator":"Coordinator","ai-local":"AI context","ai-remote":"AI context","ai-inspector":"AI context","ui-ux":"Lab","ui-ux-catalogue":"Lab","ui-ux-data-table":"Lab","archive":"Archive"})[scenario]||VIEWS[scenario][0];
   if(!canonicalPrototype&&inspection.activePage.toLowerCase()!==expectedPage.toLowerCase())throw Error("Expected workspace "+expectedPage+"; visible workspace: "+inspection.activePage);
   if(interactive){if(liveReference&&!liveReference.isDestroyed())liveReference.destroy();liveReference=w;w.once("closed",()=>{parent?.removeListener("closed",closeWithParent);if(liveReference===w)liveReference=null;});w.setTitle("Architect — Live reference (synthetic data)");if(w.getParentWindow()?.id!==parent.id)throw Error("Live reference owner mismatch");showTestWindow(w,testMode);keep=true;return {opened:true,scenario,version:app.getVersion(),windowId:w.id};}
   let crop;

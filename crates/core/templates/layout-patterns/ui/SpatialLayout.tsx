@@ -1,16 +1,16 @@
 // Executable composition for the four non-master-detail layout families.
 import {Children,useLayoutEffect,useRef,useState,type ReactNode,type CSSProperties} from "react";
-import rawContract from "../spatial-layout.json";
+import rawContract from "../dashboard.json";
 import "../styles/spatial-pattern.css";
 type Family="dashboard"|"contextual-workspace"|"gallery"|"canvas";
 type Contract={version:1;key:string;kind:Family;inset:number;compactInset:number;gap:number;compactAt:number;headerHeight:number;splitter?:number;primaryWeight?:number;cardMin?:number;rail?:{default:number;min:number;max:number;step:number}};
 export const spatialContract=rawContract as Contract;
 type Context={compact:boolean;secondaryVisible:boolean;expanded:boolean;toggleSecondary:()=>void;toggleExpand:()=>void;showPrimary:()=>void};
 type Slot=ReactNode|((context:Context)=>ReactNode);
-export type SpatialLayoutProps={label:string;header:Slot;children:ReactNode;secondary?:ReactNode;guides?:boolean;initialSecondary?:boolean;railOverride?:{width:number;reason:string}};
+export type SpatialLayoutProps={contract?:Contract;label:string;header:Slot;children:ReactNode;secondary?:ReactNode;guides?:boolean;initialSecondary?:boolean;railOverride?:{width:number;reason:string}};
 const render=(slot:Slot,context:Context)=>typeof slot==="function"?slot(context):slot;
-export function SpatialLayout({label,header,children,secondary,guides=false,initialSecondary=true,railOverride}:SpatialLayoutProps){
- const c=spatialContract,root=useRef<HTMLDivElement>(null),body=useRef<HTMLDivElement>(null),drag=useRef<{x:number;width:number}|null>(null);
+export function SpatialLayout({contract:c=spatialContract,label,header,children,secondary,guides=false,initialSecondary=true,railOverride}:SpatialLayoutProps){
+ const root=useRef<HTMLDivElement>(null),body=useRef<HTMLDivElement>(null),drag=useRef<{x:number;width:number}|null>(null);
  const [available,setAvailable]=useState(0),[bodyWidth,setBodyWidth]=useState(0),[open,setOpen]=useState(initialSecondary),[expanded,setExpanded]=useState(false),[localWidth,setLocalWidth]=useState<number|undefined>(),[resizing,setResizing]=useState(false);
  useLayoutEffect(()=>{const e=root.current,b=body.current;if(!e||!b)return;const update=()=>{setAvailable(e.clientWidth);setBodyWidth(b.clientWidth)};update();const observer=new ResizeObserver(update);observer.observe(e);observer.observe(b);return()=>observer.disconnect()},[]);
  const compact=available>0&&available<c.compactAt,hasSecondary=secondary!==undefined&&secondary!==null;

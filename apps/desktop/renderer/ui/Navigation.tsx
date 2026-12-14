@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Icon, type IconName } from "./Icon.js";
+import { Icon, type IconName } from "./OutlineIcon.js";
 import { Button } from "./Buttons.js";
 import { AccordionSection } from "./Collections.js";
 import { Tooltip } from "./Tooltip.js";
@@ -108,6 +108,84 @@ export type WorkspaceTabOptions = {
 type BrowserTabsProps = WorkspaceTabOptions & { panelId:string }
   | { label?:string; tabs:readonly TabItem[]; active:string; onSelect:(id:string)=>void; onClose:(id:string)=>void|boolean; onMove:(from:string,to:string)=>void; onAdd?:()=>void };
 
+/** Chrome is the continuation of its panel, not a separately themed card.
+ * Read the actual adjoining solid surface at the selected tab's position.
+ * A split seam gets a narrow, uniform joining edge rather than a two-tone tab.
+ * No consumer-specific page names or theme colour constants. */
+function useChromeJoinSurface(strip:React.RefObject<HTMLDivElement|null>,panelId:string,active:string,fixed:boolean){
+ useLayoutEffect(()=>{
+  const list=strip.current,tabstrip=list?.parentElement;
+  const panel=list?.ownerDocument.getElementById(fixed?panelId:panelId+"-panel-"+active);
+  const chrome=tabstrip?.closest<HTMLElement>(".ar-tab-chrome");
+  const owner=chrome||tabstrip;
+  if(!list||!panel||!owner||!tabstrip)return;
+  const doc=list.ownerDocument,win=doc.defaultView;
+  if(!win)return;
+  let frame=0,stopped=false,signature="";
+  const oldColor=owner.style.getPropertyValue("--wx-tab-join-surface");
+  const oldStripColor=tabstrip.style.getPropertyValue("--wb-tab-active-surface");
+  const oldPanelColor=panel.style.getPropertyValue("--wx-tab-join-surface");
+  const oldMode=panel.getAttribute("data-wx-tab-join");
+  function restore(el:HTMLElement,key:string,value:string){if(value)el.style.setProperty(key,value);else el.style.removeProperty(key);}
+  function set(el:HTMLElement,key:string,value:string){if(el.style.getPropertyValue(key)!==value)el.style.setProperty(key,value);}
+  // Resolve transparent descendants through the real surface stack. CSS
+  // colors are normalized by the browser; opaque theme surfaces need no mix.
+  const pixel=doc.createElement("canvas");pixel.width=pixel.height=1;
+  const ctx=pixel.getContext("2d",{willReadFrequently:true});
+  function surfaceAt(x:number,y:number,cache:Map<Element,string>){
+   const hit=doc.elementsFromPoint(x,y).find(el=>panel!.contains(el)&&!el.closest("dialog[open],.wb-floating-surface"))||panel!;
+   if(cache.has(hit))return cache.get(hit)!;
+   const layers:string[]=[];
+   for(let el:Element|null=hit;el;el=el.parentElement){
+    const value=win!.getComputedStyle(el).backgroundColor;
+    if(value!=="transparent"&&!/^rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)$/.test(value))layers.unshift(value);
+    if(/^rgb\([^/]+\)$/.test(value))break;
+   }
+   let surface=layers[0]||win!.getComputedStyle(panel!).getPropertyValue("--wb-raised").trim()||"Canvas";
+   if(ctx&&layers.length>1){
+    ctx.clearRect(0,0,1,1);
+    for(const layer of layers){ctx.fillStyle=layer;ctx.fillRect(0,0,1,1);}
+    const p=ctx.getImageData(0,0,1,1).data;
+    if(p[3]===255)surface="rgb("+p[0]+", "+p[1]+", "+p[2]+")";
+   }
+   cache.set(hit,surface);return surface;
+  }
+  function update(){
+   if(stopped||!panel!.isConnected||!list!.isConnected||panel!.hidden)return;
+   const selected=list!.querySelector<HTMLElement>('.wb-browser-tab[data-active="true"]');
+   const p=panel!.getBoundingClientRect(),l=list!.getBoundingClientRect(),t=selected?.getBoundingClientRect();
+   if(!t||p.width<1||p.height<8)return;
+   const shoulder=Number.parseFloat(win!.getComputedStyle(selected!).getPropertyValue("--wb-browser-tab-radius"))||12;
+   const left=Math.max(p.left+1,l.left+1,t.left-shoulder),right=Math.min(p.right-1,l.right-1,t.right+shoulder);
+   if(right<left)return;
+   // Sample immediately below the joining edge, excluding a previously
+   // installed seam band, and never sample text or chrome above the panel.
+   const y=Math.min(p.bottom-1,p.top+panel!.clientTop+2);
+   const count=Math.max(3,Math.min(32,Math.ceil((right-left)/8)+1)),cache=new Map<Element,string>();
+   const colors=Array.from({length:count},(_,i)=>surfaceAt(left+(right-left)*i/(count-1),y,cache));
+   const center=surfaceAt(Math.max(left,Math.min(right,(t.left+t.right)/2)),y,cache);
+   const mode=colors.every(color=>color===center)?"solid":"mixed";
+   const key=center+"|"+mode;
+   if(key===signature)return;signature=key;
+   set(owner!,"--wx-tab-join-surface",center);set(tabstrip!,"--wb-tab-active-surface",center);set(panel!,"--wx-tab-join-surface",center);
+   panel!.setAttribute("data-wx-tab-join",mode);
+  }
+  function schedule(){if(!stopped&&!frame)frame=win!.requestAnimationFrame(()=>{frame=0;update();});}
+  update();schedule();
+  const ro=new ResizeObserver(schedule);ro.observe(list);ro.observe(panel);ro.observe(owner);
+  const mo=new MutationObserver(records=>{if(records.some(r=>r.target!==panel||r.attributeName!=="style"))schedule();});
+  mo.observe(panel,{subtree:true,childList:true,attributes:true,attributeFilter:["class","style","hidden","data-layout","data-list","data-compact","data-mode","data-expanded"]});
+  const theme=owner.closest("[data-wb-theme]");if(theme)mo.observe(theme,{attributes:true,attributeFilter:["data-wb-theme","style","class"]});
+  list.addEventListener("scroll",schedule,{passive:true});
+  panel.addEventListener("animationend",schedule);
+  panel.addEventListener("transitionend",schedule);
+  win.addEventListener("resize",schedule);
+  // A tab reflow may use WAAPI, which has no CSS animationend event.
+  for(const a of list.getAnimations({subtree:true}))if(a.id==="wb-tab-reflow")void a.finished.then(schedule,()=>{});
+  return()=>{stopped=true;if(frame)win.cancelAnimationFrame(frame);ro.disconnect();mo.disconnect();list.removeEventListener("scroll",schedule);panel.removeEventListener("animationend",schedule);panel.removeEventListener("transitionend",schedule);win.removeEventListener("resize",schedule);restore(owner,"--wx-tab-join-surface",oldColor);restore(tabstrip,"--wb-tab-active-surface",oldStripColor);restore(panel,"--wx-tab-join-surface",oldPanelColor);if(oldMode===null)panel.removeAttribute("data-wx-tab-join");else panel.setAttribute("data-wx-tab-join",oldMode);};
+ },[strip,panelId,active,fixed]);
+}
+
 export function BrowserTabs(props:BrowserTabsProps) {
   const {tabs,active,onSelect}=props;
   const fixed="panelId" in props;
@@ -143,12 +221,16 @@ export function BrowserTabs(props:BrowserTabsProps) {
     const removed=previousTabs.current.some(id=>!tabs.some(tab=>tab.id===id));previousTabs.current=tabs.map(tab=>tab.id);
     if(removed&&button)requestAnimationFrame(()=>{if(button.isConnected&&!document.querySelector("dialog[open]")&&document.activeElement===document.body)button.focus({preventScroll:true});});
   },[tabs,active]);
+  useChromeJoinSurface(strip,prefix,active,fixed);
   function focus(id:string){
     if(!fixed)onSelect(id);
     buttons.current.get(id)?.focus({preventScroll:!fixed});
   }
   function close(tab:BrowserTab){if(!tab.closable)return;const next=tabAfterClose(tabs.map(t=>t.id),active,tab.id);if(fixed||props.onClose(tab.id)===false)return;if(tab.id===active&&next)focus(next);}
   function key(e:ReactKeyboardEvent<HTMLButtonElement>,tab:BrowserTab){
+    // Fixed workspace tabs use manual activation. Handle keyboard activation
+    // explicitly so focus navigation and guarded route changes stay distinct.
+    if(fixed&&(e.key==="Enter"||e.key===" ")){e.preventDefault();e.stopPropagation();if(!e.repeat&&!tab.disabled&&tab.id!==active)onSelect(tab.id);return;}
     if(e.key==="Delete"&&!fixed&&tab.closable){e.preventDefault();close(tab);return;}
     if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
     if(e.altKey&&!onMove)return;
@@ -166,12 +248,12 @@ export function BrowserTabs(props:BrowserTabsProps) {
   return <><div className="wb-browser-tabstrip" data-fixed={fixed}><div ref={strip} role="tablist" aria-label={props.label??"Subsections"} className="wb-browser-tabs">{tabs.map(tab=>{
     const selected=tab.id===active,disabled=tab.disabled&&!selected;
     const activate=()=>{if(!disabled&&(!fixed||!selected))onSelect(tab.id);};
-    return <div role="presentation" className="wb-browser-tab" key={tab.id} data-active={selected} data-disabled={disabled} data-drop={drop===tab.id} data-dragging={dragging===tab.id}
+    return <div role="presentation" data-architect-id="browser-tab-surface" data-architect-instance={tab.id} className="wb-browser-tab" key={tab.id} data-active={selected} data-disabled={disabled} data-drop={drop===tab.id} data-dragging={dragging===tab.id}
       onClick={e=>{if(e.target===e.currentTarget&&!disabled){activate();buttons.current.get(tab.id)?.focus({preventScroll:true});}}}
       draggable={!!onMove} onDragStart={e=>{if(!onMove)return;dragged.current=tab.id;setDragging(tab.id);e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",tab.id);}}
       onDragOver={e=>{if(dragged.current){e.preventDefault();e.dataTransfer.dropEffect="move";setDrop(tab.id);}}}
       onDrop={e=>{if(!dragged.current||!onMove)return;e.preventDefault();if(dragged.current!==tab.id)onMove(dragged.current,tab.id);dragged.current=null;setDragging(null);setDrop(null);}} onDragEnd={()=>{dragged.current=null;setDragging(null);setDrop(null);}}>
-      <button data-architect-id="browser-tab" data-architect-instance={props.label==="Overview views"&&tab.id.startsWith("overview:")?tab.id.slice(9):tab.id} ref={el=>{if(el)buttons.current.set(tab.id,el);else buttons.current.delete(tab.id);}} type="button" role="tab" id={prefix+"-tab-"+tab.id} aria-controls={fixed?props.panelId:prefix+"-panel-"+tab.id} aria-selected={selected} disabled={disabled} tabIndex={selected?0:-1} className="wb-tab" onClick={activate} onKeyDown={e=>key(e,tab)}>{tab.icon&&<Icon name={tab.icon}/>}<span>{tab.label}</span></button>
+      <button data-architect-id="browser-tab" data-architect-instance={tab.id} ref={el=>{if(el)buttons.current.set(tab.id,el);else buttons.current.delete(tab.id);}} type="button" role="tab" id={prefix+"-tab-"+tab.id} aria-controls={fixed?props.panelId:prefix+"-panel-"+tab.id} aria-selected={selected} disabled={disabled} tabIndex={selected?0:-1} className="wb-tab" onClick={activate} onKeyDown={e=>key(e,tab)}>{tab.icon&&<Icon name={tab.icon}/>}<span>{tab.label}</span></button>
       {(!fixed&&tab.closable)&&<button type="button" className="wb-button wb-tab-close" data-variant="secondary" aria-label={"Close "+tab.label} tabIndex={-1} onClick={()=>close(tab)}><Icon name="close"/></button>}
       <span className="wb-tab-separator" aria-hidden="true"/>
     </div>;
@@ -181,7 +263,7 @@ export function BrowserTabs(props:BrowserTabsProps) {
 }
 
 export type NavAction = {id:string;label:string;icon:IconName;run:()=>void;shortcut?:string;group?:string;iconOnly?:boolean;priority?:number};
-export function ActionMenu({label,actions,context=false,disabled=false,instanceId,triggerLabel,triggerIcon,align}: {instanceId?:string;label:string;triggerLabel?:string;triggerIcon?:IconName;align?:"start"|"end";actions:readonly NavAction[];context?:boolean;disabled?:boolean}) {
+export function ActionMenu({label,actions,context=false,disabled=false,instanceId,triggerLabel,triggerIcon,align,"data-architect-id":anchorId,"data-architect-instance":anchorInstance}: {"data-architect-id"?:string;"data-architect-instance"?:string;instanceId?:string;label:string;triggerLabel?:string;triggerIcon?:IconName;align?:"start"|"end";actions:readonly NavAction[];context?:boolean;disabled?:boolean}) {
   const [open,setOpen]=useState(false);
   const root=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null);
   const id=useId();
@@ -194,9 +276,9 @@ export function ActionMenu({label,actions,context=false,disabled=false,instanceI
     if(!["ArrowDown","ArrowUp","Home","End"].includes(e.key))return;
     e.preventDefault();const nodes=Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')??[]);if(!nodes.length)return;const index=nodes.indexOf(root.current?.ownerDocument.activeElement as HTMLButtonElement);nodes[e.key==="Home"?0:e.key==="End"?nodes.length-1:(index+(e.key==="ArrowDown"?1:-1)+nodes.length)%nodes.length]?.focus();
   }}>
-    <button ref={trigger} type="button" className={context||triggerLabel?"wb-button wb-button-with-icon":"wb-button wb-icon-button"} aria-label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={id} disabled={disabled} onClick={()=>open?close(true):setOpen(true)}><Icon name={triggerIcon??(context?"menu":triggerLabel?"expand":"more")}/>{triggerLabel?<span title={triggerLabel}>{triggerLabel}</span>:(context&&label)}</button>
+    <button data-architect-id={anchorId} data-architect-instance={anchorInstance} ref={trigger} type="button" className={context||triggerLabel?"wb-button wb-button-with-icon":"wb-button wb-icon-button"} aria-label={label} aria-haspopup="menu" aria-expanded={open} aria-controls={id} disabled={disabled} onClick={()=>open?close(true):setOpen(true)}><Icon name={triggerIcon??(context?"menu":triggerLabel?"expand":"more")}/>{triggerLabel?<span className="wb-menu-trigger-label">{triggerLabel}</span>:(context&&label)}</button>
     <div id={id} hidden={!open} className={open?"wb-nav-menu wb-floating-surface":undefined} data-context={context} data-align={align} role="menu" aria-label={label}>
-      {actions.map(a=><button key={a.id} type="button" role="menuitem" tabIndex={-1} disabled={disabled} className="wb-button" data-variant="secondary" onClick={()=>{close(true);a.run();}}><Icon name={a.icon}/><span>{a.label}</span>{a.shortcut&&<kbd>{a.shortcut}</kbd>}</button>)}
+      {actions.map(a=><button data-architect-id="menu-item" data-architect-instance={a.id} key={a.id} type="button" role="menuitem" tabIndex={-1} disabled={disabled} className="wb-button" data-variant="secondary" onClick={()=>{close(true);a.run();}}><Icon name={a.icon}/><span>{a.label}</span>{a.shortcut&&<kbd>{a.shortcut}</kbd>}</button>)}
     </div>
   </div>;
 }
@@ -235,25 +317,25 @@ export function Breadcrumb({items,label,instanceId}: {instanceId?:string;items:r
 }
 
 export type Command = NavAction & {category:"Command"|"Function"|"Entity"|"Recent"};
-export function CommandPalette({commands,label="Command palette"}: {commands:readonly Command[];label?:string}) {
+export function CommandPalette({commands,label="Command palette",onQuery,searching=false,searchNote}: {commands:readonly Command[];label?:string;onQuery?:(value:string)=>void;searching?:boolean;searchNote?:string}) {
   const dialog=useRef<HTMLDialogElement>(null),input=useRef<HTMLInputElement>(null),opener=useRef<HTMLElement|null>(null),trigger=useRef<HTMLSpanElement>(null),results=useRef<HTMLDivElement>(null);
   const [query,setQuery]=useState(""),[selected,setSelected]=useState(0);
   const id=useId();
-  const filtered=commands.filter(c=>(c.label+" "+c.category).toLowerCase().includes(query.trim().toLowerCase()));
-  function open(){const d=dialog.current;if(!d||d.open)return;opener.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setQuery("");setSelected(0);d.showModal();input.current?.focus();}
+  const filtered=commands.filter(c=>(c.category==="Entity"&&!!query.trim()&&!!onQuery)||(c.label+" "+c.category).toLowerCase().includes(query.trim().toLowerCase())).slice(0,40);
+  function open(){const d=dialog.current;if(!d||d.open)return;opener.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setQuery("");onQuery?.("");setSelected(0);d.showModal();input.current?.focus();}
   function close(){dialog.current?.close();}
   useEffect(()=>{const hotkey=(e:KeyboardEvent)=>{if(!isPaletteShortcut(e)||document.querySelector("dialog[open]")||!trigger.current?.getClientRects().length)return;e.preventDefault();open();};document.addEventListener("keydown",hotkey);return()=>document.removeEventListener("keydown",hotkey);},[]);
   useLayoutEffect(()=>{const list=results.current,option=document.getElementById(id+"-option-"+selected);if(!dialog.current?.open||!list||!option)return;const a=list.getBoundingClientRect(),b=option.getBoundingClientRect();if(b.top<a.top)list.scrollTop+=b.top-a.top;else if(b.bottom>a.bottom)list.scrollTop+=b.bottom-a.bottom;},[selected,filtered.length,id]);
-  function run(c:Command){close();c.run();}
-  return <><span className="wb-command-trigger" ref={trigger}><Button icon="search" aria-haspopup="dialog" aria-controls={id+"-dialog"} onClick={open}>{label}</Button></span><dialog ref={dialog} id={id+"-dialog"} className="wb-dialog wb-command-dialog" aria-labelledby={id} onClose={()=>opener.current?.focus()}>
+  function run(c:Command){opener.current=null;close();c.run();}
+  return <><span className="wb-command-trigger" ref={trigger}><Button data-architect-id="command.open" className="wx-command-trigger" variant="link" presentation="icon" aria-label={label} title={label+" (Ctrl+K)"} aria-haspopup="dialog" aria-controls={id+"-dialog"} onClick={open}><Icon name="search"/></Button></span><dialog ref={dialog} id={id+"-dialog"} data-architect-id="command.palette" className="wb-dialog wb-command-dialog wx-command-palette" aria-labelledby={id} onClose={()=>opener.current?.focus()}>
     <h3 id={id} className="wb-h3">Command palette</h3>
-    <input ref={input} className="wb-input" role="combobox" aria-autocomplete="list" aria-expanded={true} aria-controls={id+"-results"} aria-activedescendant={filtered[selected]?id+"-option-"+selected:undefined} aria-label="Search commands, functions and entities" placeholder="Search commands, functions and entities…" value={query} onChange={e=>{setQuery(e.target.value);setSelected(0);}} onKeyDown={e=>{
+    <input data-architect-id="command.search" ref={input} className="wb-input" role="combobox" aria-autocomplete="list" aria-expanded={true} aria-controls={id+"-results"} aria-activedescendant={filtered[selected]?id+"-option-"+selected:undefined} aria-label="Search commands, functions and entities" placeholder="Search commands, functions and entities…" value={query} onChange={e=>{setQuery(e.target.value);onQuery?.(e.target.value);setSelected(0);}} onKeyDown={e=>{
       if(e.nativeEvent.isComposing)return;
       if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();setSelected(v=>stepActiveIndex(filtered.length,v,e.key==="ArrowDown"?1:-1));}
       if(e.key==="Enter"){e.preventDefault();const c=filtered[selected];if(c)run(c);}
     }}/>
-    <div ref={results} id={id+"-results"} className="wb-command-results" role="listbox" aria-label="Results">{filtered.map((c,i)=><button type="button" role="option" tabIndex={-1} aria-selected={i===selected} id={id+"-option-"+i} key={c.id} className="wb-button wb-command-item" data-variant="secondary" data-highlighted={i===selected} onClick={()=>run(c)}><Icon name={c.icon}/><span>{c.label}<small className="wb-caption"> · {c.category}</small></span>{c.shortcut&&<kbd>{c.shortcut}</kbd>}</button>)}{!filtered.length&&<p className="wb-detail" role="status">No results.</p>}</div>
-    <Button icon="close" variant="secondary" onClick={close}>Close</Button>
+    <div ref={results} id={id+"-results"} className="wb-command-results" role="listbox" aria-label="Results">{filtered.map((c,i)=><button data-architect-id="command.result" data-architect-instance={c.id} type="button" role="option" tabIndex={-1} aria-selected={i===selected} id={id+"-option-"+i} key={c.id} className="wb-button wb-command-item" data-variant="secondary" data-highlighted={i===selected} onClick={()=>run(c)}><Icon name={c.icon}/><span>{c.label}<small className="wb-caption"> · {c.category}</small></span>{c.shortcut&&<kbd>{c.shortcut}</kbd>}</button>)}{!filtered.length&&<p className="wb-detail" role="status">{searching?"Searching…":"No results."}</p>}</div>{(searching||searchNote)&&<p className="wx-search-note" role="status">{searching?"Searching project records…":searchNote}</p>}
+    <Button data-architect-id="command.close" icon="close" variant="secondary" onClick={close}>Close</Button>
   </dialog></>;
 }
 

@@ -1,0 +1,85 @@
+/* Coordinator is a sibling of Tasks in the same Overview workspace.
+   Reuse its rail, toolbar, splitter, surfaces, focus and disclosure geometry. */
+.coord-filter-bar{grid-template-columns:minmax(0,1fr) 30px}
+.wb-shell .coordinator-workspace .coord-row.wb-button{min-height:60px}
+.coord-row .task-row-title{font-size:14px}
+.coordinator-workspace>.spatial-detail>.spatial-detail-header .task-toolbar-id{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.coordinator-workspace>.spatial-detail>.spatial-detail-header .task-toolbar-actions{flex:none}
+.coord-title{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;min-width:0}
+.wb-shell .coord-title>h2{font-size:27px;font-weight:600;letter-spacing:-.028em;line-height:1.28;margin:0;color:var(--wb-fg);overflow-wrap:anywhere;min-width:0}
+.coord-title>.task-state{margin-top:8px;flex:none}
+.coord-metadata{grid-template-columns:repeat(4,minmax(0,1fr))}
+.coord-card{border:1px solid var(--ax-section-outline);border-radius:10px;overflow:hidden;background:var(--wb-raised);min-width:0}
+.coord-card-header{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:43px;padding:8px 14px;background:var(--ax-section-header)}
+.wb-shell .coord-card-header h3{display:flex;align-items:center;gap:8px;min-width:0;font-size:15px;font-weight:600;color:var(--wb-fg);letter-spacing:-.012em}
+.coord-card-header h3>.wb-icon{width:15px;height:15px;color:var(--wb-secondary)}
+.coord-card-body{display:grid;gap:12px;padding:16px 18px;min-width:0}
+.coord-card .wb-markdown,.coord-history .wb-markdown{padding:0;font-size:14px;line-height:1.55;min-width:0;overflow-wrap:anywhere}
+.coord-card .wb-markdown>*{margin-block-end:8px}
+.coord-card .wb-markdown>:last-child{margin-block-end:0}
+.coord-linked-work{display:grid;gap:4px;padding-block-start:7px;border-top:1px solid var(--wb-border-subtle);min-width:0}
+.wb-shell .coordinator-workspace .task-link-row.wb-button{display:flex;align-items:center;gap:9px;min-width:0;width:100%;padding:8px 10px;min-height:43px;height:auto;text-align:start;white-space:normal;background:transparent;border:0;box-shadow:none;text-decoration:none}
+.wb-shell .coordinator-workspace .task-link-row.wb-button:hover{background:var(--wb-hover)}
+.coord-delivery-next{display:grid;gap:6px;padding:12px 14px;background:color-mix(in srgb,var(--wb-accent) 7%,var(--wb-surface));border-radius:8px}
+.coord-delivery-next>small{font-size:12px;color:var(--wb-accent);font-weight:550}
+.coord-delivery-date{font-size:12px;color:var(--wb-muted);justify-self:end}
+.coord-section-tools{display:flex;justify-content:flex-end;align-items:center}
+.coord-history{display:grid;gap:12px}
+.coord-event{display:grid;grid-template-columns:30px minmax(0,1fr);gap:10px;padding-block:10px;border-bottom:1px solid var(--wb-border-subtle)}
+.coord-event:last-child{border-bottom:0}
+.coord-event-icon{width:29px;height:29px;display:grid;place-items:center;border-radius:7px;background:var(--wb-surface);color:var(--wb-secondary)}
+.coord-event-body{display:grid;gap:9px;min-width:0}
+.coord-event-heading{display:flex;gap:10px;align-items:baseline;justify-content:space-between;flex-wrap:wrap}
+.coord-event-heading>strong{font-size:14px;font-weight:550}
+.coord-event-heading>time,.coord-event-next>small{font-size:12px;color:var(--wb-secondary)}
+.coord-event-next{display:grid;gap:4px}
+.coord-conversation{display:grid;gap:4px}
+.coord-technical-row{display:grid;grid-template-columns:minmax(90px,130px) minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--wb-border-subtle);min-width:0;font-size:13px}
+.coord-technical-row:last-child{border-bottom:0}
+.coord-technical-row>small{font-size:12px;color:var(--wb-secondary)}
+.coord-technical-row>code,.coord-technical-row>span{overflow-wrap:anywhere;min-width:0}
+.coord-code{font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;margin:0;color:var(--wb-secondary);user-select:text}
+.coord-form-card{gap:14px}
+.coord-field{display:grid;gap:6px;min-width:0;color:var(--wb-secondary);font-size:13px}
+.wb-shell .coord-field>.wb-input{min-width:0;width:100%;max-inline-size:none}
+.wb-shell .coord-field>textarea.wb-input{min-height:110px;field-sizing:content;resize:vertical;padding:10px 12px;line-height:1.55}
+.coord-required{color:var(--wb-accent)}
+.coord-error{color:var(--wb-danger);font-size:12px}
+.coord-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.coord-note{display:flex;gap:8px;align-items:flex-start;color:var(--wb-secondary);font-size:12px;line-height:1.5;padding:10px 12px;border-radius:7px;background:var(--wb-surface)}
+.coord-note>.wb-icon{flex:none;width:14px;height:14px;margin-top:2px}
+.coord-note-warning{color:var(--wb-warning);background:color-mix(in srgb,var(--wb-warning) 7%,var(--wb-raised))}
+.coord-selected{display:grid;gap:4px;min-width:0}
+.coord-selected-row{display:flex;align-items:center;gap:8px;padding:6px 9px;border-radius:6px;background:var(--wb-selection);font-size:13px}
+.coord-selected-row>.coord-selected-title{flex:1;min-width:0;overflow-wrap:anywhere}
+.coord-selected-row>.wb-icon{color:var(--wb-accent);width:14px;height:14px;flex:none}
+.coord-picker{display:grid;gap:4px;max-height:300px;min-height:48px;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:3px}
+.wb-shell .coord-picker .coord-picker-row.wb-button{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;min-width:0;min-height:46px;height:auto;text-align:start;white-space:normal;background:transparent;border:1px solid transparent;box-shadow:none;text-decoration:none;padding:8px 10px;border-radius:7px}
+.wb-shell .coord-picker .coord-picker-row.wb-button:hover{background:var(--wb-hover)}
+.wb-shell .coord-picker .coord-picker-row.wb-button[aria-pressed=true]{background:var(--wb-selection)}
+.coord-choice{display:grid;place-items:center;width:16px;height:16px;border:1px solid var(--wb-border-strong);border-radius:4px;color:var(--wb-accent)}
+.coord-choice>.wb-icon{width:12px;height:12px}
+.coord-picker-title{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.coord-picker-title>strong{font-size:13px;font-weight:500;line-height:1.4}
+.coord-picker-title>small{font-size:12px;line-height:1.4}
+@container task-detail (max-width:750px){.coord-metadata{grid-template-columns:repeat(2,minmax(0,1fr))}.wb-shell .coord-title>h2{font-size:24px}.coord-technical-row{grid-template-columns:minmax(80px,100px) minmax(0,1fr) auto}}
+@container task-detail (max-width:480px){.coord-form-grid{grid-template-columns:minmax(0,1fr)}.coord-title{flex-wrap:wrap}.coord-card-body{padding:12px}.coord-technical-row{grid-template-columns:minmax(0,1fr) auto}.coord-technical-row>small{grid-column:1/-1}.coord-picker .task-state{font-size:11px}}
+@media(max-height:900px){.coord-card-header{min-height:40px;padding-block:6px}.coord-card-body{padding-block:12px;gap:10px}.coord-delivery-next{padding-block:10px}}
+@media(max-width:650px){.coordinator-workspace>.spatial-detail>.spatial-detail-header{padding-inline:10px;gap:6px;flex-wrap:wrap}.coordinator-workspace>.spatial-detail>.spatial-detail-header .task-toolbar-actions{margin-inline-start:auto}.coordinator-workspace>.spatial-detail>.spatial-detail-header .task-toolbar-actions .wb-button{font-size:12px}.coordinator-workspace>.spatial-detail>.spatial-detail-header .task-toolbar-id{max-width:100%}}
+/* The stable surface stays fixed during press, including nested accordions. */
+.wb-shell .coordinator-workspace .wb-accordion-header{background:var(--ax-section-header)}
+.wb-shell .coordinator-workspace .wb-accordion-trigger.wb-button:not(:disabled):active{transform:none;scale:1}
+.wb-shell .coordinator-workspace .wb-accordion-trigger.wb-button:not(:disabled):active>:is(.wb-icon,span){scale:.95}
+@media(prefers-reduced-motion:reduce){.wb-shell .coordinator-workspace .wb-accordion-trigger.wb-button:not(:disabled):active>:is(.wb-icon,span){scale:1}}
+
+.wb-shell .coordinator-workspace :is(.task-link-row,.coord-picker-row).wb-button{color:var(--wb-fg)}
+/* Keep the primary form fields prominent on compact desktop heights. */
+@media(max-height:900px){.coord-picker{max-height:236px}.coord-form-card{gap:12px}.coord-selected-row{padding-block:3px}}
+
+@container task-detail (max-width:480px){
+ .wb-shell .coordinator-workspace .coord-linked-work .task-link-row.wb-button{display:grid;grid-template-columns:16px minmax(0,1fr) 15px;gap:4px 8px;align-items:start}
+ .coord-linked-work .task-link-row>.wb-icon:first-child{grid-column:1;grid-row:1;margin-top:3px}
+ .coord-linked-work .task-link-row>span:not(.task-state){grid-column:2;grid-row:1}
+ .coord-linked-work .task-link-row>.task-state{grid-column:2;grid-row:2;justify-self:start}
+ .coord-linked-work .task-link-row>.wb-icon:last-child{grid-column:3;grid-row:1/span 2;align-self:center}
+}

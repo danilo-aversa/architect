@@ -3,7 +3,8 @@ import {useEffect,useState} from "react";
 import {WorkerGrants} from "./worker-grants";
 export type TunnelStatus={configured:boolean;executable:string;tunnelId:string;hasKey:boolean;autoStart:boolean;autoReconnect:boolean;savedProjectId:string|null;state:string;error:string;profile:string};
 export type TunnelSettings={executable:string;tunnelId:string;apiKey:string;autoStart:boolean;autoReconnect:boolean};
-export type McpStatus={mode:"local"|"remote";grantId:string|null;direction:boolean;workerSlotId:string|null;workerConversationId:string|null;workerLabel:string|null;lastSuccess:string|null;active:boolean;projectId:string|null;allowWrite:boolean;collaboration:boolean;registerId:string|null;registerName:string|null;registerWrite:boolean;documentId:string|null;documentTitle:string|null;documentWrite:boolean;architectureShared:boolean;architectureWrite:boolean;uiLab?:boolean;repositoryShared:boolean;repositoryRestore?:"checking"|"verified"|"unavailable"|null;repositoryRoot:string|null;githubShared:boolean;githubName:string|null;configPath:string;bridge:string};
+import type {McpStatus} from "./ui/index.js";
+export type {McpStatus};
 export function LocalMcp({projectId,mode="local"}:{projectId:string;mode?:"local"|"remote"}){
  const remote=mode==="remote";
  const [status,setStatus]=useState<McpStatus|null>(null),[write,setWrite]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");

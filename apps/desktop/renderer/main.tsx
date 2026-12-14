@@ -1,3 +1,5 @@
+import {ChronologyPanel} from "./chronology-panel.js";
+import {OverviewDashboard as Overview, WorkspaceExperienceProvider, SpatialContractProvider, type DrawerTarget} from "./ui/index.js";
 import { PickerShortcutSetting, type PrototypeHost, renderComposition, workspaceComposition, chronologyComposition, linkCompositionSource, type StudioDocument, ArchitectShell, RecordTitleInput, ScrollableContent, Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, NavButton, ConnectionDot, Button, ButtonGroup, ListRow, Icon, ShellSurface, ModalWindow, WorkspacePage, Panel, type WorkspaceTabOptions, StatusBadge, statusTone, WorkspaceNavigation, useWorkspaceNavigation, AccordionSection, ActionMenu, MarkdownView, DocumentationWorkspace, DocumentReader, TreeView, type TreeNode, CollectionHeader, WorkspaceEmpty, Switch, RecordBody, RecordToolbar } from "./ui/index.js";
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {createRoot} from "react-dom/client";
@@ -25,81 +27,6 @@ declare global{interface Window{architect:PrototypeHost&{openDocumentLink?:(url:
 const api=window.architect,kinds=["Note","Requirement","Feature","Decision","Problem","Solution","Glossary","Event","Rule"];
 const fresh=(p:string):Note=>({id:crypto.randomUUID(),projectId:p,title:"",kind:"Note",summary:"",body:"",provenance:"Declared",visibility:"Local",revision:null,archived:false});
 const date=(v?:string)=>v?new Date(v).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"}):"Not saved";
-
-type OverviewWork={id:string;title:string;workId?:string;status:string;nextAction?:string;objective?:string;owner?:string};
-type OverviewSnapshot={work?:OverviewWork[];entries?:TimelineItem[]};
-function Overview({projectId,ready,error,connections,lastRequest,tabs,onConnections,onInspector,onWork,onNote}:{
- projectId:string|null;ready:boolean;error:string;connections:Partial<Record<"local"|"remote",McpStatus>>;
- lastRequest?:{mode:string;at:string};tabs?:WorkspaceTabOptions;onConnections:()=>void;onInspector:()=>void;onWork:(id:string|null)=>void;onNote:(id:string)=>void;
-}){
- const [snapshot,setSnapshot]=useState<OverviewSnapshot>({});
- const [loading,setLoading]=useState(true);
- const [selectedWork,setSelectedWork]=useState<string|null>(null),[workDetail,setWorkDetail]=useState<OverviewWork|null>(null),[workError,setWorkError]=useState("");
- useEffect(()=>{
-  if(!projectId||!selectedWork)return;
-  let live=true;
-  setWorkDetail(null);setWorkError("");
-  void api.call<OverviewWork>("work.get",{projectId,id:selectedWork}).then(value=>{if(live)setWorkDetail(value);}).catch(e=>{if(live)setWorkError(String(e));});
-  return()=>{live=false;};
- },[projectId,selectedWork,snapshot.work]);
- useEffect(()=>{
-  if(!projectId||!ready)return;
-  let live=true,ticket=0;
-  let refresh:ReturnType<typeof setTimeout>;
-  async function load(){
-   const current=++ticket;
-   const [work,entries]=await Promise.allSettled([
-    Promise.all(["In progress","Open"].map(status=>api.call<Page<OverviewWork>>("work.list",{projectId,status,limit:6}))).then(pages=>pages.flatMap(page=>page.items)),
-    api.call<Page<TimelineItem>>("chronology.list",{projectId,archived:false,limit:6})
-   ]);
-   if(!live||ticket!==current)return;
-   setSnapshot({work:work.status==="fulfilled"?work.value:undefined,entries:entries.status==="fulfilled"?entries.value.items:undefined});
-   setLoading(false);
-  }
-  function changed(change:{projectId:string}){
-   if(change.projectId!==projectId)return;
-   clearTimeout(refresh);
-   refresh=setTimeout(()=>void load(),80);
-  }
-  void load();
-  const off=[api.onCollaborationChanged(changed),api.onKnowledgeChanged(changed)];
-  return()=>{live=false;clearTimeout(refresh);off.forEach(unsubscribe=>unsubscribe());};
- },[projectId,ready]);
- const pending=snapshot.work??[];
- const connectionRows=[{mode:"local",label:"Local MCP"},{mode:"remote",label:"Remote grant"}] as const;
- return <WorkspacePage title="Overview" tabs={tabs}>
-  {!projectId?<WorkspaceEmpty icon="folder" message={error?"Workspace unavailable":"Select, create or import a project from the project selector."}/>:<ScrollableContent label="Project overview" className="workspace-content">
-   {error&&<Panel variant="workspace" icon="warning" title="Needs attention"><Text role="alert">{error}</Text></Panel>}
-   <Layout className="dashboard-grid">
-    <Panel variant="workspace" title={workDetail?.title??"Current work"} icon="tasks" actions={selectedWork&&<Button presentation="icon" aria-label="Close work item" title="Close work item" onClick={()=>setSelectedWork(null)}><Icon name="close"/></Button>}
-     footer={selectedWork?workDetail&&<Button variant="primary" icon="next" onClick={()=>onWork(workDetail.id)}>Open work item tools</Button>:<Button icon="next" onClick={()=>onWork(null)}>View all work items</Button>}>
-     {selectedWork?workError?<Text role="alert">{workError}</Text>:workDetail?<>
-      <Layout className="context-tools"><StatusBadge label={workDetail.status} tone={statusTone(workDetail.status)}/>{workDetail.owner&&<Text as="small">{workDetail.owner}</Text>}</Layout>
-      {workDetail.objective&&<MarkdownView source={workDetail.objective} label="Work item objective"/>}
-      {workDetail.nextAction&&<Text as="p">{workDetail.nextAction}</Text>}
-     </>:<WorkspaceEmpty icon="tasks" message="Loading work item…" loading/>:pending.length?<Layout className="panel-list">
-      {pending.slice(0,6).map(item=><ListRow key={item.id} icon="tasks" extra={<StatusBadge label={item.status} tone={statusTone(item.status)}/>} onClick={()=>setSelectedWork(item.id)}><Text as="strong">{item.title}</Text><Text as="small">{item.workId}</Text></ListRow>)}
-     </Layout>:<WorkspaceEmpty icon="tasks" message={!ready?"Work items unavailable":loading?"Loading work items…":snapshot.work?"No current work recorded":"Work items unavailable"} loading={ready&&loading}/>}
-    </Panel>
-    <Panel variant="workspace" title="AI connections" icon="ai" footer={<ButtonGroup label="AI connection tools"><Button icon="view" onClick={onInspector}>Context Inspector</Button><Button icon="settings" onClick={onConnections}>Connection settings</Button></ButtonGroup>}>
-     <Layout className="panel-list">
-      {connectionRows.map(({mode,label})=>{
-        const state=connections[mode];
-        const enabled=state?.active&&state.projectId===projectId;
-        return <Layout className="status-line" key={mode}><Text as="strong">{label}</Text><StatusBadge label={!state?"Unknown":enabled?"Enabled":"Disabled"} tone={enabled?"success":"neutral"}/></Layout>;
-      })}
-     </Layout>
-     <Text as="p" className="muted">{lastRequest?"Last observed "+lastRequest.mode+" MCP request · "+date(lastRequest.at):"No MCP request observed in this session."}</Text>
-    </Panel>
-   </Layout>
-   <Panel variant="workspace" title="Recent project history" icon="clock">
-    {snapshot.entries?.length?<Layout className="panel-list">
-     {snapshot.entries.map(item=><ListRow key={item.id} icon={item.kind==="Decision"?"check":"clock"} onClick={()=>onNote(item.id)}><Text as="strong">{item.title}</Text><Text as="small">{item.date??item.kind}</Text></ListRow>)}
-    </Layout>:<WorkspaceEmpty icon="clock" message={!ready?"Project history unavailable":loading?"Loading project history…":snapshot.entries?"No history recorded":"Project history unavailable"} loading={ready&&loading}/>}
-   </Panel>
-  </ScrollableContent>}
- </WorkspacePage>;
-}
 
 function transferError(error:unknown,operation:"import"|"export"|"restore"|"backup"|"open"|"storage"){
  const text=error instanceof Error?error.message:String(error);
@@ -136,7 +63,7 @@ function App(){
  const [knowledgeCaret,setKnowledgeCaret]=useState<{id:string;offset:number}>();
  const [note,setNote]=useState<Note|null>(null),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState(""),[ready,setReady]=useState(false);
  const [collaborationOpen,setCollaborationOpen]=useState(false),[registersOpen,setRegistersOpen]=useState(false),[repositoryOpen,setRepositoryOpen]=useState(false),[architectureOpen,setArchitectureOpen]=useState(false),[documentsOpen,setDocumentsOpen]=useState(false),[githubOpen,setGithubOpen]=useState(false);
- const [contextSection,setContextSection]=useState<"local"|"inspector">("local");
+ const [contextSection,setContextSection]=useState<"local"|"remote"|"inspector">("local");
  const [contextOpen,setContextOpen]=useState(false),[mcpActive,setMcpActive]=useState(false),[remoteActive,setRemoteActive]=useState(false);
 
  useEffect(()=>{
@@ -185,6 +112,7 @@ function App(){
  const [links,setLinks]=useState<{noteId:string;items:KnowledgeLink[];nextOffset:number|null}|null>(null),[linksBusy,setLinksBusy]=useState(false);
  const [architectureDomain,setArchitectureDomain]=useState<"model"|"ui">("model");
  const [acquiredSource,setAcquiredSource]=useState<{projectId:string;document:StudioDocument}|null>(null);
+ const [workFilter,setWorkFilter]=useState<string|undefined>(undefined),[chatFilter,setChatFilter]=useState<string|undefined>(undefined),[newWork,setNewWork]=useState(false),[overviewRouteEpoch,setOverviewRouteEpoch]=useState(0);
  const [chatTarget,setChatTarget]=useState<string|null>(null);
  const [architectureTarget,setArchitectureTarget]=useState<{id:string;archived:boolean}|null>(null);
  const [documentTarget,setDocumentTarget]=useState<{id:string;sectionId?:string}|null>(null),[workTarget,setWorkTarget]=useState<string|null>(null);
@@ -208,8 +136,8 @@ function App(){
  const [decisions,setDecisions]=useState<{noteId:string;items:DecisionLink[];nextOffset:number|null;superseded:boolean}|null>(null),[decisionBusy,setDecisionBusy]=useState(false);
  const [correctionTarget,setCorrectionTarget]=useState<string|null>(null),[correctionReason,setCorrectionReason]=useState("");
  const [candidateQuery,setCandidateQuery]=useState(""),[candidates,setCandidates]=useState<Page<DecisionCandidate>|null>(null),[successor,setSuccessor]=useState<DecisionCandidate|null>(null),[reason,setReason]=useState(""),[linkId,setLinkId]=useState("");
- const [timelineOpen,setTimelineOpen]=useState(false),[timeline,setTimeline]=useState<Page<TimelineItem>|null>(null),[timelineArchive,setTimelineArchive]=useState(false);
- const decisionTicket=useRef(0),timelineTicket=useRef(0),candidateTicket=useRef(0);
+ const [timelineOpen,setTimelineOpen]=useState(false);
+ const decisionTicket=useRef(0),candidateTicket=useRef(0);
  const decisionDirty=correctionReason!==""||reason!==""||successor!==null;
  const knowledgeDirty=dirty||decisionDirty;
  const projectDirty=modal==="new"?(name!==""||root!==null):
@@ -232,8 +160,6 @@ function App(){
   if(!discardDecisionDraft())return;
   decisionTicket.current++;setDecisions(null);resetDecisionDraft();
  }
- useEffect(()=>{if(!timelineOpen||!project)return;void loadTimeline();return()=>{timelineTicket.current++;};},[project?.id,timelineOpen,timelineArchive]);
- async function loadTimeline(offset=0){if(!project)return;const t=++timelineTicket.current;try{const r=await api.call<Page<TimelineItem>>("chronology.list",{projectId:project.id,archived:timelineArchive,offset,limit:30});if(t===timelineTicket.current)setTimeline(v=>({items:offset?[...(v?.items||[]),...r.items]:r.items,nextOffset:r.nextOffset}));}catch(e){if(t===timelineTicket.current)fail(e);}}
  async function loadDecisionLinks(offset=0){if(!project||!note?.revision)return;const t=++decisionTicket.current,noteId=note.id;try{const r=await api.call<Page<DecisionLink>&{superseded:boolean}>("decision.links",{projectId:project.id,id:noteId,offset});if(t===decisionTicket.current)setDecisions(v=>({noteId,items:offset&&v?.noteId===noteId?[...v.items,...r.items]:r.items,nextOffset:r.nextOffset,superseded:r.superseded}));}catch(e){if(t===decisionTicket.current)fail(e);}}
  async function findSuccessors(offset=0){if(!project||!note?.revision)return;const t=++candidateTicket.current;try{const r=await api.call<Page<DecisionCandidate>>("decision.candidates",{projectId:project.id,id:note.id,query:candidateQuery,offset});if(t===candidateTicket.current)setCandidates(v=>({items:offset?[...(v?.items||[]),...r.items]:r.items,nextOffset:r.nextOffset}));}catch(e){if(t===candidateTicket.current)fail(e);}}
  async function changeDecision(method:string,args:Record<string,unknown>){if(!note?.revision||!project||dirty||busy||decisionBusy)return;setDecisionBusy(true);setBusy(true);setError("");try{await api.call(method,{projectId:project.id,...args});const updated=await api.call<Note>("note.get",{projectId:project.id,id:note.id});setNote(updated);setHistory(null);setMessage("Decision relationship saved");await loadNotes(project,query,archive,0);}catch(e){fail(e);}finally{setDecisionBusy(false);setBusy(false);}}
@@ -341,7 +267,7 @@ function App(){
  });
  const activePage=modal==="settings"?"settings":githubOpen?"github":documentsOpen?"documents":architectureOpen?(architectureDomain==="ui"?"ui-ux":"architecture"):repositoryOpen?"repository":registersOpen?"registers":collaborationOpen?(chatPage?"chat":"collaboration"):contextOpen?"context":timelineOpen?"timeline":basePage;
  useEffect(()=>{if(activePage==="knowledge"&&!readingEdit&&note?.kind==="Decision"&&note.revision&&!note.archived)void loadDecisionLinks();},[activePage,readingEdit,note?.id,note?.revision]);
- function go(page:string,action:()=>void){if(activePage===page&&page!=="knowledge")return;if(!requestLeave())return;action();}
+ function go(page:string,action:()=>void,allowSame=false){if(!allowSame&&activePage===page&&page!=="knowledge")return false;if(!requestLeave())return false;action();return true;}
  function showRecords(){go("knowledge",()=>{if(archive){if(!discard())return;clear();setArchive(false);}setBasePage("knowledge");if(project&&!note&&!archive){const saved=localStorage.getItem("architect-note:"+project.id);if(saved)void selectNote(saved,true);}});}
  function showDocuments(){go("documents",()=>{setDocumentTarget(null);setDocumentsOpen(true);});}
  async function changeStorage(category:string){
@@ -378,21 +304,14 @@ function App(){
   }
  }
  const workspaceSource=workspaceComposition(),workspaceContent=workspaceComposition(false);
- const chronologyData={projectName:project?.name||"Workspace",chrome:shellChrome,expanded:sidebarExpanded,busy,archived:timelineArchive,loaded:!!timeline,more:!!timeline&&timeline.nextOffset!==null,items:timeline?.items||[]};
- const chronologyPage=timelineOpen&&project?chronologyComposition(chronologyData,false):null;
- function chronologyAction(id:string,value?:string|boolean){
-  if(id.startsWith("overview:")){overviewTabs("timeline").onSelect(id.slice(9));return;}
-  if(!project)return;
-  switch(id){
-   case "chronology:new":if(!discard())return;setTimelineOpen(false);setBasePage("knowledge");detailReq.current++;setReadingEdit(true);setArchive(false);setNote({...fresh(project.id),kind:"Event",occurredOn:new Date().toLocaleDateString("sv-SE")});setDirty(true);setHistory(null);setOld(null);break;
-   case "chronology:archive":setTimeline(null);setTimelineArchive(value===true);break;
-   case "chronology:refresh":void loadTimeline();break;
-   case "chronology:more":if(timeline&&timeline.nextOffset!==null)void loadTimeline(timeline.nextOffset);break;
-   case "chronology:design":{
-    if(busy||!timeline)return;
-    try{const source=linkCompositionSource(chronologyComposition({...chronologyData,viewport:{width:Math.max(320,window.innerWidth),height:Math.max(240,window.innerHeight)}}));go("ui-ux",()=>{setAcquiredSource({projectId:project.id,document:source});setArchitectureTarget(null);setArchitectureDomain("ui");setArchitectureOpen(true);});}catch(e){fail(e);}break;}
-   default:if(id.startsWith("chronology:select:")){const item=timeline?.items.find(i=>i.id===id.slice("chronology:select:".length));if(item&&discard()){setTimelineOpen(false);setBasePage("knowledge");setArchive(item.archived);void selectNote(item.id,true);}}break;
-  }
+ function designChronology(items:TimelineItem[],archived:boolean,more:boolean){
+  if(!project||busy)return;
+  const chronologyData={projectName:project.name,chrome:shellChrome,expanded:sidebarExpanded,busy,archived,loaded:true,more,items};
+    try{const source=linkCompositionSource(chronologyComposition({...chronologyData,viewport:{width:Math.max(320,window.innerWidth),height:Math.max(240,window.innerHeight)}}));go("ui-ux",()=>{setAcquiredSource({projectId:project.id,document:source});setArchitectureTarget(null);setArchitectureDomain("ui");setArchitectureOpen(true);});}catch(e){fail(e);}
+ }
+ function openChronologyRecord(id:string,archived:boolean){
+  if(!project||!ready||busy||!discard())return false;
+  return go("knowledge",()=>{clear();setArchive(archived);setBasePage("knowledge");void selectNote(id,true);},true);
  }
  const routes={
       overview:{active:["overview","collaboration","chat","timeline","context"].includes(activePage),disabled:busy,run:()=>go("overview",()=>{if(discard()){clear();setBasePage("overview");}})},
@@ -400,23 +319,28 @@ function App(){
       architecture:{active:["architecture","repository","github"].includes(activePage),disabled:busy||!ready,run:()=>go("architecture",()=>{setArchitectureTarget(null);setArchitectureDomain("model");setArchitectureOpen(true);})},
       "ui-ux":{active:activePage==="ui-ux",disabled:busy||!ready,run:()=>go("ui-ux",()=>{setArchitectureTarget(null);setArchitectureDomain("ui");setArchitectureOpen(true);})},
       settings:{active:activePage==="settings",disabled:busy||backupBusy,run:()=>go("settings",()=>setModal("settings"))},
-      timeline:{active:activePage==="timeline",disabled:busy||!ready,run:()=>go("timeline",()=>{setTimeline(null);setTimelineArchive(false);setTimelineOpen(true);})},
+      timeline:{active:activePage==="timeline",disabled:busy||!ready,run:()=>go("timeline",()=>{setTimelineOpen(true);})},
       registers:{active:activePage==="registers",disabled:busy||!ready,run:()=>go("registers",()=>setRegistersOpen(true))},
       archive:{active:activePage==="knowledge"&&archive,disabled:busy,run:()=>go("knowledge",()=>{if(!archive){if(!discard())return;clear();setArchive(true);setBasePage("knowledge");}})},
       repository:{active:activePage==="repository",disabled:busy||!ready,run:()=>go("repository",()=>setRepositoryOpen(true))},
       github:{active:activePage==="github",disabled:busy||!ready,run:()=>go("github",()=>openGithub())},
-      collaboration:{active:activePage==="collaboration",disabled:busy||!ready,run:()=>go("collaboration",()=>{setWorkTarget(null);setChatPage(false);setCollaborationOpen(true);})},
-      chat:{active:activePage==="chat",disabled:busy||!ready,run:()=>go("chat",()=>{setWorkTarget(null);setChatTarget(null);setChatPage(true);setCollaborationOpen(true);})},
+      collaboration:{active:activePage==="collaboration",disabled:busy||!ready,run:()=>go("collaboration",()=>{setWorkTarget(null);setWorkFilter(undefined);setNewWork(false);setChatPage(false);setCollaborationOpen(true);})},
+      chat:{active:activePage==="chat",disabled:busy||!ready,run:()=>go("chat",()=>{setWorkTarget(null);setChatTarget(null);setChatFilter(undefined);setChatPage(true);setCollaborationOpen(true);})},
       context:{active:activePage==="context",disabled:busy||!ready,run:()=>go("context",()=>{setContextSection("local");setContextOpen(true);})},
       "project-settings":{disabled:busy,run:()=>{if(requestLeave())openProjectDialog(true);}},
       "export-project":{disabled:busy||dirty,run:exportProject}
  };
  function overviewTabs(active:string):WorkspaceTabOptions{
-  const tabs=[{id:"overview",label:"Dashboard",icon:"map"},{id:"collaboration",label:"Work items",icon:"tasks"},{id:"chat",label:"Chat Coordinator",icon:"chat"},{id:"timeline",label:"Chronology",icon:"clock"}] as const;
+  const tabs=[{id:"overview",label:"Dashboard",icon:"map"},{id:"collaboration",label:"Tasks",icon:"tasks"},{id:"chat",label:"Coordinator",icon:"chat"},{id:"timeline",label:"Chronology",icon:"clock"}] as const;
   return {label:"Overview views",active,tabs:tabs.map(tab=>({...tab,disabled:!!routes[tab.id].disabled})),
    onSelect:id=>{const target=tabs.find(tab=>tab.id===id);if(target)routes[target.id].run();}
   };
  }
+ function dashboardWork(id:string|null,filter="",create=false){if(!ready||busy)return false;return go("collaboration",()=>{setWorkTarget(id);setWorkFilter(filter);setNewWork(create);setChatPage(false);setCollaborationOpen(true);setOverviewRouteEpoch(v=>v+1);},true);}
+ function dashboardChat(id:string|null,filter=""){if(!ready||busy)return false;return go("chat",()=>{setChatTarget(id);setChatFilter(filter);setChatPage(true);setCollaborationOpen(true);setOverviewRouteEpoch(v=>v+1);},true);}
+ function dashboardNote(id:string){if(!ready||busy||!discard())return false;return go("knowledge",()=>{setArchive(false);setBasePage("knowledge");void selectNote(id,true);},true);}
+ function dashboardConnection(mode:"local"|"remote"|"inspector"="local"){if(!ready||busy)return false;return go("context",()=>{setContextSection(mode);setContextOpen(true);setOverviewRouteEpoch(v=>v+1);},true);}
+ function navigateDrawer(target:DrawerTarget){switch(target.kind){case "document":return !!project&&ready&&!busy&&go("documents",()=>{setDocumentTarget({id:target.id});setDocumentsOpen(true);},true);case "work":return dashboardWork(target.id);case "chat":return dashboardChat(target.id);case "activity":return dashboardNote(target.id);case "connection":return dashboardConnection(target.mode);case "inspector":return dashboardConnection("inspector");default:return false;}}
  const architectureLinksAction=<Button presentation="icon" aria-label="Architecture links" title="Architecture links" disabled={busy||linksBusy} onClick={()=>{if(links){linkReq.current++;setLinks(null);}else void loadLinks();}}><Icon name="map"/></Button>;
  const linkedArchitecture=note&&links?.noteId===note.id&&<Layout className="arch-block"><Layout className="context-tools"><Text as="h2">Linked architecture</Text><Button icon="refresh" disabled={linksBusy} onClick={()=>loadLinks()}>Refresh links</Button></Layout>
  {links.items.map(link=><ListRow key={link.id} disabled={busy} onClick={()=>{setArchitectureDomain(link.kind==="UI pattern"?"ui":"model");setArchitectureTarget({id:link.entityId,archived:link.entityArchived});setArchitectureOpen(true);}}><Text as="strong">{link.name}</Text><Text as="small">{link.kind} · {link.status} · {link.relation}{link.archived?" · archived link":""}{link.entityArchived?" · archived entity":""}</Text>{link.rationale&&<Text as="p">{link.rationale}</Text>}</ListRow>)}
@@ -494,10 +418,10 @@ function App(){
  {history&&<Layout as="section" aria-label="Revision history" className="history"><Layout className="section-heading">REVISION HISTORY<Button presentation="icon" aria-label="Close history" title="Close history" onClick={()=>{setHistory(null);setOld(null);}}><Icon name="close"/></Button></Layout>{history.map(h=><ListRow key={h.revision}  onClick={()=>showRevision(h.revision)}><Text as="strong">Revision {h.revision}</Text><Text>{date(h.updatedAt)}{h.archived?" · archived":""}</Text></ListRow>)}{historyMore!==null&&<Button icon="down" variant="link" onClick={()=>loadHistory(historyMore)}>More</Button>}</Layout>}
  {old&&<ModalWindow open title={"Revision "+old.revision} closeLabel="Close revision" size="large" critical movable={false} onClose={()=>setOld(null)}><DocumentReader pageId={old.id} title={old.title} description={old.summary} source={old.body} label="Historical record content"
     renderContentBlock={pin=><ContentBlockCard key={pin.revision} parent={old} pin={pin}/>}/><Layout className="actions"><Button icon="close" onClick={()=>setOld(null)}>Close</Button>{!note.archived&&<Button icon="edit" variant="primary" onClick={copyRevision}>Use as draft</Button>}</Layout></ModalWindow>}</>}</Layout>):null;
- return <ShellSurface fullLayout appearance={{theme:theme==="dark"?"dark":"light",density:"comfortable",accent:"blue",scale:{heading:1,description:1,detail:1}}}>{!project&&activePage==="overview"?renderComposition({frame:workspaceSource.frames![0],nodes:workspaceSource.nodes,onAction:shellAction,shellRuntime:{chrome:shellChrome,expanded:sidebarExpanded,onExpanded:setSidebarExpanded,onAction:shellAction}}):<ArchitectShell projectName={project?.name||"Workspace"} expanded={sidebarExpanded} onExpanded={setSidebarExpanded} hasProject={!!project}
+ return <ShellSurface fullLayout appearance={{theme:theme==="dark"?"dark":"light",density:"comfortable",accent:"blue",scale:{heading:1,description:1,detail:1}}}><SpatialContractProvider projectId={project?.id??null}><WorkspaceExperienceProvider key={project?.id??"workspace"} projectId={project?.id??null} ready={ready} activePage={activePage} error={error} connections={connections} onNavigate={navigateDrawer}>{!project&&activePage==="overview"?renderComposition({frame:workspaceSource.frames![0],nodes:workspaceSource.nodes,onAction:shellAction,shellRuntime:{chrome:shellChrome,expanded:sidebarExpanded,onExpanded:setSidebarExpanded,onAction:shellAction}}):<ArchitectShell projectName={project?.name||"Workspace"} expanded={sidebarExpanded} onExpanded={setSidebarExpanded} hasProject={!!project}
     chrome={shellChrome} onChromeAction={shellAction}
     routes={routes}>
- {activePage==="overview"&&<Overview key={project?.id??"workspace"} projectId={project?.id??null} ready={ready} error={error} connections={connections} lastRequest={project?lastRequest[project.id]:undefined} tabs={project?overviewTabs("overview"):undefined} onConnections={routes.context.run} onInspector={()=>go("context",()=>{setContextSection("inspector");setContextOpen(true);})} onWork={id=>go("collaboration",()=>{setWorkTarget(id);setChatPage(false);setCollaborationOpen(true);})} onNote={id=>{setArchive(false);setBasePage("knowledge");void selectNote(id,true);}}/>}
+ {activePage==="overview"&&<Overview key={project?.id??"workspace"} projectId={project?.id??null} ready={ready} error={error} connections={connections} lastRequest={project?lastRequest[project.id]:undefined} tabs={project?overviewTabs("overview"):undefined} onWork={dashboardWork} onChat={dashboardChat} onHistory={routes.timeline.run}/>}
  {!project?renderComposition({frame:workspaceContent.frames![0],nodes:workspaceContent.nodes,hidden:activePage!=="knowledge"}):<WorkspacePage title={archive?"Archive":"Knowledge"} managed={false} hidden={activePage!=="knowledge"} className="knowledge-page" tabs={!archive?knowledgeTabs("records"):undefined}>
  <DocumentationWorkspace label="Record index" navigation={knowledgeContents}>{knowledgeReader}</DocumentationWorkspace>
  {collectionDialog===project.id&&activeCollections&&<KnowledgeCollectionsDialog projectId={project.id} items={activeCollections}
@@ -505,14 +429,14 @@ function App(){
    current?.projectId===project.id?{projectId:project.id,items}:current
   )}/>}
  </WorkspacePage>}
- {chronologyPage&&renderComposition({frame:chronologyPage.frames![0],nodes:chronologyPage.nodes,controlled:true,onAction:chronologyAction,pageRuntime:{onClose:()=>setTimelineOpen(false),canLeave:()=>true,closeDisabled:false}})}
+ {timelineOpen&&project&&<ChronologyPanel key={project.id} projectId={project.id} ready={ready} tabs={overviewTabs("timeline")} onDesign={designChronology} onOpenRecord={openChronologyRecord} onOpenWork={id=>dashboardWork(id)} onClose={()=>setTimelineOpen(false)}/>}
  {githubOpen&&project&&<GithubPanel key={project.id} projectId={project.id} initialRecord={githubTarget||undefined} initialWorkId={githubWork||undefined} onOpenWork={openWorkFromGithub} onClose={()=>{setGithubOpen(false);setGithubTarget(null);setGithubWork(null);}}/>}
  {documentsOpen&&project&&<DocumentsPanel key={project.id} projectId={project.id} tabs={knowledgeTabs("documents")} initialDocumentId={documentTarget?.id} initialSectionId={documentTarget?.sectionId} onOpenArchitecture={openArchitecture} onClose={()=>{setDocumentsOpen(false);setDocumentTarget(null);}}/>}
  {architectureOpen&&project&&<ArchitecturePanel key={project.id+":"+architectureDomain} projectId={project.id} projectName={project.name} chrome={shellChrome} shellExpanded={sidebarExpanded} onOpenRepository={routes.repository.run} onOpenGithub={routes.github.run} domain={architectureDomain} onOpenDomain={(domain,id,archived)=>{setArchitectureTarget({id,archived});setArchitectureDomain(domain);}} initialSource={acquiredSource?.projectId===project.id&&architectureDomain==="ui"?acquiredSource.document:undefined} initialEntityId={architectureTarget?.id} initialArchived={architectureTarget?.archived} onOpenExternal={openExternal} onClose={()=>{setArchitectureOpen(false);setArchitectureTarget(null);setAcquiredSource(null);}} onOpenNote={(id,archived)=>{if(!discard())return;setArchitectureOpen(false);setBasePage("knowledge");setArchive(archived);void selectNote(id,true);}}/>}
  {repositoryOpen&&project&&<RepositoryPanel projectId={project.id} onClose={()=>setRepositoryOpen(false)}/>}
  {registersOpen&&project&&<RegisterPanel projectId={project.id} tabs={knowledgeTabs("registers")} onClose={()=>setRegistersOpen(false)} onOpenReference={openRegisterReference}/>}
- {collaborationOpen&&project&&<CollaborationPanel key={chatPage?"chat":"work"} projectId={project.id} initialTab={chatPage?"chat":"work"} tabs={overviewTabs(chatPage?"chat":"collaboration")} initialWorkId={workTarget||undefined} initialSlotId={chatTarget||undefined} onOpenGithub={openGithub} onOpenArchitecture={openArchitecture} onClose={()=>{setCollaborationOpen(false);setWorkTarget(null);setChatTarget(null);}}/>}
- {contextOpen&&project&&<ContextPanel projectId={project.id} initialView={contextSection} onClose={()=>setContextOpen(false)}/>}
+ {collaborationOpen&&project&&<CollaborationPanel key={project.id+":"+(chatPage?"chat":"work")+":"+overviewRouteEpoch} projectId={project.id} ready={ready} onOpenChat={id=>dashboardChat(id)} onOpenWork={id=>dashboardWork(id)} initialTab={chatPage?"chat":"work"} tabs={overviewTabs(chatPage?"chat":"collaboration")} initialWorkId={workTarget||undefined} initialSlotId={chatTarget||undefined} initialWorkStatus={workFilter} initialChatAvailability={chatFilter} initialNewWork={newWork} onOpenGithub={openGithub} onOpenArchitecture={openArchitecture} onClose={()=>{setCollaborationOpen(false);setWorkTarget(null);setChatTarget(null);setWorkFilter(undefined);setChatFilter(undefined);setNewWork(false);}}/>}
+ {contextOpen&&project&&<ContextPanel key={project.id+":"+overviewRouteEpoch} projectId={project.id} initialView={contextSection} onClose={()=>setContextOpen(false)}/>}
  {modal==="settings"&&<WorkspacePage title="Settings" closeDisabled={busy||backupBusy} onClose={()=>setModal(null)}>
   <Layout className="workspace-content settings-columns">
    <Layout className="panel-stack">
@@ -551,6 +475,6 @@ function App(){
    </Layout>
   </Layout>
  </WorkspacePage>}</ArchitectShell>}
- {modal&&modal!=="settings"&&<ModalWindow open title={modal==="new"?"New project":"Project settings"} closeLabel="Close dialog" size="medium" critical movable={false} closeDisabled={busy||backupBusy} onClose={()=>setModal(null)}><Form onSubmit={e=>{e.preventDefault();void submitProject();}}><FieldLabel className="edit-label">Project name<FieldInput autoFocus aria-label="Project name" disabled={busy} value={name} onChange={e=>setName(e.target.value)} required maxLength={512}/></FieldLabel><FieldLabel className="edit-label">Local source root (optional)<Layout className="path-control"><FieldInput readOnly value={root||""} placeholder="Not attached"/><Button icon="search" type="button" disabled={busy} onClick={async()=>{try{const r=await api.chooseRoot();if(r)setRoot(r);}catch(e){fail(e);}}}>Browse</Button>{root&&<Button icon="close" type="button" disabled={busy} onClick={()=>setRoot(null)}>Clear</Button>}</Layout></FieldLabel><Layout className="actions">{modal==="edit"&&<Button icon="download" type="button" disabled={busy||dirty||projectDirty} onClick={exportPortableProject}>Export portable project</Button>}<Button icon="close" type="button" disabled={busy} onClick={()=>setModal(null)}>Cancel</Button><Button icon="save" type="submit" variant="primary" disabled={busy||!name.trim()}>{modal==="new"?"Create project":"Save project"}</Button></Layout></Form></ModalWindow>}</ShellSurface>
+ {modal&&modal!=="settings"&&<ModalWindow open title={modal==="new"?"New project":"Project settings"} closeLabel="Close dialog" size="medium" critical movable={false} closeDisabled={busy||backupBusy} onClose={()=>setModal(null)}><Form onSubmit={e=>{e.preventDefault();void submitProject();}}><FieldLabel className="edit-label">Project name<FieldInput autoFocus aria-label="Project name" disabled={busy} value={name} onChange={e=>setName(e.target.value)} required maxLength={512}/></FieldLabel><FieldLabel className="edit-label">Local source root (optional)<Layout className="path-control"><FieldInput readOnly value={root||""} placeholder="Not attached"/><Button icon="search" type="button" disabled={busy} onClick={async()=>{try{const r=await api.chooseRoot();if(r)setRoot(r);}catch(e){fail(e);}}}>Browse</Button>{root&&<Button icon="close" type="button" disabled={busy} onClick={()=>setRoot(null)}>Clear</Button>}</Layout></FieldLabel><Layout className="actions">{modal==="edit"&&<Button icon="download" type="button" disabled={busy||dirty||projectDirty} onClick={exportPortableProject}>Export portable project</Button>}<Button icon="close" type="button" disabled={busy} onClick={()=>setModal(null)}>Cancel</Button><Button icon="save" type="submit" variant="primary" disabled={busy||!name.trim()}>{modal==="new"?"Create project":"Save project"}</Button></Layout></Form></ModalWindow>}</WorkspaceExperienceProvider></SpatialContractProvider></ShellSurface>
 }
 createRoot(document.getElementById("root")!).render(<WorkspaceNavigation><App/></WorkspaceNavigation>);

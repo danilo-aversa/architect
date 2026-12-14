@@ -10,6 +10,7 @@
   },
   "header": {
     "height": 55,
+    "paddingInline": 20,
     "bottomBorder": 1
   },
   "splitter": 10,

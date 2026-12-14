@@ -37,3 +37,12 @@ export {ExternalStudio,ExternalPlayer,type ExternalDesign} from "./ExternalStudi
 
 export {ExecutableSurface,PresentationTools,PickerShortcutSetting,type PresentedSource,type PrototypeHost,type ContentSourceTarget,type SpatialLayoutEvidence} from "./PrototypePresentation.js";
 
+export { CollectionScrollRegion, CollectionHeading, CollectionArticle, DateLabel } from "./CollectionRegions.js";
+export {Icon as OutlineIcon,type IconName as OutlineIconName} from "./OutlineIcon.js";
+export {ChromeButton,WorkspaceExperienceProvider,type DrawerTarget} from "./WorkspaceExperience.js";
+export {prefKey,deliveryStatus} from "./OperationalModel.js";
+export {assignedIds,readCoordination} from "./Supervision.js";
+export {OverviewDashboard} from "./OverviewDashboard.js";
+export {MasterDetail,workspaceIndexRailScope,SpatialContractProvider} from "./MasterDetail.js";
+export {LabLibrary,LabInspector} from "./LabLibrary.js";
+export type {McpStatus} from "./McpStatus.js";
