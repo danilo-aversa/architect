@@ -52,7 +52,8 @@ try{
  await edit(library,"2",{manifest:{...manifest,component:{autoUpdateConsumers:false}},syncConsumers:false,operations:[{op:"put",path:"widget.js",text:widget("Coordinated")}]});
  await capture(consumers[0],"2","Automatic");
  await page.getByRole("tab",{name:"Design library",exact:true}).click();
- await page.locator(".arch-list").getByRole("button",{name:libraryName,exact:true}).click();
+ const showIndex=page.getByRole("button",{name:"Show library index",exact:true});if(await showIndex.isVisible())await showIndex.click();
+ await page.locator(".lab-library-groups").getByRole("button",{name:libraryName,exact:true}).click();
  const viewer=page.getByLabel("Design presentation",{exact:true});
  // The auto-hiding toolbar reveals on keyboard focus, even in a passive
  // hidden runner. Exercise its real accessible action rather than clicking

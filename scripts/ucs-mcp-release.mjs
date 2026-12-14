@@ -121,6 +121,7 @@ try{
  await page.evaluate(()=>document.exitFullscreen());
  await click(viewer,"Information");
  await viewer.getByLabel("Design information").getByText(shellRev,{exact:true}).waitFor();
+ await click(viewer,"Close inspector");
  await click(viewer,"Back to design gallery");
  console.log("LIVE_SHELL_PASS",shellRev);
  const libs=await mcp.tool("search_architecture",{domain:"ui",query:"library.external"});assert.equal(libs.items[0].id,libraryId);
@@ -187,6 +188,7 @@ try{
  assert.equal(await viewer.getByText(caption,{exact:true}).count(),0);
  await click(viewer,"Information");
  await viewer.getByText("Saved reference",{exact:true}).waitFor();await viewer.getByText(date,{exact:true}).waitFor();
+ await click(viewer,"Close inspector");
  await click(viewer,"Fullscreen");await page.waitForFunction(()=>!!document.fullscreenElement);
  await mcp.tool("archive_architecture_entity",{id:referenceId,revision:"1"});
  await viewer.waitFor({state:"detached"});
