@@ -53,12 +53,23 @@ fn acquire_shell(files: &mut Vec<Value>) {
         "Navigation.tsx",
         "Collections.tsx",
         "Icon.tsx",
+        "OutlineIcon.tsx",
         "Tooltip.tsx",
         "ArchitectShell.tsx",
     ] {
         let mut code = String::from_utf8(read(&source.join("ui").join(name))).unwrap();
         if name == "ArchitectShell.tsx" {
-            code = code
+            // The standalone shell has no desktop connection, command or drawer provider.
+            let palette = code.find("{experience&&<OperationalPalette").expect("desktop palette");
+            let controls = code[palette..].find("{windowControls}").expect("window controls");
+            code.replace_range(palette..palette+controls, "");
+            code = code.lines().filter(|line| !line.starts_with("import {OperationalPalette")
+                && !line.starts_with("import {WorkspaceDrawer") && !line.contains("useWorkspaceExperience()")
+                && !line.contains("const experience=instanceId")).collect::<Vec<_>>().join("\n")
+                .replace("{experience?<WorkspaceStatusControls/>:", "{")
+                .replace("{experience&&<WorkspaceDrawer/>}", "")
+                .replace(r#"className={"app"+(experience?" workspace-experience":"")}"#, r#"className="app""#)
+                .replace("selector=<ActionMenu data-architect-id=\"project-selector\" label=", "selector=<ProjectSelector label=")
                 .replace(
                     "selector=<ActionMenu label=\"Select project\"",
                     "selector=<ProjectSelector label=\"Select project\"",

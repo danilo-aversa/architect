@@ -554,3 +554,6 @@ dialog.lab-modal[open]{padding:0!important;box-sizing:border-box}
 
 .wb-shell .gallery-content .lab-search,.wb-shell .lab-library-shared .lab-library-search{display:flex;flex-direction:row;align-items:center}
 .wb-shell .gallery-content .lab-search:focus-within,.wb-shell .lab-library-shared .lab-library-search:focus-within{outline:2px solid var(--wb-focus);outline-offset:1px}
+/* A live source preview must have a definite viewport even when all its tools are positioned. */
+.lab-library-shared .spatial-article:has(>.design-viewer){height:100%;display:flex;flex-direction:column}
+.lab-library-shared .spatial-article>.design-viewer{height:auto;min-height:240px}
