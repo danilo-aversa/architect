@@ -18,3 +18,5 @@
 .spatial-master-detail .spatial-splitter:focus-visible{outline:2px solid var(--wb-focus,#a5b5ff);outline-offset:-2px;border-radius:4px}
 .spatial-master-detail[data-spatial-resizing=true]{user-select:none;cursor:ew-resize}
 .spatial-master-detail[data-spatial-guides=true] [data-spatial-slot]{outline:1px dashed var(--wb-accent,#a5b5ff);outline-offset:-1px}
+
+.spatial-master-detail .spatial-index-content{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden}

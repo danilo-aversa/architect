@@ -67,7 +67,8 @@ function observeSpatial({root,css,rect,visible,finding,view,spatial}){
   if(left){compare("index","x",rect(left).x-box.x,0);compare("index","y",rect(left).y-box.y,0);compare("index","height",rect(left).height,box.height)}
   if(right){compare("detail","y",rect(right).y-box.y,0);compare("detail","height",rect(right).height,box.height)}
   if(mode==="split"&&left&&right){
-   const adjusted=el.getAttribute("data-spatial-rail-mode")==="resized",preferred=Number(el.getAttribute("data-spatial-rail-width"));
+   const railMode=el.getAttribute("data-spatial-rail-mode"),adjusted=railMode==="resized"||railMode==="override",preferred=Number(el.getAttribute("data-spatial-rail-width"));
+   if(railMode==="override"&&!el.getAttribute("data-spatial-override-reason")?.trim())issues.push({slot:"index",property:"override reason",observed:null,expected:"Documented reason"});
    const expected=adjusted?preferred:c.rail.default;
    if(adjusted&&(!Number.isFinite(preferred)||preferred<c.rail.min||preferred>c.rail.max))issues.push({slot:"index",property:"allowed resize range",observed:preferred,expected:[c.rail.min,c.rail.max]});
    compare("index","width",rect(left).width,expected);

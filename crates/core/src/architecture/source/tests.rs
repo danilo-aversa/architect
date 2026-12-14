@@ -779,7 +779,7 @@ fn master_detail_layout_template_is_managed_and_propagates_contract() -> Result<
     let owner=uuid();
     let a=uuid();
     let b=uuid();
-    let make=|id:&str,template:&str|json!({"projectId":p,"id":id,"requestId":uuid(),"template":template});
+    let make=|id:&str,template:&str|json!({"projectId":p,"id":id,"revision":null,"requestId":uuid(),"template":template});
     assert!(call(&mut c,"edit",make(&a,"layout-screen")).is_err());
     call(&mut c,"edit",make(&owner,"layout-master-detail"))?;
     assert_eq!(entity(&c,&p,&owner)?["model"]["ui"]["key"],"layout.master-detail");
