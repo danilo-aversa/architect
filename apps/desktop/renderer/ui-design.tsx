@@ -1,4 +1,4 @@
-import { ExecutableSurface, PresentationTools, type PresentedSource, AccordionSection, RecordBody, Button, CollectionHeader, FieldGroup, FieldInput, FieldLabel, FieldOption, FieldSelect, FieldTextArea, Icon, Layout, Text, ListRow, PrototypeCanvas, PrototypeImage, PrototypeComparison, StudioEditor, StudioPlayer, StudioWindow, ExternalStudio, ExternalPlayer, NativeComponentPreview, hasNativeSpecimen, normalizeStudio, studioFrames, studioNativeKind, reusableComponentSource, importCompositionSource, type StudioDocument, type StudioNode, type StudioCatalogueItem, type StudioComponentDefinition } from "./ui/index.js";
+import { ExecutableSurface, PresentationTools, type PresentedSource, AccordionSection, RecordBody, Button, ButtonGroup, CollectionHeader, FieldGroup, FieldInput, FieldLabel, FieldOption, FieldSelect, FieldTextArea, Icon, Layout, Text, ListRow, PrototypeCanvas, PrototypeImage, PrototypeComparison, StudioEditor, StudioPlayer, StudioWindow, ExternalStudio, ExternalPlayer, NativeComponentPreview, hasNativeSpecimen, normalizeStudio, studioFrames, studioNativeKind, reusableComponentSource, importCompositionSource, type StudioDocument, type StudioNode, type StudioCatalogueItem, type StudioComponentDefinition } from "./ui/index.js";
 import {useEffect,useRef,useState,useMemo} from "react";
 
 export const uiTypes=["Design system","Foundation token","Primitive","Component","Pattern","Layout","Screen/flow","Study","Prototype","Guideline"];
@@ -177,7 +177,9 @@ declare const __ARCHITECT_VERSION__:string;
 type DesignRaster={mime:string;hex:string;width:number;height:number};
 type DisplayRaster={image:DesignRaster;revision:string;screen:string;source:string;theme?:string;version?:string;capturedAt?:string;hash?:string};
 
-export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}:{projectId:string;id:string;name:string;revision:string;value:UiDesign;onBack?:()=>void;onDeleted?:()=>void}){
+type ManagedSourcePin={id:string;revision:string;into:string;locked?:boolean;updatePolicy?:"follow"|"pinned"};
+type PickedSourceOwner={id:string;revision:string;path:string;locked:boolean;into?:string;updatePolicy?:"follow"|"pinned"};
+export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted,onOpenSource}:{projectId:string;id:string;name:string;revision:string;value:UiDesign;onBack?:()=>void;onDeleted?:()=>void;onOpenSource?:(id:string)=>void}){
  const [chosen,setChosen]=useState(value.initialScreen||""),[theme,setTheme]=useState<"Current"|"Light"|"Dark">("Current");
  const [info,setInfo]=useState(false),[full,setFull]=useState(false),[error,setError]=useState("");
  const preference="architect-lab-scenario:"+projectId+":"+id;
@@ -194,10 +196,37 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
  const recordRef=useRef(recording);recordRef.current=recording;
  const [shareModes,setShareModes]=useState<Array<"local"|"remote">>([]),[sharing,setSharing]=useState(false),[captureNotice,setCaptureNotice]=useState("");
  const [syncBusy,setSyncBusy]=useState(false),[syncNotice,setSyncNotice]=useState("");
+ const [managedPins,setManagedPins]=useState<ManagedSourcePin[]>([]),[pickedOwner,setPickedOwner]=useState<PickedSourceOwner|null>(null);
+ const ownerTicket=useRef(0);
  const [raster,setRaster]=useState<DisplayRaster|null>(null);
  const [externalFrame,setExternalFrame]=useState<{screen:string;revision:string;theme:string;width:number;height:number}|null>(null);
  const source=value.source?.format==="architect-source-v1"?value.source:undefined;
  const [selecting,setSelecting]=useState(false),[activity,setActivity]=useState(0),[shown,setShown]=useState<PresentedSource|null>(null);
+ useEffect(()=>{setPickedOwner(null);++ownerTicket.current;return()=>{++ownerTicket.current};},[projectId,id,revision]);
+ useEffect(()=>{
+  let active=true;setManagedPins([]);
+  if(info&&source)void window.architect.call<{manifest?:{libraryPins?:ManagedSourcePin[]}}>("architecture.prototype.source.read",{projectId,id,revision,limit:1})
+   .then(r=>{if(active)setManagedPins((r.manifest?.libraryPins||[]).filter(pin=>pin.locked&&pin.into));})
+   .catch(e=>{if(active)setError(String(e));});
+  return()=>{active=false;};
+ },[info,projectId,id,revision,!!source]);
+ async function picked(reference:string){
+  const ticket=++ownerTicket.current;setPickedOwner(null);
+  try{
+   const r=await window.architect.call<{sourceOwner?:PickedSourceOwner}>("architecture.prototype.source.resolve",{projectId,reference});
+   if(ticket!==ownerTicket.current)return;
+   if(r.sourceOwner?.locked){setPickedOwner(r.sourceOwner);setInfo(true);}
+  }catch(e){if(ticket===ownerTicket.current)setError(String(e));}
+ }
+ async function setImportPolicy(pin:ManagedSourcePin){
+  if(syncBusy)return;
+  setSyncBusy(true);setError("");setSyncNotice("");
+  const policy=pin.updatePolicy==="pinned"?"follow":"pinned";
+  try{
+   await window.architect.call("architecture.prototype.source.edit",{projectId,id,revision,requestId:crypto.randomUUID(),operations:[{op:"setLibraryPolicy",into:pin.into,updatePolicy:policy}]});
+   setSyncNotice(policy==="follow"?"Following shared source":"Revision pinned");
+  }catch(e){setError(String(e));}finally{setSyncBusy(false);}
+ }
  const viewerId="design-viewer-"+id,external=value.externalComposition;
  const native=hasNativeSpecimen(value.key),binding=installedBinding(value);
  const composition=!source&&!native&&!external&&!!value.nodes?.length;
@@ -343,7 +372,10 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
    {source&&shown&&<Button presentation="icon" aria-label="Compare revisions" aria-pressed={compareOpen} onClick={()=>{setCompareOpen(v=>!v);setInfo(false);}}><Icon name="clock"/></Button>}
    <Button presentation="icon" aria-label="Information" aria-expanded={info} onClick={()=>setInfo(v=>!v)}><Icon name="info"/></Button>
   </PresentationTools>
-  {info&&<Layout className="design-viewer-info" aria-label="Design information">{fields.filter(([,v])=>v).map(([k,v])=><Layout key={k}><Text as="strong">{k}</Text><Text>{v}</Text></Layout>)}{source&&shown&&shareModes.map(mode=><Button key={mode} icon="copy" disabled={sharing} onClick={()=>void shareCapture(mode)}>Copy {mode==="local"?"local":"remote"} live capture</Button>)}{captureNotice&&<Text role="status">{captureNotice}</Text>}{source?.component&&<><Button icon="refresh" disabled={syncBusy} onClick={()=>void syncDependents()}>Update dependent designs</Button><Button aria-pressed={!!source.autoUpdateConsumers} disabled={syncBusy} onClick={()=>void toggleAutoUpdate()}>Automatic updates: {source.autoUpdateConsumers?"On":"Off"}</Button></>}{syncNotice&&<Text role="status">{syncNotice}</Text>}{source&&onDeleted&&<Button variant="danger" icon="remove" onClick={()=>void removeSource()}>Delete prototype</Button>}</Layout>}
+  {info&&<Layout className="design-viewer-info" aria-label="Design information">{fields.filter(([,v])=>v).map(([k,v])=><Layout key={k}><Text as="strong">{k}</Text><Text>{v}</Text></Layout>)}{source&&shown&&shareModes.map(mode=><Button key={mode} icon="copy" disabled={sharing} onClick={()=>void shareCapture(mode)}>Copy {mode==="local"?"local":"remote"} live capture</Button>)}{captureNotice&&<Text role="status">{captureNotice}</Text>}
+   {pickedOwner&&<Layout className="arch-block"><Text as="strong">Locked element</Text><Text>{pickedOwner.path}</Text><Text as="small">Owner revision {pickedOwner.revision}</Text>{onOpenSource&&<Button icon="next" onClick={()=>onOpenSource(pickedOwner.id)}>Open source design</Button>}</Layout>}
+   {managedPins.length>0&&<AccordionSection label="Shared source" defaultOpen>{managedPins.map(pin=><Layout key={pin.into} className="arch-block"><Text as="strong">{pin.into}</Text><Text as="small">Locked · r{pin.revision} · {pin.updatePolicy==="pinned"?"Pinned":"Following"}</Text><ButtonGroup label="Shared source actions">{onOpenSource&&<Button icon="next" onClick={()=>onOpenSource(pin.id)}>Open source design</Button>}<Button icon={pin.updatePolicy==="pinned"?"refresh":"pin"} disabled={syncBusy} onClick={()=>void setImportPolicy(pin)}>{pin.updatePolicy==="pinned"?"Follow updates":"Pin revision"}</Button></ButtonGroup></Layout>)}</AccordionSection>}
+   {source?.component&&<><Button icon="refresh" disabled={syncBusy} onClick={()=>void syncDependents()}>Update dependent designs</Button><Button aria-pressed={!!source.autoUpdateConsumers} disabled={syncBusy} onClick={()=>void toggleAutoUpdate()}>Automatic updates: {source.autoUpdateConsumers?"On":"Off"}</Button></>}{syncNotice&&<Text role="status">{syncNotice}</Text>}{source&&onDeleted&&<Button variant="danger" icon="remove" onClick={()=>void removeSource()}>Delete prototype</Button>}</Layout>}
   {compareOpen&&source&&shown&&<Layout className="design-viewer-comparison" aria-label="Revision comparison">
    <Layout className="context-tools"><Text as="strong">Revision comparison</Text><FieldSelect aria-label="Earlier source revision" value={priorRevision} onChange={e=>{setPriorRevision(e.target.value);setCompareResult(null);}}>{revisionOptions.length?revisionOptions.map(r=><FieldOption key={r} value={r}>r{r}</FieldOption>):<FieldOption value="">No earlier source revision</FieldOption>}</FieldSelect>
     <Button icon="view" disabled={!priorRevision||compareBusy} onClick={()=>void compareRevisions()}>Compare with r{shown.revision}</Button>
@@ -355,7 +387,7 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted}
    {compareView==="diff"&&compareResult.diff?<PrototypeImage key="diff" mime="image/png" hex={compareResult.diff} alt="Visual differences"/>:<PrototypeComparison><PrototypeImage key={"before:"+compareResult.before.revision} mime="image/png" hex={compareResult.before.hex} alt={"Revision "+compareResult.before.revision}/><PrototypeImage key={"after:"+compareResult.after.revision} mime="image/png" hex={compareResult.after.hex} alt={"Revision "+compareResult.after.revision}/></PrototypeComparison>}</>}
   </Layout>}
   {error&&<Text role="alert">{error}</Text>}
-  {source?<ExecutableSurface projectId={projectId} id={id} revision={revision} scenarioId={scenarioId} diagnostics={diagnostics} viewport={source.viewport} width={source.width} height={source.height} selecting={selecting} toggle={()=>setSelecting(v=>!v)} stop={()=>setSelecting(false)} reveal={()=>setActivity(v=>v+1)} onPresented={setShown} onError={setError}/>:external?<ExternalPlayer projectId={projectId} value={external} presentationScreen={selected?.id} onPresented={size=>setExternalFrame(size&&extScreen?{...size,screen:extScreen.name,theme:extScreen.scenario.theme,revision}:null)} passive/>:value.externalLibrary?<ProjectLibraryVisual projectId={projectId} manifest={value.externalLibrary}/>:specimen?<NativeComponentPreview componentKey={specimen} theme={actualTheme}/>:frame?<StudioPlayer value={value} presentationScreen={frame.name} theme={actualTheme==="dark"?"Dark":"Light"}/>:saved||fixture?displayed?<PrototypeImage variant="presentation" mime={displayed.image.mime} hex={displayed.image.hex} alt={name}/>:!error&&<Text role="status">Loading preview…</Text>:value.subtype==="Study"?<StudyAlternatives projectId={projectId} value={value} onChange={()=>{}} readOnly/>:<Text role="status">No visual reference available.</Text>}
+  {source?<ExecutableSurface projectId={projectId} id={id} revision={revision} scenarioId={scenarioId} diagnostics={diagnostics} viewport={source.viewport} width={source.width} height={source.height} selecting={selecting} toggle={()=>setSelecting(v=>!v)} stop={()=>setSelecting(false)} reveal={()=>setActivity(v=>v+1)} onPresented={setShown} onError={setError} onPicked={reference=>void picked(reference)}/>:external?<ExternalPlayer projectId={projectId} value={external} presentationScreen={selected?.id} onPresented={size=>setExternalFrame(size&&extScreen?{...size,screen:extScreen.name,theme:extScreen.scenario.theme,revision}:null)} passive/>:value.externalLibrary?<ProjectLibraryVisual projectId={projectId} manifest={value.externalLibrary}/>:specimen?<NativeComponentPreview componentKey={specimen} theme={actualTheme}/>:frame?<StudioPlayer value={value} presentationScreen={frame.name} theme={actualTheme==="dark"?"Dark":"Light"}/>:saved||fixture?displayed?<PrototypeImage variant="presentation" mime={displayed.image.mime} hex={displayed.image.hex} alt={name}/>:!error&&<Text role="status">Loading preview…</Text>:value.subtype==="Study"?<StudyAlternatives projectId={projectId} value={value} onChange={()=>{}} readOnly/>:<Text role="status">No visual reference available.</Text>}
  </Layout>;
 }
 

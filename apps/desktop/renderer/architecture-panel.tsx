@@ -498,7 +498,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    <Layout className="workspace-content gallery-content">
     {!draft&&gallerySearch&&<Layout className="gallery-search">{search}</Layout>}
     {galleryError&&<Layout className="context-tools"><Text role="alert">{galleryError}</Text><Button icon="refresh" onClick={()=>setGalleryEpoch(v=>v+1)}>Retry</Button></Layout>}
-    {draft?.model?.ui&&draft.revision?<DesignViewer key={projectId+":"+draft.id} id={draft.id} projectId={projectId} name={draft.name} revision={draft.revision} value={draft.model.ui} onDeleted={()=>{clean();setGalleryEpoch(v=>v+1);}} onBack={()=>{if(canLeave())clean();}}/>:cards.length?<Layout className="gallery-grid">{cards.map(item=>{
+    {draft?.model?.ui&&draft.revision?<DesignViewer key={projectId+":"+draft.id} id={draft.id} projectId={projectId} name={draft.name} revision={draft.revision} value={draft.model.ui} onDeleted={()=>{clean();setGalleryEpoch(v=>v+1);}} onOpenSource={id=>void select(id)} onBack={()=>{if(canLeave())clean();}}/>:cards.length?<Layout className="gallery-grid">{cards.map(item=>{
      const reference=galleryReferences[item.id];
      const current=reference?.revision===item.revision?reference:undefined;
      const preview=current?.image,design=current?.design;
@@ -525,7 +525,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
     {libraryItems.map(item=><ListRow key={item.id} label={item.name} selected={draft?.id===item.id} onClick={()=>void select(item.id)}/>)}
     {more!==null&&<Button icon="down" onClick={()=>void load(more)}>More components</Button>}
    </Layout><Layout className="arch-detail">{error&&<Text role="alert">{error}</Text>}
-    {draft?.model?.ui&&draft.revision?<DesignViewer key={projectId+":"+draft.id} id={draft.id} projectId={projectId} name={draft.name} revision={draft.revision} value={draft.model.ui} onDeleted={()=>{clean();void load();}}/>:<WorkspaceEmpty icon="library" message={items.length?"Select a component":"No matching components"}/>}
+    {draft?.model?.ui&&draft.revision?<DesignViewer key={projectId+":"+draft.id} id={draft.id} projectId={projectId} name={draft.name} revision={draft.revision} value={draft.model.ui} onDeleted={()=>{clean();void load();}} onOpenSource={id=>void select(id)}/>:<WorkspaceEmpty icon="library" message={items.length?"Select a component":"No matching components"}/>}
    </Layout></Layout>
   </WorkspacePage>;
  }

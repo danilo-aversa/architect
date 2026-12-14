@@ -38,7 +38,7 @@ export function PickerShortcutSetting({sample=false}:{sample?:boolean}={}){
 }
 function binding(input:KeyInput){return [input.ctrlKey&&"Ctrl",input.altKey&&"Alt",input.shiftKey&&"Shift",input.metaKey&&"Meta",input.key.length===1?input.key.toUpperCase():input.key].filter(Boolean).join("+");}
 function activeGuest(el:Guest|null){try{return el?.getWebContentsId()||0;}catch{return 0;}}
-type SourceProps=Scope&{revision:string;diagnostics?:boolean;scenarioId?:string;contentTarget?:ContentSourceTarget;viewport?:"responsive"|"fixed";width?:number;height?:number;selecting:boolean;stop:()=>void;toggle:()=>void;reveal:()=>void;onPresented:(value:PresentedSource)=>void;onError:(message:string)=>void};
+type SourceProps=Scope&{revision:string;diagnostics?:boolean;scenarioId?:string;contentTarget?:ContentSourceTarget;viewport?:"responsive"|"fixed";width?:number;height?:number;selecting:boolean;stop:()=>void;toggle:()=>void;reveal:()=>void;onPresented:(value:PresentedSource)=>void;onError:(message:string)=>void;onPicked?:(reference:string)=>void};
 export function ExecutableSurface(props:SourceProps|{unbound:true}){
  if("unbound" in props)return <div className="native-specimen-surface" role="status">Select a source prototype</div>;
  return <MountedPrototype {...props}/>;
@@ -137,8 +137,10 @@ function MountedPrototype(props:SourceProps){
   try{const value=await inspect(x,y);if(epoch!==pickEpoch.current)return;
    if(!value?.anchor||value.revision!==active.current?.revision){setStatus("No source element at this point");return;}
    const query=new URLSearchParams({r:value.revision});if(value.instance)query.set("i",value.instance);
-   if(!await host.copyText("architect:element/"+encodeURIComponent(id)+"/"+encodeURIComponent(value.anchor)+"?"+query))throw Error("Copy failed");
+   const reference="architect:element/"+encodeURIComponent(id)+"/"+encodeURIComponent(value.anchor)+"?"+query;
+   if(!await host.copyText(reference))throw Error("Copy failed");
    callbacks.current.stop();setStatus("Element reference copied");
+   callbacks.current.onPicked?.(reference);
   }catch(e){if(epoch===pickEpoch.current)setStatus(String(e));}
  }
  return <div className="prototype-surface" ref={outer}><div ref={stage} className="prototype-stage" style={board?{width:board.width,height:board.height,transform:"translate(-50%, -50%) scale("+fit+")",left:"50%",top:"50%"}:undefined}><div className="prototype-guest" ref={mount}/>

@@ -10,7 +10,7 @@
  min-width:0;min-height:0;
 }
 .shared-shell-sr-title{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0;padding:0;border:0}
-.shared-shell-tabs{display:flex;align-items:stretch;min-height:48px;flex:none;min-width:0;background:var(--shell-tab-track);box-shadow:inset 0 -1px var(--wb-border-subtle);gap:10px;padding-inline-end:12px}
+.shared-shell-tabs{display:flex;align-items:stretch;min-height:calc(var(--shell-local-tab-height,var(--shell-tab-height)) + 10px);flex:none;min-width:0;background:var(--shell-tab-track);box-shadow:inset 0 -1px var(--wb-border-subtle);gap:10px;padding-inline-end:12px}
 .shared-shell-tabs>.wb-browser-tabstrip[data-fixed=true]{
  --wb-tab-height:var(--shell-local-tab-height,var(--shell-tab-height));
  --wb-browser-tab-radius:var(--shell-tab-radius);
