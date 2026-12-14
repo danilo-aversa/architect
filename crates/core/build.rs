@@ -155,9 +155,45 @@ fn analysis_key() {
     );
 }
 
+
+fn spatial_templates(out: &Path) {
+    let dir=Path::new("templates/layout-patterns");
+    let main=String::from_utf8(read(&dir.join("main.tsx"))).unwrap();
+    let html=read(&dir.join("index.html"));
+    let styles=read(&dir.join("styles/specimen.css"));
+    let component=read(&dir.join("ui/SpatialLayout.tsx"));
+    let css=read(&dir.join("styles/spatial-pattern.css"));
+    let manifest=json!({"kind":"web-module","entry":"index.html","viewport":"responsive",
+        "dependencies":{"react":"19.1.1","react-dom":"19.1.1"}});
+    for kind in ["dashboard","contextual-workspace","gallery","canvas"] {
+        let bytes=read(&dir.join(format!("{kind}.json")));
+        let contract:Value=serde_json::from_slice(&bytes).unwrap();
+        let mut m=manifest.clone();
+        m["component"]=json!({"role":"spatial-layout","module":"ui/SpatialLayout.tsx","export":"SpatialLayout",
+            "contractPath":"spatial-layout.json","lockImports":true,"autoUpdateConsumers":true,
+            "slots":["header","primary","secondary","card"]});
+        let mut files=Vec::new();
+        add(&mut files,"index.html",html.clone());
+        add(&mut files,"main.tsx",main.as_bytes().to_vec());
+        add(&mut files,"ui/SpatialLayout.tsx",component.clone());
+        add(&mut files,"styles/specimen.css",styles.clone());
+        add(&mut files,"styles/spatial-pattern.css",css.clone());
+        add(&mut files,"spatial-layout.json",bytes);
+        let t=json!({"name":contract["name"],"manifest":m,"files":files});
+        fs::write(out.join(format!("layout-{kind}.json")),serde_json::to_vec(&t).unwrap()).unwrap();
+    }
+    let mut files=Vec::new();
+    add(&mut files,"index.html",html);
+    add(&mut files,"main.tsx",main.replace("./ui/SpatialLayout.js","./shared/layout/ui/SpatialLayout.js").into_bytes());
+    add(&mut files,"styles/specimen.css",styles);
+    let t=json!({"name":"Layout study","manifest":manifest,"files":files});
+    fs::write(out.join("layout-grid-screen.json"),serde_json::to_vec(&t).unwrap()).unwrap();
+}
+
 fn main() {
     analysis_key();
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    spatial_templates(&out);
     for name in ["architect-shell", "shared-shell", "shared-screen", "layout-master-detail", "layout-screen", "dice-roller", "field-notes"] {
         let root = Path::new("templates").join(name);
         let mut template: Value =

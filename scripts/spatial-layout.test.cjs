@@ -27,3 +27,11 @@ test("measured rail divergence is reported with the expected and observed width"
  const result=run(242);assert.equal(result.coverage.failed,1);
  assert.ok(result.findings[0][4].violations.some(v=>v.slot==="index"&&v.property==="width"&&v.observed===242&&v.expected===320));
 });
+
+test("each additional layout has a valid independent spatial contract",()=>{
+ for(const kind of ["dashboard","contextual-workspace","gallery","canvas"]){
+  const c=require("../crates/core/templates/layout-patterns/"+kind+".json");
+  assert.equal(validContract(c),true,kind);
+  assert.equal(validContract({...c,gap:-1}),false,kind);
+ }
+});

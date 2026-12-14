@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod acquisition;
 mod anchors;
 mod composition;
+mod spatial_contract;
 mod library_sync;
 mod retention;
 #[cfg(test)]
@@ -296,6 +297,7 @@ fn tree_digest(m: &Value, tree: &Tree) -> Result<String> {
 }
 fn save_tree(c: &Connection, p: &str, m: &Value, tree: &Tree) -> Result<String> {
     validate_tree(tree, m)?;
+    spatial_contract::owner_key(c,p,m,tree)?;
     let root = tree_digest(m, tree)?;
     if c.execute(
         "INSERT OR IGNORE INTO source_roots VALUES(?,?,?)",
@@ -816,6 +818,25 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
     } else {
         tree.clone()
     };
+    let layout_key=match (a["template"].as_str(),a["layoutKey"].as_str()){
+        (Some("layout-screen"),key)=>Some(key.unwrap_or("layout.master-detail")),
+        (Some("shared-screen"),key)=>key,
+        (_,None)=>None,
+        _=>bail!("layoutKey requires a new layout-screen or shared-screen"),
+    };
+    let layout=if let Some(key)=layout_key{
+        ensure!(original.is_none(),"Layouts apply to new section templates");
+        let layout_id:String=tx.query_row(
+            "SELECT id FROM architecture_entities WHERE project_id=? AND archived=0 AND json_extract(model_json,'$.ui.key')=?",
+            params![p,key],|row|row.get(0)).optional()?.context("Publish the selected project's layout first")?;
+        let owner=selected(&tx,p,&layout_id,None)?;
+        let root=root_of(&owner)?;
+        let manifest=load_manifest(&tx,p,root)?;
+        ensure!(spatial_contract::owner_key(&tx,p,&manifest,&read_tree(&tx,p,root)?)?.as_deref()==Some(key),
+            "Selected layout does not expose a compatible contract");
+        let master=manifest["component"]["module"]=="ui/MasterDetail.tsx";
+        Some((layout_id,s(&owner,"revision")?.to_owned(),master))
+    }else{None};
     let template = match a["template"].as_str() {
         Some(k) => {
             ensure!(original.is_none(), "Templates apply only to new prototypes");
@@ -826,7 +847,12 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
                 "shared-shell" => include_str!(concat!(env!("OUT_DIR"), "/shared-shell.json")),
                 "shared-screen" => include_str!(concat!(env!("OUT_DIR"), "/shared-screen.json")),
                 "layout-master-detail" => include_str!(concat!(env!("OUT_DIR"), "/layout-master-detail.json")),
+                "layout-screen" if layout.as_ref().is_some_and(|v|!v.2) => include_str!(concat!(env!("OUT_DIR"), "/layout-grid-screen.json")),
                 "layout-screen" => include_str!(concat!(env!("OUT_DIR"), "/layout-screen.json")),
+                "layout-dashboard" => include_str!(concat!(env!("OUT_DIR"), "/layout-dashboard.json")),
+                "layout-contextual-workspace" => include_str!(concat!(env!("OUT_DIR"), "/layout-contextual-workspace.json")),
+                "layout-gallery" => include_str!(concat!(env!("OUT_DIR"), "/layout-gallery.json")),
+                "layout-canvas" => include_str!(concat!(env!("OUT_DIR"), "/layout-canvas.json")),
                 "dice-roller" => include_str!(concat!(env!("OUT_DIR"), "/dice-roller.json")),
                 "field-notes" => include_str!(concat!(env!("OUT_DIR"), "/field-notes.json")),
                 _ => bail!("Unknown executable prototype template"),
@@ -907,20 +933,25 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
             "op":"import","fromId":shell_id,"fromRevision":s(&shell,"revision")?,
             "into":"shared/shell","locked":true,"updatePolicy":"follow"}))?;
     }
-    if a["template"]=="layout-screen" {
-        let layout_id:String=tx.query_row(
-            "SELECT id FROM architecture_entities WHERE project_id=? AND archived=0 AND json_extract(model_json,'$.ui.key')='layout.master-detail'",
-            [p],|row|row.get(0)).optional()?.context("Create the project's layout-master-detail prototype before creating a layout-screen")?;
-        let layout=selected(&tx,p,&layout_id,None)?;
-        let contract=load_manifest(&tx,p,root_of(&layout)?)?;
-        ensure!(contract["component"]["role"]=="spatial-layout" &&
-            contract["component"]["module"]=="ui/MasterDetail.tsx" &&
-            contract["component"]["lockImports"]==true &&
-            contract["component"]["contractPath"]=="spatial-layout.json",
-            "The canonical layout does not expose the Master-detail contract");
+    if let Some((layout_id,layout_revision,master))=&layout {
         apply(&tx,p,i,"",&mut m,&mut tree,&json!({
-            "op":"import","fromId":layout_id,"fromRevision":s(&layout,"revision")?,
+            "op":"import","fromId":layout_id,"fromRevision":layout_revision,
             "into":"shared/layout","locked":true,"updatePolicy":"follow"}))?;
+        if a["template"]=="shared-screen" {
+            // Local demo content only. Both the shell and layout are managed
+            // imports; later authoring replaces this file, not shared files.
+            let demo=if *master {include_str!("../../templates/layout-master-detail/main.tsx")}
+                else {include_str!("../../templates/layout-patterns/main.tsx")};
+            let mut local=demo.lines().filter(|l|!l.starts_with("import {createRoot}")&&!l.starts_with("createRoot("))
+                .collect::<Vec<_>>().join("\n").replace("./ui/","../shared/layout/ui/")
+                .replace("./styles/specimen.css","./layout-specimen.css");
+            if *master{local=local.replace("function App()","function LayoutDemo()");}
+            local.push_str("\nimport type {ShellOverrides} from '../shared/shell/ui/SharedShell.js';\nexport const screenTitle='Section study';\nexport const screenTabs=[{id:'main',label:'Main',icon:'map' as const}];\nexport const overrides:ShellOverrides={};\nexport function Screen(){return <LayoutDemo/>;}\n");
+            let specimen=include_str!("../../templates/layout-master-detail/styles/specimen.css");
+            let styles=specimen.find(".demo-actions").map(|offset|&specimen[offset..]).context("Missing layout specimen styles")?;
+            apply(&tx,p,i,"",&mut m,&mut tree,&json!({"op":"put","path":"src/screen.tsx","text":local}))?;
+            apply(&tx,p,i,"",&mut m,&mut tree,&json!({"op":"put","path":"src/layout-specimen.css","text":styles}))?;
+        }
     }
     if let Some(ops) = a.get("operations") {
         for op in ops.as_array().context("Expected source edit array")? {
@@ -935,6 +966,7 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
             )?;
         }
     }
+    let spatial_key=spatial_contract::owner_key(&tx,p,&m,&tree)?;
     let root = save_tree(&tx, p, &m, &tree)?;
     let src = source_ref(&m, &root);
     let name = a["name"]
@@ -946,7 +978,7 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
         !name.trim().is_empty() && name.len() <= 256,
         "Invalid prototype name"
     );
-    let default_key = if a["template"]=="shared-shell" {
+    let default_key = if let Some(key)=&spatial_key { key.clone() } else if a["template"]=="shared-shell" {
         "component.architect.shell".to_owned()
     } else if a["template"]=="layout-master-detail" {
         "layout.master-detail".to_owned()
@@ -969,6 +1001,7 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(&c)),
         "Invalid canonical key"
     );
+    ensure!(spatial_key.as_deref().is_none_or(|v|v==key),"Spatial layout key must match its contract");
     ensure!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=? AND id<>? AND json_extract(model_json,'$.ui.key')=?)",params![p,i,key],|r|r.get::<_,bool>(0))?,"Canonical key already used");
     let mut model = if let Some(old) = &original {
         old["model"].clone()

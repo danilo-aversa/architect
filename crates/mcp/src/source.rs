@@ -210,6 +210,10 @@ pub enum Template {
     SharedScreen,
     /// Publish an executable Master-detail spatial layout and its contract.
     LayoutMasterDetail,
+    LayoutDashboard,
+    LayoutContextualWorkspace,
+    LayoutGallery,
+    LayoutCanvas,
     /// Create a study with the current project Master-detail layout imported and locked.
     LayoutScreen,
     DiceRoller,
@@ -228,6 +232,9 @@ pub struct SourceEdit {
     pub name: Option<String>,
     pub key: Option<String>,
     pub template: Option<Template>,
+    /// Choose a published spatial layout in this project for layout-screen or shared-screen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout_key: Option<String>,
     pub manifest: Option<SourceManifest>,
     pub operations: Option<Vec<SourceOp>>,
     /// Make a new revision from an exact historical source revision.

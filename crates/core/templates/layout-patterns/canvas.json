@@ -1,0 +1,19 @@
+{
+  "key": "layout.canvas",
+  "kind": "canvas",
+  "name": "L05 — Canvas",
+  "inset": 0,
+  "compactInset": 0,
+  "gap": 0,
+  "compactAt": 810,
+  "headerHeight": 55,
+  "rail": {
+    "default": 320,
+    "min": 260,
+    "max": 420,
+    "step": 20
+  },
+  "tolerance": 1,
+  "version": 1,
+  "splitter": 10
+}

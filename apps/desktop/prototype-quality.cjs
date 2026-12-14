@@ -330,7 +330,8 @@ async function inspectLive(rt,p){
  if(scope.content||revision!==p.revision)throw Error("Choose the currently displayed design revision");
  const url=wc.getURL();
  const check=()=>{if(rt.guest(p).wc!==wc||rt.purpose(wc).revision!==revision||wc.getURL()!==url)throw Error("Presentation changed during inspection");};
- const report=await timed(wc.executeJavaScriptInIsolatedWorld(997,[{code:inspectionExpression({deep:true,maxNodes:3500,maxFindings:80})}]),8000,"Live diagnostics timed out");
+ const source=scope.revisions.get(revision),spatial=source?spatialContracts(source,{id:scope.id,revision,rootHash:source.rootHash}):null;
+ const report=await timed(wc.executeJavaScriptInIsolatedWorld(997,[{code:inspectionExpression({deep:true,maxNodes:3500,maxFindings:80,spatial})}]),8000,"Live diagnostics timed out");
  check();return {revision,viewport:report.viewport,coverage:report.coverage,findings:report.findings.map(normalizeFinding)};
 }
 async function recordLive(rt,p){

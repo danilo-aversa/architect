@@ -1,0 +1,13 @@
+{
+  "key": "layout.dashboard",
+  "kind": "dashboard",
+  "name": "L01 — Dashboard",
+  "inset": 24,
+  "compactInset": 16,
+  "gap": 20,
+  "compactAt": 810,
+  "primaryWeight": 60,
+  "headerHeight": 55,
+  "tolerance": 1,
+  "version": 1
+}

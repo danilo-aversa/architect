@@ -1,0 +1,19 @@
+{
+  "key": "layout.contextual-workspace",
+  "kind": "contextual-workspace",
+  "name": "L03 — Contextual workspace",
+  "inset": 0,
+  "compactInset": 0,
+  "gap": 0,
+  "compactAt": 1080,
+  "headerHeight": 55,
+  "rail": {
+    "default": 440,
+    "min": 360,
+    "max": 620,
+    "step": 20
+  },
+  "tolerance": 1,
+  "version": 1,
+  "splitter": 10
+}

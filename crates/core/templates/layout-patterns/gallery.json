@@ -1,0 +1,13 @@
+{
+  "key": "layout.gallery",
+  "kind": "gallery",
+  "name": "L04 — Gallery",
+  "inset": 24,
+  "compactInset": 16,
+  "gap": 16,
+  "compactAt": 810,
+  "headerHeight": 55,
+  "cardMin": 264,
+  "tolerance": 1,
+  "version": 1
+}

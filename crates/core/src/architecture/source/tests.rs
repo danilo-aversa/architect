@@ -811,3 +811,30 @@ fn master_detail_layout_template_is_managed_and_propagates_contract() -> Result<
     transfer::validate_package(&c,&p)?;
     Ok(())
 }
+
+
+#[test]
+fn all_spatial_families_are_selectable_and_compose_with_shell() -> Result<()> {
+    let mut c=init(Connection::open_in_memory()?)?;
+    let p=project(&mut c);
+    let shell=uuid();
+    call(&mut c,"edit",json!({"projectId":p,"id":shell,"revision":null,"requestId":uuid(),"template":"shared-shell"}))?;
+    for (template,key) in [("layout-dashboard","layout.dashboard"),("layout-master-detail","layout.master-detail"),
+        ("layout-contextual-workspace","layout.contextual-workspace"),("layout-gallery","layout.gallery"),("layout-canvas","layout.canvas")] {
+        let owner=uuid();
+        call(&mut c,"edit",json!({"projectId":p,"id":owner,"revision":null,"requestId":uuid(),"template":template}))?;
+        assert_eq!(entity(&c,&p,&owner)?["model"]["ui"]["key"],key);
+        let child=uuid();
+        call(&mut c,"edit",json!({"projectId":p,"id":child,"revision":null,"requestId":uuid(),"template":"shared-screen","layoutKey":key}))?;
+        let r=call(&mut c,"read",json!({"projectId":p,"id":child,"limit":1}))?;
+        assert_eq!(r["manifest"]["libraryPins"].as_array().unwrap().len(),2);
+        assert!(r["manifest"]["libraryPins"].as_array().unwrap().iter().any(|pin|pin["id"]==owner&&pin["locked"]==true));
+        let path=call(&mut c,"read",json!({"projectId":p,"id":child,"path":"src/screen.tsx"}))?;
+        assert!(s(&path,"text")?.contains("../shared/layout/ui/"));
+        let bad=call(&mut c,"edit",json!({"projectId":p,"id":owner,"revision":"1","requestId":uuid(),"operations":[
+            {"op":"put","path":"spatial-layout.json","text":"{}"}]}));
+        assert!(bad.is_err());
+    }
+    transfer::validate_package(&c,&p)?;
+    Ok(())
+}
