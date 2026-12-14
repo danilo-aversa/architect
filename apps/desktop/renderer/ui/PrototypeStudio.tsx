@@ -274,7 +274,7 @@ export function workspaceComposition(includeShell=true):StudioDocument{
 /** Source-defined Lab catalogue. The owner supplies visible data and
  * symbolic actions; the same editable nodes are used by the running route. */
 export type CatalogueNativeDetail={name:string;key:string;revision:string|null;archived:boolean;theme:"Current"|"Light"|"Dark";saveDisabled:boolean;canDesign:boolean;hasConcept:boolean};
-export type CatalogueCompositionData={discoverAvailable?:boolean;viewport?:{width:number;height:number};detail?:CatalogueNativeDetail;projectName:string;chrome:ArchitectShellChrome;expanded:boolean;query:string;archived:boolean;subtype:string;types:readonly string[];filters:readonly {label:string;value:string}[];items:readonly {id:string;name:string;type:string;matches:readonly string[]}[];selectedId?:string;more:boolean;busy:boolean;blocked:boolean;dirty:boolean;message:string;error:string};
+export type CatalogueCompositionData={discoverAvailable?:boolean;viewport?:{width:number;height:number};detail?:CatalogueNativeDetail;projectName:string;chrome:ArchitectShellChrome;expanded:boolean;query:string;archived:boolean;subtype:string;types:readonly string[];filters:readonly {label:string;value:string}[];items:readonly {id:string;name:string;type:string;matches:readonly string[];layout?:boolean}[];selectedId?:string;more:boolean;busy:boolean;blocked:boolean;dirty:boolean;message:string;error:string};
 export function catalogueComposition(data:CatalogueCompositionData,scope:"screen"|"page"|"rail"="screen"):StudioDocument{
  const frame:StudioFrame={name:data.detail?("Lab "+data.detail.name).slice(0,64):"Lab catalogue",width:data.viewport?.width||1320,height:data.viewport?.height||850,background:"",compositionVersion:1},nodes:StudioNode[]=[];
  function stableId(key:string){const parts=[2166136261,2246822507,3266489909,668265263].map(seed=>{let h=seed;for(const c of key)h=Math.imul(h^c.charCodeAt(0),16777619)>>>0;return h.toString(16).padStart(8,"0");}).join("");return parts.slice(0,8)+"-"+parts.slice(8,12)+"-"+parts.slice(12,16)+"-"+parts.slice(16,20)+"-"+parts.slice(20,32);}
@@ -290,7 +290,8 @@ export function catalogueComposition(data:CatalogueCompositionData,scope:"screen
  const layout=page?put("layout","component.layout","Catalogue layout",page,{nativeTitle:"arch-layout"}):undefined;
  const rail=put("rail","component.layout","Architecture records",layout,{nativeTitle:"arch-list"});
  const search=put("search","component.field-label","Search",rail,{nativeTitle:"search"});put("search-icon","component.icon","Search icon",search,{icon:"search"});put("query","component.field-input","Search Lab",search,{nativeTitle:"Search Lab",value:data.query,actionLabel:"query"});
- for(const item of data.items){
+ if(data.items.some(item=>item.layout))put("layouts-heading","component.text","Layouts",rail,{textRole:"strong",nativeTitle:"arch-library-group"});
+ for(const item of [...data.items.filter(item=>item.layout),...data.items.filter(item=>!item.layout)]){
   const row=put("row:"+item.id,"component.list-row",item.name,rail,{actionLabel:"select:"+item.id,selected:item.id===data.selectedId,state:data.busy?"Disabled":"Default"});
   put("row-name:"+item.id,"component.text",item.name,row,{textRole:"strong"});
  }

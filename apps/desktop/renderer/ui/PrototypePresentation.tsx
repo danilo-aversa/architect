@@ -11,12 +11,15 @@ export type ContentSourceTarget={parentId:string;documentId?:string|null;parentR
 type KeyInput={key:string;ctrlKey:boolean;altKey:boolean;shiftKey:boolean;metaKey:boolean};
 type SurfaceState={applied?:boolean;incompatible?:boolean;pathname?:string;search?:string;hash?:string;scrollX?:number;scrollY?:number;width?:number;height?:number;scale?:number;lightCanvas?:boolean};
 type DiagnosticFinding={rule:string;severity:string;message:string;rect:{x:number;y:number;width:number;height:number}};
+type SpatialRect={x:number;y:number;width:number;height:number};
+export type SpatialLayoutEvidence={key:string;owner:{id?:string;revision?:string;rootHash?:string;path?:string};mode:string;rect:SpatialRect;slots:{slot:string;rect:SpatialRect}[];railMode?:string|null;overrideReason?:string|null;violations:{slot:string;property:string;observed:unknown;expected:unknown}[]};
+type DiagnosticReport={revision:string;viewport:{width:number;height:number};findings:DiagnosticFinding[];coverage?:{spatialLayouts?:{declared:number;observed:number;passed:number;failed:number;unknown:number;layouts:SpatialLayoutEvidence[]}}};
 export type RevisionComparisonResult={before:{revision:string;hex:string};after:{revision:string;hex:string};comparison:{status:string;ratio?:number;reason?:string;changedPixels?:number};diff?:string};
 export type PrototypeHost={
  prototypeThumbnail?:(request:Scope&{revision:string;theme:"dark"|"light"})=>Promise<{status:"ready"|"stale"|"unavailable";revision:string;theme:"dark"|"light";rootHash:string;cached:boolean;mime?:string;hex?:string;renderedRevision?:string;imageRootHash?:string}>;
  prototypeCompareRevisions:(request:Scope&{revision:string;baselineRevision:string;theme:"dark"|"light";viewport:string;parameters?:Record<string,string>})=>Promise<RevisionComparisonResult>;
  prototypeRecord:(request:Scope&{guestId:number;revision:string;action:"start"|"stop"|"cancel"})=>Promise<{recording?:boolean;steps?:unknown[];unsupported?:number;truncated?:boolean}>;
- prototypeDiagnostics:(request:Scope&{guestId:number;revision:string})=>Promise<{revision:string;viewport:{width:number;height:number};findings:DiagnosticFinding[]}>;
+ prototypeDiagnostics:(request:Scope&{guestId:number;revision:string})=>Promise<DiagnosticReport>;
  prototypeShareCapture:(request:Scope&{guestId:number;revision:string;mode:"local"|"remote"})=>Promise<{id:string;revision:string;captureMode:string}>;
  prototypeBuild:(request:Scope&{revision:string;scenarioId?:string;contentTarget?:ContentSourceTarget})=>Promise<Build>;
  prototypeInspect:(request:Scope&{guestId:number;x:number;y:number})=>Promise<Hit|null>;
@@ -39,7 +42,7 @@ export function PickerShortcutSetting({sample=false}:{sample?:boolean}={}){
 }
 function binding(input:KeyInput){return [input.ctrlKey&&"Ctrl",input.altKey&&"Alt",input.shiftKey&&"Shift",input.metaKey&&"Meta",input.key.length===1?input.key.toUpperCase():input.key].filter(Boolean).join("+");}
 function activeGuest(el:Guest|null){try{return el?.getWebContentsId()||0;}catch{return 0;}}
-type SourceProps=Scope&{revision:string;diagnostics?:boolean;scenarioId?:string;contentTarget?:ContentSourceTarget;viewport?:"responsive"|"fixed";width?:number;height?:number;selecting:boolean;stop:()=>void;toggle:()=>void;reveal:()=>void;onPresented:(value:PresentedSource)=>void;onError:(message:string)=>void;onPicked?:(reference:string)=>void};
+type SourceProps=Scope&{revision:string;diagnostics?:boolean;guides?:boolean;onSpatialLayouts?:(layouts:SpatialLayoutEvidence[])=>void;scenarioId?:string;contentTarget?:ContentSourceTarget;viewport?:"responsive"|"fixed";width?:number;height?:number;selecting:boolean;stop:()=>void;toggle:()=>void;reveal:()=>void;onPresented:(value:PresentedSource)=>void;onError:(message:string)=>void;onPicked?:(reference:string)=>void};
 export function ExecutableSurface(props:SourceProps|{unbound:true}){
  if("unbound" in props)return <div className="native-specimen-surface" role="status">Select a source prototype</div>;
  return <MountedPrototype {...props}/>;
@@ -54,19 +57,24 @@ function MountedPrototype(props:SourceProps){
  const active=useRef<Build|null>(null),desired=useRef<Build|null>(null),restore=useRef<SurfaceState|undefined>(undefined);
  const generation=useRef(0),lastPoint=useRef<{x:number;y:number}|null>(null),inspecting=useRef(false),pickEpoch=useRef(0);
  const [hit,setHit]=useState<Hit|null>(null),[status,setStatus]=useState("");
- const [diagnosticReport,setDiagnosticReport]=useState<{revision:string;viewport:{width:number;height:number};findings:DiagnosticFinding[]}|null>(null);
- const diagnosticEpoch=useRef(0);
+ const [diagnosticReport,setDiagnosticReport]=useState<DiagnosticReport|null>(null);
+ const diagnosticEpoch=useRef(0),[diagnosticRefresh,setDiagnosticRefresh]=useState(0);
  const callbacks=useRef(props);callbacks.current=props;
  useEffect(()=>{
-  const epoch=++diagnosticEpoch.current;setDiagnosticReport(null);
-  if(!props.diagnostics||selecting)return;
+  const epoch=++diagnosticEpoch.current;setDiagnosticReport(null);callbacks.current.onSpatialLayouts?.([]);
+  if((!props.diagnostics&&!props.guides)||selecting)return;
   const idGuest=activeGuest(guest.current),shown=active.current;
   if(!idGuest||!shown||shown.revision!==revision)return;
-  void host.prototypeDiagnostics({projectId,id,guestId:idGuest,revision}).then(value=>{if(epoch===diagnosticEpoch.current)setDiagnosticReport(value);}).catch(e=>{if(epoch===diagnosticEpoch.current)setStatus(String(e));});
-  const invalidate=()=>{++diagnosticEpoch.current;setDiagnosticReport(null);};
+  void host.prototypeDiagnostics({projectId,id,guestId:idGuest,revision}).then(value=>{
+   if(epoch===diagnosticEpoch.current){setDiagnosticReport(value);callbacks.current.onSpatialLayouts?.(value.coverage?.spatialLayouts?.layouts??[]);}
+  }).catch(e=>{if(epoch===diagnosticEpoch.current)setStatus(String(e));});
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  const invalidate=()=>{++diagnosticEpoch.current;setDiagnosticReport(null);callbacks.current.onSpatialLayouts?.([]);clearTimeout(timer);timer=setTimeout(()=>setDiagnosticRefresh(v=>v+1),180);};
   window.addEventListener("resize",invalidate);
-  return()=>{++diagnosticEpoch.current;window.removeEventListener("resize",invalidate);};
- },[props.diagnostics,selecting,projectId,id,revision,scenarioId,host]);
+  let initial=true;const observer=new ResizeObserver(()=>{if(initial){initial=false;return;}invalidate();});if(stage.current)observer.observe(stage.current);
+  // ResizeObserver's initial notification is not a permanent render loop.
+  return()=>{++diagnosticEpoch.current;clearTimeout(timer);observer.disconnect();window.removeEventListener("resize",invalidate);};
+ },[props.diagnostics,props.guides,selecting,projectId,id,revision,scenarioId,host,diagnosticRefresh]);
  useEffect(()=>{if(!status||selecting)return;const t=setTimeout(()=>setStatus(""),2000);return()=>clearTimeout(t);},[status,selecting]);
  useLayoutEffect(()=>{const el=outer.current;if(!el||!board){setFit(1);return;}const measure=()=>setFit(Math.min(el.clientWidth/board.width,el.clientHeight/board.height));measure();const ro=new ResizeObserver(measure);ro.observe(el);return()=>ro.disconnect();},[board]);
  const report=useCallback(async()=>{
@@ -145,6 +153,9 @@ function MountedPrototype(props:SourceProps){
   }catch(e){if(epoch===pickEpoch.current)setStatus(String(e));}
  }
  return <div className="prototype-surface" ref={outer}><div ref={stage} className="prototype-stage" style={board?{width:board.width,height:board.height,transform:"translate(-50%, -50%) scale("+fit+")",left:"50%",top:"50%"}:undefined}><div className="prototype-guest" ref={mount}/>
+  {props.guides&&!selecting&&diagnosticReport?.revision===revision&&<div className="prototype-diagnostics-overlay" aria-label="Layout guides" style={{position:"absolute",inset:0,pointerEvents:"none",zIndex:2,overflow:"hidden"}}>
+   {(diagnosticReport.coverage?.spatialLayouts?.layouts??[]).flatMap((layout,i)=>layout.slots.map((slot,j)=><div key={i+":"+j} style={{position:"absolute",left:slot.rect.x,top:slot.rect.y,width:slot.rect.width,height:slot.rect.height,boxSizing:"border-box",border:"1px dashed #7da8ff",background:"#7da8ff08"}}><span style={{position:"absolute",top:0,left:0,maxWidth:"100%",overflow:"hidden",whiteSpace:"nowrap",background:"#26395b",color:"#fff",fontSize:11,padding:"2px 4px"}}>{slot.slot} · {Math.round(slot.rect.width)} × {Math.round(slot.rect.height)}</span></div>))}
+  </div>}
   {props.diagnostics&&!selecting&&diagnosticReport?.revision===revision&&<div className="prototype-diagnostics-overlay" aria-label="Visual diagnostics" style={{position:"absolute",inset:0,pointerEvents:"none",zIndex:3,overflow:"hidden"}}>
    {diagnosticReport.findings.map((f,i)=><div key={i} style={{position:"absolute",left:f.rect.x,top:f.rect.y,width:f.rect.width,height:f.rect.height,boxSizing:"border-box",border:"1px solid "+(f.severity==="error"?"#ef4444":"#eab308"),background:f.severity==="error"?"#ef444419":"#eab30819"}}><span style={{position:"absolute",top:0,left:0,background:"#202631",color:"#fff",fontSize:11,padding:"2px 4px"}}>{i+1}</span></div>)}
   </div>}

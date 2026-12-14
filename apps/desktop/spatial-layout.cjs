@@ -14,8 +14,7 @@ function validContract(c){
   if(c.kind==="gallery")return integer(c.cardMin,80,1024);
   return validRail()&&integer(c.compactAt,r.max+160,4096)&&integer(c.splitter,4,32);
  }
- return
- !!r&&integer(r.min,100,1000)&&integer(r.max,r.min,1600)&&integer(r.default,r.min,r.max)&&integer(r.step,1,100)&&
+ return !!r&&integer(r.min,100,1000)&&integer(r.max,r.min,1600)&&integer(r.default,r.min,r.max)&&integer(r.step,1,100)&&
  integer(c.header?.height,24,128)&&integer(c.header?.bottomBorder,0,4)&&integer(c.splitter,4,32)&&integer(c.compactAt,r.max+160,4096)&&
  !!a&&integer(a.maxWidth,200,4096)&&padding(a.padding)&&integer(a.gap,0,128)&&variant(a.medium)&&variant(a.narrow)&&a.narrow.at<a.medium.at&&
  integer(a.short?.at,1,4096)&&integer(a.short?.top,0,128)&&integer(a.short?.bottom,0,128)&&integer(a.short?.gap,0,128)&&integer(c.tolerance,0,2);
