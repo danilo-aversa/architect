@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod acquisition;
 mod anchors;
+mod composition;
 mod library_sync;
 mod retention;
 #[cfg(test)]
@@ -209,6 +210,7 @@ fn validate_manifest(m: &Value) -> Result<()> {
     if let Some(v) = m.get("component") {
         ensure!(v.is_object(), "Invalid reusable component contract");
         if let Some(auto)=v.get("autoUpdateConsumers"){ensure!(auto.is_boolean(),"Invalid automatic library update policy");}
+        if let Some(lock)=v.get("lockImports"){ensure!(lock.is_boolean(),"Invalid managed import policy");}
     }
     if let Some(v) = m.get("libraryPins") {
         for pin in v.as_array().context("Expected library pins array")? {
@@ -216,6 +218,7 @@ fn validate_manifest(m: &Value) -> Result<()> {
             rev(pin)?;
         }
     }
+    composition::validate(m)?;
     ensure!(
         serde_json::to_vec(m)?.len() <= 512 * 1024,
         "Manifest exceeds transport size"
@@ -500,6 +503,10 @@ pub(crate) fn read_owned_tree(c: &Connection, p: &str, i: &str, revision: &str, 
                 meta["inlineModules"] = json!(modules);
             }
         }
+        let manifest = load_manifest(c,p,root)?;
+        if composition::pins(&manifest).any(|pin| pin["locked"]==true) {
+            meta["sourceOwner"] = composition::owner(&manifest,path,i,revision);
+        }
         meta["path"] = json!(path);
         meta["hash"] = json!(hash);
         meta["size"] = json!(size);
@@ -583,10 +590,15 @@ fn apply(
     op: &Value,
 ) -> Result<()> {
     let action = s(op, "op")?;
+    if action == "setLibraryPolicy" {
+        return library_sync::set_policy(c,p,i,revision,m,tree,op);
+    }
     if action == "import" {
         let dest = s(op, "into")?;
         valid_path(dest)?;
+        composition::guard(m,dest)?;
         let from = id(op, "fromId")?;
+        ensure!(from != i, "A prototype cannot import itself");
         let r = s(op, "fromRevision")?;
         let source = selected(c, p, from, Some(r))?;
         let root = root_of(&source)?;
@@ -595,6 +607,15 @@ fn apply(
             published.get("component").is_some(),
             "Publish the source component before importing it"
         );
+        let required_lock = published["component"]["lockImports"] == true;
+        let locked = op["locked"].as_bool().unwrap_or(required_lock);
+        ensure!(!required_lock || locked, "This published component requires locked imports");
+        if let Some(v)=op.get("locked"){ensure!(v.is_boolean(),"Invalid library ownership flag");}
+        let policy=op["updatePolicy"].as_str().unwrap_or("follow");
+        if op.get("updatePolicy").is_some(){
+            ensure!(locked && op["updatePolicy"].is_string(),"Update policy requires a managed import");
+        }
+        composition::validate_policy(policy)?;
         let prefix = format!("{dest}/");
         ensure!(
             !tree.keys().any(|k| k == dest || k.starts_with(&prefix)),
@@ -604,6 +625,11 @@ fn apply(
             tree.insert(format!("{prefix}{path}"), item);
         }
         let mut pin = json!({"id":from,"revision":r,"into":dest,"rootHash":root});
+        if locked {
+            pin["locked"]=json!(true);
+            pin["updatePolicy"]=json!(policy);
+            library_sync::merge_dependencies(m,&published,"managed import")?;
+        }
         if published["provenance"]["acquisition"] == "repository-v1" {
             // Keep path mappings local to the copied tree. Do not opt the
             // consumer into the original application's fixture or environment.
@@ -640,6 +666,7 @@ fn apply(
     }
     let path = s(op, "path")?;
     valid_path(path)?;
+    composition::guard(m,path)?;
     if let Some(h) = op.get("expectedHash") {
         ensure!(
             tree.get(path).map(|f| &f["hash"]).unwrap_or(&Value::Null) == h,
@@ -686,6 +713,7 @@ fn apply(
         "rename" => {
             let to = s(op, "to")?;
             valid_path(to)?;
+            composition::guard(m,to)?;
             ensure!(!tree.contains_key(to), "Rename target already exists");
             let file = tree.remove(path).context("Rename path missing")?;
             tree.insert(to.to_owned(), file);
@@ -819,6 +847,7 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
             .cloned()
             .unwrap_or_else(|| json!("architect-web-v1-ts5.9.3"));
     }
+    composition::preserve(prior_manifest.as_ref(),&m)?;
     validate_manifest(&m)?;
     if let Some(pins) = m.get_mut("libraryPins").and_then(Value::as_array_mut) {
         let preserved = prior_manifest
@@ -830,6 +859,8 @@ fn commit(c:&mut Connection,p:&str,a:&Value,b:usize, acquisition: Option<(&Value
             }
             let component = selected(&tx, p, id(pin, "id")?, Some(s(pin, "revision")?))?;
             let pinned = root_of(&component)?;
+            ensure!(load_manifest(&tx,p,pinned)?["component"]["lockImports"]!=true,
+                "This component requires a managed import operation");
             ensure!(
                 component["model"]["ui"]["source"]["component"] == true,
                 "Library pin must reference a published source component"

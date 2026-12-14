@@ -349,6 +349,7 @@ pub(super) fn resolve(c: &Connection, p: &str, a: &Value, b: usize) -> Result<Va
         return context::bounded(out, b);
     }
     let (path, hash, start, end) = &loc[0];
+    out["sourceOwner"] = composition::owner(&load_manifest(c,p,root)?,path,i,s(&e,"revision")?);
     out["path"] = json!(path);
     out["hash"] = json!(hash);
     out["startByte"] = json!(start);

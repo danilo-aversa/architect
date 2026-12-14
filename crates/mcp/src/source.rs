@@ -45,6 +45,11 @@ pub(super) enum Viewport {
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(inline)]
+enum LibraryUpdatePolicy { Follow, Pinned }
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schemars(inline)]
 struct LibraryPin {
@@ -54,6 +59,11 @@ struct LibraryPin {
     into: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     root_hash: Option<String>,
+    /// Protected source imported from its published owner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    locked: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update_policy: Option<LibraryUpdatePolicy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     acquisition: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,6 +169,16 @@ pub enum SourceOp {
         from_id: String,
         from_revision: String,
         into: String,
+        /// Defaults to the owner's lockImports contract.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        locked: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        update_policy: Option<LibraryUpdatePolicy>,
+    },
+    /// Adopt an unchanged import and choose follow or pinned.
+    SetLibraryPolicy {
+        into: String,
+        update_policy: LibraryUpdatePolicy,
     },
 }
 

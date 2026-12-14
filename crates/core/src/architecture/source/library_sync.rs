@@ -14,7 +14,7 @@ pub(super) fn propagate(tx:&Transaction<'_>,p:&str,library:&Value)->Result<Vec<V
         }
     }
     let references=|m:&Value| -> BTreeSet<String> {
-        m["libraryPins"].as_array().into_iter().flatten().filter_map(|pin|pin["id"].as_str().map(str::to_owned)).collect()
+        composition::pins(m).filter(|pin|composition::follows(pin)).filter_map(|pin|pin["id"].as_str().map(str::to_owned)).collect()
     };
     let mut affected=BTreeSet::from([library_id.clone()]);
     loop {
@@ -39,32 +39,11 @@ pub(super) fn propagate(tx:&Transaction<'_>,p:&str,library:&Value)->Result<Vec<V
         let pins=m["libraryPins"].as_array().cloned().unwrap_or_default();
         let mut changed=false;
         for pin in pins {
+            if !composition::follows(&pin){continue;}
             let from=s(&pin,"id")?;
             let Some(new)=updated.get(from) else {continue};
-            let new_rev=s(new,"revision")?;
-            if pin["revision"]==new_rev {continue;}
-            let dest=s(&pin,"into").context("Library pin has no import directory; update it explicitly")?;
-            valid_path(dest)?;
-            let prefix=format!("{dest}/");
-            let prior_root=s(&pin,"rootHash")?;
-            let prior_revision=s(&pin,"revision")?;
-            let pinned=historical_entity(tx,p,from,prior_revision)?;
-            ensure!(root_of(&pinned)?==prior_root,"Pinned library revision hash mismatch");
-            let prior_tree=read_tree(tx,p,prior_root)?;
-            let actual:Tree=tree.iter().filter_map(|(path,item)|path.strip_prefix(&prefix).map(|local|(local.to_owned(),item.clone()))).collect();
-            ensure!(actual==prior_tree,"Library update conflict in {} at {}: imported files were locally modified",s(&old,"name")?,dest);
-            // A package version conflict is not safely resolvable by guessing.
-            let new_manifest=load_manifest(tx,p,root_of(new)?)?;
-            if let Some(deps)=new_manifest["dependencies"].as_object(){
-                let current=m.as_object_mut().unwrap().entry("dependencies").or_insert_with(||json!({})).as_object_mut().context("Invalid dependency map")?;
-                for (name,version) in deps {
-                    ensure!(current.get(name).is_none_or(|v|v==version),"Library dependency version conflict in {}: {}",s(&old,"name")?,name);
-                    current.insert(name.clone(),version.clone());
-                }
-            }
-            tree.retain(|path,_|!path.starts_with(&prefix));
-            m["libraryPins"].as_array_mut().context("Missing library pins")?.retain(|v|v!=&pin);
-            apply(tx,p,&next,revision,&mut m,&mut tree,&json!({"op":"import","fromId":from,"fromRevision":new_rev,"into":dest}))?;
+            if pin["revision"]==new["revision"] {continue;}
+            refresh_pin(tx,p,&next,revision,&mut m,&mut tree,&pin,new,s(&old,"name")?)?;
             changed=true;
         }
         if !changed{updated.insert(next,old);continue;}
@@ -78,4 +57,75 @@ pub(super) fn propagate(tx:&Transaction<'_>,p:&str,library:&Value)->Result<Vec<V
         updated.insert(next,saved);
     }
     Ok(receipts)
+}
+
+
+pub(super) fn merge_dependencies(m:&mut Value, incoming:&Value, name:&str)->Result<()> {
+    if let Some(deps)=incoming["dependencies"].as_object(){
+        let current=m.as_object_mut().context("Expected manifest")?.entry("dependencies")
+            .or_insert_with(||json!({})).as_object_mut().context("Invalid dependency map")?;
+        for (package,version) in deps {
+            ensure!(current.get(package).is_none_or(|v|v==version),
+                "Library dependency version conflict in {name}: {package}");
+            current.insert(package.clone(),version.clone());
+        }
+    }
+    Ok(())
+}
+
+fn verify_import(c:&Connection,p:&str,tree:&Tree,pin:&Value,name:&str)->Result<()> {
+    let dest=s(pin,"into").context("Library pin has no import directory; update it explicitly")?;
+    valid_path(dest)?;
+    let prefix=format!("{dest}/");
+    let prior_root=s(pin,"rootHash")?;
+    let pinned=historical_entity(c,p,s(pin,"id")?,s(pin,"revision")?)?;
+    ensure!(root_of(&pinned)?==prior_root,"Pinned library revision hash mismatch");
+    let prior_tree=read_tree(c,p,prior_root)?;
+    let actual:Tree=tree.iter().filter_map(|(path,item)|path.strip_prefix(&prefix)
+        .map(|local|(local.to_owned(),item.clone()))).collect();
+    ensure!(actual==prior_tree,"Library update conflict in {name} at {dest}: imported files were locally modified");
+    Ok(())
+}
+
+fn refresh_pin(c:&Connection,p:&str,i:&str,revision:&str,m:&mut Value,tree:&mut Tree,
+    pin:&Value,new:&Value,name:&str)->Result<()> {
+    verify_import(c,p,tree,pin,name)?;
+    let dest=s(pin,"into")?;
+    let prefix=format!("{dest}/");
+    let new_manifest=load_manifest(c,p,root_of(new)?)?;
+    merge_dependencies(m,&new_manifest,name)?;
+    tree.retain(|path,_|!path.starts_with(&prefix));
+    m["libraryPins"].as_array_mut().context("Missing library pins")?.retain(|v|v!=pin);
+    let mut op=json!({"op":"import","fromId":s(pin,"id")?,"fromRevision":s(new,"revision")?,"into":dest});
+    if pin["locked"]==true {
+        op["locked"]=json!(true);
+        op["updatePolicy"]=pin["updatePolicy"].clone();
+    }
+    apply(c,p,i,revision,m,tree,&op)
+}
+
+pub(super) fn set_policy(c:&Connection,p:&str,i:&str,revision:&str,m:&mut Value,tree:&mut Tree,op:&Value)->Result<()> {
+    let dest=s(op,"into")?;
+    valid_path(dest)?;
+    let policy=s(op,"updatePolicy")?;
+    composition::validate_policy(policy)?;
+    let pin=composition::pins(m).find(|pin|pin["into"]==dest).cloned()
+        .context("No library import at this directory")?;
+    verify_import(c,p,tree,&pin,i)?;
+    let mut managed=pin.clone();
+    managed["locked"]=json!(true);
+    managed["updatePolicy"]=json!(policy);
+    if policy=="follow" {
+        let new=selected(c,p,s(&pin,"id")?,None)?;
+        if new["revision"]!=pin["revision"]{
+            let pins=m["libraryPins"].as_array_mut().context("Missing library pins")?;
+            let slot=pins.iter_mut().find(|v|**v==pin).context("Library pin changed")?;
+            *slot=managed.clone();
+            return refresh_pin(c,p,i,revision,m,tree,&managed,&new,i);
+        }
+    }
+    let slot=m["libraryPins"].as_array_mut().context("Missing library pins")?
+        .iter_mut().find(|v|**v==pin).context("Library pin changed")?;
+    *slot=managed;
+    Ok(())
 }

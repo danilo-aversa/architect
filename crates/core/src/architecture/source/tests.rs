@@ -656,3 +656,65 @@ fn source_retention_reclaims_unreferenced_revisions_and_preserves_baseline_pins_
     transfer::validate_package(&c,&p)?;
     Ok(())
 }
+
+
+#[test]
+fn managed_composition_protects_owner_and_keeps_pinned_and_local_content() -> Result<()> {
+    let mut c=init(Connection::open_in_memory()?)?;
+    let p=project(&mut c);
+    let lib=uuid();
+    let follow=uuid();
+    let fixed=uuid();
+    let original="export const App=()=> <button data-architect-id=\"shell-tabs\">Tabs one</button>;";
+    let updated="export const App=()=> <button data-architect-id=\"shell-tabs\">Tabs two</button>;";
+    let mut owner=create(&p,&lib,original);
+    owner["manifest"]["component"]=json!({"module":"src/app.tsx","lockImports":true,"autoUpdateConsumers":true});
+    call(&mut c,"edit",owner)?;
+    for (id,policy) in [(&follow,"follow"),(&fixed,"pinned")]{
+        let mut child=create(&p,id,"export const App=()=>null;");
+        child["operations"].as_array_mut().unwrap().extend([
+            json!({"op":"import","fromId":lib,"fromRevision":"1","into":"shared/shell","updatePolicy":policy}),
+            json!({"op":"put","path":"src/overrides.ts","text":"export const tabHeight=44;"})
+        ]);
+        call(&mut c,"edit",child)?;
+    }
+    let read_file=|c:&mut Connection,id:&str,revision:&str,path:&str|call(c,"read",
+        json!({"projectId":p,"id":id,"revision":revision,"path":path}));
+    let imported=read_file(&mut c,&follow,"1","shared/shell/src/app.tsx")?;
+    assert_eq!(imported["sourceOwner"]["id"],lib);
+    assert_eq!(imported["sourceOwner"]["locked"],true);
+    assert_eq!(imported["sourceOwner"]["revision"],"1");
+    assert_eq!(read_file(&mut c,&follow,"1","src/overrides.ts")?["sourceOwner"]["locked"],false);
+    let reference=format!("architect:element/{follow}/shell-tabs?r=1");
+    let resolved=call(&mut c,"resolve",json!({"projectId":p,"reference":reference}))?;
+    assert_eq!(resolved["sourceOwner"]["id"],lib);
+    assert_eq!(resolved["sourceOwner"]["path"],"src/app.tsx");
+    for op in [
+        json!({"op":"put","path":"shared/shell/src/app.tsx","text":"bad"}),
+        json!({"op":"put","path":"SHARED/SHELL/new.ts","text":"bad"}),
+        json!({"op":"remove","path":"shared/shell/logo.bin"}),
+        json!({"op":"rename","path":"shared/shell/src/app.tsx","to":"local.tsx"}),
+        json!({"op":"rename","path":"src/overrides.ts","to":"shared/shell/override.ts"}),
+        json!({"op":"copy","fromId":lib,"fromRevision":"1","fromPath":"src/app.tsx","path":"shared/shell/copied.tsx"})
+    ]{
+        let err=call(&mut c,"edit",json!({"projectId":p,"id":follow,"revision":"1","requestId":uuid(),"operations":[op]})).unwrap_err();
+        assert!(err.to_string().contains("Locked library path"),"{err}");
+    }
+    let mut manifest=call(&mut c,"read",json!({"projectId":p,"id":follow,"limit":1}))?["manifest"].clone();
+    manifest.as_object_mut().unwrap().remove("libraryPins");
+    assert!(call(&mut c,"edit",json!({"projectId":p,"id":follow,"revision":"1","requestId":uuid(),"manifest":manifest})).is_err());
+    let saved=call(&mut c,"edit",json!({"projectId":p,"id":lib,"revision":"1","requestId":uuid(),"operations":[
+        {"op":"put","path":"src/app.tsx","text":updated}]}))?;
+    assert_eq!(saved["updatedConsumerCount"],1);
+    assert_eq!(read_file(&mut c,&follow,"2","shared/shell/src/app.tsx")?["text"],updated);
+    assert_eq!(read_file(&mut c,&follow,"1","shared/shell/src/app.tsx")?["text"],original);
+    assert_eq!(read_file(&mut c,&fixed,"1","shared/shell/src/app.tsx")?["text"],original);
+    assert_eq!(read_file(&mut c,&follow,"2","src/overrides.ts")?["text"],"export const tabHeight=44;");
+    call(&mut c,"edit",json!({"projectId":p,"id":fixed,"revision":"1","requestId":uuid(),"operations":[
+        {"op":"setLibraryPolicy","into":"shared/shell","updatePolicy":"follow"}]}))?;
+    assert_eq!(read_file(&mut c,&fixed,"2","shared/shell/src/app.tsx")?["text"],updated);
+    assert_eq!(read_file(&mut c,&fixed,"2","src/overrides.ts")?["text"],"export const tabHeight=44;");
+    assert_eq!(read_file(&mut c,&fixed,"2","shared/shell/src/app.tsx")?["sourceOwner"]["updatePolicy"],"follow");
+    transfer::validate_package(&c,&p)?;
+    Ok(())
+}
