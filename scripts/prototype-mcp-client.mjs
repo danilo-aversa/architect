@@ -44,7 +44,7 @@ export function openPrototypeMcp(executable,config){
  });
  const rpc=(method,params)=>new Promise((resolve,reject)=>{
   if(closing){reject(Error("Bridge is closing"));return;}
-  const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error("Timed out: "+method));},method==="tools/call"&&params.name==="ui_source_preview"?60000:25000);
+  const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error("Timed out: "+method));},method==="tools/call"&&params.name==="ui_implementation_diff"?90000:method==="tools/call"&&params.name==="ui_source_preview"?60000:25000);
   pending.set(id,{resolve,reject,timer});
   child.stdin.write(JSON.stringify({jsonrpc:"2.0",id,method,params})+"\n");
  });
