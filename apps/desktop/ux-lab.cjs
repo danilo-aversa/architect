@@ -210,7 +210,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
   },{canonicalPrototype,interactive});
   const errors=await evaluate(w,()=>window.__uxLabFixture.errors(),null);
   if(errors.length)throw Error("Fixture rejected renderer calls: "+errors.join("; ").slice(0,350));
-  const inspectionOptions={deep:true,maxNodes:3500,maxFindings:80,canonicalPrototype,presentationOnly:!!prototype&&!canonicalPrototype,qualityTargets};
+  const inspectionOptions={deep:true,maxNodes:3500,maxFindings:80,canonicalPrototype,presentationOnly:!!prototype&&!canonicalPrototype,qualityTargets,semantic:!interactive&&!prototype};
   const inspection=qualityTargets?await w.webContents.executeJavaScript(
    inspectionExpression(inspectionOptions),true
   ):await evaluate(w,analyzeDom,inspectionOptions);
@@ -253,7 +253,7 @@ async function render(owner,{scenario,theme,viewport,prototype,prototypeId,revis
    const sourceErrors=await evaluate(w,()=>window.__uxLabFixture.errors(),null);if(sourceErrors.length)throw Error("Source acquisition fixture rejected calls: "+sourceErrors.join("; ").slice(0,350));
   }
   const id=randomUUID(),size={width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)};if(size.width*size.height>16000000)throw Error("Capture dimensions exceed image limit");
-  return {id,scenario,theme,viewport:inspection.viewport,imageSize:size,source:prototype?"electron-declarative-prototype":"electron-renderer-fixture",...(prototype?{prototypeId,revision,screen}:{}),version:app.getVersion(),runtime:process.versions.chrome+"/"+process.platform+"/"+process.arch,deviceScaleFactor:1,createdAt:new Date().toISOString(),sha256:createHash("sha256").update(bytes).digest("hex"),inspection,bytes,interactions,...(compositionSource?{compositionSource}: {})};
+  return {id,scenario,theme,viewport:inspection.viewport,imageSize:size,source:prototype?"electron-declarative-prototype":"electron-renderer-fixture",...(prototype?{prototypeId,revision,screen}:{application:require("./lab-source-interactions.cjs").previewContract({}).application,packaged:app.isPackaged,readiness:"settled",journey:journey??null}),version:app.getVersion(),runtime:process.versions.chrome+"/"+process.platform+"/"+process.arch,deviceScaleFactor:1,createdAt:new Date().toISOString(),sha256:createHash("sha256").update(bytes).digest("hex"),inspection,bytes,interactions,...(compositionSource?{compositionSource}: {})};
  };
  try{return await Promise.race([work(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Visual capture timed out")),16000);})]);}
  finally{clearTimeout(timer);if(!keep)parent?.removeListener("closed",closeWithParent);if(debuggerOwned&&!w.isDestroyed()&&w.webContents.debugger.isAttached())w.webContents.debugger.detach();if(!keep&&!w.isDestroyed())w.destroy();if(activeWindow===w)activeWindow=null;if(owner.window===w)owner.window=null;}

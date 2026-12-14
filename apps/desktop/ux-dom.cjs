@@ -38,7 +38,7 @@ const RULES={
  "axe":["warning","Review the specific accessibility rule and its failing nodes."],
  "visual-change":["review","Inspect the visual diff against the explicitly selected approved reference; differences are not inherently defects."]
 };
-function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype=false,presentationOnly=false,qualityTargets=[],spatial=null}={},observeQuality,observeSpatial){
+function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype=false,presentationOnly=false,qualityTargets=[],spatial=null,semantic=false}={},observeQuality,observeSpatial){
  const outerDocument=globalThis.document;
  const viewportFrame=canonicalPrototype?outerDocument.querySelector('.design-viewer iframe[title="Composition viewport"]'):null;
  if(canonicalPrototype&&(!viewportFrame?.contentDocument?.querySelector(".composition-preview-root")||!viewportFrame.contentWindow))throw Error("Canonical prototype is not mounted");
@@ -291,9 +291,29 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   }
  }
  for(const [e,{r,occupancy,total}] of sparse)finding("unused-surface",e,"Only "+Math.round(occupancy*100)+"% coarse occupancy in a populated working region.",r,{occupancy:Number(occupancy.toFixed(3)),sampled:total});
+ // Collect only declared anchors, not arbitrary text or form values.
+ // Hidden anchors carry state but no fabricated geometry; duplicates remain
+ // ambiguous. Keep the snapshot private to the isolated capture/report.
+ let semanticObservation;
+ if(semantic){
+  const anchored=list.filter(e=>e instanceof HTMLElement&&e.hasAttribute("data-architect-id"));
+  const chosen=anchored.slice(0,600),key=e=>JSON.stringify([String(e.getAttribute("data-architect-id")||"").slice(0,160),String(e.getAttribute("data-architect-instance")||"").slice(0,160)]);
+  const properties=["backgroundColor","color","borderTopWidth","borderRightWidth","borderBottomWidth","borderLeftWidth","borderTopColor","borderRightColor","borderBottomColor","borderLeftColor","borderRadius","boxShadow","fontFamily","fontSize","fontWeight","lineHeight","letterSpacing","paddingTop","paddingRight","paddingBottom","paddingLeft","rowGap","columnGap","display","flexDirection","alignItems","justifyContent"];
+  const order=new Map();
+  semanticObservation={version:1,truncated:list.length>maxNodes||anchored.length>chosen.length,nodes:chosen.map(e=>{
+   const anchor=String(e.getAttribute("data-architect-id")||"").slice(0,160),instance=String(e.getAttribute("data-architect-instance")||"").slice(0,160),parent=e.parentElement?.closest("[data-architect-id]");
+   const p=parent&&root.contains(parent)?key(parent):null,index=order.get(p)||0;order.set(p,index+1);
+   const shown=visible(e),s=shown?css(e):null,style={};if(s)for(const prop of properties)style[prop]=String(s[prop]||"").slice(0,180);
+   const state=k=>e.hasAttribute(k)?e.getAttribute(k):null;
+   return {anchor,instance,parent:p,order:index,tag:e.localName,role:state("role"),visible:shown,rect:shown?rect(e):null,style,
+    disabled:!!e.disabled||state("aria-disabled")==="true",expanded:state("aria-expanded"),selected:state("aria-selected")??state("aria-pressed")??state("aria-current"),
+    checked:state("aria-checked")??(e.matches('input[type="checkbox"],input[type="radio"]')?String(e.checked):null),
+    component:state("data-native-component"),icon:e.querySelector("[data-icon]")?.getAttribute("data-icon")??null};
+  }).filter(n=>n.anchor)};
+ }
  const spatialCoverage=observeSpatial?observeSpatial({root,css,rect,visible,finding,view,spatial}):undefined;
  const quality=observeQuality?observeQuality({targets:qualityTargets,elements,css,rect,selector,name,view,document,truncated:list.length>maxNodes}):undefined;
- return {...(quality?{quality}:{}),viewport:{width:innerWidth,height:innerHeight},theme:documentRoot.getAttribute("data-wb-theme")||"unknown",activePage:[...documentRoot.querySelectorAll(".ar-workspace-page:not([hidden])")].find(e=>e.getClientRects().length>0)?.getAttribute("aria-label")||"Workspace / startup",coverage:{...(spatialCoverage?{spatialLayouts:spatialCoverage}:{}),deep,geometryChecked,targetSizeChecked,hitTested,exclusions,domNodes:list.length,inspectedNodes:elements.length,nodeLimit:maxNodes,truncated:list.length>maxNodes,controls:controls.length,visibleControls:actionable.length,textRuns:seenText,textLineBoxes:textBoxes.length,textOverlapTruncated:textBoxesTruncated||overlapTruncated,contrastChecked:checkedContrast,contrastUnknown:unknownContrast.count,findingsTruncated:Object.values(counts).reduce((a,b)=>a+b,0)>findings.length},metrics:{fonts,colors,borders,regions},counts,findings};
+ return {...(quality?{quality}:{}),...(semanticObservation?{semantic:semanticObservation}:{}),viewport:{width:innerWidth,height:innerHeight},theme:documentRoot.getAttribute("data-wb-theme")||"unknown",activePage:[...documentRoot.querySelectorAll(".ar-workspace-page:not([hidden])")].find(e=>e.getClientRects().length>0)?.getAttribute("aria-label")||"Workspace / startup",coverage:{...(spatialCoverage?{spatialLayouts:spatialCoverage}:{}),deep,geometryChecked,targetSizeChecked,hitTested,exclusions,domNodes:list.length,inspectedNodes:elements.length,nodeLimit:maxNodes,truncated:list.length>maxNodes,controls:controls.length,visibleControls:actionable.length,textRuns:seenText,textLineBoxes:textBoxes.length,textOverlapTruncated:textBoxesTruncated||overlapTruncated,contrastChecked:checkedContrast,contrastUnknown:unknownContrast.count,findingsTruncated:Object.values(counts).reduce((a,b)=>a+b,0)>findings.length},metrics:{fonts,colors,borders,regions},counts,findings};
 }
 function normalizeFinding(f){const [severity,remediation]=RULES[f.rule]||["warning","Inspect this finding manually."];return{...f,severity:f.severity||severity,remediation:f.remediation||remediation};}
 

@@ -235,7 +235,7 @@ async function sourcePreview(lab,a,{sizes,themes,meta,capacity,job,snapshot}){
    let discover;
    if(final&&options.discover&&!routes)discover=await inspectWorld(wc,inspectTarget,{page:options.discover});
    stage="DOM diagnostics";check();
-   const inspected=await wc.executeJavaScriptInIsolatedWorld(997,[{code:inspectionExpression({deep:true,maxNodes:3500,maxFindings:80,qualityTargets:targets,spatial})}]);
+   const inspected=await wc.executeJavaScriptInIsolatedWorld(997,[{code:inspectionExpression({deep:true,maxNodes:3500,maxFindings:80,qualityTargets:targets,spatial,semantic:true})}]);
    inspected.findings=inspected.findings.map(normalizeFinding);
    inspected.coverage.runtimeObserved=true;
    if(error){
