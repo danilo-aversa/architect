@@ -1,9 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {Button} from "./Buttons.js";
-import {Checkbox} from "./Controls.js";
-import {FieldLabel,FieldSelect,FieldOption,Layout,Text} from "./Structure.js";
-import {Icon} from "./Icon.js";
-import {PrototypeImage,PrototypeComparison} from "./Workspace.js";
+import {Button,Checkbox,FieldSelect,FieldOption,Layout,Text,Icon,PrototypeImage,PrototypeComparison} from "./ui/index.js";
 
 export type ImplementationIdentity={application?:{version?:string;build?:string|null;commit?:string|null};designId?:string;revision?:string;rootHash?:string;scenario?:string;screen?:string;theme:string;viewport:{width:number;height:number};packaged?:boolean};
 export type ImplementationGroup={id:string;category:string;anchor:string;instance?:string|null;owner?:{id:string;path:string;revision?:string;locked?:boolean};reference?:string|null;confidence:string;status:string;match:string;action:string;changes:{property:string;observed:unknown;expected:unknown}[]};

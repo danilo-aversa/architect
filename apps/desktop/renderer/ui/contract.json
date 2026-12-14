@@ -33,8 +33,7 @@
     "ArchitectShell.tsx",
     "ucs-registry.json",
     "ExternalStudio.tsx",
-    "PrototypePresentation.tsx",
-    "ImplementationDiff.tsx"
+    "PrototypePresentation.tsx"
   ],
   "styles": [
     "styles/foundation.css",
@@ -194,8 +193,7 @@
     "workspaceComposition",
     "ExecutableSurface",
     "PresentationTools",
-    "PickerShortcutSetting",
-    "ImplementationDiffPanel"
+    "PickerShortcutSetting"
   ],
   "components": [
     "MermaidImage",
@@ -311,8 +309,7 @@
     "WorkspacePage",
     "ExecutableSurface",
     "PresentationTools",
-    "PickerShortcutSetting",
-    "ImplementationDiffPanel"
+    "PickerShortcutSetting"
   ],
   "layoutClasses": [
     "ar-content-graph",
@@ -561,6 +558,7 @@
     "NativeScreenPreview",
     "ArchitectureMapView",
     "RegisterReferenceCell",
-    "RegisterReferencePicker"
+    "RegisterReferencePicker",
+    "ImplementationDiffPanel"
   ]
 }

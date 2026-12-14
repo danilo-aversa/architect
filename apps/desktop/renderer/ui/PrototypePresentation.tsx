@@ -16,7 +16,7 @@ export type SpatialLayoutEvidence={key:string;owner:{id?:string;revision?:string
 type DiagnosticReport={revision:string;viewport:{width:number;height:number};findings:DiagnosticFinding[];coverage?:{spatialLayouts?:{declared:number;observed:number;passed:number;failed:number;unknown:number;layouts:SpatialLayoutEvidence[]}}};
 export type RevisionComparisonResult={before:{revision:string;hex:string};after:{revision:string;hex:string};comparison:{status:string;ratio?:number;reason?:string;changedPixels?:number};diff?:string};
 export type PrototypeHost={
- implementationDiff:import("./ImplementationDiff.js").ImplementationDiffHost;
+ implementationDiff:import("../implementation-diff.js").ImplementationDiffHost;
  prototypeThumbnail?:(request:Scope&{revision:string;theme:"dark"|"light"})=>Promise<{status:"ready"|"stale"|"unavailable";revision:string;theme:"dark"|"light";rootHash:string;cached:boolean;mime?:string;hex?:string;renderedRevision?:string;imageRootHash?:string}>;
  prototypeCompareRevisions:(request:Scope&{revision:string;baselineRevision:string;theme:"dark"|"light";viewport:string;parameters?:Record<string,string>})=>Promise<RevisionComparisonResult>;
  prototypeRecord:(request:Scope&{guestId:number;revision:string;action:"start"|"stop"|"cancel"})=>Promise<{recording?:boolean;steps?:unknown[];unsupported?:number;truncated?:boolean}>;

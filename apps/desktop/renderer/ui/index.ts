@@ -37,4 +37,3 @@ export {ExternalStudio,ExternalPlayer,type ExternalDesign} from "./ExternalStudi
 
 export {ExecutableSurface,PresentationTools,PickerShortcutSetting,type PresentedSource,type PrototypeHost,type ContentSourceTarget,type SpatialLayoutEvidence} from "./PrototypePresentation.js";
 
-export {ImplementationDiffPanel} from "./ImplementationDiff.js";
