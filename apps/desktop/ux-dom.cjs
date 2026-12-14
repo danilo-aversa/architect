@@ -291,25 +291,46 @@ function analyzeDom({deep=false,maxNodes=5000,maxFindings=250,canonicalPrototype
   }
  }
  for(const [e,{r,occupancy,total}] of sparse)finding("unused-surface",e,"Only "+Math.round(occupancy*100)+"% coarse occupancy in a populated working region.",r,{occupancy:Number(occupancy.toFixed(3)),sampled:total});
- // Collect only declared anchors, not arbitrary text or form values.
- // Hidden anchors carry state but no fabricated geometry; duplicates remain
- // ambiguous. Keep the snapshot private to the isolated capture/report.
+ // A small explicit adapter maps stable shell/legacy workspace landmarks.
+ // Native labels are a lower-confidence fallback; text values and record
+ // contents are never used as semantic keys. Dynamic rows require anchors.
  let semanticObservation;
  if(semantic){
-  const anchored=list.filter(e=>e instanceof HTMLElement&&e.hasAttribute("data-architect-id"));
-  const chosen=anchored.slice(0,600),key=e=>JSON.stringify([String(e.getAttribute("data-architect-id")||"").slice(0,160),String(e.getAttribute("data-architect-instance")||"").slice(0,160)]);
+  const landmarks=[
+   [".app>.top","topbar"],[".top>.brand","brand"],[".app>.status","status"],
+   [".workspace>.sidebar","sidebar"],[".sidebar>.nav-toggle","sidebar.toggle"],
+   ['nav[aria-label="Primary navigation"]',"primary-navigation"],
+   ['button[aria-label="Select project"]',"project-selector"],
+   [".ar-workspace-page","workspace.page"],[".ar-page-body","workspace.body"],
+   [".wb-browser-tabstrip","workspace.tabs"],
+   [".collab-grid","legacy.master-detail"],[".collab-grid>.collab-list","legacy.master-detail.index"],
+   [".arch-layout","legacy.architecture.layout"],[".arch-layout>.arch-list","legacy.architecture.index"],
+   [".arch-layout>.arch-detail","legacy.architecture.detail"]
+  ];
+  const entries=new Map(),fixed=e=>landmarks.find(([selector])=>e.matches(selector))?.[1];
+  for(const e of list.slice(0,maxNodes)){
+   if(!(e instanceof HTMLElement))continue;
+   const explicit=e.getAttribute("data-architect-id"),landmark=fixed(e),component=e.getAttribute("data-native-component");
+   const label=e.getAttribute("aria-label"),fallbackRole=e.getAttribute("role")||(e.matches("button")?"button":e.matches("select")?"combobox":e.matches("textarea,input:not([type=hidden])")?"input":null);
+   const usableLabel=visible(e)&&fallbackRole&&label&&label.length<=100&&/^[\p{L}\p{N} _.,/()&+-]+$/u.test(label);
+   const anchor=explicit||landmark||(usableLabel?"semantic:"+fallbackRole+":"+label:null);
+   if(!anchor)continue;
+   entries.set(e,{anchor:String(anchor).slice(0,160),instance:String(e.getAttribute("data-architect-instance")||"").slice(0,160),keyKind:explicit?"anchor":landmark?"landmark":"semantic",component});
+  }
+  const chosen=[...entries].slice(0,600),key=n=>JSON.stringify([n.anchor,n.instance]);
   const properties=["backgroundColor","color","borderTopWidth","borderRightWidth","borderBottomWidth","borderLeftWidth","borderTopColor","borderRightColor","borderBottomColor","borderLeftColor","borderRadius","boxShadow","fontFamily","fontSize","fontWeight","lineHeight","letterSpacing","paddingTop","paddingRight","paddingBottom","paddingLeft","rowGap","columnGap","display","flexDirection","alignItems","justifyContent"];
   const order=new Map();
-  semanticObservation={version:1,truncated:list.length>maxNodes||anchored.length>chosen.length,nodes:chosen.map(e=>{
-   const anchor=String(e.getAttribute("data-architect-id")||"").slice(0,160),instance=String(e.getAttribute("data-architect-instance")||"").slice(0,160),parent=e.parentElement?.closest("[data-architect-id]");
-   const p=parent&&root.contains(parent)?key(parent):null,index=order.get(p)||0;order.set(p,index+1);
+  semanticObservation={version:2,truncated:list.length>maxNodes||entries.size>chosen.length,nodes:chosen.map(([e,n])=>{
+   let parent=e.parentElement;while(parent&&!entries.has(parent)&&parent!==root)parent=parent.parentElement;
+   const p=parent&&entries.has(parent)?key(entries.get(parent)):null,index=order.get(p)||0;order.set(p,index+1);
    const shown=visible(e),s=shown?css(e):null,style={};if(s)for(const prop of properties)style[prop]=String(s[prop]||"").slice(0,180);
    const state=k=>e.hasAttribute(k)?e.getAttribute(k):null;
-   return {anchor,instance,parent:p,order:index,tag:e.localName,role:state("role"),visible:shown,rect:shown?rect(e):null,style,
+   const icon=e.matches("button,[role=button],[role=tab]")?e.querySelector("[data-icon-name],[data-icon]"):null;
+   return {...n,parent:p,order:index,tag:e.localName,role:state("role")||(e.matches("button")?"button":e.matches("select")?"combobox":null),visible:shown,rect:shown?rect(e):null,style,
     disabled:!!e.disabled||state("aria-disabled")==="true",expanded:state("aria-expanded"),selected:state("aria-selected")??state("aria-pressed")??state("aria-current"),
     checked:state("aria-checked")??(e.matches('input[type="checkbox"],input[type="radio"]')?String(e.checked):null),
-    component:state("data-native-component"),icon:e.querySelector("[data-icon]")?.getAttribute("data-icon")??null};
-  }).filter(n=>n.anchor)};
+    icon:icon?.getAttribute("data-icon-name")??icon?.getAttribute("data-icon")??null};
+  })};
  }
  const spatialCoverage=observeSpatial?observeSpatial({root,css,rect,visible,finding,view,spatial}):undefined;
  const quality=observeQuality?observeQuality({targets:qualityTargets,elements,css,rect,selector,name,view,document,truncated:list.length>maxNodes}):undefined;

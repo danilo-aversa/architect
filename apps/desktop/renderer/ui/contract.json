@@ -33,7 +33,8 @@
     "ArchitectShell.tsx",
     "ucs-registry.json",
     "ExternalStudio.tsx",
-    "PrototypePresentation.tsx"
+    "PrototypePresentation.tsx",
+    "ImplementationDiff.tsx"
   ],
   "styles": [
     "styles/foundation.css",
@@ -193,7 +194,8 @@
     "workspaceComposition",
     "ExecutableSurface",
     "PresentationTools",
-    "PickerShortcutSetting"
+    "PickerShortcutSetting",
+    "ImplementationDiffPanel"
   ],
   "components": [
     "MermaidImage",

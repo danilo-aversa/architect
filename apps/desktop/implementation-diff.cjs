@@ -50,6 +50,7 @@ function compareObservations(product,target,{fixtureMatch=false,mappings=[],owne
   productAnchors:product.inspection.semantic.nodes.length,targetAnchors:target.inspection.semantic.nodes.length,
   behavior:"Only recorded journey outcomes; ordinary captures do not establish behavioral equivalence"};
  const confirmed=fixtureMatch===true;
+ const explicit=new Set(mappings.map(m=>JSON.stringify([m.prototypeAnchor,m.prototypeInstance||""])));
  function group(n,b,category,changes,match){
   const owner=n&&Object.hasOwn(owners,n.anchor)?owners[n.anchor]:null;
   const anchor=n?.anchor??b?.anchor,instance=n?.instance??b?.instance??null;
@@ -57,7 +58,7 @@ function compareObservations(product,target,{fixtureMatch=false,mappings=[],owne
   const id=hash([identity,category]).slice(0,24);
   const reference=n?"architect:element/"+after.designId+"/"+encodeURIComponent(anchor)+"?r="+after.revision+(instance?"&i="+encodeURIComponent(instance):""):null;
   const action=category==="geometry"?"Align the measured element or its owning layout":category==="appearance"?"Apply the target visual properties at the owning component":category==="structure"?"Reconcile the mapped element or verify fixture/state correspondence":category==="behavior"?"Reconcile the observed state or tested interaction":"Review the unmatched observation";
-  groups.push({id,category,anchor,instance,owner,reference,confidence:match==="unique"&&confirmed?"mapped":"review",status:match==="unique"&&confirmed&&intent==="implementation"?"detected":"needs-review",match,changes,beforeRect:b?.visible?b.rect:null,afterRect:n?.visible?n.rect:null,action});
+  groups.push({id,category,anchor,instance,owner,reference,confidence:match==="unique"&&confirmed&&(!(n?.keyKind==="semantic"||b?.keyKind==="semantic")||explicit.has(keyOf(n)))?"mapped":"review",status:match==="unique"&&confirmed&&intent==="implementation"&&(!(n?.keyKind==="semantic"||b?.keyKind==="semantic")||explicit.has(keyOf(n)))?"detected":"needs-review",match,changes,beforeRect:b?.visible?b.rect:null,afterRect:n?.visible?n.rect:null,action});
  }
  const matched=new Map();
  for(const [ak,bk] of mapped){

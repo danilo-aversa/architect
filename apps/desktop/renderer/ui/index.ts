@@ -36,3 +36,5 @@ export {ArchitectShell,type ArchitectRoutes,type ArchitectRoute,type ArchitectSh
 export {ExternalStudio,ExternalPlayer,type ExternalDesign} from "./ExternalStudio.js";
 
 export {ExecutableSurface,PresentationTools,PickerShortcutSetting,type PresentedSource,type PrototypeHost,type ContentSourceTarget,type SpatialLayoutEvidence} from "./PrototypePresentation.js";
+
+export {ImplementationDiffPanel} from "./ImplementationDiff.js";
