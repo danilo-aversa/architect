@@ -36,7 +36,11 @@ try{
  console.log("IMPLEMENTATION_DIFF_INSTALLED_MCP_PASS packaged identity, measured deltas, paged handoff and PNG");
  // Local UI consumes the same stored evidence; no transfer through the live guest.
  await click("Lab");const card=page.getByRole("button",{name:title,exact:true});await card.waitFor();await card.click();
- await page.getByRole("button",{name:"Implementation differences",exact:true}).waitFor({timeout:30000});await click("Implementation differences");
+ // The presentation toolbar intentionally sleeps over the executable webview.
+ // Reveal and activate its actual accessible control via keyboard, as in the
+ // installed library lifecycle test. Do not force a click through the guest.
+ const diff=page.getByLabel("Design presentation",{exact:true}).getByRole("button",{name:"Implementation differences",exact:true});
+ await diff.waitFor({timeout:30000});await diff.focus();await diff.press("Enter");
  await page.getByLabel("Saved implementation report",{exact:true}).waitFor();
  await page.getByLabel("Saved implementation report",{exact:true}).selectOption(report.id);await click("Open");
  await page.getByRole("button",{name:"Copy MCP handoff",exact:true}).waitFor();
