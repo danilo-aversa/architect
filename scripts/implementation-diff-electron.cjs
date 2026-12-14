@@ -25,7 +25,7 @@ const core={async call(method,a){
 app.whenReady().then(async()=>{
  temp=await mkdtemp(join(app.getPath("temp"),"architect-implementation-diff-"));
  rt=new PrototypeRuntime({core,selected:()=>projectId,notify:()=>{}});
- configureImplementationDiff(core,temp);
+ configureImplementationDiff(core,await require("node:fs/promises").realpath(temp));
  lab=new VisualLab({core,projectId,temp,architectureShared:true,architectureWrite:false,isActive:()=>true});
  // Measure the actual product header before creating the intentional target.
  const captured=await lab.capture({scenario:"overview",theme:"dark",viewport:"1320x850"});
@@ -35,10 +35,11 @@ app.whenReady().then(async()=>{
  const request={action:"run",id,revision:"1",productScenario:"overview",theme:"dark",viewport:"1320x850",fixtureMatch:true,intent:"implementation",mappings:[{productAnchor:"qa.absent.action",prototypeAnchor:"new-action"}],limit:64};
  const report=await lab.call("ui.implementation_diff",request);
  assert.equal(report.status,"compared",JSON.stringify(report.reason));assert.ok(report.coverage.matched>=1);
- const geometry=report.items.find(g=>g.anchor==="topbar"&&g.category==="geometry");
+ const all=[...report.items];let offset=report.nextOffset;while(offset!=null){const p=await lab.call("ui.implementation_diff",{action:"read",reportId:report.id,offset,limit:64});all.push(...p.items);offset=p.nextOffset;}
+ const geometry=all.find(g=>g.anchor==="topbar"&&g.category==="geometry");
  assert.ok(geometry);assert.deepEqual(geometry.changes.find(c=>c.property==="height"),{property:"height",observed:header.rect.height,expected:targetHeight});
- const appearance=report.items.find(g=>g.anchor==="topbar"&&g.category==="appearance");assert.ok(appearance);
- const structure=report.items.find(g=>g.anchor==="new-action"&&g.category==="structure");assert.equal(structure.status,"detected");
+ const appearance=all.find(g=>g.anchor==="topbar"&&g.category==="appearance");assert.ok(appearance);
+ const structure=all.find(g=>g.anchor==="new-action"&&g.category==="structure");assert.equal(structure.status,"detected");
  assert.ok(report.pixel.changedPixels>0);
  console.log("IMPLEMENTATION_DIFF_RENDER_PASS real compiled renderer and executable prototype; measured geometry, style and structural addition");
  const read=await lab.call("ui.implementation_diff",{action:"read",reportId:report.id,limit:1});
