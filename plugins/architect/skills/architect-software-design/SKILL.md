@@ -4,6 +4,8 @@ description: Design software features, architecture, data models, interfaces, te
 ---
 # Software design
 
+For a shared execution Plan, translate agreed behavior into `plan_update` operations. Classify outcomes as `Included`, `Deferred`, `Excluded` or `Unresolved`. Give each Included outcome observable criteria with `outcomeId`, `statement`, `verificationBasis` and `evidenceKind`. Include at least one `Target` check on the deliverable. Use `Increment` for reusable component checks. Separate a missing verification from missing functionality. Model only prerequisites that actually constrain execution.
+
 Start from the user problem and actual existing architecture, not a speculative subsystem inventory. Apply functional-first and main-first unless the project has an explicit different integration strategy.
 
 - Establish goal, user workflow, scope, constraints, existing behavior and important unknowns. Read only related Architecture, Knowledge, decisions and source evidence.
@@ -39,5 +41,3 @@ Use structured Architecture models for data fields, interface/contract operation
 ## Lab catalogue
 
 Reuse relevant models already retrieved at the current revision. For missing design evidence, use search_architecture with domain=ui, a canonical key or context facets (surface, task, state, viewport, modality), then get_architecture_entity(field=model) for the exact revision. Inspect usage directives including Avoid and exceptions, not just component names. Reuse an applicable current design; link source evidence and chosen prototype revision. If no suitable design exists, propose a reusable UI pattern, study or prototype. Treat previews as simulations, never proof of implementation. When Architecture write sharing is enabled, save the authored entity and relationships through the revision-aware Architecture mutation tools; otherwise use authorized local editing and report unsaved work. Never bypass a grant. Use the isolated Lab preview for source-based designs and the matching renderer for earlier designs.
-
-For a shared execution Plan, express observable outcomes and acceptance criteria through plan_update. Choose Target for checks on the actual deliverable and Increment for reusable component evidence. Link only genuine prerequisites, then plan the nearest usable increment.

@@ -1,8 +1,26 @@
 ---
 name: architect-coordination
-description: Plan and divide software development among AI chats, assign coherent work packages, coordinate dependencies, record check-ins and deliveries, and perform chat handoffs in Architect.
+description: Use Architect Project Execution Engine for solo or multi-agent planning, next work, dependencies, claims, recovery and chat handoffs.
 ---
 # Work division and chat coordination
+
+## Project Execution Engine
+
+For planned work, use the same procedure in Local and Remote, even for one AI. Check the tools exposed by the selected grant. A bound worker starts with `current_chat` and stays within that assignment. Use `project_status` for orientation or reuse the current `projectRef`. A missing tool can mean restricted access. Only `no_plan` confirms that there is no plan. Use ordinary Work for unlinked tasks. A plan never expands authority to execute or publish.
+
+- **Review only.** Use `next_work({"mode":"peek"})` for a recommendation. No claim is taken.
+- **Execute.** Call `next_work` with `mode:"take"`, `projectRef` and a fresh UUID `requestId`. If the user named a task, supply its UUID as `workId` and respect that boundary. Only a returned `Work` packet starts the task. Use its objective, rules and inputs, then [report the result](../architect-engineering-delivery/SKILL.md). Skip separate `start_assignment`, `deliver_assignment` and duplicate Work status writes for this path.
+- **Resume.** Use `mode:"resume"`, `projectRef` and `workId`. Direction supplies the original private `claimId`. A successor checks the current assignment with its own grant. Keep claim IDs out of handoffs. Retry a lost write only with identical payload and request ID on the same connection. After a restore or project switch, refresh identity and review outstanding claims.
+
+### When the engine returns an Action
+
+- `plan`, `scope_decision`, `inspect_or_plan` — inspect the specific gap and existing implementation. Direction updates the [authorized scope and nearest increment](../architect-project-adoption/SKILL.md). Ask only for an unresolved product decision that affects the request.
+- `verify`, `create_candidate`, `repair` — check the criterion, identify the actual deliverable or address the observed failure. Reuse an existing implementation where possible. Skip polishing already covered behavior.
+- `reconcile_result` — compare the delivered output with current prerequisites. Direction can submit `reconciliation` with current Work and dependency revisions and a `resultBasis` or `references` after confirming applicability. Otherwise plan the required change.
+- `active_elsewhere`, `external_block`, `recover` — leave live ownership intact. Continue independent authorized work. Direction uses `plan_update` with `recoverClaim` only for confirmed abandonment or restore, or `resolveBlock` when conditions change. Supply Work UUID, current revision and reason.
+- On `NoAccess`, respect the grant. On `Complete`, stop selecting tasks for this scope. For a narrower user request, stop when that request is fulfilled.
+
+## Work division
 
 Use only the current relevant WorkItems, available slots, active assignments, dependencies and latest deliveries. Do not reload archived conversations or all task histories.
 
@@ -16,14 +34,6 @@ When the user uses the Chat Coordinator (including via Architect Remote):
 - Do not claim to open, message or autonomously control other ChatGPT conversations unless a real supported tool performs it. Provide a ready-to-send Assignment or Handoff when direct delivery is unavailable. Distinguish saved assignment from communicated assignment.
 
 Use Assignment, Delivery, Handoff and Status templates in architect-communication. User-facing replies may be in the user's language; persisted project-facing artifacts follow project language. Keep history accessible by reference, not pasted into every handoff.
-
-## When Project Plan is shared
-
-Use `project_status` for one orientation or reuse the current project's `projectRef` from `project_overview`. A missing Plan leaves existing Work available. Direction can batch up to 32 related operations in `plan_update` with client UUIDs, exact revisions and a fresh `requestId`. Give the reason and current `expectedScopeRevision` for scope changes. Adopt only authorized scope. Plan the nearest usable increment, link its Work to the included criteria and record only real prerequisites.
-
-Use `next_work` in `peek` mode for a preview. Use `take` with `projectRef` and a fresh `requestId` to claim ready Work or start assigned Work. Follow a returned Action directly. For a Work packet, implement the objective and submit `work_result` as described in architect-engineering-delivery. Skip duplicate assignment starts, deliveries and routine check-ins. Retry an uncertain write with the identical payload and request ID.
-
-After interruption use `resume` with the Work UUID and keep the original claim ID private. Direction needs that ID to resume. A bound successor uses the live assignment and a new grant. Recover an abandoned claim explicitly with a reason and the current Work revision.
 
 ## Resume without the previous conversation
 

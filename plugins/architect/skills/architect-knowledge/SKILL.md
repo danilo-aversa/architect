@@ -4,6 +4,8 @@ description: Write and update Knowledge and Documents in Architect, including na
 ---
 # Knowledge stewardship
 
+For shared Plan work, keep scope and dependencies in `plan_update`, results and criterion evidence in `work_result`. Link durable decisions and source material by reference. A Knowledge entry alone cannot close a criterion.
+
 Use Architect as the source of truth for authored project knowledge; the source repository and GitHub remain authoritative for code and external issue/PR state.
 
 Choose the form that helps the next reader. Respect explicit format requests. Keep short explanations and isolated facts in Markdown. For branching flows use a native `diagram` with Mermaid source, for independently editable values a `table`, for trends a `chart`, and for shared project data a permitted `reference`. For hands-on exploration reuse a prototype or offer an `interactive` block. Write the conclusion in prose without copying the dataset.

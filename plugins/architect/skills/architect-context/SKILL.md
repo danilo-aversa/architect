@@ -1,8 +1,10 @@
 ---
 name: architect-context
-description: Look up a project fact, resume a Work Item or retrieve changes, decisions, cited source and documents in Architect. Use architect-knowledge for edits and architect-project-adoption for initial project reconstruction.
+description: Find Architect project facts, inspect Plan coverage and gaps, preview the next task or recover context for an existing Work Item.
 ---
 # Find the shortest route to a project fact
+
+For Plan questions use `project_status` with the smallest relevant `view` (`summary`, `gaps`, `scope`, `plan`, `work` or `criterion`). Narrow with `ids` or `filters`. Reuse `knownRevision` only for the same view and grant. For “what next?” use `next_work({"mode":"peek"})`. For an execution request follow [take or resume](../architect-coordination/SKILL.md). Reuse `knownPacketRevision` only with the matching cached packet. An unchanged response requires that cached content.
 
 Use the selected connection. In ChatGPT use the registered Architect app. Never run a local executable for a cloud request or switch grants to get around a denial. Use the actual tool schema for this client.
 
@@ -42,5 +44,3 @@ On “Operation not enabled for this connection”, stop variants of that operat
 A missing tool or unsupported argument differs from a denied grant. Check the client schema. A generic `INVALID_ARGUMENT` can hide a stale revision or unavailable scope. Check identifiers and inputs, then use one narrower supported read only if it can resolve the question. Avoid identical retries. Respect denials and leave permissions and transport unchanged. Continue independent work with authorized context and state what remains unverified or unsaved.
 
 Apply scoped standing rules. For updates preserve other edits, use exact revisions and retry an uncertain create only with the same identity and payload. Verify the receipt before claiming persistence. Keep builds and repository edits in the authorized development environment.
-
-When a Plan is shared, use project_status to locate a gap or next_work in peek mode for one recommendation. Reuse projectRef within this project and connection. After restore or project switch, refresh it and inspect outstanding claims before continuing.

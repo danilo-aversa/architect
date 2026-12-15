@@ -1,8 +1,26 @@
 ---
 name: architect-engineering-delivery
-description: Guide implementation, debugging, functional verification, integration, and reporting of software changes using Architect project knowledge and isolated prototype evidence.
+description: Implement and verify software changes using Architect. Report Project Execution Engine work_result, checkpoints, blockers, candidate evidence and completion.
 ---
 # Functional engineering
+
+## Deliver planned Work
+
+For an execution mandate with a shared Plan, [take or resume the assigned Work](../architect-coordination/SKILL.md) before starting. Use `work_result` for the packet. Copy `projectRef`, `claimId`, `workBasisRevision` and `dependencyBasis`. Map `workId` to `subject.workId` and `workRevision` to `expectedWorkRevision`. Add a fresh UUID `requestId`, `summary` and `resultKind`.
+
+- `Completed` records output. Use a stable `outputBasis` or `resultBasis` identifying what successors consume. Preserve it for identical output across deliveries. Include real references.
+- `checkpoint` keeps the claim. Use the returned `workRevision` for the next report. Supply `nextAction` for every unfinished result, including `Partial`, `Failed`, `Interrupted` and `Blocked`. For `Blocked`, add `blocker.cause` and `blocker.resumeWhen`. Resume only when useful progress is possible.
+- A worker needing an immediate follow-up check may send `releaseAssignment:false` on `Completed`. Check `claimReleased`, `stale` and `next`. A stale receipt records history. Refresh the affected basis before claiming success. Never resend a delivery as a new request to override a conflict.
+
+### Verify the deliverable
+
+Direction selects the actual output with `plan_update` operation `setCandidate` and `candidate` containing a fresh UUID `id`, immutable `identity` and `reference`. For a separate check use `work_result` with `projectRef`, fresh `requestId`, `subject.criterionId`, `resultKind:"verification"`, `summary` and an `evidence` array.
+
+Each observation needs a new UUID `id`, `criterionId`, `criterionRevision`, `evidenceKind` (`test`, `manual` or `artifact`), `result` (`Pass`, `Fail` or `Inconclusive`), `observation` and `reference`. Use `candidateId` for a candidate check. For working evidence specify the tested `subject` and observed `impactGeneration`. Only for a contributing change in the same report, use `afterChange:true` instead of an explicit generation.
+
+Recheck Target criteria on each candidate. Carry a still-applicable Increment Pass using `carryFrom` and explain unchanged behavior in `observation`. Resolve failures with direct checks and the applicable evidence IDs in `resolves`. Distinguish observed, simulated and untested behavior. Report product completion only when `project_status` confirms `completion.complete` for the intended candidate or `next_work` returns `Complete` for it.
+
+## Implementation
 
 For a fixture-based claim, identify the exercised boundary, inputs, observable output and relevant side effect. Name the substituted clock, adapter or storage if it changes what the result proves. Keep domain checks, rendered interactions and live deployment evidence separate. For cost comparisons, require the same answer and report the size unit, calls, retries and user interventions.
 
@@ -20,12 +38,6 @@ When the user asks for software implementation, investigate actual existing beha
 - Record only material changes, decisions and next actions in Architect, referencing actual commits/PRs/paths. Do not create parallel reports, certification records or administrative blockers. If independent work remains possible, continue it within the current task.
 
 Use Delivery for work performed, Defect for a discovered issue, Status for a recap. Never claim a build, release, test or update that did not occur. If Architect is offline, continue permissible work and clearly identify the knowledge update that remains unsaved.
-
-## Reporting planned Work
-
-For a packet from `next_work`, send one `work_result` with its `projectRef`, `subject.workId`, `claimId`, `workBasisRevision`, `dependencyBasis` and `workRevision` as `expectedWorkRevision`. Add a fresh request UUID, actual result kind, summary and stable output reference. Record the next action for unfinished Work. For a block, explain the cause and when work can resume. Check the receipt for stale inputs.
-
-Report each observation with a UUID, criterion ID and revision, result, evidence kind, observation and reference. For working evidence identify the tested subject and impact generation. Use `afterChange` for evidence gathered against the changed output. A completed Work Item alone cannot prove its criteria. For a separate verification, use `subject.criterionId` with `resultKind` set to `verification`. Identify the immutable candidate by `candidateId`. Carry an Increment pass forward only with `carryFrom`, a reason and evidence of unchanged behavior. Test Target criteria on the candidate itself. Report product completion only when the current candidate covers all included criteria.
 
 ## Proportionate verification and mandatory requirements
 

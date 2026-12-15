@@ -4,6 +4,8 @@ description: Design an interface in Architect, review a Lab capture, edit a sour
 ---
 # Choose the Lab operation
 
+For a planned UI criterion, record the actual viewport, interaction, observed behavior and artifact reference in the [execution evidence](../architect-engineering-delivery/SKILL.md). Distinguish a Lab prototype from the deliverable named by the criterion.
+
 Identify the question and what is being shown. Reuse an established project and the selected connection. Check `project_overview` after a project switch or when scope is unclear. Local and Remote can expose different arguments, permissions and capture IDs. Never reuse capture IDs across grants.
 
 | Request | Shortest supported route |

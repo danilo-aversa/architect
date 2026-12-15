@@ -1,9 +1,19 @@
 ---
 name: architect-project-adoption
-description: Bring an existing codebase or a new product into Architect, reconstruct source-backed architecture, or prepare a reusable project for another team or conversation. For a single lookup or ordinary task resumption use architect-context.
+description: Start a new Architect project or adopt existing Work into a Project Execution Engine Plan. Reconstruct architecture from source and prepare handoffs.
 ---
 
 # Adopt a software project
+
+## Start or adopt a Plan
+
+Check `project_status` when available. Create a Plan only for an authorized planning request and confirmed `no_plan`. Direction batches up to 32 related operations in `plan_update` with the current `projectRef` and a new UUID `requestId`. Give new entities distinct UUIDs, reference them within the batch and preserve returned revisions.
+
+1. Use `createPlan` with `productGoal` and `targetDescription`. Use `putOutcome` and `putCriterion` for the [agreed acceptance criteria](../architect-software-design/SKILL.md). Use `adoptScope` only for approved scope. For later scope changes include `expectedScopeRevision` and a reason on each affected operation.
+2. Use `putIncrement` for the nearest usable result. Prefer `attachWork` with the existing UUID and revision over creating duplicates. Use `createWork` for missing tasks. Link `criterionIds` and genuine dependencies via `putDependency` with `predecessorWorkId`, `successorWorkId` and `rationale`. Preserve unrelated tasks. For edits distinguish Work `revision` from `linkRevision`.
+3. Check `next_work` in `peek` mode for planning alone. For execution continue with [coordination](../architect-coordination/SKILL.md).
+
+## Understand the project
 
 Start with the question the project must help a successor answer. For example, identify where a requested change takes effect, who owns the state and what must survive a retry.
 
@@ -35,5 +45,3 @@ When no implementation exists, start from the actor, outcome and invariants. Lab
 - Prototype a decision that is still open. Use the existing Lab catalogue or a small editable study. Check an actionable state and the failure or recovery state against observable outcomes. A prototype demonstrates the proposed interaction. Test domain behavior separately.
 - For a multi-agent request, give each owner a usable result and a boundary. Link the Work Item to the relevant entities. Include both the observed behavior and the proposed change by their Knowledge UUIDs so a successor can compare them directly. Keep conversation turnover independent of ownership. See [resumption and measurement](references/resume.md) when testing continuity or reducing retrieval cost.
 - For export, import or a source change, follow [portable projects and source changes](references/portable.md). Update only affected records on subsequent passes.
-
-For an authorized execution Plan, inspect project_status first. Map existing Work selectively with plan_update. Preserve unlinked tasks and record implemented behavior as criteria to verify. Adopt the agreed scope explicitly and leave uncertain ideas deferred.

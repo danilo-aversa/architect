@@ -4,6 +4,8 @@ description: Maintain consistent terminology, identifiers, naming conventions, c
 ---
 # Naming and terminology
 
+For Project Execution Engine calls, preserve exact schema spelling and case. Use the Work UUID in `workId` for `next_work` and `subject.workId` for `work_result`. Keep the display number such as `W-0015` for human references. Distinguish the claim, delivery, output and candidate identities.
+
 When a module name reflects an older architecture, check the selected call path before naming the current responsibility. Record the domain term, actual identifier and the scope in which the old name still applies. Distinguish the state owner from the transport, and a draft from its published revision.
 
 Retrieve the project's current naming/language conventions or glossary entries only for the affected domain. Follow existing canonical terminology rather than inventing synonyms. If no convention exists, use the baseline below and propose a reusable decision when the choice has broad impact.
