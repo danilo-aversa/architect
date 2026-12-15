@@ -557,3 +557,33 @@ dialog.lab-modal[open]{padding:0!important;box-sizing:border-box}
 /* A live source preview must have a definite viewport even when all its tools are positioned. */
 .lab-library-shared .spatial-article:has(>.design-viewer){height:100%;display:flex;flex-direction:column}
 .lab-library-shared .spatial-article>.design-viewer{height:auto;min-height:240px}
+
+/* Native Lab gallery: use the same compact, full-width composition as its
+   executable design. PresentationTools belong to the viewer, not this page. */
+.wb-shell .ar-page-body>.workspace-content.gallery-content:not(:has(>.design-viewer)){
+  max-inline-size:1600px;
+  margin-inline:0;
+  padding:0 var(--ar-page-padding);
+  gap:0;
+}
+.wb-shell .gallery-content>.lab-gallery-tools{
+  position:relative;
+  inset-block-start:auto;
+  padding:12px 0;
+  border-bottom:1px solid var(--wb-border-subtle);
+  background:transparent;
+}
+.wb-shell .gallery-content>.lab-gallery-content{
+  padding:14px 0 24px;
+  gap:0;
+}
+.wb-shell .gallery-content .gallery-grid:not(.lab-grid-list){
+  grid-template-columns:repeat(auto-fill,minmax(min(224px,100%),1fr));
+  gap:14px;
+}
+@media(max-width:850px){
+  .wb-shell .gallery-content .gallery-grid:not(.lab-grid-list){
+    grid-template-columns:repeat(auto-fill,minmax(min(185px,100%),1fr));
+    gap:12px;
+  }
+}
