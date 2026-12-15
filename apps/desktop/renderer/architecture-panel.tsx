@@ -514,7 +514,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
   const cards=visibleGalleryRecords.filter(item=>designType==="All"||(item.uiSubtype==="Study")===(designType==="Studies"));
 
   return <WorkspacePage title="Lab" className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}
-   tabs={{label:"Lab views",active:"catalogue:gallery",tabs:[{id:"catalogue:gallery",label:"Design gallery"},{id:"catalogue:library",label:"Design library",disabled:busy}],onSelect:id=>catalogueAction(id)}}
+   tabs={{label:"Lab views",active:"catalogue:gallery",tabs:[{id:"catalogue:gallery",label:"Designs"},{id:"catalogue:library",label:"Library",disabled:busy}],onSelect:id=>catalogueAction(id)}}
    >
    <Layout className="workspace-content gallery-content">
     {!draft&&<Layout className="lab-gallery-tools">
@@ -523,11 +523,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
      <Layout className="lab-gallery-end"><Button presentation="icon" aria-label="List view" aria-pressed={listDesigns} onClick={()=>setListDesigns(v=>!v)}><Icon name="menu"/></Button></Layout>
     </Layout>}
     {galleryError&&<Layout className="context-tools"><Text role="alert">{galleryError}</Text><Button icon="refresh" onClick={()=>setGalleryEpoch(v=>v+1)}>Retry</Button></Layout>}
-    {draft?.model?.ui&&draft.revision?<DesignViewer key={projectId+":"+draft.id} id={draft.id} projectId={projectId} name={draft.name} revision={draft.revision} value={draft.model.ui} onDeleted={()=>{clean();setGalleryEpoch(v=>v+1);}} onOpenSource={id=>void select(id)} onBack={()=>{if(canLeave())clean();}}/>:cards.length?<Layout className="lab-gallery-content">{["Screens","Studies"].map(group=>{
-     const entries=cards.filter(item=>(item.uiSubtype==="Study")===(group==="Studies"));
-     return entries.length?<Layout as="section" key={group} className="lab-gallery-section" aria-label={group}>
-     <Text as="strong" className="lab-section-label">{group}</Text>
-     <Layout className={listDesigns?"gallery-grid lab-grid-list":"gallery-grid"}>{entries.map(item=>{
+    {draft?.model?.ui&&draft.revision?<DesignViewer key={projectId+":"+draft.id} id={draft.id} projectId={projectId} name={draft.name} revision={draft.revision} value={draft.model.ui} onDeleted={()=>{clean();setGalleryEpoch(v=>v+1);}} onOpenSource={id=>void select(id)} onBack={()=>{if(canLeave())clean();}}/>:cards.length?<Layout className="lab-gallery-content"><Layout className={listDesigns?"gallery-grid lab-grid-list":"gallery-grid"}>{cards.map(item=>{
      const reference=galleryReferences[item.id];
      const sameScope=reference?.projectId===projectId&&reference.theme===galleryTheme?reference:undefined;
      const current=sameScope?.revision===item.revision?sameScope:undefined;
@@ -539,7 +535,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
       disabled={busy} onVisible={()=>queueGalleryReference(item)} onSelect={()=>void select(item.id)}>
 
      </SelectableCard>;
-    })}</Layout></Layout>:null})}</Layout>:!galleryError&&<WorkspaceEmpty icon="lab" message={!galleryPages.Study?"Loading designs":galleryQuery?"No matching designs":"No designs yet"} loading={!galleryPages.Study}/>}
+    })}</Layout></Layout>:!galleryError&&<WorkspaceEmpty icon="lab" message={!galleryPages.Study?"Loading designs":galleryQuery?"No matching designs":"No designs yet"} loading={!galleryPages.Study}/>}
     {!draft&&(["Study","Prototype"] as const).map(subtype=>galleryPages[subtype]?.nextOffset!=null&&<Button icon="down" key={subtype} disabled={galleryPaging} onClick={()=>void moreGallery(subtype)}>{subtype==="Study"?"More studies":"More designs"}</Button>)}
     {error&&<Text role="alert">{error}</Text>}
    </Layout>
@@ -563,7 +559,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
     catalogueAction(id)
   }}));
   return <WorkspacePage title="Lab" className="architecture-dialog" onClose={onClose} canLeave={canLeave}
-   tabs={{label:"Lab views",active:"catalogue:library",tabs:[{id:"catalogue:gallery",label:"Design gallery"},{id:"catalogue:library",label:"Design library"}],onSelect:catalogueAction}}>
+   tabs={{label:"Lab views",active:"catalogue:library",tabs:[{id:"catalogue:gallery",label:"Designs"},{id:"catalogue:library",label:"Library"}],onSelect:catalogueAction}}>
    <LabLibrary records={libraryItems} query={query} onQuery={setQuery}
     selected={draft?.model?.ui?{id:draft.id,name:draft.name,key:draft.model.ui.key}:undefined}
     onSelect={id=>void select(id)} onClear={clean} tools={<ActionMenu label="Library actions" disabled={blocked} actions={actions}/>}
@@ -579,7 +575,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    label:"Architecture views",active:mapMode?"map":"records",
    tabs:[{id:"map",label:"Map",icon:"map",disabled:busy},{id:"records",label:"Records",icon:"library",disabled:busy}],
    onSelect(id){if(id==="records")setMapMode(false);else if(canLeave()){clean();setArchived(false);setMapEditing(false);setMapMode(true);}}
-  }:{label:"Lab views",active:"catalogue:library",tabs:[{id:"catalogue:gallery",label:"Design gallery",disabled:busy||dirty},{id:"catalogue:library",label:"Design library"}],onSelect:id=>catalogueAction(id)}}
+  }:{label:"Lab views",active:"catalogue:library",tabs:[{id:"catalogue:gallery",label:"Designs",disabled:busy||dirty},{id:"catalogue:library",label:"Library"}],onSelect:id=>catalogueAction(id)}}
   headerActions={domain==="model"&&<ButtonGroup label="Architecture actions">
    <Button icon="studio" onClick={onOpenRepository}>Repository</Button><Button icon="github" onClick={onOpenGithub}>GitHub</Button>
    {mapMode&&<>
