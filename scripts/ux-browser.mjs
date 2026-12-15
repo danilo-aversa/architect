@@ -45,7 +45,7 @@ async function click(page,name){
  if(name==="History"&&!await button.first().isVisible())await editRecord(page);
  if(name==="New map node"&&!await button.first().isVisible())await click(page,"Edit map");
  if(name==="New entity"&&!await button.first().isVisible()){
-  const library=page.getByRole("tab",{name:"Design library",exact:true});
+  const library=page.getByRole("tab",{name:"Library",exact:true});
   const records=page.getByRole("tablist",{name:"Architecture views"}).getByRole("tab",{name:"Records",exact:true});
   if(await library.isVisible()&&await library.getAttribute("aria-selected")==="false")await library.click();
   else if(await records.isVisible())await records.click();
@@ -178,7 +178,7 @@ async function openFixtureGallery(page){
   nodes:[{id:"00000000-0000-4000-8000-000000000900",kind:"Heading",label:"Saved concept preview",value:"",screen:"Concept",targetScreen:"",variant:"secondary",state:"Default"}]
  }}}));
  await page.getByRole("button",{name:"Lab",exact:true}).click();
- await page.getByRole("tab",{name:"Design library",exact:true}).waitFor();
+ await page.getByRole("tab",{name:"Library",exact:true}).waitFor();
 }
 const scenarios=[
  {id:"overview",nav:"Overview",prepare:async p=>{await p.getByRole("heading",{name:"Overview",exact:true}).waitFor();await p.getByRole("heading",{name:"Current work"}).waitFor();}},
@@ -854,7 +854,7 @@ async function nativeCatalogueAudit(){
    try{await mirror.screenshot({path:join(output,"ucs-catalogue-import.png"),animations:"disabled",caret:"hide"});}
    finally{await controls.evaluateAll((elements,styles)=>elements.forEach((e,i)=>{if(styles[i]===null)e.removeAttribute("style");else e.setAttribute("style",styles[i]);}),before);}
    const captures=await Promise.all(["ucs-catalogue-production.png","ucs-catalogue-import.png"].map(async name=>(await readFile(join(output,name))).toString("base64")));
-   const galleryButton=await production.getByRole("tab",{name:"Design gallery",exact:true}).evaluate(e=>{const b=e.getBoundingClientRect(),r=e.closest(".app").getBoundingClientRect();return [b.x-r.x,b.y-r.y,b.width,b.height];});
+   const galleryButton=await production.getByRole("tab",{name:"Designs",exact:true}).evaluate(e=>{const b=e.getBoundingClientRect(),r=e.closest(".app").getBoundingClientRect();return [b.x-r.x,b.y-r.y,b.width,b.height];});
    // Hosted Edge rounds up to 14 bottom-edge pixels of the same rounded button by up to two RGB levels.
    const comparePixels=async inject=>p.evaluate(async ({captures,galleryBox,inject})=>{
     const images=await Promise.all(captures.map(async data=>{const image=new Image();image.src="data:image/png;base64,"+data;await image.decode();return image;}));
