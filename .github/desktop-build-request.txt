@@ -49,3 +49,5 @@ Lab library: notify selected design after non-propagating saves; verify persiste
 2026-12-14 — Repair build 281: package all top-level desktop runtime CJS modules, including implementation-diff service and comparison engine, and check the exact installed ASAR before startup. Rebuild and publish only after existing installed release acceptance passes.
 
 2026-12-14 — Build 282 passed packaging, startup, installed UCS, shared library, thumbnails and implementation-diff MCP. Correct Viewer acceptance to activate the intentionally auto-hidden presentation toolbar through its actual keyboard focus/Enter path; retain all persisted report and image assertions. Rebuild and publish on full release gate.
+
+2026-12-15 09:22 CET — User-requested Windows x64 installer from current MAIN. Run the existing Desktop release workflow and publish according to repository policy.
