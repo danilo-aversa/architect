@@ -1,7 +1,6 @@
 .workspace-experience{color:var(--wb-fg);background:var(--wb-canvas)}
 
 .workspace-experience{--wx-motion:200ms;--wx-radius:12px;--ar-motion:160ms}
-.wx-outline-icon{width:1em;height:1em;flex:none;vertical-align:-.125em;display:inline-block}
 .wb-shell .workspace-experience>.top{background:var(--wb-surface);border-bottom-color:color-mix(in srgb,var(--wb-border-subtle) 70%,transparent)}
 .wb-shell .workspace-experience .sidebar{background:var(--wb-surface);border-inline-end-color:color-mix(in srgb,var(--wb-border-subtle) 70%,transparent)}
 .wb-shell .workspace-experience .sidebar .ar-nav-button{border-radius:8px}

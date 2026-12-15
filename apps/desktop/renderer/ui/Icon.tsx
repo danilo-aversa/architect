@@ -1,27 +1,41 @@
 import { type ComponentPropsWithoutRef } from "react";
 import { Tooltip } from "./Tooltip.js";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { config } from "@fortawesome/fontawesome-svg-core";
-import "@fortawesome/fontawesome-svg-core/styles.css";
-config.autoAddCss=false;
-import { faFolder, faFile, faCopy, faFloppyDisk, faPenToSquare, faTrashCan, faCircleCheck, faCircleXmark, faCircleQuestion, faBell, faClock, faMap, faEye } from "@fortawesome/free-regular-svg-icons";
-import { faGear, faMagnifyingGlass, faPlus, faXmark, faTriangleExclamation, faCircleInfo, faSpinner, faChevronUp, faChevronDown, faChevronLeft, faDownload, faUpload, faLink, faLinkSlash, faPlay, faStop, faMaximize, faCompress, faRotateLeft, faArrowUpRightFromSquare, faMoon, faSun, faCheck, faMinus, faFilter, faChevronRight, faBars, faEllipsis, faCubes, faTableColumns, faCode, faFlask, faBook, faWindowMaximize, faWindowRestore, faRotateRight, faThumbtack, faCodeBranch, faBoxArchive, faComments, faListCheck, faDiagramProject, faBrain, faBookOpen, faGripVertical, faArrowPointer } from "@fortawesome/free-solid-svg-icons";
+import {
+  Archive, Bell, BookOpen, Boxes, Brain, Check,
+  ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleQuestionMark,
+  CircleX, Clock, CodeXml, Copy, Download, Ellipsis,
+  ExternalLink, Eye, File, FlaskConical, Folder, Funnel,
+  GitBranch, GripVertical, Info, Library, Link, ListChecks,
+  LoaderCircle, Map, Maximize, Menu, MessagesSquare, Minimize,
+  Minus, Moon, MousePointer2, Network, PanelsTopLeft, Pin,
+  Play, Plus, RefreshCw, Save, Search, Settings,
+  Square, SquarePen, Sun, Trash2, TriangleAlert, Undo2,
+  Unlink, Upload, X,
+} from "lucide-react";
 
-// Named, individually imported Free SVGs. Prefer Regular; Solid only for
-// functions lacking an appropriate Free Regular glyph or the activity spinner.
 export const icons = {
-  grip:faGripVertical, picker:faArrowPointer, folder: faFolder, file: faFile, copy: faCopy, save: faFloppyDisk, edit: faPenToSquare,
-  remove: faTrashCan, success: faCircleCheck, error: faCircleXmark, help: faCircleQuestion,
-  bell: faBell, clock: faClock, map: faMap, view: faEye,
-  settings: faGear, search: faMagnifyingGlass, add: faPlus, close: faXmark,
-  warning: faTriangleExclamation, info: faCircleInfo, busy: faSpinner, expand: faChevronDown, up:faChevronUp, down:faChevronDown, check: faCheck, minus: faMinus, filter: faFilter, next: faChevronRight, previous:faChevronLeft, menu: faBars, more: faEllipsis, workbench: faCubes, office: faTableColumns, studio: faCode, lab: faFlask, library: faBook, maximize: faWindowMaximize, restore:faWindowRestore, refresh:faRotateRight, download:faDownload, upload:faUpload, link:faLink, unlink:faLinkSlash,
-  play:faPlay, stop:faStop, fullscreen:faMaximize, fit:faCompress, undo:faRotateLeft, external:faArrowUpRightFromSquare, moon:faMoon, sun:faSun, pin: faThumbtack, github:faCodeBranch, archive:faBoxArchive, chat:faComments, tasks:faListCheck, architecture:faDiagramProject, ai:faBrain, document:faBookOpen,
+  grip: GripVertical, picker: MousePointer2, folder: Folder, file: File,
+  copy: Copy, save: Save, edit: SquarePen, remove: Trash2,
+  success: CircleCheck, error: CircleX, help: CircleQuestionMark, bell: Bell,
+  clock: Clock, map: Map, view: Eye, settings: Settings,
+  search: Search, add: Plus, close: X, warning: TriangleAlert,
+  info: Info, busy: LoaderCircle, expand: ChevronDown, up: ChevronUp,
+  down: ChevronDown, check: Check, minus: Minus, filter: Funnel,
+  next: ChevronRight, previous: ChevronLeft, menu: Menu, more: Ellipsis,
+  workbench: Boxes, office: PanelsTopLeft, studio: CodeXml, lab: FlaskConical,
+  library: Library, maximize: Square, restore: Copy, refresh: RefreshCw,
+  download: Download, upload: Upload, link: Link, unlink: Unlink,
+  play: Play, stop: Square, fullscreen: Maximize, fit: Minimize,
+  undo: Undo2, external: ExternalLink, moon: Moon, sun: Sun,
+  pin: Pin, github: GitBranch, archive: Archive, chat: MessagesSquare,
+  tasks: ListChecks, architecture: Network, ai: Brain, document: BookOpen,
 } as const;
 export type IconName = keyof typeof icons;
 type Tone = "info" | "success" | "warning" | "danger";
 
 export function Icon({ name, size = "standard", tone, busy = false, instanceId }: { instanceId?:string; name: IconName; size?: "standard" | "navigation"; tone?: Tone; busy?: boolean }) {
-  return <FontAwesomeIcon data-composition-id={instanceId} icon={icons[name]} className="wb-icon" data-icon-name={name} data-size={size} data-tone={tone} data-busy={busy || undefined} aria-hidden="true" focusable="false" />;
+  const Glyph = icons[name];
+  return <Glyph strokeWidth={1.75} data-composition-id={instanceId} className="wb-icon" data-icon-name={name} data-size={size} data-tone={tone} data-busy={busy || undefined} aria-hidden="true" focusable="false" />;
 }
 
 type ButtonProps = Omit<ComponentPropsWithoutRef<"button">, "children" | "title" | "aria-label">;
