@@ -24,23 +24,44 @@ export function knowledgeCollectionOptions(items:KnowledgeCollection[]){
 }
 
 
-export function knowledgeCollectionTree(items:KnowledgeCollection[],active:string,pages:readonly TreeNode[]):TreeNode[]{
+export type IndexRecord={id:string;title:string;kind:string;collectionId:string|null;positionRevision:string};
+
+export function orderedRecords(projectId:string,records:IndexRecord[]){
+ try{
+  const ids:string[]=JSON.parse(localStorage.getItem("architect-record-order:"+projectId)??"[]");
+  const order=new Map(ids.map((id,i)=>[id,i]));
+  return records.sort((a,b)=>(order.get(a.id)??Infinity)-(order.get(b.id)??Infinity));
+ }catch{return records;}
+}
+
+export function knowledgeCollectionTree(items:KnowledgeCollection[],records:IndexRecord[],busy:boolean,searching:boolean):TreeNode[]{
  const known=new Set(items.map(item=>item.id));
  const children=new Map<string|null,KnowledgeCollection[]>();
+ const pages=new Map<string|null,TreeNode[]>();
  for(const item of items){
   const parent=item.parentId&&known.has(item.parentId)?item.parentId:null;
   const siblings=children.get(parent)??[];
   siblings.push(item);
   children.set(parent,siblings);
  }
- function branch(parent:string|null):TreeNode[]{
-  return (children.get(parent)??[]).sort((a,b)=>a.name.localeCompare(b.name)).map(item=>{
-   const nested=branch(item.id);
-   const content=[...nested,...(item.id===active?pages:[])];
-   return {id:item.id,label:item.name,icon:"folder",group:true,selectable:true,defaultExpanded:item.id===active,children:content.length?content:undefined};
-  });
+ for(const record of records){
+  const parent=record.collectionId&&known.has(record.collectionId)?record.collectionId:null;
+  const siblings=pages.get(parent)??[];
+  siblings.push({id:"record:"+record.id,label:record.title,icon:record.kind==="Decision"?"check":record.kind==="Event"?"clock":"file",disabled:busy});
+  pages.set(parent,siblings);
  }
- return [...branch(null),{id:"unfiled",label:"Unfiled",icon:"folder",group:true,selectable:true,defaultExpanded:active==="unfiled",children:active==="unfiled"&&pages.length?pages:undefined},{id:"all",label:"All records",icon:"library",group:true,selectable:true,defaultExpanded:active==="all",children:active==="all"&&pages.length?pages:undefined}];
+ function branch(parent:string|null):TreeNode[]{
+  const result:TreeNode[]=[];
+  for(const item of (children.get(parent)??[]).sort((a,b)=>a.name.localeCompare(b.name))){
+   const content=[...branch(item.id),...(pages.get(item.id)??[])];
+   if(!searching||content.length)result.push({id:item.id,label:item.name,group:true,children:content});
+  }
+  return result;
+ }
+ const roots=branch(null),loose=pages.get(null)??[];
+ if(!items.length)return loose;
+ if(loose.length)roots.push({id:"unfiled",label:"Unfiled",group:true,defaultExpanded:true,children:loose});
+ return roots;
 }
 
 export function KnowledgeCollectionsDialog({projectId,items,onChange,onClose}:{

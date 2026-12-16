@@ -39,6 +39,12 @@ export function WorkspacePage({title,onClose,canLeave,closeDisabled=false,childr
 }
 
 /** One panel instance stays mounted when the window moves between columns and drawers. */
+const outlineWidthKey="architect-reader-outline-width";
+const clampOutline=(value:number)=>Math.max(164,Math.min(420,Math.round(value)));
+function initialOutline(){
+ try{return clampOutline(Number(localStorage.getItem(outlineWidthKey))||220);}catch{return 220;}
+}
+
 export function ReaderPane({side,label,children}:{side:"index"|"outline";label:string;children:ReactNode}){
  const query=side==="index"?"(max-width: 979px)":"(max-width: 1199px)";
  const subscribe=useMemo(()=> (notify:()=>void)=>{
@@ -49,8 +55,27 @@ export function ReaderPane({side,label,children}:{side:"index"|"outline";label:s
  const compact=useSyncExternalStore(subscribe,()=>window.matchMedia(query).matches);
  const [shown,setShown]=useState(true),[popped,setPopped]=useState(false);
  const id=useId();
+ const [width,setWidth]=useState(initialOutline);
+ const resize=useRef<{x:number;width:number}|null>(null);
+ function adjust(value:number){
+  const next=clampOutline(value);
+  setWidth(next);
+  try{localStorage.setItem(outlineWidthKey,String(next));}catch{/* Keep the in-session width. */}
+ }
+ const resizable=side==="outline"&&shown&&!compact;
  const triggerLabel=(compact?"":shown?"Hide ":"Show ")+label;
- return <div className="ar-reader-pane" data-side={side} data-compact={compact} data-shown={shown}>
+ return <div className="ar-reader-pane" data-side={side} data-compact={compact} data-shown={shown} style={resizable?{inlineSize:width}:undefined}>
+  {resizable&&<div role="separator" aria-label="Resize table of contents" aria-orientation="vertical"
+   className="ar-outline-handle" tabIndex={0} aria-controls={id} aria-valuenow={width} aria-valuemin={164} aria-valuemax={420}
+   onPointerDown={e=>{if(e.button!==0)return;e.currentTarget.setPointerCapture(e.pointerId);resize.current={x:e.clientX,width};}}
+   onPointerMove={e=>{if(resize.current&&e.currentTarget.hasPointerCapture(e.pointerId))adjust(resize.current.width+resize.current.x-e.clientX);}}
+   onLostPointerCapture={()=>{resize.current=null;}}
+   onDoubleClick={()=>adjust(220)}
+   onKeyDown={e=>{
+    const step=e.shiftKey?32:8;
+    const next={ArrowLeft:width+step,ArrowRight:width-step,Home:164,End:420,Enter:220}[e.key];
+    if(next!==undefined){e.preventDefault();adjust(next);}
+   }}/>}
   <div className="ar-reader-pane-tools">
    <Button size="small" variant="outline" presentation={!compact&&(shown||side==="index")?"icon":"standard"}
     icon={side==="index"?(shown&&!compact?"panelClose":"panelOpen"):"office"} aria-label={triggerLabel} title={triggerLabel} aria-expanded={compact?popped:shown} aria-controls={id}

@@ -415,6 +415,35 @@ async function readerAudit(){
 }
 
 async function readerListStates(){
+ const sample=await contextFor({width:1320,height:850},"light",false,"record-tree");
+ try{
+  const {p}=sample;
+  await boot(p);await click(p,"Knowledge");
+  const tree=p.getByRole("navigation",{name:"Record index",exact:true});
+  const folder=name=>tree.getByRole("button",{name,exact:true});
+  const record=pattern=>tree.getByRole("button",{name:pattern});
+  await folder("Operations").click();await folder("Research").click();
+  assert.equal(await tree.locator('[data-icon-name="folderOpen"]').count(),3);
+  await folder("Operations").click();
+  assert.equal(await folder("Research").getAttribute("aria-expanded"),"true");
+  await folder("Operations").click();
+  const decision=record(/Fixture decision/);
+  await record(/Fixture record 02/).dragTo(decision,{targetPosition:{x:30,y:4}});
+  assert.match(await tree.locator("ul ul button").first().innerText(),/Fixture record 02/);
+  await p.reload();await click(p,"Knowledge");
+  await decision.waitFor();
+  assert.match(await tree.locator("ul ul button").first().innerText(),/Fixture record 02/);
+  await decision.dragTo(folder("Research"));
+  await folder("Operations").click();
+  await decision.waitFor();
+  await record(/Fixture record 08/).dragTo(folder("Research"));
+  await folder("Unfiled").waitFor({state:"detached"});
+  await folder("Research").click();
+  assert.equal(await record(/Fixture record 08/).count(),0);
+  assert.deepEqual(sample.errors,[]);
+ }catch(e){report.errors.push({state:"record-tree",stage:"interaction",message:String(e).slice(0,2000)});}
+ finally{await sample.context.close();}
+
  const search=await contextFor({width:1320,height:850},"dark");
  try{
   await boot(search.p);await click(search.p,"Knowledge");await pick(search.p,/Fixture decision/);
@@ -422,8 +451,20 @@ async function readerListStates(){
   assert.equal(await search.p.locator(".ar-reader-pane[data-side=index]:has(.knowledge-index)").evaluate(el=>el.clientWidth),0);
   await click(search.p,"Show Record index");
   const tree=search.p.getByRole("navigation",{name:"Record index",exact:true});
-  await tree.getByRole("button",{name:"Collapse All records",exact:true}).click();
-  await tree.getByRole("button",{name:"Expand All records",exact:true}).click();
+  assert.equal(await tree.getByRole("button",{name:/^(All records|Unfiled)$/}).count(),0);
+  const handle=search.p.getByRole("separator",{name:"Resize table of contents"});
+  await handle.press("ArrowLeft");
+  assert.equal(await handle.getAttribute("aria-valuenow"),"228");
+  await handle.press("Enter");
+  const box=await handle.boundingBox();assert.ok(box);
+  await search.p.mouse.move(box.x+3,box.y+60);
+  await search.p.mouse.down();await search.p.mouse.move(box.x-47,box.y+60,{steps:5});await search.p.mouse.up();
+  assert.equal(await handle.getAttribute("aria-valuenow"),"270");
+  await handle.press("Enter");
+  assert.ok(await search.p.locator(".ar-reader-outline a").first().evaluate(el=>{
+   const style=getComputedStyle(el);
+   return style.whiteSpace==="nowrap"&&style.textOverflow==="ellipsis"&&style.overflow==="hidden";
+  }));
   assert.ok(await tree.locator(".wb-tree-label").evaluateAll(labels=>labels.length>0&&labels.every(el=>{
    const style=getComputedStyle(el);
    return style.whiteSpace==="nowrap"&&style.textOverflow==="ellipsis"&&el.scrollWidth>=el.clientWidth;
@@ -1215,7 +1256,7 @@ async function journeys(){
   report.journeys.push({name:"Discard delayed source preview after repository snapshot changes",status:"PASS",source:"renderer-fixture"});
   await sourceReviewChoices(p);
   if(deep){
-   await boot(p);await click(p,"Knowledge");await click(p,"Search knowledge");await field(p,"Search knowledge").fill("not-a-matching-record");await p.getByText("No matching records",{exact:true}).waitFor();await capture(p,"knowledge-no-results-dark-1320x850",{axe:true});
+   await boot(p);await click(p,"Knowledge");await click(p,"Search knowledge");await field(p,"Search knowledge").fill("not-a-matching-record");await p.locator(".notes-list .wb-tree-leaf").first().waitFor({state:"detached"});await capture(p,"knowledge-no-results-dark-1320x850",{axe:true});
    await field(p,"Search knowledge").fill("");await pick(p,/Fixture decision/);await click(p,"History");await p.getByText("REVISION HISTORY",{exact:true}).waitFor();await capture(p,"knowledge-history-dark-1320x850",{keyboard:true,axe:true});
    await boot(p);await click(p,"New project");await field(p,"Project name").waitFor();await capture(p,"new-project-dialog-dark-1320x850",{keyboard:true,axe:true});
    await click(p,"Close dialog");

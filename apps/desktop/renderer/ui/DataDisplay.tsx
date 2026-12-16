@@ -42,7 +42,7 @@ export function RelativeDate({value,now=Date.now()}:{value:number;now?:number}){
   return <time dateTime={new Date(value).toISOString()} title={absolute} aria-label={relative+" ("+absolute+")"}>{relative}</time>;
 }
 export type TreeNode={id:string;label:string;icon?:IconName;children?:readonly TreeNode[];selectable?:boolean;disabled?:boolean;group?:boolean;defaultExpanded?:boolean};
-export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,revealId,fileTree=false}:{fileTree?:boolean;nodes:readonly TreeNode[];selected:string;onSelect:(id:string)=>void;label?:string;storageKey?:string;revealId?:string}){
+export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,revealId,fileTree=false,searching=false,onMove}:{fileTree?:boolean;searching?:boolean;onMove?:(source:string,target:string,after:boolean)=>void;nodes:readonly TreeNode[];selected:string;onSelect:(id:string)=>void;label?:string;storageKey?:string;revealId?:string}){
  const [remembered,setRemembered]=useState<Record<string,boolean>>(()=>{
   try{return storageKey?JSON.parse(localStorage.getItem(storageKey)??"{}") as Record<string,boolean>:{};}catch{return {};}
  });
@@ -52,26 +52,70 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,r
   if(storageKey)try{localStorage.setItem(storageKey,JSON.stringify(next));}catch{/* The session still retains expansion. */}
  }
  function includesSelection(node:TreeNode):boolean{return node.id===selected||!!node.children?.some(includesSelection);}
- function leaf(node:TreeNode,branch=false,collapse=false){
-  return <Button className="wb-tree-leaf" variant="link" icon={node.icon??"file"} aria-current={node.id===selected?"page":undefined} aria-pressed={node.id===selected} data-reader-destination={!node.group&&(node.selectable||!node.children)||undefined}
-   disabled={node.disabled} onClick={()=>{if(branch)expand(node.id,!collapse);if(!collapse&&!(fileTree&&branch&&node.defaultExpanded))onSelect(node.id);}}>
+ const [drag,setDrag]=useState<string|null>(null);
+ const [over,setOver]=useState<{id:string;edge:"before"|"after"|"inside"}|null>(null);
+ const [searchClosed,setSearchClosed]=useState<Set<string>>(new Set());
+ useEffect(()=>{if(!searching)setSearchClosed(new Set());},[searching]);
+ function finishDrag(){setDrag(null);setOver(null);}
+ function dropProps(node:TreeNode){
+  if(!fileTree||!onMove)return {};
+  function destination(event:React.DragEvent<HTMLButtonElement>){
+   const bounds=event.currentTarget.getBoundingClientRect();
+   return node.group?"inside" as const:event.clientY<bounds.top+bounds.height/2?"before" as const:"after" as const;
+  }
+  return {
+   draggable:!node.group,
+   "data-drop":over?.id===node.id?over.edge:undefined,
+   onDragStart:(event:React.DragEvent<HTMLButtonElement>)=>{
+    event.dataTransfer.effectAllowed="move";
+    event.dataTransfer.setData("application/x-architect-record",node.id);
+    setDrag(node.id);
+   },
+   onDragEnd:finishDrag,
+   onDragOver:(event:React.DragEvent<HTMLButtonElement>)=>{
+    if(!drag||drag===node.id)return;
+    event.preventDefault();event.dataTransfer.dropEffect="move";
+    const edge=destination(event);
+    if(over?.id!==node.id||over.edge!==edge)setOver({id:node.id,edge});
+   },
+   onDragLeave:(event:React.DragEvent<HTMLButtonElement>)=>{
+    if(!event.currentTarget.contains(event.relatedTarget as Node|null))setOver(null);
+   },
+   onDrop:(event:React.DragEvent<HTMLButtonElement>)=>{
+    if(!drag||drag===node.id)return;
+    event.preventDefault();
+    if(node.group)expand(node.id,true);
+    onMove?.(drag,node.id,destination(event)==="after");finishDrag();
+   }
+  };
+ }
+ function leaf(node:TreeNode,branch=false,open?:boolean){
+  function activate(){
+   if(open!==undefined){
+    if(searching){
+     const next=new Set(searchClosed);
+     if(open)next.add(node.id);else next.delete(node.id);
+     setSearchClosed(next);
+    }else expand(node.id,!open);
+    if(!open)onSelect(node.id);
+    return;
+   }
+   if(branch)expand(node.id,true);
+   onSelect(node.id);
+  }
+  return <Button className="wb-tree-leaf" variant="link" icon={open===undefined?node.icon??"file":open?"folderOpen":"folder"}
+   aria-expanded={open} aria-current={node.id===selected?"page":undefined} aria-pressed={node.id===selected}
+   data-reader-destination={!node.group&&(node.selectable||!node.children)||undefined}
+   disabled={node.disabled} onClick={activate} {...dropProps(node)}>
    <Tooltip text={node.label} className="wb-tree-label-anchor" overflowOnly focusOwner><span className="wb-tree-label" data-tooltip-truncate>{node.label}</span></Tooltip>
   </Button>;
  }
  function render(items:readonly TreeNode[]){
   return <ul>{items.map(node=>{
    if(fileTree && node.group){
-    const active=!!node.defaultExpanded, hasChildren=!!node.children?.length;
-    const forced=node.id===revealId||!!node.children?.some(function contains(n):boolean{return n.id===revealId||!!n.children?.some(contains);});
-    const open=forced||!!(hasChildren&&(remembered[node.id]??(active||includesSelection(node))));
-    return <li key={node.id}>
-     <div className="wb-tree-row">
-      <Button presentation="icon" variant="link" aria-label={(open?"Collapse ":"Expand ")+node.label}
-       aria-expanded={open} disabled={node.disabled||forced||(active&&!hasChildren)} icon={open?"down":"next"}
-       onClick={()=>{expand(node.id,!open);if(!open&&!hasChildren&&!active)onSelect(node.id);}}>{null}</Button>
-      {leaf(node,true,active&&open&&!forced)}
-     </div>
-     {open&&node.children&&render(node.children)}
+    const open=searching?!searchClosed.has(node.id):remembered[node.id]??!!(node.defaultExpanded||includesSelection(node));
+    return <li key={node.id}>{leaf(node,false,open)}
+     {open&&!!node.children?.length&&render(node.children)}
     </li>;
    }
    if(!node.children)return <li key={node.id}>{leaf(node)}</li>;
@@ -81,7 +125,11 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,r
     opened={opened?[node.id]:[]} onChange={ids=>expand(node.id,ids.length>0)}/></li>;
   })}</ul>;
  }
- return <nav className="wb-tree" data-file-tree={fileTree||undefined} aria-label={label}>{render(nodes)}</nav>;
+ return <nav className="wb-tree" data-file-tree={fileTree||undefined} aria-label={label}>
+  {render(nodes)}
+  {drag&&nodes.some(node=>node.group)&&!nodes.some(node=>node.id==="unfiled")&&
+   <Button className="wb-tree-leaf wb-drop-root" variant="link" icon="file" {...dropProps({id:"unfiled",group:true,label:"Move to root"})}>Move to root</Button>}
+ </nav>;
 }
 
 export function SeriesBars({items,label,multicolor=false}:{items:readonly {label:string;value:number}[];label:string;multicolor?:boolean}){

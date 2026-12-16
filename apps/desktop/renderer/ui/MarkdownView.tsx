@@ -259,7 +259,7 @@ export function DocumentReader({pageId,title,description,source,label,breadcrumb
    <nav className="ar-reader-outline" aria-label="On this page" ref={outline}>
     <h3>On this page</h3>
     <ul>{headings.map(h=><li key={h.index} data-level={Math.min(3,h.level-baseLevel)}>
-     <a href={"#"+id+"-heading-"+h.index} aria-current={active===h.index?"location":undefined} onClick={e=>{e.preventDefault();jump(h.index);}}>{h.text}</a>
+     <a title={h.text} href={"#"+id+"-heading-"+h.index} aria-current={active===h.index?"location":undefined} onClick={e=>{e.preventDefault();jump(h.index);}}>{h.text}</a>
     </li>)}</ul>
    </nav>
   </ReaderPane>}

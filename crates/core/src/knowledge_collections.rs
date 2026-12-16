@@ -220,6 +220,15 @@ mod tests {
         let foreign=add_collection(&mut c,&q,"Private",Value::Null);
         let record=add_note(&mut c,&p,"My database",child["id"].clone());
         let unfiled=add_note(&mut c,&p,"Another database",Value::Null);
+        for search in ["","data"] {
+            let tree=crate::dispatch(&mut c,"note.list",&json!({"projectId":p,"recordIndex":true,"query":search})).unwrap();
+            let entries=tree["items"].as_array().unwrap();
+            assert_eq!(entries.len(),2);
+            let filed=entries.iter().find(|r|r["id"]==record["id"]).unwrap();
+            assert_eq!(filed["collectionId"],child["id"]);
+            assert_eq!(filed["positionRevision"],"1");
+            assert_eq!(entries.iter().find(|r|r["id"]==unfiled["id"]).unwrap()["positionRevision"],"0");
+        }
         let cycle=json!({"projectId":p,"id":root["id"],"revision":root["revision"],"name":"Operations","parentId":child["id"]});
         assert!(dispatch(&mut c,"knowledge.collection.save",&cycle).is_err());
         let mut mv=json!({"projectId":p,"id":record["id"],"revision":"1","collectionId":foreign["id"]});

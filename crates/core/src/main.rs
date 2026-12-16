@@ -313,13 +313,26 @@ fn list_notes(c:&Connection,a:&Value)->Result<Value>{
     if let Some(collection)=collection{knowledge_collections::validate_collection(c,p,collection)?;}
     let scope="AND (NOT ?3 OR (SELECT collection_id FROM note_collection_positions WHERE note_id=n.id) IS ?4)";
     let terms:Vec<String>=q.split(|ch:char|!ch.is_alphanumeric()).filter(|v|!v.is_empty()).take(16).map(|v|format!("\"{}\"*",v)).collect();
+    // The desktop tree needs a compact, revision-pinned placement for every result.
+    let index=a.get("recordIndex").and_then(Value::as_bool).unwrap_or(false);
+    let columns=if index {
+        "n.id,n.title,n.kind,(SELECT collection_id FROM note_collection_positions WHERE note_id=n.id),COALESCE((SELECT revision FROM note_collection_positions WHERE note_id=n.id),0)".to_owned()
+    } else {
+        SUMMARY.split(',').map(|x|format!("n.{x}")).collect::<Vec<_>>().join(",")
+    };
+    let read=|row:&Row<'_>| -> rusqlite::Result<Value> {
+        if !index { return summary_row(row); }
+        Ok(json!({
+            "id":row.get::<_,String>(0)?, "title":row.get::<_,String>(1)?, "kind":row.get::<_,String>(2)?,
+            "collectionId":row.get::<_,Option<String>>(3)?, "positionRevision":row.get::<_,i64>(4)?.to_string()
+        }))
+    };
     let items=if !q.is_empty()&&!archived&&!terms.is_empty(){
-        let fields=SUMMARY.split(',').map(|x|format!("n.{x}")).collect::<Vec<_>>().join(",");
-        let mut st=c.prepare(&format!("SELECT {fields} FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid WHERE notes_fts MATCH ?1 AND n.project_id=?2 AND n.archived=0 {scope} ORDER BY bm25(notes_fts),n.updated_at DESC,n.id LIMIT ?5 OFFSET ?6"))?;
-        let rows=st.query_map(params![terms.join(" AND "),p,scoped,collection,limit+1,offset],summary_row)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
+        let mut st=c.prepare(&format!("SELECT {columns} FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid WHERE notes_fts MATCH ?1 AND n.project_id=?2 AND n.archived=0 {scope} ORDER BY bm25(notes_fts),n.updated_at DESC,n.id LIMIT ?5 OFFSET ?6"))?;
+        let rows=st.query_map(params![terms.join(" AND "),p,scoped,collection,limit+1,offset],read)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
     } else if archived && !q.is_empty() {
         let query = fold_search_text(q);
-        let mut st = c.prepare(&format!("SELECT {SUMMARY}, title||' '||summary||' '||body AS search_text FROM notes n
+        let mut st = c.prepare(&format!("SELECT {columns}, title||' '||summary||' '||body AS search_text FROM notes n
             WHERE project_id=?1 AND archived=?2 {scope} ORDER BY updated_at DESC,id"))?;
         let mut rows = st.query(params![p, archived, scoped, collection])?;
         let mut matches = Vec::new();
@@ -332,15 +345,15 @@ fn list_notes(c:&Connection,a:&Value)->Result<Value>{
                 skipped += 1;
                 continue;
             }
-            matches.push(summary_row(row)?);
+            matches.push(read(row)?);
             if matches.len() > limit as usize {
                 break;
             }
         }
         matches
     }else{
-        let mut st=c.prepare(&format!("SELECT {SUMMARY} FROM notes n WHERE project_id=?1 AND archived=?2 {scope} AND (?5='' OR instr(lower(title||' '||summary||' '||body),lower(?5))>0) ORDER BY updated_at DESC,id LIMIT ?6 OFFSET ?7"))?;
-        let rows=st.query_map(params![p,archived,scoped,collection,q,limit+1,offset],summary_row)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
+        let mut st=c.prepare(&format!("SELECT {columns} FROM notes n WHERE project_id=?1 AND archived=?2 {scope} AND (?5='' OR instr(lower(title||' '||summary||' '||body),lower(?5))>0) ORDER BY updated_at DESC,id LIMIT ?6 OFFSET ?7"))?;
+        let rows=st.query_map(params![p,archived,scoped,collection,q,limit+1,offset],read)?.collect::<rusqlite::Result<Vec<_>>>()?;rows
     };Ok(paged(items,limit,offset))
 }
 fn export_project(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<Value>{

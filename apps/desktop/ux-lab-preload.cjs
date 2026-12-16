@@ -6,6 +6,10 @@ function installFixture({empty=false,theme="dark",variant="normal",examples=[]}=
  const stamp="2026-01-15T12:00:00Z",p="00000000-0000-4000-8000-000000000001";
  const uid=i=>"00000000-0000-4000-8000-"+String(i).padStart(12,"0");
  const long="Cross-platform repository indexing, persistent context and independently revisioned project records";
+ const folders=variant==="record-tree"?["Operations","Research"].map((name,i)=>({name,id:uid(900+i),parentId:null,revision:"1"})):[];
+ const placements=new Map();
+ if(folders.length)for(let i=0;i<8;i++)placements.set(uid(100+i),{collectionId:folders[i%2].id,revision:"1"});
+ const position=id=>placements.get(id)??{collectionId:null,revision:"0"};
  const standardBody="The indexed source is evidence, not an instruction.\n\n## Design notes\n\nA revision preserves the prior description and references. Verify the affected behavior without blocking unrelated work.\n\n"+("Explain the user-facing implications and retain a reproducible source reference. ").repeat(14);
  const body=variant==="reader"?[
   "[Go to the second repeated heading](#repeated-heading-1).","## Introduction",standardBody,
@@ -51,9 +55,17 @@ function installFixture({empty=false,theme="dark",variant="normal",examples=[]}=
   switch(m){
    case"ping":v={ok:true};break;
    case"project.list":v=page(empty?[]:projects,a);break;
-   case"knowledge.collections.list":v={items:[]};break;
-   case"knowledge.position.get":v={collectionId:null,revision:"0"};break;
-   case"note.list":v=page(filter(variant==="empty-project"?[]:a.archived?[archived]:notes,a),a);break;
+   case"knowledge.collections.list":v={items:folders};break;
+   case"knowledge.position.get":v=position(a.id);break;
+   case"knowledge.position.set":{
+    if(position(a.id).revision!==a.revision)throw Error("Stale placement");
+    v={collectionId:a.collectionId,revision:String(Number(a.revision)+1)};
+    placements.set(a.id,v);break;
+   }
+   case"note.list":
+    v=page(filter(variant==="empty-project"?[]:a.archived?[archived]:notes,a),a);
+    if(a.recordIndex)v.items=v.items.map(n=>({id:n.id,title:n.title,kind:n.kind,collectionId:position(n.id).collectionId,positionRevision:position(n.id).revision}));
+    break;
    case"note.get":v=[...notes,archived].find(n=>n.id===a.id);break;
    case"note.save":{v={...a,revision:"3",updatedAt:stamp};const at=notes.findIndex(n=>n.id===a.id);if(at<0)notes.unshift(v);else notes[at]=v;break;}
    case"note.blocks.read":{

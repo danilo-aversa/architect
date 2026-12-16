@@ -1,6 +1,6 @@
 import {ChronologyPanel} from "./chronology-panel.js";
 import {OverviewDashboard as Overview, WorkspaceExperienceProvider, SpatialContractProvider, type DrawerTarget} from "./ui/index.js";
-import { PickerShortcutSetting, type PrototypeHost, renderComposition, workspaceComposition, chronologyComposition, linkCompositionSource, type StudioDocument, ArchitectShell, RecordTitleInput, ScrollableContent, Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, NavButton, ConnectionDot, Button, ButtonGroup, ListRow, Icon, ShellSurface, ModalWindow, WorkspacePage, Panel, type WorkspaceTabOptions, StatusBadge, statusTone, WorkspaceNavigation, useWorkspaceNavigation, AccordionSection, ActionMenu, MarkdownView, DocumentationWorkspace, DocumentReader, TreeView, type TreeNode, CollectionHeader, WorkspaceEmpty, Switch, RecordBody, RecordToolbar } from "./ui/index.js";
+import { PickerShortcutSetting, type PrototypeHost, renderComposition, workspaceComposition, chronologyComposition, linkCompositionSource, type StudioDocument, ArchitectShell, RecordTitleInput, ScrollableContent, Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, NavButton, ConnectionDot, Button, ButtonGroup, ListRow, Icon, ShellSurface, ModalWindow, WorkspacePage, Panel, type WorkspaceTabOptions, StatusBadge, statusTone, WorkspaceNavigation, useWorkspaceNavigation, AccordionSection, ActionMenu, MarkdownView, DocumentationWorkspace, DocumentReader, TreeView, CollectionHeader, WorkspaceEmpty, Switch, RecordBody, RecordToolbar } from "./ui/index.js";
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {createRoot} from "react-dom/client";
 import {ContextPanel} from "./context-panel";
@@ -11,7 +11,7 @@ import {RegisterPanel,type RegisterTarget} from "./register-panel";
 import {RepositoryPanel} from "./repository-panel";
 import {ArchitecturePanel} from "./architecture-panel";
 import {DocumentsPanel} from "./documents-panel";
-import {KnowledgeCollectionsDialog,knowledgeCollectionOptions,knowledgeCollectionTree,listKnowledgeCollections,type KnowledgeCollection,type NoteCollectionPosition} from "./knowledge-collections";
+import {KnowledgeCollectionsDialog,knowledgeCollectionOptions,knowledgeCollectionTree,orderedRecords,type IndexRecord,listKnowledgeCollections,type KnowledgeCollection,type NoteCollectionPosition} from "./knowledge-collections";
 import {GithubPanel} from "./github-panel";
 import {JanitorPanel} from "./janitor-panel";
 import type {JanitorStatus,JanitorPolicy} from "./janitor-panel";
@@ -23,7 +23,7 @@ type KnowledgeLink={id:string;relation:string;rationale:string;archived:boolean;
 type DecisionCandidate={id:string;title:string;revision:string};
 type DecisionLink={id:string;predecessorId:string;successorId:string;rationale:string;createdAt:string;correctedAt:string|null;correction:string|null;other:DecisionCandidate&{archived:boolean}};
 type TimelineItem={id:string;title:string;kind:string;summary:string;provenance:string;archived:boolean;date:string|null;superseded:boolean;sourceUrl?:string|null};
-type Summary=Omit<Note,"body">;type Page<T>={items:T[];nextOffset:number|null};type History={revision:string;updatedAt:string;archived:boolean};
+type Page<T>={items:T[];nextOffset:number|null};type History={revision:string;updatedAt:string;archived:boolean};
 declare global{interface Window{architect:PrototypeHost&{openDocumentLink?:(url:string)=>Promise<void>;captureUiScreen?:(input:{scenario:string;theme:"dark"|"light";viewport:string;interactive?:boolean})=>Promise<{opened?:boolean;createdAt?:string;scenario:string;version:string;mime?:string;hex?:string;imageSize?:{width:number;height:number};theme?:string;source?:string}>;windowAction:(action:"minimize"|"maximize"|"close"|"fullscreen"|"state")=>Promise<void|{maximized:boolean;fullscreen:boolean}>;call:<T=any>(m:string,p?:Record<string,unknown>)=>Promise<T>;gitWorktreeMetadata:(projectId:string,approve:boolean)=>Promise<import("./repository-panel.js").GitHead|null>;chooseRoot:()=>Promise<string|null>;importUiDesignPack:(p:string)=>Promise<{version:string;created:{id:string}[];skipped:string[]}>;importUiBundle:(p:string)=>Promise<{imported:number;skipped:number;relationships:number;skippedRelationships:number;assets:number}|null>;exportUiBundle:(p:string)=>Promise<{exported:boolean;entities:number;history:number;relationships:number;assets:number;includedAssets:boolean}|null>;importUiEvidence:(p:string)=>Promise<{hash:string;caption:string;observations:string;theme:string;viewport:string}|null>;importUiImage:(p:string)=>Promise<{hash:string;mime:string;width:number;height:number;size:number}|null>;exportPortableProject:(id:string)=>Promise<{exported:boolean;bytes?:number}>;importPortableProject:()=>Promise<{imported:boolean;project:Project}|null>;exportProject:(id:string)=>Promise<{exported:boolean}>;importRegister:(p:string,delimiter:string)=>Promise<{register:{id:string};registers?:Array<{id:string}>;rows:number;imported:boolean}|null>;exportRegister:(p:string,r:string)=>Promise<{exported:boolean;rows?:number}>;importDocument:(p:string)=>Promise<{document:{id:string;projectId:string;title:string;summary:string;revision:string|null;archived:boolean;origin?:string|null};alreadyImported:boolean;sections?:number}|null>;exportDocument:(p:string,d:string)=>Promise<{exported:boolean}>;dataPath:()=>Promise<string>;storageInfo:()=>Promise<{root:string;paths:Record<string,string>;locator:string;notice?:string}>;janitorStatus:()=>Promise<JanitorStatus>;janitorRun:()=>Promise<JanitorStatus>;janitorPolicy:(value:JanitorPolicy)=>Promise<JanitorStatus>;storageChange:(category:string)=>Promise<{opened:boolean}>;backup:()=>Promise<{saved:boolean;bytes?:number;projects?:number}>;restoreCopy:()=>Promise<{restored:boolean;directory:string;projects:number;bytes:number}|null>;openRestored:()=>Promise<{opened:boolean}>;openWorkspace:()=>Promise<{opened:boolean}>;copyText:(text:string)=>Promise<boolean>;githubDetail:(p:string,request:Record<string,unknown>)=>Promise<unknown>;githubSync:(p:string,request:Record<string,unknown>)=>Promise<unknown>;githubForgetToken:(p:string)=>Promise<boolean>;githubDetach:(p:string,revision:string)=>Promise<{detached:boolean}>;workerList:(p:string,mode:"local"|"remote")=>Promise<McpStatus[]>;workerEnable:(p:string,scope:Record<string,unknown>,mode:"local"|"remote")=>Promise<McpStatus>;workerDisable:(id:string)=>Promise<boolean>;tunnelStatus:()=>Promise<TunnelStatus>;tunnelChoose:()=>Promise<string|null>;tunnelConfigure:(input:TunnelSettings)=>Promise<TunnelStatus>;tunnelAction:(action:"start"|"stop"|"restart")=>Promise<TunnelStatus>;onTunnelStatus:(fn:(s:TunnelStatus)=>void)=>()=>void;mcpSelectProject:(projectId:string|null)=>Promise<{errors:string[]}>;mcpStatus:(mode?:"local"|"remote")=>Promise<McpStatus>;mcpEnable:(p:string,w:boolean,scope?:{collaboration:boolean;planShared?:boolean;registerId:string|null;registerWrite:boolean;remoteAcknowledged?:boolean;repositoryScope?:string|null;rememberRepository?:boolean;architectureShared?:boolean;architectureWrite?:boolean;uiLab?:boolean;documentId?:string|null;documentWrite?:boolean;direction?:boolean;githubScope?:string|null;githubEvidence?:boolean},mode?:"local"|"remote")=>Promise<McpStatus>;mcpDisable:(mode?:"local"|"remote")=>Promise<McpStatus>;onMcpStatus:(fn:(s:McpStatus)=>void)=>()=>void;onArchitectureChanged:(fn:(change:{projectId:string;id:string;kind?:string;revision:string;fromId:string|null})=>void)=>()=>void;onCollaborationChanged:(fn:(change:{projectId:string;kind:"work"|"chat";id:string;revision:string;retiredConversationId?:string})=>void)=>()=>void;onDocumentChanged:(fn:(change:{projectId:string;documentId:string;id:string;revision:string})=>void)=>()=>void;onRegisterChanged:(fn:(change:{projectId:string;registerId:string;rowId?:string;columnId?:string;revision?:string})=>void)=>()=>void;onKnowledgeChanged:(fn:(change:{projectId:string;id:string;revision:string})=>void)=>()=>void;onUnavailable:(fn:()=>void)=>()=>void}}}
 const api=window.architect,kinds=["Note","Requirement","Feature","Decision","Problem","Solution","Glossary","Event","Rule"];
 const fresh=(p:string):Note=>({id:crypto.randomUUID(),projectId:p,title:"",kind:"Note",summary:"",body:"",provenance:"Declared",visibility:"Local",revision:null,archived:false});
@@ -49,7 +49,7 @@ function App(){
  const [connections,setConnections]=useState<Partial<Record<"local"|"remote",McpStatus>>>({});
  const [lastRequest,setLastRequest]=useState<Record<string,{mode:string;at:string}>>({});
  const [projects,setProjects]=useState<Project[]>([]),[project,setProject]=useState<Project|null>(null),[projectMore,setProjectMore]=useState<number|null>(null);
- const [notes,setNotes]=useState<Summary[]>([]),[more,setMore]=useState<number|null>(null),[query,setQuery]=useState(""),[archive,setArchive]=useState(false);
+ const [notes,setNotes]=useState<IndexRecord[]>([]),[query,setQuery]=useState(""),[archive,setArchive]=useState(false);
  const [notesPending,setNotesPending]=useState(false),[notesError,setNotesError]=useState("");
  const [collections,setCollections]=useState<{projectId:string;items:KnowledgeCollection[]}|null>(null);
  const [collectionSelection,setCollectionSelection]=useState<{projectId:string;value:string}|null>(null);
@@ -194,23 +194,37 @@ function App(){
    .catch(reason=>{if(request===positionRequest.current)fail(reason);});
   return()=>{positionRequest.current++;};
  },[note?.id,note?.projectId,note?.revision,positionReload]);
- useEffect(()=>{const t=setTimeout(()=>void loadNotes(project,query,archive,0),180);return()=>{clearTimeout(t);listReq.current++;}},[project?.id,query,archive,collectionFilter]);
+ useEffect(()=>{const t=setTimeout(()=>void loadNotes(project,query,archive,0),180);return()=>{clearTimeout(t);listReq.current++;}},[project?.id,query,archive]);
  useEffect(()=>api.onKnowledgeChanged(change=>{
   if(change.projectId!==project?.id)return;
   void loadNotes(project,query,archive,0);
   if(note?.id!==change.id)return;
   if(knowledgeDirty||blockEditorOpen.current||busy){setMessage(sharedNoteDraftNotice);return;}
   void selectNote(change.id,false,true);
- }),[project?.id,query,archive,collectionFilter,note?.id,knowledgeDirty,busy]);
+ }),[project?.id,query,archive,note?.id,knowledgeDirty,busy]);
  function fail(e:unknown){setError(e instanceof Error?e.message:String(e));}
  async function boot(){setError("");try{await api.call("ping");const p=await api.call<Page<Project>>("project.list",{limit:40});setProjects(p.items);setProjectMore(p.nextOffset);const selected=p.items.find(x=>x.id===localStorage.getItem("architect-selected-project"))||p.items[0]||null;const scope=await api.mcpSelectProject(selected?.id??null);setProject(selected);setReady(true);if(scope.errors.length)setMessage(scope.errors.join("; "));}catch(e){setReady(false);fail(e);}}
  async function refreshProjects(){const p=await api.call<Page<Project>>("project.list",{limit:40});setProjects(p.items);setProjectMore(p.nextOffset);}
- async function loadNotes(p:Project|null,q:string,a:boolean,offset:number){const token=++listReq.current;if(!p){setNotes([]);setMore(null);setNotesPending(false);return;}setNotesPending(true);setNotesError("");try{const r=await api.call<Page<Summary>>("note.list",{projectId:p.id,query:q,archived:a,limit:40,offset,
-  ...(collectionFilter?{collectionId:collectionFilter==="unfiled"?null:collectionFilter}:{})});
-  if(token===listReq.current){setNotes(v=>offset?[...v,...r.items]:r.items);setMore(r.nextOffset);}}catch(e){if(token===listReq.current){setNotesError(e instanceof Error?e.message:String(e));fail(e);}}finally{if(token===listReq.current)setNotesPending(false);}}
+ async function loadNotes(p:Project|null,q:string,a:boolean,offset:number){
+  const token=++listReq.current;
+  if(!p){setNotes([]);setNotesPending(false);return;}
+  setNotesPending(true);setNotesError("");
+  try{
+   const records=new Map<string,IndexRecord>();
+   for(;;){
+    const page=await api.call<Page<IndexRecord>>("note.list",{projectId:p.id,query:q,archived:a,limit:100,offset,recordIndex:true});
+    if(token!==listReq.current)return;
+    for(const entry of page.items)records.set(entry.id,entry);
+    if(page.nextOffset===null||page.nextOffset<=offset)break;
+    offset=page.nextOffset;
+   }
+   setNotes(orderedRecords(p.id,[...records.values()]));
+  }catch(e){if(token===listReq.current){setNotesError(e instanceof Error?e.message:String(e));fail(e);}}
+  finally{if(token===listReq.current)setNotesPending(false);}
+ }
  function discard(){return !(knowledgeDirty||blockEditorOpen.current)||window.confirm("Discard unsaved changes?");}
  function clear(){setPreviewId(null);setReadingEdit(false);detailReq.current++;setNote(null);setDirty(false);setHistory(null);setOld(null);}
- async function switchProject(p:Project){if(busy||!discard())return;setBusy(true);try{const scope=await api.mcpSelectProject(p.id);clear();setProject(p);setQuery("");setArchive(false);setNotes([]);setMore(null);if(scope.errors.length)setMessage(scope.errors.join("; "));}catch(e){fail(e);}finally{setBusy(false);}}
+ async function switchProject(p:Project){if(busy||!discard())return;setBusy(true);try{const scope=await api.mcpSelectProject(p.id);clear();setProject(p);setQuery("");setArchive(false);setNotes([]);if(scope.errors.length)setMessage(scope.errors.join("; "));}catch(e){fail(e);}finally{setBusy(false);}}
  async function selectNote(id:string,confirmed=false,refresh=false){
   if(busy||!project||(!confirmed&&!discard()))return;
   const token=++detailReq.current,version=draftVersion.current;
@@ -349,15 +363,39 @@ function App(){
  const linkedArchitecture=note&&links?.noteId===note.id&&<Layout className="arch-block"><Layout className="context-tools"><Text as="h2">Linked architecture</Text><Button icon="refresh" disabled={linksBusy} onClick={()=>loadLinks()}>Refresh links</Button></Layout>
  {links.items.map(link=><ListRow key={link.id} disabled={busy} onClick={()=>{setArchitectureDomain(link.kind==="UI pattern"?"ui":"model");setArchitectureTarget({id:link.entityId,archived:link.entityArchived});setArchitectureOpen(true);}}><Text as="strong">{link.name}</Text><Text as="small">{link.kind} · {link.status} · {link.relation}{link.archived?" · archived link":""}{link.entityArchived?" · archived entity":""}</Text>{link.rationale&&<Text as="p">{link.rationale}</Text>}</ListRow>)}
  {!links.items.length&&<Text as="p" className="muted">No linked architecture.</Text>}{links.nextOffset!==null&&<Button icon="down" disabled={linksBusy} onClick={()=>loadLinks(links.nextOffset!)}>More links</Button>}</Layout>;
- const noteNodes:TreeNode[]=notes.map(n=>({id:"record:"+n.id,label:n.title,icon:n.kind==="Decision"?"check":n.kind==="Event"?"clock":"file",disabled:busy}));
- const noteScope=collectionFilter||"all";
- const collectionTree=knowledgeCollectionTree(activeCollections??[],noteScope,noteNodes);
+ const collectionTree=knowledgeCollectionTree(activeCollections??[],notes,busy,!!query.trim());
  function chooseKnowledgeNode(id:string){
   if(id.startsWith("record:")){void selectNote(id.slice(7));return;}
-  if(!discard())return;
-  clear();
-  if(id!==noteScope){setNotes([]);setMore(null);setNotesPending(true);}
-  if(project)setCollectionSelection({projectId:project.id,value:id==="all"?"":id});
+  if(project)setCollectionSelection({projectId:project.id,value:id==="unfiled"?"":id});
+ }
+ async function dropRecord(source:string,target:string,after:boolean){
+  if(!project||busy||archive||query.trim()||notesPending||source===target)return;
+  const moving=notes.find(n=>"record:"+n.id===source);
+  const anchor=notes.find(n=>"record:"+n.id===target);
+  if(!moving||(!anchor&&target!=="unfiled"&&!activeCollections?.some(c=>c.id===target)))return;
+  const collectionId=anchor?anchor.collectionId:target==="unfiled"?null:target;
+  const next=notes.filter(n=>n!==moving);
+  const index=anchor?next.indexOf(anchor)+Number(after):next.length;
+  setBusy(true);
+  try{
+   let positionRevision=moving.positionRevision;
+   if(collectionId!==moving.collectionId){
+    const position=await api.call<NoteCollectionPosition>("knowledge.position.set",{
+     projectId:project.id,id:moving.id,collectionId,revision:positionRevision
+    });
+    positionRevision=position.revision;
+    if(note?.id===moving.id){
+     positionRequest.current++;
+     setNotePosition({noteId:moving.id,value:position});
+    }
+   }
+   next.splice(index,0,{...moving,collectionId,positionRevision});
+   setNotes(next);
+   localStorage.setItem("architect-record-order:"+project.id,JSON.stringify(next.map(n=>n.id)));
+  }catch(reason){
+   fail(reason);setPositionReload(count=>count+1);
+   await loadNotes(project,query,archive,0);
+  }finally{setBusy(false);}
  }
  function recordBreadcrumbs(){
   const byId=new Map((activeCollections??[]).map(item=>[item.id,item]));
@@ -379,11 +417,10 @@ function App(){
    ]}/>}
   </CollectionHeader>{searchOpen&&<FieldLabel className="search"><Icon name="search"/><FieldInput autoFocus aria-label="Search knowledge" placeholder="Search knowledge" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>}</Layout>
   <Layout className="notes-list"><TreeView fileTree key={project.id+":"+archive} nodes={collectionTree} label="Record index" storageKey={"architect-record-tree:"+project.id}
-   selected={note?.revision?"record:"+note.id:noteScope} revealId={query.trim()?noteScope:undefined} onSelect={chooseKnowledgeNode}/>
+   selected={note?.revision?"record:"+note.id:collectionFilter} searching={!!query.trim()} onSelect={chooseKnowledgeNode}
+   onMove={archive||busy||notesPending||query.trim()||!activeCollections?undefined:dropRecord}/>
    {notesError&&<Text as="p" role="alert">{notesError}</Text>}
    {notesPending&&!notes.length&&<Text as="p" role="status">Loading records…</Text>}
-   {!notesPending&&!notesError&&(query||collectionFilter)&&!notes.length&&<Text className="list-empty">No matching records</Text>}
-   {more!==null&&<Button variant="link" icon="down" onClick={()=>loadNotes(project,query,archive,more)}>Load more</Button>}
   </Layout>
  </Layout>:null;
  const knowledgeReader=project?(<Layout as="section" className="editor knowledge-editor">{!note?<WorkspaceEmpty icon="library" message={notesPending&&!notes.length?"Loading records…":archive?"No record selected":notes.length?"Select a record":"No records"} loading={notesPending&&!notes.length}/>:!readingEdit&&note.revision&&!archive?<>

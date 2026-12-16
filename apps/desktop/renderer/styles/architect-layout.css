@@ -861,7 +861,12 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .ar-reader-outline li[data-level="1"]{padding-inline-start:8px}
 .ar-reader-outline li[data-level="2"]{padding-inline-start:16px}
 .ar-reader-outline li[data-level="3"]{padding-inline-start:24px}
+.ar-outline-handle { position:absolute; inset:0 auto 0 0; width:8px; z-index:3; cursor:col-resize; touch-action:none; user-select:none }
+.ar-outline-handle::after { content:""; position:absolute; inset:calc(50% - 18px) auto auto 1px; width:3px; height:36px; border-radius:3px; background:var(--wb-border) }
+.ar-outline-handle:is(:hover,:active,:focus-visible)::after { background:var(--wb-accent); height:100%; top:0 }
+.ar-reader-outline ul { grid-template-columns:minmax(0,1fr) }
 .ar-reader-outline a{
+ white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
  display:block;color:var(--wb-secondary);padding:5px 8px;border-radius:var(--wb-radius-sm);
  font-size:var(--wb-detail);line-height:1.38;text-decoration:none;overflow-wrap:anywhere;transition:background-color var(--ar-motion,140ms),color var(--ar-motion,140ms);
 }
@@ -1071,10 +1076,11 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .ar-reader-pane[data-side=index][data-compact=false] .knowledge-index .ar-collection-actions { padding-inline-end:36px }
 .ar-reader-pane-scroll .knowledge-index .notes-list { min-block-size:0; overflow:auto; padding:6px; scrollbar-gutter:stable }
 .wb-shell .wb-tree[data-file-tree] { --wb-tree-row-height:32px }
-.wb-tree[data-file-tree] .wb-tree-row { display:flex; align-items:center; min-inline-size:0 }
-.wb-shell .wb-tree[data-file-tree] .wb-tree-row>.wb-icon-button {
- flex:0 0 24px; min-inline-size:24px; inline-size:24px; block-size:28px; padding:0; border:0;
-}
+.wb-tree[data-file-tree] .wb-tree-leaf[draggable=true] { cursor:grab }
+.wb-shell .wb-tree[data-file-tree] .wb-drop-root { position:sticky; inset-block-end:0; z-index:1; background:var(--wb-raised); color:var(--wb-accent) }
+.wb-shell .wb-tree[data-file-tree] .wb-tree-leaf[data-drop=inside] { background:var(--wb-selection); outline:1px solid var(--wb-accent); outline-offset:-1px }
+.wb-tree[data-file-tree] [data-drop=before] { box-shadow:inset 0 2px var(--wb-accent) }
+.wb-tree[data-file-tree] [data-drop=after] { box-shadow:inset 0 -2px var(--wb-accent) }
 .wb-shell .wb-tree[data-file-tree] .wb-tree-leaf {
  min-inline-size:0; flex:1 1 auto; block-size:var(--wb-tree-row-height); min-block-size:var(--wb-tree-row-height);
  padding:0 6px; gap:7px; border:0; text-decoration:none; text-align:start; overflow:hidden;
@@ -1083,10 +1089,10 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .wb-shell .wb-tree[data-file-tree] .wb-tree-label {
  display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; overflow-wrap:normal;
 }
-.wb-shell .wb-tree[data-file-tree] ul ul { margin-inline-start:12px; padding-inline-start:12px }
+.wb-shell .wb-tree[data-file-tree] ul ul { margin-inline-start:13px; padding-inline-start:10px }
 .wb-shell .wb-tree[data-file-tree] ul ul>li::before,
 .wb-shell .wb-tree[data-file-tree] ul ul>li::after {
- display:block; inset-inline-start:-12px; inline-size:11px; pointer-events:none; opacity:.72;
+ display:block; inset-inline-start:-10px; inline-size:10px; pointer-events:none; opacity:.72;
 }
 
 /* Shared control geometry for the Knowledge toolbar, menus and forms. */
