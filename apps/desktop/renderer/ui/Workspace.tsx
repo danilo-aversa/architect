@@ -52,9 +52,9 @@ export function ReaderPane({side,label,children}:{side:"index"|"outline";label:s
  const triggerLabel=(compact?"":shown?"Hide ":"Show ")+label;
  return <div className="ar-reader-pane" data-side={side} data-compact={compact} data-shown={shown}>
   <div className="ar-reader-pane-tools">
-   <Button size="small" variant="outline" presentation={!compact&&shown?"icon":"standard"}
-    icon={side==="index"?"library":"office"} aria-label={triggerLabel} title={triggerLabel} aria-expanded={compact?popped:shown} aria-controls={id}
-    popoverTarget={compact?id:undefined} onClick={compact?undefined:()=>setShown(v=>!v)}>{!compact&&shown?null:triggerLabel}</Button>
+   <Button size="small" variant="outline" presentation={!compact&&(shown||side==="index")?"icon":"standard"}
+    icon={side==="index"?(shown&&!compact?"panelClose":"panelOpen"):"office"} aria-label={triggerLabel} title={triggerLabel} aria-expanded={compact?popped:shown} aria-controls={id}
+    popoverTarget={compact?id:undefined} onClick={compact?undefined:()=>setShown(v=>!v)}>{!compact&&(shown||side==="index")?null:triggerLabel}</Button>
   </div>
   <div id={id} className="ar-reader-pane-scroll" popover={compact?"auto":undefined}
    hidden={!compact&&!shown} onToggle={event=>setPopped(event.currentTarget.matches(":popover-open"))}

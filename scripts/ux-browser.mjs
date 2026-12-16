@@ -418,6 +418,16 @@ async function readerListStates(){
  const search=await contextFor({width:1320,height:850},"dark");
  try{
   await boot(search.p);await click(search.p,"Knowledge");await pick(search.p,/Fixture decision/);
+  await click(search.p,"Hide Record index");
+  assert.equal(await search.p.locator(".ar-reader-pane[data-side=index]:has(.knowledge-index)").evaluate(el=>el.clientWidth),0);
+  await click(search.p,"Show Record index");
+  const tree=search.p.getByRole("navigation",{name:"Record index",exact:true});
+  await tree.getByRole("button",{name:"Collapse All records",exact:true}).click();
+  await tree.getByRole("button",{name:"Expand All records",exact:true}).click();
+  assert.ok(await tree.locator(".wb-tree-label").evaluateAll(labels=>labels.length>0&&labels.every(el=>{
+   const style=getComputedStyle(el);
+   return style.whiteSpace==="nowrap"&&style.textOverflow==="ellipsis"&&el.scrollWidth>=el.clientWidth;
+  })));
   await click(search.p,"Search knowledge");await field(search.p,"Search knowledge").fill("Fixture standing rule");
   const result=search.p.getByRole("navigation",{name:"Record index",exact:true}).getByRole("button",{name:"Fixture standing rule",exact:true});
   await result.waitFor();await result.click();

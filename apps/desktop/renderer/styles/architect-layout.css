@@ -1049,3 +1049,90 @@ input.studio-observed-control,select.studio-observed-control{display:block}
  .wb-shell .top>.brand>b,.wb-shell .top>.brand::after{display:none}
  .wb-shell .top>.brand>.wb-icon{inline-size:30px;block-size:30px}
 }
+
+/* Keep the index toggle in the header even when its column is closed. */
+.ar-document-workspace { position:relative }
+.ar-document-workspace>.ar-reader-pane[data-compact=false][data-shown=false] {
+ inline-size:0; border:0; overflow:visible; background:transparent;
+}
+.ar-document-workspace>.ar-reader-pane[data-compact=false][data-shown=false]>.ar-reader-pane-tools {
+ position:absolute; inset:0 auto auto 10px; height:54px; padding:0; z-index:2;
+}
+.ar-reader-pane[data-compact=false][data-shown=false]+:is(.editor,.docs-detail)>.ar-record-toolbar {
+ padding-inline-start:52px;
+}
+.ar-reader-pane[data-compact=false]:has(.knowledge-index)>.ar-reader-pane-tools { inset:10px 12px auto auto }
+.ar-reader-pane-scroll:has(>.knowledge-index) { scrollbar-gutter:auto; overflow:hidden; flex:1 }
+.ar-reader-pane[data-compact=true]>.ar-reader-pane-scroll:has(>.knowledge-index) { block-size:calc(100dvh - var(--ar-reader-drawer-top) - 42px) }
+.knowledge-index.collection { block-size:100%; min-block-size:0 }
+.knowledge-index .collection-head { padding:8px 12px; gap:6px }
+.ar-reader-pane[data-side=index] .knowledge-index .collection-head { padding-block-start:8px }
+.ar-reader-pane[data-side=index] .knowledge-index .ar-collection-header { margin:0 }
+.ar-reader-pane[data-side=index][data-compact=false] .knowledge-index .ar-collection-actions { padding-inline-end:36px }
+.ar-reader-pane-scroll .knowledge-index .notes-list { min-block-size:0; overflow:auto; padding:6px; scrollbar-gutter:stable }
+.wb-shell .wb-tree[data-file-tree] { --wb-tree-row-height:32px }
+.wb-tree[data-file-tree] .wb-tree-row { display:flex; align-items:center; min-inline-size:0 }
+.wb-shell .wb-tree[data-file-tree] .wb-tree-row>.wb-icon-button {
+ flex:0 0 24px; min-inline-size:24px; inline-size:24px; block-size:28px; padding:0; border:0;
+}
+.wb-shell .wb-tree[data-file-tree] .wb-tree-leaf {
+ min-inline-size:0; flex:1 1 auto; block-size:var(--wb-tree-row-height); min-block-size:var(--wb-tree-row-height);
+ padding:0 6px; gap:7px; border:0; text-decoration:none; text-align:start; overflow:hidden;
+}
+.wb-tree[data-file-tree] .wb-tree-label-anchor { align-items:center; overflow:hidden }
+.wb-shell .wb-tree[data-file-tree] .wb-tree-label {
+ display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; overflow-wrap:normal;
+}
+.wb-shell .wb-tree[data-file-tree] ul ul { margin-inline-start:12px; padding-inline-start:12px }
+.wb-shell .wb-tree[data-file-tree] ul ul>li::before,
+.wb-shell .wb-tree[data-file-tree] ul ul>li::after {
+ display:block; inset-inline-start:-12px; inline-size:11px; pointer-events:none; opacity:.72;
+}
+
+/* Shared control geometry for the Knowledge toolbar, menus and forms. */
+.wb-shell :is(.knowledge-index .ar-collection-actions,.knowledge-editor>.ar-record-toolbar,.ar-reader-pane[data-side=index]>.ar-reader-pane-tools,.knowledge-collections) .wb-button:not([data-variant=link]) {
+ --wb-button-height:30px; min-block-size:30px; block-size:30px; justify-content:center; border-radius:6px;
+}
+.wb-shell :is(.knowledge-index .ar-collection-actions,.knowledge-editor>.ar-record-toolbar,.ar-reader-pane[data-side=index]>.ar-reader-pane-tools,.knowledge-collections) .wb-icon-button {
+ min-inline-size:30px; inline-size:30px; padding:0; flex:none;
+}
+.wb-shell :is(.knowledge-index .ar-collection-actions,.knowledge-editor>.ar-record-toolbar,.ar-reader-pane[data-side=index]>.ar-reader-pane-tools,.knowledge-collections) .wb-button:not([data-variant=primary],[data-variant=link],:hover,:active) {
+ background:var(--wb-surface); border:1px solid var(--wb-border-subtle); color:var(--wb-secondary);
+}
+.wb-shell :is(.knowledge-collections,.knowledge-editor .record-editor) .wb-input:not(.record-title) {
+ min-inline-size:0; inline-size:100%; border-radius:6px; background-color:var(--wb-surface);
+}
+.wb-shell :is(.knowledge-collections,.knowledge-editor .record-editor) .wb-input:not(.record-title,:focus,:hover,:invalid) { border-color:var(--wb-border-subtle) }
+.wb-shell :is(.knowledge-collections,.knowledge-editor .record-editor) :is(select,input).wb-input {
+ block-size:34px; padding-inline:10px; text-overflow:ellipsis;
+}
+.knowledge-collection-picker { display:flex; align-items:end; gap:10px; padding-bottom:18px; border-bottom:1px solid var(--wb-border-subtle) }
+.wb-shell .knowledge-collection-picker>.wb-button { block-size:34px }
+.knowledge-collection-picker>.ar-field-label { flex:1 }
+.knowledge-collection-form { display:grid; gap:14px; padding-block:16px 4px }
+.knowledge-collection-form h3 { margin:0; font-size:var(--wb-body) }
+.knowledge-location { color:var(--wb-secondary); font-size:var(--wb-detail); overflow-wrap:anywhere }
+.knowledge-collection-form [role=alert] { color:var(--wb-danger); overflow-wrap:anywhere }
+.knowledge-editor .editor-scroll { padding:18px clamp(14px,3vw,42px) 32px }
+.knowledge-editor .record-editor { gap:16px; max-inline-size:900px }
+.wb-shell .knowledge-editor .record-editor .record-title {
+ margin:0; line-height:1.25; min-block-size:44px; padding:5px 0; field-sizing:content; resize:none;
+}
+.wb-shell .knowledge-editor .record-editor>.metadata {
+ grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; padding-block:12px;
+ border-block:1px solid var(--wb-border-subtle);
+}
+.wb-shell .knowledge-editor .record-editor>.edit-label { margin:0 }
+.wb-shell .knowledge-editor .record-editor .summary-input { min-block-size:62px; block-size:62px }
+.knowledge-writing { display:grid; gap:6px; grid-template-columns:minmax(0,1fr) }
+.knowledge-writing-head { display:flex; align-items:center; justify-content:space-between; color:var(--wb-secondary); font-size:var(--wb-detail); font-weight:500 }
+.wb-shell .knowledge-editor .record-editor .body-input,.knowledge-preview {
+ min-block-size:clamp(240px,38vh,520px); padding:14px; line-height:1.65; tab-size:2;
+}
+.knowledge-preview { border:1px solid var(--wb-border-subtle); border-radius:6px; overflow-wrap:anywhere; overflow:auto }
+@container (max-width:680px) {
+ .wb-shell .knowledge-editor .record-editor>.metadata { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@container (max-width:340px) {
+ .wb-shell .knowledge-editor .record-editor>.metadata { grid-template-columns:minmax(0,1fr) }
+}

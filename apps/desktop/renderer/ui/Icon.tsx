@@ -1,6 +1,7 @@
 import { type ComponentPropsWithoutRef } from "react";
 import { Tooltip } from "./Tooltip.js";
 import {
+  PanelLeftClose, PanelLeftOpen,
   Archive, Bell, BookOpen, Boxes, Brain, Check,
   ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleQuestionMark,
   CircleX, Clock, CodeXml, Copy, Download, Ellipsis,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 
 export const icons = {
+  panelClose: PanelLeftClose, panelOpen: PanelLeftOpen,
   grip: GripVertical, picker: MousePointer2, folder: Folder, file: File,
   copy: Copy, save: Save, edit: SquarePen, remove: Trash2,
   success: CircleCheck, error: CircleX, help: CircleQuestionMark, bell: Bell,
@@ -35,7 +37,7 @@ type Tone = "info" | "success" | "warning" | "danger";
 
 export function Icon({ name, size = "standard", tone, busy = false, instanceId }: { instanceId?:string; name: IconName; size?: "standard" | "navigation"; tone?: Tone; busy?: boolean }) {
   const Glyph = icons[name];
-  return <Glyph strokeWidth={1.75} data-composition-id={instanceId} className="wb-icon" data-icon-name={name} data-size={size} data-tone={tone} data-busy={busy || undefined} aria-hidden="true" focusable="false" />;
+  return <Glyph strokeWidth={2} data-composition-id={instanceId} className="wb-icon" data-icon-name={name} data-size={size} data-tone={tone} data-busy={busy || undefined} aria-hidden="true" focusable="false" />;
 }
 
 type ButtonProps = Omit<ComponentPropsWithoutRef<"button">, "children" | "title" | "aria-label">;

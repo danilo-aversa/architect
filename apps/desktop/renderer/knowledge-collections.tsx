@@ -49,6 +49,17 @@ export function KnowledgeCollectionsDialog({projectId,items,onChange,onClose}:{
  const [draft,setDraft]=useState<CollectionDraft>(()=>({id:crypto.randomUUID(),name:"",parentId:null}));
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
  const choices=knowledgeCollectionOptions(items);
+ const byId=new Map(items.map(item=>[item.id,item]));
+ function validParent(item:KnowledgeCollection){
+  const seen=new Set([draft.id]);
+  let cursor:KnowledgeCollection|undefined=item;
+  while(cursor){
+   if(seen.has(cursor.id))return false;
+   seen.add(cursor.id);
+   cursor=cursor.parentId?byId.get(cursor.parentId):undefined;
+  }
+  return true;
+ }
  const original=items.find(item=>item.id===draft.id);
  const dirty=draft.name!==(original?.name??"")||draft.parentId!==(original?.parentId??null);
  useEffect(()=>{
@@ -90,12 +101,12 @@ export function KnowledgeCollectionsDialog({projectId,items,onChange,onClose}:{
   }
   finally{setBusy(false);}
  }
- return <ModalWindow open title="Manage collections" onClose={close} closeDisabled={busy}
+ return <ModalWindow open title="Manage collections" className="knowledge-collections" onClose={close} closeDisabled={busy}
   footer={<>
    <Button icon="check" onClick={close} disabled={busy}>Done</Button>
-   <Button icon="save" variant="primary" onClick={()=>void save()} disabled={busy||!draft.name.trim()}>Save collection</Button>
+   <Button icon="save" variant="primary" onClick={()=>void save()} disabled={busy||!dirty||!draft.name.trim()}>Save collection</Button>
   </>}>
-  <Layout className="arch-block">
+  <Layout className="knowledge-collection-picker">
    <FieldLabel>Collection
     <FieldSelect aria-label="Collection to edit" value={draft.revision?draft.id:""} disabled={busy}
      onChange={event=>choose(event.target.value)}>
@@ -103,17 +114,22 @@ export function KnowledgeCollectionsDialog({projectId,items,onChange,onClose}:{
      {choices.map(item=><FieldOption key={item.id} value={item.id}>{item.path}</FieldOption>)}
     </FieldSelect>
    </FieldLabel>
+   <Button icon="add" disabled={busy||(!draft.revision&&!dirty)} onClick={()=>choose("")}>New</Button>
+  </Layout>
+  <Layout className="knowledge-collection-form">
+   <Text as="h3">{draft.revision?"Edit collection":"New collection"}</Text>
    <FieldLabel>Name
-    <FieldInput aria-label="Collection name" value={draft.name} disabled={busy} maxLength={128}
+    <FieldInput placeholder="Collection name" aria-label="Collection name" value={draft.name} disabled={busy} maxLength={128}
      onChange={event=>setDraft({...draft,name:event.target.value})}/>
    </FieldLabel>
    <FieldLabel>Parent collection
     <FieldSelect aria-label="Parent collection" value={draft.parentId??""} disabled={busy}
      onChange={event=>setDraft({...draft,parentId:event.target.value||null})}>
      <FieldOption value="">Project root</FieldOption>
-     {choices.filter(item=>item.id!==draft.id).map(item=><FieldOption key={item.id} value={item.id}>{item.path}</FieldOption>)}
+     {choices.filter(validParent).map(item=><FieldOption key={item.id} value={item.id}>{item.path}</FieldOption>)}
     </FieldSelect>
    </FieldLabel>
+   {draft.name.trim()&&<Text className="knowledge-location" role="status">{choices.find(item=>item.id===draft.parentId)?.path??"Project root"} / {draft.name.trim()}</Text>}
    {error&&<Text as="p" role="alert">{error}</Text>}
   </Layout>
  </ModalWindow>;

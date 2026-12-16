@@ -60,6 +60,7 @@ function App(){
  const collectionFilter=collectionSelection?.projectId===project?.id?collectionSelection?.value??"":"";
  const activeCollections=collections?.projectId===project?.id?collections?.items:undefined;
  const collectionChoices=useMemo(()=>knowledgeCollectionOptions(activeCollections??[]),[activeCollections]);
+ const [previewId,setPreviewId]=useState<string|null>(null);
  const [readingEdit,setReadingEdit]=useState(false),[searchOpen,setSearchOpen]=useState(false);
  const [knowledgeCaret,setKnowledgeCaret]=useState<{id:string;offset:number}>();
  const [note,setNote]=useState<Note|null>(null),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[message,setMessage]=useState(""),[ready,setReady]=useState(false);
@@ -208,7 +209,7 @@ function App(){
   ...(collectionFilter?{collectionId:collectionFilter==="unfiled"?null:collectionFilter}:{})});
   if(token===listReq.current){setNotes(v=>offset?[...v,...r.items]:r.items);setMore(r.nextOffset);}}catch(e){if(token===listReq.current){setNotesError(e instanceof Error?e.message:String(e));fail(e);}}finally{if(token===listReq.current)setNotesPending(false);}}
  function discard(){return !(knowledgeDirty||blockEditorOpen.current)||window.confirm("Discard unsaved changes?");}
- function clear(){setReadingEdit(false);detailReq.current++;setNote(null);setDirty(false);setHistory(null);setOld(null);}
+ function clear(){setPreviewId(null);setReadingEdit(false);detailReq.current++;setNote(null);setDirty(false);setHistory(null);setOld(null);}
  async function switchProject(p:Project){if(busy||!discard())return;setBusy(true);try{const scope=await api.mcpSelectProject(p.id);clear();setProject(p);setQuery("");setArchive(false);setNotes([]);setMore(null);if(scope.errors.length)setMessage(scope.errors.join("; "));}catch(e){fail(e);}finally{setBusy(false);}}
  async function selectNote(id:string,confirmed=false,refresh=false){
   if(busy||!project||(!confirmed&&!discard()))return;
@@ -221,7 +222,7 @@ function App(){
    if(version!==draftVersion.current){setMessage(refresh?sharedNoteDraftNotice:selectionDraftNotice);return;}
    setMessage(current=>current===selectionDraftNotice||current===sharedNoteDraftNotice?"":current);
    if(!n.archived)localStorage.setItem("architect-note:"+n.projectId,n.id);
-   resetDecisionDraft();setReadingEdit(false);setNote(n);setDirty(false);setHistory(null);setOld(null);
+   resetDecisionDraft();setPreviewId(null);setReadingEdit(false);setNote(n);setDirty(false);setHistory(null);setOld(null);
   }catch(e){if(token===detailReq.current)fail(e);}
  }
  function addNote(){if(!project||busy||!discard())return;detailReq.current++;setReadingEdit(true);setArchive(false);setNote({...fresh(project.id),collectionId:collectionFilter&&collectionFilter!=="unfiled"?collectionFilter:null});setDirty(false);setHistory(null);setOld(null);setMessage("");}
@@ -355,6 +356,7 @@ function App(){
   if(id.startsWith("record:")){void selectNote(id.slice(7));return;}
   if(!discard())return;
   clear();
+  if(id!==noteScope){setNotes([]);setMore(null);setNotesPending(true);}
   if(project)setCollectionSelection({projectId:project.id,value:id==="all"?"":id});
  }
  function recordBreadcrumbs(){
@@ -368,7 +370,7 @@ function App(){
   }
   return result;
  }
- const knowledgeContents=project?<Layout as="section" className="collection">
+ const knowledgeContents=project?<Layout as="section" className="collection knowledge-index">
   <Layout className="collection-head"><CollectionHeader label={archive?"Archive":"Records"}>
    <Button presentation="icon" aria-label="Search knowledge" title="Search knowledge" aria-expanded={searchOpen} onClick={()=>{setSearchOpen(v=>!v);if(searchOpen)setQuery("");}}><Icon name="search"/></Button>
    {archive?<Button presentation="icon" aria-label="Return to records" title="Return to records" onClick={showRecords}><Icon name="previous"/></Button>:<ActionMenu label="Knowledge actions" disabled={busy||!ready} actions={[
@@ -376,7 +378,7 @@ function App(){
     {id:"archive",label:"Archive",icon:"archive",run:routes.archive.run}
    ]}/>}
   </CollectionHeader>{searchOpen&&<FieldLabel className="search"><Icon name="search"/><FieldInput autoFocus aria-label="Search knowledge" placeholder="Search knowledge" value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>}</Layout>
-  <Layout className="notes-list"><TreeView key={project.id+":"+archive} nodes={collectionTree} label="Record index" storageKey={"architect-record-tree:"+project.id}
+  <Layout className="notes-list"><TreeView fileTree key={project.id+":"+archive} nodes={collectionTree} label="Record index" storageKey={"architect-record-tree:"+project.id}
    selected={note?.revision?"record:"+note.id:noteScope} revealId={query.trim()?noteScope:undefined} onSelect={chooseKnowledgeNode}/>
    {notesError&&<Text as="p" role="alert">{notesError}</Text>}
    {notesPending&&!notes.length&&<Text as="p" role="status">Loading records…</Text>}
@@ -384,8 +386,8 @@ function App(){
    {more!==null&&<Button variant="link" icon="down" onClick={()=>loadNotes(project,query,archive,more)}>Load more</Button>}
   </Layout>
  </Layout>:null;
- const knowledgeReader=project?(<Layout as="section" className="editor">{!note?<WorkspaceEmpty icon="library" message={notesPending&&!notes.length?"Loading records…":archive?"No record selected":notes.length?"Select a record":"No records"} loading={notesPending&&!notes.length}/>:!readingEdit&&note.revision&&!archive?<>
- <RecordToolbar label={note.archived?"Archived record":"Record"}>{architectureLinksAction}<ActionMenu label="Record actions" actions={[{id:"details",label:note.archived?"View details":"Edit or view details",icon:note.archived?"info":"edit",run:()=>setReadingEdit(true)}]}/></RecordToolbar>
+ const knowledgeReader=project?(<Layout as="section" className="editor knowledge-editor">{!note?<WorkspaceEmpty icon="library" message={notesPending&&!notes.length?"Loading records…":archive?"No record selected":notes.length?"Select a record":"No records"} loading={notesPending&&!notes.length}/>:!readingEdit&&note.revision&&!archive?<>
+ <RecordToolbar label={note.archived?"Archived record":"Record"}>{architectureLinksAction}{!note.archived&&<Button icon="edit" onClick={()=>setReadingEdit(true)}>Edit</Button>}<ActionMenu label="Record actions" actions={[{id:"details",label:note.archived?"View details":"Edit or view details",icon:note.archived?"info":"edit",run:()=>setReadingEdit(true)}]}/></RecordToolbar>
  <DocumentReader pageId={note.id} title={note.title} description={note.summary} source={note.body} label="Record content" breadcrumbs={recordBreadcrumbs()}
   renderContentBlock={pin=><ContentBlockCard key={pin.revision} parent={note} pin={pin}/>}
   notice={decisions?.noteId===note.id&&decisions.superseded&&<Layout className="arch-block"><Text role="status">Superseded decision</Text>{decisions.items.filter(link=>link.predecessorId===note.id&&!link.correctedAt).map(link=><Button key={link.id} variant="link" onClick={()=>void selectNote(link.other.id,true)}>{link.other.title}</Button>)}</Layout>}>
@@ -394,19 +396,26 @@ function App(){
  </>:<>
  <RecordToolbar label={(note.archived?"Archived":note.revision?"Revision "+note.revision:"New record")+(dirty?" · Unsaved":"")}>{note.revision&&!archive&&<Button icon="view" size="small" disabled={busy} onClick={()=>{if(!discard())return;if(dirty)void selectNote(note.id,true);else{resetDecisionDraft();setReadingEdit(false);}}}>Read</Button>}{note.revision&&<><Button presentation="icon" aria-label="History" title="History" disabled={busy} onClick={()=>history?setHistory(null):loadHistory()}><Icon name="clock"/></Button>{architectureLinksAction}{note.kind==="Decision"&&<Button presentation="icon" aria-label="Decision links" title="Decision links" disabled={busy||dirty} onClick={toggleDecisionLinks}><Icon name="file"/></Button>}<Button presentation="icon" aria-label={note.archived?"Restore":"Archive"} title={note.archived?"Restore":"Archive"} disabled={busy} onClick={toggleArchive}><Icon name="folder"/></Button></>}{!note.archived&&<Button variant="primary" disabled={busy||!note.title.trim()||(!dirty&&!!note.revision)||(note.kind==="Event"&&!note.occurredOn)} onClick={save}><Icon name="save"/>Save</Button>}</RecordToolbar>
  <Layout className="editor-scroll"><FieldGroup className="record-editor" disabled={busy||note.archived}><RecordTitleInput label="Record title" placeholder="Untitled record" value={note.title} maxLength={512} onChange={v=>field("title",v)}/>
- <Layout className="metadata record-properties"><FieldLabel>Type<FieldSelect value={note.kind} onChange={e=>{field("kind",e.target.value);if(e.target.value==="Rule")field("provenance","Declared");}}>{kinds.map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Provenance<FieldSelect disabled={note.kind==="Rule"} value={note.provenance} onChange={e=>field("provenance",e.target.value)}>{["Declared","Observed","Inferred"].map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Visibility<FieldSelect value={note.visibility} onChange={e=>field("visibility",e.target.value)}><FieldOption value="Local">Local only</FieldOption><FieldOption value="AI">AI-visible</FieldOption></FieldSelect></FieldLabel></Layout>
- <FieldLabel className="edit-label">Collection
+ <Layout className="metadata record-properties"><FieldLabel>Type<FieldSelect value={note.kind} onChange={e=>{field("kind",e.target.value);if(e.target.value==="Rule")field("provenance","Declared");}}>{kinds.map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Provenance<FieldSelect disabled={note.kind==="Rule"} value={note.provenance} onChange={e=>field("provenance",e.target.value)}>{["Declared","Observed","Inferred"].map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Visibility<FieldSelect value={note.visibility} onChange={e=>field("visibility",e.target.value)}><FieldOption value="Local">Local only</FieldOption><FieldOption value="AI">AI-visible</FieldOption></FieldSelect></FieldLabel>
+ <FieldLabel>Collection
   <FieldSelect aria-label="Record collection" disabled={!activeCollections||(!!note.revision&&notePosition?.noteId!==note.id)}
    value={note.revision?(notePosition?.noteId===note.id?notePosition.value.collectionId??"":""):note.collectionId??""}
    onChange={event=>void moveNoteToCollection(event.target.value)}>
    <FieldOption value="">Unfiled</FieldOption>
    {collectionChoices.map(item=><FieldOption key={item.id} value={item.id}>{item.path}</FieldOption>)}
   </FieldSelect>
- </FieldLabel>
+ </FieldLabel></Layout>
  {note.kind==="Rule"&&<FieldLabel className="edit-label">Rule scope (empty = entire project)<FieldInput aria-label="Rule area" value={note.ruleArea||""} maxLength={256} placeholder="Work Item area" onChange={e=>field("ruleArea",e.target.value)}/></FieldLabel>}
  {note.kind==="Event"&&<FieldLabel className="edit-label">Event date<FieldInput type="date" aria-label="Event date" value={note.occurredOn||""} onChange={e=>field("occurredOn",e.target.value)}/></FieldLabel>}
- <FieldLabel className="edit-label">Summary<FieldTextArea aria-label="Summary" className="summary-input" placeholder="Concise description" value={note.summary} maxLength={4096} onChange={e=>field("summary",e.target.value)}/></FieldLabel><FieldLabel className="edit-label">Content<FieldTextArea aria-label="Content" className="body-input" placeholder="Write in Markdown or plain text…" value={note.body} onChange={e=>field("body",e.target.value)}
-    onSelect={event=>setKnowledgeCaret({id:note.id,offset:event.currentTarget.selectionStart})}/></FieldLabel>
+ <FieldLabel className="edit-label">Summary<FieldTextArea aria-label="Summary" className="summary-input" placeholder="Concise description" value={note.summary} maxLength={4096} onChange={e=>field("summary",e.target.value)}/></FieldLabel><Layout className="knowledge-writing">
+  <Layout className="knowledge-writing-head"><Text>Content</Text>
+   <Button size="small" icon={previewId===note.id?"edit":"view"} aria-pressed={previewId===note.id}
+    onClick={()=>setPreviewId(previewId===note.id?null:note.id)}>{previewId===note.id?"Write":"Preview"}</Button>
+  </Layout>
+  {previewId===note.id&&<Layout className="knowledge-preview"><MarkdownView source={note.body} showOutline={false} label="Content preview"/></Layout>}
+  <FieldTextArea hidden={previewId===note.id} aria-label="Content" className="body-input" placeholder="Write in Markdown or plain text…" value={note.body} onChange={e=>field("body",e.target.value)}
+    onSelect={event=>setKnowledgeCaret({id:note.id,offset:event.currentTarget.selectionStart})}/>
+ </Layout>
   {note.kind!=="Rule"&&<ContentBlockEditor parent={note} body={note.body} caret={knowledgeCaret?.id===note.id?knowledgeCaret.offset:undefined} edits={note.blockEdits} onEditingChange={onBlockEditingChange}
     onChange={(value,body,offset)=>{if(body!==undefined)field("body",body);if(offset!==undefined)setKnowledgeCaret({id:note.id,offset});field("blockEdits",value.length?value:undefined);}}/>}</FieldGroup>
  {linkedArchitecture}
