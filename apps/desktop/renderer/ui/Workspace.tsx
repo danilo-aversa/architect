@@ -63,6 +63,7 @@ export function ReaderPane({side,label,children}:{side:"index"|"outline";label:s
   try{localStorage.setItem(outlineWidthKey,String(next));}catch{/* Keep the in-session width. */}
  }
  const resizable=side==="outline"&&shown&&!compact;
+ const expanded=compact?popped:shown;
  const triggerLabel=(compact?"":shown?"Hide ":"Show ")+label;
  return <div className="ar-reader-pane" data-side={side} data-compact={compact} data-shown={shown} style={resizable?{inlineSize:width}:undefined}>
   {resizable&&<div role="separator" aria-label="Resize table of contents" aria-orientation="vertical"
@@ -77,9 +78,10 @@ export function ReaderPane({side,label,children}:{side:"index"|"outline";label:s
     if(next!==undefined){e.preventDefault();adjust(next);}
    }}/>}
   <div className="ar-reader-pane-tools">
-   <Button size="small" variant="outline" presentation={!compact&&(shown||side==="index")?"icon":"standard"}
-    icon={side==="index"?(shown&&!compact?"panelClose":"panelOpen"):"office"} aria-label={triggerLabel} title={triggerLabel} aria-expanded={compact?popped:shown} aria-controls={id}
-    popoverTarget={compact?id:undefined} onClick={compact?undefined:()=>setShown(v=>!v)}>{!compact&&(shown||side==="index")?null:triggerLabel}</Button>
+   {side==="outline"&&!compact&&shown&&<h3>{label}</h3>}
+   <Button size="small" variant="outline" presentation={compact?"standard":"icon"}
+    icon={side==="index"?(expanded?"panelClose":"panelOpen"):(expanded?"outlineClose":"outlineOpen")} aria-label={triggerLabel} title={triggerLabel} aria-expanded={expanded} aria-controls={id}
+    popoverTarget={compact?id:undefined} onClick={compact?undefined:()=>setShown(v=>!v)}>{compact?triggerLabel:null}</Button>
   </div>
   <div id={id} className="ar-reader-pane-scroll" popover={compact?"auto":undefined}
    hidden={!compact&&!shown} onToggle={event=>setPopped(event.currentTarget.matches(":popover-open"))}

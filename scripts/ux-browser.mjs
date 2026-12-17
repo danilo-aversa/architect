@@ -368,6 +368,16 @@ async function themeAndMenus(){
 }
 
 
+async function checkOutlineToggle(p){
+ const panel=p.locator('.ar-document-page:visible>.ar-reader-pane[data-side="outline"]');
+ const width=await panel.evaluate(el=>el.clientWidth);
+ await panel.getByRole("button",{name:"Hide On this page",exact:true}).click();
+ const show=panel.getByRole("button",{name:"Show On this page",exact:true});
+ await show.waitFor();
+ assert.ok(await panel.evaluate(el=>el.clientWidth<=34));
+ await show.click();
+ assert.equal(await panel.evaluate(el=>el.clientWidth),width);
+}
 async function readerAudit(){
  const errorsBefore=report.errors.length;
  for(const [theme,width,height] of [["dark",1320,850],["light",850,580]]){
@@ -383,10 +393,20 @@ async function readerAudit(){
     assert.ok(!await outline.isVisible());
     await show.focus();await show.press("Enter");
     await outline.waitFor();await p.waitForFunction(()=>document.querySelector('.ar-reader-pane[data-side="outline"] button')?.getAttribute("aria-expanded")==="true");
+    await outline.getByRole("button",{name:"Expand Design notes",exact:true}).last().click();
     const drawer=await outline.evaluate(nav=>{const panel=nav.parentElement,box=panel.getBoundingClientRect();return {bottom:box.bottom,viewport:innerHeight,height:panel.clientHeight,scroll:panel.scrollHeight};});
     assert.ok(drawer.bottom<=drawer.viewport-28,"The compact outline stays above the status bar");
     assert.ok(drawer.scroll>drawer.height,"A long outline scrolls independently");
-   }else assert.ok(await outline.isVisible());
+   }else{
+    assert.ok(await outline.isVisible());
+    await checkOutlineToggle(p);
+    const expand=outline.getByRole("button",{name:"Expand Design notes",exact:true});
+    assert.equal(await expand.count(),2);
+    await expand.first().click();
+    await outline.getByRole("link",{name:"Nested detail"}).waitFor();
+    await outline.getByRole("button",{name:"Collapse Design notes"}).click();
+    assert.equal(await outline.getByRole("link",{name:"Nested detail"}).count(),0);
+   }
    const repeated=outline.getByRole("link",{name:"Repeated heading",exact:true});
    assert.equal(await repeated.count(),2);
    assert.notEqual(await repeated.first().getAttribute("href"),await repeated.last().getAttribute("href"));
@@ -524,6 +544,9 @@ async function readerListStates(){
   await input.fill(source);
   const outline=search.p.locator(".ar-edit-page .ar-reader-outline");
   const links=outline.getByRole("link");
+  assert.deepEqual(await links.allTextContents(),["Topic"]);
+  await outline.getByRole("button",{name:"Expand Topic"}).click();
+  await checkOutlineToggle(search.p);
   assert.deepEqual(await links.allTextContents(),["Topic","Topic"]);
   await links.last().click();await settle(search.p);
   assert.ok(await input.evaluate((el,offset)=>el===document.activeElement&&el.selectionStart===offset&&el.scrollTop>0,source.lastIndexOf("Topic")));
@@ -531,6 +554,11 @@ async function readerListStates(){
   assert.deepEqual(await links.allTextContents(),["Topic","New Topic"]);
   await links.first().click();await settle(search.p);
   assert.equal(await input.evaluate(el=>el.selectionStart),3);
+  await input.fill("# One\n## Two\n### Three\n#### Four\n# Other");
+  await outline.getByRole("button",{name:"Collapse One"}).click();
+  assert.deepEqual(await links.allTextContents(),["One","Other"]);
+  for(const name of ["One","Two","Three"])await outline.getByRole("button",{name:"Expand "+name,exact:true}).click();
+  assert.deepEqual(await links.allTextContents(),["One","Two","Three","Four","Other"]);
   await input.fill("No headings");
   assert.equal(await links.count(),0);
   assert.deepEqual(search.errors,[]);

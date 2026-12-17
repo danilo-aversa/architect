@@ -1,7 +1,7 @@
 import { type ComponentPropsWithoutRef } from "react";
 import { Tooltip } from "./Tooltip.js";
 import {
-  PanelLeftClose, PanelLeftOpen, FolderOpen,
+  PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, FolderOpen,
   Archive, Bell, BookOpen, Boxes, Brain, Check,
   ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleQuestionMark,
   CircleX, Clock, CodeXml, Copy, Download, Ellipsis,
@@ -16,6 +16,7 @@ import {
 
 export const icons = {
   panelClose: PanelLeftClose, panelOpen: PanelLeftOpen,
+  outlineClose: PanelRightClose, outlineOpen: PanelRightOpen,
   grip: GripVertical, picker: MousePointer2, folder: Folder, folderOpen: FolderOpen, file: File,
   copy: Copy, save: Save, edit: SquarePen, remove: Trash2,
   success: CircleCheck, error: CircleX, help: CircleQuestionMark, bell: Bell,

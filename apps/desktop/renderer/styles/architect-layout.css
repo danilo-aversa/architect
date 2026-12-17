@@ -855,12 +855,8 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .ar-reader-pane-scroll .collection-head,.ar-reader-pane-scroll .docs-list{padding-block-start:8px}
 .ar-reader-pane-scroll .search{margin-block:4px 8px}
 .ar-reader-outline{padding:10px 10px 16px;min-inline-size:0}
-.wb-shell .ar-reader-outline>h3{font-size:var(--wb-control);font-weight:680;letter-spacing:0;margin-block:0 9px;padding-inline:8px}
 .ar-reader-outline ul{list-style:none;margin:0;padding:0;display:grid;gap:2px}
 .ar-reader-outline li{min-inline-size:0}
-.ar-reader-outline li[data-level="1"]{padding-inline-start:8px}
-.ar-reader-outline li[data-level="2"]{padding-inline-start:16px}
-.ar-reader-outline li[data-level="3"]{padding-inline-start:24px}
 .ar-outline-handle { position:absolute; inset:0 auto 0 0; width:8px; z-index:3; cursor:col-resize; touch-action:none; user-select:none }
 .ar-outline-handle::after { content:""; position:absolute; inset:calc(50% - 18px) auto auto 1px; width:3px; height:36px; border-radius:3px; background:var(--wb-border) }
 .ar-outline-handle:is(:hover,:active,:focus-visible)::after { background:var(--wb-accent); height:100%; top:0 }
@@ -957,8 +953,6 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .ar-reader-pane[data-side=index]:not([data-compact=true])[data-shown=true] .ar-collection-actions{padding-inline-end:30px}
 .ar-reader-pane[data-side=index]:not([data-compact=true]) .ar-collection-header{margin-block:0 6px}
 .ar-reader-pane[data-side=index]:not([data-compact=true]) .collection-head,.ar-reader-pane[data-side=index]:not([data-compact=true]) .docs-list{padding-block-start:5px}
-.ar-reader-outline{padding-block-start:12px}
-.ar-reader-outline>h3{padding-inline-end:30px}
 .wb-shell .wb-tree .wb-accordion-item{background:transparent;border:0}
 .wb-shell .wb-tree .wb-tree-leaf{block-size:auto;padding-block:6px;min-block-size:32px;line-height:1.28}
 .wb-shell .wb-tree .wb-tree-label{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
@@ -1153,3 +1147,34 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .wb-shell :is(.wb-nav-menu,.wb-context-menu)>[role=menuitem]>span {
  min-inline-size:0; white-space:normal; overflow-wrap:anywhere; text-align:start;
 }
+
+/* Keep the outline header out of the scrolling hierarchy. */
+.ar-document-page { position:relative }
+.ar-reader-pane[data-side=outline][data-compact=false][data-shown=true]>.ar-reader-pane-tools {
+ position:static; flex:none; height:46px; justify-content:space-between; padding:0 10px 0 16px; gap:4px;
+}
+.ar-reader-pane[data-side=outline] .ar-reader-pane-tools h3 {
+ margin:0; font-size:var(--wb-control); font-weight:650; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
+}
+.ar-reader-pane[data-side=outline][data-compact=false][data-shown=false] {
+ position:absolute; inset:8px 14px auto auto; z-index:2; border:0; background:transparent; overflow:visible;
+}
+.ar-reader-pane[data-side=outline][data-compact=false][data-shown=false]>.ar-reader-pane-tools { padding:0 }
+.ar-document-page:has(>.ar-reader-pane[data-side=outline][data-compact=false][data-shown=false]) {
+ grid-template-columns:minmax(0,1fr); padding-inline-end:48px;
+}
+.wb-shell .ar-reader-pane[data-side=outline]>.ar-reader-pane-tools>.wb-icon-button {
+ display:inline-flex; align-items:center; justify-content:center; flex:none; padding:0; inline-size:30px; min-inline-size:30px;
+ block-size:30px; border:1px solid var(--wb-border-subtle); border-radius:6px; background:var(--wb-surface);
+}
+.wb-shell .ar-reader-pane[data-side=outline]>.ar-reader-pane-tools>.wb-icon-button:hover { background:var(--wb-hover) }
+.ar-reader-pane[data-side=outline] .ar-reader-pane-scroll { scrollbar-gutter:auto }
+.ar-reader-pane[data-compact=false] .ar-reader-outline { padding:0 6px 12px 9px }
+.ar-reader-outline ul ul { padding-inline-start:12px }
+.ar-outline-row { display:grid; grid-template-columns:24px minmax(0,1fr); align-items:center }
+.wb-shell .ar-outline-row>.wb-icon-button {
+ inline-size:24px; min-inline-size:24px; block-size:26px; padding:0; justify-content:center; border:0;
+}
+.ar-outline-row>.wb-icon-button>.wb-icon { inline-size:14px; block-size:14px }
+.ar-reader-outline .ar-outline-row a { padding-inline:4px }
+.ar-outline-row[data-current-branch=true] a { color:var(--wb-accent); font-weight:600 }

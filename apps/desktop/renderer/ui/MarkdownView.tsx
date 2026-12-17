@@ -148,21 +148,54 @@ function PageOutline({headings,active,id,jump}:{
  headings:readonly Pick<ReaderHeading,"index"|"level"|"text">[];active:number|null|undefined;id:string;jump:(index:number)=>void;
 }){
  const outline=useRef<HTMLElement>(null);
- const baseLevel=headings.reduce((level,h)=>Math.min(level,h.level),6);
+ const [expanded,setExpanded]=useState<Set<string>>(()=>new Set());
+ type Branch={heading:typeof headings[number];key:string;children:Branch[]};
+ const roots:Branch[]=[],parents:Branch[]=[];
+ let currentKey="";
+ for(const heading of headings){
+  while(parents.length&&parents[parents.length-1].heading.level>=heading.level)parents.pop();
+  const parent=parents[parents.length-1];
+  const siblings=parent?.children??roots;
+  const key=(parent?.key??"")+"-"+siblings.length;
+  const item:Branch={heading,key,children:[]};
+  siblings.push(item);
+  parents.push(item);
+  if(heading.index===active)currentKey=key;
+ }
+ function toggle(key:string){
+  setExpanded(previous=>{
+   const next=new Set(previous);
+   if(next.has(key))next.delete(key);else next.add(key);
+   return next;
+  });
+ }
+ function renderLevel(items:Branch[],parentKey=""){
+  return <ul id={id+"-outline"+parentKey}>{items.map(({heading:h,key,children})=>{
+   const open=expanded.has(key),branch=children.length>0;
+   const containsActive=!open&&currentKey.startsWith(key+"-");
+   return <li key={key}>
+    <div className="ar-outline-row" data-current-branch={containsActive||undefined}>
+     {branch?<Button variant="link" presentation="icon" size="small" icon={open?"down":"next"}
+      aria-label={(open?"Collapse ":"Expand ")+h.text} aria-expanded={open}
+      aria-controls={open?id+"-outline"+key:undefined} onClick={()=>toggle(key)}>{null}</Button>:<span aria-hidden="true"/>}
+     <a title={h.text} href={"#"+id+"-heading-"+h.index} aria-current={active===h.index?"location":undefined}
+      onClick={e=>{e.preventDefault();jump(h.index);}}>{h.text}</a>
+    </div>
+    {branch&&open&&renderLevel(children,key)}
+   </li>;
+  })}</ul>;
+ }
  useEffect(()=>{
   const current=outline.current?.querySelector<HTMLElement>('[aria-current="location"]');
   const panel=current?.closest<HTMLElement>(".ar-reader-pane-scroll");
   if(!current||!panel||!panel.getClientRects().length)return;
   const row=current.getBoundingClientRect(),box=panel.getBoundingClientRect();
   if(row.top<box.top||row.bottom>box.bottom)panel.scrollTop+=row.top-box.top-panel.clientHeight/3;
- },[active]);
+ },[active,expanded]);
  if(!headings.length)return null;
  return <ReaderPane side="outline" label="On this page">
    <nav className="ar-reader-outline" aria-label="On this page" ref={outline}>
-    <h3>On this page</h3>
-    <ul>{headings.map(h=><li key={h.index} data-level={Math.min(3,h.level-baseLevel)}>
-     <a title={h.text} href={"#"+id+"-heading-"+h.index} aria-current={active===h.index?"location":undefined} onClick={e=>{e.preventDefault();jump(h.index);}}>{h.text}</a>
-    </li>)}</ul>
+    {renderLevel(roots)}
    </nav>
   </ReaderPane>;
 }
@@ -310,6 +343,6 @@ export function DocumentReader({pageId,title,description,source,label,breadcrumb
     </nav>}
    </article>
   </div>
-  <PageOutline headings={headings} active={active} id={id} jump={jump}/>
+  <PageOutline key={pageId} headings={headings} active={active} id={id} jump={jump}/>
  </div>;
 }
