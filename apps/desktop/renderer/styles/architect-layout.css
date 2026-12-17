@@ -1096,13 +1096,13 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 }
 
 /* Shared control geometry for the Knowledge toolbar, menus and forms. */
-.wb-shell :is(.knowledge-index .ar-collection-actions,.knowledge-editor>.ar-record-toolbar,.ar-reader-pane[data-side=index]>.ar-reader-pane-tools,.knowledge-collections) .wb-button:not([data-variant=link]) {
+.wb-shell :is(.knowledge-index .ar-collection-actions,.knowledge-editor>.ar-record-toolbar,.ar-reader-pane[data-side=index]>.ar-reader-pane-tools,.knowledge-collections) .wb-button:not([data-variant=link],[role=menuitem]) {
  --wb-button-height:30px; min-block-size:30px; block-size:30px; justify-content:center; border-radius:6px;
 }
 .wb-shell :is(.knowledge-index .ar-collection-actions,.knowledge-editor>.ar-record-toolbar,.ar-reader-pane[data-side=index]>.ar-reader-pane-tools,.knowledge-collections) .wb-icon-button {
  min-inline-size:30px; inline-size:30px; padding:0; flex:none;
 }
-.wb-shell :is(.knowledge-index .ar-collection-actions,.knowledge-editor>.ar-record-toolbar,.ar-reader-pane[data-side=index]>.ar-reader-pane-tools,.knowledge-collections) .wb-button:not([data-variant=primary],[data-variant=link],:hover,:active) {
+.wb-shell :is(.knowledge-index .ar-collection-actions,.knowledge-editor>.ar-record-toolbar,.ar-reader-pane[data-side=index]>.ar-reader-pane-tools,.knowledge-collections) .wb-button:not([role=menuitem],[data-variant=primary],[data-variant=link],:hover,:active) {
  background:var(--wb-surface); border:1px solid var(--wb-border-subtle); color:var(--wb-secondary);
 }
 .wb-shell :is(.knowledge-collections,.knowledge-editor .record-editor) .wb-input:not(.record-title) {
@@ -1141,4 +1141,13 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 }
 @container (max-width:340px) {
  .wb-shell .knowledge-editor .record-editor>.metadata { grid-template-columns:minmax(0,1fr) }
+}
+
+/* Menu entries size to their labels, independently of toolbar button heights. */
+.wb-shell .wb-nav-menu:not(.top .wb-nav-menu) { inline-size:max-content; max-inline-size:min(22rem,80vw) }
+.wb-shell :is(.wb-nav-menu,.wb-context-menu)>button.wb-button[role=menuitem] {
+ block-size:auto; min-block-size:32px; padding:6px 10px; border:0; line-height:1.35;
+}
+.wb-shell :is(.wb-nav-menu,.wb-context-menu)>[role=menuitem]>span {
+ min-inline-size:0; white-space:normal; overflow-wrap:anywhere; text-align:start;
 }

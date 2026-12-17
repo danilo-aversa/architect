@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ContextMenu,type ContextMenuItem } from "./ContextMenu.js";
 import { Button, ToggleButton } from "./Buttons.js";
 import { Checkbox, Dropdown } from "./Controls.js";
 import { Icon, IconButton, type IconName } from "./Icon.js";
@@ -42,7 +43,7 @@ export function RelativeDate({value,now=Date.now()}:{value:number;now?:number}){
   return <time dateTime={new Date(value).toISOString()} title={absolute} aria-label={relative+" ("+absolute+")"}>{relative}</time>;
 }
 export type TreeNode={id:string;label:string;icon?:IconName;children?:readonly TreeNode[];selectable?:boolean;disabled?:boolean;group?:boolean;defaultExpanded?:boolean};
-export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,revealId,fileTree=false,searching=false,onMove}:{fileTree?:boolean;searching?:boolean;onMove?:(source:string,target:string,after:boolean)=>void;nodes:readonly TreeNode[];selected:string;onSelect:(id:string)=>void;label?:string;storageKey?:string;revealId?:string}){
+export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,revealId,fileTree=false,searching=false,onMove,recordMenu}:{recordMenu?:(id:string)=>ContextMenuItem[];fileTree?:boolean;searching?:boolean;onMove?:(source:string,target:string,after:boolean)=>void;nodes:readonly TreeNode[];selected:string;onSelect:(id:string)=>void;label?:string;storageKey?:string;revealId?:string}){
  const [remembered,setRemembered]=useState<Record<string,boolean>>(()=>{
   try{return storageKey?JSON.parse(localStorage.getItem(storageKey)??"{}") as Record<string,boolean>:{};}catch{return {};}
  });
@@ -118,7 +119,8 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,r
      {open&&!!node.children?.length&&render(node.children)}
     </li>;
    }
-   if(!node.children)return <li key={node.id}>{leaf(node)}</li>;
+   if(!node.children)return <li key={node.id}>{recordMenu&&!node.group?
+    <ContextMenu label={node.label} items={recordMenu(node.id)} focusable={false}>{leaf(node)}</ContextMenu>:leaf(node)}</li>;
    const opened=node.id===revealId||(remembered[node.id]??(node.defaultExpanded||includesSelection(node)));
    return <li key={node.id}><Accordion variant="tree" label={node.label} items={[{id:node.id,label:node.label,content:render(node.children),
     leading:node.selectable?leaf(node,true):undefined,iconOnly:node.selectable,disabled:node.disabled||node.id===revealId}]}

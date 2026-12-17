@@ -447,6 +447,35 @@ async function readerListStates(){
  const search=await contextFor({width:1320,height:850},"dark");
  try{
   await boot(search.p);await click(search.p,"Knowledge");await pick(search.p,/Fixture decision/);
+  await click(search.p,"Knowledge actions");
+  const manage=search.p.getByRole("menuitem",{name:"Manage collections"});
+  await manage.waitFor();
+  assert.ok(await manage.evaluate(el=>el.scrollHeight<=el.clientHeight+1&&el.scrollWidth<=el.clientWidth+1));
+  await search.p.keyboard.press("Escape");
+  await search.p.evaluate(()=>{
+   window.architect.copyText=async text=>{window.__copy=text;return true;};
+   window.architect.recordMarkdown=async(action,title,text)=>{
+    if(action==="export"){window.__export={title,text};return true;}
+    return "## Replacement";
+   };
+   window.confirm=()=>true;
+  });
+  const entry=search.p.getByRole("button",{name:/^Fixture record 02/});
+  async function markdown(name){
+   await entry.click({button:"right"});
+   await search.p.getByRole("menuitem",{name}).click();
+  }
+  await markdown("Copy Markdown");
+  await search.p.waitForFunction(()=>window.__copy);
+  await markdown("Export Markdown…");
+  await search.p.waitForFunction(()=>window.__export);
+  const exported=await search.p.evaluate(()=>window.__export);
+  assert.match(exported.title,/^Fixture record 02/);
+  assert.equal(exported.text,await search.p.evaluate(()=>window.__copy));
+  await markdown("Import Markdown…");
+  await search.p.getByText("Markdown imported",{exact:true}).waitFor();
+  await markdown("Copy Markdown");
+  await search.p.waitForFunction(()=>window.__copy==="## Replacement");
   await click(search.p,"Hide Record index");
   assert.equal(await search.p.locator(".ar-reader-pane[data-side=index]:has(.knowledge-index)").evaluate(el=>el.clientWidth),0);
   await click(search.p,"Show Record index");

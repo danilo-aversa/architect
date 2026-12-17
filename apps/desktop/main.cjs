@@ -252,6 +252,12 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     if(!trusted(e)||core!==instance)throw Error("Workspace changed during import.");
     return instance.call("document.import.word",{projectId,...actual});
   });
+  ipcMain.handle("architect:record-markdown",async(e,action,title,body)=>{
+    const instance=core;
+    function check(){if(!trusted(e)||instance!==core)throw Error("Workspace changed during Markdown operation.");}
+    check();
+    return require("./record-markdown.cjs").recordMarkdown({dialog,win,exportsDir:paths.exports,check},action,title,body);
+  });
   ipcMain.handle("architect:document-export",async(e,projectId,documentId)=>{
     if(!trusted(e))throw Error("Operation not available.");
     const r=await dialog.showSaveDialog(win,{title:"Export Markdown document",defaultPath:join(paths.exports,"document.md"),filters:[{name:"Markdown",extensions:["md"]}]});
@@ -333,7 +339,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     if(!trusted(e))throw Error("Operation not available.");
     return core.call("project.package.import",{path:r.filePaths[0]});
   });
-  ipcMain.handle("architect:copy",(e,text)=>{if(!trusted(e)||typeof text!=="string"||Buffer.byteLength(text)>65536)throw Error("Invalid copy request");clipboard.writeText(text);return true;});
+  ipcMain.handle("architect:copy",(e,text)=>{if(!trusted(e)||typeof text!=="string"||Buffer.byteLength(text)>require("./record-markdown.cjs").limit)throw Error("Invalid copy request");clipboard.writeText(text);return true;});
   ipcMain.handle("architect:backup",async e=>{if(!trusted(e))throw Error("Operation not available.");
     const r=await dialog.showSaveDialog(win,{title:"Back up all Architect projects",defaultPath:join(paths.backups,"Architect-backup.sqlite"),filters:[{name:"SQLite database",extensions:["sqlite"]}]});
     if(r.canceled||!r.filePath)return {saved:false};
