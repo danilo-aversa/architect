@@ -42,6 +42,31 @@ export function RelativeDate({value,now=Date.now()}:{value:number;now?:number}){
   const absolute=new Date(value).toLocaleString("en-GB");
   return <time dateTime={new Date(value).toISOString()} title={absolute} aria-label={relative+" ("+absolute+")"}>{relative}</time>;
 }
+export function RecordIndexRegion({children,disabled,onFiles}:{
+ children:ReactNode;disabled:boolean;onFiles:(files:File[])=>void;
+}){
+ const [indexDrop,setIndexDrop]=useState(false);
+ return <section className="ar-layout collection knowledge-index"
+  data-file-hover={indexDrop||undefined}
+  onDragOver={event=>{
+   if(!event.dataTransfer.types.includes("Files"))return;
+   event.preventDefault();
+   event.dataTransfer.dropEffect=disabled?"none":"copy";
+   setIndexDrop(!disabled);
+  }}
+  onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setIndexDrop(false);}}
+  onDropCapture={event=>{
+   setIndexDrop(false);
+   if(!event.dataTransfer.types.includes("Files"))return;
+   const files=Array.from(event.dataTransfer.files);
+   const zip=files.some(file=>/\.zip$/i.test(file.name));
+   if(!zip&&!disabled&&event.target instanceof Element&&event.target.closest("[data-reader-destination]"))return;
+   event.preventDefault();
+   if(disabled)return;
+   onFiles(files);
+  }}>{children}</section>;
+}
+
 export type TreeNode={id:string;label:string;icon?:IconName;children?:readonly TreeNode[];selectable?:boolean;disabled?:boolean;group?:boolean;defaultExpanded?:boolean};
 export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,revealId,fileTree=false,searching=false,onMove,recordMenu,onFiles}:{onFiles?:(id:string,files:File[])=>void;recordMenu?:(id:string)=>ContextMenuItem[];fileTree?:boolean;searching?:boolean;onMove?:(source:string,target:string,after:boolean)=>void;nodes:readonly TreeNode[];selected:string;onSelect:(id:string)=>void;label?:string;storageKey?:string;revealId?:string}){
  const [remembered,setRemembered]=useState<Record<string,boolean>>(()=>{
@@ -75,9 +100,9 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,r
    onDragEnd:finishDrag,
    onDragOver:(event:React.DragEvent<HTMLButtonElement>)=>{
     if(event.dataTransfer.types.includes("Files")){
-     event.preventDefault();event.stopPropagation();
-     const allowed=onFiles&&!node.group&&!node.disabled;
-     event.dataTransfer.dropEffect=allowed?"copy":"none";
+     event.preventDefault();
+     const archive=Array.from(event.dataTransfer.items).some(item=>item.type.includes("zip"));
+     const allowed=onFiles&&!node.group&&!node.disabled&&!archive;
      if(allowed&&over?.id!==node.id)setOver({id:node.id,edge:"inside"});
      return;
     }
@@ -91,7 +116,8 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,r
    },
    onDrop:(event:React.DragEvent<HTMLButtonElement>)=>{
     if(event.dataTransfer.types.includes("Files")){
-     event.preventDefault();event.stopPropagation();finishDrag();
+     finishDrag();if(event.defaultPrevented)return;
+     event.preventDefault();event.stopPropagation();
      if(!node.group&&!node.disabled)onFiles?.(node.id,Array.from(event.dataTransfer.files));
      return;
     }

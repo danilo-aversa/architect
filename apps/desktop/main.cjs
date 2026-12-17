@@ -262,7 +262,7 @@ if(!storage){
     if(!trusted(e)||core!==instance)throw Error("Workspace changed during import.");
     return instance.call("document.import.word",{projectId,...actual});
   });
-  ipcMain.handle("architect:records-zip",async(e,action,projectId)=>{
+  ipcMain.handle("architect:records-zip",async(e,action,projectId,droppedPath)=>{
     const instance=core;
     function check(){if(!trusted(e)||instance!==core)throw Error("Workspace changed during ZIP operation.");}
     check();
@@ -274,10 +274,15 @@ if(!storage){
       return instance.call("knowledge.zip.export",{projectId,path:result.filePath});
     }
     if(action!=="import")throw Error("Invalid ZIP action.");
-    const result=await dialog.showOpenDialog(win,{title:"Import all or edited Markdown records",properties:["openFile"],filters});
-    if(result.canceled||!result.filePaths.length)return null;
+    let file=droppedPath;
+    if(file===undefined){
+      const result=await dialog.showOpenDialog(win,{title:"Import all or edited Markdown records",properties:["openFile"],filters});
+      if(result.canceled||!result.filePaths.length)return null;
+      file=result.filePaths[0];
+    }
     check();
-    const args={projectId,path:result.filePaths[0]};
+    if(typeof file!=="string"||!require("node:path").isAbsolute(file)||extname(file).toLowerCase()!==".zip")throw Error("Choose a ZIP archive.");
+    const args={projectId,path:file};
     const plan=await instance.call("knowledge.zip.preview",args);
     check();
     if(!plan.changed)return plan;
@@ -286,7 +291,7 @@ if(!storage){
     const warning=plan.conflicts?plan.conflicts+" records also changed locally. Continuing will overwrite those local changes.\n\n":"";
     const answer=await dialog.showMessageBox(win,{type:"warning",title:"Import Knowledge ZIP",
       message:"Create "+plan.created+" local records and update "+(plan.changed-plan.created)+" existing records?",
-      detail:warning+lines.join("\n")+"\n\n"+plan.unchanged+" unchanged. Missing records are kept. Previous versions remain in History.",
+      detail:require("node:path").basename(file)+"\n\n"+warning+lines.join("\n")+"\n\n"+plan.unchanged+" unchanged. Missing records are kept. Previous versions remain in History.",
       buttons:["Cancel",plan.conflicts?"Overwrite local changes":"Import records"],cancelId:0,defaultId:0,noLink:true});
     if(answer.response!==1)return null;
     check();

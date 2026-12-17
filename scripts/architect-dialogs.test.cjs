@@ -43,6 +43,20 @@ async function run(){
  fs.writeFileSync(file,"test");
  parent=new BrowserWindow({show:false,focusable:false,webPreferences:{backgroundThrottling:false,preload:path.resolve("apps/desktop/preload.cjs"),additionalArguments:["--architect-custom-dialogs"]}});
  await parent.loadURL("data:text/html,Architect");
+ // Feed a disk-backed File through Chromium and the real isolated preload bridge.
+ const zip=path.join(root,"Knowledge.zip");
+ fs.writeFileSync(zip,"fixture");
+ const debug=parent.webContents.debugger;
+ debug.attach();
+ try{
+  await parent.webContents.executeJavaScript("document.body.innerHTML='<input type=file>'");
+  const {root:document}=await debug.sendCommand("DOM.getDocument");
+  const {nodeId}=await debug.sendCommand("DOM.querySelector",{nodeId:document.nodeId,selector:"input"});
+  await debug.sendCommand("DOM.setFileInputFiles",{nodeId,files:[zip]});
+  parent.webContents.ipc.handle("architect:records-zip",(_,action,project,file)=>[action,project,file]);
+  const args=await parent.webContents.executeJavaScript("window.architect.recordsZip('import','project',document.querySelector('input').files[0])");
+  assert.deepEqual(args,["import","project",zip]);
+ }finally{debug.detach();}
  const filters=[{extensions:["md"]}];
  dialog.setTheme("dark");
  let result=dialog.showOpenDialog(parent,{title:"Import Markdown",defaultPath:root,filters});

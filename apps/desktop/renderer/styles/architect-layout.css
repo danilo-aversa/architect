@@ -1065,6 +1065,7 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .ar-reader-pane[data-compact=false]:has(.knowledge-index)>.ar-reader-pane-tools { inset:10px 12px auto auto }
 .ar-reader-pane-scroll:has(>.knowledge-index) { scrollbar-gutter:auto; overflow:hidden; flex:1 }
 .ar-reader-pane[data-compact=true]>.ar-reader-pane-scroll:has(>.knowledge-index) { block-size:calc(100dvh - var(--ar-reader-drawer-top) - 42px) }
+.knowledge-index[data-file-hover=true] { outline:2px solid var(--wb-accent); outline-offset:-3px }
 .knowledge-index.collection { block-size:100%; min-block-size:0 }
 .knowledge-index .collection-head { padding:8px 12px; gap:6px }
 .ar-reader-pane[data-side=index] .knowledge-index .collection-head { padding-block-start:8px }

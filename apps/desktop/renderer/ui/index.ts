@@ -11,7 +11,7 @@ export { ListRow, Accordion, AccordionSection, Divider, FilterChip, Pagination, 
 export { Panel, SelectableCard, EmptyState, SplitPane, ScrollRegion } from "./Surfaces.js";
 export { Tooltip, RichTooltip, type RichTooltipField, type RichTooltipSection, type RichTooltipData } from "./Tooltip.js";
 export { ContextMenu, type ContextMenuItem } from "./ContextMenu.js";
-export { statusTone, StatusBadge, Tag, ProgressBar, relativeDateText, RelativeDate, TreeView, SeriesBars, DataTable, type StatusTone, type TreeNode } from "./DataDisplay.js";
+export { statusTone, StatusBadge, Tag, ProgressBar, relativeDateText, RelativeDate, TreeView, RecordIndexRegion, SeriesBars, DataTable, type StatusTone, type TreeNode } from "./DataDisplay.js";
 export { NavigationFrame, BrowserTabs, ActionMenu, OverflowToolbar, Breadcrumb, CommandPalette, SecondaryNavigation, type NavSubsection, type NavItem, type SidebarLayout, type TabItem, type WorkspaceTabOptions, type NavAction, type BreadcrumbItem, type Command } from "./Navigation.js";
 export { useNotifications, ToastStack, NotificationCenter, Banner, ArmedAction, ModalWindow, InteractivePopover, LoadingBadge, LoadingState, ActivityPanel, ActivityStatus, type FeedbackTone, type Notice, type Activity } from "./Feedback.js";
 export { MarkdownEditorLayout, MarkdownView, MarkdownBlocks, DocumentReader } from "./MarkdownView.js";

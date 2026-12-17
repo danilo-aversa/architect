@@ -488,6 +488,21 @@ async function readerListStates(){
    window.confirm=()=>true;
   });
   const entry=search.p.getByRole("button",{name:/^Fixture record 02/});
+  await search.p.evaluate(()=>{
+   window.__archives=[];
+   window.architect.recordsZip=async(action,project,file)=>{
+    window.__archives.push([action,file.name]);return null;
+   };
+  });
+  for(const target of [search.p.locator(".knowledge-index .notes-list"),entry]){
+   await target.evaluate(el=>{
+    const dataTransfer=new DataTransfer();
+    dataTransfer.items.add(new File(["test"],"Changes.ZIP",{type:"application/x-zip-compressed"}));
+    for(const type of ["dragover","drop"])el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}));
+   });
+   await settle(search.p);
+  }
+  assert.deepEqual(await search.p.evaluate(()=>window.__archives),[["import","Changes.ZIP"],["import","Changes.ZIP"]]);
   async function markdown(name){
    await entry.click({button:"right"});
    await search.p.getByRole("menuitem",{name}).click();
