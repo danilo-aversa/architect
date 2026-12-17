@@ -472,13 +472,13 @@ async function readerListStates(){
   await manage.waitFor();
   assert.ok(await manage.evaluate(el=>el.scrollHeight<=el.clientHeight+1&&el.scrollWidth<=el.clientWidth+1));
   await search.p.evaluate(()=>{
-   window.architect.recordsZip=async action=>action==="export"?{exported:9}:{changed:1,unchanged:8};
+   window.architect.recordsZip=async action=>action==="export"?{exported:9}:{changed:2,created:1,unchanged:8};
   });
   await search.p.getByRole("menuitem",{name:"Export records ZIP…",exact:true}).click();
   await search.p.getByText(/9 records exported/).waitFor();
   await click(search.p,"Knowledge actions");
   await search.p.getByRole("menuitem",{name:"Import records ZIP…",exact:true}).click();
-  await search.p.getByText("Updated: 1 · Unchanged: 8",{exact:true}).waitFor();
+  await search.p.getByText("Created: 1 · Updated: 1 · Unchanged: 8",{exact:true}).waitFor();
   await search.p.evaluate(()=>{
    window.architect.copyText=async text=>{window.__copy=text;return true;};
    window.architect.recordMarkdown=async(action,title,text)=>{

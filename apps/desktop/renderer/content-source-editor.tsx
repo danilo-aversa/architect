@@ -126,14 +126,11 @@ export function ContentSourceEditor({initial,read,onChange,onReady}:{initial:Bun
     setMessage("");setPath("");setSelected(value);
     update(manifest,[...files,{...data,path:value,hash:base.find(file=>file.path===value)?.hash}]);
   }
-  async function importAsset(file:File|undefined){
-    if(!file)return;
-    if(file.size>384*1024){setMessage("Choose an asset of at most 384 KiB.");return;}
+  async function importAsset(){
     setBusy(true);
     try{
-      const bytes=new Uint8Array(await file.arrayBuffer());
-      const hex=Array.from(bytes,byte=>byte.toString(16).padStart(2,"0")).join("");
-      add({path:path||file.name,hex});
+      const file=await window.architect.assetFile();
+      if(file)add({path:path||file.name,hex:file.hex});
     }finally{setBusy(false);}
   }
   function switchTemplate(kind:RuntimeKind){
@@ -166,7 +163,7 @@ export function ContentSourceEditor({initial,read,onChange,onReady}:{initial:Bun
     <Layout className="context-tools">
       <FieldLabel>New relative file path<FieldInput value={path} onChange={event=>setPath(event.target.value)}/></FieldLabel>
       <Button icon="add" size="small" disabled={!path.trim()} onClick={()=>add({path,text:""})}>Add file</Button>
-      <FieldLabel>Import asset<FieldInput type="file" onChange={event=>void importAsset(event.currentTarget.files?.[0]).catch(error=>setMessage(String(error)))}/></FieldLabel>
+      <Button icon="upload" disabled={busy} onClick={()=>void importAsset().catch(error=>setMessage(String(error)))}>Import asset</Button>
       {file&&<Button icon="close" size="small" onClick={()=>{setSelected("");update(manifest,files.filter(file=>file.path!==selected));}}>Remove file</Button>}
     </Layout>
     {message&&<Text as="p" role="alert">{message}</Text>}

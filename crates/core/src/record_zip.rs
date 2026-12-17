@@ -41,13 +41,29 @@ fn export(c:&Connection,p:&str,path:&Path)->Result<Value>{
     Ok(json!({"exported":count}))
 }
 
-fn identity(name:&str)->Result<(&str,&str)>{
-    let stem=Path::new(name).file_stem().and_then(|v|v.to_str()).context("Invalid record filename")?;
-    let suffix=stem.rsplit(" -- ").next().unwrap_or_default();
-    let (key,hash)=suffix.split_once('.').context("Keep the original Markdown filenames from the export")?;
-    ensure!(Uuid::parse_str(key).is_ok()&&hash.len()==24&&hash.bytes().all(|b|b.is_ascii_hexdigit()),
-        "Invalid record identity. Keep the original Markdown filenames.");
-    Ok((key,hash))
+// Plain Markdown has no Architect ID. Give its relative path a stable project-local
+// identity, without treating a matching display title as permission to overwrite.
+fn local_key(project:&str,name:&str)->String{
+    let hash=Sha256::digest(format!("knowledge-zip\0{project}\0{name}"));
+    let mut bytes=[0u8;16];
+    bytes.copy_from_slice(&hash[..16]);
+    bytes[6]=(bytes[6]&15)|128;
+    bytes[8]=(bytes[8]&63)|128;
+    Uuid::from_bytes(bytes).to_string()
+}
+
+fn identity(project:&str,name:&Path)->Result<(String,String,Option<String>)>{
+    let stem=name.file_stem().and_then(|v|v.to_str()).context("Invalid record filename")?;
+    if let Some((title,suffix))=stem.rsplit_once(" -- "){
+        if let Some((key,hash))=suffix.split_once('.') {
+            if let Ok(uuid)=Uuid::parse_str(key){
+                ensure!(hash.len()==24&&hash.bytes().all(|b|b.is_ascii_hexdigit()),"Invalid record fingerprint");
+                return Ok((uuid.to_string(),title.strip_prefix("Record ").unwrap_or(title).to_owned(),Some(hash.to_owned())));
+            }
+        }
+    }
+    let relative=name.to_str().context("Invalid file path")?.replace('\\',"/");
+    Ok((local_key(project,&relative),stem.to_owned(),None))
 }
 
 fn import(c:&mut Connection,p:&str,path:&Path,approval:Option<&str>)->Result<Value>{
@@ -59,6 +75,7 @@ fn import(c:&mut Connection,p:&str,path:&Path,approval:Option<&str>)->Result<Val
     let mut seen=HashSet::new();
     let mut bytes=0;
     let mut unchanged=0;
+    let mut created=0;
     let mut changes=Vec::new();
     let mut conflicts=0;
     let mut preview=Vec::new();
@@ -70,8 +87,12 @@ fn import(c:&mut Connection,p:&str,path:&Path,approval:Option<&str>)->Result<Val
         let Some(ext)=name.extension().and_then(|s|s.to_str()) else{continue};
         if !ext.eq_ignore_ascii_case("md")&&!ext.eq_ignore_ascii_case("markdown"){continue;}
         ensure!(!entry.is_symlink()&&entry.size()<=MAX_BODY+3,"Invalid or oversized Markdown file");
-        let (key,base)=identity(name.file_name().and_then(|n|n.to_str()).context("Invalid filename")?)?;
-        ensure!(seen.insert(key.to_owned()),"Duplicate record in ZIP: {key}");
+        let (mut key,title,base)=identity(p,&name)?;
+        let owner:Option<String>=tx.query_row("SELECT project_id FROM notes WHERE id=?",[&key],|r|r.get(0)).optional()?;
+        if owner.as_deref().is_some_and(|other|other!=p){
+            key=local_key(p,&key);
+        }
+        ensure!(seen.insert(key.clone()),"Duplicate record in ZIP: {key}");
         ensure!(seen.len()<=MAX_FILES,"Too many Markdown files");
         let mut text=String::new();
         entry.by_ref().take(MAX_BODY+4).read_to_string(&mut text)?;
@@ -79,19 +100,30 @@ fn import(c:&mut Connection,p:&str,path:&Path,approval:Option<&str>)->Result<Val
         ensure!(bytes<=MAX_BYTES&&text.len() as u64==entry.size(),"Invalid ZIP size or more than 128 MiB of Markdown");
         let body=text.strip_prefix('\u{feff}').unwrap_or(&text);
         ensure!(body.len() as u64<=MAX_BODY&&!body.contains('\0'),"Invalid Markdown for {key}");
-        let mut record=get_note(&tx,p,key)?;
-        let current=s(&record,"body")?;
-        if body==current||digest(body)==base{
-            unchanged+=1;
-            continue;
+        let existing=tx.query_row(&format!("SELECT {NOTE} FROM notes WHERE project_id=? AND id=?"),
+            params![p,key],note_row).optional()?;
+        let new=existing.is_none();
+        let mut record=existing.unwrap_or_else(||json!({
+            "projectId":p,"id":key,"title":title,"kind":"Note","summary":"","revision":null,
+            "provenance":"Declared","visibility":"Local","collectionId":null
+        }));
+        let mut conflict=false;
+        if new{
+            created+=1;
+        }else{
+            let current=s(&record,"body")?;
+            if body==current||base.as_deref()==Some(&digest(body)){
+                unchanged+=1;
+                continue;
+            }
+            ensure!(record["archived"]==false,"Cannot replace archived record: {}",record["title"]);
+            conflict=base.as_deref()!=Some(&digest(current));
         }
-        ensure!(record["archived"]==false,"Cannot replace archived record: {}",record["title"]);
-        let conflict=digest(current)!=base;
         if conflict{conflicts+=1;}
         if preview.len()<10{
-            preview.push(json!({"title":record["title"],"conflict":conflict,"empty":body.trim().is_empty()}));
+            preview.push(json!({"new":new,"title":record["title"],"conflict":conflict,"empty":body.trim().is_empty()}));
         }
-        fingerprint.update(serde_json::to_vec(&json!([p,key,record["revision"],base,body]))?);
+        fingerprint.update(serde_json::to_vec(&json!([p,key,record["revision"],record["title"],base,body]))?);
         record["body"]=json!(body);
         changes.push(record);
     }
@@ -103,7 +135,7 @@ fn import(c:&mut Connection,p:&str,path:&Path,approval:Option<&str>)->Result<Val
         for record in &changes{save_note_in(&tx,record)?;}
         tx.commit()?;
     }
-    Ok(json!({"changed":count,"unchanged":unchanged,"conflicts":conflicts,"preview":preview,"token":token}))
+    Ok(json!({"changed":count,"created":created,"unchanged":unchanged,"conflicts":conflicts,"preview":preview,"token":token}))
 }
 
 pub(super) fn run(c:&mut Connection,method:&str,a:&Value)->Result<Value>{
@@ -174,6 +206,23 @@ mod tests{
         assert!(import(&mut db,p,&path,Some(s(&conflict,"token")?)).is_err());
         write_zip(&path,&[(&a,"x"),(&format!("sub/{a}"),"y")]);
         assert!(import(&mut db,p,&path,None).is_err());
+        let other=dispatch(&mut db,"project.create",&json!({"name":"Other"}))?;
+        let target=s(&other,"id")?;
+        write_zip(&path,&[(&a,"Original è"),("New page.md","New text"),("docs/Test.md","## Heading")]);
+        let add=import(&mut db,target,&path,None)?;
+        assert_eq!(add["created"],3);
+        import(&mut db,target,&path,Some(s(&add,"token")?))?;
+        assert_eq!(import(&mut db,target,&path,None)?["changed"],0);
+        let fresh=get_note(&db,target,&local_key(target,"New page.md"))?;
+        assert_eq!(fresh["visibility"],"Local");
+        assert_eq!(fresh["title"],"New page");
+        assert_eq!(read(&db)["body"],"Concurrent update");
+        write_zip(&path,&[("New page.md","Changed")]);
+        let update=import(&mut db,target,&path,None)?;
+        assert_eq!(update["created"],0);
+        assert_eq!(update["conflicts"],1);
+        import(&mut db,target,&path,Some(s(&update,"token")?))?;
+        assert_eq!(get_note(&db,target,&local_key(target,"New page.md"))?["body"],"Changed");
         Ok(())
     }
 }

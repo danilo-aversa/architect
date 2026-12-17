@@ -58,8 +58,7 @@ function applyWindowAction(win,action){
   default:throw Error("Unknown window action");
  }
 }
-// Native pickers and prompts require a fixture response in a passive test.
-// Keep production Electron dialogs and the policy decisions in their callers.
+// Passive tests use fixture responses and must never display a picker or prompt.
 function cancelPassiveDialogs(dialog){
  dialog.showErrorBox=(title,message)=>console.error(title+"\n"+message);
  dialog.showOpenDialog=async()=>({canceled:true,filePaths:[]});

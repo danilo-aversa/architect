@@ -1,4 +1,4 @@
-const {app,BrowserWindow,ipcMain,dialog,clipboard,Menu,safeStorage,session}=require("electron");
+const {app,BrowserWindow,ipcMain,dialog:nativeDialog,clipboard,Menu,safeStorage,session}=require("electron");
 const {join,resolve,extname}=require("node:path");const {randomUUID}=require("node:crypto");const github=require("./github-client.cjs");
 const {mkdirSync,readdirSync,realpathSync,existsSync,rmSync,statSync}=require("node:fs");
 const {mkdtemp,rm}=require("node:fs/promises");const {once}=require("node:events");const {CoreClient}=require("./core-client.cjs");const {LocalAccess,ProjectAccess}=require("./local-access.cjs");const {installedScreen}=require("./ux-lab.cjs");
@@ -11,11 +11,18 @@ let testMode,prototypeRuntime,prototypeThumbnails;
 try{testMode=testWindowMode();}
 catch(e){console.error(e.message);app.exit(1);return;}
 const passive=passiveTestWindow(testMode);
+const dialog=passive?nativeDialog:require("./architect-dialogs.cjs").createDialogs();
 if(passive)cancelPassiveDialogs(dialog);
+const bootOptions={argv:process.argv,env:process.env,executable:process.execPath,packaged:app.isPackaged};
+let startupError,setupDirectory;
 try{
  if(testMode&&!process.env.ARCHITECT_STORAGE_CONFIG)throw Error("Architect tests require an explicit isolated storage locator");
- storage=storageApi.boot({argv:process.argv,env:process.env,executable:process.execPath,packaged:app.isPackaged,...(testMode?{choose:()=>{throw Error("Architect test storage locator is missing");}}:{})});if(storage)storageApi.apply(app,storage.config);}
-catch(e){storage=null;dialog.showErrorBox("Architect storage unavailable",String(e.message||e));app.exit(1);}
+ storage=storageApi.boot({...bootOptions,choose:parent=>{
+  if(testMode)throw Error("Architect test storage locator is missing");
+  setupDirectory=parent;return null;
+ }});
+ if(storage)storageApi.apply(app,storage.config);
+}catch(error){storage=null;startupError=error;}
 const allowed=new Set(["execution.status","execution.update","execution.next","execution.result","ping","project.list","project.create","project.update","knowledge.collections.list","knowledge.collection.save","knowledge.position.get","knowledge.position.set","note.list","note.blocks.read","note.get","note.save","note.archive","note.restore","note.history","note.revision","decision.links","decision.candidates","decision.supersede","decision.correct","chronology.list","chronology.github.import","context.overview","context.search","context.get","context.changes","work.list","work.get","work.save","work.summary","chat.list","chat.get","chat.history","chat.create","chat.update","chat.reserve","chat.start","chat.finish","chat.interrupt","chat.handoff","chat.suspend","chat.resume","register.list","register.get","register.reference.search","register.create","register.rename","register.column.add","register.column.preview","register.column.update","register.row.add","register.query","register.cell.get","register.cell.set","register.cells.set","register.tsv.parse","register.views.list","register.view.save","register.view.delete","repository.status","repository.git.head","repository.git.history","repository.git.staged","repository.git.staged.patch","repository.git.unstaged","repository.git.unstaged.patch","repository.git.changes","repository.git.patch","repository.scan","repository.cancel","repository.list","repository.changes","repository.preview","repository.semantic.search","repository.semantic.file","repository.share.info","repository.watch","architecture.prototype.source.edit","architecture.prototype.source.read","architecture.prototype.source.resolve","architecture.prototype.source.purge","architecture.list","architecture.map","architecture.map.node.create","architecture.map.layout","architecture.map.edge.get","architecture.map.edge.update","architecture.ui.seed","architecture.ui.asset.get","architecture.knowledge.links","architecture.record.links","architecture.target.search","architecture.get","architecture.revision","architecture.save","architecture.archive","architecture.restore","architecture.edges","architecture.edge.create","architecture.edge.update","architecture.edge.archive","architecture.edge.restore","architecture.source.inspect","architecture.source.review","architecture.source.reconnect","architecture.history","document.list","document.get","document.save","document.archive","document.restore","document.sections","document.section.get","document.section.blocks.read","document.section.save","document.section.move","document.section.archive","document.section.restore","document.history","github.status","github.list","github.record.get","github.work.links","github.record.links","github.work.link","github.work.unlink"]);let win,core,local,remote,tunnel,projectAccess,janitor,activeTemp,storageChanging=false;const workers=new Map();
 async function stopCore(client){
  const closed=client.child?once(client.child,"close").catch(()=>{}):null;
@@ -32,9 +39,12 @@ function retireWorkerConversation(projectId,slotId,conversationId){
   }
 }
 function trusted(e){return !storageChanging&&win&&!win.isDestroyed()&&e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame;}
-if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}else{
+if(!storage){
+ if(passive){console.error(startupError);app.exit(1);return;}
+ require("./setup-dialog.cjs").setup({app,dialog,storageApi,bootOptions,setupDirectory,startupError});
+}else if(!app.requestSingleInstanceLock()){app.quit();}else{
  const {Janitor,createSession}=require("./janitor.cjs");
- try{activeTemp=createSession(storage.config.paths.temp);app.setPath("temp",activeTemp);process.env.TEMP=activeTemp;process.env.TMP=activeTemp;process.env.TMPDIR=activeTemp;}catch(e){dialog.showErrorBox("Architect maintenance storage unavailable",String(e.message||e));app.exit(1);throw e;}
+ try{activeTemp=createSession(storage.config.paths.temp);app.setPath("temp",activeTemp);process.env.TEMP=activeTemp;process.env.TMP=activeTemp;process.env.TMPDIR=activeTemp;}catch(e){app.whenReady().then(()=>dialog.showErrorBox("Architect maintenance storage unavailable",String(e.message||e))).finally(()=>app.exit(1));return;}
  app.on("second-instance",()=>{if(!passive&&win){if(win.isMinimized())win.restore();win.focus();}});
  app.whenReady().then(async()=>{
   const exe="architect-core"+(process.platform==="win32"?".exe":"");
@@ -271,16 +281,36 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     const plan=await instance.call("knowledge.zip.preview",args);
     check();
     if(!plan.changed)return plan;
-    const lines=plan.preview.map(item=>(item.conflict?"[Conflict] ":"")+(item.empty?"[Empty] ":"")+item.title.replace(/[\r\n]/g," ").slice(0,100));
+    const lines=plan.preview.map(item=>(item.new?"[New] ":"")+(item.conflict?"[Conflict] ":"")+(item.empty?"[Empty] ":"")+item.title.replace(/[\r\n]/g," ").slice(0,100));
     if(plan.changed>lines.length)lines.push("… and "+(plan.changed-lines.length)+" more");
     const warning=plan.conflicts?plan.conflicts+" records also changed locally. Continuing will overwrite those local changes.\n\n":"";
     const answer=await dialog.showMessageBox(win,{type:"warning",title:"Import Knowledge ZIP",
-      message:"Replace Markdown in "+plan.changed+" record(s)?",
+      message:"Create "+plan.created+" local records and update "+(plan.changed-plan.created)+" existing records?",
       detail:warning+lines.join("\n")+"\n\n"+plan.unchanged+" unchanged. Missing records are kept. Previous versions remain in History.",
-      buttons:["Cancel",plan.conflicts?"Overwrite local changes":"Replace Markdown"],cancelId:0,defaultId:0,noLink:true});
+      buttons:["Cancel",plan.conflicts?"Overwrite local changes":"Import records"],cancelId:0,defaultId:0,noLink:true});
     if(answer.response!==1)return null;
     check();
     return instance.call("knowledge.zip.apply",{...args,token:plan.token});
+  });
+  ipcMain.on("architect:dialog-theme",(e,theme)=>{if(trusted(e))dialog.setTheme?.(theme);});
+  ipcMain.on("architect:confirm",(e,message)=>{
+    if(!trusted(e)||typeof message!=="string"||passive){e.returnValue=false;return;}
+    dialog.showMessageBox(win,{title:"Confirm action",message,buttons:["Cancel","Confirm"],defaultId:0,cancelId:0})
+     .then(result=>{e.returnValue=result.response===1;},()=>{e.returnValue=false;});
+  });
+  ipcMain.handle("architect:asset-file",async e=>{
+    if(!trusted(e))throw Error("Operation not available.");
+    const result=await dialog.showOpenDialog(win,{title:"Import asset",properties:["openFile"]});
+    if(result.canceled||!trusted(e))return null;
+    const file=result.filePaths[0],handle=await require("node:fs/promises").open(file,"r");
+    try{
+     const stat=await handle.stat();
+     if(!stat.isFile()||stat.size>384*1024)throw Error("Choose an asset of at most 384 KiB.");
+     const bytes=Buffer.alloc(stat.size+1);
+     const read=await handle.read(bytes,0,bytes.length,0);
+     if(!trusted(e)||read.bytesRead!==stat.size)throw Error("File or workspace changed during import.");
+     return {name:require("node:path").basename(file),hex:bytes.subarray(0,stat.size).toString("hex")};
+    }finally{await handle.close();}
   });
   ipcMain.handle("architect:record-markdown",async(e,action,title,body)=>{
     const instance=core;
@@ -466,7 +496,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     return r.canceled||!r.filePaths[0]?{opened:false}:openWorkspace(r.filePaths[0]);
   });
   ipcMain.handle("architect:data-path",e=>{if(!trusted(e))throw Error("Operation not available.");return data;});
-  win=createArchitectWindow(BrowserWindow,Menu,{width:1320,height:850,minWidth:850,minHeight:580,title:"Architect",backgroundColor:"#15181e",webPreferences:{preload:join(__dirname,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true,webviewTag:true}},{windowed:process.env.ARCHITECT_TEST_WINDOWED==="1",testMode});
+  win=createArchitectWindow(BrowserWindow,Menu,{width:1320,height:850,minWidth:850,minHeight:580,title:"Architect",backgroundColor:"#15181e",webPreferences:{preload:join(__dirname,"preload.cjs"),additionalArguments:passive?[]:["--architect-custom-dialogs"],contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true,webviewTag:true}},{windowed:process.env.ARCHITECT_TEST_WINDOWED==="1",testMode});
   ipcMain.handle("architect:window-action",(e,action)=>{if(!trusted(e))throw Error("Operation not available.");if(action==="state")return {maximized:win.isMaximized(),fullscreen:win.isFullScreen()};if(passive&&action!=="close")throw Error("Native window controls require interactive test mode");applyWindowAction(win,action);});
   ipcMain.handle("architect:open-document-link",async(e,value)=>{
    if(!trusted(e)||passive||typeof value!=="string"||value.length>8192)throw Error("Link unavailable.");
@@ -492,7 +522,7 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
   if(mainWindow.isDestroyed())return;
   if(passive)showTestWindow(mainWindow,testMode);
   janitor.start();void tunnel.restore();
- }).catch(e=>{dialog.showErrorBox("Architect could not start",e.message);app.quit();});
+ }).catch(async e=>{await dialog.showErrorBox("Architect could not start",e.message);app.quit();});
  const testOwnerWatch=watchTestOwner(testMode,app,BrowserWindow);
  app.on("window-all-closed",()=>app.quit());
  let stopping=false;

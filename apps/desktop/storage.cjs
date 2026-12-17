@@ -1,6 +1,6 @@
 // All storage locations are decided before Electron ready.
 const fs=require("node:fs"),path=require("node:path");
-const {randomUUID}=require("node:crypto"),{spawnSync}=require("node:child_process");
+const {randomUUID}=require("node:crypto");
 const NAMES={data:"Data",configuration:"Configuration",cache:"Cache",mcp:"MCP",plugins:"Plugins",backups:"Backups",exports:"Exports",logs:"Logs",temp:"Temp",crashes:"CrashDumps"};
 const KEYS=Object.keys(NAMES);
 function absolute(p){if(typeof p!=="string"||!p.trim()||p.includes("\0")||!path.isAbsolute(p))throw Error("Select an absolute directory path.");return path.normalize(p);}
@@ -47,15 +47,7 @@ function saveConfig(file,config,{create=false,forbidden=[]}={}){
  const tmp=path.join(dir,".architect-storage-"+randomUUID()+".tmp");
  try{fs.writeFileSync(tmp,raw,{flag:"wx",mode:0o600});fs.renameSync(tmp,file);}finally{fs.rmSync(tmp,{force:true});}return checked;
 }
-function chooseWindowsRoot(){
- if(process.platform!=="win32")throw Error("Select a storage configuration using --architect-storage-config or ARCHITECT_STORAGE_CONFIG.");
- const exe=path.join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
- const script="$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Architect - choose the root for all application data, outside AppData and the program directory. Cancel exits without creating application data.'; $d.ShowNewFolderButton=$true; if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.SelectedPath)))}; $d.Dispose()";
- const result=spawnSync(exe,["-NoLogo","-NoProfile","-NonInteractive","-STA","-Command",script],{encoding:"utf8",windowsHide:true,maxBuffer:16384});
- if(result.error||result.status!==0)throw Error("Cannot open the first-run directory picker. Set an explicit storage configuration instead.");
- const value=result.stdout.trim();return value?Buffer.from(value,"base64").toString("utf8"):null;
-}
-function boot({argv,env,executable,packaged,choose=chooseWindowsRoot}){
+function boot({argv,env,executable,packaged,choose=()=>null}){
  const installDir=packaged?path.dirname(executable):null;
  const forbidden=[env.APPDATA,env.LOCALAPPDATA,env.USERPROFILE&&path.join(env.USERPROFILE,"AppData"),installDir].filter(Boolean);
  const arg=key=>argv.find(v=>v.startsWith(key+"="))?.slice(key.length+1);
@@ -73,7 +65,7 @@ function boot({argv,env,executable,packaged,choose=chooseWindowsRoot}){
  const parent=path.dirname(file);
  if(!fs.existsSync(parent))throw Error("Storage locator parent does not exist: "+parent);
  writable(parent);
- const root=choose();if(!root)return null;
+ const root=choose(parent);if(!root)return null;
  const config=ensureDirs(defaults(root),forbidden);
  saveConfig(file,config,{create:true,forbidden});
  return {config,file,forbidden};
