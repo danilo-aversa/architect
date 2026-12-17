@@ -252,6 +252,36 @@ if(!storage){app.exit(0);}else if(!app.requestSingleInstanceLock()){app.quit();}
     if(!trusted(e)||core!==instance)throw Error("Workspace changed during import.");
     return instance.call("document.import.word",{projectId,...actual});
   });
+  ipcMain.handle("architect:records-zip",async(e,action,projectId)=>{
+    const instance=core;
+    function check(){if(!trusted(e)||instance!==core)throw Error("Workspace changed during ZIP operation.");}
+    check();
+    const filters=[{name:"ZIP archive",extensions:["zip"]}];
+    if(action==="export"){
+      const result=await dialog.showSaveDialog(win,{title:"Export all active records, including local records",defaultPath:join(paths.exports,"Knowledge.zip"),filters});
+      if(result.canceled||!result.filePath)return null;
+      check();
+      return instance.call("knowledge.zip.export",{projectId,path:result.filePath});
+    }
+    if(action!=="import")throw Error("Invalid ZIP action.");
+    const result=await dialog.showOpenDialog(win,{title:"Import all or edited Markdown records",properties:["openFile"],filters});
+    if(result.canceled||!result.filePaths.length)return null;
+    check();
+    const args={projectId,path:result.filePaths[0]};
+    const plan=await instance.call("knowledge.zip.preview",args);
+    check();
+    if(!plan.changed)return plan;
+    const lines=plan.preview.map(item=>(item.conflict?"[Conflict] ":"")+(item.empty?"[Empty] ":"")+item.title.replace(/[\r\n]/g," ").slice(0,100));
+    if(plan.changed>lines.length)lines.push("… and "+(plan.changed-lines.length)+" more");
+    const warning=plan.conflicts?plan.conflicts+" records also changed locally. Continuing will overwrite those local changes.\n\n":"";
+    const answer=await dialog.showMessageBox(win,{type:"warning",title:"Import Knowledge ZIP",
+      message:"Replace Markdown in "+plan.changed+" record(s)?",
+      detail:warning+lines.join("\n")+"\n\n"+plan.unchanged+" unchanged. Missing records are kept. Previous versions remain in History.",
+      buttons:["Cancel",plan.conflicts?"Overwrite local changes":"Replace Markdown"],cancelId:0,defaultId:0,noLink:true});
+    if(answer.response!==1)return null;
+    check();
+    return instance.call("knowledge.zip.apply",{...args,token:plan.token});
+  });
   ipcMain.handle("architect:record-markdown",async(e,action,title,body)=>{
     const instance=core;
     function check(){if(!trusted(e)||instance!==core)throw Error("Workspace changed during Markdown operation.");}

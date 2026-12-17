@@ -29,6 +29,7 @@ mod coordinator_api;
 mod github_cache;
 mod chronology;
 mod knowledge_collections;
+mod record_zip;
 
 const SCHEMA_VERSION:i64=26;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
@@ -371,6 +372,7 @@ fn export_project(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<V
 }
 fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m {
+      "knowledge.zip.export"|"knowledge.zip.preview"|"knowledge.zip.apply"=>record_zip::run(c,m,a),
       "data.backup"=>backup::create(c,Path::new(field(a,"path",16384,true)?)),
       "data.inspect"=>{
         let path=Path::new(field(a,"path",16384,true)?);
