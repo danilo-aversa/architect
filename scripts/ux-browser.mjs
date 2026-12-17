@@ -476,6 +476,22 @@ async function readerListStates(){
   await search.p.getByText("Markdown imported",{exact:true}).waitFor();
   await markdown("Copy Markdown");
   await search.p.waitForFunction(()=>window.__copy==="## Replacement");
+  async function dropMarkdown(accept){
+   await entry.evaluate((el,accept)=>{
+    window.__question="";
+    window.confirm=message=>{window.__question=message;return accept;};
+    const dataTransfer=new DataTransfer();
+    dataTransfer.items.add(new File(["## Dropped"],"outline.md",{type:"text/markdown"}));
+    for(const type of ["dragover","drop"])el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}));
+   },accept);
+   await search.p.waitForFunction(()=>window.__question.includes("outline.md")&&window.__question.includes("Fixture record 02"));
+   await search.p.evaluate(()=>{window.__copy=null;});
+   await markdown("Copy Markdown");
+   await search.p.waitForFunction(()=>window.__copy);
+   assert.equal(await search.p.evaluate(()=>window.__copy),accept?"## Dropped":"## Replacement");
+  }
+  await dropMarkdown(false);
+  await dropMarkdown(true);
   await click(search.p,"Hide Record index");
   assert.equal(await search.p.locator(".ar-reader-pane[data-side=index]:has(.knowledge-index)").evaluate(el=>el.clientWidth),0);
   await click(search.p,"Show Record index");
@@ -502,6 +518,21 @@ async function readerListStates(){
   const result=search.p.getByRole("navigation",{name:"Record index",exact:true}).getByRole("button",{name:"Fixture standing rule",exact:true});
   await result.waitFor();await result.click();
   await search.p.getByRole("region",{name:"Record content",exact:true}).getByRole("heading",{name:"Fixture standing rule",exact:true}).waitFor();
+  await editRecord(search.p);
+  const input=field(search.p,"Content");
+  const source="## Topic\n\n~~~\n## Ignore\n~~~\n"+"Long line of text. ".repeat(600)+"\n### Topic\n\nBody";
+  await input.fill(source);
+  const outline=search.p.locator(".ar-edit-page .ar-reader-outline");
+  const links=outline.getByRole("link");
+  assert.deepEqual(await links.allTextContents(),["Topic","Topic"]);
+  await links.last().click();await settle(search.p);
+  assert.ok(await input.evaluate((el,offset)=>el===document.activeElement&&el.selectionStart===offset&&el.scrollTop>0,source.lastIndexOf("Topic")));
+  await input.pressSequentially("New ");
+  assert.deepEqual(await links.allTextContents(),["Topic","New Topic"]);
+  await links.first().click();await settle(search.p);
+  assert.equal(await input.evaluate(el=>el.selectionStart),3);
+  await input.fill("No headings");
+  assert.equal(await links.count(),0);
   assert.deepEqual(search.errors,[]);
  }catch(e){report.errors.push({state:"record-index-search",stage:"interaction",message:String(e).slice(0,2000)});}
  finally{await search.context.close();}

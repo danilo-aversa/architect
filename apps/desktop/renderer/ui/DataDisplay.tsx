@@ -43,7 +43,7 @@ export function RelativeDate({value,now=Date.now()}:{value:number;now?:number}){
   return <time dateTime={new Date(value).toISOString()} title={absolute} aria-label={relative+" ("+absolute+")"}>{relative}</time>;
 }
 export type TreeNode={id:string;label:string;icon?:IconName;children?:readonly TreeNode[];selectable?:boolean;disabled?:boolean;group?:boolean;defaultExpanded?:boolean};
-export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,revealId,fileTree=false,searching=false,onMove,recordMenu}:{recordMenu?:(id:string)=>ContextMenuItem[];fileTree?:boolean;searching?:boolean;onMove?:(source:string,target:string,after:boolean)=>void;nodes:readonly TreeNode[];selected:string;onSelect:(id:string)=>void;label?:string;storageKey?:string;revealId?:string}){
+export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,revealId,fileTree=false,searching=false,onMove,recordMenu,onFiles}:{onFiles?:(id:string,files:File[])=>void;recordMenu?:(id:string)=>ContextMenuItem[];fileTree?:boolean;searching?:boolean;onMove?:(source:string,target:string,after:boolean)=>void;nodes:readonly TreeNode[];selected:string;onSelect:(id:string)=>void;label?:string;storageKey?:string;revealId?:string}){
  const [remembered,setRemembered]=useState<Record<string,boolean>>(()=>{
   try{return storageKey?JSON.parse(localStorage.getItem(storageKey)??"{}") as Record<string,boolean>:{};}catch{return {};}
  });
@@ -59,13 +59,13 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,r
  useEffect(()=>{if(!searching)setSearchClosed(new Set());},[searching]);
  function finishDrag(){setDrag(null);setOver(null);}
  function dropProps(node:TreeNode){
-  if(!fileTree||!onMove)return {};
+  if(!fileTree||(!onMove&&!onFiles))return {};
   function destination(event:React.DragEvent<HTMLButtonElement>){
    const bounds=event.currentTarget.getBoundingClientRect();
    return node.group?"inside" as const:event.clientY<bounds.top+bounds.height/2?"before" as const:"after" as const;
   }
   return {
-   draggable:!node.group,
+   draggable:!!onMove&&!node.group,
    "data-drop":over?.id===node.id?over.edge:undefined,
    onDragStart:(event:React.DragEvent<HTMLButtonElement>)=>{
     event.dataTransfer.effectAllowed="move";
@@ -74,6 +74,13 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,r
    },
    onDragEnd:finishDrag,
    onDragOver:(event:React.DragEvent<HTMLButtonElement>)=>{
+    if(event.dataTransfer.types.includes("Files")){
+     event.preventDefault();event.stopPropagation();
+     const allowed=onFiles&&!node.group&&!node.disabled;
+     event.dataTransfer.dropEffect=allowed?"copy":"none";
+     if(allowed&&over?.id!==node.id)setOver({id:node.id,edge:"inside"});
+     return;
+    }
     if(!drag||drag===node.id)return;
     event.preventDefault();event.dataTransfer.dropEffect="move";
     const edge=destination(event);
@@ -83,6 +90,11 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,r
     if(!event.currentTarget.contains(event.relatedTarget as Node|null))setOver(null);
    },
    onDrop:(event:React.DragEvent<HTMLButtonElement>)=>{
+    if(event.dataTransfer.types.includes("Files")){
+     event.preventDefault();event.stopPropagation();finishDrag();
+     if(!node.group&&!node.disabled)onFiles?.(node.id,Array.from(event.dataTransfer.files));
+     return;
+    }
     if(!drag||drag===node.id)return;
     event.preventDefault();
     if(node.group)expand(node.id,true);
@@ -127,7 +139,9 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,r
     opened={opened?[node.id]:[]} onChange={ids=>expand(node.id,ids.length>0)}/></li>;
   })}</ul>;
  }
- return <nav className="wb-tree" data-file-tree={fileTree||undefined} aria-label={label}>
+ return <nav className="wb-tree" data-file-tree={fileTree||undefined} aria-label={label}
+  onDragOver={event=>{if(fileTree&&event.dataTransfer.types.includes("Files")){event.preventDefault();event.dataTransfer.dropEffect="none";}}}
+  onDrop={event=>{if(fileTree&&event.dataTransfer.types.includes("Files")){event.preventDefault();finishDrag();}}}>
   {render(nodes)}
   {drag&&nodes.some(node=>node.group)&&!nodes.some(node=>node.id==="unfiled")&&
    <Button className="wb-tree-leaf wb-drop-root" variant="link" icon="file" {...dropProps({id:"unfiled",group:true,label:"Move to root"})}>Move to root</Button>}

@@ -83,6 +83,21 @@ function readMarkdown(source: string, observeHeading?:(line:number,block:number)
 }
 export function parseMarkdown(source:string):Block[]{return readMarkdown(source);}
 
+// Textarea selection offsets use UTF-16 and normalized newlines.
+export function editorHeadings(source:string){
+ const text=source.replace(/\r\n?/g,"\n");
+ const offsets=[0];
+ for(let i=0;i<text.length;i++)if(text[i]==="\n")offsets.push(i+1);
+ const positions=new Map<number,number>();
+ const blocks=readMarkdown(text,(line,index)=>positions.set(index,offsets[line]));
+ return blocks.flatMap((block,index)=>{
+  if(block.kind!=="heading")return [];
+  const offset=positions.get(index)!+(index===0&&text.startsWith("\ufeff")?1:0);
+  const title=inlineMarkdown(block.text).map(part=>part.text).join("");
+  return [{index,level:block.level,text:title,offset:offset+block.level+1}];
+ });
+}
+
 /** Documentary destination facts from the same existing reading projection.
  * Do not interpret links inside fenced/inline code or images; never activate,
  * resolve, fetch or authenticate the destination. */

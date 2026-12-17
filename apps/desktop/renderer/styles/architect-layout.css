@@ -115,7 +115,7 @@ html,body,#root{height:100%;margin:0;overflow:hidden}
 .history{overflow:auto;padding:14px;background:var(--wb-surface);border-left:1px solid var(--wb-border-subtle);min-width:0;min-height:0}
 .editor:has(>.history){display:grid;grid-template-columns:minmax(0,1fr) clamp(168px,21vw,260px);grid-template-rows:auto minmax(0,1fr)}
 .editor:has(>.history)>.editor-toolbar{grid-column:1/-1}
-.editor:has(>.history)>.editor-scroll{grid-row:2;grid-column:1}
+.editor:has(>.history)>:is(.editor-scroll,.ar-edit-page){grid-row:2;grid-column:1}
 .editor:has(>.history)>.history{grid-row:2;grid-column:2}
 @media(max-width:880px){.editor:has(>.history){grid-template-columns:minmax(0,1fr) 168px}.history{padding:9px}}
 .register-scroll{scroll-padding-block-start:64px}
@@ -898,7 +898,9 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .ar-document-workspace:has(>.ar-reader-pane[data-compact=true])>.ar-reader-pane{
  background:var(--wb-surface);border-block-end:1px solid var(--wb-border-subtle);
 }
-.ar-document-page:has(>.ar-reader-pane[data-compact=true])>.ar-document-scroll{grid-row:2}
+.ar-document-page:has(>.ar-reader-pane[data-compact=true])>:is(.ar-document-scroll,.editor-scroll){grid-row:2}
+.ar-edit-page>.editor-scroll{min-inline-size:0;background:var(--wb-canvas)}
+.ar-edit-page:not(:has(>.ar-reader-pane)){grid-template-columns:minmax(0,1fr)}
 .ar-document-page:has(>.ar-reader-pane[data-compact=true]) .ar-reader-article{padding-block-start:14px}
 
 .wb-shell .wb-accordion-header{display:flex;align-items:center;gap:4px;min-inline-size:0}

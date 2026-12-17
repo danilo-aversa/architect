@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { inlineMarkdown, parseMarkdown, type Block } from "./markdown.js";
+import { editorHeadings, inlineMarkdown, parseMarkdown, type Block } from "./markdown.js";
 import { Icon, IconButton, type IconName } from "./Icon.js";
 import { Button } from "./Buttons.js";
 import {AccordionSection} from "./Collections.js";
@@ -144,6 +144,68 @@ function DeferredReaderBlock({pin,render,root}:{pin:ReaderPin;render:(pin:Reader
 type ReaderLink={label:string;onSelect:()=>void};
 type ReaderHeading={index:number;level:number;text:string;slug:string;authored?:string};
 
+function PageOutline({headings,active,id,jump}:{
+ headings:readonly Pick<ReaderHeading,"index"|"level"|"text">[];active:number|null|undefined;id:string;jump:(index:number)=>void;
+}){
+ const outline=useRef<HTMLElement>(null);
+ const baseLevel=headings.reduce((level,h)=>Math.min(level,h.level),6);
+ useEffect(()=>{
+  const current=outline.current?.querySelector<HTMLElement>('[aria-current="location"]');
+  const panel=current?.closest<HTMLElement>(".ar-reader-pane-scroll");
+  if(!current||!panel||!panel.getClientRects().length)return;
+  const row=current.getBoundingClientRect(),box=panel.getBoundingClientRect();
+  if(row.top<box.top||row.bottom>box.bottom)panel.scrollTop+=row.top-box.top-panel.clientHeight/3;
+ },[active]);
+ if(!headings.length)return null;
+ return <ReaderPane side="outline" label="On this page">
+   <nav className="ar-reader-outline" aria-label="On this page" ref={outline}>
+    <h3>On this page</h3>
+    <ul>{headings.map(h=><li key={h.index} data-level={Math.min(3,h.level-baseLevel)}>
+     <a title={h.text} href={"#"+id+"-heading-"+h.index} aria-current={active===h.index?"location":undefined} onClick={e=>{e.preventDefault();jump(h.index);}}>{h.text}</a>
+    </li>)}</ul>
+   </nav>
+  </ReaderPane>;
+}
+
+export function MarkdownEditorLayout({source,caret,children,onWrite,disabled}:{
+ source:string;caret:number;children:ReactNode;onWrite:()=>void;disabled:boolean;
+}){
+ const id=useId(),root=useRef<HTMLDivElement>(null);
+ const headings=useMemo(()=>editorHeadings(source),[source]);
+ let active:number|undefined;
+ for(const heading of headings){
+  if(heading.offset-heading.level-1>caret)break;
+  active=heading.index;
+ }
+ function jump(index:number){
+  const heading=headings.find(h=>h.index===index);
+  if(!heading||disabled)return;
+  root.current?.querySelector<HTMLElement>(".ar-reader-pane-scroll:popover-open")?.hidePopover();
+  onWrite();
+  requestAnimationFrame(()=>{
+   const input=root.current?.querySelector<HTMLTextAreaElement>("textarea.body-input");
+   if(!input||input.disabled)return;
+   input.focus({preventScroll:true});
+   input.setSelectionRange(heading.offset,heading.offset);
+   input.scrollIntoView({block:"center",behavior:"instant"});
+   // Measure the wrapped lines before the heading using the textarea's own typography.
+   const copy=input.cloneNode(false) as HTMLTextAreaElement;
+   copy.removeAttribute("id");
+   copy.setAttribute("aria-hidden","true");
+   Object.assign(copy.style,{position:"absolute",visibility:"hidden",inset:"0 auto auto 0",width:input.clientWidth+"px",
+    boxSizing:"border-box",border:"0",blockSize:"0",minBlockSize:"0",overflow:"hidden"});
+   copy.value=input.value.slice(0,heading.offset);
+   input.after(copy);
+   input.scrollTop=Math.max(0,copy.scrollHeight-input.clientHeight/3);
+   copy.remove();
+  });
+ }
+ return <div ref={root} className="ar-document-page ar-edit-page">
+  {children}
+  {!disabled&&<PageOutline headings={headings} active={active} id={id} jump={jump}/>}
+ </div>;
+}
+
 export function DocumentReader({pageId,title,description,source,label,breadcrumbs=[],previous,next,notice,children,renderContentBlock}:{
  pageId:string;title:string;description?:string;source?:string;label:string;
  breadcrumbs?:readonly ReaderLink[];previous?:ReaderLink;next?:ReaderLink;notice?:ReactNode;children?:ReactNode;
@@ -165,8 +227,8 @@ export function DocumentReader({pageId,title,description,source,label,breadcrumb
   });
  },[blocks]);
  const [linkError,setLinkError]=useState("");
- const baseLevel=Math.min(...headings.map(h=>h.level));
- const scroll=useRef<HTMLDivElement>(null),article=useRef<HTMLElement>(null),outline=useRef<HTMLElement>(null);
+
+ const scroll=useRef<HTMLDivElement>(null),article=useRef<HTMLElement>(null);
  const positions=useRef(new Map<string,number>());
  const [active,setActive]=useState<number|undefined>();
  const documentScope=useMemo(()=>({}),[pageId,blocks]);
@@ -203,13 +265,6 @@ export function DocumentReader({pageId,title,description,source,label,breadcrumb
   update();
   return()=>{view.cancelAnimationFrame(frame);resize.disconnect();body.removeEventListener("scroll",handleScroll);};
  },[headings,id,pageId]);
- useEffect(()=>{
-  const current=outline.current?.querySelector<HTMLElement>('[aria-current="location"]');
-  const panel=current?.closest<HTMLElement>(".ar-reader-pane-scroll");
-  if(!current||!panel||!panel.getClientRects().length)return;
-  const row=current.getBoundingClientRect(),box=panel.getBoundingClientRect();
-  if(row.top<box.top||row.bottom>box.bottom)panel.scrollTop+=row.top-box.top-panel.clientHeight/3;
- },[active]);
  function jump(index:number){
   const body=scroll.current,target=body?.ownerDocument.getElementById(id+"-heading-"+index);
   if(!body||!target)return;
@@ -255,13 +310,6 @@ export function DocumentReader({pageId,title,description,source,label,breadcrumb
     </nav>}
    </article>
   </div>
-  {!!headings.length&&<ReaderPane side="outline" label="On this page">
-   <nav className="ar-reader-outline" aria-label="On this page" ref={outline}>
-    <h3>On this page</h3>
-    <ul>{headings.map(h=><li key={h.index} data-level={Math.min(3,h.level-baseLevel)}>
-     <a title={h.text} href={"#"+id+"-heading-"+h.index} aria-current={active===h.index?"location":undefined} onClick={e=>{e.preventDefault();jump(h.index);}}>{h.text}</a>
-    </li>)}</ul>
-   </nav>
-  </ReaderPane>}
+  <PageOutline headings={headings} active={active} id={id} jump={jump}/>
  </div>;
 }

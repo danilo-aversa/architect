@@ -1,6 +1,6 @@
 import {ChronologyPanel} from "./chronology-panel.js";
 import {OverviewDashboard as Overview, WorkspaceExperienceProvider, SpatialContractProvider, type DrawerTarget} from "./ui/index.js";
-import { PickerShortcutSetting, type PrototypeHost, renderComposition, workspaceComposition, chronologyComposition, linkCompositionSource, type StudioDocument, ArchitectShell, RecordTitleInput, ScrollableContent, Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, NavButton, ConnectionDot, Button, ButtonGroup, ListRow, Icon, ShellSurface, ModalWindow, WorkspacePage, Panel, type WorkspaceTabOptions, StatusBadge, statusTone, WorkspaceNavigation, useWorkspaceNavigation, AccordionSection, ActionMenu, MarkdownView, DocumentationWorkspace, DocumentReader, TreeView, CollectionHeader, WorkspaceEmpty, Switch, RecordBody, RecordToolbar } from "./ui/index.js";
+import { PickerShortcutSetting, type PrototypeHost, renderComposition, workspaceComposition, chronologyComposition, linkCompositionSource, type StudioDocument, ArchitectShell, RecordTitleInput, ScrollableContent, Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, NavButton, ConnectionDot, Button, ButtonGroup, ListRow, Icon, ShellSurface, ModalWindow, WorkspacePage, Panel, type WorkspaceTabOptions, StatusBadge, statusTone, WorkspaceNavigation, useWorkspaceNavigation, AccordionSection, ActionMenu, MarkdownEditorLayout, MarkdownView, DocumentationWorkspace, DocumentReader, TreeView, CollectionHeader, WorkspaceEmpty, Switch, RecordBody, RecordToolbar } from "./ui/index.js";
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {createRoot} from "react-dom/client";
 import {ContextPanel} from "./context-panel";
@@ -368,7 +368,7 @@ function App(){
   if(id.startsWith("record:")){void selectNote(id.slice(7));return;}
   if(project)setCollectionSelection({projectId:project.id,value:id==="unfiled"?"":id});
  }
- async function markdownAction(id:string,action:"copy"|"export"|"import"){
+ async function markdownAction(id:string,action:"copy"|"export"|"import",file?:File){
   if(!project||busy)return;
   const current=note?.id===id;
   if(action==="import"&&current&&(knowledgeDirty||blockEditorOpen.current)){
@@ -384,10 +384,13 @@ function App(){
     if(await api.recordMarkdown("export",record.title,record.body))setMessage("Markdown exported");
    }else{
     if(record.archived)throw Error("Restore the record before importing Markdown.");
-    const body=await api.recordMarkdown("import",record.title);
+    if(file&&(!/\.(md|markdown)$/i.test(file.name)||file.size>256*1024+3))throw Error("Drop one .md or .markdown file up to 256 KiB.");
+    const body=file?new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer()):await api.recordMarkdown("import",record.title);
     if(typeof body!=="string"||body===record.body)return;
+    if(body.includes("\0")||new TextEncoder().encode(body).length>256*1024)throw Error("Choose a UTF-8 Markdown file up to 256 KiB.");
+    const origin=file?"Import “"+file.name+"”?\n\n":"";
     const warning=body.trim()?"":"The file is empty. ";
-    if(!window.confirm(warning+"Replace the entire Markdown content of “"+record.title+"”? The previous version will remain in History."))return;
+    if(!window.confirm(origin+warning+"Replace the entire Markdown content of “"+record.title+"”? The previous version will remain in History."))return;
     const saved=await api.call<Note>("note.save",{...record,body});
     if(current){
      detailReq.current++;setNote(saved);setPreviewId(null);setHistory(null);setOld(null);
@@ -455,6 +458,10 @@ function App(){
     {kind:"action",id:"export-markdown",label:"Export Markdown…",icon:"download",disabled:busy,run:()=>void markdownAction(key.slice(7),"export")},
     {kind:"action",id:"import-markdown",label:"Import Markdown…",icon:"upload",disabled:busy||archive,run:()=>void markdownAction(key.slice(7),"import")}
    ]}
+   onFiles={archive||busy||notesPending?undefined:(key,files)=>{
+    if(files.length!==1){setError("Drop one Markdown file at a time.");return;}
+    void markdownAction(key.slice(7),"import",files[0]);
+   }}
    onMove={archive||busy||notesPending||query.trim()||!activeCollections?undefined:dropRecord}/>
    {notesError&&<Text as="p" role="alert">{notesError}</Text>}
    {notesPending&&!notes.length&&<Text as="p" role="status">Loading records…</Text>}
@@ -469,6 +476,8 @@ function App(){
  </DocumentReader>
  </>:<>
  <RecordToolbar label={(note.archived?"Archived":note.revision?"Revision "+note.revision:"New record")+(dirty?" · Unsaved":"")}>{note.revision&&!archive&&<Button icon="view" size="small" disabled={busy} onClick={()=>{if(!discard())return;if(dirty)void selectNote(note.id,true);else{resetDecisionDraft();setReadingEdit(false);}}}>Read</Button>}{note.revision&&<><Button presentation="icon" aria-label="History" title="History" disabled={busy} onClick={()=>history?setHistory(null):loadHistory()}><Icon name="clock"/></Button>{architectureLinksAction}{note.kind==="Decision"&&<Button presentation="icon" aria-label="Decision links" title="Decision links" disabled={busy||dirty} onClick={toggleDecisionLinks}><Icon name="file"/></Button>}<Button presentation="icon" aria-label={note.archived?"Restore":"Archive"} title={note.archived?"Restore":"Archive"} disabled={busy} onClick={toggleArchive}><Icon name="folder"/></Button></>}{!note.archived&&<Button variant="primary" disabled={busy||!note.title.trim()||(!dirty&&!!note.revision)||(note.kind==="Event"&&!note.occurredOn)} onClick={save}><Icon name="save"/>Save</Button>}</RecordToolbar>
+ <MarkdownEditorLayout key={note.id} source={note.body} caret={knowledgeCaret?.id===note.id?knowledgeCaret.offset:0}
+  onWrite={()=>setPreviewId(null)} disabled={busy||note.archived}>
  <Layout className="editor-scroll"><FieldGroup className="record-editor" disabled={busy||note.archived}><RecordTitleInput label="Record title" placeholder="Untitled record" value={note.title} maxLength={512} onChange={v=>field("title",v)}/>
  <Layout className="metadata record-properties"><FieldLabel>Type<FieldSelect value={note.kind} onChange={e=>{field("kind",e.target.value);if(e.target.value==="Rule")field("provenance","Declared");}}>{kinds.map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Provenance<FieldSelect disabled={note.kind==="Rule"} value={note.provenance} onChange={e=>field("provenance",e.target.value)}>{["Declared","Observed","Inferred"].map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect></FieldLabel><FieldLabel>Visibility<FieldSelect value={note.visibility} onChange={e=>field("visibility",e.target.value)}><FieldOption value="Local">Local only</FieldOption><FieldOption value="AI">AI-visible</FieldOption></FieldSelect></FieldLabel>
  <FieldLabel>Collection
@@ -501,6 +510,7 @@ function App(){
  {candidates?.items.map(c=><ListRow key={c.id} selected={successor?.id===c.id} onClick={()=>{draftVersion.current++;setSuccessor(c);}}><Text as="strong">{c.title}</Text><Text as="small">r{c.revision}</Text></ListRow>)}{candidates&&candidates.nextOffset!==null&&<Button icon="down" onClick={()=>findSuccessors(candidates.nextOffset!)}>More candidates</Button>}
  <FieldLabel className="edit-label">Supersession rationale<FieldTextArea aria-label="Supersession rationale" value={reason} maxLength={2048} onChange={e=>{draftVersion.current++;setReason(e.target.value);}}/></FieldLabel><Layout className="context-tools"><Button icon="close" onClick={resetDecisionDraft}>Cancel supersession</Button><Button icon="save" variant="primary" disabled={!successor||!reason.trim()||decisionBusy} onClick={()=>{if(successor)void changeDecision("decision.supersede",{id:note.id,revision:note.revision,successorId:successor.id,successorRevision:successor.revision,linkId,rationale:reason});}}>Save supersession</Button></Layout></FieldGroup>}</Layout>}
  <Layout className="record-footer"><Text>{date(note.updatedAt)}</Text><Text>{new TextEncoder().encode(note.body).length.toLocaleString()} bytes · {dirty?"Unsaved changes":"Local record"}</Text></Layout></Layout>
+ </MarkdownEditorLayout>
  {history&&<Layout as="section" aria-label="Revision history" className="history"><Layout className="section-heading">REVISION HISTORY<Button presentation="icon" aria-label="Close history" title="Close history" onClick={()=>{setHistory(null);setOld(null);}}><Icon name="close"/></Button></Layout>{history.map(h=><ListRow key={h.revision}  onClick={()=>showRevision(h.revision)}><Text as="strong">Revision {h.revision}</Text><Text>{date(h.updatedAt)}{h.archived?" · archived":""}</Text></ListRow>)}{historyMore!==null&&<Button icon="down" variant="link" onClick={()=>loadHistory(historyMore)}>More</Button>}</Layout>}
  {old&&<ModalWindow open title={"Revision "+old.revision} closeLabel="Close revision" size="large" critical movable={false} onClose={()=>setOld(null)}><DocumentReader pageId={old.id} title={old.title} description={old.summary} source={old.body} label="Historical record content"
     renderContentBlock={pin=><ContentBlockCard key={pin.revision} parent={old} pin={pin}/>}/><Layout className="actions"><Button icon="close" onClick={()=>setOld(null)}>Close</Button>{!note.archived&&<Button icon="edit" variant="primary" onClick={copyRevision}>Use as draft</Button>}</Layout></ModalWindow>}</>}</Layout>):null;
