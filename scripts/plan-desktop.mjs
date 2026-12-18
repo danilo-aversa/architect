@@ -132,6 +132,8 @@ try{
   assert.ok(await page.locator(".project-explorer").evaluate(el=>[el,...el.children].every(n=>n.scrollWidth<=n.clientWidth+2)));
   if(process.argv[3])await page.screenshot({path:join(process.argv[3],"explorer-"+width+".png")});
  }
+ await page.locator(".explorer-detail").getByRole("button",{name:/Departure survives restart/}).first().click();
+ await page.locator(".explorer-detail").getByRole("heading",{name:"Departure survives restart",exact:true}).waitFor();
  assert.deepEqual(errors,[]);
  console.log("PASS Plan renderer and real Core: scope, task attachment, take, delivery, candidate, proof and completion");
 }catch(error){

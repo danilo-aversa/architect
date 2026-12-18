@@ -14,6 +14,7 @@ const label=(s:string)=>s.replaceAll("-"," ");
 
 export function ProjectExplorer({projectId,initialNote}:{projectId:string;initialNote?:string}){
  const [query,setQuery]=useState(""),[domain,setDomain]=useState(""),[tag,setTag]=useState("");
+ const [newName,setNewName]=useState(""),[merge,setMerge]=useState("");
  const [nodes,setNodes]=useState<Node[]>([]),[next,setNext]=useState<number|null>(null),[active,setActive]=useState<Node>();
  const [issues,setIssues]=useState<Finding[]>([]),[audit,setAudit]=useState(false);
  const [related,setRelated]=useState<Node[]>([]),[links,setLinks]=useState<Link[]>([]),[impact,setImpact]=useState(false);
@@ -21,6 +22,7 @@ export function ProjectExplorer({projectId,initialNote}:{projectId:string;initia
  const [error,setError]=useState(""),[busy,setBusy]=useState(false),[version,reload]=useState(0);
  const [native,setNative]=useState<Record<string,string[]>>({});
  const [target,setTarget]=useState(""),[targets,setTargets]=useState<Node[]>([]),[relation,setRelation]=useState("references"),[rationale,setRationale]=useState("");
+ const selectedTag=tags.find(t=>t.id===tag);
  const request=useRef(0);
  const call=<T,>(view:string,params:Args={})=>window.architect.call<T>("project.query",{projectId,view,budgetBytes:32768,...params});
  async function pages<T>(view:string,params:Args={}){
@@ -76,10 +78,11 @@ export function ProjectExplorer({projectId,initialNote}:{projectId:string;initia
   setBusy(true);setError("");
   try{
    await window.architect.call("project.edit",{projectId,requestId:uid(),operations,budgetBytes:32768});
-   setTarget("");setRationale("");reload(n=>n+1);
+   setTarget("");setRationale("");setNewName("");setMerge("");if(operations.some(v=>v.op==="tag.merge"))setTag("");reload(n=>n+1);
   }catch(e){setError(String(e));}finally{setBusy(false);}
  }
  function choose(node:Node){
+  if(key(node)!==focus){setRelated([]);setLinks([]);}
   setError("");setTarget("");setRationale("");setActive(node);setRelation(node.domain==="entity"?"relates-to":"references");setImpact(false);
  }
  async function openNode(k:string){
@@ -119,8 +122,14 @@ export function ProjectExplorer({projectId,initialNote}:{projectId:string;initia
    {!audit&&<FieldInput type="search" aria-label="Search project model" placeholder="Title, ID or alias" value={query} onChange={e=>setQuery(e.target.value)}/>}
    <Layout className="explorer-fields">
     <FieldSelect aria-label="Domain" value={domain} onChange={e=>setDomain(e.target.value)}><FieldOption value="">All domains</FieldOption>{domains.map(d=><FieldOption key={d} value={d}>{d}</FieldOption>)}</FieldSelect>
-    <FieldSelect aria-label="Tag filter" value={tag} onChange={e=>setTag(e.target.value)}><FieldOption value="">All tags</FieldOption>{tags.map(t=><FieldOption key={t.id} value={t.id}>{t.name} · {t.uses}</FieldOption>)}</FieldSelect>
+    <FieldSelect aria-label="Tag filter" value={tag} onChange={e=>{setTag(e.target.value);setNewName("");setMerge("");}}><FieldOption value="">All tags</FieldOption>{tags.map(t=><FieldOption key={t.id} value={t.id}>{t.name} · {t.uses}</FieldOption>)}</FieldSelect>
    </Layout>
+   {selectedTag&&<AccordionSection label="Manage tag" key={tag}>
+    <FieldLabel className="edit-label">New tag name<FieldInput value={newName} onChange={e=>setNewName(e.target.value)}/></FieldLabel>
+    <Button size="small" disabled={busy||!newName.trim()} onClick={()=>void edit([{op:"tag.save",id:tag,revision:selectedTag.revision,name:newName.trim()}])}>Rename tag</Button>
+    <FieldLabel className="edit-label">Merge into<FieldSelect value={merge} onChange={e=>setMerge(e.target.value)}><FieldOption value="">Choose destination</FieldOption>{tags.filter(t=>t.id!==tag).map(t=><FieldOption key={t.id} value={t.id}>{t.name}</FieldOption>)}</FieldSelect></FieldLabel>
+    <Button size="small" disabled={busy||!merge} onClick={()=>void edit([{op:"tag.merge",id:tag,revision:selectedTag.revision,targetId:merge}])}>Merge tags</Button>
+   </AccordionSection>}
    {audit?issues.map(v=><ListRow key={v.id} label={v.title} detail={label(v.type)+" · "+v.severity} onClick={()=>void openNode(v.node)}/>):nodes.map(n=>row(n))}
    {next!==null&&<Button onClick={()=>void search(next)}>Load more</Button>}
    {!(audit?issues:nodes).length&&<Text className="muted">{audit?"No findings in this scope":"No matching items"}</Text>}
@@ -132,7 +141,7 @@ export function ProjectExplorer({projectId,initialNote}:{projectId:string;initia
     <Text as="h2">{active.title}</Text>
     {active.summary&&<Text as="p">{active.summary}</Text>}
     {audit&&issues.filter(v=>v.node===focus).map(v=><Layout key={v.id}><Text as="strong">{v.reason}</Text><Text as="p">{v.suggestion}</Text></Layout>)}
-    <AccordionSection label="Classification" key={focus+":"+active.classificationRevision}>
+    <AccordionSection label="Classification" key={focus+":"+active.classificationRevision+":"+version}>
      <Form onSubmit={e=>{e.preventDefault();classification(active,new FormData(e.currentTarget));}}>
       <Layout className="explorer-fields">
        {["logicalId","domain","role","validation","version","severity"].map((k,i)=><FieldLabel className="edit-label" key={k}>{["Logical ID","Domain","Role","Validation","Version","Severity"][i]}<FieldInput name={k} defaultValue={String(active.metadata?.[k]??"")}/></FieldLabel>)}

@@ -1071,12 +1071,7 @@ fn edit_model_item(entity: &mut Value, changes: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn shared_write(c:&mut Connection,p:&str,m:&str,a:&Value)->Result<Value>{
-    ensure!(a["architectureWrite"]==true,"Architecture write sharing not enabled");
-    let i=id(a,"id")?;
-    let v=match m{
-        "architecture.shared.create"=>{ensure!(a.get("revision").is_none(),"Create does not accept a revision");save_entity(c,p,a)?},
-        "architecture.shared.update"=>{
+pub(super) fn shared_patch(c:&Connection,p:&str,i:&str,a:&Value)->Result<Value>{
             let old=entity(c,p,i)?;active(&old)?;
             ensure!(old["revision"]==s(a,"revision")?,"Entity changed; reload");
             let patch=a.get("patch").and_then(Value::as_object).ok_or_else(||anyhow!("Patch required"))?;
@@ -1092,6 +1087,15 @@ fn shared_write(c:&mut Connection,p:&str,m:&str,a:&Value)->Result<Value>{
                     merged[key]=value.clone();
                 }
             }
+    Ok(merged)
+}
+fn shared_write(c:&mut Connection,p:&str,m:&str,a:&Value)->Result<Value>{
+    ensure!(a["architectureWrite"]==true,"Architecture write sharing not enabled");
+    let i=id(a,"id")?;
+    let v=match m{
+        "architecture.shared.create"=>{ensure!(a.get("revision").is_none(),"Create does not accept a revision");save_entity(c,p,a)?},
+        "architecture.shared.update"=>{
+            let merged=shared_patch(c,p,i,a)?;
             save_entity(c,p,&merged)?
         },
         "architecture.shared.archive"|"architecture.shared.restore"=>archive(c,p,a,"entity",m.ends_with(".archive"))?,

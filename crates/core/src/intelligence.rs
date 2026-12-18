@@ -284,6 +284,10 @@ fn apply(tx: &Transaction<'_>, p: &str, g: &Value, input: &Value) -> Result<Valu
             ensure!(a["revision"].is_null(), "Create requires a fresh ID");
             architecture::save_entity_at_in(tx, p, &a, false)?
         }
+        "entity.update" => {
+            let merged = architecture::shared_patch(tx, p, i, &a)?;
+            architecture::save_entity_at_in(tx, p, &merged, false)?
+        }
         "entity.archive" | "entity.restore" => {
             architecture::archive_in(tx, p, &a, "entity", op == "entity.archive")?
         }
@@ -393,7 +397,19 @@ fn decisions(c: &Connection, p: &str, a: &Value) -> Result<Value> {
             }
         }
     }
-    context::bounded(view, context::budget(a))
+    while !context::fits(&view, context::budget(a))? {
+        let rows = view["items"]
+            .as_array_mut()
+            .context("Expected decision links")?;
+        ensure!(
+            rows.len() > 1,
+            "Increase budgetBytes to read shared rationale"
+        );
+        rows.pop();
+        let next = page(a).1 + rows.len() as i64;
+        view["nextOffset"] = json!(next);
+    }
+    Ok(view)
 }
 fn records(c: &Connection, p: &str, a: &Value) -> Result<Value> {
     let all = folders(c, p)?;
@@ -480,7 +496,7 @@ fn capabilities(g: &Value) -> Value {
  "constraints":"From entity. produces/consumes target Event. applies-to, alternative-to, derived-from, illustrates, supersedes, conforms-to require UI pattern pairs. contains is acyclic."},
  "edit":{"requestId":"fresh UUID; reuse only for identical retry","mode":["atomic","preview","independent"],"operations":"1..100 objects with op and id (UUID), revisions are strings",
  "knowledge":{"collection.save":"name,parentId (null=root),revision for update; six levels, 256 folders, sibling names unique","collection.remove":"revision, empty leaf only","note.move":"collectionId (null=unfiled),revision=placementRevision","note.create":"title,kind,summary,body,provenance; optional occurredOn,collectionId","note.update":"revision,patch as update_knowledge","note.archive / note.restore":"revision","decision.supersede / decision.correct":"id=predecessor,revision,successorId,successorRevision,linkId,rationale or correction"},
- "architecture":{"entity.create":"kind,name,description,status,model","edge.create":"fromId,relation,targetKind,targetId or source,rationale; optional cardinality","edge.update":"revision,rationale; optional cardinality","entity.archive / entity.restore / edge.archive / edge.restore":"revision"}},
+ "architecture":{"entity.create":"kind,name,description,status,model","entity.update":"revision,patch as update_architecture_entity","edge.create":"fromId,relation,targetKind,targetId or source,rationale; optional cardinality","edge.update":"revision,rationale; optional cardinality","entity.archive / entity.restore / edge.archive / edge.restore":"revision"}},
  "limits":{"limit":"1..100; follow nextOffset until null","budgetBytes":"default 6144, max 32768","visibility":"AI notes, shared folders and enabled domains only. Standing rules are desktop-authored."}})
 }
 pub(super) fn dispatch(c: &mut Connection, m: &str, a: &Value) -> Result<Value> {
@@ -491,6 +507,15 @@ pub(super) fn dispatch(c: &mut Connection, m: &str, a: &Value) -> Result<Value> 
             a["_grant"]["architectureWrite"] == true || a["_grant"]["write"] == true,
             "Archived links require write access"
         );
+    }
+    if a["direction"]
+        .as_str()
+        .is_some_and(|s| !matches!(s, "in" | "out" | "both"))
+    {
+        bail!("Use direction in, out or both");
+    }
+    if a["ids"].as_array().is_some_and(|v| v.len() > 1000) {
+        bail!("Send at most 1000 IDs per query");
     }
     if m == "project.edit" {
         return edit(c, p, a);

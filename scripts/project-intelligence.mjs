@@ -43,7 +43,7 @@ try{
  const [a,b]=[note("Original","Decision"),note("Amendment","Decision")];
  const requestId=uid();
  const first=[parent,child,a,b];
- assert.equal((await query("capabilities")).access.write,true);
+ assert.equal((await m.call("project_query",{view:"capabilities"})).access.write,true);
  await edit(first,{mode:"preview"});
  assert.equal((await query("collections")).total,0);
  await edit(first,{requestId});
@@ -135,6 +135,14 @@ try{
  assert.equal((await query("collections",{collectionId:child.id})).items[0].path,"Moved");
  await edit([{...child,revision:"2"}]);
  const savedTree=await query("collections");
+ await edit([{op:"entity.update",id:entity.id,revision:"1",patch:{description:"Changed"}}]);
+ const changedPacket=await query("context",{id:a.id,knownRevision:packet.revision});
+ assert.ok(changedPacket.items.some(n=>n.id===entity.id&&n.revision==="2"));
+ await grants[0].enable(projectId,false,{});
+ const afterRevoke=await query("context",{id:a.id,knownRevision:changedPacket.revision});
+ assert.ok(afterRevoke.items.every(n=>n.id!==entity.id));
+ assert.ok(!JSON.stringify(afterRevoke).includes(entity.id));
+ await m.denied("project_edit",{operations:[update],requestId:uid()});
  const backup=join(temp,"backup.sqlite"),destination=join(temp,"restored.sqlite");
  await core.call("data.backup",{path:backup});
  await core.call("data.restore",{source:backup,destination});

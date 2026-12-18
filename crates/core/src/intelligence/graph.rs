@@ -907,8 +907,9 @@ pub(super) fn query(c: &Connection, p: &str, a: &Value) -> Result<Value> {
                             || matches!(text(e, "origin"), "semantic" | "architecture"))
                         && a["ids"].as_array().is_none_or(|ids| ids.contains(&e["id"]))
                         && root.as_ref().is_none_or(|k| {
-                            e["from"] == *k && a["direction"] != "in"
-                                || e["to"] == *k && a["direction"] != "out"
+                            let both = symmetric(text(e, "relation"));
+                            e["from"] == *k && (both || a["direction"] != "in")
+                                || e["to"] == *k && (both || a["direction"] != "out")
                         })
                 })
                 .cloned()
@@ -994,7 +995,12 @@ pub(super) fn query(c: &Connection, p: &str, a: &Value) -> Result<Value> {
         view,
         "search" | "context" | "impact" | "path" | "links" | "audit"
     ) {
-        let salt = digest(&json!([execution::project_ref(c, p)?, a["_grant"]]));
+        let salt = digest(&json!([
+            execution::project_ref(c, p)?,
+            a["_grant"],
+            view,
+            a["fields"]
+        ]));
         let rev = digest(&json!([salt, rows, meta]));
         if a["knownRevision"] == rev {
             return context::bounded(json!({"unchanged":true,"revision":rev}), context::budget(a));
