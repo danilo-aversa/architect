@@ -153,7 +153,7 @@ pub(super) fn search(c:&mut Connection,a:&Value)->Result<Value>{
 }
 // Resolve canonical UUIDs in the existing authored links field. Keep the
 // original text authoritative and never guess a missing or shortened ID.
-fn linked_uuids(links: &str) -> impl Iterator<Item=Uuid> + '_ {
+pub(super) fn linked_uuids(links: &str) -> impl Iterator<Item=Uuid> + '_ {
     links.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
         .filter(|s| s.len() == 36).filter_map(|s| Uuid::parse_str(s).ok())
 }

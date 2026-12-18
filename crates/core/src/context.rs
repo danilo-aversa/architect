@@ -778,7 +778,7 @@ pub(super) fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     }
 }
 
-fn write_record(c:&Transaction<'_>,m:&str,a:&Value)->Result<Value>{
+pub(super) fn write_record(c:&Transaction<'_>,m:&str,a:&Value)->Result<Value>{
     match m{
         "context.create"=>{
             let p=id(a,"projectId")?;let n=id(a,"id")?;

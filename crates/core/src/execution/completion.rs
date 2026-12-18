@@ -90,6 +90,7 @@ pub(super) fn evidence(
             "reference",
             "resolves",
             "carryFrom",
+            "scope",
         ],
     )?;
     let id = crate::id(input, "id")?;
@@ -111,6 +112,7 @@ pub(super) fn evidence(
         c["revision"] != revision || c["evidenceKind"] == kind,
         "Evidence kind differs from criterion"
     );
+    ensure!(text(&c["scope"])==text(&input["scope"]),"Evidence must match the exact criterion scope");
     field(input, "observation", 2048, true)?;
     field(input, "reference", 1024, true)?;
     let mut e = input.clone();

@@ -28,6 +28,7 @@ try{
   return url.origin==="http://localhost"&&file.startsWith(root+sep)?route.fulfill({path:file}):route.abort();
  });
  await page.exposeFunction("planCall",(method,params)=>{
+  if(method==="project.query"||method==="project.edit")return core.call(method,{...params,projectId,_grant:{write:true,architecture:true,architectureWrite:true,collaboration:true,plan:true}});
   assert.match(method,/^(execution\.(status|update|result|next)|work\.(list|get|save))$/);
   return core.call(method,{...params,projectId});
  });
@@ -35,7 +36,7 @@ try{
  await page.addInitScript(()=>{
   window.addEventListener("DOMContentLoaded",()=>{
    const fallback=window.architect.call;
-   window.architect.call=(method,args)=>/^(execution\.|work\.(list|get|save)$)/.test(method)?window.planCall(method,args):fallback(method,args);
+   window.architect.call=(method,args)=>/^(project\.(query|edit)|execution\.|work\.(list|get|save)$)/.test(method)?window.planCall(method,args):fallback(method,args);
   },{once:true});
  });
  await page.goto("http://localhost/index.html");
@@ -63,6 +64,7 @@ try{
  await save();
  await click("Add criterion");
  await field("Observable criterion").fill("Departure survives restart");
+ await field("Scope (component, version, environment or dataset)").fill("Local storage");
  await save();
  await click("Increment");
  await field("Title").fill("Storage");
@@ -114,6 +116,21 @@ try{
   assert.ok(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.ok(await field("Shared register").locator("option").count()>1);
   if(process.argv[3])await page.screenshot({path:join(process.argv[3],"settings-"+width+".png")});
+ }
+ await page.getByRole("tab",{name:"Project intelligence"}).click();
+ await field("Search project model").fill("Persist departures");
+ await page.locator(".explorer-index").getByRole("button",{name:/Persist departures/}).click();
+ await click("Classification");
+ await field("Logical ID").fill("DATA-001");
+ await field("Tags (comma separated)").fill("Storage");
+ await click("Save classification");
+ await page.locator(".explorer-detail").getByText(/DATA-001/).waitFor();
+ await click("Explore impact");
+ await page.locator(".explorer-detail").getByText("Departure survives restart").first().waitFor();
+ for(const width of [1240,720]){
+  await page.setViewportSize({width,height:790});
+  assert.ok(await page.locator(".project-explorer").evaluate(el=>[el,...el.children].every(n=>n.scrollWidth<=n.clientWidth+2)));
+  if(process.argv[3])await page.screenshot({path:join(process.argv[3],"explorer-"+width+".png")});
  }
  assert.deepEqual(errors,[]);
  console.log("PASS Plan renderer and real Core: scope, task attachment, take, delivery, candidate, proof and completion");

@@ -52,7 +52,7 @@ function scope(){
   {op:"createPlan",id:plan,productGoal:"Local notes",targetDescription:"Desktop package",constraints:"Offline"},
   {op:"putOutcome",id:included,title:"Write and reopen notes",disposition:"Included"},
   {op:"putOutcome",id:excluded,title:"Cloud synchronization",disposition:"Excluded"},
-  {op:"putCriterion",id:save,outcomeId:included,statement:"Note survives restart",verificationBasis:"Increment",evidenceKind:"test"},
+  {op:"putCriterion",id:save,outcomeId:included,statement:"Note survives restart",scope:"storage",verificationBasis:"Increment",evidenceKind:"test"},
   {op:"putCriterion",id:target,outcomeId:included,statement:"Package launches",verificationBasis:"Target",evidenceKind:"test"},
   {op:"putIncrement",id:increment,title:"Notes",usableOutcome:"Open a saved note",order:1},
   {op:"adoptScope",reason:"Fixture mandate"}
@@ -119,6 +119,21 @@ async function journey(mode){
  assert.equal((await call("plan_update",batch)).replayed,true);
  assert.equal((await core.call("execution.status",{projectId})).plan.scopeState,"Active");
  assert.equal((await reader.call("next_work",{mode:"peek"})).workId,db);
+ const taskStatus=async()=> (await call("project_status",{view:"work",ids:[db]})).items.find(v=>v.id===db);
+ const dbState=await taskStatus();
+ const hold={op:"setBlock",id:db,revision:dbState.revision,linkRevision:dbState.linkRevision,reason:"Waiting for a test dataset",resumeWhen:"Dataset published",scope:"storage"};
+ await call("plan_update",{...basic(projectRef),operations:[hold]});
+ const blocked=await taskStatus();
+ assert.equal(blocked.blocker.cause,hold.reason);
+ assert.equal(blocked.prerequisitesReady,true);
+ assert.equal(blocked.operationalState,"Blocked");
+ assert.notEqual((await reader.call("next_work",{mode:"peek"})).kind,"Work");
+ await assert.rejects(m.call("plan_update",{...basic(projectRef),operations:[hold]}));
+ await call("plan_update",{...basic(projectRef),operations:[{op:"resolveBlock",id:db,revision:blocked.revision,linkRevision:blocked.linkRevision,reason:"Dataset published"}]});
+ const handoff=await reader.call("project_query",{view:"handoff",depth:2,budgetBytes:16384});
+ assert.equal(handoff.plan.next.workId,db);
+ assert.equal(handoff.items[0].id,db);
+ assert.equal(handoff.items[0].operationalState,"Ready");
  const input=take(projectRef);
  await assert.rejects(m.call("next_work",{...input,budgetBytes:100}));
  const other=await open(projectId,mode,direction);
@@ -138,7 +153,8 @@ async function journey(mode){
  const start=metrics.length;
  const next=await call("next_work",take(projectRef));
  assert.equal(next.workId,editor);
- const evidence=proof(save,{subject:"build-102",afterChange:true});
+ const evidence=proof(save,{scope:"storage",subject:"build-102",afterChange:true});
+ await assert.rejects(m.call("work_result",finish(next,{evidence:[{...evidence,scope:"another environment"}]})),/scope/i);
  const receipt=await call("work_result",finish(next,{summary:"Reopened the sample note",resultBasis:"build-102",evidence:[evidence]}));
  assert.ok(receipt.saved&&!receipt.stale);
  const ordinary=metrics.slice(start);
@@ -147,7 +163,7 @@ async function journey(mode){
  await call("plan_update",{...basic(projectRef),operations:[{op:"setCandidate",candidate}]});
  const verify=async (criterionId,data)=>call("work_result",{...basic(projectRef),subject:{criterionId},
   resultKind:"verification",summary:"Candidate validation",evidence:[proof(criterionId,{candidateId:candidate.id,...data})]});
- await verify(save,{carryFrom:evidence.id,observation:"The editor and database are identical to build-102"});
+ await verify(save,{scope:"storage",carryFrom:evidence.id,observation:"The editor and database are identical to build-102"});
  const action=await call("next_work",take(projectRef));
  assert.equal(action.kind,"Action");
  assert.equal(action.action,"verify");

@@ -11,7 +11,7 @@ pub(crate) mod source;
 pub(super) fn migrate_map(c:&mut Connection)->Result<()>{graph_map::migrate(c)}
 
 const ENTITY:&str="id,project_id,name,kind,status,description,revision,archived,updated_at,model_json";
-const KINDS:[&str;8]=["Component","Interface","Contract","Data entity","State machine","Event","Technology","UI pattern"];
+pub(super) const KINDS:[&str;8]=["Component","Interface","Contract","Data entity","State machine","Event","Technology","UI pattern"];
 const EDGE:&str="id,project_id,from_id,relation,target_kind,target_id,source_json,rationale,revision,archived,updated_at,cardinality_json";
 
 pub(super) fn migrate(c:&mut Connection)->Result<()> {
@@ -495,14 +495,14 @@ pub(super) fn historical_entity(c:&Connection,p:&str,i:&str,revision:&str)->Resu
     let snapshot:String=c.query_row("SELECT snapshot FROM architecture_history WHERE project_id=? AND entity_type='entity' AND id=? AND revision=?",params![p,i,r],|row|row.get(0)).optional()?.ok_or_else(||anyhow!("Architecture revision not found"))?;
     Ok(serde_json::from_str(&snapshot)?)
 }
-fn edge(c:&Connection,p:&str,i:&str)->Result<Value>{
+pub(super) fn edge(c:&Connection,p:&str,i:&str)->Result<Value>{
     c.query_row(&format!("SELECT {EDGE} FROM architecture_edges WHERE project_id=? AND id=?"),params![p,i],edge_row)
         .optional()?.ok_or_else(||anyhow!("Relationship not found in this project"))
 }
 fn active(v:&Value)->Result<()>{
     ensure!(v["archived"]==false,"Record is archived; restore it first");Ok(())
 }
-fn root_revision(c:&Connection,p:&str)->Result<String>{
+pub(super) fn root_revision(c:&Connection,p:&str)->Result<String>{
     Ok(c.query_row("SELECT root_revision FROM projects WHERE id=?",[p],|r|r.get::<_,i64>(0))?.to_string())
 }
 fn snapshot_record(tx:&Transaction<'_>,p:&str,i:&str,typ:&str,action:&str)->Result<Value>{
@@ -543,23 +543,29 @@ fn validate_reusable_references(c:&Connection,p:&str,ui:&Value)->Result<()>{
 }
 fn save_entity(c:&mut Connection,p:&str,a:&Value)->Result<Value>{save_entity_at(c,p,a,false)}
 fn save_entity_at(c:&mut Connection,p:&str,a:&Value,map_position:bool)->Result<Value>{
+    let tx=c.transaction()?;
+    let value=save_entity_at_in(&tx,p,a,map_position)?;
+    tx.commit()?;
+    Ok(value)
+}
+pub(crate) fn save_entity_at_in(tx:&Transaction<'_>,p:&str,a:&Value,map_position:bool)->Result<Value>{
     let i=id(a,"id")?;let name=field(a,"name",256,true)?.trim();
     let kind=s(a,"kind")?;ensure!(KINDS.contains(&kind),"Invalid architecture kind");
     let model=validate_model(kind,a)?.to_string();
     let status=s(a,"status")?;ensure!(["Planned","Implemented","Retired"].contains(&status),"Invalid lifecycle status");
     let description=field(a,"description",16*1024,false)?;
-    let tx=c.transaction()?;get_project(&tx,p)?;
+    get_project(tx,p)?;
     let validated:Value=serde_json::from_str(&model)?;
     // Only the source transaction may attach or replace the immutable tree.
     let previous:Option<String>=tx.query_row("SELECT json_extract(model_json,'$.ui.source') FROM architecture_entities WHERE project_id=? AND id=?",params![p,i],|r|r.get(0)).optional()?.flatten();
     let previous=previous.map(|s|serde_json::from_str::<Value>(&s)).transpose()?;
     ensure!(previous.as_ref()==validated["ui"].get("source"),"Use a source edit to create or change an executable prototype");
     external_ucs::scope(&validated["ui"],p)?;
-    external_ucs::registered_library(&tx,p,i,&validated["ui"])?;
-    validate_reusable_references(&tx,p,&validated["ui"])?;
+    external_ucs::registered_library(tx,p,i,&validated["ui"])?;
+    validate_reusable_references(tx,p,&validated["ui"])?;
     for item in model_list(&validated["ui"], "assets", usize::MAX)? {
         let hash = s(item, "hash")?;
-        if ui_assets::exists(&tx, p, hash)? { continue; }
+        if ui_assets::exists(tx, p, hash)? { continue; }
         // Metadata-only transfers preserve references on the imported entity.
         let retained: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM architecture_entities e, json_each(e.model_json,'$.ui.assets') a
@@ -570,7 +576,7 @@ fn save_entity_at(c:&mut Connection,p:&str,a:&Value,map_position:bool)->Result<V
     }
     for item in model_list(&validated["ui"],"alternatives",12)?{
         let target=id(item,"entityId")?;ensure!(target!=i,"A study cannot reference itself as an alternative");
-        let ref_entity=historical_entity(&tx,p,target,s(item,"revision")?)?;
+        let ref_entity=historical_entity(tx,p,target,s(item,"revision")?)?;
         ensure!(ref_entity["model"]["ui"]["subtype"]=="Prototype","A study alternative must reference a saved prototype revision");
     }
     if let Some(key)=validated["ui"]["key"].as_str(){
@@ -581,7 +587,7 @@ fn save_entity_at(c:&mut Connection,p:&str,a:&Value,map_position:bool)->Result<V
         tx.execute(&format!("INSERT INTO architecture_entities(id,project_id,name,kind,status,description,updated_at,model_json) VALUES(?,?,?,?,?,?,{NOW},?)"),params![i,p,name,kind,status,description,model])?;
         "architecture.entity.created"
     }else{
-        let old=entity(&tx,p,i)?;
+        let old=entity(tx,p,i)?;
         if old["model"]["ui"]["key"].as_str().is_some_and(|k|k.starts_with("component.composed.")||k.starts_with("component.external-composed.")||k=="library.external"){ensure!(old["model"]["ui"]["key"]==validated["ui"]["key"],"Reusable component identity cannot change");}
         if old["kind"]!=kind{
             let incompatible:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM architecture_edges WHERE project_id=?1 AND archived=0 AND ((cardinality_json IS NOT NULL AND (from_id=?2 OR (target_kind='entity' AND target_id=?2)) AND ?3<>'Data entity') OR (target_kind='entity' AND target_id=?2 AND relation IN ('produces','consumes') AND ?3<>'Event')))",params![p,i,kind],|r|r.get(0))?;
@@ -590,10 +596,13 @@ fn save_entity_at(c:&mut Connection,p:&str,a:&Value,map_position:bool)->Result<V
         ensure!(tx.execute(&format!("UPDATE architecture_entities SET name=?,kind=?,status=?,description=?,model_json=?,revision=revision+1,updated_at={NOW} WHERE id=? AND project_id=? AND revision=? AND archived=0"),params![name,kind,status,description,model,i,p,rev(a)?])?==1,"Entity changed or archived; reload");
         "architecture.entity.updated"
     };
-    if map_position{ensure!(kind!="UI pattern"&&action=="architecture.entity.created","Map creation requires a new structural entity");graph_map::insert_position(&tx,p,i,a)?;}
-    let v=snapshot_record(&tx,p,i,"entity",action)?;tx.commit()?;Ok(v)
+    if map_position{ensure!(kind!="UI pattern"&&action=="architecture.entity.created","Map creation requires a new structural entity");graph_map::insert_position(tx,p,i,a)?;}
+    let v=snapshot_record(tx,p,i,"entity",action)?;Ok(v)
 }
 fn cycle(c:&Connection,p:&str,from:&str,to:&str,excluding:&str)->Result<bool>{
+    if c.query_row("PRAGMA user_version",[],|row|row.get::<_,i64>(0))? >= 27 {
+        return intelligence::containment_cycle(c,p,"entity",from,"entity",to,excluding);
+    }
     // UNION, not UNION ALL: terminate even if an old database contains a cycle.
     Ok(c.query_row("WITH RECURSIVE descendants(id) AS (
         SELECT ?1 UNION SELECT e.target_id FROM architecture_edges e JOIN descendants d ON e.from_id=d.id
@@ -673,29 +682,41 @@ fn relationship_error(error: rusqlite::Error) -> anyhow::Error {
     }
 }
 fn create_edge(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let tx=c.transaction()?;
+    let value=create_edge_in(&tx,p,a)?;
+    tx.commit()?;
+    Ok(value)
+}
+pub(crate) fn create_edge_in(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     let i=id(a,"id")?;let from=id(a,"fromId")?;let relation=s(a,"relation")?;
     let kind=s(a,"targetKind")?;let rationale=field(a,"rationale",2048,false)?;
     let target=if kind=="source"{None}else{Some(id(a,"targetId")?)};
     // Source capture reads only the explicitly selected indexed file and checks
     // its fingerprint. No source body or absolute root is saved in authored data.
-    let mut source=if kind=="source"{Some(repository::capture_reference(c,p,a.get("source").ok_or_else(||anyhow!("Source required"))?)?)}else{None};
-    let tx=c.transaction()?;validate_target(&tx,p,from,relation,kind,target,i)?;
-    let multiplicity=cardinality(&tx,p,from,kind,target,relation,a.get("cardinality"))?;
-    if let Some(v)=source.as_mut(){v["rootRevision"]=json!(root_revision(&tx,p)?);}
+    let mut source=if kind=="source"{Some(repository::capture_reference(tx,p,a.get("source").ok_or_else(||anyhow!("Source required"))?)?)}else{None};
+    validate_target(tx,p,from,relation,kind,target,i)?;
+    let multiplicity=cardinality(tx,p,from,kind,target,relation,a.get("cardinality"))?;
+    if let Some(v)=source.as_mut(){v["rootRevision"]=json!(root_revision(tx,p)?);}
     let encoded=source.map(|v|v.to_string());
     if let Some(src)=&encoded{
-        ensure!(!reference_exists(&tx,p,from,src)?,"This source reference already exists");
+        ensure!(!reference_exists(tx,p,from,src)?,"This source reference already exists");
     }
     tx.execute(&format!("INSERT INTO architecture_edges(id,project_id,from_id,relation,target_kind,target_id,source_json,rationale,updated_at,cardinality_json) VALUES(?,?,?,?,?,?,?,?,{NOW},?)"),
         params![i,p,from,relation,kind,target,encoded,rationale,multiplicity]).map_err(relationship_error)?;
-    let v=snapshot_record(&tx,p,i,"edge","architecture.edge.created")?;tx.commit()?;Ok(v)
+    let v=snapshot_record(tx,p,i,"edge","architecture.edge.created")?;Ok(v)
 }
 fn archive(c:&mut Connection,p:&str,a:&Value,typ:&str,archived:bool)->Result<Value>{
-    let i=id(a,"id")?;let expected=rev(a)?;let tx=c.transaction()?;
+    let tx=c.transaction()?;
+    let value=archive_in(&tx,p,a,typ,archived)?;
+    tx.commit()?;
+    Ok(value)
+}
+pub(crate) fn archive_in(tx:&Transaction<'_>,p:&str,a:&Value,typ:&str,archived:bool)->Result<Value>{
+    let i=id(a,"id")?;let expected=rev(a)?;
     if typ=="edge"&&!archived{
-        let e=edge(&tx,p,i)?;
-        validate_target(&tx,p,s(&e,"fromId")?,s(&e,"relation")?,s(&e,"targetKind")?,e["targetId"].as_str(),i)?;
-        cardinality(&tx,p,s(&e,"fromId")?,s(&e,"targetKind")?,e["targetId"].as_str(),s(&e,"relation")?,e.get("cardinality"))?;
+        let e=edge(tx,p,i)?;
+        validate_target(tx,p,s(&e,"fromId")?,s(&e,"relation")?,s(&e,"targetKind")?,e["targetId"].as_str(),i)?;
+        cardinality(tx,p,s(&e,"fromId")?,s(&e,"targetKind")?,e["targetId"].as_str(),s(&e,"relation")?,e.get("cardinality"))?;
     }
     // Archive never cascades. Related rows retain IDs and history; callers see
     // inactive endpoints explicitly. A contains edge remains cycle-relevant.
@@ -704,16 +725,22 @@ fn archive(c:&mut Connection,p:&str,a:&Value,typ:&str,archived:bool)->Result<Val
     let count = if typ == "edge" && !archived { updated.map_err(relationship_error)? } else { updated? };
     ensure!(count==1,"Record changed or is already in that state; reload");
     let action=format!("architecture.{typ}.{}",if archived{"archived"}else{"restored"});
-    let v=snapshot_record(&tx,p,i,typ,&action)?;tx.commit()?;Ok(v)
+    let v=snapshot_record(tx,p,i,typ,&action)?;Ok(v)
 }
 fn edit_edge(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
-    let i=id(a,"id")?;let expected=rev(a)?;let rationale=field(a,"rationale",2048,false)?;
     let tx=c.transaction()?;
-    let old=edge(&tx,p,i)?;
+    let value=edit_edge_in(&tx,p,a)?;
+    tx.commit()?;
+    Ok(value)
+}
+pub(crate) fn edit_edge_in(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
+    let i=id(a,"id")?;let expected=rev(a)?;let rationale=field(a,"rationale",2048,false)?;
+
+    let old=edge(tx,p,i)?;
     let value=a.get("cardinality").or_else(||old.get("cardinality"));
-    let multiplicity=cardinality(&tx,p,s(&old,"fromId")?,s(&old,"targetKind")?,old["targetId"].as_str(),s(&old,"relation")?,value)?;
+    let multiplicity=cardinality(tx,p,s(&old,"fromId")?,s(&old,"targetKind")?,old["targetId"].as_str(),s(&old,"relation")?,value)?;
     ensure!(tx.execute(&format!("UPDATE architecture_edges SET rationale=?,cardinality_json=?,revision=revision+1,updated_at={NOW} WHERE id=? AND project_id=? AND revision=? AND archived=0"),params![rationale,multiplicity,i,p,expected])?==1,"Relationship changed or archived; reload");
-    let v=snapshot_record(&tx,p,i,"edge","architecture.edge.updated")?;tx.commit()?;Ok(v)
+    let v=snapshot_record(tx,p,i,"edge","architecture.edge.updated")?;Ok(v)
 }
 fn model_collection(kind: &str) -> Option<&'static str> {
     match kind {
@@ -1008,7 +1035,7 @@ fn shared_record_target(c:&Connection,p:&str,a:&Value,kind:&str,target:&str)->Re
     ensure!(visible,"Relationship target outside shared scope");
     Ok(())
 }
-fn shared_edge_scope(c:&Connection,p:&str,a:&Value,e:&Value)->Result<()>{
+pub(super) fn shared_edge_scope(c:&Connection,p:&str,a:&Value,e:&Value)->Result<()>{
     let kind=s(e,"targetKind")?;
     match kind{
         "entity"=>{entity(c,p,id(e,"targetId")?)?;},
@@ -1311,6 +1338,8 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("component.nav-button","NavButton","Component","Persistent route navigation with current-state semantics.","sidebar","navigate","apps/desktop/renderer/ui/Structure.tsx"),
       ("component.list-row","ListRow","Component","Select a record from a collection; preserve selection semantics.","collection","select","apps/desktop/renderer/ui/Collections.tsx"),
       ("layout.workspace-page","WorkspacePage","Layout","Permanent full-height workspace, one title, contextual header actions; no page close.","workspace","navigate","apps/desktop/renderer/ui/Workspace.tsx"),
+      ("component.markdown-editor-layout","MarkdownEditorLayout","Layout","Write Markdown with a live heading outline tied to the source caret.","editor","edit","apps/desktop/renderer/ui/MarkdownView.tsx"),
+      ("component.record-index-region","RecordIndexRegion","Layout","Group the Knowledge tree and handle file drops on the record index.","collection","navigate","apps/desktop/renderer/ui/DataDisplay.tsx"),
       ("component.documentation-workspace","DocumentationWorkspace","Layout","Pair a hierarchical index with a reader and keep the compact index within the window.","collection","navigate","apps/desktop/renderer/ui/Workspace.tsx"),
       ("component.collection-scroll-region","CollectionScrollRegion","Component","Scrollable index with accessible collection semantics.","workspace","view","apps/desktop/renderer/ui/CollectionRegions.tsx"),
       ("component.collection-heading","CollectionHeading","Component","Heading for a collection group.","workspace","view","apps/desktop/renderer/ui/CollectionRegions.tsx"),
@@ -1687,7 +1716,7 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
         let seed=json!({"projectId":p});
-        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],142);
+        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],144);
         let contract:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/contract.json")).unwrap();
         for name in contract["components"].as_array().unwrap(){let found:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND kind='UI pattern' AND name=?2)",params![p,name.as_str().unwrap()],|r|r.get(0)).unwrap();assert!(found,"Missing UI catalogue component {}",name);}
         assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);

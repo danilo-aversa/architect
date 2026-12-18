@@ -874,6 +874,25 @@ impl Architect {
         }
     }
 }
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+struct ProjectQuery {
+    fields:Option<Vec<String>>,domains:Option<Vec<String>>,kinds:Option<Vec<String>>,priority:Option<Vec<String>>,
+    known_revision:Option<String>,known:Option<serde_json::Map<String,Value>>,snapshot:Option<String>,
+    hashes:Option<Vec<String>>,scope:Option<String>,
+    domain:Option<String>,target_kind:Option<String>,target_id:Option<String>,relation:Option<String>,
+    direction:Option<String>,origin:Option<String>,depth:Option<u32>,linked:Option<bool>,related_to:Option<String>,
+    tags:Option<Vec<String>>,metadata:Option<serde_json::Map<String,Value>>,status:Option<String>,since:Option<String>,until:Option<String>,
+    view:String, id:Option<String>, collection_id:Option<String>, recursive:Option<bool>,
+    unfiled:Option<bool>, ids:Option<Vec<String>>, query:Option<String>,kind:Option<String>,
+    provenance:Option<String>, superseded:Option<bool>, archived:Option<bool>, detail:Option<bool>,
+    follow_successors:Option<bool>, limit:Option<u32>, offset:Option<u32>, budget_bytes:Option<u32>
+}
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+struct ProjectEdit {
+    request_id:String, mode:Option<String>, operations:Vec<serde_json::Map<String,Value>>,budget_bytes:Option<u32>
+}
 #[tool_router(server_handler)]
 impl Architect {
     #[tool(description="List isolated synthetic Electron UI/UX Lab scenarios, captures and audit progress on the existing connection. Requires the explicit UI/UX Lab option.")]
@@ -903,6 +922,10 @@ impl Architect {
     async fn ui_cancel(&self)->CallToolResult {self.call("ui.cancel",json!({})).await}
     #[tool(description="Attach an observed Lab capture to a saved Prototype in the connected project's UI/UX catalogue. Requires independent Architecture write sharing and exact prototype revision.")]
     async fn ui_attach_capture(&self, Parameters(a):Parameters<UiAttach>)->CallToolResult {self.call("ui.attach",a).await}
+    #[tool(description="Project intelligence. view=capabilities for permissions, relationship vocabulary and edit contracts; collections for shared paths/counts; records for scoped search, ids or unfiled and placementRevision; decisions with id for shared rationale/history. search combines metadata, tags and links. context, path and impact traverse typed links from domain/id. audit finds structural gaps. changes compares scope/hashes. Reuse knownRevision for unchanged packets. Follow nextOffset.")]
+    async fn project_query(&self, Parameters(a):Parameters<ProjectQuery>)->CallToolResult {self.call("project.query",a).await}
+    #[tool(description="Edit up to 100 project objects with requestId UUID. See project_query view=capabilities for operations. Default atomic. preview rolls back, independent permits per-item errors. Retry identical requests only.")]
+    async fn project_edit(&self, Parameters(a):Parameters<ProjectEdit>)->CallToolResult {self.call("project.edit",a).await}
     #[tool(description="Identify the project and check access to Plan, dependencies and registers. Save resumeCursor for Knowledge. Omit budgetBytes for full capabilities.")]
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
     #[tool(description="Find relevant AI-visible knowledge in the connected project. A hit’s truncatedFields lists shortened title or summary text. Use bodyOffset and revision for its source passage.")]

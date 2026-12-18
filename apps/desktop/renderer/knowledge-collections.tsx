@@ -1,7 +1,7 @@
 import {type TreeNode,Button,FieldInput,FieldLabel,FieldOption,FieldSelect,Layout,ModalWindow,Text} from "./ui/index.js";
 import {useEffect,useState} from "react";
 
-export type KnowledgeCollection={id:string;name:string;parentId:string|null;revision:string};
+export type KnowledgeCollection={shared?:boolean;id:string;name:string;parentId:string|null;revision:string};
 type CollectionDraft=Omit<KnowledgeCollection,"revision"> & {revision?:string};
 export type NoteCollectionPosition={collectionId:string|null;revision:string};
 
@@ -82,7 +82,7 @@ export function KnowledgeCollectionsDialog({projectId,items,onChange,onClose}:{
   return true;
  }
  const original=items.find(item=>item.id===draft.id);
- const dirty=draft.name!==(original?.name??"")||draft.parentId!==(original?.parentId??null);
+ const dirty=!!draft.shared!==!!original?.shared||draft.name!==(original?.name??"")||draft.parentId!==(original?.parentId??null);
  useEffect(()=>{
   if(!dirty&&!busy)return;
   function protectDraft(event:BeforeUnloadEvent){
@@ -143,6 +143,8 @@ export function KnowledgeCollectionsDialog({projectId,items,onChange,onClose}:{
     <FieldInput placeholder="Collection name" aria-label="Collection name" value={draft.name} disabled={busy} maxLength={128}
      onChange={event=>setDraft({...draft,name:event.target.value})}/>
    </FieldLabel>
+   <FieldLabel className="mcp-checkbox"><FieldInput type="checkbox" checked={!!draft.shared} disabled={busy}
+     onChange={event=>setDraft({...draft,shared:event.target.checked})}/> Share folder with AI when its parents are shared</FieldLabel>
    <FieldLabel>Parent collection
     <FieldSelect aria-label="Parent collection" value={draft.parentId??""} disabled={busy}
      onChange={event=>setDraft({...draft,parentId:event.target.value||null})}>

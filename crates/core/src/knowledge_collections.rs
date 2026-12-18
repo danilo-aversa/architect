@@ -76,13 +76,19 @@ pub(super) fn validate_tree(c: &Connection, p: &str) -> Result<()> {
 }
 
 fn save(c: &mut Connection, p: &str, a: &Value) -> Result<Value> {
+    let tx=c.transaction()?;
+    let value=save_in(&tx,p,a)?;
+    tx.commit()?;
+    Ok(value)
+}
+pub(crate) fn save_in(tx: &Transaction<'_>, p: &str, a: &Value) -> Result<Value> {
     let id = id(a,"id")?;
     let name = field(a,"name",256,true)?.trim();
     ensure!(!name.is_empty() && !name.chars().any(char::is_control),"Invalid collection name");
     let parent = optional_collection(a,"parentId")?;
-    let tx = c.transaction()?;
-    get_project(&tx,p)?;
-    if let Some(parent) = parent { validate_collection(&tx,p,parent)?; }
+
+    get_project(tx,p)?;
+    if let Some(parent) = parent { validate_collection(tx,p,parent)?; }
     if a.get("revision").is_some_and(|value|!value.is_null()) {
         ensure!(tx.execute(
             "UPDATE knowledge_collections SET name=?,parent_id=?,revision=revision+1
@@ -95,12 +101,16 @@ fn save(c: &mut Connection, p: &str, a: &Value) -> Result<Value> {
             params![id,p,parent,name]
         )?;
     }
-    validate_tree(&tx,p)?;
-    let result=tx.query_row(
+    validate_tree(tx,p)?;
+    if let Some(shared)=a["shared"].as_bool() {
+        intelligence::set_shared(tx,p,"collection",id,shared)?;
+    }
+    let mut result=tx.query_row(
         &format!("SELECT {COLLECTION} FROM knowledge_collections WHERE project_id=? AND id=?"),
         params![p,id],collection_row
     )?;
-    tx.commit()?;
+
+    if intelligence::is_shared(tx,p,"collection",id)? { result["shared"]=json!(true); }
     Ok(result)
 }
 
@@ -124,6 +134,12 @@ pub(super) fn place_new_note(tx: &Transaction<'_>, p: &str, note: &str, collecti
 }
 
 fn move_note(c: &mut Connection, p: &str, a: &Value) -> Result<Value> {
+    let tx=c.transaction()?;
+    let value=move_note_in(&tx,p,a)?;
+    tx.commit()?;
+    Ok(value)
+}
+pub(crate) fn move_note_in(tx: &Transaction<'_>, p: &str, a: &Value) -> Result<Value> {
     let note=id(a,"id")?;
     ensure!(a.get("collectionId").is_some(),"Specify a collection or null for Unfiled");
     let target=optional_collection(a,"collectionId")?;
@@ -131,17 +147,17 @@ fn move_note(c: &mut Connection, p: &str, a: &Value) -> Result<Value> {
     let revision_text=s(a,"revision")?;
     let expected=revision_text.parse::<i64>().context("Invalid placement revision")?;
     ensure!(expected>=0 && expected.to_string()==revision_text,"Invalid placement revision");
-    let tx=c.transaction()?;
-    let (parent,revision,archived)=position(&tx,p,note)?;
+
+    let (parent,revision,archived)=position(tx,p,note)?;
     ensure!(!archived,"Restore the record before moving it");
     ensure!(expected==revision,"Record collection changed; reload it");
     if target==parent.as_deref() { return Ok(position_value(target,revision)); }
-    if let Some(target)=target { validate_collection(&tx,p,target)?; }
+    if let Some(target)=target { validate_collection(tx,p,target)?; }
     let next=revision.checked_add(1).context("Placement revision is exhausted")?;
     tx.execute("INSERT INTO note_collection_positions(note_id,project_id,collection_id,revision) VALUES(?,?,?,?)
         ON CONFLICT(note_id) DO UPDATE SET collection_id=excluded.collection_id,revision=excluded.revision",
         params![note,p,target,next])?;
-    tx.commit()?;
+
     Ok(position_value(target,next))
 }
 
@@ -153,7 +169,10 @@ pub(super) fn dispatch(c: &mut Connection, method: &str, a: &Value) -> Result<Va
             let mut statement=c.prepare(
                 &format!("SELECT {COLLECTION} FROM knowledge_collections WHERE project_id=? ORDER BY name COLLATE NOCASE,id")
             )?;
-            let items=statement.query_map([p],collection_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut items=statement.query_map([p],collection_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+            for item in &mut items {
+                if intelligence::is_shared(c,p,"collection",id(item,"id")?)? { item["shared"]=json!(true); }
+            }
             Ok(json!({"items":items}))
         }
         "knowledge.collection.save" => save(c,p,a),

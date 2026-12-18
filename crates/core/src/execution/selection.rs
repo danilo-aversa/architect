@@ -119,6 +119,8 @@ impl Graph {
             let result = st.results.get(k).unwrap_or(&Value::Null);
             let state = if !active(link) || row["status"] == "Archived" || excluded(st, link) {
                 "OutOfScope"
+            } else if link["blocker"].is_object(){
+                "Blocked"
             } else if waiting {
                 "Waiting"
             } else if row["status"] == "Done" {

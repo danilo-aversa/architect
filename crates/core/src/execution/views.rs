@@ -58,8 +58,11 @@ fn work(st: &State, g: &Graph, x: &Access, w: &str) -> Value {
     }
     if let Some(r) = st.results.get(w) {
         row["latestResult"] = r.clone();
-        row["blocker"] = r["blocker"].clone();
+        if g.states[w]=="Blocked"{row["blocker"] = r["blocker"].clone();}
     }
+    if link["blocker"].is_object(){row["blocker"]=link["blocker"].clone();}
+    row["prerequisitesReady"]=json!(g.pred.get(w).into_iter().flatten().all(|id|g.states.get(id)==Some(&"Completed")));
+    row["scopeState"]=st.plan["scopeState"].clone();
     if x.slot.is_some() {
         for key in ["links", "refs", "outcomeIds", "incrementId", "latestResult"] {
             row.as_object_mut().unwrap().remove(key);
@@ -254,7 +257,7 @@ pub(super) fn packet(
             r["needsReconcile"] = json!(true);
         }
     }
-    r["criteria"]=json!(list(&link["criterionIds"]).filter_map(|k|st.criteria.get(k)).filter(|c|active(c)).map(|c|json!({"id":c["id"],"statement":c["statement"],"revision":c["revision"],"impactGeneration":c["impactGeneration"],"verificationBasis":c["verificationBasis"],"evidenceKind":c["evidenceKind"]})).collect::<Vec<_>>());
+    r["criteria"]=json!(list(&link["criterionIds"]).filter_map(|k|st.criteria.get(k)).filter(|c|active(c)).map(|c|json!({"id":c["id"],"statement":c["statement"],"scope":c["scope"],"revision":c["revision"],"impactGeneration":c["impactGeneration"],"verificationBasis":c["verificationBasis"],"evidenceKind":c["evidenceKind"]})).collect::<Vec<_>>());
     r["prerequisites"] = json!(g
         .pred
         .get(w)

@@ -6,6 +6,8 @@ description: Use Architect Project Execution Engine for solo or multi-agent plan
 
 ## Project Execution Engine
 
+On a general grant use `project_query` view handoff for a fresh conversation when available. Ready describes prerequisites only. Direction can declare an external block without claiming work via `plan_update` operation `setBlock` with id, revision, linkRevision, reason, resumeWhen and optional owner, scope and reference. Resolve using `resolveBlock` with both current revisions and reason. Define a separate criterion per exact verification scope and repeat its scope in evidence.
+
 For planned work, use the same procedure in Local and Remote, even for one AI. Check the tools exposed by the selected grant. A bound worker starts with `current_chat` and stays within that assignment. Use `project_status` for orientation or reuse the current `projectRef`. A missing tool can mean restricted access. Only `no_plan` confirms that there is no plan. Use ordinary Work for unlinked tasks. A plan never expands authority to execute or publish.
 
 - **Review only.** Use `next_work({"mode":"peek"})` for a recommendation. No claim is taken.

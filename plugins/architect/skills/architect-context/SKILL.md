@@ -6,6 +6,8 @@ description: Find Architect project facts, inspect Plan coverage and gaps, previ
 
 Check `project_overview({}).access` when Plan or register tools appear unavailable. A private scope can be changed by the user in the current Local or Remote MCP panel under **Plan and register access**. If an advertised command is absent from the client, refresh the connector tool catalog before retrying. Never infer that the project has no plan or register from a missing tool. With collaboration and architecture enabled, page through general relationships for Work links.
 
+With `project_query`, use `view=handoff` to resume planned work, `search` for combined filters, `context` for a deduplicated neighborhood, or `audit` for structural gaps. Read [project intelligence](references/intelligence.md) for delta reads, scope and bulk operations.
+
 For Plan questions use `project_status` with the smallest relevant `view` (`summary`, `gaps`, `scope`, `plan`, `work` or `criterion`). Narrow with `ids` or `filters`. Reuse `knownRevision` only for the same view and grant. For “what next?” use `next_work({"mode":"peek"})`. For an execution request follow [take or resume](../architect-coordination/SKILL.md). Reuse `knownPacketRevision` only with the matching cached packet. An unchanged response requires that cached content.
 
 Use the selected connection. In ChatGPT use the registered Architect app. Never run a local executable for a cloud request or switch grants to get around a denial. Use the actual tool schema for this client.

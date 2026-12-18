@@ -49,6 +49,7 @@ fn put(st: &mut State, op: &Value, kind: &str) -> Result<bool> {
             &[
                 "outcomeId",
                 "statement",
+                "scope",
                 "verificationBasis",
                 "evidenceKind",
                 "refs",
@@ -99,6 +100,7 @@ fn put(st: &mut State, op: &Value, kind: &str) -> Result<bool> {
         }
         "Criterion" => {
             field(&row, "statement", 2048, true)?;
+            if row.get("scope").is_some(){field(&row,"scope",512,false)?;}
             ensure!(
                 matches!(text(&row["verificationBasis"]), "Increment" | "Target")
                     && matches!(text(&row["evidenceKind"]), "test" | "manual" | "artifact"),
@@ -310,6 +312,30 @@ pub(super) fn update(tx: &Transaction, st: &mut State, x: &Access, a: &Value) ->
                 )?;
                 completion::impact(st, key)?;
             }
+            "setBlock" => {
+                check_revision(st.records.get(key).context("Unknown Work")?,op,"revision")?;
+                let row=&st.records[key];
+                ensure!(!st.claims.contains_key(key)&&!matches!(text(&row["status"]),"Done"|"Archived"|"In progress"),"Block an open unclaimed task");
+                let link=st.works.get_mut(key).context("Task outside plan")?;
+                ensure!(active(link),"Task detached");
+                check_revision(link,op,"linkRevision")?;
+                let cause=field(op,"reason",512,true)?;
+                let resume=field(op,"resumeWhen",512,true)?;
+                let mut block=json!({"cause":cause,"resumeWhen":resume});
+                for name in ["owner","scope","reference"]{
+                    if op.get(name).is_some(){block[name]=json!(field(op,name,512,false)?);}
+                }
+                link["blocker"]=block;
+                bump(&mut link["revision"]);
+            }
+            "resolveBlock" if st.works.get(key).is_some_and(|link|link["blocker"].is_object())=>{
+                field(op,"reason",1024,true)?;
+                check_revision(&st.records[key],op,"revision")?;
+                let link=st.works.get_mut(key).unwrap();
+                check_revision(link,op,"linkRevision")?;
+                link.as_object_mut().unwrap().remove("blocker");
+                bump(&mut link["revision"]);
+            }
             "resolveBlock" | "recoverClaim" => {
                 field(op, "reason", 1024, true)?;
                 check_revision(st.records.get(key).context("Unknown Work")?, op, "revision")?;
@@ -320,7 +346,7 @@ pub(super) fn update(tx: &Transaction, st: &mut State, x: &Access, a: &Value) ->
         if strategic {
             field(op, "reason", 1024, true).context("Explain this scope change")?;
         }
-        if scope || matches!(k, "recoverClaim" | "resolveBlock" | "invalidateCriterion") {
+        if scope || matches!(k, "setBlock" | "recoverClaim" | "resolveBlock" | "invalidateCriterion") {
             store(
                 tx,
                 &x.project,

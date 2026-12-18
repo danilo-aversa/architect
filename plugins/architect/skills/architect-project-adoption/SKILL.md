@@ -5,6 +5,10 @@ description: Start a new Architect project or adopt existing Work into a Project
 
 # Adopt a software project
 
+## Adopt project knowledge
+
+When available, use [project intelligence](../architect-context/references/intelligence.md). Inventory visible records and links before creating anything. Preview moves, tag changes and cross-domain edits, retain stable IDs, then check affected endpoints and unresolved coverage. Never infer approval from a Ready task.
+
 ## Start or adopt a Plan
 
 Check `project_status` when available. Create a Plan only for an authorized planning request and confirmed `no_plan`. Direction batches up to 32 related operations in `plan_update` with the current `projectRef` and a new UUID `requestId`. Give new entities distinct UUIDs, reference them within the batch and preserve returned revisions.

@@ -1,10 +1,11 @@
 import { Layout, Text, ScrollableContent, Form, FieldLabel, FieldInput, FieldSelect, FieldOption, Button, WorkspacePage, Metrics } from "./ui/index.js";
 import {useEffect,useRef,useState} from "react";
+import {ProjectExplorer} from "./project-explorer";
 import {LocalMcp} from "./local-mcp";
 type Result={projectId:string;items?:Array<{id:string;title:string;kind:string;revision:string;summary?:string;excerpt?:string}>;nextCursor?:string|null;nextOffset?:number|null;changeCursor?:string;nextSince?:string;until?:string;hasMore?:boolean;id?:string;revision?:string;bodyAvailable?:boolean};
-export function ContextPanel({projectId,onClose,initialView="local"}:{projectId:string;onClose:()=>void;initialView?:"local"|"remote"|"inspector"}){
+export function ContextPanel({projectId,onClose,initialNote,initialView="local"}:{projectId:string;onClose:()=>void;initialNote?:string;initialView?:"local"|"remote"|"inspector"|"explorer"}){
  const [query,setQuery]=useState(""),[budget,setBudget]=useState(6144),[result,setResult]=useState<Result|null>(null),[mode,setMode]=useState("Search"),[status,setStatus]=useState(""),[since,setSince]=useState("0"),[active,setActive]=useState<{id:string;revision:string}|null>(null),[lastQuery,setLastQuery]=useState("");
- const [connectionMode,setConnectionMode]=useState<"local"|"remote">(initialView==="remote"?"remote":"local"),[section,setSection]=useState<"connection"|"inspector">(initialView==="inspector"?"inspector":"connection");
+ const [connectionMode,setConnectionMode]=useState<"local"|"remote">(initialView==="remote"?"remote":"local"),[section,setSection]=useState<"connection"|"inspector"|"explorer">(initialView==="inspector"||initialView==="explorer"?initialView:"connection");
  const ticket=useRef(0);const api=window.architect;
  async function call(m:string,p:Record<string,unknown>,newMode:string){
   const n=++ticket.current;setStatus("Working…");try{const r=await api.call<Result>(m,{projectId,budgetBytes:budget,...p});if(n===ticket.current){setResult(r);setMode(newMode);setStatus("Ready");}}catch(e){if(n===ticket.current)setStatus(e instanceof Error?e.message:String(e));}
@@ -16,13 +17,14 @@ export function ContextPanel({projectId,onClose,initialView="local"}:{projectId:
  useEffect(()=>{void call("context.overview",{},"Overview");return()=>{ticket.current++;};},[projectId]);
  const output=result?JSON.stringify(result,null,2):"";
  return <WorkspacePage title="AI context" className="context-dialog" onClose={onClose} tabs={{
-  label:"AI context views",active:section==="inspector"?"inspector":connectionMode,
-  tabs:[{id:"local",label:"Local connection"},{id:"remote",label:"Remote connection"},{id:"inspector",label:"Context inspector"}],
+  label:"AI context views",active:section==="connection"?connectionMode:section,
+  tabs:[{id:"local",label:"Local connection"},{id:"remote",label:"Remote connection"},{id:"inspector",label:"Context inspector"},{id:"explorer",label:"Project intelligence"}],
   onSelect(id){
    if(id==="local"||id==="remote"){setConnectionMode(id);setSection("connection");}
-   else setSection("inspector");
+   else setSection(id==="explorer"?"explorer":"inspector");
   }
  }}>
+ {section==="explorer"&&<ProjectExplorer key={projectId} initialNote={initialNote} projectId={projectId}/>}
  <Layout className="context-inspector" hidden={section!=="inspector"}>
  <Layout className="context-controls"><FieldLabel>Budget<FieldSelect value={budget} onChange={e=>setBudget(Number(e.target.value))}><FieldOption value={1024}>1 KiB</FieldOption><FieldOption value={3072}>3 KiB</FieldOption><FieldOption value={6144}>6 KiB</FieldOption><FieldOption value={16384}>16 KiB</FieldOption></FieldSelect></FieldLabel><Button icon="map" onClick={()=>call("context.overview",{},"Overview")}>Overview</Button><Button icon="github" onClick={()=>changes()}>Changes</Button><FieldLabel>Since<FieldInput aria-label="Change cursor" value={since} onChange={e=>setSince(e.target.value)}/></FieldLabel></Layout>
  <Form className="context-search" onSubmit={e=>{e.preventDefault();void search();}}><FieldInput aria-label="Context query" placeholder="Find relevant knowledge" value={query} onChange={e=>setQuery(e.target.value)}/><Button icon="search" variant="primary" type="submit">Search</Button></Form>

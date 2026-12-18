@@ -1202,3 +1202,16 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .plan-page .plan-summary{padding-top:14px}
 .plan-page .collab-detail .wb-accordion-content[data-expanded=true] .wb-accordion-inner{padding:12px;display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
 .plan-page .collab-detail .wb-accordion-inner>button:not(.wb-list-row){justify-self:start}
+
+.project-explorer{display:grid;grid-template-columns:minmax(245px,28%) minmax(0,1fr);height:100%;min-height:0}
+.explorer-index,.explorer-detail{display:flex;flex-direction:column;gap:10px;overflow:auto;min-width:0;padding:16px var(--ar-page-padding);overflow-wrap:anywhere}
+.explorer-index{border-right:1px solid var(--wb-border-subtle);padding-inline:12px}
+.explorer-index>*,.explorer-detail>*{flex-shrink:0;min-width:0}
+.explorer-detail{max-width:920px}
+.explorer-detail :is(h2,p){margin:0}
+.explorer-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.explorer-fields>*{min-width:0}
+.project-explorer .wb-accordion-content[data-expanded=true] .wb-accordion-inner{padding:12px}
+.project-explorer .wb-list-row-text strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:720px){.project-explorer{grid-template-columns:minmax(0,1fr);grid-template-rows:32% minmax(0,1fr)}.explorer-index{border-bottom:1px solid var(--wb-border-subtle)}}
+.explorer-detail>.wb-accordion{margin-block:0}

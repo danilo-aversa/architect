@@ -4,6 +4,8 @@ description: Write and update Knowledge and Documents in Architect, including na
 ---
 # Knowledge stewardship
 
+For organization and semantic links, check `project_query({view:"capabilities"})`. Use `project_edit` with stable IDs. Folder moves use placementRevision and classification uses classificationRevision. Keep scoped decisions atomic. See [bulk examples](../architect-context/references/intelligence.md).
+
 For shared Plan work, keep scope and dependencies in `plan_update`, results and criterion evidence in `work_result`. Link durable decisions and source material by reference. A Knowledge entry alone cannot close a criterion.
 
 Use Architect as the source of truth for authored project knowledge; the source repository and GitHub remain authoritative for code and external issue/PR state.

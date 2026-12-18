@@ -5,22 +5,22 @@ type Plan={id:string;productGoal:string;targetDescription:string;constraints:str
 type Entry={
  entity:"outcome"|"criterion"|"work"|"increment"|"dependency"|"evidence"|"candidate"|"gap";
  id:string;revision:string;title?:string;order?:number;intent?:string;disposition?:string;refs?:string[];
- outcomeId?:string;statement?:string;verificationBasis?:string;evidenceKind?:string;impactGeneration?:string;
+ scope?:string;prerequisitesReady?:boolean;outcomeId?:string;statement?:string;verificationBasis?:string;evidenceKind?:string;impactGeneration?:string;
  usableOutcome?:string;incrementId?:string;workId?:string;criterionIds?:string[];outcomeIds?:string[];workAcceptance?:string;
  status?:string;linkRevision?:string;operationalState?:string;objective?:string;nextAction?:string;
  predecessorWorkId?:string;successorWorkId?:string;rationale?:string;
  criterionId?:string;result?:string;observation?:string;reference?:string;subject?:string;candidateId?:string;
- identity?:string;reason?:string;action?:string;summary?:string;claimActive?:boolean;covered?:boolean;blocker?:{cause:string;resumeWhen:string};latestResult?:{summary:string;resultKind:string;stale?:boolean;blocker?:{cause:string;resumeWhen:string}};
+ identity?:string;reason?:string;action?:string;summary?:string;claimActive?:boolean;covered?:boolean;blocker?:{cause:string;resumeWhen:string;scope?:string;owner?:string;reference?:string};latestResult?:{summary:string;resultKind:string;stale?:boolean;blocker?:{cause:string;resumeWhen:string}};
  recoveryRequired?:boolean;basisChanged?:boolean;
 };
 type Next={kind:string;action?:string;reason?:string;workId?:string;criterionId?:string};
 type Receipt=Next&{workRevision:string;workBasisRevision:string;dependencyBasis:string;claimId:string;objective:string;workAcceptance:string};
 type Snapshot={projectRef:string;plan?:Plan;completion?:{complete:boolean;covered:number;total:number;included:number};next?:Next;items?:Entry[];nextCursor?:string};
-type Mode="createPlan"|"updatePlan"|"adoptScope"|"putOutcome"|"putCriterion"|"putIncrement"|"attachWork"|"patchWork"|"putDependency"|"removeDependency"|"recoverClaim"|"resolveBlock"|"setCandidate"|"verification"|"delivery"|"resume"|"detachWork";
+type Mode="createPlan"|"updatePlan"|"adoptScope"|"putOutcome"|"putCriterion"|"putIncrement"|"attachWork"|"patchWork"|"putDependency"|"removeDependency"|"recoverClaim"|"setBlock"|"resolveBlock"|"setCandidate"|"verification"|"delivery"|"resume"|"detachWork";
 type Editor={mode:Mode;id:string;record?:Entry;values:Record<string,string>};
 type Task={id:string;workId:string;revision:string;title:string;status:string};
 type Props={projectId:string;ready:boolean;initialWork:string;tabs:WorkspaceTabOptions;onOpenWork:(id:string)=>void;onOpenArchitecture:(id:string)=>void;onOpenNote:(id:string)=>void;onClose:()=>void};
-const titles:Record<Mode,string>={createPlan:"Create plan",updatePlan:"Edit target",adoptScope:"Adopt scope",putOutcome:"Scope outcome",putCriterion:"Acceptance criterion",putIncrement:"Increment",attachWork:"Link task",patchWork:"Edit contribution",putDependency:"Add prerequisite",removeDependency:"Remove prerequisite",recoverClaim:"Recover task",resolveBlock:"Resolve blocker",setCandidate:"Select candidate",verification:"Record evidence",delivery:"Report result",resume:"Resume task",detachWork:"Detach task"};
+const titles:Record<Mode,string>={createPlan:"Create plan",updatePlan:"Edit target",adoptScope:"Adopt scope",putOutcome:"Scope outcome",putCriterion:"Acceptance criterion",putIncrement:"Increment",attachWork:"Link task",patchWork:"Edit contribution",putDependency:"Add prerequisite",removeDependency:"Remove prerequisite",recoverClaim:"Recover task",setBlock:"Declare external block",resolveBlock:"Resolve blocker",setCandidate:"Select candidate",verification:"Record evidence",delivery:"Report result",resume:"Resume task",detachWork:"Detach task"};
 const uuid=()=>crypto.randomUUID();
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const ids=(s:string)=>s?.split(/[\s,]+/).filter(Boolean)??[];
@@ -92,7 +92,7 @@ export function PlanPanel({projectId,ready,initialWork,tabs,onClose,onOpenWork,o
   setEditor({mode,id:r?.id||uuid(),record:r,values:{
    productGoal:plan?.productGoal??"",targetDescription:plan?.targetDescription??"",constraints:plan?.constraints??"",
    title:r?.title??"",intent:r?.intent??"",disposition:r?.disposition??"Included",order:String(r?.order??0),
-   statement:r?.statement??"",outcomeId:r?.outcomeId??"",verificationBasis:r?.verificationBasis??"Target",evidenceKind:r?.evidenceKind??"manual",
+   scope:r?.scope??"",statement:r?.statement??"",outcomeId:r?.outcomeId??"",verificationBasis:r?.verificationBasis??"Target",evidenceKind:r?.evidenceKind??"manual",
    usableOutcome:r?.usableOutcome??"",incrementId:r?.incrementId??"",workAcceptance:r?.workAcceptance??"",refs:r?.refs?.join("\n")??"",
    criterionIds:r?.criterionIds?.join(" ")??"",source:"Existing task",result:"Pass",resultKind:"Completed",candidateId:plan?.candidateId??"",...defaults
   }});
@@ -114,7 +114,7 @@ export function PlanPanel({projectId,ready,initialWork,tabs,onClose,onOpenWork,o
   switch(mode){
    case "createPlan":case "updatePlan":return <>{input("productGoal","Product goal","long")}{input("targetDescription","Delivery target","long")}{input("constraints","Constraints","optional")}{plan&&reason}</>;
    case "putOutcome":return <>{title}{input("intent","Intent","long")}{choice("disposition","Disposition",options("Included","Deferred","Excluded","Unresolved"))}{order}{input("refs","Knowledge IDs (optional)","optional")}{plan?.scopeState==="Active"&&reason}</>;
-   case "putCriterion":return <>{choice("outcomeId","Outcome",outcomes.map(o=>[o.id,label(o)]))}{input("statement","Observable criterion","long")}{choice("verificationBasis","Verify against",options("Target","Increment"))}{choice("evidenceKind","Evidence kind",options("manual","test","artifact"))}{plan?.scopeState==="Active"&&reason}</>;
+   case "putCriterion":return <>{choice("outcomeId","Outcome",outcomes.map(o=>[o.id,label(o)]))}{input("statement","Observable criterion","long")}{input("scope","Scope (component, version, environment or dataset)","optional")}{choice("verificationBasis","Verify against",options("Target","Increment"))}{choice("evidenceKind","Evidence kind",options("manual","test","artifact"))}{plan?.scopeState==="Active"&&reason}</>;
    case "putIncrement":return <>{title}{input("usableOutcome","Usable outcome","long")}{order}</>;
    case "patchWork":case "attachWork":return <>
     {mode==="attachWork"&&<>{choice("source","Task source",options("Existing task","New task"))}
@@ -131,7 +131,7 @@ export function PlanPanel({projectId,ready,initialWork,tabs,onClose,onOpenWork,o
    case "putDependency":return <>{choice("predecessorWorkId","Prerequisite",work.filter(w=>w.id!==r?.id).map(w=>[w.id,taskName(w.id)]))}{input("rationale","Why this task needs it","long")}</>;
    case "setCandidate":return <>{input("identity","Immutable identity (commit or digest)")}{input("reference","Artifact reference")}</>;
    case "verification":return <>
-    <Text as="p">{r?.statement}</Text>
+    <Text as="p">{r?.statement}</Text>{r?.scope&&<Text as="p">Scope · {r.scope}</Text>}
     {r?.verificationBasis==="Increment"&&choice("candidateId","Evidence subject",candidate?[[candidate.id,label(candidate)]]:[],"Current increment")}
     {values.candidateId?<Text as="p">Candidate · {candidate?.identity}</Text>:input("subject","Verified revision or build")}
     {choice("result","Observation",options("Pass","Fail","Inconclusive"))}
@@ -139,6 +139,7 @@ export function PlanPanel({projectId,ready,initialWork,tabs,onClose,onOpenWork,o
     {evidence.filter(e=>e.criterionId===r?.id&&e.result==="Fail").map(e=><FieldLabel key={e.id} className="mcp-checkbox"><FieldInput type="checkbox" checked={ids(values.resolves).includes(e.id)} onChange={ev=>field("resolves",(ev.target.checked?[...ids(values.resolves),e.id]:ids(values.resolves).filter(k=>k!==e.id)).join(" "))}/>Resolves · {e.observation}</FieldLabel>)}
    </>;
    case "delivery":return <>{choice("resultKind","Result",options("Completed","Partial","Blocked","Failed","Interrupted","checkpoint"))}{input("summary","Result summary","long")}{values.resultKind!=="Completed"&&input("nextAction","Next action","long")}{values.resultKind==="Blocked"&&<>{input("cause","Cause")}{input("resumeWhen","Resume when")}</>}{input("resultBasis","Output revision or artifact (optional)","optional")}</>;
+   case "setBlock":return <>{input("reason","Cause")}{input("resumeWhen","Resume when")}{input("owner","Owner","optional")}{input("scope","Scope","optional")}{input("reference","Reference","optional")}</>;
    case "resume":return input("claimId","Claim ID");
    default:return <>{r&&<Text as="p">{label(r)}</Text>}{reason}</>;
   }
@@ -149,7 +150,7 @@ export function PlanPanel({projectId,ready,initialWork,tabs,onClose,onOpenWork,o
    case "createPlan":case "updatePlan":return {op,id:plan?.id??id,productGoal:v.productGoal,targetDescription:v.targetDescription,constraints:v.constraints,reason};
    case "adoptScope":return {op,reason};
    case "putOutcome":return {op,id,revision,title:v.title,intent:v.intent,disposition:v.disposition,order,refs:ids(v.refs),reason};
-   case "putCriterion":return {op,id,revision,outcomeId:v.outcomeId,statement:v.statement,verificationBasis:v.verificationBasis,evidenceKind:v.evidenceKind,reason};
+   case "putCriterion":return {op,id,revision,scope:v.scope,outcomeId:v.outcomeId,statement:v.statement,verificationBasis:v.verificationBasis,evidenceKind:v.evidenceKind,reason};
    case "putIncrement":return {op,id,revision,title:v.title,usableOutcome:v.usableOutcome,order};
    case "attachWork":case "patchWork":{
     const contribution={workAcceptance:v.workAcceptance,incrementId:v.incrementId||null,criterionIds:ids(v.criterionIds),order,refs:ids(v.refs)};
@@ -160,6 +161,8 @@ export function PlanPanel({projectId,ready,initialWork,tabs,onClose,onOpenWork,o
    }
    case "putDependency":return {op,id:v.edgeId,predecessorWorkId:v.predecessorWorkId,successorWorkId:id,rationale:v.rationale};
    case "setCandidate":return {op,candidate:{id,identity:v.identity,reference:v.reference}};
+   case "setBlock":return {op,id,revision,linkRevision:r?.linkRevision,reason,resumeWhen:v.resumeWhen,owner:v.owner,scope:v.scope,reference:v.reference};
+   case "resolveBlock":return {op,id,revision,linkRevision:r?.linkRevision,reason};
    case "detachWork":return {op,id,revision,linkRevision:r?.linkRevision,reason};
    default:return {op,id,revision,reason};
   }
@@ -197,7 +200,7 @@ export function PlanPanel({projectId,ready,initialWork,tabs,onClose,onOpenWork,o
   if(mode==="resume")return mutate("next",{mode:"resume",workId:id,claimId:v.claimId});
   if(mode==="delivery"&&packet)return mutate("result",{subject:{workId:packet.workId},expectedWorkRevision:packet.workRevision,workBasisRevision:packet.workBasisRevision,dependencyBasis:packet.dependencyBasis,claimId:packet.claimId,resultKind:v.resultKind,summary:v.summary,nextAction:v.nextAction||undefined,resultBasis:v.resultBasis||undefined,blocker:v.resultKind==="Blocked"?{cause:v.cause,resumeWhen:v.resumeWhen}:undefined});
   if(mode==="verification"&&r)return mutate("result",{subject:{criterionId:id},resultKind:"verification",summary:v.observation,
-    evidence:[{id:v.evidenceId,criterionId:id,criterionRevision:r.revision,evidenceKind:v.evidenceKind,result:v.result,observation:v.observation,reference:v.reference,resolves:ids(v.resolves),candidateId:v.candidateId||undefined,subject:v.candidateId?undefined:v.subject,impactGeneration:v.candidateId?undefined:r.impactGeneration}]});
+    evidence:[{id:v.evidenceId,criterionId:id,criterionRevision:r.revision,scope:r.scope,evidenceKind:v.evidenceKind,result:v.result,observation:v.observation,reference:v.reference,resolves:ids(v.resolves),candidateId:v.candidateId||undefined,subject:v.candidateId?undefined:v.subject,impactGeneration:v.candidateId?undefined:r.impactGeneration}]});
   try{return mutate("update",{expectedScopeRevision:plan?.scopeRevision,operations:[operation(e)]});}catch(err){setError(message(err));}
  }
  const row=(r:Entry)=><ListRow key={r.id} data-architect-id="plan.entry" data-architect-instance={r.id} label={r.entity==="work"?taskName(r.id):label(r)} detail={state(r)} selected={item===r} onClick={()=>select(r.id)} disabled={busy}/>;
@@ -220,7 +223,7 @@ export function PlanPanel({projectId,ready,initialWork,tabs,onClose,onOpenWork,o
    {r.entity==="criterion"&&<>
     <Layout className="context-tools"><Button onClick={()=>select(r.outcomeId!)}>View outcome</Button><Button onClick={()=>begin("putCriterion",r)}>Edit criterion</Button>
     <Button variant="primary" disabled={!candidate&&r.verificationBasis==="Target"} onClick={()=>begin("verification",r,{evidenceId:uuid()})}>Record evidence</Button></Layout>
-    <Text as="p">{r.evidenceKind} · revision {r.revision} · {r.covered?"Covered by the selected candidate":r.action||"Awaiting evidence"}</Text>
+    {r.scope&&<Text as="p">Scope · {r.scope}</Text>}<Text as="p">{r.evidenceKind} · revision {r.revision} · {r.covered?"Covered by the selected candidate":r.action||"Awaiting evidence"}</Text>
     {r.verificationBasis==="Target"&&!candidate&&<Button onClick={()=>begin("setCandidate")}>Select candidate</Button>}
     {evidence.some(e=>e.criterionId===r.id)&&<AccordionSection label="Evidence history">
     {evidence.filter(e=>e.criterionId===r.id).map(e=><Layout key={e.id} as="section">
@@ -241,11 +244,13 @@ export function PlanPanel({projectId,ready,initialWork,tabs,onClose,onOpenWork,o
     {r.nextAction&&<Text as="p">Next · {r.nextAction}</Text>}
     {r.latestResult&&<Text as="p">Last result · {r.latestResult.resultKind} · {r.latestResult.summary}{r.latestResult.stale?" · Needs review":""}</Text>}
     {r.recoveryRequired?<Text as="p">Recover this task before taking it again.</Text>:r.basisChanged&&<Text as="p">Task requirements or prerequisites changed during execution.</Text>}
-    {r.blocker&&<Text as="p">{r.blocker.cause} · Resume when {r.blocker.resumeWhen}</Text>}
+    <Text as="small" className="muted">{plan?.scopeState} · Prerequisites {r.prerequisitesReady?"met":"pending"} · {r.claimActive?"Claimed":"Unclaimed"}</Text>
+    {r.blocker&&<Text as="p" className="task-warning">{[r.blocker.cause,"Resume when "+r.blocker.resumeWhen,r.blocker.scope,r.blocker.owner,r.blocker.reference].filter(Boolean).join(" · ")}</Text>}
     <Layout className="context-tools">
      <Button onClick={()=>onOpenWork(r.id)}>Open task</Button><Button onClick={()=>begin("patchWork",r)}>Edit contribution</Button>
-     {claimed?<Button variant="primary" onClick={()=>begin("delivery",r)}>Report result</Button>:r.claimActive?!r.recoveryRequired&&<Button disabled={!!packet} onClick={()=>begin("resume",r)}>Resume task</Button>:<Button disabled={!!packet} onClick={()=>void mutate("next",{mode:"take",workId:r.id})}>Take task</Button>}
+     {claimed?<Button variant="primary" onClick={()=>begin("delivery",r)}>Report result</Button>:r.claimActive?!r.recoveryRequired&&<Button disabled={!!packet} onClick={()=>begin("resume",r)}>Resume task</Button>:<Button disabled={!!packet||r.operationalState!=="Ready"||plan?.scopeState!=="Active"} onClick={()=>void mutate("next",{mode:"take",workId:r.id})}>Take task</Button>}
      {r.claimActive&&<Button onClick={()=>begin("recoverClaim",r)}>Recover task</Button>}
+     {!r.blocker&&!r.claimActive&&r.status==="Open"&&<Button onClick={()=>begin("setBlock",r)}>Declare external block</Button>}
      {r.blocker&&<Button onClick={()=>begin("resolveBlock",r)}>Resolve blocker</Button>}
      {links(r)}
     </Layout>

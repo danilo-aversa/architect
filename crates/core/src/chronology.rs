@@ -107,7 +107,7 @@ fn link_row(r:&Row<'_>)->rusqlite::Result<Value>{
         "createdAt":r.get::<_,String>(6)?,"correctedAt":r.get::<_,Option<String>>(7)?,"correction":r.get::<_,Option<String>>(8)?}))
 }
 const LINK:&str="id,predecessor_id,successor_id,predecessor_revision,successor_revision,rationale,created_at,corrected_at,correction";
-fn get_link(c:&Connection,p:&str,i:&str)->Result<Value>{
+pub(super) fn get_link(c:&Connection,p:&str,i:&str)->Result<Value>{
     c.query_row(&format!("SELECT {LINK} FROM decision_links WHERE project_id=? AND id=?"),params![p,i],link_row).optional()?.ok_or_else(||anyhow!("Decision link not found"))
 }
 fn links(c:&Connection,p:&str,a:&Value)->Result<Value>{
@@ -230,15 +230,22 @@ fn touch(tx:&Transaction<'_>,p:&str,n:&str,action:&str)->Result<()>{
     snapshot(tx,p,n,action)?;Ok(())
 }
 fn supersede(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let tx=c.transaction()?;
+    let value=supersede_in(&tx,p,a)?;
+    if a["shareReason"]==true { intelligence::set_shared(&tx,p,"rationale",id(a,"linkId")?,true)?; }
+    tx.commit()?;
+    Ok(value)
+}
+pub(crate) fn supersede_in(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     let i=id(a,"linkId")?;let predecessor=id(a,"id")?;let successor=id(a,"successorId")?;
     let rationale=field(a,"rationale",2048,true)?.trim();
     ensure!(predecessor!=successor,"A decision cannot supersede itself");
-    let tx=c.transaction()?;
-    if let Ok(existing)=get_link(&tx,p,i){
+
+    if let Ok(existing)=get_link(tx,p,i){
         ensure!(existing["predecessorId"]==predecessor&&existing["successorId"]==successor&&existing["rationale"]==rationale&&existing["predecessorRevision"]==a["revision"]&&existing["successorRevision"]==a["successorRevision"],"Link ID already used");
         return Ok(existing);
     }
-    let before=decision(&tx,p,predecessor)?;let after=decision(&tx,p,successor)?;
+    let before=decision(tx,p,predecessor)?;let after=decision(tx,p,successor)?;
     ensure!(before["archived"]==false&&after["archived"]==false,"Restore archived decisions first");
     ensure!(before["revision"]==a["revision"]&&after["revision"]==a["successorRevision"],"Decision changed; reload both decisions");
     let cycle:bool=tx.query_row("WITH RECURSIVE chain(id) AS (SELECT ?1 UNION SELECT l.successor_id FROM decision_links l JOIN chain c ON l.predecessor_id=c.id WHERE l.project_id=?2 AND l.corrected_at IS NULL) SELECT EXISTS(SELECT 1 FROM chain WHERE id=?3)",params![successor,p,predecessor],|r|r.get(0))?;
@@ -246,17 +253,24 @@ fn supersede(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     let already:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM decision_links WHERE project_id=? AND predecessor_id=? AND corrected_at IS NULL)",params![p,predecessor],|r|r.get(0))?;
     ensure!(!already,"Decision already has a successor; correct that link first");
     tx.execute(&format!("INSERT INTO decision_links(id,project_id,predecessor_id,successor_id,predecessor_revision,successor_revision,rationale,created_at) VALUES(?,?,?,?,?,?,?,{NOW})"),params![i,p,predecessor,successor,s(&before,"revision")?,s(&after,"revision")?,rationale])?;
-    touch(&tx,p,predecessor,"decision.superseded")?;touch(&tx,p,successor,"decision.successor")?;
-    let v=get_link(&tx,p,i)?;tx.commit()?;Ok(v)
+    touch(tx,p,predecessor,"decision.superseded")?;touch(tx,p,successor,"decision.successor")?;
+    let v=get_link(tx,p,i)?;Ok(v)
 }
 fn correct(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let tx=c.transaction()?;
+    let value=correct_in(&tx,p,a)?;
+    if a["shareReason"]==true { intelligence::set_shared(&tx,p,"correction",id(a,"linkId")?,true)?; }
+    tx.commit()?;
+    Ok(value)
+}
+pub(crate) fn correct_in(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     let i=id(a,"linkId")?;let reason=field(a,"correction",2048,true)?.trim();
-    let tx=c.transaction()?;let link=get_link(&tx,p,i)?;
+    let link=get_link(tx,p,i)?;
     if !link["correctedAt"].is_null(){ensure!(link["correction"]==reason,"Link already corrected");return Ok(link);}
     let before=s(&link,"predecessorId")?;let after=s(&link,"successorId")?;
     tx.execute(&format!("UPDATE decision_links SET corrected_at={NOW},correction=? WHERE project_id=? AND id=? AND corrected_at IS NULL"),params![reason,p,i])?;
-    touch(&tx,p,before,"decision.link.corrected")?;touch(&tx,p,after,"decision.link.corrected")?;
-    let v=get_link(&tx,p,i)?;tx.commit()?;Ok(v)
+    touch(tx,p,before,"decision.link.corrected")?;touch(tx,p,after,"decision.link.corrected")?;
+    let v=get_link(tx,p,i)?;Ok(v)
 }
 fn timeline(c:&Connection,p:&str,a:&Value)->Result<Value>{
     get_project(c,p)?;let(l,o)=page(a);let l=l.min(30);

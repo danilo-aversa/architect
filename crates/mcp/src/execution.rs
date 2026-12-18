@@ -80,7 +80,7 @@ record!(Blocker {
 record!(Evidence {
     id:String, criterion_id:String, criterion_revision:String, result:Finding,
     evidence_kind:EvidenceKind, observation:String, reference:String,
-} impact_generation:String, after_change:bool, candidate_id:String, subject:String,
+} scope:String, impact_generation:String, after_change:bool, candidate_id:String, subject:String,
     resolves:Vec<String>, carry_from:String);
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -121,6 +121,7 @@ choices!(RevisionAction {
     retireIncrement,
     removeDependency,
     invalidateCriterion,
+    setBlock,
     resolveBlock,
     recoverClaim
 });
@@ -133,14 +134,14 @@ record!(Work {op:WorkAction, id:String,} revision:String, link_revision:String, 
     work_acceptance:String, order:u32, refs:Vec<String>, reason:String);
 record!(Outcome {op:OutcomeAction, id:String,} title:String, disposition:Disposition,
     revision:String, order:u32, priority:String, intent:String, refs:Vec<String>, reason:String);
-record!(Criterion {op:CriterionAction, id:String,} outcome_id:String, statement:String,
+record!(Criterion {op:CriterionAction, id:String,} outcome_id:String, scope:String, statement:String,
     verification_basis:Verification, evidence_kind:EvidenceKind, revision:String, refs:Vec<String>, reason:String);
 record!(Increment {op:IncrementAction, id:String,} title:String, usable_outcome:String,
     revision:String, order:u32, refs:Vec<String>, reason:String);
 record!(Dependency {op:DependencyAction, id:String,} predecessor_work_id:String,
     successor_work_id:String, rationale:String, revision:String);
 record!(SetCandidate {op:CandidateAction, candidate:Candidate,} reason:String);
-record!(Revise {op:RevisionAction, id:String,} revision:String, reason:String, claim_id:String);
+record!(Revise {op:RevisionAction, id:String,} revision:String, reason:String, claim_id:String, link_revision:String, resume_when:String, owner:String, scope:String, reference:String);
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(untagged)]

@@ -117,7 +117,9 @@ class LocalAccess {
     if(isRegister&&!projectRead&&!s.registerId)return deny("No register enabled for this operation");
     if(isRegister&&r.method===registerWrite&&!s.registerWrite)return deny("Register is read-only. Enable cell updates in Plan and register access.");
     if(plan&&(!s.planShared||!planRead&&!s.direction&&(!s.workerSlotId||r.method==="execution.update"||r.params.candidate!=null)))return deny(s.planShared?"Plan operation requires Direction or a permitted worker assignment":"Enable collaboration and Plan in Plan and register access for this connection");
-    if(!projectRead&&!plan&&!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&(architectureReads.has(r.method)||s.architectureWrite&&architectureWrites.has(r.method)))&&!(s.documentId&&(documentReads.has(r.method)||(s.documentWrite&&documentWrites.has(r.method))))&&!(s.githubScope&&isGithub)&&!(s.workerSlotId&&workerMethods.has(r.method))&&!(s.direction&&directionMethods.has(r.method)))return deny(isRepository?"Repository not shared with this connection":"Operation not enabled for this connection");
+    const intelligence=r.method==="project.query"||r.method==="project.edit";
+    if(intelligence&&(s.workerSlotId||r.method==="project.edit"&&!s.allowWrite&&!s.architectureWrite))return deny("Requires an authorized general project connection");
+    if(!intelligence&&!projectRead&&!plan&&!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&(architectureReads.has(r.method)||s.architectureWrite&&architectureWrites.has(r.method)))&&!(s.documentId&&(documentReads.has(r.method)||(s.documentWrite&&documentWrites.has(r.method))))&&!(s.githubScope&&isGithub)&&!(s.workerSlotId&&workerMethods.has(r.method))&&!(s.direction&&directionMethods.has(r.method)))return deny(isRepository?"Repository not shared with this connection":"Operation not enabled for this connection");
     if(isRegister&&!projectRead&&r.params.registerId!=null&&r.params.registerId!==s.registerId)return deny("Register scope mismatch");
     if(isDocument&&r.params.documentId!=null&&r.params.documentId!==s.documentId)return deny("Document scope mismatch");
     if(r.method===acquire){
@@ -142,6 +144,9 @@ class LocalAccess {
     const params={...supplied,projectId:s.projectId,...(blockRequest?{blockAccess}:{}),...(isRegister?{registerId}:{}),...(r.method===registerWrite?{referenceGrant:{architecture:s.architectureShared,collaboration:s.collaboration,documentId:s.documentId}}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{}),...(isArchitecture?{sharedDocumentId:s.documentId,collaborationShared:s.collaboration,architectureWrite:s.architectureWrite}:{}),...(isGithub?{githubScope:s.githubScope,githubEvidence:s.githubEvidence}:{})};
     // Only the live connection may supply a Plan role or worker binding.
     delete params._access;
+    if(intelligence)params._grant={...(r.method==="project.query"?{session:s.graphSession??=randomBytes(16).toString("hex")} :{}),transport:this.mode,write:s.allowWrite,architecture:s.architectureShared,architectureWrite:s.architectureWrite,
+     documentId:s.documentId,registerId:s.registerId,collaboration:s.collaboration,plan:s.planShared,repositoryScope:s.repositoryScope,githubScope:s.githubScope,githubEvidence:s.githubEvidence};
+
     if(plan||s.planShared&&r.method==="context.overview"){
      params._access={transport:this.mode,role:s.workerSlotId?"worker":s.direction?"direction":"reader",
       ...(s.workerSlotId?{slotId:s.workerSlotId,conversationId:s.workerConversationId}:{})};
@@ -149,6 +154,7 @@ class LocalAccess {
     const result=s.workerSlotId&&!plan?await this.core.call("coordinator.worker",{projectId:s.projectId,slotId:s.workerSlotId,conversationId:s.workerConversationId,repositoryScope:s.repositoryScope,method:r.method,params}):await this.core.call(r.method,params);
     if(r.method==="context.overview"&&result&&typeof result==="object"){
      result.access={
+      ...(!s.workerSlotId?{intelligence:{read:"project_query",view:"capabilities",...(s.allowWrite||s.architectureWrite?{edit:"project_edit"}:{})}}:{}),
       transport:this.mode,
       plan:s.planShared?{role:params._access.role,read:"project_status",ready:"next_work",...(s.direction?{edit:"plan_update",dependencies:["putDependency","removeDependency"]}:{}),...(s.direction||s.workerSlotId?{result:"work_result"}:{}),missingTools:"Refresh the connector tool catalog if these tools are missing."}:"private",
       register:this.grantId&&!s.registerId?"private":{scope:this.grantId?"selected":"project",...(this.grantId?{}:{list:{listRegisters:true}}),name:s.registerName,read:"shared_register_info",query:"query_register",write:s.registerWrite,writeRegisterId:s.registerWrite?s.registerId:null},
@@ -162,6 +168,12 @@ class LocalAccess {
     if(r.method==="context.overview"&&result?.prototypeSource&&s.repositoryScope&&s.architectureWrite)result.prototypeSource.acquisition="acquire_prototype";
     if(architectureWrites.has(r.method)&&(r.method!==acquire||result.saved)&&!(r.method==="architecture.shared.prototype.source.edit"&&result.uploadId))this.mutated({type:"architecture",projectId:s.projectId,id:result.id,revision:result.revision,fromId:result.fromId??null,...(r.method==="architecture.shared.prototype.source.purge"?{kind:"prototype-source-purged"}:r.method==="architecture.shared.archive"?{kind:"architecture-archived"}:{})});
     if(r.method==="architecture.shared.prototype.source.edit"&&Array.isArray(result.updatedConsumers))for(const item of result.updatedConsumers)this.mutated({type:"architecture",projectId:s.projectId,id:item.id,revision:item.revision});
+    if(r.method==="project.edit"&&!result.replayed&&result.mode!=="preview"){
+     for(const [index,op] of r.params.operations.entries()){
+      if(result.items?.[index]?.error)continue;
+      this.mutated({type:/^(edge|entity)\./.test(op.op)?"architecture":"knowledge",projectId:s.projectId,id:op.id,revision:result.items?.[index]?.revision});
+     }
+    }
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});
     if(plan&&!planRead&&(r.method!=="execution.next"||r.params.mode==="take"&&result.claimId)&&!result.replayed)this.mutated({type:"collaboration",kind:"work",projectId:s.projectId,id:result.workId??"",revision:result.revision??""});
     if(["coordinator.reserve","coordinator.work.save","coordinator.start","coordinator.deliver"].includes(r.method))this.mutated({type:"collaboration",kind:r.method==="coordinator.work.save"?"work":"chat",projectId:s.projectId,id:result.id,revision:result.revision});

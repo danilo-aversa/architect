@@ -29,9 +29,10 @@ mod coordinator_api;
 mod github_cache;
 mod chronology;
 mod knowledge_collections;
+mod intelligence;
 mod record_zip;
 
-const SCHEMA_VERSION:i64=26;
+const SCHEMA_VERSION:i64=27;
 const MAX_REQUEST: u64 = 2 * 1024 * 1024;
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const PROJECT: &str = "id,name,root,updated_at,seq";
@@ -123,6 +124,7 @@ PRAGMA user_version=1;
     if version < 24 && target >= 24 { context::migrate_change_cursors(&mut c)?; }
     if version < 25 && target >= 25 { context::migrate_change_witnesses(&mut c)?; }
     if version < 26 && target >= 26 { execution::migrate(&mut c)?; }
+    if version < 27 && target >= 27 { intelligence::migrate(&mut c)?; }
     Ok(c)
 }
 fn s<'a>(a:&'a Value,k:&str)->Result<&'a str>{a.get(k).and_then(Value::as_str).ok_or_else(||anyhow!("Missing or invalid {k}"))}
@@ -204,9 +206,15 @@ fn save_note_in(tx:&Transaction<'_>,a:&Value)->Result<Value>{
     snapshot(tx,p,n,action)
 }
 fn archive_note(c:&mut Connection,a:&Value,archive:bool)->Result<Value>{
-    let p=id(a,"projectId")?;let n=id(a,"id")?;let tx=c.transaction()?;
+    let tx=c.transaction()?;
+    let value=archive_note_in(&tx,a,archive)?;
+    tx.commit()?;
+    Ok(value)
+}
+pub(crate) fn archive_note_in(tx:&Transaction<'_>,a:&Value,archive:bool)->Result<Value>{
+    let p=id(a,"projectId")?;let n=id(a,"id")?;
     ensure!(tx.execute(&format!("UPDATE notes SET archived=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived<>?"),params![archive,p,n,rev(a)?,archive])?==1,"Record changed or is already in that state; reload");
-    let v=snapshot(&tx,p,n,if archive{"archived"}else{"restored"})?;tx.commit()?;Ok(v)
+    let v=snapshot(tx,p,n,if archive{"archived"}else{"restored"})?;Ok(v)
 }
 fn install_text_search(c: &Connection) -> Result<()> {
     use rusqlite::functions::FunctionFlags;
@@ -367,11 +375,12 @@ fn export_project(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<V
         write!(out,"],\"history\":[")?;let mut st=c.prepare("SELECT snapshot FROM note_history WHERE project_id=? ORDER BY note_id,revision")?;
         let mut rows=st.query([p])?;let mut first=true;
         while let Some(r)=rows.next()?{if !first{write!(out,",")?;}first=false;let value:Value=serde_json::from_str(&r.get::<_,String>(0)?)?;serde_json::to_writer(&mut out,&value)?;}
-        write!(out,"]")?;content_blocks::export(c,p,&mut out)?;collaboration::export(c,p,&mut out)?;execution::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;architecture::source::export_json(c,p,&mut out)?;ui_assets::export(c,p,&mut out,include_assets)?;documents::export(c,p,&mut out)?;chronology::export(c,p,&mut out)?;knowledge_collections::export(c,p,&mut out)?;github_cache::export_work_links(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;Ok(json!({"exported":true}))
+        write!(out,"]")?;content_blocks::export(c,p,&mut out)?;collaboration::export(c,p,&mut out)?;execution::export(c,p,&mut out)?;registers::export(c,p,&mut out)?;architecture::export(c,p,&mut out)?;architecture::source::export_json(c,p,&mut out)?;ui_assets::export(c,p,&mut out,include_assets)?;documents::export(c,p,&mut out)?;chronology::export(c,p,&mut out)?;knowledge_collections::export(c,p,&mut out)?;intelligence::export(c,p,&mut out)?;github_cache::export_work_links(c,p,&mut out)?;writeln!(out,"}}")?;out.flush()?;Ok(json!({"exported":true}))
     })
 }
 fn dispatch(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
     match m {
+      "project.query"|"project.edit"=>intelligence::dispatch(c,m,a),
       "knowledge.zip.export"|"knowledge.zip.preview"|"knowledge.zip.apply"=>record_zip::run(c,m,a),
       "data.backup"=>backup::create(c,Path::new(field(a,"path",16384,true)?)),
       "data.inspect"=>{
