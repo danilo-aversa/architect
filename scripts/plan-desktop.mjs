@@ -32,7 +32,7 @@ try{
   assert.match(method,/^(execution\.(status|update|result|next)|work\.(list|get|save))$/);
   return core.call(method,{...params,projectId});
  });
- await page.addInitScript(installFixture,{theme:"light"});
+ await page.addInitScript(installFixture,{theme:"dark"});
  await page.addInitScript(()=>{
   window.addEventListener("DOMContentLoaded",()=>{
    const fallback=window.architect.call;
@@ -55,11 +55,11 @@ try{
   await tab.click();
  };
  await plan();await click("Create plan");
- await field("Product goal").fill("Offline timetable");
+ await field("Product goal").fill("Offline timetable · Plan a complete journey across multiple networks and keep saved departures available after a restart");
  await field("Delivery target").fill("Windows release");
  await save();
  await click("Scope outcome");
- await field("Title").fill("Daily timetable");
+ await field("Title").fill("Daily timetable with offline access to departures across all regional networks");
  await field("Intent").fill("Keep departure times");
  await save();
  await click("Add criterion");
@@ -75,8 +75,17 @@ try{
  await field("Task acceptance").fill("Departures are restored");
  await field("Departure survives restart").check();
  await save();
- const overview=async()=>page.locator(".collab-list").getByRole("button",{name:/Offline timetable/}).click();
- await overview();await click("Adopt scope");await field("Reason").fill("Agreed target");await save();
+ const overview=async()=>page.locator(".collab-list").getByRole("button",{name:/Plan overview/}).click();
+ await overview();
+ await click("Hide plan index");await click("Show plan index");
+ await field("Plan section").selectOption("Tasks");
+ await field("Plan section").selectOption("");
+ if(process.argv[3]){
+  await mkdir(process.argv[3],{recursive:true});
+  await page.setViewportSize({width:1550,height:940});
+  await page.screenshot({path:join(process.argv[3],"draft.png")});
+ }
+ await click("Adopt scope");await field("Reason").fill("Agreed target");await save();
  assert.equal((await summary()).plan.scopeState,"Active");
  await click("Take next task");await field("Claim ID for resuming").waitFor();
  await click("Report result");await field("Result summary").fill("Saved and reopened the file");await save();

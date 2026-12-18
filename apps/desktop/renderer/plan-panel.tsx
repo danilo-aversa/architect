@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {AccordionSection,Button,CollectionHeader,FieldGroup,FieldInput,FieldLabel,FieldOption,FieldSelect,FieldTextArea,Form,Layout,ListRow,RecordToolbar,Text,WorkspaceEmpty,WorkspacePage,type WorkspaceTabOptions} from "./ui/index.js";
+import {Icon,AccordionSection,Button,CollectionHeader,FieldGroup,FieldInput,FieldLabel,FieldOption,FieldSelect,FieldTextArea,Form,Layout,ListRow,RecordToolbar,Text,WorkspaceEmpty,WorkspacePage,type WorkspaceTabOptions} from "./ui/index.js";
 
 type Plan={id:string;productGoal:string;targetDescription:string;constraints:string;scopeState:string;scopeRevision:string;planRevision:string;candidateId?:string};
 type Entry={
@@ -205,14 +205,16 @@ export function PlanPanel({projectId,ready,initialWork,tabs,onClose,onOpenWork,o
  }
  const row=(r:Entry)=><ListRow key={r.id} data-architect-id="plan.entry" data-architect-instance={r.id} label={r.entity==="work"?taskName(r.id):label(r)} detail={state(r)} selected={item===r} onClick={()=>select(r.id)} disabled={busy}/>;
  const [filter,setFilter]=useState("");
+ const [hidden,hide]=useState(false);
+ const [group,setGroup]=useState("");
  const matches=(r:Entry)=>[label(r),r.workId,state(r)].join(" ").toLowerCase().includes(filter.trim().toLowerCase());
- const list=(text:string,entries:Entry[],mode:Mode)=><><CollectionHeader label={text+" · "+entries.filter(matches).length} addLabel={titles[mode]} onAdd={()=>begin(mode)} disabled={busy||loading}/>{entries.filter(matches).map(row)}</>;
+ const list=(text:string,entries:Entry[],mode:Mode)=>group&&group!==text?null:<><CollectionHeader label={text+" · "+entries.filter(matches).length} addLabel={titles[mode]} onAdd={()=>begin(mode)} disabled={busy||loading}/>{entries.filter(matches).map(row)}</>;
  const links=(r:Entry)=>r.refs?.map(id=><Button size="small" key={id} onClick={()=>r.entity==="outcome"?onOpenNote(id):onOpenArchitecture(id)}>{(r.entity==="outcome"?"Knowledge ":"Architecture ")+id}</Button>);
  const claimed=packet?.workId===item?.id&&packet;
  function detail(r:Entry){
   const task=r.entity==="work";
   return <>
-   <Layout className="context-tools"><Text as="h2">{task?taskName(r.id):label(r)}</Text><Text as="strong">{state(r)}</Text></Layout>
+   <Text as="h2">{task?taskName(r.id):label(r)}</Text><Layout className="task-metadata"><Layout><Text as="small">Status</Text><Text as="strong">{state(r)}</Text></Layout></Layout>
    {r.reason&&<Text as="p">{r.reason}</Text>}
    {r.entity==="outcome"&&<>
     <Text as="p">{r.intent}</Text>
@@ -266,12 +268,16 @@ export function PlanPanel({projectId,ready,initialWork,tabs,onClose,onOpenWork,o
   </>;
  }
  return <WorkspacePage title="Plan" tabs={tabs} onClose={onClose} canLeave={allow} className="collaboration-dialog plan-page">
-  <Layout className="collab-grid">
-   <Layout className="collab-list" as="section" aria-label="Plan contents">
-    <CollectionHeader label="Plan"/>
-    <ListRow icon="tasks" label={plan?.productGoal||"Delivery target"} detail={plan?.scopeState} selected={!item} disabled={busy} onClick={()=>select("")}/>
+  <Layout className="collab-grid" data-hidden={hidden}>
+   <Layout className="collab-list" as="section" aria-label="Plan contents" hidden={hidden}>
+    <CollectionHeader label="Plan"><Button variant="link" presentation="icon" aria-label="Hide plan index" title="Hide plan index" onClick={()=>hide(true)}><Icon name="previous"/></Button></CollectionHeader>
+    {plan&&<Layout className="task-list-controls">
+     <Layout className="task-search"><Icon name="search"/><FieldInput type="search" aria-label="Filter plan" placeholder="Search plan" value={filter} onChange={event=>setFilter(event.target.value)}/></Layout>
+     <FieldSelect aria-label="Plan section" value={group} onChange={e=>setGroup(e.target.value)}><FieldOption value="">All sections</FieldOption>{["Scope","Increments","Tasks"].map(k=><FieldOption key={k} value={k}>{k}</FieldOption>)}</FieldSelect>
+    </Layout>}
+    <ListRow icon="tasks" label="Plan overview" selected={!item} disabled={busy} onClick={()=>select("")}/>
     {plan&&<>
-     <FieldInput type="search" aria-label="Filter plan" placeholder="Find in plan" value={filter} onChange={event=>setFilter(event.target.value)}/>
+
      {list("Scope",outcomes,"putOutcome")}
      {list("Increments",increments,"putIncrement")}
      {list("Tasks",work,"attachWork")}
@@ -279,6 +285,7 @@ export function PlanPanel({projectId,ready,initialWork,tabs,onClose,onOpenWork,o
    </Layout>
    <Layout as="section" className="collab-detail" key={editor?.mode||item?.id||"overview"}>
     <RecordToolbar label={editor?titles[editor.mode]:item?({work:"Task",criterion:"Acceptance criterion",outcome:"Outcome",increment:"Increment",candidate:"Candidate",dependency:"Dependency",evidence:"Evidence",gap:"Gap"}[item.entity]):"Overview"}>
+     {hidden&&<Button onClick={()=>hide(false)}>Show plan index</Button>}
      {editor?<Button disabled={busy} onClick={cancel}>Cancel</Button>:<>
       {packet&&<Button disabled={busy} onClick={()=>select(packet.workId!)}>Current claim</Button>}
       <Button icon="refresh" disabled={busy||loading||!ready} onClick={()=>void refresh()}>Refresh plan</Button>
@@ -294,25 +301,29 @@ export function PlanPanel({projectId,ready,initialWork,tabs,onClose,onOpenWork,o
      <WorkspaceEmpty icon="tasks" message="No project plan" description="Define a delivery target and link existing tasks to measurable outcomes." action={<Button variant="primary" onClick={()=>begin("createPlan")} disabled={busy||!ready}>Create plan</Button>}/>:
      <FieldGroup disabled={busy||loading||!ready}>
       {item?detail(item):<>
-      <Layout className="plan-summary">
-       <Text as="small" className="muted">{plan.scopeState} · {completion?.covered??0}/{completion?.total??0} verified · {work.length} {work.length===1?"task":"tasks"}</Text>
-       <Text as="h2">{plan.productGoal}</Text>
-       <Text as="p">{plan.targetDescription}</Text>
+      <Text as="h2">{plan.productGoal}</Text>
+      <Layout className="task-metadata">
+       <Layout><Text as="small">Status</Text><Text as="strong">{plan.scopeState}</Text></Layout>
+       <Layout><Text as="small">Outcomes</Text><Text as="strong">{outcomes.length}</Text></Layout>
+       <Layout><Text as="small">Criteria verified</Text><Text as="strong">{completion?.covered??0} / {completion?.total??0}</Text></Layout>
+       <Layout><Text as="small">Tasks</Text><Text as="strong">{work.length}</Text></Layout>
       </Layout>
-      <Layout className="plan-next">
-       <Text as="h3">{completion?.complete?"All criteria verified":packet?"Current task":"Next action"}</Text>
+      <Layout className="task-next">
+       <Text as="h3"><Icon name="next"/>{completion?.complete?"All criteria verified":packet?"Current task":"Next action"}</Text>
        {packet?<Button variant="link" onClick={()=>select(packet.workId!)}>{taskName(packet.workId)}</Button>:<>
-       {plan.scopeState==="Draft"&&<Button variant="primary" onClick={()=>begin("adoptScope")}>Adopt scope</Button>}
+
       {!completion?.complete&&<Layout className="context-tools">
-       <Text>{[next?.action,next?.reason].filter(Boolean).join(" · ")}</Text>
+       <Text className="task-next-text">{[next?.action,next?.reason].filter(Boolean).join(" · ")}</Text>
+       {plan.scopeState==="Draft"&&<Button variant="primary" onClick={()=>begin("adoptScope")}>Adopt scope</Button>}
        {next?.workId&&<Button onClick={()=>select(next.workId!)}>{taskName(next.workId)}</Button>}
        {next?.criterionId&&<Button onClick={()=>select(next.criterionId!)}>View criterion</Button>}
-       {next?.kind==="Work"&&<Button variant="primary" disabled={!!packet} onClick={()=>void mutate("next",{mode:"take"})}>Take next task</Button>}
+       {next?.kind==="Work"&&<Button variant={plan.scopeState==="Draft"?"secondary":"primary"} disabled={!!packet} onClick={()=>void mutate("next",{mode:"take"})}>Take next task</Button>}
       </Layout>}
        </>}
       </Layout>
+      {plan.targetDescription&&<Layout className="task-objective"><Text as="h3">Delivery target</Text><Text as="p">{plan.targetDescription}</Text></Layout>}
       {selected&&!item&&<Layout className="context-tools"><Text>Task outside the plan</Text><Button onClick={()=>begin("attachWork",undefined,{task:selected})}>Link task to plan</Button></Layout>}
-      <Layout className="plan-outcomes">
+      <Layout className="plan-outcomes task-relations">
        <CollectionHeader label="Outcomes" addLabel="Add outcome" onAdd={()=>begin("putOutcome")}/>
        {outcomes.length===0&&<Text as="p" className="muted">Add an outcome to define what the delivery must achieve.</Text>}
        {outcomes.map(o=>{
@@ -325,12 +336,12 @@ export function PlanPanel({projectId,ready,initialWork,tabs,onClose,onOpenWork,o
        })}
       </Layout>
       {!candidate&&<Layout className="context-tools"><Button onClick={()=>begin("setCandidate")}>Select candidate</Button></Layout>}
-      <AccordionSection label="Plan details">
+      <Layout className="task-relations"><AccordionSection label="Plan details">
        {plan.constraints&&<Text as="p">{plan.constraints}</Text>}
        {candidate&&<Layout className="context-tools"><Text>{candidate.identity} · {candidate.reference}</Text><Button onClick={()=>begin("setCandidate")}>Change candidate</Button></Layout>}
        <Text as="p" className="muted">Scope revision {plan.scopeRevision} · Plan revision {plan.planRevision}</Text>
        <Button onClick={()=>begin("updatePlan")}>Edit target</Button>
-      </AccordionSection>
+      </AccordionSection></Layout>
      </>}
     </FieldGroup>}
    </Layout>

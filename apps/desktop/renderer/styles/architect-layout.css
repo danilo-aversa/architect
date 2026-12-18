@@ -1188,18 +1188,34 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .access-editor .grant-group h2{font-size:16px;margin:0}
 @media(max-width:980px){.mcp-section>.ar-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:650px){.mcp-section>.ar-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.plan-page .collab-list .wb-list-row-text strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.plan-page .collab-list input[type=search]{width:calc(100% - 20px);margin:10px}
-.plan-page .collab-detail>.ar-field-group{display:flex;flex-direction:column;gap:14px;max-width:900px;min-width:0;overflow-wrap:anywhere}
-.plan-page .collab-detail .ar-field-group :is(h2,h3,p){margin:0;line-height:1.45}
-.plan-page .plan-summary{display:grid;gap:5px}
-.plan-page .plan-summary h2{font-size:22px;letter-spacing:-.02em}
-.plan-page .plan-next{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;padding:14px 16px;border-radius:8px;background:color-mix(in srgb,var(--wb-accent) 8%,var(--wb-canvas))}
-.plan-page .plan-next h3{font-size:15px}
-.plan-page .plan-next .context-tools{margin:0;flex:1 1 260px}
-.plan-page .plan-outcomes{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
-.plan-page .collab-detail .record-editor{max-width:760px}
-.plan-page .plan-summary{padding-top:14px}
+.wb-shell .plan-page .collab-grid{grid-template-columns:clamp(210px,23vw,418px) minmax(0,1fr)}
+.wb-shell .plan-page .collab-grid[data-hidden=true]{grid-template-columns:minmax(0,1fr)}
+.plan-page .collab-list{padding:0 8px 14px;overflow-x:hidden}
+.plan-page .collab-list>.ar-collection-header:first-child{height:55px;margin:0 -8px;padding:0 16px;border-bottom:1px solid var(--ax-section-outline);color:var(--wb-accent)}
+.plan-page .task-list-controls{padding:10px 4px}
+.wb-shell .plan-page .task-search input{border:0;background:transparent;width:100%;min-width:0;padding:0}
+.plan-page .collab-list .ar-collection-header:not(:first-child){margin:12px 4px 4px;color:var(--wb-secondary);font-size:13px}
+.wb-shell .plan-page .ar-collection-header button{background:transparent;border-color:transparent;color:var(--wb-accent)}
+.wb-shell .plan-page .ar-collection-header button:hover{background:var(--ax-section-header)}
+.plan-page .collab-list .wb-list-row{width:100%;min-width:0;overflow:hidden;padding:9px 11px}
+.wb-shell .plan-page .wb-list-row-text{min-width:0;overflow:hidden;flex:1;display:grid;grid-template-columns:minmax(0,1fr)}
+.wb-shell .plan-page .task-list-controls select{border:1px solid var(--ax-section-outline);background-color:var(--wb-canvas);border-radius:7px;min-height:34px}
+.plan-page .collab-list .wb-list-row-text :is(strong,small){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.plan-page .collab-detail{background:var(--wb-canvas);container-type:inline-size}
+.wb-shell .plan-page .collab-detail>.ar-record-toolbar{position:sticky;top:0;z-index:2;background:var(--wb-surface);padding-inline:20px}
+.wb-shell .plan-page .collab-detail>:is(.ar-field-group,.record-editor){width:min(1024px,calc(100% - 48px));margin:0 auto;padding:26px 0;min-width:0;overflow-wrap:anywhere}
+.plan-page .collab-detail>.ar-field-group{display:flex;flex-direction:column;gap:22px}
+.plan-page .collab-detail>.ar-field-group>*{min-width:0;max-width:100%;flex:none}
+.wb-shell .plan-page .collab-detail .ar-field-group :is(h2,h3,p){margin:0}
+.wb-shell .plan-page .collab-detail .ar-field-group h2{color:var(--wb-fg);font-size:27px;font-weight:600;letter-spacing:-.028em;line-height:1.28}
+.plan-page .task-objective p{line-height:1.6;white-space:pre-wrap}
+.plan-page .task-next .context-tools{margin:0;gap:8px}
+.plan-page .task-next-text{flex-basis:100%}
+.wb-shell .plan-page .context-tools button{white-space:normal;overflow-wrap:anywhere;height:auto;max-width:100%}
+.plan-page .plan-outcomes{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.wb-shell .plan-page .task-relations .wb-accordion{margin:0;padding:0}
+.plan-page .wb-accordion-trigger{white-space:normal;text-align:left;height:auto}
+@container(max-width:620px){.plan-page .task-metadata{grid-template-columns:repeat(2,minmax(0,1fr))}.wb-shell .plan-page .collab-detail .ar-field-group h2{font-size:22px}}
 .plan-page .collab-detail .wb-accordion-content[data-expanded=true] .wb-accordion-inner{padding:12px;display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
 .plan-page .collab-detail .wb-accordion-inner>button:not(.wb-list-row){justify-self:start}
 
