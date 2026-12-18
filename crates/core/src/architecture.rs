@@ -1197,14 +1197,19 @@ fn shared_relations(c:&Connection,p:&str,a:&Value)->Result<Value>{
         AND ((e.target_kind='entity' AND (e.from_id=?2 OR e.target_id=?2)
             AND EXISTS(SELECT 1 FROM architecture_entities n WHERE n.project_id=e.project_id AND n.id=e.from_id AND n.archived=0)
             AND EXISTS(SELECT 1 FROM architecture_entities n WHERE n.project_id=e.project_id AND n.id=e.target_id AND n.archived=0))
-         OR (e.target_kind='note' AND e.from_id=?2 AND EXISTS(SELECT 1 FROM notes n WHERE n.project_id=e.project_id AND n.id=e.target_id AND n.archived=0 AND n.visibility='AI')))
+         OR (e.target_kind='note' AND e.from_id=?2 AND EXISTS(SELECT 1 FROM notes n WHERE n.project_id=e.project_id AND n.id=e.target_id AND n.archived=0 AND n.visibility='AI'))
+         OR (?6 AND e.target_kind='work' AND e.from_id=?2 AND EXISTS(
+             SELECT 1 FROM work_items w WHERE w.project_id=e.project_id AND w.id=e.target_id AND w.status<>'Archived')))
         AND (?3='all' OR e.target_kind=?3) ORDER BY e.relation,e.id LIMIT ?4 OFFSET ?5");
     let mut st=c.prepare(&sql)?;
-    let rows=st.query_map(params![p,i,kind,limit+1,offset],edge_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let rows=st.query_map(params![p,i,kind,limit+1,offset,a["collaborationShared"]==true],edge_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     let more=rows.len()>limit as usize;let mut items=Vec::new();
     for row in rows.into_iter().take(limit as usize){
         let e=decorate(c,p,row)?;let incoming=e["fromId"]!=i;
-        let endpoint=if incoming{&e["from"]}else{&e["target"]};
+        let mut endpoint=if incoming{e["from"].clone()}else{e["target"].clone()};
+        if e["targetKind"]=="work" {
+            if let Some(name)=endpoint["name"].as_str(){endpoint["name"]=json!(context::clip(name,160).to_owned());}
+        }
         items.push(json!({"id":e["id"],"relation":e["relation"],"direction":if incoming{"incoming"}else{"outgoing"},
            "targetKind":e["targetKind"],"target":endpoint,"revision":e["revision"],"cardinality":e["cardinality"],"provenance":"Declared"}));
     }
@@ -2138,6 +2143,32 @@ mod tests{
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+    #[test]
+    fn general_relationships_include_only_authorized_work_before_paging() -> Result<()> {
+        let mut c = init(Connection::open_in_memory()?)?;
+        let p = crate::dispatch(&mut c,"project.create",&json!({"name":"Links"}))?["id"].clone();
+        let component = create(&mut c,p.as_str().unwrap(),"Component");
+        for title in ["First","Second"] {
+            let work = uid();
+            crate::dispatch(&mut c,"work.save",&json!({"projectId":p,"id":work,"requestId":uid(),"title":title,
+                "priority":"Normal","status":"Open","objective":"Verify","owner":"","area":"","links":"","nextAction":""}))?;
+            dispatch(&mut c,"architecture.edge.create",&json!({"projectId":p,"id":uid(),"fromId":component["id"],
+                "targetKind":"work","targetId":work,"relation":"implements","rationale":""}))?;
+        }
+        let mut q=json!({"projectId":p,"id":component["id"],"limit":1});
+        assert_eq!(dispatch(&mut c,"architecture.shared.relations",&q)?["items"],json!([]));
+        q["collaborationShared"]=json!(true);
+        let first=dispatch(&mut c,"architecture.shared.relations",&q)?;
+        assert_eq!(first["items"][0]["targetKind"],"work");
+        assert_eq!(first["nextOffset"],1);
+        q["offset"]=json!(1);
+        let second=dispatch(&mut c,"architecture.shared.relations",&q)?;
+        assert_ne!(first["items"][0]["id"],second["items"][0]["id"]);
+        q["targetKind"]=json!("work");
+        assert_eq!(dispatch(&mut c,"architecture.shared.relations",&q)?["items"][0]["id"],second["items"][0]["id"]);
+        Ok(())
+    }
+
     #[test]
     fn task_source_previews_continue_without_replaying_or_skipping_anchors() -> Result<()> {
         let dir = std::env::temp_dir().join(format!("architect-task-src-{}", uid()));

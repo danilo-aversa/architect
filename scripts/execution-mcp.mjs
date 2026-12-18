@@ -68,13 +68,26 @@ const proof=(criterionId,data)=>({id:uuid(),criterionId,criterionRevision:"1",ev
  result:"Pass",observation:"Sample note reopened",reference:"fixture/restart",...data});
 async function journey(mode){
  const {id:projectId}=await core.call("project.create",{name:"Notes "+mode});
- const {m,call,metrics,tools,catalogBytes}=await open(projectId,mode,direction);
+ const registerId=uuid();
+ await core.call("register.create",{projectId,registerId,name:"Delivery"});
+ const {m,call,metrics,tools,catalogBytes}=await open(projectId,mode,{...direction,registerId,registerWrite:true});
  const {projectRef,kind}=await call("project_status");
  assert.equal(kind,"no_plan");
  assert.ok(projectRef);
- assert.equal((await call("project_overview")).projectRef,projectRef);
+ const overview=await call("project_overview");
+ assert.equal(overview.projectRef,projectRef);
+ assert.equal(overview.access.transport,mode);
+ assert.equal(overview.access.plan.edit,"plan_update");
+ assert.ok(overview.access.plan.dependencies.includes("putDependency"));
+ assert.equal(overview.access.register.write,true);
+ assert.equal(overview.access.register.name,"Delivery");
+ await call(overview.access.register.read);
  const legacy=await open(projectId,mode,{collaboration:true,direction:true});
  await legacy.m.denied("project_status",{});
+ const limited=await legacy.call("project_overview");
+ assert.equal(limited.access.plan,"private");
+ assert.equal(limited.access.register,"private");
+ await legacy.m.denied("shared_register_info",{});
  const reader=await open(projectId,mode,{collaboration:true,planShared:true});
  const {operations,save,target,excluded,increment}=scope();
  const db=uuid(),editor=uuid(),cloud=uuid();

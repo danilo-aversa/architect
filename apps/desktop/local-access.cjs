@@ -111,7 +111,9 @@ class LocalAccess {
     const isRegister=registerReads.has(r.method)||r.method===registerWrite,isRepository=repositoryReads.has(r.method),isArchitecture=architectureReads.has(r.method)||architectureWrites.has(r.method),isDocument=documentReads.has(r.method)||documentWrites.has(r.method),isGithub=githubReads.has(r.method);
     const plan=planMethods.has(r.method);
     const planRead=r.method==="execution.status"||r.method==="execution.next"&&r.params.mode==="peek";
-    if(plan&&(!s.planShared||!planRead&&!s.direction&&(!s.workerSlotId||r.method==="execution.update"||r.params.candidate!=null)))return deny("Plan access not enabled for this operation");
+    if(isRegister&&!s.registerId)return deny("No register shared. Select a register under Plan and register access for this project and transport.");
+    if(isRegister&&r.method===registerWrite&&!s.registerWrite)return deny("Register is read-only. Enable cell updates in Plan and register access.");
+    if(plan&&(!s.planShared||!planRead&&!s.direction&&(!s.workerSlotId||r.method==="execution.update"||r.params.candidate!=null)))return deny(s.planShared?"Plan operation requires Direction or a permitted worker assignment":"Enable collaboration and Plan in Plan and register access for this connection");
     if(!plan&&!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&(architectureReads.has(r.method)||s.architectureWrite&&architectureWrites.has(r.method)))&&!(s.documentId&&(documentReads.has(r.method)||(s.documentWrite&&documentWrites.has(r.method))))&&!(s.githubScope&&isGithub)&&!(s.workerSlotId&&workerMethods.has(r.method))&&!(s.direction&&directionMethods.has(r.method)))return deny(isRepository?"Repository not shared with this connection":"Operation not enabled for this connection");
     if(isRegister&&r.params.registerId!=null&&r.params.registerId!==s.registerId)return deny("Register scope mismatch");
     if(isDocument&&r.params.documentId!=null&&r.params.documentId!==s.documentId)return deny("Document scope mismatch");
@@ -142,6 +144,14 @@ class LocalAccess {
       ...(s.workerSlotId?{slotId:s.workerSlotId,conversationId:s.workerConversationId}:{})};
     }
     const result=s.workerSlotId&&!plan?await this.core.call("coordinator.worker",{projectId:s.projectId,slotId:s.workerSlotId,conversationId:s.workerConversationId,repositoryScope:s.repositoryScope,method:r.method,params}):await this.core.call(r.method,params);
+    if(r.method==="context.overview"&&result&&typeof result==="object"){
+     result.access={
+      transport:this.mode,
+      plan:s.planShared?{role:params._access.role,read:"project_status",ready:"next_work",...(s.direction?{edit:"plan_update",dependencies:["putDependency","removeDependency"]}:{}),...(s.direction||s.workerSlotId?{result:"work_result"}:{}),missingTools:"Refresh the connector tool catalog if these tools are missing."}:"private",
+      register:s.registerId?{name:s.registerName,read:"shared_register_info",query:"query_register",write:s.registerWrite}:"private",
+      workRelationships:s.architectureShared&&s.collaboration
+     };
+    }
     // Live server capabilities are authoritative even when a client caches tool descriptions.
     if(r.method==="context.overview"&&result&&typeof result==="object"&&!Array.isArray(result))result.uiUcs={protocol:"external-ucs-v1",architectureRead:s.architectureShared,architectureWrite:s.architectureWrite,visualLab:!!s.lab,readSections:s.architectureShared?["frames","nodes","library","externalScreens","externalNodes"]:[],libraryKey:"library.external"};
     if(r.method==="context.overview"&&result?.uiUcs)result.prototypeSource={format:"architect-source-v1",read:s.architectureShared,write:s.architectureWrite,preview:s.architectureShared&&!!s.lab};
@@ -288,6 +298,16 @@ class ProjectAccess {
   const epoch=this.epoch,version=++this.versions[mode];
   return this.run(async()=>{
    if(epoch!==this.epoch||version!==this.versions[mode])throw Error("Project authorization changed");
+   if(scope?.editPlanningAccess===true){
+    const live=c.session;
+    if(!live||live.projectId!==projectId)throw Error("Refresh the active connection");
+    allowWrite=live.allowWrite;
+    scope={collaboration:scope.collaboration,direction:scope.direction,planShared:scope.planShared,
+     registerId:scope.registerId,registerWrite:scope.registerWrite,remoteAcknowledged:scope.remoteAcknowledged,
+     architectureShared:live.architectureShared,architectureWrite:live.architectureWrite,uiLab:!!live.lab,
+     documentId:live.documentId,documentWrite:live.documentWrite,repositoryScope:live.repositoryScope,
+     rememberRepository:!!live.identity,githubScope:live.githubScope,githubEvidence:live.githubEvidence};
+   }
    const status=await c.enable(projectId,allowWrite,scope);
    if(epoch!==this.epoch||version!==this.versions[mode]){c.disable();throw Error("Project authorization changed");}
    const s=c.session;

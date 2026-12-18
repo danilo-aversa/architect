@@ -249,6 +249,7 @@ impl Architect {
         }
         // Desktop appends these groups after Core budgets the project identity.
         // Fall back to the original identity and cursor even with more grants.
+        fields.remove("access");
         fields.remove("uiUcs");
         fields.remove("prototypeSource");
         fields.insert("detailOnRequest".into(), json!(true));
@@ -901,7 +902,7 @@ impl Architect {
     async fn ui_cancel(&self)->CallToolResult {self.call("ui.cancel",json!({})).await}
     #[tool(description="Attach an observed Lab capture to a saved Prototype in the connected project's UI/UX catalogue. Requires independent Architecture write sharing and exact prototype revision.")]
     async fn ui_attach_capture(&self, Parameters(a):Parameters<UiAttach>)->CallToolResult {self.call("ui.attach",a).await}
-    #[tool(description="Identify the project. Save resumeCursor for Knowledge. Omit budgetBytes for full capabilities.")]
+    #[tool(description="Identify the project and check access to Plan, dependencies and registers. Save resumeCursor for Knowledge. Omit budgetBytes for full capabilities.")]
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
     #[tool(description="Find relevant AI-visible knowledge in the connected project. A hit’s truncatedFields lists shortened title or summary text. Use bodyOffset and revision for its source passage.")]
     async fn search_knowledge(&self, Parameters(a):Parameters<Search>)->CallToolResult {self.call("context.search",a).await}
@@ -949,7 +950,7 @@ impl Architect {
     async fn search_architecture(&self, Parameters(a):Parameters<ArchitectureSearch>)->CallToolResult {self.call("architecture.shared.search",a).await}
     #[tool(description="Read architecture metadata, description, field=model or one item by itemId or itemName. Continue UTF-8 windows with bodyOffset and revision.")]
     async fn get_architecture_entity(&self, Parameters(a):Parameters<ArchitectureGet>)->CallToolResult {self.call("architecture.shared.get",a).await}
-    #[tool(description="Read architecture links and visible Knowledge pointers. For indexed anchors use targetKind=source with repository access. Continue at offset=nextSourceOffset from a task or nextOffset from a page with the same id and generation. Document and section links require a shared document. Work links require collaboration.")]
+    #[tool(description="Read architecture links and visible Knowledge pointers. For indexed anchors use targetKind=source with repository access. Continue at offset=nextSourceOffset from a task or nextOffset from a page with the same id and generation. Document and section links require a shared document. Default includes Work links with collaboration. Use targetKind=work to isolate them.")]
     async fn architecture_relationships(&self, Parameters(a):Parameters<ArchitectureRelations>)->CallToolResult {self.call("architecture.shared.relations",a).await}
     #[tool(description="Architecture write grant. Create with a fresh UUID and a model object. Use fields for data/events, operations for interfaces/contracts, states/initialState/transitions for machines, version/role for technology, ui for UI patterns and {} for components. Read back before retrying.")]
     async fn create_architecture_entity(&self, Parameters(a):Parameters<ArchitectureCreate>)->CallToolResult {self.call("architecture.shared.create",a).await}
@@ -1015,7 +1016,7 @@ impl Architect {
     async fn standing_rules(&self, Parameters(a):Parameters<StandingRules>)->CallToolResult {self.call("context.rules",a).await}
     #[tool(description="Read shared Plan, scope, evidence gaps or Work details. Use projectRef for mutations and knownRevision for unchanged reads.")]
     async fn project_status(&self, Parameters(a):Parameters<execution::Status>)->CallToolResult {self.call("execution.status",a).await}
-    #[tool(description="Direction: edit Plan atomically with UUIDs, revisions and a fresh requestId. For scope changes include expectedScopeRevision and reason.")]
+    #[tool(description="Direction: use putDependency or removeDependency for automatic readiness. Edit Plan atomically with UUIDs, revisions and a fresh requestId. For scope changes include expectedScopeRevision and reason.")]
     async fn plan_update(&self, Parameters(a):Parameters<execution::Update>)->CallToolResult {self.call("execution.update",a).await}
     #[tool(description="Peek, take one ready Work with projectRef and requestId, or resume a claim. Returns Work, a targeted action or completion on recorded evidence.")]
     async fn next_work(&self, Parameters(a):Parameters<execution::Next>)->CallToolResult {self.call("execution.next",a).await}

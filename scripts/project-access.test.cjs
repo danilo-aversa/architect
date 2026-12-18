@@ -13,6 +13,24 @@ async function request(cfg,method,params={}){
  return new Promise((ok,fail)=>{const s=net.createConnection({host:"127.0.0.1",port:cfg.port},()=>s.write(JSON.stringify({token:cfg.token,method,params:{projectId:cfg.projectId,...params}})+"\n"));let raw="";s.setTimeout(1000,()=>s.destroy(Error("timeout")));s.on("data",c=>raw+=c);s.on("error",fail);s.on("end",()=>{try{ok(JSON.parse(raw));}catch(e){fail(e);}});});
 }
 const config=c=>JSON.parse(fs.readFileSync(c.path,"utf8"));
+test("Editing Plan and register sharing keeps unrelated grants and isolates transports",async t=>{
+ const {access,local,remote}=setup(t);
+ await access.select("one");
+ await access.enable("one",true,{architectureShared:true,architectureWrite:true,documentId:"doc"},"local");
+ await access.enable("one",false,{remoteAcknowledged:true},"remote");
+ const edited=await access.enable("one",false,{editPlanningAccess:true,collaboration:true,direction:true,planShared:true,registerId:"table",registerWrite:true},"local");
+ assert.ok(edited.allowWrite&&edited.architectureWrite&&edited.planShared&&edited.direction);
+ assert.equal(edited.documentId,"doc");
+ assert.equal(edited.registerId,"table");
+ const overview=async c=>(await request(config(c),"context.overview")).result.access;
+ assert.equal((await overview(local)).workRelationships,true);
+ assert.equal((await overview(remote)).workRelationships,false);
+ assert.equal((await overview(remote)).register,"private");
+ await access.enable("one",false,{editPlanningAccess:true,collaboration:false,registerId:null},"local");
+ assert.equal((await overview(local)).plan,"private");
+ assert.equal((await overview(local)).register,"private");
+ assert.ok(local.status().architectureWrite);
+});
 test("Plan is opt-in per project, transport and role, including after restart",async t=>{
  const {access,local,remote,calls,options}=setup(t);
  await access.select("one");
