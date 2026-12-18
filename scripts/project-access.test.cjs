@@ -25,10 +25,10 @@ test("Editing Plan and register sharing keeps unrelated grants and isolates tran
  const overview=async c=>(await request(config(c),"context.overview")).result.access;
  assert.equal((await overview(local)).workRelationships,true);
  assert.equal((await overview(remote)).workRelationships,false);
- assert.equal((await overview(remote)).register,"private");
+ assert.equal((await overview(remote)).register.scope,"project");
  await access.enable("one",false,{editPlanningAccess:true,collaboration:false,registerId:null},"local");
  assert.equal((await overview(local)).plan,"private");
- assert.equal((await overview(local)).register,"private");
+ assert.equal((await overview(local)).register.write,false);
  assert.ok(local.status().architectureWrite);
 });
 test("Plan is opt-in per project, transport and role, including after restart",async t=>{

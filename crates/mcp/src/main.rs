@@ -464,6 +464,7 @@ struct SharedDetail { id:String,revision:Option<String>,field:Option<String>,bod
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all="camelCase")]
 struct RegisterInfo {
+    register_id:Option<String>,list_registers:Option<bool>,
     /// Search saved view names in the selected register. An empty string lists views. Follow nextOffset.
     view_query:Option<String>,
     /// Resolve up to eight displayed column names in request order. Missing names are reported.
@@ -924,7 +925,7 @@ impl Architect {
     async fn list_chat_slots(&self, Parameters(a):Parameters<ChatList>)->CallToolResult {self.call("shared.chat.list",a).await}
     #[tool(description="Read one current chat slot and compact assignment/delivery. Read a field (label, role, area, provider, assignmentBrief, deliveryResult, deliveryNextAction, deliveryLinks, conversationLink). Continue with the revision and nextOffset as bodyOffset.")]
     async fn get_chat_slot(&self, Parameters(a):Parameters<SharedDetail>)->CallToolResult {self.call("shared.chat.get",a).await}
-    #[tool(description="Describe the single explicitly shared register, with paginated column IDs and types. No cell values.")]
+    #[tool(description="List project registers with listRegisters=true. Pass registerId to read columns and types. Defaults to the selected or sole register.")]
     async fn shared_register_info(&self, Parameters(a):Parameters<RegisterInfo>)->CallToolResult {self.call("shared.register.info",a).await}
     #[tool(description="Read one shared register column's metadata and paginated select options.")]
     async fn get_register_column(&self, Parameters(a):Parameters<RegisterColumn>)->CallToolResult {self.call("shared.register.column",a).await}

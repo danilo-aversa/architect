@@ -10,6 +10,8 @@ With an explicit document write grant, use update_document_section with document
 
 ## A register lookup
 
+General Local and Remote connections read all registers of the selected project. Call `shared_register_info({listRegisters:true})`, follow nextOffset and pass the chosen registerId for metadata and queries. An empty catalog means there are no registers. Only the explicitly enabled register accepts cell edits. Worker grants remain limited to their assigned scope.
+
 Use `query_register` with a known view or column IDs. If the schema offers `columnNames`, pass 1–8 exact headings instead of IDs. The response pairs headings with stable `columnIds` in request order. Use those IDs for further pages, filters and edits. On older bridges or for missing headings, resolve the names together with `shared_register_info`. Include the key column and verify the exact match before updating.
 
 For several keys, when supported, call `query_register({"columnNames":["Case","Observed"],"filters":[{"columnName":"Case","operator":"in","value":["C-12","C-87"]}]})`. Use one set of 1–16 distinct values of the column's type. Each row's `matchIndex` starts at zero in the requested list. Optional `matchCounts` follows that order for a complete result. Zero indicates no match under these filters. Counts above one mean multiple rows. Otherwise follow every `nextOffset` before counting and check for intervening changes.

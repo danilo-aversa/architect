@@ -1,5 +1,6 @@
 // Exercise the built renderer through the real Rust plan and Work APIs.
 // The shell fixture substitutes only unrelated services and the Electron IPC transport.
+import {openWorkspace} from "./ui-navigation.mjs";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {mkdir,mkdtemp,rm} from "node:fs/promises";
@@ -85,7 +86,7 @@ try{
  await page.locator(".collab-detail").getByRole("button",{name:/Departure survives restart/}).click();
  await click("Record evidence");await field("Observed behavior").fill("Reopened build 123 and read the same time");
  await field("Reproducible reference").fill("Replay a save, quit and relaunch");await save();
- await overview();await page.getByText("Scope satisfied on recorded evidence",{exact:true}).waitFor();
+ await overview();await page.getByText("All criteria verified",{exact:true}).waitFor();
  assert.equal((await summary()).completion.complete,true);
  for(const width of [1180,720]){
   await page.setViewportSize({width,height:790});
@@ -93,6 +94,26 @@ try{
   await pane.waitFor();
   assert.ok(await pane.evaluate(el=>[el,...el.querySelectorAll(".collab-detail,.collab-list")].every(node=>node.scrollWidth<=node.clientWidth+2)),"Plan overflows at "+width);
   if(process.argv[3]){await mkdir(process.argv[3],{recursive:true});await page.screenshot({path:join(process.argv[3],"plan-"+width+".png")});}
+ }
+ await page.evaluate(async()=>{
+  const api=window.architect;
+  const {items}=await api.call("project.list",{});
+  const inactive=await api.mcpStatus("local");
+  api.mcpStatus=async mode=>({...inactive,mode,active:true,projectId:items[0].id,collaboration:true,planShared:true,direction:true});
+ });
+ await openWorkspace(page,"AI context");
+ await page.getByRole("tab",{name:"Local connection"}).click();
+ await click("Plan and register access");
+ for(const width of [1280,720]){
+  await page.setViewportSize({width,height:790});
+  const editor=page.locator(".access-editor");
+  await editor.waitFor();
+  const columns=await editor.locator(".grant-group").evaluateAll(groups=>groups.map(g=>g.getBoundingClientRect().x));
+  assert.equal(columns.length,2);
+  assert.equal(columns[0]===columns[1],width===720);
+  assert.ok(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.ok(await field("Shared register").locator("option").count()>1);
+  if(process.argv[3])await page.screenshot({path:join(process.argv[3],"settings-"+width+".png")});
  }
  assert.deepEqual(errors,[]);
  console.log("PASS Plan renderer and real Core: scope, task attachment, take, delivery, candidate, proof and completion");

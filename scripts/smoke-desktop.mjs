@@ -1236,13 +1236,13 @@ try{
  await page.getByRole("button",{name:"Knowledge",exact:true}).click();
  console.log("Architecture: actual section and Work Item navigation in both directions PASS");
  await desktopAction(page,"AI context");
- await page.getByRole("checkbox",{name:"Share Work Items and current chat coordination (read only)"}).check();
+ await page.getByRole("checkbox",{name:"Share tasks and chat coordination"}).check();
  await page.getByRole("checkbox",{name:"Share indexed repository source (read only)"}).check();
  await page.getByRole("checkbox",{name:"Share authored architecture",exact:true}).check();
  await page.getByRole("combobox",{name:"Shared document"}).selectOption({label:"Smoke manual"});
  await page.getByRole("checkbox",{name:"Allow creating and updating sections in this document"}).check();
  await page.getByRole("combobox",{name:"Shared register"}).selectOption({label:"Technology register"});
- await page.getByRole("checkbox",{name:"Allow updating cells in this register"}).check();
+ await page.getByRole("checkbox",{name:"Allow cell edits in this register only"}).check();
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
  assert.equal((await tool("project_overview",{})).isError,false); // same client, new active grant
  const outline=JSON.parse((await tool("document_outline",{query:"Configuration",budgetBytes:1024})).content[0].text);
@@ -1549,8 +1549,8 @@ try{
  client.stdin.end();client.kill();config=join(mcpData,"mcp-local.json");connect();await initialize();assert.equal((await tool("project_overview",{})).isError,false);
  await page.getByRole("tab",{name:"Local connection",exact:true}).click();await page.getByRole("button",{name:"Disable MCP",exact:true}).click();
  console.log("Separate tunnel-facing stdio grant: explicit opt-in, read-only default, distinct tokens, independent revocation PASS (no external tunnel)");
- await page.getByRole("checkbox",{name:"Share Work Items and current chat coordination (read only)"}).check();
- await page.getByRole("checkbox",{name:"Enable Direction delegation and Work Item writes"}).check();
+ await page.getByRole("checkbox",{name:"Share tasks and chat coordination"}).check();
+ await page.getByRole("checkbox",{name:"Allow Direction to delegate and edit tasks and shared plans"}).check();
  await page.getByRole("button",{name:"Enable local MCP",exact:true}).click();
  await page.getByRole("button",{name:"Disable MCP",exact:true}).waitFor();
  client.stdin.end();client.kill();connect();await initialize();

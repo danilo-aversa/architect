@@ -314,6 +314,23 @@ fn named_columns<'a,'b>(all:&'a [Value],requested:&'b Value)->Result<(Vec<&'a Va
     Ok((columns,missing))
 }
 fn register(c:&mut Connection,m:&str,a:&Value)->Result<Value>{
+    if a["registerId"].is_null() && matches!(m,"shared.register.info"|"shared.register.query") {
+        let mut args=project_args(a)?;
+        let (limit,offset)=paging(a,20);
+        args["limit"]=json!(2);
+        let first=super::registers::dispatch(c,"register.list",&args)?;
+        if a["listRegisters"]!=true && first["items"].as_array().unwrap().len()==1 {
+            let mut selected=a.clone();
+            selected["registerId"]=first["items"][0]["id"].clone();
+            return register(c,m,&selected);
+        }
+        args["limit"]=json!(limit);
+        args["offset"]=json!(offset);
+        let page=super::registers::dispatch(c,"register.list",&args)?;
+        let items=page["items"].as_array().unwrap().iter().map(|r|
+            json!({"registerId":r["id"],"name":short(&r["name"],128)})).collect();
+        return page_view(a,&page,items,json!({"kind":"registers","next":"Pass registerId to shared_register_info or query_register"}),offset);
+    }
     let mut args=project_args(a)?;args["registerId"]=json!(id(a,"registerId")?);
     args["includeReferences"]=json!(false);
     if a["trackRevisions"] == true { args["trackRevisions"] = json!(true); }

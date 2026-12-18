@@ -111,11 +111,14 @@ class LocalAccess {
     const isRegister=registerReads.has(r.method)||r.method===registerWrite,isRepository=repositoryReads.has(r.method),isArchitecture=architectureReads.has(r.method)||architectureWrites.has(r.method),isDocument=documentReads.has(r.method)||documentWrites.has(r.method),isGithub=githubReads.has(r.method);
     const plan=planMethods.has(r.method);
     const planRead=r.method==="execution.status"||r.method==="execution.next"&&r.params.mode==="peek";
-    if(isRegister&&!s.registerId)return deny("No register shared. Select a register under Plan and register access for this project and transport.");
+    // General project connections can read all project registers. Worker grants stay scoped.
+    const projectRead=registerReads.has(r.method)&&!this.grantId;
+    const registerId=projectRead?(r.method==="shared.register.info"&&r.params.listRegisters===true?null:r.params.registerId??s.registerId):s.registerId;
+    if(isRegister&&!projectRead&&!s.registerId)return deny("No register enabled for this operation");
     if(isRegister&&r.method===registerWrite&&!s.registerWrite)return deny("Register is read-only. Enable cell updates in Plan and register access.");
     if(plan&&(!s.planShared||!planRead&&!s.direction&&(!s.workerSlotId||r.method==="execution.update"||r.params.candidate!=null)))return deny(s.planShared?"Plan operation requires Direction or a permitted worker assignment":"Enable collaboration and Plan in Plan and register access for this connection");
-    if(!plan&&!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&(architectureReads.has(r.method)||s.architectureWrite&&architectureWrites.has(r.method)))&&!(s.documentId&&(documentReads.has(r.method)||(s.documentWrite&&documentWrites.has(r.method))))&&!(s.githubScope&&isGithub)&&!(s.workerSlotId&&workerMethods.has(r.method))&&!(s.direction&&directionMethods.has(r.method)))return deny(isRepository?"Repository not shared with this connection":"Operation not enabled for this connection");
-    if(isRegister&&r.params.registerId!=null&&r.params.registerId!==s.registerId)return deny("Register scope mismatch");
+    if(!projectRead&&!plan&&!reads.has(r.method)&&!(s.allowWrite&&writes.has(r.method))&&!(s.collaboration&&collaborationReads.has(r.method))&&!(s.registerId&&(registerReads.has(r.method)||(s.registerWrite&&r.method===registerWrite)))&&!(s.repositoryScope&&isRepository)&&!(s.architectureShared&&(architectureReads.has(r.method)||s.architectureWrite&&architectureWrites.has(r.method)))&&!(s.documentId&&(documentReads.has(r.method)||(s.documentWrite&&documentWrites.has(r.method))))&&!(s.githubScope&&isGithub)&&!(s.workerSlotId&&workerMethods.has(r.method))&&!(s.direction&&directionMethods.has(r.method)))return deny(isRepository?"Repository not shared with this connection":"Operation not enabled for this connection");
+    if(isRegister&&!projectRead&&r.params.registerId!=null&&r.params.registerId!==s.registerId)return deny("Register scope mismatch");
     if(isDocument&&r.params.documentId!=null&&r.params.documentId!==s.documentId)return deny("Document scope mismatch");
     if(r.method===acquire){
      delete r.params.evidence;
@@ -136,7 +139,7 @@ class LocalAccess {
      grant:{architecture:s.architectureShared,documentId:s.documentId,collaboration:s.collaboration,repositoryScope:s.repositoryScope,registerId:s.registerId,githubScope:s.githubScope,githubEvidence:s.githubEvidence}}:r.params;
     const blockRequest=writes.has(r.method)||documentWrites.has(r.method)||["context.blocks.read","document.shared.blocks.read"].includes(r.method);
     const blockAccess={architecture:s.architectureShared,collaboration:s.collaboration,registerId:s.registerId};
-    const params={...supplied,projectId:s.projectId,...(blockRequest?{blockAccess}:{}),...(isRegister?{registerId:s.registerId}:{}),...(r.method===registerWrite?{referenceGrant:{architecture:s.architectureShared,collaboration:s.collaboration,documentId:s.documentId}}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{}),...(isArchitecture?{sharedDocumentId:s.documentId,collaborationShared:s.collaboration,architectureWrite:s.architectureWrite}:{}),...(isGithub?{githubScope:s.githubScope,githubEvidence:s.githubEvidence}:{})};
+    const params={...supplied,projectId:s.projectId,...(blockRequest?{blockAccess}:{}),...(isRegister?{registerId}:{}),...(r.method===registerWrite?{referenceGrant:{architecture:s.architectureShared,collaboration:s.collaboration,documentId:s.documentId}}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{}),...(isArchitecture?{sharedDocumentId:s.documentId,collaborationShared:s.collaboration,architectureWrite:s.architectureWrite}:{}),...(isGithub?{githubScope:s.githubScope,githubEvidence:s.githubEvidence}:{})};
     // Only the live connection may supply a Plan role or worker binding.
     delete params._access;
     if(plan||s.planShared&&r.method==="context.overview"){
@@ -148,7 +151,7 @@ class LocalAccess {
      result.access={
       transport:this.mode,
       plan:s.planShared?{role:params._access.role,read:"project_status",ready:"next_work",...(s.direction?{edit:"plan_update",dependencies:["putDependency","removeDependency"]}:{}),...(s.direction||s.workerSlotId?{result:"work_result"}:{}),missingTools:"Refresh the connector tool catalog if these tools are missing."}:"private",
-      register:s.registerId?{name:s.registerName,read:"shared_register_info",query:"query_register",write:s.registerWrite}:"private",
+      register:this.grantId&&!s.registerId?"private":{scope:this.grantId?"selected":"project",...(this.grantId?{}:{list:{listRegisters:true}}),name:s.registerName,read:"shared_register_info",query:"query_register",write:s.registerWrite,writeRegisterId:s.registerWrite?s.registerId:null},
       workRelationships:s.architectureShared&&s.collaboration
      };
     }
