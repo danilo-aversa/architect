@@ -66,8 +66,12 @@ fn touch_doc(tx:&Transaction<'_>,d:&str)->Result<()>{
     tx.execute(&format!("UPDATE documents SET updated_at={NOW} WHERE id=?"),[d])?;Ok(())
 }
 fn save_doc(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
+    let tx=c.transaction()?;
+    let v=save_doc_in(&tx,p,a)?;tx.commit()?;Ok(v)
+}
+pub(super) fn save_doc_in(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     let d=id(a,"id")?;let title=field(a,"title",256,true)?.trim();ensure!(!title.contains(['\r','\n']),"Document title must be one line");let summary=field(a,"summary",4096,false)?;
-    let tx=c.transaction()?;get_project(&tx,p)?;
+    get_project(&tx,p)?;
     let action=if a.get("revision").map_or(true,Value::is_null){
         tx.execute(&format!("INSERT INTO documents(id,project_id,title,summary,updated_at) VALUES(?,?,?,?,{NOW})"),params![d,p,title,summary])?;
         "document.created"
@@ -75,7 +79,7 @@ fn save_doc(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
         ensure!(tx.execute(&format!("UPDATE documents SET title=?,summary=?,revision=revision+1,updated_at={NOW} WHERE project_id=? AND id=? AND revision=? AND archived=0"),params![title,summary,p,d,rev(a)?])?==1,"Document changed or archived; reload");
         "document.updated"
     };
-    let v=history(&tx,p,d,d,"document",action)?;tx.commit()?;Ok(v)
+    let v=history(&tx,p,d,d,"document",action)?;Ok(v)
 }
 fn depth(c:&Connection,d:&str,parent:Option<&str>)->Result<i64>{
     let mut at=parent.map(str::to_owned);let mut depth=0;
@@ -104,7 +108,7 @@ fn save_section(c:&mut Connection,p:&str,a:&Value)->Result<Value>{
     tx.commit()?;
     Ok(saved)
 }
-fn save_section_in(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
+pub(super) fn save_section_in(tx:&Transaction<'_>,p:&str,a:&Value)->Result<Value>{
     let d=id(a,"documentId")?;let i=id(a,"id")?;let title=field(a,"title",256,true)?.trim();ensure!(!title.contains(['\r','\n']),"Section title must be one line");let body=field(a,"body",MAX_BODY,false)?;
     active(&doc(tx,p,d)?)?;
     let before=if a["revision"].is_null(){None}else{Some(section(tx,d,i)?)};

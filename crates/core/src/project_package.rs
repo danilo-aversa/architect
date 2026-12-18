@@ -42,6 +42,11 @@ fn copy_rows(source:&Connection,destination:&Connection,table:&str,selection:&st
 }
 fn copy_project(source:&Connection,destination:&mut Connection,p:&str,include_assets:bool)->Result<Value>{
  let tx=destination.transaction()?;
+ let receipt=copy_into(source,&tx,p,include_assets)?;
+ tx.commit()?;
+ Ok(receipt)
+}
+pub(super) fn copy_into(source:&Connection,tx:&Transaction<'_>,p:&str,include_assets:bool)->Result<Value>{
  tx.execute_batch("PRAGMA defer_foreign_keys=ON;")?;
  ensure!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?)",[p],|r|r.get::<_,bool>(0))?,"Project already exists; no records were overwritten");
  // Fixed columns, not a transfer of local filesystem attachment.
@@ -64,10 +69,10 @@ fn copy_project(source:&Connection,destination:&mut Connection,p:&str,include_as
  architecture::source::rebuild_anchors(&tx,p)?;
  content_blocks::index::rebuild(&tx,p)?;
  {let mut st=tx.prepare("PRAGMA foreign_key_check")?;let mut rows=st.query([])?;ensure!(rows.next()?.is_none(),"Project contains broken references");}
- let project=get_project(&tx,p)?;tx.commit()?;
+ let project=get_project(&tx,p)?;
  Ok(json!({"project":project,"counts":counts}))
 }
-fn validate_scope(c:&Connection,p:&str)->Result<()>{
+pub(super) fn validate_scope(c:&Connection,p:&str)->Result<()>{
  // Foreign keys alone do not fence polymorphic or legacy non-composite links.
  let queries=[
  "SELECT 1 FROM note_history h WHERE h.project_id=?1 AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.id=h.note_id AND n.project_id=?1)",

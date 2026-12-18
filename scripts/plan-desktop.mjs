@@ -143,6 +143,20 @@ try{
  }
  await page.locator(".explorer-detail").getByRole("button",{name:/Departure survives restart/}).first().click();
  await page.locator(".explorer-detail").getByRole("heading",{name:"Departure survives restart",exact:true}).waitFor();
+ const path=join(data,"review.zip");
+ await core.call("review.export",{projectId,path});
+ assert.equal((await core.call("review.preview",{projectId,path})).changed,0);
+ assert.ok((await core.call("knowledge.zip.preview",{projectId,path})).reviewZip);
+ await openWorkspace(page,"Settings");
+ const drop=page.getByRole("button",{name:/Import review ZIP/});
+ await drop.waitFor();
+ await page.evaluate(()=>{
+  window.architect.reviewZip=async(action,id,file)=>{window.reviewDrop=[action,file.name];return null};
+ });
+ const transfer=await page.evaluateHandle(()=>{const t=new DataTransfer();t.items.add(new File(["fixture"],"review.zip",{type:"application/zip"}));return t});
+ await drop.dispatchEvent("dragover",{dataTransfer:transfer});
+ await drop.dispatchEvent("drop",{dataTransfer:transfer});
+ assert.deepEqual(await page.evaluate(()=>window.reviewDrop),["import","review.zip"]);
  assert.deepEqual(errors,[]);
  console.log("PASS Plan renderer and real Core: scope, task attachment, take, delivery, candidate, proof and completion");
 }catch(error){

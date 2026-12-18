@@ -68,8 +68,12 @@ fn identity(project:&str,name:&Path)->Result<(String,String,Option<String>)>{
 
 fn import(c:&mut Connection,p:&str,path:&Path,approval:Option<&str>)->Result<Value>{
     let file=fs::File::open(path)?;
-    ensure!(file.metadata()?.len()<=MAX_BYTES+16*1024*1024,"ZIP is too large");
+    let size=file.metadata()?.len();
     let mut archive=ZipArchive::new(file)?;
+    if approval.is_none() && archive.file_names().any(|n|n=="manifest.json" || n.ends_with(".json") && n.contains('/')) && !archive.file_names().any(|n|n.to_lowercase().ends_with(".md") && n!="README.md"){
+        return Ok(json!({"reviewZip":true}));
+    }
+    ensure!(size<=MAX_BYTES+16*1024*1024,"ZIP is too large");
     ensure!(archive.len()<=MAX_FILES*2,"Too many ZIP entries");
     let tx=c.transaction()?;
     let mut seen=HashSet::new();

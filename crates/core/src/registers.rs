@@ -378,6 +378,52 @@ impl CellPins {
     }
 }
 
+pub(super) fn review_schema(tx:&Transaction<'_>,p:&str,a:&Value,new:bool)->Result<()> {
+    let t=id(a,"id")?;
+    let name=field(a,"name",256,true)?.trim();
+    let mut existing=Vec::new();
+    if new {
+        tx.execute(&format!("INSERT INTO registers(id,project_id,name,updated_at) VALUES(?,?,?,{NOW})"),params![t,p,name])?;
+        log(tx,p,t,"register.created","1")?;
+    } else {
+        let mut current=table(tx,p,t)?;
+        current["columns"]=json!(columns(tx,t)?);
+        add_column_source_links(tx,t,&mut current)?;
+        existing=current["columns"].as_array().unwrap().clone();
+        if current["name"]!=name {
+            tx.execute("UPDATE registers SET name=? WHERE id=? AND project_id=?",params![name,t,p])?;
+            touch(tx,p,t,"register.rename","",true)?;
+        }
+    }
+    let incoming=a["columns"].as_array().context("Specify columns")?;
+    ensure!(incoming.starts_with(&existing),"Existing columns must be preserved. Append new columns only.");
+    for col in &incoming[existing.len()..] {
+        let mut spec=col.clone();
+        spec["columnId"]=json!(id(col,"id")?);
+        add_column(tx,p,t,&spec)?;
+        touch(tx,p,t,"register.column.add","",true)?;
+    }
+    Ok(())
+}
+pub(super) fn review(tx:&Transaction<'_>,p:&str,t:&str,a:&Value,new:bool)->Result<()> {
+    table(tx,p,t)?;
+    let r=id(a,"id")?;
+    if new {
+        tx.execute("INSERT INTO register_rows SELECT ?,?,COALESCE(max(position),0)+1 FROM register_rows WHERE register_id=?",params![r,t,t])?;
+    }
+    let mut seen=HashSet::new();
+    for cell in a["cells"].as_array().context("Expected cells")? {
+        let k=id(cell,"columnId")?;
+        ensure!(seen.insert(k),"Repeated cell");
+        let v=json!({"rowId":r,"columnId":k,"revision":cell["revision"].as_str().unwrap_or("0"),"value":cell.get("value").context("Missing cell value")?});
+        set_cell(tx,p,t,&v,None)?;
+    }
+    if new {
+        tx.execute(&format!("INSERT OR IGNORE INTO register_cells(register_id,row_id,column_id,value,revision,updated_at) SELECT register_id,?,id,default_value,1,{NOW} FROM register_columns WHERE register_id=? AND default_value IS NOT NULL AND json_type(default_value)<>'null'"),params![r,t])?;
+    }
+    touch(tx,p,t,"register.cells.set","",false)?;
+    Ok(())
+}
 fn set_cell(tx:&Transaction<'_>,p:&str,t:&str,a:&Value,pins:Option<&CellPins>)->Result<Value>{
     let r=id(a,"rowId")?;let k=id(a,"columnId")?;ensure_row(tx,t,r)?;let col=column(tx,t,k)?;
     let v=a.get("value").ok_or_else(||anyhow!("Cell value required"))?;validate_cell(&col,v)?;

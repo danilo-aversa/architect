@@ -265,6 +265,49 @@ if(!storage){
     if(!trusted(e)||core!==instance)throw Error("Workspace changed during import.");
     return instance.call("document.import.word",{projectId,...actual});
   });
+  async function reviewZip(e,action,projectId,droppedPath){
+    const instance=core;
+    function check(){
+      if(!trusted(e)||instance!==core||projectId&&projectAccess.selected!==projectId)throw Error("Workspace or project changed. Reopen the ZIP.");
+    }
+    check();
+    const filters=[{name:"Architect project review",extensions:["zip"]}];
+    if(action==="export"){
+      const mode=await dialog.showMessageBox(win,{type:"question",title:"Export project ZIP",message:"Which package do you need?",detail:"JSON for review includes project data, local records and history. Full project also includes a portable database for restoring into a new workspace. Share either only with trusted tools.",buttons:["Cancel","JSON for review","Full project"],defaultId:1,cancelId:0});
+      if(!mode.response)return null;
+      check();
+      const result=await dialog.showSaveDialog(win,{title:"Export project for review",defaultPath:join(paths.exports,mode.response===1?"Project-review.zip":"Project-full.zip"),filters});
+      if(result.canceled||!result.filePath)return null;
+      check();
+      return instance.call("review.export",{projectId,path:result.filePath,full:mode.response===2});
+    }
+    if(action!=="import")throw Error("Invalid review action.");
+    let file=droppedPath;
+    if(file===undefined){
+      const choice=await dialog.showOpenDialog(win,{title:"Import project or review changes",properties:["openFile"],filters});
+      if(choice.canceled||!choice.filePaths.length)return null;
+      file=choice.filePaths[0];
+    }
+    check();
+    if(typeof file!=="string"||!require("node:path").isAbsolute(file)||extname(file).toLowerCase()!==".zip")throw Error("Choose one project ZIP.");
+    const args={projectId,path:file};
+    const plan=await instance.call("review.preview",args);
+    check();
+    const lines=plan.preview.map(v=>[v.action,v.title,v.path,v.fields?.join(", ")].filter(Boolean).join(" · ").replace(/[\r\n]/g," ")+(v.changes?.length?"\n  "+v.changes.join("\n  "):""));
+    const apply=plan.fresh||plan.changed>0;
+    const blocked=plan.conflicts>0||!apply;
+    const message=plan.conflicts?plan.conflicts+" conflicts · import blocked":plan.fresh?"Import a new project from the full snapshot?":apply?"Apply "+plan.changed+" changes to "+plan.project+"?":"No changes to import";
+    const note=plan.conflicts?"Re-export the current project and reconcile conflicting files.":plan.fresh?"Includes local records, project history, assets and saved source. Only restore trusted snapshots.":"Omitted files stay unchanged. Archive actions retain history.";
+    const choice=await dialog.showMessageBox(win,{type:blocked?"info":"warning",title:"Review project ZIP",message,
+      detail:[plan.project+" · "+plan.files+" files",note,...(!blocked?["A workspace backup will be saved before import."]:[]),...lines].join("\n"),
+      buttons:blocked?["Close"]:["Cancel",plan.fresh?"Import project":"Apply changes"],cancelId:0,defaultId:0,noLink:true});
+    if(blocked||choice.response!==1)return null;
+    check();
+    const backupPath=join(paths.backups,"Before-review-"+randomUUID()+".sqlite");
+    const result=await instance.call("review.apply",{...args,token:plan.token,backupPath});
+    return {review:true,project:result.project,changed:result.changed,fresh:result.fresh,backup:require("node:path").basename(backupPath)};
+  }
+  ipcMain.handle("architect:review-zip",reviewZip);
   ipcMain.handle("architect:records-zip",async(e,action,projectId,droppedPath)=>{
     const instance=core;
     function check(){if(!trusted(e)||instance!==core)throw Error("Workspace changed during ZIP operation.");}
@@ -288,6 +331,7 @@ if(!storage){
     const args={projectId,path:file};
     const plan=await instance.call("knowledge.zip.preview",args);
     check();
+    if(plan.reviewZip)return reviewZip(e,"import",projectId,file);
     if(!plan.changed)return plan;
     const lines=plan.preview.map(item=>(item.new?"[New] ":"")+(item.conflict?"[Conflict] ":"")+(item.empty?"[Empty] ":"")+item.title.replace(/[\r\n]/g," ").slice(0,100));
     if(plan.changed>lines.length)lines.push("… and "+(plan.changed-lines.length)+" more");

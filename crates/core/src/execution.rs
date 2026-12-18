@@ -264,6 +264,18 @@ impl State {
         Ok(())
     }
 }
+pub(super) fn review(tx:&Transaction,p:&str,ops:&[Value])->Result<()> {
+    let access=Access::new(tx,p,&Value::Null)?;
+    let mut state=State::load(tx,p)?;
+    for batch in ops.chunks(32) {
+        let old=state.clone();
+        let args=json!({"operations":batch,"expectedScopeRevision":old.plan["scopeRevision"],"requestId":Uuid::new_v4().to_string()});
+        planning::update(tx,&mut state,&access,&args)?;
+        state.save(tx,p,&old)?;
+        log(tx,p,s(&state.plan,"id")?,"execution.update",s(&state.plan,"planRevision")?)?;
+    }
+    Ok(())
+}
 pub(super) fn dispatch(c: &mut Connection, m: &str, a: &Value) -> Result<Value> {
     let p = id(a, "projectId")?;
     let write = match m {

@@ -204,7 +204,7 @@ fn decide(tx: &Transaction<'_>, p: &str, a: &Value, correct: bool) -> Result<Val
         json!({"id":link,"revision":require_note(tx,p,before,false)?,"successorRevision":require_note(tx,p,after,false)?}),
     )
 }
-fn apply(tx: &Transaction<'_>, p: &str, g: &Value, input: &Value) -> Result<Value> {
+pub(super) fn apply(tx: &Transaction<'_>, p: &str, g: &Value, input: &Value) -> Result<Value> {
     let mut a = input.clone();
     let op = s(input, "op")?;
     let i = id(input, "id")?;
