@@ -291,3 +291,36 @@ pub(crate) fn report(
     }
     Ok((rows, meta))
 }
+
+pub(crate) fn styles(c: &Connection, p: &str, g: &Value) -> Result<(Vec<(String, String)>, bool)> {
+    ensure!(
+        g["repositoryScope"].is_string(),
+        "Attach, index and share the repository before extracting CSS"
+    );
+    let root = attached(c, p)?.context("Repository unavailable")?;
+    let snap = authorized_snapshot(p, &root, g)?;
+    let mut files = vec![];
+    let mut partial = snap.partial;
+    let mut budget = 4 * 1024 * 1024;
+    for f in &snap.files {
+        if ![".css", ".scss", ".less", ".vue", ".svelte", ".html"]
+            .iter()
+            .any(|ext| f.path.ends_with(ext))
+        {
+            continue;
+        }
+        if f.kind != "text" || f.size > budget || files.len() >= 200 {
+            partial = true;
+            continue;
+        }
+        budget -= f.size;
+        if let Ok((bytes, _)) = read_source(&root, &f.path) {
+            if Some(hash(&bytes)) == f.hash {
+                files.push((f.path.clone(), String::from_utf8_lossy(&bytes).into_owned()));
+                continue;
+            }
+        }
+        partial = true;
+    }
+    Ok((files, partial))
+}

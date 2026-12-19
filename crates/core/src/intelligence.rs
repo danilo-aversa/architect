@@ -1,5 +1,6 @@
 //! Bounded project reads and transactional edits over the native records.
 use super::*;
+pub(crate) mod foundations;
 mod graph;
 mod usage;
 pub(super) mod versions;
@@ -215,7 +216,7 @@ pub(super) fn apply(tx: &Transaction<'_>, p: &str, g: &Value, input: &Value) -> 
     a["sharedDocumentId"] = g["documentId"].clone();
     a["collaborationShared"] = g["collaboration"].clone();
     a["repositoryScope"] = g["repositoryScope"].clone();
-    let arch = op.starts_with("entity.") || op.starts_with("edge.");
+    let arch = op == "foundation.update" || op.starts_with("entity.") || op.starts_with("edge.");
     ensure!(
         if arch {
             g["architectureWrite"] == true
@@ -225,6 +226,7 @@ pub(super) fn apply(tx: &Transaction<'_>, p: &str, g: &Value, input: &Value) -> 
         "Operation not enabled"
     );
     let v = match op {
+        "foundation.update" => return foundations::write(tx, p, &a),
         "baseline.create" | "baseline.remove" | "proposal.save" | "proposal.discard"
         | "proposal.merge" => return versions::write(tx, p, g, input),
         "collection.save" | "collection.remove" | "note.move" => {
@@ -489,7 +491,7 @@ fn capabilities(g: &Value) -> Value {
         fields.insert("repository".into(), json!(repository));
         fields.remove("githubScope");
     }
-    json!({"protocol":"architect-project/1","access":g,"queries":["collections","records","decisions","capabilities","search","tags","links","impact","context","path","audit","changes","handoff","templates","specs","trace","health","drift","inventory","usage","pack","versions","compare","proposal","guide"],
+    json!({"protocol":"architect-project/1","access":g,"queries":["collections","records","decisions","capabilities","search","tags","links","impact","context","path","audit","changes","handoff","templates","specs","trace","health","drift","inventory","usage","pack","versions","compare","proposal","guide","foundations"],
  "domains":graph::DOMAINS,"semanticRelations":graph::RELATIONS,
  "graph":{"link.create":"fromKind,fromId,targetKind,targetId,relation; optional scope,rationale,provenance. Any two distinct visible endpoints except entity to native targets (use edge.create). contains acyclic; use decision.supersede for succession",
  "link.update":"revision, scope/rationale/provenance","link.archive / link.restore":"revision","tag.save":"name, revision on rename","tag.merge / tag.remove":"revision, targetId on merge","classify":"domain, revision=classificationRevision (0 initially), tags (UUIDs), aliases (strings) replace, metadata scalar patch, null removes",
@@ -500,7 +502,7 @@ fn capabilities(g: &Value) -> Value {
  "constraints":"From entity. produces/consumes target Event. applies-to, alternative-to, derived-from, illustrates, supersedes, conforms-to require UI pattern pairs. contains is acyclic."},
  "edit":{"requestId":"fresh UUID; reuse only for identical retry","mode":["atomic","preview","independent"],"operations":"1..100 objects with op and id (UUID), revisions are strings",
  "knowledge":{"collection.save":"name,parentId (null=root),revision for update; six levels, 256 folders, sibling names unique","collection.remove":"revision, empty leaf only","note.move":"collectionId (null=unfiled),revision=placementRevision","note.create":"title,kind,summary,body,provenance; optional occurredOn,collectionId","note.update":"revision,patch as update_knowledge","note.archive / note.restore":"revision","decision.supersede / decision.correct":"id=predecessor,revision,successorId,successorRevision,linkId,rationale or correction"},
- "architecture":{"entity.create":"kind,name,description,status,model","entity.update":"revision,patch as update_architecture_entity","edge.create":"fromId,relation,targetKind,targetId or source,rationale; optional cardinality","edge.update":"revision,rationale; optional cardinality","entity.archive / entity.restore / edge.archive / edge.restore":"revision"}},
+ "architecture":{"foundation.update":"revision, draft fields from view foundations profile guide","entity.create":"kind,name,description,status,model","entity.update":"revision,patch as update_architecture_entity","edge.create":"fromId,relation,targetKind,targetId or source,rationale; optional cardinality","edge.update":"revision,rationale; optional cardinality","entity.archive / entity.restore / edge.archive / edge.restore":"revision"}},
  "limits":{"limit":"1..100; follow nextOffset until null","budgetBytes":"default 6144, max 32768","visibility":"AI notes, shared folders and enabled domains only. Standing rules are desktop-authored."}})
 }
 pub(super) fn dispatch(c: &mut Connection, m: &str, a: &Value) -> Result<Value> {
@@ -553,6 +555,7 @@ fn query(c: &mut Connection, p: &str, a: &Value) -> Result<Value> {
 }
 fn read(c: &Connection, p: &str, a: &Value) -> Result<Value> {
     match s(a, "view")? {
+        "foundations" => foundations::query(c, p, a),
         "guide" => context::bounded(
             json!({
              "profiles":"templates lists fields and columns. project_edit classify with id, domain, revision=classificationRevision and specs:{risk:{probability:3,impact:4}}. Null deletes one profile. specs reads by profile or domain/id, detail=true includes data.",

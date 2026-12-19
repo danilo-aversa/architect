@@ -1,7 +1,7 @@
 // Deliberately isolated, deterministic renderer fixture. It never uses real
 // workspace files, GitHub credentials, MCP grants or the Electron preload.
 // Unknown calls are recorded and rejected instead of returning fake success.
-function installFixture({empty=false,theme="dark",variant="normal",examples=[]}={}){
+function installFixture({empty=false,theme="dark",variant="normal",examples=[],foundations}={}){
  if(window!==window.top&&window.origin==="null")return;
  const stamp="2026-01-15T12:00:00Z",p="00000000-0000-4000-8000-000000000001";
  const uid=i=>"00000000-0000-4000-8000-"+String(i).padStart(12,"0");
@@ -86,6 +86,10 @@ function installFixture({empty=false,theme="dark",variant="normal",examples=[]}=
    case"architecture.map.edge.update":{const e=mapEdges.find(e=>e.id===a.id);if(!e||e.revision!==a.revision)throw Error("Relationship changed");Object.assign(e,{relation:a.relation,rationale:a.rationale,cardinality:a.cardinality,revision:String(Number(e.revision)+1)});mapRevision++;v={...e,targetKind:"entity",projectId:p};break;}
    case"architecture.edge.create":{const e={id:a.id,fromId:a.fromId,targetId:a.targetId,relation:a.relation,rationale:a.rationale,cardinality:a.cardinality,revision:"1"};mapEdges.push(e);mapRevision++;v={...e,targetKind:"entity",projectId:p};break;}
    case"architecture.edge.archive":{mapEdges=mapEdges.filter(e=>e.id!==a.id);mapRevision++;v={id:a.id,archived:true};break;}
+   case"project.query":{
+    if(a.view!=="foundations"||a.profile!=="workspace"){errors.push("Unimplemented fixture query: "+a.view+" / "+a.profile);throw Error("Unexpected project query");}
+    v={active:false,revision:"0",data:foundations,assets:[]};break;
+   }
    case"architecture.list":v=page(filter(a.domain==="ui"?filter([...(previewPrototype?[previewPrototype]:[]),...(variant==="empty-project"?[]:previewCatalogue)],a).filter(v=>!a.subtype||v.uiSubtype===a.subtype):mapEntities,a),a);break;
    case"architecture.save":{if(!a.model?.ui||!(a.model.ui.subtype==="Prototype"||a.model.ui.subtype==="Design system"&&a.model.ui.key==="library.external"))throw Error("Unexpected UI fixture save");const record={...a,projectId:p,archived:false,revision:String(Number(a.revision||0)+1),uiSubtype:a.model.ui.subtype,uiKey:a.model.ui.key};previewCatalogue=previewCatalogue.filter(n=>n.id!==record.id);previewCatalogue.push(record);v=record;break;}
    case"architecture.revision":{const record=previewPrototype&&a.id===previewPrototype.id?previewPrototype:previewCatalogue.find(entry=>entry.id===a.id);if(!record||record.revision!==a.revision)throw Error("Architecture revision unavailable");v=record;break;}

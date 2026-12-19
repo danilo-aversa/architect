@@ -222,6 +222,11 @@ const scenarios=[
    await graph.getByRole("button",{name:"Fixture related component · Component",exact:true}).waitFor();
    await click(p,"Fit to view");
  }},
+ {id:"foundations",nav:"Lab",prepare:async p=>{
+  await p.getByRole("tab",{name:"Foundations",exact:true}).click();
+  await p.getByLabel("Design principles",{exact:true}).fill("Readable controls with clear hierarchy");
+  await p.getByText("A clear starting point",{exact:true}).waitFor();
+ }},
  {id:"ui-ux",nav:"Lab",prepare:async p=>{const show=p.getByRole("button",{name:"Show library index"});if(await show.isVisible())await show.click();await pick(p,/Native Button/);await p.getByRole("heading",{name:"Variants and states"}).waitFor();}},
  {id:"registers",nav:"Registers",prepare:async p=>{await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor();await pick(p,/Fixture release register/);await p.locator(".ar-editable-grid").waitFor({timeout:3000});}},
  {id:"repository",nav:"Repository",prepare:async p=>{await pick(p,/VeryLongComponentNameWithoutWordBreaks/);await p.locator(".source-code").waitFor();const git=p.getByRole("group",{name:"Local Git HEAD"});await git.getByText("aaaaaaaaaaaa",{exact:true}).waitFor();await click(p,"Refresh Git HEAD");await git.getByText("main",{exact:true}).waitFor();await click(p,"Git history");const history=p.getByRole("dialog",{name:"Local Git history"});await history.getByRole("button",{name:"All parents",exact:true}).click();await history.getByRole("button",{name:/^Fixture Git history/}).click();await history.getByLabel("Commit message",{exact:true}).waitFor();await history.getByRole("button",{name:"Changed files",exact:true}).click();await history.getByRole("button",{name:/^src\/fixture.ts/}).click();await history.getByLabel("Local commit diff",{exact:true}).waitFor();await p.keyboard.press("Escape");await history.waitFor({state:"detached"});}},
@@ -240,11 +245,12 @@ if(selected&&!scenarios.some(s=>s.id===selected))throw Error("Unknown UX scenari
 if(selectedTheme&&!["dark","light"].includes(selectedTheme))throw Error("Unknown UX theme");
 if(selectedSize&&!/^(850x580|1024x640|1320x850|1920x1080)$/.test(selectedSize))throw Error("Unknown UX viewport");
 const sizes=selectedSize?[{width:Number(selectedSize.split("x")[0]),height:Number(selectedSize.split("x")[1])}]:deep?[{width:850,height:580},{width:1024,height:640},{width:1320,height:850},{width:1920,height:1080}]:[{width:1320,height:850},{width:850,height:580}];
-const quickIds=new Set(["overview","design-gallery","design-viewer","knowledge","documents","architecture","ui-ux","registers","ai-remote","settings"]);
+const quickIds=new Set(["overview","design-gallery","design-viewer","knowledge","documents","architecture","foundations","ui-ux","registers","ai-remote","settings"]);
+const foundations=JSON.parse(await readFile("crates/core/src/intelligence/foundations/default.json","utf8"));
 async function contextFor(viewport,theme,empty=false,variant="normal",motion="reduce"){
  const context=await browser.newContext({viewport,deviceScaleFactor:1,locale:"en-US",timezoneId:"UTC",reducedMotion:motion,bypassCSP:!!axeSource});
  await context.route("**/*",route=>route.request().url().startsWith(url)?route.continue():route.abort());
- await context.addInitScript(installFixture,{empty,theme,variant});
+ await context.addInitScript(installFixture,{empty,theme,variant,foundations});
  const p=await context.newPage();p.setDefaultTimeout(7500);const errors=[];
  p.on("pageerror",e=>errors.push(String(e)));
  p.on("console",m=>{

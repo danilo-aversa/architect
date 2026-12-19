@@ -284,8 +284,9 @@ export function catalogueComposition(data:CatalogueCompositionData,scope:"screen
  const shell=scope==="screen"?put("shell","component.architect-shell",data.projectName,undefined,{value:"project",expanded:data.expanded,nativeTitle:"ui-ux",shellChrome:copyChrome(data.chrome)}):undefined;
  const page=scope!=="rail"?put("page","layout.workspace-page","Lab",shell,{nativeTitle:"architecture-dialog",value:"catalogue:library"}):undefined;
  if(page){
-  put("gallery-tab","component.button","Designs",page,{slot:"actions",actionLabel:"workspace-tab:catalogue:gallery",state:data.blocked||data.dirty?"Disabled":"Default"});
+  put("foundations-tab","component.button","Foundations",page,{slot:"actions",actionLabel:"workspace-tab:catalogue:foundations",state:data.blocked||data.dirty?"Disabled":"Default"});
   put("library-tab","component.button","Library",page,{slot:"actions",actionLabel:"workspace-tab:catalogue:library"});
+  put("gallery-tab","component.button","Designs",page,{slot:"actions",actionLabel:"workspace-tab:catalogue:gallery",state:data.blocked||data.dirty?"Disabled":"Default"});
  }
  const layout=page?put("layout","component.layout","Catalogue layout",page,{nativeTitle:"arch-layout"}):undefined;
  const rail=put("rail","component.layout","Architecture records",layout,{nativeTitle:"arch-list"});

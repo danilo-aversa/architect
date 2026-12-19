@@ -1,0 +1,918 @@
+{
+ "direction": {
+  "principles": "Use a clear hierarchy, restrained accents and consistent controls.",
+  "ai": "Use semantic variables. Reuse existing library components and explain any exceptions."
+ },
+ "themes": [
+  "Light",
+  "Dark",
+  "Contrast"
+ ],
+ "tokens": {
+  "ink": {
+   "category": "Color",
+   "layer": "Primitive",
+   "values": {
+    "Light": "#192437",
+    "Dark": "#f2f5fc",
+    "Contrast": "#ffffff"
+   },
+   "unit": ""
+  },
+  "paper": {
+   "category": "Color",
+   "layer": "Primitive",
+   "values": {
+    "Light": "#f5f7fb",
+    "Dark": "#141820",
+    "Contrast": "#000000"
+   },
+   "unit": ""
+  },
+  "brand": {
+   "category": "Color",
+   "layer": "Primitive",
+   "values": {
+    "Light": "#394bb8",
+    "Dark": "#a6b4ff",
+    "Contrast": "#ffff00"
+   },
+   "unit": ""
+  },
+  "neutral": {
+   "category": "Color",
+   "layer": "Primitive",
+   "values": {
+    "Light": "#ffffff",
+    "Dark": "#202631",
+    "Contrast": "#090909"
+   },
+   "unit": ""
+  },
+  "color.background": {
+   "category": "Color",
+   "layer": "Semantic",
+   "alias": "paper"
+  },
+  "color.text": {
+   "category": "Color",
+   "layer": "Semantic",
+   "alias": "ink"
+  },
+  "color.accent": {
+   "category": "Color",
+   "layer": "Semantic",
+   "alias": "brand"
+  },
+  "color.surface": {
+   "category": "Color",
+   "layer": "Semantic",
+   "alias": "neutral"
+  },
+  "color.muted": {
+   "category": "Color",
+   "layer": "Semantic",
+   "values": {
+    "Light": "#516078",
+    "Dark": "#b6bfd5",
+    "Contrast": "#ffffff"
+   },
+   "unit": ""
+  },
+  "color.border": {
+   "category": "Color",
+   "layer": "Semantic",
+   "values": {
+    "Light": "#c2cbdd",
+    "Dark": "#414d62",
+    "Contrast": "#ffffff"
+   },
+   "unit": ""
+  },
+  "color.onAccent": {
+   "category": "Color",
+   "layer": "Semantic",
+   "values": {
+    "Light": "#ffffff",
+    "Dark": "#131630",
+    "Contrast": "#000000"
+   },
+   "unit": ""
+  },
+  "color.hover": {
+   "category": "Color",
+   "layer": "Semantic",
+   "values": {
+    "Light": "#303f9f",
+    "Dark": "#c4ccff",
+    "Contrast": "#fffcb3"
+   },
+   "unit": ""
+  },
+  "color.active": {
+   "category": "Color",
+   "layer": "Semantic",
+   "values": {
+    "Light": "#243185",
+    "Dark": "#90a0ff",
+    "Contrast": "#ffe600"
+   },
+   "unit": ""
+  },
+  "color.selected": {
+   "category": "Color",
+   "layer": "Semantic",
+   "values": {
+    "Light": "#e5e9ff",
+    "Dark": "#36436c",
+    "Contrast": "#26266b"
+   },
+   "unit": ""
+  },
+  "color.disabled": {
+   "category": "Color",
+   "layer": "Semantic",
+   "values": {
+    "Light": "#768196",
+    "Dark": "#8c97ad",
+    "Contrast": "#d8d8d8"
+   },
+   "unit": ""
+  },
+  "color.success": {
+   "category": "Color",
+   "layer": "Semantic",
+   "values": {
+    "Light": "#19704b",
+    "Dark": "#68d4aa",
+    "Contrast": "#00ff99"
+   },
+   "unit": ""
+  },
+  "color.warning": {
+   "category": "Color",
+   "layer": "Semantic",
+   "values": {
+    "Light": "#975310",
+    "Dark": "#ecc480",
+    "Contrast": "#ffdb7d"
+   },
+   "unit": ""
+  },
+  "color.danger": {
+   "category": "Color",
+   "layer": "Semantic",
+   "values": {
+    "Light": "#b22236",
+    "Dark": "#ff98a2",
+    "Contrast": "#ffafaf"
+   },
+   "unit": ""
+  },
+  "button.primary.background": {
+   "category": "Color",
+   "layer": "Component",
+   "alias": "color.accent"
+  },
+  "button.primary.text": {
+   "category": "Color",
+   "layer": "Component",
+   "alias": "color.onAccent"
+  },
+  "surface.sidebar": {
+   "category": "Surface",
+   "layer": "Component",
+   "alias": "color.surface"
+  },
+  "surface.toolbar": {
+   "category": "Surface",
+   "layer": "Component",
+   "alias": "color.surface"
+  },
+  "surface.panel": {
+   "category": "Surface",
+   "layer": "Component",
+   "alias": "color.surface"
+  },
+  "surface.card": {
+   "category": "Surface",
+   "layer": "Component",
+   "alias": "color.surface"
+  },
+  "surface.dropdown": {
+   "category": "Surface",
+   "layer": "Component",
+   "alias": "color.surface"
+  },
+  "surface.dialog": {
+   "category": "Surface",
+   "layer": "Component",
+   "alias": "color.surface"
+  },
+  "surface.input": {
+   "category": "Surface",
+   "layer": "Component",
+   "alias": "color.background"
+  },
+  "surface.overlay": {
+   "category": "Surface",
+   "layer": "Semantic",
+   "values": {
+    "Light": "#10142066",
+    "Dark": "#00000099",
+    "Contrast": "#000000cc"
+   },
+   "unit": ""
+  },
+  "font.body": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "Inter, Segoe UI, sans-serif",
+    "Dark": "Inter, Segoe UI, sans-serif",
+    "Contrast": "Inter, Segoe UI, sans-serif"
+   },
+   "unit": ""
+  },
+  "font.secondary": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "Georgia, serif",
+    "Dark": "Georgia, serif",
+    "Contrast": "Georgia, serif"
+   },
+   "unit": ""
+  },
+  "font.code": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "Consolas, monospace",
+    "Dark": "Consolas, monospace",
+    "Contrast": "Consolas, monospace"
+   },
+   "unit": ""
+  },
+  "type.display.font": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "alias": "font.body"
+  },
+  "type.display.size": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "36",
+    "Dark": "36",
+    "Contrast": "36"
+   },
+   "unit": "px"
+  },
+  "type.display.weight": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "700",
+    "Dark": "700",
+    "Contrast": "700"
+   },
+   "unit": ""
+  },
+  "type.display.line": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "44",
+    "Dark": "44",
+    "Contrast": "44"
+   },
+   "unit": "px"
+  },
+  "type.display.tracking": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "0",
+    "Dark": "0",
+    "Contrast": "0"
+   },
+   "unit": "px"
+  },
+  "type.h1.font": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "alias": "font.body"
+  },
+  "type.h1.size": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "28",
+    "Dark": "28",
+    "Contrast": "28"
+   },
+   "unit": "px"
+  },
+  "type.h1.weight": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "600",
+    "Dark": "600",
+    "Contrast": "600"
+   },
+   "unit": ""
+  },
+  "type.h1.line": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "36",
+    "Dark": "36",
+    "Contrast": "36"
+   },
+   "unit": "px"
+  },
+  "type.h1.tracking": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "0",
+    "Dark": "0",
+    "Contrast": "0"
+   },
+   "unit": "px"
+  },
+  "type.h2.font": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "alias": "font.body"
+  },
+  "type.h2.size": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "22",
+    "Dark": "22",
+    "Contrast": "22"
+   },
+   "unit": "px"
+  },
+  "type.h2.weight": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "600",
+    "Dark": "600",
+    "Contrast": "600"
+   },
+   "unit": ""
+  },
+  "type.h2.line": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "30",
+    "Dark": "30",
+    "Contrast": "30"
+   },
+   "unit": "px"
+  },
+  "type.h2.tracking": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "0",
+    "Dark": "0",
+    "Contrast": "0"
+   },
+   "unit": "px"
+  },
+  "type.body.font": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "alias": "font.body"
+  },
+  "type.body.size": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "15",
+    "Dark": "15",
+    "Contrast": "15"
+   },
+   "unit": "px"
+  },
+  "type.body.weight": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "400",
+    "Dark": "400",
+    "Contrast": "400"
+   },
+   "unit": ""
+  },
+  "type.body.line": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "22",
+    "Dark": "22",
+    "Contrast": "22"
+   },
+   "unit": "px"
+  },
+  "type.body.tracking": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "0",
+    "Dark": "0",
+    "Contrast": "0"
+   },
+   "unit": "px"
+  },
+  "type.caption.font": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "alias": "font.body"
+  },
+  "type.caption.size": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "13",
+    "Dark": "13",
+    "Contrast": "13"
+   },
+   "unit": "px"
+  },
+  "type.caption.weight": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "400",
+    "Dark": "400",
+    "Contrast": "400"
+   },
+   "unit": ""
+  },
+  "type.caption.line": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "18",
+    "Dark": "18",
+    "Contrast": "18"
+   },
+   "unit": "px"
+  },
+  "type.caption.tracking": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "0",
+    "Dark": "0",
+    "Contrast": "0"
+   },
+   "unit": "px"
+  },
+  "type.code.font": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "alias": "font.code"
+  },
+  "type.code.size": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "14",
+    "Dark": "14",
+    "Contrast": "14"
+   },
+   "unit": "px"
+  },
+  "type.code.weight": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "400",
+    "Dark": "400",
+    "Contrast": "400"
+   },
+   "unit": ""
+  },
+  "type.code.line": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "20",
+    "Dark": "20",
+    "Contrast": "20"
+   },
+   "unit": "px"
+  },
+  "type.code.tracking": {
+   "category": "Typography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "0",
+    "Dark": "0",
+    "Contrast": "0"
+   },
+   "unit": "px"
+  },
+  "spacing.base": {
+   "category": "Spacing",
+   "layer": "Semantic",
+   "values": {
+    "Light": "4",
+    "Dark": "4",
+    "Contrast": "4"
+   },
+   "unit": "px"
+  },
+  "spacing.xs": {
+   "category": "Spacing",
+   "layer": "Semantic",
+   "values": {
+    "Light": "4",
+    "Dark": "4",
+    "Contrast": "4"
+   },
+   "unit": "px"
+  },
+  "spacing.sm": {
+   "category": "Spacing",
+   "layer": "Semantic",
+   "values": {
+    "Light": "8",
+    "Dark": "8",
+    "Contrast": "8"
+   },
+   "unit": "px"
+  },
+  "spacing.md": {
+   "category": "Spacing",
+   "layer": "Semantic",
+   "values": {
+    "Light": "12",
+    "Dark": "12",
+    "Contrast": "12"
+   },
+   "unit": "px"
+  },
+  "spacing.lg": {
+   "category": "Spacing",
+   "layer": "Semantic",
+   "values": {
+    "Light": "16",
+    "Dark": "16",
+    "Contrast": "16"
+   },
+   "unit": "px"
+  },
+  "spacing.xl": {
+   "category": "Spacing",
+   "layer": "Semantic",
+   "values": {
+    "Light": "24",
+    "Dark": "24",
+    "Contrast": "24"
+   },
+   "unit": "px"
+  },
+  "spacing.xxl": {
+   "category": "Spacing",
+   "layer": "Semantic",
+   "values": {
+    "Light": "32",
+    "Dark": "32",
+    "Contrast": "32"
+   },
+   "unit": "px"
+  },
+  "spacing.margin": {
+   "category": "Spacing",
+   "layer": "Semantic",
+   "values": {
+    "Light": "20",
+    "Dark": "20",
+    "Contrast": "20"
+   },
+   "unit": "px"
+  },
+  "spacing.padding": {
+   "category": "Spacing",
+   "layer": "Semantic",
+   "values": {
+    "Light": "16",
+    "Dark": "16",
+    "Contrast": "16"
+   },
+   "unit": "px"
+  },
+  "spacing.gap": {
+   "category": "Spacing",
+   "layer": "Semantic",
+   "values": {
+    "Light": "12",
+    "Dark": "12",
+    "Contrast": "12"
+   },
+   "unit": "px"
+  },
+  "radius.small": {
+   "category": "Shapes",
+   "layer": "Semantic",
+   "values": {
+    "Light": "4",
+    "Dark": "4",
+    "Contrast": "4"
+   },
+   "unit": "px"
+  },
+  "radius.medium": {
+   "category": "Shapes",
+   "layer": "Semantic",
+   "values": {
+    "Light": "8",
+    "Dark": "8",
+    "Contrast": "8"
+   },
+   "unit": "px"
+  },
+  "radius.large": {
+   "category": "Shapes",
+   "layer": "Semantic",
+   "values": {
+    "Light": "12",
+    "Dark": "12",
+    "Contrast": "12"
+   },
+   "unit": "px"
+  },
+  "border.width": {
+   "category": "Shapes",
+   "layer": "Semantic",
+   "values": {
+    "Light": "1",
+    "Dark": "1",
+    "Contrast": "1"
+   },
+   "unit": "px"
+  },
+  "elevation.card": {
+   "category": "Elevation",
+   "layer": "Semantic",
+   "values": {
+    "Light": "0 2px 6px #00000014",
+    "Dark": "0 2px 6px #00000014",
+    "Contrast": "0 2px 6px #00000014"
+   },
+   "unit": ""
+  },
+  "elevation.dialog": {
+   "category": "Elevation",
+   "layer": "Semantic",
+   "values": {
+    "Light": "0 12px 32px #00000030",
+    "Dark": "0 12px 32px #00000030",
+    "Contrast": "0 12px 32px #00000030"
+   },
+   "unit": ""
+  },
+  "elevation.blur": {
+   "category": "Elevation",
+   "layer": "Semantic",
+   "values": {
+    "Light": "6",
+    "Dark": "6",
+    "Contrast": "6"
+   },
+   "unit": "px"
+  },
+  "z.overlay": {
+   "category": "Elevation",
+   "layer": "Semantic",
+   "values": {
+    "Light": "100",
+    "Dark": "100",
+    "Contrast": "100"
+   },
+   "unit": ""
+  },
+  "z.dialog": {
+   "category": "Elevation",
+   "layer": "Semantic",
+   "values": {
+    "Light": "110",
+    "Dark": "110",
+    "Contrast": "110"
+   },
+   "unit": ""
+  },
+  "icon.size": {
+   "category": "Iconography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "16",
+    "Dark": "16",
+    "Contrast": "16"
+   },
+   "unit": "px"
+  },
+  "icon.stroke": {
+   "category": "Iconography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "2",
+    "Dark": "2",
+    "Contrast": "2"
+   },
+   "unit": ""
+  },
+  "icon.library": {
+   "category": "Iconography",
+   "layer": "Semantic",
+   "values": {
+    "Light": "Lucide",
+    "Dark": "Lucide",
+    "Contrast": "Lucide"
+   },
+   "unit": ""
+  },
+  "motion.duration": {
+   "category": "Motion",
+   "layer": "Semantic",
+   "values": {
+    "Light": "180",
+    "Dark": "180",
+    "Contrast": "180"
+   },
+   "unit": "ms"
+  },
+  "motion.easing": {
+   "category": "Motion",
+   "layer": "Semantic",
+   "values": {
+    "Light": "ease-out",
+    "Dark": "ease-out",
+    "Contrast": "ease-out"
+   },
+   "unit": ""
+  },
+  "motion.reduced": {
+   "category": "Motion",
+   "layer": "Semantic",
+   "values": {
+    "Light": "0",
+    "Dark": "0",
+    "Contrast": "0"
+   },
+   "unit": "ms"
+  },
+  "layout.columns": {
+   "category": "Layout",
+   "layer": "Semantic",
+   "values": {
+    "Light": "12",
+    "Dark": "12",
+    "Contrast": "12"
+   },
+   "unit": ""
+  },
+  "layout.max": {
+   "category": "Layout",
+   "layer": "Semantic",
+   "values": {
+    "Light": "1200",
+    "Dark": "1200",
+    "Contrast": "1200"
+   },
+   "unit": "px"
+  },
+  "layout.sidebar": {
+   "category": "Layout",
+   "layer": "Semantic",
+   "values": {
+    "Light": "276",
+    "Dark": "276",
+    "Contrast": "276"
+   },
+   "unit": "px"
+  },
+  "layout.header": {
+   "category": "Layout",
+   "layer": "Semantic",
+   "values": {
+    "Light": "52",
+    "Dark": "52",
+    "Contrast": "52"
+   },
+   "unit": "px"
+  },
+  "layout.breakpoint": {
+   "category": "Layout",
+   "layer": "Semantic",
+   "values": {
+    "Light": "768",
+    "Dark": "768",
+    "Contrast": "768"
+   },
+   "unit": "px"
+  },
+  "control.height": {
+   "category": "Layout",
+   "layer": "Semantic",
+   "values": {
+    "Light": "36",
+    "Dark": "36",
+    "Contrast": "36"
+   },
+   "unit": "px"
+  },
+  "density": {
+   "category": "Layout",
+   "layer": "Semantic",
+   "values": {
+    "Light": "Normal",
+    "Dark": "Normal",
+    "Contrast": "Normal"
+   },
+   "unit": ""
+  },
+  "radius.button": {
+   "category": "Shapes",
+   "layer": "Component",
+   "alias": "radius.medium"
+  },
+  "radius.input": {
+   "category": "Shapes",
+   "layer": "Component",
+   "alias": "radius.medium"
+  },
+  "radius.card": {
+   "category": "Shapes",
+   "layer": "Component",
+   "alias": "radius.medium"
+  },
+  "radius.dialog": {
+   "category": "Shapes",
+   "layer": "Component",
+   "alias": "radius.large"
+  },
+  "icon.color": {
+   "category": "Iconography",
+   "layer": "Semantic",
+   "alias": "color.text"
+  }
+ },
+ "overrides": {},
+ "redirects": {
+  "wb-canvas": "color.background",
+  "wb-surface": "color.surface",
+  "wb-raised": "surface.card",
+  "wb-sunken": "color.background",
+  "wb-overlay": "surface.dropdown",
+  "wb-fg": "color.text",
+  "wb-secondary": "color.muted",
+  "wb-muted": "color.muted",
+  "wb-disabled": "color.disabled",
+  "wb-border": "color.border",
+  "wb-border-subtle": "color.border",
+  "wb-accent": "color.accent",
+  "wb-accent-hover": "color.hover",
+  "wb-selection": "color.selected",
+  "wb-hover": "color.selected",
+  "wb-field-bg": "surface.input",
+  "wb-focus": "color.accent",
+  "wb-success": "color.success",
+  "wb-warning": "color.warning",
+  "wb-danger": "color.danger",
+  "wb-font-ui": "type.body.font",
+  "wb-font-code": "type.code.font",
+  "wb-radius-sm": "radius.small",
+  "wb-radius-md": "radius.medium",
+  "wb-space-1": "spacing.xs",
+  "wb-space-2": "spacing.sm",
+  "wb-space-3": "spacing.md",
+  "wb-space-4": "spacing.lg",
+  "wb-space-5": "spacing.xl",
+  "wb-space-6": "spacing.xxl",
+  "wb-motion": "motion.duration",
+  "wb-body": "type.body.size",
+  "wb-caption": "type.caption.size",
+  "wb-button-md": "control.height",
+  "wb-control": "type.body.size",
+  "wb-inverse": "color.onAccent",
+  "wb-action-neutral-bg": "color.surface",
+  "wb-button-neutral": "color.background",
+  "wb-button-neutral-hover": "color.selected",
+  "wb-icon-size": "icon.size",
+  "wb-border-strong": "color.muted",
+  "wb-selection-hover": "color.selected"
+ }
+}

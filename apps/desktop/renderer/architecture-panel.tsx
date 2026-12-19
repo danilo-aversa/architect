@@ -1,3 +1,4 @@
+import {Foundations} from "./foundations.js";
 import {LabLibrary} from "./ui/index.js";
 import { StudioPlayer,studioFrames,exportCompositionSource,catalogueComposition,renderComposition,linkCompositionSource,NativeComponentPreview,hasNativeSpecimen,StudioWindow,type CatalogueCompositionData,type StudioDocument,type ArchitectShellChrome, ArchitectureGraph, MarkdownView, PrototypeImage, SelectableCard, type GraphViewBookmark, type MapNode, type MapEdge, type MapPosition, ModalWindow, ButtonGroup, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, GraphNodeCard, EmptyState, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody, ActionMenu } from "./ui/index.js";
 import {useEffect,useMemo,useRef,useState} from "react";
@@ -258,6 +259,7 @@ function ArchitectureMapView({memory,projectId,query,onQuery,railHidden,editing,
 }
 
 export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,onOpenRepository,onOpenGithub,onClose,onOpenNote,onOpenExternal,initialEntityId,initialArchived=false,initialSource,domain,onOpenDomain}:{projectId:string;projectName:string;chrome:ArchitectShellChrome;shellExpanded:boolean;onOpenRepository:()=>void;onOpenGithub:()=>void;domain:"model"|"ui";onOpenDomain:(domain:"model"|"ui",id:string,archived:boolean)=>void;onClose:()=>void;onOpenNote:(id:string,archived:boolean)=>void;onOpenExternal:(kind:ExternalKind,id:string,documentId?:string)=>void;initialEntityId?:string;initialArchived?:boolean;initialSource?:StudioDocument}){
+ const [foundations,setFoundations]=useState(false),initialLab=useRef(true);
  const [sourceCatalogue,setSourceCatalogue]=useState(false);
  const [gallery,setGallery]=useState(domain==="ui"&&!initialEntityId&&!initialArchived&&!initialSource);
  const [galleryQuery,setGalleryQuery]=useState(""),[designType,setDesignType]=useState("All"),[listDesigns,setListDesigns]=useState(false);
@@ -294,7 +296,11 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    try{
     const read=(subtype:"Study"|"Prototype")=>api.call<Page<Entity>>("architecture.list",{projectId,domain:"ui",subtype,query:galleryQuery,limit:16,offset:0});
     const [Study,Prototype]=await Promise.all([read("Study"),read("Prototype")]);
-    if(live){setGalleryPages({Study,Prototype});setGalleryError("");}
+    if(live){
+     setGalleryPages({Study,Prototype});setGalleryError("");
+     if(initialLab.current&&!galleryQuery&&!Study.items.length&&!Prototype.items.length){setFoundations(true);setGallery(false);}
+     initialLab.current=false;
+    }
    }catch(e){if(live)setGalleryError(err(e));}
    finally{if(live)setGalleryPaging(false);}
   })(),galleryQuery?150:0);
@@ -460,10 +466,11 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  // source factory used by Studio. The record editor retains its existing
  // controller and is not represented as a qualified editable source yet.
  const nativeDetail=domain==="ui"&&visualMode==="preview"&&draft?.model?.ui&&hasNativeSpecimen(draft.model.ui.key)?{name:draft.name,key:draft.model.ui.key,revision:draft.revision,archived:draft.archived,theme:nativeTheme,saveDisabled:blocked||!draft.name.trim()||(!dirty&&!!draft.revision),canDesign:!draft.archived&&!!draft.revision,hasConcept:draft.model.ui.subtype==="Prototype"}:undefined;
- const isLibraryItem=(item:Entity)=>!["Study","Prototype"].includes(item.uiSubtype||"")||!!item.uiKey?.startsWith("component.")||item.uiSourceComponent===true;
+ const isLibraryItem=(item:Entity)=>item.uiKey!=="system.foundations"&&!["Study","Prototype"].includes(item.uiSubtype||"")||!!item.uiKey?.startsWith("component.")||item.uiSourceComponent===true;
  const libraryItems=initialSource?items:items.filter(isLibraryItem);
  const isSpatialOwner=(item:Entity)=>!!item.uiKey?.startsWith("layout.")&&item.uiSourceComponent===true;
  const catalogueData:CatalogueCompositionData={discoverAvailable:!!(window.architect as unknown as {externalPreviewDiscover?:unknown}).externalPreviewDiscover,detail:nativeDetail,projectName,chrome,expanded:shellExpanded,query,archived,subtype,types:uiTypes,filters:[{label:"Surface",value:surface},{label:"Task",value:task},{label:"State",value:scenarioState},{label:"Viewport",value:viewport},{label:"Modality",value:modality}],items:libraryItems.map(e=>({id:e.id,name:e.name,type:(isSpatialOwner(e)?"Layout":e.uiSubtype||e.kind)+(e.status==="Retired"?" · Retired":""),layout:isSpatialOwner(e),matches:(surface||task||scenarioState||viewport||modality)?(e.usageMatches||[]).map(m=>m.directive+": "+m.context):[]})),selectedId:draft?.id,more:more!==null,busy,blocked,dirty,message,error};
+ const labTabs=[{id:"catalogue:foundations",label:"Foundations",disabled:busy||dirty&&!foundations},{id:"catalogue:library",label:"Library",disabled:busy},{id:"catalogue:gallery",label:"Designs",disabled:busy||dirty&&!foundations}];
  function catalogueAction(id:string,value?:string|boolean){
   const v=typeof value==="string"?value:"";
   switch(id){
@@ -491,8 +498,9 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    case "record:save":void save();break;
    case "record:theme":if(v==="Current"||v==="Light"||v==="Dark")setNativeTheme(v);break;
    case "record:full":setNativeFull(true);break;
-   case "catalogue:gallery":if(canLeave()){setSourceCatalogue(false);clean();setGallery(true);}break;
-   case "catalogue:library":if(canLeave()){setSourceCatalogue(false);clean();setGallery(false);}break;
+   case "catalogue:foundations":if(!foundations&&canLeave()){initialLab.current=false;clean();setGallery(false);setSourceCatalogue(false);setFoundations(true);}break;
+   case "catalogue:gallery":if(canLeave()){initialLab.current=false;setFoundations(false);setSourceCatalogue(false);clean();setGallery(true);}break;
+   case "catalogue:library":if(canLeave()){initialLab.current=false;setFoundations(false);setSourceCatalogue(false);clean();setGallery(false);}break;
    case "catalogue:design":case "record:design":{
     if((id==="record:design"?(!nativeDetail||!draft):!!draft)||blocked||!canLeave())break;
     try{const source=linkCompositionSource(catalogueComposition({...catalogueData,viewport:{width:Math.max(320,window.innerWidth),height:Math.max(240,window.innerHeight)}})),next=fresh(projectId);const name=("Design — "+(draft?.name||"Lab catalogue")).slice(0,256);clean();setDraft({...next,name,kind:"UI pattern",description:"Editable source composition acquired from the native Lab screen.",model:{ui:{...newUiDesign("Prototype"),...source,key:"prototype.ucs."+next.id}}});setDirty(true);setVisualMode("concept");setNativeFull(false);setMessage("");setError("");}catch(e){setError(err(e));}break;}
@@ -505,17 +513,21 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  // Only the isolated Lab preload supplies this receiver. It exports the same
  // production composition used by the Library without opening an editor.
  useEffect(()=>{
-  if(domain!=="ui"||gallery||dirty||(!nativeDetail&&draft))return;
+  if(domain!=="ui"||foundations||gallery||dirty||(!nativeDetail&&draft))return;
   const fixture=(window as unknown as {__uxLabFixture?:{catalogueSource?:(source:string)=>void}}).__uxLabFixture;
   if(!fixture?.catalogueSource)return;
   const source=catalogueComposition({...catalogueData,viewport:{width:window.innerWidth,height:window.innerHeight}});
   fixture.catalogueSource(exportCompositionSource(source.frames![0],source.nodes));
  });
+ if(foundations)return <WorkspacePage title="Lab" className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}
+  tabs={{label:"Lab views",active:"catalogue:foundations",tabs:labTabs,onSelect:id=>catalogueAction(id)}}>
+  <Foundations key={projectId} projectId={projectId} dark={chrome.darkTheme} onDirty={setDirty} onBusy={setBusy}/>
+ </WorkspacePage>;
  if(gallery){
   const cards=visibleGalleryRecords.filter(item=>designType==="All"||(item.uiSubtype==="Study")===(designType==="Studies"));
 
   return <WorkspacePage title="Lab" className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}
-   tabs={{label:"Lab views",active:"catalogue:gallery",tabs:[{id:"catalogue:gallery",label:"Designs"},{id:"catalogue:library",label:"Library",disabled:busy}],onSelect:id=>catalogueAction(id)}}
+   tabs={{label:"Lab views",active:"catalogue:gallery",tabs:labTabs,onSelect:id=>catalogueAction(id)}}
    >
    <Layout className="workspace-content gallery-content">
     {!draft&&<Layout className="lab-gallery-tools">
@@ -560,8 +572,8 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
     catalogueAction(id)
   }}));
   return <WorkspacePage title="Lab" className="architecture-dialog" onClose={onClose} canLeave={canLeave}
-   tabs={{label:"Lab views",active:"catalogue:library",tabs:[{id:"catalogue:gallery",label:"Designs"},{id:"catalogue:library",label:"Library"}],onSelect:catalogueAction}}>
-   <LabLibrary records={libraryItems} query={query} onQuery={setQuery}
+   tabs={{label:"Lab views",active:"catalogue:library",tabs:labTabs,onSelect:catalogueAction}}>
+   <LabLibrary projectId={projectId} dark={chrome.darkTheme} records={libraryItems} query={query} onQuery={setQuery}
     selected={draft?.model?.ui?{id:draft.id,name:draft.name,key:draft.model.ui.key}:undefined}
     onSelect={id=>void select(id)} onClear={clean} tools={<ActionMenu label="Library actions" disabled={blocked} actions={actions}/>}
     more={more!==null&&<Button icon="down" onClick={()=>void load(more)}>More components</Button>}>
@@ -576,7 +588,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    label:"Architecture views",active:mapMode?"map":"records",
    tabs:[{id:"map",label:"Map",icon:"map",disabled:busy},{id:"records",label:"Records",icon:"library",disabled:busy}],
    onSelect(id){if(id==="records")setMapMode(false);else if(canLeave()){clean();setArchived(false);setMapEditing(false);setMapMode(true);}}
-  }:{label:"Lab views",active:"catalogue:library",tabs:[{id:"catalogue:gallery",label:"Designs",disabled:busy||dirty},{id:"catalogue:library",label:"Library"}],onSelect:id=>catalogueAction(id)}}
+  }:{label:"Lab views",active:"catalogue:library",tabs:labTabs,onSelect:id=>catalogueAction(id)}}
   headerActions={domain==="model"&&<ButtonGroup label="Architecture actions">
    <Button presentation="icon" aria-label="Repository" icon="studio" onClick={onOpenRepository}/><Button presentation="icon" aria-label="GitHub" icon="github" onClick={onOpenGithub}/>
    {mapMode&&<>

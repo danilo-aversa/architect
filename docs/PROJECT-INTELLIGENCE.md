@@ -48,6 +48,36 @@ Use project_query with view guide for the contract and templates for field names
 - List versions, read proposal with versionId and detail true, and add branchId to impact, health or other project reads for a simulated view. Large operations use ordered JSON fragments. Set budgetBytes to 32768 and concatenate fragment values for each index through last true. Use compare with versionId for baseline against live, against for a second baseline, or branchId for a proposed alternative.
 - proposal.merge takes id, revision and optionally a zero-based array of indices. proposal.discard and baseline.remove require id and revision. MCP baselines preserve a comparison manifest for the authorized scope. Missing or newly private rows contribute only a count. Only the desktop can capture or export a full private snapshot.
 
+## Project design foundations
+
+Open **Lab → Foundations** to define a project's direction, add visual references, choose typography and edit variables. Start from Studio, Compact or Editorial. The first save creates a single Architecture design system with key `system.foundations`. Until then the starter values are a preview. Existing standalone Foundation token records remain available for selective reuse in Variables. Each save creates a native revision. Restoring a version opens it in the editor for review.
+
+Use the playground to compare the saved version with a draft, check themes and inspect a project specimen. Library and Designs inherit saved CSS variables. An exception on an entity supplies a complete value including its unit. Renaming a variable updates aliases and preserves the previous CSS name through a redirect. Literal styles, images and external captures retain their authored appearance. Local font files stay in the local preview store for that project. Share the family name and arrange font distribution separately.
+
+Use **Import & export** to exchange the full definition as Architect JSON. A JSON import replaces the draft definition. CSS custom properties and supported DTCG values merge by variable name and represent one theme. Review replacements before saving. Use the project package to transfer associated image assets. Markdown documents the direction and resolved values. Repository extraction suggests variables from authorized indexed files. Usage and audit results reflect explicit references, bounded scans and known foreground/background pairs. Check partial results and inspect the actual design before making accessibility claims.
+
+### MCP workflow
+
+1. Request `project_query` with `view=foundations` and `profile=guide`, then `summary` for the system ID, revision and direction. Architecture read access is required. With revision `"0"`, generate a fresh UUID for the new system.
+2. Use `tokens`, `usage`, `legacy`, `audit`, `extract` or `history`. Set `foundation.theme` and optionally `foundation.target` to an entity UUID. Follow `nextOffset`. Repository extraction also requires repository access.
+3. Preview a patch in `foundation` with `profile=impact`. Check the draft with `audit` for each relevant theme. Named tokens are replaced in full. Supply `null` to remove one. A primitive has a Light value and optional theme values. An alias references another token by name. Use `rename` for existing references.
+4. With Architecture write access, pass the patch fields directly on a `foundation.update` operation in `project_edit` with the current ID and revision. Use the existing proposal workflow for review. A restore also needs the current revision and takes the historical revision in `restore`.
+5. Use `profile=export` with `foundation.format` set to `json`, `css`, `dtcg` or `markdown`. Concatenate each item's `text` in page order.
+
+Example of a read-only preview of a generated palette and updated instructions
+
+```json
+{
+  "view": "foundations",
+  "profile": "impact",
+  "foundation": {
+    "theme": "Light",
+    "scale": {"name": "ocean", "color": "#20689A"},
+    "direction": {"ai": "Use semantic colors for interactive controls."}
+  }
+}
+```
+
 ## MCP contract
 
 Use the current general Local or Remote connection. Compare tools/list with project_overview().access.intelligence. Ask project_query for view capabilities once per grant. It describes architect-project/1, enabled domains, architecture constraints and mutation fields. A missing tool can indicate an old client catalog. An ACCESS_DENIED response indicates an operation outside the grant. An empty visible query cannot establish that a private object exists. Do not retry on a different connection to widen scope. Worker connections retain the assignment-specific tools.

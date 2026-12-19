@@ -1,4 +1,4 @@
-import {LabInspector} from "./ui/index.js";
+import {useDesignSystem,DesignSurface,LabInspector} from "./ui/index.js";
 import { ExecutableSurface, PresentationTools, type PresentedSource, type SpatialLayoutEvidence, AccordionSection, RecordBody, Button, ButtonGroup, CollectionHeader, FieldGroup, FieldInput, FieldLabel, FieldOption, FieldSelect, FieldTextArea, Icon, Layout, Text, ListRow, PrototypeCanvas, PrototypeImage, PrototypeComparison, StudioEditor, StudioPlayer, StudioWindow, ExternalStudio, ExternalPlayer, NativeComponentPreview, hasNativeSpecimen, normalizeStudio, studioFrames, studioNativeKind, reusableComponentSource, importCompositionSource, type StudioDocument, type StudioNode, type StudioCatalogueItem, type StudioComponentDefinition } from "./ui/index.js";
 import {useEffect,useRef,useState,useMemo} from "react";
 import {ImplementationDiffPanel} from "./implementation-diff.js";
@@ -182,7 +182,8 @@ type DisplayRaster={image:DesignRaster;revision:string;screen:string;source:stri
 type ManagedSourcePin={id:string;revision:string;into:string;locked?:boolean;updatePolicy?:"follow"|"pinned"};
 type PickedSourceOwner={id:string;revision:string;path:string;locked:boolean;into?:string;updatePolicy?:"follow"|"pinned"};
 export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted,onOpenSource}:{projectId:string;id:string;name:string;revision:string;value:UiDesign;onBack?:()=>void;onDeleted?:()=>void;onOpenSource?:(id:string)=>void}){
- const [chosen,setChosen]=useState(value.initialScreen||""),[theme,setTheme]=useState<"Current"|"Light"|"Dark">("Current");
+ const system=useDesignSystem(projectId);
+ const [chosen,setChosen]=useState(value.initialScreen||""),[theme,setTheme]=useState("Current");
  const [info,setInfo]=useState(false),[full,setFull]=useState(false),[error,setError]=useState("");
  const preference="architect-lab-scenario:"+projectId+":"+id;
  const [diagnostics,setDiagnostics]=useState(false),[savedScenario,rememberScenario]=useState(()=>({key:preference,id:localStorage.getItem(preference)||""}));
@@ -369,7 +370,7 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted,
    {onBack&&!full&&<Button presentation="icon" aria-label="Back to design gallery" onClick={onBack}><Icon name="previous"/></Button>}
    {options.length>1&&<FieldSelect aria-label="Design screen" value={selected.id} onChange={e=>setChosen(e.target.value)}>{options.map(o=><FieldOption key={o.id} value={o.id}>{o.label}</FieldOption>)}</FieldSelect>}
    {source&&!!shown?.scenarios?.length&&<FieldSelect aria-label="Design scenario" value={shown.scenarios.some(s=>s.id===scenarioId)?scenarioId:""} disabled={!!recording} onChange={e=>{setScenarioId(e.target.value);setDiagnostics(false);setSelecting(false);}}><FieldOption value="">Default</FieldOption>{shown.scenarios.map(s=><FieldOption key={s.id} value={s.id}>{s.label}</FieldOption>)}</FieldSelect>}
-   {(composition||specimen||fixture)&&<FieldSelect aria-label="Design theme" value={theme} onChange={e=>setTheme(e.target.value as typeof theme)}>{["Current","Light","Dark"].map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>}
+   {(source||composition||specimen||fixture)&&<FieldSelect aria-label="Design theme" value={theme} onChange={e=>setTheme(e.target.value as typeof theme)}>{["Current",...(fixture?["Light","Dark"]:system?.themes||["Light","Dark"])].map(t=><FieldOption key={t}>{t}</FieldOption>)}</FieldSelect>}
    <Button presentation="icon" aria-label={full?"Exit fullscreen":"Fullscreen"} onClick={()=>void toggleFullscreen()}><Icon name={full?"restore":"maximize"}/></Button>
    {source&&shown&&<Button presentation="icon" aria-label={recording?"Stop recording and copy recipe":"Record interactions"} aria-pressed={!!recording} disabled={recordBusy} onClick={()=>void toggleRecording()}><Icon name={recording?"stop":"play"}/></Button>}
    {source&&shown&&(layoutAvailable||spatialLayouts.length>0)&&<Button presentation="icon" aria-label="Layout guides" aria-pressed={layoutGuides} onClick={()=>setLayoutGuides(v=>!v)}><Icon name="office"/></Button>}
@@ -395,7 +396,9 @@ export function DesignViewer({projectId,id,name,revision,value,onBack,onDeleted,
    {compareView==="diff"&&compareResult.diff?<PrototypeImage key="diff" mime="image/png" hex={compareResult.diff} alt="Visual differences"/>:<PrototypeComparison><PrototypeImage key={"before:"+compareResult.before.revision} mime="image/png" hex={compareResult.before.hex} alt={"Revision "+compareResult.before.revision}/><PrototypeImage key={"after:"+compareResult.after.revision} mime="image/png" hex={compareResult.after.hex} alt={"Revision "+compareResult.after.revision}/></PrototypeComparison>}</>}
   </Layout>}
   {error&&<Text role="alert">{error}</Text>}
+  <DesignSurface data={system} projectId={projectId} target={id} theme={theme!=="Current"?theme:actualTheme==="dark"?"Dark":"Light"}>
   {source?<ExecutableSurface projectId={projectId} id={id} revision={revision} scenarioId={scenarioId} diagnostics={diagnostics} guides={layoutGuides} onSpatialLayouts={setSpatialLayouts} viewport={source.viewport} width={source.width} height={source.height} selecting={selecting} toggle={()=>setSelecting(v=>!v)} stop={()=>setSelecting(false)} reveal={()=>setActivity(v=>v+1)} onPresented={setShown} onError={setError} onPicked={reference=>void picked(reference)}/>:external?<ExternalPlayer projectId={projectId} value={external} presentationScreen={selected?.id} onPresented={size=>setExternalFrame(size&&extScreen?{...size,screen:extScreen.name,theme:extScreen.scenario.theme,revision}:null)} passive/>:value.externalLibrary?<ProjectLibraryVisual projectId={projectId} manifest={value.externalLibrary}/>:specimen?<NativeComponentPreview componentKey={specimen} theme={actualTheme}/>:frame?<StudioPlayer value={value} presentationScreen={frame.name} theme={actualTheme==="dark"?"Dark":"Light"}/>:saved||fixture?displayed?<PrototypeImage variant="presentation" mime={displayed.image.mime} hex={displayed.image.hex} alt={name}/>:!error&&<Text role="status">Loading preview…</Text>:value.subtype==="Study"?<StudyAlternatives projectId={projectId} value={value} onChange={()=>{}} readOnly/>:<Text role="status">No visual reference available.</Text>}
+  </DesignSurface>
  </Layout>;
 }
 

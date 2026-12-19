@@ -1,5 +1,6 @@
 import "../styles/foundation.css";
 import "../styles/architect-layout.css";
+export {DesignSurface,DesignColor,DesignFile,DesignDownload,useDesignSystem,designValues,type DesignSystem,type DesignToken} from "./DesignSurface.js";
 // Public renderer presentation API. Do not export Gallery, AppearancePreview, or icon implementation details.
 export { ApplicationFrame, ApplicationTitlebar, type WindowControls } from "./ApplicationFrame.js";
 export { ShellSurface, type ShellTheme, type ShellDensity, type ShellAccent, type ShellScale, type ShellAppearance } from "./ShellSurface.js";

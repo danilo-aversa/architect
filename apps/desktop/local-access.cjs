@@ -162,7 +162,7 @@ class LocalAccess {
      };
     }
     // Live server capabilities are authoritative even when a client caches tool descriptions.
-    if(r.method==="context.overview"&&result&&typeof result==="object"&&!Array.isArray(result))result.uiUcs={protocol:"external-ucs-v1",architectureRead:s.architectureShared,architectureWrite:s.architectureWrite,visualLab:!!s.lab,readSections:s.architectureShared?["frames","nodes","library","externalScreens","externalNodes"]:[],libraryKey:"library.external"};
+    if(r.method==="context.overview"&&result&&typeof result==="object"&&!Array.isArray(result))result.uiUcs={protocol:"external-ucs-v1",...(s.architectureShared?{foundations:"project_query view=foundations profile=summary"}:{}),architectureRead:s.architectureShared,architectureWrite:s.architectureWrite,visualLab:!!s.lab,readSections:s.architectureShared?["frames","nodes","library","externalScreens","externalNodes"]:[],libraryKey:"library.external"};
     if(r.method==="context.overview"&&result?.uiUcs)result.prototypeSource={format:"architect-source-v1",read:s.architectureShared,write:s.architectureWrite,preview:s.architectureShared&&!!s.lab};
     if(r.method==="context.overview"&&result?.prototypeSource)result.lab=previewContract(s);
     if(r.method==="context.overview"&&result?.prototypeSource&&s.repositoryScope&&s.architectureWrite)result.prototypeSource.acquisition="acquire_prototype";
@@ -171,7 +171,7 @@ class LocalAccess {
     if(r.method==="project.edit"&&!result.replayed&&result.mode!=="preview"){
      for(const [index,op] of r.params.operations.entries()){
       if(result.items?.[index]?.error)continue;
-      this.mutated({type:/^(edge|entity)\./.test(op.op)?"architecture":"knowledge",projectId:s.projectId,id:op.id,revision:result.items?.[index]?.revision});
+      this.mutated({type:/^(edge|entity|foundation)\./.test(op.op)?"architecture":"knowledge",projectId:s.projectId,id:op.id,revision:result.items?.[index]?.revision});
      }
     }
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});

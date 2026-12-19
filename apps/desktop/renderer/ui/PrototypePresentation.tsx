@@ -1,4 +1,5 @@
-import {useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent as ReactPointerEvent} from "react";
+import {GuestTheme} from "./DesignSurface.js";
+import {useContext,useCallback,useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent as ReactPointerEvent} from "react";
 import {Button} from "./Buttons.js";
 import {Icon} from "./Icon.js";
 import {FieldLabel,FieldSelect} from "./Structure.js";
@@ -31,7 +32,7 @@ export type PrototypeHost={
  onPrototypeError:(fn:(input:{guestId:number;message:string})=>void)=>()=>void;
  onPrototypeActivity:(fn:(input:{guestId:number;geometry?:boolean})=>void)=>()=>void;
 };
-type Guest=HTMLElement&{getWebContentsId():number;getURL():string};
+type Guest=HTMLElement&{insertCSS(css:string):Promise<string>;removeInsertedCSS(key:string):Promise<void>;getWebContentsId():number;getURL():string};
 export type PresentedSource={revision:string;width:number;height:number;scale:number;cssScale:number;toolchain:string;scenarios?:PreviewScenario[];scenarioId?:string};
 const shortcutKey="architect-element-picker-key";
 const shortcuts=["F1","F2","F4","F6","F7","F8","F9","Shift+F1","Shift+F2","Shift+F8"];
@@ -55,6 +56,16 @@ function MountedPrototype(props:SourceProps){
  const [board,setBoard]=useState<{width:number;height:number}|null>(null),[fit,setFit]=useState(1);
  const pendingBoard=useRef<{width:number;height:number}|null>(null);
  const mount=useRef<HTMLDivElement>(null),shield=useRef<HTMLDivElement>(null),guest=useRef<Guest|null>(null);
+ const themeCss=useContext(GuestTheme);
+ const [navigation,setNavigation]=useState(0);
+ useEffect(()=>{
+  const el=guest.current;
+  if(!el||!navigation||!themeCss)return;
+  let live=true,key="";
+  const clear=(id:string)=>{if(el.isConnected&&id)void el.removeInsertedCSS(id).catch(()=>{});};
+  void el.insertCSS(themeCss).then(v=>{if(live)key=v;else clear(v);}).catch(e=>{if(live)callbacks.current.onError(String(e));});
+  return()=>{live=false;clear(key);};
+ },[themeCss,navigation]);
  const active=useRef<Build|null>(null),desired=useRef<Build|null>(null),restore=useRef<SurfaceState|undefined>(undefined);
  const generation=useRef(0),lastPoint=useRef<{x:number;y:number}|null>(null),inspecting=useRef(false),pickEpoch=useRef(0);
  const [hit,setHit]=useState<Hit|null>(null),[status,setStatus]=useState("");
@@ -111,7 +122,7 @@ function MountedPrototype(props:SourceProps){
      const next=desired.current,guestId=activeGuest(el);if(!next||!guestId||!el||el!==guest.current)return;
      // A ready event from a superseded navigation must not relabel an older document.
      const loaded=new URL(el.getURL()),expected=new URL(next.src);if(loaded.origin!==expected.origin||loaded.pathname!==expected.pathname||loaded.search!==expected.search)return;
-     active.current=next;setBoard(pendingBoard.current);
+     active.current=next;setBoard(pendingBoard.current);setNavigation(n=>n+1);
      try{await host.prototypeShortcut({guestId,shortcut:savedShortcut()});if(restore.current)await host.prototypeSurface({projectId,id,guestId,action:"restore",state:restore.current});}catch(e){if(next===desired.current)callbacks.current.onError(String(e));}
      restore.current=undefined;void report();
     });

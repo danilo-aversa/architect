@@ -441,13 +441,19 @@ fn validate_ui_at(model:&Value,ancestors:&[String])->Result<Value>{
         ensure!(subtype=="Guideline","Quality rules require a UI Guideline");
         record["qualityRule"]=quality_rules::validate(rule)?;
     }
+    ensure!(key!="system.foundations"||ui.get("foundations").is_some(),"The project design system requires a Foundations definition");
+    if let Some(data)=ui.get("foundations"){
+        ensure!(subtype=="Design system"&&key=="system.foundations","Foundations require the project design system");
+        crate::intelligence::foundations::validate(data)?;
+        record["foundations"]=data.clone();
+    }
     result["ui"]=record;
     Ok(result)
 }
 fn validate_model(kind:&str,a:&Value)->Result<Value>{
     let empty=json!({});let model=a.get("model").filter(|v|!v.is_null()).unwrap_or(&empty);
     let prototype=kind=="UI pattern"&&model["ui"]["subtype"]=="Prototype";
-    let project_library=kind=="UI pattern"&&model["ui"]["subtype"]=="Design system"&&model["ui"].get("externalLibrary").is_some();
+    let project_library=kind=="UI pattern"&&model["ui"]["subtype"]=="Design system"&&(model["ui"].get("externalLibrary").is_some()||model["ui"].get("foundations").is_some()&&model.to_string().len()<=256*1024);
     ensure!(model.is_object()&&(prototype||project_library||serde_json::to_vec(model)?.len()<=16*1024),"Invalid or oversized architecture model");
     let result=match kind{
         "Data entity"|"Event"=>json!({"fields":model_items(model,"fields",64,&["type"],&["description"],Some("required"))?}),
@@ -588,7 +594,7 @@ pub(crate) fn save_entity_at_in(tx:&Transaction<'_>,p:&str,a:&Value,map_position
         "architecture.entity.created"
     }else{
         let old=entity(tx,p,i)?;
-        if old["model"]["ui"]["key"].as_str().is_some_and(|k|k.starts_with("component.composed.")||k.starts_with("component.external-composed.")||k=="library.external"){ensure!(old["model"]["ui"]["key"]==validated["ui"]["key"],"Reusable component identity cannot change");}
+        if old["model"]["ui"]["key"].as_str().is_some_and(|k|k.starts_with("component.composed.")||k.starts_with("component.external-composed.")||k=="library.external"||k=="system.foundations"){ensure!(old["model"]["ui"]["key"]==validated["ui"]["key"],"Reusable component identity cannot change");}
         if old["kind"]!=kind{
             let incompatible:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM architecture_edges WHERE project_id=?1 AND archived=0 AND ((cardinality_json IS NOT NULL AND (from_id=?2 OR (target_kind='entity' AND target_id=?2)) AND ?3<>'Data entity') OR (target_kind='entity' AND target_id=?2 AND relation IN ('produces','consumes') AND ?3<>'Event')))",params![p,i,kind],|r|r.get(0))?;
             ensure!(!incompatible,"Archive incompatible relationships before changing entity type");
@@ -1355,6 +1361,10 @@ fn seed_ui(c:&mut Connection,p:&str)->Result<Value>{
       ("pattern.workspace-experience-provider","WorkspaceExperienceProvider","Component","Workspace notices and operational navigation.","workspace","view","apps/desktop/renderer/ui/WorkspaceExperience.tsx"),
       ("pattern.overview-dashboard","OverviewDashboard","Component","Current work, availability, deliveries and recent activity.","workspace","view","apps/desktop/renderer/ui/OverviewDashboard.tsx"),
       ("component.outline-icon","OutlineIcon","Component","Outline rendering for workspace icons.","workspace","view","apps/desktop/renderer/ui/OutlineIcon.tsx"),
+      ("component.design-surface","DesignSurface","Component","Scope project variables, theme and exceptions to an interactive specimen.","workspace","view","apps/desktop/renderer/ui/DesignSurface.tsx"),
+      ("component.design-color","DesignColor","Component","Edit a design color with an inline swatch.","workspace","configure","apps/desktop/renderer/ui/DesignSurface.tsx"),
+      ("component.design-file","DesignFile","Component","Read a local design token or font file for preview.","workspace","configure","apps/desktop/renderer/ui/DesignSurface.tsx"),
+      ("component.design-download","DesignDownload","Component","Download generated design tokens or documentation.","workspace","configure","apps/desktop/renderer/ui/DesignSurface.tsx"),
       ("pattern.lab-inspector","LabInspector","Component","Docked and compact design information with dependency and layout tools.","workspace","inspect","apps/desktop/renderer/ui/LabLibrary.tsx"),
       ("pattern.lab-library","LabLibrary","Component","Project components and interactive specimens.","workspace","view","apps/desktop/renderer/ui/LabLibrary.tsx"),
       ("component.collection-header","CollectionHeader","Component","Collection label and icon-only creation action.","collection","create","apps/desktop/renderer/ui/Workspace.tsx"),
@@ -1720,7 +1730,7 @@ mod tests{
         let mut c=init(Connection::open_in_memory().unwrap()).unwrap();
         let p=project(&mut c);let q=project(&mut c);
         let seed=json!({"projectId":p});
-        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],144);
+        let seeded=dispatch(&mut c,"architecture.ui.seed",&seed).unwrap();assert_eq!(seeded["created"],148);
         let contract:Value=serde_json::from_str(include_str!("../../../apps/desktop/renderer/ui/contract.json")).unwrap();
         for name in contract["components"].as_array().unwrap(){let found:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=?1 AND kind='UI pattern' AND name=?2)",params![p,name.as_str().unwrap()],|r|r.get(0)).unwrap();assert!(found,"Missing UI catalogue component {}",name);}
         assert_eq!(dispatch(&mut c,"architecture.ui.seed",&seed).unwrap()["created"],0);

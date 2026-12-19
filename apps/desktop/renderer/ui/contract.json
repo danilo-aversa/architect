@@ -52,7 +52,8 @@
     "../../../../crates/core/templates/layout-patterns/contextual-workspace.json",
     "../../../../crates/core/templates/layout-patterns/canvas.json",
     "../../../../crates/core/templates/layout-patterns/gallery.json",
-    "McpStatus.ts"
+    "McpStatus.ts",
+    "DesignSurface.tsx"
   ],
   "styles": [
     "styles/foundation.css",
@@ -239,7 +240,13 @@
     "deliveryStatus",
     "prefKey",
     "readCoordination",
-    "workspaceIndexRailScope"
+    "workspaceIndexRailScope",
+    "DesignSurface",
+    "DesignColor",
+    "DesignFile",
+    "DesignDownload",
+    "useDesignSystem",
+    "designValues"
   ],
   "components": [
     "MermaidImage",
@@ -369,7 +376,11 @@
     "OutlineIcon",
     "OverviewDashboard",
     "SpatialContractProvider",
-    "WorkspaceExperienceProvider"
+    "WorkspaceExperienceProvider",
+    "DesignSurface",
+    "DesignColor",
+    "DesignFile",
+    "DesignDownload"
   ],
   "layoutClasses": [
     "ar-content-graph",
@@ -693,7 +704,30 @@
     "lab-gallery-tools",
     "lab-grid-list",
     "lab-search",
-    "lab-section-label"
+    "lab-section-label",
+    "fd-actions",
+    "fd-bar",
+    "fd-body",
+    "fd-caption",
+    "fd-card",
+    "fd-changes",
+    "fd-editor",
+    "fd-grid",
+    "fd-main",
+    "fd-nav",
+    "fd-page",
+    "fd-preview",
+    "fd-sample",
+    "fd-scenes",
+    "fd-stack",
+    "fd-stage",
+    "fd-title",
+    "fd-scale-caption",
+    "fd-type",
+    "fd-token",
+    "fd-token-line",
+    "fd-value",
+    "fd-wait"
   ],
   "classNameComponents": [
     "ConnectionDot",
@@ -813,6 +847,13 @@
     "TaskPanel",
     "TaskRelations",
     "Tool",
-    "WorkRow"
+    "WorkRow",
+    "Foundations",
+    "Choice",
+    "StyleSample",
+    "DesignExample",
+    "PreviewPanel",
+    "TokenEditor",
+    "MoodImage"
   ]
 }

@@ -1102,6 +1102,13 @@ fn projected(c: &Connection, p: &str, a: &Value, graph: &Graph) -> Result<Value>
             }
         }
         if a["pack"] == true || a["handoff"] == true {
+            if a["_grant"]["architecture"] == true && rows.iter().any(|r| r["kind"] == "UI pattern")
+            {
+                let system:Option<(String,i64,String)>=c.query_row("SELECT id,revision,coalesce(json_extract(model_json,'$.ui.foundations.direction.ai'),'') FROM architecture_entities WHERE project_id=? AND archived=0 AND json_extract(model_json,'$.ui.key')='system.foundations'",[p],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+                if let Some((id, rev, ai)) = system {
+                    meta["foundations"] = json!({"id":id,"revision":rev.to_string(),"view":"foundations","profile":"summary","guidance":context::clip(&ai,320)});
+                }
+            }
             for row in &mut rows {
                 let key = key(text(row, "domain"), text(row, "id"));
                 if let Some(profiles) = graph.specs.get(&key) {

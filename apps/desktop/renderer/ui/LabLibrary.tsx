@@ -1,3 +1,4 @@
+import {DesignSurface,useDesignSystem} from "./DesignSurface.js";
 import {useEffect,useId,useState,useRef,useLayoutEffect,type ReactNode} from "react";
 import "../styles/lab-rework.css";
 import {Button} from "./Buttons.js";
@@ -213,9 +214,11 @@ function LibrarySpecimen({selected,theme}:{selected:string;theme:"current"|"ligh
 }
 
 type LibraryRecord={id:string;name:string;uiKey?:string;uiSubtype?:string;uiSourceComponent?:boolean};
-type LibraryProps={records:LibraryRecord[];query:string;onQuery:(value:string)=>void;selected?:{id:string;name:string;key:string};onSelect:(id:string)=>void;onClear:()=>void;tools:ReactNode;children:ReactNode;more:ReactNode};
-export function LabLibrary({records,query,onQuery,selected,onSelect,onClear,tools,children,more}:LibraryProps){
- const [key,setKey]=useState(""),[theme,setTheme]=useState<"current"|"light"|"dark">("current");
+type LibraryProps={projectId:string;dark:boolean;records:LibraryRecord[];query:string;onQuery:(value:string)=>void;selected?:{id:string;name:string;key:string};onSelect:(id:string)=>void;onClear:()=>void;tools:ReactNode;children:ReactNode;more:ReactNode};
+export function LabLibrary({projectId,dark,records,query,onQuery,selected,onSelect,onClear,tools,children,more}:LibraryProps){
+ const [key,setKey]=useState(""),[theme,setTheme]=useState("current");
+ const system=useDesignSystem(projectId);
+ const selectedTheme=theme==="current"?(dark?"Dark":"Light"):theme==="light"?"Light":theme==="dark"?"Dark":theme;
  const [groups,setGroups]=useState<string[]>(["buttons"]),[closedSearch,setClosedSearch]=useState<string[]>([]),[info,setInfo]=useState(false);
  const specimen=selected&&records.some(r=>r.id===selected.id&&!r.uiSourceComponent)?libItems.find(i=>i.nativeKey===selected.key):undefined;
  const belongsToNative=(r:LibraryRecord)=>libItems.some(i=>i.nativeKey===r.uiKey);
@@ -234,10 +237,10 @@ export function LabLibrary({records,query,onQuery,selected,onSelect,onClear,tool
   {expanded&&items.map(item=>{const record=project?records.find(r=>r.id===item.key):records.find(r=>!r.uiSourceComponent&&r.uiKey===item.nativeKey);return <button key={item.key} className="lab-library-row" data-architect-id="lab.library-item" data-architect-instance={item.key} aria-current={(record&&selected?record.id===selected.id:!selected&&item.key===key)||undefined} onClick={()=>{setKey(item.key);setInfo(false);if(record)onSelect(record.id);else onClear();if(ctx.compact)ctx.showDetail()}}>{record?.name||item.name}</button>})}</section>
  })}{!allGroups.some(g=>g.items.some(match))&&<p>No matching components</p>}{more}</div>}
  detailHeader={ctx=><>{!ctx.indexVisible&&<Button presentation="icon" aria-label="Show library index" onClick={ctx.showIndex}><Icon name="next"/></Button>}<strong data-architect-id="lab.library-name">{title}</strong><div className="lab-library-tools">
- {specimen&&<select className="lab-select" aria-label="Specimen theme" value={theme} onChange={e=>setTheme(e.target.value as typeof theme)}>{["current","light","dark"].map(v=><option key={v}>{v}</option>)}</select>}
+ {specimen&&<select className="lab-select" aria-label="Specimen theme" value={theme} onChange={e=>setTheme(e.target.value as typeof theme)}>{["current","light","dark",...(system?.themes||[]).filter(n=>!["Light","Dark"].includes(n))].map(v=><option key={v}>{v}</option>)}</select>}
  <Button presentation="icon" aria-label="Component details" aria-pressed={info} onClick={()=>setInfo(v=>!v)}><Icon name="info"/></Button>{tools}</div></>}>
  {info&&<section className="lab-detail-section"><h3>Component details</h3><p>{title}</p><p>{selected?.key||specimen?.nativeKey||specimen?.group}</p>{selected&&<code>{selected.id}</code>}</section>}
- {specimen?<LibrarySpecimen selected={specimen.key} theme={theme}/>:children}
+ {specimen?<DesignSurface data={system} projectId={projectId} target={selected?.id} theme={selectedTheme}><LibrarySpecimen selected={specimen.key} theme={theme==="current"?"current":selectedTheme==="Light"?"light":"dark"}/></DesignSurface>:children}
  </MasterDetail>;
 }
 
