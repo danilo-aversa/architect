@@ -1,3 +1,4 @@
+import {useLabIndex} from "./LabIndex.js";
 import {DesignSurface,useDesignSystem} from "./DesignSurface.js";
 import {useEffect,useId,useState,useRef,useLayoutEffect,type ReactNode} from "react";
 import "../styles/lab-rework.css";
@@ -214,13 +215,19 @@ function LibrarySpecimen({selected,theme}:{selected:string;theme:"current"|"ligh
 }
 
 type LibraryRecord={id:string;name:string;uiKey?:string;uiSubtype?:string;uiSourceComponent?:boolean};
-type LibraryProps={projectId:string;dark:boolean;records:LibraryRecord[];query:string;onQuery:(value:string)=>void;selected?:{id:string;name:string;key:string};onSelect:(id:string)=>void;onClear:()=>void;tools:ReactNode;children:ReactNode;more:ReactNode};
-export function LabLibrary({projectId,dark,records,query,onQuery,selected,onSelect,onClear,tools,children,more}:LibraryProps){
+type LibraryProps={archived:boolean;onReload:()=>void;projectId:string;dark:boolean;records:LibraryRecord[];query:string;onQuery:(value:string)=>void;selected?:{id:string;name:string;key:string};onSelect:(id:string,edit?:boolean)=>void;onClear:()=>void;tools:ReactNode;children:ReactNode;more:ReactNode};
+export function LabLibrary({archived,onReload,projectId,dark,records,query,onQuery,selected,onSelect,onClear,tools,children,more}:LibraryProps){
  const [key,setKey]=useState(""),[theme,setTheme]=useState("current");
  const system=useDesignSystem(projectId);
+ const lab=useLabIndex(projectId,"library",!archived,query,onSelect,(id,op)=>{
+  onReload();
+  if(op==="new"||op==="edit")onSelect(id,true);
+  else if(op==="rename"&&selected?.id===id)onSelect(id);
+  if(op==="remove"&&selected?.id===id)onClear();
+ });
  const selectedTheme=theme==="current"?(dark?"Dark":"Light"):theme==="light"?"Light":theme==="dark"?"Dark":theme;
  const [groups,setGroups]=useState<string[]>(["buttons"]),[closedSearch,setClosedSearch]=useState<string[]>([]),[info,setInfo]=useState(false);
- const specimen=selected&&records.some(r=>r.id===selected.id&&!r.uiSourceComponent)?libItems.find(i=>i.nativeKey===selected.key):undefined;
+ const specimen=selected&&(lab.ready?lab.rows:records).some(r=>r.id===selected.id&&!r.uiSourceComponent)?libItems.find(i=>i.nativeKey===selected.key.replace(/^component\.copy\.[0-9a-f-]{36}\./,"component.")):undefined;
  const belongsToNative=(r:LibraryRecord)=>libItems.some(i=>i.nativeKey===r.uiKey);
  const projectItems=records.filter(r=>r.uiSourceComponent||!belongsToNative(r));
  const projectGroups:LibraryGroup[]=[...new Set(projectItems.map(r=>r.uiSourceComponent&&r.uiKey?.startsWith("layout.")?"Project layouts":"Project components"))].map(name=>({id:name,name,items:projectItems.filter(r=>(r.uiSourceComponent&&r.uiKey?.startsWith("layout.")?"Project layouts":"Project components")===name).map(r=>({key:r.id,name:r.name,group:name,groupId:name}))}));
@@ -229,8 +236,8 @@ export function LabLibrary({projectId,dark,records,query,onQuery,selected,onSele
  const match=(i:LibraryItem)=>libraryMatches(i,query)||projectItems.some(r=>r.id===i.key&&r.uiKey?.includes(query))||records.some(r=>r.uiKey===i.nativeKey&&r.name.toLowerCase().includes(query.toLowerCase()));
  return <MasterDetail label="Design library" className="lab-library-shared" indexLabel="Design library index" detailLabel="Library component" detailScrollLabel="Component specimen" railScope={workspaceIndexRailScope}
  anchors={{root:"lab.library-workspace",index:"lab.library-index",indexHeader:"lab.library-rail-header",splitter:"lab.library-resizer",detail:"lab.library-detail",detailHeader:"lab.library-header",detailScroll:"lab.library-scroll",article:"lab.library-article"}}
- indexHeader={ctx=><><label className="lab-search lab-library-search"><Icon name="search"/><input data-architect-id="lab.library-search" aria-label="Search Lab" placeholder="Search library" value={query} onChange={e=>{setClosedSearch([]);onQuery(e.target.value)}}/></label><Button presentation="icon" aria-label="Hide library index" onClick={ctx.toggleIndex}><Icon name="previous"/></Button></>}
- index={ctx=><div className="lab-library-groups">{allGroups.map(g=>{
+ indexHeader={ctx=><><label className="lab-search lab-library-search"><Icon name="search"/><input data-architect-id="lab.library-search" aria-label="Search Lab" placeholder="Search library" value={query} onChange={e=>{setClosedSearch([]);onQuery(e.target.value)}}/></label>{lab.tools}<Button presentation="icon" aria-label="Hide library index" onClick={ctx.toggleIndex}><Icon name="previous"/></Button></>}
+ index={ctx=>lab.ready?lab.index(ctx,selected?.id):<div className="lab-library-groups">{allGroups.map(g=>{
   const items=g.items.filter(match);if(!items.length)return null;
   const project=projectGroups.includes(g),expanded=query?!closedSearch.includes(g.id):project?!groups.includes(g.id):groups.includes(g.id);
   return <section key={g.id} className="lab-library-category"><h2><button className="lab-library-category-toggle" data-architect-id="lab.library-group" data-architect-instance={g.id} aria-expanded={expanded} onClick={()=>{const setter=query?setClosedSearch:setGroups;setter(ids=>ids.includes(g.id)?ids.filter(i=>i!==g.id):[...ids,g.id])}}><span>{g.name}</span><Icon name={expanded?"down":"next"}/></button></h2>
@@ -239,6 +246,7 @@ export function LabLibrary({projectId,dark,records,query,onQuery,selected,onSele
  detailHeader={ctx=><>{!ctx.indexVisible&&<Button presentation="icon" aria-label="Show library index" onClick={ctx.showIndex}><Icon name="next"/></Button>}<strong data-architect-id="lab.library-name">{title}</strong><div className="lab-library-tools">
  {specimen&&<select className="lab-select" aria-label="Specimen theme" value={theme} onChange={e=>setTheme(e.target.value as typeof theme)}>{["current","light","dark",...(system?.themes||[]).filter(n=>!["Light","Dark"].includes(n))].map(v=><option key={v}>{v}</option>)}</select>}
  <Button presentation="icon" aria-label="Component details" aria-pressed={info} onClick={()=>setInfo(v=>!v)}><Icon name="info"/></Button>{tools}</div></>}>
+ {!lab.ready&&lab.error&&<p role="alert">{lab.error}</p>}
  {info&&<section className="lab-detail-section"><h3>Component details</h3><p>{title}</p><p>{selected?.key||specimen?.nativeKey||specimen?.group}</p>{selected&&<code>{selected.id}</code>}</section>}
  {specimen?<DesignSurface data={system} projectId={projectId} target={selected?.id} theme={selectedTheme}><LibrarySpecimen selected={specimen.key} theme={theme==="current"?"current":selectedTheme==="Light"?"light":"dark"}/></DesignSurface>:children}
  </MasterDetail>;

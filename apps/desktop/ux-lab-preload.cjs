@@ -87,6 +87,7 @@ function installFixture({empty=false,theme="dark",variant="normal",examples=[],f
    case"architecture.edge.create":{const e={id:a.id,fromId:a.fromId,targetId:a.targetId,relation:a.relation,rationale:a.rationale,cardinality:a.cardinality,revision:"1"};mapEdges.push(e);mapRevision++;v={...e,targetKind:"entity",projectId:p};break;}
    case"architecture.edge.archive":{mapEdges=mapEdges.filter(e=>e.id!==a.id);mapRevision++;v={id:a.id,archived:true};break;}
    case"project.query":{
+    if(a.view==="lab"){v={};break;}
     if(a.view!=="foundations"||a.profile!=="workspace"){errors.push("Unimplemented fixture query: "+a.view+" / "+a.profile);throw Error("Unexpected project query");}
     v={active:false,revision:"0",data:foundations,assets:[]};break;
    }

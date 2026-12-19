@@ -18,7 +18,7 @@ const TABLES:&[(&str,&str)]=&[
  ("architecture_map_layout","project_id=?1"),("architecture_map_nodes","project_id=?1"),
  ("documents","project_id=?1"),("document_sections","document_id IN (SELECT id FROM documents WHERE project_id=?1)"),
  ("document_history","project_id=?1"),("content_block_versions","project_id=?1"),("decision_links","project_id=?1"),("work_github_links","project_id=?1"),("ui_assets","project_id=?1"),
- ("knowledge_sharing","project_id=?1"),("semantic_links","project_id=?1"),("project_tags","project_id=?1"),("classifications","project_id=?1"),("project_edits","project_id=?1")
+ ("lab_indexes","project_id=?1"),("knowledge_sharing","project_id=?1"),("semantic_links","project_id=?1"),("project_tags","project_id=?1"),("classifications","project_id=?1"),("project_edits","project_id=?1")
 ];
 const EXCLUDED:&[&str]=&["collaboration_requests","github_links","github_pages","github_records"];
 struct Scratch(PathBuf);
@@ -55,6 +55,7 @@ pub(super) fn copy_into(source:&Connection,tx:&Transaction<'_>,p:&str,include_as
  let source_version:i64=source.query_row("PRAGMA user_version",[],|row|row.get(0))?;
  let mut counts=serde_json::Map::new();
  for (table,selection) in TABLES{
+  if source_version<29 && *table=="lab_indexes"{continue;}
   if source_version<27 && intelligence::TABLES.contains(table) {continue;}
   if source_version<26 && *table=="execution_records" {continue;}
   if source_version<21&&table.starts_with("source_"){continue;}
@@ -102,6 +103,7 @@ pub(super) fn validate_scope(c:&Connection,p:&str)->Result<()>{
  if version>=22{content_blocks::validate_package(c,p)?;}
  if version>=26{execution::validate(c,p)?;}
  if version>=27{intelligence::validate(c,p)?;}
+ if version>=29{intelligence::lab::validate(c,p)?;}
  Ok(())
 }
 pub(super) fn export(c:&Connection,p:&str,path:&Path,include_assets:bool)->Result<Value>{

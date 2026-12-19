@@ -511,6 +511,28 @@ fn active(v:&Value)->Result<()>{
 pub(super) fn root_revision(c:&Connection,p:&str)->Result<String>{
     Ok(c.query_row("SELECT root_revision FROM projects WHERE id=?",[p],|r|r.get::<_,i64>(0))?.to_string())
 }
+// Copy the existing project-owned immutable model, including its source tree.
+pub(crate) fn copy_lab(tx:&Transaction<'_>,p:&str,original:&str,copy:&str,name:&str)->Result<()> {
+    let v=entity(tx,p,original)?;
+    ensure!(v["kind"]=="UI pattern"&&v["archived"]!=true,"Expected active Lab item");
+    let mut model=v["model"].clone();
+    let ui=&mut model["ui"];
+    let key=ui["key"].as_str().unwrap_or("");
+    ensure!(!matches!(key,"library.external"|"system.foundations"),"Reserved system identity");
+    let prefix=if key.starts_with("component."){"component"}else if key.starts_with("layout."){"layout"}else{"design"};
+    let mut new_key=format!("{prefix}.copy.{copy}");
+    if key.starts_with("component.composed.") {
+        new_key=format!("component.composed.{copy}");
+    } else if let Some(component)=key.strip_prefix("component.") {
+        let base=component.strip_prefix("copy.").and_then(|v|v.split_once('.')).filter(|(id,_)|id.len()==36).map_or(component,|(_,k)|k);
+        if base.len()+new_key.len()<128 {new_key.push('.');new_key.push_str(base);}
+    }
+    ensure!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM architecture_entities WHERE project_id=? AND json_extract(model_json,'$.ui.key')=?)",params![p,new_key],|r|r.get::<_,bool>(0))?,"Lab key already exists");
+    ui["key"]=json!(new_key);
+    tx.execute(&format!("INSERT INTO architecture_entities(id,project_id,name,kind,status,description,updated_at,model_json) VALUES(?,?,?,'UI pattern','Planned',?,{NOW},?)"),params![copy,p,name,s(&v,"description")?,model.to_string()])?;
+    snapshot_record(tx,p,copy,"entity","architecture.entity.created")?;
+    Ok(())
+}
 fn snapshot_record(tx:&Transaction<'_>,p:&str,i:&str,typ:&str,action:&str)->Result<Value>{
     let v=if typ=="entity"{entity(tx,p,i)?}else{edge(tx,p,i)?};
     let revision=s(&v,"revision")?;

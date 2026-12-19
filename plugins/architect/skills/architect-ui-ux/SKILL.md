@@ -1,8 +1,10 @@
 ---
 name: architect-ui-ux
-description: Design an interface in Architect, define Foundations and design tokens, use project styles in Library and Designs, review Lab captures, edit source prototypes or acquire an application.
+description: Design an interface in Architect, define Foundations and design tokens, use project styles in Library and Designs, organize Library and Designs with folders and tags, review Lab captures, edit source prototypes or acquire an application.
 ---
 # Choose the Lab operation
+
+Before creating a component or screen, check the project index for reusable work. Follow [Lab organization](references/organization.md) for Library and Designs folders, tags, favorites, ordering and duplicates.
 
 Before creating or styling Library components or Designs screens, read the current project's Foundations and reuse its variables, components and layout. Follow [Foundations](references/foundations.md) for the MCP workflow, field-by-field design decisions, inheritance and verification. When the request includes a design system, populate the applicable sections, preview impact and audit themes before saving authorized changes. Keep narrow edits local.
 

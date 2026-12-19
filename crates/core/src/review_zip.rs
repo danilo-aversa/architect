@@ -30,6 +30,7 @@ fn fields(k: &str) -> &'static str {
         "plan/criterion" => "outcomeId statement scope verificationBasis evidenceKind refs",
         "plan/increment" => "order title usableOutcome refs",
         "plan/dependency" => "predecessorWorkId successorWorkId rationale",
+        "lab/library" | "lab/designs" => "nodes",
         "semantic/tags" => "name",
         "semantic/links" => "detail",
         "semantic/classifications" => "data",
@@ -66,6 +67,8 @@ pub(super) fn files(c: &Connection, p: &str) -> Result<Files> {
         ("/architecture/entities", "architecture/entities"),
         ("/architecture/relationships", "architecture/relationships"),
         ("/semanticLinks", "semantic/links"),
+        ("/labLibrary","lab/library"),
+        ("/labDesigns","lab/designs"),
         ("/projectTags", "semantic/tags"),
         ("/classifications", "semantic/classifications"),
         ("/registers", "registers"),
@@ -333,6 +336,7 @@ fn apply(
         "registers/rows" => {
             registers::review(tx, p, id(&v, "registerId")?, &v, new)?;
         }
+        "lab/library" | "lab/designs" => intelligence::lab::import(tx,p,&k[4..],&v,new)?,
         "semantic/tags" | "semantic/classifications" | "semantic/links" => {
             let mut a = json!({"id":v["id"],"revision":v["revision"]});
             match k {
@@ -416,7 +420,7 @@ fn apply(
     }
     Ok(())
 }
-const ORDER: [&str; 19] = [
+const ORDER: [&str; 21] = [
     "knowledge/collections",
     "knowledge/records",
     "knowledge/placements",
@@ -436,6 +440,8 @@ const ORDER: [&str; 19] = [
     "semantic/tags",
     "semantic/classifications",
     "semantic/links",
+    "lab/library",
+    "lab/designs",
 ];
 pub(super) fn run(c: &mut Connection, m: &str, a: &Value) -> Result<Value> {
     let path = Path::new(field(a, "path", 16384, true)?);

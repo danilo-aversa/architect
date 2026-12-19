@@ -10,14 +10,14 @@ import {
   LoaderCircle, Map, Maximize, Menu, MessagesSquare, Minimize,
   Minus, Moon, MousePointer2, Network, PanelsTopLeft, Pin,
   Play, Plus, RefreshCw, Save, Search, Settings,
-  Square, SquarePen, Sun, Trash2, TriangleAlert, Undo2,
+  Star, Square, SquarePen, Sun, Trash2, TriangleAlert, Undo2,
   Unlink, Upload, X,
 } from "lucide-react";
 
 export const icons = {
   panelClose: PanelLeftClose, panelOpen: PanelLeftOpen,
   outlineClose: PanelRightClose, outlineOpen: PanelRightOpen,
-  grip: GripVertical, picker: MousePointer2, folder: Folder, folderOpen: FolderOpen, file: File,
+  star: Star, grip: GripVertical, picker: MousePointer2, folder: Folder, folderOpen: FolderOpen, file: File,
   copy: Copy, save: Save, edit: SquarePen, remove: Trash2,
   success: CircleCheck, error: CircleX, help: CircleQuestionMark, bell: Bell,
   clock: Clock, map: Map, view: Eye, settings: Settings,

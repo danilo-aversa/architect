@@ -26,6 +26,13 @@ with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
     op("register.row.add",registerId=t,rowId=r)
     op("register.cell.set",registerId=t,rowId=r,columnId=k,revision="0",value="Original")
     op("execution.update",projectRef=op("execution.status")["projectRef"],requestId=uid(),operations=[dict(op="createPlan",id=plan,productGoal="Goal",targetDescription="Target",constraints="Offline")])
+    label,library=uid(),uid()
+    grant=dict(transport="desktop",architecture=True,architectureWrite=True,write=True)
+    op("architecture.save",id=library,name="Panel",description="",status="Planned",kind="UI pattern",model=dict(ui=dict(key="component.panel",subtype="Component",provenance="Declared")))
+    op("project.edit",requestId=uid(),_grant=grant,operations=[
+        dict(op="lab.folder",profile="library",id=label,name="Panels",indexRevision="0"),
+        dict(op="lab.move",profile="library",id=library,parentId=label,indexRevision="1"),
+        dict(op="lab.tags",profile="library",id=library,classificationRevision="0",tags=["Desktop"],indexRevision="2")])
     full=str(root/"full.zip")
     op("review.export",path=full)
     assert op("review.preview",path=full)["changed"]==0
@@ -39,9 +46,13 @@ with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
     assert preview["fresh"]
     other("review.apply",path=full,token=preview["token"],backupPath=str(root/uid()))
     assert other("note.get",projectId=p,id=n)["body"]=="First"
+    def restored():
+        return {v["id"]:v for v in other("project.query",projectId=p,_grant=grant,view="lab",profile="library")["items"]}
+    assert restored()[library]["parentId"]==label and restored()[library]["tags"]==["Desktop"]
     delta=str(root/"delta.zip")
     with zipfile.ZipFile(full) as z:
         def get(name):return json.loads(z.read(name))
+        layout=get(f"lab/library/{p}.json")
         a=get(f"knowledge/records/{n}.json")
         b=get(f"tasks/{w}.json")
         row=get(f"registers/rows/{t}-{r}.json")
@@ -53,6 +64,12 @@ with tempfile.TemporaryDirectory() as d, contextlib.ExitStack() as stack:
             for v in items:
                 data=v["data"]
                 z.writestr(v["type"]+"/"+(t+"-" if "registerId" in data else "")+data["id"]+".json",json.dumps(v))
+    next(v for v in layout["data"]["nodes"] if v["id"]==label)["folder"]="Panels revised"
+    write(layout)
+    preview=other("review.preview",projectId=p,path=delta)
+    assert preview["changed"]==1 and not preview["conflicts"]
+    other("review.apply",projectId=p,path=delta,token=preview["token"],backupPath=str(root/uid()))
+    assert restored()[label]["name"]=="Panels revised"
     a["data"]["body"]="Second"
     b["data"]["title"]="Revised"
     row["data"]["cells"][0]["value"]="Edited"

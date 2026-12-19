@@ -101,7 +101,7 @@ fn one(c: &Connection, p: &str, g: &Value, k: &str, i: &str) -> Result<()> {
     ensure!(found, "Endpoint unavailable");
     Ok(())
 }
-fn tag_ids(c: &Connection, p: &str) -> Result<BTreeMap<String, Value>> {
+pub(super) fn tag_ids(c: &Connection, p: &str) -> Result<BTreeMap<String, Value>> {
     let mut q = c.prepare(
         "SELECT id,name,revision FROM project_tags WHERE project_id=? ORDER BY normalized",
     )?;

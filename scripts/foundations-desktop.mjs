@@ -36,7 +36,7 @@ try{
  });
  await page.exposeFunction("foundationCall",(method,params)=>{
   if(method==="project.query"||method==="project.edit")return core.call(method,{...params,projectId,_grant:{transport:"desktop",direction:true,write:true,architecture:true,architectureWrite:true,collaboration:true,plan:true}});
-  assert.match(method,/^(architecture\.(list|get|edges))$/);
+  assert.match(method,/^(architecture\.(list|get|edges|revision))$/);
   return core.call(method,{...params,projectId});
  });
  await page.addInitScript(installFixture,{theme:"dark"});
@@ -46,7 +46,7 @@ try{
    const listeners=new Set();
    window.architect.onArchitectureChanged=fn=>{listeners.add(fn);return()=>listeners.delete(fn);};
    window.notifyDesign=event=>listeners.forEach(fn=>fn({...event,projectId:"00000000-0000-4000-8000-000000000001"}));
-   window.architect.call=(method,args)=>/^(project\.(query|edit)|architecture\.(list|get|edges)$)/.test(method)?window.foundationCall(method,args):fallback(method,args);
+   window.architect.call=(method,args)=>/^(project\.(query|edit)|architecture\.(list|get|edges|revision)$)/.test(method)?window.foundationCall(method,args):fallback(method,args);
   },{once:true});
  });
  await page.goto("http://localhost/index.html");
@@ -161,8 +161,49 @@ try{
   await page.locator('[data-native-component="component.'+name+'"]').waitFor();
  }
  await field("Search Lab").fill("");
+ const rail=page.locator(".lab-index");
+ const indexed=name=>rail.getByRole("button",{name,exact:true});
+ const organize=async(target,name)=>{
+  await target.click({button:"right"});
+  await page.getByRole("menuitem",{name,exact:true}).click();
+ };
+ const saveName=async name=>{
+  const modal=page.getByRole("dialog").last();
+  await modal.getByRole("textbox").fill(name);
+  await modal.getByRole("button",{name:"Save",exact:true}).click();
+  await modal.waitFor({state:"hidden"});
+ };
+ await click("New folder");await saveName("Controls");
+ await indexed("Example button").dragTo(indexed("Controls"));
+ await rail.locator("li li").getByRole("button",{name:"Example button",exact:true}).waitFor();
+ await click("Search current folder");
+ await field("Search Lab").fill("design-download");
+ assert.equal(await indexed("design-download").count(),0);
+ await click("Search current folder");
+ await indexed("design-download").waitFor();
+ await field("Search Lab").fill("");
+ await organize(indexed("Example button"),"Edit tags");await saveName("Desktop, Input");
+ await rail.getByLabel("Filter by tag").selectOption("Desktop");
+ await organize(indexed("Example button"),"Add to favorites");
+ await rail.locator("button .lucide-star").last().waitFor();
+ await click("Favorites");
+ await indexed("Example button").waitFor();
+ await snap("library-organized");
+ await rail.getByRole("button",{name:"All",exact:true}).click();
+ await organize(indexed("Controls"),"Duplicate");await saveName("More controls");
+ await indexed("More controls").waitFor();
  await tab("Designs");
- await page.getByRole("button",{name:/^Example screen/}).first().click();
+ await click("New folder");await saveName("Onboarding");
+ await rail.getByRole("button",{name:"All",exact:true}).click();
+ const galleryCard=page.locator(".lab-card-menu").first();
+ await galleryCard.dragTo(indexed("Onboarding"));
+ await rail.locator("li li").getByRole("button",{name:"Example screen",exact:true}).waitFor();
+ await organize(galleryCard,"Edit tags");await saveName("Desktop");
+ await rail.getByLabel("Filter by tag").selectOption("Desktop");
+ await galleryCard.locator(".studio-frame").first().waitFor();
+ await snap("gallery");
+ await galleryCard.getByRole("button").first().click();
+
  await page.getByRole("heading",{name:"Saved concept preview"}).first().waitFor();
  await field("Design theme").selectOption("Sunrise");
  await page.waitForFunction(()=>getComputedStyle(document.querySelector(".studio-frame")).getPropertyValue("--color-accent").trim()==="#117799");
@@ -171,6 +212,20 @@ try{
  await change({overrides:{[(await core.call("architecture.list",{projectId,domain:"ui",subtype:"Prototype"})).items[0].id]:{"color.accent":"#226633"}}});
  await page.waitForFunction(()=>getComputedStyle(document.querySelector(".studio-frame")).getPropertyValue("--color-accent").trim()==="#226633");
  await snap("design");
+ await click("Back to design gallery");
+ await click("New screen");await saveName("Welcome page");
+ await field("Architecture name").waitFor();
+ assert.equal(await field("Architecture name").inputValue(),"Welcome page");
+ await snap("new-screen");
+ await click("Back to design gallery");
+ await rail.getByRole("button",{name:"All",exact:true}).click();
+ await indexed("Welcome page").waitFor();
+ await tab("Library");
+ await click("New component");await saveName("My panel");
+ await field("Architecture name").waitFor();
+ assert.equal(await field("Architecture name").inputValue(),"My panel");
+ await click("Back to Library");
+ await indexed("My panel").waitFor();
  assert.deepEqual(errors,[]);
  console.log("PASS Foundations · project styles, light and dark, preview, versions, exports, Library and Designs");
 }catch(error){

@@ -171,7 +171,7 @@ class LocalAccess {
     if(r.method==="project.edit"&&!result.replayed&&result.mode!=="preview"){
      for(const [index,op] of r.params.operations.entries()){
       if(result.items?.[index]?.error)continue;
-      this.mutated({type:/^(edge|entity|foundation)\./.test(op.op)?"architecture":"knowledge",projectId:s.projectId,id:op.id,revision:result.items?.[index]?.revision});
+      this.mutated({type:/^(edge|entity|foundation|lab)\./.test(op.op)?"architecture":"knowledge",projectId:s.projectId,id:op.id,revision:result.items?.[index]?.revision});
      }
     }
     if(writes.has(r.method))this.mutated({type:"knowledge",projectId:s.projectId,id:result.id,revision:result.revision});

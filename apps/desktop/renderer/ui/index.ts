@@ -45,5 +45,6 @@ export {prefKey,deliveryStatus} from "./OperationalModel.js";
 export {assignedIds,readCoordination} from "./Supervision.js";
 export {OverviewDashboard} from "./OverviewDashboard.js";
 export {MasterDetail,workspaceIndexRailScope,SpatialContractProvider} from "./MasterDetail.js";
+export {useLabIndex} from "./LabIndex.js";
 export {LabLibrary,LabInspector} from "./LabLibrary.js";
 export type {McpStatus} from "./McpStatus.js";

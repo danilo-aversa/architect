@@ -68,7 +68,7 @@ export function RecordIndexRegion({children,disabled,onFiles}:{
 }
 
 export type TreeNode={id:string;label:string;icon?:IconName;children?:readonly TreeNode[];selectable?:boolean;disabled?:boolean;group?:boolean;defaultExpanded?:boolean};
-export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,revealId,fileTree=false,searching=false,onMove,recordMenu,onFiles}:{onFiles?:(id:string,files:File[])=>void;recordMenu?:(id:string)=>ContextMenuItem[];fileTree?:boolean;searching?:boolean;onMove?:(source:string,target:string,after:boolean)=>void;nodes:readonly TreeNode[];selected:string;onSelect:(id:string)=>void;label?:string;storageKey?:string;revealId?:string}){
+export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,revealId,fileTree=false,organizeFolders=false,searching=false,onMove,recordMenu,onFiles}:{onFiles?:(id:string,files:File[])=>void;recordMenu?:(id:string)=>ContextMenuItem[];fileTree?:boolean;organizeFolders?:boolean;searching?:boolean;onMove?:(source:string,target:string,after:boolean,inside?:boolean)=>void;nodes:readonly TreeNode[];selected:string;onSelect:(id:string)=>void;label?:string;storageKey?:string;revealId?:string}){
  const [remembered,setRemembered]=useState<Record<string,boolean>>(()=>{
   try{return storageKey?JSON.parse(localStorage.getItem(storageKey)??"{}") as Record<string,boolean>:{};}catch{return {};}
  });
@@ -87,10 +87,11 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,r
   if(!fileTree||(!onMove&&!onFiles))return {};
   function destination(event:React.DragEvent<HTMLButtonElement>){
    const bounds=event.currentTarget.getBoundingClientRect();
-   return node.group?"inside" as const:event.clientY<bounds.top+bounds.height/2?"before" as const:"after" as const;
+   const part=(event.clientY-bounds.top)/bounds.height;
+   return node.group&&(!organizeFolders||part>=.25&&part<=.75)?"inside" as const:event.clientY<bounds.top+bounds.height/2?"before" as const:"after" as const;
   }
   return {
-   draggable:!!onMove&&!node.group,
+   draggable:!!onMove&&(!node.group||organizeFolders),
    "data-drop":over?.id===node.id?over.edge:undefined,
    onDragStart:(event:React.DragEvent<HTMLButtonElement>)=>{
     event.dataTransfer.effectAllowed="move";
@@ -106,7 +107,7 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,r
      if(allowed&&over?.id!==node.id)setOver({id:node.id,edge:"inside"});
      return;
     }
-    if(!drag||drag===node.id)return;
+    if(drag===node.id||(!drag&&!(organizeFolders&&event.dataTransfer.types.includes("application/x-architect-lab"))))return;
     event.preventDefault();event.dataTransfer.dropEffect="move";
     const edge=destination(event);
     if(over?.id!==node.id||over.edge!==edge)setOver({id:node.id,edge});
@@ -121,10 +122,12 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,r
      if(!node.group&&!node.disabled)onFiles?.(node.id,Array.from(event.dataTransfer.files));
      return;
     }
-    if(!drag||drag===node.id)return;
+    const source=drag||(organizeFolders&&event.dataTransfer.getData("application/x-architect-lab"));
+    if(!source||source===node.id)return;
     event.preventDefault();
-    if(node.group)expand(node.id,true);
-    onMove?.(drag,node.id,destination(event)==="after");finishDrag();
+    const edge=destination(event);
+    if(edge==="inside")expand(node.id,true);
+    onMove?.(source,node.id,edge==="after",edge==="inside");finishDrag();
    }
   };
  }
@@ -136,7 +139,7 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,r
      if(open)next.add(node.id);else next.delete(node.id);
      setSearchClosed(next);
     }else expand(node.id,!open);
-    if(!open)onSelect(node.id);
+    if(!open||organizeFolders)onSelect(node.id);
     return;
    }
    if(branch)expand(node.id,true);
@@ -153,7 +156,7 @@ export function TreeView({nodes,selected,onSelect,label="Hierarchy",storageKey,r
   return <ul>{items.map(node=>{
    if(fileTree && node.group){
     const open=searching?!searchClosed.has(node.id):remembered[node.id]??!!(node.defaultExpanded||includesSelection(node));
-    return <li key={node.id}>{leaf(node,false,open)}
+    return <li key={node.id}>{organizeFolders&&recordMenu?<ContextMenu label={node.label} items={recordMenu(node.id)} focusable={false}>{leaf(node,false,open)}</ContextMenu>:leaf(node,false,open)}
      {open&&!!node.children?.length&&render(node.children)}
     </li>;
    }

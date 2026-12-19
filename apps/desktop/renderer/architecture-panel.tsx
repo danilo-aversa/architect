@@ -1,5 +1,5 @@
 import {Foundations} from "./foundations.js";
-import {LabLibrary} from "./ui/index.js";
+import {LabLibrary,useLabIndex,MasterDetail,workspaceIndexRailScope} from "./ui/index.js";
 import { StudioPlayer,studioFrames,exportCompositionSource,catalogueComposition,renderComposition,linkCompositionSource,NativeComponentPreview,hasNativeSpecimen,StudioWindow,type CatalogueCompositionData,type StudioDocument,type ArchitectShellChrome, ArchitectureGraph, MarkdownView, PrototypeImage, SelectableCard, type GraphViewBookmark, type MapNode, type MapEdge, type MapPosition, ModalWindow, ButtonGroup, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, GraphNodeCard, EmptyState, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody, ActionMenu } from "./ui/index.js";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {orderMap,projectGraph,expandGroupMove} from "./architecture-map-model";
@@ -307,13 +307,17 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
   return()=>{live=false;clearTimeout(timer);};
  },[projectId,gallery,galleryQuery,galleryEpoch]);
 
- const visibleGalleryRecords=useMemo(()=>[...(galleryPages.Study?.items??[]),...(galleryPages.Prototype?.items??[])]
-  .sort((a,b)=>(b.updatedAt??"").localeCompare(a.updatedAt??"")||a.name.localeCompare(b.name)),[galleryPages]);
+ const designIndex=useLabIndex(projectId,"designs",gallery,galleryQuery,id=>void select(id),(id,op)=>{
+  setGalleryEpoch(v=>v+1);
+  if(op==="new"||op==="edit")void select(id,true);
+ });
+ const visibleGalleryRecords=useMemo(()=>designIndex.ready?designIndex.rows.filter(item=>!item.folder):[...(galleryPages.Study?.items??[]),...(galleryPages.Prototype?.items??[])]
+  .sort((a,b)=>(b.updatedAt??"").localeCompare(a.updatedAt??"")||a.name.localeCompare(b.name)),[galleryPages,designIndex.ready,designIndex.rows]);
 
  const matchesGallery=(entry:GalleryRequest)=>entry.projectId===projectId&&entry.theme===galleryTheme&&visibleGalleryRecords.some(item=>item.id===entry.id&&item.revision===entry.revision);
  const nextReference=galleryQueue.find(matchesGallery);
  useEffect(()=>{setGalleryQueue(queue=>queue.filter(matchesGallery));},[projectId,galleryTheme,visibleGalleryRecords]);
- function queueGalleryReference(item:Entity){
+ function queueGalleryReference(item:Pick<Entity,"id"|"revision">){
   const revision=item.revision,old=galleryReferences[item.id];
   if(!revision||old?.revision===revision&&old.projectId===projectId&&old.theme===galleryTheme)return;
   setGalleryQueue(queue=>queue.some(entry=>entry.projectId===projectId&&entry.id===item.id&&entry.revision===revision&&entry.theme===galleryTheme)?queue:[...queue,{projectId,id:item.id,revision,theme:galleryTheme}]);
@@ -385,9 +389,9 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  async function loadEdges(id:string,offset=0,includeOld=oldEdges){
    const t=++edgeTicket.current;try{const p=await api.call<Page<Edge>>("architecture.edges",{projectId,entityId:id,archived:includeOld,limit:20,offset});if(t===edgeTicket.current){setEdges(v=>offset?[...v,...p.items]:p.items);setEdgeMore(p.nextOffset);}}catch(e){if(t===edgeTicket.current)setError(err(e));}
  }
- async function select(id:string){
+ async function select(id:string,edit=false){
    if(!canLeave())return;setMapMode(false);clean();setError("");setMessage("");const t=++detailTicket.current;setOldEdges(false);
-   try{const r=await api.call<Entity>("architecture.get",{projectId,id});if(t===detailTicket.current){const nextDomain=r.kind==="UI pattern"?"ui":"model";if(nextDomain!==domain){onOpenDomain(nextDomain,r.id,r.archived);return;}setDraft(r);if(domain==="ui")setVisualMode(defaultUiView(r.model?.ui));await loadEdges(id,0,false);}}catch(e){if(t===detailTicket.current)setError(err(e));}
+   try{const r=await api.call<Entity>("architecture.get",{projectId,id});if(t===detailTicket.current){const nextDomain=r.kind==="UI pattern"?"ui":"model";if(nextDomain!==domain){onOpenDomain(nextDomain,r.id,r.archived);return;}setDraft(r);if(edit){setEntityEditing(true);setVisualMode("details");}else if(domain==="ui")setVisualMode(defaultUiView(r.model?.ui));await loadEdges(id,0,false);}}catch(e){if(t===detailTicket.current)setError(err(e));}
  }
  useEffect(()=>{if(initialEntityId)void select(initialEntityId);return()=>{detailTicket.current++;edgeTicket.current++;inspectTicket.current++;};},[projectId,initialEntityId]);
  useEffect(()=>{
@@ -523,18 +527,17 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
   tabs={{label:"Lab views",active:"catalogue:foundations",tabs:labTabs,onSelect:id=>catalogueAction(id)}}>
   <Foundations key={projectId} projectId={projectId} dark={chrome.darkTheme} onDirty={setDirty} onBusy={setBusy}/>
  </WorkspacePage>;
- if(gallery){
-  const cards=visibleGalleryRecords.filter(item=>designType==="All"||(item.uiSubtype==="Study")===(designType==="Studies"));
+ if(gallery&&!entityEditing){
+  const cards=(designIndex.ready?designIndex.visible:visibleGalleryRecords).filter(item=>designType==="All"||(item.uiSubtype==="Study")===(designType==="Studies"));
 
-  return <WorkspacePage title="Lab" className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}
-   tabs={{label:"Lab views",active:"catalogue:gallery",tabs:labTabs,onSelect:id=>catalogueAction(id)}}
-   >
-   <Layout className="workspace-content gallery-content">
-    {!draft&&<Layout className="lab-gallery-tools">
+  const tools=
+   <Layout className="lab-gallery-tools">
      <Layout className="lab-search"><Icon name="search"/><FieldInput data-architect-id="lab.design-search" aria-label="Search designs" placeholder="Search designs" value={galleryQuery} onChange={e=>{galleryLoad.current++;setGalleryQuery(e.target.value)}}/></Layout>
      <Layout className="lab-filter">{["All","Screens","Studies"].map(t=><Button key={t} data-architect-id="lab.filter" data-architect-instance={t} aria-pressed={designType===t} onClick={()=>setDesignType(t)}>{t}</Button>)}</Layout>
      <Layout className="lab-gallery-end"><Button presentation="icon" aria-label="List view" aria-pressed={listDesigns} onClick={()=>setListDesigns(v=>!v)}><Icon name="menu"/></Button></Layout>
-    </Layout>}
+    </Layout>;
+  const content=
+   <Layout className="workspace-content gallery-content">
     {galleryError&&<Layout className="context-tools"><Text role="alert">{galleryError}</Text><Button icon="refresh" onClick={()=>setGalleryEpoch(v=>v+1)}>Retry</Button></Layout>}
     {draft?.model?.ui&&draft.revision?<DesignViewer key={projectId+":"+draft.id} id={draft.id} projectId={projectId} name={draft.name} revision={draft.revision} value={draft.model.ui} onDeleted={()=>{clean();setGalleryEpoch(v=>v+1);}} onOpenSource={id=>void select(id)} onBack={()=>{if(canLeave())clean();}}/>:cards.length?<Layout className="lab-gallery-content"><Layout className={listDesigns?"gallery-grid lab-grid-list":"gallery-grid"}>{cards.map(item=>{
      const reference=galleryReferences[item.id];
@@ -543,15 +546,25 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
      const pending=galleryQueue.some(entry=>entry.projectId===projectId&&entry.id===item.id&&entry.revision===item.revision&&entry.theme===galleryTheme);
      const preview=current?.image||(!current&&sameScope?.generated?sameScope.image:undefined),design=current?.design;
      const previewState=current?.status==="stale"||current?.status==="unavailable"?current.status:!current&&preview?"stale":pending?"loading":undefined;
-     return <SelectableCard key={projectId+":"+item.id+":"+item.revision+":"+galleryTheme} variant="gallery" title={item.name} icon="view" previewState={previewState}
+     return designIndex.card(item.id,<SelectableCard key={projectId+":"+item.id+":"+item.revision+":"+galleryTheme} variant="gallery" title={item.name} icon="view" previewState={previewState}
       preview={preview?<PrototypeImage key={item.revision+":"+galleryTheme+":"+preview.hex.slice(-32)} variant="thumbnail" mime={preview.mime} hex={preview.hex} alt=""/>:design?<StudioPlayer value={design} theme="Current" presentationScreen={design.initialScreen||studioFrames(design)[0].name}/>:undefined}
       disabled={busy} onVisible={()=>queueGalleryReference(item)} onSelect={()=>void select(item.id)}>
 
-     </SelectableCard>;
+     </SelectableCard>);
     })}</Layout></Layout>:!galleryError&&<WorkspaceEmpty icon="lab" message={!galleryPages.Study?"Loading designs":galleryQuery?"No matching designs":"No designs yet"} loading={!galleryPages.Study}/>}
-    {!draft&&(["Study","Prototype"] as const).map(subtype=>galleryPages[subtype]?.nextOffset!=null&&<Button icon="down" key={subtype} disabled={galleryPaging} onClick={()=>void moreGallery(subtype)}>{subtype==="Study"?"More studies":"More designs"}</Button>)}
+    {!draft&&!designIndex.ready&&(["Study","Prototype"] as const).map(subtype=>galleryPages[subtype]?.nextOffset!=null&&<Button icon="down" key={subtype} disabled={galleryPaging} onClick={()=>void moreGallery(subtype)}>{subtype==="Study"?"More studies":"More designs"}</Button>)}
     {error&&<Text role="alert">{error}</Text>}
-   </Layout>
+   </Layout>;
+  return <WorkspacePage title="Lab" className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}
+   tabs={{label:"Lab views",active:"catalogue:gallery",tabs:labTabs,onSelect:id=>catalogueAction(id)}}
+   >
+   {designIndex.inspector}
+   {draft?content:<MasterDetail label="Designs" className="lab-design-index" indexLabel="Designs index" detailLabel="Design gallery" railScope={workspaceIndexRailScope}
+    indexHeader={ctx=><><Text as="strong">Designs</Text>{designIndex.tools}<Button presentation="icon" aria-label="Hide designs index" onClick={ctx.toggleIndex}><Icon name="previous"/></Button></>}
+    index={ctx=>designIndex.index(ctx)}
+    detailHeader={ctx=><>{!ctx.indexVisible&&<Button presentation="icon" aria-label="Show designs index" onClick={ctx.showIndex}><Icon name="next"/></Button>}{tools}</>}>
+    {content}
+   </MasterDetail>}
   </WorkspacePage>;
  }
  if(domain==="ui"&&!initialSource&&!dirty&&!entityEditing){
@@ -573,22 +586,23 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
   }}));
   return <WorkspacePage title="Lab" className="architecture-dialog" onClose={onClose} canLeave={canLeave}
    tabs={{label:"Lab views",active:"catalogue:library",tabs:labTabs,onSelect:catalogueAction}}>
-   <LabLibrary projectId={projectId} dark={chrome.darkTheme} records={libraryItems} query={query} onQuery={setQuery}
+   <LabLibrary archived={archived} onReload={()=>void load()} projectId={projectId} dark={chrome.darkTheme} records={libraryItems} query={query} onQuery={setQuery}
     selected={draft?.model?.ui?{id:draft.id,name:draft.name,key:draft.model.ui.key}:undefined}
-    onSelect={id=>void select(id)} onClear={clean} tools={<ActionMenu label="Library actions" disabled={blocked} actions={actions}/>}
+    onSelect={(id,edit)=>void select(id,edit)} onClear={clean} tools={<ActionMenu label="Library actions" disabled={blocked} actions={actions}/>}
     more={more!==null&&<Button icon="down" onClick={()=>void load(more)}>More components</Button>}>
     {error&&<Text role="alert">{error}</Text>}
     {draft?.model?.ui&&draft.revision?<DesignViewer key={projectId+":"+draft.id} id={draft.id} projectId={projectId} name={draft.name} revision={draft.revision} value={draft.model.ui} onDeleted={()=>{clean();void load();}} onOpenSource={id=>void select(id)}/>:<WorkspaceEmpty icon="library" message={items.length?"Select a component":"No matching components"}/>}
    </LabLibrary>
   </WorkspacePage>;
  }
+ const labEditor=domain==="ui"&&entityEditing;
  const catalogueRail=domain==="ui"?catalogueComposition(catalogueData,"rail"):undefined;
  return <WorkspacePage title={domain==="ui"?"Lab":"Architecture"} className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}
   tabs={domain==="model"?{
    label:"Architecture views",active:mapMode?"map":"records",
    tabs:[{id:"map",label:"Map",icon:"map",disabled:busy},{id:"records",label:"Records",icon:"library",disabled:busy}],
    onSelect(id){if(id==="records")setMapMode(false);else if(canLeave()){clean();setArchived(false);setMapEditing(false);setMapMode(true);}}
-  }:{label:"Lab views",active:"catalogue:library",tabs:labTabs,onSelect:id=>catalogueAction(id)}}
+  }:{label:"Lab views",active:gallery?"catalogue:gallery":"catalogue:library",tabs:labTabs,onSelect:id=>catalogueAction(id)}}
   headerActions={domain==="model"&&<ButtonGroup label="Architecture actions">
    <Button presentation="icon" aria-label="Repository" icon="studio" onClick={onOpenRepository}/><Button presentation="icon" aria-label="GitHub" icon="github" onClick={onOpenGithub}/>
    {mapMode&&<>
@@ -596,7 +610,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    <Button presentation="icon" aria-label={mapEditing?"Explore map":"Edit map"} variant={mapEditing?"primary":"secondary"} icon={mapEditing?"view":"edit"} aria-pressed={mapEditing} disabled={busy} onClick={()=>setMapEditing(v=>!v)}/>
    </>}
   </ButtonGroup>}>
- <Layout className={mapMode&&mapRailHidden?"arch-layout arch-map-wide":"arch-layout"}>{catalogueRail?renderComposition({frame:catalogueRail.frames![0],nodes:catalogueRail.nodes,controlled:true,onAction:catalogueAction}):<Layout as="section" aria-label="Architecture records" className="arch-list" hidden={domain==="model"&&mapMode&&mapRailHidden}>
+ <Layout className={labEditor||mapMode&&mapRailHidden?"arch-layout arch-map-wide":"arch-layout"}>{labEditor?null:catalogueRail?renderComposition({frame:catalogueRail.frames![0],nodes:catalogueRail.nodes,controlled:true,onAction:catalogueAction}):<Layout as="section" aria-label="Architecture records" className="arch-list" hidden={domain==="model"&&mapMode&&mapRailHidden}>
  <CollectionHeader label={domain==="ui"?"Lab catalogue":"Entities"} addLabel="New entity" onAdd={create} disabled={blocked}>{domain==="ui"&&<Button presentation="icon" title="Import Architect UI catalogue" aria-label="Import Architect UI catalogue" disabled={blocked||dirty} onClick={()=>void mutate("architecture.ui.seed",{},async v=>{setMessage("Imported "+v.created+" catalogue entries");await load();})}><Icon name="library"/></Button>}{domain==="ui"&&<ActionMenu label="Catalogue transfer" disabled={blocked||dirty} actions={[{id:"design-pack",label:"Import Architect screen library",icon:"library",run:()=>void transferCatalogue("design-pack")},{id:"import",label:"Import catalogue bundle",icon:"file",run:()=>void transferCatalogue("import")},{id:"export",label:"Export catalogue bundle",icon:"copy",run:()=>void transferCatalogue("export")}]}/>}</CollectionHeader>
  <FieldLabel className="search"><Icon name="search"/><FieldInput aria-label={domain==="ui"?"Search Lab":"Search architecture"} placeholder={domain==="ui"?"Search Lab":"Search architecture"} value={query} onChange={e=>setQuery(e.target.value)}/></FieldLabel>
  <FieldSelect className="collection-filter" aria-label="Archived entities" disabled={busy} value={archived?"archived":"active"} onChange={e=>{setArchived(e.target.value==="archived");if(e.target.value==="archived")setMapMode(false);}}><FieldOption value="active">Active entities</FieldOption><FieldOption value="archived">Archived entities</FieldOption></FieldSelect>
@@ -613,6 +627,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
   {note&&<Layout className="arch-block"><Text as="h3">{note.title}</Text><MarkdownView source={note.body} label="Related Knowledge record"/><Button icon="next" onClick={()=>{if(canLeave())onOpenNote(note.id,note.archived);}}>Open Knowledge record</Button></Layout>}
   {inspection&&<Layout className="arch-block"><Text as="h3">{inspection.result.source.path}</Text><Text as="p">{inspection.result.state}</Text>{inspection.result.text&&<Text as="pre" className="arch-source">{inspection.result.text}</Text>}</Layout>}
  </RecordBody></>:draft?<><RecordToolbar label={(draft.archived?"Archived":draft.revision?"Revision "+draft.revision:"New entity")+(dirty?" · Unsaved":"")}>
+ {labEditor&&<Button presentation="icon" aria-label={gallery?"Back to design gallery":"Back to Library"} disabled={busy} onClick={()=>{if(canLeave()){clean();setGalleryEpoch(v=>v+1);}}}><Icon name="previous"/></Button>}
  {domain==="ui"&&<><Button aria-pressed={visualMode==="preview"} onClick={()=>setVisualMode("preview")}><Icon name="view"/>Visual</Button>{draft.model?.ui?.subtype==="Prototype"&&<Button aria-pressed={visualMode==="concept"} onClick={()=>setVisualMode("concept")}><Icon name="lab"/>Concept</Button>}<Button aria-pressed={visualMode==="details"} onClick={()=>setVisualMode("details")}><Icon name="document"/>Details</Button></>}
  {draft.revision&&domain==="ui"&&visualMode!=="details"&&<ActionMenu label="Record actions" disabled={blocked} actions={[{id:"map",label:"Relationships map",icon:"map",run:()=>{setVisualMode("details");setGraph(true);}},{id:"history",label:"Entity history",icon:"clock",run:()=>{setVisualMode("details");void showHistory();}},{id:"archive",label:draft.archived?"Restore entity":"Archive entity",icon:"archive",run:archiveEntity}]}/>}
  {draft.revision&&(domain!=="ui"||visualMode==="details")&&<><Button icon="map" onClick={()=>{setVisualMode("details");setGraph(v=>!v);}}>{graph?"Hide map":"Show map"}</Button><Button presentation="icon" aria-label="Entity history" title="Entity history" disabled={blocked} onClick={()=>{setVisualMode("details");if(history)setHistory(null);else void showHistory();}}><Icon name="clock"/></Button><Button presentation="icon" title={draft.archived?"Restore entity":"Archive entity"} aria-label={draft.archived?"Restore entity":"Archive entity"} disabled={blocked} onClick={archiveEntity}><Icon name="folder"/></Button></>}

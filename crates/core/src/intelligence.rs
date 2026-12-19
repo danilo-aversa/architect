@@ -2,6 +2,7 @@
 use super::*;
 pub(crate) mod foundations;
 mod graph;
+pub(crate) mod lab;
 mod usage;
 pub(super) mod versions;
 use sha2::{Digest, Sha256};
@@ -216,7 +217,7 @@ pub(super) fn apply(tx: &Transaction<'_>, p: &str, g: &Value, input: &Value) -> 
     a["sharedDocumentId"] = g["documentId"].clone();
     a["collaborationShared"] = g["collaboration"].clone();
     a["repositoryScope"] = g["repositoryScope"].clone();
-    let arch = op == "foundation.update" || op.starts_with("entity.") || op.starts_with("edge.");
+    let arch = op.starts_with("lab.") || op == "foundation.update" || op.starts_with("entity.") || op.starts_with("edge.");
     ensure!(
         if arch {
             g["architectureWrite"] == true
@@ -226,6 +227,7 @@ pub(super) fn apply(tx: &Transaction<'_>, p: &str, g: &Value, input: &Value) -> 
         "Operation not enabled"
     );
     let v = match op {
+        _ if op.starts_with("lab.") => return lab::write(tx,p,g,&a),
         "foundation.update" => return foundations::write(tx, p, &a),
         "baseline.create" | "baseline.remove" | "proposal.save" | "proposal.discard"
         | "proposal.merge" => return versions::write(tx, p, g, input),
@@ -491,7 +493,7 @@ fn capabilities(g: &Value) -> Value {
         fields.insert("repository".into(), json!(repository));
         fields.remove("githubScope");
     }
-    json!({"protocol":"architect-project/1","access":g,"queries":["collections","records","decisions","capabilities","search","tags","links","impact","context","path","audit","changes","handoff","templates","specs","trace","health","drift","inventory","usage","pack","versions","compare","proposal","guide","foundations"],
+    json!({"protocol":"architect-project/1","access":g,"queries":["collections","records","decisions","capabilities","search","tags","links","impact","context","path","audit","changes","handoff","templates","specs","trace","health","drift","inventory","usage","pack","versions","compare","proposal","guide","foundations","lab"],
  "domains":graph::DOMAINS,"semanticRelations":graph::RELATIONS,
  "graph":{"link.create":"fromKind,fromId,targetKind,targetId,relation; optional scope,rationale,provenance. Any two distinct visible endpoints except entity to native targets (use edge.create). contains acyclic; use decision.supersede for succession",
  "link.update":"revision, scope/rationale/provenance","link.archive / link.restore":"revision","tag.save":"name, revision on rename","tag.merge / tag.remove":"revision, targetId on merge","classify":"domain, revision=classificationRevision (0 initially), tags (UUIDs), aliases (strings) replace, metadata scalar patch, null removes",
@@ -502,7 +504,7 @@ fn capabilities(g: &Value) -> Value {
  "constraints":"From entity. produces/consumes target Event. applies-to, alternative-to, derived-from, illustrates, supersedes, conforms-to require UI pattern pairs. contains is acyclic."},
  "edit":{"requestId":"fresh UUID; reuse only for identical retry","mode":["atomic","preview","independent"],"operations":"1..100 objects with op and id (UUID), revisions are strings",
  "knowledge":{"collection.save":"name,parentId (null=root),revision for update; six levels, 256 folders, sibling names unique","collection.remove":"revision, empty leaf only","note.move":"collectionId (null=unfiled),revision=placementRevision","note.create":"title,kind,summary,body,provenance; optional occurredOn,collectionId","note.update":"revision,patch as update_knowledge","note.archive / note.restore":"revision","decision.supersede / decision.correct":"id=predecessor,revision,successorId,successorRevision,linkId,rationale or correction"},
- "architecture":{"foundation.update":"revision, draft fields from view foundations profile guide","entity.create":"kind,name,description,status,model","entity.update":"revision,patch as update_architecture_entity","edge.create":"fromId,relation,targetKind,targetId or source,rationale; optional cardinality","edge.update":"revision,rationale; optional cardinality","entity.archive / entity.restore / edge.archive / edge.restore":"revision"}},
+ "architecture":{"lab.*":"view lab profile guide for organizing Library and Designs","foundation.update":"revision, draft fields from view foundations profile guide","entity.create":"kind,name,description,status,model","entity.update":"revision,patch as update_architecture_entity","edge.create":"fromId,relation,targetKind,targetId or source,rationale; optional cardinality","edge.update":"revision,rationale; optional cardinality","entity.archive / entity.restore / edge.archive / edge.restore":"revision"}},
  "limits":{"limit":"1..100; follow nextOffset until null","budgetBytes":"default 6144, max 32768","visibility":"AI notes, shared folders and enabled domains only. Standing rules are desktop-authored."}})
 }
 pub(super) fn dispatch(c: &mut Connection, m: &str, a: &Value) -> Result<Value> {
@@ -555,6 +557,7 @@ fn query(c: &mut Connection, p: &str, a: &Value) -> Result<Value> {
 }
 fn read(c: &Connection, p: &str, a: &Value) -> Result<Value> {
     match s(a, "view")? {
+        "lab" => lab::query(c,p,a),
         "foundations" => foundations::query(c, p, a),
         "guide" => context::bounded(
             json!({
@@ -636,6 +639,8 @@ mod tests {
 /// authored data only, never per-session request fingerprints.
 pub(super) fn export(c: &Connection, p: &str, out: &mut impl Write) -> Result<()> {
     for (name,sql) in [
+  ("labLibrary","SELECT json_object('id',project_id,'revision',cast(revision AS TEXT),'nodes',json(nodes)) FROM lab_indexes WHERE project_id=? AND area='library'"),
+  ("labDesigns","SELECT json_object('id',project_id,'revision',cast(revision AS TEXT),'nodes',json(nodes)) FROM lab_indexes WHERE project_id=? AND area='designs'"),
   ("semanticLinks","SELECT json_object('id',id,'fromKind',from_kind,'fromId',from_id,'targetKind',target_kind,'targetId',target_id,'relation',relation,'detail',json(detail),'revision',cast(revision AS TEXT),'archived',archived,'createdAt',created_at,'updatedAt',updated_at) FROM semantic_links WHERE project_id=? ORDER BY id"),
   ("projectTags","SELECT json_object('id',id,'name',name,'revision',cast(revision AS TEXT)) FROM project_tags WHERE project_id=? ORDER BY id"),
   ("classifications","SELECT json_object('domain',kind,'id',id,'revision',cast(revision AS TEXT),'data',json(data)) FROM classifications WHERE project_id=? ORDER BY kind,id"),
