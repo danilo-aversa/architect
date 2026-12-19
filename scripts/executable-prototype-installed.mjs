@@ -319,6 +319,9 @@ try{
 
 
  const shell=await edit(ids.shell,null,{template:"architect-shell",key:"prototype.qa.shell",name:"QA Application Shell"});
+ // The shell template imports the production icon module. A successful runtime
+ // build proves its locked lucide-react dependency is available offline.
+ assert.ok(shell.revision,"Architect shell template must be saved");
  await open("QA Application Shell");await onRevision(shell.revision);
  const sel='[data-architect-id="project-selector"]';
  await until(()=>point(sel),"real shell selector");await click(viewer,"Fullscreen");await page.waitForFunction(()=>!!document.fullscreenElement);
