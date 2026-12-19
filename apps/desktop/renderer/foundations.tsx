@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useRef,useState} from "react";
-import {AccordionSection,Button,Checkbox,CollectionHeader,DesignColor,DesignDownload,DesignFile,DesignSurface,designValues,ExecutableSurface,FieldInput,FieldLabel,FieldOption,FieldSelect,FieldTextArea,hasNativeSpecimen,Layout,ListRow,NativeComponentPreview,PrototypeImage,SplitPane,StudioPlayer,studioFrames,Text,type DesignSystem,type DesignToken} from "./ui/index.js";
+import {Icon,MasterDetail,workspaceIndexRailScope,AccordionSection,Button,Checkbox,CollectionHeader,DesignColor,DesignDownload,DesignFile,DesignSurface,designValues,ExecutableSurface,FieldInput,FieldLabel,FieldOption,FieldSelect,FieldTextArea,hasNativeSpecimen,Layout,ListRow,NativeComponentPreview,PrototypeImage,SplitPane,StudioPlayer,studioFrames,Text,type DesignSystem,type DesignToken} from "./ui/index.js";
 import type {UiDesign} from "./ui-design.js";
 
 type Asset=NonNullable<UiDesign["assets"]>[number];
@@ -101,7 +101,7 @@ function TokenEditor({name,token,theme,values,target,draft,set,rename,remove,exc
  const override=draft.overrides[target]?.[name];
  return <Layout className="fd-token">
   <Layout className="fd-token-line">
-   <Button size="small" variant="link" aria-label={"Configure "+name} aria-expanded={open} onClick={()=>toggle(!open)}>{name}</Button>
+   <Button size="small" variant="link" aria-label={"Configure "+name} aria-expanded={open} onClick={()=>toggle(!open)} title={name}>{expanded?name:({"font.body":"Body font","font.secondary":"Secondary font","font.code":"Code font"} as Record<string,string>)[name]||title(name.replace(/^type\.[^.]+\./,"").replaceAll("."," "))}</Button>
    <Layout className="fd-value">
     {colored&&<DesignColor label={"Color "+name} value={values[name]||""} onChange={alias?undefined:change}/>}
     {alias?<Text as="small" className="muted">→ {alias} · {values[name]}</Text>:name==="density"?<Choice label={name} options={["Compact","Normal","Comfortable"]} value={value||fallback} change={change}/>:<FieldInput aria-label={name} value={value} placeholder={fallback} onChange={e=>change(e.target.value)}/>}
@@ -207,7 +207,7 @@ export function Foundations({projectId,onDirty,onBusy,dark}:Props){
  if(!draft||!data||!saved)return <Layout className="fd-wait"><Text role="status">{error||"Loading design system…"}</Text>{error&&<Button onClick={()=>reload(v=>v+1)}>Retry</Button>}</Layout>;
  const active=draft,original=saved,doc=data;
  const changes=Array.from(new Set([...Object.keys(original.data.tokens),...Object.keys(doc.tokens)])).filter(n=>!same(original.data.tokens[n],doc.tokens[n]));
- const notice=dirty?"Draft":saved.active?"Revision "+saved.revision:"Starter preset";
+ const notice=dirty?"Draft":saved.active?"Revision "+saved.revision:"";
  function update(next:DesignSystem,assets=active.assets){
   setDraft({...active,data:next,assets});setConfirm(false);fail("");notify("");
   if(!next.themes.includes(theme))setTheme("Light");
@@ -276,8 +276,7 @@ export function Foundations({projectId,onDirty,onBusy,dark}:Props){
   <CollectionHeader label={section}/>
   {section==="Direction"&&<>
    <Layout className="fd-actions">{["Studio","Editorial","Compact"].map(preset=><Button size="small" key={preset} onClick={()=>preview({preset})}>{preset}</Button>)}</Layout>
-   <Text className="muted" as="small">Try a preset in this draft. Compare before saving.</Text>
-   {directions.Direction.map(notes)}
+   <Layout className="fd-fields">{directions.Direction.map(notes)}</Layout>
    <CollectionHeader label="Moodboard" addLabel="Add reference image" disabled={busy||draft.assets.length>=12} onAdd={()=>void run(async()=>{
     const r=await window.architect.importUiImage(projectId);
     if(r&&!active.assets.some(a=>a.hash===r.hash))update(doc,[...active.assets,{hash:r.hash,caption:"",markers:[]}]);
@@ -291,15 +290,14 @@ export function Foundations({projectId,onDirty,onBusy,dark}:Props){
   {section==="Typography"&&<>
    {["font.body","font.secondary","font.code"].map(token)}
    <AccordionSection label="Local font files">
-    <Layout className="fd-stack">
-     <Choice label="Font role" options={["font.body","font.secondary","font.code"]} value={role} change={setRole}/>
-     <FieldInput aria-label="Local font family" placeholder="Family name" value={family} onChange={e=>setFamily(e.target.value)}/>
-     <Choice label="Font weight" options={["100","200","300","400","500","600","700","800","900","100 900"]} value={weight} change={setWeight}/>
+    <Layout className="fd-fields">
+     <FieldLabel className="edit-label">Role<Choice label="Font role" options={["font.body","font.secondary","font.code"]} value={role} change={setRole}/></FieldLabel>
+     <FieldLabel className="edit-label">Family<FieldInput aria-label="Local font family" placeholder="Family name" value={family} onChange={e=>setFamily(e.target.value)}/></FieldLabel>
+     <FieldLabel className="edit-label">Weight<Choice label="Font weight" options={["100","200","300","400","500","600","700","800","900","100 900"]} value={weight} change={setWeight}/></FieldLabel>
      <DesignFile label="Import font" projectId={projectId} fontName={family} fontWeight={weight} accept=".woff2,.woff,.ttf,.otf" onFile={(_,name)=>{changeToken(role,{category:"Typography",layer:"Primitive",values:{Light:name}});setFamily(name);}} onError={fail}/>
-     <Text as="small" className="muted">Font files stay on this device. Shared styles store the family name.</Text>
     </Layout>
    </AccordionSection>
-   <AccordionSection label="Generate type scale"><Layout className="fd-stack">
+   <AccordionSection label="Generate type scale"><Layout className="fd-fields">
     <FieldLabel className="edit-label">Base size (px)<FieldInput type="number" value={base} onChange={e=>setBase(e.target.value)}/></FieldLabel>
     <FieldLabel className="edit-label">Ratio<FieldInput type="number" step=".05" value={ratio} onChange={e=>setRatio(e.target.value)}/></FieldLabel>
     <Button onClick={()=>preview({scale:{name:"type",kind:"type",base:Number(base),ratio:Number(ratio)}})}>Generate scale</Button>
@@ -309,7 +307,7 @@ export function Foundations({projectId,onDirty,onBusy,dark}:Props){
    </AccordionSection>)}
   </>}
   {section==="Colors"&&<AccordionSection label="Generate palette · 50 – 950">
-   <Layout className="fd-stack">
+   <Layout className="fd-fields">
     <FieldInput aria-label="Palette name" value={scale} onChange={e=>setScale(e.target.value)}/>
     <Layout className="fd-actions"><DesignColor value={seed} label="Pick seed color" onChange={setSeed}/><FieldInput aria-label="Seed color" value={seed} onChange={e=>setSeed(e.target.value)}/></Layout>
     <Text as="small" className="muted">HEX, RGB, HSL or OKLCH</Text>
@@ -382,22 +380,24 @@ export function Foundations({projectId,onDirty,onBusy,dark}:Props){
    </>}
   </>}
  </Layout>;
- return <Layout className="fd-page">
-  <Layout className="fd-nav">
-   <CollectionHeader label="Foundations"/>
-   {sections.map(s=><ListRow key={s} label={s} selected={s===section||section==="Extract"&&s==="Import & export"} onClick={()=>navigate(s)}/>)}
-  </Layout>
-  <Layout className="fd-main">
+ return <MasterDetail label="Foundations" className="fd-page" railScope={workspaceIndexRailScope} indexLabel="Foundations index" detailLabel="Design settings"
+  indexHeader={ctx=><><Text as="strong">Foundations</Text><Button presentation="icon" aria-label="Hide foundations index" onClick={ctx.toggleIndex}><Icon name="previous"/></Button></>}
+  index={ctx=><Layout className="fd-nav">
+   {sections.map(s=><ListRow key={s} label={s} selected={s===section||section==="Extract"&&s==="Import & export"} onClick={()=>{navigate(s);if(ctx.compact)ctx.showDetail();}}/>)}
+  </Layout>}
+  detailHeader={ctx=><>
+   {!ctx.indexVisible&&<Button presentation="icon" aria-label="Show foundations index" onClick={ctx.showIndex}><Icon name="next"/></Button>}
    <Layout className="fd-bar">
-    <Choice label="Foundations section" value={section==="Extract"?"Import & export":section} options={sections} change={navigate}/>
     <Choice label="Active theme" value={theme} options={doc.themes} change={setTheme}/>
-    <Text as="small" className="muted">{notice}</Text>
+    {notice&&<Text as="small" className="muted">{notice}</Text>}
     <Layout className="fd-actions">
      {dirty&&<Button size="small" disabled={busy} onClick={()=>{if(!confirm){setConfirm(true);return;}update(original.data,original.assets);setTarget("");reload(n=>n+1);}}>{confirm?"Confirm discard":"Discard"}</Button>}
      {confirm&&<Button size="small" onClick={()=>setConfirm(false)}>Cancel</Button>}
      <Button variant="primary" size="small" disabled={busy||!dirty&&saved.active} onClick={()=>save()}>{saved.active?"Save":"Create system"}</Button>
     </Layout>
    </Layout>
+  </>}>
+  <Layout className="fd-main">
    {error&&<Text role="alert" className="task-warning">{error}</Text>}
    {status&&<Text role="status" className="muted">{status}</Text>}
    {dirty&&<AccordionSection label={"Review changes"+(changes.length?" · "+changes.length+(changes.length===1?" variable":" variables"):"")}>
@@ -417,5 +417,5 @@ export function Foundations({projectId,onDirty,onBusy,dark}:Props){
    </AccordionSection>}
    <SplitPane resizable initialPercent={52} label="Resize foundations preview" first={editor} second={<PreviewPanel section={section} projectId={projectId} draft={data} base={saved.data} theme={theme} targets={targets} target={target} choose={setTarget} fail={fail}/>}/>
   </Layout>
- </Layout>;
+ </MasterDetail>;
 }

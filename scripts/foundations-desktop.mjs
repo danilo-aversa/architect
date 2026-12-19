@@ -1,5 +1,7 @@
 // Exercise the built renderer through the real project design system.
 // The shell fixture substitutes only unrelated services and the Electron IPC transport.
+import {LocalAccess} from "../apps/desktop/local-access.cjs";
+import {openPrototypeMcp} from "./prototype-mcp-client.mjs";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {mkdir,mkdtemp,rm} from "node:fs/promises";
@@ -12,7 +14,7 @@ import {installFixture} from "./ux-fixture.mjs";
 const data=await mkdtemp(join(process.env.RUNNER_TEMP||tmpdir(),"architect-style-"));
 const core=new client.CoreClient(resolve(process.argv[2]||"target/debug/architect-core"),join(data,"project.db"));
 const root=resolve("build/renderer");
-let browser,page;const errors=[];
+let browser,page,grant,mcp;const errors=[];
 try{
  const {id:projectId}=await core.call("project.create",{name:"Timetable"});
  const component=randomUUID();
@@ -41,6 +43,9 @@ try{
  await page.addInitScript(()=>{
   window.addEventListener("DOMContentLoaded",()=>{
    const fallback=window.architect.call;
+   const listeners=new Set();
+   window.architect.onArchitectureChanged=fn=>{listeners.add(fn);return()=>listeners.delete(fn);};
+   window.notifyDesign=event=>listeners.forEach(fn=>fn({...event,projectId:"00000000-0000-4000-8000-000000000001"}));
    window.architect.call=(method,args)=>/^(project\.(query|edit)|architecture\.(list|get|edges)$)/.test(method)?window.foundationCall(method,args):fallback(method,args);
   },{once:true});
  });
@@ -67,7 +72,18 @@ try{
  assert.equal(await page.locator(".native-specimen-canvas").first().evaluate(e=>getComputedStyle(e).getPropertyValue("--color-accent").trim()),"#8034cd");
  await field("Preview target").selectOption("");
  await section("Typography");
+ await click("Local font files");await click("Generate type scale");
+ await page.waitForTimeout(300);
+ await page.locator(".fd-editor").evaluate(el=>el.parentElement.scrollTop=0);
  await snap("typography");
+ const index=await page.locator(".fd-page>.spatial-index").boundingBox();
+ const body=await page.locator(".ar-page-body:has(>.fd-page)").boundingBox();
+ assert.equal(index.x,body.x);
+ const headers=await page.locator(".fd-page>.spatial-index>.spatial-header,.fd-page>.spatial-detail>.spatial-header").evaluateAll(els=>els.map(el=>el.offsetHeight));
+ assert.equal(headers[0],headers[1]);
+ const base=await field("Base size (px)").boundingBox(),ratio=await field("Ratio").boundingBox();
+ assert.equal(base.y,ratio.y);
+ await click("Hide foundations index");await click("Show foundations index");
  await click("Create system");
  await page.getByText("Revision 1",{exact:true}).first().waitFor();
  await section("Themes");
@@ -95,7 +111,7 @@ try{
  await section("Import & export");
  await field("File format").selectOption("markdown");await click("Generate documentation");
  assert.match(await field("Export preview").inputValue(),/brand\.main/);
- await page.setViewportSize({width:720,height:790});await field("Foundations section").selectOption("Direction");
+ await page.setViewportSize({width:720,height:790});await click("Show foundations index");await section("Direction");
  await snap("direction");
  assert.ok(await page.locator(".fd-page").evaluate(el=>[el,...el.querySelectorAll(".fd-main,.fd-editor,.fd-preview")].every(e=>e.scrollWidth<=e.clientWidth+2)));
  await page.setViewportSize({width:1280,height:840});
@@ -104,6 +120,38 @@ try{
  await field("Specimen theme").selectOption("light");
  await page.waitForFunction(()=>getComputedStyle(document.querySelector(".lab-showcase .wb-button[data-variant=primary]")).backgroundColor==="rgb(128, 52, 205)");
  await snap("library");
+ const bridge=resolve(process.argv[2]||"target/debug/architect-core","../architect-mcp"+(process.platform==="win32"?".exe":""));
+ const events=[];
+ grant=new LocalAccess(core,data,bridge,()=>{},event=>events.push(event),"remote");
+ await grant.enable(projectId,true,{architectureShared:true,architectureWrite:true,remoteAcknowledged:true});
+ mcp=openPrototypeMcp(bridge,grant.path);
+ await mcp.start();await mcp.call("project_overview",{});
+ const query=(profile,extra={})=>mcp.call("project_query",{view:"foundations",profile,budgetBytes:32768,...extra});
+ const summary=await query("summary");
+ let offset=0;const tokens={};
+ do{
+  const result=await query("tokens",{detail:true,offset,limit:40});
+  for(const entry of result.items)tokens[entry.name]=entry.token;
+  offset=result.nextOffset;
+ }while(offset!=null);
+ assert.equal(Object.keys(tokens).length,summary.variables);
+ const change=async patch=>{
+  const {revision,id}=await query("summary");
+  await mcp.call("project_edit",{requestId:randomUUID(),operations:[{op:"foundation.update",id,revision,...patch}]});
+  const event=events.shift();assert.equal(event.type,"architecture");assert.equal(event.id,id);
+  await page.evaluate(e=>window.notifyDesign(e),event);
+ };
+ for(const t of Object.values(tokens))t.description="Remote "+t.category;
+ tokens["type.h2.size"].values.Sunrise="31";
+ tokens["radius.medium"].values.Light="13";
+ tokens["brand.main"].values.Light="#117799";
+ tokens["brand.main"].values.Sunrise="#117799";
+ await change({tokens,direction:{ai:"Remote style guide"}});
+ assert.equal((await query("tokens",{detail:true,limit:1})).items[0].token.description.startsWith("Remote "),true);
+ await page.waitForFunction(()=>getComputedStyle(document.querySelector(".lab-showcase .wb-button[data-variant=primary]")).backgroundColor==="rgb(17, 119, 153)");
+ assert.equal(await page.locator(".lab-showcase .wb-button[data-variant=primary]").first().evaluate(el=>getComputedStyle(el).borderTopLeftRadius),"13px");
+ console.log("Remote MCP updated",summary.variables,"tokens and Library");
+
  for(const name of specimens){
   await field("Search Lab").fill("component."+name);
   await page.locator(".lab-library-groups").getByRole("button",{name,exact:true}).click();
@@ -114,7 +162,11 @@ try{
  await page.getByRole("button",{name:/^Example screen/}).first().click();
  await page.getByRole("heading",{name:"Saved concept preview"}).first().waitFor();
  await field("Design theme").selectOption("Sunrise");
- await page.waitForFunction(()=>getComputedStyle(document.querySelector(".studio-frame")).getPropertyValue("--color-accent").trim()==="#8034cd");
+ await page.waitForFunction(()=>getComputedStyle(document.querySelector(".studio-frame")).getPropertyValue("--color-accent").trim()==="#117799");
+ const heading=page.getByRole("heading",{name:"Saved concept preview"}).first();
+ assert.equal(await heading.evaluate(el=>getComputedStyle(el).fontSize),"31px");
+ await change({overrides:{[(await core.call("architecture.list",{projectId,domain:"ui",subtype:"Prototype"})).items[0].id]:{"color.accent":"#226633"}}});
+ await page.waitForFunction(()=>getComputedStyle(document.querySelector(".studio-frame")).getPropertyValue("--color-accent").trim()==="#226633");
  await snap("design");
  assert.deepEqual(errors,[]);
  console.log("PASS Foundations · project styles, light and dark, preview, versions, exports, Library and Designs");
@@ -123,6 +175,7 @@ try{
  await page?.screenshot({path:join(process.argv[3]||data,"failure.png")}).catch(()=>{});
  throw error;
 }finally{
+ await mcp?.close();grant?.disable();
  await browser?.close();
  core.stop();
  await rm(data,{recursive:true,force:true,maxRetries:5,retryDelay:200});
