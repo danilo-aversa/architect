@@ -17,3 +17,11 @@ Retry identical intent only. If revision checks fail, refresh and reconcile. Use
 
 5. Run view audit across pages, then narrow by domain, id or ids. Review each finding in its visible scope. Never invent missing coverage or auto-resolve conflicting decisions.
 6. Reuse knownRevision on identical completed reads and known (domain:UUID to pin) on context. For changes retain scope and hashes after a complete fetch. Replace the listed buckets, dropping missing keys. Restart a stale snapshot. A reset or change of connection requires discarding previous results.
+
+## Engineering review
+
+Start with project_query view guide. Discover profiles via templates. Read specs with profile, domain, id and detail true. Extend existing records through classify at classificationRevision, with specs keyed by profile. Each value replaces one document. Preserve its other fields and rows. Null deletes that profile. Use native Architecture operations for contracts, transitions and data models. Test observations are separate from Plan evidence.
+
+Use trace for coverage, health for grouped findings and audit for individual items. drift and inventory require an authorized repository index. Report missing access and partial results. Treat signature and version mismatches as review prompts. Use pack with query or domain and id, or handoff with a task id. tokenBudget is an estimate. usage counts response bytes within the connection.
+
+Create a scoped baseline or proposal with project_edit baseline.create or proposal.save, a fresh id and a name. Proposals hold native operations. For Plan changes use plan.update with planRevision, expectedScopeRevision and operations. Read versions and proposal with versionId. Add branchId to simulate impact or health, or compare it against the current project. Use proposal.merge with the current revision and explicit zero-based indices for a requested subset. Recheck the remaining changes after a partial merge. Never interpret a simulation as a saved change to live records.

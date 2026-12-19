@@ -28,7 +28,7 @@ try{
   return url.origin==="http://localhost"&&file.startsWith(root+sep)?route.fulfill({path:file}):route.abort();
  });
  await page.exposeFunction("planCall",(method,params)=>{
-  if(method==="project.query"||method==="project.edit")return core.call(method,{...params,projectId,_grant:{write:true,architecture:true,architectureWrite:true,collaboration:true,plan:true}});
+  if(method==="project.query"||method==="project.edit")return core.call(method,{...params,projectId,_grant:{transport:"desktop",direction:true,write:true,architecture:true,architectureWrite:true,collaboration:true,plan:true}});
   assert.match(method,/^(execution\.(status|update|result|next)|work\.(list|get|save))$/);
   return core.call(method,{...params,projectId});
  });
@@ -134,6 +134,28 @@ try{
  await field("Tags (comma separated)").fill("Storage");
  await click("Save classification");
  await page.locator(".explorer-detail").getByText(/DATA-001/).waitFor();
+ await click("Engineering");
+ await field("Engineering profile").selectOption("risk");
+ await field("Probability").fill("3");
+ await field("Impact").fill("5");
+ if(process.argv[3])await page.screenshot({path:join(process.argv[3],"engineering.png")});
+ await click("Save profile");
+ await page.getByRole("button",{name:"Engineering · 1"}).waitFor();
+ await field("Project view").selectOption("specs");
+ await page.locator(".engineering-result").getByText(/Score 15/).first().waitFor();
+ await field("Project view").selectOption("health");
+ await page.getByText(/Use Check model/).waitFor();
+ await core.call("project.edit",{projectId,requestId:crypto.randomUUID(),_grant:{transport:"desktop",write:true,collaboration:true,plan:true},operations:[{op:"classify",id:task.id,revision:"2",domain:"work",specs:{requirement:{acceptance:"Survives restart"}}}]});
+ await field("Project view").selectOption("trace");
+ await field("Requirements traceability").waitFor();
+ await page.locator(".engineering-matrix").getByText("1 / 1").first().waitFor();
+ if(process.argv[3])await page.screenshot({path:join(process.argv[3],"trace.png")});
+ await field("Project view").selectOption("versions");
+ await click("New baseline or proposal");
+ await field("Version name").fill("Proof snapshot");
+ await click("Capture baseline");
+ await page.getByText("Changed items · 0",{exact:true}).first().waitFor();
+ await field("Project view").selectOption("detail");
  await click("Explore impact");
  await page.locator(".explorer-detail").getByText("Departure survives restart").first().waitFor();
  for(const width of [1240,720]){

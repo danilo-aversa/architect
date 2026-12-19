@@ -1225,6 +1225,20 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .explorer-detail :is(h2,p){margin:0}
 .explorer-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .explorer-fields>*{min-width:0}
+.engineering-stack,.engineering-step{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.engineering-stack>*,.engineering-step>*,.engineering-result{min-width:0;max-width:100%}
+.engineering-step{padding:10px 12px;border:1px solid var(--wb-border-subtle);border-radius:8px}
+.engineering-result .wb-caption{white-space:normal;overflow-wrap:anywhere}
+.engineering-stack .context-tools{flex-wrap:wrap}
+.engineering-matrix{overflow:auto;max-height:65vh}
+.engineering-matrix .ar-editable-grid{width:100%;min-width:540px}
+.engineering-matrix .ar-editable-grid thead th{min-width:0}
+.engineering-matrix .ar-editable-grid :is(th,td){vertical-align:middle;border-right:0}
+.engineering-matrix .ar-editable-grid td:first-child{width:42%;max-width:16rem}
+.engineering-matrix .wb-list-row-text strong{white-space:normal}
+.engineering-stack .wb-input,.explorer-detail>.wb-input,.explorer-index>.wb-input{width:100%;max-width:100%}
+.engineering-stack textarea{width:100%;resize:vertical}
+@media(max-width:900px){.engineering-stack .explorer-fields{grid-template-columns:minmax(0,1fr)}}
 .project-explorer .wb-accordion-content[data-expanded=true] .wb-accordion-inner{padding:12px}
 .project-explorer .wb-list-row-text strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:720px){.project-explorer{grid-template-columns:minmax(0,1fr);grid-template-rows:32% minmax(0,1fr)}.explorer-index{border-bottom:1px solid var(--wb-border-subtle)}}

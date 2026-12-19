@@ -144,7 +144,7 @@ class LocalAccess {
     const params={...supplied,projectId:s.projectId,...(blockRequest?{blockAccess}:{}),...(isRegister?{registerId}:{}),...(r.method===registerWrite?{referenceGrant:{architecture:s.architectureShared,collaboration:s.collaboration,documentId:s.documentId}}:{}),...(isDocument?{documentId:s.documentId}:{}),...((isRepository||isArchitecture)?{repositoryScope:s.repositoryScope}:{}),...(isArchitecture?{sharedDocumentId:s.documentId,collaborationShared:s.collaboration,architectureWrite:s.architectureWrite}:{}),...(isGithub?{githubScope:s.githubScope,githubEvidence:s.githubEvidence}:{})};
     // Only the live connection may supply a Plan role or worker binding.
     delete params._access;
-    if(intelligence)params._grant={...(r.method==="project.query"?{session:s.graphSession??=randomBytes(16).toString("hex")} :{}),transport:this.mode,write:s.allowWrite,architecture:s.architectureShared,architectureWrite:s.architectureWrite,
+    if(intelligence)params._grant={...(r.method==="project.query"?{session:s.graphSession??=randomBytes(16).toString("hex")} :{}),transport:this.mode,write:s.allowWrite,direction:s.direction,architecture:s.architectureShared,architectureWrite:s.architectureWrite,
      documentId:s.documentId,registerId:s.registerId,collaboration:s.collaboration,plan:s.planShared,repositoryScope:s.repositoryScope,githubScope:s.githubScope,githubEvidence:s.githubEvidence};
 
     if(plan||s.planShared&&r.method==="context.overview"){

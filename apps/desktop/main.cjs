@@ -170,7 +170,7 @@ if(!storage){
     const instance=core;
     if(m.startsWith("execution.")&&p?._access!==undefined)throw Error("Invalid desktop context");
     if(m==="project.query"||m==="project.edit"){
-      p={...p,_grant:{transport:"desktop",write:true,architecture:true,architectureWrite:true,collaboration:true,plan:true,documentId:p.documentId??null}};
+      p={...p,_grant:{transport:"desktop",write:true,direction:true,architecture:true,architectureWrite:true,collaboration:true,plan:true,documentId:p.documentId??null}};
     }
     const value=await instance.call(m,p);
     if((m==="execution.update"||m==="execution.result"||m==="execution.next"&&p.mode==="take")&&core===instance&&!storageChanging)
@@ -431,11 +431,15 @@ if(!storage){
     if(!trusted(e))throw Error("Operation not available.");
     const r=await dialog.showSaveDialog(win,{title:"Export project",defaultPath:join(paths.exports,"architect-project.json"),filters:[{name:"Architect JSON",extensions:["json"]}]});
     if(r.canceled||!r.filePath)return {exported:false};
+    if(versionId){
+      if(!trusted(e)||projectAccess.selected!==projectId)throw Error("Select the project again.");
+      return core.call("baseline.export",{projectId,versionId,path:r.filePath});
+    }
     const assets=await core.call("architecture.ui.asset.count",{projectId});let includeAssets=false;
     if(assets.count){const choice=await dialog.showMessageBox(win,{type:"question",message:"Include Lab reference images?",detail:"Images may contain private information. Export metadata only or include original image bytes.",buttons:["Metadata only","Include images","Cancel"],defaultId:0,cancelId:2});if(choice.response===2)return {exported:false};includeAssets=choice.response===1;}
     return core.call("project.export",{projectId,path:r.filePath,includeAssets});
   });
-  ipcMain.handle("architect:project-package-export",async(e,projectId)=>{
+  ipcMain.handle("architect:project-package-export",async(e,projectId,versionId)=>{
     if(!trusted(e))throw Error("Operation not available.");
     const r=await dialog.showSaveDialog(win,{title:"Export portable project",defaultPath:join(paths.exports,"architect-project.sqlite"),filters:[{name:"Architect portable project",extensions:["sqlite"]}]});
     if(r.canceled||!r.filePath)return {exported:false};

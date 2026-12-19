@@ -1,7 +1,7 @@
 // Standalone synthetic project. No installed workspace or external model.
 import assert from "node:assert/strict";
 import {randomUUID as uid} from "node:crypto";
-import {mkdtemp,rm} from "node:fs/promises";
+import {mkdtemp,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {openPrototypeMcp} from "./prototype-mcp-client.mjs";
@@ -32,7 +32,10 @@ const note=(title,kind="Requirement")=>({op:"note.create",id:uid(),title,kind,su
 const folder=(name,parentId=null)=>({op:"collection.save",id:uid(),name,parentId});
 try{
  const core=start("source.db");
- const {id:projectId}=await core.call("project.create",{name:"Observatory"});
+ const root=await mkdtemp(join(temp,"fixture-"));
+ await writeFile(join(root,"app.ts"),"import { old } from 'legacy'; export function boot(){return old();}");
+ await writeFile(join(root,"package.json"),JSON.stringify({dependencies:{example:"1.2.3"}}));
+ const {id:projectId}=await core.call("project.create",{name:"Observatory",root});
  const {m,query,edit}=await connect(core,projectId);
  const limited=await connect(core,projectId,false,"remote");
  const hidden=folder("Local plans");
@@ -138,6 +141,67 @@ try{
  await edit([{op:"entity.update",id:entity.id,revision:"1",patch:{description:"Changed"}}]);
  const changedPacket=await query("context",{id:a.id,knownRevision:packet.revision});
  assert.ok(changedPacket.items.some(n=>n.id===entity.id&&n.revision==="2"));
+ const templates=await query("templates");
+ assert.ok(templates.items.length>=22);
+ assert.ok((await query("guide")).profiles);
+ const spec=(n,specs,domain="note")=>({op:"classify",id:n.id,revision:"0",domain,specs});
+ await assert.rejects(edit([spec(sample[2],{risk:{impact:6}})]));
+ await assert.rejects(edit([spec(sample[2],{test:{rows:[{result:"Maybe"}]}})]));
+ const rule={scope:"Storage",subject:"Notes",property:"Retention",value:"1y"};
+ await edit([spec(sample[2],{decision:rule,risk:{impact:5,probability:4},test:{expected:"open",rows:[{result:"Pass"},{result:"Fail"}]}}),
+  spec(sample[3],{decision:{...rule,value:"2y"},budget:{metric:"Startup",limit:20,rows:[{measured:24}]}}),
+  spec(entity,{implementation:{path:"app.ts",symbol:"Missing",forbiddenImports:"legacy"}},"entity")]);
+ assert.equal((await query("specs",{profile:"risk",detail:true})).items[0].score,20);
+ const health=await query("health");
+ for(const type of ["decision-conflict","regression","over-budget"])assert.ok(health.items.some(v=>v.type===type),type);
+ assert.ok((await query("trace",{id:sample[0].id,detail:true})).items[0].counts.decision);
+ assert.ok((await query("pack",{query:sample[2].title,tokenBudget:1024})).items[0].engineering.test);
+ assert.ok((await query("usage")).items.some(v=>v.view==="pack"&&v.estimatedTokens>0));
+ await assert.rejects(query("drift"));
+ const base=uid(),alt=uid(),firstNew=note("Proposed A"),secondNew=note("Proposed B");
+ await edit([{op:"baseline.create",id:base,name:"Initial"},{op:"proposal.save",id:alt,name:"Alternative",operations:[firstNew,secondNew]}]);
+ assert.equal((await query("versions")).total,2);
+ assert.equal((await limited.query("versions")).total,0);
+ await assert.rejects(limited.query("proposal",{versionId:alt}));
+ assert.equal((await query("proposal",{versionId:alt,detail:true})).items[0].operation.title,firstNew.title);
+ assert.equal((await query("search",{branchId:alt,ids:[firstNew.id]})).total,1);
+ assert.equal((await query("search",{ids:[firstNew.id]})).total,0);
+ assert.equal((await query("compare",{versionId:base})).total,0);
+ assert.ok((await query("compare",{branchId:alt})).items.some(v=>v.key.endsWith(firstNew.id)));
+ await assert.rejects(edit([{op:"proposal.merge",id:alt,revision:"1",indices:[2]}]));
+ await edit([{op:"proposal.merge",id:alt,revision:"1",indices:[0]}]);
+ await assert.rejects(edit([{op:"proposal.merge",id:alt,revision:"1"}]));
+ await edit([{op:"proposal.discard",id:alt,revision:"2"}]);
+ assert.equal((await query("search",{ids:[firstNew.id,secondNew.id]})).total,1);
+ assert.ok((await query("compare",{versionId:base})).items.some(v=>v.key.endsWith(firstNew.id)));
+ const desktop=(method,params)=>core.call("project."+method,{projectId,_grant:{transport:"desktop",write:true,architecture:true,architectureWrite:true,plan:true,collaboration:true,direction:true},requestId:uid(),...params});
+ const plan=uid(),planBranch=uid();
+ const {projectRef}=await core.call("execution.status",{view:"summary",projectId});
+ await core.call("execution.update",{projectId,projectRef,requestId:uid(),operations:[{op:"createPlan",id:plan,productGoal:"Shared notes",targetDescription:"Desktop",constraints:"Local"}]});
+ const current=await desktop("query",{view:"handoff"});
+ const planOp={op:"plan.update",planRevision:current.planRevision,expectedScopeRevision:current.scopeRevision,operations:[{op:"updatePlan",id:plan,productGoal:"Collaborative notes"}]};
+ await assert.rejects(edit([{op:"proposal.save",id:planBranch,name:"Alternative plan",operations:[planOp]}]));
+ await desktop("edit",{operations:[{op:"proposal.save",id:planBranch,name:"Alternative plan",operations:[planOp]}]});
+ assert.equal((await desktop("query",{view:"handoff",branchId:planBranch})).goal,"Collaborative notes");
+ assert.equal((await desktop("query",{view:"handoff"})).goal,"Shared notes");
+ await desktop("edit",{operations:[{op:"proposal.merge",id:planBranch,revision:"1"}]});
+ assert.equal((await desktop("query",{view:"handoff"})).goal,"Collaborative notes");
+ const localBase=uid();
+ await desktop("edit",{operations:[{op:"baseline.create",id:localBase,name:"Portable"}]});
+ const frozen=join(temp,"frozen.sqlite");
+ await core.call("baseline.export",{projectId,versionId:localBase,path:frozen});
+ await start("frozen.db").call("project.package.import",{path:frozen});
+ assert.equal((await desktop("query",{view:"compare",versionId:localBase})).total,0);
+ await assert.rejects(query("compare",{versionId:localBase}));
+ await core.call("repository.scan",{projectId,full:true});
+ for(let i=0;i<200;i++){
+  if((await core.call("repository.status",{projectId})).status==="ready")break;
+  await new Promise(resolve=>setTimeout(resolve,40));
+ }
+ const inv=await desktop("query",{view:"inventory"});
+ assert.ok(inv.items.some(v=>v.title==="example"&&v.version==="1.2.3"));
+ const drift=await desktop("query",{view:"drift"});
+ for(const type of ["missing-symbol","forbidden-import"])assert.ok(drift.items.some(v=>v.type===type),JSON.stringify(drift));
  await grants[0].enable(projectId,false,{});
  const afterRevoke=await query("context",{id:a.id,knownRevision:changedPacket.revision});
  assert.ok(afterRevoke.items.every(n=>n.id!==entity.id));
@@ -154,7 +218,8 @@ try{
  const copy=start("copy.db");
  await copy.call("project.package.import",{path});
  const reopened=await connect(copy,projectId,false);
- assert.deepEqual(await reopened.query("collections"),savedTree);
+ assert.deepEqual(await reopened.query("collections"),{...savedTree,unfiled:savedTree.unfiled+1});
+ assert.equal((await reopened.query("specs",{profile:"risk"})).items[0].score,20);
  assert.equal((await reopened.query("links",{id:a.id,detail:true})).items[0].detail.rationale,"Shared constraint");
  assert.equal((await reopened.query("decisions",{id:a.id})).items[0].correction,"Wrong scope");
  console.log("PASS project edits, collection tree, 200 placements, decision history, isolation, package");

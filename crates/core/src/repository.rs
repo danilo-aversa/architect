@@ -970,7 +970,8 @@ fn file_semantics(p:&str,root:&Path,a:&Value)->Result<Value>{
 // The scope ID belongs to an attached root's cache lifetime, NOT to a scan
 // generation. It is not exposed to MCP. Changing the attachment or evicting
 // its cache invalidates a prior grant, even if a path is later reattached.
-fn share_info(c:&Connection,p:&str)->Result<Value>{
+pub(super) mod engineering;
+pub(super) fn share_info(c:&Connection,p:&str)->Result<Value>{
     let project=get_project(c,p)?;
     let root=attached(c,p)?;
     let all=lock()?;

@@ -1,7 +1,8 @@
+import {EngineeringReport,ProfileEditor,ViewSelect,useTemplates,type View} from "./engineering.js";
 import {useEffect,useRef,useState} from "react";
 import {AccordionSection,Button,CollectionHeader,FieldInput,FieldLabel,FieldOption,FieldSelect,Form,Layout,ListRow,Text,WorkspaceEmpty} from "./ui/index.js";
 
-type Node={domain:string;id:string;kind:string;title:string;revision:string;summary?:string;status?:string;superseded?:boolean;tags?:string[];aliases?:string[];classificationRevision:string;metadata?:Record<string,string|boolean|number>;distance?:number;paths?:{relation:string;incoming:boolean}[]};
+type Node={profiles?:string[];domain:string;id:string;kind:string;title:string;revision:string;summary?:string;status?:string;superseded?:boolean;tags?:string[];aliases?:string[];classificationRevision:string;metadata?:Record<string,string|boolean|number>;distance?:number;paths?:{relation:string;incoming:boolean}[]};
 type Link={id:string;revision:string;origin:string;from:string;to:string;relation:string;detail?:{scope?:string;rationale?:string}};
 type Finding={id:string;node:string;title:string;severity:string;type:string;reason:string;suggestion:string};
 type Tag={id:string;name:string;revision:string;uses:number};
@@ -22,6 +23,9 @@ export function ProjectExplorer({projectId,initialNote}:{projectId:string;initia
  const [error,setError]=useState(""),[busy,setBusy]=useState(false),[version,reload]=useState(0);
  const [native,setNative]=useState<Record<string,string[]>>({});
  const [target,setTarget]=useState(""),[targets,setTargets]=useState<Node[]>([]),[relation,setRelation]=useState("references"),[rationale,setRationale]=useState("");
+ const [view,setView]=useState<View>("detail");
+ const templates=useTemplates(projectId,setError);
+ const [selectedProfile,setSelectedProfile]=useState<string>();
  const selectedTag=tags.find(t=>t.id===tag);
  const request=useRef(0);
  const call=<T,>(view:string,params:Args={})=>window.architect.call<T>("project.query",{projectId,view,budgetBytes:32768,...params});
@@ -78,18 +82,20 @@ export function ProjectExplorer({projectId,initialNote}:{projectId:string;initia
   setBusy(true);setError("");
   try{
    await window.architect.call("project.edit",{projectId,requestId:uid(),operations,budgetBytes:32768});
-   setTarget("");setRationale("");setNewName("");setMerge("");if(operations.some(v=>v.op==="tag.merge"))setTag("");reload(n=>n+1);
-  }catch(e){setError(String(e));}finally{setBusy(false);}
+   setTarget("");setRationale("");setNewName("");setMerge("");if(operations.some(v=>v.op==="tag.merge"))setTag("");reload(n=>n+1);return true;
+  }catch(e){setError(String(e));return false;}finally{setBusy(false);}
  }
- function choose(node:Node){
+ function choose(node:Node,profile?:string){
+  setSelectedProfile(profile);
+  setView("detail");
   if(key(node)!==focus){setRelated([]);setLinks([]);}
   setError("");setTarget("");setRationale("");setActive(node);setRelation(node.domain==="entity"?"relates-to":"references");setImpact(false);
  }
- async function openNode(k:string){
+ async function openNode(k:string,profile?:string){
   const [domain,id]=k.split(":");
   try{
    const page=await call<Page<Node>>("search",{domain,ids:[id]});
-   if(page.items[0])choose(page.items[0]);
+   if(page.items[0])choose(page.items[0],profile);
   }catch(e){setError(String(e));}
  }
  function classification(n:Node,data:FormData){
@@ -136,11 +142,13 @@ export function ProjectExplorer({projectId,initialNote}:{projectId:string;initia
   </Layout>
   <Layout className="explorer-detail">
    {error&&<Text as="p" role="alert" className="task-warning">{error}</Text>}
-   {!active?<WorkspaceEmpty icon="library" message="Select an item" description="Explore shared records, related work and coverage."/>:<>
+   <ViewSelect view={view} change={setView}/>
+   {view!=="detail"?<EngineeringReport key={view} view={view} projectId={projectId} active={active} version={version} busy={busy} edit={edit} templates={templates} openNode={openNode}/>:!active?<WorkspaceEmpty icon="library" message="Select an item" description="Explore shared records, related work and coverage."/>:<>
     <Text as="small" className="muted">{[active.kind,active.superseded?"Superseded":active.status,active.metadata?.logicalId].filter(Boolean).join(" · ")}</Text>
     <Text as="h2">{active.title}</Text>
     {active.summary&&<Text as="p">{active.summary}</Text>}
     {audit&&issues.filter(v=>v.node===focus).map(v=><Layout key={v.id}><Text as="strong">{v.reason}</Text><Text as="p">{v.suggestion}</Text></Layout>)}
+    <ProfileEditor initial={selectedProfile} key={focus} projectId={projectId} active={active} version={version} busy={busy} edit={edit} templates={templates}/>
     <AccordionSection label="Classification" key={focus+":"+active.classificationRevision+":"+version}>
      <Form onSubmit={e=>{e.preventDefault();classification(active,new FormData(e.currentTarget));}}>
       <Layout className="explorer-fields">

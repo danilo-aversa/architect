@@ -1,6 +1,8 @@
 //! Bounded project reads and transactional edits over the native records.
 use super::*;
 mod graph;
+mod usage;
+pub(super) mod versions;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 
@@ -223,6 +225,8 @@ pub(super) fn apply(tx: &Transaction<'_>, p: &str, g: &Value, input: &Value) -> 
         "Operation not enabled"
     );
     let v = match op {
+        "baseline.create" | "baseline.remove" | "proposal.save" | "proposal.discard"
+        | "proposal.merge" => return versions::write(tx, p, g, input),
         "collection.save" | "collection.remove" | "note.move" => {
             let all = folders(tx, p)?;
             let moving = op == "note.move";
@@ -485,7 +489,7 @@ fn capabilities(g: &Value) -> Value {
         fields.insert("repository".into(), json!(repository));
         fields.remove("githubScope");
     }
-    json!({"protocol":"architect-project/1","access":g,"queries":["collections","records","decisions","capabilities","search","tags","links","impact","context","path","audit","changes","handoff"],
+    json!({"protocol":"architect-project/1","access":g,"queries":["collections","records","decisions","capabilities","search","tags","links","impact","context","path","audit","changes","handoff","templates","specs","trace","health","drift","inventory","usage","pack","versions","compare","proposal","guide"],
  "domains":graph::DOMAINS,"semanticRelations":graph::RELATIONS,
  "graph":{"link.create":"fromKind,fromId,targetKind,targetId,relation; optional scope,rationale,provenance. Any two distinct visible endpoints except entity to native targets (use edge.create). contains acyclic; use decision.supersede for succession",
  "link.update":"revision, scope/rationale/provenance","link.archive / link.restore":"revision","tag.save":"name, revision on rename","tag.merge / tag.remove":"revision, targetId on merge","classify":"domain, revision=classificationRevision (0 initially), tags (UUIDs), aliases (strings) replace, metadata scalar patch, null removes",
@@ -517,10 +521,49 @@ pub(super) fn dispatch(c: &mut Connection, m: &str, a: &Value) -> Result<Value> 
     if a["ids"].as_array().is_some_and(|v| v.len() > 1000) {
         bail!("Send at most 1000 IDs per query");
     }
-    if m == "project.edit" {
-        return edit(c, p, a);
+    let mut args = a.clone();
+    if args["_grant"]["transport"] == "desktop" {
+        if let Ok(info) = repository::share_info(c, p) {
+            args["_grant"]["repositoryScope"] = info["scopeId"].clone();
+        }
     }
+    if m == "project.edit" {
+        return edit(c, p, &args);
+    }
+    if let Some(tokens) = args["tokenBudget"].as_u64() {
+        ensure!(tokens >= 128, "Use a token budget of at least 128");
+        args["budgetBytes"] = json!(args["budgetBytes"]
+            .as_u64()
+            .unwrap_or(32768)
+            .min(tokens.saturating_mul(4)));
+    }
+    usage::query(c, p, &args)
+}
+fn query(c: &mut Connection, p: &str, a: &Value) -> Result<Value> {
+    let view = s(a, "view")?;
+    if matches!(view, "versions" | "proposal" | "compare") {
+        return versions::query(c, p, a);
+    }
+    if a["branchId"].is_string() {
+        let tx = c.transaction()?;
+        versions::simulate(&tx, p, a)?;
+        return read(&tx, p, a);
+    }
+    read(c, p, a)
+}
+fn read(c: &Connection, p: &str, a: &Value) -> Result<Value> {
     match s(a, "view")? {
+        "guide" => context::bounded(
+            json!({
+             "profiles":"templates lists fields and columns. project_edit classify with id, domain, revision=classificationRevision and specs:{risk:{probability:3,impact:4}}. Null deletes one profile. specs reads by profile or domain/id, detail=true includes data.",
+             "analysis":"trace linked requirements, audit review findings, health grouped counts, drift indexed implementation rules, inventory indexed npm and Cargo dependencies. Inspection only.",
+             "context":"pack by domain/id or query, depth 0..6, priority, fields, tokenBudget (~4 bytes/token) or budgetBytes. handoff uses a work id or the next task. usage returns connection counters.",
+             "versioning":"project_edit baseline.create or proposal.save with new UUID id and name. Proposal requires operations (native edits or plan.update with planRevision, expectedScopeRevision and operations). Supply revision to revise. versions lists ids. proposal with versionId and detail returns operations. Use budgetBytes=32768. Join large JSON fragments by index through last=true.",
+             "alternatives":"branchId simulates a saved proposal on current data. compare versionId vs current or against (another baseline), or compare branchId vs current. proposal.merge with id, revision, optional indices (zero-based). proposal.discard or baseline.remove require id and revision.",
+             "privacy":"MCP baselines contain a scoped manifest. Complete portable snapshots are local only."
+            }),
+            context::budget(a),
+        ),
         "capabilities" => context::bounded(capabilities(&a["_grant"]), context::budget(a)),
         "collections" => collections(c, p, a),
         "records" => {
@@ -532,7 +575,9 @@ pub(super) fn dispatch(c: &mut Connection, m: &str, a: &Value) -> Result<Value> 
         }
         "decisions" => decisions(c, p, a),
         "handoff" | "audit" | "changes" | "search" | "tags" | "links" | "impact" | "context"
-        | "path" => graph::query(c, p, a),
+        | "path" | "templates" | "specs" | "trace" | "health" | "drift" | "inventory" | "pack" => {
+            graph::query(c, p, a)
+        }
         _ => bail!("Unknown view. Request capabilities"),
     }
 }

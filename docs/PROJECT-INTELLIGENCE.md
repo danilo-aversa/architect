@@ -6,6 +6,48 @@ In Manage collections, share a folder and each of its parents to make that branc
 
 Plan supports a declared external block on an open unclaimed task. Set its cause and resumption condition. Explain the resolution when clearing it. The technical prerequisite indicator remains independent of this block. A Ready task never authorizes code execution. A criterion can specify an exact scope such as a component, candidate, dataset and environment. Record separate criteria for independently evaluated scopes. A matching scope is required in addition to the existing revision, subject and evidence checks.
 
+## Engineering and project history
+
+Open **Project intelligence** from Knowledge actions or Settings. The selector above the details switches between the current item, project reports, context tools and versions. Select an item and expand **Engineering** to add a profile. Its fields live with that item's classification. Profiles travel with structured project review ZIPs and portable project exports. They are shared information within the item's visibility scope. Keep credentials and private configuration values out of them.
+
+Use these tools during a review.
+
+- **Project health** groups findings. **Check model** locates individual records, including overlapping terms, similar titles, duplicate bodies and contradictory decision rules. Two structured rules conflict when the same scope, subject and property have different values. Resolve ambiguous findings manually.
+- **Traceability** follows visible supporting relationships from each Requirement or item carrying a requirement profile. It reports design links, tasks, latest test results and Plan evidence. Verified counts come from Plan's current candidate evaluation. An observation in a test profile never certifies a criterion. Paths stop at four hops or 256 nodes per root. Detail returns up to twelve links per column. Follow individual links for the full graph.
+- **Engineering profiles** includes requirements, decision rules, contract compatibility, test history, risks and debt. Reuse Architecture's native interfaces, contracts, data entities and state machines. Add sequence, state invariant, data flow, user flow, failure or concurrency details using ordered rows. Define database keys, references, constraints and migration steps alongside the model. Track dependencies, threats and controls, performance measurements, deployments, releases, glossary entries and assumptions in the same way.
+- **Repository drift** uses the current shared index and Architecture source evidence. Put an implementation profile on an entity. Specify a relative file or directory ending in /, optional symbol, expected file hash and comma-separated forbidden import prefixes. Findings depend on parser support. A missing symbol or contract operation warrants investigation. No source is changed or executed.
+- **Dependencies** reads indexed package.json, package-lock.json and Cargo.lock files matching the snapshot. It compares available versions and licenses with dependency profiles using exact strings. A range and a locked version may differ legitimately. Missing licenses remain unknown. The report flags partial scans, including the 8 MiB manifest and 20,000 row limits.
+- **Context pack** starts at the selected item or the highest ranked search match. **Agent handoff** uses the selected task or Plan's next task. Both carry related work, applicable rules and compact profile details. **Context usage** counts successful project queries in memory for the current connection. Four response bytes per token is an estimate. It does not measure model billing.
+
+### Baselines and alternatives
+
+In **Baselines & proposals**, capture a named baseline to preserve the portable project with its private content and Lab images. A desktop snapshot has a 256 MiB limit. Compare the structured records against the live project or another baseline. Export the frozen SQLite package for use in a separate workspace. Importing it into a workspace with that project ID will stop to protect the existing project. Snapshot history and proposals stay in the local workspace backup and are excluded from portable packages and review ZIPs.
+
+Choose **Save as proposal** in the profile editor, or supply an array of native project edits under **Proposed changes**. The simulation applies the draft to the current project inside a transaction and rolls it back. Inspect affected items and projected health. Select the operations to apply together. Dependencies must be included or already exist. Remaining operations stay in the proposal with a new revision. If target revisions have changed, refresh and reconcile before merging. Discarding a proposal leaves the current project intact.
+
+### MCP examples
+
+Use project_query with view guide for the contract and templates for field names and columns. Follow nextOffset on all pages. A classify edit replaces only the named profiles. Use null to remove one. Start from the classificationRevision in search. Each profile allows 12 KiB, up to 100 rows and 3,072 bytes per field. Total classification size is limited to 32 KiB.
+
+```json
+{
+  "requestId": "c01a63ce-6b82-43e8-90d9-60ccb68b0443",
+  "operations": [{
+    "op": "classify", "domain": "note", "id": "817f7410-82e1-4f70-a551-cbb0de079547",
+    "revision": "0",
+    "specs": {
+      "risk": {"probability": 3, "impact": 4, "mitigation": "Keep a recovery copy"},
+      "test": {"expected": "Reopen the saved document", "rows": [{"version": "2", "result": "Pass", "reference": "Run 17"}]}
+    }
+  }]
+}
+```
+
+- Query specs with profile, domain, id or query. Use detail true for fields and rows. Query trace, health, audit, drift or inventory for project reports. Query pack by domain and id or by query. tokenBudget limits bytes using the estimate above, subject to the 32 KiB ceiling. Select fewer fields or raise the budget if one item cannot fit.
+- Use project_edit with baseline.create or proposal.save, a fresh id and a name. For proposals, include operations. Revise by supplying the current revision. Group Plan changes in plan.update with planRevision, expectedScopeRevision and up to 32 outcome, criterion, increment, dependency or updatePlan operations. Plan sharing and Direction are required. Obtain current revisions from handoff. A proposal grants no additional permissions.
+- List versions, read proposal with versionId and detail true, and add branchId to impact, health or other project reads for a simulated view. Large operations use ordered JSON fragments. Set budgetBytes to 32768 and concatenate fragment values for each index through last true. Use compare with versionId for baseline against live, against for a second baseline, or branchId for a proposed alternative.
+- proposal.merge takes id, revision and optionally a zero-based array of indices. proposal.discard and baseline.remove require id and revision. MCP baselines preserve a comparison manifest for the authorized scope. Missing or newly private rows contribute only a count. Only the desktop can capture or export a full private snapshot.
+
 ## MCP contract
 
 Use the current general Local or Remote connection. Compare tools/list with project_overview().access.intelligence. Ask project_query for view capabilities once per grant. It describes architect-project/1, enabled domains, architecture constraints and mutation fields. A missing tool can indicate an old client catalog. An ACCESS_DENIED response indicates an operation outside the grant. An empty visible query cannot establish that a private object exists. Do not retry on a different connection to widen scope. Worker connections retain the assignment-specific tools.
@@ -50,7 +92,7 @@ Use tag.save to create or rename a vocabulary entry. tag.merge redirects associa
 
 ## Storage and recovery
 
-Back up the workspace before updating. Schema 27 adds separate tables for sharing preferences, annotations, semantic links, vocabulary and request fingerprints. Existing IDs and histories are unchanged. Project packages carry these tables and older packages start with empty annotations. JSON export includes authored information. Markdown ZIP transfers text only. Restore into a new workspace and reopen with a compatible Core. Never downgrade a migrated workspace in place. Discard old client cursors after restore.
+Back up the workspace before updating. Schema 28 adds workspace-local design versions. Schema 27 added separate tables for sharing preferences, annotations, semantic links, vocabulary and request fingerprints. Existing IDs and histories are unchanged. Project packages carry these tables and older packages start with empty annotations. JSON export includes authored information. Markdown ZIP transfers text only. Restore into a new workspace and reopen with a compatible Core. Never downgrade a migrated workspace in place. Discard old client cursors after restore.
 
 For reproducible local examples see scripts/project-intelligence.mjs, scripts/execution-mcp.mjs and scripts/project-intelligence-benchmark.mjs. The benchmark compares old and new tool paths on the same local dataset. Use --large for the second profile.
 

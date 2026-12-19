@@ -55,15 +55,15 @@ pub(super) fn validate(c: &Connection, p: &str) -> Result<()> {
 use selection::Graph;
 
 /// A read-only handoff uses exactly the same eligibility calculation as next_work.
-pub(super) fn orientation(c:&Connection,p:&str)->Result<Value>{
+pub(super) fn orientation(c:&Connection,p:&str)->Result<(Value,HashMap<String,Value>)>{
     let state=State::load(c,p)?;
-    if state.plan.is_null(){return Ok(json!({"kind":"no_plan"}));}
+    if state.plan.is_null(){return Ok((json!({"kind":"no_plan"}),HashMap::new()));}
     let access=Access::new(c,p,&json!({"_access":{"role":"reader"}}))?;
     let graph=Graph::new(&state)?;
-    Ok(json!({"goal":context::clip(text(&state.plan["productGoal"]),512),
-     "scopeState":state.plan["scopeState"],"planRevision":state.plan["planRevision"],
+    Ok((json!({"goal":context::clip(text(&state.plan["productGoal"]),512),
+     "scopeRevision":state.plan["scopeRevision"],"scopeState":state.plan["scopeState"],"planRevision":state.plan["planRevision"],
      "completion":graph.counts,"next":graph.hint(&state,&access),"states":graph.states,
-     "claims":state.claims.keys().collect::<Vec<_>>()}))
+     "claims":state.claims.keys().collect::<Vec<_>>()}),completion::evaluate(&state)))
 }
 
 type Rows = HashMap<String, Value>;

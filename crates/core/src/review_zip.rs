@@ -46,7 +46,7 @@ fn insert(out: &mut Files, k: &str, data: Value, key: &str) -> Result<()> {
     ensure!(out.insert(path, v).is_none(), "Duplicate export identity");
     Ok(())
 }
-fn files(c: &Connection, p: &str) -> Result<Files> {
+pub(super) fn files(c: &Connection, p: &str) -> Result<Files> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("export.json");
     export_project(c, p, &path, true)?;
@@ -346,7 +346,7 @@ fn apply(
                     if new {
                         a["revision"] = json!("0");
                     }
-                    for key in ["metadata", "aliases", "tags"] {
+                    for key in ["metadata", "aliases", "tags","specs"] {
                         if let Some(value) = v["data"].get(key) {
                             a[key] = value.clone();
                         }

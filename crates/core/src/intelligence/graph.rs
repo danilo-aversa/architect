@@ -1,5 +1,6 @@
 //! Project graph projection. Native edges and execution facts keep their owners.
 use super::*;
+mod engineering;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -232,9 +233,31 @@ pub(super) fn write(tx: &Transaction<'_>, p: &str, g: &Value, a: &Value) -> Resu
                     data[field] = json!(seen);
                 }
             }
+            if let Some(changes) = a.get("specs") {
+                if data["specs"].is_null() {
+                    data["specs"] = json!({});
+                }
+                for (name, doc) in changes.as_object().context("Expected profile map")? {
+                    if doc.is_null() {
+                        data["specs"]
+                            .as_object_mut()
+                            .context("Invalid profiles")?
+                            .remove(name);
+                    } else {
+                        data["specs"][name] = doc.clone();
+                    }
+                }
+                engineering::validate(&data["specs"])?;
+            }
             ensure!(
-                data.to_string().len() <= 4096,
-                "Classification exceeds 4096 bytes"
+                data.to_string().len() <= 32768,
+                "Classification exceeds 32 KiB"
+            );
+            let mut basic = data.clone();
+            basic.as_object_mut().unwrap().remove("specs");
+            ensure!(
+                basic.to_string().len() <= 4096,
+                "Classification metadata exceeds 4096 bytes"
             );
             tx.execute("INSERT INTO classifications VALUES(?,?,?,?,?) ON CONFLICT(project_id,kind,id) DO UPDATE SET revision=excluded.revision,data=excluded.data",params![p,k,i,expected+1,data.to_string()])?;
             expected + 1
@@ -320,6 +343,7 @@ fn symmetric(r: &str) -> bool {
 
 #[derive(Default)]
 struct Graph {
+    specs: BTreeMap<String, Value>,
     orientation: Value,
     nodes: BTreeMap<String, Value>,
     edges: Vec<Value>,
@@ -388,8 +412,8 @@ impl Graph {
             }
         }
         if g["plan"] == true {
-            graph.execution(c, p)?;
-            let mut orientation = execution::orientation(c, p)?;
+            let (mut orientation, checks) = execution::orientation(c, p)?;
+            graph.execution(c, p, &checks)?;
             if let Some(fields) = orientation.as_object_mut() {
                 if let Some(Value::Object(states)) = fields.remove("states") {
                     for (i, state) in states {
@@ -447,7 +471,15 @@ impl Graph {
             else {
                 continue;
             };
-            let data: Value = serde_json::from_str(r.get_ref(3)?.as_str()?)?;
+            let mut data: Value = serde_json::from_str(r.get_ref(3)?.as_str()?)?;
+            if let Some(specs) = data.as_object_mut().and_then(|o| o.remove("specs")) {
+                if let Some(fields) = specs.as_object().filter(|v| !v.is_empty()) {
+                    node["profiles"] = json!(fields.keys().collect::<Vec<_>>());
+                    graph
+                        .specs
+                        .insert(key(text(node, "domain"), text(node, "id")), specs);
+                }
+            }
             for t in tags(&data) {
                 if let Some(tag) = graph.vocab.get_mut(t) {
                     tag["uses"] = json!(tag["uses"].as_u64().unwrap() + 1);
@@ -536,7 +568,12 @@ impl Graph {
         Ok(graph)
     }
 
-    fn execution(&mut self, c: &Connection, p: &str) -> Result<()> {
+    fn execution(
+        &mut self,
+        c: &Connection,
+        p: &str,
+        checks: &std::collections::HashMap<String, Value>,
+    ) -> Result<()> {
         let mut st=c.prepare("SELECT kind,id,data FROM execution_records WHERE project_id=? AND kind NOT IN ('history','result','claim') AND coalesce(json_extract(data,'$.retired'),0)=0 ORDER BY kind,id")?;
         let mut rows = st.query([p])?;
         let mut refs = Vec::new();
@@ -583,6 +620,11 @@ impl Graph {
                     .find_map(|k| v[*k].as_str())
                     .unwrap_or("");
                 let n = self.node(kind, i, title, text(&v, "revision"), kind, status);
+                if kind == "criterion" {
+                    if let Some(v) = checks.get(i) {
+                        n["verification"] = v.clone();
+                    }
+                }
                 for k in [
                     "criterionRevision",
                     "reference",
@@ -853,9 +895,62 @@ impl Graph {
         ))
     }
 }
+pub(super) fn manifest(c: &Connection, p: &str, g: &Value) -> Result<BTreeMap<String, Value>> {
+    let graph = Graph::load(c, p, g, false)?;
+    let mut items = BTreeMap::new();
+    let mut insert = |k: String, v: &Value| {
+        items.insert(k, json!({"hash":digest(v)}));
+    };
+    for (k, v) in &graph.nodes {
+        insert(k.clone(), v);
+    }
+    for e in &graph.edges {
+        insert(format!("link:{}:{}", text(e, "origin"), text(e, "id")), e);
+    }
+    for (k, v) in &graph.vocab {
+        insert(key("tag", k), v);
+    }
+    for (k, v) in folders(c, p)? {
+        insert(key("collection", &k), &v);
+    }
+    if g["plan"] == true {
+        insert("plan".into(), &graph.orientation);
+    }
+    Ok(items)
+}
 pub(super) fn query(c: &Connection, p: &str, a: &Value) -> Result<Value> {
+    if a["view"] == "templates" {
+        return paginate(
+            a,
+            engineering::templates()?,
+            json!({"write":"classify.specs is a profile map. Replace one profile or remove with null. Rows are ordered."}),
+        );
+    }
     let graph = projection(c, p, &a["_grant"], a["archived"] == true)?;
+    projected(c, p, a, &graph)
+}
+fn projected(c: &Connection, p: &str, a: &Value, graph: &Graph) -> Result<Value> {
     let view = s(a, "view")?;
+    if view == "pack" {
+        let mut args = a.clone();
+        if args["id"].is_null() {
+            ensure!(
+                !text(a, "query").trim().is_empty(),
+                "Use domain/id or a search query"
+            );
+            let root = graph
+                .search(a)
+                .into_iter()
+                .next()
+                .context("No visible matches")?;
+            args["domain"] = root["domain"].clone();
+            args["id"] = root["id"].clone();
+        }
+        args["view"] = json!("context");
+        args["detail"] = json!(true);
+        args["pack"] = json!(true);
+        return projected(c, p, &args, graph);
+    }
     if view == "handoff" {
         ensure!(
             a["_grant"]["plan"] == true,
@@ -872,12 +967,59 @@ pub(super) fn query(c: &Connection, p: &str, a: &Value) -> Result<Value> {
             return context::bounded(graph.orientation.clone(), context::budget(a));
         }
         args["handoff"] = json!(true);
-        return query(c, p, &args);
+        return projected(c, p, &args, graph);
     }
     if view == "changes" {
         return graph.changes(c, p, a);
     }
     let (mut rows, mut meta) = match view {
+        "specs" => (graph.specifications(a), json!({})),
+        "trace" => (
+            graph.trace(a),
+            json!({"scope":"Visible paths only. Verified refers to linked acceptance criteria on the current candidate."}),
+        ),
+        "health" => {
+            let issues = graph.audit(c, p, a)?;
+            let trace = graph.trace(a);
+            let mut counts = BTreeMap::new();
+            for issue in &issues {
+                *counts.entry(text(issue, "type")).or_insert(0usize) += 1;
+            }
+            let groups = counts
+                .into_iter()
+                .map(|(k, n)| json!({"type":k,"count":n}))
+                .collect();
+            (
+                groups,
+                json!({"requirements":trace.len(),"verified":trace.iter().filter(|r|r["verified"]==true).count(),"findings":issues.len(),"plan":graph.orientation["completion"]}),
+            )
+        }
+        "inventory" | "drift" => {
+            let (mut items, meta) = repository::engineering::report(
+                c,
+                p,
+                &a["_grant"],
+                &graph.specs,
+                view == "inventory",
+            )?;
+            if view == "drift" {
+                for edge in &graph.edges {
+                    let from = &graph.nodes[text(edge, "from")];
+                    let to = &graph.nodes[text(edge, "to")];
+                    if from["superseded"] == true && to["domain"] == "entity"
+                        || to["superseded"] == true && from["domain"] == "entity"
+                    {
+                        items.push(json!({"node":edge["from"],"related":edge["to"],"title":from["title"],"type":"obsolete-decision","reason":"An architecture reference uses a superseded decision"}));
+                    }
+                }
+            }
+            let q = fold_search_text(text(a, "query"));
+            items.retain(|v| {
+                (q.is_empty() || fold_search_text(&v.to_string()).contains(&q))
+                    && (a["id"].is_null() || text(v, "node").ends_with(text(a, "id")))
+            });
+            (items, meta)
+        }
         "audit" => (
             graph.audit(c, p, a)?,
             json!({"scope":"Visible endpoints only. Coverage gaps are review prompts."}),
@@ -959,6 +1101,31 @@ pub(super) fn query(c: &Connection, p: &str, a: &Value) -> Result<Value> {
                 meta["githubUnavailable"] = json!(true);
             }
         }
+        if a["pack"] == true || a["handoff"] == true {
+            for row in &mut rows {
+                let key = key(text(row, "domain"), text(row, "id"));
+                if let Some(profiles) = graph.specs.get(&key) {
+                    for (name, doc) in profiles.as_object().into_iter().flatten() {
+                        let mut summary = doc.clone();
+                        if let Some(obj) = summary.as_object_mut() {
+                            if let Some(history) = obj.remove("rows") {
+                                if matches!(name.as_str(), "test" | "budget") {
+                                    obj.insert(
+                                        "latest".into(),
+                                        json!(history.as_array().and_then(|v| v.last())),
+                                    );
+                                }
+                            }
+                        }
+                        if summary.to_string().len() > 360 {
+                            row["engineering"][name] = json!({"preview":context::clip(&summary.to_string(),220),"more":true});
+                        } else {
+                            row["engineering"][name] = summary;
+                        }
+                    }
+                }
+            }
+        }
         if a["handoff"] == true {
             meta["plan"] = graph.orientation.clone();
         }
@@ -993,7 +1160,17 @@ pub(super) fn query(c: &Connection, p: &str, a: &Value) -> Result<Value> {
     }
     if matches!(
         view,
-        "search" | "context" | "impact" | "path" | "links" | "audit"
+        "search"
+            | "context"
+            | "impact"
+            | "path"
+            | "links"
+            | "audit"
+            | "health"
+            | "specs"
+            | "trace"
+            | "drift"
+            | "inventory"
     ) {
         let salt = digest(&json!([
             execution::project_ref(c, p)?,
@@ -1195,10 +1372,15 @@ impl Graph {
                         other,
                     );
                 }
+                let version = self
+                    .specs
+                    .get(other)
+                    .and_then(|v| v["contract"].get("version"))
+                    .unwrap_or(&target["metadata"]["version"]);
                 if target["kind"] == "Contract"
                     && n["metadata"]["contractVersion"].is_string()
-                    && target["metadata"]["version"].is_string()
-                    && n["metadata"]["contractVersion"] != target["metadata"]["version"]
+                    && version.is_string()
+                    && n["metadata"]["contractVersion"] != *version
                 {
                     report(
                         "contract-version",
@@ -1239,6 +1421,7 @@ impl Graph {
                 }
             }
         }
+        self.engineering_audit(c, p, a, &mut findings)?;
         Ok(findings)
     }
     // Clients retain the small bucket manifest. A changed bucket is a complete replacement,
