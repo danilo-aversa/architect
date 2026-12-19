@@ -272,7 +272,7 @@ export function Foundations({projectId,onDirty,onBusy,dark}:Props){
   }}>Add</Button>
  </Layout></AccordionSection>;
  const searchBox=<FieldInput type="search" aria-label="Filter foundations" value={search} placeholder="Filter by name or value" onChange={e=>{find(e.target.value);more(40);}}/>;
- const editor=<Layout className="fd-editor" key={section}>
+ const editor=<Layout className="fd-editor task-relations" key={section}>
   <CollectionHeader label={section}/>
   {section==="Direction"&&<>
    <Layout className="fd-actions">{["Studio","Editorial","Compact"].map(preset=><Button size="small" key={preset} onClick={()=>preview({preset})}>{preset}</Button>)}</Layout>
@@ -400,7 +400,7 @@ export function Foundations({projectId,onDirty,onBusy,dark}:Props){
   <Layout className="fd-main">
    {error&&<Text role="alert" className="task-warning">{error}</Text>}
    {status&&<Text role="status" className="muted">{status}</Text>}
-   {dirty&&<AccordionSection label={"Review changes"+(changes.length?" · "+changes.length+(changes.length===1?" variable":" variables"):"")}>
+   {dirty&&<Layout className="task-relations"><AccordionSection label={"Review changes"+(changes.length?" · "+changes.length+(changes.length===1?" variable":" variables"):"")}>
     <Layout className="fd-changes">
      {!same(data.direction,saved.data.direction)&&<Text>Style direction changed</Text>}
      {!same(data.themes,saved.data.themes)&&<Text>Themes changed</Text>}
@@ -414,7 +414,7 @@ export function Foundations({projectId,onDirty,onBusy,dark}:Props){
      {impact?.map(i=><ListRow key={i.name} label={i.name} detail={(i.before||"—")+" → "+(i.after||"—")+" · "+i.type+" · "+i.uses+" references"}/>)}
      {!impact&&changes.map(k=><ListRow key={k} label={k} detail={doc.tokens[k]?original.data.tokens[k]?"Modified":"New":"Removed"}/>)}
     </Layout>
-   </AccordionSection>}
+   </AccordionSection></Layout>}
    <SplitPane resizable initialPercent={52} label="Resize foundations preview" first={editor} second={<PreviewPanel section={section} projectId={projectId} draft={data} base={saved.data} theme={theme} targets={targets} target={target} choose={setTarget} fail={fail}/>}/>
   </Layout>
  </MasterDetail>;

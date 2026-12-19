@@ -76,6 +76,7 @@ try{
  await page.waitForTimeout(300);
  await page.locator(".fd-editor").evaluate(el=>el.parentElement.scrollTop=0);
  await snap("typography");
+ assert.equal(await field("Local font family").evaluate(el=>getComputedStyle(el).borderTopColor),"rgba(0, 0, 0, 0)");
  const index=await page.locator(".fd-page>.spatial-index").boundingBox();
  const body=await page.locator(".ar-page-body:has(>.fd-page)").boundingBox();
  assert.equal(index.x,body.x);
@@ -113,6 +114,8 @@ try{
  assert.match(await field("Export preview").inputValue(),/brand\.main/);
  await page.setViewportSize({width:720,height:790});await click("Show foundations index");await section("Direction");
  await snap("direction");
+ const style=await field("Design principles").evaluate(el=>[getComputedStyle(el).resize,getComputedStyle(el).borderTopColor]);
+ assert.deepEqual(style,["none","rgba(0, 0, 0, 0)"]);
  assert.ok(await page.locator(".fd-page").evaluate(el=>[el,...el.querySelectorAll(".fd-main,.fd-editor,.fd-preview")].every(e=>e.scrollWidth<=e.clientWidth+2)));
  await page.setViewportSize({width:1280,height:840});
  await tab("Library");
