@@ -1,5 +1,7 @@
 # Design choices
 
+Apply [project Foundations](foundations.md) before choosing visual defaults or introducing a new pattern.
+
 Use when designing, reviewing, prototyping or changing an interface. The project's current design system is the source of declared design intent; source files are authoritative for implementation.
 
 1. Establish the user goal, screen/flow, state, task, surface, input modality and viewport constraints. Use search_architecture with domain=ui, targeted query or specific context facets. Start with current records, exact canonical keys and applicable scenarios, not a full catalogue dump.

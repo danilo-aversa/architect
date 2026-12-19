@@ -1,8 +1,10 @@
 ---
 name: architect-ui-ux
-description: Design an interface in Architect, review a Lab capture, edit a source prototype, acquire an existing application, or inspect a design library. Use the route for the actual artifact.
+description: Design an interface in Architect, define Foundations and design tokens, use project styles in Library and Designs, review Lab captures, edit source prototypes or acquire an application.
 ---
 # Choose the Lab operation
+
+Before creating or styling Library components or Designs screens, read the current project's Foundations and reuse its variables, components and layout. Follow [Foundations](references/foundations.md) for the MCP workflow, field-by-field design decisions, inheritance and verification. When the request includes a design system, populate the applicable sections, preview impact and audit themes before saving authorized changes. Keep narrow edits local.
 
 For a planned UI criterion, record the actual viewport, interaction, observed behavior and artifact reference in the [execution evidence](../architect-engineering-delivery/SKILL.md). Distinguish a Lab prototype from the deliverable named by the criterion.
 

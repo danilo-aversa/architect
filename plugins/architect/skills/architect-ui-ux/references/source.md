@@ -1,5 +1,7 @@
 # Source prototypes
 
+For visual edits, resolve [project Foundations](foundations.md) for the target screen and use the returned CSS variables and existing Library controls.
+
 Reuse the active overview. `prototypeSource` reports format and granted read, write and preview access. Match optional operations against this client’s tool descriptions.
 
 ## Author and edit

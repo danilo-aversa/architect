@@ -4,6 +4,8 @@ description: Find Architect project facts, inspect Plan coverage and gaps, previ
 ---
 # Find the shortest route to a project fact
 
+For project styling, typography, palettes or design variables, use project_query with view=foundations and profile=summary. Follow the [Foundations workflow](../architect-ui-ux/references/foundations.md) for targeted reads, authoring and reuse in Library and Designs.
+
 Check `project_overview({}).access` when Plan or register tools appear unavailable. A private scope can be changed by the user in the current Local or Remote MCP panel under **Plan and register access**. If an advertised command is absent from the client, refresh the connector tool catalog before retrying. Never infer that the project has no plan or register from a missing tool. With collaboration and architecture enabled, page through general relationships for Work links.
 
 With `project_query`, use `view=handoff` to resume planned work, `search` for combined filters, `context` for a deduplicated neighborhood, or `audit` for structural gaps. Read [project intelligence](references/intelligence.md) for delta reads, scope and bulk operations.
