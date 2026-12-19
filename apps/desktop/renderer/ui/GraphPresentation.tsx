@@ -45,7 +45,7 @@ export type MapPosition={id:string;x:number;y:number};
 type Camera={x:number;y:number;scale:number};
 type Bounds={x:number;y:number;width:number;height:number};
 type Point={x:number;y:number};
-type EdgeGeometry={e:MapEdge;a:MapNode;b:MapNode;start:Point;c1:Point;c2:Point;end:Point;bounds:Bounds};
+type EdgeGeometry={e:MapEdge;a:MapNode;b:MapNode;points:Point[];start:Point;c2:Point;end:Point;bounds:Bounds};
 function intersects(n:Bounds,v:Bounds){return n.x+n.width>=v.x&&n.x<=v.x+v.width&&n.y+n.height>=v.y&&n.y<=v.y+v.height;}
 function boundsOf(nodes:readonly MapNode[]):Bounds{
  if(!nodes.length)return{x:0,y:0,width:1,height:1};
@@ -63,13 +63,41 @@ function clippedLabel(ctx:CanvasRenderingContext2D,label:string,width:number){
  return label.slice(0,lo)+"…";
 }
 function rect(a:Point,b:Point):Bounds{return{x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(a.x-b.x),height:Math.abs(a.y-b.y)};}
-function edgeGeometry(e:MapEdge,a:MapNode,b:MapNode,lane:number):EdgeGeometry{
+// Orthogonal copper tracks. Keep the output on the right and input on the left.
+// Automatic slots leave horizontal and vertical channels between rows and columns.
+function edgeGeometry(e:MapEdge,a:MapNode,b:MapNode,lane:number,obstacles:ReturnType<typeof spatialIndex>|null):EdgeGeometry{
  const start={x:a.x+a.width,y:a.y+a.height/2},end={x:b.x,y:b.y+b.height/2};
- const bend=Math.max(32,Math.abs(end.x-start.x)*.44),c1={x:start.x+bend,y:start.y+lane},c2={x:end.x-bend,y:end.y+lane};
- const xs=[start.x,c1.x,c2.x,end.x],ys=[start.y,c1.y,c2.y,end.y],x=Math.min(...xs),y=Math.min(...ys);
- return{e,a,b,start,c1,c2,end,bounds:{x,y,width:Math.max(...xs)-x,height:Math.max(...ys)-y}};
+ const track=Math.max(-12,Math.min(12,lane+(e.id.charCodeAt(0)%5-2)*3));
+ const exit=start.x+28+track,entry=end.x-28+track;
+ const direct=[start,{x:exit,y:start.y},{x:exit,y:end.y},end];
+ const via=(y:number)=>[start,{x:exit,y:start.y},{x:exit,y},{x:entry,y},{x:entry,y:end.y},end];
+ const side=b.y<a.y?-1:1;
+ const options=[via(start.y+side*(a.height/2+20)+track),via(end.y-side*(b.height/2+20)+track),via(start.y-side*(a.height/2+20)+track),via(end.y+side*(b.height/2+20)+track)];
+ if(end.x-start.x>=48&&end.x-start.x<150)options.unshift(direct);
+ let points=options[0];
+ if(obstacles){
+  let best=Infinity;
+  for(const path of options){
+   let hits=0;
+   for(let i=1;i<path.length;i++){
+    const box=rect(path[i-1],path[i]);
+    for(const n of obstacles(box))if(n!==a&&n!==b)hits++;
+   }
+   if(hits<best){best=hits;points=path;}
+   if(!hits)break;
+  }
+ }
+ const xs=points.map(p=>p.x),ys=points.map(p=>p.y),x=Math.min(...xs),y=Math.min(...ys);
+ return{e,a,b,start,c2:points[points.length-2],end,points,bounds:{x,y,width:Math.max(...xs)-x,height:Math.max(...ys)-y}};
 }
-function cubic(g:EdgeGeometry,t:number):Point{const s=1-t;return{x:s*s*s*g.start.x+3*s*s*t*g.c1.x+3*s*t*t*g.c2.x+t*t*t*g.end.x,y:s*s*s*g.start.y+3*s*s*t*g.c1.y+3*s*t*t*g.c2.y+t*t*t*g.end.y};}
+function trace(ctx:CanvasRenderingContext2D,g:EdgeGeometry){
+ ctx.moveTo(g.start.x,g.start.y);
+ for(let i=1;i<g.points.length;i++)ctx.lineTo(g.points[i].x,g.points[i].y);
+}
+function midpoint(g:EdgeGeometry){
+ const i=g.points.length/2,a=g.points[i-1],b=g.points[i];
+ return{x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+}
 function distanceToSegment(p:Point,a:Point,b:Point){const dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy);}
 function fitWithin(n:Bounds,v:Bounds){return n.x>=v.x&&n.y>=v.y&&n.x+n.width<=v.x+v.width&&n.y+n.height<=v.y+v.height;}
 /** Grid indexing is a renderer-only projection. Large views can visit the
@@ -104,8 +132,9 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
  const query=useMemo(()=>spatialIndex(rendered),[rendered]);
  const layoutEdges=(byId:Map<string,MapNode>)=>{
   const pairs=new Map<string,MapEdge[]>();for(const e of edges){const key=e.fromId+":"+e.targetId;const pair=pairs.get(key);if(pair)pair.push(e);else pairs.set(key,[e]);}
-  const list:EdgeGeometry[]=[];
-  for(const pair of pairs.values())for(const [i,e] of pair.entries()){const a=byId.get(e.fromId),b=byId.get(e.targetId);if(a&&b)list.push(edgeGeometry(e,a,b,(i-(pair.length-1)/2)*28));}
+  const list:EdgeGeometry[]=[],all=[...byId.values()];
+  const obstacles=all.some(n=>n.manual)?spatialIndex(all):null;
+  for(const pair of pairs.values())for(const [i,e] of pair.entries()){const a=byId.get(e.fromId),b=byId.get(e.targetId);if(a&&b)list.push(edgeGeometry(e,a,b,(i-(pair.length-1)/2)*7,obstacles));}
   return{list,input:new Set(list.map(v=>v.b.id)),output:new Set(list.map(v=>v.a.id))};
  };
  const baseById=useMemo(()=>new Map(nodes.map(n=>[n.id,n])),[nodes]);
@@ -149,8 +178,7 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
    const padding=8/camera.scale,clip={x:view.x-padding,y:view.y-padding,width:view.width+2*padding,height:view.height+2*padding};
    const visibleEdges=relevantEdges.filter(g=>intersects(g.bounds,clip));
    const highlighted=(g:EdgeGeometry)=>g.e.id===selectedEdgeId||selected.has(g.a.id)||selected.has(g.b.id);
-   // Batch strokes; at distant overview scale, straight subpixel paths are
-   // sufficient and labels/arrows are deferred to semantic zoom.
+   // Keep routes identical across zoom levels. Defer labels and arrows.
    const coarse=camera.scale<.12,useAtlas=coarse&&nodes.length>=300;
    // At distant zoom cache the entire low-detail graph in a bounded raster.
    // Camera motion reprojects pixels instead of rasterizing tens of thousands
@@ -164,7 +192,7 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
      if(b){
       b.setTransform(ratio,0,0,ratio,-bounds.x*ratio,-bounds.y*ratio);
       for(const contains of [false,true]){
-       b.beginPath();for(const line of baseTopology.list)if((line.e.relation==="contains")===contains){b.moveTo(line.start.x,line.start.y);b.lineTo(line.end.x,line.end.y);}
+       b.beginPath();for(const line of baseTopology.list)if((line.e.relation==="contains")===contains){trace(b,line);}
        b.strokeStyle=border;b.lineWidth=(contains ? 0.85 : 0.5)/ratio;b.globalAlpha=contains ? 0.5 : 0.23;b.stroke();
       }
       b.globalAlpha=1;b.fillStyle=raised;b.strokeStyle=muted;b.lineWidth=.8/ratio;b.beginPath();for(const n of nodes)b.rect(n.x,n.y,n.width,n.height);b.fill();b.stroke();
@@ -179,15 +207,17 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
    const groups:EdgeGeometry[][]=[[],[],[]];for(const g of visibleEdges){const active=highlighted(g);if(!useAtlas||active)groups[active?2:g.e.relation==="contains"?0:1].push(g);}
    for(const [i,group] of groups.entries()){
     if(!group.length)continue;
-    ctx.strokeStyle=i===2?accent:border;ctx.globalAlpha=i===2?1:.6;ctx.lineWidth=(i===2?2.3:1.05)/camera.scale;ctx.setLineDash(i===1&&!coarse?[5/camera.scale,4/camera.scale]:[]);
-    ctx.beginPath();for(const g of group){ctx.moveTo(g.start.x,g.start.y);if(coarse)ctx.lineTo(g.end.x,g.end.y);else ctx.bezierCurveTo(g.c1.x,g.c1.y,g.c2.x,g.c2.y,g.end.x,g.end.y);}ctx.stroke();
+    ctx.strokeStyle=i===2?accent:border;ctx.globalAlpha=i===2?1:selected.size||selectedEdgeId?0.18:0.62;ctx.lineWidth=(i===2?2.3:1.05)/camera.scale;ctx.setLineDash([]);
+    ctx.beginPath();for(const g of group){trace(ctx,g);}
+    if(i===2){ctx.save();ctx.strokeStyle=color("--wb-canvas","#181b20");ctx.lineWidth=6/camera.scale;ctx.stroke();ctx.restore();}
+    ctx.stroke();
    }
    ctx.setLineDash([]);ctx.globalAlpha=1;
    if(camera.scale>=.25)for(const g of visibleEdges){
     if(!visibleIds.has(g.b.id)&&!highlighted(g))continue;
     const active=highlighted(g),arrow=4/camera.scale,angle=Math.atan2(g.end.y-g.c2.y,g.end.x-g.c2.x),vx=Math.cos(angle),vy=Math.sin(angle),x=g.end.x,y=g.end.y;
     ctx.fillStyle=active?accent:border;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-vx*arrow*2-vy*arrow,y-vy*arrow*2+vx*arrow);ctx.lineTo(x-vx*arrow*2+vy*arrow,y-vy*arrow*2-vx*arrow);ctx.closePath();ctx.fill();
-    if(active&&camera.scale>=.65){const mid=cubic(g,.5);ctx.font="11px system-ui";ctx.fillStyle=fg;ctx.textAlign="center";ctx.fillText(g.e.relation+(g.e.count?" ×"+g.e.count:""),mid.x,mid.y-7);ctx.textAlign="start";}
+    if(active&&camera.scale>=.65){const mid=midpoint(g);ctx.font="11px system-ui";ctx.fillStyle=fg;ctx.textAlign="center";ctx.fillText(g.e.relation+(g.e.count?" ×"+g.e.count:""),mid.x,mid.y-7);ctx.textAlign="start";}
    }
    if(!detailed){
     // Fill each group in a single path at overview scale.
@@ -224,7 +254,7 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
   if(camera.scale<.12)return null;
   const p=world(pt),tolerance=7/camera.scale;let best=tolerance,id:string|null=null;
   for(const g of relevantEdges){if(g.e.synthetic||!intersects(g.bounds,{x:p.x-tolerance,y:p.y-tolerance,width:tolerance*2,height:tolerance*2}))continue;
-   let a=g.start;for(let i=1;i<=16;i++){const b=cubic(g,i/16),d=distanceToSegment(p,a,b);if(d<best){best=d;id=g.e.id;}a=b;}
+   let a=g.start;for(let i=1;i<g.points.length;i++){const b=g.points[i],d=distanceToSegment(p,a,b);if(d<best){best=d;id=g.e.id;}a=b;}
   }return id;
  }
  function choose(id:string|null,append=false){
@@ -268,7 +298,7 @@ export function ArchitectureGraph({nodes,edges,selectedIds,selectedEdgeId,onSele
  function cancel(){gesture.current=null;setMoving(false);setPreview(null);setMarquee(null);}
  function reveal(n:MapNode){if(fitWithin(n,view))return;autoFit.current=false;setCamera(c=>({...c,x:size.w/2-(n.x+n.width/2)*c.scale,y:size.h/2-(n.y+n.height/2)*c.scale}));}
  return <div className="ar-graph">
-  <div className="ar-graph-controls"><ButtonGroup label="Architecture map navigation"><Button size="small" presentation="icon" aria-label="Zoom out" icon="minus" onClick={()=>zoom(1/1.25)}>{null}</Button><span aria-live="off">{Math.round(camera.scale*100)}%</span><Button size="small" presentation="icon" aria-label="Zoom in" icon="add" onClick={()=>zoom(1.25)}>{null}</Button><Button icon="fit" size="small" onClick={fit}>Fit to view</Button>{onCreate&&<Button size="medium" aria-label="New map node" title="New map node" presentation="icon" disabled={busy} onClick={()=>{const point=world({x:size.w/2,y:size.h/2});onCreate({x:Math.round(point.x-112),y:Math.round(point.y-43)});}}><Icon name="add"/></Button>}<Button size="medium" presentation="icon" aria-label={showMini?"Hide minimap":"Show minimap"} title={showMini?"Hide minimap":"Show minimap"} aria-pressed={showMini} onClick={()=>setMiniOverride(!showMini)}><Icon name="map"/></Button></ButtonGroup></div>
+  <div className="ar-graph-controls"><ButtonGroup label="Architecture map navigation"><Button size="small" presentation="icon" aria-label="Zoom out" icon="minus" onClick={()=>zoom(1/1.25)}>{null}</Button><span aria-live="off">{Math.round(camera.scale*100)}%</span><Button size="small" presentation="icon" aria-label="Zoom in" icon="add" onClick={()=>zoom(1.25)}>{null}</Button><Button icon="fit" presentation="icon" aria-label="Fit to view" size="small" onClick={fit}/>{onCreate&&<Button size="medium" aria-label="New map node" title="New map node" presentation="icon" disabled={busy} onClick={()=>{const point=world({x:size.w/2,y:size.h/2});onCreate({x:Math.round(point.x-112),y:Math.round(point.y-43)});}}><Icon name="add"/></Button>}<Button size="medium" presentation="icon" aria-label={showMini?"Hide minimap":"Show minimap"} title={showMini?"Hide minimap":"Show minimap"} aria-pressed={showMini} onClick={()=>setMiniOverride(!showMini)}><Icon name="map"/></Button></ButtonGroup></div>
   <div ref={host} className="ar-graph-viewport" role="region" aria-label="Architecture graph canvas" tabIndex={0} data-panning={moving||undefined}
    onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={cancel} onLostPointerCapture={cancel}
    onDoubleClick={e=>{if(busy||e.shiftKey||e.ctrlKey||e.metaKey)return;const box=e.currentTarget.getBoundingClientRect(),n=nodeAt({x:e.clientX-box.left,y:e.clientY-box.top});if(n)onOpen(n.id);}}

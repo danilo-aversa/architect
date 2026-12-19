@@ -561,20 +561,20 @@ dialog.lab-modal[open]{padding:0!important;box-sizing:border-box}
 /* Native Lab gallery: use the same compact, full-width composition as its
    executable design. PresentationTools belong to the viewer, not this page. */
 .wb-shell .ar-page-body>.workspace-content.gallery-content:not(:has(>.design-viewer)){
-  max-inline-size:1600px;
-  margin-inline:0;
-  padding:0 var(--ar-page-padding);
+  max-inline-size:none;
+  inline-size:100%;box-sizing:border-box;align-self:stretch;
+  margin:0;padding:0;
   gap:0;
 }
 .wb-shell .gallery-content>.lab-gallery-tools{
-  position:relative;
-  inset-block-start:auto;
-  padding:12px 0;
+  position:sticky;inline-size:100%;box-sizing:border-box;
+  inset-block-start:0;
+  padding:10px 20px;
   border-bottom:1px solid var(--wb-border-subtle);
-  background:transparent;
+  background:var(--wb-surface);
 }
 .wb-shell .gallery-content>.lab-gallery-content{
-  padding:14px 0 24px;
+  padding:14px 20px 24px;
   gap:0;
 }
 .wb-shell .gallery-content .gallery-grid:not(.lab-grid-list){

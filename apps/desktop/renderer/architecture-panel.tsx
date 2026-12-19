@@ -1,7 +1,7 @@
 import {LabLibrary} from "./ui/index.js";
 import { StudioPlayer,studioFrames,exportCompositionSource,catalogueComposition,renderComposition,linkCompositionSource,NativeComponentPreview,hasNativeSpecimen,StudioWindow,type CatalogueCompositionData,type StudioDocument,type ArchitectShellChrome, ArchitectureGraph, MarkdownView, PrototypeImage, SelectableCard, type GraphViewBookmark, type MapNode, type MapEdge, type MapPosition, ModalWindow, ButtonGroup, RecordTitleInput, Icon, Layout, Text, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, Button, ListRow, WorkspacePage, GraphNodeCard, EmptyState, AccordionSection, CollectionHeader, WorkspaceEmpty, RecordToolbar, RecordBody, ActionMenu } from "./ui/index.js";
 import {useEffect,useMemo,useRef,useState} from "react";
-import {projectGraph,expandGroupMove} from "./architecture-map-model";
+import {orderMap,projectGraph,expandGroupMove} from "./architecture-map-model";
 import {DesignViewer,UiDesignEditor,UiPrototypePreview,UiVisualView,defaultUiView,type UiDesign,uiTypes,newUiDesign} from "./ui-design";
 
 type ModelField={id:string;name:string;type:string;required:boolean;description:string};
@@ -126,7 +126,7 @@ function ArchitectureMapView({memory,projectId,query,onQuery,railHidden,editing,
     revision=p.revision;layoutRevision=p.layoutRevision;counts={nodes:p.nodeCount,edges:p.edgeCount};nodes.push(...p.nodes);edges.push(...p.edges);offset=p.nextOffset;
    }while(offset!==null);
    if(!counts||layoutRevision===undefined||nodes.length!==counts.nodes||edges.length!==counts.edges)throw Error("Incomplete architecture map; reload");
-   setData({nodes,edges,layoutRevision});const ids=new Set(nodes.map(n=>n.id)),links=new Set(edges.map(e=>e.id));setSelectedIds(v=>v.filter(id=>ids.has(id)));setSelectedEdge(v=>v&&links.has(v)?v:null);
+   setData({nodes:orderMap(nodes,edges),edges,layoutRevision});const ids=new Set(nodes.map(n=>n.id)),links=new Set(edges.map(e=>e.id));setSelectedIds(v=>v.filter(id=>ids.has(id)));setSelectedEdge(v=>v&&links.has(v)?v:null);
   }catch(e){if(t===ticket.current)setLoadError(err(e));}finally{if(t===ticket.current)setLoading(false);}
  })();return()=>{ticket.current++;};},[projectId,reload]);
  useEffect(()=>{let timer:ReturnType<typeof setTimeout>|undefined;const off=api.onArchitectureChanged(change=>{if(change.projectId===projectId&&!mutation.current){clearTimeout(timer);timer=setTimeout(()=>{if(!mutation.current)setReload(v=>v+1);},180);}});return()=>{clearTimeout(timer);off();};},[projectId]);
@@ -174,6 +174,7 @@ function ArchitectureMapView({memory,projectId,query,onQuery,railHidden,editing,
  function changeLayout(changes:LayoutChange[]=[],extra:Record<string,unknown>={}){
   if(!data)return;
   void mutate(async()=>{const v=await api.call<{saved:boolean;layoutRevision:string}>("architecture.map.layout",{projectId,layoutRevision:data.layoutRevision,changes,...extra});if(!v.saved)throw Error("Map layout not saved");return v;},v=>{
+   if(extra?.resetPositions){setReload(n=>n+1);return;}
    const byId=new Map(changes.map(c=>[c.id,c]));
    setData(old=>old?{...old,layoutRevision:v.layoutRevision,nodes:old.nodes.map(n=>{const c=byId.get(n.id);if(!c)return n;return{...n,...(typeof c.x==="number"&&typeof c.y==="number"?{x:c.x,y:c.y,manual:true}:{}),...(c.collapsed!==undefined?{collapsed:c.collapsed}:{})};})}:old);
   });
@@ -577,10 +578,10 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
    onSelect(id){if(id==="records")setMapMode(false);else if(canLeave()){clean();setArchived(false);setMapEditing(false);setMapMode(true);}}
   }:{label:"Lab views",active:"catalogue:library",tabs:[{id:"catalogue:gallery",label:"Designs",disabled:busy||dirty},{id:"catalogue:library",label:"Library"}],onSelect:id=>catalogueAction(id)}}
   headerActions={domain==="model"&&<ButtonGroup label="Architecture actions">
-   <Button icon="studio" onClick={onOpenRepository}>Repository</Button><Button icon="github" onClick={onOpenGithub}>GitHub</Button>
+   <Button presentation="icon" aria-label="Repository" icon="studio" onClick={onOpenRepository}/><Button presentation="icon" aria-label="GitHub" icon="github" onClick={onOpenGithub}/>
    {mapMode&&<>
    <Button presentation="icon" aria-label={mapRailHidden?"Show entity list":"Hide entity list"} title={mapRailHidden?"Show entity list":"Hide entity list"} aria-pressed={!mapRailHidden} onClick={()=>setMapRailHidden(v=>!v)}><Icon name="menu"/></Button>
-   <Button variant={mapEditing?"primary":"secondary"} icon={mapEditing?"view":"edit"} aria-pressed={mapEditing} disabled={busy} onClick={()=>setMapEditing(v=>!v)}>{mapEditing?"Explore map":"Edit map"}</Button>
+   <Button presentation="icon" aria-label={mapEditing?"Explore map":"Edit map"} variant={mapEditing?"primary":"secondary"} icon={mapEditing?"view":"edit"} aria-pressed={mapEditing} disabled={busy} onClick={()=>setMapEditing(v=>!v)}/>
    </>}
   </ButtonGroup>}>
  <Layout className={mapMode&&mapRailHidden?"arch-layout arch-map-wide":"arch-layout"}>{catalogueRail?renderComposition({frame:catalogueRail.frames![0],nodes:catalogueRail.nodes,controlled:true,onAction:catalogueAction}):<Layout as="section" aria-label="Architecture records" className="arch-list" hidden={domain==="model"&&mapMode&&mapRailHidden}>
@@ -590,10 +591,12 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  {domain==="ui"&&<><FieldSelect aria-label="Lab subtype filter" value={subtype} onChange={e=>setSubtype(e.target.value)}><FieldOption value="">All Lab types</FieldOption>{uiTypes.map(k=><FieldOption key={k}>{k}</FieldOption>)}</FieldSelect><AccordionSection label="Usage filters"><FieldLabel>Surface<FieldInput aria-label="Usage surface filter" value={surface} onChange={e=>setSurface(e.target.value)}/></FieldLabel><FieldLabel>Task<FieldInput aria-label="Usage task filter" value={task} onChange={e=>setTask(e.target.value)}/></FieldLabel><FieldLabel>State<FieldInput aria-label="Usage state filter" value={scenarioState} onChange={e=>setScenarioState(e.target.value)}/></FieldLabel><FieldLabel>Viewport<FieldInput aria-label="Usage viewport filter" value={viewport} onChange={e=>setViewport(e.target.value)}/></FieldLabel><FieldLabel>Modality<FieldInput aria-label="Usage modality filter" value={modality} onChange={e=>setModality(e.target.value)}/></FieldLabel></AccordionSection></>}
  {items.map(e=><ListRow key={e.id} selected={draft?.id===e.id} disabled={busy} onClick={()=>select(e.id)}><Text as="strong">{e.name}</Text><Text as="small">{e.uiSubtype||e.kind}{domain!=="ui"?" · "+e.status:e.status==="Retired"?" · Retired":""}</Text>{domain==="ui"&&(surface||task||scenarioState||viewport||modality)&&e.usageMatches?.map((m,i)=><Text as="small" key={i}>{m.directive}: {m.context}</Text>)}</ListRow>)}
  {more!==null&&<Button icon="down" onClick={()=>load(more)}>More entities</Button>}{query&&!items.length&&<Text as="p" className="muted">No results</Text>}</Layout>}
- <Layout as="section" className="arch-detail">{domain==="model"&&mapMode?<ArchitectureMapView memory={mapMemory.current} projectId={projectId} query={query} onQuery={setQuery} railHidden={mapRailHidden} editing={mapEditing} onOpen={id=>void select(id)} onBusy={v=>{action.current=v;setBusy(v);}} onChanged={()=>void load()}/>:draft&&domain==="model"&&!entityEditing?<><RecordToolbar label={draft.archived?"Archived entity":"Entity"}><Button icon="edit" size="small" onClick={()=>setEntityEditing(true)}>{draft.archived?"Entity history and restore":"Edit entity"}</Button></RecordToolbar>
- <RecordBody reading><Text as="h2">{draft.name}</Text><Text as="p">{draft.kind} · {draft.status}</Text>{draft.description&&<MarkdownView source={draft.description} label="Entity description"/>}
-  {edges.length>0&&<Text as="h3">Relationships</Text>}
-  {edges.map(edge=>{const target=edge.fromId!==draft.id?edge.from:edge.target;const name=target?.name??edge.source?.path??edge.relation;const navigate=()=>{if(edge.targetKind==="entity"&&target)void select(target.id);else if(edge.targetKind==="note")void inspectNote(edge);else if(edge.targetKind==="source")void inspect(edge);else openExternal(edge);};return <ListRow key={edge.id} onClick={navigate} disabled={busy}><Text as="strong">{name}</Text><Text as="small">{edge.relation}</Text></ListRow>;})}
+ <Layout as="section" className="arch-detail">{domain==="model"&&mapMode?<ArchitectureMapView memory={mapMemory.current} projectId={projectId} query={query} onQuery={setQuery} railHidden={mapRailHidden} editing={mapEditing} onOpen={id=>void select(id)} onBusy={v=>{action.current=v;setBusy(v);}} onChanged={()=>void load()}/>:draft&&domain==="model"&&!entityEditing?<><RecordToolbar label={draft.archived?"Archived entity":"Entity"}><Button presentation="icon" icon="edit" aria-label={draft.archived?"Entity history and restore":"Edit entity"} onClick={()=>setEntityEditing(true)}/></RecordToolbar>
+ <RecordBody reading><Layout className="task-article"><Text as="h2">{draft.name}</Text>
+  <Layout className="task-metadata">{[["Type",draft.kind],["Status",draft.status],["Revision",draft.revision],["Visibility",draft.archived?"Archived":"Active"]].map(([label,value])=><Layout key={label}><Text as="small">{label}</Text><Text as="strong">{value}</Text></Layout>)}</Layout>
+  {draft.description&&<Layout className="task-objective"><Text as="h3">Description</Text><MarkdownView source={draft.description} label="Entity description"/></Layout>}
+  {edges.length>0&&<Layout className="task-relations"><AccordionSection label="Relationships" icon="link">
+  {edges.map(edge=>{const target=edge.fromId!==draft.id?edge.from:edge.target;const name=target?.name??edge.source?.path??edge.relation;const navigate=()=>{if(edge.targetKind==="entity"&&target)void select(target.id);else if(edge.targetKind==="note")void inspectNote(edge);else if(edge.targetKind==="source")void inspect(edge);else openExternal(edge);};return <ListRow key={edge.id} onClick={navigate} disabled={busy}><Text as="strong">{name}</Text><Text as="small">{edge.fromId===draft.id?"Outgoing":"Incoming"} · {edge.relation}</Text></ListRow>;})}</AccordionSection></Layout>}</Layout>
   {edgeMore!==null&&<Button icon="down" variant="link" disabled={busy} onClick={()=>void loadEdges(draft.id,edgeMore)}>More relationships</Button>}
   {note&&<Layout className="arch-block"><Text as="h3">{note.title}</Text><MarkdownView source={note.body} label="Related Knowledge record"/><Button icon="next" onClick={()=>{if(canLeave())onOpenNote(note.id,note.archived);}}>Open Knowledge record</Button></Layout>}
   {inspection&&<Layout className="arch-block"><Text as="h3">{inspection.result.source.path}</Text><Text as="p">{inspection.result.state}</Text>{inspection.result.text&&<Text as="pre" className="arch-source">{inspection.result.text}</Text>}</Layout>}

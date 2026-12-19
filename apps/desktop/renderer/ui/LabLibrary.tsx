@@ -215,14 +215,14 @@ function LibrarySpecimen({selected,theme}:{selected:string;theme:"current"|"ligh
 type LibraryRecord={id:string;name:string;uiKey?:string;uiSubtype?:string;uiSourceComponent?:boolean};
 type LibraryProps={records:LibraryRecord[];query:string;onQuery:(value:string)=>void;selected?:{id:string;name:string;key:string};onSelect:(id:string)=>void;onClear:()=>void;tools:ReactNode;children:ReactNode;more:ReactNode};
 export function LabLibrary({records,query,onQuery,selected,onSelect,onClear,tools,children,more}:LibraryProps){
- const [key,setKey]=useState("button"),[theme,setTheme]=useState<"current"|"light"|"dark">("current");
+ const [key,setKey]=useState(""),[theme,setTheme]=useState<"current"|"light"|"dark">("current");
  const [groups,setGroups]=useState<string[]>(["buttons"]),[closedSearch,setClosedSearch]=useState<string[]>([]),[info,setInfo]=useState(false);
- const specimen=selected?libItems.find(i=>i.nativeKey===selected.key):libItems.find(i=>i.key===key);
+ const specimen=selected&&records.some(r=>r.id===selected.id&&!r.uiSourceComponent)?libItems.find(i=>i.nativeKey===selected.key):undefined;
  const belongsToNative=(r:LibraryRecord)=>libItems.some(i=>i.nativeKey===r.uiKey);
- const projectItems=records.filter(r=>!belongsToNative(r));
+ const projectItems=records.filter(r=>r.uiSourceComponent||!belongsToNative(r));
  const projectGroups:LibraryGroup[]=[...new Set(projectItems.map(r=>r.uiSourceComponent&&r.uiKey?.startsWith("layout.")?"Project layouts":"Project components"))].map(name=>({id:name,name,items:projectItems.filter(r=>(r.uiSourceComponent&&r.uiKey?.startsWith("layout.")?"Project layouts":"Project components")===name).map(r=>({key:r.id,name:r.name,group:name,groupId:name}))}));
  const title=selected?.name||specimen?.name||"Design library";
- const allGroups=[...projectGroups,...libraryGroups];
+ const allGroups=[...projectGroups,...libraryGroups.map(g=>({...g,items:g.items.filter(i=>records.some(r=>!r.uiSourceComponent&&r.uiKey===i.nativeKey))}))];
  const match=(i:LibraryItem)=>libraryMatches(i,query)||projectItems.some(r=>r.id===i.key&&r.uiKey?.includes(query))||records.some(r=>r.uiKey===i.nativeKey&&r.name.toLowerCase().includes(query.toLowerCase()));
  return <MasterDetail label="Design library" className="lab-library-shared" indexLabel="Design library index" detailLabel="Library component" detailScrollLabel="Component specimen" railScope={workspaceIndexRailScope}
  anchors={{root:"lab.library-workspace",index:"lab.library-index",indexHeader:"lab.library-rail-header",splitter:"lab.library-resizer",detail:"lab.library-detail",detailHeader:"lab.library-header",detailScroll:"lab.library-scroll",article:"lab.library-article"}}
@@ -231,7 +231,7 @@ export function LabLibrary({records,query,onQuery,selected,onSelect,onClear,tool
   const items=g.items.filter(match);if(!items.length)return null;
   const project=projectGroups.includes(g),expanded=query?!closedSearch.includes(g.id):project?!groups.includes(g.id):groups.includes(g.id);
   return <section key={g.id} className="lab-library-category"><h2><button className="lab-library-category-toggle" data-architect-id="lab.library-group" data-architect-instance={g.id} aria-expanded={expanded} onClick={()=>{const setter=query?setClosedSearch:setGroups;setter(ids=>ids.includes(g.id)?ids.filter(i=>i!==g.id):[...ids,g.id])}}><span>{g.name}</span><Icon name={expanded?"down":"next"}/></button></h2>
-  {expanded&&items.map(item=>{const record=project?records.find(r=>r.id===item.key):records.find(r=>r.uiKey===item.nativeKey);return <button key={item.key} className="lab-library-row" data-architect-id="lab.library-item" data-architect-instance={item.key} aria-current={(record&&selected?record.id===selected.id:!selected&&item.key===key)||undefined} onClick={()=>{setKey(item.key);setInfo(false);if(record)onSelect(record.id);else onClear();if(ctx.compact)ctx.showDetail()}}>{record?.name||item.name}</button>})}</section>
+  {expanded&&items.map(item=>{const record=project?records.find(r=>r.id===item.key):records.find(r=>!r.uiSourceComponent&&r.uiKey===item.nativeKey);return <button key={item.key} className="lab-library-row" data-architect-id="lab.library-item" data-architect-instance={item.key} aria-current={(record&&selected?record.id===selected.id:!selected&&item.key===key)||undefined} onClick={()=>{setKey(item.key);setInfo(false);if(record)onSelect(record.id);else onClear();if(ctx.compact)ctx.showDetail()}}>{record?.name||item.name}</button>})}</section>
  })}{!allGroups.some(g=>g.items.some(match))&&<p>No matching components</p>}{more}</div>}
  detailHeader={ctx=><>{!ctx.indexVisible&&<Button presentation="icon" aria-label="Show library index" onClick={ctx.showIndex}><Icon name="next"/></Button>}<strong data-architect-id="lab.library-name">{title}</strong><div className="lab-library-tools">
  {specimen&&<select className="lab-select" aria-label="Specimen theme" value={theme} onChange={e=>setTheme(e.target.value as typeof theme)}>{["current","light","dark"].map(v=><option key={v}>{v}</option>)}</select>}

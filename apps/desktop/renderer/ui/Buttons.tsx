@@ -6,7 +6,7 @@ import { nextOptionIndex } from "./interaction-model.js";
 export type ButtonVariant = "primary" | "secondary" | "danger" | "outline" | "link";
 export type ButtonSize = "small" | "medium" | "large";
 type ButtonProps = Omit<ComponentPropsWithoutRef<"button">, "children" | "size"> & {
-  children: ReactNode; variant?: ButtonVariant; size?: ButtonSize; icon?: IconName;
+  children?: ReactNode; variant?: ButtonVariant; size?: ButtonSize; icon?: IconName;
   loading?: boolean; disabledReason?: string; presentation?: "standard"|"icon";
 };
 
@@ -14,11 +14,12 @@ export function Button({ children, variant = "secondary", size = "medium", icon,
   const id = useId();
   const reason = disabled && !loading && disabledReason;
   const unavailable = loading || props["aria-disabled"] === true || props["aria-disabled"] === "true";
-  const button = <button {...props} type={type} title={title??(presentation==="icon"?props["aria-label"]:undefined)} disabled={disabled} aria-disabled={unavailable || undefined}
+  const caption=icon&&typeof children==="string"&&presentation==="standard"?children:undefined;
+  const button = <button {...props} aria-label={props["aria-label"]??caption} type={type} title={title??caption??(presentation==="icon"?props["aria-label"]:undefined)} disabled={disabled} aria-disabled={unavailable || undefined}
     aria-busy={loading || undefined} data-variant={variant} data-size={size}
     className={`wb-button wb-button-with-icon ${presentation==="icon"?"wb-icon-button":""} ${className}`}
     onClick={event => { if (unavailable) { event.preventDefault(); event.stopPropagation(); return; } onClick?.(event); }}>
-    {loading ? <Icon name="busy" busy /> : icon ? <Icon name={icon} /> : null}{children}
+    {loading ? <Icon name="busy" busy /> : icon ? <Icon name={icon} /> : null}{caption?<span className="wb-button-caption">{caption}</span>:children}
   </button>;
   if (!reason) return button;
   return <Tooltip text={reason} className="wb-button-disabled-wrap" focusable descriptionId={id}>{button}</Tooltip>;

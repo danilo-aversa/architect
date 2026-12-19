@@ -55,26 +55,29 @@ export function ReaderPane({side,label,children}:{side:"index"|"outline";label:s
  const compact=useSyncExternalStore(subscribe,()=>window.matchMedia(query).matches);
  const [shown,setShown]=useState(true),[popped,setPopped]=useState(false);
  const id=useId();
- const [width,setWidth]=useState(initialOutline);
+ const index=side==="index",key=index?"architect-reader-index-width":outlineWidthKey;
+ const min=index?220:164,max=index?520:420,normal=index?292:220;
+ const clamp=(n:number)=>Math.max(min,Math.min(max,Math.round(n)));
+ const [width,setWidth]=useState(()=>{if(!index)return initialOutline();try{return clamp(Number(localStorage.getItem(key))||normal)}catch{return normal}});
  const resize=useRef<{x:number;width:number}|null>(null);
  function adjust(value:number){
-  const next=clampOutline(value);
+  const next=clamp(value);
   setWidth(next);
-  try{localStorage.setItem(outlineWidthKey,String(next));}catch{/* Keep the in-session width. */}
+  try{localStorage.setItem(key,String(next));}catch{/* Keep the in-session width. */}
  }
- const resizable=side==="outline"&&shown&&!compact;
+ const resizable=shown&&!compact;
  const expanded=compact?popped:shown;
  const triggerLabel=(compact?"":shown?"Hide ":"Show ")+label;
  return <div className="ar-reader-pane" data-side={side} data-compact={compact} data-shown={shown} style={resizable?{inlineSize:width}:undefined}>
-  {resizable&&<div role="separator" aria-label="Resize table of contents" aria-orientation="vertical"
-   className="ar-outline-handle" tabIndex={0} aria-controls={id} aria-valuenow={width} aria-valuemin={164} aria-valuemax={420}
+  {resizable&&<div role="separator" aria-label={index?"Resize "+label.toLowerCase():"Resize table of contents"} aria-orientation="vertical"
+   className="ar-outline-handle" tabIndex={0} aria-controls={id} aria-valuenow={width} aria-valuemin={min} aria-valuemax={max}
    onPointerDown={e=>{if(e.button!==0)return;e.currentTarget.setPointerCapture(e.pointerId);resize.current={x:e.clientX,width};}}
-   onPointerMove={e=>{if(resize.current&&e.currentTarget.hasPointerCapture(e.pointerId))adjust(resize.current.width+resize.current.x-e.clientX);}}
+   onPointerMove={e=>{if(resize.current&&e.currentTarget.hasPointerCapture(e.pointerId))adjust(resize.current.width+(index?1:-1)*(e.clientX-resize.current.x));}}
    onLostPointerCapture={()=>{resize.current=null;}}
-   onDoubleClick={()=>adjust(220)}
+   onDoubleClick={()=>adjust(normal)}
    onKeyDown={e=>{
-    const step=e.shiftKey?32:8;
-    const next={ArrowLeft:width+step,ArrowRight:width-step,Home:164,End:420,Enter:220}[e.key];
+    const step=(index?-1:1)*(e.shiftKey?32:8);
+    const next={ArrowLeft:width+step,ArrowRight:width-step,Home:min,End:max,Enter:normal}[e.key];
     if(next!==undefined){e.preventDefault();adjust(next);}
    }}/>}
   <div className="ar-reader-pane-tools">

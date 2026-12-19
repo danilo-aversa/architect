@@ -38,3 +38,40 @@ export function expandGroupMove(positions:MapPosition[],nodes:readonly MapNode[]
  }
  return [...moves.values()];
 }
+
+// Preserve containment ranks, manual coordinates and the Core's collision-free slots.
+// Sweep both ways to place a node near the rows of its neighbours.
+export function orderMap(nodes:MapNode[],edges:MapEdge[]){
+ const result=nodes.map(n=>({...n}));
+ const byId=new Map(result.map(n=>[n.id,n]));
+ const links=new Map(result.map(n=>[n,[] as {node:MapNode;weight:number}[]]));
+ for(const e of edges){
+  const a=byId.get(e.fromId),b=byId.get(e.targetId);
+  if(!a||!b)continue;
+  const weight=e.relation==="contains"?4:1;
+  links.get(a)!.push({node:b,weight});links.get(b)!.push({node:a,weight});
+ }
+ const columns=new Map<number,MapNode[]>();
+ for(const n of result)if(!n.manual){
+  if(!columns.has(n.x))columns.set(n.x,[]);
+  columns.get(n.x)!.push(n);
+ }
+ const xs=[...columns.keys()].sort((a,b)=>a-b);
+ for(const direction of [1,-1,1,-1]){
+  for(const x of direction===1?xs:[...xs].reverse()){
+   const col=columns.get(x)!;
+   const slots=col.map(n=>n.y).sort((a,b)=>a-b);
+   const scores=new Map(col.map(n=>{
+    let total=n.y,count=1;
+    for(const {node,weight} of links.get(n)!){
+     const w=weight*((x-node.x)*direction>0?3:1);
+     total+=node.y*w;count+=w;
+    }
+    return [n,total/count];
+   }));
+   col.sort((a,b)=>scores.get(a)!-scores.get(b)!);
+   col.forEach((n,i)=>n.y=slots[i]);
+  }
+ }
+ return result;
+}
