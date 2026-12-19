@@ -241,7 +241,7 @@ const scenarios=[
  {id:"archive",nav:"Archive",prepare:async p=>{await pick(p,/Fixture archived decision/);await field(p,"Record title").waitFor();}}
 ];
 const selected=arg("--scenario"),selectedTheme=arg("--theme"),selectedSize=arg("--viewport");
-if(selected&&!scenarios.some(s=>s.id===selected))throw Error("Unknown UX scenario");
+if(selected&&selected!=="native-catalogue"&&!scenarios.some(s=>s.id===selected))throw Error("Unknown UX scenario");
 if(selectedTheme&&!["dark","light"].includes(selectedTheme))throw Error("Unknown UX theme");
 if(selectedSize&&!/^(850x580|1024x640|1320x850|1920x1080)$/.test(selectedSize))throw Error("Unknown UX viewport");
 const sizes=selectedSize?[{width:Number(selectedSize.split("x")[0]),height:Number(selectedSize.split("x")[1])}]:deep?[{width:850,height:580},{width:1024,height:640},{width:1320,height:850},{width:1920,height:1080}]:[{width:1320,height:850},{width:850,height:580}];
@@ -1504,7 +1504,7 @@ async function graphBenchmark(){
 try{
  const channel=process.env.UX_BROWSER_CHANNEL||(process.platform==="win32"?"msedge":undefined);
  browser=await chromium.launch({headless:true,...(channel?{channel}:{}),...(process.env.UX_BROWSER_EXECUTABLE?{executablePath:process.env.UX_BROWSER_EXECUTABLE}:{})});
- if(pack){await buildPrototypePack();}else{
+ if(pack){await buildPrototypePack();}else if(selected==="native-catalogue"){await nativeCatalogueAudit();}else{
  if(!selected)await selftest();await scanMatrix();if(!selected){await journeys();await themeAndMenus();await readerAudit();await readerListStates();await workspaceTabsAudit();await compositionAudit();await nativeCatalogueAudit();await graphJourneys();if(process.argv.includes("--graph-benchmark"))await graphBenchmark();}
  if(baseline)await compareBaseline(report,browser,resolve(baseline));
  }

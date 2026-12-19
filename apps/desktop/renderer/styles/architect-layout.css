@@ -1248,8 +1248,8 @@ input.studio-observed-control,select.studio-observed-control{display:block}
 .ar-reader-pane[data-side=index]>.ar-outline-handle{inset:0 0 0 auto}
 .ar-reader-pane[data-side=index]>.ar-outline-handle::after{left:auto;right:1px}
 .wb-shell .ar-tab-actions .wb-button-row{display:flex;align-items:center;margin:0;gap:6px}
-.wb-shell :is(.ar-tab-actions,.ar-page-actions,.ar-record-toolbar,.spatial-header,.architecture-map-toolbar,.context-tools,.actions) .wb-button:has(>.wb-button-caption)>.wb-button-caption{display:none}
-.wb-shell :is(.ar-tab-actions,.ar-page-actions,.ar-record-toolbar,.spatial-header,.architecture-map-toolbar,.context-tools,.actions) .wb-button:has(>.wb-button-caption),
+.wb-shell :is(.ar-tab-actions,.ar-page-actions,.ar-record-toolbar,.spatial-header,.architecture-map-toolbar,.context-tools,.actions) .wb-button:has(>.wb-button-caption):not(:where(.studio-frame,.ar-prototype-canvas,.design-scope) *)>.wb-button-caption{display:none}
+.wb-shell :is(.ar-tab-actions,.ar-page-actions,.ar-record-toolbar,.spatial-header,.architecture-map-toolbar,.context-tools,.actions) .wb-button:has(>.wb-button-caption):not(:where(.studio-frame,.ar-prototype-canvas,.design-scope) *),
 .wb-shell .ar-tab-actions .wb-button-row .wb-icon-button{align-self:center;display:inline-flex;align-items:center;justify-content:center;min-height:32px;height:32px;width:32px;min-width:32px;flex:none;margin:0;padding:0}
 .wb-shell .architecture-dialog .arch-detail:has(.task-article){background:var(--wb-canvas)}
 .wb-shell .architecture-dialog .arch-detail .ar-reader-article:has(.task-article){width:100%;max-inline-size:1024px;padding:8px 0;margin-inline:auto;box-sizing:border-box}
