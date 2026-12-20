@@ -9,7 +9,7 @@ import {resolve} from "node:path";
 process.env.NODE_ENV="production";
 const require=createRequire(import.meta.url);
 const {dependencies,devDependencies}=require("../package.json");
-const names=["clipper2-ts","@flatten-js/core","react","react/jsx-runtime","react-dom","react-dom/client",
+const names=["clipper2-ts","@flatten-js/core","react","react/jsx-runtime","react-dom","react-dom/client","lucide-react",
  "@fortawesome/fontawesome-svg-core","@fortawesome/free-solid-svg-icons",
  "@fortawesome/free-regular-svg-icons","@fortawesome/react-fontawesome"];
 const entries=Object.fromEntries(names.map(name=>[name.replaceAll("/","__"),"architect-vendor:"+name]));
