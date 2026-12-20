@@ -4,7 +4,7 @@ description: Design an interface in Architect, define Foundations and design tok
 ---
 # Choose the Lab operation
 
-For live project execution, multi-client testing, diagnostics or comparisons with Designs, follow [Lab Runtime](references/runtime.md) and check for the lab_runtime tool.
+For live project execution, multi-client testing, diagnostics or comparisons with Designs, follow [Lab Runtime](references/runtime.md) and use lab_runtime. If missing, use project_query view=runtime profile=guide.
 
 Before creating a component or screen, check the project index for reusable work. Follow [Lab organization](references/organization.md) for Library and Designs folders, tags, favorites, ordering and duplicates.
 

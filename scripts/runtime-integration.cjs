@@ -20,7 +20,7 @@ app.whenReady().then(async()=>{
  try{
   const {openPrototypeMcp}=await import("./prototype-mcp-client.mjs");
   const root=join(data,"repo");fs.mkdirSync(root);
-  fs.writeFileSync(join(root,"index.html"),'<!doctype html><body style="color:#123456"><button data-architect-component="component.confirm" id="ready" onclick="this.textContent=\'Done\'">Start</button></body>');
+  fs.writeFileSync(join(root,"index.html"),'<!doctype html><body style="color:#123456"><button data-architect-source="index.html:1" data-architect-component="component.confirm" id="ready" onclick="this.textContent=\'Done\'">Start</button></body>');
   const {id:projectId}=await core.call("project.create",{name:"Sample",root});
   const component=uid();
   const task=uid(),plan=uid(),outcome=uid(),criterion=uid(),designId=uid();
@@ -38,11 +38,12 @@ app.whenReady().then(async()=>{
    key:"component.confirm",subtype:"Component",provenance:"Declared"
   }}});
   let selected=projectId;
-  runtime=new LabRuntime({core,data,temp:data,window:()=>win,selected:()=>selected,mutate:()=>{}});
+  const connections={};
+  runtime=new LabRuntime({catalog:require("../apps/desktop/runtime-catalog.cjs").runtimeCatalog(exe("architect-mcp"),connections),core,data,temp:data,window:()=>win,selected:()=>selected,mutate:()=>{}});
   const desktop=(a,v)=>runtime.call(projectId,a,v);
   for(const mode of ["local","remote"]){
    const grant=new LocalAccess(core,data,exe("architect-mcp"),()=>{},()=>{},mode);
-   grant.runtime=runtime;grants.push(grant);
+   connections[mode]=grant;grant.runtime=runtime;grants.push(grant);
    await grant.enable(projectId,true,{architectureShared:true,architectureWrite:true,collaboration:true,planShared:true,remoteAcknowledged:true});
    const m=openPrototypeMcp(exe("architect-mcp"),grant.path);clients.push(m);
    assert.ok((await m.start()).some(x=>x.name==="lab_runtime"));
@@ -50,9 +51,15 @@ app.whenReady().then(async()=>{
    await assert.rejects(m.call("lab_runtime",{action:"status"}));
   }
   const act=(action,args={},i=1)=>{console.log("MCP",action);return clients[i].call("lab_runtime",{action,args});};
+  const query=(profile,metadata={})=>clients[0].call("project_query",{view:"runtime",profile,metadata});
+  const catalog=await query("catalog",{clientTools:["project_query","project_edit"]});
+  assert.ok(catalog.server.runtime&&catalog.server.fallback&&catalog.server.missingInClient.includes("lab_runtime"),JSON.stringify(catalog));
+  await assert.rejects(query("status"));
   await desktop("permissions",{local:true,remote:true});
   await clients[0].call("project_edit",{requestId:uid(),operations:[{op:"foundation.update",id:uid(),revision:"0",preset:"Compact"}]});
   const profile=(await desktop("discover")).find(v=>v.id==="static");assert.ok(profile);
+  assert.equal((await query("status")).running,false);
+  await assert.rejects(query("start",{profileId:profile.id}));
   const srv=require("node:net").createServer();
   await new Promise(r=>srv.listen(0,"127.0.0.1",r));const port=srv.address().port;await new Promise(r=>srv.close(r));
   profile.services[0].port=port;profile.url="http://127.0.0.1:"+port;profile.instances=["Host","Player"];profile.allowMcp=true;
@@ -60,6 +67,27 @@ app.whenReady().then(async()=>{
   await assert.rejects(act("start",{profileId:proposal.id}));
   await assert.rejects(act("save",{profile}));
   await desktop("save",{profile});
+  const bundle=await desktop("export",{profileId:profile.id});
+  const {transfer}=require("../apps/desktop/runtime-portable.cjs");
+  const filePath=join(data,"launch.json");
+  const dialogs={showSaveDialog:async()=>({filePath}),showOpenDialog:async()=>({filePaths:[filePath]})};
+  const file=(action,args)=>transfer(runtime,dialogs,win,data,projectId,action,args);
+  await file("exportFile",{profileId:profile.id});
+  assert.deepEqual(JSON.parse(fs.readFileSync(filePath,"utf8")),bundle);
+  assert.ok((await file("importFile")).pendingReview);
+  fs.writeFileSync(filePath,JSON.stringify([{type:"telemetry"}]));
+  const importedSteps=await file("importFile");
+  assert.equal((await desktop("status")).scenarios.find(s=>s.id===importedSteps.id).steps[0].type,"telemetry");
+  fs.writeFileSync(filePath,"invalid");
+  await assert.rejects(file("importFile"),/Invalid Runtime JSON/);
+  assert.equal(bundle.profile.allowMcp,undefined);assert.equal(bundle.profile.rootHash,undefined);
+  await assert.rejects(desktop("import",{bundle:{...profile,services:[{program:"app",args:["--token=example"]}]}}));
+  const edit={requestId:uid(),operations:[{op:"lab.runtime",action:"import",args:{bundle}}]};
+  const imported=await clients[1].call("project_edit",edit);
+  await assert.rejects(clients[1].call("project_edit",edit));
+  assert.equal((await desktop("status")).proposals.filter(x=>x.id===imported.id&&!x.allowMcp).length,1);
+  await assert.rejects(act("prepareAuth",{profileId:profile.id,kind:"session"}));
+  await core.call("repository.scan",{projectId});
   console.log("PASS runtime grants and proposal isolation");
   await act("start",{profileId:profile.id});
   await desktop("bounds",{tiles:[{id:"Host",rect:{x:10,y:20,width:450,height:420}},{id:"Player",rect:{x:470,y:20,width:450,height:420}}]});
@@ -67,6 +95,11 @@ app.whenReady().then(async()=>{
   assert.equal((await act("request",{url:profile.url})).status,200);
   await assert.rejects(act("request",{url:"http://127.0.0.1:1"}));
   assert.equal((await act("inspect",{selector:"#ready"})).component.id,component);
+  assert.ok((await query("telemetry")).vitals);
+  assert.match((await desktop("source",{selector:"#ready"})).excerpt,/Start/);
+  await assert.rejects(act("source",{selector:"#ready"}));
+  const crop=await desktop("capture",{selector:"#ready"});
+  assert.ok(crop.hex);
   assert.ok((await act("timeline")).some(e=>e.type==="network"));
   assert.equal((await act("foundations",{selector:"#ready",componentId:component})).mismatches.length,0);
   assert.equal((await act("foundations",{selector:"#ready",componentId:uid()})).mismatches.length,1);
@@ -95,6 +128,17 @@ app.whenReady().then(async()=>{
   grants[1].disable();
   assert.equal((await desktop("status")).permissions.remote,false);
   await act("stop",{},0);assert.equal((await desktop("status")).running,false);
+  const dynamic={...profile,id:uid(),url:"http://127.0.0.1:0/index.html",services:[{...profile.services[0],port:undefined}]};
+  await desktop("save",{profile:dynamic});
+  await desktop("prepareAuth",{profileId:dynamic.id,kind:"cookie",name:"sid",value:"isolated-fixture-key"});
+  await desktop("start",{profileId:dynamic.id});
+  assert.ok((await desktop("status")).sessions[0].active);
+  assert.ok((await desktop("status")).endpoints[0].port>0);
+  assert.ok(!JSON.stringify(await desktop("status")).includes("isolated-fixture-key"));
+  await assert.rejects(act("inspect",{selector:"#ready"},0));
+  await desktop("clearAuth",{id:"Host"});
+  assert.ok(!(await desktop("status")).sessions[0].active);
+  await desktop("stop");
   await runtime.reset();await assert.rejects(act("status",{},0));
   assert.equal((await desktop("status")).reports.length,2);
   selected=uid();await assert.rejects(desktop("status"));

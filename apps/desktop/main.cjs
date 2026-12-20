@@ -93,11 +93,12 @@ if(!storage){
    try{const result=await implementationDiff(lab,p);if(result.imageBase64){const hex=Buffer.from(result.imageBase64,"base64").toString("hex");return {...result,imageBase64:undefined,hex};}return result;}finally{lab.dispose();}
   });
   const {LabRuntime}=require("./lab-runtime.cjs");
-  labRuntime=new LabRuntime({core,data,temp:activeTemp,window:()=>win,mutate,thumbnails:prototypeThumbnails,
+  labRuntime=new LabRuntime({catalog:require('./runtime-catalog.cjs').runtimeCatalog(bridge,{local,remote}),core,data,temp:activeTemp,window:()=>win,mutate,thumbnails:prototypeThumbnails,
    selected:()=>storageChanging?null:projectAccess.selected});
   local.runtime=remote.runtime=labRuntime;
   ipcMain.handle("architect:runtime",(e,p,action,args)=>{
    if(!trusted(e))throw Error("Operation not available.");
+   if(action==="importFile"||action==="exportFile")return require("./runtime-portable.cjs").transfer(labRuntime,dialog,win,paths.exports,p,action,args);
    return labRuntime.call(p,action,args);
   });
   ipcMain.handle("architect:prototype-thumbnail",(e,p)=>{if(!trusted(e))throw Error("Operation not available.");return prototypeThumbnails.get(p);});

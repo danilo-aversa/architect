@@ -95,12 +95,23 @@ class LocalAccess {
     if(r.method==="lab.runtime"){
      if(this.grantId||!this.runtime||!s.architectureShared)return deny("Enable Architecture on a project connection");
      socket.setTimeout(182000);
+     const via=r.params.via||"lab_runtime";
+     if(via==="project_edit"){
+      const id=r.params.requestId;
+      if(typeof id!=="string"||!/^([a-f0-9]{8}-)([a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id))return deny("Expected requestId UUID");
+      const requests=s.runtimeRequests??=new Map();
+      const digest=require("node:crypto").createHash("sha256").update(JSON.stringify(r.params)).digest("hex");
+      if(requests.has(id))return deny(requests.get(id)===digest?"Already submitted. Read Runtime status before retrying":"Request ID already used");
+      if(requests.size>=4096)return deny("Reconnect before submitting more Runtime edits");
+      requests.set(id,digest);
+     }
      const result=await this.runtime.call(s.projectId,r.params.action,r.params.args,{
-      mode:this.mode,scope:s.runtimeScope??=randomBytes(16).toString("hex"),active:()=>this.session===s&&!socket.destroyed,control:s.architectureWrite,
+      via,mode:this.mode,scope:s.runtimeScope??=randomBytes(16).toString("hex"),active:()=>this.session===s&&!socket.destroyed,control:s.architectureWrite,
       write:s.allowWrite,collaboration:s.collaboration,plan:s.planShared,repository:s.repositoryRoot
      });
      if(this.session!==s)return deny("Connection disabled");
-     s.lastSuccess=new Date().toISOString();this.changed(this.status());return reply({ok:true,result});
+     s.runtimeLastCall={via,at:new Date().toISOString()};
+     s.lastSuccess=s.runtimeLastCall.at;this.changed(this.status());return reply({ok:true,result});
     }
     if(uiLabMethods.has(r.method)){
      if(!s.lab)return deny("Enable Lab on this connection");
@@ -173,6 +184,7 @@ class LocalAccess {
     }
     // Live server capabilities are authoritative even when a client caches tool descriptions.
     if(r.method==="context.overview"&&result&&typeof result==="object"&&!Array.isArray(result))result.uiUcs={protocol:"external-ucs-v1",...(s.architectureShared?{foundations:"project_query view=foundations profile=summary"}:{}),architectureRead:s.architectureShared,architectureWrite:s.architectureWrite,visualLab:!!s.lab,readSections:s.architectureShared?["frames","nodes","library","externalScreens","externalNodes"]:[],libraryKey:"library.external"};
+    if(r.method==="context.overview"&&result&&this.runtime&&s.architectureShared&&!this.grantId)result.runtime={tool:"lab_runtime",fallback:{tool:"project_query",view:"runtime",profile:"guide"}};
     if(r.method==="context.overview"&&result?.uiUcs)result.prototypeSource={format:"architect-source-v1",read:s.architectureShared,write:s.architectureWrite,preview:s.architectureShared&&!!s.lab};
     if(r.method==="context.overview"&&result?.prototypeSource)result.lab=previewContract(s);
     if(r.method==="context.overview"&&result?.prototypeSource&&s.repositoryScope&&s.architectureWrite)result.prototypeSource.acquisition="acquire_prototype";

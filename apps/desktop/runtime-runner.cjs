@@ -58,7 +58,7 @@ async function discover(root){
  function add(id,name,program,args,port){
   const service={id,program,args};
   const profile={id,name,services:[service]};
-  if(port){service.port=port;profile.url="http://127.0.0.1:"+port+"/";}
+  if(port!=null){service.port=port;profile.url="http://127.0.0.1:"+port+"/";}
   profiles.push(profile);
  }
  if(files.has("package.json")){
@@ -72,13 +72,14 @@ async function discover(root){
    const vite=!!deps.vite||/\bvite\b/.test(script);
    const args=["run",key];
    if(key==="tauri"&&script.trim()==="tauri")args.push("--","dev");
-   const port=Number(script.match(/(?:--port[ =]|-p |PORT=)(\d{2,5})\b/)?.[1])||
-    (desktop?undefined:vite?(key==="preview"?4173:5173):deps.next||deps["react-scripts"]?3000:undefined);
-   if(!desktop&&/^vite(?: preview)?$/.test(script.trim()))args.push("--","--host","127.0.0.1","--strictPort");
+   const configured=script.match(/(?:--port[ =]|-p |PORT=)(\d{1,5})\b/)?.[1];
+   const port=configured!=null?Number(configured):
+    (desktop?undefined:vite||deps.next||deps["react-scripts"]?0:undefined);
+   if(!desktop&&/^vite(?: preview)?$/.test(script.trim()))args.push("--","--host","127.0.0.1","--port","0");
    add("npm-"+key,(desktop?"Desktop":deps.next?"Next.js":vite?"Vite":"Node.js")+" / "+key,"npm",args,port);
   }
  }
- if(files.has("index.html"))add("static","Static web","static",["index.html"],8080);
+ if(files.has("index.html"))add("static","Static web","static",["index.html"],0);
  const js=["server.js","index.js","app.js","server.mjs","index.mjs","server.cjs"].find(n=>files.has(n));
  if(js)add("node","Node.js","node",[js]);
  const py=["main.py","app.py","server.py","manage.py"].find(n=>files.has(n));
@@ -120,6 +121,15 @@ async function seedData(root,name,dest,signal){
  }
  await copy(await local(root,name),dest,0);
 }
+// Supply an ephemeral PORT hint for frameworks that require a positive integer.
+// Binding the actual listener is always the child application's responsibility.
+async function suggestPort(){
+ const server=net.createServer();
+ await new Promise((ok,fail)=>server.once("error",fail).listen(0,"127.0.0.1",ok));
+ const port=server.address().port;
+ await new Promise(ok=>server.close(ok));
+ return port;
+}
 function accepting(port){
  return new Promise(resolve=>{
   const socket=net.connect({host:"127.0.0.1",port});
@@ -129,7 +139,7 @@ function accepting(port){
 }
 const types={html:"text/html",js:"text/javascript",mjs:"text/javascript",css:"text/css",json:"application/json",map:"application/json",svg:"image/svg+xml",jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",gif:"image/gif",webp:"image/webp",ico:"image/x-icon",woff:"font/woff",woff2:"font/woff2",ttf:"font/ttf",wasm:"application/wasm",mp3:"audio/mpeg",mp4:"video/mp4"};
 async function website(cwd,entry,port){
- const base="127.0.0.1:"+port;
+ let base;
  const server=http.createServer(async(req,res)=>{
   try{
    check(req.headers.host===base&&["GET","HEAD"].includes(req.method),"Invalid request");
@@ -144,6 +154,7 @@ async function website(cwd,entry,port){
  });
  server.maxConnections=32;
  await new Promise((ok,fail)=>server.once("error",fail).listen(port,"127.0.0.1",ok));
+ base="127.0.0.1:"+server.address().port;
  return server;
 }
 
@@ -207,18 +218,49 @@ public static class RuntimeJob {
   error=Copy(p.StandardError,Console.Error);
   return p;
  }
- public static string Sample(){
+ // TCP_TABLE_OWNER_PID_LISTENER. Only listeners owned by this service's
+ // job are candidates. Never forward another process's endpoints to the host.
+ [DllImport("iphlpapi.dll")] static extern uint GetExtendedTcpTable([Out] byte[] rows,ref int length,bool sort,int family,int type,uint reserved);
+ static void Ports(int af,System.Collections.Generic.HashSet<int> owned,System.Text.StringBuilder ports){
+  int size=0;
+  if(GetExtendedTcpTable(null,ref size,false,af,3,0)!=122 || size<4 || size>2097152)return;
+  byte[] rows=new byte[size];
+  if(GetExtendedTcpTable(rows,ref size,false,af,3,0)!=0)return;
+  bool v6=af==23;
+  int stride=v6?56:24;
+  int count=BitConverter.ToInt32(rows,0);
+  for(int n=0;n<count&&ports.Length<320;n++){
+   int offset=4+stride*n;
+   if(offset+stride>rows.Length)return;
+   if(!owned.Contains(BitConverter.ToInt32(rows,offset+stride-4)))continue;
+   byte[] ip=new byte[v6?16:4];
+   Array.Copy(rows,offset+(v6?0:4),ip,0,ip.Length);
+   var a=new System.Net.IPAddress(ip);
+   if(!a.Equals(System.Net.IPAddress.Loopback)&&!a.Equals(System.Net.IPAddress.IPv6Loopback)&&
+      !a.Equals(System.Net.IPAddress.Any)&&!a.Equals(System.Net.IPAddress.IPv6Any))continue;
+   int at=offset+(v6?20:8),port=rows[at]*256+rows[at+1];
+   if(port>0)ports.Append(" ").Append(v6?-port:port);
+  }
+ }
+ public static string Sample(bool dynamicPort){
+  var owned=new System.Collections.Generic.HashSet<int>();
   byte[] list=new byte[8+96*8]; long mem=0,ms=0; int count=0;
   if(QueryInformationJobObject(job,3,list,list.Length,IntPtr.Zero)){
    for(int i=0;i<BitConverter.ToInt32(list,4);i++){
     int pid=BitConverter.ToInt32(list,8+8*i);
     if(pid==supervisor)continue;
+    if(dynamicPort)owned.Add(pid);
     try{using(var child=Process.GetProcessById(pid)){
      mem+=child.WorkingSet64; ms+=child.TotalProcessorTime.Ticks/10000; count++;
     }}catch(ArgumentException){}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
    }
   }
-  return mem+" "+ms+" "+count;
+  var ports=new System.Text.StringBuilder();
+  if(owned.Count>0){
+   Ports(2,owned,ports);
+   Ports(23,owned,ports);
+  }
+  return mem+" "+ms+" "+count+ports.ToString();
  }
 }
 '@
@@ -233,10 +275,13 @@ $psi.Arguments=$req.args
 foreach($item in $req.env.PSObject.Properties){$psi.EnvironmentVariables[$item.Name]=$item.Value}
 [Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)
 $p=[RuntimeJob]::Launch($psi)
+$samples=0
+$interval=if($req.dynamicPort){250}else{900}
 do {
  if($owner.HasExited){exit 1}
- [Console]::Error.WriteLine($req.marker+" "+$p.Id+" "+[RuntimeJob]::Sample())
-}while(!$p.WaitForExit(900))
+ [Console]::Error.WriteLine($req.marker+" "+$p.Id+" "+[RuntimeJob]::Sample([bool]$req.dynamicPort))
+ if((++$samples) -ge 20){$interval=900}
+}while(!$p.WaitForExit($interval))
 [RuntimeJob]::Drain()
 exit $p.ExitCode
 `;
@@ -307,8 +352,8 @@ function validateServices(services){
   if(s.dependsOn!==undefined)check(Array.isArray(s.dependsOn)&&s.dependsOn.length<=12&&s.dependsOn.every(id=>typeof id==="string"),"Invalid dependencies");
   if(s.args===undefined)s.args=[];
   check(Array.isArray(s.args)&&s.args.length<=64&&s.args.every(a=>typeof a==="string"&&a.length<=2048&&!/[\r\n\0]/.test(a)),"Invalid arguments");
-  s.port=number(s.port,1,65535,undefined);
-  check(!s.once||!s.port,"Build steps cannot listen on a port");
+  s.port=number(s.port,0,65535,undefined);
+  check(!s.once||s.port==null,"Build steps cannot listen on a port");
   out.push(s);
  }
  return out;
@@ -349,7 +394,7 @@ async function hostCommand(s,root,work,cwd,env){
  return {exe:await resolveTool(program),args,env};
 }
 async function containerCommand(s,root,cwd,profile,env){
- check(!s.port&&!profile.seed&&!/[,"\r\n]/.test(root)&&typeof s.image==="string"&&/^[a-z0-9][a-zA-Z0-9._:/@-]{0,199}$/.test(s.image),"Container requires a local image, no network ports or host fixtures");
+ check(s.port==null&&!profile.seed&&!/[,"\r\n]/.test(root)&&typeof s.image==="string"&&/^[a-z0-9][a-zA-Z0-9._:/@-]{0,199}$/.test(s.image),"Container requires a local image, no network ports or host fixtures");
  const name="architect-"+randomUUID();
  const args=["run","--name",name,"--rm","--pull=never","--network=none","--read-only","--cap-drop=ALL","--security-opt=no-new-privileges","--pids-limit=96","--user=65534:65534",
   "--memory="+(profile.memoryMB||512)+"m","--cpus="+((profile.cpuPercent||100)/100),"--tmpfs","/tmp:rw,nosuid,nodev,size=128m",
@@ -365,7 +410,8 @@ function monitor(item,stream,kind,log,marker){
  function receive(line){
   if(marker&&line.includes(marker)){
    const sample=line.split(marker).pop().trim().split(" ").map(Number);
-   if(sample.length===4&&sample.every(Number.isFinite)){
+   if(sample.length>=4&&sample.every(Number.isFinite)){
+    item.listeners=sample.slice(4);
     const [pid,bytes,ms,processes]=sample;
     const sampleAt=Date.now();
     const elapsed=sampleAt-item.lastSample;
@@ -377,8 +423,16 @@ function monitor(item,stream,kind,log,marker){
   }
   if(Date.now()-last>1000){last=Date.now();lines=0;}
   if(!line||lines++>=80)return;
-  const text=line.slice(0,2000).replace(/\x1b\[[\d;]*m/g,"")
-   .replace(/((?:bearer|password|token|key|secret|cookie|authorization|credential)["'\s:=]+).+/ig,"$1[redacted]")
+  const clean=line.slice(0,2000).replace(/\x1b\[[\d;]*m/g,"");
+  if(item.dynamic){
+   // A log line is only a preference among independently verified job ports.
+   const pref=clean.match(/(https?):\/\/(127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})\b/i);
+   const debug=clean.match(/(?:Debugger|DevTools) listening on wss?:\/\/[^/]+:(\d{1,5})\b/i);
+   if(debug)item.debugPorts.add(Number(debug[1]));
+   if(pref)item.preferred={scheme:pref[1].toLowerCase(),port:Number(pref[3])};
+  }
+  const text=clean.replace(/(https?:\/\/[^\s/?#]+)[/?#]\S*/gi,"$1/[redacted]")
+   .replace(/((?:bearer|password|token|key|secret|cookie|authorization|credential|ticket|session)["'\s:=]+).+/ig,"$1[redacted]")
    .replace(/(https?:\/\/)[^\s\/@]+@/gi,"$1[redacted]@");
   log(kind,item.stats.id+" | "+text);
  }
@@ -398,7 +452,7 @@ function launch(item,command,cwd,home,profile,log,onExit){
   const script=Buffer.from(jobHelper,"utf16le").toString("base64");
   child=spawn(path.join(process.env.SystemRoot,"System32","WindowsPowerShell","v1.0","powershell.exe"),["-NoLogo","-NoProfile","-NonInteractive","-OutputFormat","Text","-EncodedCommand",script],
    {cwd:home,windowsHide:true,env:base,stdio:"pipe"});
-  const data={marker,exe,cwd,args:args.map(winArg).join(" "),env,parent:process.pid,
+  const data={marker,exe,cwd,dynamicPort:item.dynamic,args:args.map(winArg).join(" "),env,parent:process.pid,
    cpu:profile.isolation==="container"?0:profile.cpuPercent||0,mb:profile.isolation==="container"?0:profile.memoryMB||0};
   child.stdin.on("error",()=>{});
   child.stdin.end(Buffer.from(JSON.stringify(data)).toString("base64")+"\n");
@@ -439,6 +493,72 @@ async function terminate(item){
   await item.cleanup?.();
  }
 }
+// Linux runners use the same ownership rule as Windows jobs. A negative port
+// denotes IPv6. Ignore any ports that only appear in the application's output.
+async function linuxListeners(pid){
+ const sockets=new Set(),pending=[pid],ports=[];
+ for(let i=0;i<Math.min(pending.length,96);i++){
+  const dir="/proc/"+pending[i];
+  try{
+   const children=await fs.readFile(dir+"/task/"+pending[i]+"/children","utf8");
+   pending.push(...children.trim().split(/\s+/).filter(Boolean));
+   const files=await fs.readdir(dir+"/fd");
+   await Promise.all(files.slice(0,512).map(async fd=>{
+    const ref=await fs.readlink(dir+"/fd/"+fd).catch(()=>"");
+    const inode=ref.match(/^socket:\[(\d+)\]$/);
+    if(inode)sockets.add(inode[1]);
+   }));
+  }catch{/* Child exited. */}
+ }
+ if(sockets.size)for(const family of ["tcp","tcp6"]){
+  const table=await fs.readFile("/proc/net/"+family,"utf8").catch(()=>"");
+  for(const row of table.split("\n")){
+   const fields=row.trim().split(/\s+/);
+   if(fields[3]!=="0A"||!sockets.has(fields[9]))continue;
+   const [host,port]=fields[1].split(":");
+   if(/^0+$/.test(host)||host==="0100007F"||host==="00000000000000000000000001000000")
+    ports.push(parseInt(port,16)*(family==="tcp"?1:-1));
+  }
+ }
+ return ports;
+}
+function webReady(origin){
+ return new Promise(resolve=>{
+  const client=origin.startsWith("https:")?require("node:https"):http;
+  const req=client.request(origin,{method:"HEAD",agent:false},res=>{
+   res.destroy();
+   resolve(true);
+  });
+  const timer=setTimeout(()=>req.destroy(),800);
+  req.on("close",()=>clearTimeout(timer)).on("error",()=>resolve(false)).end();
+ });
+}
+async function detect(item){
+ if(!item.dynamic||!item.stats.pid||item.probing||!["running","starting"].includes(item.stats.status))return;
+ item.probing=true;
+ try{
+  if(process.platform==="linux")item.listeners=await linuxListeners(item.stats.pid);
+  if(item.detected&&item.listeners.includes(item.detected))return;
+  delete item.stats.origin;
+  delete item.stats.port;
+  item.detected=undefined;
+  const ports=[...new Set(item.listeners)].filter(n=>!item.debugPorts.has(Math.abs(n)));
+  const selected=[item.preferred?.port,item.suggested].find(n=>ports.some(p=>Math.abs(p)===n));
+  // Do not guess between multiple servers (e.g. admin and public interfaces).
+  if(!selected&&new Set(ports.map(Math.abs)).size!==1)return;
+  for(const listener of ports){
+   const port=Math.abs(listener);
+   if(selected&&selected!==port)continue;
+   const scheme=item.preferred?.port===port?item.preferred.scheme:"http";
+   const origin=scheme+"://"+(listener<0?"[::1]":"127.0.0.1")+":"+port;
+   if(await webReady(origin)&&item.listeners.includes(listener)){
+    item.detected=listener;
+    Object.assign(item.stats,{port,origin,dynamic:true});
+    break;
+   }
+  }
+ }finally{item.probing=false;}
+}
 class Runner{
  constructor({root,work,log=()=>{},onTimeout=()=>{},onExit=()=>{}}){
   check(path.isAbsolute(root)&&path.isAbsolute(work),"Explicit project and work paths required");
@@ -473,32 +593,45 @@ class Runner{
    signal.throwIfAborted();
    const cwd=await local(root,s.cwd||".");
    if(s.port)check(!await accepting(s.port),"Port already in use: "+s.port);
-   const item={stats:{id:s.id,program:s.program,status:"starting",port:s.port,startedAt:new Date().toISOString()}};
+   const dynamic=!isolated&&!s.once&&s.program!=="docker"&&(s.port===0||s.port==null);
+   const item={dynamic,listeners:[],debugPorts:new Set(),stats:{id:s.id,program:s.program,status:"starting",port:s.port,startedAt:new Date().toISOString()}};
    this.items.push(item);
    this.log("process","Starting "+s.id);
    if(!isolated&&s.program==="static"){
-    check(s.port,"Static service requires a port");
+    check(s.port!=null,"Static service requires a port");
     if(!s.args.length)s.args=["index.html"];
     await local(cwd,s.args[0]);
     signal.throwIfAborted();
     item.server=await website(cwd,s.args[0],s.port);
+    if(dynamic){
+     const port=item.server.address().port;
+     Object.assign(item.stats,{port,origin:"http://127.0.0.1:"+port,dynamic:true});
+    }
    }else{
     const home=await fs.mkdtemp(path.join(work,"home-"));
     const env=serviceEnv(s.env||{});
-    const command=isolated?await containerCommand(s,root,cwd,profile,env):await hostCommand(s,root,work,cwd,{...env,ARCHITECT_RUNTIME_DATA:data,...(s.port?{PORT:String(s.port)}:{})});
+    item.suggested=dynamic&&s.port===0?await suggestPort():s.port;
+    const command=isolated?await containerCommand(s,root,cwd,profile,env):await hostCommand(s,root,work,cwd,{...env,ARCHITECT_RUNTIME_DATA:data,...(item.suggested?{PORT:String(item.suggested)}:{})});
     signal.throwIfAborted();
     launch(item,command,cwd,home,profile,this.log,this.onExit);
     const deadline=Date.now()+timeout;
+    let implicitDeadline;
     for(;;){
      signal.throwIfAborted();
      if(item.error)throw item.error;
+     if(dynamic&&s.port==null&&item.stats.pid&&["failed","exited"].includes(item.stats.status))break;
      check(item.stats.status!=="failed",s.id+" failed to start. Check console.");
      if(s.once&&item.stats.status==="exited")break;
      if(!s.once&&s.port&&item.stats.pid&&await accepting(s.port)){
       check(item.stats.status==="starting","Service exited during startup");
       break;
      }
-     if(!s.once&&!s.port&&item.stats.pid)break;
+     if(!s.once&&!s.port&&item.stats.pid){
+      if(!dynamic)break;
+      implicitDeadline??=Math.min(Date.now()+1800,deadline);
+      await detect(item);
+      if(item.stats.origin||s.port==null&&Date.now()>=implicitDeadline)break;
+     }
      check(item.stats.status!=="exited"&&Date.now()<=deadline,s.id+" exited or timed out before ready");
      await delay(100,undefined,{signal});
     }
@@ -507,7 +640,13 @@ class Runner{
    if(item.stats.status==="starting")item.stats.status="running";
   }
  }
- async stats(){return this.items.map(v=>({...v.stats}));}
+ async stats(){
+  await Promise.all(this.items.filter(v=>v.stats.status==="running").map(detect));
+  return this.items.map(v=>({...v.stats}));
+ }
+ async endpoints(){
+  return (await this.stats()).filter(v=>v.status==="running"&&v.dynamic&&v.origin).map(({id,port,origin})=>({id,port,origin}));
+ }
  stop(){
   if(!this.stopping){
    this.controller.abort();clearTimeout(this.timer);

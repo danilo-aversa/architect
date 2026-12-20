@@ -935,10 +935,24 @@ impl Architect {
     async fn ui_cancel(&self)->CallToolResult {self.call("ui.cancel",json!({})).await}
     #[tool(description="Attach an observed Lab capture to a saved Prototype in the connected project's UI/UX catalogue. Requires independent Architecture write sharing and exact prototype revision.")]
     async fn ui_attach_capture(&self, Parameters(a):Parameters<UiAttach>)->CallToolResult {self.call("ui.attach",a).await}
-    #[tool(description="Project intelligence. view=lab profile=guide for Library and Designs folders, tags, favorites and order. view=foundations profile=guide for project typography, palette, variables, usage, accessibility, CSS extraction, history and draft previews. view=capabilities for permissions, relationship vocabulary and edit contracts; collections for shared paths/counts; records for scoped search, ids or unfiled and placementRevision; decisions with id for shared rationale/history. search combines metadata, tags and links. context, path and impact traverse typed links from domain/id. guide describes engineering profiles, trace, health, drift, inventory, pack, usage, baselines and proposals. audit finds structural gaps. changes compares scope/hashes. Reuse knownRevision for unchanged packets. Follow nextOffset.")]
-    async fn project_query(&self, Parameters(a):Parameters<ProjectQuery>)->CallToolResult {self.call("project.query",a).await}
-    #[tool(description="Use lab.* for Lab organization and foundation.update for design foundations with architecture write access. Edit up to 100 project objects with requestId UUID. See project_query view=capabilities for operations. Default atomic. preview rolls back, independent permits per-item errors. Retry identical requests only.")]
-    async fn project_edit(&self, Parameters(a):Parameters<ProjectEdit>)->CallToolResult {self.call("project.edit",a).await}
+    #[tool(description="Project intelligence. view=runtime profile=guide for Runtime diagnostics when lab_runtime is missing. view=lab profile=guide for Library and Designs folders, tags, favorites and order. view=foundations profile=guide for project typography, palette, variables, usage, accessibility, CSS extraction, history and draft previews. view=capabilities for permissions, relationship vocabulary and edit contracts; collections for shared paths/counts; records for scoped search, ids or unfiled and placementRevision; decisions with id for shared rationale/history. search combines metadata, tags and links. context, path and impact traverse typed links from domain/id. guide describes engineering profiles, trace, health, drift, inventory, pack, usage, baselines and proposals. audit finds structural gaps. changes compares scope/hashes. Reuse knownRevision for unchanged packets. Follow nextOffset.")]
+    async fn project_query(&self, Parameters(a):Parameters<ProjectQuery>)->CallToolResult {
+        if a.view=="runtime" {
+            return self.ui_image_result("lab.runtime",json!({"via":"project_query","action":a.profile.unwrap_or_else(||"guide".to_string()),"args":a.metadata.unwrap_or_default()})).await;
+        }
+        self.call("project.query",a).await
+    }
+    #[tool(description="For Runtime compatibility submit one lab.runtime operation with action and args. Use lab.* for Lab organization and foundation.update for design foundations with architecture write access. Edit up to 100 project objects with requestId UUID. See project_query view=capabilities for operations. Default atomic. preview rolls back, independent permits per-item errors. Retry identical requests only.")]
+    async fn project_edit(&self, Parameters(a):Parameters<ProjectEdit>)->CallToolResult {
+        if a.operations.iter().any(|op|op.get("op").and_then(Value::as_str)==Some("lab.runtime")){
+            if a.operations.len()!=1 || !matches!(a.mode.as_deref(),None|Some("atomic")){
+                return tool_error(anyhow!("Use exactly one Runtime action per request, without preview or independent mode"));
+            }
+            let op=&a.operations[0];
+            return self.ui_image_result("lab.runtime",json!({"via":"project_edit","requestId":a.request_id,"action":op.get("action"),"args":op.get("args").cloned().unwrap_or_else(||json!({}))})).await;
+        }
+        self.call("project.edit",a).await
+    }
     #[tool(description="Identify the project and check access to Plan, dependencies and registers. Save resumeCursor for Knowledge. Omit budgetBytes for full capabilities.")]
     async fn project_overview(&self, Parameters(a):Parameters<Overview>)->CallToolResult {self.call("context.overview",a).await}
     #[tool(description="Find relevant AI-visible knowledge in the connected project. A hit’s truncatedFields lists shortened title or summary text. Use bodyOffset and revision for its source passage.")]
@@ -1076,6 +1090,11 @@ impl Architect {
 async fn main()->Result<()>{
     let mut args=std::env::args_os().skip(1);
     let config=match args.next(){
+        Some(flag) if flag=="--catalog"=>{
+            let names=Architect::tool_router().list_all().into_iter().map(|t|t.name.into_owned()).collect::<Vec<_>>();
+            println!("{}",serde_json::to_string(&names)?);
+            return Ok(());
+        }
         Some(flag) if flag=="--config"=>PathBuf::from(args.next().context("--config requires a path")?),
         None=>return Err(anyhow!("Pass --config with the explicit Architect connection file shown in AI context; no AppData fallback")),
         _=>return Err(anyhow!("Usage: architect-mcp --config <path>"))

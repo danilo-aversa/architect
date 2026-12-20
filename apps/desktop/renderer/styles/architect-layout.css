@@ -1380,3 +1380,9 @@ input.studio-observed-control,select.studio-observed-control{display:block}
  .fd-editor .wb-accordion-inner>.fd-fields:has(>:nth-child(4)){grid-template-columns:1.15fr 1.5fr .85fr auto}
 }
 @container (max-width:320px){.fd-fields{grid-template-columns:minmax(0,1fr)}}
+
+.runtime-settings fieldset { display:grid; gap:10px; min-width:0; margin:0; padding:0; border:0 }
+.runtime-settings small { display:block; color:var(--text-secondary,inherit); line-height:1.5 }
+.runtime-settings :is(input:not([type=checkbox]),select) { width:100%; min-width:0 }
+.runtime-settings .runtime-transfer { display:flex; flex-wrap:wrap; gap:6px; margin-block:6px }
+.runtime-settings [role=alert] { overflow-wrap:anywhere }

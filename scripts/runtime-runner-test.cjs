@@ -42,6 +42,43 @@ async function test(){
   assert.equal(await (await fetch(base)).text(),"<strong>test</strong>");
   assert.equal((await fetch(base+"/.git/HEAD")).status,404);
   await assert.rejects(fresh().start({services:[staticService]}),/Port already/);
+  const generated=fresh();
+  await generated.start(profiles.find(v=>v.id==="static"));
+  const [web]=await generated.endpoints();
+  assert.ok(web.port>0);
+  assert.equal(await (await fetch(web.origin)).text(),"<strong>test</strong>");
+  await generated.stop();
+  assert.deepEqual(await generated.endpoints(),[]);
+  assert.equal(profiles.find(v=>v.id==="npm-dev").services[0].port,0);
+  if(["win32","linux"].includes(process.platform)){
+   await write("silent.js",[
+    'if(!(Number(process.env.PORT)>0))process.exit(8);',
+    'require("node:http").createServer((req,res)=>res.end("owned")).listen(0,"127.0.0.1");'
+   ].join("\n"));
+   const silent=fresh();
+   await silent.start({services:[{program:"node",args:["silent.js"],port:0}],readyTimeoutSeconds:12});
+   const [owned]=await silent.endpoints();
+   assert.ok(owned.port>0);
+   assert.equal((await silent.stats())[0].port,owned.port);
+   assert.equal(await (await fetch(owned.origin)).text(),"owned");
+   await silent.stop();
+   await write("logged.js",[
+    'const server=require("node:http").createServer((req,res)=>res.end("npm"));',
+    'server.listen(0,"127.0.0.1",()=>{',
+    ' console.log("\\x1b[32mLocal:\\x1b[0m http://localhost:"+server.address().port+"/?code=do_not_log");',
+    ' console.log("'+base+'/#ticket=do_not_log");',
+    '});'
+   ].join("\n"));
+   await write("package.json",JSON.stringify({scripts:{dev:"node logged.js",start:"node server.js"}}));
+   const implicit=fresh();
+   await implicit.start({services:[{program:"npm",args:["run","dev"]}]});
+   let [app]=await implicit.endpoints();
+   for(let n=0;!app&&n<40;n++){await delay(200);[app]=await implicit.endpoints();}
+   assert.ok(app&&app.port!==staticPort);
+   assert.equal(await (await fetch(app.origin)).text(),"npm");
+   assert.ok(logs.every(l=>!l.msg.includes("do_not_log")));
+   await implicit.stop();
+  }
   await site.stop();
   const api=fresh(),port=await freePort();
   await api.start({seed:"fixtures",...(process.platform==="win32"?{memoryMB:768,cpuPercent:75}:{}),services:[
@@ -77,6 +114,8 @@ async function test(){
   for(const extra of [{image:[]},{cwd:1},{args:"run"},{args:[16]},{dependsOn:3},{once:1},{env:[]}])
    assert.throws(()=>validateServices([{program:"node",...extra}]));
   const bad=[
+   {services:[{program:"node",once:true,port:0}]},
+   {services:[{program:"node",port:-1}]},
    {services:[{program:"node",args:["-e","throw 1"]}]},
    {services:[{program:"node",args:["server.js"],env:{API_KEY:"secret"}}]},
    {services:[{program:"node",args:["../server.js"]}]},

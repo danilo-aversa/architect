@@ -15,7 +15,7 @@ try{
  const config=storage.ensureDirs(storage.defaults(join(temp,"Storage")));
  const locator=join(temp,"Architect.storage.json");storage.saveConfig(locator,config,{create:true});
  const root=join(temp,"repo");await mkdir(root);
- await writeFile(join(root,"index.html"),'<!doctype html><button id="ready">Runtime online</button>');
+ await writeFile(join(root,"index.html"),'<!doctype html><button id="ready" data-architect-component="component.confirm">Runtime online</button>');
  await mkdir(join(stage,"apps/desktop"),{recursive:true});
  for(const name of await readdir("apps/desktop")){
   if(name.endsWith(".cjs"))await cp(join("apps/desktop",name),join(stage,"apps/desktop",name));
@@ -39,10 +39,18 @@ try{
   await window.architect.call("project.update",{projectId:item.id,name:item.name,root});
   return item.id;
  },root);
+ await page.evaluate(projectId=>window.architect.call("architecture.save",{projectId,id:crypto.randomUUID(),name:"Runtime confirmation",description:"Fixture",kind:"UI pattern",status:"Planned",model:{ui:{key:"component.confirm",subtype:"Component",provenance:"Declared"}}}),p);
  const call=(action,args)=>page.evaluate(([id,a,v])=>window.architect.runtime(id,a,v),[p,action,args]);
+ await click("Settings");
+ await click("MCP diagnostics");
+ await page.getByText(/lab_runtime available/).waitFor();
+ const access=page.getByRole("switch",{name:"Local MCP access"});
+ await access.click();await page.waitForFunction(async p=>(await window.architect.runtime(p,"status")).permissions.local,p);
+ await access.click();await page.waitForFunction(async p=>!(await window.architect.runtime(p,"status")).permissions.local,p);
+ await click("Profiles and sessions");
+ await page.getByRole("button",{name:"Import profile or scenario"}).waitFor();
  await click("Lab");await page.getByRole("tab",{name:"Runtime",exact:true}).click();
- await click("Discover profiles");
- await page.getByText("Static web",{exact:true}).first().waitFor();await click("Close Detected profiles");
+ assert.equal(await page.getByRole("button",{name:/Discover profiles|New profile|Runtime access/i}).count(),0);
  const profile=(await call("discover")).find(v=>v.id==="static");
  const srv=createServer();await new Promise(r=>srv.listen(0,"127.0.0.1",r));
  profile.services[0].port=srv.address().port;profile.url="http://127.0.0.1:"+srv.address().port;
@@ -55,7 +63,15 @@ try{
   await new Promise(r=>setTimeout(r,150));
  }
  assert.equal((await call("inspect",{selector:"#ready"})).text,"Runtime online");
- await click("Open inspector");await click("Stop runtime");
+ await click("Open inspector");
+ await page.getByLabel("Diagnostic tool").selectOption("inspect");
+ await page.getByLabel("CSS selector").fill("#ready");
+ await page.locator(".rt-inspector").getByRole("button",{name:"Refresh"}).click();
+ await click("Open in Library");
+ await page.getByRole("tab",{name:"Library",selected:true,exact:true}).waitFor();
+ await page.getByText("Runtime confirmation",{exact:true}).first().waitFor();
+ await page.getByRole("tab",{name:"Runtime",exact:true}).click();
+ await click("Stop runtime");
  await page.getByRole("button",{name:"Start runtime",exact:true}).first().waitFor();
  assert.equal((await call("status")).running,false);
  await page.getByRole("tab",{name:"Library",exact:true}).click();

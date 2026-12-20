@@ -1,5 +1,5 @@
 import {ChronologyPanel} from "./chronology-panel.js";
-import {OverviewDashboard as Overview, WorkspaceExperienceProvider, SpatialContractProvider, type DrawerTarget} from "./ui/index.js";
+import {RuntimeSettings,OverviewDashboard as Overview, WorkspaceExperienceProvider, SpatialContractProvider, type DrawerTarget} from "./ui/index.js";
 import { PickerShortcutSetting, type PrototypeHost, renderComposition, workspaceComposition, chronologyComposition, linkCompositionSource, type StudioDocument, ArchitectShell, RecordTitleInput, ScrollableContent, Layout, Text, Form, FieldGroup, FieldLabel, FieldInput, FieldSelect, FieldOption, FieldTextArea, NavButton, ConnectionDot, Button, ButtonGroup, ListRow, Icon, ShellSurface, ModalWindow, WorkspacePage, Panel, type WorkspaceTabOptions, StatusBadge, statusTone, WorkspaceNavigation, useWorkspaceNavigation, AccordionSection, ActionMenu, MarkdownEditorLayout, MarkdownView, DocumentationWorkspace, DocumentReader, TreeView, RecordIndexRegion, CollectionHeader, WorkspaceEmpty, Switch, RecordBody, RecordToolbar } from "./ui/index.js";
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {createRoot} from "react-dom/client";
@@ -609,6 +609,7 @@ function App(){
       <Layout className="status-line"><Text as="strong">Remote grant</Text><StatusBadge label={remoteActive?"Enabled":"Disabled"} tone={remoteActive?"success":"neutral"}/></Layout>
      </Layout>
     </Panel>
+    {project&&<RuntimeSettings key={project.id} projectId={project.id}/>}
     <Panel variant="workspace" icon="settings" title="Keyboard shortcuts"><PickerShortcutSetting/></Panel>
     <Panel variant="workspace" icon="view" title="Appearance">
      <Layout className="panel-list"><Layout className="status-line"><Switch label="Use dark appearance" checked={theme==="dark"} onChange={v=>setTheme(v?"dark":"light")}/></Layout><Layout className="status-line"><Switch label="Expand sidebar labels" checked={sidebarExpanded} onChange={setSidebarExpanded}/></Layout></Layout>

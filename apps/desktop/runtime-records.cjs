@@ -79,6 +79,29 @@ class RuntimeRecords{
   const found=items.find(v=>v.uiKey===key||v.uiKey==="component."+key);
   return found?{id:found.id,key:found.uiKey,name:found.name,revision:found.revision}:{key,unmatched:true};
  }
+ async location(projectId,component){
+  if(!component?.id)return;
+  const record=await this.core.call("architecture.get",{projectId,id:component.id});
+  const ref=record.model?.ui?.sourceReference;
+  const match=typeof ref==="string"&&/^([^:\r\n]+)(?::(\d+))?$/.exec(ref);
+  if(match&&!/^[\\/]|(?:^|[\\/])\.\.(?:[\\/]|$)/.test(match[1]))return {path:match[1],line:Number(match[2])||1};
+ }
+ async excerpt(projectId,source,guard){
+  if(!source?.path)throw Error("No indexed source reference");
+  const {path,line=1}=source;
+  let offset=0,hash,generation;
+  for(let page=0;page<64;page++){
+   const part=await this.core.call("repository.preview",{projectId,path,offset,hash,generation});guard();
+   const lines=part.text.split(/\r?\n/),index=line-part.firstLine;
+   if(index>=0&&index<lines.length-(part.nextOffset==null?0:1)){
+    const start=Math.max(0,index-5);
+    return {path,line,startLine:part.firstLine+start,excerpt:lines.slice(start,index+6).map(v=>v.slice(0,600)).join("\n")};
+   }
+   if(part.nextOffset==null)break;
+   ({hash,generation}=part);offset=part.nextOffset;
+  }
+  throw Error("Line unavailable. Check the source reference and repository scan");
+ }
  async foundations(p,b,a){
   const theme=a.theme==="dark"?"Dark":a.theme==="light"||!a.theme?"Light":a.theme;
   const inspection=await b.call("inspect",{selector:a.selector||"body"});

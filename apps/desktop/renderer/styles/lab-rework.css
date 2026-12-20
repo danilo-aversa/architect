@@ -681,3 +681,23 @@ dialog.lab-modal[open]{padding:0!important;box-sizing:border-box}
  .rt-events>div{grid-template-columns:6em 1fr}
  .rt-events>div>span{grid-column:1/-1}
 }
+
+.rt-scenario{container-type:inline-size}
+.rt-steps{display:grid;grid-template-columns:minmax(155px,30%) minmax(0,1fr);height:clamp(210px,calc(100dvh - 370px),480px);gap:14px}
+.rt-step-list,.rt-step-editor{overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:4px}
+.rt-step-list{border-right:1px solid var(--ax-section-outline);padding-right:10px}
+.rt-step-list .rt-item+.rt-item{margin-top:3px}
+.rt-form .rt-row>.edit-label,.rt-step-editor>.rt-row>strong{flex:1}
+.rt-step-editor>.rt-row{flex-wrap:wrap}
+.rt-step-editor>.rt-row>strong{white-space:nowrap}
+.wb-shell .rt-step-editor .rt-fields:has(>.edit-label:nth-child(4)){grid-template-columns:repeat(2,minmax(0,1fr))}
+.rt-form .rt-fields:empty{display:none}
+.rt-inspector>section,.rt-inspector .rt-result{overflow-wrap:anywhere}
+.rt-inspector .rt-result [data-active="true"]{color:var(--wb-accent);font-weight:600}
+@container(max-width:550px){
+ .rt-steps{grid-template-columns:minmax(0,1fr);height:auto;grid-template-rows:minmax(0,120px) auto}
+ .rt-step-list{border-right:0;border-bottom:1px solid var(--ax-section-outline)}
+ .rt-step-editor{overflow:visible}
+}
+.rt-review{overflow-wrap:anywhere}
+.rt-review code{font:13px/1.5 monospace;white-space:pre-wrap}

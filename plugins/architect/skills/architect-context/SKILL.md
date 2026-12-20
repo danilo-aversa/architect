@@ -4,7 +4,7 @@ description: Find Architect project facts, inspect Plan coverage and gaps, previ
 ---
 # Find the shortest route to a project fact
 
-For the running application's actual behavior, check [Lab Runtime](../architect-ui-ux/references/runtime.md) and use lab_runtime status on the selected project.
+For the running application's actual behavior, check [Lab Runtime](../architect-ui-ux/references/runtime.md) and use lab_runtime status on the selected project. If the connector lacks that tool, use project_query view=runtime profile=guide.
 
 For Lab navigation and classification, use `project_query` with `view=lab` and `profile=library` or `profile=designs`. Follow [Lab organization](../architect-ui-ux/references/organization.md) before reorganizing items.
 

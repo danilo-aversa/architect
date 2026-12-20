@@ -527,7 +527,7 @@ export function ArchitecturePanel({projectId,projectName,chrome,shellExpanded,on
  });
  if(runtime)return <WorkspacePage title="Lab" className="architecture-dialog" onClose={onClose} canLeave={canLeave}
   tabs={{label:"Lab views",active:"catalogue:runtime",tabs:labTabs,onSelect:id=>catalogueAction(id)}}>
-  <LabRuntime key={projectId} projectId={projectId} onDirty={setDirty}/>
+  <LabRuntime key={projectId} projectId={projectId} onDirty={setDirty} onOpenLibrary={id=>{if(canLeave()){setRuntime(false);setGallery(false);setFoundations(false);void select(id);}}}/>
  </WorkspacePage>;
  if(foundations)return <WorkspacePage title="Lab" className="architecture-dialog" onClose={onClose} canLeave={canLeave} closeDisabled={busy}
   tabs={{label:"Lab views",active:"catalogue:foundations",tabs:labTabs,onSelect:id=>catalogueAction(id)}}>

@@ -42,16 +42,38 @@ function imageResult(image){
  check(png.length<=12*1024*1024,"Reduce viewport size before capturing");
  return {width,height,hex:png.toString("hex"),mime:"image/png"};
 }
-function compare(image,{hex,mode="diff",threshold=12,opacity=.5}){
- check(mode==="diff"||mode==="overlay","Invalid comparison mode");
- number(threshold,0,255);number(opacity,0,1);
+function crop(image,region){
+ if(!region)return image;
+ const {width,height}=image.getSize(),sx=width/region.viewportWidth,sy=height/region.viewportHeight;
+ const x=Math.floor(region.x*sx),y=Math.floor(region.y*sy);
+ const right=Math.min(width,Math.ceil(region.right*sx)),bottom=Math.min(height,Math.ceil(region.bottom*sy));
+ check(right>x&&bottom>y,"Target outside image");
+ return image.crop({x,y,width:right-x,height:bottom-y});
+}
+function referenceImage({hex,referenceScope="auto"},region){
+ check(["auto","component","viewport"].includes(referenceScope),"Invalid reference scope");
  string(hex,24*1024*1024);
  const data=Buffer.from(hex,"hex");
- check(data.length>=33&&data.length*2===hex.length&&data.subarray(0,8).toString("hex")==="89504e470d0a1a0a"&&data.subarray(12,16).toString()==="IHDR","PNG reference required");
- const rw=data.readUInt32BE(16),rh=data.readUInt32BE(20);
- check(rw>0&&rh>0&&rw<=8192&&rh<=8192&&rw*rh<=12000000,"Invalid reference dimensions");
- const reference=nativeImage.createFromBuffer(data);
- check(!reference.isEmpty(),"Unreadable reference");
+ check(data.length>=33&&data.length*2===hex.length,"Image reference required");
+ if(data.subarray(0,8).toString("hex")==="89504e470d0a1a0a"){
+  const w=data.readUInt32BE(16),h=data.readUInt32BE(20);
+  check(w>0&&h>0&&w*h<=12000000,"Invalid reference dimensions");
+ }
+ const image=nativeImage.createFromBuffer(data);
+ const {width,height}=image.getSize();
+ check(!image.isEmpty()&&width*height<=12000000,"Unreadable or oversized reference");
+ if(!region)return image;
+ const full=width===region.viewportWidth&&height===region.viewportHeight||width===region.deviceWidth&&height===region.deviceHeight;
+ const component=width===region.pixelWidth&&height===region.pixelHeight;
+ if(referenceScope==="viewport"||referenceScope==="auto"&&full&&!component)return crop(image,region);
+ return image;
+}
+function compare(image,input,region){
+ const {mode="diff",threshold=12,opacity=.5}=input;
+ check(mode==="diff"||mode==="overlay","Invalid comparison mode");
+ number(threshold,0,255);number(opacity,0,1);
+ const reference=referenceImage(input,region);
+ const {width:rw,height:rh}=reference.getSize();
  const size=image.getSize(),total=size.width*size.height;
  const scaled=rw!==size.width||rh!==size.height;
  const a=image.toBitmap(),b=(scaled?reference.resize(size):reference).toBitmap();
@@ -117,11 +139,61 @@ function guest(action,a){
    databases:db.slice(0,40).map(d=>({name:brief(d.name),version:d.version})),caches:cache.slice(0,40).map(brief)
   }));
  }
+ if(action==="removeTicket"){
+  if(/^#ticket=/.test(location.hash))history.replaceState(null,"",location.pathname+location.search);
+  return true;
+ }
+ if(action==="screenText"){
+  const text=document.body?.innerText||"";
+  const values=Array.from(document.querySelectorAll("input,textarea"),e=>e.value).join("\n");
+  return (text+"\n"+values).slice(0,262145);
+ }
  if(action==="clear"){sessionStorage.clear();localStorage.clear();return true;}
  if(action==="seed"){
   for(const [k,v] of Object.entries(a.local))localStorage.setItem(k,v);
   for(const [k,v] of Object.entries(a.session))sessionStorage.setItem(k,v);
   return true;
+ }
+ if(action==="telemetry"){
+  // Buffered observers include early page-load activity. The isolated world
+  // is per document, so polling never attaches duplicate observers.
+  if(!globalThis.__runtimeVitals){
+   const watchers=[],interactions=new Map(),longTasks={count:0,totalMs:0,maxMs:0,blockingMs:0,recent:[]};
+   let lcpMs=null,cls=null,windowStart=0,last=0,score=0;
+   function watch(type,receive){
+    if(!PerformanceObserver.supportedEntryTypes.includes(type))return;
+    const observer=new PerformanceObserver(entries=>entries.getEntries().forEach(receive));
+    observer.observe(type==="event"?{type,buffered:true,durationThreshold:16}:{type,buffered:true});
+    watchers.push(()=>observer.takeRecords().forEach(receive));
+   }
+   watch("largest-contentful-paint",e=>lcpMs=Math.round(e.startTime));
+   if(PerformanceObserver.supportedEntryTypes.includes("layout-shift"))cls=0;
+   watch("layout-shift",e=>{
+    if(e.hadRecentInput)return;
+    if(e.startTime-last>=1000||e.startTime-windowStart>=5000){score=0;windowStart=e.startTime;}
+    last=e.startTime;score+=e.value;cls=Math.max(score,cls);
+   });
+   watch("event",e=>{
+    if(!e.interactionId)return;
+    interactions.set(e.interactionId,Math.max(e.duration,interactions.get(e.interactionId)||0));
+    if(interactions.size>500)interactions.delete(interactions.keys().next().value);
+   });
+   watch("longtask",e=>{
+    const duration=Math.round(e.duration);
+    longTasks.count++;longTasks.totalMs+=duration;longTasks.maxMs=Math.max(longTasks.maxMs,duration);
+    longTasks.blockingMs+=Math.max(0,duration-50);
+    longTasks.recent.push({startMs:Math.round(e.startTime),durationMs:duration});
+    if(longTasks.recent.length>15)longTasks.recent.shift();
+   });
+   globalThis.__runtimeVitals=()=>{
+    watchers.forEach(flush=>flush());
+    const nav=performance.getEntriesByType("navigation")[0],fcp=performance.getEntriesByName("first-contentful-paint","paint")[0];
+    const samples=[...interactions.values()].sort((a,b)=>b-a);
+    return {vitals:{lcpMs,cls:cls==null?null:+cls.toFixed(4),inpCandidateMs:samples[Math.floor(samples.length/50)]??null,
+     interactions:samples.length,ttfbMs:nav?.responseStart?Math.round(nav.responseStart):null,fcpMs:fcp?Math.round(fcp.startTime):null},longTasks};
+   };
+  }
+  return globalThis.__runtimeVitals();
  }
  if(action==="metrics"){
   return new Promise(resolve=>{
@@ -156,17 +228,36 @@ function guest(action,a){
   }
   return {scanned,issues,truncated:issues.length===80||scanned>=1500};
  }
+ if(action==="position")return {x:scrollX,y:scrollY};
  if(a.type==="scroll"){scrollTo({left:a.x,top:a.y,behavior:"instant"});return {ok:true};}
  let el;
  try{el=a.selector?document.querySelector(a.selector):a.x!=null?document.elementFromPoint(a.x,a.y):document.body;}
  catch{return {error:"Invalid selector"};}
  if(!el)return {pending:true};
+ if(action==="region"){
+  const r=el.getBoundingClientRect();
+  if(!el.getClientRects().length||getComputedStyle(el).visibility!=="visible")return {error:"Hidden component"};
+  let x=Math.max(0,r.left),y=Math.max(0,r.top),right=Math.min(innerWidth,r.right),bottom=Math.min(innerHeight,r.bottom);
+  for(let parent=el.parentElement;parent&&parent!==document.documentElement;parent=parent.parentElement){
+   const style=getComputedStyle(parent),bounds=parent.getBoundingClientRect();
+   const left=bounds.x+parent.clientLeft,top=bounds.y+parent.clientTop;
+   if(style.overflowX!=="visible"){x=Math.max(x,left);right=Math.min(right,left+parent.clientWidth);}
+   if(style.overflowY!=="visible"){y=Math.max(y,top);bottom=Math.min(bottom,top+parent.clientHeight);}
+  }
+  if(x>=right||y>=bottom)return {error:"Scroll the target into view"};
+  return {x,y,right,bottom,scrollX,scrollY,viewportWidth:innerWidth,viewportHeight:innerHeight,
+   deviceWidth:Math.round(innerWidth*devicePixelRatio),deviceHeight:Math.round(innerHeight*devicePixelRatio),
+   pixelWidth:Math.ceil(right*devicePixelRatio)-Math.floor(x*devicePixelRatio),
+   pixelHeight:Math.ceil(bottom*devicePixelRatio)-Math.floor(y*devicePixelRatio)};
+ }
  if(action==="inspect"){
   const style=getComputedStyle(el),r=el.getBoundingClientRect();
   const keys=["fontFamily","fontWeight","fontSize","lineHeight","letterSpacing","color","backgroundColor","borderRadius","borderColor","borderWidth","boxShadow","opacity","padding","margin","gap","display","position","overflow","textAlign","transitionDuration"];
   const source=el.closest("[data-architect-component],[data-architect-id]");
   const componentKey=brief(source?.getAttribute("data-architect-component")||source?.getAttribute("data-architect-id"));
-  return {componentKey,tag:el.localName,id:brief(el.id),role:brief(el.getAttribute("role")),text:sensitive(el)||el.isContentEditable?"":brief(el.innerText),styles:Object.fromEntries(keys.map(k=>[k,brief(style[k])])),rect:{x:r.x,y:r.y,width:r.width,height:r.height},children:Array.from(el.children).slice(0,20).map(c=>({tag:c.localName,id:brief(c.id),role:brief(c.getAttribute("role"))}))};
+  const file=el.closest("[data-architect-source]");
+  const locationHint=file?{file:file.dataset.architectSource.slice(0,550),line:file.dataset.architectLine,column:file.dataset.architectColumn}:null;
+  return {componentKey,locationHint,tag:el.localName,id:brief(el.id),role:brief(el.getAttribute("role")),text:sensitive(el)||el.isContentEditable?"":brief(el.innerText),styles:Object.fromEntries(keys.map(k=>[k,brief(style[k])])),rect:{x:r.x,y:r.y,width:r.width,height:r.height},children:Array.from(el.children).slice(0,20).map(c=>({tag:c.localName,id:brief(c.id),role:brief(c.getAttribute("role"))}))};
  }
  if(a.type==="wait"||a.type==="assert"){
   if(!el.getClientRects().length||getComputedStyle(el).visibility==="hidden"||a.text&&!el.innerText?.includes(a.text))return {pending:true};
@@ -193,6 +284,17 @@ function guest(action,a){
 }
 
 
+// Source hints belong to the inspected app. Return repository-local coordinates only.
+function sourceHint({file,line,column}){
+ const match=/^([^:]+?)(?::(\d{1,8})(?::(\d{1,6}))?)?$/.exec(file);
+ if(!match)return;
+ const path=match[1].replaceAll("\\","/");
+ if(path.length>512||/[\0-\x1f#?%<>"]/u.test(path)||path.split("/").some(part=>!part||part==="."||part===".."))return;
+ const result={path};
+ if(/^[1-9]\d{0,7}$/.test(line||match[2]))result.line=Number(line||match[2]);
+ if(result.line&&/^[1-9]\d{0,5}$/.test(column||match[3]))result.column=Number(column||match[3]);
+ return result;
+}
 function seedData(input={}){
  const seed={local:{},session:{}};
  for(const k of Object.keys(seed)){
@@ -234,7 +336,13 @@ class RuntimeBrowser{
  constructor({win,urls,id,log}){
   this.win=win;this.id=id;
   this.origins=new Set(urls.map(url=>address(url).origin));
-  this.log=(kind,msg)=>{if(!this.closed)log(kind,clean(msg));};
+  this.errors=[];this.secrets=new Set();
+  this.log=(kind,msg)=>{
+   if(this.closed)return;
+   const safe=clean(this.scrub(String(msg)));
+   if(kind==="error"||kind==="network")ring(this.errors,{at:Date.now(),kind,message:safe},20);
+   log(kind,safe);
+  };
   this.world="client-"+randomUUID();
   this.net=[];this.requests=new Map();this.sockets=new Map();this.steps=[];this.recording=false;
   this.config={width:1280,height:720,dpi:1,cpu:1,offline:false,latency:0,loss:0,downloadKbps:0,uploadKbps:0,theme:"system",mocks:[]};
@@ -253,7 +361,69 @@ class RuntimeBrowser{
   const result=await timed(this.wc.executeJavaScriptInIsolatedWorld(992,[{code}]),5000,"Runtime inspection timed out");
   this.assertLive();return result;
  }
+ remember(value){
+  if(!value||this.secrets.size>=128)return;
+  this.secrets.add(value);this.secrets.add(encodeURIComponent(value));
+ }
+ scrub(value){
+  if(!this.secrets.size)return value;
+  if(typeof value==="string"){
+   for(const secret of this.secrets)value=value.replaceAll(secret,"[redacted]");
+   return value;
+  }
+  if(Array.isArray(value))return value.map(v=>this.scrub(v));
+  if(value&&typeof value==="object")return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,k==="hex"?v:this.scrub(v)]));
+  return value;
+ }
+ authStatus(){
+  return this.expiresAt?{active:true,expiresAt:new Date(this.expiresAt).toISOString()}:{active:false};
+ }
+ async clearAuth(){
+  this.assertLive();
+  clearTimeout(this.authTimer);this.expiresAt=undefined;
+  this.recording=false;this.steps=[];
+  if(this.allowed(this.wc.getURL()))await this.dom("clear").catch(()=>{});
+  await this.wc.loadURL("about:blank");
+  this.wc.navigationHistory.clear();
+  await Promise.all([this.session.clearStorageData(),this.session.clearCache(),this.session.clearAuthCache(),this.session.closeAllConnections()]);
+  this.net=[];this.errors=[];this.requests.clear();this.sockets.clear();this.secrets.clear();
+  return this.authStatus();
+ }
+ async setAuth(auth){
+  await this.reset(this.seed,false,auth);
+  return this.authStatus();
+ }
+ async bootstrap(auth){
+  const ttl=number(auth.ttlSeconds??900,30,3600);
+  const {cookies=[],ticket}=auth;
+  check(Array.isArray(cookies)&&cookies.length<=16&&!(ticket&&cookies.length),"Use either cookies or a ticket");
+  const url=address(this.url);
+  this.expiresAt=Date.now()+ttl*1000;
+  this.authTimer=setTimeout(()=>this.clearAuth().catch(()=>this.close()),ttl*1000);
+  this.authTimer.unref();
+  for(const item of cookies){
+   const {name,value,path="/"}=item;
+   check(/^[A-Za-z0-9._-]+$/.test(string(name,128))&&/^[\x21-\x7e]+$/.test(string(value,4096))&&!/[;",\\]/.test(value),"Invalid temporary cookie");
+   check(/^\/[^\s;]*$/.test(string(path,512)),"Invalid cookie path");
+   this.remember(value);
+   await this.session.cookies.set({url:url.origin+"/",name,value,path,httpOnly:true,secure:url.protocol==="https:",sameSite:"strict"});
+  }
+  if(ticket){
+   this.remember(string(ticket,4096));
+   url.hash="ticket="+encodeURIComponent(ticket);
+  }
+  return url.href;
+ }
  guard(s){
+  // Chromium cookies are host-wide, even when two services use different
+  // ports. Temporary login belongs only to the approved preview origin.
+  s.webRequest.onBeforeSendHeaders((d,cb)=>{
+   const headers=d.requestHeaders;
+   if(this.expiresAt&&this.allowed(d.url,true)&&address(d.url,true).origin!==address(this.url).origin){
+    for(const key of Object.keys(headers))if(/^cookie$/i.test(key))delete headers[key];
+   }
+   cb({requestHeaders:headers});
+  });
   s.setPermissionRequestHandler((_wc,_perm,callback)=>callback(false));
   s.setPermissionCheckHandler(()=>false);
   s.setDevicePermissionHandler(()=>false);
@@ -271,6 +441,17 @@ class RuntimeBrowser{
   s.webRequest.onHeadersReceived((d,cb)=>{
    const headers={...d.responseHeaders};
    for(const name of Object.keys(headers))if(/^(www-authenticate|proxy-authenticate|alt-svc|report-to|reporting-endpoints|nel|refresh)$/i.test(name))delete headers[name];
+   if(this.expiresAt||d.resourceType==="mainFrame"){
+    for(const [key,values] of Object.entries(headers)){
+     for(const value of values){
+      if(this.expiresAt&&/^set-cookie$/i.test(key))this.remember(/^[^=]+=([^;]+)/.exec(value)?.[1]);
+      if(/^location$/i.test(key)){
+       const ticket=/#ticket=([^&]+)/.exec(value)?.[1];
+       if(ticket){try{this.remember(decodeURIComponent(ticket));}catch{this.remember(ticket);}}
+      }
+     }
+    }
+   }
    if(d.resourceType==="mainFrame"){
     const key=Object.keys(headers).find(k=>k.toLowerCase()==="content-security-policy")||"Content-Security-Policy";
     headers[key]=[...(headers[key]||[]),"connect-src 'self' "+targets+"; object-src 'none'; frame-src 'none'; form-action 'self'; base-uri 'self'; sandbox allow-same-origin allow-scripts allow-forms"];
@@ -282,6 +463,7 @@ class RuntimeBrowser{
  }
  async start(p){
   check(!this.closed&&!this.wc&&this.allowed(p.url),"URL not in approved loopback profile");
+  check(!/^#ticket=/.test(address(p.url).hash),"Use temporary login for a ticket");
   this.url=p.url;this.payloads=p.payloads===true;this.seed=seedData(p.seed);
   this.config=options(p,this.config);
   const initialOffline=this.config.offline;this.config.offline=false;
@@ -318,23 +500,31 @@ class RuntimeBrowser{
    await this.cdp("Runtime.addBinding",{name:"__architectStep",executionContextName:this.world});
    await this.cdp("Page.addScriptToEvaluateOnNewDocument",{source:"("+installRecorder.toString()+")()",worldName:this.world});
    await this.simulate({});
-   await this.reset(this.seed,true);
+   await this.reset(this.seed,true,p.auth);
    if(initialOffline)await this.simulate({offline:true});
    return {url:publicURL(p.url),id:this.id};
   }catch(e){await this.close();throw e;}
  }
- async reset(seed,initial=false){
+ async reset(seed,initial=false,auth){
   this.seed=seedData(seed??this.seed);
-  if(!initial){
-   this.recording=false;
-   if(this.allowed(this.wc.getURL()))await this.dom("clear").catch(()=>{});
-   await this.wc.loadURL("about:blank");
-   await this.session.clearStorageData();await this.session.clearCache();
-   this.net=[];this.requests.clear();this.sockets.clear();
-  }
+  if(!initial)await this.clearAuth();
   const source="if(location.origin==="+JSON.stringify(address(this.url).origin)+"){("+guest.toString()+")('seed',JSON.parse("+JSON.stringify(JSON.stringify(this.seed))+"));}";
   const {identifier}=await this.cdp("Page.addScriptToEvaluateOnNewDocument",{source,worldName:this.world});
-  try{await timed(this.wc.loadURL(this.url),20000,"Runtime navigation timed out",()=>this.wc.stop());}
+  try{
+   const target=auth?await this.bootstrap(auth):this.url;
+   await timed(this.wc.loadURL(target),20000,"Runtime navigation timed out",()=>this.wc.stop());
+   if(auth||this.secrets.size){
+    // Lazy-loaded apps read the fragment after the load event. Give them a
+    // bounded opportunity to consume it before clearing history.
+    for(let i=0;i<40&&/^#ticket=/.test(address(this.wc.getURL()).hash);i++)await new Promise(resolve=>setTimeout(resolve,50));
+    await this.dom("removeTicket");
+    this.wc.navigationHistory.clear();
+   }
+  }catch(e){
+   if(!auth&&!this.secrets.size)throw e;
+   await this.clearAuth().catch(()=>this.close());
+   throw Error("Temporary login failed");
+  }
   finally{if(!this.closed)await this.cdp("Page.removeScriptToEvaluateOnNewDocument",{identifier});}
   return {ok:true};
  }
@@ -385,7 +575,7 @@ class RuntimeBrowser{
    if(this.recording&&!this.replaying&&p.payload.length<3072){
     try{
      const step=JSON.parse(p.payload);
-     if(step.type==="fill"&&secret.test(step.value))return;
+     if(step.type==="fill"&&secret.test(step.value)||this.scrub(p.payload)!==p.payload)return;
      if(this.steps.length>=150){this.recording=false;this.log("warning","Recording limit reached");}
      else this.steps.push(step);
     }catch{}
@@ -407,7 +597,7 @@ class RuntimeBrowser{
    const ws=method==="Network.webSocketCreated",url=ws?p.url:p.request.url;
    if(!this.allowed(url,true))return;
    const row={method:ws?"WS":p.request.method,url:publicURL(url),type:ws?"WebSocket":p.type,at:Date.now(),status:"pending",bytes:0,ms:0};
-   if(this.payloads&&!ws)row.payload=safeJson(p.request.postData);
+   if(this.payloads&&!this.expiresAt&&!ws)row.payload=safeJson(p.request.postData);
    ring(this.net,row);
    const target=ws?this.sockets:this.requests;
    if(target.size>=300)target.delete(target.keys().next().value);
@@ -422,7 +612,7 @@ class RuntimeBrowser{
     const value=p.response.payloadData,bytes=Buffer.byteLength(value);
     socket.bytes+=bytes;
     const frame={at:Date.now(),url:socket.url,method:method.endsWith("Sent")?"SEND":"RECV",status:socket.status,type:"WebSocket",ms:Date.now()-socket.at,bytes};
-    if(this.payloads&&p.response.opcode===1)frame.payload=safeJson(value);
+    if(this.payloads&&!this.expiresAt&&p.response.opcode===1)frame.payload=safeJson(value);
     ring(this.net,frame);
    }
    return;
@@ -436,11 +626,26 @@ class RuntimeBrowser{
    row.ms=Date.now()-row.at;row.bytes=p.encodedDataLength||0;
    if(method.endsWith("Failed"))row.status=clean(p.errorText);
    if(row.status>=400||method.endsWith("Failed"))this.log("network",row.method+" "+row.url+" "+row.status);
-   if(this.payloads&&row.bytes<=8192&&["XHR","Fetch"].includes(row.type)&&method.endsWith("Finished")){
+   if(this.payloads&&!this.expiresAt&&row.bytes<=8192&&["XHR","Fetch"].includes(row.type)&&method.endsWith("Finished")){
     this.cdp("Network.getResponseBody",{requestId:id}).then(v=>{if(!v.base64Encoded)row.response=safeJson(v.body);}).catch(()=>{});
    }
    this.requests.delete(id);
   }
+ }
+ async telemetry(){
+  const {vitals,longTasks}=await this.dom("telemetry");
+  const requests=this.net.filter(row=>row.type!=="WebSocket"&&row.status!=="pending");
+  const latency=requests.map(row=>row.ms).sort((a,b)=>a-b);
+  const network={requests:requests.length,p95Ms:latency[Math.ceil(latency.length*.95)-1]??null,
+   failed:requests.filter(row=>typeof row.status!=="number"||row.status>=400).length,
+   bytes:requests.reduce((n,row)=>n+row.bytes,0)};
+  const warnings=[];
+  for(const [key,limit] of Object.entries({lcpMs:2500,cls:.1,inpCandidateMs:200,ttfbMs:800,fcpMs:1800})){
+   if(vitals[key]>limit)warnings.push(key+" "+vitals[key]+" exceeds "+limit);
+  }
+  if(longTasks.maxMs>100)warnings.push("Main thread blocked for "+longTasks.maxMs+" ms");
+  if(network.failed)warnings.push(network.failed+" failed HTTP requests");
+  return {vitals,longTasks,network,errors:this.errors.slice(),warnings};
  }
  async metrics(){
   const stats=await this.dom("metrics");
@@ -476,13 +681,27 @@ class RuntimeBrowser{
   do{
    const status=await this.dom(inspect?"inspect":"interact",step);
    check(!status?.error,status?.error);
-   if(!status.pending)return redact(status);
+   if(!status.pending){
+    const {locationHint,...result}=status;
+    const source=locationHint&&sourceHint(locationHint);
+    return source?{...redact(result),source}:redact(result);
+   }
    if(Date.now()>=end)break;
    await delay(80);
   }while(!this.closed);
   throw Error("Runtime target or assertion not matched");
  }
- async image(){
+ async region(selector){
+  if(!selector)return;
+  const rect=await this.dom("region",{selector:string(selector,1024)});
+  check(!rect.error&&!rect.pending,rect.error||"Component not found");
+  return rect;
+ }
+ async image(region){
+  if(this.secrets.size){
+   const text=await this.dom("screenText");
+   check(text.length<=262144&&text===this.scrub(text),"Capture blocked while login information may be visible");
+  }
   // CDP returns a lossless bitmap for the guest alone, even if its native
   // view has been temporarily detached from Architect.
   const {width,height}=this.config;
@@ -494,8 +713,13 @@ class RuntimeBrowser{
    this.win.contentView.addChildView(this.view);
   }
   try{
+   if(temporary){
+    await this.cdp("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:this.config.dpi,mobile:false,scale:1});
+    return await timed(this.wc.capturePage(undefined,{stayHidden:true}),5000,"Temporary capture timeout");
+   }
+   const position=region?{x:region.scrollX,y:region.scrollY}:await this.dom("position");
    this.wc.invalidate();
-   const data=await this.cdp("Page.captureScreenshot",{format:"png",fromSurface:true,captureBeyondViewport:true,clip:{x:0,y:0,width,height,scale:1}});
+   const data=await this.cdp("Page.captureScreenshot",{format:"png",fromSurface:true,captureBeyondViewport:true,clip:{...position,width,height,scale:1}});
    return nativeImage.createFromBuffer(Buffer.from(data.data,"base64"));
   }finally{
    if(temporary&&!this.attached&&!this.win.isDestroyed())this.win.contentView.removeChildView(this.view);
@@ -503,10 +727,20 @@ class RuntimeBrowser{
  }
  async call(action,a={}){
   this.assertLive();
+  try{return this.scrub(await this.runAction(action,a));}
+  catch(e){if(!this.secrets.size)throw e;throw Error(this.scrub(e.message));}
+ }
+ async runAction(action,a){
   switch(action){
-   case "capture":return imageResult(await this.image());
-   case "compare":return compare(await this.image(),a);
+   case "reference":return imageResult(referenceImage(a,await this.region(a.selector)));
+   case "capture":case "compare":{
+    const region=a.selector?await this.region(a.selector):undefined;
+    const image=crop(await this.image(region),region);
+    const result=action==="capture"?imageResult(image):compare(image,a,region);
+    return region?{...result,region}:result;
+   }
    case "simulate":return this.simulate(a);
+   case "telemetry":return this.telemetry();
    case "metrics":return this.metrics();
    case "state":return {...redact(await this.dom("state")),url:publicURL(this.wc.getURL())};
    case "storage":return redact(await this.dom(action));
@@ -520,7 +754,11 @@ class RuntimeBrowser{
    case "inspect":return this.interact(a,true);
    case "interact":return this.interact(a);
    case "navigate":return this.interact({type:"navigate",url:a.url});
-   case "reload":await this.wc.loadURL(this.wc.getURL());return {ok:true};
+   case "reload":{
+    const url=address(this.wc.getURL());
+    if(/^#ticket=/.test(url.hash))url.hash="";
+    await this.wc.loadURL(url.href);return {ok:true};
+   }
    case "network":{
     const items=this.net.slice(-Math.floor(number(a.limit??60,1,200))).map(({payload,response,...entry})=>a.payloads===true&&this.payloads?{...entry,payload,response}:entry);
     return {items,connections:this.sockets.size,pending:this.requests.size};
@@ -554,6 +792,7 @@ class RuntimeBrowser{
   if(this.closed)return;
   this.bounds(null);
   this.closed=true;
+  clearTimeout(this.authTimer);this.expiresAt=undefined;this.secrets.clear();this.errors=[];
   this.recording=false;this.steps=[];this.net=[];this.requests.clear();this.sockets.clear();
   if(this.wc&&!this.wc.isDestroyed()){
    if(this.wc.debugger.isAttached())this.wc.debugger.detach();
@@ -562,6 +801,7 @@ class RuntimeBrowser{
   if(this.parking&&!this.parking.isDestroyed())this.parking.destroy();
   if(this.session){
    await Promise.allSettled([this.session.closeAllConnections(),this.session.clearStorageData(),this.session.clearCache()]);
+   this.session.webRequest.onBeforeSendHeaders(null);
    this.session.webRequest.onBeforeRequest(null);
    this.session.webRequest.onHeadersReceived(null);
   }
