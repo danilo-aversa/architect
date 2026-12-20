@@ -287,6 +287,7 @@ export function catalogueComposition(data:CatalogueCompositionData,scope:"screen
   put("foundations-tab","component.button","Foundations",page,{slot:"actions",actionLabel:"workspace-tab:catalogue:foundations",state:data.blocked||data.dirty?"Disabled":"Default"});
   put("library-tab","component.button","Library",page,{slot:"actions",actionLabel:"workspace-tab:catalogue:library"});
   put("gallery-tab","component.button","Designs",page,{slot:"actions",actionLabel:"workspace-tab:catalogue:gallery",state:data.blocked||data.dirty?"Disabled":"Default"});
+  put("runtime-tab","component.button","Runtime",page,{slot:"actions",actionLabel:"workspace-tab:catalogue:runtime",state:data.blocked||data.dirty?"Disabled":"Default"});
  }
  const layout=page?put("layout","component.layout","Catalogue layout",page,{nativeTitle:"arch-layout"}):undefined;
  const rail=put("rail","component.layout","Architecture records",layout,{nativeTitle:"arch-list"});

@@ -92,6 +92,16 @@ class LocalAccess {
      s.repositoryScope=null;s.repositoryRoot=null;s.repositoryRestore="unavailable";this.changed(this.status());
     }
     if(r.method===acquire&&!s.repositoryScope)return deny("Enable repository sharing for acquisition");
+    if(r.method==="lab.runtime"){
+     if(this.grantId||!this.runtime||!s.architectureShared)return deny("Enable Architecture on a project connection");
+     socket.setTimeout(182000);
+     const result=await this.runtime.call(s.projectId,r.params.action,r.params.args,{
+      mode:this.mode,scope:s.runtimeScope??=randomBytes(16).toString("hex"),active:()=>this.session===s&&!socket.destroyed,control:s.architectureWrite,
+      write:s.allowWrite,collaboration:s.collaboration,plan:s.planShared,repository:s.repositoryRoot
+     });
+     if(this.session!==s)return deny("Connection disabled");
+     s.lastSuccess=new Date().toISOString();this.changed(this.status());return reply({ok:true,result});
+    }
     if(uiLabMethods.has(r.method)){
      if(!s.lab)return deny("Enable Lab on this connection");
      if(r.method==="ui.run_tests"&&r.params.profile==="source"&&!s.architectureShared)return deny("Enable Architecture sharing on this connection");
@@ -191,7 +201,7 @@ class LocalAccess {
    }
   });
  }
- disable(){this.generation++;const s=this.session;this.session=null;if(s){s.lab?.dispose();for(const socket of s.sockets)socket.destroy();s.server.close();}try{rmSync(this.path,{force:true});}catch{}this.changed(this.status());return this.status();}
+ disable(){this.generation++;const s=this.session;this.session=null;if(s){this.runtime?.revoke(this.mode);s.lab?.dispose();for(const socket of s.sockets)socket.destroy();s.server.close();}try{rmSync(this.path,{force:true});}catch{}this.changed(this.status());return this.status();}
 }
 // The general transport descriptor stays fixed. Only the selected project's
 // independently authorized profile is active. No port or token is persisted.

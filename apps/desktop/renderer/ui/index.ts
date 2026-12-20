@@ -46,5 +46,6 @@ export {assignedIds,readCoordination} from "./Supervision.js";
 export {OverviewDashboard} from "./OverviewDashboard.js";
 export {MasterDetail,workspaceIndexRailScope,SpatialContractProvider} from "./MasterDetail.js";
 export {useLabIndex} from "./LabIndex.js";
+export {LabRuntime} from "./LabRuntime.js";
 export {LabLibrary,LabInspector} from "./LabLibrary.js";
 export type {McpStatus} from "./McpStatus.js";

@@ -7,7 +7,7 @@ const {createArchitectWindow,applyWindowAction,testWindowMode,passiveTestWindow,
 const workspaceSwitchArgument="--architect-open-workspace=";
 const {registerPrototypeScheme,PrototypeRuntime}=require("./prototype-runtime.cjs");
 registerPrototypeScheme();
-let testMode,prototypeRuntime,prototypeThumbnails;
+let labRuntime,testMode,prototypeRuntime,prototypeThumbnails;
 try{testMode=testWindowMode();}
 catch(e){console.error(e.message);app.exit(1);return;}
 const passive=passiveTestWindow(testMode);
@@ -92,6 +92,14 @@ if(!storage){
    const {VisualLab}=require("./ux-lab.cjs"),lab=new VisualLab({core,projectId:p.projectId,temp:activeTemp,architectureShared:true,architectureWrite:false,mutated:()=>{},isActive:()=>!storageChanging&&projectAccess.selected===p.projectId&&!!win&&!win.isDestroyed()});
    try{const result=await implementationDiff(lab,p);if(result.imageBase64){const hex=Buffer.from(result.imageBase64,"base64").toString("hex");return {...result,imageBase64:undefined,hex};}return result;}finally{lab.dispose();}
   });
+  const {LabRuntime}=require("./lab-runtime.cjs");
+  labRuntime=new LabRuntime({core,data,temp:activeTemp,window:()=>win,mutate,thumbnails:prototypeThumbnails,
+   selected:()=>storageChanging?null:projectAccess.selected});
+  local.runtime=remote.runtime=labRuntime;
+  ipcMain.handle("architect:runtime",(e,p,action,args)=>{
+   if(!trusted(e))throw Error("Operation not available.");
+   return labRuntime.call(p,action,args);
+  });
   ipcMain.handle("architect:prototype-thumbnail",(e,p)=>{if(!trusted(e))throw Error("Operation not available.");return prototypeThumbnails.get(p);});
   for(const [name,handler] of Object.entries({build:p=>prototypeRuntime.build(p),inspect:p=>prototypeRuntime.inspect(p),surface:p=>prototypeRuntime.surface(p),shortcut:p=>{const g=prototypeRuntime.guests.get(p.guestId);if(!g||typeof p.shortcut!=="string"||p.shortcut.length>60)throw Error("Invalid picker shortcut");prototypeRuntime.purpose(g.wc);g.shortcut=p.shortcut;return true;},release:p=>{prototypeRuntime.guard(p);prototypeRuntime.close(p.projectId,p.id);return true;}})){ipcMain.handle("architect:prototype-"+name,(e,p)=>{if(!trusted(e))throw Error("Operation not available.");return handler(p);});}
   ipcMain.handle("architect:prototype-compare-revisions",(e,p)=>{
@@ -109,7 +117,7 @@ if(!storage){
    return grant.lab.captureLive(prototypeRuntime,p);
   });
   externalPreview=registerExternalPreview({ipcMain,trusted,core,onUnavailable:projectId=>{if(win&&!win.isDestroyed())win.webContents.send("architect:external-preview-unavailable",projectId);},selected:()=>projectAccess.selected,starter:new StarterPreviewClient(),automatic:new AutomaticPreviewClient({core,cache:paths.cache,compilerPath:app.isPackaged?join(process.resourcesPath,"ucs-typescript","typescript.js"):require.resolve("typescript"),approve:async root=>(await dialog.showMessageBox(win,{type:"question",title:"Discover project UI",message:"Run the trusted local project renderer?",detail:"Source: "+root+"\nArchitect copies indexed source to its configured cache. The existing project dependencies and Vite run in a separate developer process without inherited account tokens. This is not an OS sandbox; run only projects you trust. The first discovered project UI library is saved in Architect; existing libraries and studies are preserved. No dependency installation or network access is requested.",buttons:["Cancel","Discover UI"],defaultId:0,cancelId:0,noLink:true})).response===1}),approveApply:async(p,key,create,plan)=>(await dialog.showMessageBox(win,{type:"question",title:"Apply project screen",message:create?"Create a new screen in the connected project?":"Replace the linked screen in the connected project?",detail:"Project: "+p+"\nScreen: "+key+"\nThe approved renderer owns the target source. Existing source revision must still match."+(plan?"\nFile: "+plan.path+"\n"+String(plan.diff||"").slice(0,2200):""),buttons:["Cancel","Apply"],defaultId:0,cancelId:0,noLink:true})).response===1,readSource:async guard=>{const choice=await dialog.showOpenDialog(win,{title:"Acquire screen source",properties:["openFile"],filters:[{name:"Canonical screen source",extensions:["json","html"]}]});if(choice.canceled||!choice.filePaths[0])return null;guard();const fs=require("node:fs/promises"),handle=await fs.open(choice.filePaths[0],"r");try{const info=await handle.stat();if(!info.isFile()||info.size>4*1024*1024)throw Error("Invalid or oversized screen source");const data=Buffer.alloc(info.size+1);const {bytesRead}=await handle.read(data,0,data.length,0);if(bytesRead!==info.size)throw Error("Source changed during read");guard();return data.subarray(0,bytesRead).toString("utf8");}finally{await handle.close();}},saveSource:async(source,guard)=>{const choice=await dialog.showSaveDialog(win,{title:"Export screen composition",defaultPath:"screen.ucs.json",filters:[{name:"UCS source",extensions:["json"]}]});if(choice.canceled||!choice.filePath)return {saved:false};guard();await require("node:fs/promises").writeFile(choice.filePath,source,{encoding:"utf8"});return {saved:true};},saveHtml:async(html,guard)=>{const choice=await dialog.showSaveDialog(win,{title:"Export project web page",defaultPath:"screen.html",filters:[{name:"HTML",extensions:["html"]}]});if(choice.canceled||!choice.filePath)return {saved:false};guard();await require("node:fs/promises").writeFile(choice.filePath,html,{encoding:"utf8"});return {saved:true};},approve:async(p,port)=>(await dialog.showMessageBox(win,{type:"question",title:"Connect project preview",message:"Connect to the separately launched local project renderer?",detail:"Project: "+p+"\nEndpoint: 127.0.0.1:"+port+"\nOnly connect to a runner you started and trust. Preview compositions will be sent to this process. The access token is not saved.",buttons:["Cancel","Connect"],defaultId:0,cancelId:0,noLink:true})).response===1});
-  ipcMain.handle("architect:mcp-select-project",(e,p)=>{if(!trusted(e))throw Error("Operation not available.");if(p!==projectAccess.selected)prototypeRuntime.projectChanged(p);externalPreview.projectChanged(p);return projectAccess.select(p).then(result=>{tunnel.publish();return result;});});
+  ipcMain.handle("architect:mcp-select-project",(e,p)=>{if(!trusted(e))throw Error("Operation not available.");if(p!==projectAccess.selected){void labRuntime.reset();prototypeRuntime.projectChanged(p);}externalPreview.projectChanged(p);return projectAccess.select(p).then(result=>{tunnel.publish();return result;});});
   ipcMain.handle("architect:tunnel-status",e=>{if(!trusted(e))throw Error("Operation not available.");return tunnel.status();});
   ipcMain.handle("architect:tunnel-choose",async e=>{if(!trusted(e))throw Error("Operation not available.");const r=await dialog.showOpenDialog(win,{title:"Choose OpenAI tunnel-client.exe",properties:["openFile"],filters:[{name:"Executable",extensions:["exe"]}]});return r.canceled?null:r.filePaths[0];});
   ipcMain.handle("architect:tunnel-configure",(e,input)=>{if(!trusted(e)||process.platform!=="win32")throw Error("Windows secure tunnel configuration unavailable");const old=tunnel.settings;if(old&&(String(input?.tunnelId||"").trim()!==old.tunnelId||(typeof input?.apiKey==="string"&&input.apiKey.trim()&&input.apiKey.trim()!==old.key)))projectAccess.clear("remote");return tunnel.configure(input);});
@@ -173,6 +181,7 @@ if(!storage){
       p={...p,_grant:{transport:"desktop",write:true,direction:true,architecture:true,architectureWrite:true,collaboration:true,plan:true,documentId:p.documentId??null}};
     }
     const value=await instance.call(m,p);
+    if(m==="project.update"&&labRuntime.p===p.projectId&&labRuntime.repository!==(value.root||null))await labRuntime.reset();
     if((m==="execution.update"||m==="execution.result"||m==="execution.next"&&p.mode==="take")&&core===instance&&!storageChanging)
       mutate({type:"collaboration",kind:"work",projectId:p.projectId,id:value.workId??"",revision:value.revision??""});
     if(m==="architecture.prototype.source.purge"){await prototypeThumbnails.forget(p.projectId,p.id);await prototypeRuntime.purge(p.projectId,p.id);}
@@ -513,7 +522,7 @@ if(!storage){
   }
   async function changeStorage(next,copy,openExisting){
     if(storageChanging)throw Error("Storage change in progress");
-    storageChanging=true;prototypeRuntime.projectChanged(null);
+    storageChanging=true;await labRuntime.reset();prototypeRuntime.projectChanged(null);
     try{
       if(openExisting)await recoveryCall("data.workspace.available",{path:join(openExisting,"architect.sqlite")});
       const checked=storageApi.ensureDirs(next,storage.forbidden);
@@ -563,7 +572,8 @@ if(!storage){
   win.webContents.setWindowOpenHandler(()=>({action:"deny"}));win.webContents.on("will-navigate",e=>e.preventDefault());
   // The runtime rejects attachments outside the selected project and prototype session.
   prototypeRuntime.bind(win.webContents);
-  win.on("closed",()=>{win=null;prototypeRuntime.dispose();app.quit();});core.on("unavailable",()=>{prototypeRuntime.projectChanged(null);externalPreview?.disconnect();tunnel?.revoke();try{projectAccess?.clear();}catch{}local?.disable();remote?.disable();stopWorkers();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
+  win.webContents.on("did-start-loading",()=>labRuntime.detach());
+  win.on("closed",()=>{win=null;prototypeRuntime.dispose();app.quit();});core.on("unavailable",()=>{void labRuntime.reset();prototypeRuntime.projectChanged(null);externalPreview?.disconnect();tunnel?.revoke();try{projectAccess?.clear();}catch{}local?.disable();remote?.disable();stopWorkers();if(win&&!win.isDestroyed())win.webContents.send("architect:unavailable");});
   const mainWindow=win;
   let closingDuringLoad=false;
   const closing=()=>{closingDuringLoad=true;};
@@ -586,13 +596,14 @@ if(!storage){
   if(stopping)return;
   stopping=true;
   clearInterval(testOwnerWatch);
-  const previewCleanup=externalPreview?.shutdown();
+  const pending=[externalPreview?.shutdown(),labRuntime?.shutdown()].filter(Boolean);
+  const previewCleanup=pending.length?Promise.allSettled(pending):null;
   janitor?.stop();tunnel?.close();local?.disable();remote?.disable();stopWorkers();core?.stop();
   if(previewCleanup){
    event.preventDefault();
    let timer;
    const deadline=new Promise(resolve=>{timer=setTimeout(resolve,3000);});
-   void Promise.race([previewCleanup,deadline]).finally(()=>{clearTimeout(timer);app.quit();});
+   void Promise.race([previewCleanup,deadline]).finally(()=>{clearTimeout(timer);setImmediate(()=>app.quit());});
   }
  });
 }

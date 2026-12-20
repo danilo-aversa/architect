@@ -1,5 +1,7 @@
 # Lab
 
+For running a project from its repository, diagnosing real instances or checking them against a design, see [Lab Runtime](RUNTIME.md).
+
 ## Executable prototypes
 
 Open **Lab → Design gallery**, select a saved design and interact with it. A responsive source design uses the live CSS viewport. An explicitly fixed source artboard retains its reference size. The floating controls can be dragged using the grip, moved with its arrow keys, or reset with Home. Information shows the displayed revision, source, entry point, toolchain, viewport and scale. The picker defaults to F1 and can be reassigned in Settings → Keyboard shortcuts. Click a control to copy its source reference, or press Escape to cancel.

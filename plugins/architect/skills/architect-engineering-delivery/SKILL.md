@@ -4,6 +4,8 @@ description: Implement and verify software changes using Architect. Report Proje
 ---
 # Functional engineering
 
+For live checks use [Lab Runtime](../architect-ui-ux/references/runtime.md) when available. Run only authorized profiles, verify observable behavior and link outcomes to the relevant Work and criterion.
+
 ## Deliver planned Work
 
 For an execution mandate with a shared Plan, [take or resume the assigned Work](../architect-coordination/SKILL.md) before starting. Use `work_result` for the packet. Copy `projectRef`, `claimId`, `workBasisRevision` and `dependencyBasis`. Map `workId` to `subject.workId` and `workRevision` to `expectedWorkRevision`. Add a fresh UUID `requestId`, `summary` and `resultKind`.
@@ -28,7 +30,7 @@ For a process interruption test, distinguish the exit point from the effect obse
 
 For a renamed or moved operation, check direct callers and existing tests outside the changed directory before concluding that clients still work. Compare unchanged assertions on both revisions. If a method is retained as a forwarding entry, exercise both the old and new entry on the same boundary case. Report signature compatibility separately from any change in behavior. See [consumer checks](../architect-project-adoption/references/portable.md) when the call index is partial.
 
-When the user asks for software implementation, investigate actual existing behavior and relevant design first. Use authorized GitHub, editor, coding and testing tools outside Architect. Architect Lab executes sandboxed design prototypes. Production builds, tests and publication use the project toolchain.
+When the user asks for software implementation, investigate actual existing behavior and relevant design first. Use authorized GitHub, editor, coding and testing tools outside Architect. Architect Lab provides prototype previews and locally approved Runtime profiles. Production builds, tests and publication use the project toolchain.
 
 - Build the smallest working vertical increment; wire it to real consumers. Reuse existing functional pieces, keep interfaces small, avoid speculative abstractions. Prefer direct fixes over additional control infrastructure.
 - Debug from reproducible symptoms and actual logs/code, not conjecture. Validate the changed behavior with ordinary tests or a real usage scenario; prioritize fixing real issues. Apply normal security/data integrity practices proportionately, not a custom proof pipeline.

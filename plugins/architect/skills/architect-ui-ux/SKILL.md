@@ -1,8 +1,10 @@
 ---
 name: architect-ui-ux
-description: Design an interface in Architect, define Foundations and design tokens, use project styles in Library and Designs, organize Library and Designs with folders and tags, review Lab captures, edit source prototypes or acquire an application.
+description: Design an interface in Architect, define Foundations and design tokens, use project styles in Library and Designs, organize Library and Designs with folders and tags, exercise software in Lab Runtime, diagnose regressions, review Lab captures, edit source prototypes or acquire an application.
 ---
 # Choose the Lab operation
+
+For live project execution, multi-client testing, diagnostics or comparisons with Designs, follow [Lab Runtime](references/runtime.md) and check for the lab_runtime tool.
 
 Before creating a component or screen, check the project index for reusable work. Follow [Lab organization](references/organization.md) for Library and Designs folders, tags, favorites, ordering and duplicates.
 
